@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import Colors from '../../constants/Colors';
+import { EscalationPlanStrip } from '../../components/tickets/EscalationPlanStrip';
 import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
@@ -68,6 +69,7 @@ export default function CreateTicketPage() {
   const canFlagEmergency = !!user?.role && ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'coo', 'md', 'chairman', 'superadmin', 'hr'].includes(user.role);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [createdTicketId, setCreatedTicketId] = useState<string | null>(null);
+  const [createdPlan, setCreatedPlan] = useState<any>(null);
   const [successMessage, setSuccessMessage] = useState('');
 
   // Fixed compression quality
@@ -393,6 +395,7 @@ export default function CreateTicketPage() {
         
         // Show success state instead of Alert
         setCreatedTicketId(ticketId);
+        setCreatedPlan(response.data.ticket?.escalation_plan || null);
         setSuccessMessage(message);
       }
     } catch (error: any) {
@@ -460,6 +463,7 @@ export default function CreateTicketPage() {
               </View>
               <Text style={{ fontSize: 22, fontWeight: '700', color: Colors.textPrimary, marginBottom: 8 }}>Ticket Created!</Text>
               <Text style={{ fontSize: 14, color: Colors.textSecondary, textAlign: 'center', lineHeight: 20, paddingHorizontal: 20 }}>{successMessage}</Text>
+              <EscalationPlanStrip plan={createdPlan} testID="ticket-plan-success" />
               
               <View style={{ flexDirection: 'row', gap: 12, marginTop: 30, width: '100%' }}>
                 <TouchableOpacity

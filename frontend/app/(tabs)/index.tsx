@@ -25,6 +25,7 @@ import { LeadershipAlertsCard } from '../../components/LeadershipAlertsCard';
 import { MyConversionCard } from '../../components/MyConversionCard';
 import { SecurityTodayCard } from '../../components/SecurityTodayCard';
 import { DeliveryTickBoardCard } from '../../components/DeliveryTickBoardCard';
+import { EscalationBoardCard } from '../../components/home/EscalationBoardCard';
 import { MyReadStreakCard } from '../../components/MyReadStreakCard';
 import { MyRequisitionsCard } from '../../components/MyRequisitionsCard';
 import { MyAssetsCard } from '../../components/assets/MyAssetsCard';
@@ -502,6 +503,13 @@ export default function Home() {
         {deferReady && (user?.role === 'superadmin' || ['007', '107'].includes(user?.employee_id || '')) && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <DeliveryTickBoardCard />
+          </View>
+        )}
+
+        {/* pt.325 — Escalation board: emergency + escalated helpdesk tickets. IT team / routing contacts / leadership; hides itself on 403 */}
+        {deferReady && (
+          <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
+            <EscalationBoardCard />
           </View>
         )}
 

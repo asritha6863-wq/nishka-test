@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
+import { EscalationPlanStrip } from '../../components/tickets/EscalationPlanStrip';
 import { BackButton } from '../../components/BackButton';
 import { Chip } from '../../components/Chip';
 import { useAuthStore } from '../../store/authStore';
@@ -112,6 +113,7 @@ interface Ticket {
   emergency_due?: string | null;
   escalation_level?: number;
   escalation_history?: { level: number; employee_id?: string; employee_name?: string; escalated_at?: string; assigned_at?: string; reason?: string }[];
+  escalation_plan?: { emergency?: boolean; steps: any[]; sentence: string } | null;
   store_feedback?: string;
   store_rating?: number;
   linked_pr?: LinkedPR | null;
@@ -682,6 +684,9 @@ export default function TicketDetailPage() {
                 </View>
               )}
             </View>
+
+            {/* pt.325 — expected dates (resolve by · Level 2 / 3 informed) */}
+            <EscalationPlanStrip plan={ticket.escalation_plan} />
 
             {/* pt.324 — escalation trail (Level 2 / 3 informed) */}
             {(ticket.escalation_history || []).filter((h) => h.level > 1).length > 0 && (

@@ -305,6 +305,68 @@ async function renderTicketRouting(c) {
 
 
 // ========== TICKETING DASHBOARD ==========
+// ===== pt.325 — Escalation Board: emergency + escalated helpdesk tickets, who was informed and when, reply nudges =====
+function _ebEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+function _ebDT(iso) {
+  if (!iso) return '';
+  const d = new Date(iso); if (isNaN(d)) return iso;
+  return d.toLocaleDateString('en-GB', {timeZone:'Asia/Dubai'}) + ' ' + d.toLocaleTimeString('en-GB', {hour:'2-digit', minute:'2-digit', timeZone:'Asia/Dubai'});
+}
+function _ebRow(r) {
+  const chips = [];
+  if (r.emergency) chips.push('<span style="background:#B91C1C;color:#fff;font-size:10px;font-weight:800;padding:2px 7px;border-radius:6px" data-testid="eb-em-'+r.ticket_id+'">'+(r.overdue ? 'EMERGENCY · OVERDUE' : 'EMERGENCY · by '+_ebEsc(r.emergency_due_ddmm))+'</span>');
+  if (r.escalation_level > 1) chips.push('<span style="background:#7C2D12;color:#fff;font-size:10px;font-weight:800;padding:2px 7px;border-radius:6px" data-testid="eb-lvl-'+r.ticket_id+'">LEVEL '+r.escalation_level+'</span>');
+  if ((r.silent_hours || 0) >= 4) chips.push('<span style="background:#B45309;color:#fff;font-size:10px;font-weight:800;padding:2px 7px;border-radius:6px">SILENT '+Math.floor(r.silent_hours)+' h</span>');
+  const informed = (r.informed || []).map(h => '<div style="font-size:12px;color:#9A3412" data-testid="eb-informed-'+r.ticket_id+'-'+h.level+'">↑ L'+h.level+' <b>'+_ebEsc(h.name)+'</b> informed '+_ebEsc(h.ddmm)+(h.via ? ' · '+_ebEsc(h.via) : '')+'</div>').join('');
+  const nudges = (r.nudges || []).map(n => '<div style="font-size:12px;color:#B45309">⏰ Nudge #'+n.n+' · '+_ebEsc(n.ddmm)+' → '+_ebEsc(n.to)+'</div>').join('');
+  return '<tr data-testid="eb-row-'+r.ticket_id+'" style="border-bottom:1px solid #f1f1f1;vertical-align:top'+(r.overdue ? ';background:#FEF2F2' : '')+'">'
+    + '<td style="padding:10px 8px;white-space:nowrap"><b>'+_ebEsc(r.ticket_id)+'</b><div style="font-size:11px;color:#888">'+_ebEsc(r.status)+'</div></td>'
+    + '<td style="padding:10px 8px"><div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:4px">'+chips.join('')+'</div><div style="font-weight:600">'+_ebEsc(r.title)+'</div><div style="font-size:12px;color:#666">'+_ebEsc(r.store)+' · '+_ebEsc(r.type_name)+' · raised by '+_ebEsc(r.created_by_name)+'</div>'+(r.plan && r.plan.sentence ? '<div style="font-size:12px;color:#1D4ED8;margin-top:3px">'+_ebEsc(r.plan.sentence)+'</div>' : '')+'</td>'
+    + '<td style="padding:10px 8px;white-space:nowrap">'+_ebEsc(r.assigned_to_name || '—')+(r.days_open != null ? '<div style="font-size:11px;color:#888">day '+(r.days_open+1)+'</div>' : '')+(r.last_reply_at ? '<div style="font-size:11px;color:#888">last reply '+_ebDT(r.last_reply_at)+'</div>' : '')+'</td>'
+    + '<td style="padding:10px 8px">'+(informed || nudges ? informed + nudges : '<span style="font-size:12px;color:#aaa">Level 1 only</span>')+'</td>'
+    + '</tr>';
+}
+async function renderEscalationBoard(c) {
+  c.innerHTML = '<div class="card"><p>Loading escalation board…</p></div>';
+  try {
+    const res = await fetch(API+'/tickets/escalation/board');
+    if (!res.ok) throw new Error((await res.json().catch(()=>({}))).detail || 'HTTP '+res.status);
+    const d = await res.json();
+    const k = d.counts || {};
+    const tiles = [['Open', k.open, '#1F2937'], ['Emergency', k.emergency, '#B91C1C'], ['Overdue', k.overdue, '#7F1D1D'], ['Level 2', k.level_2, '#9A3412'], ['Level 3', k.level_3, '#7C2D12'], ['Silent 4 h+', k.silent, '#B45309'], ['Closed 7 d', k.closed_7d, '#047857']];
+    let html = '<div class="card"><h3 style="color:var(--primary);margin-bottom:6px">Escalation Board</h3>';
+    html += '<p style="color:#666;font-size:13px;margin-bottom:14px">'+_ebEsc(d.rule)+' · as of '+_ebDT(d.as_of)+' UAE</p>';
+    html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:16px" data-testid="eb-tiles">';
+    tiles.forEach(([l, n, col]) => { html += '<div style="background:#fff;border:1px solid '+(n ? col+'66' : '#eee')+';border-radius:10px;padding:12px;text-align:center" data-testid="eb-tile-'+l.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'"><div style="font-size:22px;font-weight:800;color:'+(n ? col : '#9CA3AF')+'">'+(n||0)+'</div><div style="font-size:11px;color:#666">'+l+'</div></div>'; });
+    html += '</div>';
+    if (currentUser && (currentUser.is_admin || currentUser.role === 'superadmin')) {
+      html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px"><button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="ebRun(\'escalation\', true)" data-testid="eb-preview-escalations">Preview escalations</button><button class="btn btn-primary" style="font-size:12px;padding:6px 12px" onclick="ebRun(\'escalation\', false)" data-testid="eb-run-escalations">Run escalation check now</button><button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="ebRun(\'nudges\', true)" data-testid="eb-preview-nudges">Preview reply nudges</button><button class="btn btn-primary" style="font-size:12px;padding:6px 12px" onclick="ebRun(\'nudges\', false)" data-testid="eb-run-nudges">Send reply nudges now</button></div><div id="eb-run-result" style="font-size:12px;color:#444;margin-bottom:12px"></div>';
+    }
+    html += '<h4 style="margin:6px 0 8px">Open now · '+(d.tickets||[]).length+'</h4>';
+    if (!(d.tickets||[]).length) html += '<p style="color:#888;font-size:13px" data-testid="eb-empty">No emergency or escalated tickets open right now.</p>';
+    else html += '<table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="eb-table"><thead><tr style="text-align:left;color:#666;font-size:12px"><th style="padding:6px 8px">Ticket</th><th style="padding:6px 8px">What</th><th style="padding:6px 8px">Owner</th><th style="padding:6px 8px">Who was informed · when</th></tr></thead><tbody>'+d.tickets.map(_ebRow).join('')+'</tbody></table>';
+    html += '<h4 style="margin:18px 0 8px">Closed in the last 7 days · '+(d.recent_closed||[]).length+'</h4>';
+    if (!(d.recent_closed||[]).length) html += '<p style="color:#888;font-size:13px">Nothing closed yet.</p>';
+    else html += (d.recent_closed).map(r => '<div style="font-size:12.5px;color:#555;padding:6px 0;border-bottom:1px solid #f3f3f3" data-testid="eb-closed-'+r.ticket_id+'">✔ <b>'+_ebEsc(r.ticket_id)+'</b> · '+_ebEsc(r.title)+' · '+_ebEsc(r.assigned_to_name||'')+(r.escalation_level > 1 ? ' · reached L'+r.escalation_level : '')+(r.emergency ? ' · emergency' : '')+(r.resolved_at ? ' · resolved '+_ebDT(r.resolved_at) : '')+'</div>').join('');
+    html += '</div>';
+    c.innerHTML = html;
+  } catch (e) {
+    c.innerHTML = '<div class="card"><p style="color:#B91C1C" data-testid="eb-error">Escalation board: '+_ebEsc(e.message)+'</p></div>';
+  }
+}
+async function ebRun(job, dry) {
+  const out = document.getElementById('eb-run-result'); if (out) out.textContent = 'Running…';
+  try {
+    const res = await fetch(API + (job === 'nudges' ? '/tickets/escalation/nudges/run-now' : '/tickets/escalation/run-now'), {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({dry_run: !!dry})});
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
+    const acted = (d.results||[]).filter(r => r.action !== 'none');
+    if (out) out.innerHTML = (dry ? 'Preview: ' : 'Done: ') + '<b>' + (d.escalated != null ? d.escalated + ' escalated' : d.nudged + ' nudged') + '</b> of ' + d.checked + ' checked' + (acted.length ? ' — ' + acted.map(r => _ebEsc(r.ticket_id) + ' → ' + _ebEsc(r.action) + (r.to ? ' ' + _ebEsc(r.to.name || r.to.employee_name || '') : '') + (r.nudge_no ? ' #' + r.nudge_no : '')).join('; ') : '');
+    if (!dry && acted.length) { const c = document.getElementById('content') || document.querySelector('.content'); if (c) setTimeout(() => renderEscalationBoard(c), 800); }
+  } catch (e) { if (out) out.textContent = 'Failed: ' + e.message; }
+}
+
+
 async function renderTicketDashboard(c) {
   try {
     const [ticketsRes, usersRes, deptsRes] = await Promise.all([

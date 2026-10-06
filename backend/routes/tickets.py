@@ -866,6 +866,8 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         "created_at": now
     })
     
+    from routes.ticket_escalation import escalation_plan_for
+    ticket_doc["escalation_plan"] = await escalation_plan_for(ticket_doc)
     return {"success": True, "message": "Ticket created successfully", "ticket": ticket_doc}
 
 async def _resolve_team_member_ids(employee_id: str) -> list:
@@ -1212,6 +1214,8 @@ async def get_ticket(ticket_id: str):
     # Get activity log
     activity = await db.ticket_activity.find({"ticket_id": ticket_id}, {"_id": 0}).sort("created_at", -1).to_list(50)
     
+    from routes.ticket_escalation import escalation_plan_for
+    ticket["escalation_plan"] = await escalation_plan_for(ticket)
     return {"ticket": ticket, "comments": comments, "activity": activity}
 
 
