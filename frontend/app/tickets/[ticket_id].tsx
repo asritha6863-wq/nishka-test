@@ -628,7 +628,7 @@ export default function TicketDetailPage() {
           style={[styles.actionButton, styles.confirmButton]}
           onPress={() => setShowConfirmModal(true)}
           disabled={actionLoading}
-          data-testid="confirm-fixed-btn"
+          testID="confirm-fixed-btn"
         >
           <Ionicons name="checkmark-circle" size={20} color="#fff" />
           <Text style={styles.actionButtonText}>Yes, Issue Fixed</Text>
@@ -640,7 +640,7 @@ export default function TicketDetailPage() {
           style={[styles.actionButton, styles.rejectButton]}
           onPress={() => setShowRejectResolutionModal(true)}
           disabled={actionLoading}
-          data-testid="reject-resolution-btn"
+          testID="reject-resolution-btn"
         >
           <Ionicons name="close-circle" size={20} color="#fff" />
           <Text style={styles.actionButtonText}>No, Still Broken</Text>
@@ -1344,7 +1344,7 @@ export default function TicketDetailPage() {
               style={[styles.modalButton, styles.confirmModalButton]}
               onPress={handleConfirm}
               disabled={actionLoading}
-              data-testid="confirm-close-btn"
+              testID="confirm-close-btn"
             >
               {actionLoading ? (
                 <ActivityIndicator size="small" color="#fff" />
@@ -1381,7 +1381,7 @@ export default function TicketDetailPage() {
               style={[styles.modalButton, styles.rejectModalButton]}
               onPress={handleRejectResolution}
               disabled={actionLoading}
-              data-testid="submit-reject-resolution-btn"
+              testID="submit-reject-resolution-btn"
             >
               {actionLoading ? (
                 <ActivityIndicator size="small" color="#fff" />
