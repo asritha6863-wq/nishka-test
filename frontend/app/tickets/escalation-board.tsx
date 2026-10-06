@@ -6,6 +6,7 @@ import { useRouter } from 'expo-router';
 import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { Board, BoardTicketRow, shortName } from '../../components/home/EscalationBoardCard';
+import { ScorecardPanel } from '../../components/tickets/ScorecardPanel';
 
 /* pt.325 — full escalation board: every open emergency / escalated ticket, who was informed and when, reply nudges, recent closures. */
 export default function EscalationBoardScreen() {
@@ -64,6 +65,8 @@ export default function EscalationBoardScreen() {
                   <Text style={styles.closedTxt} numberOfLines={2}>{r.ticket_id} · {r.title} · {shortName(r.assigned_to_name)}{r.escalation_level > 1 ? ` · reached L${r.escalation_level}` : ''}{r.emergency ? ' · emergency' : ''}</Text>
                 </TouchableOpacity>
               ))}
+            {/* pt.329 — monthly store scorecard with month-on-month trend */}
+            <ScorecardPanel />
           </>
         )}
       </ScrollView>

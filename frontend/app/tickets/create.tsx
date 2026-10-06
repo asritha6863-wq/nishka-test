@@ -19,6 +19,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import Colors from '../../constants/Colors';
 import { EscalationPlanStrip } from '../../components/tickets/EscalationPlanStrip';
+import { PaymentCorrectionForm, emptyPaymentCorrection, paymentCorrectionMissing, PaymentCorrectionValue } from '../../components/tickets/PaymentCorrectionForm';
 import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
@@ -66,6 +67,8 @@ export default function CreateTicketPage() {
   const [storeId, setStoreId] = useState(user?.branch_id || '');
   const [deviceName, setDeviceName] = useState('');
   const [emergency, setEmergency] = useState(false);
+  const [pm, setPm] = useState<PaymentCorrectionValue>(emptyPaymentCorrection()); // pt.329 — ITH017 structured form
+  const isPm = selectedType?.code === 'ITH017';
   const canFlagEmergency = !!user?.role && ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'coo', 'md', 'chairman', 'superadmin', 'hr'].includes(user.role);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [createdTicketId, setCreatedTicketId] = useState<string | null>(null);
@@ -294,7 +297,10 @@ export default function CreateTicketPage() {
 
   const submitTicket = async () => {
     setFormError('');
-    if (!selectedType || !title || !description || !storeId) {
+    if (isPm) {
+      const missing = [...paymentCorrectionMissing(pm), ...(!storeId ? ['Store'] : [])];
+      if (missing.length) { setFormError(`Please fill in: ${missing.join(', ')}`); return; }
+    } else if (!selectedType || !title || !description || !storeId) {
       const missing = [];
       if (!title) missing.push('Title');
       if (!description) missing.push('Description');
@@ -302,6 +308,7 @@ export default function CreateTicketPage() {
       setFormError(`Please fill in: ${missing.join(', ')}`);
       return;
     }
+    if (!selectedType) return;
     
     setSubmitting(true);
     try {
@@ -313,7 +320,8 @@ export default function CreateTicketPage() {
         type_code: selectedType.code,
         store_id: storeId,
         device_name: deviceName || null,
-        emergency: canFlagEmergency && emergency,
+        emergency: canFlagEmergency && emergency && !isPm,
+        payment_correction: isPm ? { invoice_no: pm.invoice_no.trim(), invoice_date: pm.invoice_date, amount: Number(pm.amount), wrong_mode: pm.wrong_mode, correct_mode: pm.correct_mode, reason: pm.reason.trim() } : undefined,
       });
       
       if (response.data.success) {
@@ -579,8 +587,10 @@ export default function CreateTicketPage() {
               </View>
             </View>
 
+            {/* pt.329 — payment-mode correction: structured form replaces title / description */}
+            {isPm && <PaymentCorrectionForm value={pm} onChange={setPm} storeId={storeId} />}
             {/* Form Fields */}
-            <View style={styles.formSection}>
+            {!isPm && <View style={styles.formSection}>
               <Text style={styles.fieldLabel}>Title *</Text>
               <TextInput
                 style={styles.input}
@@ -589,9 +599,9 @@ export default function CreateTicketPage() {
                 placeholder="Brief description of the issue"
                 placeholderTextColor={Colors.textDisabled}
               />
-            </View>
+            </View>}
 
-            <View style={styles.formSection}>
+            {!isPm && <View style={styles.formSection}>
               <Text style={styles.fieldLabel}>Description *</Text>
               <TextInput
                 style={[styles.input, styles.textArea]}
@@ -603,7 +613,7 @@ export default function CreateTicketPage() {
                 numberOfLines={5}
                 textAlignVertical="top"
               />
-            </View>
+            </View>}
 
             {/* Store/Branch - Auto-selected based on user's branch */}
             {/* Only show store selection for users without a branch (like super admins/COO) */}
@@ -655,7 +665,7 @@ export default function CreateTicketPage() {
             </View>
 
             {/* pt.324 — Emergency flag: managers / directors only */}
-            {canFlagEmergency && (
+            {canFlagEmergency && !isPm && (
               <TouchableOpacity style={[styles.emergencyCard, emergency && styles.emergencyCardOn]} onPress={() => setEmergency((v) => !v)} activeOpacity={0.8} testID="ticket-emergency-toggle" data-testid="ticket-emergency-toggle" accessibilityRole="switch" accessibilityState={{ checked: emergency }}>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.emergencyTitle, emergency && { color: '#B91C1C' }]} testID="ticket-emergency-title">{emergency ? 'Emergency — ON' : 'Emergency'}</Text>

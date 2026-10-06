@@ -181,6 +181,10 @@ from routes import ticket_actions  # pt.326 — quick replies · store reopen ·
 app.include_router(ticket_actions.router)
 from routes import ticket_jobs  # pt.327 — digest Excel e-mail · daily plan · trend alerts · confirmation nudges
 app.include_router(ticket_jobs.router)
+from routes import ticket_payment  # pt.329 — JewelStep payment-mode correction tickets + weekly register
+app.include_router(ticket_payment.router)
+from routes import procurement_joiner  # pt.329 — New Joiner Kit
+app.include_router(procurement_joiner.router)
 app.include_router(whatsapp_delivery.router)
 from routes import password_reset  # pt.318 — forgot password (WhatsApp OTP)
 app.include_router(password_reset.router)
@@ -731,6 +735,8 @@ async def _deferred_boot():
         try:
             from routes.ticket_escalation import ensure_erp_type
             await ensure_erp_type()
+            from routes.ticket_payment import ensure_pm_type  # pt.329
+            await ensure_pm_type()
         except Exception as _te:
             logger.warning(f"ERP ticket type seed skipped: {_te}")
 

@@ -90,7 +90,9 @@ async def create_setup_ticket(pr: dict, actor: dict, settings: dict, *, kind: Op
     requester = pr.get("requested_by") or {}
     req_id = str(requester.get("employee_id") or actor.get("employee_id") or "")
     creator = req_id if await db.users.find_one({"employee_id": req_id}, {"_id": 1}) else str(actor.get("employee_id"))
-    for_label = (pr.get("for_department") or "").title() + " department" if pr.get("for_department") else (requester.get("name") or "the requester")
+    nj = pr.get("new_joiner") or {}
+    for_label = (f"new joiner {nj.get('name')} ({nj.get('designation')})" + (f", starts {nj['start_date_ddmm']}" if nj.get("start_date_ddmm") else "")) if nj.get("designation") else \
+        (pr.get("for_department") or "").title() + " department" if pr.get("for_department") else (requester.get("name") or "the requester")
     items = _items(pr)
     if not title:
         title = (f"User ID / software access — {items} — for {for_label}" if kind == "software"

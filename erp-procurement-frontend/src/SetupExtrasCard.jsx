@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Save, Laptop, Users, Trash2, Plus, X, Eye } from 'lucide-react';
+import { Save, Laptop, Users, Trash2, Plus, X, Eye, Package } from 'lucide-react';
 import { get, put, post } from './api';
 import { Card, Spinner, Input, Select, useToast, useAsync, Notice } from './ui';
 
@@ -73,7 +73,30 @@ function ItemSteps({ data, reload, ro }) {
   );
 }
 
-function ProfileEditor({ p, onChange, onRemove, designations, roles, ro, idx }) {
+function KitEditor({ kit, onChange, items, ro, t }) {
+  const [pick, setPick] = useState('');
+  const [qty, setQty] = useState('1');
+  const byId = useMemo(() => Object.fromEntries((items || []).map((i) => [i.item_id, i])), [items]);
+  const add = () => { if (!pick) return; const q = Math.max(1, Math.min(50, Number(qty) || 1)); onChange([...(kit || []).filter((k) => k.item_id !== pick), { item_id: pick, qty: q }]); setPick(''); setQty('1'); };
+  return (
+    <div data-testid={`${t}-kit`}>
+      <div className="label flex items-center gap-1.5"><Package size={12} /> New-joiner kit (catalogue items)</div>
+      <div className="flex flex-wrap gap-1.5 mb-2 min-h-[26px]">
+        {(kit || []).map((k) => <span key={k.item_id} className="pill bg-moss-soft text-moss !py-1" data-testid={`${t}-kit-${k.item_id}`}>{byId[k.item_id]?.name || k.item_id} × {k.qty}{!ro && <button onClick={() => onChange(kit.filter((x) => x.item_id !== k.item_id))} className="ml-1 rounded-full hover:bg-black/10 p-0.5" aria-label="Remove"><X size={11} /></button>}</span>)}
+        {!(kit || []).length && <span className="text-[12px] text-ink/45 italic">No kit yet — e.g. Laptop × 1, Mobile phone × 1, Software subscription × 1.</span>}
+      </div>
+      {!ro && (
+        <div className="flex gap-2">
+          <Select value={pick} onChange={(e) => setPick(e.target.value)} data-testid={`${t}-kit-select`}><option value="">Add a catalogue item…</option>{(items || []).map((i) => <option key={i.item_id} value={i.item_id}>{i.name}{i.category ? ` (${i.category})` : ''}</option>)}</Select>
+          <Input type="number" min="1" max="50" value={qty} onChange={(e) => setQty(e.target.value)} className="!w-20" data-testid={`${t}-kit-qty`} />
+          <button className="btn-ghost btn-sm" disabled={!pick} onClick={add} data-testid={`${t}-kit-add`}><Plus size={14} /></button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProfileEditor({ p, onChange, onRemove, designations, roles, ro, idx, items }) {
   const [pickD, setPickD] = useState('');
   const [pickR, setPickR] = useState('');
   const t = `settings-profile-${idx}`;
@@ -97,6 +120,7 @@ function ProfileEditor({ p, onChange, onRemove, designations, roles, ro, idx }) 
       )}
       <div className="label">Accesses / steps IT must give</div>
       <StepList steps={p.steps || []} onChange={(n) => onChange({ ...p, steps: n })} ro={ro} testId={`${t}-step`} placeholder="e.g. JewelStep POS login" />
+      <div className="mt-3"><KitEditor kit={p.kit || []} onChange={(n) => onChange({ ...p, kit: n })} items={items} ro={ro} t={t} /></div>
     </div>
   );
 }
@@ -115,14 +139,14 @@ function RoleProfiles({ data, reload, ro }) {
   };
   return (
     <div data-testid="settings-role-profiles">
-      <p className="text-[12.5px] text-ink/60 mb-2 flex items-start gap-2"><Users size={15} className="mt-0.5 shrink-0" />What each role needs — e.g. Sales Executive → JewelStep POS login, Teams, e-mail. Added to the setup ticket when the purchase request is for a person with that designation / role (not for department-wide requests).</p>
+      <p className="text-[12.5px] text-ink/60 mb-2 flex items-start gap-2"><Users size={15} className="mt-0.5 shrink-0" />What each role needs — e.g. Sales Executive → JewelStep POS login, Teams, e-mail. Added to the setup ticket when the purchase request is for a person with that designation / role (not for department-wide requests). The <b>kit</b> is what the “New joiner kit” button puts on a purchase request.</p>
       <div className="space-y-3">
-        {draft.map((p, i) => <ProfileEditor key={p.profile_id || i} idx={i} p={p} ro={ro} designations={data.designations || []} roles={data.roles || []} onChange={(n) => upd(draft.map((x, j) => (j === i ? n : x)))} onRemove={() => upd(draft.filter((_, j) => j !== i))} />)}
+        {draft.map((p, i) => <ProfileEditor key={p.profile_id || i} idx={i} p={p} ro={ro} items={data.all_items || []} designations={data.designations || []} roles={data.roles || []} onChange={(n) => upd(draft.map((x, j) => (j === i ? n : x)))} onRemove={() => upd(draft.filter((_, j) => j !== i))} />)}
         {!draft.length && <div className="text-[12.5px] text-ink/45 italic" data-testid="settings-role-profiles-empty">No access profiles yet.</div>}
       </div>
       {!ro && (
         <div className="flex items-center gap-2 mt-3">
-          <button className="btn-ghost btn-sm" disabled={draft.length >= 20} onClick={() => upd([...draft, { name: '', designations: [], roles: [], steps: [] }])} data-testid="settings-profile-add"><Plus size={14} /> Add profile</button>
+          <button className="btn-ghost btn-sm" disabled={draft.length >= 20} onClick={() => upd([...draft, { name: '', designations: [], roles: [], steps: [], kit: [] }])} data-testid="settings-profile-add"><Plus size={14} /> Add profile</button>
           <button className="btn-primary btn-sm" disabled={busy || !dirty} onClick={save} data-testid="settings-role-profiles-save"><Save size={14} /> Save profiles</button>
         </div>
       )}

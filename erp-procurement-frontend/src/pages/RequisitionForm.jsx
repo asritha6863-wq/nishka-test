@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Plus, Trash2, Save, Send, PauseCircle, Boxes, Paperclip, X, FileText, Image as ImageIcon, ShoppingCart, PackageOpen, Receipt, Sparkles, ScanLine, Repeat, Wallet } from 'lucide-react';
+import { Plus, Trash2, Save, Send, PauseCircle, Boxes, Paperclip, X, FileText, Image as ImageIcon, ShoppingCart, PackageOpen, Receipt, Sparkles, ScanLine, Repeat, Wallet, UserPlus } from 'lucide-react';
+import { NewJoinerModal } from '../NewJoinerModal';
 import { get, post, put, upload } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice } from '../ui';
@@ -31,6 +32,14 @@ export default function RequisitionForm() {
   const stockCategoryId = (c) => (/DIAMOND|PRECIOUS|UNCUT|GEM/i.test(c || '') ? 'diamond_stock' : 'gold_stock');
   const reorder = sp.get('reorder') || '';
   const [usual, setUsual] = useState([]);
+  const [joinerOpen, setJoinerOpen] = useState(sp.get('joiner') === '1'); // pt.329 — New Joiner Kit
+  const [joiner, setJoiner] = useState(null);
+  const applyJoiner = ({ joiner: j, lines, category_id, title, steps, branch }) => {
+    setJoiner({ ...j, steps, title });
+    setForm((f) => ({ ...f, request_type: 'purchase', category_id: category_id || f.category_id, for_department: '', branch: (branch || f.branch || '').toUpperCase(), priority: f.priority === 'normal' ? 'high' : f.priority,
+      justification: f.justification || `${title}. Kit per the ${j.designation} access profile${steps?.length ? ` — IT to set up: ${steps.join(', ')}` : ''}.`,
+      lines: lines.map((l) => ({ ...blankLine(), item_id: l.item_id, description: l.description, qty: l.qty, unit: l.unit || 'pcs', est_unit_price: l.est_unit_price || 0 })) }));
+  };
   const [form, setForm] = useState({
     request_type: sp.get('type') || 'purchase', category_id: reorder || (stockReview ? stockCategoryId(stockReview.category) : ''), for_department: '',
     branch: (sp.get('branch') || (reorder ? 'HO' : '') || me?.branch_id || '').toUpperCase(), department: me?.department || '', needed_by: '', priority: sp.get('priority') || 'normal',
@@ -182,7 +191,8 @@ export default function RequisitionForm() {
       const lines = form.lines.filter((l) => String(l.description || '').trim()).map((l) => ({ ...l, item_id: l.item_id || null, qty: Number(l.qty), est_unit_price: Number(l.est_unit_price || 0) }));
       const body = { ...form, recurring: isBill && form.recurring ? 'monthly' : null, lines, category_id: effectiveCategory || null, needed_by: form.needed_by || null, submit, stock_review: id ? undefined : stockReview,
         bill: isBill ? { ...form.bill, supplier_id: form.bill.supplier_id || null, bill_date: form.bill.bill_date || null, amount_incl_vat: billAmt, vat_amount: form.bill.vat_amount === '' ? null : Number(form.bill.vat_amount) } : null,
-        attachment_ids: id ? [] : files.filter((f) => !f.uploading).map((f) => f.file_id) };
+        attachment_ids: id ? [] : files.filter((f) => !f.uploading).map((f) => f.file_id),
+        new_joiner: joiner ? { employee_id: joiner.employee_id || null, name: joiner.name, designation: joiner.designation, start_date: joiner.start_date || null } : undefined };
       const pr = id ? await put(`/api/procurement/requisitions/${id}`, body) : await post('/api/procurement/requisitions', body);
       toast(submit ? `${pr.number} submitted — ${pr.stage_label || 'approvers notified'}` : `${pr.number} saved as draft`, 'success');
       nav(`/requisitions/${pr.pr_id}`);
@@ -195,6 +205,15 @@ export default function RequisitionForm() {
     <>
       <PageHeader eyebrow="Requisition" title={id ? 'Edit requisition' : 'New requisition'} sub="Purchases, HO-store issues and bill approvals for any store or department — pick the type, tap the items, attach the paperwork." />
       {err && <div className="mb-4"><Notice tone="error" testId="pr-form-error">{err}</Notice></div>}
+      <NewJoinerModal open={joinerOpen} onClose={() => setJoinerOpen(false)} onApply={applyJoiner} branches={branches} defaultBranch={form.branch || me?.branch_id || ''} />
+      {!id && !joiner && !isBill && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-brand/40 bg-brand-soft/30 px-4 py-3" data-testid="pr-joiner-cta">
+          <UserPlus size={16} className="text-brand-deep" />
+          <div className="text-[12.5px] flex-1"><b>Someone new starting?</b> One tap fills the laptop, phone and software their designation needs — and tells IT which logins to create.</div>
+          <button type="button" className="btn-primary btn-sm" onClick={() => setJoinerOpen(true)} data-testid="pr-joiner-open"><UserPlus size={14} /> New joiner kit</button>
+        </div>
+      )}
+      {joiner && <div className="mb-4"><Notice tone="info" testId="pr-joiner-note"><span className="inline-flex items-start gap-1.5 flex-wrap"><UserPlus size={14} className="mt-0.5" /> <span><b>New joiner kit</b> — {joiner.name}{joiner.employee_id ? ` (${joiner.employee_id})` : ' (ID not created yet)'} · {joiner.designation}{joiner.start_date ? ` · starts ${joiner.start_date.split('-').reverse().join('/')}` : ''}. {joiner.steps?.length ? <>IT will set up: {joiner.steps.join(' · ')}.</> : null} Adjust quantities if needed and submit. <button type="button" className="underline" onClick={() => { setJoiner(null); setJoinerOpen(true); }} data-testid="pr-joiner-change">change</button></span></span></Notice></div>}
       {reorder && !id && <div className="mb-4"><Notice tone="info" testId="pr-reorder-note"><span className="inline-flex items-start gap-1.5 flex-wrap"><Boxes size={14} className="mt-0.5" /> <span><b>Reorder stock</b> — {lk.categories.find((c) => c.category_id === reorder)?.name || reorder} · HO · purchase. Set the quantities (remove lines you don't need) and submit.{usual.length ? <span className="block mt-1" data-testid="pr-reorder-suppliers">Usual suppliers: <b>{usual.map((u) => `${u.name} (${u.orders} PO${u.orders === 1 ? '' : 's'})`).join(', ')}</b> — pick one when you record the quotation / PO.</span> : <span className="block mt-1 text-ink/50">No purchase orders for this category yet — suppliers will be suggested here once the first PO is issued.</span>}</span></span></Notice></div>}
       {stockReview && <div className="mb-4"><Notice tone="info" testId="pr-stock-review"><span className="inline-flex items-center gap-1.5"><Boxes size={14} /> From Stock Turn · <b>{stockReview.category}</b>{stockReview.status ? ` · ${stockReview.status}` : ''}{stockReview.turn != null ? ` · turn ${stockReview.turn.toFixed(2)}× vs goal ${stockReview.goal ?? '—'}×` : ''}</span></Notice></div>}
       {hitHolds.length > 0 && (

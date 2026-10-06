@@ -432,16 +432,73 @@ async def scorecard_data(start: datetime, end: datetime) -> dict:
     return {"from": (start + UAE).strftime("%d/%m/%Y"), "to": (end + UAE - timedelta(seconds=1)).strftime("%d/%m/%Y"), "stores": rows, "total": tot}
 
 
+# pt.329 — month-on-month trend. "lower is better" metrics flip the good/bad colouring.
+TREND_METRICS = ["raised", "emergency", "resolved", "avg_res_h", "within_sla_pct", "reopens", "confirmed", "timeouts", "confirm_pct", "escalations", "repeat_alerts", "open_now"]
+LOWER_IS_BETTER = {"raised", "emergency", "avg_res_h", "reopens", "timeouts", "escalations", "repeat_alerts", "open_now"}
+
+
+def _delta(cur, prev, key: str) -> Optional[dict]:
+    if cur is None or prev is None:
+        return None
+    d = round(cur - prev, 1)
+    if d == 0:
+        return {"prev": prev, "delta": 0, "dir": "same", "good": None}
+    better = (d < 0) if key in LOWER_IS_BETTER else (d > 0)
+    return {"prev": prev, "delta": d, "dir": "down" if d < 0 else "up", "good": better}
+
+
+def with_trend(cur: dict, prev: dict) -> dict:
+    """Attach prev values + deltas to every store row (and the total) of `cur`."""
+    pmap = {r["store_id"]: r for r in prev["stores"]}
+    def enrich(r, p):
+        return {**r, "prev": {k: (p or {}).get(k) for k in TREND_METRICS} if p else None, "trend": {k: _delta(r.get(k), (p or {}).get(k), k) for k in TREND_METRICS} if p else {}}
+    return {**cur, "stores": [enrich(r, pmap.get(r["store_id"])) for r in cur["stores"]], "total": enrich(cur["total"], prev["total"]),
+            "prev_period": prev.get("period"), "prev_month": prev.get("month"),
+            "new_stores": [r["store"] for r in cur["stores"] if r["store_id"] not in pmap], "gone_quiet": [r["store"] for r in prev["stores"] if r["store_id"] not in {x["store_id"] for x in cur["stores"]}]}
+
+
+async def scorecard_with_trend(month: Optional[str], now: datetime) -> dict:
+    start, end, ym, period = month_window(month, now)
+    pstart, pend, pym, pperiod = month_window(pym_of(ym), now)
+    cur = {"month": ym, "period": period, **(await scorecard_data(start, end))}
+    prev = {"month": pym, "period": pperiod, **(await scorecard_data(pstart, pend))}
+    return with_trend(cur, prev)
+
+
+def pym_of(ym: str) -> str:
+    y, m = int(ym[:4]), int(ym[5:7])
+    return f"{y - 1:04d}-12" if m == 1 else f"{y:04d}-{m - 1:02d}"
+
+
+def _arrow(t: Optional[dict], unit: str = "") -> str:
+    if not t:
+        return ""
+    if t["dir"] == "same":
+        return " (= last month)"
+    sym = "▲" if t["dir"] == "up" else "▼"
+    return f" ({sym} from {t['prev']:g}{unit})"
+
+
 def scorecard_text(r: dict, period: str, all_stores: bool = False, stores: Optional[list] = None) -> str:
     h = lambda v: f"{v:g} h" if v is not None else "—"  # noqa: E731
     p = lambda v: f"{v}%" if v is not None else "—"  # noqa: E731
-    lines = [f"📊 Helpdesk scorecard · {r['store']} · {period}",
-             f"Raised {r['raised']} ({r['emergency']} emergency) · resolved {r['resolved']} · avg {h(r['avg_res_h'])} · within SLA {p(r['within_sla_pct'])}",
-             f"Reopens {r['reopens']} · store confirmations {r['confirmed']} (timeouts {r['timeouts']}) · escalations {r['escalations']} · repeat-issue alerts {r['repeat_alerts']}",
+    tr = r.get("trend") or {}
+    lines = [f"📊 Helpdesk scorecard · {r['store']} · {period}" + (" · vs last month" if tr else ""),
+             f"Raised {r['raised']}{_arrow(tr.get('raised'))} ({r['emergency']} emergency) · resolved {r['resolved']}{_arrow(tr.get('resolved'))} · avg {h(r['avg_res_h'])}{_arrow(tr.get('avg_res_h'), ' h')} · within SLA {p(r['within_sla_pct'])}{_arrow(tr.get('within_sla_pct'), '%')}",
+             f"Reopens {r['reopens']}{_arrow(tr.get('reopens'))} · store confirmations {r['confirmed']} (timeouts {r['timeouts']}{_arrow(tr.get('timeouts'))}) · escalations {r['escalations']}{_arrow(tr.get('escalations'))} · repeat-issue alerts {r['repeat_alerts']}{_arrow(tr.get('repeat_alerts'))}",
              f"Open now: {r['open_now']}" + (f" ({r['sla_breached_now']} past SLA)" if r["sla_breached_now"] else "")]
+    good = [k for k, t in tr.items() if t and t.get("good") is True]
+    bad = [k for k, t in tr.items() if t and t.get("good") is False]
+    if tr:
+        nice = {"raised": "fewer tickets", "emergency": "fewer emergencies", "avg_res_h": "faster resolution", "within_sla_pct": "better SLA", "reopens": "fewer reopens", "timeouts": "fewer confirmation timeouts", "confirm_pct": "better confirmation rate", "escalations": "fewer escalations", "repeat_alerts": "fewer repeat issues", "open_now": "less backlog"}
+        worse = {"raised": "more tickets", "emergency": "more emergencies", "avg_res_h": "slower resolution", "within_sla_pct": "worse SLA", "reopens": "more reopens", "timeouts": "more confirmation timeouts", "confirm_pct": "weaker confirmation rate", "escalations": "more escalations", "repeat_alerts": "more repeat issues", "open_now": "bigger backlog"}
+        if good:
+            lines.append("Improved: " + ", ".join(nice[k] for k in good if k in nice))
+        if bad:
+            lines.append("Slipped: " + ", ".join(worse[k] for k in bad if k in worse))
     if all_stores and stores:
         lines.append("Per store:")
-        lines += [f"• {x['store']} — {x['raised']} raised · {x['resolved']} resolved · avg {h(x['avg_res_h'])} · SLA {p(x['within_sla_pct'])} · reopens {x['reopens']}" for x in stores[:10]]
+        lines += [f"• {x['store']} — {x['raised']} raised{_arrow((x.get('trend') or {}).get('raised'))} · {x['resolved']} resolved · avg {h(x['avg_res_h'])}{_arrow((x.get('trend') or {}).get('avg_res_h'), ' h')} · SLA {p(x['within_sla_pct'])}{_arrow((x.get('trend') or {}).get('within_sla_pct'), '%')} · reopens {x['reopens']}{_arrow((x.get('trend') or {}).get('reopens'))}" for x in stores[:10]]
     lines.append(f"Board: {_base_url()}/tickets/escalation-board")
     return "\n".join(lines)
 
@@ -455,7 +512,10 @@ def scorecard_excel(data: dict, rows: list, period: str) -> bytes:
     ws.title = "Stores"
     heads = ["Store", "Raised", "Emergency", "Resolved", "Avg resolution (h)", "Within SLA (%)", "Reopens", "Store confirmed", "Timeouts", "Confirm rate (%)", "Escalations", "Repeat-issue alerts", "Open now", "Open past SLA"]
     keys = ["store", "raised", "emergency", "resolved", "avg_res_h", "within_sla_pct", "reopens", "confirmed", "timeouts", "confirm_pct", "escalations", "repeat_alerts", "open_now", "sla_breached_now"]
-    ws.append([f"Helpdesk scorecard · {period} ({data['from']} – {data['to']})"])
+    prev_label = data.get("prev_period")
+    if prev_label:  # pt.329 — previous-month columns + Δ
+        heads += [f"Prev raised ({prev_label})", "Δ raised", "Prev resolved", "Δ resolved", "Prev avg (h)", "Δ avg (h)", "Prev within SLA (%)", "Δ SLA (pts)", "Prev reopens", "Δ reopens", "Prev escalations", "Δ escalations", "Prev repeat alerts", "Δ repeat alerts"]
+    ws.append([f"Helpdesk scorecard · {period} ({data['from']} – {data['to']})" + (f" · vs {prev_label}" if prev_label else "")])
     ws["A1"].font = Font(bold=True, size=12)
     ws.append(heads)
     for c in ws[2]:
@@ -463,7 +523,12 @@ def scorecard_excel(data: dict, rows: list, period: str) -> bytes:
         c.fill = PatternFill("solid", fgColor="7F1D1D")
         c.alignment = Alignment(vertical="center")
     for r in data["stores"] + [data["total"]]:
-        ws.append([r.get(k) if r.get(k) is not None else "—" for k in keys])
+        row = [r.get(k) if r.get(k) is not None else "—" for k in keys]
+        if prev_label:
+            pv, tr = r.get("prev") or {}, r.get("trend") or {}
+            for k in ("raised", "resolved", "avg_res_h", "within_sla_pct", "reopens", "escalations", "repeat_alerts"):
+                row += [pv.get(k) if pv.get(k) is not None else "—", (tr.get(k) or {}).get("delta") if tr.get(k) else "—"]
+        ws.append(row)
     for c in ws[ws.max_row]:
         c.font = Font(bold=True)
     for i, k in enumerate(heads, 1):
@@ -509,7 +574,7 @@ async def run_monthly_scorecards(force: bool = False, dry_run: bool = False, req
             return {"skipped": True, "reason": "not the scorecard day/hour"}
         if s.get("scorecard_last_month") == ym:
             return {"skipped": True, "reason": "already sent this month"}
-    data = await scorecard_data(start, end)
+    data = await scorecard_with_trend(ym, now)
     plans = []
     for r in data["stores"]:
         if r["store_id"] in ("—", "") or not (r["raised"] or r["resolved"] or r["open_now"] or r["reopens"]):
@@ -582,9 +647,7 @@ async def scorecard_view(request: Request, month: Optional[str] = None):
     if not actor or not await board_access(actor):
         from fastapi import HTTPException
         raise HTTPException(status_code=403, detail="The scorecard is for IT, directors and management")
-    now = _now()
-    start, end, ym, period = month_window((month or "").strip() or None, now)
-    return {"month": ym, "period": period, **(await scorecard_data(start, end))}
+    return await scorecard_with_trend((month or "").strip() or None, _now())
 
 
 @router.get("/scorecard/excel")
@@ -593,7 +656,7 @@ async def scorecard_excel_download(request: Request, month: Optional[str] = None
     await _gate(request)
     now = _now()
     start, end, ym, period = month_window((month or "").strip() or None, now)
-    data = await scorecard_data(start, end)
+    data = await scorecard_with_trend(ym, now)
     xlsx = scorecard_excel(data, await digest_rows(start, end), period)
     return Response(content=xlsx, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="helpdesk-scorecard-{ym}.xlsx"'})
 

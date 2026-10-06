@@ -482,6 +482,7 @@ class RequisitionIn(BaseModel):
     bill: Optional[BillIn] = None
     attachment_ids: Optional[List[str]] = None
     recurring: Optional[str] = None  # pt.285 — "monthly" marks a bill that repeats every month (one-tap repeat + reminder on the 1st)
+    new_joiner: Optional[dict] = None  # pt.329 — {employee_id?, name, designation, start_date?} when the request is a new-joiner kit
 
 
 class IssueIn(BaseModel):
@@ -908,10 +909,16 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
     if not cid:
         cid = catalog.suggest_category(" ".join([l["description"] for l in lines] + [body.justification or "", (bill or {}).get("description") or ""]), cats) or "other"
     cat = next((c for c in cats if c["category_id"] == cid), None) or {}
-    return {"request_type": rtype, "type_label": TYPE_LABELS[rtype], "category_id": cid, "category_name": cat.get("name") or "Other",
-            "category_owner_ids": [str(x) for x in (cat.get("owner_ids") or [])], "category_auto": not (body.category_id or "").strip(),
-            "for_department": (body.for_department or "").strip().upper(), "bill": bill, "lines": lines, "est_total": total,
-            "recurring": "monthly" if (body.recurring or "").lower() == "monthly" else None}
+    out = {"request_type": rtype, "type_label": TYPE_LABELS[rtype], "category_id": cid, "category_name": cat.get("name") or "Other",
+           "category_owner_ids": [str(x) for x in (cat.get("owner_ids") or [])], "category_auto": not (body.category_id or "").strip(),
+           "for_department": (body.for_department or "").strip().upper(), "bill": bill, "lines": lines, "est_total": total,
+           "recurring": "monthly" if (body.recurring or "").lower() == "monthly" else None}
+    if body.new_joiner is not None:  # pt.329 — new-joiner kit: who the kit is for (ID may not exist yet)
+        from routes.procurement_joiner import clean_joiner
+        out["new_joiner"] = await clean_joiner(body.new_joiner)
+        if out["new_joiner"]:
+            out["for_department"] = ""
+    return out
 
 
 def _first_stage(pr: dict, heads: dict) -> tuple:

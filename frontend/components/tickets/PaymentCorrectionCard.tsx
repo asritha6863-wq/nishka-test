@@ -1,0 +1,83 @@
+/** pt.329 — Payment-mode correction card on the ticket page: the structured details, who approves, the fixed owner,
+ *  and the owner's "Corrected in JewelStep" action (the only way this ticket resolves). */
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import Colors from '../../constants/Colors';
+import { api } from '../../services/api';
+import { notify } from '../assets/shared';
+import { uaeDate, uaeTime } from './ticks';
+const uaeDateTime = (iso?: string | null) => (iso ? `${uaeDate(iso)}, ${uaeTime(iso)}` : '');
+
+const AMBER = '#92400E';
+const OPEN = ['open', 'approved', 'assigned', 'in_progress', 'waiting_user', 'escalated'];
+
+export function PaymentCorrectionCard({ ticket, employeeId, isAdmin, onDone }: { ticket: any; employeeId: string; isAdmin?: boolean; onDone: () => void }) {
+  const d = ticket?.payment_correction;
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!d) return null;
+  const isOwner = ticket.assigned_to === employeeId;
+  const canComplete = (isOwner || isAdmin) && OPEN.includes(ticket.status) && !d.corrected;
+  const complete = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post(`/payment-corrections/${ticket.ticket_id}/complete`, { note: note.trim() });
+      notify('Corrected', r.data?.message || 'Marked as corrected — the store has been asked to confirm.');
+      setNote('');
+      onDone();
+    } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not record the correction'); }
+    finally { setBusy(false); }
+  };
+  const row = (k: string, v: any, tid: string) => (
+    <View style={styles.r} key={k}><Text style={styles.k}>{k}</Text><Text style={styles.v} testID={tid}>{v ?? '—'}</Text></View>
+  );
+  return (
+    <View style={[styles.card, d.late && { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' }]} testID="pm-card">
+      <View style={styles.head}>
+        <Ionicons name="card-outline" size={16} color={d.late ? '#B91C1C' : AMBER} />
+        <Text style={[styles.title, d.late && { color: '#B91C1C' }]}>Payment-mode correction · {d.tier_label}</Text>
+        {d.corrected ? <View style={[styles.badge, { backgroundColor: '#047857' }]} testID="pm-corrected-badge"><Text style={styles.badgeTxt}>CORRECTED</Text></View>
+          : d.late ? <View style={[styles.badge, { backgroundColor: '#B91C1C' }]} testID="pm-late-badge"><Text style={styles.badgeTxt}>LATE · FINANCE COPIED</Text></View> : null}
+      </View>
+      {row('Invoice / bill', `${d.invoice_no} · ${d.invoice_date_ddmm}`, 'pm-invoice')}
+      {row('Amount', `AED ${Number(d.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`, 'pm-amount-v')}
+      {row('Change', `${d.wrong_mode}  →  ${d.correct_mode}`, 'pm-change')}
+      {!!d.reason && row('Reason', d.reason, 'pm-reason-v')}
+      {row('Approval', `${d.approval_rule}${d.approved_at ? ` · approved ${uaeDateTime(d.approved_at)}` : ticket.status === 'pending_approval' ? ' · waiting' : ''}`, 'pm-approval')}
+      {row('Corrected by', d.owner?.name ? `${d.owner.name} only — cannot be reassigned` : 'IT', 'pm-owner')}
+      {d.corrected && row('Corrected in JewelStep', `${uaeDateTime(d.corrected.at)} by ${d.corrected.by_name}${d.corrected.note ? ` — ${d.corrected.note}` : ''}`, 'pm-corrected')}
+      {(d.finance_notified || []).length > 0 && <Text style={styles.fin} testID="pm-finance">Finance told: {(d.finance_notified || []).map((f: any) => f.event.replace('_', ' ')).join(', ')}</Text>}
+      {canComplete && (
+        <View style={styles.action} testID="pm-complete-panel">
+          <Text style={styles.actionTitle}>Done in JewelStep?</Text>
+          <Text style={styles.actionHint}>Record it here — the store head and Finance are told and the store confirms. Generic "Resolve" is disabled for this ticket.</Text>
+          <TextInput style={styles.input} value={note} onChangeText={setNote} placeholder="Note (optional) — e.g. corrected on bill 24518, day-end re-run" placeholderTextColor={Colors.textDisabled} testID="pm-complete-note" />
+          <TouchableOpacity style={styles.btn} onPress={complete} disabled={busy} testID="pm-complete-btn">
+            {busy ? <ActivityIndicator size="small" color="#fff" /> : <><Ionicons name="checkmark-done" size={16} color="#fff" /><Text style={styles.btnTxt}>Corrected in JewelStep — {d.wrong_mode} → {d.correct_mode}</Text></>}
+          </TouchableOpacity>
+        </View>
+      )}
+      {!canComplete && OPEN.includes(ticket.status) && !d.corrected && <Text style={styles.wait} testID="pm-waiting">Waiting for {d.owner?.name ? String(d.owner.name).split(' ')[0] : 'IT'} to correct it in JewelStep.</Text>}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: { borderWidth: 1, borderColor: '#FDE68A', backgroundColor: '#FFFBEB', borderRadius: 12, padding: 14, marginBottom: 14 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8, flexWrap: 'wrap' },
+  title: { fontSize: 14, fontWeight: '800', color: AMBER, flex: 1 },
+  badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+  badgeTxt: { color: '#fff', fontSize: 10, fontWeight: '800' },
+  r: { flexDirection: 'row', gap: 10, paddingVertical: 4 },
+  k: { width: 110, fontSize: 12, color: Colors.textSecondary, fontWeight: '600' },
+  v: { flex: 1, fontSize: 13, color: Colors.textPrimary, fontWeight: '600' },
+  fin: { fontSize: 11.5, color: Colors.textSecondary, fontStyle: 'italic', marginTop: 4 },
+  action: { marginTop: 12, padding: 12, borderRadius: 10, backgroundColor: '#fff', borderWidth: 1, borderColor: '#FDE68A' },
+  actionTitle: { fontSize: 13.5, fontWeight: '800', color: Colors.textPrimary },
+  actionHint: { fontSize: 11.5, color: Colors.textSecondary, lineHeight: 16, marginTop: 2, marginBottom: 10 },
+  input: { borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 9, fontSize: 13, color: Colors.textPrimary, marginBottom: 10 },
+  btn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#047857', borderRadius: 10, paddingVertical: 12 },
+  btnTxt: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  wait: { fontSize: 12, color: Colors.textSecondary, fontStyle: 'italic', marginTop: 8 },
+});

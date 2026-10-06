@@ -259,6 +259,19 @@ async function renderEngineSettings(users) {
     html += '<a class="btn btn-secondary" style="font-size:12px;padding:6px 12px;text-decoration:none" href="#" onclick="engScorecardExcel();return false;" data-testid="eng-score-excel">Download Excel</a>';
     if (!ro) html += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="if(confirm(\'Send the monthly scorecard to every store manager / director + the digest recipients now?\')) engScorecard(false)" data-testid="eng-score-send">Send scorecard now</button>';
     html += '<span style="font-size:10.5px;color:#94A3B8">'+(s.scorecard_last_month ? 'Last sent for '+_ebEsc(s.scorecard_last_month) : 'Not sent yet')+'</span>';
+    html += '</div>';
+    // pt.329 — payment-mode corrections (ITH017)
+    html += '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;align-items:flex-end;padding-top:12px;border-top:1px dashed #E2E8F0" data-testid="eng-pm-row">';
+    html += '<div style="font-size:12px;color:#334155;font-weight:600;flex-basis:100%">💳 JewelStep payment-mode corrections — Store Head approves same-day, a Director approves older / the Store Head\'s own; one fixed IT owner; Finance copied; weekly Excel register.</div>';
+    html += lbl('Fixed IT owner (employee id, blank = Level 1)', '<input id="eng-pm-owner" value="'+_ebEsc(s.pm_owner_id||'')+'" placeholder="019" style="width:110px;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" '+(ro?'disabled':'')+' data-testid="eng-pm-owner">');
+    html += lbl('Finance copied (ids, comma)', '<input id="eng-pm-finance" value="'+_ebEsc((s.pm_finance_ids||[]).join(', '))+'" style="width:140px;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" '+(ro?'disabled':'')+' data-testid="eng-pm-finance">');
+    html += lbl('Weekly register to (ids, comma)', '<input id="eng-pm-register-ids" value="'+_ebEsc((s.pm_register_ids||[]).join(', '))+'" style="width:140px;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" '+(ro?'disabled':'')+' data-testid="eng-pm-register-ids">');
+    html += '<label style="font-size:12px;color:#334155;font-weight:600;display:flex;align-items:center;gap:6px"><input type="checkbox" id="eng-pm-register-enabled" '+(s.pm_register_enabled!==false?'checked':'')+' '+(ro?'disabled':'')+' data-testid="eng-pm-register-enabled"> Weekly register on</label>';
+    html += lbl('Register day (0 = Mon … 6 = Sun)', num('eng-pm-register-day', s.pm_register_day ?? 0, 0, 6));
+    html += lbl('Register hour (UAE)', num('eng-pm-register-hour', s.pm_register_hour_uae ?? 9, 0, 23));
+    html += lbl('Payment modes (comma)', '<input id="eng-pm-modes" value="'+_ebEsc((s.pm_modes||[]).join(', '))+'" style="width:420px;max-width:100%;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" '+(ro?'disabled':'')+' data-testid="eng-pm-modes">');
+    html += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="engPmRegister(true)" data-testid="eng-pm-register-preview">Preview weekly register</button>';
+    html += '<span style="font-size:10.5px;color:#94A3B8">'+(s.pm_register_last ? 'Register last sent '+_ebEsc(s.pm_register_last) : 'Register not sent yet')+'</span>';
     html += '</div><div id="eng-job-out" style="font-size:12px;color:#334155;white-space:pre-wrap;margin-top:8px"></div>';
     html += '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed #E2E8F0"><strong style="font-size:12.5px;color:#334155">Quick replies for the IT assignee</strong><span style="font-size:11px;color:#64748B"> · one tap posts the comment, applies the action and tells the store</span>';
     html += '<div id="eng-qr-rows" style="display:flex;flex-direction:column;gap:6px;margin-top:8px">';
@@ -293,6 +306,9 @@ async function saveEngineSettings() {
     confirm_nudge_hours: parseFloat(v('eng-confirm-hours')), confirm_auto_close_days: parseInt(v('eng-confirm-close')),
     sla_alerts_enabled: document.getElementById('eng-sla-enabled').checked, sla_cc_hours: parseFloat(v('eng-sla-cc-hours')),
     scorecard_enabled: document.getElementById('eng-score-enabled').checked, scorecard_day: parseInt(v('eng-score-day')), scorecard_hour_uae: parseInt(v('eng-score-hour')),
+    pm_owner_id: v('eng-pm-owner').trim(), pm_finance_ids: v('eng-pm-finance').split(',').map(x => x.trim()).filter(Boolean), pm_register_ids: v('eng-pm-register-ids').split(',').map(x => x.trim()).filter(Boolean),
+    pm_register_enabled: document.getElementById('eng-pm-register-enabled').checked, pm_register_day: parseInt(v('eng-pm-register-day')), pm_register_hour_uae: parseInt(v('eng-pm-register-hour')),
+    pm_modes: v('eng-pm-modes').split(',').map(x => x.trim()).filter(Boolean),
     quick_replies: Array.from(document.querySelectorAll('#eng-qr-rows .eng-qr-row')).map(r => ({key: r.querySelector('.eng-qr-key').value || null, label: r.querySelector('.eng-qr-label').value, status: r.querySelector('.eng-qr-status').value})).filter(q => q.label.trim())
   };
   try {
@@ -336,6 +352,15 @@ async function engScorecard(dry) {
     txt += '\n\n' + (d.plans||[]).map(p => '— ' + p.store + ' → ' + ((p.to||[]).join(', ') || 'no manager/director on Branch Management') + '\n' + p.text).join('\n\n');
     if (!dry) txt += '\n\nDelivered: ' + (d.notified||[]).map(n => (n.name||n.employee_id) + ' (' + n.store + (n.whatsapp ? ' · WA ' + n.whatsapp : '') + ')').join(', ');
     out.textContent = txt;
+  } catch (e) { if (out) out.textContent = 'Failed: ' + e.message; }
+}
+async function engPmRegister(dry) {
+  const out = document.getElementById('eng-job-out'); if (out) out.textContent = 'Working…';
+  try {
+    const res = await fetch(API+'/payment-corrections/register/run-now', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({dry_run: !!dry})});
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
+    out.textContent = '[' + (dry ? 'Preview' : 'Sent') + ' · ' + d.period + ' → ' + (d.to||(d.email||{}).to||[]).join(', ') + ']\n' + d.summary + '\n' + (d.rows||[]).map(r => '• ' + r.ticket_id + ' · ' + r.store + ' · Inv ' + r.invoice_no + ' · AED ' + r.amount + ' · ' + r.wrong_mode + ' → ' + r.correct_mode + ' · ' + r.tier_label + ' · ' + r.status).join('\n');
   } catch (e) { if (out) out.textContent = 'Failed: ' + e.message; }
 }
 async function engScorecardExcel() {
@@ -531,10 +556,76 @@ async function renderEscalationBoard(c) {
       }
     } catch (e) { /* board still renders */ }
     html += '</div>';
+    // pt.329 — store scorecard (month vs previous month) + payment-mode corrections register
+    html += '<div class="card" id="eb-scorecard-card"><h3 style="color:var(--primary);margin-bottom:6px">Store scorecard · month on month</h3><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><input type="month" id="eb-score-month" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" data-testid="eb-score-month" onchange="ebScorecard()"><a class="btn btn-secondary" style="font-size:12px;padding:6px 12px;text-decoration:none" href="#" onclick="ebScorecardExcel();return false;" data-testid="eb-score-excel">Download Excel</a><span style="font-size:11.5px;color:#666">▲ ▼ vs the previous month · green = better, red = worse</span></div><div id="eb-scorecard"><p style="color:#888;font-size:13px">Loading…</p></div></div>';
+    html += '<div class="card" id="eb-pm-card"><h3 style="color:var(--primary);margin-bottom:6px">JewelStep payment-mode corrections · last 30 days</h3><div id="eb-pm"><p style="color:#888;font-size:13px">Loading…</p></div></div>';
     c.innerHTML = html;
+    ebScorecard(); ebPayments();
   } catch (e) {
     c.innerHTML = '<div class="card"><p style="color:#B91C1C" data-testid="eb-error">Escalation board: '+_ebEsc(e.message)+'</p></div>';
   }
+}
+function _ebDelta(t, unit) {
+  if (!t) return '';
+  const col = t.good === true ? '#047857' : t.good === false ? '#B91C1C' : '#6B7280';
+  const sym = t.dir === 'up' ? '▲' : t.dir === 'down' ? '▼' : '=';
+  return ' <span style="font-size:11px;font-weight:800;color:'+col+'">'+sym+(t.dir !== 'same' ? ' '+Math.abs(t.delta)+(unit||'') : '')+'</span>';
+}
+async function ebScorecard() {
+  const out = document.getElementById('eb-scorecard'); if (!out) return;
+  const month = (document.getElementById('eb-score-month')||{}).value || '';
+  try {
+    const res = await fetch(API+'/tickets/escalation/scorecard'+(month ? '?month='+encodeURIComponent(month) : ''));
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
+    const mi = document.getElementById('eb-score-month'); if (mi && !mi.value) mi.value = d.month;
+    const h = (v) => v == null ? '—' : v;
+    const cell = (r, k, unit, fmt) => '<td style="padding:6px 8px;white-space:nowrap">'+(fmt ? fmt(r[k]) : h(r[k]))+_ebDelta((r.trend||{})[k], unit)+'</td>';
+    const row = (r, bold) => '<tr style="'+(bold ? 'font-weight:800;background:#F9FAFB' : '')+'" data-testid="eb-score-row-'+r.store_id+'"><td style="padding:6px 8px">'+_ebEsc(r.store)+'</td>'+cell(r,'raised')+cell(r,'resolved')+cell(r,'avg_res_h',' h',(v)=>v==null?'—':v+' h')+cell(r,'within_sla_pct',' pts',(v)=>v==null?'—':v+'%')+cell(r,'reopens')+'<td style="padding:6px 8px">'+r.confirmed+'/'+(r.confirmed+r.timeouts)+_ebDelta((r.trend||{}).confirm_pct,' pts')+'</td>'+cell(r,'escalations')+cell(r,'repeat_alerts')+cell(r,'open_now')+'</tr>';
+    let html = '<p style="font-size:12.5px;color:#444;margin-bottom:8px" data-testid="eb-score-period"><b>'+_ebEsc(d.period)+'</b> ('+_ebEsc(d.from)+' – '+_ebEsc(d.to)+') vs '+_ebEsc(d.prev_period||'—')+'</p>';
+    if (!(d.stores||[]).length) html += '<p style="color:#888;font-size:13px" data-testid="eb-score-empty">No helpdesk activity in '+_ebEsc(d.period)+'.</p>';
+    html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px" data-testid="eb-score-table"><thead><tr style="text-align:left;color:#666;font-size:11.5px"><th style="padding:6px 8px">Store</th><th style="padding:6px 8px">Raised</th><th style="padding:6px 8px">Resolved</th><th style="padding:6px 8px">Avg</th><th style="padding:6px 8px">Within SLA</th><th style="padding:6px 8px">Reopens</th><th style="padding:6px 8px">Confirmed</th><th style="padding:6px 8px">Escalations</th><th style="padding:6px 8px">Repeat alerts</th><th style="padding:6px 8px">Open now</th></tr></thead><tbody>'+(d.stores||[]).map(r => row(r,false)).join('')+row(d.total,true)+'</tbody></table></div>';
+    if ((d.gone_quiet||[]).length) html += '<p style="font-size:11.5px;color:#888;margin-top:6px">No tickets this month (had some last month): '+_ebEsc(d.gone_quiet.join(', '))+'</p>';
+    out.innerHTML = html;
+  } catch (e) { out.innerHTML = '<p style="color:#B91C1C" data-testid="eb-score-error">'+_ebEsc(e.message)+'</p>'; }
+}
+async function ebScorecardExcel() {
+  const month = (document.getElementById('eb-score-month')||{}).value || '';
+  try {
+    const res = await fetch(API+'/tickets/escalation/scorecard/excel'+(month ? '?month='+encodeURIComponent(month) : ''));
+    if (!res.ok) throw new Error('HTTP '+res.status);
+    const blob = await res.blob(); const name = ((res.headers.get('content-disposition')||'').match(/filename="([^"]+)"/)||[])[1] || 'helpdesk-scorecard.xlsx';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  } catch (e) { alert('Excel download failed: '+e.message); }
+}
+async function ebPayments() {
+  const out = document.getElementById('eb-pm'); if (!out) return;
+  try {
+    const res = await fetch(API+'/payment-corrections?days=30');
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
+    let html = '<p style="font-size:12.5px;color:#444;margin-bottom:8px" data-testid="eb-pm-summary">'+d.total+' correction'+(d.total===1?'':'s')+' · AED '+Number(d.amount||0).toLocaleString(undefined,{minimumFractionDigits:2})+' · '+d.late+' late · '+d.corrected+' corrected · '+d.open+' open <span style="color:#888">· '+_ebEsc(d.register_rule||'')+(d.last_sent ? ' · last sent '+_ebEsc(d.last_sent) : '')+'</span> <a href="#" onclick="ebPaymentsExcel();return false;" style="margin-left:8px;font-weight:700" data-testid="eb-pm-excel">Download Excel</a>'+(currentUser && (currentUser.is_admin || currentUser.role === 'superadmin') ? ' · <a href="#" onclick="ebPmRegister(true);return false;" data-testid="eb-pm-register-preview">Preview weekly register</a>' : '')+'</p><div id="eb-pm-out" style="font-size:12px;color:#334155;white-space:pre-wrap;margin-bottom:8px"></div>';
+    if (!(d.rows||[]).length) html += '<p style="color:#888;font-size:13px" data-testid="eb-pm-empty">No payment-mode corrections in the last 30 days.</p>';
+    else html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px" data-testid="eb-pm-table"><thead><tr style="text-align:left;color:#666;font-size:11.5px"><th style="padding:6px 8px">Ticket</th><th style="padding:6px 8px">Store</th><th style="padding:6px 8px">Invoice</th><th style="padding:6px 8px">AED</th><th style="padding:6px 8px">Change</th><th style="padding:6px 8px">Tier</th><th style="padding:6px 8px">Approver</th><th style="padding:6px 8px">Corrected</th><th style="padding:6px 8px">Status</th></tr></thead><tbody>'+d.rows.map(r => '<tr data-testid="eb-pm-row-'+r.ticket_id+'"><td style="padding:6px 8px"><b>'+_ebEsc(r.ticket_id)+'</b><div style="font-size:11px;color:#666">'+_ebEsc(r.raised_ddmm)+' · '+_ebEsc(r.raised_by||'')+'</div></td><td style="padding:6px 8px">'+_ebEsc(r.store)+'</td><td style="padding:6px 8px">'+_ebEsc(r.invoice_no)+'<div style="font-size:11px;color:#666">'+_ebEsc(r.invoice_date_ddmm)+'</div></td><td style="padding:6px 8px;text-align:right">'+Number(r.amount||0).toLocaleString(undefined,{minimumFractionDigits:2})+'</td><td style="padding:6px 8px">'+_ebEsc(r.wrong_mode)+' → <b>'+_ebEsc(r.correct_mode)+'</b></td><td style="padding:6px 8px"><span style="font-size:10.5px;font-weight:800;padding:2px 6px;border-radius:6px;color:#fff;background:'+(r.tier==='late'?'#B91C1C':r.tier==='within_3'?'#B45309':'#047857')+'">'+_ebEsc(r.tier_label||r.tier)+'</span></td><td style="padding:6px 8px">'+_ebEsc(r.approver||'—')+(r.approved_ddmm ? '<div style="font-size:11px;color:#666">'+_ebEsc(r.approved_ddmm)+'</div>' : '<div style="font-size:11px;color:#B45309">waiting</div>')+'</td><td style="padding:6px 8px">'+(r.corrected_ddmm ? _ebEsc(r.corrected_ddmm) : '—')+'</td><td style="padding:6px 8px">'+_ebEsc(r.status)+'</td></tr>').join('')+'</tbody></table></div>';
+    out.innerHTML = html;
+  } catch (e) { out.innerHTML = '<p style="color:#B91C1C" data-testid="eb-pm-error">'+_ebEsc(e.message)+'</p>'; }
+}
+async function ebPaymentsExcel() {
+  try {
+    const res = await fetch(API+'/payment-corrections/excel?days=30');
+    if (!res.ok) throw new Error('HTTP '+res.status);
+    const blob = await res.blob(); const name = ((res.headers.get('content-disposition')||'').match(/filename="([^"]+)"/)||[])[1] || 'payment-mode-corrections.xlsx';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  } catch (e) { alert('Excel download failed: '+e.message); }
+}
+async function ebPmRegister(dry) {
+  const out = document.getElementById('eb-pm-out'); if (out) out.textContent = 'Working…';
+  try {
+    const res = await fetch(API+'/payment-corrections/register/run-now', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({dry_run: !!dry})});
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
+    if (out) out.textContent = '[' + (dry ? 'Preview' : 'Sent') + ' · ' + d.period + ' → ' + (d.to||(d.email||{}).to||[]).join(', ') + '] ' + d.summary + (d.email && !dry ? ' · e-mail ' + (d.email.success ? 'sent' : d.email.suppressed ? 'suppressed in preview' : 'not sent: '+(d.email.error||d.email.reason||'')) : '');
+  } catch (e) { if (out) out.textContent = 'Failed: ' + e.message; }
 }
 async function ebRun(job, dry) {
   const out = document.getElementById('eb-run-result'); if (out) out.textContent = 'Running…';

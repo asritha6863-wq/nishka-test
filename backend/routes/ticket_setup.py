@@ -121,8 +121,10 @@ async def build_checklist(kind: str, pr: dict, requester: Optional[dict]) -> lis
     rows = [(lbl, None) for lbl in (templates.get(kind) or DEFAULT_CHECKLIST["hardware"])]
     for it in match_items(pr, items):
         rows += [(lbl, it.get("name")) for lbl in extras["item_steps"].get(it["item_id"]) or []]
+    nj = pr.get("new_joiner") or {}
+    who = {"designation": nj.get("designation"), "role": ""} if nj.get("designation") else requester
     if not (pr.get("for_department") or ""):
-        for p in match_profiles(requester, extras["role_profiles"]):
+        for p in match_profiles(who, extras["role_profiles"]):
             rows += [(lbl, p.get("name")) for lbl in (p.get("steps") or [])]
     out, seen = [], set()
     for lbl, group in rows:
@@ -385,6 +387,7 @@ class RoleProfileIn(BaseModel):
     designations: List[str] = []
     roles: List[str] = []
     steps: List[str] = []
+    kit: List[dict] = []   # pt.329 — [{item_id, qty}] catalogue items a new joiner with this role gets
 
 
 class TemplatesIn(BaseModel):
@@ -436,10 +439,12 @@ async def get_templates(request: Request):
     # items that have steps but were deactivated / moved still show so the steps stay editable
     extra_items = await db.proc_items.find({"item_id": {"$in": [k for k in extras["item_steps"] if k not in known]}}, {"_id": 0, "item_id": 1, "code": 1, "name": 1}).to_list(100)
     designations = sorted({str(d).strip() for d in await db.users.distinct("designation", {"is_active": {"$ne": False}}) if d and str(d).strip()})
+    all_items = await db.proc_items.find({"is_active": {"$ne": False}}, {"_id": 0, "item_id": 1, "name": 1, "category": 1, "unit": 1, "default_price": 1}).sort([("category", 1), ("name", 1)]).to_list(500)
     roles = sorted({str(r) for r in await db.users.distinct("role", {"is_active": {"$ne": False}}) if r})
     return {"templates": await checklist_templates(), "defaults": DEFAULT_CHECKLIST, "custom": {k: bool((doc.get("setup_checklists") or {}).get(k)) for k in DEFAULT_CHECKLIST},
             "updated": doc.get("setup_checklists_updated"), "can_edit": can, "kind_labels": {"software": "User ID / software access", "hardware": "Device setup & hand-over", "mixed": "Device + software access"},
-            "item_steps": extras["item_steps"], "items": items + extra_items, "role_profiles": extras["role_profiles"], "designations": designations, "roles": roles, "max_items": MAX_ITEMS}
+            "item_steps": extras["item_steps"], "items": items + extra_items, "role_profiles": extras["role_profiles"], "designations": designations, "roles": roles, "max_items": MAX_ITEMS,
+            "all_items": all_items}
 
 
 @router.put("/setup/checklist-templates")
@@ -492,7 +497,23 @@ async def put_templates(body: TemplatesIn, request: Request):
             if name.lower() in seen:
                 raise HTTPException(status_code=400, detail=f"Duplicate profile name '{name}'")
             seen.add(name.lower())
-            profiles.append({"profile_id": (p.profile_id or "").strip() or uuid.uuid4().hex[:8], "name": name, "designations": desigs, "roles": roles, "steps": steps})
+            kit, kseen = [], set()
+            for k in (p.kit or [])[:15]:
+                iid = str((k or {}).get("item_id") or "").strip()
+                try:
+                    raw_q = (k or {}).get("qty")
+                    qty = 1.0 if raw_q is None or raw_q == "" else float(raw_q)
+                except (TypeError, ValueError):
+                    qty = 0
+                if not iid or iid in kseen:
+                    continue
+                if not (1 <= qty <= 50):
+                    raise HTTPException(status_code=400, detail=f"Profile '{name}': kit quantities must be 1–50")
+                if not await db.proc_items.find_one({"item_id": iid}, {"_id": 1}):
+                    raise HTTPException(status_code=400, detail=f"Profile '{name}': unknown catalogue item in the kit")
+                kseen.add(iid)
+                kit.append({"item_id": iid, "qty": qty})
+            profiles.append({"profile_id": (p.profile_id or "").strip() or uuid.uuid4().hex[:8], "name": name, "designations": desigs, "roles": roles, "steps": steps, "kit": kit})
         upd["setup_role_profiles"] = profiles
     await db.proc_settings.update_one({"key": "main"}, {"$set": {**upd, "setup_checklists_updated": {"at": _now().isoformat(), "by": str(actor.get("employee_id")), "name": actor.get("name") or ""}}}, upsert=True)
     return await get_templates(request)
@@ -510,5 +531,9 @@ async def preview_checklist(body: dict, request: Request):
     pr = {"lines": body.get("lines") or [], "for_department": body.get("for_department") or ""}
     eid = str(body.get("for_employee_id") or "")
     user = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "role": 1}) if eid else None
+    if not user and body.get("designation"):
+        user = {"employee_id": None, "name": body.get("name") or "new joiner", "designation": str(body["designation"]), "role": ""}
+    if body.get("new_joiner"):
+        pr["new_joiner"] = body["new_joiner"]
     items = await build_checklist(kind, pr, user)
     return {"kind": kind, "for": user, "items": [{"label": i["label"], "group": i.get("group")} for i in items], "total": len(items)}

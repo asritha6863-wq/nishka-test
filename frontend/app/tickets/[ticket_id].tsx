@@ -28,6 +28,7 @@ import { TicketAssetsCard } from '../../components/assets/TicketAssetsCard';
 import { SetupChecklist } from '../../components/tickets/SetupChecklist';
 import { SetupHandover } from '../../components/tickets/SetupHandover';
 import { TicketAlerts } from '../../components/tickets/TicketAlerts';
+import { PaymentCorrectionCard } from '../../components/tickets/PaymentCorrectionCard';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -123,6 +124,9 @@ interface Ticket {
   follow_ups?: { ticket_id: string; at?: string; by_name?: string }[];
   confirmation?: { waiting_hours?: number; remind_after_hours?: number; auto_close_ddmm?: string; nudges?: number } | null;
   sla?: { due: string; due_ddmm: string; breached: boolean; hours_over: number; alerted_at?: string | null; cc_at?: string | null; cc_name?: string | null } | null;
+  payment_correction?: any;
+  fixed_owner?: boolean;
+  pending_approval_by?: string | null;
   confirm_mode?: string;
   store_feedback?: string;
   store_rating?: number;
@@ -248,7 +252,10 @@ export default function TicketDetailPage() {
   };
 
   // Sub-module RBAC permissions
-  const canApprove = hasPermission('helpdesk_pending', 'approve');
+  const isAdminLike = ['superadmin', 'coo'].includes(user?.role || '') || !!user?.is_admin;
+  // pt.329 — payment-mode corrections: only the named approver (or admin / COO) approves; fixed owner; no generic resolve / assign
+  const isPm = !!ticket?.payment_correction;
+  const canApprove = isPm ? (ticket?.pending_approval_by === user?.employee_id || isAdminLike) : hasPermission('helpdesk_pending', 'approve');
   const canAssign = hasPermission('helpdesk_it_queue', 'assign');
   const canResolve = (ticket?.assigned_to === user?.employee_id || hasPermission('helpdesk_it_queue', 'assign')) && ticket?.created_by !== user?.employee_id;
   const canConfirm = ticket?.created_by === user?.employee_id || ['director', 'coo', 'superadmin'].includes(user?.role || '');
@@ -523,7 +530,7 @@ export default function TicketDetailPage() {
     }
     
     // Assign button for IT Manager when approved
-    if (ticket.status === 'approved' && canAssign) {
+    if (ticket.status === 'approved' && canAssign && !ticket.fixed_owner) {
       buttons.push(
         <TouchableOpacity
           key="assign"
@@ -558,7 +565,7 @@ export default function TicketDetailPage() {
     }
     
     // Resolve button for engineer working on ticket (pt.317 — setup tickets resolve through the sealed hand-over panel instead)
-    if (['in_progress', 'waiting_user', 'assigned', 'escalated'].includes(ticket.status) && canResolve && !ticket.setup_for_pr) {
+    if (['in_progress', 'waiting_user', 'assigned', 'escalated'].includes(ticket.status) && canResolve && !ticket.setup_for_pr && !isPm) {
       buttons.push(
         <TouchableOpacity
           key="resolve"
@@ -718,6 +725,9 @@ export default function TicketDetailPage() {
                 ))}
               </View>
             )}
+
+            {/* pt.329 — payment-mode correction details + the owner's "Corrected in JewelStep" action */}
+            {isPm && <PaymentCorrectionCard ticket={ticket} employeeId={user?.employee_id || ''} isAdmin={isAdminLike} onDone={loadTicket} />}
 
             {/* pt.326 — IT one-tap replies · store reopen / follow-up */}
             {isITSide && ['open', 'approved', 'assigned', 'in_progress', 'waiting_user', 'escalated'].includes(ticket.status) && <QuickReplies ticketId={ticket.ticket_id} onDone={loadTicket} />}

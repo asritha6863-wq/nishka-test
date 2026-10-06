@@ -44,7 +44,8 @@ DEFAULT_TICKET_CATEGORIES = {
             {"code": "ITH012", "name": "Email/Communication issue", "priority": "medium", "sla_hours": 24},
             {"code": "ITH013", "name": "Password reset/Account setup", "priority": "high", "sla_hours": 6},
             {"code": "ITH999", "name": "Other IT issue (specify)", "priority": "medium", "sla_hours": 24},
-            {"code": "ITH016", "name": "ERP / JewelStep data issue (stock mismatch, wrong entry)", "priority": "high", "sla_hours": 6}
+            {"code": "ITH016", "name": "ERP / JewelStep data issue (stock mismatch, wrong entry)", "priority": "high", "sla_hours": 6},
+            {"code": "ITH017", "name": "JewelStep payment-mode correction (wrong Cash / Card / Tabby…)", "priority": "high", "sla_hours": 6, "structured": "payment_mode"}
         ]
     },
     "operations": {
@@ -296,6 +297,7 @@ class TicketCreate(BaseModel):
     device_name: Optional[str] = None
     attachments: Optional[List[dict]] = []
     emergency: Optional[bool] = False   # pt.324 — managers/directors only: resolve within 1 day, faster escalation
+    payment_correction: Optional[dict] = None  # pt.329 — ITH017 structured form {invoice_no, invoice_date, amount, wrong_mode, correct_mode, reason}
 
 class TicketUpdate(BaseModel):
     title: Optional[str] = None
@@ -758,6 +760,23 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
                     pending_approval_by_name = hod.get("name", "")
                     needs_approval = True
     
+    # pt.329 — payment-mode corrections: structured form, approval ALWAYS required (Store Head same-day / Director otherwise), fixed IT owner
+    pm_details = None
+    if ticket.type_code == "ITH017":
+        from routes.ticket_payment import PaymentCorrectionIn, prepare, pm_title, pm_description
+        if not ticket.payment_correction:
+            raise HTTPException(status_code=400, detail="Payment-mode corrections need the invoice number, date, amount and the wrong → correct payment mode")
+        try:
+            pm_in = PaymentCorrectionIn(**ticket.payment_correction)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail=f"Payment-mode correction form is incomplete: {e}")
+        pm_details = await prepare(pm_in, creator, ticket.store_id)
+        needs_approval = True
+        pending_approval_by, pending_approval_by_name = pm_details["approver"]["employee_id"], pm_details["approver"]["name"]
+        if len((ticket.title or "").strip()) < 4:
+            ticket.title = pm_title(pm_details)
+        if len((ticket.description or "").strip()) < 4:
+            ticket.description = pm_description(pm_details, creator.get("name", created_by))
     if needs_approval:
         # Ticket needs approval before going to assignee
         initial_status = "pending_approval"
@@ -828,6 +847,8 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         "resolution_notes": None,
         "root_cause": None,
         "store_confirmed": False,
+        "payment_correction": pm_details,
+        "fixed_owner": bool(pm_details),
         "store_confirmed_at": None,
         "store_feedback": None,
         "store_rating": None,
@@ -850,6 +871,9 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
             await notify_assigned(ticket_doc, assigned_to)
         elif pending_approval_by:
             await notify_approver(ticket_doc, pending_approval_by)
+        if pm_details and pm_details.get("late"):  # pt.329 — late corrections reach Finance the moment they are raised
+            from routes.ticket_payment import notify_finance
+            await notify_finance(ticket_doc, "raised_late")
     except Exception as _ne:  # noqa: BLE001
         logging.warning("[tickets] assignment ping failed: %s", _ne)
     
@@ -1396,6 +1420,15 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
         assigned_to = routing["level_1"]["employee_id"]
         assigned_to_name = routing["level_1"].get("employee_name", "")
         new_status = "assigned"
+    # pt.329 — payment-mode corrections: only the named approver (or admin / COO) may approve; the fixed owner takes it
+    from routes.ticket_payment import is_pm, can_approve
+    pm = is_pm(ticket)
+    if pm:
+        if not await can_approve(ticket, approved_by):
+            raise HTTPException(status_code=403, detail=f"Only {ticket.get('pending_approval_by_name') or 'the named approver'} can approve this payment-mode correction")
+        owner = (ticket.get("payment_correction") or {}).get("owner") or {}
+        if owner.get("employee_id"):
+            assigned_to, assigned_to_name, new_status = owner["employee_id"], owner.get("name") or "", "assigned"
     
     update_fields = {
         "status": new_status,
@@ -1412,11 +1445,20 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
         update_fields["assigned_at"] = now
         update_fields["escalation_level"] = 1
         update_fields["escalation_history"] = [{"level": 1, "employee_id": assigned_to, "employee_name": assigned_to_name, "assigned_at": now.isoformat()}]
+    if pm:
+        update_fields["payment_correction.approved_at"] = now.isoformat()
+        update_fields["payment_correction.approved_by"] = approved_by
     
     await db.tickets.update_one(
         {"ticket_id": ticket_id},
         {"$set": update_fields}
     )
+    if pm and (ticket.get("payment_correction") or {}).get("tier") != "same_day":
+        try:
+            from routes.ticket_payment import notify_finance
+            await notify_finance({**ticket, **{k: v for k, v in update_fields.items() if "." not in k}}, "approved", by_name=update_fields["approved_by_name"])
+        except Exception as _fe:  # noqa: BLE001
+            logging.warning("[tickets] finance ping failed: %s", _fe)
     # pt.324 — the Level-1 assignee is pinged the moment the approval lands
     if assigned_to:
         try:
@@ -1496,6 +1538,8 @@ async def assign_ticket(ticket_id: str, assigned_to: str = "", assigned_by: str 
     
     if ticket["status"] not in ["approved", "assigned", "escalated"]:
         raise HTTPException(status_code=400, detail="Ticket cannot be assigned in current status")
+    if ticket.get("fixed_owner") and assigned_to != ticket.get("assigned_to"):  # pt.329
+        raise HTTPException(status_code=400, detail=f"Payment-mode corrections stay with {ticket.get('assigned_to_name') or 'the fixed IT owner'} — they cannot be reassigned")
     
     assignee = await db.users.find_one({"employee_id": assigned_to}, {"_id": 0})
     assigner = await db.users.find_one({"employee_id": assigned_by}, {"_id": 0})
@@ -1591,6 +1635,8 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
         if left:
             raise HTTPException(status_code=400, detail=f"{left} setup checklist item{'s are' if left != 1 else ' is'} still unticked — finish the setup first")
         raise HTTPException(status_code=400, detail="Setup tickets are closed with “Hand over & resolve” so the login details reach the requester sealed")
+    if ticket.get("payment_correction") and not (ticket["payment_correction"].get("corrected")):  # pt.329
+        raise HTTPException(status_code=400, detail="Record the fix with “Corrected in JewelStep” on the payment-mode correction card — that closes the ticket")
     
     engineer = await db.users.find_one({"employee_id": resolved_by}, {"_id": 0})
     now = datetime.now(timezone.utc)

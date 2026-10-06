@@ -6,6 +6,7 @@ import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 import { notify } from '../assets/shared';
 import { uaeDate } from './ticks';
+import { ItemStepsEditor, RoleProfilesEditor } from './SetupExtrasEditor';
 
 type Kind = 'software' | 'hardware' | 'mixed';
 const KINDS: Kind[] = ['software', 'hardware', 'mixed'];
@@ -89,17 +90,37 @@ export function SetupChecklistTemplates({ compact }: { compact?: boolean }) {
   );
 }
 
+type Section = 'kinds' | 'items' | 'profiles';
+const SECTIONS: { key: Section; label: string; icon: any }[] = [{ key: 'kinds', label: 'Kind lists', icon: 'list-outline' }, { key: 'items', label: 'Item steps', icon: 'laptop-outline' }, { key: 'profiles', label: 'Role profiles & kits', icon: 'people-outline' }];
+
+/** pt.329 — the modal now carries three sections: kind lists · per-item steps · role access profiles (+ new-joiner kits). */
 export function SetupChecklistTemplatesModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const [section, setSection] = useState<Section>('kinds');
+  const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState('');
+  const load = async () => { try { const r = await api.get('/tickets/setup/checklist-templates'); setData(r.data); setErr(''); } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not load'); } };
+  useEffect(() => { if (visible) load(); }, [visible]);
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.overlay}>
         <View style={styles.sheet} testID="templates-modal">
           <View style={styles.sheetHead}>
-            <Ionicons name="list-outline" size={18} color={TEAL} />
-            <Text style={styles.sheetTitle}>Default setup checklists</Text>
+            <Ionicons name="construct-outline" size={18} color={TEAL} />
+            <Text style={styles.sheetTitle}>IT setup templates</Text>
             <TouchableOpacity onPress={onClose} testID="templates-close"><Ionicons name="close" size={24} color={Colors.textPrimary} /></TouchableOpacity>
           </View>
-          <ScrollView contentContainerStyle={{ padding: 14 }} keyboardShouldPersistTaps="handled"><SetupChecklistTemplates /></ScrollView>
+          <View style={[styles.tabs, { paddingHorizontal: 14, paddingTop: 10 }]}>
+            {SECTIONS.map((s) => (
+              <TouchableOpacity key={s.key} style={[styles.tab, section === s.key && styles.tabOn]} onPress={() => setSection(s.key)} testID={`templates-section-${s.key}`}>
+                <Ionicons name={s.icon} size={13} color={section === s.key ? '#fff' : Colors.textSecondary} />
+                <Text style={[styles.tabTxt, section === s.key && styles.tabTxtOn]}>{s.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 14 }} keyboardShouldPersistTaps="handled">
+            {section === 'kinds' && <SetupChecklistTemplates />}
+            {section !== 'kinds' && (err ? <Text style={styles.err}>{err}</Text> : !data ? <ActivityIndicator color={TEAL} style={{ marginVertical: 12 }} /> : section === 'items' ? <ItemStepsEditor data={data} reload={load} /> : <RoleProfilesEditor data={data} reload={load} />)}
+          </ScrollView>
         </View>
       </View>
     </Modal>

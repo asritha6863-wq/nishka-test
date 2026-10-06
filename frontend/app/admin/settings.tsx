@@ -19,7 +19,7 @@ import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 
 import { BackButton } from '../../components/BackButton';
-import { SetupChecklistTemplates } from '../../components/tickets/SetupChecklistTemplates';
+import { SetupChecklistTemplates, SetupChecklistTemplatesModal } from '../../components/tickets/SetupChecklistTemplates';
 
 const ROLE_LABELS: Record<string, { title: string; self: string; reviewer_1: string; reviewer_2: string }> = {
   employee: { title: 'Employee', self: 'Self Assessment', reviewer_1: 'Manager Review', reviewer_2: 'Director Review' },
@@ -33,6 +33,7 @@ export default function AdminSettings() {
   const [branches, setBranches] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [setupExtrasOpen, setSetupExtrasOpen] = useState(false); // pt.329
   const [showBranchModal, setShowBranchModal] = useState(false);
   const [showDeptModal, setShowDeptModal] = useState(false);
   const [branchForm, setBranchForm] = useState({ branch_id: '', name: '', location: '' });
@@ -664,6 +665,11 @@ export default function AdminSettings() {
             <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>IT Setup Checklists</Text>
           </View>
           <SetupChecklistTemplates />
+          <TouchableOpacity style={{ marginTop: 10, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: '#0F766E' }} onPress={() => setSetupExtrasOpen(true)} testID="setup-extras-open">
+            <Ionicons name="people-outline" size={15} color="#fff" />
+            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12.5 }}>Item steps · role profiles · new-joiner kits</Text>
+          </TouchableOpacity>
+          <SetupChecklistTemplatesModal visible={setupExtrasOpen} onClose={() => setSetupExtrasOpen(false)} />
         </View>
 
         {/* Danger Zone */}

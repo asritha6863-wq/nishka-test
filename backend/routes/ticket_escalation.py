@@ -35,7 +35,10 @@ DEFAULT_ENGINE = {"nudge_hours": 4, "work_start": 9, "work_end": 21, "esc_start"
                   "confirm_nudge_hours": 24, "confirm_auto_close_days": 3,
                   # pt.328
                   "sla_alerts_enabled": True, "sla_cc_hours": 24,
-                  "scorecard_enabled": True, "scorecard_day": 1, "scorecard_hour_uae": 9}
+                  "scorecard_enabled": True, "scorecard_day": 1, "scorecard_hour_uae": 9,
+                  # pt.329 — payment-mode corrections
+                  "pm_owner_id": None, "pm_finance_ids": ["107"], "pm_register_enabled": True, "pm_register_day": 0, "pm_register_hour_uae": 9, "pm_register_ids": ["107", "007"],
+                  "pm_modes": ["Cash", "Card", "Tabby", "Tamara", "Bank transfer", "Cheque", "Old gold exchange", "Gift voucher / credit note", "Other"]}
 QUICK_REPLY_STATUSES = {"in_progress": "Mark In Progress", "waiting_user": "Waiting on store", "resolve": "Resolve (store confirms)", "none": "Comment only"}
 DEFAULT_EMERGENCY_DAYS = {"level_2_days": 1, "level_3_days": 2}
 EMERGENCY_HOURS = 24
@@ -107,6 +110,7 @@ async def engine_settings() -> dict:
     out["updated_at"], out["updated_by"], out["digest_last_week"], out["digest_last_sent_at"] = doc.get("updated_at"), doc.get("updated_by"), doc.get("digest_last_week"), doc.get("digest_last_sent_at")
     out["daily_plan_last_date"] = doc.get("daily_plan_last_date")
     out["scorecard_last_month"], out["scorecard_last_sent_at"] = doc.get("scorecard_last_month"), doc.get("scorecard_last_sent_at")
+    out["pm_register_last"] = doc.get("pm_register_last")
     return out
 
 
@@ -472,7 +476,8 @@ async def _loop():
     await asyncio.sleep(180)
     while True:
         from routes.ticket_jobs import run_confirmation_nudges, run_daily_plans, run_monthly_scorecards, run_sla_checks
-        for job in (run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards):
+        from routes.ticket_payment import run_pm_register
+        for job in (run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register):
             try:
                 res = await job()
                 hits = {k: res[k] for k in ("escalated", "nudged", "sent", "auto_closed", "breached", "copied") if res.get(k)}
@@ -522,6 +527,7 @@ async def escalation_status(request: Request):
             "trend_rule": f"{int(s['trend_threshold'])}+ reopens/follow-ups of the same issue type at one store within {int(s['trend_window_days'])} days → Level 2 + Level 3 told once per window",
             "confirm_rule": f"store confirmation reminder after {s['confirm_nudge_hours']:g} h (requester + store manager, daily) · auto-close after {int(s['confirm_auto_close_days'])} days",
             "sla_rule": f"non-emergency ticket past its SLA → assignee WhatsApp + in-app, requester in-app; still open {s['sla_cc_hours']:g} h later → Level 2 copied" + ("" if s.get("sla_alerts_enabled", True) else " (disabled)"),
+            "pm_rule": f"payment-mode corrections (ITH017): Store Head approves same-day, Director approves older / Store Head's own; owner {s.get('pm_owner_id') or 'IT Level 1'}; Finance {', '.join(s.get('pm_finance_ids') or ['107'])} copied; weekly register day {int(s.get('pm_register_day', 0))} {int(s.get('pm_register_hour_uae', 9)):02d}:00 UAE → {', '.join(s.get('pm_register_ids') or ['107', '007'])}" + ("" if s.get("pm_register_enabled", True) else " (register disabled)"),
             "scorecard_rule": f"monthly store scorecard on day {int(s['scorecard_day'])} at {int(s['scorecard_hour_uae']):02d}:00 UAE → store manager + director per store (WhatsApp + in-app); all-stores version to {', '.join(s['digest_recipient_ids'])} + Excel e-mail to {', '.join(s.get('digest_email_ids') or []) or 'nobody'}" + ("" if s.get("scorecard_enabled", True) else " (disabled)") + (f" · last sent {s['scorecard_last_month']}" if s.get("scorecard_last_month") else ""),
             "rules": rules, "pending": [r for r in preview["results"] if r["action"] == "would_escalate"], "open_checked": preview["checked"],
             "pending_nudges": [r for r in nudges["results"] if r["action"] == "would_nudge"], "emergency_checked": nudges["checked"], "recent": recent}
@@ -558,6 +564,13 @@ class EngineSettingsIn(BaseModel):
     scorecard_enabled: Optional[bool] = None
     scorecard_day: Optional[int] = None
     scorecard_hour_uae: Optional[int] = None
+    pm_owner_id: Optional[str] = None
+    pm_finance_ids: Optional[List[str]] = None
+    pm_register_ids: Optional[List[str]] = None
+    pm_register_enabled: Optional[bool] = None
+    pm_register_day: Optional[int] = None
+    pm_register_hour_uae: Optional[int] = None
+    pm_modes: Optional[List[str]] = None
 
 
 async def _recipient_names(ids: list) -> list:
@@ -593,11 +606,11 @@ async def put_engine_settings(body: EngineSettingsIn, request: Request):
         new["confirm_nudge_hours"] = float(body.confirm_nudge_hours)
     if body.sla_cc_hours is not None:
         new["sla_cc_hours"] = float(body.sla_cc_hours)
-    for k in ("work_start", "work_end", "esc_start", "esc_end", "digest_hour_uae", "reopen_days", "daily_plan_hour_uae", "trend_threshold", "trend_window_days", "confirm_auto_close_days", "scorecard_day", "scorecard_hour_uae"):
+    for k in ("work_start", "work_end", "esc_start", "esc_end", "digest_hour_uae", "reopen_days", "daily_plan_hour_uae", "trend_threshold", "trend_window_days", "confirm_auto_close_days", "scorecard_day", "scorecard_hour_uae", "pm_register_day", "pm_register_hour_uae"):
         v = getattr(body, k)
         if v is not None:
             new[k] = int(v)
-    for k in ("digest_enabled", "daily_plan_enabled", "sla_alerts_enabled", "scorecard_enabled"):
+    for k in ("digest_enabled", "daily_plan_enabled", "sla_alerts_enabled", "scorecard_enabled", "pm_register_enabled"):
         v = getattr(body, k)
         if v is not None:
             new[k] = bool(v)
@@ -606,7 +619,22 @@ async def put_engine_settings(body: EngineSettingsIn, request: Request):
         if not days:
             raise HTTPException(status_code=400, detail="Pick at least one day for the daily plan")
         new["daily_plan_days"] = days
-    for fld in ("digest_recipient_ids", "digest_email_ids"):
+    if body.pm_owner_id is not None:
+        oid = body.pm_owner_id.strip()
+        if oid and not await db.users.find_one({"employee_id": oid, "is_active": {"$ne": False}}, {"_id": 1}):
+            raise HTTPException(status_code=400, detail=f"Unknown or inactive employee id: {oid}")
+        new["pm_owner_id"] = oid or None
+    if body.pm_modes is not None:
+        modes, seen = [], set()
+        for m in body.pm_modes:
+            m = str(m).strip()[:40]
+            if m and m.lower() not in seen:
+                seen.add(m.lower())
+                modes.append(m)
+        if len(modes) < 2:
+            raise HTTPException(status_code=400, detail="Keep at least two payment modes")
+        new["pm_modes"] = modes
+    for fld in ("digest_recipient_ids", "digest_email_ids", "pm_finance_ids", "pm_register_ids"):
         val = getattr(body, fld)
         if val is not None:
             ids = [str(x).strip() for x in val if str(x).strip()]
@@ -649,6 +677,8 @@ async def put_engine_settings(body: EngineSettingsIn, request: Request):
         raise HTTPException(status_code=400, detail="SLA breach: Level 2 copy must be 1–168 h after the breach")
     if not (1 <= new["scorecard_day"] <= 28) or not (0 <= new["scorecard_hour_uae"] <= 23):
         raise HTTPException(status_code=400, detail="Monthly scorecard: day 1–28, hour 0–23")
+    if not (0 <= new["pm_register_day"] <= 6) or not (0 <= new["pm_register_hour_uae"] <= 23):
+        raise HTTPException(status_code=400, detail="Payment-corrections register: day 0 (Mon) – 6 (Sun), hour 0–23")
     now = _now().isoformat()
     await db[SETTINGS_COL].update_one({"key": "main"}, {"$set": {**new, "updated_at": now, "updated_by": str(actor.get("employee_id") or "")}, "$setOnInsert": {"key": "main"}}, upsert=True)
     return await get_engine_settings(request)

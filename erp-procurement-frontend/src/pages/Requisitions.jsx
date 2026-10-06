@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus, Search, X, Boxes } from 'lucide-react';
+import { Plus, Search, X, Boxes, UserPlus } from 'lucide-react';
 import { get } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Tabs, Input, useAsync, Empty } from '../ui';
@@ -38,7 +38,7 @@ export default function Requisitions() {
   return (
     <>
       <PageHeader eyebrow="Purchase requisitions" title="Requisitions" sub="Raise, track and approve purchase requests from every store."
-        actions={<div className="flex flex-wrap gap-2 justify-end">{(me?.po_categories || []).map((c) => <button key={c.category_id} className="btn-ghost" onClick={() => nav(`/requisitions/new?reorder=${c.category_id}`)} data-testid={`reorder-${c.category_id}`}><Boxes size={16} /> Reorder {c.name.split(' (')[0]}</button>)}<button className="btn-primary" onClick={() => nav('/requisitions/new')} data-testid="new-pr-btn"><Plus size={16} /> New requisition</button></div>} />
+        actions={<div className="flex flex-wrap gap-2 justify-end">{(me?.po_categories || []).map((c) => <button key={c.category_id} className="btn-ghost" onClick={() => nav(`/requisitions/new?reorder=${c.category_id}`)} data-testid={`reorder-${c.category_id}`}><Boxes size={16} /> Reorder {c.name.split(' (')[0]}</button>)}<button className="btn-ghost" onClick={() => nav('/requisitions/new?joiner=1')} data-testid="joiner-btn"><UserPlus size={16} /> New joiner kit</button><button className="btn-primary" onClick={() => nav('/requisitions/new')} data-testid="new-pr-btn"><Plus size={16} /> New requisition</button></div>} />
       <div className="flex flex-wrap items-center gap-3 mb-2">
         <Tabs tabs={TABS.map((t) => ({ ...t, count: counts[t.value] }))} value={tab} onChange={(v) => setSp(keep({ tab: v, ...(mine ? { mine: '1' } : {}) }))} testId="pr-tabs" />
         <label className="flex items-center gap-2 text-[12.5px] font-semibold text-ink/60 mb-4"><input type="checkbox" checked={mine} onChange={(e) => setSp(keep({ tab, ...(e.target.checked ? { mine: '1' } : {}) }))} data-testid="pr-mine-toggle" /> Only mine</label>
