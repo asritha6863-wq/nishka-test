@@ -95,6 +95,10 @@ export function EscalationBoardCard() {
           <Text style={styles.moreTxt}>Open full board{data.tickets.length > rows.length ? ` · ${data.tickets.length - rows.length} more` : ''}</Text>
           <Ionicons name="chevron-forward" size={14} color={Colors.primary} />
         </TouchableOpacity>
+        <TouchableOpacity style={styles.more} onPress={() => router.push('/tickets/pm-register')} testID="esc-board-pm-register-link">
+          <Text style={styles.moreTxt}>Payment-mode corrections register</Text>
+          <Ionicons name="chevron-forward" size={14} color={Colors.primary} />
+        </TouchableOpacity>
       </View>
     </View>
   );

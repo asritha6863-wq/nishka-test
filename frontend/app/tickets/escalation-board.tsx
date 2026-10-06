@@ -35,6 +35,7 @@ export default function EscalationBoardScreen() {
           <Text style={styles.h1}>Escalation board</Text>
           <Text style={styles.h2} numberOfLines={2}>{data?.rule || 'Emergency and escalated helpdesk tickets'}</Text>
         </View>
+        <TouchableOpacity onPress={() => router.push('/tickets/pm-register')} style={styles.pmBtn} testID="esc-board-pm-register"><Ionicons name="card-outline" size={15} color="#fff" /><Text style={styles.pmBtnTxt}>PM register</Text></TouchableOpacity>
       </View>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}>
         {loading && !data ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} /> : error ? (
@@ -78,6 +79,8 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#FAF7F7' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#F1E8E8' },
   back: { padding: 6 },
+  pmBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#7F1D1D', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8 },
+  pmBtnTxt: { color: '#fff', fontWeight: '800', fontSize: 12 },
   h1: { fontSize: 18, fontWeight: '800', color: Colors.text },
   h2: { fontSize: 11.5, color: Colors.textSecondary, marginTop: 2 },
   tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },

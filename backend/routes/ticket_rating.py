@@ -1,0 +1,160 @@
+"""pt.330 — Ticket satisfaction: one-tap 1–5 rating when the store confirms the fix (WhatsApp star links + app), late rating on closed
+tickets within `rating_days`, low ratings (≤ low_rating_max) copied to the category's Level 2 + the resolver. Averages feed the scorecard."""
+import logging
+import uuid
+from datetime import timedelta
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+from database import db
+from routes.ticket_escalation import LOG, _ddmm, _dt, _now, _ping, _summary, engine_settings, ticket_link
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/tickets", tags=["Tickets"])
+RATEABLE = ("pending_confirmation", "resolved", "closed")
+STARS = {1: "★☆☆☆☆ Poor", 2: "★★☆☆☆ Below par", 3: "★★★☆☆ OK", 4: "★★★★☆ Good", 5: "★★★★★ Excellent"}
+
+
+class RateIn(BaseModel):
+    rating: int
+    comment: Optional[str] = ""
+
+
+def _valid(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 1 <= int(v) <= 5
+
+
+def rating_links(ticket_id: str) -> str:
+    base = ticket_link(ticket_id)
+    return "\n".join(f"{STARS[n]} → {base}?rate={n}" for n in range(1, 6))
+
+
+def rating_window(ticket: dict, s: dict) -> dict:
+    anchor = _dt(ticket.get("closed_at")) or _dt(ticket.get("resolved_at"))
+    days = int(s.get("rating_days") or 14)
+    until = anchor + timedelta(days=days) if anchor else None
+    return {"days": days, "until": until.isoformat() if until else None, "until_ddmm": _ddmm(until) if until else "", "open": bool(until and _now() < until)}
+
+
+async def can_rate(ticket: dict, eid: str) -> bool:
+    """The requester, or the store's manager / director (Branch Management)."""
+    if not eid:
+        return False
+    if eid == str(ticket.get("created_by") or ""):
+        return True
+    b = await db.branches.find_one({"branch_id": str(ticket.get("store_id") or "").upper()}, {"_id": 0, "manager_id": 1, "director_id": 1}) or {}
+    return eid in (str(b.get("manager_id") or ""), str(b.get("director_id") or ""))
+
+
+async def rating_state(ticket: dict, eid: str) -> dict:
+    """Attached to GET /tickets/{id}: current stars + what the viewer may do (confirm_and_rate · rate · change · nothing)."""
+    s = await engine_settings()
+    win = rating_window(ticket, s)
+    value = ticket.get("store_rating")
+    rated = _valid(value)
+    prompt = None
+    if ticket.get("status") in RATEABLE and await can_rate(ticket, eid):
+        if ticket.get("status") in ("pending_confirmation", "resolved"):
+            prompt = None if ticket.get("setup_for_pr") else "confirm_and_rate"
+        elif win["open"]:
+            prompt = "change" if rated else "rate"
+    return {"value": int(value) if rated else None, "comment": ticket.get("store_feedback") or "", "at": _dt(ticket.get("rated_at")).isoformat() if _dt(ticket.get("rated_at")) else None,
+            "at_ddmm": _ddmm(ticket.get("rated_at")), "by_name": ticket.get("rated_by_name") or "", "can_rate": bool(prompt), "prompt": prompt, "window": win,
+            "low": bool(rated and int(value) <= int(s.get("low_rating_max") or 2)), "low_alert": ticket.get("low_rating_alert"), "labels": STARS}
+
+
+async def after_rated(ticket: dict, rating: int, comment: str, by: str, by_name: str, tell_resolver: bool) -> dict:
+    """Shared by confirm-with-stars and /rate: stamps rated_at/by, copies Level 2 (+ resolver) on a low rating, else tells the resolver."""
+    tid = ticket["ticket_id"]
+    now = _now()
+    s = await engine_settings()
+    low = rating <= int(s.get("low_rating_max") or 2)
+    upd = {"store_rating": int(rating), "rated_at": now, "rated_by": by, "rated_by_name": by_name, "updated_at": now}
+    if comment:
+        upd["store_feedback"] = comment
+    await db.tickets.update_one({"ticket_id": tid}, {"$set": upd})
+    out = {"rating": int(rating), "low": low, "notified": []}
+    resolver = str(ticket.get("resolved_by") or ticket.get("assigned_to") or "")
+    quote = f": “{comment[:160]}”" if comment else ""
+    if low:
+        routing = await db.ticket_routing_settings.find_one({"category": ticket.get("category")}, {"_id": 0}) or {}
+        l2 = str((routing.get("level_2") or {}).get("employee_id") or "")
+        lead = f"{by_name} rated the fix on {tid} {rating}/5{quote}. Owner: {ticket.get('assigned_to_name') or '—'} · {ticket.get('title') or ''}"
+        wa = f"⭐ Low rating {rating}/5 · {_summary(ticket)} | {lead} | Open: {ticket_link(tid)}"
+        for eid in dict.fromkeys([l2, resolver]):
+            if eid and eid != by:
+                out["notified"].append(await _ping(eid, f"⭐ Low rating {rating}/5 · {tid}", lead, wa, "ticket_low_rating", tid, whatsapp=(eid == l2)))
+        await db.tickets.update_one({"ticket_id": tid}, {"$set": {"low_rating_alert": {"at": now.isoformat(), "rating": int(rating), "to": [r["name"] or r["employee_id"] for r in out["notified"]]}}})
+        await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": tid, "action": "low_rating_alert", "performed_by": by, "performed_by_name": by_name,
+                                             "details": f"Low rating {rating}/5 — {', '.join(r['name'] or r['employee_id'] for r in out['notified']) or 'nobody'} told", "created_at": now})
+        await db[LOG].insert_one({"log_id": str(uuid.uuid4()), "kind": "low_rating", "ticket_id": tid, "store": ticket.get("store_name") or ticket.get("store_id"), "rating": int(rating), "at": now.isoformat(), "by": by, "notified": out["notified"]})
+    elif tell_resolver and resolver and resolver != by:
+        out["notified"].append(await _ping(resolver, f"⭐ Rated {rating}/5 · {tid}", f"{by_name} rated your fix {rating}/5{quote}", "", "ticket_rated", tid, whatsapp=False))
+    return out
+
+
+async def prompt_rating(ticket: dict) -> Optional[dict]:
+    """Store confirmed without stars → in-app nudge to the requester (one tap on the ticket page)."""
+    eid = str(ticket.get("created_by") or "")
+    if not eid:
+        return None
+    win = rating_window(ticket, await engine_settings())
+    return await _ping(eid, f"⭐ Rate the fix · {ticket['ticket_id']}", f"How was the fix on {ticket.get('title') or ticket['ticket_id']}? Tap a star on the ticket — open until {win['until_ddmm'] or 'the window closes'}.", "", "ticket_rate_prompt", ticket["ticket_id"], whatsapp=False)
+
+
+async def notify_fix_ready(ticket: dict) -> dict:
+    """IT marked it fixed → requester WhatsApp with one-tap confirm & rate links (the in-app note is written by resolve_ticket)."""
+    from routes.procurement_alerts import _contacts
+    from routes.whatsapp_service import send_whatsapp_text
+    tid, eid = ticket["ticket_id"], str(ticket.get("created_by") or "")
+    people = await _contacts({"employee_id": eid}) if eid else []
+    row = {"employee_id": eid, "name": people[0]["name"] if people else "", "whatsapp": "no mobile"}
+    if not people or not people[0].get("mobile"):
+        return row
+    notes = str(ticket.get("resolution_notes") or "").strip()
+    text = (f"✅ Fixed? · {_summary(ticket)} | {ticket.get('assigned_to_name') or 'IT'} marked it as fixed" + (f": {notes[:140]}" if notes else "") +
+            f" | Tap ONE star to confirm & rate — that closes the ticket:\n{rating_links(tid)}\nNot fixed? Open the ticket and tap “No, still broken”: {ticket_link(tid)}")
+    try:
+        r = await send_whatsapp_text(people[0]["mobile"], text, context={"module": "routes.ticket_rating", "kind": "ticket_fix_ready", "ticket_id": tid, "employee_id": eid})
+    except Exception as e:  # noqa: BLE001
+        r = {"success": False, "error": str(e)}
+    row["whatsapp"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
+    return row
+
+
+@router.post("/{ticket_id}/rate")
+async def rate_ticket(ticket_id: str, body: RateIn, request: Request):
+    """One tap: on a ticket waiting for the store it confirms AND rates (closes it); on a closed ticket it sets / changes the stars within the window."""
+    from helpers.session_auth import current_actor
+    actor = dict(current_actor(request) or {})
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    if not _valid(body.rating):
+        raise HTTPException(status_code=400, detail="Rating must be 1–5 stars")
+    t = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
+    if not t:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    eid, name = str(actor.get("employee_id") or ""), actor.get("name") or str(actor.get("employee_id") or "")
+    if not await can_rate(t, eid):
+        raise HTTPException(status_code=403, detail="Only the requester or the store's manager / director can rate this fix")
+    comment = (body.comment or "").strip()[:500]
+    rating = int(body.rating)
+    if t.get("status") in ("pending_confirmation", "resolved"):
+        if t.get("setup_for_pr"):
+            raise HTTPException(status_code=400, detail="Setup tickets are confirmed from the hand-over card")
+        from routes.tickets import confirm_ticket
+        await confirm_ticket(ticket_id, confirmed_by=eid, feedback=comment, rating=rating)
+        fresh = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0, "low_rating_alert": 1, "store_rating": 1})
+        return {"success": True, "closed": True, "rating": rating, "low": bool(fresh.get("low_rating_alert")), "message": f"Thanks — confirmed and rated {rating}/5. Ticket closed."}
+    if t.get("status") != "closed":
+        raise HTTPException(status_code=400, detail="This ticket is not ready to be rated yet")
+    win = rating_window(t, await engine_settings())
+    if not win["open"]:
+        raise HTTPException(status_code=400, detail=f"The rating window closed on {win['until_ddmm'] or '—'}")
+    prev = t.get("store_rating")
+    res = await after_rated(t, rating, comment, eid, name, tell_resolver=True)
+    await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "rated", "old_value": str(prev) if _valid(prev) else None, "new_value": str(rating), "performed_by": eid, "performed_by_name": name,
+                                         "details": (f"Rating changed {int(prev)}/5 → {rating}/5" if _valid(prev) else f"Rated {rating}/5") + (f" — {comment[:120]}" if comment else ""), "created_at": _now()})
+    return {"success": True, "closed": False, "rating": rating, "low": res["low"], "message": (f"Rating updated to {rating}/5." if _valid(prev) else f"Thanks — rated {rating}/5.")}

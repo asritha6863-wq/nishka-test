@@ -6,7 +6,7 @@ import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 
 type Trend = { prev: number | null; delta: number; dir: 'up' | 'down' | 'same'; good: boolean | null } | null;
-type Row = { store_id: string; store: string; raised: number; emergency: number; resolved: number; avg_res_h: number | null; within_sla_pct: number | null; reopens: number; confirmed: number; timeouts: number; escalations: number; repeat_alerts: number; open_now: number; sla_breached_now: number; trend?: Record<string, Trend> };
+type Row = { store_id: string; store: string; raised: number; emergency: number; resolved: number; avg_res_h: number | null; within_sla_pct: number | null; reopens: number; confirmed: number; timeouts: number; escalations: number; repeat_alerts: number; open_now: number; sla_breached_now: number; avg_rating: number | null; rated: number; low_ratings: number; trend?: Record<string, Trend> };
 
 const GOOD = '#34D399', BAD = '#F87171', SAME = '#9CA3AF';
 const shiftMonth = (ym: string, d: number) => { const [y, m] = ym.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1 + d, 1)); return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}`; };
@@ -20,6 +20,7 @@ export function Delta({ t, unit = '', testID }: { t?: Trend; unit?: string; test
 
 const fmtH = (v: number | null) => (v == null ? '—' : `${v} h`);
 const fmtP = (v: number | null) => (v == null ? '—' : `${v}%`);
+const fmtR = (v: number | null, n: number) => (v == null ? '—' : `★ ${v}${n ? ` (${n})` : ''}`);
 
 function Metric({ label, value, t, unit, testID, light }: { label: string; value: string | number; t?: Trend; unit?: string; testID: string; light?: boolean }) {
   return (
@@ -71,6 +72,7 @@ export function ScorecardPanel({ initialMonth }: { initialMonth?: string }) {
               <Metric label="escalations" value={total.escalations} t={total.trend?.escalations} light testID="scorecard-total-esc" />
               <Metric label="repeat alerts" value={total.repeat_alerts} t={total.trend?.repeat_alerts} light testID="scorecard-total-repeat" />
               <Metric label="open now" value={total.open_now} t={total.trend?.open_now} light testID="scorecard-total-open" />
+              <Metric label="store rating" value={fmtR(total.avg_rating, total.rated)} t={total.trend?.avg_rating} light testID="scorecard-total-rating" />
             </View>
           </View>
           {stores.length === 0 ? <Text style={styles.hint} testID="scorecard-empty">No helpdesk activity in {data.period}.</Text> : stores.map((r) => (
@@ -83,6 +85,7 @@ export function ScorecardPanel({ initialMonth }: { initialMonth?: string }) {
                 <Metric label="SLA" value={fmtP(r.within_sla_pct)} t={r.trend?.within_sla_pct} unit=" pts" testID={`scorecard-${r.store_id}-sla`} />
                 <Metric label="reopens" value={r.reopens} t={r.trend?.reopens} testID={`scorecard-${r.store_id}-reopens`} />
                 <Metric label="confirmed" value={`${r.confirmed}/${r.confirmed + r.timeouts}`} t={r.trend?.confirm_pct} unit=" pts" testID={`scorecard-${r.store_id}-confirm`} />
+                <Metric label={r.low_ratings ? `rating · ${r.low_ratings} low` : 'rating'} value={fmtR(r.avg_rating, r.rated)} t={r.trend?.avg_rating} testID={`scorecard-${r.store_id}-rating`} />
               </View>
             </View>
           ))}

@@ -183,6 +183,8 @@ from routes import ticket_jobs  # pt.327 — digest Excel e-mail · daily plan �
 app.include_router(ticket_jobs.router)
 from routes import ticket_payment  # pt.329 — JewelStep payment-mode correction tickets + weekly register
 app.include_router(ticket_payment.router)
+from routes import ticket_rating  # pt.330 — one-tap store rating (confirm & rate) · low-rating copy to Level 2
+app.include_router(ticket_rating.router)
 from routes import procurement_joiner  # pt.329 — New Joiner Kit
 app.include_router(procurement_joiner.router)
 app.include_router(whatsapp_delivery.router)

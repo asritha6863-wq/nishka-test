@@ -39,7 +39,7 @@ async def digest_rows(start: datetime, end: datetime) -> list:
                      "Resolution hours": _h(t.get("created_at"), t.get("resolved_at")), "Within 1 day": ("Yes" if (_h(t.get("created_at"), t.get("resolved_at")) or 99) <= 24 else "No") if t.get("resolved_at") else "",
                      "Escalation level": int(t.get("escalation_level") or 1), "Escalations": sum(1 for h in (t.get("escalation_history") or []) if (h.get("level") or 1) > 1),
                      "Reply nudges": len(t.get("reply_nudges") or []), "Reopens": int(t.get("reopen_count") or 0), "Follow-ups": len(t.get("follow_ups") or []), "Follow-up of": t.get("follow_up_of") or "",
-                     "Store confirmed": "Timeout" if t.get("confirm_mode") == "timeout" else ("Yes" if t.get("store_confirmed") else ""), "Rating": t.get("store_rating") or ""})
+                     "Store confirmed": "Timeout" if t.get("confirm_mode") == "timeout" else ("Yes" if t.get("store_confirmed") else ""), "Rating": t.get("store_rating") or "", "Rating comment": (t.get("store_feedback") or "")[:200]})
     return rows
 
 
@@ -373,16 +373,20 @@ def _pct(n: int, d: int) -> Optional[int]:
 
 
 async def scorecard_data(start: datetime, end: datetime) -> dict:
-    """Per store + company totals for the window: raised, resolved, avg hours, within-SLA %, reopens, confirmations, timeouts, repeat alerts, emergencies, escalations, open now."""
-    q = {"$or": [{"created_at": {"$gte": start, "$lt": end}}, {"resolved_at": {"$gte": start, "$lt": end}}, {"store_confirmed_at": {"$gte": start, "$lt": end}},
+    """Per store + company totals for the window: raised, resolved, avg hours, within-SLA %, reopens, confirmations, timeouts, repeat alerts, emergencies, escalations, open now, store rating (pt.330)."""
+    q = {"$or": [{"created_at": {"$gte": start, "$lt": end}}, {"resolved_at": {"$gte": start, "$lt": end}}, {"store_confirmed_at": {"$gte": start, "$lt": end}}, {"rated_at": {"$gte": start, "$lt": end}},
                  {"reopen_history.at": {"$gte": start.isoformat(), "$lt": end.isoformat()}}, {"escalated_at": {"$gte": start, "$lt": end}}, {"status": {"$in": OPEN_FOR_ESCALATION}}]}
     in_win = lambda v: (lambda d: bool(d and start <= d < end))(_dt(v))  # noqa: E731
+    low_max = int((await engine_settings()).get("low_rating_max") or 2)
     stores: dict = {}
+
+    def blank(sid, name):
+        return {"store_id": sid, "store": name, "raised": 0, "emergency": 0, "resolved": 0, "res_hours": [], "within_sla": 0, "sla_judged": 0,
+                "reopens": 0, "confirmed": 0, "timeouts": 0, "escalations": 0, "open_now": 0, "sla_breached_now": 0, "repeat_alerts": 0, "ratings": [], "low_ratings": 0}
 
     def row(t):
         sid = str(t.get("store_id") or "").upper() or "—"
-        return stores.setdefault(sid, {"store_id": sid, "store": t.get("store_name") or sid, "raised": 0, "emergency": 0, "resolved": 0, "res_hours": [], "within_sla": 0, "sla_judged": 0,
-                                        "reopens": 0, "confirmed": 0, "timeouts": 0, "escalations": 0, "open_now": 0, "sla_breached_now": 0, "repeat_alerts": 0})
+        return stores.setdefault(sid, blank(sid, t.get("store_name") or sid))
     async for t in db.tickets.find(q, {"_id": 0, "attachments": 0, "setup_checklist": 0, "description": 0, "comments": 0}):
         r = row(t)
         if in_win(t.get("created_at")):
@@ -405,6 +409,11 @@ async def scorecard_data(start: datetime, end: datetime) -> dict:
                 r["timeouts"] += 1
             else:
                 r["confirmed"] += 1
+        rv = t.get("store_rating")
+        if isinstance(rv, (int, float)) and not isinstance(rv, bool) and 1 <= rv <= 5 and in_win(t.get("rated_at") or t.get("store_confirmed_at")):
+            r["ratings"].append(float(rv))
+            if rv <= low_max:
+                r["low_ratings"] += 1
         r["escalations"] += sum(1 for hh in (t.get("escalation_history") or []) if (hh.get("level") or 1) > 1 and in_win(hh.get("escalated_at")))
         if t.get("status") in OPEN_FOR_ESCALATION:
             r["open_now"] += 1
@@ -413,28 +422,27 @@ async def scorecard_data(start: datetime, end: datetime) -> dict:
                 r["sla_breached_now"] += 1
     async for a in db[TREND_COL].find({"sent_at": {"$gte": start, "$lt": end}}, {"_id": 0, "store_id": 1}):
         sid = str(a.get("store_id") or "").upper()
-        if sid in stores:
-            stores[sid]["repeat_alerts"] += 1
-        elif sid:
-            stores.setdefault(sid, {"store_id": sid, "store": sid, "raised": 0, "emergency": 0, "resolved": 0, "res_hours": [], "within_sla": 0, "sla_judged": 0, "reopens": 0, "confirmed": 0, "timeouts": 0, "escalations": 0, "open_now": 0, "sla_breached_now": 0, "repeat_alerts": 1})
+        if sid:
+            stores.setdefault(sid, blank(sid, sid))["repeat_alerts"] += 1
     avg = lambda xs: round(sum(xs) / len(xs), 1) if xs else None  # noqa: E731
 
     def fin(r):
-        hrs = r.pop("res_hours")
-        return {**r, "avg_res_h": avg(hrs), "within_sla_pct": _pct(r["within_sla"], r["sla_judged"]), "confirm_pct": _pct(r["confirmed"], r["confirmed"] + r["timeouts"])}
+        hrs, rt = r.pop("res_hours"), r.pop("ratings")
+        return {**r, "avg_res_h": avg(hrs), "within_sla_pct": _pct(r["within_sla"], r["sla_judged"]), "confirm_pct": _pct(r["confirmed"], r["confirmed"] + r["timeouts"]), "avg_rating": avg(rt), "rated": len(rt)}
     rows = sorted((fin(r) for r in stores.values()), key=lambda r: (-r["raised"], r["store"]))
     tot = {"store_id": "ALL", "store": "All stores", "raised": sum(r["raised"] for r in rows), "emergency": sum(r["emergency"] for r in rows), "resolved": sum(r["resolved"] for r in rows),
            "within_sla": sum(r["within_sla"] for r in rows), "sla_judged": sum(r["sla_judged"] for r in rows), "reopens": sum(r["reopens"] for r in rows), "confirmed": sum(r["confirmed"] for r in rows),
            "timeouts": sum(r["timeouts"] for r in rows), "escalations": sum(r["escalations"] for r in rows), "open_now": sum(r["open_now"] for r in rows), "sla_breached_now": sum(r["sla_breached_now"] for r in rows),
-           "repeat_alerts": sum(r["repeat_alerts"] for r in rows)}
+           "repeat_alerts": sum(r["repeat_alerts"] for r in rows), "rated": sum(r["rated"] for r in rows), "low_ratings": sum(r["low_ratings"] for r in rows)}
     tot["avg_res_h"] = round(sum(r["avg_res_h"] * r["resolved"] for r in rows if r["avg_res_h"] is not None) / max(1, sum(r["resolved"] for r in rows if r["avg_res_h"] is not None)), 1) if any(r["avg_res_h"] is not None for r in rows) else None
+    tot["avg_rating"] = round(sum(r["avg_rating"] * r["rated"] for r in rows if r["avg_rating"] is not None) / max(1, tot["rated"]), 1) if tot["rated"] else None
     tot["within_sla_pct"], tot["confirm_pct"] = _pct(tot["within_sla"], tot["sla_judged"]), _pct(tot["confirmed"], tot["confirmed"] + tot["timeouts"])
     return {"from": (start + UAE).strftime("%d/%m/%Y"), "to": (end + UAE - timedelta(seconds=1)).strftime("%d/%m/%Y"), "stores": rows, "total": tot}
 
 
 # pt.329 — month-on-month trend. "lower is better" metrics flip the good/bad colouring.
-TREND_METRICS = ["raised", "emergency", "resolved", "avg_res_h", "within_sla_pct", "reopens", "confirmed", "timeouts", "confirm_pct", "escalations", "repeat_alerts", "open_now"]
-LOWER_IS_BETTER = {"raised", "emergency", "avg_res_h", "reopens", "timeouts", "escalations", "repeat_alerts", "open_now"}
+TREND_METRICS = ["raised", "emergency", "resolved", "avg_res_h", "within_sla_pct", "reopens", "confirmed", "timeouts", "confirm_pct", "escalations", "repeat_alerts", "open_now", "avg_rating", "low_ratings", "rated"]
+LOWER_IS_BETTER = {"raised", "emergency", "avg_res_h", "reopens", "timeouts", "escalations", "repeat_alerts", "open_now", "low_ratings"}
 
 
 def _delta(cur, prev, key: str) -> Optional[dict]:
@@ -486,12 +494,13 @@ def scorecard_text(r: dict, period: str, all_stores: bool = False, stores: Optio
     lines = [f"📊 Helpdesk scorecard · {r['store']} · {period}" + (" · vs last month" if tr else ""),
              f"Raised {r['raised']}{_arrow(tr.get('raised'))} ({r['emergency']} emergency) · resolved {r['resolved']}{_arrow(tr.get('resolved'))} · avg {h(r['avg_res_h'])}{_arrow(tr.get('avg_res_h'), ' h')} · within SLA {p(r['within_sla_pct'])}{_arrow(tr.get('within_sla_pct'), '%')}",
              f"Reopens {r['reopens']}{_arrow(tr.get('reopens'))} · store confirmations {r['confirmed']} (timeouts {r['timeouts']}{_arrow(tr.get('timeouts'))}) · escalations {r['escalations']}{_arrow(tr.get('escalations'))} · repeat-issue alerts {r['repeat_alerts']}{_arrow(tr.get('repeat_alerts'))}",
-             f"Open now: {r['open_now']}" + (f" ({r['sla_breached_now']} past SLA)" if r["sla_breached_now"] else "")]
+             f"Open now: {r['open_now']}" + (f" ({r['sla_breached_now']} past SLA)" if r["sla_breached_now"] else ""),
+             f"Store rating ★ {r['avg_rating'] if r.get('avg_rating') is not None else '—'}{_arrow(tr.get('avg_rating'))} ({r.get('rated', 0)} rated" + (f", {r['low_ratings']} low{_arrow(tr.get('low_ratings'))}" if r.get("low_ratings") else "") + ")"]
     good = [k for k, t in tr.items() if t and t.get("good") is True]
     bad = [k for k, t in tr.items() if t and t.get("good") is False]
     if tr:
-        nice = {"raised": "fewer tickets", "emergency": "fewer emergencies", "avg_res_h": "faster resolution", "within_sla_pct": "better SLA", "reopens": "fewer reopens", "timeouts": "fewer confirmation timeouts", "confirm_pct": "better confirmation rate", "escalations": "fewer escalations", "repeat_alerts": "fewer repeat issues", "open_now": "less backlog"}
-        worse = {"raised": "more tickets", "emergency": "more emergencies", "avg_res_h": "slower resolution", "within_sla_pct": "worse SLA", "reopens": "more reopens", "timeouts": "more confirmation timeouts", "confirm_pct": "weaker confirmation rate", "escalations": "more escalations", "repeat_alerts": "more repeat issues", "open_now": "bigger backlog"}
+        nice = {"raised": "fewer tickets", "emergency": "fewer emergencies", "avg_res_h": "faster resolution", "within_sla_pct": "better SLA", "reopens": "fewer reopens", "timeouts": "fewer confirmation timeouts", "confirm_pct": "better confirmation rate", "escalations": "fewer escalations", "repeat_alerts": "fewer repeat issues", "open_now": "less backlog", "avg_rating": "better store rating", "low_ratings": "fewer low ratings"}
+        worse = {"raised": "more tickets", "emergency": "more emergencies", "avg_res_h": "slower resolution", "within_sla_pct": "worse SLA", "reopens": "more reopens", "timeouts": "more confirmation timeouts", "confirm_pct": "weaker confirmation rate", "escalations": "more escalations", "repeat_alerts": "more repeat issues", "open_now": "bigger backlog", "avg_rating": "lower store rating", "low_ratings": "more low ratings"}
         if good:
             lines.append("Improved: " + ", ".join(nice[k] for k in good if k in nice))
         if bad:
@@ -510,11 +519,11 @@ def scorecard_excel(data: dict, rows: list, period: str) -> bytes:
     wb = Workbook()
     ws = wb.active
     ws.title = "Stores"
-    heads = ["Store", "Raised", "Emergency", "Resolved", "Avg resolution (h)", "Within SLA (%)", "Reopens", "Store confirmed", "Timeouts", "Confirm rate (%)", "Escalations", "Repeat-issue alerts", "Open now", "Open past SLA"]
-    keys = ["store", "raised", "emergency", "resolved", "avg_res_h", "within_sla_pct", "reopens", "confirmed", "timeouts", "confirm_pct", "escalations", "repeat_alerts", "open_now", "sla_breached_now"]
+    heads = ["Store", "Raised", "Emergency", "Resolved", "Avg resolution (h)", "Within SLA (%)", "Reopens", "Store confirmed", "Timeouts", "Confirm rate (%)", "Escalations", "Repeat-issue alerts", "Open now", "Open past SLA", "Avg rating (★)", "Rated", "Low ratings"]
+    keys = ["store", "raised", "emergency", "resolved", "avg_res_h", "within_sla_pct", "reopens", "confirmed", "timeouts", "confirm_pct", "escalations", "repeat_alerts", "open_now", "sla_breached_now", "avg_rating", "rated", "low_ratings"]
     prev_label = data.get("prev_period")
     if prev_label:  # pt.329 — previous-month columns + Δ
-        heads += [f"Prev raised ({prev_label})", "Δ raised", "Prev resolved", "Δ resolved", "Prev avg (h)", "Δ avg (h)", "Prev within SLA (%)", "Δ SLA (pts)", "Prev reopens", "Δ reopens", "Prev escalations", "Δ escalations", "Prev repeat alerts", "Δ repeat alerts"]
+        heads += [f"Prev raised ({prev_label})", "Δ raised", "Prev resolved", "Δ resolved", "Prev avg (h)", "Δ avg (h)", "Prev within SLA (%)", "Δ SLA (pts)", "Prev reopens", "Δ reopens", "Prev escalations", "Δ escalations", "Prev repeat alerts", "Δ repeat alerts", "Prev avg rating", "Δ rating"]
     ws.append([f"Helpdesk scorecard · {period} ({data['from']} – {data['to']})" + (f" · vs {prev_label}" if prev_label else "")])
     ws["A1"].font = Font(bold=True, size=12)
     ws.append(heads)
@@ -526,7 +535,7 @@ def scorecard_excel(data: dict, rows: list, period: str) -> bytes:
         row = [r.get(k) if r.get(k) is not None else "—" for k in keys]
         if prev_label:
             pv, tr = r.get("prev") or {}, r.get("trend") or {}
-            for k in ("raised", "resolved", "avg_res_h", "within_sla_pct", "reopens", "escalations", "repeat_alerts"):
+            for k in ("raised", "resolved", "avg_res_h", "within_sla_pct", "reopens", "escalations", "repeat_alerts", "avg_rating"):
                 row += [pv.get(k) if pv.get(k) is not None else "—", (tr.get(k) or {}).get("delta") if tr.get(k) else "—"]
         ws.append(row)
     for c in ws[ws.max_row]:

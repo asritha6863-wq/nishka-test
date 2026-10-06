@@ -29,6 +29,7 @@ import { SetupChecklist } from '../../components/tickets/SetupChecklist';
 import { SetupHandover } from '../../components/tickets/SetupHandover';
 import { TicketAlerts } from '../../components/tickets/TicketAlerts';
 import { PaymentCorrectionCard } from '../../components/tickets/PaymentCorrectionCard';
+import { RatingStrip } from '../../components/tickets/RatingStrip';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -172,7 +173,7 @@ interface Activity {
 
 export default function TicketDetailPage() {
   const router = useRouter();
-  const { ticket_id } = useLocalSearchParams<{ ticket_id: string }>();
+  const { ticket_id, rate: rateParam } = useLocalSearchParams<{ ticket_id: string; rate?: string }>();
   const { user, isLoading: authLoading, hasPermission } = useAuthStore();
   
   const [loading, setLoading] = useState(true);
@@ -198,7 +199,7 @@ export default function TicketDetailPage() {
   const [rejectReason, setRejectReason] = useState('');
   const [rejectionReason, setRejectionReason] = useState('');
   const [feedback, setFeedback] = useState('');
-  const [rating, setRating] = useState(5);
+  const [rating, setRating] = useState(0);
   const [engineers, setEngineers] = useState<any[]>([]);
   const [selectedEngineer, setSelectedEngineer] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
@@ -407,11 +408,11 @@ export default function TicketDetailPage() {
   const handleConfirm = async () => {
     setActionLoading(true);
     try {
-      await api.post(`/tickets/${ticket_id}/confirm?confirmed_by=${user!.employee_id}&feedback=${encodeURIComponent(feedback)}&rating=${rating}`);
+      await api.post(`/tickets/${ticket_id}/confirm?confirmed_by=${user!.employee_id}&feedback=${encodeURIComponent(feedback)}${rating ? `&rating=${rating}` : ''}`);
       Alert.alert('Success', 'Resolution confirmed. Ticket closed.');
       setShowConfirmModal(false);
       setFeedback('');
-      setRating(5);
+      setRating(0);
       loadTicket();
     } catch (error: any) {
       Alert.alert('Error', error.response?.data?.detail || 'Failed to confirm resolution');
@@ -510,6 +511,7 @@ export default function TicketDetailPage() {
           onPress={handleApprove}
           disabled={actionLoading}
           data-testid="approve-ticket-btn"
+          testID="approve-ticket-btn"
         >
           <Ionicons name="checkmark-circle" size={20} color="#fff" />
           <Text style={styles.actionButtonText}>Approve</Text>
@@ -522,6 +524,7 @@ export default function TicketDetailPage() {
           onPress={() => setShowRejectModal(true)}
           disabled={actionLoading}
           data-testid="reject-ticket-btn"
+          testID="reject-ticket-btn"
         >
           <Ionicons name="close-circle" size={20} color="#fff" />
           <Text style={styles.actionButtonText}>Reject</Text>
@@ -541,6 +544,7 @@ export default function TicketDetailPage() {
           }}
           disabled={actionLoading}
           data-testid="assign-ticket-btn"
+          testID="assign-ticket-btn"
         >
           <Ionicons name="person-add" size={20} color="#fff" />
           <Text style={styles.actionButtonText}>Assign</Text>
@@ -557,6 +561,7 @@ export default function TicketDetailPage() {
           onPress={handleStart}
           disabled={actionLoading}
           data-testid="start-ticket-btn"
+          testID="start-ticket-btn"
         >
           <Ionicons name="play-circle" size={20} color="#fff" />
           <Text style={styles.actionButtonText}>Start Work</Text>
@@ -573,6 +578,7 @@ export default function TicketDetailPage() {
           onPress={() => setShowResolveModal(true)}
           disabled={actionLoading}
           data-testid="resolve-ticket-btn"
+          testID="resolve-ticket-btn"
         >
           <Ionicons name="checkmark-done" size={20} color="#fff" />
           <Text style={styles.actionButtonText}>Resolve</Text>
@@ -606,6 +612,7 @@ export default function TicketDetailPage() {
           onPress={() => setShowConfirmModal(true)}
           disabled={actionLoading}
           data-testid="confirm-ticket-btn"
+          testID="confirm-ticket-btn"
         >
           <Ionicons name="thumbs-up" size={20} color="#fff" />
           <Text style={styles.actionButtonText}>Confirm Resolution</Text>
@@ -728,6 +735,9 @@ export default function TicketDetailPage() {
 
             {/* pt.329 — payment-mode correction details + the owner's "Corrected in JewelStep" action */}
             {isPm && <PaymentCorrectionCard ticket={ticket} employeeId={user?.employee_id || ''} isAdmin={isAdminLike} onDone={loadTicket} />}
+
+            {/* pt.330 — one-tap confirm & rate / late rating / stars shown on closed tickets */}
+            <RatingStrip ticketId={ticket.ticket_id} state={(ticket as any).rating} autoRate={rateParam} onDone={loadTicket} />
 
             {/* pt.326 — IT one-tap replies · store reopen / follow-up */}
             {isITSide && ['open', 'approved', 'assigned', 'in_progress', 'waiting_user', 'escalated'].includes(ticket.status) && <QuickReplies ticketId={ticket.ticket_id} onDone={loadTicket} />}
@@ -933,7 +943,7 @@ export default function TicketDetailPage() {
             )}
 
             {/* Feedback Section (if closed with feedback) */}
-            {ticket.status === 'closed' && ticket.store_feedback && (
+            {ticket.status === 'closed' && ticket.store_feedback && !(ticket as any).rating?.value && (
               <View style={styles.section}>
                 <Text style={styles.sectionTitle}>Store Feedback</Text>
                 <View style={styles.feedbackCard}>
@@ -1308,10 +1318,10 @@ export default function TicketDetailPage() {
                 <Ionicons name="close" size={24} color={Colors.textPrimary} />
               </TouchableOpacity>
             </View>
-            <Text style={styles.modalLabel}>Rate the resolution</Text>
-            <View style={styles.ratingContainer}>
+            <Text style={styles.modalLabel}>Rate the fix (optional — or tap a star on the ticket later)</Text>
+            <View style={styles.ratingContainer} testID="confirm-rating-stars">
               {[1, 2, 3, 4, 5].map((star) => (
-                <TouchableOpacity key={star} onPress={() => setRating(star)}>
+                <TouchableOpacity key={star} onPress={() => setRating(star === rating ? 0 : star)} testID={`confirm-rate-${star}`}>
                   <Ionicons
                     name={star <= rating ? 'star' : 'star-outline'}
                     size={36}

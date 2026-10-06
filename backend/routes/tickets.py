@@ -874,6 +874,9 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         if pm_details and pm_details.get("late"):  # pt.329 — late corrections reach Finance the moment they are raised
             from routes.ticket_payment import notify_finance
             await notify_finance(ticket_doc, "raised_late")
+        if pm_details:  # pt.330 — same cashier again and again → Store Head + Finance
+            from routes.ticket_payment import check_repeat_offender
+            await check_repeat_offender(ticket_doc)
     except Exception as _ne:  # noqa: BLE001
         logging.warning("[tickets] assignment ping failed: %s", _ne)
     
@@ -1242,11 +1245,14 @@ async def get_ticket(ticket_id: str, request: Request):
     from routes.ticket_actions import reopen_state
     from routes.ticket_jobs import confirmation_state
     from helpers.session_auth import current_actor
+    _viewer = str((current_actor(request) or {}).get("employee_id") or "")
     ticket["escalation_plan"] = await escalation_plan_for(ticket)
-    ticket["reopen"] = await reopen_state(ticket, str((current_actor(request) or {}).get("employee_id") or ""))
+    ticket["reopen"] = await reopen_state(ticket, _viewer)
     ticket["confirmation"] = await confirmation_state(ticket)
     from routes.ticket_jobs import sla_state
     ticket["sla"] = sla_state(ticket, datetime.now(timezone.utc))
+    from routes.ticket_rating import rating_state  # pt.330
+    ticket["rating"] = await rating_state(ticket, _viewer)
     return {"ticket": ticket, "comments": comments, "activity": activity}
 
 
@@ -1681,7 +1687,7 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
             "notification_id": str(uuid.uuid4()),
             "recipient_id": ticket.get("created_by"),
             "title": "Ticket Ready for Confirmation",
-            "message": f"Ticket #{ticket_id} has been worked on. Please confirm if the issue is resolved.",
+            "message": f"Ticket #{ticket_id} has been worked on. Tap a star on the ticket to confirm & rate the fix in one go.",
             "type": "confirmation_required",
             "reference_type": "ticket",
             "reference_id": ticket_id,
@@ -1689,6 +1695,11 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
             "is_read": False,
             "created_at": now
         })
+        try:  # pt.330 — WhatsApp with one-tap confirm & rate links
+            from routes.ticket_rating import notify_fix_ready
+            await notify_fix_ready({**ticket, "status": new_status, "resolution_notes": resolution_notes, "resolved_by": resolved_by})
+        except Exception as _we:  # noqa: BLE001
+            logging.warning("[tickets] fix-ready WhatsApp failed: %s", _we)
     else:
         from routes.assets import close_repair_for_ticket  # pt.315 — damage-reported asset goes back to Assigned
         await close_repair_for_ticket(ticket_id, resolved_by, engineer.get("name", resolved_by) if engineer else resolved_by, "resolved")
@@ -1696,8 +1707,8 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
     return {"success": True, "message": "Ticket sent for store confirmation" if require_confirmation else "Ticket resolved"}
 
 @router.post("/tickets/{ticket_id}/confirm")
-async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str = "", rating: int = 5):
-    """Store employee confirms the issue is resolved"""
+async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str = "", rating: Optional[int] = None):
+    """Store employee confirms the issue is resolved (stars optional — pt.330: unrated tickets get a one-tap rating prompt)"""
     if not confirmed_by:
         raise HTTPException(status_code=400, detail="confirmed_by is required")
     
@@ -1708,7 +1719,9 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
     if ticket["status"] not in ["resolved", "pending_confirmation"]:
         raise HTTPException(status_code=400, detail="Ticket must be in pending confirmation or resolved status")
     
+    rated = rating is not None and 1 <= int(rating) <= 5
     confirmer = await db.users.find_one({"employee_id": confirmed_by}, {"_id": 0})
+    confirmer_name = confirmer.get("name", confirmed_by) if confirmer else confirmed_by
     now = datetime.now(timezone.utc)
     
     await db.tickets.update_one(
@@ -1719,7 +1732,7 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
             "store_confirmed_at": now,
             "store_confirmed_by": confirmed_by,
             "store_feedback": feedback,
-            "store_rating": rating,
+            "store_rating": int(rating) if rated else None,
             "closed_at": now,
             "updated_at": now
         }}
@@ -1733,8 +1746,8 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
         "old_value": ticket["status"],
         "new_value": "closed",
         "performed_by": confirmed_by,
-        "performed_by_name": confirmer.get("name", confirmed_by) if confirmer else confirmed_by,
-        "details": f"Store confirmed: Issue is resolved. Rating: {rating}/5. Feedback: {feedback[:100] if feedback else 'None'}",
+        "performed_by_name": confirmer_name,
+        "details": f"Store confirmed: Issue is resolved. {f'Rating: {int(rating)}/5' if rated else 'Not rated yet'}. Feedback: {feedback[:100] if feedback else 'None'}",
         "created_at": now
     })
     
@@ -1745,7 +1758,7 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
             "notification_id": str(uuid.uuid4()),
             "recipient_id": resolved_by,
             "title": "Ticket Closed - Confirmed by Store",
-            "message": f"Ticket #{ticket_id} has been confirmed as resolved by the store. Rating: {rating}/5",
+            "message": f"Ticket #{ticket_id} has been confirmed as resolved by the store. " + (f"Rating: {int(rating)}/5" if rated else "Not rated yet."),
             "type": "ticket_closed",
             "reference_type": "ticket",
             "reference_id": ticket_id,
@@ -1754,9 +1767,18 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
             "created_at": now
         })
     from routes.assets import close_repair_for_ticket  # pt.315 — damage-reported asset goes back to Assigned
-    await close_repair_for_ticket(ticket_id, confirmed_by, confirmer.get("name", confirmed_by) if confirmer else confirmed_by, "closed")
+    await close_repair_for_ticket(ticket_id, confirmed_by, confirmer_name, "closed")
+    try:  # pt.330 — stars → rated_at/by + low-rating copy to Level 2; no stars → one-tap rating prompt
+        from routes.ticket_rating import after_rated, prompt_rating
+        fresh = {**ticket, "status": "closed", "closed_at": now, "resolved_by": ticket.get("resolved_by")}
+        if rated:
+            await after_rated(fresh, int(rating), feedback or "", confirmed_by, confirmer_name, tell_resolver=False)
+        else:
+            await prompt_rating(fresh)
+    except Exception as _re:  # noqa: BLE001
+        logging.warning("[tickets] rating hook failed: %s", _re)
     
-    return {"success": True, "message": "Issue confirmed as resolved. Ticket closed."}
+    return {"success": True, "message": "Issue confirmed as resolved. Ticket closed." + (f" Rated {int(rating)}/5." if rated else "")}
 
 @router.post("/tickets/{ticket_id}/reject-resolution")
 async def reject_resolution(ticket_id: str, rejected_by: str = "", reason: str = ""):

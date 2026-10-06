@@ -38,7 +38,10 @@ DEFAULT_ENGINE = {"nudge_hours": 4, "work_start": 9, "work_end": 21, "esc_start"
                   "scorecard_enabled": True, "scorecard_day": 1, "scorecard_hour_uae": 9,
                   # pt.329 — payment-mode corrections
                   "pm_owner_id": None, "pm_finance_ids": ["107"], "pm_register_enabled": True, "pm_register_day": 0, "pm_register_hour_uae": 9, "pm_register_ids": ["107", "007"],
-                  "pm_modes": ["Cash", "Card", "Tabby", "Tamara", "Bank transfer", "Cheque", "Old gold exchange", "Gift voucher / credit note", "Other"]}
+                  "pm_modes": ["Cash", "Card", "Tabby", "Tamara", "Bank transfer", "Cheque", "Old gold exchange", "Gift voucher / credit note", "Other"],
+                  # pt.330 — repeat-offender alert (same cashier) · store satisfaction rating
+                  "pm_repeat_threshold": 3, "pm_repeat_window_days": 30,
+                  "rating_days": 14, "low_rating_max": 2}
 QUICK_REPLY_STATUSES = {"in_progress": "Mark In Progress", "waiting_user": "Waiting on store", "resolve": "Resolve (store confirms)", "none": "Comment only"}
 DEFAULT_EMERGENCY_DAYS = {"level_2_days": 1, "level_3_days": 2}
 EMERGENCY_HOURS = 24
@@ -529,6 +532,8 @@ async def escalation_status(request: Request):
             "sla_rule": f"non-emergency ticket past its SLA → assignee WhatsApp + in-app, requester in-app; still open {s['sla_cc_hours']:g} h later → Level 2 copied" + ("" if s.get("sla_alerts_enabled", True) else " (disabled)"),
             "pm_rule": f"payment-mode corrections (ITH017): Store Head approves same-day, Director approves older / Store Head's own; owner {s.get('pm_owner_id') or 'IT Level 1'}; Finance {', '.join(s.get('pm_finance_ids') or ['107'])} copied; weekly register day {int(s.get('pm_register_day', 0))} {int(s.get('pm_register_hour_uae', 9)):02d}:00 UAE → {', '.join(s.get('pm_register_ids') or ['107', '007'])}" + ("" if s.get("pm_register_enabled", True) else " (register disabled)"),
             "scorecard_rule": f"monthly store scorecard on day {int(s['scorecard_day'])} at {int(s['scorecard_hour_uae']):02d}:00 UAE → store manager + director per store (WhatsApp + in-app); all-stores version to {', '.join(s['digest_recipient_ids'])} + Excel e-mail to {', '.join(s.get('digest_email_ids') or []) or 'nobody'}" + ("" if s.get("scorecard_enabled", True) else " (disabled)") + (f" · last sent {s['scorecard_last_month']}" if s.get("scorecard_last_month") else ""),
+            "pm_repeat_rule": f"{int(s.get('pm_repeat_threshold', 3))}+ payment-mode corrections by the same cashier within {int(s.get('pm_repeat_window_days', 30))} days → Store Head (Director when the cashier is the Store Head) + Finance told once per window",
+            "rating_rule": f"store rates the fix 1–5 in one tap (WhatsApp links + app) when confirming, or up to {int(s.get('rating_days', 14))} days after closing; ≤ {int(s.get('low_rating_max', 2))} stars → category Level 2 copied; averages on the monthly scorecard",
             "rules": rules, "pending": [r for r in preview["results"] if r["action"] == "would_escalate"], "open_checked": preview["checked"],
             "pending_nudges": [r for r in nudges["results"] if r["action"] == "would_nudge"], "emergency_checked": nudges["checked"], "recent": recent}
 
@@ -571,6 +576,10 @@ class EngineSettingsIn(BaseModel):
     pm_register_day: Optional[int] = None
     pm_register_hour_uae: Optional[int] = None
     pm_modes: Optional[List[str]] = None
+    pm_repeat_threshold: Optional[int] = None
+    pm_repeat_window_days: Optional[int] = None
+    rating_days: Optional[int] = None
+    low_rating_max: Optional[int] = None
 
 
 async def _recipient_names(ids: list) -> list:
@@ -606,7 +615,8 @@ async def put_engine_settings(body: EngineSettingsIn, request: Request):
         new["confirm_nudge_hours"] = float(body.confirm_nudge_hours)
     if body.sla_cc_hours is not None:
         new["sla_cc_hours"] = float(body.sla_cc_hours)
-    for k in ("work_start", "work_end", "esc_start", "esc_end", "digest_hour_uae", "reopen_days", "daily_plan_hour_uae", "trend_threshold", "trend_window_days", "confirm_auto_close_days", "scorecard_day", "scorecard_hour_uae", "pm_register_day", "pm_register_hour_uae"):
+    for k in ("work_start", "work_end", "esc_start", "esc_end", "digest_hour_uae", "reopen_days", "daily_plan_hour_uae", "trend_threshold", "trend_window_days", "confirm_auto_close_days", "scorecard_day", "scorecard_hour_uae", "pm_register_day", "pm_register_hour_uae",
+              "pm_repeat_threshold", "pm_repeat_window_days", "rating_days", "low_rating_max"):
         v = getattr(body, k)
         if v is not None:
             new[k] = int(v)
@@ -679,6 +689,10 @@ async def put_engine_settings(body: EngineSettingsIn, request: Request):
         raise HTTPException(status_code=400, detail="Monthly scorecard: day 1–28, hour 0–23")
     if not (0 <= new["pm_register_day"] <= 6) or not (0 <= new["pm_register_hour_uae"] <= 23):
         raise HTTPException(status_code=400, detail="Payment-corrections register: day 0 (Mon) – 6 (Sun), hour 0–23")
+    if not (2 <= new["pm_repeat_threshold"] <= 20) or not (7 <= new["pm_repeat_window_days"] <= 120):
+        raise HTTPException(status_code=400, detail="Repeat-offender alert: 2–20 corrections within 7–120 days")
+    if not (1 <= new["rating_days"] <= 60) or not (1 <= new["low_rating_max"] <= 3):
+        raise HTTPException(status_code=400, detail="Rating: window 1–60 days, low rating ≤ 1–3 stars")
     now = _now().isoformat()
     await db[SETTINGS_COL].update_one({"key": "main"}, {"$set": {**new, "updated_at": now, "updated_by": str(actor.get("employee_id") or "")}, "$setOnInsert": {"key": "main"}}, upsert=True)
     return await get_engine_settings(request)

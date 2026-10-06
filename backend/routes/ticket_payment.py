@@ -12,13 +12,14 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from database import db
-from routes.ticket_escalation import (LOG, SETTINGS_COL, UAE, OPEN_FOR_ESCALATION, _ddmm, _dt, _gate, _now, _ping, _summary,
+from routes.ticket_escalation import (LOG, SETTINGS_COL, UAE, OPEN_FOR_ESCALATION, _base_url, _ddmm, _dt, _gate, _now, _ping, _summary,
                                       board_access, engine_settings, ticket_link)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/payment-corrections", tags=["Tickets"])
 
 PM_CODE = "ITH017"
+REPEAT_COL = "pm_repeat_alerts"
 PM_TYPE = {"code": PM_CODE, "name": "JewelStep payment-mode correction (wrong Cash / Card / Tabby…)", "priority": "high", "sla_hours": 6, "structured": "payment_mode"}
 DEFAULT_MODES = ["Cash", "Card", "Tabby", "Tamara", "Bank transfer", "Cheque", "Old gold exchange", "Gift voucher / credit note", "Other"]
 TIER_LABEL = {"same_day": "Same-day correction", "within_3": "1–3 days old", "late": "Late correction (over 3 days)"}
@@ -190,6 +191,7 @@ async def options(request: Request):
                       "Invoice 1–3 days old → a Director approves; Finance is copied.",
                       "Over 3 days → flagged as a late correction; Director approves, Finance copied at once.",
                       f"Only {(await pm_owner()).get('name') or 'the IT owner'} corrects it in JewelStep — the ticket cannot be reassigned.",
+                      repeat_rule(s)["rule"] + ".",
                       f"Weekly register (Excel) every {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][int(s.get('pm_register_day', 0))]} {int(s.get('pm_register_hour_uae', 9)):02d}:00 UAE → {', '.join(s.get('pm_register_ids') or ['107', '007'])}"]}
 
 
@@ -249,19 +251,105 @@ def _row(t: dict) -> dict:
     d = t.get("payment_correction") or {}
     c = d.get("corrected") or {}
     return {"ticket_id": t["ticket_id"], "store_id": t.get("store_id"), "store": t.get("store_name") or t.get("store_id"), "raised_at": _dt(t.get("created_at")).isoformat() if _dt(t.get("created_at")) else None,
-            "raised_ddmm": _ddmm(_dt(t.get("created_at"))) if _dt(t.get("created_at")) else "", "raised_by": t.get("created_by_name"), "invoice_no": d.get("invoice_no"), "invoice_date_ddmm": d.get("invoice_date_ddmm"),
+            "raised_ddmm": _ddmm(_dt(t.get("created_at"))) if _dt(t.get("created_at")) else "", "raised_by": t.get("created_by_name"), "raised_by_id": str(t.get("created_by") or ""), "invoice_no": d.get("invoice_no"), "invoice_date_ddmm": d.get("invoice_date_ddmm"),
             "amount": d.get("amount"), "wrong_mode": d.get("wrong_mode"), "correct_mode": d.get("correct_mode"), "reason": d.get("reason"), "age_days": d.get("age_days"), "tier": d.get("tier"), "tier_label": d.get("tier_label"),
             "approver": (d.get("approver") or {}).get("name"), "approver_role": (d.get("approver") or {}).get("role_label"), "approved_at": t.get("approved_at").isoformat() if isinstance(t.get("approved_at"), datetime) else t.get("approved_at"),
             "approved_ddmm": _ddmm(_dt(t.get("approved_at"))) if _dt(t.get("approved_at")) else "", "owner": t.get("assigned_to_name"), "corrected_at": c.get("at"), "corrected_ddmm": c.get("at_ddmm") or "", "corrected_note": c.get("note"),
-            "status": t.get("status"), "confirmed_ddmm": _ddmm(_dt(t.get("store_confirmed_at"))) if _dt(t.get("store_confirmed_at")) else "", "confirm_mode": t.get("confirm_mode")}
+            "status": t.get("status"), "confirmed_ddmm": _ddmm(_dt(t.get("store_confirmed_at"))) if _dt(t.get("store_confirmed_at")) else "", "confirm_mode": t.get("confirm_mode"),
+            "repeat_alert": (d.get("repeat_alert") or {}).get("count") or None}
 
 
-async def register_rows(start: datetime, end: datetime, store: Optional[str] = None) -> list:
+async def register_rows(start: datetime, end: datetime, store: Optional[str] = None, cashier: Optional[str] = None) -> list:
     q = {"type_code": PM_CODE, "$or": [{"created_at": {"$gte": start, "$lt": end}}, {"payment_correction.corrected.at": {"$gte": start.isoformat(), "$lt": end.isoformat()}}]}
     if store:
         q["store_id"] = store.upper()
+    if cashier:
+        q["created_by"] = str(cashier)
     rows = [_row(t) async for t in db.tickets.find(q, {"_id": 0, "attachments": 0, "description": 0, "comments": 0}).sort("created_at", -1)]
     return rows
+
+
+# ───────────────────────── pt.330 — repeat-offender alert (same cashier) ─────────────────────────
+def repeat_rule(s: dict) -> dict:
+    thr, win = int(s.get("pm_repeat_threshold") or 3), int(s.get("pm_repeat_window_days") or 30)
+    return {"threshold": thr, "window_days": win, "rule": f"{thr}+ payment-mode corrections by the same cashier within {win} days → Store Head (Director when the cashier is the Store Head) + Finance told once per window"}
+
+
+async def cashier_counts(since: datetime, cashier: Optional[str] = None) -> dict:
+    """{cashier_id: {cashier_id, cashier, store_id, store, count, amount, late, tickets[], last_at}} for corrections raised since `since` (rejected / cancelled ignored)."""
+    q = {"type_code": PM_CODE, "created_at": {"$gte": since}, "status": {"$nin": ["rejected", "cancelled"]}}
+    if cashier:
+        q["created_by"] = str(cashier)
+    out: dict = {}
+    async for t in db.tickets.find(q, {"_id": 0, "ticket_id": 1, "created_by": 1, "created_by_name": 1, "store_id": 1, "store_name": 1, "created_at": 1, "payment_correction.amount": 1, "payment_correction.tier": 1}).sort("created_at", 1):
+        cid = str(t.get("created_by") or "")
+        d = out.setdefault(cid, {"cashier_id": cid, "cashier": t.get("created_by_name") or cid, "store_id": str(t.get("store_id") or "").upper(), "store": t.get("store_name") or t.get("store_id"), "count": 0, "amount": 0.0, "late": 0, "tickets": [], "last_at": None, "last_ddmm": ""})
+        pc = t.get("payment_correction") or {}
+        d["count"] += 1
+        d["amount"] = round(d["amount"] + float(pc.get("amount") or 0), 2)
+        d["late"] += 1 if pc.get("tier") == "late" else 0
+        d["tickets"].append(t["ticket_id"])
+        d["last_at"], d["last_ddmm"] = _dt(t["created_at"]).isoformat(), _ddmm(t["created_at"])
+    return out
+
+
+async def check_repeat_offender(ticket: dict) -> Optional[dict]:
+    """After a correction is raised: ≥ threshold by the same cashier inside the window → Store Head (Director when the cashier IS the
+    Store Head) + Finance, WhatsApp + in-app, once per cashier per window."""
+    s = await engine_settings()
+    rule = repeat_rule(s)
+    cid, tid = str(ticket.get("created_by") or ""), ticket["ticket_id"]
+    now = _now()
+    since = now - timedelta(days=rule["window_days"])
+    c = (await cashier_counts(since, cid)).get(cid)
+    if not c or c["count"] < rule["threshold"]:
+        return None
+    if await db[REPEAT_COL].find_one({"cashier_id": cid, "sent_at": {"$gte": since}}, {"_id": 1}):
+        return None
+    store = str(ticket.get("store_id") or "").upper()
+    branch = await db.branches.find_one({"branch_id": store}, {"_id": 0, "manager_id": 1, "director_id": 1}) or {}
+    head = str(branch.get("manager_id") or "")
+    if not head or head == cid:
+        head = str(branch.get("director_id") or "")
+    people = [p for p in dict.fromkeys([head, *await finance_ids()]) if p and p != cid]
+    lead = (f"{c['cashier']} ({ticket.get('store_name') or store}) has raised {c['count']} payment-mode corrections in the last {rule['window_days']} days — AED {c['amount']:,.2f}"
+            + (f", {c['late']} late" if c["late"] else "") + f". Latest: {tid}. Please check the billing practice at the counter.")
+    wa = f"🔁 Repeat payment-mode corrections · {c['cashier']} · {store} | {lead} | Register: {_base_url()}/tickets/pm-register"
+    rows = [await _ping(eid, f"🔁 Repeat corrections · {c['cashier']}", lead, wa, "pm_repeat_offender", tid) for eid in people]
+    doc = {"alert_id": str(uuid.uuid4()), "cashier_id": cid, "cashier": c["cashier"], "store_id": store, "store": ticket.get("store_name") or store, "count": c["count"], "amount": c["amount"], "late": c["late"],
+           "threshold": rule["threshold"], "window_days": rule["window_days"], "tickets": c["tickets"], "trigger_ticket": tid, "sent_at": now, "notified": rows}
+    await db[REPEAT_COL].insert_one(dict(doc))
+    doc.pop("_id", None)
+    await db.tickets.update_one({"ticket_id": tid}, {"$set": {"payment_correction.repeat_alert": {"count": c["count"], "at": now.isoformat(), "to": [r["name"] or r["employee_id"] for r in rows]}}})
+    await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": tid, "action": "repeat_offender_alert", "performed_by": "system", "performed_by_name": "Nishka One",
+                                         "details": f"Repeat corrections: {c['count']} by {c['cashier']} in {rule['window_days']} days — {', '.join(r['name'] or r['employee_id'] for r in rows) or 'nobody'} told", "created_at": now})
+    await db[LOG].insert_one({"log_id": str(uuid.uuid4()), "kind": "pm_repeat", "ticket_id": tid, "store": store, "cashier_id": cid, "count": c["count"], "at": now.isoformat(), "by": "system", "notified": rows, "summary": lead})
+    doc["sent_at"] = now.isoformat()
+    return doc
+
+
+async def repeat_summary(now: datetime) -> dict:
+    """Live counts per cashier in the current window: offenders (≥ threshold, with the alert they got) + watch list (one away)."""
+    s = await engine_settings()
+    rule = repeat_rule(s)
+    since = now - timedelta(days=rule["window_days"])
+    counts = await cashier_counts(since)
+    alerts: dict = {}
+    async for a in db[REPEAT_COL].find({"sent_at": {"$gte": since}}, {"_id": 0}).sort("sent_at", -1):
+        alerts.setdefault(a["cashier_id"], a)
+    def fin(c):
+        a = alerts.get(c["cashier_id"])
+        return {**c, "alerted_at": a["sent_at"].isoformat() if a and isinstance(a.get("sent_at"), datetime) else (a or {}).get("sent_at"), "alerted_ddmm": _ddmm((a or {}).get("sent_at")) if a else "",
+                "alerted_to": [n.get("name") or n.get("employee_id") for n in (a or {}).get("notified") or []]}
+    offenders = sorted((fin(c) for c in counts.values() if c["count"] >= rule["threshold"]), key=lambda x: (-x["count"], x["cashier"]))
+    watch = sorted((fin(c) for c in counts.values() if c["count"] == rule["threshold"] - 1), key=lambda x: x["cashier"])
+    return {**rule, "since_ddmm": (since + UAE).strftime("%d/%m/%Y"), "offenders": offenders, "watch": watch}
+
+
+@router.get("/repeat-offenders")
+async def repeat_offenders(request: Request):
+    await _register_access(request)
+    return await repeat_summary(_now())
 
 
 async def _register_access(request: Request) -> dict:
@@ -275,7 +363,13 @@ async def _register_access(request: Request) -> dict:
     raise HTTPException(status_code=403, detail="The payment-corrections register is for Finance, IT and management")
 
 
-def _window(days: Optional[int], frm: Optional[str], to: Optional[str], now: datetime) -> tuple:
+def _window(days: Optional[int], frm: Optional[str], to: Optional[str], now: datetime, month: Optional[str] = None) -> tuple:
+    if month:
+        if len(month) != 7 or month[4] != "-" or not month[:4].isdigit() or not month[5:].isdigit() or not 1 <= int(month[5:]) <= 12:
+            raise HTTPException(status_code=400, detail="month must look like 2026-05")
+        from routes.ticket_jobs import month_window
+        s, e, _, _ = month_window(month, now)
+        return s, e
     if frm or to:
         s = _parse_date(frm) if frm else (now + UAE - timedelta(days=30)).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
         e = (_parse_date(to) + timedelta(days=1)) if to else (now + UAE + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
@@ -285,16 +379,33 @@ def _window(days: Optional[int], frm: Optional[str], to: Optional[str], now: dat
     return start, now + timedelta(days=1)
 
 
+def _label(start: datetime, end: datetime, month: Optional[str]) -> str:
+    if month:
+        return (start + UAE).strftime("%B %Y")
+    return f"{(start + UAE).strftime('%d/%m/%Y')} – {(end + UAE - timedelta(seconds=1)).strftime('%d/%m/%Y')}"
+
+
 @router.get("")
-async def register(request: Request, days: Optional[int] = 30, frm: Optional[str] = None, to: Optional[str] = None, store: Optional[str] = None):
+async def register(request: Request, days: Optional[int] = 30, frm: Optional[str] = None, to: Optional[str] = None, store: Optional[str] = None, month: Optional[str] = None, cashier: Optional[str] = None):
+    """Finance / IT / management register. Filters: month=YYYY-MM (else frm/to or last `days`), store, cashier (employee id)."""
     await _register_access(request)
     now = _now()
-    start, end = _window(days, frm, to, now)
-    rows = await register_rows(start, end, store)
+    month = (month or "").strip() or None
+    cashier = (cashier or "").strip() or None
+    start, end = _window(days, frm, to, now, month)
+    rows_all = await register_rows(start, end, store)
+    rows = [r for r in rows_all if not cashier or r["raised_by_id"] == cashier]
+    cashiers: dict = {}
+    for r in rows_all:
+        c = cashiers.setdefault(r["raised_by_id"], {"employee_id": r["raised_by_id"], "name": r["raised_by"] or r["raised_by_id"], "count": 0})
+        c["count"] += 1
+    stores = sorted({str(x).upper() for x in await db.tickets.distinct("store_id", {"type_code": PM_CODE, "created_at": {"$gte": start, "$lt": end}}) if x})
     s = await engine_settings()
-    return {"from": (start + UAE).strftime("%d/%m/%Y"), "to": (end + UAE - timedelta(seconds=1)).strftime("%d/%m/%Y"), "rows": rows, "total": len(rows),
+    return {"from": (start + UAE).strftime("%d/%m/%Y"), "to": (end + UAE - timedelta(seconds=1)).strftime("%d/%m/%Y"), "label": _label(start, end, month), "month": (start + UAE).strftime("%Y-%m") if month else None,
+            "filters": {"month": month, "store": (store or "").upper() or None, "cashier": cashier}, "rows": rows, "total": len(rows),
             "late": sum(1 for r in rows if r["tier"] == "late"), "open": sum(1 for r in rows if r["status"] in OPEN_FOR_ESCALATION or r["status"] == "pending_approval"),
             "corrected": sum(1 for r in rows if r["corrected_at"]), "amount": round(sum(float(r["amount"] or 0) for r in rows), 2),
+            "cashiers": sorted(cashiers.values(), key=lambda c: (-c["count"], c["name"])), "stores": stores, "repeat": await repeat_summary(now),
             "register_rule": f"Weekly Excel register every {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][int(s.get('pm_register_day', 0))]} {int(s.get('pm_register_hour_uae', 9)):02d}:00 UAE → {', '.join(s.get('pm_register_ids') or ['107', '007'])}" + ("" if s.get("pm_register_enabled", True) else " (disabled)"),
             "last_sent": s.get("pm_register_last")}
 
@@ -308,8 +419,8 @@ def register_excel(rows: list, label: str) -> bytes:
     ws.title = "Corrections"
     ws.append([f"JewelStep payment-mode corrections · {label}"])
     ws["A1"].font = Font(bold=True, size=12)
-    heads = ["Ticket", "Store", "Raised (UAE)", "Raised by", "Invoice no", "Invoice date", "Amount (AED)", "Recorded as", "Corrected to", "Reason", "Invoice age (days)", "Tier", "Approver", "Role", "Approved (UAE)", "IT owner", "Corrected (UAE)", "Correction note", "Status", "Store confirmed (UAE)"]
-    keys = ["ticket_id", "store", "raised_ddmm", "raised_by", "invoice_no", "invoice_date_ddmm", "amount", "wrong_mode", "correct_mode", "reason", "age_days", "tier_label", "approver", "approver_role", "approved_ddmm", "owner", "corrected_ddmm", "corrected_note", "status", "confirmed_ddmm"]
+    heads = ["Ticket", "Store", "Raised (UAE)", "Raised by", "Cashier id", "Invoice no", "Invoice date", "Amount (AED)", "Recorded as", "Corrected to", "Reason", "Invoice age (days)", "Tier", "Approver", "Role", "Approved (UAE)", "IT owner", "Corrected (UAE)", "Correction note", "Status", "Store confirmed (UAE)", "Repeat alert (count)"]
+    keys = ["ticket_id", "store", "raised_ddmm", "raised_by", "raised_by_id", "invoice_no", "invoice_date_ddmm", "amount", "wrong_mode", "correct_mode", "reason", "age_days", "tier_label", "approver", "approver_role", "approved_ddmm", "owner", "corrected_ddmm", "corrected_note", "status", "confirmed_ddmm", "repeat_alert"]
     ws.append(heads)
     for c in ws[2]:
         c.font = Font(bold=True, color="FFFFFF")
@@ -325,14 +436,15 @@ def register_excel(rows: list, label: str) -> bytes:
 
 
 @router.get("/excel")
-async def register_download(request: Request, days: Optional[int] = 30, frm: Optional[str] = None, to: Optional[str] = None, store: Optional[str] = None):
+async def register_download(request: Request, days: Optional[int] = 30, frm: Optional[str] = None, to: Optional[str] = None, store: Optional[str] = None, month: Optional[str] = None, cashier: Optional[str] = None):
     from fastapi.responses import Response
     await _register_access(request)
     now = _now()
-    start, end = _window(days, frm, to, now)
-    rows = await register_rows(start, end, store)
-    label = f"{(start + UAE).strftime('%d/%m/%Y')} – {(end + UAE - timedelta(seconds=1)).strftime('%d/%m/%Y')}"
-    fname = f"payment-mode-corrections-{(start + UAE).strftime('%Y%m%d')}-{(end + UAE - timedelta(seconds=1)).strftime('%Y%m%d')}.xlsx"
+    month = (month or "").strip() or None
+    start, end = _window(days, frm, to, now, month)
+    rows = await register_rows(start, end, store, (cashier or "").strip() or None)
+    label = _label(start, end, month) + (f" · {store.upper()}" if store else "") + (f" · cashier {(cashier or '').strip()}" if (cashier or "").strip() else "")
+    fname = f"payment-mode-corrections-{(start + UAE).strftime('%Y%m%d')}-{(end + UAE - timedelta(seconds=1)).strftime('%Y%m%d')}" + (f"-{store.upper()}" if store else "") + ".xlsx"
     return Response(content=register_excel(rows, label), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
@@ -397,4 +509,5 @@ def payment_options_for_settings(s: dict) -> dict:
             "pm_modes": s.get("pm_modes") or DEFAULT_MODES}
 
 
-__all__: List[str] = ["router", "PM_CODE", "PM_TYPE", "ensure_pm_type", "prepare", "pm_title", "pm_description", "is_pm", "can_approve", "notify_finance", "run_pm_register", "PaymentCorrectionIn"]
+__all__: List[str] = ["router", "PM_CODE", "PM_TYPE", "ensure_pm_type", "prepare", "pm_title", "pm_description", "is_pm", "can_approve", "notify_finance", "run_pm_register", "PaymentCorrectionIn",
+                      "check_repeat_offender", "repeat_summary"]
