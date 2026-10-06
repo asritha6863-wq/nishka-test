@@ -8,7 +8,7 @@ import { notify } from '../assets/shared';
 import { uaeDate, uaeTime, shortName } from './ticks';
 import { SetupChecklistTemplatesModal } from './SetupChecklistTemplates';
 
-export interface ChecklistItem { item_id: string; label: string; done: boolean; done_by?: string | null; done_by_name?: string | null; done_at?: string | null }
+export interface ChecklistItem { item_id: string; label: string; group?: string | null; done: boolean; done_by?: string | null; done_by_name?: string | null; done_at?: string | null }
 const TEAL = '#0F766E';
 
 export function SetupChecklist({ ticketId, items, isITSide, frozen, onChanged }: { ticketId: string; items: ChecklistItem[]; isITSide: boolean; frozen: boolean; onChanged: () => void }) {
@@ -50,6 +50,7 @@ export function SetupChecklist({ ticketId, items, isITSide, frozen, onChanged }:
           {busy === it.item_id ? <ActivityIndicator size="small" color={TEAL} /> : <Ionicons name={it.done ? 'checkmark-circle' : 'ellipse-outline'} size={22} color={it.done ? '#16A34A' : canTick ? TEAL : Colors.textDisabled} />}
           <View style={{ flex: 1 }}>
             <Text style={[styles.label, it.done && styles.labelDone]}>{it.label}</Text>
+            {!!it.group && <Text style={styles.meta} testID={`setup-group-${it.item_id}`}>{it.group}</Text>}
             {it.done && !!it.done_at && <Text style={styles.meta}>{shortName(it.done_by_name)} · {uaeDate(it.done_at)} {uaeTime(it.done_at)}</Text>}
           </View>
         </TouchableOpacity>

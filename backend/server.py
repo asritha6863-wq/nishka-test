@@ -179,6 +179,8 @@ from routes import ticket_escalation  # pt.324 — helpdesk assignment pings · 
 app.include_router(ticket_escalation.router)
 from routes import ticket_actions  # pt.326 — quick replies · store reopen · follow-up tickets
 app.include_router(ticket_actions.router)
+from routes import ticket_jobs  # pt.327 — digest Excel e-mail · daily plan · trend alerts · confirmation nudges
+app.include_router(ticket_jobs.router)
 app.include_router(whatsapp_delivery.router)
 from routes import password_reset  # pt.318 — forgot password (WhatsApp OTP)
 app.include_router(password_reset.router)

@@ -121,6 +121,9 @@ interface Ticket {
   reopened_at?: string;
   follow_up_of?: string | null;
   follow_ups?: { ticket_id: string; at?: string; by_name?: string }[];
+  confirmation?: { waiting_hours?: number; remind_after_hours?: number; auto_close_ddmm?: string; nudges?: number } | null;
+  sla?: { due: string; due_ddmm: string; breached: boolean; hours_over: number; alerted_at?: string | null; cc_at?: string | null; cc_name?: string | null } | null;
+  confirm_mode?: string;
   store_feedback?: string;
   store_rating?: number;
   linked_pr?: LinkedPR | null;
@@ -690,6 +693,12 @@ export default function TicketDetailPage() {
                   <Text style={styles.priorityText}>EMERGENCY{ticket.emergency_due ? ` · by ${formatDateTime(ticket.emergency_due)}` : ''}</Text>
                 </View>
               )}
+              {!!ticket.sla?.breached && (
+                <View style={[styles.priorityBadge, { backgroundColor: '#92400E', flexDirection: 'row', alignItems: 'center', gap: 4 }]} testID="ticket-sla-badge">
+                  <Ionicons name="timer-outline" size={12} color="#fff" />
+                  <Text style={styles.priorityText}>SLA BREACHED · due {ticket.sla.due_ddmm} · {ticket.sla.hours_over} h over{ticket.sla.cc_name ? ` · ${String(ticket.sla.cc_name).split(' ')[0]} copied` : ''}</Text>
+                </View>
+              )}
               {(ticket.reopen_count || 0) > 0 && (
                 <View style={[styles.priorityBadge, { backgroundColor: '#B45309', flexDirection: 'row', alignItems: 'center', gap: 4 }]} testID="ticket-reopened-badge">
                   <Ionicons name="refresh" size={12} color="#fff" />
@@ -716,6 +725,24 @@ export default function TicketDetailPage() {
 
             {/* pt.325 — expected dates (resolve by · Level 2 / 3 informed) */}
             <EscalationPlanStrip plan={ticket.escalation_plan} />
+
+            {/* pt.327 — waiting for the store's confirmation: reminders + auto-close date */}
+            {ticket.confirmation && (
+              <View style={styles.confirmCard} testID="ticket-confirmation-hint">
+                <Ionicons name="hourglass-outline" size={14} color="#92400E" />
+                <Text style={styles.confirmTxt}>
+                  Waiting for the store's confirmation for {Math.floor(ticket.confirmation.waiting_hours || 0)} h
+                  {ticket.confirmation.nudges ? ` · ${ticket.confirmation.nudges} reminder${ticket.confirmation.nudges > 1 ? 's' : ''} sent` : ` · reminder after ${ticket.confirmation.remind_after_hours} h`}
+                  {` · closes automatically on ${ticket.confirmation.auto_close_ddmm} if nobody replies`}
+                </Text>
+              </View>
+            )}
+            {ticket.confirm_mode === 'timeout' && (
+              <View style={styles.confirmCard} testID="ticket-auto-closed-hint">
+                <Ionicons name="time-outline" size={14} color="#92400E" />
+                <Text style={styles.confirmTxt}>Closed automatically — the store did not confirm in time. Use "Issue came back?" below if it is still not fixed.</Text>
+              </View>
+            )}
 
             {/* pt.324 — escalation trail (Level 2 / 3 informed) */}
             {(ticket.escalation_history || []).filter((h) => h.level > 1).length > 0 && (
@@ -1433,6 +1460,8 @@ const styles = StyleSheet.create({
   escalationCard: { backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 12, padding: 12, marginBottom: 16, gap: 4 },
   linkRow: { gap: 4, marginBottom: 12 },
   linkTxt: { fontSize: 12.5, color: '#1D4ED8', fontWeight: '600' },
+  confirmCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 12, padding: 12, marginTop: 12 },
+  confirmTxt: { flex: 1, fontSize: 12.5, color: '#78350F', lineHeight: 18 },
   escalationTitle: { fontSize: 13, fontWeight: '700', color: '#B91C1C' },
   escalationRow: { fontSize: 12.5, color: '#7F1D1D', lineHeight: 18 },
   escalationHint: { fontSize: 11.5, color: '#991B1B', marginTop: 4, opacity: 0.8 },

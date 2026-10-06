@@ -9,7 +9,7 @@ import Colors from '../../constants/Colors';
 export type BoardRow = {
   ticket_id: string; title: string; store?: string; type_name?: string; status: string; priority: string;
   emergency: boolean; emergency_due_ddmm?: string; overdue: boolean; assigned_to_name?: string; created_by_name?: string;
-  days_open?: number | null; escalation_level: number; silent_hours?: number | null;
+  days_open?: number | null; escalation_level: number; silent_hours?: number | null; sla?: { breached: boolean; hours_over: number; due_ddmm: string; cc_name?: string | null } | null;
   informed: { level: number; name?: string; ddmm?: string; via?: string }[];
   nudges: { n: number; ddmm?: string; to?: string }[];
   plan?: { sentence: string } | null;
@@ -26,6 +26,7 @@ export function BoardTicketRow({ r, onPress }: { r: BoardRow; onPress: () => voi
         {r.emergency && <View style={[styles.chip, { backgroundColor: '#B91C1C' }]} testID={`esc-board-em-${r.ticket_id}`}><Text style={styles.chipTxt}>{r.overdue ? 'EMERGENCY · OVERDUE' : `EMERGENCY · by ${r.emergency_due_ddmm}`}</Text></View>}
         {r.escalation_level > 1 && <View style={[styles.chip, { backgroundColor: '#7C2D12' }]} testID={`esc-board-lvl-${r.ticket_id}`}><Text style={styles.chipTxt}>LEVEL {r.escalation_level}</Text></View>}
         {(r.silent_hours || 0) >= 4 && <View style={[styles.chip, { backgroundColor: '#B45309' }]}><Text style={styles.chipTxt}>SILENT {Math.floor(r.silent_hours || 0)} h</Text></View>}
+        {!!r.sla?.breached && <View style={[styles.chip, { backgroundColor: '#92400E' }]} testID={`esc-board-sla-${r.ticket_id}`}><Text style={styles.chipTxt}>SLA BREACHED · {r.sla.hours_over} h over{r.sla.cc_name ? ` · ${String(r.sla.cc_name).split(' ')[0]} copied` : ''}</Text></View>}
       </View>
       <Text style={styles.rowTitle} numberOfLines={1}>{r.title}</Text>
       <Text style={styles.rowMeta} numberOfLines={1}>{r.store} · {r.type_name} · {shortName(r.assigned_to_name) || 'unassigned'}{r.days_open != null ? ` · day ${r.days_open + 1}` : ''}</Text>
@@ -72,7 +73,7 @@ export function EscalationBoardCard() {
   if (!data) return null;
   const c = data.counts;
   const colors: [string, string] = c.overdue ? ['#7F1D1D', '#B91C1C'] : c.open ? ['#9A3412', '#C2410C'] : ['#065F46', '#047857'];
-  const subtitle = c.open ? `${c.emergency} emergency · ${c.level_2 + c.level_3} escalated${c.overdue ? ` · ${c.overdue} overdue` : ''}${c.silent ? ` · ${c.silent} silent` : ''}` : `All clear · ${c.closed_7d} closed in the last 7 days`;
+  const subtitle = c.open ? `${c.emergency} emergency · ${c.level_2 + c.level_3} escalated${c.overdue ? ` · ${c.overdue} overdue` : ''}${c.silent ? ` · ${c.silent} silent` : ''}${c.sla_breached ? ` · ${c.sla_breached} past SLA` : ''}` : `All clear · ${c.closed_7d} closed in the last 7 days`;
   const rows = data.tickets.slice(0, 4);
   return (
     <View style={styles.card} testID="esc-board-card">
@@ -88,7 +89,7 @@ export function EscalationBoardCard() {
       </LinearGradient>
       <View style={styles.body}>
         {rows.length === 0 ? (
-          <Text style={styles.empty} testID="esc-board-empty">No emergency or escalated tickets open right now.</Text>
+          <Text style={styles.empty} testID="esc-board-empty">No emergency, escalated or SLA-breached tickets open right now.</Text>
         ) : rows.map((r) => <BoardTicketRow key={r.ticket_id} r={r} onPress={() => router.push(`/tickets/${r.ticket_id}`)} />)}
         <TouchableOpacity style={styles.more} onPress={() => router.push('/tickets/escalation-board')} testID="esc-board-open">
           <Text style={styles.moreTxt}>Open full board{data.tickets.length > rows.length ? ` · ${data.tickets.length - rows.length} more` : ''}</Text>

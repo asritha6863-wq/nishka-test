@@ -49,6 +49,7 @@ DEFAULT_SETTINGS = {
     "notify_email": True,
     "aging_enabled": True,
     "aging_working_days": 2.0,
+    "aging_cc_ids": ["007"],  # pt.328 — copied on reminder #3+
     # pt.277 — PO delivery reminders (T-N due + overdue nudge)
     "delivery_reminders_enabled": True,
     "delivery_lead_days": 2,
@@ -400,6 +401,7 @@ class SettingsUpdate(BaseModel):
     notify_email: Optional[bool] = None
     aging_enabled: Optional[bool] = None
     aging_working_days: Optional[float] = None
+    aging_cc_ids: Optional[List[str]] = None  # pt.328
     delivery_reminders_enabled: Optional[bool] = None
     delivery_lead_days: Optional[int] = None
     overstock_digest_enabled: Optional[bool] = None
@@ -606,7 +608,7 @@ async def read_settings(request: Request):
     actor, settings, caps = await _ctx(request)
     if not (caps["admin"] or caps["procurement"] or caps["finance"] or caps["budget"] or caps["operations"]):
         raise HTTPException(status_code=403, detail="Only procurement/finance/budget/operations/admin can view settings")
-    ids = list({*(settings.get("procurement_ids") or []), *(settings.get("finance_ids") or []), *(settings.get("budget_ids") or []), *(settings.get("operations_ids") or []), *(settings.get("issue_ids") or []), *(settings.get("md_ids") or [])})
+    ids = list({*(settings.get("procurement_ids") or []), *(settings.get("finance_ids") or []), *(settings.get("budget_ids") or []), *(settings.get("operations_ids") or []), *(settings.get("issue_ids") or []), *(settings.get("md_ids") or []), *(settings.get("aging_cc_ids") or [])})
     users = await db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(200) if ids else []
     settings["people"] = {u["employee_id"]: u for u in users}
     return settings

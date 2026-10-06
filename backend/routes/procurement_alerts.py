@@ -129,18 +129,59 @@ def stage_since(pr: dict) -> Optional[str]:
 
 
 def aging_info(pr: dict, settings: dict, now: Optional[datetime] = None) -> dict:
-    """{stage_since, aging_days (working days, 1 dp), is_aging, aging_alerted}."""
+    """{stage_since, aging_days (working days, 1 dp), is_aging, aging_alerted, nudge_count, last_nudge_at, next_nudge_at}.
+    pt.328 — reminders REPEAT every `aging_working_days` working days while the PR stays at the same stage;
+    `aging_alerted` is True only while the next repeat is not yet due."""
     if pr.get("status") not in STAGES:
-        return {"stage_since": None, "aging_days": 0.0, "is_aging": False, "aging_alerted": False}
+        return {"stage_since": None, "aging_days": 0.0, "is_aging": False, "aging_alerted": False, "nudge_count": 0, "last_nudge_at": None, "next_nudge_at": None}
     since_iso = stage_since(pr)
     since = _parse(since_iso)
     if not since:
-        return {"stage_since": since_iso, "aging_days": 0.0, "is_aging": False, "aging_alerted": False}
-    days = working_seconds(since, now or _now()) / 86400.0
+        return {"stage_since": since_iso, "aging_days": 0.0, "is_aging": False, "aging_alerted": False, "nudge_count": 0, "last_nudge_at": None, "next_nudge_at": None}
+    now = now or _now()
+    days = working_seconds(since, now) / 86400.0
     limit = float(settings.get("aging_working_days") or 2)
     alert = pr.get("aging_alert") or {}
+    same_stage = alert.get("stage") == pr.get("status") and alert.get("since") == since_iso
+    count = int(alert.get("count") or (1 if same_stage else 0)) if same_stage else 0
+    last = _parse(alert.get("at")) if same_stage else None
+    repeat_due = bool(last and working_seconds(last, now) / 86400.0 >= limit)
     return {"stage_since": since_iso, "aging_days": round(days, 1), "is_aging": days > limit,
-            "aging_alerted": alert.get("stage") == pr.get("status") and alert.get("since") == since_iso}
+            "aging_alerted": same_stage and not repeat_due, "nudge_count": count, "last_nudge_at": alert.get("at") if same_stage else None,
+            "next_nudge_at": _iso(_next_working_instant(last, limit)) if last and not repeat_due else None}
+
+
+def _next_working_instant(start: datetime, working_days: float) -> datetime:
+    """start + N working days (Mon–Sat), skipping Sundays."""
+    cur, left = start.astimezone(timezone.utc) + UAE, working_days * 86400.0
+    while left > 0:
+        nxt = (cur + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        if cur.weekday() == 6:
+            cur = nxt
+            continue
+        seg = (nxt - cur).total_seconds()
+        if seg >= left:
+            cur = cur + timedelta(seconds=left)
+            left = 0
+        else:
+            left -= seg
+            cur = nxt
+    return cur - UAE
+
+
+async def approver_managers(approvers: list) -> list:
+    """pt.328 — each approver's own Line Manager / HOD / Director (first active one on the record), excluding the approvers themselves."""
+    ids = {str(p.get("employee_id")) for p in approvers}
+    out = []
+    for p in approvers:
+        u = await db.users.find_one({"employee_id": str(p.get("employee_id"))}, {"_id": 0, "manager_id": 1, "hod_id": 1, "director_id": 1})
+        for key in ("manager_id", "hod_id", "director_id"):
+            mid = str((u or {}).get(key) or "").strip()
+            if mid and mid not in ids and await db.users.find_one({"employee_id": mid, **_ACTIVE}, {"_id": 1}):
+                out.append(mid)
+                ids.add(mid)
+                break
+    return await _contacts({"employee_id": {"$in": out}}) if out else []
 
 
 # ─────────────────────────────── people ───────────────────────────────
@@ -346,14 +387,17 @@ def requester_messages(pr: dict, event: str, actor: Optional[dict], note: str) -
     return wa, subject, _html(head, lead, _pr_rows(pr), "Open requisition", link, tone)
 
 
-def aging_messages(pr: dict, info: dict, limit: float) -> tuple:
+def aging_messages(pr: dict, info: dict, limit: float, n: int = 1, cc_names: Optional[list] = None) -> tuple:
     label = STAGE_LABEL.get(pr.get("status"), pr.get("status"))
     days = info["aging_days"]
-    wa = (f"⏳ Requisition waiting {days:g} working days · {pr.get('number')} · {pr.get('branch')} | {_money(pr.get('est_total'))} · sitting at {label} since {_ddmmyyyy(info['stage_since'])} (limit {limit:g} working days)"
-          f" | Items: {_lines_brief(pr)} | Please decide: {pr_link(pr['pr_id'])}")
-    subject = f"[Nishka One] ⏳ {pr.get('number')} waiting {days:g} working days at {label}"
-    html = _html(f"{pr.get('number')} has been waiting {days:g} working days", f"It has sat at <b>{label}</b> since {_ddmmyyyy(info['stage_since'])} — over the {limit:g}-working-day limit. Please approve, return or reject it.",
-                 _pr_rows(pr) + [("Stage", label), ("Waiting", f"{days:g} working days (Mon–Sat)")], "Decide now", pr_link(pr["pr_id"]), "#B45309")
+    nth = f"Reminder #{n} · " if n > 1 else ""
+    cc = f" | Copied to {', '.join(cc_names)}" if cc_names else ""
+    wa = (f"⏳ {nth}Requisition waiting {days:g} working days · {pr.get('number')} · {pr.get('branch')} | {_money(pr.get('est_total'))} · sitting at {label} since {_ddmmyyyy(info['stage_since'])} (limit {limit:g} working days)"
+          f" | Items: {_lines_brief(pr)}{cc} | Please decide: {pr_link(pr['pr_id'])}")
+    subject = f"[Nishka One] ⏳ {nth}{pr.get('number')} waiting {days:g} working days at {label}"
+    html = _html(f"{pr.get('number')} has been waiting {days:g} working days" + (f" — reminder #{n}" if n > 1 else ""),
+                 f"It has sat at <b>{label}</b> since {_ddmmyyyy(info['stage_since'])} — over the {limit:g}-working-day limit. Please approve, return or reject it." + (f" This reminder is copied to <b>{', '.join(cc_names)}</b>." if cc_names else ""),
+                 _pr_rows(pr) + [("Stage", label), ("Waiting", f"{days:g} working days (Mon–Sat)"), ("Reminder", f"#{n} — repeats every {limit:g} working days")], "Decide now", pr_link(pr["pr_id"]), "#B45309")
     return wa, subject, html
 
 
@@ -483,30 +527,43 @@ async def run_aging_check(force: bool = False, dry_run: bool = False, requested_
         base = {"pr_id": pr["pr_id"], "number": pr.get("number"), "branch": pr.get("branch"), "stage": pr["status"], "stage_label": STAGE_LABEL.get(pr["status"]),
                 "aging_days": info["aging_days"], "stage_since": info["stage_since"], "est_total": pr.get("est_total")}
         if info["aging_alerted"]:
-            results.append({**base, "skipped": "already nudged for this stage"})
+            results.append({**base, "skipped": f"reminder #{info['nudge_count']} sent {_ddmmyyyy(info['last_nudge_at'])} — next one {_ddmmyyyy(info['next_nudge_at']) if info.get('next_nudge_at') else 'soon'}", "nudge_count": info["nudge_count"]})
             continue
+        n = int(info["nudge_count"]) + 1
         approvers = await stage_approvers(pr["status"], settings, pr)
         requester = await requester_contact(pr)
+        # pt.328 — reminder #2 copies each approver's own manager / HOD; reminder #3+ also copies the named escalation contacts (default Javeed 007)
+        cc = []
+        if n >= 2:
+            cc += await approver_managers(approvers)
+        if n >= 3:
+            cc_ids = [str(x) for x in (settings.get("aging_cc_ids") or ["007"]) if str(x)]
+            have = {p["employee_id"] for p in approvers + cc}
+            cc += [p for p in (await _contacts({"employee_id": {"$in": cc_ids}}) if cc_ids else []) if p["employee_id"] not in have]
+        cc_names = [p["name"].split()[0].title() if p.get("name") else p["employee_id"] for p in cc]
         if dry_run:
-            results.append({**base, "would_notify": [{"employee_id": p["employee_id"], "name": p["name"], "has_mobile": bool(p.get("mobile")), "has_email": bool(p.get("email"))} for p in approvers],
-                            "requester": requester and {"employee_id": requester["employee_id"], "name": requester["name"]}})
+            results.append({**base, "nudge_no": n, "would_notify": [{"employee_id": p["employee_id"], "name": p["name"], "has_mobile": bool(p.get("mobile")), "has_email": bool(p.get("email"))} for p in approvers],
+                            "would_cc": [{"employee_id": p["employee_id"], "name": p["name"]} for p in cc], "requester": requester and {"employee_id": requester["employee_id"], "name": requester["name"]}})
             continue
-        wa, subject, html = aging_messages(pr, info, limit)
-        rows = await _dispatch(kind="aging_approver", pr=pr, people=approvers, wa_text=wa, subject=subject, html=html, settings=settings,
-                               notif_title=f"⏳ {pr.get('number')} waiting {info['aging_days']:g} working days", notif_type="proc_aging")
+        wa, subject, html = aging_messages(pr, info, limit, n, cc_names)
+        all_rows = await _dispatch(kind="aging_approver", pr=pr, people=approvers + cc, wa_text=wa, subject=subject, html=html, settings=settings,
+                                   notif_title=f"⏳ {pr.get('number')} waiting {info['aging_days']:g} working days" + (f" · reminder #{n}" if n > 1 else ""), notif_type="proc_aging")
+        appr_ids = {p["employee_id"] for p in approvers}
+        rows, cc_rows = [r for r in all_rows if r["employee_id"] in appr_ids], [r for r in all_rows if r["employee_id"] not in appr_ids]
         req_rows = []
         if requester:
             rwa = (f"⏳ Your requisition {pr.get('number')} ({pr.get('branch')}) has waited {info['aging_days']:g} working days at {STAGE_LABEL.get(pr['status'])}. | "
-                   f"We have reminded {', '.join(r['name'].split()[0].title() for r in rows) or 'the approvers'}. | Track it: {pr_link(pr['pr_id'])}")
+                   f"We have reminded {', '.join(r['name'].split()[0].title() for r in rows) or 'the approvers'}" + (f" (reminder #{n}, copied to {', '.join(cc_names)})" if cc_names else "") + f". | Track it: {pr_link(pr['pr_id'])}")
             req_rows = await _dispatch(kind="aging_requester", pr=pr, people=[requester], wa_text=rwa, subject=f"[Nishka One] ⏳ {pr.get('number')} still waiting at {STAGE_LABEL.get(pr['status'])}",
-                                       html=_html(f"{pr.get('number')} is still waiting", f"It has been {info['aging_days']:g} working days at {STAGE_LABEL.get(pr['status'])}. The approver(s) have been reminded.", _pr_rows(pr), "Track requisition", pr_link(pr["pr_id"]), "#B45309"),
+                                       html=_html(f"{pr.get('number')} is still waiting", f"It has been {info['aging_days']:g} working days at {STAGE_LABEL.get(pr['status'])}. The approver(s) have been reminded" + (f" (reminder #{n}, copied to {', '.join(cc_names)})" if cc_names else "") + ".", _pr_rows(pr), "Track requisition", pr_link(pr["pr_id"]), "#B45309"),
                                        settings=settings, notif_title=f"⏳ {pr.get('number')} still waiting", notif_type="proc_aging_requester")
+        prev = pr.get("aging_alert") or {}
         alert = {"stage": pr["status"], "since": info["stage_since"], "at": _iso(now), "days": info["aging_days"], "by": requested_by or "scheduler",
-                 "recipients": [r["employee_id"] for r in rows]}
-        await db.proc_requisitions.update_one({"pr_id": pr["pr_id"]}, {"$set": {"aging_alert": alert}, "$push": {"history": {
-            "at": _iso(now), "by": SYSTEM, "action": "aging_alert", "note": f"{info['aging_days']:g} working days at {STAGE_LABEL.get(pr['status'])} — nudged {', '.join(r['name'] for r in rows) or 'nobody (no approvers found)'}"}}})
-        await db[AGING_LOG].insert_one({"log_id": str(uuid.uuid4()), **base, "at": _iso(now), "by": requested_by or "scheduler", "approvers": rows, "requester": req_rows})
-        results.append({**base, "nudged": rows, "requester": req_rows})
+                 "recipients": [r["employee_id"] for r in all_rows], "count": n, "first_at": (prev.get("first_at") or prev.get("at")) if info["nudge_count"] else _iso(now), "cc": [p["employee_id"] for p in cc]}
+        note = f"Reminder #{n} · {info['aging_days']:g} working days at {STAGE_LABEL.get(pr['status'])} — nudged {', '.join(r['name'] for r in rows) or 'nobody (no approvers found)'}" + (f" · copied {', '.join(p['name'] for p in cc)}" if cc else "")
+        await db.proc_requisitions.update_one({"pr_id": pr["pr_id"]}, {"$set": {"aging_alert": alert}, "$push": {"history": {"at": _iso(now), "by": SYSTEM, "action": "aging_alert", "note": note}}})
+        await db[AGING_LOG].insert_one({"log_id": str(uuid.uuid4()), **base, "nudge_no": n, "at": _iso(now), "by": requested_by or "scheduler", "approvers": rows, "cc": cc_rows, "requester": req_rows})
+        results.append({**base, "nudge_no": n, "nudged": rows, "cc": cc_rows, "requester": req_rows})
     out = {"checked": checked, "aging": len(results), "nudged": sum(1 for r in results if r.get("nudged") is not None), "dry_run": dry_run,
            "limit_working_days": limit, "results": results, "ran_at": _iso(now)}
     if not dry_run:
@@ -793,6 +850,8 @@ async def aging_status(request: Request):
     rows.sort(key=lambda r: -r["aging_days"])
     return {"limit_working_days": float(settings.get("aging_working_days") or 2), "enabled": bool(settings.get("aging_enabled", True)),
             "aging": [r for r in rows if r["is_aging"]], "pending": rows, "last_run": settings.get("aging_last_run"),
+            "cc_ids": [str(x) for x in (settings.get("aging_cc_ids") or ["007"])],
+            "rule": f"over {float(settings.get('aging_working_days') or 2):g} working days → approver(s) + requester reminded; repeats every {float(settings.get('aging_working_days') or 2):g} working days while stuck; reminder #2 copies the approver's manager / HOD; reminder #3+ also copies {', '.join(str(x) for x in (settings.get('aging_cc_ids') or ['007']))}",
             "schedule": "hourly, 08:00–20:00 UAE, Mon–Sat working days"}
 
 

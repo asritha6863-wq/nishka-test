@@ -1216,9 +1216,13 @@ async def get_ticket(ticket_id: str, request: Request):
     
     from routes.ticket_escalation import escalation_plan_for
     from routes.ticket_actions import reopen_state
+    from routes.ticket_jobs import confirmation_state
     from helpers.session_auth import current_actor
     ticket["escalation_plan"] = await escalation_plan_for(ticket)
     ticket["reopen"] = await reopen_state(ticket, str((current_actor(request) or {}).get("employee_id") or ""))
+    ticket["confirmation"] = await confirmation_state(ticket)
+    from routes.ticket_jobs import sla_state
+    ticket["sla"] = sla_state(ticket, datetime.now(timezone.utc))
     return {"ticket": ticket, "comments": comments, "activity": activity}
 
 

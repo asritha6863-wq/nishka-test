@@ -25,7 +25,7 @@ export default function EscalationBoardScreen() {
   useEffect(() => { load(); }, [load]);
 
   const c = data?.counts || {};
-  const tiles: [string, number, string][] = [['Open', c.open || 0, '#1F2937'], ['Emergency', c.emergency || 0, '#B91C1C'], ['Overdue', c.overdue || 0, '#7F1D1D'], ['Level 2', c.level_2 || 0, '#9A3412'], ['Level 3', c.level_3 || 0, '#7C2D12'], ['Silent 4 h+', c.silent || 0, '#B45309']];
+  const tiles: [string, number, string][] = [['Open', c.open || 0, '#1F2937'], ['Emergency', c.emergency || 0, '#B91C1C'], ['Overdue', c.overdue || 0, '#7F1D1D'], ['Level 2', c.level_2 || 0, '#9A3412'], ['Level 3', c.level_3 || 0, '#7C2D12'], ['Silent 4 h+', c.silent || 0, '#B45309'], ['SLA breached', c.sla_breached || 0, '#92400E']];
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
@@ -49,7 +49,7 @@ export default function EscalationBoardScreen() {
               ))}
             </View>
             <Text style={styles.section}>Open now · {data.tickets.length}</Text>
-            {data.tickets.length === 0 ? <Text style={styles.empty} testID="esc-board-full-empty">No emergency or escalated tickets open right now.</Text>
+            {data.tickets.length === 0 ? <Text style={styles.empty} testID="esc-board-full-empty">No emergency, escalated or SLA-breached tickets open right now.</Text>
               : data.tickets.map((r) => (
                 <View key={r.ticket_id} style={{ marginBottom: 8 }}>
                   <BoardTicketRow r={r} onPress={() => router.push(`/tickets/${r.ticket_id}`)} />

@@ -120,7 +120,9 @@ async def do_reopen(ticket_id: str, eid: str, reason: str) -> dict:
         notified.append(await _ping(l2, f"🔁 Ticket reopened · {ticket_id}", lead, f"🔁 FYI reopened · {_summary(t)} | {lead} | Open: {ticket_link(ticket_id)}", "ticket_reopened_cc", ticket_id))
     if str(ticket.get("created_by") or "") != eid:
         notified.append(await _ping(str(ticket.get("created_by")), f"Ticket reopened · {ticket_id}", lead, "", "ticket_reopened_cc", ticket_id, whatsapp=False))
-    return {"success": True, "message": f"Ticket reopened — {ticket.get('assigned_to_name') or 'IT'} and Level 2 have been informed", "status": new_status, "reopen_count": set_fields["reopen_count"], "notified": notified}
+    from routes.ticket_jobs import check_reopen_trend
+    trend = await check_reopen_trend({**ticket, **set_fields}, "reopen", eid)
+    return {"success": True, "message": f"Ticket reopened — {ticket.get('assigned_to_name') or 'IT'} and Level 2 have been informed", "status": new_status, "reopen_count": set_fields["reopen_count"], "notified": notified, "trend_alert": trend}
 
 
 @router.post("/{ticket_id}/quick-reply")
@@ -200,4 +202,6 @@ async def follow_up_ticket(ticket_id: str, body: FollowUpIn, request: Request):
     await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "follow_up_raised", "performed_by": eid, "performed_by_name": (user or {}).get("name") or eid,
                                          "details": f"Follow-up ticket {new_t['ticket_id']} raised: {reason[:120]}", "created_at": now})
     new_t["follow_up_of"] = ticket_id
-    return {**created, "message": f"Follow-up ticket {new_t['ticket_id']} raised and linked to {ticket_id}"}
+    from routes.ticket_jobs import check_reopen_trend
+    trend = await check_reopen_trend(ticket, "follow-up", eid)
+    return {**created, "message": f"Follow-up ticket {new_t['ticket_id']} raised and linked to {ticket_id}", "trend_alert": trend}

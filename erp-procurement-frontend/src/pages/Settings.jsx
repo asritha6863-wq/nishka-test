@@ -6,6 +6,7 @@ import { Card, PageHeader, Spinner, Field, Input, Select, useToast, Notice, useA
 import { TYPES } from '../format';
 import { BudgetsCard } from '../BudgetsCard';
 import { SetupChecklistsCard } from '../SetupChecklistsCard';
+import { SetupExtrasCard } from '../SetupExtrasCard';
 
 /* pt.283 — request categories: owners (Category Head step), keywords (auto-suggest), default request type */
 function CategoriesCard({ users, canManage }) {
@@ -99,7 +100,7 @@ export default function Settings() {
   const [form, setForm] = useState(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { get('/api/procurement/lookups').then((l) => { setUsers(l.users); setBranches(l.branches || []); }); }, []);
-  useEffect(() => { if (data) setForm({ procurement_ids: data.procurement_ids || [], finance_ids: data.finance_ids || [], budget_ids: data.budget_ids || [], operations_ids: data.operations_ids || [], issue_ids: data.issue_ids || [], md_ids: data.md_ids || [], md_threshold: data.md_threshold ?? 25000, purchase_finance_stage: !!data.purchase_finance_stage, skip_store_head_ho: data.skip_store_head_ho !== false, admin_inbox_own_only: data.admin_inbox_own_only !== false, auto_setup_tickets: data.auto_setup_tickets !== false, ho_branch: data.ho_branch || 'HO', bills_skip_operations: !!data.bills_skip_operations, stage_order: data.stage_order || 'budget_operations_finance', vat_pct: data.vat_pct, price_tolerance_pct: data.price_tolerance_pct, company_name: data.company_name || '', company_address: data.company_address || '', company_trn: data.company_trn || '', notify_whatsapp: data.notify_whatsapp !== false, notify_email: data.notify_email !== false, aging_enabled: data.aging_enabled !== false, aging_working_days: data.aging_working_days ?? 2, delivery_reminders_enabled: data.delivery_reminders_enabled !== false, delivery_lead_days: data.delivery_lead_days ?? 2, overstock_digest_enabled: data.overstock_digest_enabled !== false, digest_ids: data.digest_ids || [], digest_top_n: data.digest_top_n ?? 5, digest_hour_uae: data.digest_hour_uae ?? 10 }); }, [data]);
+  useEffect(() => { if (data) setForm({ procurement_ids: data.procurement_ids || [], finance_ids: data.finance_ids || [], budget_ids: data.budget_ids || [], operations_ids: data.operations_ids || [], issue_ids: data.issue_ids || [], md_ids: data.md_ids || [], md_threshold: data.md_threshold ?? 25000, purchase_finance_stage: !!data.purchase_finance_stage, skip_store_head_ho: data.skip_store_head_ho !== false, admin_inbox_own_only: data.admin_inbox_own_only !== false, auto_setup_tickets: data.auto_setup_tickets !== false, ho_branch: data.ho_branch || 'HO', bills_skip_operations: !!data.bills_skip_operations, stage_order: data.stage_order || 'budget_operations_finance', vat_pct: data.vat_pct, price_tolerance_pct: data.price_tolerance_pct, company_name: data.company_name || '', company_address: data.company_address || '', company_trn: data.company_trn || '', notify_whatsapp: data.notify_whatsapp !== false, notify_email: data.notify_email !== false, aging_enabled: data.aging_enabled !== false, aging_working_days: data.aging_working_days ?? 2, aging_cc_ids: data.aging_cc_ids || ['007'], delivery_reminders_enabled: data.delivery_reminders_enabled !== false, delivery_lead_days: data.delivery_lead_days ?? 2, overstock_digest_enabled: data.overstock_digest_enabled !== false, digest_ids: data.digest_ids || [], digest_top_n: data.digest_top_n ?? 5, digest_hour_uae: data.digest_hour_uae ?? 10 }); }, [data]);
   const ro = !caps.admin;
   const save = async () => { setBusy(true); try { await put('/api/procurement/settings', { ...form, vat_pct: Number(form.vat_pct), price_tolerance_pct: Number(form.price_tolerance_pct), md_threshold: Number(form.md_threshold), aging_working_days: Number(form.aging_working_days), delivery_lead_days: Number(form.delivery_lead_days), digest_top_n: Number(form.digest_top_n), digest_hour_uae: Number(form.digest_hour_uae) }); await refreshMe(); toast('Settings saved', 'success'); } catch (e) { toast(e.detail || 'Save failed', 'error'); } finally { setBusy(false); } };
   const [aging, setAging] = useState(null);
@@ -120,7 +121,7 @@ export default function Settings() {
       <>
         <PageHeader eyebrow="Configuration" title={denied ? 'IT setup checklists' : 'Procurement settings'} sub={denied ? 'The default tick-lists every new IT setup ticket starts with.' : 'Could not load the settings.'} />
         <div className="mb-4"><Notice tone={denied ? 'info' : 'error'} testId="settings-limited">{denied ? 'You do not have access to the procurement settings — only the IT setup checklists below are open to you.' : String(error.detail || error.message || 'Could not load the settings')}</Notice></div>
-        {denied && <div className="max-w-3xl"><SetupChecklistsCard /></div>}
+        {denied && <div className="max-w-3xl space-y-4"><SetupChecklistsCard /><SetupExtrasCard /></div>}
       </>
     );
   }
@@ -181,6 +182,7 @@ export default function Settings() {
           <CategoriesCard users={users} canManage={caps.admin || caps.procurement} />
           <BudgetsCard branches={branches} />
           <SetupChecklistsCard />
+          <SetupExtrasCard />
           <Card title="Tax & matching" className="rise rise-1" testId="settings-tax">
             <div className="grid sm:grid-cols-2 gap-4">
               <Field label="VAT %" hint="Applied to quotations and purchase orders"><Input type="number" step="any" value={form.vat_pct} onChange={(e) => setForm({ ...form, vat_pct: e.target.value })} disabled={ro} data-testid="settings-vat" /></Field>
@@ -202,9 +204,10 @@ export default function Settings() {
               <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={form.notify_email} onChange={(e) => setForm({ ...form, notify_email: e.target.checked })} disabled={ro} data-testid="settings-notify-email" /> E-mail</label>
             </div>
             <div className="grid sm:grid-cols-2 gap-4 items-end">
-              <Field label="Aging limit (working days, Mon–Sat)" hint="A requisition sitting at one stage longer than this nudges the approver(s) and the requester once per stage. Checked hourly 08:00–20:00 UAE."><Input type="number" min="0.5" max="30" step="0.5" value={form.aging_working_days} onChange={(e) => setForm({ ...form, aging_working_days: e.target.value })} disabled={ro} data-testid="settings-aging-days" /></Field>
+              <Field label="Aging limit (working days, Mon–Sat)" hint="A requisition sitting at one stage longer than this nudges the approver(s) and the requester — and keeps nudging every N working days while it stays stuck. Reminder #2 also copies each approver's own manager / HOD; reminder #3 onwards also copies the people below. Checked hourly 08:00–20:00 UAE."><Input type="number" min="0.5" max="30" step="0.5" value={form.aging_working_days} onChange={(e) => setForm({ ...form, aging_working_days: e.target.value })} disabled={ro} data-testid="settings-aging-days" /></Field>
               <label className="flex items-center gap-2 text-[13px] font-semibold mb-6"><input type="checkbox" checked={form.aging_enabled} onChange={(e) => setForm({ ...form, aging_enabled: e.target.checked })} disabled={ro} data-testid="settings-aging-enabled" /> Aging nudges enabled</label>
             </div>
+            <div className="mb-3"><People label="Copied from the 3rd reminder (escalation contacts)" ids={form.aging_cc_ids} onChange={(v) => setForm({ ...form, aging_cc_ids: v })} users={users} disabled={ro} testId="settings-aging-cc" empty="Nobody — Javeed (007) is copied by default." hint="Reminder #2 copies the stuck approver's manager / HOD automatically; from reminder #3 these people are copied too." /></div>
             {(caps.admin || caps.procurement || caps.finance) && (
               <div className="flex flex-wrap gap-2 mt-2">
                 <button className="btn-ghost" disabled={agingBusy} onClick={() => runAging(true)} data-testid="settings-aging-preview"><Clock size={15} /> Preview who would be nudged</button>
@@ -216,7 +219,7 @@ export default function Settings() {
                 <div className="font-bold mb-1">{aging.dry ? 'Preview' : 'Sent'} · {aging.checked} pending checked · {aging.aging} over the {aging.limit_working_days}-day limit{aging.dry ? '' : ` · ${aging.nudged} nudged`}</div>
                 {!aging.results?.length && <div className="text-ink/55">Nothing is over the limit right now.</div>}
                 <ul className="space-y-1">{(aging.results || []).map((r) => (
-                  <li key={r.pr_id} data-testid={`aging-result-${r.number}`}><span className="num font-bold">{r.number}</span> · {r.branch} · {r.stage_label} · <span className="text-amber font-bold">{r.aging_days} d</span> — {r.skipped ? <span className="text-ink/50">{r.skipped}</span> : r.would_notify ? `would notify ${r.would_notify.map((p) => p.name.split(' ')[0]).join(', ') || 'nobody'}${r.requester ? ` + requester ${r.requester.name.split(' ')[0]}` : ''}` : `nudged ${(r.nudged || []).map((p) => p.name.split(' ')[0]).join(', ') || 'nobody'}`}</li>))}</ul>
+                  <li key={r.pr_id} data-testid={`aging-result-${r.number}`}><span className="num font-bold">{r.number}</span> · {r.branch} · {r.stage_label} · <span className="text-amber font-bold">{r.aging_days} d</span> — {r.skipped ? <span className="text-ink/50">{r.skipped}</span> : r.would_notify ? `reminder #${r.nudge_no || 1}: would notify ${r.would_notify.map((p) => p.name.split(' ')[0]).join(', ') || 'nobody'}${r.would_cc?.length ? ` · cc ${r.would_cc.map((p) => p.name.split(' ')[0]).join(', ')}` : ''}${r.requester ? ` + requester ${r.requester.name.split(' ')[0]}` : ''}` : `reminder #${r.nudge_no || 1}: nudged ${(r.nudged || []).map((p) => p.name.split(' ')[0]).join(', ') || 'nobody'}${r.cc?.length ? ` · cc ${r.cc.map((p) => p.name.split(' ')[0]).join(', ')}` : ''}`}</li>))}</ul>
               </div>
             )}
           </Card>

@@ -221,8 +221,45 @@ async function renderEngineSettings(users) {
       + _engineUsers.filter(u => u.is_active !== false).sort((a,b)=>(a.name||'').localeCompare(b.name||'')).map(u => '<option value="'+u.employee_id+'"'+((s.digest_recipient_ids||[]).includes(u.employee_id)?' selected':'')+'>'+u.employee_id+' - '+_ebEsc(u.name)+'</option>').join('')
       + '</select><span style="font-size:10.5px;color:#94A3B8;font-weight:400">Ctrl/Cmd-click to pick several · currently '+_ebEsc((s.digest_recipients||[]).map(r=>r.name).join(', ') || 'nobody')+'</span></label>';
     html += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="engDigestPreview()" data-testid="eng-digest-preview">Preview digest</button>';
+    html += '<a class="btn btn-secondary" style="font-size:12px;padding:6px 12px;text-decoration:none" href="#" onclick="engDigestExcel();return false;" data-testid="eng-digest-excel">Download last week\'s Excel</a>';
     if (!ro) html += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="engDigestSend()" data-testid="eng-digest-send">Send digest now</button>';
+    html += '</div>';
+    html += '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:10px;align-items:flex-end">';
+    html += '<label style="font-size:11px;color:#555;font-weight:600;display:flex;flex-direction:column;gap:4px;min-width:260px">Excel e-mail recipients (per-ticket sheet for audit)<select id="eng-digest-email-ids" multiple size="3" '+(ro?'disabled':'')+' style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px;min-width:260px" data-testid="eng-digest-email-ids">'
+      + _engineUsers.filter(u => u.is_active !== false).sort((a,b)=>(a.name||'').localeCompare(b.name||'')).map(u => '<option value="'+u.employee_id+'"'+((s.digest_email_ids||[]).includes(u.employee_id)?' selected':'')+'>'+u.employee_id+' - '+_ebEsc(u.name)+'</option>').join('')
+      + '</select><span style="font-size:10.5px;color:#94A3B8;font-weight:400">Uses each person\'s e-mail on file · currently '+_ebEsc((s.digest_email_recipients||[]).map(r=>r.name).join(', ') || 'nobody')+'</span></label>';
     html += '</div><div id="eng-digest-out" style="font-size:12px;color:#334155;white-space:pre-wrap;margin-top:8px"></div>';
+    // pt.327 — daily plan · trend alert · confirmation nudges
+    html += '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;align-items:flex-end;padding-top:12px;border-top:1px dashed #E2E8F0">';
+    html += '<label style="font-size:12px;color:#334155;font-weight:600;display:flex;align-items:center;gap:6px"><input type="checkbox" id="eng-plan-enabled" '+(s.daily_plan_enabled?'checked':'')+' '+(ro?'disabled':'')+' data-testid="eng-plan-enabled"> Daily plan to every assignee with open tickets</label>';
+    html += lbl('Send at (hour, UAE)', num('eng-plan-hour', s.daily_plan_hour_uae, 0, 23));
+    html += '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap" data-testid="eng-plan-days">' + ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((d, i) => '<label style="font-size:11px;color:#334155;display:flex;align-items:center;gap:3px"><input type="checkbox" class="eng-plan-day" value="'+i+'" '+((s.daily_plan_days||[]).includes(i)?'checked':'')+' '+(ro?'disabled':'')+' data-testid="eng-plan-day-'+i+'">'+d+'</label>').join('') + '</div>';
+    html += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="engJob(\'daily-plan\', true)" data-testid="eng-plan-preview">Preview today\'s plans</button>';
+    html += '</div>';
+    html += '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:12px;align-items:flex-end">';
+    html += lbl('Repeat-issue alert after (reopens + follow-ups)', num('eng-trend-threshold', s.trend_threshold, 2, 20));
+    html += lbl('…within (days)', num('eng-trend-window', s.trend_window_days, 7, 120));
+    html += lbl('Store confirmation reminder after (hours)', num('eng-confirm-hours', s.confirm_nudge_hours, 1, 72));
+    html += lbl('Auto-close if no reply after (days)', num('eng-confirm-close', s.confirm_auto_close_days, 1, 30));
+    html += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="engJob(\'confirm-nudges\', true)" data-testid="eng-confirm-preview">Preview confirmation reminders</button>';
+    html += '</div>';
+    // pt.328 — SLA breach alerts (non-emergency) · monthly store scorecard
+    html += '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;align-items:flex-end;padding-top:12px;border-top:1px dashed #E2E8F0">';
+    html += '<label style="font-size:12px;color:#334155;font-weight:600;display:flex;align-items:center;gap:6px"><input type="checkbox" id="eng-sla-enabled" '+(s.sla_alerts_enabled!==false?'checked':'')+' '+(ro?'disabled':'')+' data-testid="eng-sla-enabled"> SLA-breach alerts for non-emergency tickets (assignee WhatsApp + app, requester app)</label>';
+    html += lbl('Copy Level 2 if still open after (hours)', num('eng-sla-cc-hours', s.sla_cc_hours, 1, 168));
+    html += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="engJob(\'sla\', true)" data-testid="eng-sla-preview">Preview SLA breaches</button>';
+    if (!ro) html += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="if(confirm(\'Send SLA-breach alerts now?\')) engJob(\'sla\', false)" data-testid="eng-sla-run">Send SLA alerts now</button>';
+    html += '</div>';
+    html += '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:12px;align-items:flex-end">';
+    html += '<label style="font-size:12px;color:#334155;font-weight:600;display:flex;align-items:center;gap:6px"><input type="checkbox" id="eng-score-enabled" '+(s.scorecard_enabled!==false?'checked':'')+' '+(ro?'disabled':'')+' data-testid="eng-score-enabled"> Monthly store scorecard → store manager + director (WhatsApp + app) · all-stores card to the digest recipients · Excel to the e-mail recipients</label>';
+    html += lbl('Day of month', num('eng-score-day', s.scorecard_day, 1, 28));
+    html += lbl('Send at (hour, UAE)', num('eng-score-hour', s.scorecard_hour_uae, 0, 23));
+    html += '<label style="font-size:11px;color:#555;font-weight:600;display:flex;flex-direction:column;gap:4px">Month to preview / download<input type="month" id="eng-score-month" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" data-testid="eng-score-month"></label>';
+    html += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="engScorecard(true)" data-testid="eng-score-preview">Preview scorecard</button>';
+    html += '<a class="btn btn-secondary" style="font-size:12px;padding:6px 12px;text-decoration:none" href="#" onclick="engScorecardExcel();return false;" data-testid="eng-score-excel">Download Excel</a>';
+    if (!ro) html += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="if(confirm(\'Send the monthly scorecard to every store manager / director + the digest recipients now?\')) engScorecard(false)" data-testid="eng-score-send">Send scorecard now</button>';
+    html += '<span style="font-size:10.5px;color:#94A3B8">'+(s.scorecard_last_month ? 'Last sent for '+_ebEsc(s.scorecard_last_month) : 'Not sent yet')+'</span>';
+    html += '</div><div id="eng-job-out" style="font-size:12px;color:#334155;white-space:pre-wrap;margin-top:8px"></div>';
     html += '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed #E2E8F0"><strong style="font-size:12.5px;color:#334155">Quick replies for the IT assignee</strong><span style="font-size:11px;color:#64748B"> · one tap posts the comment, applies the action and tells the store</span>';
     html += '<div id="eng-qr-rows" style="display:flex;flex-direction:column;gap:6px;margin-top:8px">';
     (s.quick_replies||[]).forEach((q, i) => { html += '<div class="eng-qr-row" style="display:flex;gap:8px;align-items:center" data-testid="eng-qr-row-'+i+'"><input type="hidden" class="eng-qr-key" value="'+_ebEsc(q.key)+'"><input class="eng-qr-label" value="'+_ebEsc(q.label)+'" maxlength="40" '+(ro?'disabled':'')+' style="flex:1;max-width:320px;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:13px" data-testid="eng-qr-label-'+i+'"><select class="eng-qr-status" '+(ro?'disabled':'')+' style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" data-testid="eng-qr-status-'+i+'">'+statusOpts(q.status)+'</select>'+(ro?'':'<button class="btn btn-secondary" style="font-size:11px;padding:4px 8px" onclick="this.parentElement.remove()" data-testid="eng-qr-remove-'+i+'">✕</button>')+'</div>'; });
@@ -249,6 +286,13 @@ async function saveEngineSettings() {
     esc_start: parseInt(v('eng-esc-start')), esc_end: parseInt(v('eng-esc-end')), reopen_days: parseInt(v('eng-reopen-days')),
     digest_enabled: document.getElementById('eng-digest-enabled').checked, digest_hour_uae: parseInt(v('eng-digest-hour')),
     digest_recipient_ids: Array.from(document.getElementById('eng-digest-recipients').selectedOptions).map(o => o.value),
+    digest_email_ids: Array.from(document.getElementById('eng-digest-email-ids').selectedOptions).map(o => o.value),
+    daily_plan_enabled: document.getElementById('eng-plan-enabled').checked, daily_plan_hour_uae: parseInt(v('eng-plan-hour')),
+    daily_plan_days: Array.from(document.querySelectorAll('.eng-plan-day:checked')).map(x => parseInt(x.value)),
+    trend_threshold: parseInt(v('eng-trend-threshold')), trend_window_days: parseInt(v('eng-trend-window')),
+    confirm_nudge_hours: parseFloat(v('eng-confirm-hours')), confirm_auto_close_days: parseInt(v('eng-confirm-close')),
+    sla_alerts_enabled: document.getElementById('eng-sla-enabled').checked, sla_cc_hours: parseFloat(v('eng-sla-cc-hours')),
+    scorecard_enabled: document.getElementById('eng-score-enabled').checked, scorecard_day: parseInt(v('eng-score-day')), scorecard_hour_uae: parseInt(v('eng-score-hour')),
     quick_replies: Array.from(document.querySelectorAll('#eng-qr-rows .eng-qr-row')).map(r => ({key: r.querySelector('.eng-qr-key').value || null, label: r.querySelector('.eng-qr-label').value, status: r.querySelector('.eng-qr-status').value})).filter(q => q.label.trim())
   };
   try {
@@ -260,6 +304,50 @@ async function saveEngineSettings() {
   } catch (e) { if (out) out.textContent = 'Failed: ' + e.message; }
 }
 async function engDigestPreview() { await _engDigest(true); }
+async function engDigestExcel() {
+  try {
+    const res = await fetch(API+'/tickets/escalation/digest/excel');
+    if (!res.ok) throw new Error('HTTP '+res.status);
+    const blob = await res.blob();
+    const name = ((res.headers.get('content-disposition')||'').match(/filename="([^"]+)"/)||[])[1] || 'helpdesk-digest.xlsx';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  } catch (e) { const out = document.getElementById('eng-digest-out'); if (out) out.textContent = 'Excel download failed: ' + e.message; }
+}
+async function engJob(job, dry) {
+  const out = document.getElementById('eng-job-out'); if (out) out.textContent = 'Working…';
+  try {
+    const res = await fetch(API+'/tickets/escalation/'+job+'/run-now', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({dry_run: !!dry})});
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
+    if (job === 'daily-plan') out.textContent = '[' + (d.schedule||'') + ' · ' + (d.plans||[]).length + ' assignee(s)]\n' + (d.plans||[]).map(p => p.text).join('\n\n');
+    else if (job === 'sla') out.textContent = '[' + (dry ? 'Preview' : 'Sent') + ' · ' + (d.rule||'') + '] ' + d.checked + ' past SLA · ' + ((d.results||[]).filter(r => r.action !== 'none').map(r => r.ticket_id + ' (' + r.store + ' · ' + r.type + ' · due ' + r.due_ddmm + ' · ' + r.hours_over + ' h over) → ' + r.action + (r.to ? ' to ' + r.to.join(', ') : '') + (r.notified ? ' → ' + r.notified.map(n => n.name || n.employee_id).join(', ') : '')).join('; ') || 'nothing to send');
+    else out.textContent = '[Preview] ' + d.checked + ' waiting for confirmation · ' + (d.results||[]).filter(r => r.action !== 'none').map(r => r.ticket_id + ' → ' + r.action + (r.to ? ' (' + r.to.join(', ') + ')' : '')).join('; ') || '[Preview] nothing due';
+  } catch (e) { if (out) out.textContent = 'Failed: ' + e.message; }
+}
+async function engScorecard(dry) {
+  const out = document.getElementById('eng-job-out'); if (out) out.textContent = 'Working…';
+  const month = (document.getElementById('eng-score-month')||{}).value || null;
+  try {
+    const res = await fetch(API+'/tickets/escalation/scorecard/run-now', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({dry_run: !!dry, month})});
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
+    let txt = '[' + (dry ? 'Preview' : 'Sent') + ' · ' + (d.period||'') + (d.schedule ? ' · ' + d.schedule : '') + ']\n' + (d.all_text||'') + '\n';
+    txt += '\nAll-stores card → ' + ((d.recipients||[]).join(', ') || 'nobody') + ' · Excel e-mail → ' + ((d.email_to||(d.email||{}).to||[]).join(', ') || 'nobody') + (d.email && !dry ? ' (' + (d.email.success ? 'sent' : d.email.suppressed ? 'suppressed in preview' : 'not sent: ' + (d.email.error||d.email.reason||'')) + ')' : '');
+    txt += '\n\n' + (d.plans||[]).map(p => '— ' + p.store + ' → ' + ((p.to||[]).join(', ') || 'no manager/director on Branch Management') + '\n' + p.text).join('\n\n');
+    if (!dry) txt += '\n\nDelivered: ' + (d.notified||[]).map(n => (n.name||n.employee_id) + ' (' + n.store + (n.whatsapp ? ' · WA ' + n.whatsapp : '') + ')').join(', ');
+    out.textContent = txt;
+  } catch (e) { if (out) out.textContent = 'Failed: ' + e.message; }
+}
+async function engScorecardExcel() {
+  const month = (document.getElementById('eng-score-month')||{}).value || '';
+  try {
+    const res = await fetch(API+'/tickets/escalation/scorecard/excel'+(month ? '?month='+encodeURIComponent(month) : ''));
+    if (!res.ok) throw new Error('HTTP '+res.status);
+    const blob = await res.blob();
+    const name = ((res.headers.get('content-disposition')||'').match(/filename="([^"]+)"/)||[])[1] || 'helpdesk-scorecard.xlsx';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  } catch (e) { const out = document.getElementById('eng-job-out'); if (out) out.textContent = 'Excel download failed: ' + e.message; }
+}
 async function engDigestSend() { if (!confirm('Send the weekly Helpdesk digest to the recipients now?')) return; await _engDigest(false); }
 async function _engDigest(dry) {
   const out = document.getElementById('eng-digest-out'); if (out) out.textContent = 'Working…';
@@ -267,7 +355,7 @@ async function _engDigest(dry) {
     const res = await fetch(API+'/tickets/escalation/digest/run-now', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({dry_run: !!dry})});
     const d = await res.json();
     if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
-    if (out) out.textContent = (dry ? '[Preview · ' + (d.schedule||'') + ' · to ' + (d.recipients||[]).join(', ') + ']\n' : '[Sent to ' + (d.notified||[]).map(n => n.name + ' (WhatsApp ' + (n.whatsapp||'off') + ')').join(', ') + ']\n') + d.text;
+    if (out) out.textContent = (dry ? '[Preview · ' + (d.schedule||'') + ' · WhatsApp to ' + (d.recipients||[]).join(', ') + ' · Excel e-mail (' + (d.excel_rows||0) + ' rows) to ' + ((d.email_to||[]).join(', ') || 'nobody') + ']\n' : '[Sent to ' + (d.notified||[]).map(n => n.name + ' (WhatsApp ' + (n.whatsapp||'off') + ')').join(', ') + (d.email ? ' · e-mail ' + (d.email.success ? 'sent' : d.email.suppressed ? 'suppressed (preview pod)' : 'failed: ' + (d.email.error||'')) + ' to ' + (d.email.to||[]).join(', ') + ' (' + (d.email.rows||0) + ' rows)' : '') + ']\n') + d.text;
   } catch (e) { if (out) out.textContent = 'Failed: ' + e.message; }
 }
 
@@ -400,6 +488,7 @@ function _ebRow(r) {
   if (r.emergency) chips.push('<span style="background:#B91C1C;color:#fff;font-size:10px;font-weight:800;padding:2px 7px;border-radius:6px" data-testid="eb-em-'+r.ticket_id+'">'+(r.overdue ? 'EMERGENCY · OVERDUE' : 'EMERGENCY · by '+_ebEsc(r.emergency_due_ddmm))+'</span>');
   if (r.escalation_level > 1) chips.push('<span style="background:#7C2D12;color:#fff;font-size:10px;font-weight:800;padding:2px 7px;border-radius:6px" data-testid="eb-lvl-'+r.ticket_id+'">LEVEL '+r.escalation_level+'</span>');
   if ((r.silent_hours || 0) >= 4) chips.push('<span style="background:#B45309;color:#fff;font-size:10px;font-weight:800;padding:2px 7px;border-radius:6px">SILENT '+Math.floor(r.silent_hours)+' h</span>');
+  if (r.sla && r.sla.breached) chips.push('<span style="background:#92400E;color:#fff;font-size:10px;font-weight:800;padding:2px 7px;border-radius:6px" data-testid="eb-sla-'+r.ticket_id+'">SLA BREACHED · '+r.sla.hours_over+' h over'+(r.sla.cc_name ? ' · '+_ebEsc(r.sla.cc_name.split(' ')[0])+' copied' : '')+'</span>');
   const informed = (r.informed || []).map(h => '<div style="font-size:12px;color:#9A3412" data-testid="eb-informed-'+r.ticket_id+'-'+h.level+'">↑ L'+h.level+' <b>'+_ebEsc(h.name)+'</b> informed '+_ebEsc(h.ddmm)+(h.via ? ' · '+_ebEsc(h.via) : '')+'</div>').join('');
   const nudges = (r.nudges || []).map(n => '<div style="font-size:12px;color:#B45309">⏰ Nudge #'+n.n+' · '+_ebEsc(n.ddmm)+' → '+_ebEsc(n.to)+'</div>').join('');
   return '<tr data-testid="eb-row-'+r.ticket_id+'" style="border-bottom:1px solid #f1f1f1;vertical-align:top'+(r.overdue ? ';background:#FEF2F2' : '')+'">'
@@ -416,7 +505,7 @@ async function renderEscalationBoard(c) {
     if (!res.ok) throw new Error((await res.json().catch(()=>({}))).detail || 'HTTP '+res.status);
     const d = await res.json();
     const k = d.counts || {};
-    const tiles = [['Open', k.open, '#1F2937'], ['Emergency', k.emergency, '#B91C1C'], ['Overdue', k.overdue, '#7F1D1D'], ['Level 2', k.level_2, '#9A3412'], ['Level 3', k.level_3, '#7C2D12'], ['Silent 4 h+', k.silent, '#B45309'], ['Closed 7 d', k.closed_7d, '#047857']];
+    const tiles = [['Open', k.open, '#1F2937'], ['Emergency', k.emergency, '#B91C1C'], ['Overdue', k.overdue, '#7F1D1D'], ['Level 2', k.level_2, '#9A3412'], ['Level 3', k.level_3, '#7C2D12'], ['Silent 4 h+', k.silent, '#B45309'], ['SLA breached', k.sla_breached, '#92400E'], ['Closed 7 d', k.closed_7d, '#047857']];
     let html = '<div class="card"><h3 style="color:var(--primary);margin-bottom:6px">Escalation Board</h3>';
     html += '<p style="color:#666;font-size:13px;margin-bottom:14px">'+_ebEsc(d.rule)+' · as of '+_ebDT(d.as_of)+' UAE</p>';
     html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:16px" data-testid="eb-tiles">';
@@ -426,11 +515,21 @@ async function renderEscalationBoard(c) {
       html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px"><button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="ebRun(\'escalation\', true)" data-testid="eb-preview-escalations">Preview escalations</button><button class="btn btn-primary" style="font-size:12px;padding:6px 12px" onclick="ebRun(\'escalation\', false)" data-testid="eb-run-escalations">Run escalation check now</button><button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="ebRun(\'nudges\', true)" data-testid="eb-preview-nudges">Preview reply nudges</button><button class="btn btn-primary" style="font-size:12px;padding:6px 12px" onclick="ebRun(\'nudges\', false)" data-testid="eb-run-nudges">Send reply nudges now</button></div><div id="eb-run-result" style="font-size:12px;color:#444;margin-bottom:12px"></div>';
     }
     html += '<h4 style="margin:6px 0 8px">Open now · '+(d.tickets||[]).length+'</h4>';
-    if (!(d.tickets||[]).length) html += '<p style="color:#888;font-size:13px" data-testid="eb-empty">No emergency or escalated tickets open right now.</p>';
+    if (!(d.tickets||[]).length) html += '<p style="color:#888;font-size:13px" data-testid="eb-empty">No emergency, escalated or SLA-breached tickets open right now.</p>';
     else html += '<table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="eb-table"><thead><tr style="text-align:left;color:#666;font-size:12px"><th style="padding:6px 8px">Ticket</th><th style="padding:6px 8px">What</th><th style="padding:6px 8px">Owner</th><th style="padding:6px 8px">Who was informed · when</th></tr></thead><tbody>'+d.tickets.map(_ebRow).join('')+'</tbody></table>';
     html += '<h4 style="margin:18px 0 8px">Closed in the last 7 days · '+(d.recent_closed||[]).length+'</h4>';
     if (!(d.recent_closed||[]).length) html += '<p style="color:#888;font-size:13px">Nothing closed yet.</p>';
     else html += (d.recent_closed).map(r => '<div style="font-size:12.5px;color:#555;padding:6px 0;border-bottom:1px solid #f3f3f3" data-testid="eb-closed-'+r.ticket_id+'">✔ <b>'+_ebEsc(r.ticket_id)+'</b> · '+_ebEsc(r.title)+' · '+_ebEsc(r.assigned_to_name||'')+(r.escalation_level > 1 ? ' · reached L'+r.escalation_level : '')+(r.emergency ? ' · emergency' : '')+(r.resolved_at ? ' · resolved '+_ebDT(r.resolved_at) : '')+'</div>').join('');
+    // pt.327 — repeat-issue (trend) alerts
+    try {
+      const tr = await fetch(API+'/tickets/escalation/trend/alerts');
+      if (tr.ok) {
+        const t = await tr.json();
+        html += '<h4 style="margin:18px 0 4px">Repeat-issue alerts · '+(t.alerts||[]).length+'</h4><p style="color:#888;font-size:12px;margin-bottom:8px">'+_ebEsc(t.rule)+'</p>';
+        if (!(t.alerts||[]).length) html += '<p style="color:#888;font-size:13px" data-testid="eb-trend-empty">No store has hit the repeat threshold.</p>';
+        else html += (t.alerts).map(a => '<div style="font-size:12.5px;color:#7C2D12;padding:6px 0;border-bottom:1px solid #f3f3f3" data-testid="eb-trend-'+a.store_id+'-'+a.type_code+'">📈 <b>'+_ebEsc(a.store_id)+'</b> · '+_ebEsc(a.type_name||a.type_code)+' · '+a.count+' repeats ('+a.reopens+' reopens, '+a.follow_ups+' follow-ups) · '+_ebEsc(a.sent_ddmm)+' · told '+_ebEsc((a.notified||[]).map(n=>n.name).join(', '))+' · latest '+_ebEsc(a.trigger_ticket)+'</div>').join('');
+      }
+    } catch (e) { /* board still renders */ }
     html += '</div>';
     c.innerHTML = html;
   } catch (e) {

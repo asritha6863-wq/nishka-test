@@ -15,7 +15,7 @@ import logging
 import os
 import uuid
 from datetime import datetime, timezone, timedelta
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Request
@@ -71,6 +71,67 @@ def _now() -> datetime:
 def new_checklist(kind: str, templates: Optional[dict] = None) -> list:
     src = (templates or {}).get(kind) or DEFAULT_CHECKLIST.get(kind, DEFAULT_CHECKLIST["hardware"])
     return [{"item_id": uuid.uuid4().hex[:8], "label": lbl, "done": False, "done_by": None, "done_by_name": None, "done_at": None} for lbl in src]
+
+
+MAX_ITEMS = 30
+
+
+async def setup_extras() -> dict:
+    """pt.328 — per-catalogue-item extra steps + role / designation access profiles (proc_settings.setup_item_steps / setup_role_profiles)."""
+    doc = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "setup_item_steps": 1, "setup_role_profiles": 1}) or {}
+    return {"item_steps": {k: v for k, v in (doc.get("setup_item_steps") or {}).items() if v}, "role_profiles": doc.get("setup_role_profiles") or []}
+
+
+def _norm(s) -> str:
+    return " ".join(str(s or "").lower().replace("-", " ").replace("_", " ").split())
+
+
+def match_items(pr: dict, items: list) -> list:
+    """Catalogue items on the PR — by line.item_id first, else the item name appearing in the line description."""
+    lines = pr.get("lines") or []
+    by_id = {str(i.get("item_id")): i for i in items}
+    hits, seen = [], set()
+    for l in lines:
+        it = by_id.get(str(l.get("item_id") or ""))
+        if not it:
+            desc = _norm(l.get("description"))
+            it = next((i for i in sorted(items, key=lambda x: -len(str(x.get("name") or ""))) if _norm(i.get("name")) and _norm(i.get("name")) in desc), None)
+        if it and it["item_id"] not in seen:
+            seen.add(it["item_id"])
+            hits.append(it)
+    return hits
+
+
+def match_profiles(user: Optional[dict], profiles: list) -> list:
+    """Profiles whose designations (case-insensitive) or roles include the requester's."""
+    if not user:
+        return []
+    desig, role = _norm(user.get("designation")), _norm(user.get("role"))
+    out = []
+    for p in profiles:
+        if (desig and desig in {_norm(d) for d in (p.get("designations") or [])}) or (role and role in {_norm(r) for r in (p.get("roles") or [])}):
+            out.append(p)
+    return out
+
+
+async def build_checklist(kind: str, pr: dict, requester: Optional[dict]) -> list:
+    """Kind template + the extra steps of every catalogue item on the PR + the requester's role profile (only when the PR is for a person)."""
+    templates, extras = await checklist_templates(), await setup_extras()
+    items = await db.proc_items.find({"item_id": {"$in": list(extras["item_steps"].keys())}}, {"_id": 0, "item_id": 1, "name": 1}).to_list(200) if extras["item_steps"] else []
+    rows = [(lbl, None) for lbl in (templates.get(kind) or DEFAULT_CHECKLIST["hardware"])]
+    for it in match_items(pr, items):
+        rows += [(lbl, it.get("name")) for lbl in extras["item_steps"].get(it["item_id"]) or []]
+    if not (pr.get("for_department") or ""):
+        for p in match_profiles(requester, extras["role_profiles"]):
+            rows += [(lbl, p.get("name")) for lbl in (p.get("steps") or [])]
+    out, seen = [], set()
+    for lbl, group in rows:
+        key = _norm(lbl)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append({"item_id": uuid.uuid4().hex[:8], "label": str(lbl)[:120], "group": group, "done": False, "done_by": None, "done_by_name": None, "done_at": None})
+    return out[:MAX_ITEMS]
 
 
 async def checklist_templates() -> dict:
@@ -137,8 +198,8 @@ async def edit_checklist(ticket_id: str, body: ChecklistIn, request: Request):
         items.append({**prev, "label": lbl[:120]} if prev else {"item_id": uuid.uuid4().hex[:8], "label": lbl[:120], "done": False, "done_by": None, "done_by_name": None, "done_at": None})
     if not items:
         raise HTTPException(status_code=400, detail="Keep at least one item on the list")
-    if len(items) > 25:
-        raise HTTPException(status_code=400, detail="25 items at most")
+    if len(items) > MAX_ITEMS:
+        raise HTTPException(status_code=400, detail=f"{MAX_ITEMS} items at most")
     await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": {"setup_checklist": items, "updated_at": _now()}})
     p = progress(items)
     await db.ticket_activity.insert_one(_activity(ticket_id, "checklist_edited", actor, f"Setup checklist updated — {len(items)} item(s), {p['done']} done"))
@@ -318,10 +379,20 @@ async def password_changed(ticket_id: str, request: Request):
 
 
 # ───────────────────────────── checklist templates (IT Head) ─────────────────────────────
+class RoleProfileIn(BaseModel):
+    profile_id: Optional[str] = None
+    name: str
+    designations: List[str] = []
+    roles: List[str] = []
+    steps: List[str] = []
+
+
 class TemplatesIn(BaseModel):
     software: Optional[List[str]] = None
     hardware: Optional[List[str]] = None
     mixed: Optional[List[str]] = None
+    item_steps: Optional[Dict[str, List[str]]] = None   # pt.328 — {item_id: [labels]}; [] removes
+    role_profiles: Optional[List[RoleProfileIn]] = None  # pt.328 — full replacement list
 
 
 async def is_it_head(eid: str) -> bool:
@@ -359,15 +430,25 @@ async def get_templates(request: Request):
     except HTTPException:
         can = False
     doc = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "setup_checklists": 1, "setup_checklists_updated": 1}) or {}
+    extras = await setup_extras()
+    items = await db.proc_items.find({"category": {"$in": ["it"]}, "is_active": {"$ne": False}}, {"_id": 0, "item_id": 1, "code": 1, "name": 1}).sort("name", 1).to_list(300)
+    known = {i["item_id"] for i in items}
+    # items that have steps but were deactivated / moved still show so the steps stay editable
+    extra_items = await db.proc_items.find({"item_id": {"$in": [k for k in extras["item_steps"] if k not in known]}}, {"_id": 0, "item_id": 1, "code": 1, "name": 1}).to_list(100)
+    designations = sorted({str(d).strip() for d in await db.users.distinct("designation", {"is_active": {"$ne": False}}) if d and str(d).strip()})
+    roles = sorted({str(r) for r in await db.users.distinct("role", {"is_active": {"$ne": False}}) if r})
     return {"templates": await checklist_templates(), "defaults": DEFAULT_CHECKLIST, "custom": {k: bool((doc.get("setup_checklists") or {}).get(k)) for k in DEFAULT_CHECKLIST},
-            "updated": doc.get("setup_checklists_updated"), "can_edit": can, "kind_labels": {"software": "User ID / software access", "hardware": "Device setup & hand-over", "mixed": "Device + software access"}}
+            "updated": doc.get("setup_checklists_updated"), "can_edit": can, "kind_labels": {"software": "User ID / software access", "hardware": "Device setup & hand-over", "mixed": "Device + software access"},
+            "item_steps": extras["item_steps"], "items": items + extra_items, "role_profiles": extras["role_profiles"], "designations": designations, "roles": roles, "max_items": MAX_ITEMS}
 
 
 @router.put("/setup/checklist-templates")
 async def put_templates(body: TemplatesIn, request: Request):
-    """Replace the default list(s). An empty list for a kind restores the code default. Existing tickets keep their own lists."""
+    """Replace the default list(s). An empty list for a kind restores the code default. Existing tickets keep their own lists.
+    pt.328 — `item_steps` merges per item ([] removes); `role_profiles` replaces the whole list."""
     actor = await _can_edit_templates(request)
-    cur = (await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "setup_checklists": 1}) or {}).get("setup_checklists") or {}
+    doc = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "setup_checklists": 1, "setup_item_steps": 1, "setup_role_profiles": 1}) or {}
+    cur = doc.get("setup_checklists") or {}
     for kind in DEFAULT_CHECKLIST:
         items = getattr(body, kind)
         if items is None:
@@ -379,5 +460,55 @@ async def put_templates(body: TemplatesIn, request: Request):
             cur[kind] = clean
         else:
             cur.pop(kind, None)
-    await db.proc_settings.update_one({"key": "main"}, {"$set": {"setup_checklists": cur, "setup_checklists_updated": {"at": _now().isoformat(), "by": str(actor.get("employee_id")), "name": actor.get("name") or ""}}}, upsert=True)
+    upd = {"setup_checklists": cur}
+    if body.item_steps is not None:
+        steps = dict(doc.get("setup_item_steps") or {})
+        for item_id, labels in body.item_steps.items():
+            clean = [str(x).strip()[:120] for x in (labels or []) if str(x).strip()]
+            if len(clean) > 15:
+                raise HTTPException(status_code=400, detail="15 extra steps at most per item")
+            if clean:
+                if not await db.proc_items.find_one({"item_id": str(item_id)}, {"_id": 1}):
+                    raise HTTPException(status_code=400, detail="Unknown catalogue item")
+                steps[str(item_id)] = clean
+            else:
+                steps.pop(str(item_id), None)
+        upd["setup_item_steps"] = steps
+    if body.role_profiles is not None:
+        profiles, seen = [], set()
+        for p in body.role_profiles[:20]:
+            name = (p.name or "").strip()[:60]
+            desigs = sorted({str(d).strip() for d in (p.designations or []) if str(d).strip()})
+            roles = sorted({str(r).strip().lower() for r in (p.roles or []) if str(r).strip()})
+            steps = [str(x).strip()[:120] for x in (p.steps or []) if str(x).strip()]
+            if not name:
+                raise HTTPException(status_code=400, detail="Every access profile needs a name")
+            if not desigs and not roles:
+                raise HTTPException(status_code=400, detail=f"Profile '{name}': pick at least one designation or role it applies to")
+            if not steps:
+                raise HTTPException(status_code=400, detail=f"Profile '{name}': add at least one access / step")
+            if len(steps) > 15:
+                raise HTTPException(status_code=400, detail=f"Profile '{name}': 15 steps at most")
+            if name.lower() in seen:
+                raise HTTPException(status_code=400, detail=f"Duplicate profile name '{name}'")
+            seen.add(name.lower())
+            profiles.append({"profile_id": (p.profile_id or "").strip() or uuid.uuid4().hex[:8], "name": name, "designations": desigs, "roles": roles, "steps": steps})
+        upd["setup_role_profiles"] = profiles
+    await db.proc_settings.update_one({"key": "main"}, {"$set": {**upd, "setup_checklists_updated": {"at": _now().isoformat(), "by": str(actor.get("employee_id")), "name": actor.get("name") or ""}}}, upsert=True)
     return await get_templates(request)
+
+
+@router.post("/setup/checklist-preview")
+async def preview_checklist(body: dict, request: Request):
+    """pt.328 — what list a setup ticket WOULD get: {kind, lines:[{item_id, description}], for_employee_id, for_department}."""
+    from helpers.session_auth import current_actor
+    if not current_actor(request):
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    kind = str(body.get("kind") or "hardware").lower()
+    if kind not in DEFAULT_CHECKLIST:
+        raise HTTPException(status_code=400, detail="kind must be software, hardware or mixed")
+    pr = {"lines": body.get("lines") or [], "for_department": body.get("for_department") or ""}
+    eid = str(body.get("for_employee_id") or "")
+    user = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "role": 1}) if eid else None
+    items = await build_checklist(kind, pr, user)
+    return {"kind": kind, "for": user, "items": [{"label": i["label"], "group": i.get("group")} for i in items], "total": len(items)}
