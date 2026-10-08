@@ -16,6 +16,7 @@ const NOTIF_LABEL = {
   invoice_for_accounts: 'Accounts told: invoice submitted', bill_cleared_procurement: 'Procurement told: bill cleared',
   aging_approver: 'Aging nudge → approvers', aging_requester: 'Aging nudge → requester',
   setup_ticket: 'IT told: setup ticket raised',
+  store_head_fyi: 'FYI → above the Store Head (Store Head raised it himself)',
   delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge',
 };
 // pt.317 — WhatsApp delivery ticks (send log paired with provider receipts)

@@ -7,9 +7,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { api, authedUrl } from '../../services/api';
 import Colors from '../../constants/Colors';
+import { CoachingPanel } from '../../components/tickets/CoachingPanel';
 
 type Row = { ticket_id: string; store: string; raised_ddmm: string; raised_by: string; raised_by_id: string; invoice_no: string; invoice_date_ddmm: string; amount: number; wrong_mode: string; correct_mode: string; tier: string; tier_label: string; approver: string | null; approved_ddmm: string; corrected_ddmm: string; status: string; repeat_alert: number | null };
-type Offender = { cashier_id: string; cashier: string; store: string; count: number; amount: number; late: number; last_ddmm: string; alerted_ddmm: string; alerted_to: string[] };
+type Offender = { cashier_id: string; cashier: string; store: string; count: number; amount: number; late: number; last_ddmm: string; alerted_ddmm: string; alerted_to: string[]; alert_id?: string | null; coaching?: any; review?: any; can_coach?: boolean; can_review?: boolean };
 
 const TIER: Record<string, string> = { same_day: '#047857', within_3: '#B45309', late: '#B91C1C' };
 const shiftMonth = (ym: string, d: number) => { const [y, m] = ym.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1 + d, 1)); return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}`; };
@@ -86,11 +87,15 @@ export default function PmRegisterScreen() {
                 <Text style={styles.repeatRule}>{rep.rule}</Text>
                 {!rep.offenders?.length ? <Text style={styles.empty} testID="pm-repeat-empty">No cashier has reached {rep.threshold} corrections in the last {rep.window_days} days.</Text>
                   : (rep.offenders as Offender[]).map((o) => (
-                    <TouchableOpacity key={o.cashier_id} onPress={() => setCashier(o.cashier_id)} style={styles.offender} testID={`pm-repeat-${o.cashier_id}`}>
-                      <Ionicons name="repeat" size={16} color="#B91C1C" />
-                      <Text style={styles.offenderTxt}><Text style={{ fontWeight: '800' }}>{o.cashier}</Text> · {o.store} · {o.count} corrections · {aed(o.amount)}{o.late ? ` · ${o.late} late` : ''} · last {o.last_ddmm}{o.alerted_ddmm ? `\nAlerted ${o.alerted_ddmm} → ${o.alerted_to.join(', ')}` : '\nNot alerted yet'}</Text>
-                    </TouchableOpacity>
+                    <View key={o.cashier_id} style={styles.offender} testID={`pm-repeat-${o.cashier_id}`}>
+                      <TouchableOpacity onPress={() => setCashier(o.cashier_id)} style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }} testID={`pm-repeat-open-${o.cashier_id}`}>
+                        <Ionicons name="repeat" size={16} color="#B91C1C" />
+                        <Text style={styles.offenderTxt}><Text style={{ fontWeight: '800' }}>{o.cashier}</Text> · {o.store} · {o.count} corrections · {aed(o.amount)}{o.late ? ` · ${o.late} late` : ''} · last {o.last_ddmm}{o.alerted_ddmm ? `\nAlerted ${o.alerted_ddmm} → ${o.alerted_to.join(', ')}` : '\nNot alerted yet'}</Text>
+                      </TouchableOpacity>
+                      {!!o.alert_id && <CoachingPanel alert={o as any} compact idSuffix={o.cashier_id} onDone={load} />}
+                    </View>
                   ))}
+                {!!rep.coaching_rule && <Text style={styles.repeatRule} testID="pm-coaching-rule">{rep.coaching_rule}</Text>}
                 {!!(rep.watch || []).length && <Text style={styles.watch} testID="pm-repeat-watch">One away: {(rep.watch as Offender[]).map((w) => `${w.cashier} (${w.count})`).join(', ')}</Text>}
               </View>
             )}
@@ -139,7 +144,7 @@ const styles = StyleSheet.create({
   repeat: { borderWidth: 1, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2', borderRadius: 12, padding: 12, marginBottom: 12 },
   repeatTitle: { fontSize: 13.5, fontWeight: '800', color: '#7F1D1D' },
   repeatRule: { fontSize: 11.5, color: Colors.textSecondary, marginTop: 2, marginBottom: 8 },
-  offender: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: '#fff', borderRadius: 10, padding: 10, marginBottom: 6 },
+  offender: { backgroundColor: '#fff', borderRadius: 10, padding: 10, marginBottom: 6 },
   offenderTxt: { flex: 1, fontSize: 12.5, color: Colors.textPrimary, lineHeight: 18 },
   watch: { fontSize: 11.5, color: '#B45309', marginTop: 4, fontWeight: '600' },
   section: { fontSize: 13, fontWeight: '800', color: Colors.textPrimary, marginTop: 4, marginBottom: 8 },

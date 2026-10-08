@@ -951,7 +951,10 @@ def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
         stages.append("pending_store_head")
     elif "pending_store_head" not in skipped:
         skipped.append("pending_store_head")
-        notes.append(f"No Store Head configured for {pr.get('branch')} — Store Head step skipped")
+        if alerts.store_head_self_raised(pr, heads):
+            notes.append("Store Head raised this request — Store Head step skipped (never routed down to the store manager); goes straight to the next approver")
+        else:
+            notes.append(f"No Store Head configured for {pr.get('branch')} — Store Head step skipped")
     validators = [str(x) for x in (pr.get("tech_validator_ids") or []) if str(x) and str(x) != requester]
     if validators:
         stages.append("pending_tech_validation")  # pt.313 — e.g. IT assistant checks specs / stock, records a recommendation
@@ -991,6 +994,13 @@ def _next_stage(pr: dict, settings: dict, after: str) -> str:
 
 def _stage_label(stage: str) -> str:
     return STAGE_LABELS.get(stage, stage)
+
+
+async def _after_submit(pr: dict, actor: dict, settings: dict, reason: str = "submitted") -> None:
+    """Approvers of the first stage are told; pt.332 — when the Store Head raised it himself (step skipped) the person above him gets an FYI."""
+    await alerts.notify_stage(pr, pr["status"], actor, settings, reason=reason)
+    if pr["status"] in PR_STAGES and alerts.store_head_self_raised(pr, await alerts.branch_heads()):
+        await alerts.notify_store_head_fyi(pr, actor, settings)
 
 
 async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None) -> tuple:
@@ -1223,7 +1233,7 @@ async def create_requisition(body: RequisitionIn, request: Request):
     await _audit(actor, "pr_submitted" if body.submit else "pr_created", "requisition", doc["pr_id"], doc["number"], f"{doc['type_label']} · {branch} · AED {total:,.2f}", branch)
     doc = _clean(doc)
     if body.submit:
-        alerts.kick(alerts.notify_stage(doc, doc["status"], actor, settings))
+        alerts.kick(_after_submit(doc, actor, settings))
     return doc
 
 
@@ -1320,7 +1330,7 @@ async def update_requisition(pr_id: str, body: RequisitionIn, request: Request):
     await _audit(actor, "pr_submitted" if upd.get("status") else "pr_edited", "requisition", pr_id, pr["number"], f"AED {total:,.2f}", pr["branch"])
     if upd.get("status"):
         fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
-        alerts.kick(alerts.notify_stage(fresh, fresh["status"], actor, settings, reason="resubmitted" if any(a.get("action") == "returned" for a in pr.get("approvals") or []) else "submitted"))
+        alerts.kick(_after_submit(fresh, actor, settings, reason="resubmitted" if any(a.get("action") == "returned" for a in pr.get("approvals") or []) else "submitted"))
     return await get_requisition(pr_id, request)
 
 
@@ -1336,7 +1346,7 @@ async def submit_requisition(pr_id: str, request: Request):
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": upd, "$push": {"history": {"$each": hist}}})
     await _audit(actor, "pr_submitted", "requisition", pr_id, pr["number"], "", pr["branch"])
     fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
-    alerts.kick(alerts.notify_stage(fresh, fresh["status"], actor, settings, reason="resubmitted" if any(a.get("action") == "returned" for a in pr.get("approvals") or []) else "submitted"))
+    alerts.kick(_after_submit(fresh, actor, settings, reason="resubmitted" if any(a.get("action") == "returned" for a in pr.get("approvals") or []) else "submitted"))
     return await get_requisition(pr_id, request)
 
 
@@ -2360,7 +2370,7 @@ async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str =
     await _audit(actor, "pr_submitted", "requisition", doc["pr_id"], doc["number"], f"From Helpdesk {ticket.get('ticket_number')} · {branch} · AED {doc['est_total']:,.2f}", branch)
     doc = _clean(doc)
     await _sync_linked_ticket(doc, "created", actor)
-    alerts.kick(alerts.notify_stage(doc, doc["status"], actor, settings))
+    alerts.kick(_after_submit(doc, actor, settings))
     return doc
 
 

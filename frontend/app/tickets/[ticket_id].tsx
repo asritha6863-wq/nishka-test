@@ -31,6 +31,7 @@ import { TicketAlerts } from '../../components/tickets/TicketAlerts';
 import { PaymentCorrectionCard } from '../../components/tickets/PaymentCorrectionCard';
 import { RatingStrip } from '../../components/tickets/RatingStrip';
 import { LowRatingFollowUp } from '../../components/tickets/LowRatingFollowUp';
+import { CoachingPanel } from '../../components/tickets/CoachingPanel';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -736,6 +737,8 @@ export default function TicketDetailPage() {
 
             {/* pt.329 — payment-mode correction details + the owner's "Corrected in JewelStep" action */}
             {isPm && <PaymentCorrectionCard ticket={ticket} employeeId={user?.employee_id || ''} isAdmin={isAdminLike} onDone={loadTicket} />}
+            {/* pt.332 — Store Head coaching note + Finance review on the repeat-offender alert (trigger ticket only) */}
+            {!!(ticket as any).repeat && <CoachingPanel alert={(ticket as any).repeat} onDone={loadTicket} />}
 
             {/* pt.330 — one-tap confirm & rate / late rating / stars shown on closed tickets */}
             <RatingStrip ticketId={ticket.ticket_id} state={(ticket as any).rating} autoRate={rateParam} onDone={loadTicket} />

@@ -1254,6 +1254,8 @@ async def get_ticket(ticket_id: str, request: Request):
     ticket["sla"] = sla_state(ticket, datetime.now(timezone.utc))
     from routes.ticket_rating import rating_state  # pt.330
     ticket["rating"] = await rating_state(ticket, _actor)
+    from routes.ticket_payment import ticket_repeat_state  # pt.332 — coaching note / Finance review on the repeat-offender alert
+    ticket["repeat"] = await ticket_repeat_state(ticket, _actor)
     return {"ticket": ticket, "comments": comments, "activity": activity}
 
 

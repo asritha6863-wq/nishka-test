@@ -256,7 +256,15 @@ def _row(t: dict) -> dict:
             "approver": (d.get("approver") or {}).get("name"), "approver_role": (d.get("approver") or {}).get("role_label"), "approved_at": t.get("approved_at").isoformat() if isinstance(t.get("approved_at"), datetime) else t.get("approved_at"),
             "approved_ddmm": _ddmm(_dt(t.get("approved_at"))) if _dt(t.get("approved_at")) else "", "owner": t.get("assigned_to_name"), "corrected_at": c.get("at"), "corrected_ddmm": c.get("at_ddmm") or "", "corrected_note": c.get("note"),
             "status": t.get("status"), "confirmed_ddmm": _ddmm(_dt(t.get("store_confirmed_at"))) if _dt(t.get("store_confirmed_at")) else "", "confirm_mode": t.get("confirm_mode"),
-            "repeat_alert": (d.get("repeat_alert") or {}).get("count") or None}
+            "repeat_alert": (d.get("repeat_alert") or {}).get("count") or None,
+            "coaching_note": _note_text((d.get("repeat_alert") or {}).get("coaching")), "finance_review": _note_text((d.get("repeat_alert") or {}).get("review"))}
+
+
+def _note_text(e: Optional[dict]) -> str:
+    """'by NAME on DD/MM/YYYY — note' for the Excel register."""
+    if not e:
+        return ""
+    return f"{e.get('by_name') or e.get('by')} · {e.get('at_ddmm')}" + (f" — {e['note']}" if e.get("note") else "")
 
 
 async def register_rows(start: datetime, end: datetime, store: Optional[str] = None, cashier: Optional[str] = None) -> list:
@@ -328,8 +336,9 @@ async def check_repeat_offender(ticket: dict) -> Optional[dict]:
     return doc
 
 
-async def repeat_summary(now: datetime) -> dict:
-    """Live counts per cashier in the current window: offenders (≥ threshold, with the alert they got) + watch list (one away)."""
+async def repeat_summary(now: datetime, actor: Optional[dict] = None) -> dict:
+    """Live counts per cashier in the current window: offenders (≥ threshold, with the alert they got) + watch list (one away).
+    pt.332 — each offender row carries the alert's coaching note / Finance review and what THIS viewer may do."""
     s = await engine_settings()
     rule = repeat_rule(s)
     since = now - timedelta(days=rule["window_days"])
@@ -337,19 +346,137 @@ async def repeat_summary(now: datetime) -> dict:
     alerts: dict = {}
     async for a in db[REPEAT_COL].find({"sent_at": {"$gte": since}}, {"_id": 0}).sort("sent_at", -1):
         alerts.setdefault(a["cashier_id"], a)
-    def fin(c):
+    review_ok = await can_review(actor) if actor else False
+
+    async def fin(c):
         a = alerts.get(c["cashier_id"])
         return {**c, "alerted_at": a["sent_at"].isoformat() if a and isinstance(a.get("sent_at"), datetime) else (a or {}).get("sent_at"), "alerted_ddmm": _ddmm((a or {}).get("sent_at")) if a else "",
-                "alerted_to": [n.get("name") or n.get("employee_id") for n in (a or {}).get("notified") or []]}
-    offenders = sorted((fin(c) for c in counts.values() if c["count"] >= rule["threshold"]), key=lambda x: (-x["count"], x["cashier"]))
-    watch = sorted((fin(c) for c in counts.values() if c["count"] == rule["threshold"] - 1), key=lambda x: x["cashier"])
-    return {**rule, "since_ddmm": (since + UAE).strftime("%d/%m/%Y"), "offenders": offenders, "watch": watch}
+                "alerted_to": [n.get("name") or n.get("employee_id") for n in (a or {}).get("notified") or []],
+                **(alert_state(a, (await can_coach(a, actor)) if actor else False, review_ok) if a else {"alert_id": None, "coaching": None, "review": None, "can_coach": False, "can_review": False})}
+    offenders = sorted([await fin(c) for c in counts.values() if c["count"] >= rule["threshold"]], key=lambda x: (-x["count"], x["cashier"]))
+    watch = sorted([await fin(c) for c in counts.values() if c["count"] == rule["threshold"] - 1], key=lambda x: x["cashier"])
+    return {**rule, "since_ddmm": (since + UAE).strftime("%d/%m/%Y"), "offenders": offenders, "watch": watch,
+            "coaching_rule": "The Store Head records a short coaching note on the alert (what was discussed with the cashier) — Finance is told and marks it Reviewed."}
 
 
 @router.get("/repeat-offenders")
 async def repeat_offenders(request: Request):
-    await _register_access(request)
-    return await repeat_summary(_now())
+    actor = await _register_access(request)
+    return await repeat_summary(_now(), actor)
+
+
+# ───────────────────────── pt.332 — coaching note (Store Head) · Finance review ─────────────────────────
+class NoteIn(BaseModel):
+    note: Optional[str] = ""
+
+
+def _entry(actor: dict, note: str, now: datetime) -> dict:
+    return {"by": str(actor.get("employee_id") or ""), "by_name": actor.get("name") or "", "at": now.isoformat(), "at_ddmm": _ddmm(now), "note": (note or "").strip()}
+
+
+def alert_state(a: dict, coach_ok: bool, review_ok: bool) -> dict:
+    return {"alert_id": a.get("alert_id"), "coaching": a.get("coaching"), "review": a.get("review"), "coaching_history": a.get("coaching_history") or [],
+            "can_coach": bool(coach_ok), "can_review": bool(review_ok)}
+
+
+async def can_coach(a: dict, actor: Optional[dict]) -> bool:
+    """Store Head group for the alert's store: branch manager / director, directors covering the branch, whoever the alert was sent
+    to (minus Finance), admins. Never the cashier."""
+    from helpers.session_auth import actor_rank
+    eid = str((actor or {}).get("employee_id") or "")
+    if not eid or eid == str(a.get("cashier_id") or ""):
+        return False
+    if actor_rank(actor) >= 1000 or eid == "007":
+        return True
+    store = str(a.get("store_id") or "").upper()
+    branch = await db.branches.find_one({"branch_id": store}, {"_id": 0, "manager_id": 1, "director_id": 1}) or {}
+    if eid in {str(branch.get("manager_id") or ""), str(branch.get("director_id") or "")}:
+        return True
+    fin = set(await finance_ids())
+    if eid in {str(n.get("employee_id")) for n in (a.get("notified") or [])} - fin:
+        return True
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "role": 1, "branch_id": 1, "assigned_branches": 1}) or {}
+    return (u.get("role") or "").lower() in DIRECTOR_ROLES and store in {str(b).upper() for b in [u.get("branch_id"), *(u.get("assigned_branches") or [])] if b}
+
+
+async def can_review(actor: Optional[dict]) -> bool:
+    from helpers.session_auth import actor_rank
+    eid = str((actor or {}).get("employee_id") or "")
+    return bool(eid) and (eid in await finance_ids() or actor_rank(actor) >= 1000 or eid == "007")
+
+
+async def _alert_or_404(alert_id: str) -> dict:
+    a = await db[REPEAT_COL].find_one({"alert_id": alert_id}, {"_id": 0})
+    if not a:
+        raise HTTPException(status_code=404, detail="Repeat-offender alert not found")
+    return a
+
+
+async def _actor(request: Request) -> dict:
+    from helpers.session_auth import current_actor
+    actor = dict(current_actor(request) or {})
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    return actor
+
+
+@router.post("/repeat-offenders/{alert_id}/coaching")
+async def coaching_note(alert_id: str, body: NoteIn, request: Request):
+    """Store Head records what was discussed with the cashier. Finance + everyone the alert went to are told; logged on the trigger ticket."""
+    actor = await _actor(request)
+    a = await _alert_or_404(alert_id)
+    if not await can_coach(a, actor):
+        raise HTTPException(status_code=403, detail="Only the Store Head / a director of that store (or admin) can record the coaching note")
+    if len((body.note or "").strip()) < 5:
+        raise HTTPException(status_code=400, detail="Please write a short note (at least 5 characters) — what was discussed and agreed with the cashier")
+    now = _now()
+    e = _entry(actor, body.note, now)
+    await db[REPEAT_COL].update_one({"alert_id": alert_id}, {"$set": {"coaching": e}, "$push": {"coaching_history": e}})
+    tid = a.get("trigger_ticket")
+    await db.tickets.update_one({"ticket_id": tid}, {"$set": {"payment_correction.repeat_alert.coaching": e}})
+    people = [p for p in dict.fromkeys([*await finance_ids(), *[str(n.get("employee_id")) for n in (a.get("notified") or [])]]) if p and p != e["by"] and p != str(a.get("cashier_id") or "")]
+    lead = f"{e['by_name']} coached {a.get('cashier')} ({a.get('store')}) after {a.get('count')} payment-mode corrections: “{e['note']}”"
+    wa = f"🗒 Coaching note · {a.get('cashier')} · {a.get('store_id')} | {lead} | Register: {_base_url()}/tickets/pm-register"
+    rows = [await _ping(eid, f"🗒 Coaching note · {a.get('cashier')}", lead, wa, "pm_coaching_note", tid) for eid in people]
+    await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": tid, "action": "coaching_note", "performed_by": e["by"], "performed_by_name": e["by_name"],
+                                         "details": f"Coaching note on the repeat-corrections alert: {e['note']}", "created_at": now})
+    await db[LOG].insert_one({"log_id": str(uuid.uuid4()), "kind": "pm_coaching", "ticket_id": tid, "alert_id": alert_id, "cashier_id": a.get("cashier_id"), "at": now.isoformat(), "by": e["by"], "notified": rows, "summary": lead})
+    return {"success": True, "coaching": e, "notified": rows}
+
+
+@router.post("/repeat-offenders/{alert_id}/review")
+async def finance_review(alert_id: str, body: NoteIn, request: Request):
+    """Finance closes the loop: 'Reviewed' (optional reply). The Store Head who coached + the alert's recipients are told."""
+    actor = await _actor(request)
+    a = await _alert_or_404(alert_id)
+    if not await can_review(actor):
+        raise HTTPException(status_code=403, detail="Only Finance (or admin) can mark a repeat-offender alert as reviewed")
+    now = _now()
+    e = _entry(actor, body.note, now)
+    await db[REPEAT_COL].update_one({"alert_id": alert_id}, {"$set": {"review": e}})
+    tid = a.get("trigger_ticket")
+    await db.tickets.update_one({"ticket_id": tid}, {"$set": {"payment_correction.repeat_alert.review": e}})
+    coach = str((a.get("coaching") or {}).get("by") or "")
+    fin = set(await finance_ids())
+    people = [p for p in dict.fromkeys([coach, *[str(n.get("employee_id")) for n in (a.get("notified") or [])]]) if p and p != e["by"] and p not in fin and p != str(a.get("cashier_id") or "")]
+    lead = f"Finance ({e['by_name']}) reviewed the repeat-corrections alert for {a.get('cashier')} ({a.get('store')})" + (f": “{e['note']}”" if e["note"] else ".")
+    wa = f"✅ Reviewed by Finance · {a.get('cashier')} · {a.get('store_id')} | {lead} | Register: {_base_url()}/tickets/pm-register"
+    rows = [await _ping(eid, f"✅ Reviewed by Finance · {a.get('cashier')}", lead, wa, "pm_coaching_reviewed", tid) for eid in people]
+    await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": tid, "action": "coaching_reviewed", "performed_by": e["by"], "performed_by_name": e["by_name"],
+                                         "details": f"Finance reviewed the repeat-corrections alert" + (f": {e['note']}" if e["note"] else ""), "created_at": now})
+    await db[LOG].insert_one({"log_id": str(uuid.uuid4()), "kind": "pm_review", "ticket_id": tid, "alert_id": alert_id, "cashier_id": a.get("cashier_id"), "at": now.isoformat(), "by": e["by"], "notified": rows, "summary": lead})
+    return {"success": True, "review": e, "notified": rows}
+
+
+async def ticket_repeat_state(ticket: dict, actor: Optional[dict]) -> Optional[dict]:
+    """Attached as ticket.repeat on GET /tickets/{id} for the trigger ticket of a repeat-offender alert."""
+    if not ((ticket.get("payment_correction") or {}).get("repeat_alert")):
+        return None
+    a = await db[REPEAT_COL].find_one({"trigger_ticket": ticket["ticket_id"]}, {"_id": 0})
+    if not a:
+        return None
+    return {**alert_state(a, await can_coach(a, actor), await can_review(actor)), "cashier": a.get("cashier"), "cashier_id": a.get("cashier_id"), "store": a.get("store"), "count": a.get("count"),
+            "window_days": a.get("window_days"), "sent_ddmm": _ddmm(a.get("sent_at")), "told": [n.get("name") or n.get("employee_id") for n in (a.get("notified") or [])]}
 
 
 async def _register_access(request: Request) -> dict:
@@ -388,7 +515,7 @@ def _label(start: datetime, end: datetime, month: Optional[str]) -> str:
 @router.get("")
 async def register(request: Request, days: Optional[int] = 30, frm: Optional[str] = None, to: Optional[str] = None, store: Optional[str] = None, month: Optional[str] = None, cashier: Optional[str] = None):
     """Finance / IT / management register. Filters: month=YYYY-MM (else frm/to or last `days`), store, cashier (employee id)."""
-    await _register_access(request)
+    actor = await _register_access(request)
     now = _now()
     month = (month or "").strip() or None
     cashier = (cashier or "").strip() or None
@@ -405,7 +532,7 @@ async def register(request: Request, days: Optional[int] = 30, frm: Optional[str
             "filters": {"month": month, "store": (store or "").upper() or None, "cashier": cashier}, "rows": rows, "total": len(rows),
             "late": sum(1 for r in rows if r["tier"] == "late"), "open": sum(1 for r in rows if r["status"] in OPEN_FOR_ESCALATION or r["status"] == "pending_approval"),
             "corrected": sum(1 for r in rows if r["corrected_at"]), "amount": round(sum(float(r["amount"] or 0) for r in rows), 2),
-            "cashiers": sorted(cashiers.values(), key=lambda c: (-c["count"], c["name"])), "stores": stores, "repeat": await repeat_summary(now),
+            "cashiers": sorted(cashiers.values(), key=lambda c: (-c["count"], c["name"])), "stores": stores, "repeat": await repeat_summary(now, actor),
             "register_rule": f"Weekly Excel register every {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][int(s.get('pm_register_day', 0))]} {int(s.get('pm_register_hour_uae', 9)):02d}:00 UAE → {', '.join(s.get('pm_register_ids') or ['107', '007'])}" + ("" if s.get("pm_register_enabled", True) else " (disabled)"),
             "last_sent": s.get("pm_register_last")}
 
@@ -419,8 +546,8 @@ def register_excel(rows: list, label: str) -> bytes:
     ws.title = "Corrections"
     ws.append([f"JewelStep payment-mode corrections · {label}"])
     ws["A1"].font = Font(bold=True, size=12)
-    heads = ["Ticket", "Store", "Raised (UAE)", "Raised by", "Cashier id", "Invoice no", "Invoice date", "Amount (AED)", "Recorded as", "Corrected to", "Reason", "Invoice age (days)", "Tier", "Approver", "Role", "Approved (UAE)", "IT owner", "Corrected (UAE)", "Correction note", "Status", "Store confirmed (UAE)", "Repeat alert (count)"]
-    keys = ["ticket_id", "store", "raised_ddmm", "raised_by", "raised_by_id", "invoice_no", "invoice_date_ddmm", "amount", "wrong_mode", "correct_mode", "reason", "age_days", "tier_label", "approver", "approver_role", "approved_ddmm", "owner", "corrected_ddmm", "corrected_note", "status", "confirmed_ddmm", "repeat_alert"]
+    heads = ["Ticket", "Store", "Raised (UAE)", "Raised by", "Cashier id", "Invoice no", "Invoice date", "Amount (AED)", "Recorded as", "Corrected to", "Reason", "Invoice age (days)", "Tier", "Approver", "Role", "Approved (UAE)", "IT owner", "Corrected (UAE)", "Correction note", "Status", "Store confirmed (UAE)", "Repeat alert (count)", "Coaching note", "Finance review"]
+    keys = ["ticket_id", "store", "raised_ddmm", "raised_by", "raised_by_id", "invoice_no", "invoice_date_ddmm", "amount", "wrong_mode", "correct_mode", "reason", "age_days", "tier_label", "approver", "approver_role", "approved_ddmm", "owner", "corrected_ddmm", "corrected_note", "status", "confirmed_ddmm", "repeat_alert", "coaching_note", "finance_review"]
     ws.append(heads)
     for c in ws[2]:
         c.font = Font(bold=True, color="FFFFFF")

@@ -287,14 +287,51 @@ async def branch_heads() -> dict:
 
 
 def store_head_ids(pr: dict, heads: dict) -> list:
-    """Store Head approver(s) for a PR: the branch director, else its manager — never the requester."""
+    """Store Head approver for a PR: the branch Director; the Manager only when no Director is configured.
+    pt.332 — when the Director raises the request himself the step is SKIPPED (never routed down to his own manager)."""
     h = heads.get(str(pr.get("branch") or "").upper()) or {}
     requester = str((pr.get("requested_by") or {}).get("employee_id") or "")
-    for key in ("director_id", "manager_id"):
-        eid = h.get(key)
-        if eid and eid != requester:
-            return [eid]
+    director, manager = h.get("director_id"), h.get("manager_id")
+    if director:
+        return [] if director == requester else [director]
+    if manager and manager != requester:
+        return [manager]
     return []
+
+
+def store_head_self_raised(pr: dict, heads: dict) -> bool:
+    """True when the branch's Store Head (Director, or the Manager where no Director exists) is the requester."""
+    h = heads.get(str(pr.get("branch") or "").upper()) or {}
+    requester = str((pr.get("requested_by") or {}).get("employee_id") or "")
+    head = h.get("director_id") or h.get("manager_id")
+    return bool(head) and head == requester
+
+
+async def above_store_head(pr: dict) -> list:
+    """pt.332 — who sits above a Store Head who raised his own request: his director / manager / HOD on the HR record,
+    else the zonal / cluster director(s) covering the branch. People already in the chain are left out."""
+    requester = str((pr.get("requested_by") or {}).get("employee_id") or "")
+    u = await db.users.find_one({"employee_id": requester}, {"_id": 0, "director_id": 1, "manager_id": 1, "hod_id": 1}) or {}
+    ids = [str(u.get(k)) for k in ("director_id", "manager_id", "hod_id") if u.get(k) and str(u.get(k)) != requester]
+    people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
+    if not people:
+        people = await _contacts({"role": {"$in": ["zonal_director", "cluster_director"]}, "assigned_branches": str(pr.get("branch") or "").upper()})
+    in_chain = {str(x) for k in ("category_owner_ids", "line_manager_ids", "tech_validator_ids") for x in (pr.get(k) or [])}
+    return [p for p in people if p["employee_id"] not in in_chain and p["employee_id"] != requester]
+
+
+async def notify_store_head_fyi(pr: dict, actor: Optional[dict], settings: dict) -> list:
+    """pt.332 — FYI to the person above the Store Head when the Store Head raised the request himself (step skipped)."""
+    people = await above_store_head(pr)
+    if not people:
+        return []
+    rb, num, link = pr.get("requested_by") or {}, pr.get("number"), pr_link(pr["pr_id"])
+    nxt = STAGE_LABEL.get(pr.get("status"), pr.get("status"))
+    head = f"ℹ️ FYI · {num} raised by the Store Head"
+    lead = f"{rb.get('name')} (Store Head, {pr.get('branch')}) raised this request himself, so the Store Head step was skipped — it went straight to {nxt}. No action needed; open it if you want to step in."
+    wa = f"{head} · {pr.get('branch')} · {_money(pr.get('est_total'))} | {lead} | Items: {_lines_brief(pr)} | Open: {link}"
+    return await _dispatch(kind="store_head_fyi", pr=pr, people=people, wa_text=wa, subject=f"[Nishka One] {head}", html=_html(head, lead, _pr_rows(pr), "Open requisition", link, "#0F6E9E"),
+                           settings=settings, notif_title=head[:80], notif_type="proc_store_head_fyi", exclude_id=str((actor or {}).get("employee_id") or "") or None, stage=pr.get("status") or "")
 
 
 async def requester_contact(pr: dict) -> Optional[dict]:
