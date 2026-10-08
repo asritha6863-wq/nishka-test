@@ -38,9 +38,9 @@ export function EmployeePicker({ value, onChange, me, label = 'For whom', hint, 
       {value && !open ? (
         <View style={styles.chosen} testID={`${testID}-chosen`}>
           <Ionicons name="person-circle-outline" size={22} color={Colors.primary} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.chosenName}>{value.name}{isMe ? ' (me)' : ''}</Text>
-            <Text style={styles.chosenMeta}>{value.employee_id}{value.designation ? ` · ${value.designation}` : ''}{value.branch_id ? ` · ${value.branch_id}` : ''}</Text>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.chosenName} numberOfLines={1}>{value.name}{isMe ? ' (me)' : ''}</Text>
+            <Text style={styles.chosenMeta} numberOfLines={1}>{value.employee_id}{value.designation ? ` · ${value.designation}` : ''}{value.branch_id ? ` · ${value.branch_id}` : ''}</Text>
           </View>
           <TouchableOpacity onPress={() => setOpen(true)} style={styles.linkBtn} testID={`${testID}-change`}><Text style={styles.link}>Change</Text></TouchableOpacity>
           {!required && <TouchableOpacity onPress={() => pick(null)} style={styles.linkBtn} testID={`${testID}-clear`}><Ionicons name="close-circle" size={18} color={Colors.textSecondary} /></TouchableOpacity>}
