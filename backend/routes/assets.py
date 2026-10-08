@@ -429,13 +429,13 @@ async def my_assets(request: Request):
 
 @router.get("/for-ticket/{ticket_id}")
 async def assets_for_ticket(ticket_id: str, request: Request):
-    """Assets bought for a Helpdesk ticket — visible to IT, admins and the ticket's creator."""
+    """Assets bought for a Helpdesk ticket — visible to IT, admins, the ticket's creator and the person it is FOR."""
     actor, caps = await _ctx(request)
-    t = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0, "created_by": 1, "created_by_name": 1, "assigned_to": 1})
+    t = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0, "created_by": 1, "created_by_name": 1, "assigned_to": 1, "for_employee": 1})
     if not t:
         raise HTTPException(status_code=404, detail="Ticket not found")
     eid = str(actor.get("employee_id"))
-    if not (caps["manage"] or t.get("created_by") == eid or t.get("assigned_to") == eid):
+    if not (caps["manage"] or t.get("created_by") == eid or t.get("assigned_to") == eid or str((t.get("for_employee") or {}).get("employee_id") or "") == eid):
         raise HTTPException(status_code=403, detail="Not your ticket")
     rows = await db.it_assets.find({"ticket_id": ticket_id}, {"_id": 0, "history": 0}).sort("tag", 1).to_list(50)
     st = await get_settings()
