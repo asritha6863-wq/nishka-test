@@ -806,6 +806,14 @@ export default function TicketDetailPage() {
                   <Text style={styles.infoValue}>{ticket.device_name}</Text>
                 </View>
               )}
+              {/* pt.333 — who the ticket / device is for */}
+              {!!(ticket as any).for_employee?.name && (
+                <View style={styles.infoCard} testID="ticket-for-employee">
+                  <Ionicons name="person-circle-outline" size={20} color={Colors.textSecondary} />
+                  <Text style={styles.infoLabel}>For</Text>
+                  <Text style={styles.infoValue}>{(ticket as any).for_employee.name}{(ticket as any).for_employee.employee_id !== ticket.created_by ? ` (${(ticket as any).for_employee.employee_id})` : ' (requester)'}</Text>
+                </View>
+              )}
               <View style={styles.infoCard}>
                 <Ionicons name="calendar-outline" size={20} color={Colors.textSecondary} />
                 <Text style={styles.infoLabel}>Created</Text>

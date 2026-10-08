@@ -741,6 +741,8 @@ async def _deferred_boot():
             await ensure_erp_type()
             from routes.ticket_payment import ensure_pm_type  # pt.329
             await ensure_pm_type()
+            from routes.tickets import ensure_device_request_type  # pt.333
+            await ensure_device_request_type()
         except Exception as _te:
             logger.warning(f"ERP ticket type seed skipped: {_te}")
 

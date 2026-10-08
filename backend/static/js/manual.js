@@ -36,6 +36,7 @@ const MANUAL_SECTIONS = [
     html: `
       <p class="m-muted">Recent updates to Nishka One — newest first. Edition 2 adds the whole Procurement module and the Helpdesk v2 engine.</p>
       <div class="m-changelog">
+        <div class="m-cl"><span class="m-cl-date">Oct 2026</span><div><strong>“Request new laptop / mobile / device” + “For whom”.</strong> Staff with the app only raise a device request in the Helpdesk (device type + who it is for); IT gets it with <em>Replace (buy)</em> already set and sends it to Procurement in one tap. Tickets and requisitions now carry a proper <em>For whom</em> person, which pre-fills the IT setup &amp; hand-over ticket.</div></div>
         <div class="m-cl"><span class="m-cl-date">Oct 2026</span><div><strong>Store Head rule fixed.</strong> When a store Director raises his own requisition it no longer drops down to his store manager — the Store Head step is skipped and the request goes straight to Technical validation; the zonal / cluster director above him gets an FYI. <em>See “How a requisition travels”.</em></div></div>
         <div class="m-cl"><span class="m-cl-date">Oct 2026</span><div><strong>Cashier coaching note.</strong> On a repeat-corrections alert the Store Head records what was discussed with the cashier; Finance is told and marks it <em>Reviewed</em>. Shows on the ticket, both registers and the Excel.</div></div>
         <div class="m-cl"><span class="m-cl-date">Oct 2026</span><div><strong>“Called the store” on low ratings</strong> — one tap for IT Level 2 / the ticket owner logs the follow-up call; the requester is told. <strong>Danger zone</strong> (SuperAdmin): reset Helpdesk + Procurement test data while keeping the records you tick.</div></div>
@@ -258,6 +259,8 @@ const MANUAL_SECTIONS = [
       <h4>Who can raise one, and from where</h4>
       <ul>
         <li><strong>Store managers &amp; store directors</strong> for their own store(s); <strong>HO staff</strong> for their department; the <strong>procurement team</strong>, <strong>category heads</strong> and admins for anyone.</li>
+        <li><strong>Everyone else (app only, no “New” button):</strong> Helpdesk → IT &amp; Hardware → <strong>Request new laptop / mobile / device</strong> — pick the device type and <em>for whom</em>. Your store manager approves the need, IT checks for a spare, and with one tap sends it to Procurement as a purchase request in your name. The full chain then runs as below.</li>
+        <li><strong>For whom</strong> — on the request form pick the colleague the item is for; the IT setup &amp; hand-over ticket is opened in their name and they tap <em>Received</em> when it arrives.</li>
         <li><strong>Phone app:</strong> Home → <em>My store requisitions</em> card → <strong>New</strong> (top-right of the card). The card lists every open request with its chain (Submitted → Store Head → Tech check → …) and “Awaiting … approval”. Approvers also get <em>Approve / Return / Reject</em> right on this card.</li>
         <li><strong>Web portal:</strong> Procurement → <em>New requisition</em> (full form with attachments, catalogue search and budget preview). The app's “Open Procurement in the portal” link opens the same request there.</li>
       </ul>
@@ -349,6 +352,7 @@ const MANUAL_SECTIONS = [
       <h4>Raising a ticket (phone app → Helpdesk)</h4>
       <ul>
         <li>Pick the <strong>category</strong> and <strong>type</strong> (each type has a priority and an SLA — e.g. “ERP / JewelStep data issue” 6 h). Add title, description, store and photos.</li>
+        <li><strong>Need a new laptop / mobile / device?</strong> Type <em>Request new laptop / mobile / device</em>: choose the device, who it is for (you or a colleague) and why. IT receives it with <em>Replace (buy)</em> pre-set, can switch to <em>Reuse spare</em>, or taps <strong>Send to Procurement</strong> — the purchase request is raised in the requester's name and the ticket mirrors every approval step.</li>
         <li><strong>Staff tickets need the store manager's approval</strong> first — the manager gets WhatsApp + in-app “Approval needed”. <strong>Managers, directors and HODs skip approval</strong> and may flag a ticket <strong>Emergency</strong> (must be resolved within 24 h; the escalation clock runs in days 1 / 2 instead of 2 / 3).</li>
         <li>On approval the <strong>Level 1</strong> owner (IT: Mansoor) is pinged on WhatsApp + in-app. The ticket page shows the <em>escalation plan</em> (“resolve by …, Level 2 Shanbacker on …, Level 3 Javeed on …”).</li>
       </ul>

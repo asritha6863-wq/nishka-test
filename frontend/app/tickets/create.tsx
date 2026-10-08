@@ -21,8 +21,14 @@ import Colors from '../../constants/Colors';
 import { EscalationPlanStrip } from '../../components/tickets/EscalationPlanStrip';
 import { PaymentCorrectionForm, emptyPaymentCorrection, paymentCorrectionMissing, PaymentCorrectionValue } from '../../components/tickets/PaymentCorrectionForm';
 import { BackButton } from '../../components/BackButton';
+import { EmployeePicker, Person } from '../../components/EmployeePicker';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
+
+const DEVICE_KINDS = [
+  { key: 'laptop', label: 'Laptop', icon: 'laptop-outline' }, { key: 'mobile', label: 'Mobile phone', icon: 'phone-portrait-outline' }, { key: 'tablet', label: 'Tablet', icon: 'tablet-portrait-outline' },
+  { key: 'printer', label: 'Printer', icon: 'print-outline' }, { key: 'pos', label: 'POS / terminal', icon: 'card-outline' }, { key: 'other', label: 'Other device', icon: 'hardware-chip-outline' },
+];
 
 interface TicketType {
   code: string;
@@ -69,6 +75,12 @@ export default function CreateTicketPage() {
   const [emergency, setEmergency] = useState(false);
   const [pm, setPm] = useState<PaymentCorrectionValue>(emptyPaymentCorrection()); // pt.329 — ITH017 structured form
   const isPm = selectedType?.code === 'ITH017';
+  // pt.333 — "Request new laptop / mobile / device" (ITH018): device chips + for whom; Repair-or-Buy defaults to buy on the server
+  const isDeviceReq = selectedType?.code === 'ITH018';
+  const me: Person | null = user ? { employee_id: user.employee_id, name: user.name, designation: (user as any).designation, branch_id: user.branch_id } : null;
+  const [forEmployee, setForEmployee] = useState<Person | null>(null);
+  const [deviceKind, setDeviceKind] = useState('');
+  useEffect(() => { if (isDeviceReq && !forEmployee && me) setForEmployee(me); }, [isDeviceReq]); // eslint-disable-line react-hooks/exhaustive-deps
   const canFlagEmergency = !!user?.role && ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'coo', 'md', 'chairman', 'superadmin', 'hr'].includes(user.role);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [createdTicketId, setCreatedTicketId] = useState<string | null>(null);
@@ -300,6 +312,9 @@ export default function CreateTicketPage() {
     if (isPm) {
       const missing = [...paymentCorrectionMissing(pm), ...(!storeId ? ['Store'] : [])];
       if (missing.length) { setFormError(`Please fill in: ${missing.join(', ')}`); return; }
+    } else if (isDeviceReq) {
+      const missing = [...(!deviceKind ? ['Device type'] : []), ...(!forEmployee ? ['For whom'] : []), ...(!storeId ? ['Store'] : [])];
+      if (missing.length) { setFormError(`Please fill in: ${missing.join(', ')}`); return; }
     } else if (!selectedType || !title || !description || !storeId) {
       const missing = [];
       if (!title) missing.push('Title');
@@ -322,6 +337,8 @@ export default function CreateTicketPage() {
         device_name: deviceName || null,
         emergency: canFlagEmergency && emergency && !isPm,
         payment_correction: isPm ? { invoice_no: pm.invoice_no.trim(), invoice_date: pm.invoice_date, amount: Number(pm.amount), wrong_mode: pm.wrong_mode, correct_mode: pm.correct_mode, reason: pm.reason.trim() } : undefined,
+        for_employee: forEmployee && !isPm ? { employee_id: forEmployee.employee_id } : undefined,
+        device_kind: isDeviceReq ? deviceKind : undefined,
       });
       
       if (response.data.success) {
@@ -589,9 +606,28 @@ export default function CreateTicketPage() {
 
             {/* pt.329 — payment-mode correction: structured form replaces title / description */}
             {isPm && <PaymentCorrectionForm value={pm} onChange={setPm} storeId={storeId} />}
+            {/* pt.333 — device request: what + for whom; IT gets it with "Replace (buy)" already set and sends it to Procurement */}
+            {isDeviceReq && (
+              <View style={styles.deviceBox} testID="ticket-device-request">
+                <Text style={styles.fieldLabel}>Device type *</Text>
+                <View style={styles.deviceChips}>
+                  {DEVICE_KINDS.map((d) => (
+                    <TouchableOpacity key={d.key} style={[styles.storeChip, deviceKind === d.key && styles.storeChipActive]} onPress={() => setDeviceKind(d.key)} testID={`ticket-device-${d.key}`}>
+                      <Ionicons name={d.icon as any} size={14} color={deviceKind === d.key ? '#fff' : Colors.textSecondary} />
+                      <Text style={[styles.storeChipText, deviceKind === d.key && styles.storeChipTextActive]}>{d.label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <Text style={styles.fieldHint} testID="ticket-device-hint">Your store manager approves the need → IT checks it (spare device or buy) → it goes to Procurement as a purchase request in your name → when it arrives IT sets it up and hands it over to the person below.</Text>
+              </View>
+            )}
+            {!isPm && (
+              <EmployeePicker value={forEmployee} onChange={setForEmployee} me={me} required={isDeviceReq} testID="ticket-for"
+                label={isDeviceReq ? 'For whom' : 'For whom (optional)'} hint={isDeviceReq ? 'Who will use the device — defaults to you. Pick a colleague to request it for them.' : 'Leave as is when the issue is yours; pick a colleague when you are raising it for them.'} />
+            )}
             {/* Form Fields */}
             {!isPm && <View style={styles.formSection}>
-              <Text style={styles.fieldLabel}>Title *</Text>
+              <Text style={styles.fieldLabel}>{isDeviceReq ? 'Title (optional — filled in for you)' : 'Title *'}</Text>
               <TextInput
                 style={styles.input}
                 value={title}
@@ -602,12 +638,12 @@ export default function CreateTicketPage() {
             </View>}
 
             {!isPm && <View style={styles.formSection}>
-              <Text style={styles.fieldLabel}>Description *</Text>
+              <Text style={styles.fieldLabel}>{isDeviceReq ? 'Why is it needed? (optional)' : 'Description *'}</Text>
               <TextInput
                 style={[styles.input, styles.textArea]}
                 value={description}
                 onChangeText={setDescription}
-                placeholder="Provide detailed information about the issue. Include any error messages, what you were doing when it happened, and what you've already tried."
+                placeholder={isDeviceReq ? 'e.g. The laptop in the store cabin is dead; needed for daily reports and JewelStep.' : "Provide detailed information about the issue. Include any error messages, what you were doing when it happened, and what you've already tried."}
                 placeholderTextColor={Colors.textDisabled}
                 multiline
                 numberOfLines={5}
@@ -984,6 +1020,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
     marginRight: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   storeChipActive: {
     backgroundColor: Colors.primary,
@@ -1069,6 +1108,8 @@ const styles = StyleSheet.create({
     color: '#059669',
   },
   // Attachment styles
+  deviceBox: { marginBottom: 4 },
+  deviceChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
   fieldHint: {
     fontSize: 12,
     color: Colors.textSecondary,

@@ -14,6 +14,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
+import { EmployeePicker, Person } from '../../components/EmployeePicker';
 import { api } from '../../services/api';
 
 interface Line { description: string; qty: string; unit: string; price: string; item_id?: string | null }
@@ -90,6 +91,7 @@ export default function NewRequisition() {
   const [categoryId, setCategoryId] = useState(stockReview ? 'jewellery' : '');
   const [suggested, setSuggested] = useState<string | null>(null);
   const [forDept, setForDept] = useState('');
+  const [forEmployee, setForEmployee] = useState<Person | null>(null); // pt.333 — for whom (pre-fills the IT setup ticket)
   const [priority, setPriority] = useState('normal');
   const [neededBy, setNeededBy] = useState('');
   const [justification, setJustification] = useState(String(params.justification || ''));
@@ -283,6 +285,7 @@ export default function NewRequisition() {
     try {
       const body: any = {
         branch, priority, request_type: rtype, category_id: effectiveCategory || null, for_department: forDept.trim(), needed_by: toISO(neededBy) || null,
+        for_employee: forEmployee ? { employee_id: forEmployee.employee_id } : undefined,
         justification: justification.trim(), submit, stock_review: stockReview, attachment_ids: files.filter((f) => !f.uploading).map((f) => f.file_id),
         lines: lines.filter((l) => l.description.trim()).map((l) => ({ item_id: l.item_id || null, description: l.description.trim(), qty: Number(l.qty), unit: l.unit || 'pcs', est_unit_price: Number(l.price) || 0 })),
         bill: isBill ? { supplier_name: bill.supplier_name.trim(), bill_no: bill.bill_no.trim(), bill_date: toISO(bill.bill_date) || null, amount_incl_vat: billAmt, description: bill.description.trim() } : null,
@@ -297,7 +300,7 @@ export default function NewRequisition() {
     } catch (e: any) {
       setError(e?.response?.data?.detail || 'Could not save the request. Please try again.');
     } finally { setBusy(null); }
-  }, [branch, priority, rtype, effectiveCategory, forDept, neededBy, justification, lines, bill, files, router, isBill, billAmt, recurring]);
+  }, [branch, priority, rtype, effectiveCategory, forDept, forEmployee, neededBy, justification, lines, bill, files, router, isBill, billAmt, recurring]);
 
   const chain = (chains[rtype] || []).filter((c) => c.key !== 'pending_category_head' || hasHeadStep).map((c) => (c.key === 'pending_category_head' ? { ...c, label: headStepLabel } : c));
   const chainEnd = { purchase: 'PO', issue: `${hoBranch} issues`, bill: 'Invoices' }[rtype];
@@ -372,6 +375,10 @@ export default function NewRequisition() {
             </View>
             {!!category && (category.owners || []).length > 0 && <Text style={styles.ownerNote} testID="pr-category-owner-note">Category Head {category.owners.map((o) => o.name).join(', ')} approves after the Store Head.</Text>}
 
+            {!isBill && rtype !== 'issue' && (
+              <EmployeePicker value={forEmployee} onChange={setForEmployee} label="For whom (optional)" testID="pr-for"
+                hint="Pick the colleague the item is for — IT's setup & hand-over ticket is opened in their name." />
+            )}
             <Text style={styles.label}>For department <Text style={styles.optional}>(optional)</Text></Text>
             <View style={styles.chips}>
               {departments.slice(0, 10).map((d) => (

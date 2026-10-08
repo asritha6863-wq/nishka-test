@@ -483,6 +483,7 @@ class RequisitionIn(BaseModel):
     attachment_ids: Optional[List[str]] = None
     recurring: Optional[str] = None  # pt.285 — "monthly" marks a bill that repeats every month (one-tap repeat + reminder on the 1st)
     new_joiner: Optional[dict] = None  # pt.329 — {employee_id?, name, designation, start_date?} when the request is a new-joiner kit
+    for_employee: Optional[dict] = None  # pt.333 — {employee_id} the item is for (an existing colleague); pre-fills the IT setup ticket
 
 
 class IssueIn(BaseModel):
@@ -918,6 +919,9 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
         out["new_joiner"] = await clean_joiner(body.new_joiner)
         if out["new_joiner"]:
             out["for_department"] = ""
+    if body.for_employee is not None:  # pt.333 — for whom (existing colleague); {} clears it
+        from routes.tickets import resolve_for_employee
+        out["for_employee"] = await resolve_for_employee(body.for_employee)
     return out
 
 
@@ -2362,6 +2366,7 @@ async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str =
         "request_type": "purchase", "type_label": TYPE_LABELS["purchase"], "category_id": cid, "category_name": cat.get("name") or "Other",
         "category_owner_ids": [str(x) for x in (cat.get("owner_ids") or [])], "category_auto": not (category_id or "").strip(), "for_department": "", "bill": None, "recurring": None,
         "attachments": [], "reorder_hold_warnings": [], "ticket_id": ticket["ticket_id"], "ticket_number": ticket.get("ticket_number"), "source": "helpdesk",
+        "for_employee": ticket.get("for_employee") or {"employee_id": requester["employee_id"], "name": requester.get("name") or requester["employee_id"], "designation": "", "store_id": str(requester.get("branch_id") or "").upper(), "department": requester.get("department") or ""},  # pt.333
     }
     upd, hist = await _submit_fields(doc, actor, settings)
     doc.update(upd)
@@ -2469,6 +2474,7 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
                 "status_label": _pr_status_label(pr), "stage_label": _stage_label(pr.get("status")), "est_total": _r2(pr.get("est_total")),
                 "priority": pr.get("priority"), "needed_by": pr.get("needed_by"), "updated_at": pr.get("updated_at"),
                 "requested_by": (pr.get("requested_by") or {}).get("name"), "is_mine": (pr.get("requested_by") or {}).get("employee_id") == eid,
+                "for_employee": (pr.get("for_employee") or {}).get("name") or ((pr.get("new_joiner") or {}).get("name") if (pr.get("new_joiner") or {}).get("designation") else None),  # pt.333
                 "last_note": last.get("note") if last.get("action") in ("returned", "rejected") else "",
                 "ticket_number": pr.get("ticket_number"), "ticket_id": pr.get("ticket_id"),  # pt.307 — raised from Helpdesk → "Hand back to IT"
                 "setup_tickets": [{k: r.get(k) for k in ("ticket_id", "ticket_number", "kind_label")} for r in (pr.get("setup_tickets") or [])],  # pt.316

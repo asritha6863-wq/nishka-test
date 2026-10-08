@@ -45,7 +45,8 @@ DEFAULT_TICKET_CATEGORIES = {
             {"code": "ITH013", "name": "Password reset/Account setup", "priority": "high", "sla_hours": 6},
             {"code": "ITH999", "name": "Other IT issue (specify)", "priority": "medium", "sla_hours": 24},
             {"code": "ITH016", "name": "ERP / JewelStep data issue (stock mismatch, wrong entry)", "priority": "high", "sla_hours": 6},
-            {"code": "ITH017", "name": "JewelStep payment-mode correction (wrong Cash / Card / Tabby…)", "priority": "high", "sla_hours": 6, "structured": "payment_mode"}
+            {"code": "ITH017", "name": "JewelStep payment-mode correction (wrong Cash / Card / Tabby…)", "priority": "high", "sla_hours": 6, "structured": "payment_mode"},
+            {"code": "ITH018", "name": "Request new laptop / mobile / device", "priority": "medium", "sla_hours": 48, "structured": "device_request"}
         ]
     },
     "operations": {
@@ -284,6 +285,28 @@ TICKET_STATUSES = {
 
 # pt.308 — Repair-or-Buy: IT's call on a hardware ticket before anything reaches Procurement
 HARDWARE_DECISIONS = {"repair": "Repair", "buy": "Replace (buy)", "reuse": "Reuse spare"}
+# pt.333 — "Request new laptop / mobile / device": Repair-or-Buy defaults to buy so IT can send it to Procurement at once
+DEVICE_REQUEST_CODE = "ITH018"
+DEVICE_KINDS = {"laptop": "Laptop", "mobile": "Mobile phone", "tablet": "Tablet", "printer": "Printer", "pos": "POS / terminal", "other": "Other device"}
+DEVICE_REQUEST_TYPE = {"code": DEVICE_REQUEST_CODE, "name": "Request new laptop / mobile / device", "priority": "medium", "sla_hours": 48, "structured": "device_request"}
+
+
+async def ensure_device_request_type() -> None:
+    """Idempotent: the device-request type lives under IT & Hardware (live DBs seeded before pt.333)."""
+    cat = await db.ticket_categories.find_one({"category_id": "it_hardware"}, {"_id": 0, "types.code": 1})
+    if cat and DEVICE_REQUEST_CODE not in {t.get("code") for t in (cat.get("types") or [])}:
+        await db.ticket_categories.update_one({"category_id": "it_hardware"}, {"$push": {"types": DEVICE_REQUEST_TYPE}, "$set": {"updated_at": datetime.now(timezone.utc).isoformat()}})
+
+
+async def resolve_for_employee(raw: Optional[dict], fallback_id: str = "") -> Optional[dict]:
+    """pt.333 — {employee_id} → {employee_id, name, designation, store_id} from the HR record; None when blank / unknown."""
+    eid = str((raw or {}).get("employee_id") or "").strip() or fallback_id
+    if not eid:
+        return None
+    u = await db.users.find_one({"employee_id": eid, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "department": 1})
+    if not u:
+        raise HTTPException(status_code=400, detail=f"Employee {eid} was not found — pick the person from the list")
+    return {"employee_id": u["employee_id"], "name": u.get("name") or u["employee_id"], "designation": u.get("designation") or "", "store_id": str(u.get("branch_id") or "").upper(), "department": u.get("department") or ""}
 
 # Pydantic models for tickets
 class TicketCreate(BaseModel):
@@ -298,6 +321,8 @@ class TicketCreate(BaseModel):
     attachments: Optional[List[dict]] = []
     emergency: Optional[bool] = False   # pt.324 — managers/directors only: resolve within 1 day, faster escalation
     payment_correction: Optional[dict] = None  # pt.329 — ITH017 structured form {invoice_no, invoice_date, amount, wrong_mode, correct_mode, reason}
+    for_employee: Optional[dict] = None   # pt.333 — {employee_id} the ticket / device is for (defaults to the creator)
+    device_kind: Optional[str] = None     # pt.333 — ITH018: laptop | mobile | tablet | printer | pos | other
 
 class TicketUpdate(BaseModel):
     title: Optional[str] = None
@@ -777,6 +802,21 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
             ticket.title = pm_title(pm_details)
         if len((ticket.description or "").strip()) < 4:
             ticket.description = pm_description(pm_details, creator.get("name", created_by))
+    # pt.333 — who the ticket is for (device requests default to the creator) + device request defaults
+    for_employee = await resolve_for_employee(ticket.for_employee, created_by if ticket.type_code == DEVICE_REQUEST_CODE else "")
+    device_kind, hardware_decision = None, None
+    if ticket.type_code == DEVICE_REQUEST_CODE:
+        device_kind = (ticket.device_kind or "").strip().lower()
+        if device_kind not in DEVICE_KINDS:
+            raise HTTPException(status_code=400, detail="Pick the device type — laptop, mobile, tablet, printer, POS or other")
+        who = for_employee["name"] if for_employee else creator.get("name", created_by)
+        if len((ticket.title or "").strip()) < 4 or ticket.title.strip() == type_info["name"]:
+            ticket.title = f"New {DEVICE_KINDS[device_kind].lower()} for {who}"
+        if len((ticket.description or "").strip()) < 4:
+            ticket.description = f"Request for a new {DEVICE_KINDS[device_kind].lower()} for {who}" + (f" ({for_employee['designation']})" if for_employee and for_employee.get("designation") else "") + "."
+        if not ticket.device_name:
+            ticket.device_name = DEVICE_KINDS[device_kind]
+        hardware_decision = {"decision": "buy", "label": HARDWARE_DECISIONS["buy"], "note": "New device request — buy by default (IT may change to Reuse spare)", "by": "system", "by_name": "Nishka One", "at": now}
     if needs_approval:
         # Ticket needs approval before going to assignee
         initial_status = "pending_approval"
@@ -813,6 +853,11 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         # Device
         "device_id": ticket.device_id,
         "device_name": ticket.device_name,
+        # pt.333 — for whom + device request
+        "for_employee": for_employee,
+        "device_kind": device_kind,
+        "device_kind_label": DEVICE_KINDS.get(device_kind) if device_kind else None,
+        "hardware_decision": hardware_decision,
         
         # People
         "created_by": created_by,

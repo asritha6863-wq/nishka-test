@@ -97,7 +97,9 @@ def _first(name: str) -> str:
 def _lines_brief(pr: dict, n: int = 3) -> str:
     ls = pr.get("lines") or []
     out = "; ".join(f"{l.get('description')} × {float(l.get('qty') or 0):g}{(' ' + l['unit']) if l.get('unit') else ''}" for l in ls[:n])
-    return out + (f" (+{len(ls) - n} more)" if len(ls) > n else "")
+    out += f" (+{len(ls) - n} more)" if len(ls) > n else ""
+    fe = pr.get("for_employee") or {}
+    return out + (f" — for {fe['name']}" if fe.get("name") else "")  # pt.333
 
 
 def working_seconds(start: datetime, end: datetime) -> float:
@@ -361,6 +363,9 @@ def _pr_rows(pr: dict) -> list:
             ("Category", pr.get("category_name") or "—"), ("Store", pr.get("branch", ""))]
     if pr.get("for_department"):
         rows.append(("For department", pr["for_department"]))
+    if (pr.get("for_employee") or {}).get("name"):
+        fe = pr["for_employee"]
+        rows.append(("For", f"{fe['name']} ({fe.get('employee_id')})" + (f" · {fe['designation']}" if fe.get("designation") else "")))
     if pr.get("bill"):
         b = pr["bill"]
         rows += [("Bill", f"{b.get('bill_no', '')} · {b.get('supplier_name', '')}"), ("Bill amount", _money(b.get("amount_incl_vat")))]

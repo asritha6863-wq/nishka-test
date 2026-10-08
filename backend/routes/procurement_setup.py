@@ -88,10 +88,13 @@ async def create_setup_ticket(pr: dict, actor: dict, settings: dict, *, kind: Op
     await ensure_setup_types()
     kind = (kind or "").lower() if (kind or "").lower() in KIND_TYPE else classify(pr)
     requester = pr.get("requested_by") or {}
-    req_id = str(requester.get("employee_id") or actor.get("employee_id") or "")
-    creator = req_id if await db.users.find_one({"employee_id": req_id}, {"_id": 1}) else str(actor.get("employee_id"))
+    # pt.333 — the ticket belongs to the person the item is FOR (hand-over, "Received", role profile); the requester is named in the text
+    fe = pr.get("for_employee") or {}
+    req_id = str(fe.get("employee_id") or requester.get("employee_id") or actor.get("employee_id") or "")
+    creator = req_id if await db.users.find_one({"employee_id": req_id, "is_active": {"$ne": False}}, {"_id": 1}) else str(actor.get("employee_id"))
     nj = pr.get("new_joiner") or {}
     for_label = (f"new joiner {nj.get('name')} ({nj.get('designation')})" + (f", starts {nj['start_date_ddmm']}" if nj.get("start_date_ddmm") else "")) if nj.get("designation") else \
+        (f"{fe['name']} ({fe['employee_id']})" + (f", {fe['designation']}" if fe.get("designation") else "")) if fe.get("name") else \
         (pr.get("for_department") or "").title() + " department" if pr.get("for_department") else (requester.get("name") or "the requester")
     items = _items(pr)
     if not title:
@@ -103,7 +106,7 @@ async def create_setup_ticket(pr: dict, actor: dict, settings: dict, *, kind: Op
     desc = "\n".join(x for x in [
         f"Setup work for purchase request {pr['number']} ({pr.get('category_name') or 'IT & Electronics'}) — {pr.get('branch')}.",
         f"Items: {items}.",
-        f"For: {for_label}. Requested by {requester.get('name') or req_id} ({req_id}).",
+        f"For: {for_label}. Requested by {requester.get('name') or requester.get('employee_id')} ({requester.get('employee_id') or req_id}).",
         f"Needed by: {pr['needed_by']}." if pr.get("needed_by") else "",
         f"Justification: {pr['justification']}" if pr.get("justification") else "",
         "", (details or "").strip() or todo,
@@ -114,7 +117,7 @@ async def create_setup_ticket(pr: dict, actor: dict, settings: dict, *, kind: Op
         store_id = "HO"
     prio = "high" if (pr.get("priority") or "") in ("high", "urgent", "critical") else None
     body = TicketCreate(title=title[:160], description=desc, category="it_hardware", type_code=KIND_TYPE[kind], priority=prio, store_id=store_id,
-                        device_name=items[:120] if kind != "software" else None)
+                        device_name=items[:120] if kind != "software" else None, for_employee={"employee_id": creator})
     res = await create_ticket(body, created_by=creator)
     t = res["ticket"]
     now = _now_dt()

@@ -7,6 +7,37 @@ import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice } from '../ui';
 import { money, TYPES } from '../format';
 
+/* pt.333 — "For whom": pick an active colleague (IT's setup & hand-over ticket is opened in their name) */
+function PersonPicker({ value, onChange, testId = 'pr-for' }) {
+  const [q, setQ] = useState('');
+  const [people, setPeople] = useState([]);
+  useEffect(() => {
+    if (q.trim().length < 2) { setPeople([]); return; }
+    const t = setTimeout(() => get(`/api/procurement/joiner-kit/people?q=${encodeURIComponent(q.trim())}`).then((r) => setPeople((r.people || []).slice(0, 8))).catch(() => setPeople([])), 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  if (value) return (
+    <div className="flex items-center gap-2 rounded-lg border border-ink/15 bg-white px-3 py-2 text-[13px]" data-testid={`${testId}-chosen`}>
+      <span className="flex-1"><b>{value.name}</b> <span className="text-ink/50">{value.employee_id}{value.designation ? ` · ${value.designation}` : ''}{value.branch_id ? ` · ${value.branch_id}` : ''}</span></span>
+      <button type="button" className="text-ink/50 hover:text-ink" onClick={() => onChange(null)} aria-label="Clear" data-testid={`${testId}-clear`}><X size={14} /></button>
+    </div>
+  );
+  return (
+    <div className="relative">
+      <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type a name or employee ID" data-testid={`${testId}-search`} />
+      {people.length > 0 && (
+        <div className="absolute z-20 mt-1 w-full rounded-lg border border-ink/15 bg-white shadow-lg max-h-56 overflow-auto" data-testid={`${testId}-results`}>
+          {people.map((p) => (
+            <button key={p.employee_id} type="button" className="block w-full text-left px-3 py-2 text-[13px] hover:bg-brand-soft/40" onClick={() => { onChange(p); setQ(''); setPeople([]); }} data-testid={`${testId}-opt-${p.employee_id}`}>
+              <b>{p.name}</b> <span className="text-ink/50">{p.employee_id}{p.designation ? ` · ${p.designation}` : ''}{p.branch_id ? ` · ${p.branch_id}` : ''}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const blankLine = () => ({ line_id: Math.random().toString(36).slice(2, 10), item_id: '', description: '', qty: 1, unit: 'pcs', est_unit_price: 0 });
 const TYPE_ICON = { purchase: ShoppingCart, issue: PackageOpen, bill: Receipt };
 const MAX_FILES = 6;
@@ -34,6 +65,7 @@ export default function RequisitionForm() {
   const [usual, setUsual] = useState([]);
   const [joinerOpen, setJoinerOpen] = useState(sp.get('joiner') === '1'); // pt.329 — New Joiner Kit
   const [joiner, setJoiner] = useState(null);
+  const [forEmployee, setForEmployee] = useState(null); // pt.333
   const applyJoiner = ({ joiner: j, lines, category_id, title, steps, branch }) => {
     setJoiner({ ...j, steps, title });
     setForm((f) => ({ ...f, request_type: 'purchase', category_id: category_id || f.category_id, for_department: '', branch: (branch || f.branch || '').toUpperCase(), priority: f.priority === 'normal' ? 'high' : f.priority,
@@ -88,6 +120,7 @@ export default function RequisitionForm() {
         lines: (pr.request_type === 'bill' && pr.lines.length === 1 && pr.lines[0].unit === 'bill') ? [blankLine()] : pr.lines.map((l) => ({ ...l, item_id: l.item_id || '' })),
         bill: { supplier_id: '', supplier_name: '', bill_no: '', bill_date: '', amount_incl_vat: '', vat_amount: '', description: '', ...(pr.bill || {}), vat_amount: pr.bill?.vat_amount ?? '' } });
       setFiles(pr.attachments || []);
+      setForEmployee(pr.for_employee || null);
       setLoading(false);
     }).catch((e) => { setErr(e.detail); setLoading(false); });
   }, [id]);
@@ -192,7 +225,8 @@ export default function RequisitionForm() {
       const body = { ...form, recurring: isBill && form.recurring ? 'monthly' : null, lines, category_id: effectiveCategory || null, needed_by: form.needed_by || null, submit, stock_review: id ? undefined : stockReview,
         bill: isBill ? { ...form.bill, supplier_id: form.bill.supplier_id || null, bill_date: form.bill.bill_date || null, amount_incl_vat: billAmt, vat_amount: form.bill.vat_amount === '' ? null : Number(form.bill.vat_amount) } : null,
         attachment_ids: id ? [] : files.filter((f) => !f.uploading).map((f) => f.file_id),
-        new_joiner: joiner ? { employee_id: joiner.employee_id || null, name: joiner.name, designation: joiner.designation, start_date: joiner.start_date || null } : undefined };
+        new_joiner: joiner ? { employee_id: joiner.employee_id || null, name: joiner.name, designation: joiner.designation, start_date: joiner.start_date || null } : undefined,
+        for_employee: joiner ? undefined : (forEmployee ? { employee_id: forEmployee.employee_id } : (id ? {} : undefined)) };
       const pr = id ? await put(`/api/procurement/requisitions/${id}`, body) : await post('/api/procurement/requisitions', body);
       toast(submit ? `${pr.number} submitted — ${pr.stage_label || 'approvers notified'}` : `${pr.number} saved as draft`, 'success');
       nav(`/requisitions/${pr.pr_id}`);
@@ -271,6 +305,9 @@ export default function RequisitionForm() {
             <div className="grid sm:grid-cols-2 gap-4">
               <Field label={form.request_type === 'issue' ? 'Issue to store' : 'Store / deliver to'}><Select value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })} data-testid="pr-branch" disabled={!caps.all_branches && branches.length <= 1}>
                 <option value="">Select store…</option>{branches.map((b) => <option key={b} value={b}>{b}</option>)}</Select></Field>
+              {!isBill && form.request_type !== 'issue' && !joiner && (
+                <Field label="For whom" hint="The colleague the item is for — IT's setup & hand-over ticket opens in their name"><PersonPicker value={forEmployee} onChange={setForEmployee} /></Field>
+              )}
               <Field label="For department" hint="Who will use it — leave blank for the store itself">
                 <Input list="pr-dept-list" value={form.for_department} onChange={(e) => setForm({ ...form, for_department: e.target.value.toUpperCase() })} placeholder="e.g. IT, MARKETING, HR" data-testid="pr-for-department" />
                 <datalist id="pr-dept-list">{(lk.departments || []).map((d) => <option key={d} value={d} />)}</datalist>

@@ -75,7 +75,7 @@ function InboxItem({ row, busy, onAct }: { row: InboxRow; busy: boolean; onAct: 
         {!!row.request_type && row.request_type !== 'purchase' && <Text style={[styles.typeTag, row.request_type === 'bill' && styles.typeTagBill]} testID={`my-pr-type-${row.number}`}>{row.request_type === 'bill' ? 'Bill' : 'Issue'}</Text>}
         {!!row.over_budget && <Text style={styles.overTag} testID={`my-pr-over-budget-${row.number}`}>⚠ over budget</Text>}
         <Text style={styles.branch}>{row.branch}</Text>
-        <Text style={styles.by} numberOfLines={1}>by {row.requested_by}</Text>
+        <Text style={styles.by} numberOfLines={1}>by {row.requested_by}{(row as any).for_employee ? ` · for ${(row as any).for_employee}` : ''}</Text>
         <Text style={styles.amt}>{money(row.est_total)}</Text>
       </View>
       <Text style={styles.inboxLines} numberOfLines={2} testID={`my-pr-inbox-lines-${row.number}`}>{row.lines_brief}</Text>
