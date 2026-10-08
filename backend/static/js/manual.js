@@ -6,7 +6,7 @@
    printable/PDF version are all built from one source of truth.
    ========================================================================== */
 
-const MANUAL_VERSION = 'Edition 2 · October 2026';
+const MANUAL_VERSION = 'Edition 2.1 · October 2026';
 
 // Each section: { id, part('intro'|'ops'|'tech'), title, html }
 const MANUAL_SECTIONS = [
@@ -36,6 +36,7 @@ const MANUAL_SECTIONS = [
     html: `
       <p class="m-muted">Recent updates to Nishka One — newest first. Edition 2 adds the whole Procurement module and the Helpdesk v2 engine.</p>
       <div class="m-changelog">
+        <div class="m-cl"><span class="m-cl-date">Oct 2026</span><div><strong>Spare device check · new-joiner automation · request tracker.</strong> On a device request IT now sees the <em>spares already in IT stock</em> and hands one over from the ticket (or registers a spare on the spot). When HR saves a new employee the <em>kit for that designation</em> is raised automatically (laptop + mobile for store leadership, laptop + monitor + headset for HO office staff, IDs-only setup ticket for the sales floor). The requester is <em>kept posted</em>: in-app at every step, WhatsApp at the big moments (sent to Procurement · fully approved · arrived / spare ready). This edition also adds <strong>annotated screenshots</strong> to the Procurement and Helpdesk chapters.</div></div>
         <div class="m-cl"><span class="m-cl-date">Oct 2026</span><div><strong>“Request new laptop / mobile / device” + “For whom”.</strong> Staff with the app only raise a device request in the Helpdesk (device type + who it is for); IT gets it with <em>Replace (buy)</em> already set and sends it to Procurement in one tap. Tickets and requisitions now carry a proper <em>For whom</em> person, which pre-fills the IT setup &amp; hand-over ticket.</div></div>
         <div class="m-cl"><span class="m-cl-date">Oct 2026</span><div><strong>Store Head rule fixed.</strong> When a store Director raises his own requisition it no longer drops down to his store manager — the Store Head step is skipped and the request goes straight to Technical validation; the zonal / cluster director above him gets an FYI. <em>See “How a requisition travels”.</em></div></div>
         <div class="m-cl"><span class="m-cl-date">Oct 2026</span><div><strong>Cashier coaching note.</strong> On a repeat-corrections alert the Store Head records what was discussed with the cashier; Finance is told and marks it <em>Reviewed</em>. Shows on the ticket, both registers and the Excel.</div></div>
@@ -277,6 +278,13 @@ const MANUAL_SECTIONS = [
         <li><strong>Over budget</strong> — every category has a monthly budget. If your request pushes this month's spend above it, the request is flagged <span class="m-pill" style="background:#FEE2E2;color:#B91C1C">⚠ over budget</span> for every approver. It is a warning, not a block; Finance records an override note when it is their step.</li>
         <li><strong>Save as draft</strong> or <strong>Submit</strong>. A request that is <em>returned</em> for changes comes back to you as a draft — edit and re-submit. You can cancel your own request while it is still in the chain.</li>
       </ul>
+      <h4>New joiners — the kit raises itself</h4>
+      <ul>
+        <li>When HR saves a new employee record, Nishka One looks up the <strong>role profile</strong> for that designation (Procurement → Settings → Role profiles) and acts at once — nobody has to open Procurement:</li>
+        <li><strong>Store leadership</strong> (directors, managers) → a <em>New joiner kit</em> requisition for <strong>Laptop + Mobile phone</strong>, raised in HR's name <em>for</em> the joiner, needed by the joining date, and sent into the normal chain. <strong>HO office staff</strong> → Laptop + 24" Monitor + Headset. <strong>IT team</strong> → Laptop.</li>
+        <li><strong>Sales floor</strong> (sales, guest relations, cashiers, barcoding, drivers) → no hardware; an <strong>IT setup ticket</strong> (user IDs: JewelStep, Nishka One login, store WhatsApp group) is opened straight to IT in the joiner's name.</li>
+        <li>Unknown designation → HR and the IT head get a one-tap <em>“pick the kit”</em> alert; add the designation to a role profile and it is automatic next time. HR is told in-app whenever a kit or setup ticket was raised.</li>
+      </ul>
       <div class="m-callout m-tip"><strong>Tip:</strong> IT &amp; Electronics requests do not need a separate IT ticket — when the purchase is approved the system raises the IT setup ticket for you (see “After approval”).</div>
     `,
   },
@@ -355,9 +363,11 @@ const MANUAL_SECTIONS = [
         <li><strong>Need a new laptop / mobile / device?</strong> Type <em>Request new laptop / mobile / device</em>: choose the device, who it is for (you or a colleague) and why. IT receives it with <em>Replace (buy)</em> pre-set, can switch to <em>Reuse spare</em>, or taps <strong>Send to Procurement</strong> — the purchase request is raised in the requester's name and the ticket mirrors every approval step.</li>
         <li><strong>Staff tickets need the store manager's approval</strong> first — the manager gets WhatsApp + in-app “Approval needed”. <strong>Managers, directors and HODs skip approval</strong> and may flag a ticket <strong>Emergency</strong> (must be resolved within 24 h; the escalation clock runs in days 1 / 2 instead of 2 / 3).</li>
         <li>On approval the <strong>Level 1</strong> owner (IT: Mansoor) is pinged on WhatsApp + in-app. The ticket page shows the <em>escalation plan</em> (“resolve by …, Level 2 Shanbacker on …, Level 3 Javeed on …”).</li>
+        <li><strong>You are kept posted (request tracker).</strong> In-app at every hop — approved by your manager, “step 2 of 5: now with Shamnas (Budget)”, PO raised, goods received — and a <strong>WhatsApp</strong> only at the big moments: <em>sent to Procurement</em>, <em>fully approved</em>, <em>your device has arrived / a spare is ready</em>. The person the request is <em>for</em> follows along in-app too.</li>
       </ul>
       <h4>Working a ticket (IT / department side)</h4>
       <ul>
+        <li><strong>Spares in IT stock</strong> (device requests &amp; hardware tickets) — the ticket shows the IT Assets that are <em>In stock</em> for that device type, same store first. <strong>Hand over</strong> gives it to the person the ticket is for: the asset waits for their receipt, the ticket becomes <em>Ready for collection</em> with the decision <em>Reuse spare</em>, and the requester gets a WhatsApp. They tap <em>Received</em> in My Assets → the ticket closes. <strong>Register a spare that is not in IT Assets yet</strong> adds it (type, brand / model, serial, condition) and hands it over in one go. No spare → keep <em>Replace (buy)</em> and Send to Procurement.</li>
         <li><strong>Quick replies</strong> — <em>Checking now</em> (→ In progress) · <em>Need more info from store</em> (→ Waiting on store, requester gets WhatsApp) · <em>Fixed, please confirm</em> (→ resolve flow). Comments and status changes stop the “silent ticket” clock.</li>
         <li><strong>Send to Procurement</strong> — a hardware / software need becomes a linked purchase request; the ticket waits as <em>pending procurement</em> and mirrors the PR's progress.</li>
         <li><strong>Resolve</strong> → the store gets “Is it fixed?” with one-tap stars (next chapter). If the store does not answer, reminders go out after 24 h (requester + store manager) and the ticket auto-closes after 3 days as <em>confirmed by timeout</em>.</li>
@@ -777,9 +787,16 @@ const MANUAL_SHOTS = {
   'ops-ai': { src: 'manual-ai.png', cap: 'Ask Nishka — chat in plain English; answers come from live, scoped data.' },
   'ops-sop': { src: 'manual-sop.png', cap: 'SOP Platform — procedures assigned by role, with checklists and acknowledgements.' },
   'ops-incentives': { src: 'manual-incentives.png', cap: 'Incentive Settings — the slabs that turn performance into payouts.' },
-  'ops-tickets': { src: 'manual-tickets.png', cap: 'Ticketing Dashboard — internal support requests.' },
+  'ops-tickets': { src: 'manual-ticket-device-request.png', cap: 'Phone app → Helpdesk → IT & Hardware → “Request new laptop / mobile / device” — the device-request form. Title and description are optional; the app writes “New laptop for …” for you.' },
   'ops-security': { src: 'manual-security.png', cap: 'Security Log — screenshot attempts and security events.' },
   'ops-branches': { src: 'manual-branches.png', cap: 'Branch Management — the master list of stores.' },
+  // pt.337 — Edition 2.1: Procurement + Helpdesk chapters illustrated
+  'ops-procurement': { src: 'manual-pr-new.png', cap: 'New requisition (phone app: Home → My store requisitions → New). The chain the request will travel is printed under the title before you start.' },
+  'ops-procurement-chain': { src: 'manual-pr-chain.png', cap: 'A requisition in the portal — PR-2026-0088 waiting at the Tech check step. The strip across the top is the whole journey; the highlighted pill is where it is now.' },
+  'ops-helpdesk-engine': { src: 'manual-helpdesk-engine.png', cap: 'Portal → Ticket Routing → Helpdesk engine settings — every automatic rule with its knob, plus Preview / Send-now buttons so you can see what a job would do before it runs.' },
+  'ops-pm-corrections': { src: 'manual-pm-register.png', cap: 'Payment-mode corrections register (phone app, Finance + Store Heads) — month · store · cashier filters, the repeat-corrections panel and the Excel download. Names are blurred in this picture.' },
+  'ops-it-assets': { src: 'manual-it-assets.png', cap: 'IT Assets (portal) — the register of laptops, phones, SIMs and licences: who holds what, which spares are in stock, what it is worth.' },
+  'ops-whatsapp-delivery': { src: 'manual-wa-delivery.png', cap: 'WhatsApp delivery board (phone app, IT) — every message Nishka One sent, with its tick once ConnectPanels receipts are connected.' },
 };
 
 // pt.216 — numbered ①②③ callouts drawn OVER a section's screenshot (percent
@@ -831,9 +848,55 @@ const MANUAL_CALLOUTS = {
     { n: 3, x: 50, y: 31, label: 'View SOPs — open the full library to read a procedure and acknowledge it.' },
   ],
   'ops-tickets': [
-    { n: 1, x: 22, y: 15.5, label: 'At-a-glance counts — Total, Open, In Progress, Resolved and High-Priority tickets.' },
-    { n: 2, x: 17, y: 27, label: 'By Department — how many tickets are routed to each department (e.g. IT, Finance).' },
-    { n: 3, x: 40, y: 37, label: 'All Tickets — each request with its subject, who raised it, priority and current status.' },
+    { n: 1, x: 11.4, y: 19.1, label: 'Type — “Request new laptop / mobile / device” under IT & Hardware. Other types (printer jam, ERP data issue, payment-mode correction…) have their own forms.' },
+    { n: 2, x: 3.5, y: 29.3, label: 'Device type — Laptop · Mobile · Tablet · Printer · POS · Other. IT uses it to look for a matching spare.' },
+    { n: 3, x: 3.5, y: 35.5, label: 'What happens next — your store manager approves the need, IT checks the spare stock, then Procurement.' },
+    { n: 4, x: 3.5, y: 41.3, label: 'For whom — you by default, or a colleague. The setup & hand-over ticket is opened in that person\'s name.' },
+  ],
+  'ops-procurement': [
+    { n: 1, x: 5.9, y: 4.9, label: 'The approval chain this request will travel — printed before you start.' },
+    { n: 2, x: 3.5, y: 16.6, label: 'Request type — Purchase (default) · Issue from HO store · Bill approval.' },
+    { n: 3, x: 3.5, y: 32.6, label: 'Category — suggested from what you type; the 👤 marks categories with a named owner / tech check.' },
+    { n: 4, x: 3.5, y: 46.1, label: 'For whom (optional) — the colleague the item is for; their IT setup ticket opens automatically on approval.' },
+    { n: 5, x: 3.5, y: 73.9, label: 'Needed-by date (DD/MM/YYYY) — drives the delivery reminders.' },
+    { n: 6, x: 3.5, y: 85, label: 'Items — catalogue item or free text · qty · unit · estimated price; the budget check uses the estimate.' },
+    { n: 7, x: 43.6, y: 96, label: 'Submit for approval — or Save as draft (left) to finish later.' },
+  ],
+  'ops-procurement-chain': [
+    { n: 1, x: 16.6, y: 16.6, label: 'The journey — Requester → Store Head → Tech check → Category & Dept Heads → Budget → Operations → Approved → PO created → Goods received → Invoice → Bill cleared → Closed. Skipped steps are simply missing from the strip.' },
+    { n: 2, x: 23, y: 21.4, label: 'Approver actions — Approve (or “Approve on behalf” for admins, recorded as such) · Return for changes · Reject · Record quotation · Attach · Cancel.' },
+    { n: 3, x: 17.5, y: 28.2, label: 'Who the step is waiting on right now — the same person was told on WhatsApp + in-app, and is reminded when it ages.' },
+    { n: 4, x: 17.5, y: 36.7, label: 'Over-budget flag — this month\'s category spend + this request vs the budget. A warning, not a block.' },
+    { n: 5, x: 78.4, y: 51.9, label: 'Details — status, who is waiting, type, category.' },
+    { n: 6, x: 78.4, y: 65.1, label: 'Category heads · tech check · “PO raised by” — the named people from Procurement → Settings.' },
+  ],
+  'ops-helpdesk-engine': [
+    { n: 1, x: 19, y: 27.8, label: 'Reply nudge after N working hours · working hours · escalation window · store reopen window.' },
+    { n: 2, x: 18.5, y: 41, label: 'Monday Helpdesk digest — hour, WhatsApp + in-app recipients, Excel e-mail recipients, Preview / Send now / Download last week\'s Excel.' },
+    { n: 3, x: 18.5, y: 62.5, label: 'Daily 09:00 plan per assignee (days of the week) · repeat-issue alert threshold · store-confirmation reminder & auto-close.' },
+    { n: 4, x: 18.5, y: 77.6, label: 'SLA-breach alerts — copy Level 2 after N hours; Preview / Send now.' },
+    { n: 5, x: 18.5, y: 84.1, label: 'Monthly store scorecard — day, hour, Preview / Download Excel / Send now.' },
+    { n: 6, x: 19, y: 94, label: 'JewelStep payment-mode corrections — fixed IT owner, Finance copied, weekly register recipients, day & hour.' },
+  ],
+  'ops-pm-corrections': [
+    { n: 1, x: 44.8, y: 9.8, label: 'Month — ‹ › to move; the register always shows one calendar month.' },
+    { n: 2, x: 3.5, y: 14.6, label: 'Store and cashier filters (cashiers listed with their count).' },
+    { n: 3, x: 3.5, y: 22.4, label: 'Totals — corrections · amount · late / open / corrected.' },
+    { n: 4, x: 3.5, y: 36.3, label: 'Repeat corrections — cashiers at or one away from the threshold, with the Store Head\'s coaching note and Finance\'s review.' },
+    { n: 5, x: 94.1, y: 3, label: 'Excel — download the register with the same filters.' },
+  ],
+  'ops-it-assets': [
+    { n: 1, x: 72.8, y: 10.5, label: '+ Add asset · Import Excel · Export Excel · Print labels (QR tags).' },
+    { n: 2, x: 16.5, y: 20.7, label: 'Live assets · in stock (spares) · assigned · awaiting receipt · purchase value · book value today.' },
+    { n: 3, x: 17.6, y: 33.5, label: 'Type chips and search (tag, serial, IMEI, model, person) · status · branch · holder filters.' },
+    { n: 4, x: 17.6, y: 45.3, label: 'The register — tap a row for history, hand-over, transfer, repair, retire. Spares shown as “In stock” are what IT sees on a device-request ticket.' },
+  ],
+  'ops-whatsapp-delivery': [
+    { n: 1, x: 3.5, y: 10.5, label: 'Connection — ticks appear once ConnectPanels posts status callbacks; admins see the webhook URL to paste.' },
+    { n: 2, x: 5.5, y: 32.9, label: 'Filters — days · kind of message · search by name or number.' },
+    { n: 3, x: 3.5, y: 37.9, label: 'Flagged numbers — people whose latest message failed / was not delivered.' },
+    { n: 4, x: 3.6, y: 42.1, label: '11:00 flagged-numbers digest — “Send now” to IT + the board.' },
+    { n: 5, x: 3.5, y: 50.7, label: 'Messages — every send with its tick: who, what kind, when.' },
   ],
   'getting-started': [
     { n: 1, x: 25, y: 68, label: 'Module cards — tap to open a tool (Ask Nishka, SOPs, Sales…)' },
@@ -844,6 +907,56 @@ const MANUAL_CALLOUTS = {
 // pt.221 — extra annotated figures (beyond the one MANUAL_SHOTS image) for a
 // section, e.g. a modal/window close-up. Same dot+legend treatment.
 const MANUAL_FIGURES = {
+  // pt.337 — Edition 2.1 figures
+  'ops-tickets': [
+    {
+      src: 'manual-ticket-approve.png',
+      cap: 'The store manager\'s view of a staff ticket (phone app) — “Pending approval” with Approve / Reject at the bottom. Managers\' own tickets skip this step.',
+      callouts: [
+        { n: 1, x: 3.5, y: 21.7, label: 'What happens next — “Waiting for DEHIN HARIDAS\'s approval — the IT clock starts the moment it is approved”.' },
+        { n: 2, x: 49.3, y: 49.2, label: 'For — the person the device is for (here the cashier himself).' },
+        { n: 3, x: 3.5, y: 94.5, label: 'Approve → IT Level 1 is pinged on WhatsApp + in-app and the requester is told. Reject asks for a reason.' },
+      ],
+    },
+    {
+      src: 'manual-ticket-spares.png',
+      cap: 'IT\'s view of the same kind of ticket — the “Spares in IT stock” block. Hand a spare over instead of buying, or register one on the spot.',
+      callouts: [
+        { n: 1, x: 5.5, y: 47.2, label: 'Spares in IT stock — IT Assets with status “In stock” of the requested device type; the ticket\'s own store sorts first.' },
+        { n: 2, x: 3.6, y: 52.7, label: 'Each spare — tag · brand / model · store · condition · serial · purchase date.' },
+        { n: 3, x: 89.4, y: 53.8, label: 'Hand over — the asset goes to “awaiting receipt”, the ticket to “Ready for collection”, the decision becomes “Reuse spare”, the requester gets a WhatsApp. The person taps Received in My Assets → ticket closes.' },
+        { n: 4, x: 3.6, y: 64.9, label: 'Register a spare that is not in IT Assets yet — type, brand / model, serial, condition — and hand it over in one go.' },
+        { n: 5, x: 3.5, y: 69.7, label: 'Repair or Buy — device requests arrive with “Replace (buy)” pre-set; “Send to Procurement” raises the purchase request in the requester\'s name.' },
+      ],
+    },
+  ],
+  'ops-procurement-chain': [
+    {
+      src: 'manual-pr-inbox.png',
+      cap: 'Approving from the phone — the Home “My requisitions” card of the Tech-check validator (Mansoor): the request waiting for him with Approve / Return / Reject. Every approver in the chain gets the same card for their own step.',
+      callouts: [
+        { n: 1, x: 4, y: 27, label: 'My requisitions — your open requests + anything waiting for YOUR approval.' },
+        { n: 2, x: 4.9, y: 35.7, label: 'The request — number, over-budget flag, store, requester, items, amount.' },
+        { n: 3, x: 5, y: 41.6, label: 'Your step — e.g. “Technical validation”; the ticket / PR page shows the whole chain.' },
+        { n: 4, x: 5.8, y: 44.9, label: 'Approve · Return (comes back to the requester as a draft) · Reject — a note is asked for Return / Reject and for the Tech check.' },
+        { n: 5, x: 4, y: 55.2, label: 'Open Procurement in the portal — the full page with quotations, attachments and history.' },
+        { n: 6, x: 4, y: 65.5, label: 'Escalation board card (leaders, IT and anyone in a routing chain) — open emergency / escalated tickets at a glance.' },
+      ],
+    },
+  ],
+  'ops-helpdesk-engine': [
+    {
+      src: 'manual-escalation-board.png',
+      cap: 'Portal → Escalation Board — the same board the app shows on Home, plus admin buttons to preview / run the engine jobs, the store scorecard, low ratings and the payment-corrections register.',
+      callouts: [
+        { n: 1, x: 18.1, y: 20.1, label: 'Tiles — Open · Emergency · Overdue · Level 2 · Level 3 · Silent 4 h+ · SLA breached · Closed 7 d.' },
+        { n: 2, x: 18.1, y: 28.3, label: 'Admin buttons — Preview escalations · Run escalation check now · Preview / Send reply nudges.' },
+        { n: 3, x: 18.1, y: 36, label: 'Open now — every emergency / escalated ticket with who was informed and when; then the last 7 days closed.' },
+        { n: 4, x: 18.1, y: 49.2, label: 'Repeat-issue alerts — same store + same type reopened / followed-up N times.' },
+        { n: 5, x: 18.1, y: 79, label: 'Store scorecard month-on-month (▲ ▼ vs the previous month) with Excel; below it low ratings and the payment-corrections register.' },
+      ],
+    },
+  ],
   'ops-stock-turn': [
     {
       src: 'manual-turn-goals.png',

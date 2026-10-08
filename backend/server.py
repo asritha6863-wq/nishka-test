@@ -185,6 +185,8 @@ from routes import ticket_payment  # pt.329 — JewelStep payment-mode correctio
 app.include_router(ticket_payment.router)
 from routes import ticket_rating  # pt.330 — one-tap store rating (confirm & rate) · low-rating copy to Level 2
 app.include_router(ticket_rating.router)
+from routes import ticket_spares  # pt.334 — spare device check + hand-over from the ticket
+app.include_router(ticket_spares.router)
 from routes import admin_test_data  # pt.331 — SuperAdmin test-data reset (helpdesk + procurement)
 app.include_router(admin_test_data.router)
 from routes import procurement_joiner  # pt.329 — New Joiner Kit
@@ -743,6 +745,8 @@ async def _deferred_boot():
             await ensure_pm_type()
             from routes.tickets import ensure_device_request_type  # pt.333
             await ensure_device_request_type()
+            from routes.procurement_joiner import ensure_starter_role_profiles  # pt.335
+            await ensure_starter_role_profiles()
         except Exception as _te:
             logger.warning(f"ERP ticket type seed skipped: {_te}")
 

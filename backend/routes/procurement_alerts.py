@@ -398,12 +398,25 @@ def approver_messages(pr: dict, stage: str, actor: Optional[dict], reason: str) 
     return wa, subject, html
 
 
-def requester_messages(pr: dict, event: str, actor: Optional[dict], note: str) -> tuple:
+def _step_of(pr: dict) -> str:
+    """'step 3 of 6' for the current stage of a submitted request."""
+    stages = [s for s in (pr.get("stages") or []) if s not in (pr.get("skipped_stages") or [])]
+    return f"step {stages.index(pr['status']) + 1} of {len(stages)}" if pr.get("status") in stages else ""
+
+
+def requester_messages(pr: dict, event: str, actor: Optional[dict], note: str, waiting: str = "") -> tuple:
     who = (actor or {}).get("name") or "the approver"
     num, link = pr.get("number"), pr_link(pr["pr_id"])
     nxt = STAGE_LABEL.get(pr.get("status"), "")
     q = f' — "{note.strip()}"' if (note or "").strip() else ""
-    if event == "approved_stage":
+    tk = pr.get("ticket_number")
+    item = str(((pr.get("lines") or [{}])[0]).get("description") or "item").split("—")[0].strip().lower()
+    if tk and event == "approved_stage":  # pt.336 — request tracker wording for ticket-born (device) requests
+        step = _step_of(pr)
+        head, lead, tone = f"✅ Your {item} request {tk} — approved by {who}", f"{step.capitalize() + ': ' if step else ''}now with {waiting or nxt} ({nxt}).{q}", "#0F6E9E"
+    elif tk and event == "approved_final":
+        head, lead, tone = f"🎉 Your {item} request {tk} is fully approved", f"{num} cleared every approval. Procurement will raise the purchase order next — you will be told when it arrives.", "#16A34A"
+    elif event == "approved_stage":
         head, lead, tone = f"✅ {num} approved by {who}", f"Now waiting for {nxt}.", "#0F6E9E"
     elif event == "approved_final":
         head, lead, tone = f"🎉 {num} fully approved", "Procurement will now raise the purchase order.", "#16A34A"
@@ -446,12 +459,13 @@ def aging_messages(pr: dict, info: dict, limit: float, n: int = 1, cc_names: Opt
 # ─────────────────────────────── dispatch ───────────────────────────────
 async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject: str, html: str, settings: dict,
                     notif_title: str, notif_type: str, exclude_id: Optional[str] = None, stage: str = "", po: Optional[dict] = None,
-                    ref: Optional[tuple] = None) -> list:
-    """ref=(reference_type, reference_id) overrides the in-app link target (holds / digests aren't PR- or PO-bound)."""
+                    ref: Optional[tuple] = None, inapp_only: bool = False, notif_message: str = "") -> list:
+    """ref=(reference_type, reference_id) overrides the in-app link target (holds / digests aren't PR- or PO-bound).
+    inapp_only (pt.336) — quiet hop: in-app note only, no WhatsApp / e-mail. notif_message overrides the in-app body (default = head)."""
     from routes.whatsapp_service import send_whatsapp_text
     from routes.email_service import send_email
-    use_wa = settings.get("notify_whatsapp", True)
-    use_em = settings.get("notify_email", True)
+    use_wa = settings.get("notify_whatsapp", True) and not inapp_only
+    use_em = settings.get("notify_email", True) and not inapp_only
     rows, seen = [], set()
     for p in people:
         eid = p.get("employee_id")
@@ -482,7 +496,7 @@ async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject:
     if rows:
         try:
             _rt, _rid = ref if ref else (("purchase_order", po["po_id"]) if po else ("requisition", pr.get("pr_id")))
-            await create_bulk_notifications([r["employee_id"] for r in rows], notif_title, wa_text.split(" | ")[0], notif_type,
+            await create_bulk_notifications([r["employee_id"] for r in rows], notif_title, notif_message or wa_text.split(" | ")[0], notif_type,
                                             reference_type=_rt, reference_id=_rid)
         except Exception as e:  # noqa: BLE001
             logger.warning("[proc-notify] in-app notification failed: %s", e)
@@ -500,14 +514,29 @@ async def notify_stage(pr: dict, stage: str, actor: Optional[dict], settings: di
                            exclude_id=str((actor or {}).get("employee_id") or "") or None, stage=stage)
 
 
+QUIET_TICKET_EVENTS = ("approved_stage", "po_issued", "goods_received", "bill_cleared")  # pt.336 — in-app only on ticket-born requests
+
+
 async def notify_requester(pr: dict, event: str, actor: Optional[dict], settings: dict, note: str = "") -> list:
     person = await requester_contact(pr)
     if not person:
         return []
-    wa, subject, html = requester_messages(pr, event, actor, note)
-    return await _dispatch(kind=f"requester_{event}", pr=pr, people=[person], wa_text=wa, subject=subject, html=html, settings=settings,
+    waiting = ""
+    if pr.get("ticket_number") and event == "approved_stage" and pr.get("status") in STAGE_LABEL:
+        waiting = ", ".join(p.get("name") or p["employee_id"] for p in await stage_approvers(pr["status"], settings, pr)) or ""
+    wa, subject, html = requester_messages(pr, event, actor, note, waiting)
+    quiet = bool(pr.get("ticket_number")) and event in QUIET_TICKET_EVENTS
+    lead = wa.split(" | ")[1] if " | " in wa else wa  # pt.336 — the in-app note carries the step detail, not just the headline
+    rows = await _dispatch(kind=f"requester_{event}", pr=pr, people=[person], wa_text=wa, subject=subject, html=html, settings=settings,
                            notif_title=wa.split(" | ")[0][:80], notif_type=f"proc_{event}",
-                           exclude_id=str((actor or {}).get("employee_id") or "") or None)
+                           exclude_id=str((actor or {}).get("employee_id") or "") or None, inapp_only=quiet, notif_message=lead)
+    fe = str((pr.get("for_employee") or {}).get("employee_id") or "")  # pt.336 — the person it is FOR follows along in-app
+    if fe and fe != person.get("employee_id") and fe != str((actor or {}).get("employee_id") or ""):
+        try:
+            await create_bulk_notifications([fe], wa.split(" | ")[0][:80], lead, f"proc_{event}", reference_type="requisition", reference_id=pr.get("pr_id"))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[proc-notify] beneficiary note failed: %s", e)
+    return rows
 
 
 async def notify_people(pr: dict, kind: str, people: list, actor: Optional[dict], settings: dict, note: str = "") -> list:

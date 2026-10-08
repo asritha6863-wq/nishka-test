@@ -1,5 +1,7 @@
 """pt.329 — New Joiner Kit: one tap builds the purchase request (laptop · phone · software…) a designation needs,
 from the role access profiles (Settings → Setup steps per item · role access profiles → Kit items)."""
+import logging
+import uuid
 from datetime import datetime
 from typing import Optional
 
@@ -7,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from database import db
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/procurement/joiner-kit", tags=["Procurement"])
 
 
@@ -103,3 +106,143 @@ async def joiner_kit(request: Request, employee_id: str = "", designation: str =
             "lines": lines, "category_id": cat_id, "est_total": round(sum(l["qty"] * l["est_unit_price"] for l in lines), 2),
             "designations_with_kits": with_kits, "designations": all_desigs,
             "title": (f"New joiner kit — {joiner['designation']} — {joiner['name']}" + (f" (starts {joiner['start_date_ddmm']})" if joiner.get("start_date_ddmm") else "")) if joiner else None}
+
+
+# ───────────────────────── pt.335 — joiner automation (HR saves the employee → kit PR + IT setup ticket) ─────────────────────────
+def _bucket(desig: str, role: str) -> Optional[str]:
+    """Which starter kit a designation / role falls into."""
+    import re
+    d, r = (desig or "").upper(), (role or "").lower()
+    tokens = set(re.split(r"[^A-Z]+", d)) - {""}
+    if "IT" in tokens or "SYSTEM ADMINISTRATOR" in d or r == "it":
+        return "it"
+    if r in ("manager", "director", "cluster_director", "zonal_director", "coo", "md", "chairman") or tokens & {"DIRECTOR", "MANAGER", "COO", "CHAIRMAN", "HEAD"} and "SECRETARY" not in tokens:
+        return "lead"
+    if any(k in d for k in ("SALES", "GUEST RELATION", "BARCODING", "CASHIER", "DRIVER")):
+        return "sales"
+    if d:
+        return "office"
+    return None
+
+
+STARTER = {
+    "lead": {"name": "Store leadership kit", "items": [("Laptop", 1), ("Mobile phone", 1)],
+             "steps": ["JewelStep user ID with manager rights", "Company e-mail (Microsoft 365) + Teams", "Nishka One login — default password set, WhatsApp number verified", "Add to the store & management WhatsApp groups"]},
+    "sales": {"name": "Sales floor — IDs only", "items": [],
+              "steps": ["JewelStep user ID (sales / billing)", "Nishka One login — default password set, WhatsApp number verified", "Add to the store WhatsApp group"]},
+    "office": {"name": "HO office staff kit", "items": [("Laptop", 1), ('Monitor 24"', 1), ("Headset", 1)],
+               "steps": ["Company e-mail (Microsoft 365) + Teams", "Shared drive / department folders", "Nishka One login — default password set, WhatsApp number verified", "Department software access (Tally / Zoho / design tools as applicable)"]},
+    "it": {"name": "IT team kit", "items": [("Laptop", 1)],
+           "steps": ["Microsoft 365 admin + e-mail", "Nishka One admin portal access", "WhatsApp console (Engati) + ConnectPanels access", "Server / network credentials (sealed hand-over)"]},
+}
+
+
+async def ensure_starter_role_profiles() -> None:
+    """Idempotent: when no role profile has a kit yet, seed the four starter kits from the live designations + catalogue items."""
+    doc = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "setup_role_profiles": 1}) or {}
+    existing = doc.get("setup_role_profiles") or []
+    if any(p.get("kit") for p in existing) or any(p.get("seeded") for p in existing):
+        return
+    desigs = sorted({str(d).strip() for d in await db.users.distinct("designation", {"is_active": {"$ne": False}}) if d and str(d).strip()})
+    items = {str(i.get("name") or "").lower(): i["item_id"] async for i in db.proc_items.find({"category": "it"}, {"_id": 0, "item_id": 1, "name": 1})}
+    roles = {"lead": ["manager", "director", "cluster_director", "zonal_director"], "sales": [], "office": ["hr"], "it": []}
+    profiles = []
+    for key, meta in STARTER.items():
+        kit = [{"item_id": items[n.lower()], "qty": q} for n, q in meta["items"] if n.lower() in items]
+        profiles.append({"profile_id": f"starter-{key}", "name": meta["name"], "designations": [d for d in desigs if _bucket(d, "") == key], "roles": roles[key],
+                         "steps": meta["steps"], "kit": kit, "seeded": True})
+    await db.proc_settings.update_one({"key": "main"}, {"$set": {"setup_role_profiles": existing + profiles, "updated_at": datetime.now().isoformat()}}, upsert=True)
+    logger.info("[joiner] seeded %d starter role profiles", len(profiles))
+
+
+async def _it_heads() -> list:
+    routing = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0}) or {}
+    cat = await db.proc_categories.find_one({"category_id": "it"}, {"_id": 0, "owner_ids": 1}) or {}
+    return [x for x in dict.fromkeys([(routing.get("level_2") or {}).get("employee_id"), *(cat.get("owner_ids") or [])]) if x]
+
+
+async def auto_raise_for_new_employee(user: dict, actor: dict) -> dict:
+    """HR saved a new employee: raise the kit requisition (hardware) and / or the IT user-ID setup ticket from the designation's role
+    profile — nobody has to open Procurement. No matching profile → HR + the IT head get a one-tap 'pick the kit' alert instead."""
+    from routes import procurement_alerts as alerts
+    from routes.ticket_escalation import _ping
+    from helpers.notifications import create_notification
+    eid, name = str(user.get("employee_id") or ""), str(user.get("name") or "")
+    desig, role = str(user.get("designation") or "").strip(), str(user.get("role") or "").strip().lower()
+    hr_id = str(actor.get("employee_id") or "")
+    branch = str(user.get("branch_id") or "").upper() or None
+    start = user.get("date_of_joining") or user.get("joining_date")
+    log = {"log_id": str(uuid.uuid4()), "employee_id": eid, "name": name, "designation": desig, "branch": branch, "by": hr_id, "at": datetime.now().isoformat(), "pr_id": None, "ticket_id": None}
+    profile = await profile_for(desig, role)
+    if not profile and _bucket(desig, role):  # unseen designation → the starter kit of its family (HR can refine the profile later)
+        extras = await __import__("routes.ticket_setup", fromlist=["setup_extras"]).setup_extras()
+        profile = next((p for p in extras["role_profiles"] if p.get("profile_id") == f"starter-{_bucket(desig, role)}"), None)
+    if not profile:
+        link = f"{alerts._base_url()}/api/portal?page=procurement&route=/requisitions/new%3Fjoiner%3D1%26employee_id%3D{eid}"
+        lead = f"{name} ({eid}, {desig or 'no designation'}) was added, but no kit profile matches that designation. Tap to pick the joiner kit, or add the designation to a role profile in Procurement → Settings."
+        wa = f"🧰 New joiner — kit needed · {name} | {lead} | Pick kit: {link}"
+        rows = [await _ping(x, f"🧰 Kit needed · {name}", lead, wa, "joiner_kit_needed", eid, reference_type="employee") for x in dict.fromkeys([hr_id, *await _it_heads()]) if x]
+        await db.proc_joiner_log.insert_one({**log, "outcome": "no_profile", "notified": rows})
+        return {"raised": False, "reason": "no_profile", "notified": rows}
+    lines = await kit_lines(profile)
+    joiner = await clean_joiner({"employee_id": eid, "start_date": _ddmm_from_any(start)})
+    fe = {"employee_id": eid, "name": name, "designation": desig, "store_id": branch or "", "department": user.get("department") or ""}
+    out: dict = {"raised": True, "profile": profile.get("name")}
+    if lines:
+        from routes.procurement import create_pr_auto
+        cats = [l["category"] for l in lines if l.get("category")]
+        cat_id = max(set(cats), key=cats.count) if cats else "it"
+        title = f"New joiner kit — {desig} — {name}" + (f" (starts {joiner['start_date_ddmm']})" if joiner and joiner.get("start_date_ddmm") else "")
+        pr = await create_pr_auto(requester_id=hr_id, actor=actor, branch=branch or "HO", lines_in=lines, category_id=cat_id, justification=f"{title}. Raised automatically when HR created the employee record ({profile.get('name')}).",
+                                  priority="normal", needed_by=joiner.get("start_date") if joiner else None, new_joiner=joiner, for_employee=fe, source="new_joiner")
+        out["pr"] = {k: pr.get(k) for k in ("pr_id", "number", "status", "est_total", "stage_label")}
+        log["pr_id"] = pr["pr_id"]
+        brief = alerts._lines_brief(pr)
+        lead = f"Kit requisition {pr['number']} ({brief}) was raised for {name} ({desig}) — now waiting for {alerts.STAGE_LABEL.get(pr['status'], pr['status'])}. The IT user-ID / device setup ticket opens automatically once it is approved."
+        await _ping(hr_id, f"🧰 Kit raised · {pr['number']} · {name}", lead, f"🧰 New joiner kit raised · {name} | {lead} | Open: {alerts.pr_link(pr['pr_id'])}", "joiner_kit_raised", pr["pr_id"], reference_type="requisition")
+    else:
+        from routes.tickets import create_ticket, TicketCreate
+        from routes.ticket_setup import build_checklist
+        steps = profile.get("steps") or []
+        title = f"New joiner — user IDs / access for {name} ({desig})"
+        desc = "\n".join(x for x in [f"HR ({actor.get('name') or hr_id}) added {name} ({eid}) as {desig}" + (f" at {branch}" if branch else "") + (f", starting {joiner['start_date_ddmm']}" if joiner and joiner.get("start_date_ddmm") else "") + ".",
+                                     f"Role profile: {profile.get('name')} — no hardware; set up the access below and hand the details over sealed.", "", *[f"• {s}" for s in steps], "", "Raised automatically when the employee record was created."] if x is not None)
+        store_id = branch if branch and await db.branches.find_one({"branch_id": branch}, {"_id": 1}) else "HO"
+        res = await create_ticket(TicketCreate(title=title[:160], description=desc, category="it_hardware", type_code="ITH014", store_id=store_id, for_employee={"employee_id": eid}), created_by=hr_id)
+        t = res["ticket"]
+        routing = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0}) or {}
+        l1 = routing.get("level_1") or {}
+        now = datetime.now()
+        upd = {"tags": ["setup", "software", "joiner"], "setup_checklist": await build_checklist("software", {"new_joiner": joiner or {}}, {"employee_id": eid, "designation": desig, "role": role}),
+               "joiner": {"employee_id": eid, "name": name, "designation": desig, "profile": profile.get("name")}}
+        if t.get("status") in ("pending_approval", "open"):
+            upd.update({"status": "assigned" if l1.get("employee_id") else "open", "pending_approval_by": None, "pending_approval_by_name": None, "approved_at": now, "approved_by": "system"})
+            if l1.get("employee_id"):
+                upd.update({"assigned_to": l1["employee_id"], "assigned_to_name": l1.get("employee_name") or "", "assigned_at": now, "assigned_by": "system", "escalation_level": 1})
+        await db.tickets.update_one({"ticket_id": t["ticket_id"]}, {"$set": upd})
+        t.update(upd)
+        if t.get("assigned_to"):
+            from routes.ticket_escalation import notify_assigned
+            await notify_assigned(t, t["assigned_to"], approved_by_name="HR (new joiner)")
+        out["ticket"] = {"ticket_id": t["ticket_id"], "ticket_number": t.get("ticket_number"), "assigned_to_name": t.get("assigned_to_name")}
+        log["ticket_id"] = t["ticket_id"]
+        lead = f"IT setup ticket {t['ticket_id']} was raised for {name} ({desig}) — {len(steps)} access step{'s' if len(steps) != 1 else ''}" + (f", with {t['assigned_to_name']}" if t.get("assigned_to_name") else "") + ". No hardware in this role's kit."
+        try:
+            await create_notification(title=f"🧰 IT setup raised · {t['ticket_id']} · {name}", message=lead, notification_type="joiner_setup_raised", recipient_employee_id=hr_id, reference_type="ticket", reference_id=t["ticket_id"])
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[joiner] HR note failed: %s", e)
+    await db.proc_joiner_log.insert_one({**log, "outcome": "raised", "profile": profile.get("name")})
+    return out
+
+
+def _ddmm_from_any(v) -> Optional[str]:
+    """HR stores dates in several shapes — return DD/MM/YYYY for clean_joiner, or None."""
+    s = str(v or "").strip()
+    if not s:
+        return None
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return datetime.strptime(s[:19] if "T" in s else s[:10], fmt).strftime("%d/%m/%Y")
+        except ValueError:
+            continue
+    return None

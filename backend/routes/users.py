@@ -903,6 +903,17 @@ async def create_employee_full(employee_data: EmployeeCreateFull, request: Reque
     
     result = await db.users.insert_one(employee_dict)
     _bump_users_cache()
+    # pt.335 — joiner automation: kit requisition / IT setup ticket from the designation's role profile (fire-and-forget)
+    try:
+        from helpers.session_auth import current_actor
+        from routes import procurement_alerts as _pa
+        from routes.procurement_joiner import auto_raise_for_new_employee
+        _act = dict(current_actor(request) or {})
+        _me = await db.users.find_one({"employee_id": str(_act.get("employee_id") or "")}, {"_id": 0, "name": 1}) or {}
+        _act["name"] = _act.get("name") or _me.get("name") or _act.get("employee_id")
+        _pa.kick(auto_raise_for_new_employee({k: v for k, v in employee_dict.items() if k not in ("_id", "password")}, _act))
+    except Exception as _je:  # noqa: BLE001
+        logging.getLogger(__name__).warning("[employees] joiner automation not started: %s", _je)
     
     # Return response without sensitive data
     employee_dict["id"] = str(result.inserted_id)

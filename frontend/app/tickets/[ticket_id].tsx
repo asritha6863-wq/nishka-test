@@ -32,6 +32,7 @@ import { PaymentCorrectionCard } from '../../components/tickets/PaymentCorrectio
 import { RatingStrip } from '../../components/tickets/RatingStrip';
 import { LowRatingFollowUp } from '../../components/tickets/LowRatingFollowUp';
 import { CoachingPanel } from '../../components/tickets/CoachingPanel';
+import { SparesBlock } from '../../components/tickets/SparesBlock';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -866,8 +867,8 @@ export default function TicketDetailPage() {
               <View style={styles.collectBanner} testID="ticket-collect-banner">
                 <Ionicons name="gift-outline" size={22} color="#0369A1" />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.collectTitle}>{ticket.created_by === user.employee_id ? `Your ${(ticket.device_name || 'item').toLowerCase()} has arrived — collect it from IT (${ticket.store_id || 'HO'})` : `${ticket.created_by_name}'s ${(ticket.device_name || 'item').toLowerCase()} is in IT stock — hand it over`}</Text>
-                  <Text style={styles.collectSub}>{ticket.created_by === user.employee_id ? 'Once it is in your hands, confirm receipt below (or under My Assets on Home) — the ticket closes automatically.' : 'Hand it over below; the ticket closes once they confirm receipt.'}</Text>
+                  <Text style={styles.collectTitle}>{((ticket as any).for_employee?.employee_id || ticket.created_by) === user.employee_id ? `Your ${(ticket.device_name || 'item').toLowerCase()} has arrived — collect it from IT (${ticket.store_id || 'HO'})` : `${ticket.created_by_name}'s ${(ticket.device_name || 'item').toLowerCase()} is in IT stock — hand it over`}</Text>
+                  <Text style={styles.collectSub}>{((ticket as any).for_employee?.employee_id || ticket.created_by) === user.employee_id ? 'Once it is in your hands, confirm receipt below (or under My Assets on Home) — the ticket closes automatically.' : 'Hand it over below; the ticket closes once they confirm receipt.'}</Text>
                 </View>
               </View>
             )}
@@ -876,6 +877,9 @@ export default function TicketDetailPage() {
                 <TicketAssetsCard ticketId={ticket.ticket_id} meId={user.employee_id} isITSide={!!isITSide} onChanged={loadTicket} />
               </View>
             )}
+
+            {/* pt.334 — Spare device check: IT sees in-stock devices of this type and can hand one over instead of buying */}
+            {isHardware && decisionOpen && <SparesBlock ticketId={ticket.ticket_id} onChanged={loadTicket} />}
 
             {/* pt.308 — Repair-or-Buy (IT's call on hardware tickets; "Replace (buy)" unlocks Send to Procurement) */}
             {isHardware && (decisionOpen || ticket.hardware_decision) && (

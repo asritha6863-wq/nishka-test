@@ -1385,14 +1385,18 @@ async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, 
         raise HTTPException(status_code=400, detail="An estimated unit price (AED) is required so the Budget Controller can check it")
     pr = await proc.create_pr_from_ticket(ticket, actor, description=body.description or "", qty=body.qty or 1, est_unit_price=body.est_unit_price or 0,
                                           justification=body.justification or "", category_id=body.category_id, needed_by=body.needed_by)
-    if ticket.get("created_by") and ticket["created_by"] != eid:
-        try:
-            await create_notification(
-                title=f"{ticket.get('ticket_number')} · sent to Procurement",
-                message=f"IT raised Purchase Request {pr['number']} ({pr.get('category_name')}) for your request — awaiting {proc.STAGE_LABELS.get(pr['status'], pr['status'])}.",
-                notification_type="ticket_procurement", recipient_employee_id=ticket["created_by"], reference_type="ticket", reference_id=ticket_id)
-        except Exception as _e:  # noqa: BLE001
-            logging.getLogger(__name__).warning(f"[tickets] procurement notification failed: {_e}")
+    # pt.336 — request tracker: a big moment → requester gets WhatsApp (+ the person it is for, in-app)
+    try:
+        from routes.ticket_escalation import tracker
+        from routes import procurement_alerts as _pa
+        waiting = ", ".join(p.get("name") or p["employee_id"] for p in await _pa.stage_approvers(pr["status"], await proc.get_settings(), pr)) if pr["status"] in _pa.STAGE_LABEL else ""
+        item = str(((pr.get("lines") or [{}])[0]).get("description") or "item").split("—")[0].strip()
+        await tracker(ticket, f"🛒 Sent to Procurement · {pr['number']}",
+                      f"IT ({actor.get('name') or eid}) raised purchase request {pr['number']} for your {item.lower()} ({ticket.get('ticket_number')}). First approval: {proc.STAGE_LABELS.get(pr['status'], pr['status'])}"
+                      + (f" — {waiting}" if waiting else "") + ". You will be updated in the app at every step, and on WhatsApp when it is fully approved and when it arrives.",
+                      "ticket_procurement", whatsapp=True)
+    except Exception as _e:  # noqa: BLE001
+        logging.getLogger(__name__).warning(f"[tickets] procurement tracker failed: {_e}")
     fresh = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
     return {"success": True, "message": f"Purchase Request {pr['number']} raised — awaiting {proc.STAGE_LABELS.get(pr['status'], pr['status'])}",
             "pr": {k: pr.get(k) for k in ("pr_id", "number", "status", "est_total", "category_name", "branch")}, "linked_pr": (fresh or {}).get("linked_pr"), "ticket_status": (fresh or {}).get("status")}
@@ -1520,6 +1524,15 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
             await notify_assigned({**ticket, **update_fields}, assigned_to, approved_by_name=update_fields["approved_by_name"])
         except Exception as _ne:  # noqa: BLE001
             logging.warning("[tickets] assignment ping failed: %s", _ne)
+    # pt.336 — request tracker (quiet hop): the requester + the person it is for hear the need was approved and who holds it now
+    if not pm:
+        try:
+            from routes.ticket_escalation import tracker
+            nxt = f"now with IT ({assigned_to_name})" if assigned_to else "now in the IT queue"
+            what = (" to check for a spare device or raise the purchase" if ticket.get("type_code") == DEVICE_REQUEST_CODE else "")
+            await tracker({**ticket, **update_fields}, f"✅ {ticket_id} approved by {update_fields['approved_by_name']}", f"Your request was approved by {update_fields['approved_by_name']} — {nxt}{what}.", "ticket_approved", whatsapp=False)
+        except Exception as _te:  # noqa: BLE001
+            logging.warning("[tickets] approval tracker failed: %s", _te)
     
     # Log approval activity
     await db.ticket_activity.insert_one({

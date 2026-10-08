@@ -304,7 +304,7 @@ async def _sync_linked_ticket(pr: dict, event: str, actor: dict, note: str = "")
     tid = pr.get("ticket_id")
     if not tid:
         return
-    t = await db.tickets.find_one({"ticket_id": tid}, {"_id": 0, "created_by": 1, "ticket_number": 1, "assigned_to": 1})
+    t = await db.tickets.find_one({"ticket_id": tid}, {"_id": 0, "ticket_id": 1, "created_by": 1, "ticket_number": 1, "assigned_to": 1, "for_employee": 1, "store_id": 1, "store_name": 1, "type_name": 1, "title": 1, "priority": 1})
     if not t:
         return
     now = datetime.now(timezone.utc)
@@ -343,6 +343,16 @@ async def _sync_linked_ticket(pr: dict, event: str, actor: dict, note: str = "")
                                              "comment_type": "procurement", "created_by": str(actor.get("employee_id") or ""), "created_by_name": actor.get("name") or actor.get("display_name") or "",
                                              "created_by_role": "procurement", "is_internal": False, "attachments": [], "created_at": now})
     from helpers.notifications import create_notification
+    if event in ("ready", "delivered"):  # pt.336 — arrival is a big moment: WhatsApp to the requester (+ in-app to the person it is for)
+        try:
+            from routes.ticket_escalation import tracker
+            item = ((pr.get("lines") or [{}])[0].get("description") or "item").split("—")[0].strip()
+            await tracker(t, f"📦 Your {item.lower()} has arrived · {t.get('ticket_number')}",
+                          (f"Collect it from IT ({pr.get('branch') or 'HO'}) and tap Received under My Assets — that closes the request." if event == "ready"
+                           else f"{pr['number']} / {pr.get('po_number') or 'PO'} was delivered — IT will hand it over to you."), "ticket_procurement", whatsapp=True)
+        except Exception as _e:  # noqa: BLE001
+            logger.warning(f"[procurement] arrival tracker failed: {_e}")
+        return
     recipients = [t.get("created_by")] if event != "created" else []
     if event == "handed_back" and t.get("assigned_to"):
         recipients.append(t["assigned_to"])
@@ -2334,6 +2344,37 @@ async def add_movement(body: MovementIn, request: Request):
 
 # ─────────────────────────────── pt.306 — Helpdesk → Procurement bridge + module gate ───────────────────────────────
 TICKET_PRIORITY_MAP = {"critical": "urgent", "high": "high", "low": "low"}
+
+
+async def create_pr_auto(*, requester_id: str, actor: dict, branch: str, lines_in: list, category_id: str, justification: str, priority: str = "normal",
+                         needed_by: Optional[str] = None, new_joiner: Optional[dict] = None, for_employee: Optional[dict] = None, source: str = "auto") -> dict:
+    """pt.335 — a SUBMITTED purchase request raised by the system on someone's behalf (new-joiner kit when HR creates the employee)."""
+    settings = await get_settings()
+    requester = await db.users.find_one({"employee_id": str(requester_id)}, {"_id": 0, "employee_id": 1, "name": 1, "department": 1, "branch_id": 1})
+    if not requester:
+        raise HTTPException(status_code=404, detail="Requester not found")
+    cats = await catalog.list_categories()
+    cat = next((c for c in cats if c["category_id"] == category_id), None) or {}
+    lines, total = _pr_lines([PRLine(**{k: l.get(k) for k in ("item_id", "description", "qty", "unit", "est_unit_price") if k in l}) for l in lines_in], None)
+    ts = _now()
+    doc = {
+        "pr_id": str(uuid.uuid4()), "number": await next_number("PR"), "branch": str(branch or settings.get("ho_branch") or "HO").upper(), "department": str(requester.get("department") or "").upper(),
+        "requested_by": {"employee_id": requester["employee_id"], "name": requester.get("name") or requester["employee_id"]},
+        "needed_by": needed_by or None, "priority": priority if priority in ("low", "normal", "high", "urgent") else "normal", "justification": (justification or "")[:1000],
+        "lines": lines, "est_total": total, "status": "draft", "approvals": [], "selected_quotation_id": None, "po_id": None, "po_number": None,
+        "created_at": ts, "updated_at": ts, "history": [_hist(actor, "created", f"Raised automatically ({source}) on behalf of {requester.get('name')}")],
+        "request_type": "purchase", "type_label": TYPE_LABELS["purchase"], "category_id": cat.get("category_id") or "other", "category_name": cat.get("name") or "Other",
+        "category_owner_ids": [str(x) for x in (cat.get("owner_ids") or [])], "category_auto": False, "for_department": "", "bill": None, "recurring": None,
+        "attachments": [], "reorder_hold_warnings": [], "source": source, "new_joiner": new_joiner, "for_employee": for_employee,
+    }
+    upd, hist = await _submit_fields(doc, actor, settings)
+    doc.update(upd)
+    doc["history"].extend(hist)
+    await db.proc_requisitions.insert_one(doc)
+    await _audit(actor, "pr_submitted", "requisition", doc["pr_id"], doc["number"], f"Auto ({source}) · {doc['branch']} · AED {doc['est_total']:,.2f}", doc["branch"])
+    doc = _clean(doc)
+    alerts.kick(_after_submit(doc, actor, settings))
+    return doc
 
 
 async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str = "", qty: float = 1, est_unit_price: float = 0,

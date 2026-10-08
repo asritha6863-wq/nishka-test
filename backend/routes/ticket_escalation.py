@@ -152,6 +152,18 @@ async def notify_assigned(ticket: dict, assignee_id: str, approved_by_name: str 
     return rows
 
 
+async def tracker(ticket: dict, title: str, lead: str, kind: str, whatsapp: bool) -> list:
+    """pt.336 — request tracker: the requester (WhatsApp at the big moments, in-app otherwise) + the person the ticket is FOR (in-app)."""
+    tid = ticket.get("ticket_id")
+    req = str(ticket.get("created_by") or "")
+    fe = str((ticket.get("for_employee") or {}).get("employee_id") or "")
+    wa = f"{title} · {_summary(ticket)} | {lead} | Open: {ticket_link(tid)}"
+    rows = [await _ping(req, title, lead, wa, kind, tid, whatsapp=whatsapp)] if req else []
+    if fe and fe != req:
+        rows.append(await _ping(fe, title, lead, wa, kind, tid, whatsapp=False))
+    return rows
+
+
 async def notify_approver(ticket: dict, approver_id: str) -> list:
     """WhatsApp + in-app to the store manager / HOD whose approval a staff ticket is waiting for."""
     if not approver_id:
