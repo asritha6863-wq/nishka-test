@@ -1301,6 +1301,12 @@ async def get_ticket(ticket_id: str, request: Request):
     ticket["rating"] = await rating_state(ticket, _actor)
     from routes.ticket_payment import ticket_repeat_state  # pt.332 — coaching note / Finance review on the repeat-offender alert
     ticket["repeat"] = await ticket_repeat_state(ticket, _actor)
+    from routes.ticket_timeline import build_timeline  # pt.341 — "Where is my request?"
+    try:
+        ticket["timeline"] = await build_timeline(ticket)
+    except Exception as _te:  # noqa: BLE001
+        logging.getLogger(__name__).warning("[tickets] timeline failed for %s: %s", ticket_id, _te)
+        ticket["timeline"] = None
     return {"ticket": ticket, "comments": comments, "activity": activity}
 
 

@@ -422,6 +422,47 @@ async def _can_edit_templates(request: Request) -> dict:
     raise HTTPException(status_code=403, detail="Only the IT Head or an admin can change the default setup checklists")
 
 
+async def clean_role_profiles(raw: list) -> list:
+    """Validated, normalised role profiles (shared by Settings and the HR kit editor, pt.338)."""
+    profiles, seen = [], set()
+    for p in raw[:20]:
+        if isinstance(p, dict):
+            p = RoleProfileIn(**p)
+        name = (p.name or "").strip()[:60]
+        desigs = sorted({str(d).strip() for d in (p.designations or []) if str(d).strip()})
+        roles = sorted({str(r).strip().lower() for r in (p.roles or []) if str(r).strip()})
+        steps = [str(x).strip()[:120] for x in (p.steps or []) if str(x).strip()]
+        if not name:
+            raise HTTPException(status_code=400, detail="Every access profile needs a name")
+        if not desigs and not roles:
+            raise HTTPException(status_code=400, detail=f"Profile '{name}': pick at least one designation or role it applies to")
+        if not steps:
+            raise HTTPException(status_code=400, detail=f"Profile '{name}': add at least one access / step")
+        if len(steps) > 15:
+            raise HTTPException(status_code=400, detail=f"Profile '{name}': 15 steps at most")
+        if name.lower() in seen:
+            raise HTTPException(status_code=400, detail=f"Duplicate profile name '{name}'")
+        seen.add(name.lower())
+        kit, kseen = [], set()
+        for k in (p.kit or [])[:15]:
+            iid = str((k or {}).get("item_id") or "").strip()
+            try:
+                raw_q = (k or {}).get("qty")
+                qty = 1.0 if raw_q is None or raw_q == "" else float(raw_q)
+            except (TypeError, ValueError):
+                qty = 0
+            if not iid or iid in kseen:
+                continue
+            if not (1 <= qty <= 50):
+                raise HTTPException(status_code=400, detail=f"Profile '{name}': kit quantities must be 1–50")
+            if not await db.proc_items.find_one({"item_id": iid}, {"_id": 1}):
+                raise HTTPException(status_code=400, detail=f"Profile '{name}': unknown catalogue item in the kit")
+            kseen.add(iid)
+            kit.append({"item_id": iid, "qty": qty})
+        profiles.append({"profile_id": (p.profile_id or "").strip() or uuid.uuid4().hex[:8], "name": name, "designations": desigs, "roles": roles, "steps": steps, "kit": kit})
+    return profiles
+
+
 @router.get("/setup/checklist-templates")
 async def get_templates(request: Request):
     from helpers.session_auth import current_actor
@@ -480,41 +521,7 @@ async def put_templates(body: TemplatesIn, request: Request):
                 steps.pop(str(item_id), None)
         upd["setup_item_steps"] = steps
     if body.role_profiles is not None:
-        profiles, seen = [], set()
-        for p in body.role_profiles[:20]:
-            name = (p.name or "").strip()[:60]
-            desigs = sorted({str(d).strip() for d in (p.designations or []) if str(d).strip()})
-            roles = sorted({str(r).strip().lower() for r in (p.roles or []) if str(r).strip()})
-            steps = [str(x).strip()[:120] for x in (p.steps or []) if str(x).strip()]
-            if not name:
-                raise HTTPException(status_code=400, detail="Every access profile needs a name")
-            if not desigs and not roles:
-                raise HTTPException(status_code=400, detail=f"Profile '{name}': pick at least one designation or role it applies to")
-            if not steps:
-                raise HTTPException(status_code=400, detail=f"Profile '{name}': add at least one access / step")
-            if len(steps) > 15:
-                raise HTTPException(status_code=400, detail=f"Profile '{name}': 15 steps at most")
-            if name.lower() in seen:
-                raise HTTPException(status_code=400, detail=f"Duplicate profile name '{name}'")
-            seen.add(name.lower())
-            kit, kseen = [], set()
-            for k in (p.kit or [])[:15]:
-                iid = str((k or {}).get("item_id") or "").strip()
-                try:
-                    raw_q = (k or {}).get("qty")
-                    qty = 1.0 if raw_q is None or raw_q == "" else float(raw_q)
-                except (TypeError, ValueError):
-                    qty = 0
-                if not iid or iid in kseen:
-                    continue
-                if not (1 <= qty <= 50):
-                    raise HTTPException(status_code=400, detail=f"Profile '{name}': kit quantities must be 1–50")
-                if not await db.proc_items.find_one({"item_id": iid}, {"_id": 1}):
-                    raise HTTPException(status_code=400, detail=f"Profile '{name}': unknown catalogue item in the kit")
-                kseen.add(iid)
-                kit.append({"item_id": iid, "qty": qty})
-            profiles.append({"profile_id": (p.profile_id or "").strip() or uuid.uuid4().hex[:8], "name": name, "designations": desigs, "roles": roles, "steps": steps, "kit": kit})
-        upd["setup_role_profiles"] = profiles
+        upd["setup_role_profiles"] = await clean_role_profiles(body.role_profiles)
     await db.proc_settings.update_one({"key": "main"}, {"$set": {**upd, "setup_checklists_updated": {"at": _now().isoformat(), "by": str(actor.get("employee_id")), "name": actor.get("name") or ""}}}, upsert=True)
     return await get_templates(request)
 

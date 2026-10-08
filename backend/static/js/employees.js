@@ -288,7 +288,8 @@ async function renderUsers(c) {
     html += '<div style="display:flex;gap:8px"><input id="user-search" placeholder="Search by name or ID..." style="padding:8px 12px;border:1px solid #F0D4DB;border-radius:6px;width:250px" oninput="filterUsers()">';
     const _full = _empCanViewFull();
     if(currentUser.is_admin && _full) html += '<button class="btn" style="font-size:12px;background:#8B5CF6;color:#fff" onclick="showImportEmployeeModal()">Import Excel</button>';
-    if(currentUser.is_admin && _full) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()">+ Add Employee</button>';
+    if(_full) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()" data-testid="emp-add-btn">+ Add Employee</button>';  // pt.340 — HR (110) adds joiners too (backend: employees.add permission)
+    if(window.JoinerKits && (_full || ['hr','superadmin'].includes(String(currentUser.role||'').toLowerCase()) || currentUser.is_admin)) html += '<button class="btn" style="font-size:12px;background:#0F6E9E;color:#fff" onclick="JoinerKits.open()" data-testid="emp-joiner-kits-btn">🧰 New-joiner kits</button>';  // pt.338
     html += '</div></div>';
     html += '<div id="emp-visa-missing-slot"></div>';
     if(_full) html += '<div id="emp-hierarchy-slot" data-testid="emp-hierarchy-slot"></div>';
@@ -965,6 +966,7 @@ function showCreateEmployeeForm() {
   html += '<div class="form-group"><label>Department</label><select id="emp-department"><option value="">--</option>'+depts.map(d=>'<option value="'+d.name+'">'+d.name+'</option>').join('')+'</select></div>';
   html += '<div class="form-group"><label>Employment Type</label><select id="emp-employment_type" onchange="_empTypeChanged(\'emp-\')"><option value="">--</option>'+(empTypes.length>0?empTypes:['FULL-TIME','PART-TIME','CONTRACT','TEMPORARY','INTERN']).map(t=>'<option value="'+t+'">'+t+'</option>').join('')+'</select></div></div>';
   html += _empStatusRow('emp-', '', '');
+  if(window.JoinerKits) html += JoinerKits.previewHtml();  // pt.340 — what Save will raise for this joiner
   html += '<div class="form-row"><div class="form-group"><label>Grade</label><select id="emp-grade"><option value="">--</option>'+grades.map(g=>'<option value="'+g+'">'+g+'</option>').join('')+'</select></div>';
   html += '<div class="form-group"><label>Section</label><select id="emp-section"><option value="">--</option>'+sections.map(s=>'<option value="'+s+'">'+s+'</option>').join('')+'</select></div>';
   html += '<div class="form-group"><label>Payment Mode</label><select id="emp-payment_mode"><option value="">--</option>'+(paymentModes.length>0?paymentModes:['BANK TRANSFER','WPS','CASH']).map(p=>'<option value="'+p+'">'+p+'</option>').join('')+'</select></div></div>';
@@ -1046,6 +1048,7 @@ function showCreateEmployeeForm() {
   html += '</div></div>';
   document.getElementById('employee-modal-area').innerHTML = html;
   setTimeout(function(){ if (typeof _empTypeChanged === 'function') _empTypeChanged('emp-'); }, 0);  // pt.260
+  if(window.JoinerKits) setTimeout(function(){ JoinerKits.bindPreview(); }, 0);  // pt.340
   autoGenerateEmpId();  // pre-fill the next running code (last numeric code + 1)
 }
 
@@ -1286,6 +1289,8 @@ async function submitCreateEmployee() {
   }
   // Compose full name
   body.name = [body.first_name||'', body.middle_name||'', body.last_name||''].filter(Boolean).join(' ');
+  const _rk = document.getElementById('emp-raise_joiner_kit');  // pt.340 — HR may skip the automatic kit (e.g. a re-hire)
+  body.raise_joiner_kit = _rk ? !!_rk.checked : true;
   // Add uploaded documents
   Object.keys(window._docUploads).forEach(k => { body[k] = window._docUploads[k]; });
   // Collect assigned branches from checkboxes

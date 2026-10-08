@@ -346,6 +346,11 @@ async def people(request: Request, q: str = ""):
 async def list_assets(request: Request, type: Optional[str] = None, status: Optional[str] = None, branch: Optional[str] = None,
                       holder: Optional[str] = None, q: Optional[str] = None, sort: str = "tag", limit: int = 500):
     actor, caps = await _ctx(request)
+    try:
+        from routes.ticket_spares import sweep_reservations  # pt.339 — stale "reserved for TKT-…" badges drop off on read
+        await sweep_reservations()
+    except Exception as _se:  # noqa: BLE001
+        logger.warning("[assets] reservation sweep failed: %s", _se)
     filt = _scope(actor, caps)
     if type:
         filt["type"] = type
@@ -1151,9 +1156,15 @@ async def assign_asset(asset_id: str, body: AssignIn, request: Request):
     a = await _get(asset_id, actor, caps)
     if a["status"] not in ("in_stock", "pending_receipt"):
         raise HTTPException(status_code=400, detail=f"Only an in-stock asset can be handed over (this one is {STATUSES.get(a['status'], a['status']).lower()})")
+    _res = a.get("reservation") or {}
+    if _res.get("ticket_id"):  # pt.339 — set aside for a ticket: hand it over from that ticket, or release it there first
+        _t = await db.tickets.find_one({"ticket_id": _res["ticket_id"]}, {"_id": 0, "for_employee": 1, "created_by": 1})
+        _ben = str(((_t or {}).get("for_employee") or {}).get("employee_id") or (_t or {}).get("created_by") or "")
+        if _ben != str(body.to_employee_id):
+            raise HTTPException(status_code=409, detail=f"{a['tag']} is reserved for {_res.get('ticket_number') or _res['ticket_id']} ({_res.get('by_name') or 'IT'}, {str(_res.get('at') or '')[:10]}) — release it from that ticket first")
     who = await _employee(body.to_employee_id)
     ts = _now()
-    await db.it_assets.update_one({"asset_id": asset_id}, {"$set": {"status": "pending_receipt", "pending_handover": {"to": who, "by": _who(actor), "at": ts, "note": (body.note or "").strip()}, "updated_at": ts},
+    await db.it_assets.update_one({"asset_id": asset_id}, {"$set": {"status": "pending_receipt", "reservation": None, "pending_handover": {"to": who, "by": _who(actor), "at": ts, "note": (body.note or "").strip()}, "updated_at": ts},
                                                              "$push": {"history": _hist(actor, "handed_over", f"To {who['name']} — awaiting receipt confirmation" + (f": {body.note.strip()}" if (body.note or '').strip() else ""))}})
     await _notify(who["employee_id"], f"{ASSET_TYPES[a['type']]['label']} {a['tag']} handed to you",
                   f"{actor.get('name') or 'IT'} handed over {a.get('brand', '')} {a.get('model', '')} ({a['tag']}). Please confirm you received it in Nishka One → My Assets.", asset_id)

@@ -161,9 +161,105 @@ async def _it_heads() -> list:
     return [x for x in dict.fromkeys([(routing.get("level_2") or {}).get("employee_id"), *(cat.get("owner_ids") or [])]) if x]
 
 
-async def auto_raise_for_new_employee(user: dict, actor: dict) -> dict:
+async def resolve_profile(desig: str, role: str) -> Optional[dict]:
+    """The role profile a joiner falls under: exact designation / role match, else the starter kit of its family."""
+    profile = await profile_for(desig, role)
+    if not profile and _bucket(desig, role):  # unseen designation → the starter kit of its family (HR can refine the profile later)
+        extras = await __import__("routes.ticket_setup", fromlist=["setup_extras"]).setup_extras()
+        profile = next((p for p in extras["role_profiles"] if p.get("profile_id") == f"starter-{_bucket(desig, role)}"), None)
+    return profile
+
+
+@router.get("/preview")
+async def preview(request: Request, designation: str = "", role: str = "", start_date: str = "", branch: str = "", name: str = ""):
+    """pt.340 — what Save will raise for this joiner: kit lines (+ estimate) in HR's name, or an IT setup ticket, or a 'pick the kit' alert."""
+    _actor(request)
+    desig, role = (designation or "").strip(), (role or "").strip().lower()
+    if not desig and not role:
+        return {"outcome": "none", "summary": "Pick a role / designation to see what will be raised.", "profile": None, "lines": [], "steps": [], "est_total": 0}
+    profile = await resolve_profile(desig, role)
+    if not profile:
+        return {"outcome": "no_profile", "profile": None, "lines": [], "steps": [], "est_total": 0,
+                "summary": f"No kit profile matches “{desig or role}” — on Save, HR and the IT head get a one-tap “pick the kit” alert. Add the designation to a kit in “New-joiner kits” to make it automatic."}
+    lines = await kit_lines(profile)
+    est = round(sum(l["qty"] * l["est_unit_price"] for l in lines), 2)
+    ddmm = _ddmm_from_any(start_date)
+    steps = profile.get("steps") or []
+    chain_hint = ""
+    if lines:
+        try:
+            from routes.procurement import get_settings, _type_stages, STAGE_LABELS
+            settings = await get_settings()
+            cats = [l["category"] for l in lines if l.get("category")]
+            cat_id = max(set(cats), key=cats.count) if cats else "it"
+            cat = await db.proc_categories.find_one({"category_id": cat_id}, {"_id": 0, "owner_ids": 1, "tech_validator_ids": 1}) or {}
+            stages = _type_stages("purchase", settings, with_category=bool(cat.get("owner_ids")), with_line_manager=False, with_validation=bool(cat.get("tech_validator_ids")), est_total=est)
+            chain_hint = " → ".join(STAGE_LABELS.get(s, s).replace(" approval", "") for s in stages)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[joiner] chain hint failed: %s", e)
+    items_txt = ", ".join(f"{l['description']} ×{int(l['qty']) if float(l['qty']).is_integer() else l['qty']}" for l in lines)
+    if lines:
+        summary = (f"On Save, a New-joiner kit requisition is raised in your name for {name or 'the joiner'}: {items_txt}" + (f" (≈ AED {est:,.0f})" if est else "") + (f", needed by {ddmm}" if ddmm else "")
+                   + f". It goes through {chain_hint or 'the normal approval chain'}; the IT setup ticket ({len(steps)} access step{'s' if len(steps) != 1 else ''}) opens once it is approved.")
+        outcome = "kit"
+    else:
+        summary = f"No hardware for this role — on Save, an IT setup ticket opens straight to IT in {name or 'the joiner'}'s name with {len(steps)} access step{'s' if len(steps) != 1 else ''}."
+        outcome = "setup"
+    return {"outcome": outcome, "profile": {"profile_id": profile.get("profile_id"), "name": profile.get("name"), "seeded": bool(profile.get("seeded"))}, "lines": lines, "steps": steps, "est_total": est,
+            "needed_by_ddmm": ddmm, "chain": chain_hint, "summary": summary, "branch": (branch or "").upper() or None}
+
+
+async def _can_edit_kits(request: Request) -> dict:
+    """HR (role hr / the HR allow-list), the IT head(s), procurement admins and SuperAdmin."""
+    from routes.ticket_setup import _can_edit_templates
+    actor = _actor(request)
+    eid, role = str(actor.get("employee_id") or ""), str(actor.get("role") or "").lower()
+    if role == "hr" or eid in ("110", "007"):
+        return actor
+    return await _can_edit_templates(request)
+
+
+@router.get("/profiles")
+async def kit_profiles(request: Request):
+    """pt.338 — the New-joiner kits editor (HR / IT): every role profile with its kit, the IT catalogue, live designations + roles."""
+    from routes.ticket_setup import setup_extras
+    _actor(request)
+    can = True
+    try:
+        await _can_edit_kits(request)
+    except HTTPException:
+        can = False
+    extras = await setup_extras()
+    items = await db.proc_items.find({"is_active": {"$ne": False}}, {"_id": 0, "item_id": 1, "name": 1, "category": 1, "unit": 1, "default_price": 1}).sort([("category", 1), ("name", 1)]).to_list(500)
+    by_id = {i["item_id"]: i for i in items}
+    profiles = []
+    for p in extras["role_profiles"]:
+        kit = [{**k, "name": (by_id.get(str(k.get("item_id"))) or {}).get("name") or k.get("item_id"), "price": float((by_id.get(str(k.get("item_id"))) or {}).get("default_price") or 0)} for k in (p.get("kit") or [])]
+        profiles.append({**p, "kit": kit, "est_total": round(sum(float(k.get("qty") or 1) * k["price"] for k in kit), 2)})
+    designations = sorted({str(d).strip() for d in await db.users.distinct("designation", {"is_active": {"$ne": False}}) if d and str(d).strip()})
+    covered = {d for p in extras["role_profiles"] for d in (p.get("designations") or [])}
+    doc = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "setup_checklists_updated": 1}) or {}
+    return {"profiles": profiles, "items": items, "designations": designations, "uncovered": [d for d in designations if d not in covered],
+            "roles": sorted({str(r) for r in await db.users.distinct("role", {"is_active": {"$ne": False}}) if r}), "can_edit": can, "updated": doc.get("setup_checklists_updated")}
+
+
+@router.put("/profiles")
+async def put_kit_profiles(body: dict, request: Request):
+    """Replace the role profile list (same validation as Procurement → Settings)."""
+    from routes.ticket_setup import clean_role_profiles
+    actor = await _can_edit_kits(request)
+    raw = body.get("role_profiles")
+    if not isinstance(raw, list):
+        raise HTTPException(status_code=400, detail="role_profiles must be a list")
+    profiles = await clean_role_profiles(raw)
+    await db.proc_settings.update_one({"key": "main"}, {"$set": {"setup_role_profiles": profiles, "setup_checklists_updated": {"at": datetime.now().isoformat(), "by": str(actor.get("employee_id")), "name": actor.get("name") or ""}}}, upsert=True)
+    return await kit_profiles(request)
+
+
+async def auto_raise_for_new_employee(user: dict, actor: dict, raise_kit: bool = True) -> dict:
     """HR saved a new employee: raise the kit requisition (hardware) and / or the IT user-ID setup ticket from the designation's role
-    profile — nobody has to open Procurement. No matching profile → HR + the IT head get a one-tap 'pick the kit' alert instead."""
+    profile — nobody has to open Procurement. No matching profile → HR + the IT head get a one-tap 'pick the kit' alert instead.
+    raise_kit=False (pt.340 — HR unticked it, e.g. a re-hire who keeps their device) → nothing is raised, just logged."""
     from routes import procurement_alerts as alerts
     from routes.ticket_escalation import _ping
     from helpers.notifications import create_notification
@@ -173,10 +269,10 @@ async def auto_raise_for_new_employee(user: dict, actor: dict) -> dict:
     branch = str(user.get("branch_id") or "").upper() or None
     start = user.get("date_of_joining") or user.get("joining_date")
     log = {"log_id": str(uuid.uuid4()), "employee_id": eid, "name": name, "designation": desig, "branch": branch, "by": hr_id, "at": datetime.now().isoformat(), "pr_id": None, "ticket_id": None}
-    profile = await profile_for(desig, role)
-    if not profile and _bucket(desig, role):  # unseen designation → the starter kit of its family (HR can refine the profile later)
-        extras = await __import__("routes.ticket_setup", fromlist=["setup_extras"]).setup_extras()
-        profile = next((p for p in extras["role_profiles"] if p.get("profile_id") == f"starter-{_bucket(desig, role)}"), None)
+    if not raise_kit:
+        await db.proc_joiner_log.insert_one({**log, "outcome": "skipped_by_hr"})
+        return {"raised": False, "reason": "skipped_by_hr"}
+    profile = await resolve_profile(desig, role)
     if not profile:
         link = f"{alerts._base_url()}/api/portal?page=procurement&route=/requisitions/new%3Fjoiner%3D1%26employee_id%3D{eid}"
         lead = f"{name} ({eid}, {desig or 'no designation'}) was added, but no kit profile matches that designation. Tap to pick the joiner kit, or add the designation to a role profile in Procurement → Settings."

@@ -7,8 +7,9 @@ import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 import { notify } from '../assets/shared';
 
-type Spare = { asset_id: string; tag: string; type: string; type_label: string; brand: string; model: string; serial: string; branch: string; condition: string; purchased_ddmm: string; same_store: boolean };
-type Payload = { device_type: string | null; type_label: string; store: string; spares: Spare[]; can_act: boolean; beneficiary: { employee_id: string; name: string }; types: { key: string; label: string }[]; conditions: string[]; handed: any };
+type Reserved = { ticket_id: string; ticket_number: string; by_name: string; at_ddmm: string; days_left: number; mine: boolean; note: string } | null;
+type Spare = { asset_id: string; tag: string; type: string; type_label: string; brand: string; model: string; serial: string; branch: string; condition: string; purchased_ddmm: string; same_store: boolean; reserved: Reserved };
+type Payload = { device_type: string | null; type_label: string; store: string; spares: Spare[]; can_act: boolean; beneficiary: { employee_id: string; name: string }; types: { key: string; label: string }[]; conditions: string[]; handed: any; reserved: Spare | null; reserve_days: number };
 
 export function SparesBlock({ ticketId, onChanged }: { ticketId: string; onChanged: () => void }) {
   const [data, setData] = useState<Payload | null>(null);
@@ -28,6 +29,16 @@ export function SparesBlock({ ticketId, onChanged }: { ticketId: string; onChang
       notify('Spare handed over', `${a.tag} → ${data.beneficiary.name}. They confirm receipt in My Assets; the ticket closes then.`);
       await load(); onChanged();
     } catch (e: any) { notify('Could not hand over', e?.response?.data?.detail || 'Please try again'); }
+    finally { setBusy(''); }
+  };
+  // pt.339 — set a spare aside while it is being prepared (other tickets see it greyed and cannot take it)
+  const reserve = async (a: Spare, release = false) => {
+    setBusy(a.asset_id);
+    try {
+      await api.post(`/tickets/${ticketId}/spares/${a.asset_id}/${release ? 'release' : 'reserve'}`, { note: '' });
+      notify(release ? 'Reservation released' : 'Spare reserved', release ? `${a.tag} is back in the pool.` : `${a.tag} is set aside for this ticket — released automatically after ${data.reserve_days} days if not handed over. ${data.beneficiary.name} has been told it is being prepared.`);
+      await load(); onChanged();
+    } catch (e: any) { notify(release ? 'Could not release' : 'Could not reserve', e?.response?.data?.detail || 'Please try again'); }
     finally { setBusy(''); }
   };
   const register = async () => {
@@ -50,17 +61,34 @@ export function SparesBlock({ ticketId, onChanged }: { ticketId: string; onChang
       </View>
       <Text style={styles.hint} testID="ticket-spares-hint">Hand one over to {data.beneficiary.name} instead of buying — they tap Received in My Assets and the ticket closes.</Text>
       {data.spares.length === 0 && <Text style={styles.empty} testID="ticket-spares-empty">No spare {data.type_label.toLowerCase()} in IT stock{data.device_type ? '' : ' matching this request'} — keep “Replace (buy)” and send to Procurement, or register a spare below.</Text>}
-      {data.spares.map((a) => (
-        <View key={a.asset_id} style={styles.row} testID={`ticket-spare-${a.tag}`}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={styles.tag}>{a.tag} <Text style={styles.meta}>· {[a.brand, a.model].filter(Boolean).join(' ')}</Text></Text>
-            <Text style={styles.meta} numberOfLines={1}>{a.branch}{a.same_store ? ' (this store)' : ''} · {a.condition}{a.serial ? ` · SN ${a.serial}` : ''}{a.purchased_ddmm ? ` · bought ${a.purchased_ddmm}` : ''}</Text>
+      {data.spares.map((a) => {
+        const other = !!a.reserved && !a.reserved.mine;
+        const mine = !!a.reserved && a.reserved.mine;
+        return (
+          <View key={a.asset_id} style={[styles.row, other && styles.rowOther, mine && styles.rowMine]} testID={`ticket-spare-${a.tag}`}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.tag, other && { color: Colors.textSecondary }]}>{a.tag} <Text style={styles.meta}>· {[a.brand, a.model].filter(Boolean).join(' ')}</Text></Text>
+              <Text style={styles.meta} numberOfLines={1}>{a.branch}{a.same_store ? ' (this store)' : ''} · {a.condition}{a.serial ? ` · SN ${a.serial}` : ''}{a.purchased_ddmm ? ` · bought ${a.purchased_ddmm}` : ''}</Text>
+              {other && <Text style={styles.resOther} testID={`ticket-spare-reserved-${a.tag}`}><Ionicons name="lock-closed" size={11} color="#B45309" /> Reserved for {a.reserved!.ticket_number} ({a.reserved!.by_name.split(' ')[0]}, {a.reserved!.at_ddmm}){a.reserved!.days_left ? ` · frees in ${a.reserved!.days_left} d` : ''}</Text>}
+              {mine && <Text style={styles.resMine} testID={`ticket-spare-reserved-${a.tag}`}><Ionicons name="bookmark" size={11} color="#0F766E" /> Reserved for this ticket · {a.reserved!.at_ddmm} · frees in {a.reserved!.days_left} d if not handed over</Text>}
+            </View>
+            {other ? (
+              <View style={[styles.btn, styles.btnOff]}><Ionicons name="lock-closed-outline" size={14} color="#9CA3AF" /><Text style={[styles.btnTxt, { color: '#9CA3AF' }]}>Reserved</Text></View>
+            ) : (
+              <View style={{ gap: 6, alignItems: 'flex-end' }}>
+                <TouchableOpacity style={styles.btn} onPress={() => handover(a)} disabled={!!busy} testID={`ticket-spare-handover-${a.tag}`}>
+                  {busy === a.asset_id ? <ActivityIndicator size="small" color="#fff" /> : <><Ionicons name="hand-left-outline" size={14} color="#fff" /><Text style={styles.btnTxt}>Hand over</Text></>}
+                </TouchableOpacity>
+                {mine ? (
+                  <TouchableOpacity style={styles.ghost} onPress={() => reserve(a, true)} disabled={!!busy} testID={`ticket-spare-release-${a.tag}`}><Text style={styles.ghostTxt}>Release</Text></TouchableOpacity>
+                ) : !data.reserved ? (
+                  <TouchableOpacity style={styles.ghost} onPress={() => reserve(a)} disabled={!!busy} testID={`ticket-spare-reserve-${a.tag}`}><Ionicons name="bookmark-outline" size={12} color="#0F766E" /><Text style={styles.ghostTxt}>Reserve</Text></TouchableOpacity>
+                ) : null}
+              </View>
+            )}
           </View>
-          <TouchableOpacity style={styles.btn} onPress={() => handover(a)} disabled={!!busy} testID={`ticket-spare-handover-${a.tag}`}>
-            {busy === a.asset_id ? <ActivityIndicator size="small" color="#fff" /> : <><Ionicons name="hand-left-outline" size={14} color="#fff" /><Text style={styles.btnTxt}>Hand over</Text></>}
-          </TouchableOpacity>
-        </View>
-      ))}
+        );
+      })}
       {!reg ? (
         <TouchableOpacity onPress={() => setReg(true)} style={styles.linkBtn} testID="ticket-spares-register-open"><Ionicons name="add-circle-outline" size={15} color="#0F766E" /><Text style={styles.link}>Register a spare that is not in IT Assets yet</Text></TouchableOpacity>
       ) : (
@@ -104,6 +132,13 @@ const styles = StyleSheet.create({
   hint: { fontSize: 11.5, color: Colors.textSecondary, marginTop: 2, lineHeight: 16 },
   empty: { fontSize: 12, color: Colors.textSecondary, fontStyle: 'italic', marginTop: 8, lineHeight: 17 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fff', borderRadius: 10, padding: 10, marginTop: 8 },
+  rowOther: { backgroundColor: '#F9FAFB', opacity: 0.85 },
+  rowMine: { borderWidth: 1.5, borderColor: '#0F766E' },
+  resOther: { fontSize: 11, color: '#B45309', fontWeight: '700', marginTop: 3 },
+  resMine: { fontSize: 11, color: '#0F766E', fontWeight: '700', marginTop: 3 },
+  btnOff: { backgroundColor: '#E5E7EB' },
+  ghost: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 7, borderWidth: 1, borderColor: '#99F6E4', backgroundColor: '#fff' },
+  ghostTxt: { fontSize: 11, fontWeight: '800', color: '#0F766E' },
   tag: { fontSize: 13, fontWeight: '800', color: Colors.textPrimary },
   meta: { fontSize: 11.5, color: Colors.textSecondary, fontWeight: '500' },
   btn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#0F766E', borderRadius: 9, paddingHorizontal: 11, paddingVertical: 8 },

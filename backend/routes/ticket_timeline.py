@@ -1,0 +1,161 @@
+"""pt.341 — "Where is my request?" — one timeline on the ticket: ticket hops (raised → manager approval → with IT → IT decision),
+every Procurement step (who / when), PO → goods received → ready for collection → received / closed."""
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from database import db
+
+UAE = timedelta(hours=4)
+ACTIVE = ("open", "approved", "assigned", "in_progress", "escalated", "waiting_user")
+
+
+def _dt(v) -> Optional[datetime]:
+    if not v:
+        return None
+    if isinstance(v, datetime):
+        d = v
+    else:
+        try:
+            d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def _when(v) -> str:
+    d = _dt(v)
+    return (d + UAE).strftime("%d/%m/%Y %H:%M") if d else ""
+
+
+def _step(key: str, label: str, state: str, at=None, by: str = "", detail: str = "") -> dict:
+    return {"key": key, "label": label, "state": state, "at": _when(at), "by": by or "", "detail": detail or ""}
+
+
+def _first(name: str) -> str:
+    return str(name or "").split(" ")[0].title() if name else ""
+
+
+async def build_timeline(t: dict) -> dict:
+    """Steps are done / current / todo / skipped / failed. `now` = the index of the current step (or -1 when finished / failed)."""
+    status = t.get("status")
+    hw = t.get("category") == "it_hardware"
+    fe = t.get("for_employee") or {}
+    steps = []
+    who_for = f" for {fe.get('name')}" if fe.get("name") and fe.get("employee_id") != t.get("created_by") else ""
+    steps.append(_step("raised", "Request raised", "done", t.get("created_at"), t.get("created_by_name"), f"{t.get('type_name') or t.get('title') or ''}{who_for} · {t.get('store_name') or t.get('store_id') or ''}".strip(" ·")))
+    # manager approval
+    if status == "pending_approval":
+        steps.append(_step("approval", "Store manager approval", "current", None, t.get("pending_approval_by_name"), f"Waiting for {t.get('pending_approval_by_name') or 'the store manager'} to approve"))
+    elif status == "rejected" and not t.get("assigned_at"):  # reject stamps approved_by/at with the rejecter — never reached IT
+        steps.append(_step("approval", "Store manager approval", "failed", t.get("approved_at") or t.get("updated_at"), t.get("approved_by_name") or t.get("pending_approval_by_name"), "Rejected" + (f" — {t.get('resolution_notes')}" if t.get("resolution_notes") else "")))
+    elif t.get("approved_by") == "system" or (t.get("approved_at") and not t.get("approved_by")):
+        steps.append(_step("approval", "Store manager approval", "skipped", t.get("approved_at"), "", "Not needed — raised by the store manager / HR"))
+    elif t.get("approved_at"):
+        steps.append(_step("approval", "Store manager approval", "done", t.get("approved_at"), t.get("approved_by_name"), "Approved"))
+    else:
+        steps.append(_step("approval", "Store manager approval", "skipped", None, "", "Not needed"))
+    # with IT
+    if t.get("assigned_at") or t.get("assigned_to"):
+        lvl = int(t.get("escalation_level") or 1)
+        det = f"Level {lvl}" + (f" · escalated" if lvl > 1 else "")
+        steps.append(_step("assigned", f"With {t.get('routed_to_department') or 'IT'}", "done", t.get("assigned_at"), t.get("assigned_to_name"), det))
+    elif status in ("open", "approved"):
+        steps.append(_step("assigned", "With IT", "current", None, "", "Waiting to be picked up"))
+    else:
+        steps.append(_step("assigned", "With IT", "todo"))
+    # IT decision (hardware) — spare reserved / handed, repair, buy
+    lp = t.get("linked_pr") or {}
+    pr_open = bool(lp.get("pr_id")) and lp.get("status") not in ("cancelled", "rejected")
+    dec_raw = t.get("hardware_decision") or {}
+    preset = dec_raw.get("by") == "system" and not pr_open  # device requests arrive with "buy" pre-set — IT has not decided yet
+    dec = {} if preset else dec_raw
+    reserved = None
+    device = bool(dec_raw) or bool(lp.get("pr_id")) or t.get("type_code") == "ITH018" or bool(t.get("device_kind"))
+    if hw and device:
+        if not dec and status in ACTIVE:
+            reserved = await db.it_assets.find_one({"reservation.ticket_id": t["ticket_id"], "status": "in_stock"}, {"_id": 0, "tag": 1, "brand": 1, "model": 1, "reservation": 1})
+        if dec:
+            steps.append(_step("decision", "IT decision", "done", dec.get("at"), dec.get("by_name"), (dec.get("label") or "") + (f" — {dec.get('note')}" if dec.get("note") and dec.get("by") != "system" else "")))
+        elif reserved:
+            steps.append(_step("decision", "IT decision", "current", (reserved.get("reservation") or {}).get("at"), (reserved.get("reservation") or {}).get("by_name"),
+                               f"Spare {reserved.get('tag')} ({reserved.get('brand')} {reserved.get('model')}) set aside for you — being prepared"))
+        elif status in ACTIVE and t.get("assigned_to"):
+            steps.append(_step("decision", "IT decision", "current", None, "", "IT is checking spares in stock, repair or purchase" + (" (new device pre-set)" if preset else "")))
+        else:
+            steps.append(_step("decision", "IT decision", "todo" if status in ("pending_approval", "open", "approved") else "skipped"))
+    # procurement
+    if lp.get("pr_id"):
+        pr = await db.proc_requisitions.find_one({"pr_id": lp["pr_id"]}, {"_id": 0, "status": 1, "stages": 1, "skipped_stages": 1, "approvals": 1, "history": 1, "request_type": 1, "category_owner_ids": 1,
+                                                                            "category_head_label": 1, "submitted_at": 1, "po_number": 1, "po_id": 1, "number": 1, "requested_by": 1, "invoice": 1, "stage_entered_at": 1})
+        if pr:
+            steps += await _pr_steps(pr, lp)
+    elif hw and status in ACTIVE and (dec.get("decision") == "buy"):
+        steps.append(_step("procurement", "Sent to Procurement", "todo", None, "", "IT raises the purchase request"))
+    # ready / received
+    lap = t.get("linked_asset_pending") or {}
+    la = t.get("linked_asset") or {}
+    end_label = "Received · closed" if (hw and device) else "Closed"
+    if status == "ready_for_collection":
+        steps.append(_step("ready", "Ready for collection", "current", t.get("ready_at"), "", (f"{lap.get('type_label') or 'Device'} {lap.get('tag')} handed to {(lap.get('to') or {}).get('name')} — tap Received under My Assets" if lap.get("tag") else "Collect it from IT and confirm receipt")))
+        steps.append(_step("closed", end_label, "todo"))
+    elif status in ("closed", "resolved", "pending_confirmation"):
+        if lap.get("tag") or la.get("tag") or t.get("ready_at"):
+            steps.append(_step("ready", "Ready for collection", "done", t.get("ready_at"), "", f"{(la or lap).get('type_label') or 'Device'} {(la or lap).get('tag') or ''}".strip()))
+        lbl = {"closed": end_label, "resolved": "Resolved", "pending_confirmation": "Resolved — awaiting store confirmation"}[status]
+        steps.append(_step("closed", lbl, "done" if status == "closed" else "current", t.get("closed_at") or t.get("resolved_at"), t.get("resolved_by_name") or "", (t.get("resolution_notes") or "")[:140]))
+    elif status in ("rejected", "cancelled"):
+        if not any(s["state"] == "failed" for s in steps):
+            steps.append(_step("closed", "Rejected" if status == "rejected" else "Cancelled", "failed", t.get("updated_at")))
+    else:
+        if hw and device:
+            steps.append(_step("ready", "Ready for collection", "todo"))
+        steps.append(_step("closed", end_label, "todo"))
+    now = next((i for i, s in enumerate(steps) if s["state"] == "current"), -1)
+    done = sum(1 for s in steps if s["state"] in ("done", "skipped"))
+    head = steps[now]["label"] if now >= 0 else ("Done" if all(s["state"] in ("done", "skipped") for s in steps) else ("Stopped" if any(s["state"] == "failed" for s in steps) else ""))
+    cur = steps[now] if now >= 0 else None
+    sentence = (f"Now: {cur['label']}" + (f" — {cur['detail']}" if cur and cur.get("detail") else "") + (f" · {cur['by']}" if cur and cur.get("by") and cur["by"] not in cur.get("detail", "") else "")) if cur else head
+    return {"steps": steps, "now": now, "done": done, "total": len(steps), "headline": head, "sentence": sentence}
+
+
+async def _pr_steps(pr: dict, lp: dict) -> list:
+    from routes.procurement import _pr_steps as chain_steps, get_settings, _STEP_LABELS
+    settings = await get_settings()
+    chain = chain_steps(pr, settings)
+    by_stage = {}
+    for a in pr.get("approvals") or []:
+        by_stage[a.get("stage")] = a
+    hist = pr.get("history") or []
+    submitted = next((h for h in hist if h.get("action") == "submitted"), None) or {"at": pr.get("submitted_at"), "by": {}}
+    po_h = next((h for h in reversed(hist) if str(h.get("action") or "").startswith("po_created") or h.get("action") == "po_created"), None)
+    gr_h = next((h for h in reversed(hist) if str(h.get("action") or "").startswith("goods_received")), None)
+    out = []
+    pr_no = pr.get("number") or lp.get("number") or ""
+    for s in chain:
+        k, st = s["key"], s["state"]
+        if k in ("invoice_submitted", "bill_cleared", "closed", "invoice_created", "issued"):
+            continue  # accounts' side — not the requester's concern
+        if k == "draft":
+            out.append(_step("pr_submitted", f"Sent to Procurement · {pr_no}", "done" if st != "todo" else "todo", submitted.get("at"), (submitted.get("by") or {}).get("name"), "Purchase request raised by IT"))
+            continue
+        label = s["label"] if k in _STEP_LABELS and k.startswith("pending_") else s["label"]
+        if k.startswith("pending_"):
+            a = by_stage.get(k) or {}
+            if st == "done":
+                out.append(_step(k, f"{label} approval", "done", a.get("at"), (a.get("by") or {}).get("name"), "Approved" + (" on behalf" if a.get("on_behalf") else "") + (f" — {a.get('note')}" if a.get("note") and a.get("note") not in ("approved",) else "")))
+            elif st == "current":
+                ent = (pr.get("stage_entered_at") or {}).get(k) if isinstance(pr.get("stage_entered_at"), dict) else pr.get("stage_entered_at")
+                out.append(_step(k, f"{label} approval", "current", ent, "", f"Waiting for the {label.lower()} approver"))
+            elif st == "failed":
+                out.append(_step(k, f"{label} approval", "failed", a.get("at"), (a.get("by") or {}).get("name"), "Rejected" + (f" — {a.get('note')}" if a.get("note") else "")))
+            else:
+                out.append(_step(k, f"{label} approval", "todo"))
+        elif k == "approved":
+            out.append(_step("pr_approved", "Fully approved", st if st != "current" else "current", (by_stage.get(chain[chain.index(s) - 1]["key"]) or {}).get("at") if st != "todo" else None, "", "Procurement raises the purchase order" if st == "current" else ""))
+        elif k == "po_created":
+            out.append(_step("po", f"Purchase order{(' ' + pr['po_number']) if pr.get('po_number') else ''} created", st, (po_h or {}).get("at") if st != "todo" else None, ((po_h or {}).get("by") or {}).get("name"), "Waiting for the supplier to deliver" if st == "current" else ""))
+        elif k == "goods_received":
+            out.append(_step("goods", "Goods received", st, (gr_h or {}).get("at") if st != "todo" else None, ((gr_h or {}).get("by") or {}).get("name"), "Checked in by IT / stores" if st != "todo" else ""))
+    if pr.get("status") in ("cancelled", "rejected") and not any(x["state"] == "failed" for x in out):
+        out.append(_step("pr_stop", "Purchase request " + pr["status"], "failed", pr.get("updated_at"), "", lp.get("note") or "Back with IT"))
+    return out

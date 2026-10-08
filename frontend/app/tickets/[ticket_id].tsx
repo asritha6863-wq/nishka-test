@@ -33,6 +33,7 @@ import { RatingStrip } from '../../components/tickets/RatingStrip';
 import { LowRatingFollowUp } from '../../components/tickets/LowRatingFollowUp';
 import { CoachingPanel } from '../../components/tickets/CoachingPanel';
 import { SparesBlock } from '../../components/tickets/SparesBlock';
+import { RequestTimeline } from '../../components/tickets/RequestTimeline';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -735,6 +736,9 @@ export default function TicketDetailPage() {
                 ))}
               </View>
             )}
+
+            {/* pt.341 — "Where is my request?" — ticket hops + Procurement steps + delivery in one strip */}
+            <RequestTimeline timeline={(ticket as any).timeline} />
 
             {/* pt.329 — payment-mode correction details + the owner's "Corrected in JewelStep" action */}
             {isPm && <PaymentCorrectionCard ticket={ticket} employeeId={user?.employee_id || ''} isAdmin={isAdminLike} onDone={loadTicket} />}

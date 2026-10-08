@@ -308,6 +308,7 @@ class EmployeeCreateFull(BaseModel):
     designation: Optional[str] = None
     role: str  # System role for access
     date_of_joining: Optional[str] = None
+    raise_joiner_kit: Optional[bool] = True  # pt.340 — HR may untick "raise the kit automatically on save"
     employment_type: Optional[str] = "full_time"  # full_time, part_time, contract, intern
     probation_months: Optional[int] = None
     probation_end_date: Optional[str] = None
@@ -767,6 +768,9 @@ async def create_employee_full(employee_data: EmployeeCreateFull, request: Reque
         raise HTTPException(status_code=400, detail="Employee ID already exists")
     
     employee_dict = employee_data.dict()
+    _raise_kit = employee_dict.pop("raise_joiner_kit", True)
+    if _raise_kit is None:
+        _raise_kit = True
     # v213.93 — canonical role is always lowercase (role checks are case-sensitive).
     if employee_dict.get("role"):
         employee_dict["role"] = str(employee_dict["role"]).strip().lower()
@@ -911,7 +915,7 @@ async def create_employee_full(employee_data: EmployeeCreateFull, request: Reque
         _act = dict(current_actor(request) or {})
         _me = await db.users.find_one({"employee_id": str(_act.get("employee_id") or "")}, {"_id": 0, "name": 1}) or {}
         _act["name"] = _act.get("name") or _me.get("name") or _act.get("employee_id")
-        _pa.kick(auto_raise_for_new_employee({k: v for k, v in employee_dict.items() if k not in ("_id", "password")}, _act))
+        _pa.kick(auto_raise_for_new_employee({k: v for k, v in employee_dict.items() if k not in ("_id", "password")}, _act, raise_kit=bool(_raise_kit)))
     except Exception as _je:  # noqa: BLE001
         logging.getLogger(__name__).warning("[employees] joiner automation not started: %s", _je)
     
