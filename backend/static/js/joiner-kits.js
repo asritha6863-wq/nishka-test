@@ -83,7 +83,7 @@
     h += '<div style="margin-top:10px"><div style="font-size:11px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:.04em">Hardware kit</div>';
     h += '<table style="width:100%;font-size:12.5px;margin-top:4px;border-collapse:collapse" data-testid="' + t + '-kit">';
     kit.forEach((k, j) => {
-      h += '<tr data-testid="' + t + '-kit-' + j + '"><td style="padding:4px 0">' + esc(itemName(k.item_id)) + '</td><td style="width:90px">' + (ro ? '× ' + esc(k.qty) : '× <input type="number" min="1" max="50" value="' + esc(k.qty) + '" onchange="JoinerKits.setQty(' + i + ',' + j + ',this.value)" style="width:56px;padding:3px 6px;border:1px solid #CBD5E1;border-radius:5px" data-testid="' + t + '-kit-' + j + '-qty">') + '</td><td style="width:110px;text-align:right;color:#64748B">' + (itemPrice(k.item_id) ? aed(itemPrice(k.item_id) * Number(k.qty || 1)) : '') + '</td><td style="width:70px;text-align:right">' + (ro ? '' : '<a href="#" onclick="JoinerKits.rmItem(' + i + ',' + j + ');return false" style="color:#DC2626;font-size:12px" data-testid="' + t + '-kit-' + j + '-rm">remove</a>') + '</td></tr>';
+      h += '<tr data-testid="' + t + '-kit-' + j + '"><td style="padding:4px 0">' + esc(itemName(k.item_id)) + '</td><td style="width:90px">' + (ro ? '× ' + esc(k.qty) : '× <input type="number" min="1" max="50" value="' + esc(k.qty) + '" oninput="JoinerKits.setQty(' + i + ',' + j + ',this.value,this)" onchange="JoinerKits.setQty(' + i + ',' + j + ',this.value,this)" style="width:56px;padding:3px 6px;border:1px solid ' + (k._bad ? '#DC2626' : '#CBD5E1') + ';border-radius:5px" data-testid="' + t + '-kit-' + j + '-qty">' + (k._bad ? '<div style="font-size:10.5px;color:#DC2626" data-testid="' + t + '-kit-' + j + '-qty-error">1–50 only</div>' : '')) + '</td><td style="width:110px;text-align:right;color:#64748B">' + (itemPrice(k.item_id) ? aed(itemPrice(k.item_id) * Number(k.qty || 1)) : '') + '</td><td style="width:70px;text-align:right">' + (ro ? '' : '<a href="#" onclick="JoinerKits.rmItem(' + i + ',' + j + ');return false" style="color:#DC2626;font-size:12px" data-testid="' + t + '-kit-' + j + '-rm">remove</a>') + '</td></tr>';
     });
     if (!kit.length) h += '<tr><td colspan="4" style="padding:4px 0;color:#94A3B8;font-style:italic">No hardware — only the IT setup ticket is raised.</td></tr>';
     h += '</table>';
@@ -107,7 +107,16 @@
   function setRoles(i, v) { S.draft[i].roles = String(v || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean); mark(); }
   function addDesig(i, d) { if (!d) return; S.draft[i].designations = Array.from(new Set([...(S.draft[i].designations || []), d])).sort(); mark(); }
   function rmDesig(i, d) { S.draft[i].designations = (S.draft[i].designations || []).filter((x) => x !== d); mark(); }
-  function setQty(i, j, v) { const q = Math.max(1, Math.min(50, Number(v) || 1)); S.draft[i].kit[j].qty = q; mark(); }
+  function setQty(i, j, v, el) {
+    // no full re-render here (keeps the caret in the box); Save is blocked while a quantity is out of range
+    const n = Number(v);
+    const bad = !(v !== '' && Number.isFinite(n) && n >= 1 && n <= 50);
+    S.draft[i].kit[j].qty = bad ? v : n;
+    S.draft[i].kit[j]._bad = bad;
+    S.dirty = true;
+    if (el) { el.style.borderColor = bad ? '#DC2626' : '#CBD5E1'; let err = el.parentElement.querySelector('[data-testid$="-qty-error"]'); if (bad && !err) { err = document.createElement('div'); err.style.cssText = 'font-size:10.5px;color:#DC2626'; err.setAttribute('data-testid', 'jk-p' + i + '-kit-' + j + '-qty-error'); err.textContent = '1–50 only'; el.parentElement.appendChild(err); } else if (!bad && err) err.remove(); }
+    const b = document.querySelector('[data-testid="jk-save"]'); if (b) b.disabled = false;
+  }
   function rmItem(i, j) { S.draft[i].kit.splice(j, 1); mark(); }
   function addItem(i) {
     const pick = document.getElementById('jk-p' + i + '-pick'); const qty = document.getElementById('jk-p' + i + '-qty');
@@ -120,6 +129,8 @@
   function addProfile() { S.draft.push({ name: '', designations: [], roles: [], steps: ['Nishka One login — default password set, WhatsApp number verified'], kit: [] }); mark(); }
   function removeProfile(i) { if (!confirm('Remove this kit? Designations in it fall back to their family starter kit.')) return; S.draft.splice(i, 1); mark(); }
   async function save() {
+    const bad = S.draft.find((p) => (p.kit || []).some((k) => k._bad));
+    if (bad) { alert('Kit "' + (bad.name || 'untitled') + '": quantities must be 1–50.'); return; }
     S.busy = true; render();
     try {
       const body = { role_profiles: S.draft.map((p) => ({ profile_id: p.profile_id || null, name: p.name, designations: p.designations || [], roles: p.roles || [], steps: p.steps || [], kit: (p.kit || []).map((k) => ({ item_id: k.item_id, qty: k.qty })) })) };
@@ -132,6 +143,7 @@
 
   // ───────────── preview on the Add-employee form ─────────────
   let _pt = null;
+  let _seq = 0;
   function previewHtml() {
     return '<div id="emp-joiner-preview" data-testid="emp-joiner-preview" style="margin:6px 0 10px;border:1px solid #BAE6FD;background:#F0F9FF;border-radius:10px;padding:10px 12px">'
       + '<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap"><div style="font-size:12px;font-weight:800;color:' + T + '">🧰 On Save, Nishka One will raise…</div>'
@@ -144,8 +156,8 @@
       const el = document.getElementById(id);
       if (!el || el._jkBound) return;
       el._jkBound = true;
-      el.addEventListener('change', refreshPreview);
-      el.addEventListener('input', () => { clearTimeout(_pt); _pt = setTimeout(refreshPreview, 500); });
+      el.addEventListener('change', () => { clearTimeout(_pt); refreshPreview(); });
+      if (el.tagName !== 'SELECT') el.addEventListener('input', () => { clearTimeout(_pt); _pt = setTimeout(refreshPreview, 500); });
     });
     const cb = document.getElementById('emp-raise_joiner_kit');
     if (cb && !cb._jkBound) { cb._jkBound = true; cb.addEventListener('change', refreshPreview); }
@@ -161,15 +173,17 @@
     if (!role && !desig) { body.textContent = 'Pick a role / designation to see what will be raised.'; return; }
     const name = [v('emp-first_name'), v('emp-last_name')].filter(Boolean).join(' ').toUpperCase();
     body.innerHTML = '<span style="color:#94A3B8">Checking the kit…</span>';
+    const my = ++_seq;
     try {
       const q = new URLSearchParams({ role, designation: desig, start_date: v('emp-date_of_joining'), branch: v('emp-branch_id'), name });
       const d = await fetchJson(API + '/procurement/joiner-kit/preview?' + q.toString());
+      if (my !== _seq) return;  // a newer selection superseded this answer
       let h = '<div data-testid="emp-joiner-preview-summary" data-outcome="' + esc(d.outcome) + '">' + esc(d.summary) + '</div>';
       if (d.profile) h += '<div style="font-size:11.5px;color:#64748B;margin-top:3px">Kit: <b>' + esc(d.profile.name) + '</b>' + (d.chain ? ' · chain: ' + esc(d.chain) : '') + '</div>';
       if ((d.lines || []).length) h += '<ul style="margin:4px 0 0 18px" data-testid="emp-joiner-preview-lines">' + d.lines.map((l) => '<li>' + esc(l.description) + ' × ' + esc(Number(l.qty) % 1 ? l.qty : Math.round(l.qty)) + (l.est_unit_price ? ' — ' + aed(l.est_unit_price * l.qty) : '') + '</li>').join('') + '</ul>';
       if ((d.steps || []).length) h += '<div style="margin-top:4px;font-size:12px"><b>IT setup steps:</b> ' + d.steps.map(esc).join(' · ') + '</div>';
       body.innerHTML = h;
-    } catch (e) { body.innerHTML = '<span style="color:#DC2626">Could not load the preview: ' + esc(e.message) + '</span>'; }
+    } catch (e) { if (my === _seq) body.innerHTML = '<span style="color:#DC2626">Could not load the preview: ' + esc(e.message) + '</span>'; }
   }
 
   window.JoinerKits = { open, close, set, setRoles, addDesig, rmDesig, setQty, rmItem, addItem, setSteps, addProfile, removeProfile, save, previewHtml, bindPreview, refreshPreview };

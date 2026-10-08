@@ -423,7 +423,9 @@ async def _can_edit_templates(request: Request) -> dict:
 
 
 async def clean_role_profiles(raw: list) -> list:
-    """Validated, normalised role profiles (shared by Settings and the HR kit editor, pt.338)."""
+    """Validated, normalised role profiles (shared by Settings and the HR kit editor, pt.338). Starter kits keep their `seeded` flag."""
+    cur = (await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "setup_role_profiles": 1}) or {}).get("setup_role_profiles") or []
+    seeded_ids = {p.get("profile_id") for p in cur if p.get("seeded")}
     profiles, seen = [], set()
     for p in raw[:20]:
         if isinstance(p, dict):
@@ -459,7 +461,8 @@ async def clean_role_profiles(raw: list) -> list:
                 raise HTTPException(status_code=400, detail=f"Profile '{name}': unknown catalogue item in the kit")
             kseen.add(iid)
             kit.append({"item_id": iid, "qty": qty})
-        profiles.append({"profile_id": (p.profile_id or "").strip() or uuid.uuid4().hex[:8], "name": name, "designations": desigs, "roles": roles, "steps": steps, "kit": kit})
+        pid = (p.profile_id or "").strip() or uuid.uuid4().hex[:8]
+        profiles.append({"profile_id": pid, "name": name, "designations": desigs, "roles": roles, "steps": steps, "kit": kit, **({"seeded": True} if pid in seeded_ids else {})})
     return profiles
 
 
