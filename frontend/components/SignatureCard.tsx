@@ -8,7 +8,7 @@ import { SignaturePad } from './SignaturePad';
 
 const notify = (title: string, msg: string) => (Platform.OS === 'web' ? window.alert(`${title}\n\n${msg}`) : Alert.alert(title, msg));
 
-export function SignatureCard({ employeeId, canEdit = true }: { employeeId: string; canEdit?: boolean }) {
+export function SignatureCard({ employeeId, canEdit = true, poId, onSaved }: { employeeId: string; canEdit?: boolean; poId?: string; onSaved?: () => void }) {
   const [src, setSrc] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -36,10 +36,10 @@ export function SignatureCard({ employeeId, canEdit = true }: { employeeId: stri
       if (file.size > 2 * 1024 * 1024) { notify('Too large', 'Please choose an image under 2 MB.'); return; }
       setBusy(true);
       try {
-        const fd = new FormData(); fd.append('file', file);
+        const fd = new FormData(); fd.append('file', file); if (poId) fd.append('po_id', poId);
         await api.post(`/users/${employeeId}/signature`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
         notify('Signature saved', 'It will print in your box on purchase orders from now on.');
-        await load();
+        await load(); onSaved?.();
       } catch (e: any) { notify('Could not upload', e?.response?.data?.detail || 'Please try a PNG or JPG.'); }
       finally { setBusy(false); }
     };
@@ -51,13 +51,13 @@ export function SignatureCard({ employeeId, canEdit = true }: { employeeId: stri
     catch (e: any) { notify('Could not remove', e?.response?.data?.detail || 'Please try again'); }
     finally { setBusy(false); }
   };
-  const saveDrawn = async (strokes: { x: number; y: number }[][], width: number, height: number) => {
+  const saveDrawn = async (strokes: { x: number; y: number; w: number }[][], width: number, height: number) => {
     setBusy(true);
     try {
-      await api.post(`/users/${employeeId}/signature/draw`, { strokes, width, height });
+      await api.post(`/users/${employeeId}/signature/draw`, { strokes, width, height, po_id: poId || undefined });
       setPad(false);
       notify('Signature saved', 'It will print in your box on purchase orders from now on.');
-      await load();
+      await load(); onSaved?.();
     } catch (e: any) { notify('Could not save', e?.response?.data?.detail || 'Please try again.'); }
     finally { setBusy(false); }
   };

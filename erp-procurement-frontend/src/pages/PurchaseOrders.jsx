@@ -4,12 +4,14 @@ import { Search } from 'lucide-react';
 import { get } from '../api';
 import { Card, PageHeader, Spinner, Table, Badge, Tabs, Input, useAsync, Empty } from '../ui';
 import { money, fmtDate } from '../format';
+import { SignaturesBoard } from '../components/SignaturesBoard';
 
 const TABS = [
   { value: 'open', label: 'Open', statuses: ['draft', 'issued', 'partially_received'] },
   { value: 'received', label: 'Received', statuses: ['received'] },
   { value: 'closed', label: 'Closed / cancelled', statuses: ['closed', 'cancelled'] },
   { value: 'all', label: 'All', statuses: null },
+  { value: 'signatures', label: 'Awaiting signatures', statuses: ['draft'] },
 ];
 
 export default function PurchaseOrders() {
@@ -35,7 +37,7 @@ export default function PurchaseOrders() {
         <Tabs tabs={TABS} value={tab} onChange={(v) => setSp({ tab: v })} testId="po-tabs" />
         <div className="relative mb-4 ml-auto w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9" placeholder="Search PO, supplier, PR…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="po-search" /></div>
       </div>
-      <Card pad={false} className="rise">
+      {tab === 'signatures' ? <SignaturesBoard testId="po-signatures-board" /> : <Card pad={false} className="rise">
         {loading ? <Spinner /> : (
           <Table testId="po-table" rows={rows} rowKey={(r) => r.po_id} onRow={(r) => nav(`/purchase-orders/${r.po_id}`)} empty={<Empty title="No purchase orders in this view" hint="Approved requisitions are converted into POs by procurement." />} cols={[
             { h: 'PO', render: (r) => <><div className="num font-bold">{r.number}</div><div className="text-[11px] text-ink/45 num">from {r.pr_number}</div></> },
@@ -47,7 +49,7 @@ export default function PurchaseOrders() {
             { h: 'Total', right: true, render: (r) => <b>{money(r.total)}</b> },
           ]} />
         )}
-      </Card>
+      </Card>}
     </>
   );
 }

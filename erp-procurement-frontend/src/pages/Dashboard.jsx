@@ -6,6 +6,7 @@ import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Stat, Empty, useAsync, Badge, GradePill } from '../ui';
 import { money, fmtDateTime, actionLabel } from '../format';
 import { SpendCard } from '../SpendCard';
+import { SignaturesBoard } from '../components/SignaturesBoard';
 
 function Bars({ data }) {
   const max = Math.max(...data.map((d) => d.value), 1);
@@ -90,6 +91,7 @@ export default function Dashboard() {
             </div>
           )}
         </Card>
+        <SignaturesBoard compact testId="dash-signatures" />
         {d.aging?.length > 0 && (
           <Card title={`Aging requisitions · ${d.aging_count}`} className="rise rise-3" testId="card-aging" right={<button className="text-[12px] font-bold text-brand flex items-center gap-1" onClick={() => nav('/approvals')}>Inbox <ArrowUpRight size={14} /></button>}>
             <ul className="divide-y divide-ink/[0.06]">{d.aging.map((a) => (

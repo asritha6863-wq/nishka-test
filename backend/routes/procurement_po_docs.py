@@ -133,6 +133,148 @@ def missing_text(st: dict) -> str:
     return "; ".join(f"{m['label']}: {m['name'] or 'not mapped (set the signer in Settings → Categories)'}" for m in st.get("missing") or [])
 
 
+# ─────────────────────────────── pt.346 — one-tap sign links · on-behalf log · status board ───────────────────────────────
+SIGN_TOKENS = "proc_sign_tokens"
+SIGN_TOKEN_DAYS = 7
+SIGN_FOR_OTHERS_IDS = ("007", "110")
+
+
+async def make_sign_token(employee_id: str, po: dict, label: str) -> str:
+    """Tokenised link for a WhatsApp / e-mail reminder: tells the app WHO is signing and WHICH PO (the signer still logs in)."""
+    from routes.procurement import _now
+    now = datetime.now(timezone.utc)
+    tok = uuid.uuid4().hex
+    await db[SIGN_TOKENS].insert_one({"token": tok, "employee_id": str(employee_id), "po_id": po.get("po_id"), "number": po.get("number"), "label": label,
+                                      "created_at": _now(), "expires_at": now + timedelta(days=SIGN_TOKEN_DAYS), "used_at": None})
+    try:
+        await db[SIGN_TOKENS].create_index("expires_at", expireAfterSeconds=0)
+    except Exception:  # noqa: BLE001
+        pass
+    return tok
+
+
+async def can_sign_for_others(actor: dict, settings: Optional[dict] = None) -> bool:
+    """SuperAdmin / admins / 007 / HR 110 / the Procurement team may set a signature on another signer's behalf."""
+    from routes.procurement import get_settings
+    eid = str(actor.get("employee_id") or "")
+    if not eid:
+        return False
+    if actor.get("is_admin") or str(actor.get("role") or "").lower() == "superadmin" or eid in SIGN_FOR_OTHERS_IDS:
+        return True
+    settings = settings or await get_settings()
+    if eid in [str(x) for x in (settings.get("procurement_ids") or [])]:
+        return True
+    me = await db.users.find_one({"employee_id": eid}, {"_id": 0, "department": 1}) or {}
+    dept = str(me.get("department") or actor.get("department") or "").upper()
+    return "PROCUREMENT" in dept or "PURCHAS" in dept
+
+
+async def consume_sign_token(token: str, employee_id: str) -> None:
+    await db[SIGN_TOKENS].update_one({"token": token, "employee_id": str(employee_id)}, {"$set": {"used_at": datetime.now(timezone.utc).isoformat()}})
+
+
+async def note_signature_set(actor: dict, employee_id: str, po_id: Optional[str], source: str) -> Optional[dict]:
+    """After a signature is saved: when it was done ON BEHALF of someone (or via a PO link) write it to the PO history + audit. Returns the PO's signature status."""
+    from routes.procurement import _audit, _now
+    if not po_id:
+        return None
+    po = await db.proc_purchase_orders.find_one({"po_id": po_id}, {"_id": 0})
+    if not po:
+        return None
+    actor_id = str(actor.get("employee_id") or "")
+    signer = await db.users.find_one({"employee_id": str(employee_id)}, {"_id": 0, "name": 1}) or {}
+    on_behalf = actor_id != str(employee_id)
+    note = (f"Signature {source} by {actor.get('name') or actor_id} on behalf of {signer.get('name') or employee_id}" if on_behalf
+            else f"{signer.get('name') or employee_id} signed ({source})")
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"history": {"at": _now(), "by": {"employee_id": actor_id, "name": actor.get("name") or ""}, "action": "signature_set" if not on_behalf else "signature_set_on_behalf", "note": note, "for": str(employee_id)}}})
+    await _audit(actor, "signature_set_on_behalf" if on_behalf else "signature_set", "purchase_order", po_id, number=po.get("number") or "", note=note, branch=po.get("branch") or "")
+    return await signature_status(po)
+
+
+@router.get("/signatures/sign-link/{token}")
+async def sign_link(token: str, request: Request):
+    """Resolve a one-tap sign link: who signs, which PO, whether it is the signed-in user (or someone allowed to sign on their behalf)."""
+    from routes.procurement import _ctx
+    actor, settings, caps = await _ctx(request)
+    t = await db[SIGN_TOKENS].find_one({"token": token}, {"_id": 0})
+    if not t:
+        raise HTTPException(status_code=404, detail="This sign link is not valid any more — open Profile → Signature in the app instead")
+    exp = t.get("expires_at")
+    expired = bool(exp and (exp if isinstance(exp, datetime) else datetime.fromisoformat(str(exp))).replace(tzinfo=timezone.utc) < datetime.now(timezone.utc))
+    signer = await db.users.find_one({"employee_id": t["employee_id"]}, {"_id": 0, "employee_id": 1, "name": 1, "signature": 1}) or {}
+    po = await db.proc_purchase_orders.find_one({"po_id": t.get("po_id")}, {"_id": 0, "po_id": 1, "number": 1, "branch": 1, "status": 1, "total": 1, "supplier": 1, "pr_id": 1}) or {}
+    st = await signature_status(po) if po else None
+    me = str(actor.get("employee_id") or "")
+    return {"token": token, "employee_id": t["employee_id"], "name": signer.get("name") or t["employee_id"], "label": t.get("label"), "expired": expired, "used_at": t.get("used_at"),
+            "has_signature": bool((signer.get("signature") or {}).get("path")), "is_me": me == str(t["employee_id"]), "can_sign_for": await can_sign_for_others(actor, settings),
+            "po": {"po_id": po.get("po_id"), "number": po.get("number") or t.get("number"), "branch": po.get("branch"), "status": po.get("status"), "total": po.get("total"), "supplier": (po.get("supplier") or {}).get("name")} if po else None,
+            "signatures": st}
+
+
+async def _likely_signers(settings: dict) -> dict:
+    """employee_id → list of reasons they sign POs (Procurement team, Operations Head, MD, Category Head / validator / PO owner / fixed signer, raised a PO)."""
+    roles: dict = {}
+
+    def add(eid, why):
+        if eid:
+            roles.setdefault(str(eid), [])
+            if why not in roles[str(eid)]:
+                roles[str(eid)].append(why)
+    for eid in settings.get("procurement_ids") or []:
+        add(eid, "Procurement team")
+    for eid in settings.get("operations_ids") or []:
+        add(eid, "Operations Head")
+    for eid in settings.get("md_ids") or []:
+        add(eid, "Managing Director")
+    async for c in db.proc_categories.find({"is_active": {"$ne": False}}, {"_id": 0, "name": 1, "owner_ids": 1, "validator_ids": 1, "po_issuer_ids": 1, "po_checked_by_id": 1, "po_approved_by_id": 1}):
+        nm = str(c.get("name") or "").split(" (")[0]
+        for eid in c.get("owner_ids") or []:
+            add(eid, f"Category Head · {nm}")
+        for eid in c.get("validator_ids") or []:
+            add(eid, f"Technical Validator · {nm}")
+        for eid in c.get("po_issuer_ids") or []:
+            add(eid, f"Raises POs · {nm}")
+        add(c.get("po_checked_by_id"), f"Checked by · {nm}")
+        add(c.get("po_approved_by_id"), f"Approved by · {nm}")
+    async for po in db.proc_purchase_orders.find({}, {"_id": 0, "created_by": 1}):
+        add((po.get("created_by") or {}).get("employee_id"), "Raised a PO")
+    async for u in db.users.find({"is_active": {"$ne": False}, "role": {"$in": list(alerts.COO_ROLES)}}, {"_id": 0, "employee_id": 1}):
+        add(u.get("employee_id"), "Operations default (COO)")
+    return roles
+
+
+@router.get("/signatures/board")
+async def signatures_board(request: Request):
+    """Signature Status Board: draft POs still waiting on signatures (+ who), the signed-in user's own gaps, and likely signers with no signature on file."""
+    from routes.procurement import _ctx
+    actor, settings, caps = await _ctx(request)
+    me = str(actor.get("employee_id") or "")
+    manager = bool(caps["admin"] or caps["procurement"] or caps["finance"] or caps["operations"] or me in SIGN_FOR_OTHERS_IDS or str(actor.get("role") or "").lower() == "hr")
+    pending, mine = [], []
+    async for po in db.proc_purchase_orders.find({"status": "draft"}, {"_id": 0, "history": 0}).sort("created_at", 1):
+        st = await signature_status(po)
+        if st["complete"]:
+            continue
+        row = {"po_id": po["po_id"], "number": po.get("number"), "branch": po.get("branch"), "supplier": (po.get("supplier") or {}).get("name"), "total": po.get("total"),
+               "created_at": po.get("created_at"), "created_by": po.get("created_by"), "signed": st["signed"], "total_boxes": st["total"], "missing": st["missing"], "last_nudge": po.get("signature_nudge")}
+        if any(m.get("employee_id") == me for m in st["missing"]):
+            mine.append({**row, "my_labels": [m["label"] for m in st["missing"] if m.get("employee_id") == me]})
+        if manager or str((po.get("created_by") or {}).get("employee_id")) == me:
+            pending.append(row)
+    out = {"count": len(pending), "pending": pending, "mine": mine, "can_remind": bool(caps["admin"] or caps["procurement"] or caps["finance"]),
+           "can_sign_for": await can_sign_for_others(actor, settings), "manager": manager, "has_signature": bool(((await db.users.find_one({"employee_id": me}, {"_id": 0, "signature": 1}) or {}).get("signature") or {}).get("path"))}
+    if manager:
+        roles = await _likely_signers(settings)
+        gaps = []
+        async for u in db.users.find({"employee_id": {"$in": list(roles)}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "department": 1, "signature": 1}):
+            if not (u.get("signature") or {}).get("path"):
+                gaps.append({"employee_id": u["employee_id"], "name": u.get("name") or "", "designation": u.get("designation") or "", "department": u.get("department") or "", "roles": roles.get(u["employee_id"], [])})
+        gaps.sort(key=lambda g: (-len(g["roles"]), g["name"]))
+        out["staff_without_signature"] = gaps
+        out["likely_signers"] = len(roles)
+    return out
+
+
 def require_signatures(st: dict, action: str) -> None:
     if st.get("complete"):
         return
@@ -140,9 +282,8 @@ def require_signatures(st: dict, action: str) -> None:
 
 
 async def nudge_missing_signers(po: dict, st: dict, settings: dict, actor: Optional[dict] = None, by: str = "system") -> list:
-    """WhatsApp + in-app to every signer whose box is blank, with a one-tap link to Profile → Signature. Returns the dispatch rows."""
+    """WhatsApp + in-app to every signer whose box is blank, with a one-tap tokenised link that opens the signature pad for THIS PO. Returns the dispatch rows."""
     from routes.procurement import _now
-    link = f"{alerts._base_url()}/profile"
     sup = (po.get("supplier") or {}).get("name") or "supplier"
     pseudo_pr = {"pr_id": po.get("pr_id"), "number": po.get("pr_number"), "branch": po.get("branch"), "status": po.get("status")}
     rows = []
@@ -152,13 +293,14 @@ async def nudge_missing_signers(po: dict, st: dict, settings: dict, actor: Optio
         people = await alerts._contacts({"employee_id": m["employee_id"]})
         if not people:
             continue
+        link = f"{alerts._base_url()}/sign?t={await make_sign_token(m['employee_id'], po, m['label'])}"
         head = f"✍️ Signature needed · {po.get('number')} · {sup}"
-        lead = (f"Your “{m['label']}” box on the purchase-order PDF is blank — upload your signature once under Profile → Signature in the Nishka One app "
-                f"(a photo of your signature on white paper is fine). {po.get('number')} cannot be issued or e-mailed to {sup} until all three signatures are in.")
-        wa = f"{head} | {lead} | Upload: {link}"
+        lead = (f"Your “{m['label']}” box on {po.get('number')} is blank — tap the link to draw your signature on the screen (or upload a photo of it). "
+                f"It is saved once and printed on every PO that names you. {po.get('number')} cannot be issued or e-mailed to {sup} until all three signatures are in.")
+        wa = f"{head} | {lead} | Tap to sign: {link}"
         html = alerts._html(head, lead, [("Purchase order", po.get("number", "")), ("Supplier", sup), ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get("total"))), ("Your box", m["label"])],
-                            "Upload my signature", link, "#7C3AED")
-        rows += await alerts._dispatch(kind="po_signature_needed", pr=pseudo_pr, people=people, wa_text=wa, subject=f"[Nishka One] {head} — upload your signature", html=html, settings=settings,
+                            "Sign now", link, "#7C3AED")
+        rows += await alerts._dispatch(kind="po_signature_needed", pr=pseudo_pr, people=people, wa_text=wa, subject=f"[Nishka One] {head} — tap to sign", html=html, settings=settings,
                                        notif_title=head[:80], notif_type="proc_po_signature_needed", stage=po.get("status"), po=po, notif_message=lead)
     if rows:
         now = _now()

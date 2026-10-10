@@ -6,7 +6,7 @@ import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
 import { money, fmtDate, fmtDateTime, qty, todayISO } from '../format';
 import { DeliveryPill } from '../components/DeliveryPill';
-import { SignaturePad } from '../components/SignaturePad';
+import { OnBehalfButtons } from '../components/SignaturesBoard';
 
 const NOTIF_LABEL = { delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge', requester_po_issued: 'Requester told: PO issued', po_signature_needed: 'Signer reminded: upload signature', supplier_ack: 'Buyer told: supplier confirmed', supplier_query: 'Buyer told: supplier query' };
 
@@ -23,36 +23,27 @@ function SupplierAck({ ack }) {
   );
 }
 
-/** pt.343 — the three signature boxes and whether each has an uploaded signature; blocks Issue / E-mail while incomplete */
-function SignaturesBanner({ po, onRemind, busy, meId, onSigned }) {
-  const toast = useToast();
-  const [pad, setPad] = useState(false);
+/** pt.343/346 — the three signature boxes and whether each has an uploaded signature; blocks Issue / E-mail while incomplete.
+ *  The signed-in signer can draw right here; admins · 007 · HR · Procurement team can draw / upload on another signer's behalf. */
+function SignaturesBanner({ po, onRemind, busy, meId, canSignFor, onSigned }) {
   const [saving, setSaving] = useState(false);
   const s = po.signatures;
   if (!s || s.complete) return null;
   const closed = ['cancelled', 'closed'].includes(po.status);
-  const mine = s.missing.filter((m) => m.employee_id && m.employee_id === meId);
-  const saveDrawn = async (strokes, width, height) => {
-    setSaving(true);
-    try { await post(`/api/users/${encodeURIComponent(meId)}/signature/draw`, { strokes, width, height }); setPad(false); toast('Signature saved — your box on this PO is now signed', 'success'); await onSigned(); }
-    catch (e) { toast(e.detail || 'Could not save the signature', 'error'); }
-    finally { setSaving(false); }
-  };
   return (
     <div className="mb-4 rounded-2xl border border-amber/40 bg-amber-soft/60 p-4 rise" data-testid="po-signatures-banner">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="text-[13px]">
+        <div className="text-[13px] flex-1 min-w-[260px]">
           <div className="font-extrabold text-amber inline-flex items-center gap-1.5"><PenLine size={15} /> Signatures missing · {s.signed}/{s.total}</div>
-          <ul className="mt-1.5 space-y-0.5 text-ink/80">{s.missing.map((m) => (
-            <li key={m.label} data-testid={`po-signature-missing-${m.label.split(' ')[0].toLowerCase()}`}><b>{m.label}</b>: {m.unmapped ? <span className="text-rust">not mapped — set the signer in Settings → Categories</span> : <>{m.name}{m.employee_id === meId && <span className="pill bg-amber text-white !py-0 ml-1">you</span>} <span className="text-ink/50">— no signature uploaded</span></>}</li>))}</ul>
-          {!closed && <div className="text-[12px] text-ink/60 mt-2">“Issue to supplier” and “E-mail to supplier” stay blocked until every box has a signature (<Link to="/my-signature" className="underline" data-testid="po-signatures-my-link">My signature</Link> here, or Profile → Signature in the app).{s.last_nudge?.at && <> Last reminder {fmtDateTime(s.last_nudge.at)} → {s.last_nudge.names}.</>}</div>}
+          <ul className="mt-1.5 space-y-1.5 text-ink/80">{s.missing.map((m) => (
+            <li key={m.label} className="flex flex-wrap items-center gap-2" data-testid={`po-signature-missing-${m.label.split(' ')[0].toLowerCase()}`}>
+              <span><b>{m.label}</b>: {m.unmapped ? <span className="text-rust">not mapped — set the signer in Settings → Categories</span> : <>{m.name}{m.employee_id === meId && <span className="pill bg-amber text-white !py-0 ml-1">you</span>} <span className="text-ink/50">— no signature uploaded</span></>}</span>
+              {!closed && <OnBehalfButtons signer={m} poId={po.po_id} canSignFor={canSignFor} meId={meId} onDone={onSigned} busy={busy || saving} setBusy={setSaving} />}
+            </li>))}</ul>
+          {!closed && <div className="text-[12px] text-ink/60 mt-2">“Issue to supplier” and “E-mail to supplier” stay blocked until every box has a signature (<Link to="/my-signature" className="underline" data-testid="po-signatures-my-link">My signature</Link> here, or Profile → Signature in the app).{canSignFor && ' Signatures you set for someone else are recorded in the PO history.'}{s.last_nudge?.at && <> Last reminder {fmtDateTime(s.last_nudge.at)} → {s.last_nudge.names}.</>}</div>}
         </div>
-        <div className="flex flex-wrap gap-2">
-          {!closed && mine.length > 0 && <button className="btn-primary" disabled={busy || saving} onClick={() => setPad(true)} data-testid="po-signatures-sign-now"><PenLine size={14} /> Draw my signature now</button>}
-          {!closed && onRemind && <button className="btn-ghost text-amber" disabled={busy} onClick={onRemind} data-testid="po-signatures-remind"><BellRing size={14} /> Remind signers</button>}
-        </div>
+        {!closed && onRemind && <button className="btn-ghost text-amber" disabled={busy || saving} onClick={onRemind} data-testid="po-signatures-remind"><BellRing size={14} /> Remind signers</button>}
       </div>
-      <SignaturePad open={pad} onClose={() => setPad(false)} onSave={saveDrawn} saving={saving} title={`Draw your signature · ${mine.map((m) => m.label).join(' / ')}`} />
     </div>
   );
 }
@@ -123,7 +114,7 @@ export default function PurchaseOrderDetail() {
           {['draft', 'issued'].includes(po.status) && caps.procurement && <button className="btn-ghost text-rust" onClick={() => setModal('cancel')} data-testid="po-cancel-btn"><Ban size={15} /> Cancel</button>}
         </>} />
 
-      <SignaturesBanner po={po} busy={busy} meId={me?.employee_id} onSigned={reload} onRemind={(caps.procurement || caps.admin || po.can_email) ? remindSigners : null} />
+      <SignaturesBanner po={po} busy={busy} meId={me?.employee_id} canSignFor={!!(caps.admin || caps.procurement || ['007', '110'].includes(String(me?.employee_id)) || String(me?.role || '').toLowerCase() === 'hr')} onSigned={reload} onRemind={(caps.procurement || caps.admin || po.can_email) ? remindSigners : null} />
 
       <div className="grid lg:grid-cols-[1fr_340px] gap-4 items-start">
         <div className="space-y-4">

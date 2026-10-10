@@ -1,47 +1,78 @@
-/** pt.345 — draw a signature with finger / stylus (works on web + native via react-native-svg + PanResponder; PNG rendered server-side). */
+/** pt.345/346 — draw a signature with finger / stylus / mouse (web pointer events + native PanResponder; PNG rendered server-side).
+ *  Pen pressure drives the stroke width on a stylus; mouse / finger get speed-based thickness (faster = thinner), like a real pen. */
 import React, { useMemo, useRef, useState } from 'react';
 import { Modal, View, Text, StyleSheet, TouchableOpacity, PanResponder, ActivityIndicator, LayoutChangeEvent, useWindowDimensions, Platform } from 'react-native';
 import Svg, { Path, Line } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../constants/Colors';
 
-type Pt = { x: number; y: number };
+export type Pt = { x: number; y: number; w: number };
+type Live = Pt & { t: number };
 
-const toPath = (s: Pt[]) => (s.length === 1 ? `M${s[0].x} ${s[0].y} L${s[0].x + 0.1} ${s[0].y}` : s.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' '));
+const PEN = { base: 3.2, min: 1.3, max: 5.4 };
+const k1 = (v: number) => Math.round(v * 10) / 10;
+export const penWidth = (prev: Live | null, now: { x: number; y: number; t: number }, pointerType?: string, pressure?: number): number => {
+  let w: number;
+  if (pointerType === 'pen' && pressure && pressure > 0) w = PEN.base * (0.4 + 1.4 * pressure);
+  else if (!prev) w = PEN.base;
+  else { const v = Math.hypot(now.x - prev.x, now.y - prev.y) / Math.max(1, now.t - prev.t); w = PEN.base * (1.35 - Math.min(v, 2) * 0.45); }
+  w = Math.max(PEN.min, Math.min(PEN.max, w));
+  if (prev) w = prev.w + (w - prev.w) * 0.3;
+  return k1(w);
+};
+/** consecutive points with (almost) the same width share one <Path>; the joint point is repeated so runs connect */
+export const toRuns = (s: Pt[]): { d: string; w: number }[] => {
+  const out: { pts: Pt[]; w: number }[] = [];
+  s.forEach((p, i) => {
+    const w = Math.round((p.w || PEN.base) * 2) / 2;
+    const cur = out[out.length - 1];
+    if (!cur || cur.w !== w) out.push({ w, pts: i ? [s[i - 1], p] : [p] });
+    else cur.pts.push(p);
+  });
+  return out.map((r) => ({ w: r.w, d: r.pts.length === 1 ? `M${r.pts[0].x} ${r.pts[0].y} L${r.pts[0].x + 0.1} ${r.pts[0].y}` : r.pts.map((p, i) => `${i ? 'L' : 'M'}${p.x} ${p.y}`).join(' ') }));
+};
 
-export function SignaturePad({ visible, onCancel, onSave, saving = false }: { visible: boolean; onCancel: () => void; onSave: (strokes: Pt[][], width: number, height: number) => void; saving?: boolean }) {
+function Ink({ stroke, prefix }: { stroke: Pt[]; prefix: string }) {
+  return <>{toRuns(stroke).map((r, i) => <Path key={`${prefix}-${i}`} d={r.d} stroke="#14142B" strokeWidth={r.w} fill="none" strokeLinecap="round" strokeLinejoin="round" />)}</>;
+}
+
+export function SignaturePad({ visible, onCancel, onSave, saving = false, title = 'Draw your signature', subtitle }: { visible: boolean; onCancel: () => void; onSave: (strokes: Pt[][], width: number, height: number) => void; saving?: boolean; title?: string; subtitle?: string }) {
   const { width: winW } = useWindowDimensions();
   const [strokes, setStrokes] = useState<Pt[][]>([]);
   const [live, setLive] = useState<Pt[]>([]);
-  const liveRef = useRef<Pt[]>([]);
+  const liveRef = useRef<Live[]>([]);
   const boxRef = useRef<any>(null);
   const size = useRef({ w: 0, h: 0 });
   const padW = Math.min(winW - 32, 720), padH = Math.round(padW * 0.42);
 
-  const begin = (p: Pt) => { liveRef.current = [p]; setLive([p]); };
-  const extend = (p: Pt) => { if (!liveRef.current.length) return; liveRef.current = [...liveRef.current, p]; setLive(liveRef.current); };
-  const end = () => { const pts = liveRef.current; liveRef.current = []; setLive([]); if (pts.length) setStrokes((s) => [...s, pts]); };
+  const strip = (pts: Live[]): Pt[] => pts.map(({ x, y, w }) => ({ x, y, w }));
+  const begin = (p: { x: number; y: number }, type?: string, pressure?: number) => { const now = { ...p, t: Date.now() }; liveRef.current = [{ ...now, w: penWidth(null, now, type, pressure) }]; setLive(strip(liveRef.current)); };
+  const extend = (p: { x: number; y: number }, type?: string, pressure?: number) => {
+    if (!liveRef.current.length) return;
+    const prev = liveRef.current[liveRef.current.length - 1]; const now = { ...p, t: Date.now() };
+    liveRef.current = [...liveRef.current, { ...now, w: penWidth(prev, now, type, pressure) }]; setLive(strip(liveRef.current));
+  };
+  const end = () => { const pts = strip(liveRef.current); liveRef.current = []; setLive([]); if (pts.length) setStrokes((s) => [...s, pts]); };
 
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: (e) => begin({ x: e.nativeEvent.locationX, y: e.nativeEvent.locationY }),
-    onPanResponderMove: (e) => extend({ x: e.nativeEvent.locationX, y: e.nativeEvent.locationY }),
+    onPanResponderGrant: (e) => begin({ x: k1(e.nativeEvent.locationX), y: k1(e.nativeEvent.locationY) }, 'touch', e.nativeEvent.force),
+    onPanResponderMove: (e) => extend({ x: k1(e.nativeEvent.locationX), y: k1(e.nativeEvent.locationY) }, 'touch', e.nativeEvent.force),
     onPanResponderRelease: end,
     onPanResponderTerminate: end,
   }), []);
 
-  // web: pointer events give mouse + touch + pen with capture; native: PanResponder
-  const xy = (e: any): Pt => {
+  // web: pointer events give mouse + touch + pen (with pressure) and capture; native: PanResponder
+  const xy = (e: any): { x: number; y: number } => {
     const ne = e.nativeEvent || e;
     const rect = boxRef.current?.getBoundingClientRect?.();
-    const k = (v: number) => Math.round(v * 10) / 10;
-    if (rect && ne.clientX != null) return { x: k(ne.clientX - rect.left), y: k(ne.clientY - rect.top) };
-    return { x: k(ne.locationX), y: k(ne.locationY) };
+    if (rect && ne.clientX != null) return { x: k1(ne.clientX - rect.left), y: k1(ne.clientY - rect.top) };
+    return { x: k1(ne.locationX), y: k1(ne.locationY) };
   };
   const handlers: any = Platform.OS === 'web' ? {
-    onPointerDown: (e: any) => { e.preventDefault?.(); try { e.target?.setPointerCapture?.(e.nativeEvent?.pointerId); } catch { /* ignore */ } begin(xy(e)); },
-    onPointerMove: (e: any) => { if (liveRef.current.length) { e.preventDefault?.(); extend(xy(e)); } },
+    onPointerDown: (e: any) => { e.preventDefault?.(); try { e.target?.setPointerCapture?.(e.nativeEvent?.pointerId); } catch { /* ignore */ } begin(xy(e), e.nativeEvent?.pointerType, e.nativeEvent?.pressure); },
+    onPointerMove: (e: any) => { if (liveRef.current.length) { e.preventDefault?.(); extend(xy(e), e.nativeEvent?.pointerType, e.nativeEvent?.pressure); } },
     onPointerUp: end, onPointerCancel: end, onPointerLeave: end,
   } : pan.panHandlers;
 
@@ -53,13 +84,13 @@ export function SignaturePad({ visible, onCancel, onSave, saving = false }: { vi
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onCancel}>
       <View style={styles.backdrop}>
         <View style={[styles.sheet, { width: padW + 32 }]} testID="signature-pad">
-          <Text style={styles.title}>Draw your signature</Text>
-          <Text style={styles.hint}>Use your finger or a stylus. Sign large — it is shrunk to fit the box on the PO.</Text>
+          <Text style={styles.title}>{title}</Text>
+          <Text style={styles.hint}>{subtitle || 'Finger, stylus or mouse. Press harder or slow down for a thicker line. Sign large — it is shrunk to fit the box on the PO.'}</Text>
           <View ref={boxRef} style={[styles.canvas, { width: padW, height: padH }, Platform.OS === 'web' ? ({ touchAction: 'none', cursor: 'crosshair', userSelect: 'none' } as any) : null]} onLayout={onLayout} {...handlers} testID="signature-pad-canvas">
             <Svg width={padW} height={padH}>
               <Line x1={16} y1={padH - 28} x2={padW - 16} y2={padH - 28} stroke="#E5E7EB" strokeWidth={1} strokeDasharray="6 6" />
-              {strokes.map((s, i) => <Path key={i} d={toPath(s)} stroke="#14142B" strokeWidth={3.2} fill="none" strokeLinecap="round" strokeLinejoin="round" />)}
-              {live.length > 0 && <Path d={toPath(live)} stroke="#14142B" strokeWidth={3.2} fill="none" strokeLinecap="round" strokeLinejoin="round" />}
+              {strokes.map((s, i) => <Ink key={i} stroke={s} prefix={`s${i}`} />)}
+              {live.length > 0 && <Ink stroke={live} prefix="live" />}
             </Svg>
             {!strokes.length && !live.length && <Text style={styles.placeholder} pointerEvents="none">Sign here</Text>}
           </View>

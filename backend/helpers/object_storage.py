@@ -1,5 +1,6 @@
 """Emergent Object Storage helper. Single session-scoped key; per-request reuse."""
 import os
+import time
 import requests
 import logging
 from typing import Tuple
@@ -36,17 +37,25 @@ def put_object(path: str, data: bytes, content_type: str) -> dict | None:
     key = init_storage()
     if not key:
         return None
-    try:
-        resp = requests.put(
-            f"{STORAGE_URL}/objects/{path}",
-            headers={"X-Storage-Key": key, "Content-Type": content_type},
-            data=data, timeout=120,
-        )
-        resp.raise_for_status()
-        return resp.json()
-    except Exception as e:
-        logger.error(f"Storage: put {path} failed: {e}")
-        return None
+    for attempt in range(3):
+        try:
+            resp = requests.put(
+                f"{STORAGE_URL}/objects/{path}",
+                headers={"X-Storage-Key": key, "Content-Type": content_type},
+                data=data, timeout=120,
+            )
+            resp.raise_for_status()
+            return resp.json()
+        except Exception as e:
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            transient = status is None or status >= 500
+            if transient and attempt < 2:
+                logger.warning(f"Storage: put {path} attempt {attempt + 1} failed ({e}); retrying")
+                time.sleep(0.6 * (attempt + 1))
+                continue
+            logger.error(f"Storage: put {path} failed: {e}")
+            return None
+    return None
 
 
 def get_object(path: str) -> Tuple[bytes, str] | None:

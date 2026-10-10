@@ -29,6 +29,7 @@ import { EscalationBoardCard } from '../../components/home/EscalationBoardCard';
 import { MyReadStreakCard } from '../../components/MyReadStreakCard';
 import { MyRequisitionsCard } from '../../components/MyRequisitionsCard';
 import { MyAssetsCard } from '../../components/assets/MyAssetsCard';
+import { SignaturesPendingCard } from '../../components/SignaturesPendingCard';
 import { SpendCard } from '../../components/SpendCard';
 
 // Module definitions for the Nishka One platform dashboard
@@ -468,6 +469,13 @@ export default function Home() {
         {deferReady && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <MyRequisitionsCard />
+          </View>
+        )}
+
+        {/* pt.346 — Signature Status Board (POs waiting on signatures · "your signature is needed"; hides itself when empty) */}
+        {deferReady && !!user?.employee_id && (
+          <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
+            <SignaturesPendingCard employeeId={String(user.employee_id)} />
           </View>
         )}
 

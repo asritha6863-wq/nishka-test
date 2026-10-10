@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File, Request, Body
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Request, Body
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
@@ -3514,14 +3514,17 @@ async def upload_profile_picture(employee_id: str, file: UploadFile = File(...))
 SIGNATURE_MAX_BYTES = 2 * 1024 * 1024
 
 
-def _can_touch_signature(request: Request, employee_id: str) -> dict:
+async def _can_touch_signature(request: Request, employee_id: str) -> dict:
     actor = current_actor(request) or {}
     eid = str(actor.get("employee_id") or "")
     if not eid:
         raise HTTPException(status_code=401, detail="Please sign in to continue")
-    if eid == str(employee_id) or actor.get("is_admin") or str(actor.get("role") or "").lower() == "superadmin" or eid in ("007", "110"):
+    if eid == str(employee_id):
         return actor
-    raise HTTPException(status_code=403, detail="Only the person themself or an admin can change a signature")
+    from routes.procurement_po_docs import can_sign_for_others  # pt.346 — admins / 007 / HR / Procurement team may sign on behalf
+    if await can_sign_for_others(actor):
+        return actor
+    raise HTTPException(status_code=403, detail="Only the person themself, an admin, HR or the Procurement team can change a signature")
 
 
 def _signature_png(contents: bytes) -> tuple:
@@ -3549,11 +3552,12 @@ def _signature_png(contents: bytes) -> tuple:
 
 
 @router.post("/users/{employee_id}/signature")
-async def upload_signature(employee_id: str, request: Request, file: UploadFile = File(...)):
-    """PNG / JPG / WEBP of the handwritten signature → object storage; printed in the person's box on the PO PDF."""
+async def upload_signature(employee_id: str, request: Request, file: UploadFile = File(...), po_id: Optional[str] = Form(None)):
+    """PNG / JPG / WEBP of the handwritten signature → object storage; printed in the person's box on the PO PDF. po_id (optional) logs it on that PO."""
     from fastapi.concurrency import run_in_threadpool
     from helpers import object_storage
-    actor = _can_touch_signature(request, employee_id)
+    from routes.procurement_po_docs import note_signature_set
+    actor = await _can_touch_signature(request, employee_id)
     if not await db.users.find_one({"employee_id": employee_id}, {"_id": 1}):
         raise HTTPException(status_code=404, detail="User not found")
     if not (file.content_type or "").startswith("image/"):
@@ -3574,32 +3578,48 @@ async def upload_signature(employee_id: str, request: Request, file: UploadFile 
     sig = {"path": stored.get("path") or path, "w": w, "h": h, "size": len(png), "at": datetime.now(timezone.utc).isoformat(), "by": str(actor.get("employee_id") or "")}
     await db.users.update_one({"employee_id": employee_id}, {"$set": {"signature": sig, "updated_at": datetime.now(timezone.utc)}})
     invalidate_user_cache(employee_id)
-    return {"success": True, "signature": sig}
+    po_sig = await note_signature_set(actor, employee_id, po_id, "uploaded")
+    return {"success": True, "signature": sig, "po_signatures": po_sig}
 
 
 class SignatureStrokes(BaseModel):
     strokes: list
     width: float
     height: float
+    sign_token: Optional[str] = None  # pt.346 — one-tap link from a reminder
+    po_id: Optional[str] = None       # pt.346 — signed from a PO page (logs it on the PO; on-behalf when actor ≠ signer)
+
+
+PEN_BASE = 3.2
 
 
 def _render_strokes(strokes: list, width: float, height: float) -> bytes:
-    """pt.345 — finger / stylus strokes from the app's signature pad → anti-aliased PNG (3× supersampled, round caps)."""
+    """pt.345/346 — finger / stylus strokes from the signature pad → anti-aliased PNG (3× supersampled, round caps). Each point may carry `w` (pen width in px: pressure / speed)."""
     from io import BytesIO
     from PIL import Image, ImageDraw
     scale = 3
     w, h = max(1, int(width * scale)), max(1, int(height * scale))
     im = Image.new("RGBA", (w, h), (255, 255, 255, 0))
     d = ImageDraw.Draw(im)
-    pen = max(2, int(3.2 * scale))
+    ink = (20, 20, 40, 255)
+
+    def pen(p) -> float:
+        try:
+            v = float(p.get("w", PEN_BASE))
+        except (TypeError, ValueError):
+            v = PEN_BASE
+        return max(0.6, min(14.0, v if v > 0 else PEN_BASE)) * scale
+
+    def dot(x, y, dia):
+        d.ellipse([x - dia / 2, y - dia / 2, x + dia / 2, y + dia / 2], fill=ink)
     for stroke in strokes:
-        pts = [(float(p["x"]) * scale, float(p["y"]) * scale) for p in stroke if isinstance(p, dict) and "x" in p and "y" in p]
-        if len(pts) == 1:
-            x, y = pts[0]
-            d.ellipse([x - pen / 2, y - pen / 2, x + pen / 2, y + pen / 2], fill=(20, 20, 40, 255))
-        for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
-            d.line([(x1, y1), (x2, y2)], fill=(20, 20, 40, 255), width=pen)
-            d.ellipse([x2 - pen / 2, y2 - pen / 2, x2 + pen / 2, y2 + pen / 2], fill=(20, 20, 40, 255))
+        pts = [(float(p["x"]) * scale, float(p["y"]) * scale, pen(p)) for p in stroke if isinstance(p, dict) and "x" in p and "y" in p]
+        if not pts:
+            continue
+        dot(pts[0][0], pts[0][1], pts[0][2])
+        for (x1, y1, w1), (x2, y2, w2) in zip(pts, pts[1:]):
+            d.line([(x1, y1), (x2, y2)], fill=ink, width=max(1, int(round((w1 + w2) / 2))))
+            dot(x2, y2, w2)
     im = im.resize((max(1, w // scale), max(1, h // scale)), Image.LANCZOS)
     out = BytesIO()
     im.save(out, "PNG")
@@ -3611,7 +3631,8 @@ async def draw_signature(employee_id: str, body: SignatureStrokes, request: Requ
     """Signature drawn on the phone screen (app) or a canvas (portal) → same storage and PO printing as an upload."""
     from fastapi.concurrency import run_in_threadpool
     from helpers import object_storage
-    actor = _can_touch_signature(request, employee_id)
+    from routes.procurement_po_docs import consume_sign_token, note_signature_set
+    actor = await _can_touch_signature(request, employee_id)
     if not await db.users.find_one({"employee_id": employee_id}, {"_id": 1}):
         raise HTTPException(status_code=404, detail="User not found")
     strokes = [s for s in (body.strokes or []) if isinstance(s, list) and s]
@@ -3630,7 +3651,13 @@ async def draw_signature(employee_id: str, body: SignatureStrokes, request: Requ
     sig = {"path": stored.get("path") or path, "w": w, "h": h, "size": len(png), "at": datetime.now(timezone.utc).isoformat(), "by": str(actor.get("employee_id") or ""), "source": "drawn"}
     await db.users.update_one({"employee_id": employee_id}, {"$set": {"signature": sig, "updated_at": datetime.now(timezone.utc)}})
     invalidate_user_cache(employee_id)
-    return {"success": True, "signature": sig}
+    po_id = body.po_id
+    if body.sign_token:
+        tok = await db.proc_sign_tokens.find_one({"token": body.sign_token}, {"_id": 0, "po_id": 1})
+        po_id = po_id or (tok or {}).get("po_id")
+        await consume_sign_token(body.sign_token, employee_id)
+    po_sig = await note_signature_set(actor, employee_id, po_id, "drawn")
+    return {"success": True, "signature": sig, "po_signatures": po_sig}
 
 
 @router.get("/users/{employee_id}/signature")
@@ -3655,7 +3682,7 @@ async def get_signature(employee_id: str, request: Request):
 @router.post("/users/{employee_id}/signature/remove")
 @router.delete("/users/{employee_id}/signature")
 async def delete_signature(employee_id: str, request: Request):
-    _can_touch_signature(request, employee_id)
+    await _can_touch_signature(request, employee_id)
     await db.users.update_one({"employee_id": employee_id}, {"$set": {"signature": None, "updated_at": datetime.now(timezone.utc)}})
     invalidate_user_cache(employee_id)
     return {"success": True}

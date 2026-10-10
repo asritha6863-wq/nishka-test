@@ -33,6 +33,12 @@ import { ForgotPassword } from '../components/auth/ForgotPassword';
 // Password strength indicator component
 export default function Login() {
   const router = useRouter();
+  // pt.346 — a one-tap sign link (/sign?t=…) opened while logged out resumes after login
+  const goAfterLogin = async () => {
+    let route = '';
+    try { route = (await AsyncStorage.getItem('post_login_route')) || ''; if (route) await AsyncStorage.removeItem('post_login_route'); } catch {}
+    router.replace((route && route.startsWith('/') ? route : '/(tabs)') as any);
+  };
   const setUser = useAuthStore((state) => state.setUser);
   const setPermissions = useAuthStore((state) => state.setPermissions);
   const resetLogoutFlag = useAuthStore((state) => state.resetLogoutFlag);
@@ -164,7 +170,7 @@ export default function Login() {
       }
     } catch {}
     await offerEnableBiometric(user.employee_id);
-    router.replace('/(tabs)');
+    goAfterLogin();
   };
 
   const handleSendOtp = async () => {
@@ -260,7 +266,7 @@ export default function Login() {
         const rbacRes = await api.get(`/user-rbac/${user.employee_id}`);
         if (rbacRes.data?.effective_permissions) setPermissions(rbacRes.data.effective_permissions);
       } catch {}
-      router.replace('/(tabs)');
+      goAfterLogin();
     } catch (e) {
       setErrorMessage('Quick sign-in failed. Please use your password.');
     } finally {
@@ -437,7 +443,7 @@ export default function Login() {
       try { const p = await api.get('/auth/session-policy'); await setSessionStamp(p.data?.force_logout_at || null); } catch {}
       await setUser(pendingUser);
       setShowPasswordChangeModal(false);
-      router.replace('/(tabs)');
+      goAfterLogin();
     } catch (error: any) {
       console.error('Password change error:', error);
       const detail = error.response?.data?.detail;

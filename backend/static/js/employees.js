@@ -293,6 +293,7 @@ async function renderUsers(c) {
     html += '</div></div>';
     html += '<div id="emp-visa-missing-slot"></div>';
     if(_full) html += '<div id="emp-hierarchy-slot" data-testid="emp-hierarchy-slot"></div>';
+    if(_full) html += '<div id="emp-signature-slot" data-testid="emp-signature-slot"></div>';  // pt.346
     html += _empExportBar(users);
 
     // Status filter tabs
@@ -375,7 +376,7 @@ async function renderUsers(c) {
     c.innerHTML = html;
     // Default to Active tab on load
     filterByStatus('active');
-    if(_full) _loadHierarchyCheck();
+    if(_full) { _loadHierarchyCheck(); _loadSignatureGaps(); }
   } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error: '+e.message+'</p></div>'; }
 }
 
@@ -2988,8 +2989,8 @@ async function _empBulkApply() {
 }
 
 
-// pt.342 — signature upload / removal from the employee edit modal (admins)
-async function uploadEmployeeSignature(input, eid) {
+// pt.342 — signature upload / removal from the employee edit modal (admins). pt.346: optional onDone callback (signature gaps panel).
+async function uploadEmployeeSignature(input, eid, onDone) {
   const f = input.files && input.files[0];
   if (!f) return;
   if (f.size > 2 * 1024 * 1024) { alert('Please choose an image under 2 MB.'); input.value = ''; return; }
@@ -3002,6 +3003,7 @@ async function uploadEmployeeSignature(input, eid) {
     if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
     if (box) box.innerHTML = '<img src="' + API + '/users/' + encodeURIComponent(eid) + '/signature?v=' + Date.now() + '" style="max-width:100%;max-height:100%" alt="signature">';
     if (typeof showToast === 'function') showToast('Signature saved', 'success');
+    if (typeof onDone === 'function') onDone();
   } catch (e) { alert('Could not upload the signature: ' + e.message); if (box) box.innerHTML = '<span style="font-size:11px;color:#9CA3AF">none</span>'; }
   input.value = '';
 }
@@ -3012,17 +3014,37 @@ async function removeEmployeeSignature(eid) {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const box = document.getElementById('edit-sig-preview'); if (box) box.innerHTML = '<span style="font-size:11px;color:#9CA3AF">none</span>';
     if (typeof showToast === 'function') showToast('Signature removed', 'success');
+    _loadSignatureGaps();
   } catch (e) { alert('Could not remove: ' + e.message); }
 }
 
-// pt.345 — draw the signature on a canvas (mouse / touch / pen) → strokes rendered to PNG by the backend
-function openSignaturePad(eid) {
+// pt.345/346 — draw the signature on a canvas (mouse / touch / pen) → strokes {x,y,w} rendered to PNG by the backend.
+// Pen pressure sets the width on a stylus; mouse / finger get speed-based thickness (faster = thinner).
+var _SIG_PEN = { base: 3.2, min: 1.3, max: 5.4 };
+function _sigPenWidth(prev, now, pointerType, pressure) {
+  var w;
+  if (pointerType === 'pen' && pressure > 0) w = _SIG_PEN.base * (0.4 + 1.4 * pressure);
+  else if (!prev) w = _SIG_PEN.base;
+  else { var v = Math.hypot(now.x - prev.x, now.y - prev.y) / Math.max(1, now.t - prev.t); w = _SIG_PEN.base * (1.35 - Math.min(v, 2) * 0.45); }
+  w = Math.max(_SIG_PEN.min, Math.min(_SIG_PEN.max, w));
+  if (prev) w = prev.w + (w - prev.w) * 0.3;
+  return Math.round(w * 10) / 10;
+}
+function _sigRuns(stroke) {
+  var out = [];
+  stroke.forEach(function (p, i) {
+    var w = Math.round((p.w || _SIG_PEN.base) * 2) / 2, cur = out[out.length - 1];
+    if (!cur || cur.w !== w) out.push({ w: w, pts: i ? [stroke[i - 1], p] : [p] }); else cur.pts.push(p);
+  });
+  return out;
+}
+function openSignaturePad(eid, onDone, who) {
   var old = document.getElementById('sig-pad-overlay'); if (old) old.remove();
   var ov = document.createElement('div'); ov.id = 'sig-pad-overlay'; ov.setAttribute('data-testid', 'sig-pad-overlay');
   ov.style.cssText = 'position:fixed;inset:0;background:rgba(20,20,43,.55);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px';
   var w = Math.min(window.innerWidth - 64, 720), h = Math.round(w * 0.42);
   ov.innerHTML = '<div style="background:#fff;border-radius:18px;padding:16px;width:' + (w + 32) + 'px;max-width:100%">'
-    + '<div style="font-weight:800;font-size:16px;color:#14142B">Draw signature</div><div style="font-size:12px;color:#6B7280;margin:2px 0 10px">Use the mouse, finger or pen. Sign large — it is shrunk to fit the box on the PO.</div>'
+    + '<div style="font-weight:800;font-size:16px;color:#14142B">Draw signature' + (who ? ' · ' + _empEsc(who) : '') + '</div><div style="font-size:12px;color:#6B7280;margin:2px 0 10px">Mouse, finger or pen — press harder or slow down for a thicker line. Sign large; it is shrunk to fit the box on the PO.' + (who ? ' Recorded as set by you on behalf of ' + _empEsc(who) + '.' : '') + '</div>'
     + '<canvas id="sig-pad-canvas" data-testid="sig-pad-canvas" width="' + w + '" height="' + h + '" style="display:block;width:' + w + 'px;height:' + h + 'px;border:1.5px solid #D1D5DB;border-radius:12px;background:#fff;touch-action:none;cursor:crosshair"></canvas>'
     + '<div style="display:flex;gap:8px;margin-top:12px;align-items:center;flex-wrap:wrap">'
     + '<button type="button" class="btn" id="sig-pad-undo" data-testid="sig-pad-undo" style="background:#F3F4F6;color:#374151;padding:7px 12px;font-size:12.5px">Undo</button>'
@@ -3032,14 +3054,19 @@ function openSignaturePad(eid) {
   document.body.appendChild(ov);
   var cv = document.getElementById('sig-pad-canvas'), ctx = cv.getContext('2d'), strokes = [], live = null;
   function redraw() {
-    ctx.clearRect(0, 0, w, h); ctx.save(); ctx.setLineDash([6, 6]); ctx.strokeStyle = '#E5E7EB'; ctx.beginPath(); ctx.moveTo(16, h - 28); ctx.lineTo(w - 16, h - 28); ctx.stroke(); ctx.restore();
-    ctx.lineWidth = 3.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#14142B';
-    strokes.concat(live ? [live] : []).forEach(function (s) { ctx.beginPath(); s.forEach(function (p, i) { if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y); }); if (s.length === 1) ctx.lineTo(s[0].x + 0.1, s[0].y); ctx.stroke(); });
+    ctx.clearRect(0, 0, w, h); ctx.save(); ctx.setLineDash([6, 6]); ctx.strokeStyle = '#E5E7EB'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(16, h - 28); ctx.lineTo(w - 16, h - 28); ctx.stroke(); ctx.restore();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#14142B';
+    strokes.concat(live ? [live] : []).forEach(function (s) { _sigRuns(s).forEach(function (r) { ctx.lineWidth = r.w; ctx.beginPath(); r.pts.forEach(function (p, i) { if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y); }); if (r.pts.length === 1) ctx.lineTo(r.pts[0].x + 0.1, r.pts[0].y); ctx.stroke(); }); });
   }
-  function pt(e) { var r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * (w / r.width), y: (e.clientY - r.top) * (h / r.height) }; }
+  function pt(e) {
+    var r = cv.getBoundingClientRect(), now = { x: Math.round((e.clientX - r.left) * (w / r.width) * 10) / 10, y: Math.round((e.clientY - r.top) * (h / r.height) * 10) / 10, t: e.timeStamp || performance.now() };
+    var prev = live ? live[live.length - 1] : null;
+    now.w = _sigPenWidth(prev, now, e.pointerType, e.pressure);
+    return now;
+  }
   cv.addEventListener('pointerdown', function (e) { e.preventDefault(); cv.setPointerCapture(e.pointerId); live = [pt(e)]; redraw(); });
   cv.addEventListener('pointermove', function (e) { if (!live) return; e.preventDefault(); live.push(pt(e)); redraw(); });
-  function up(e) { if (!live) return; strokes.push(live); live = null; redraw(); }
+  function up(e) { if (!live) return; strokes.push(live.map(function (p) { return { x: p.x, y: p.y, w: p.w }; })); live = null; redraw(); }
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('pointerleave', up);
   document.getElementById('sig-pad-undo').onclick = function () { strokes.pop(); redraw(); };
   document.getElementById('sig-pad-clear').onclick = function () { strokes = []; redraw(); };
@@ -3056,7 +3083,45 @@ function openSignaturePad(eid) {
       if (box) box.innerHTML = '<img src="' + API + '/users/' + encodeURIComponent(eid) + '/signature?v=' + Date.now() + '" style="max-width:100%;max-height:100%" alt="signature">';
       if (typeof showToast === 'function') showToast('Signature saved', 'success');
       ov.remove();
+      if (typeof onDone === 'function') onDone();
     } catch (e) { alert('Could not save the signature: ' + e.message); this.disabled = false; this.textContent = 'Save signature'; }
   };
   redraw();
+}
+
+// pt.346 — Employee Management: likely PO signers (procurement team, Operations Head, MD, Category Heads / validators / PO owners,
+// anyone who raised a PO) who still have NO signature on file — with Draw / Upload on their behalf (007 · HR · admins · procurement).
+async function _loadSignatureGaps() {
+  const slot = document.getElementById('emp-signature-slot');
+  if (!slot) return;
+  try {
+    const r = await fetch(API + '/procurement/signatures/board?_t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) { slot.innerHTML = ''; return; }
+    const d = await r.json();
+    const gaps = d.staff_without_signature || [];
+    const pending = d.pending || [];
+    if (!Array.isArray(d.staff_without_signature)) { slot.innerHTML = ''; return; }
+    const open = !!window._sigGapsOpen;
+    let h = '<div class="card" data-testid="emp-signature-panel" style="border:1px solid ' + (gaps.length ? '#DDD6FE' : '#A7F3D0') + ';background:' + (gaps.length ? '#F5F3FF' : '#ECFDF5') + ';margin-bottom:12px;padding:10px 14px">';
+    h += '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">';
+    h += '<button data-testid="emp-signature-toggle" onclick="window._sigGapsOpen=!window._sigGapsOpen;_loadSignatureGaps()" style="background:none;border:none;cursor:pointer;color:' + (gaps.length ? '#5B21B6' : '#065F46') + ';font-weight:700;font-size:13px;padding:0;display:flex;align-items:center;gap:8px"><i class="fas fa-pen-nib"></i>PO signatures — ' + (gaps.length ? gaps.length + ' likely signer' + (gaps.length === 1 ? '' : 's') + ' with no signature on file' : 'every likely signer has a signature on file') + (pending.length ? ' · ' + pending.length + ' PO' + (pending.length === 1 ? '' : 's') + ' waiting' : '') + '<i class="fas fa-chevron-' + (open ? 'up' : 'down') + '" style="font-size:11px"></i></button>';
+    h += '<span style="font-size:12px;color:#6B7280;flex:1">Signatures print in the Prepared / Checked / Approved boxes of every PO PDF; a PO cannot be issued while a box is blank. You may draw or upload on a signer\'s behalf — it is recorded in the PO history.</span>';
+    h += '</div>';
+    if (open && gaps.length) {
+      h += '<table style="width:100%;margin-top:10px;font-size:12px;background:#fff;border-radius:6px"><tr><th style="text-align:left">Signer</th><th style="text-align:left">Signs as</th><th></th></tr>';
+      gaps.forEach(function (g) {
+        const nm = _empEsc(g.name).replace(/'/g, '');
+        h += '<tr data-testid="emp-signature-gap-' + _empEsc(g.employee_id) + '"><td><b>' + _empEsc(g.name) + '</b> <span style="color:#6B7280">(' + _empEsc(g.employee_id) + ')</span>' + (g.designation ? '<div style="color:#6B7280;font-size:11px">' + _empEsc(g.designation) + (g.department ? ' · ' + _empEsc(g.department) : '') + '</div>' : '') + '</td>';
+        h += '<td style="color:#4C1D95">' + (g.roles || []).map(_empEsc).join(' · ') + '</td>';
+        h += '<td style="white-space:nowrap;text-align:right"><button class="btn" data-testid="emp-signature-draw-' + _empEsc(g.employee_id) + '" onclick="openSignaturePad(\'' + _empEsc(g.employee_id) + '\', _loadSignatureGaps, \'' + nm + '\')" style="background:#7C3AED;color:#fff;padding:4px 10px;font-size:11px;border-radius:14px"><i class="fas fa-pen-nib" style="margin-right:4px"></i>Draw</button> ';
+        h += '<label class="btn" data-testid="emp-signature-upload-' + _empEsc(g.employee_id) + '" style="background:#fff;color:#5B21B6;border:1px solid #DDD6FE;padding:4px 10px;font-size:11px;border-radius:14px;cursor:pointer"><i class="fas fa-upload" style="margin-right:4px"></i>Upload<input type="file" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="uploadEmployeeSignature(this, \'' + _empEsc(g.employee_id) + '\', _loadSignatureGaps)"></label></td></tr>';
+      });
+      h += '</table>';
+    }
+    if (open && pending.length) {
+      h += '<div style="margin-top:10px;font-size:12px;color:#4C1D95"><b>POs waiting on signatures:</b> ' + pending.map(function (p) { return '<a href="#" onclick="navigateProcurement(\'/purchase-orders/' + _empEsc(p.po_id) + '\');return false" style="color:#5B21B6;font-weight:700">' + _empEsc(p.number) + '</a> (' + (p.missing || []).map(function (m) { return _empEsc(m.name || 'not mapped'); }).join(', ') + ')'; }).join(' · ') + '</div>';
+    }
+    h += '</div>';
+    slot.innerHTML = h;
+  } catch (e) { slot.innerHTML = ''; }
 }

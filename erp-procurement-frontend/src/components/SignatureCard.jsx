@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { PenLine, ImageUp, Trash2 } from 'lucide-react';
-import { post, upload, blobUrl } from '../api';
+import { post, uploadForm, blobUrl } from '../api';
 import { useToast } from '../ui';
 import { SignaturePad } from './SignaturePad';
 
 /* pt.345 — the handwritten signature printed in this person's box on PO PDFs: preview + draw / upload / remove */
-export function SignatureCard({ employeeId, canEdit = true, onChanged }) {
+export function SignatureCard({ employeeId, canEdit = true, onChanged, poId }) {
   const toast = useToast();
   const [src, setSrc] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -23,7 +23,7 @@ export function SignatureCard({ employeeId, canEdit = true, onChanged }) {
   const saved = async (msg) => { toast(msg, 'success'); await load(); if (onChanged) await onChanged(); };
   const saveDrawn = async (strokes, width, height) => {
     setBusy(true);
-    try { await post(`/api/users/${encodeURIComponent(employeeId)}/signature/draw`, { strokes, width, height }); setPad(false); await saved('Signature saved — it prints in your box on purchase orders from now on'); }
+    try { await post(`/api/users/${encodeURIComponent(employeeId)}/signature/draw`, { strokes, width, height, po_id: poId || undefined }); setPad(false); await saved('Signature saved — it prints in your box on purchase orders from now on'); }
     catch (e) { toast(e.detail || 'Could not save the signature', 'error'); }
     finally { setBusy(false); }
   };
@@ -32,7 +32,7 @@ export function SignatureCard({ employeeId, canEdit = true, onChanged }) {
     if (!f) return;
     if (f.size > 2 * 1024 * 1024) { toast('Image too large (max 2 MB)', 'error'); return; }
     setBusy(true);
-    try { await upload(`/api/users/${encodeURIComponent(employeeId)}/signature`, f); await saved('Signature uploaded — the white background was made transparent'); }
+    try { await uploadForm(`/api/users/${encodeURIComponent(employeeId)}/signature`, { po_id: poId || '' }, f); await saved('Signature uploaded — the white background was made transparent'); }
     catch (er) { toast(er.detail || 'Upload failed — try a PNG or JPG', 'error'); }
     finally { setBusy(false); }
   };
