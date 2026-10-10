@@ -406,8 +406,14 @@ _ST_SETTINGS_ADMIN_ROLES = {"superadmin", "coo", "chairman", "md", "hr"}
 
 
 async def _get_turn_settings() -> dict:
+    global _CUSTOM_PTYPES
     doc = await db.app_settings.find_one({"_id": _ST_SETTINGS_KEY}) or {}
+    # pt.347 — admin-defined product types must be known before the per-type targets below are validated
+    _CUSTOM_PTYPES = _clean_custom_ptypes(doc.get("custom_product_types"))
     out = dict(_ST_SETTINGS_DEFAULTS)
+    out["custom_product_types"] = [{"code": c, "label": l, "keywords": list(k)} for c, l, k in _CUSTOM_PTYPES]
+    out["product_types"] = _product_types_payload()
+    out["fixed_karats"] = {k: list(v) for k, v in _FIXED_KARATS.items()}
     for k in list(out.keys()):
         try:
             v = float(doc.get(k))
@@ -516,7 +522,7 @@ async def _get_turn_settings() -> dict:
                 keep_t = {}
                 for pt, val in types.items():
                     pc = str(pt).strip().upper()
-                    if pc not in _PTYPE_CODES:
+                    if pc not in _ptype_codes():
                         continue
                     try:
                         fv = float(val)
@@ -547,7 +553,7 @@ async def _get_turn_settings() -> dict:
                 keep_types: Dict[str, dict] = {}
                 for pt, karats in types.items():
                     pc = str(pt).strip().upper()
-                    if pc not in _PTYPE_CODES or not isinstance(karats, dict):
+                    if pc not in _ptype_codes() or not isinstance(karats, dict):
                         continue
                     keep_k = {}
                     for kar, val in karats.items():
@@ -1333,11 +1339,28 @@ async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict
       { "branch_targets": {"KARAMA": {"GJW": 1.5, ...}, ...},
         "diff_amber_pct": 10, "diff_thresholds": {"GJW": 12, ...} }
     A 0/blank target clears that store+category (falls back to global colours)."""
+    global _CUSTOM_PTYPES
     from datetime import datetime, timezone
     u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
     if not u or (u.get("role") or "").lower() not in _ST_SETTINGS_ADMIN_ROLES:
         raise HTTPException(status_code=403, detail="Only admins can change turn targets.")
     upd: Dict = {}
+    await _get_turn_settings()   # pt.347 — hydrates the admin-defined product types before any per-type validation
+    # pt.347 — admin-defined product types (name + name keywords), validated before the per-type targets below
+    if "custom_product_types" in payload:
+        raw_pt = payload.get("custom_product_types") or []
+        if not isinstance(raw_pt, list):
+            raise HTTPException(status_code=400, detail="custom_product_types must be a list.")
+        if len(raw_pt) > 20:
+            raise HTTPException(status_code=400, detail="Up to 20 custom product types.")
+        cleaned_pt = _clean_custom_ptypes(raw_pt)
+        kept = {c[1] for c in cleaned_pt}
+        for it in raw_pt:
+            lbl = str((it or {}).get("label") or "").strip()[:30] if isinstance(it, dict) else ""
+            if lbl and lbl not in kept:
+                raise HTTPException(status_code=400, detail=f"Product type “{lbl}”: give it a name of 2+ letters (not a built-in type) and at least one keyword of 2+ letters found in the product names.")
+        _CUSTOM_PTYPES = cleaned_pt
+        upd["custom_product_types"] = [{"code": c, "label": l, "keywords": list(k)} for c, l, k in cleaned_pt]
     if "branch_targets" in payload:
         raw = payload.get("branch_targets") or {}
         if not isinstance(raw, dict):
@@ -1392,6 +1415,7 @@ async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict
             if keep:
                 clean_bp[nb] = keep
         upd["branch_proposal"] = clean_bp
+    if "branch_type_targets" in payload:   # pt.347 — no longer nested under branch_proposal
         raw = payload.get("branch_type_targets") or {}
         if not isinstance(raw, dict):
             raise HTTPException(status_code=400, detail="branch_type_targets must be an object.")
@@ -1408,7 +1432,7 @@ async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict
                 keep_t = {}
                 for pt, val in types.items():
                     pc = str(pt).strip().upper()
-                    if pc not in _PTYPE_CODES or val in (None, ""):
+                    if pc not in _ptype_codes() or val in (None, ""):
                         continue
                     try:
                         fv = float(val)
@@ -1439,7 +1463,7 @@ async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict
                 bk_types: Dict[str, dict] = {}
                 for pt, karats in types.items():
                     pc = str(pt).strip().upper()
-                    if pc not in _PTYPE_CODES or not isinstance(karats, dict):
+                    if pc not in _ptype_codes() or not isinstance(karats, dict):
                         continue
                     bk_k = {}
                     for kar, val in karats.items():
@@ -2561,8 +2585,17 @@ def _infer_stock_code(product_name: Optional[str]) -> str:
 # catch-all: names that match nothing simply don't roll into any type bucket.
 _PRODUCT_TYPES = [
     ("COINBAR", "Coin / Bar", ("COIN", "BAR", "BISCUIT", "INGOT", "BULLION", "TOLA")),
+    ("CHAINPENDANT", "Chain Pendant", ("CHAIN PENDANT", "PENDANT CHAIN", "CHAIN WITH PENDANT", "PENDANT WITH CHAIN", "CHAIN & PENDANT", "CHAIN AND PENDANT")),
+    ("NOSEPIN", "Nosepin", ("NOSEPIN", "NOSE PIN", "NOSE RING", "NOSERING", "NATH", "MUKKUTHI")),
+    ("CHUTTY", "Chutty / Tikka", ("CHUTTY", "CHUTTI", "NETHICHUTTI", "TIKKA", "TIKA", "MAANG TIKKA")),
+    ("ARMLET", "Armlet", ("ARMLET", "VANKI", "BAJUBAND", "ARM BAND")),
+    ("MATTY", "Matty", ("MATTY", "MATTI", "MATTAL", "MATAL", "EAR CHAIN")),
+    # pt.347 — EARRING must come before RING ("EARRING" contains "RING"; earrings used to be counted as rings)
+    ("EARRING", "Earring", ("EARRING", "EAR RING", "EAR-RING", "EARING", "JHUMKA", "JHUMKI", "TOPS", "STUD", "HUGGIE", "BALI")),
     ("RING", "Ring", ("RING",)),
-    ("EARRING", "Earring", ("EARRING", "EAR RING", "EAR-RING", "JHUMKA", "JHUMKI", "TOPS", "STUD", "HUGGIE")),
+    ("MOGAPPU", "Mogappu", ("MOGAPPU", "MUGAPPU", "MOHAPPU")),
+    ("BLACKBEADS", "Black Beads", ("BLACK BEAD", "BLACKBEAD", "BLACK BEED", "BLACKBEED", "KARIMANI", "KARUGAMANI", "NALLAPUSALU")),
+    ("ANKLET", "Anklet", ("ANKLET", "PAYAL", "KOLUSU", "PAJEB", "PADASARAM")),
     ("PENDANT", "Pendant", ("PENDANT", "LOCKET")),
     ("NECKLACE", "Necklace", ("NECKLACE", "NECKLES", "NECKLES", "HARAM", "HARAAM", "MALA", "MANGALSUTRA", "MANGATSUTRA")),
     ("BRACELET", "Bracelet", ("BRACELET",)),
@@ -2570,25 +2603,114 @@ _PRODUCT_TYPES = [
     ("CHAIN", "Chain", ("CHAIN",)),
     ("SET", "Set", ("SET",)),
 ]
-_PTYPE_CODES = [t[0] for t in _PRODUCT_TYPES]
-_PTYPE_LABELS = {t[0]: t[1] for t in _PRODUCT_TYPES}
-_PTYPE_ORDER = {t[0]: i for i, t in enumerate(_PRODUCT_TYPES)}
+_OTHER_PTYPE = "OTHER"   # pt.347 — catch-all so unclassified names still roll into a visible "Other" row
+_BUILTIN_PTYPE_CODES = {t[0] for t in _PRODUCT_TYPES} | {_OTHER_PTYPE}
+_CUSTOM_PTYPES: list = []   # pt.347 — admin-defined [(code, label, keywords)] from Turn Goals → Product types
+# pt.347 — fixed karat boxes per category (user rule): jewellery 22K/18K/14K only · coins & bars 24K/22K only.
+# Platinum has no karat (PT950) so it stays data-driven.
+_FIXED_KARATS = {"GJW": ("22K", "18K", "14K"), "DJW": ("22K", "18K", "14K"), "PRJW": ("22K", "18K", "14K"), "UDJW": ("22K", "18K", "14K"), "GCGB": ("24K", "22K")}
+
+
+def _ptype_code_for(label: str) -> str:
+    return "C_" + _re.sub(r"[^A-Z0-9]+", "_", (label or "").upper()).strip("_")[:24]
+
+
+def _clean_custom_ptypes(raw) -> list:
+    """[{label, keywords[]}] → [(code, label, keywords)] — 2–30 char label, 1–12 keywords of 2–30 chars, ≤ 20 types."""
+    out, seen = [], set()
+    if not isinstance(raw, list):
+        return out
+    for it in raw[:20]:
+        if not isinstance(it, dict):
+            continue
+        label = str(it.get("label") or "").strip()[:30]
+        kws = it.get("keywords") or []
+        if isinstance(kws, str):
+            kws = kws.split(",")
+        kws = tuple(dict.fromkeys(k.strip().upper() for k in kws if isinstance(k, str) and 2 <= len(k.strip()) <= 30))[:12]
+        code = _ptype_code_for(label)
+        if len(label) < 2 or not kws or code == "C_" or code in seen or code in _BUILTIN_PTYPE_CODES:
+            continue
+        seen.add(code)
+        out.append((code, label, kws))
+    return out
+
+
+def _all_ptypes() -> list:
+    """Custom types first (their keywords win), then the built-ins."""
+    return list(_CUSTOM_PTYPES) + _PRODUCT_TYPES
+
+
+def _ptype_codes() -> set:
+    return {t[0] for t in _all_ptypes()} | {_OTHER_PTYPE}
+
+
+_PTYPE_DISPLAY = ["CHAIN", "BANGLE", "RING", "EARRING", "PENDANT", "NECKLACE", "BRACELET", "SET", "CHAINPENDANT", "ANKLET", "MOGAPPU", "BLACKBEADS", "NOSEPIN", "CHUTTY", "ARMLET", "MATTY", "COINBAR"]
+
+
+def _ptype_order(code: str) -> int:
+    """Display order: the familiar types first, then the extra built-ins, then admin-defined types, Other last."""
+    if code in _PTYPE_DISPLAY:
+        return _PTYPE_DISPLAY.index(code)
+    if code == _OTHER_PTYPE:
+        return 9999
+    for i, t in enumerate(_CUSTOM_PTYPES):
+        if t[0] == code:
+            return 100 + i
+    return 999
+
+
+def _fixed_types_for(code: str) -> list:
+    """pt.347 — product types always listed under a category (stock or not): coins → Coin / Bar; jewellery → every other type."""
+    if (code or "").upper() in ("GCGB", "SCSB"):
+        return ["COINBAR"]
+    return [t[0] for t in _all_ptypes() if t[0] != "COINBAR"]
+
+
+def _gap_pct(turn, target):
+    """pt.347 — how far a turn sits from its target, in % (negative = trailing)."""
+    if turn is None or target is None or target <= 0:
+        return None
+    return round((turn - target) / target * 100)
+
+
+def _product_types_payload() -> list:
+    rows = [{"code": c, "label": l, "keywords": list(k), "builtin": c in _BUILTIN_PTYPE_CODES} for c, l, k in _all_ptypes()]
+    rows.append({"code": _OTHER_PTYPE, "label": "Other", "keywords": [], "builtin": True})
+    rows.sort(key=lambda r: _ptype_order(r["code"]))
+    return rows
+
+
+_PT_PATTERN_CACHE: dict = {}
+
+
+def _ptype_patterns() -> list:
+    """[(code, compiled regex)] — keywords match whole words only (pt.347: 'KARA' no longer matches '22 KARAT', 'STUD' not 'STUDDED')."""
+    key = tuple((c, k) for c, _l, k in _all_ptypes())
+    pats = _PT_PATTERN_CACHE.get(key)
+    if pats is None:
+        pats = [(c, _re.compile(r"(?<![A-Z0-9])(?:" + "|".join(_re.escape(x) for x in k) + r")S?(?![A-Z0-9])")) for c, _l, k in _all_ptypes() if k]
+        _PT_PATTERN_CACHE.clear()
+        _PT_PATTERN_CACHE[key] = pats
+    return pats
 
 
 def _product_type(name: Optional[str]) -> Optional[str]:
-    """Map a product name → a product-type code (or None if it matches none)."""
+    """Map a product name → a product-type code ('OTHER' when it matches no keyword; None for a blank name)."""
     n = (name or "").upper()
     if not n:
         return None
-    for code, _label, kws in _PRODUCT_TYPES:
-        for kw in kws:
-            if kw in n:
-                return code
-    return None
+    for code, rx in _ptype_patterns():
+        if rx.search(n):
+            return code
+    return _OTHER_PTYPE
 
 
 def _ptype_label(code: str) -> str:
-    return _PTYPE_LABELS.get(code, code)
+    for c, label, _k in _all_ptypes():
+        if c == code:
+            return label
+    return "Other" if code == _OTHER_PTYPE else code
 
 
 
@@ -3815,7 +3937,7 @@ async def stock_turn_value_report(
         # back-compat (pt.169/170)
         avg_minus_proposal = (round(avg_wt - proposal_wt, 3) if (basis != "value" and proposal_wt > 0) else None)
         types_out = []
-        t_codes = set()
+        t_codes = set(_fixed_types_for(code))   # pt.347 — every type is listed, stock or not
         for (bb, cc, tt) in set(sales_by_type) | set(snaps_by_type):
             if bb == b and cc == code:
                 t_codes.add(tt)
@@ -3834,7 +3956,7 @@ async def stock_turn_value_report(
             t_target = _branch_type_target(b, code, tt, settings)
             t_health = _band_for_target(t_turn, t_target) if t_target is not None else _turn_health(t_turn, basis, settings)
             # pt.227 — karat drill-down under each product type (data-driven).
-            k_codes = set()
+            k_codes = set(_FIXED_KARATS.get(code, ()))   # pt.347 — 22K/18K/14K (coins 24K/22K) always listed
             for (bb2, cc2, tt2, kk2) in set(sales_by_type_karat) | set(snaps_by_type_karat):
                 if bb2 == b and cc2 == code and tt2 == tt:
                     k_codes.add(kk2)
@@ -3868,7 +3990,8 @@ async def stock_turn_value_report(
                     "sale_metric": k_sale, "avg_stock": k_avg, "turn": k_turn, "health": k_health,
                     "target": k_target,
                     "target_hit": (None if (k_turn is None or k_target is None) else bool(k_turn >= k_target)),
-                    "snapshot_days": k_days, "has_stock": k_days > 0,
+                    "gap_pct": _gap_pct(k_turn, k_target),
+                    "snapshot_days": k_days, "has_stock": k_days > 0, "has_sales": k_sale > 0,
                 })
             k_rows.sort(key=lambda x: _karat_sort_key(x["karat"]))
             types_out.append({
@@ -3877,10 +4000,11 @@ async def stock_turn_value_report(
                 "sale_metric": t_sale, "avg_stock": t_avg, "turn": t_turn, "health": t_health,
                 "target": t_target,
                 "target_hit": (None if (t_turn is None or t_target is None) else bool(t_turn >= t_target)),
-                "snapshot_days": t_days, "has_stock": t_days > 0,
+                "gap_pct": _gap_pct(t_turn, t_target),
+                "snapshot_days": t_days, "has_stock": t_days > 0, "has_sales": t_sale > 0,
                 "karats": k_rows,
             })
-        types_out.sort(key=lambda x: _PTYPE_ORDER.get(x["type"], 99))
+        types_out.sort(key=lambda x: _ptype_order(x["type"]))
         # pt.185 — Proposal-vs-Actual sparkline: daily closing stock across the
         # month (value for studded, weight for gold) for a small trend line vs the
         # flat proposal reference. Small payload (≤ one point per uploaded day).
@@ -3907,6 +4031,7 @@ async def stock_turn_value_report(
             "overstock": overstock, "overstock_wt": overstock_wt,
             "overstock_val": overstock_val, "overstock_pct": over_pct,
             "target": _target, "target_hit": (None if (turn is None or _target is None) else bool(turn >= _target)),
+            "gap_pct": _gap_pct(turn, _target),
             "prev_turn": prev_turn, "prev_label": prev_label,
             "prev_avg": (round(pm_avg, 2 if basis == "value" else 3) if pm_avg else None),
             "slipping": bool(turn is not None and prev_turn is not None and turn < prev_turn),
@@ -3965,6 +4090,8 @@ async def stock_turn_value_report(
         "target_misses": target_misses,
         "target_miss_count": len(target_misses),
         "settings": settings,
+        "product_types": _product_types_payload(),
+        "fixed_karats": {k: list(v) for k, v in _FIXED_KARATS.items()},
         "branches": branches_out,
     }
     _ST_VALUE_CACHE[_vck] = (_st_time.time(), _payload)
@@ -4018,7 +4145,8 @@ async def stock_turn_type_trend(
         raise HTTPException(status_code=403, detail="Branch outside your scope.")
     code = (code or "").upper()
     ptype = (type or "").upper()
-    if code not in DAILY_STOCK_CODES or ptype not in _PTYPE_CODES:
+    await _get_turn_settings()   # pt.347 — hydrate admin-defined product types
+    if code not in DAILY_STOCK_CODES or ptype not in _ptype_codes():
         raise HTTPException(status_code=400, detail="Unknown category or product type.")
     today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
     to_date = to_date or today.isoformat()
@@ -5449,6 +5577,8 @@ async def export_value_report(
                 if karat_detail:
                     for tp in c.get("types", []):
                         for k in (tp.get("karats") or []):
+                            if not (k.get("has_stock") or k.get("has_sales") or k.get("target") is not None):
+                                continue   # pt.347 — placeholder karat rows stay out of the PDF
                             kr = len(table_rows)
                             tgt = "" if k.get("target") is None else f"tgt {k['target']:.2f}\u00D7 {'hit' if k.get('target_hit') else 'miss'}"
                             table_rows.append(["", f"    \u21B3 {tp.get('label')} \u00B7 {k.get('karat')}",
@@ -5512,6 +5642,8 @@ async def export_value_report(
             if karat_detail:
                 for tp in c.get("types", []):
                     for k in (tp.get("karats") or []):
+                        if not (k.get("has_stock") or k.get("has_sales") or k.get("target") is not None):
+                            continue   # pt.347 — placeholder karat rows stay out of the Excel
                         tgt = "" if k.get("target") is None else f"tgt {k['target']:.2f}\u00D7 {'hit' if k.get('target_hit') else 'miss'}"
                         ws.append(["", f"    \u21B3 {tp.get('label')} \u00B7 {k.get('karat')}",
                                    _sale_str(k), "", "", _stock_str(k, "avg_stock"), tgt,

@@ -199,6 +199,23 @@ const _STV_VAL_CATS = [['DJW', 'Diamond'], ['PRJW', 'Precious'], ['UDJW', 'Uncut
 function _stPropUnit(code) { return code === 'DJW' ? 'ct' : 'g'; }
 // pt.162 — product types for the per-store×category×type targets editor.
 const _STV_PTYPES = [['CHAIN', 'Chain'], ['BANGLE', 'Bangle'], ['RING', 'Ring'], ['EARRING', 'Earring'], ['PENDANT', 'Pendant'], ['NECKLACE', 'Necklace'], ['BRACELET', 'Bracelet'], ['SET', 'Set'], ['COINBAR', 'Coin / Bar']];
+// pt.347 — product types come from the backend (built-ins + admin-defined); fixed karat boxes per category.
+const _STV_FIXED_KARATS_FALLBACK = { GJW: ['22K', '18K', '14K'], DJW: ['22K', '18K', '14K'], PRJW: ['22K', '18K', '14K'], UDJW: ['22K', '18K', '14K'], GCGB: ['24K', '22K'] };
+let _stPtypeDraft = null;   // [{label, keywords[]}] custom types being edited in the Turn Goals window
+function _stProductTypes() {
+  const src = (_stv_data && _stv_data.product_types) || (_st_settings && _st_settings.product_types) || null;
+  if (src && src.length) return src.map(function (t) { return { code: t.code, label: t.label, builtin: !!t.builtin, keywords: t.keywords || [] }; });
+  return _STV_PTYPES.map(function (p) { return { code: p[0], label: p[1], builtin: true, keywords: [] }; });
+}
+function _stPtypesForCategory(code) {
+  const all = _stProductTypes();
+  if (code === 'GCGB' || code === 'SCSB') return all.filter(function (t) { return t.code === 'COINBAR' || t.code === 'OTHER'; });
+  return all.filter(function (t) { return t.code !== 'COINBAR'; });
+}
+function _stFixedKarats(code) {
+  const fk = (_stv_data && _stv_data.fixed_karats) || (_st_settings && _st_settings.fixed_karats) || _STV_FIXED_KARATS_FALLBACK;
+  return (fk && fk[code]) ? fk[code].slice() : [];
+}
 let _stTypeDraft = {};         // pt.162 — draft {BRANCH:{CODE:{TYPE:val}}} in the dialog
 let _stTypeKaratDraft = {};    // pt.227 — draft {BRANCH:{CODE:{TYPE:{KARAT:val}}}} in the dialog
 function _stAllBranches() {
@@ -269,7 +286,7 @@ async function renderStockTurn(c) {
         <button onclick="_st_compare=!_st_compare;_st_alerts=false;_stRender()" data-testid="st-compare-toggle" id="st-compare-toggle" style="padding:8px 14px;border:1px solid #99F6E4;border-radius:6px;background:#CCFBF1;color:#0D9488;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-code-compare" style="margin-right:5px"></i>Compare</button>
         <button onclick="_stvToggle()" data-testid="stv-toggle" id="stv-toggle" style="padding:8px 14px;border:1px solid #C7D2FE;border-radius:6px;background:${_st_valueMode ? '#4338CA' : '#EEF2FF'};color:${_st_valueMode ? '#fff' : '#4338CA'};font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-coins" style="margin-right:5px"></i>Value Turn</button>
         <button onclick="_stTrendToggle()" data-testid="st-trend-toggle" id="st-trend-toggle" style="padding:8px 14px;border:1px solid #E9D5FF;border-radius:6px;background:${_st_trend ? '#7E22CE' : '#FaF5FF'};color:${_st_trend ? '#fff' : '#7E22CE'};font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-arrow-trend-up" style="margin-right:5px"></i>Trends</button>
-        ${_stIsGoalAdmin() ? `<button onclick="_stOpenGoals()" data-testid="st-goals-btn" style="padding:8px 14px;border:1px solid #C7D2FE;border-radius:6px;background:#E0E7FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-sliders" style="margin-right:5px"></i>Turn Goals</button>` : ''}
+        ${_stIsGoalAdmin() ? `<button onclick="_stOpenGoals()" data-testid="st-goals-btn" title="One window for every goal: global turn goals, health colours, per-store targets, product-type & karat targets, proposed stock" style="padding:8px 14px;border:1px solid #C7D2FE;border-radius:6px;background:#E0E7FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-bullseye" style="margin-right:5px"></i>Turn Goals &amp; Targets</button>` : ''}
         <input type="file" id="st-file" accept=".xlsx" style="display:none" onchange="_stUpload(this)">
       </div>
 
@@ -484,6 +501,17 @@ const _STV_HEALTH = {
   red: { bg: '#FEE2E2', fg: '#B91C1C', label: 'Slow' },
 };
 function _stvHealth(h) { return _STV_HEALTH[h] || { bg: '#F1F5F9', fg: '#64748B', label: '' }; }
+// pt.347 — "vs Target" note under a turn pill: target value + how far we trail (−%) or lead (+%).
+function _stvTargetNote(row, testId, annF, annSuffix, fs) {
+  if (row.target === null || row.target === undefined) return '';
+  const tgt = Number(row.target * (annF || 1)).toFixed(2) + (annSuffix || '×');
+  const noTurn = (row.turn === null || row.turn === undefined);
+  const gap = (row.gap_pct === null || row.gap_pct === undefined) ? null : Number(row.gap_pct);
+  const trailing = !noTurn && gap !== null && gap < 0;
+  const col = noTurn ? '#94A3B8' : (trailing ? '#B91C1C' : '#15803D');
+  const gapTxt = noTurn ? ' · no turn yet' : (gap === null ? '' : ' · ' + (gap > 0 ? '+' : (gap < 0 ? '−' : '')) + Math.abs(gap) + '%' + (trailing ? ' trailing' : ' <i class="fas fa-check"></i>'));
+  return '<div data-testid="' + testId + '" data-gap="' + (gap === null ? '' : gap) + '" style="font-size:' + (fs || 10) + 'px;margin-top:3px;font-weight:800;color:' + col + '" title="Target ' + tgt + (noTurn ? ' — no stock / sales yet to measure against' : (trailing ? ' — turning ' + Math.abs(gap) + '% below target' : ' — at or above target')) + '"><i class="fas fa-bullseye" style="margin-right:3px"></i>Target ' + tgt + gapTxt + '</div>';
+}
 function _stvExport(fmt) {
   const kd = document.getElementById('stv-karat-detail');
   const p = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to, format: fmt, karat_detail: (kd && !kd.checked) ? 'false' : 'true' });
@@ -529,7 +557,7 @@ function _stvRender() {
     html += `<div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-bottom:10px" data-testid="stv-export-bar">
       <span style="font-size:11px;color:#64748B;margin-right:auto">🟢 Healthy · 🟡 Watch · 🔴 Slow (cutoffs: value ≥${(d.health_thresholds&&d.health_thresholds.value.green)||'—'}× / weight ≥${(d.health_thresholds&&d.health_thresholds.weight.green)||'—'}×)</span>
       <button onclick="_st_annualised=!_st_annualised;_stvRender()" data-testid="stv-annualise-toggle" id="stv-annualise-toggle" title="Project the turn to a full-year equivalent: (sold ÷ days in range) × 365 ÷ average stock. Lets you compare periods of different lengths." style="padding:7px 14px;border:1px solid #C7D2FE;border-radius:6px;background:${_st_annualised ? '#4338CA' : '#EEF2FF'};color:${_st_annualised ? '#fff' : '#4338CA'};font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-calendar-day" style="margin-right:5px"></i>Annualised /yr ${_st_annualised ? 'ON' : 'OFF'}</button>
-      ${_stIsGoalAdmin() ? `<button onclick="_stOpenGoals()" data-testid="stv-goals-btn" title="Set per-store turn targets, health colours and the preview-diff threshold" style="padding:7px 14px;border:1px solid #C7D2FE;border-radius:6px;background:#E0E7FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-bullseye" style="margin-right:5px"></i>Targets</button>` : ''}
+      ${_stIsGoalAdmin() ? `<button onclick="_stOpenGoals('types')" data-testid="stv-goals-btn" title="Same window as the top button — opens straight at the per-store product-type & karat targets" style="padding:7px 14px;border:1px solid #C7D2FE;border-radius:6px;background:#E0E7FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-bullseye" style="margin-right:5px"></i>Turn Goals &amp; Targets</button>` : ''}
       <button onclick="_stvExport('xlsx')" data-testid="stv-export-xlsx" style="padding:7px 14px;border:1px solid #16A34A;border-radius:6px;background:#F0FDF4;color:#15803D;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:5px"></i>Export Excel</button>
       <label data-testid="stv-karat-detail-label" title="Include an indented 18K / 22K / 14K row under each product type so buyers can review purity offline" style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:#475569;cursor:pointer;border:1px solid #E2E8F0;border-radius:6px;padding:6px 10px;background:#fff"><input type="checkbox" id="stv-karat-detail" data-testid="stv-karat-detail" checked style="cursor:pointer">Karat detail</label>
       <button onclick="_stvExport('pdf')" data-testid="stv-export-pdf" style="padding:7px 14px;border:1px solid #DC2626;border-radius:6px;background:#FEF2F2;color:#B91C1C;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-pdf" style="margin-right:5px"></i>Export PDF</button>
@@ -567,10 +595,7 @@ function _stvRender() {
       const turn = (cat.turn === null || cat.turn === undefined)
         ? '<span style="color:#9CA3AF" title="No stock uploaded for this category in the range">—</span>'
         : (() => { const h = _stvHealth(cat.health); return '<span data-health="' + (cat.health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:3px 10px">' + Number(cat.turn * annF).toFixed(2) + annSuffix + '</span>'; })();
-      const hasTgt = (cat.target !== null && cat.target !== undefined);
-      const targetNote = hasTgt
-        ? '<div data-testid="stv-target-' + b.branch + '-' + cat.code + '" style="font-size:10px;margin-top:3px;font-weight:800;color:' + (cat.target_hit ? '#15803D' : '#B45309') + '" title="This store target for ' + cat.category + '"><i class="fas fa-bullseye" style="margin-right:3px"></i>Target ' + Number(cat.target * annF).toFixed(2) + annSuffix + ' ' + (cat.target_hit ? '<i class="fas fa-check"></i>' : '<i class="fas fa-xmark"></i>') + '</div>'
-        : '';
+      const targetNote = _stvTargetNote(cat, 'stv-target-' + b.branch + '-' + cat.code, annF, annSuffix, 10);
       let prevNote = '';
       if (cat.prev_turn !== null && cat.prev_turn !== undefined) {
         const ct = (cat.turn === null || cat.turn === undefined) ? null : cat.turn;
@@ -625,19 +650,18 @@ function _stvToggleTypeKarats(branch, code, type) {
   _stv_type_expanded[k] = !_stv_type_expanded[k];
   _stvRender();
 }
-function _stvKaratRow(branch, cat, k, annF, annSuffix) {
+function _stvKaratRow(branch, cat, k, annF, annSuffix, type) {
   const isVal = cat.basis === 'value';
   const sale = isVal ? _stvAED(k.sale_metric) : _stvFmtWt(k.sale_metric);
   const avg = isVal ? _stvAED(k.avg_stock) : _stvFmtWt(k.avg_stock);
   const turn = (k.turn === null || k.turn === undefined)
     ? '<span style="color:#9CA3AF">—</span>'
     : (function () { const h = _stvHealth(k.health); return '<span data-health="' + (k.health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:1px 8px;font-size:10px">' + Number(k.turn * annF).toFixed(2) + annSuffix + '</span>'; })();
-  const hasTgt = (k.target !== null && k.target !== undefined);
-  const tnote = hasTgt
-    ? '<div data-testid="stv-karat-target-' + branch + '-' + cat.code + '-' + k.karat + '" style="font-size:8.5px;margin-top:2px;font-weight:800;color:' + (k.target_hit ? '#15803D' : '#B45309') + '"><i class="fas fa-bullseye" style="margin-right:2px"></i>' + Number(k.target * annF).toFixed(2) + annSuffix + ' ' + (k.target_hit ? '<i class="fas fa-check"></i>' : '<i class="fas fa-xmark"></i>') + '</div>'
-    : '';
-  return '<tr style="background:#fcfcff;text-align:right" data-testid="stv-karat-row-' + branch + '-' + cat.code + '-' + k.karat + '">'
-    + '<td style="padding:4px 12px 4px 54px;text-align:left;color:#64748B;font-weight:700;font-size:11px"><i class="fas fa-gem" style="color:#DDD6FE;margin-right:6px;font-size:8px"></i>' + k.karat + '</td>'
+  const tnote = _stvTargetNote(k, 'stv-karat-target-' + branch + '-' + cat.code + '-' + (type || '') + '-' + k.karat, annF, annSuffix, 8.5);
+  const empty = !k.has_stock && !k.has_sales;
+  const noStock = !k.has_stock ? ' <span style="font-size:8.5px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:0 4px;font-weight:700">no stock</span>' : '';
+  return '<tr style="background:#fcfcff;text-align:right' + (empty ? ';opacity:.7' : '') + '" data-testid="stv-karat-row-' + branch + '-' + cat.code + '-' + (type || '') + '-' + k.karat + '">'
+    + '<td style="padding:4px 12px 4px 54px;text-align:left;color:' + (empty ? '#94A3B8' : '#64748B') + ';font-weight:700;font-size:11px"><i class="fas fa-gem" style="color:#DDD6FE;margin-right:6px;font-size:8px"></i>' + k.karat + noStock + '</td>'
     + '<td style="padding:4px 12px;font-size:11px;color:#64748B">' + sale + '</td>'
     + '<td></td>'
     + '<td></td>'
@@ -654,18 +678,17 @@ function _stvTypeRows(branch, cat, annF, annSuffix) {
     const turn = (t.turn === null || t.turn === undefined)
       ? '<span style="color:#9CA3AF">—</span>'
       : (function () { const h = _stvHealth(t.health); return '<span data-health="' + (t.health || '') + '" style="display:inline-block;background:' + h.bg + ';color:' + h.fg + ';font-weight:800;border-radius:999px;padding:2px 9px;font-size:11px">' + Number(t.turn * annF).toFixed(2) + annSuffix + '</span>'; })();
-    const hasTgt = (t.target !== null && t.target !== undefined);
-    const tnote = hasTgt
-      ? '<div data-testid="stv-type-target-' + branch + '-' + cat.code + '-' + t.type + '" style="font-size:9px;margin-top:2px;font-weight:800;color:' + (t.target_hit ? '#15803D' : '#B45309') + '"><i class="fas fa-bullseye" style="margin-right:2px"></i>' + Number(t.target * annF).toFixed(2) + annSuffix + ' ' + (t.target_hit ? '<i class="fas fa-check"></i>' : '<i class="fas fa-xmark"></i>') + '</div>'
-      : '';
+    const tnote = _stvTargetNote(t, 'stv-type-target-' + branch + '-' + cat.code + '-' + t.type, annF, annSuffix, 9);
+    const tEmpty = !t.has_stock && !t.has_sales;
+    const tNoStock = !t.has_stock ? ' <span style="font-size:9px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:0 4px;font-weight:700">no stock</span>' : '';
     const karats = t.karats || [];
     const kKey = branch + '|' + cat.code + '|' + t.type;
     const kExpanded = !!_stv_type_expanded[kKey];
     const kCaret = karats.length
       ? '<span data-testid="stv-karat-expand-' + branch + '-' + cat.code + '-' + t.type + '" onclick="_stvToggleTypeKarats(\'' + branch + '\',\'' + cat.code + '\',\'' + t.type + '\')" title="Show karats (18K, 22K…)" style="cursor:pointer;color:#7C3AED;margin-right:5px;font-size:10px;user-select:none"><i class="fas fa-chevron-' + (kExpanded ? 'down' : 'right') + '"></i></span>'
       : '';
-    let row = '<tr style="background:#FafBff;text-align:right" data-testid="stv-type-row-' + branch + '-' + cat.code + '-' + t.type + '">'
-      + '<td style="padding:5px 12px 5px 34px;text-align:left;color:#475569;font-weight:600;font-size:12px">' + kCaret + '<i class="fas fa-turn-up fa-rotate-90" style="color:#C7D2FE;margin-right:6px;font-size:9px"></i>' + t.label
+    let row = '<tr style="background:#FafBff;text-align:right' + (tEmpty ? ';opacity:.75' : '') + '" data-testid="stv-type-row-' + branch + '-' + cat.code + '-' + t.type + '">'
+      + '<td style="padding:5px 12px 5px 34px;text-align:left;color:' + (tEmpty ? '#94A3B8' : '#475569') + ';font-weight:600;font-size:12px">' + kCaret + '<i class="fas fa-turn-up fa-rotate-90" style="color:#C7D2FE;margin-right:6px;font-size:9px"></i>' + t.label + tNoStock
       + ' <span data-testid="stv-type-trend-btn-' + branch + '-' + cat.code + '-' + t.type + '" onclick="_stvTypeTrend(\'' + branch + '\',\'' + cat.code + '\',\'' + t.type + '\',\'' + t.label + '\')" title="Turn trend over time" style="cursor:pointer;color:#7C3AED;margin-left:5px;font-size:11px"><i class="fas fa-chart-line"></i></span></td>'
       + '<td style="padding:5px 12px;font-size:12px;color:#475569">' + sale + '</td>'
       + '<td></td>'
@@ -675,7 +698,7 @@ function _stvTypeRows(branch, cat, annF, annSuffix) {
       + '<td style="padding:5px 12px">' + turn + tnote + '</td>'
       + '<td></td></tr>';
     if (kExpanded && karats.length) {
-      row += karats.map(function (k) { return _stvKaratRow(branch, cat, k, annF, annSuffix); }).join('');
+      row += karats.map(function (k) { return _stvKaratRow(branch, cat, k, annF, annSuffix, t.type); }).join('');
     }
     return row;
   }).join('');
@@ -1059,11 +1082,11 @@ function _stvTargetMissHtml(misses, compact) {
   const shown = misses.slice(0, compact ? 6 : 40);
   const rows = shown.map(function (m) {
     const unit = m.basis === 'value' ? '×' : '×';
-    const name = m.level === 'type' ? (m.category + ' › ' + m.type_label) : m.category;
+    const name = m.level === 'karat' ? (m.category + ' › ' + m.type_label + ' · ' + m.karat) : (m.level === 'type' ? (m.category + ' › ' + m.type_label) : m.category);
     const bar = Math.max(4, Math.min(100, Math.round((m.turn / m.target) * 100)));
-    return '<div data-testid="stv-miss-' + m.branch + '-' + m.code + (m.type ? '-' + m.type : '') + '" style="display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid #FEE2E2">'
+    return '<div data-testid="stv-miss-' + m.branch + '-' + m.code + (m.type ? '-' + m.type : '') + (m.karat ? '-' + m.karat : '') + '" style="display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid #FEE2E2">'
       + '<div style="min-width:150px;font-size:12px;font-weight:800;color:#7F1D1D">' + m.branch + '</div>'
-      + '<div style="flex:1;font-size:12px;color:#7F1D1D">' + name + (m.level === 'type' ? ' <span style="font-size:9px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:0 5px">type</span>' : '') + '</div>'
+      + '<div style="flex:1;font-size:12px;color:#7F1D1D">' + name + (m.level === 'type' || m.level === 'karat' ? ' <span style="font-size:9px;color:#B45309;background:#FEF3C7;border-radius:4px;padding:0 5px">' + m.level + '</span>' : '') + '</div>'
       + '<div style="width:120px;background:#FEE2E2;border-radius:999px;height:8px;overflow:hidden"><div style="width:' + bar + '%;height:100%;background:#EF4444"></div></div>'
       + '<div style="min-width:150px;text-align:right;font-size:12px;font-weight:800;color:#B91C1C">' + Number(m.turn).toFixed(2) + unit + ' <span style="color:#94A3B8;font-weight:600">/ ' + Number(m.target).toFixed(2) + unit + '</span> <span style="color:#DC2626">−' + m.shortfall_pct + '%</span></div>'
       + '</div>';
@@ -2323,7 +2346,7 @@ function _stGoalField(label, id, val, ph) {
   const v = (val === '' || val === null || val === undefined) ? '' : val;
   return `<div style="margin-bottom:12px"><div style="font-size:10px;font-weight:800;color:#94A3B8;letter-spacing:.5px;margin-bottom:4px">${label}</div><input id="${id}" data-testid="${id}" type="number" step="0.1" min="0" value="${v}" placeholder="${ph}" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #E2E8F0;border-radius:10px;font-size:15px;font-weight:700;color:#1A1A2E;background:#F8FAFC"></div>`;
 }
-function _stOpenGoals() {
+function _stOpenGoals(section) {
   const g = (_st_data && _st_data.turn_goals) || _st_settings || { jewellery_turn: 4, coins_turn: 6, diamond_turn: 2, value_turn_green: 0.15, value_turn_amber: 0.05, weight_turn_green: 1.0, weight_turn_amber: 0.4 };
   const ov = (_st_data && _st_data.diamond_aed_per_ct_override) || 0;
   const auto = (_st_data && _st_data.diamond_aed_per_ct_auto) || 0;
@@ -2335,6 +2358,7 @@ function _stOpenGoals() {
   const dth = (st && st.diff_thresholds) || {};
   _stTypeDraft = JSON.parse(JSON.stringify((st && st.branch_type_targets) || {}));  // pt.162 draft
   _stTypeKaratDraft = JSON.parse(JSON.stringify((st && st.branch_type_karat_targets) || {}));  // pt.227 draft
+  _stPtypeDraft = JSON.parse(JSON.stringify((st && st.custom_product_types) || []));  // pt.347 draft
   const diffG = (st && st.diff_amber_pct) || 10;
   _stCloseGoals();
   const wrap = document.createElement('div');
@@ -2415,7 +2439,8 @@ function _stOpenGoals() {
       ${_STV_CATS.map(cc => '<span style="display:inline-flex;flex-direction:column;font-size:8px;color:#0F766E;font-weight:700"><span>' + cc[1].toUpperCase() + '</span><input class="st-setall-input" data-testid="st-setall-' + cc[0] + '" data-code="' + cc[0] + '" type="number" step="0.1" min="0" style="width:58px;padding:5px;border:1px solid #A7F3D0;border-radius:6px;font-size:11px;background:#F0FDFA"></span>').join('')}
       <button type="button" onclick="_stSetAllStores()" data-testid="st-setall-btn" style="padding:5px 10px;border:none;border-radius:6px;background:#0F766E;color:#fff;font-weight:800;font-size:11px;cursor:pointer">Apply to all</button>
     </div>` : ''}</div>
-    <div style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#7C3AED;margin-bottom:2px"><i class="fas fa-diagram-project" style="margin-right:5px"></i>Product-type targets (Chain / Bangle / Ring …)</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Finer goals inside a category. Pick a store + category, then set a target per product type (blank = no type target). Under each type you can also set a target per <b>karat</b> (18K, 22K …) — only karats with stock/sales are shown. A karat with no target falls back to the type target, then the category target. These colour the drill-down rows in the Value Turn view.</p>
+    <div id="st-types-section" data-testid="st-types-section" style="border-top:1px solid #EEF2F7;margin:2px 0 12px;padding-top:12px"><div style="font-size:12px;font-weight:800;color:#7C3AED;margin-bottom:2px"><i class="fas fa-diagram-project" style="margin-right:5px"></i>Product-type &amp; karat targets (Chain / Bangle / Ring …)</div><p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Finer goals inside a category. Pick a store + category, then set a target per product type (blank = no type target). Every type always shows its karat boxes — <b>jewellery 22K · 18K · 14K</b>, <b>coins &amp; bars 24K · 22K</b> — whether that store holds stock or not. A karat with no target falls back to the type target, then the category target. The Value Turn drill-down shows every type and karat with its <b>Target … · −% trailing</b> note.</p>
+    ${_stPtypesEditorHtml()}
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
       <select id="st-type-store" data-testid="st-type-store" onchange="_stRenderTypeEditor()" style="padding:6px 10px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px">${branches.length ? branches.map(x => '<option value="' + x + '">' + x + '</option>').join('') : '<option value="">(no stores)</option>'}</select>
       <select id="st-type-cat" data-testid="st-type-cat" onchange="_stRenderTypeEditor()" style="padding:6px 10px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px">${_STV_CATS.map(cc => '<option value="' + cc[0] + '">' + cc[1] + '</option>').join('')}</select>
@@ -2447,7 +2472,34 @@ function _stOpenGoals() {
   </div>`;
   document.body.appendChild(wrap);
   _stRenderTypeEditor();
+  if (section === 'types') {
+    const sec = document.getElementById('st-types-section');
+    if (sec) { setTimeout(function () { sec.scrollIntoView({ block: 'start', behavior: 'smooth' }); sec.style.transition = 'box-shadow .3s'; sec.style.boxShadow = 'inset 0 0 0 2px #C4B5FD'; sec.style.borderRadius = '10px'; setTimeout(function () { sec.style.boxShadow = 'none'; }, 1800); }, 60); }
+  }
 }
+// pt.347 — Product types editor: built-in chips + admin-defined types (name + keywords found in product names).
+function _stPtypesEditorHtml() {
+  const builtins = _stProductTypes().filter(function (t) { return t.builtin && t.code !== 'OTHER'; });
+  return '<div data-testid="st-ptypes-editor" style="margin:0 0 12px;padding:9px 12px;background:#FAF5FF;border:1px solid #E9D5FF;border-radius:9px">'
+    + '<div style="font-size:11px;font-weight:800;color:#6D28D9;margin-bottom:4px"><i class="fas fa-tags" style="margin-right:4px"></i>Product types</div>'
+    + '<div style="font-size:10.5px;color:#64748B;line-height:1.5;margin-bottom:6px">A piece is typed by words in its product name. Built-in: ' + builtins.map(function (t) { return '<span title="' + (t.keywords || []).join(', ') + '" style="display:inline-block;background:#fff;border:1px solid #E9D5FF;border-radius:999px;padding:0 7px;font-weight:700;color:#5B21B6;margin:1px 2px">' + t.label + '</span>'; }).join('') + ' · anything else lands in <b>Other</b>. Need Anklet-style extras not covered? Add a type below with the words that appear in those product names (e.g. <i>Mogappu</i> → MOGAPPU, MUGAPPU).</div>'
+    + '<div id="st-ptypes-rows"></div>'
+    + '<button type="button" onclick="_stPtypeAdd()" data-testid="st-ptype-add" style="margin-top:4px;padding:5px 10px;border:1px dashed #A78BFA;border-radius:6px;background:#fff;color:#6D28D9;font-weight:700;font-size:11px;cursor:pointer"><i class="fas fa-plus" style="margin-right:4px"></i>Add a product type</button>'
+    + '</div>';
+}
+function _stPtypesRenderRows() {
+  const box = document.getElementById('st-ptypes-rows'); if (!box) return;
+  box.innerHTML = (_stPtypeDraft || []).map(function (t, i) {
+    return '<div style="display:flex;gap:6px;align-items:center;margin-top:4px" data-testid="st-ptype-row-' + i + '">'
+      + '<input data-testid="st-ptype-label-' + i + '" value="' + _stEsc(t.label || '') + '" placeholder="Type name (e.g. Anklet)" oninput="_stPtypeDraft[' + i + '].label=this.value" style="width:150px;padding:6px 8px;border:1px solid #DDD6FE;border-radius:6px;font-size:12px;font-weight:700;color:#1A1A2E;background:#fff">'
+      + '<input data-testid="st-ptype-keywords-' + i + '" value="' + _stEsc((t.keywords || []).join(', ')) + '" placeholder="Words in the product name, comma-separated (ANKLET, PAYAL)" oninput="_stPtypeDraft[' + i + '].keywords=this.value.split(\',\').map(function(x){return x.trim();}).filter(Boolean)" style="flex:1;padding:6px 8px;border:1px solid #DDD6FE;border-radius:6px;font-size:12px;color:#1A1A2E;background:#fff">'
+      + '<button type="button" data-testid="st-ptype-remove-' + i + '" onclick="_stPtypeRemove(' + i + ')" title="Remove this type" style="border:1px solid #FECACA;background:#FEF2F2;color:#B91C1C;border-radius:6px;padding:5px 8px;cursor:pointer;font-size:11px"><i class="fas fa-trash"></i></button>'
+      + '</div>';
+  }).join('');
+}
+function _stEsc(v) { return String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+function _stPtypeAdd() { _stPtypeDraft = _stPtypeDraft || []; if (_stPtypeDraft.length >= 20) return; _stPtypeDraft.push({ label: '', keywords: [] }); _stPtypesRenderRows(); const el = document.querySelector('[data-testid="st-ptype-label-' + (_stPtypeDraft.length - 1) + '"]'); if (el) el.focus(); }
+function _stPtypeRemove(i) { _stPtypeDraft.splice(i, 1); _stPtypesRenderRows(); }
 // pt.162 — Copy Targets helpers (operate on the grid .st-tgt-input cells).
 function _stTgtInput(branch, code) { return document.querySelector('.st-tgt-input[data-branch="' + branch + '"][data-code="' + code + '"]'); }
 function _stCopyTargets() {
@@ -2562,7 +2614,8 @@ function _stRenderTypeEditor() {
   if (!br || !code) { box.innerHTML = '<span style="font-size:11px;color:#94A3B8">No store.</span>'; return; }
   const cur = ((_stTypeDraft[br] || {})[code]) || {};
   const karCur = ((_stTypeKaratDraft[br] || {})[code]) || {};  // pt.227
-  box.innerHTML = _STV_PTYPES.map(function (p) {
+  _stPtypesRenderRows();  // pt.347
+  box.innerHTML = _stPtypesForCategory(code).map(function (t) { return [t.code, t.label]; }).map(function (p) {
     const v = (cur[p[0]] !== undefined && cur[p[0]] !== null) ? cur[p[0]] : '';
     // pt.227 — data-driven karats for this store×category×type (∪ any already-set)
     const karats = _stvKaratsFor(br, code, p[0], karCur[p[0]] || {});
@@ -2573,7 +2626,7 @@ function _stRenderTypeEditor() {
     }).join('');
     const karBlock = karats.length
       ? '<div style="margin-top:6px;padding-top:6px;border-top:1px dashed #E9D5FF"><div style="font-size:8px;font-weight:800;color:#0369A1;letter-spacing:.3px;margin-bottom:2px">BY KARAT</div>' + karInputs + '</div>'
-      : '<div style="margin-top:6px;font-size:8.5px;color:#CBD5E1">No karat stock yet</div>';
+      : '<div style="margin-top:6px;font-size:8.5px;color:#CBD5E1">No karat for this line</div>';
     return '<div style="width:132px;border:1px solid #F1E9FF;border-radius:9px;padding:8px;background:#FCFAFF"><div style="font-size:9px;font-weight:800;color:#7C3AED;margin-bottom:3px">' + p[1].toUpperCase() + '</div><input class="st-type-input" data-testid="st-type-input-' + p[0] + '" data-type="' + p[0] + '" oninput="_stTypeDraftSet(this)" type="number" step="0.1" min="0" value="' + v + '" placeholder="type target" style="width:100%;box-sizing:border-box;padding:6px 7px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px;font-weight:700;color:#1A1A2E;background:#FAF5FF">' + karBlock + '</div>';
   }).join('');
 }
@@ -2581,7 +2634,10 @@ function _stRenderTypeEditor() {
 // with any karats already set in the draft, sorted 24K→9K then PT950/OTHER.
 function _stvKaratsFor(branch, code, type, existing) {
   const set = {};
-  const brs = ((_stv_data && _stv_data.branches) || []);
+  // pt.347 — fixed boxes per category (jewellery 22K/18K/14K · coins 24K/22K), stock or not; Platinum stays data-driven
+  const fixed = _stFixedKarats(code);
+  fixed.forEach(function (k) { set[k] = 1; });
+  const brs = fixed.length ? [] : ((_stv_data && _stv_data.branches) || []);
   const b = brs.find(function (x) { return x.branch === branch; });
   if (b) {
     (b.categories || []).forEach(function (c) {
@@ -2715,7 +2771,7 @@ async function _stSaveGoals() {
     if (!r.ok) { const jd = await r.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r.status)); }
     const r2 = await fetch(API + '/sales-dashboard/stock-turn/settings/targets?employee_id=' + encodeURIComponent(_stEid()), {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ branch_targets: branch_targets, branch_type_targets: _stTypeDraft, branch_type_karat_targets: _stTypeKaratDraft, diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds, branch_proposal: branch_proposal, branch_proposal_val: branch_proposal_val, overstock_pct: overstock_pct }),
+      body: JSON.stringify({ branch_targets: branch_targets, branch_type_targets: _stTypeDraft, branch_type_karat_targets: _stTypeKaratDraft, custom_product_types: (_stPtypeDraft || []).filter(function (t) { return (t.label || '').trim() || (t.keywords || []).length; }), diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds, branch_proposal: branch_proposal, branch_proposal_val: branch_proposal_val, overstock_pct: overstock_pct }),
     });
     if (!r2.ok) { const jd = await r2.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r2.status)); }
     _st_settings = await r2.json();
