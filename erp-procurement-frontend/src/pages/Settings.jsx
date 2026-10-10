@@ -1,12 +1,43 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Save, UserPlus, X, Clock, Send, BellRing, Boxes, Plus, Pencil } from 'lucide-react';
-import { get, put, post } from '../api';
+import { Save, UserPlus, X, Clock, Send, BellRing, Boxes, Plus, Pencil, ImageUp, Trash2 } from 'lucide-react';
+import { get, put, post, upload, blobUrl } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice, useAsync, Modal } from '../ui';
-import { TYPES } from '../format';
+import { TYPES, fmtDate } from '../format';
 import { BudgetsCard } from '../BudgetsCard';
 import { SetupChecklistsCard } from '../SetupChecklistsCard';
 import { SetupExtrasCard } from '../SetupExtrasCard';
+
+/* pt.343 — the logo printed top-right on every PO PDF (SuperAdmin upload; the official Nishka logo is the default) */
+function LogoBox({ logo, canManage, onChanged }) {
+  const toast = useToast();
+  const [src, setSrc] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const stamp = logo?.at || 'default';
+  useEffect(() => { let url; blobUrl('/api/procurement/settings/logo').then((u) => { url = u; setSrc(u); }); return () => { if (url) URL.revokeObjectURL(url); }; }, [stamp]);
+  const pick = async (e) => {
+    const f = e.target.files?.[0]; e.target.value = '';
+    if (!f) return;
+    if (f.size > 2 * 1024 * 1024) { toast('Image too large (max 2 MB)', 'error'); return; }
+    setBusy(true);
+    try { await upload('/api/procurement/settings/logo', f); toast('Logo updated — it prints on every new PO PDF', 'success'); await onChanged(); } catch (er) { toast(er.detail || 'Upload failed', 'error'); } finally { setBusy(false); }
+  };
+  const remove = async () => { setBusy(true); try { await post('/api/procurement/settings/logo/remove', {}); toast('Back to the default Nishka logo', 'success'); await onChanged(); } catch (er) { toast(er.detail || 'Could not remove', 'error'); } finally { setBusy(false); } };
+  return (
+    <div className="sm:col-span-2 flex flex-wrap items-center gap-4 rounded-xl bg-paper p-3" data-testid="settings-logo-box">
+      <div className="h-20 w-36 rounded-lg bg-white border border-ink/10 flex items-center justify-center overflow-hidden">{src ? <img src={src} alt="Company logo" className="max-h-16 max-w-[8rem] object-contain" data-testid="settings-logo-preview" /> : <span className="text-[11px] text-ink/40">no logo</span>}</div>
+      <div className="flex-1 min-w-[200px] text-[12.5px]">
+        <div className="label mb-0.5">Company logo (top-right of the PO PDF)</div>
+        <div className="text-ink/60" data-testid="settings-logo-source">{logo?.path ? <>Custom logo · uploaded {fmtDate(logo.at)}{logo.name ? ` · ${logo.name}` : ''}</> : 'Default — the official Nishka logo'}</div>
+        {canManage && <div className="flex gap-2 mt-2">
+          <label className={`btn-ghost cursor-pointer ${busy ? 'opacity-50 pointer-events-none' : ''}`}><ImageUp size={14} /> {logo?.path ? 'Replace' : 'Upload logo'}<input type="file" accept="image/*" className="hidden" onChange={pick} data-testid="settings-logo-input" /></label>
+          {logo?.path && <button type="button" className="btn-ghost text-rust" disabled={busy} onClick={remove} data-testid="settings-logo-remove"><Trash2 size={14} /> Use default</button>}
+        </div>}
+        <div className="text-[11px] text-ink/45 mt-1">PNG / JPG, max 2 MB · white margins are trimmed automatically.</div>
+      </div>
+    </div>
+  );
+}
 
 /* pt.283 — request categories: owners (Category Head step), keywords (auto-suggest), default request type */
 function CategoriesCard({ users, canManage }) {
@@ -102,7 +133,7 @@ function People({ label, ids, onChange, users, disabled, testId, hint, empty }) 
 export default function Settings() {
   const toast = useToast();
   const { caps, refreshMe } = useAuth();
-  const { data, loading, error } = useAsync(() => get('/api/procurement/settings'), []);
+  const { data, loading, error, reload } = useAsync(() => get('/api/procurement/settings'), []);
   const [users, setUsers] = useState([]);
   const [branches, setBranches] = useState([]);
   const [form, setForm] = useState(null);
@@ -199,6 +230,7 @@ export default function Settings() {
           </Card>
           <Card title="Company details (on PO PDF)" className="rise rise-2" testId="settings-company">
             <div className="grid gap-3">
+              <LogoBox logo={data?.company_logo} canManage={caps.admin} onChanged={reload} />
               <Field label="Company name"><Input value={form.company_name} onChange={(e) => setForm({ ...form, company_name: e.target.value })} disabled={ro} data-testid="settings-company-name" /></Field>
               <Field label="Address"><Input value={form.company_address} onChange={(e) => setForm({ ...form, company_address: e.target.value })} disabled={ro} /></Field>
               <Field label="TRN"><Input value={form.company_trn} onChange={(e) => setForm({ ...form, company_trn: e.target.value })} disabled={ro} data-testid="settings-company-trn" /></Field>

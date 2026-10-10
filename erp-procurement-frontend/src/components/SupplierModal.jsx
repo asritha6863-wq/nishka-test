@@ -1,0 +1,72 @@
+import React, { useEffect, useState } from 'react';
+import { Star, ExternalLink } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { get, post, put } from '../api';
+import { Modal, Field, Input, Select, Textarea, Notice, Badge } from '../ui';
+import { money, fmtDate } from '../format';
+
+export const BLANK_SUPPLIER = { name: '', contact_person: '', phone: '', email: '', address: '', website: '', trn: '', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
+
+export const toForm = (s) => (s ? { ...s, categories: (s.categories || []).join(', ') } : { ...BLANK_SUPPLIER });
+
+/** pt.343 — compact PO history inside the edit modal (full table lives on the supplier page) */
+function RecentPos({ supplierId, onClose }) {
+  const nav = useNavigate();
+  const [d, setD] = useState(null);
+  useEffect(() => { let on = true; get(`/api/procurement/suppliers/${supplierId}`).then((r) => on && setD(r)).catch(() => on && setD({ purchase_orders: [] })); return () => { on = false; }; }, [supplierId]);
+  const rows = (d?.purchase_orders || []).slice(0, 6);
+  return (
+    <div className="sm:col-span-2 rounded-xl bg-paper p-3" data-testid="supplier-modal-pos">
+      <div className="flex items-center justify-between"><div className="label mb-0">Purchase orders · {d ? d.summary?.po_count ?? rows.length : '…'}</div>
+        <button type="button" className="text-[12px] font-bold text-brand inline-flex items-center gap-1" onClick={() => { onClose?.(); nav(`/suppliers/${supplierId}`); }} data-testid="supplier-modal-open-page"><ExternalLink size={12} /> Full history</button></div>
+      {d && !rows.length && <div className="text-[12.5px] text-ink/50 mt-1">No purchase orders yet.</div>}
+      {!!rows.length && <ul className="mt-2 space-y-1 text-[12.5px]">{rows.map((p) => (
+        <li key={p.po_id} className="flex items-center justify-between gap-2" data-testid={`supplier-modal-po-${p.number}`}>
+          <button type="button" className="num font-bold text-brand hover:underline" onClick={() => { onClose?.(); nav(`/purchase-orders/${p.po_id}`); }}>{p.number}</button>
+          <span className="text-ink/50">{fmtDate(p.date)}</span><Badge status={p.status} /><span className="text-ink/50">v{p.version}</span>
+          <span className="num font-semibold">{money(p.total)}</span>
+        </li>))}</ul>}
+    </div>
+  );
+}
+
+/** Add / edit supplier — shared by the Suppliers list and the supplier page */
+export function SupplierModal({ edit, setEdit, onSaved }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => { setErr(''); }, [edit?.supplier_id]);
+  const save = async () => {
+    setBusy(true); setErr('');
+    const body = { ...edit, lead_time_days: Number(edit.lead_time_days || 0), rating: Number(edit.rating || 0), categories: String(edit.categories || '').split(',').map((s) => s.trim()).filter(Boolean) };
+    try {
+      const saved = edit.supplier_id ? await put(`/api/procurement/suppliers/${edit.supplier_id}`, body) : await post('/api/procurement/suppliers', body);
+      setEdit(null); await onSaved?.(saved);
+    } catch (e) { setErr(e.detail); } finally { setBusy(false); }
+  };
+  return (
+    <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.supplier_id ? `Edit ${edit.name}` : 'New supplier'} testId="supplier-modal">
+      {edit && (
+        <>
+          {err && <div className="mb-3"><Notice tone="error" testId="supplier-error">{err}</Notice></div>}
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Field label="Name" className="sm:col-span-2"><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} data-testid="supplier-name" autoFocus /></Field>
+            <Field label="Contact person"><Input value={edit.contact_person} onChange={(e) => setEdit({ ...edit, contact_person: e.target.value })} data-testid="supplier-contact" /></Field>
+            <Field label="Phone"><Input value={edit.phone} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} data-testid="supplier-phone" /></Field>
+            <Field label="Email" hint="Purchase orders are e-mailed here (one tap on the PO)"><Input value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} data-testid="supplier-email" /></Field>
+            <Field label="TRN (VAT)"><Input value={edit.trn} onChange={(e) => setEdit({ ...edit, trn: e.target.value })} data-testid="supplier-trn" /></Field>
+            <Field label="Address" className="sm:col-span-2"><Input value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
+            <Field label="Website" hint="Printed on the PO"><Input value={edit.website || ''} onChange={(e) => setEdit({ ...edit, website: e.target.value })} data-testid="supplier-website" /></Field>
+            <Field label="Payment terms"><Input value={edit.payment_terms} onChange={(e) => setEdit({ ...edit, payment_terms: e.target.value })} data-testid="supplier-terms" /></Field>
+            <Field label="Lead time (days)"><Input type="number" value={edit.lead_time_days} onChange={(e) => setEdit({ ...edit, lead_time_days: e.target.value })} /></Field>
+            <Field label="Categories" hint="Comma separated, e.g. Packaging, Displays, IT"><Input value={edit.categories} onChange={(e) => setEdit({ ...edit, categories: e.target.value })} data-testid="supplier-categories" /></Field>
+            <Field label="Rating"><Select value={edit.rating} onChange={(e) => setEdit({ ...edit, rating: e.target.value })}>{[0, 1, 2, 3, 4, 5].map((r) => <option key={r} value={r}>{r ? '★'.repeat(r) : 'Unrated'}</option>)}</Select></Field>
+            <Field label="Notes" className="sm:col-span-2"><Textarea value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
+            <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={edit.is_active !== false} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} data-testid="supplier-active" /> Active supplier</label>
+            {edit.supplier_id && <RecentPos supplierId={edit.supplier_id} onClose={() => setEdit(null)} />}
+          </div>
+          <div className="flex justify-end gap-2 mt-5"><button className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button><button className="btn-primary" disabled={busy || !edit.name.trim()} onClick={save} data-testid="supplier-save"><Star size={14} /> Save supplier</button></div>
+        </>
+      )}
+    </Modal>
+  );
+}

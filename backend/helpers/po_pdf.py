@@ -91,16 +91,26 @@ def amount_in_words(total: float, currency: str = "AED") -> str:
     return f"{currency} {w[:1].upper()}{w[1:]} and {fils:02d}/100 only"
 
 
-def _sig_image(data: Optional[bytes], max_w: float = 110, max_h: float = 44):
+def _sig_image(data: Optional[bytes], max_w: float = 110, max_h: float = 44, align: str = "CENTER"):
     if not data:
         return ""
     try:
         reader = ImageReader(BytesIO(data))
         iw, ih = reader.getSize()
         scale = min(max_w / iw, max_h / ih, 1.0)
-        return Image(BytesIO(data), width=iw * scale, height=ih * scale)
+        img = Image(BytesIO(data), width=iw * scale, height=ih * scale)
+        img.hAlign = align
+        return img
     except Exception:  # noqa: BLE001 — a broken upload must never block the PO
         return ""
+
+
+def _logo_cell(ctx: dict) -> list:
+    """pt.343 — top-right of the header: the company logo (Settings upload, else the bundled official Nishka logo)."""
+    img = _sig_image(ctx.get("logo"), max_w=150, max_h=68, align="RIGHT")
+    if img:
+        return [img]
+    return [Paragraph("NISHKA", _logo), Spacer(1, 6), Paragraph("MOMENTOUS JEWELLERY", _logo_sub)]
 
 
 def build_po_pdf(ctx: dict) -> bytes:
@@ -117,9 +127,9 @@ def build_po_pdf(ctx: dict) -> bytes:
     left = [Paragraph(f"<b>DATE:</b> {_esc(ctx.get('print_date'))}", _body), Spacer(1, 4), Paragraph(_esc(co.get("name")), _company)]
     for ln in co.get("address_lines") or []:
         left.append(Paragraph(_esc(ln), _body))
-    right = [Paragraph("NISHKA", _logo), Spacer(1, 6), Paragraph("MOMENTOUS JEWELLERY", _logo_sub)]
+    right = _logo_cell(ctx)
     head = Table([[left, right]], colWidths=[CONTENT_W - 150, 150])
-    head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+    head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("ALIGN", (1, 0), (1, 0), "RIGHT"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
     el += [head, Spacer(1, 8)]
     # ── pink band ──
     band = Table([[Paragraph("PURCHASE ORDER", _band)]], colWidths=[CONTENT_W], rowHeights=[22])

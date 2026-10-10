@@ -44,6 +44,8 @@ export default function NotificationsScreen() {
     markAsRead(n);
     if (n.notification_type === 'direct_message' && n.reference_id) {
       setReplyTo({ employee_id: n.reference_id, name: (n.title || '').replace(/^Message from\s+/i, '') });
+    } else if (n.notification_type === 'proc_po_signature_needed') {
+      router.push('/(tabs)/profile');  // pt.343 — one tap to Profile → Signature
     }
   };
 

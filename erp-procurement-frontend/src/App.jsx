@@ -11,6 +11,7 @@ import Requisitions from './pages/Requisitions';
 import RequisitionForm from './pages/RequisitionForm';
 import RequisitionDetail from './pages/RequisitionDetail';
 import Suppliers from './pages/Suppliers';
+import SupplierDetail from './pages/SupplierDetail';
 import PurchaseOrders from './pages/PurchaseOrders';
 import PurchaseOrderDetail from './pages/PurchaseOrderDetail';
 import Grns from './pages/Grns';
@@ -116,6 +117,7 @@ function Shell() {
           <Route path="/invoices" element={<Invoices />} />
           <Route path="/invoices/:id" element={<InvoiceDetail />} />
           <Route path="/suppliers" element={<Suppliers />} />
+          <Route path="/suppliers/:id" element={<SupplierDetail />} />
           <Route path="/inventory" element={<Inventory />} />
           <Route path="/audit" element={<Audit />} />
           <Route path="/holds" element={<ReorderHolds />} />

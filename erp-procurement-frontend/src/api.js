@@ -57,6 +57,13 @@ export const post = (p, body) => api(p, { method: 'POST', body: body ?? {} });
 export const put = (p, body) => api(p, { method: 'PUT', body });
 export const del = (p) => api(p, { method: 'DELETE' });
 
+/* pt.343 — authenticated image → object URL (company logo preview); null when absent */
+export async function blobUrl(path) {
+  const res = await api(path, { raw: true });
+  if (!res.ok) return null;
+  return URL.createObjectURL(await res.blob());
+}
+
 export async function openPdf(path) {
   const { download_token } = await post('/api/auth/download-token', { path_prefix: '/api/procurement/' });
   window.open(`${API_BASE}${path}?_tk=${encodeURIComponent(download_token)}`, '_blank', 'noopener');

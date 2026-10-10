@@ -1,21 +1,32 @@
 import React, { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare, Printer, Save } from 'lucide-react';
+import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare, Printer, Save, Mail, PenLine, BellRing } from 'lucide-react';
 import { get, post, put, openPdf } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
 import { money, fmtDate, fmtDateTime, qty, todayISO } from '../format';
+import { DeliveryPill } from '../components/DeliveryPill';
 
-const NOTIF_LABEL = { delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge', requester_po_issued: 'Requester told: PO issued' };
+const NOTIF_LABEL = { delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge', requester_po_issued: 'Requester told: PO issued', po_signature_needed: 'Signer reminded: upload signature' };
 
-/** pt.277 — where the delivery stands vs the expected date (open POs only) */
-function DeliveryPill({ d }) {
-  if (!d || d.days_to_due == null) return <span className="text-ink/40" data-testid="po-delivery-state">—</span>;
-  const rem = d.reminders || {};
-  const late = d.days_to_due < 0;
-  const txt = late ? `⚠ ${Math.abs(d.days_to_due)} d overdue` : d.days_to_due === 0 ? '📦 due today' : `📦 due in ${d.days_to_due} d`;
-  const tip = [rem.delivery_due && `Due reminder sent ${fmtDateTime(rem.delivery_due.at)}`, rem.delivery_overdue && `Overdue nudge sent ${fmtDateTime(rem.delivery_overdue.at)}`].filter(Boolean).join(' · ');
-  return <span className={`pill ${late ? 'bg-rust-soft text-rust' : 'bg-sky-soft text-sky'}`} title={tip} data-testid="po-delivery-state">{txt}{d.reminded ? ' · reminded ✓' : ''}</span>;
+/** pt.343 — the three signature boxes and whether each has an uploaded signature; blocks Issue / E-mail while incomplete */
+function SignaturesBanner({ po, onRemind, busy }) {
+  const s = po.signatures;
+  if (!s || s.complete) return null;
+  const closed = ['cancelled', 'closed'].includes(po.status);
+  return (
+    <div className="mb-4 rounded-2xl border border-amber/40 bg-amber-soft/60 p-4 rise" data-testid="po-signatures-banner">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="text-[13px]">
+          <div className="font-extrabold text-amber inline-flex items-center gap-1.5"><PenLine size={15} /> Signatures missing · {s.signed}/{s.total}</div>
+          <ul className="mt-1.5 space-y-0.5 text-ink/80">{s.missing.map((m) => (
+            <li key={m.label} data-testid={`po-signature-missing-${m.label.split(' ')[0].toLowerCase()}`}><b>{m.label}</b>: {m.unmapped ? <span className="text-rust">not mapped — set the signer in Settings → Categories</span> : <>{m.name} <span className="text-ink/50">— no signature uploaded</span></>}</li>))}</ul>
+          {!closed && <div className="text-[12px] text-ink/60 mt-2">“Issue to supplier” and “E-mail to supplier” stay blocked until every box has a signature (Profile → Signature in the app).{s.last_nudge?.at && <> Last reminder {fmtDateTime(s.last_nudge.at)} → {s.last_nudge.names}.</>}</div>}
+        </div>
+        {!closed && onRemind && <button className="btn-ghost text-amber" disabled={busy} onClick={onRemind} data-testid="po-signatures-remind"><BellRing size={14} /> Remind signers</button>}
+      </div>
+    </div>
+  );
 }
 
 export default function PurchaseOrderDetail() {
@@ -31,6 +42,8 @@ export default function PurchaseOrderDetail() {
   const [inv, setInv] = useState({ supplier_invoice_no: '', invoice_date: todayISO(), due_date: '', vat_amount: '', notes: '', lines: {} });
   const [err, setErr] = useState('');
   const [pd, setPd] = useState({ lines: {}, valid_till: '', credit_days: 0, ref_no: '', ref_date: '' });  // pt.342 — PO PDF print details
+  const [mailTo, setMailTo] = useState('');  // pt.343 — e-mail PO to supplier
+  const [mailNote, setMailNote] = useState('');
 
   const act = async (path, body, ok) => {
     setBusy(true); setErr('');
@@ -52,6 +65,19 @@ export default function PurchaseOrderDetail() {
     } catch (e) { setErr(e.detail || 'Save failed'); } finally { setBusy(false); }
   };
   const canPrintEdit = (caps.procurement || caps.admin) && !['cancelled', 'closed'].includes(po?.status);
+  const sigOk = po.signatures?.complete !== false;
+  const sigTitle = sigOk ? undefined : `Blocked — signatures missing: ${po.signatures.missing.map((m) => m.label).join(', ')}`;
+  const sendMail = async (to) => {
+    setBusy(true); setErr('');
+    try {
+      const r = await post(`/api/procurement/purchase-orders/${id}/email-supplier`, { to: to || undefined, note: mailNote || undefined });
+      toast(r.status === 'suppressed' ? `Logged — e-mail to ${r.to} is suppressed on this preview (Safety Mode)` : `PO e-mailed to ${r.to}${r.cc_names?.length ? ` · cc ${r.cc_names.join(', ')}` : ''}`, 'success');
+      setModal(null); setMailNote(''); await reload();
+    } catch (e) { setErr(e.detail || 'Could not send'); toast(e.detail || 'Could not send', 'error'); } finally { setBusy(false); }
+  };
+  const emailSupplier = () => { if (po.supplier?.email) sendMail(''); else { setErr(''); setMailTo(''); setModal('email'); } };
+  const remindSigners = async () => { setBusy(true); try { const r = await post(`/api/procurement/purchase-orders/${id}/signatures/remind`, {}); toast(r.message, r.nudged?.length ? 'success' : 'error'); await reload(); } catch (e) { toast(e.detail || 'Could not remind', 'error'); } finally { setBusy(false); } };
+  const lastMail = (po.supplier_emails || []).slice(-1)[0];
   const openInv = () => { setErr(''); setInv({ supplier_invoice_no: '', invoice_date: todayISO(), due_date: '', vat_amount: '', notes: '', lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { qty: invoiceable(l), unit_price: l.unit_price }])) }); setModal('invoice'); };
   const invSubtotal = Object.values(inv.lines).reduce((s, l) => s + Number(l.qty || 0) * Number(l.unit_price || 0), 0);
 
@@ -61,12 +87,15 @@ export default function PurchaseOrderDetail() {
         actions={<>
           <button className="btn-ghost" onClick={() => openPdf(`/api/procurement/purchase-orders/${id}/pdf`)} data-testid="po-pdf-btn"><FileDown size={15} /> Generate PO (PDF)</button>
           {canPrintEdit && <button className="btn-ghost" onClick={openPrint} data-testid="po-print-details-btn"><Printer size={15} /> Print details</button>}
-          {po.status === 'draft' && caps.procurement && <button className="btn-primary" onClick={() => act(`/api/procurement/purchase-orders/${id}/issue`, {}, `${po.number} issued to ${po.supplier?.name}`)} data-testid="po-issue-btn"><Send size={15} /> Issue to supplier</button>}
+          {po.can_email && <button className="btn-dark" disabled={busy || !sigOk} title={sigTitle} onClick={emailSupplier} data-testid="po-email-btn"><Mail size={15} /> {lastMail ? 'E-mail again' : 'E-mail to supplier'}</button>}
+          {po.status === 'draft' && caps.procurement && <button className="btn-primary" disabled={busy || !sigOk} title={sigTitle} onClick={() => act(`/api/procurement/purchase-orders/${id}/issue`, {}, `${po.number} issued to ${po.supplier?.name}`)} data-testid="po-issue-btn"><Send size={15} /> Issue to supplier</button>}
           {po.can_receive && <button className="btn-success" onClick={openGrn} data-testid="po-grn-btn"><PackageCheck size={15} /> Receive goods</button>}
           {po.can_invoice && <button className="btn-dark" onClick={openInv} data-testid="po-invoice-btn"><Receipt size={15} /> Record invoice</button>}
           {['received', 'partially_received'].includes(po.status) && caps.procurement && <button className="btn-ghost" onClick={() => setModal('close')} data-testid="po-close-btn"><CheckSquare size={15} /> Close PO</button>}
           {['draft', 'issued'].includes(po.status) && caps.procurement && <button className="btn-ghost text-rust" onClick={() => setModal('cancel')} data-testid="po-cancel-btn"><Ban size={15} /> Cancel</button>}
         </>} />
+
+      <SignaturesBanner po={po} busy={busy} onRemind={(caps.procurement || caps.admin || po.can_email) ? remindSigners : null} />
 
       <div className="grid lg:grid-cols-[1fr_340px] gap-4 items-start">
         <div className="space-y-4">
@@ -107,11 +136,15 @@ export default function PurchaseOrderDetail() {
         </div>
         <div className="space-y-4">
           <Card title="Supplier" className="rise rise-1" testId="po-supplier">
-            <div className="font-bold text-[15px]">{po.supplier?.name}</div>
-            <div className="text-[12.5px] text-ink/60 mt-1 space-y-0.5">{po.supplier?.contact_person && <div>{po.supplier.contact_person}</div>}{po.supplier?.phone && <div>{po.supplier.phone}</div>}{po.supplier?.email && <div>{po.supplier.email}</div>}{po.supplier?.address && <div>{po.supplier.address}</div>}{po.supplier?.trn && <div>TRN {po.supplier.trn}</div>}</div>
+            <button type="button" className="font-bold text-[15px] text-brand hover:underline text-left" onClick={() => nav(`/suppliers/${po.supplier_id}`)} data-testid="po-supplier-link">{po.supplier?.name}</button>
+            <div className="text-[12.5px] text-ink/60 mt-1 space-y-0.5">{po.supplier?.contact_person && <div>{po.supplier.contact_person}</div>}{po.supplier?.phone && <div>{po.supplier.phone}</div>}{po.supplier?.email ? <div data-testid="po-supplier-email">{po.supplier.email}</div> : <div className="text-amber" data-testid="po-supplier-no-email">No e-mail on file</div>}{po.supplier?.website && <div>{po.supplier.website}</div>}{po.supplier?.address && <div>{po.supplier.address}</div>}{po.supplier?.trn && <div>TRN {po.supplier.trn}</div>}</div>
+            {lastMail && <div className="mt-3 rounded-xl bg-moss-soft/60 p-2.5 text-[12px]" data-testid="po-emailed-chip"><b className="text-moss">✉ PO e-mailed</b> · {fmtDateTime(lastMail.at)} → {lastMail.to}{lastMail.status === 'suppressed' && <span className="text-ink/50"> (suppressed on preview)</span>}{(po.supplier_emails || []).length > 1 && <span className="text-ink/50"> · sent {(po.supplier_emails || []).length}×</span>}<div className="text-ink/50">by {lastMail.by?.name} · PDF v{lastMail.version}{lastMail.cc_names?.length ? ` · cc ${lastMail.cc_names.join(', ')}` : ''}</div></div>}
           </Card>
           <Card title="Details" className="rise rise-2" testId="po-details">
-            <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Deliver to', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Delivery', <DeliveryPill d={po.delivery} />], ['Payment terms', po.payment_terms || '—'], ['Valid till', po.valid_till ? fmtDate(po.valid_till) : '—'], ['Credit period', `${po.credit_days ?? 0} days`], ['Quotation ref', po.ref_no ? `${po.ref_no}${po.ref_date ? ' · ' + fmtDate(po.ref_date) : ''}` : '—'], ['PDF version', po.version ?? 0], ['Requested by', po.requested_by?.name], ['Created', fmtDateTime(po.created_at)], ['Issued', fmtDateTime(po.issued_at)], ['Received', `${po.received_pct}%`]].map(([k, v]) => (
+            <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Deliver to', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Delivery', <DeliveryPill d={po.delivery} />], ['Payment terms', po.payment_terms || '—'], ['Valid till', po.valid_till ? fmtDate(po.valid_till) : '—'], ['Credit period', `${po.credit_days ?? 0} days`], ['Quotation ref', po.ref_no ? `${po.ref_no}${po.ref_date ? ' · ' + fmtDate(po.ref_date) : ''}` : '—'], ['PDF version', po.version ?? 0],
+              ['Signatures', po.signatures ? <span className={po.signatures.complete ? 'text-moss' : 'text-amber'} title={po.signatures.signers.map((s) => `${s.label}: ${s.name || 'not mapped'}${s.has_signature ? ' ✓' : ' ✗'}`).join('\n')} data-testid="po-signatures-state">{po.signatures.signed}/{po.signatures.total}{po.signatures.complete ? ' ✓' : ' missing'}</span> : '—'],
+              ['E-mailed to supplier', <span data-testid="po-emailed-state">{lastMail ? `${fmtDate(lastMail.at)}${(po.supplier_emails || []).length > 1 ? ` ×${(po.supplier_emails || []).length}` : ''}` : '—'}</span>],
+              ['Requested by', po.requested_by?.name], ['Created', fmtDateTime(po.created_at)], ['Issued', fmtDateTime(po.issued_at)], ['Received', `${po.received_pct}%`]].map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}</dl>
             {po.notes && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Notes</div>{po.notes}</div>}
           </Card>
@@ -142,6 +175,15 @@ export default function PurchaseOrderDetail() {
         <Field label={modal === 'close' ? 'Note (optional)' : 'Reason'} className="mt-3"><Textarea value={note} onChange={(e) => setNote(e.target.value)} data-testid="po-action-note" autoFocus /></Field>
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
           <button className={modal === 'close' ? 'btn-dark' : 'btn-danger'} disabled={busy || (modal === 'cancel' && !note.trim())} data-testid="po-action-confirm" onClick={() => act(`/api/procurement/purchase-orders/${id}/${modal}`, { note }, modal === 'close' ? 'Purchase order closed' : 'Purchase order cancelled')}>Confirm</button></div>
+      </Modal>
+
+      <Modal open={modal === 'email'} onClose={() => setModal(null)} width="max-w-md" title={`E-mail ${po.number} to the supplier`} testId="po-email-modal">
+        {err && <div className="mb-3"><Notice tone="error" testId="po-email-error">{err}</Notice></div>}
+        <Notice tone="warn">{po.supplier?.name} has no e-mail address on file. Type one below — the PDF goes there now; add it on the supplier card so next time it is one tap.</Notice>
+        <Field label="Supplier e-mail" className="mt-3"><Input type="email" value={mailTo} onChange={(e) => setMailTo(e.target.value)} placeholder="orders@supplier.com" data-testid="po-email-to" autoFocus /></Field>
+        <Field label="Message (optional)" className="mt-3"><Textarea value={mailNote} onChange={(e) => setMailNote(e.target.value)} placeholder="Anything the supplier should know — delivery slot, contact at the store…" data-testid="po-email-note" /></Field>
+        <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
+          <button className="btn-dark" disabled={busy || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mailTo.trim())} data-testid="po-email-send" onClick={() => sendMail(mailTo.trim())}><Mail size={15} /> Send PDF</button></div>
       </Modal>
 
       <Modal open={modal === 'print'} onClose={() => setModal(null)} title={`PO print details · ${po.number}`} testId="po-print-modal">

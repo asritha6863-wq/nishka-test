@@ -27,6 +27,7 @@ from routes import procurement_alerts as alerts  # pt.276 — approval notificat
 from routes import procurement_catalog as catalog  # pt.283 — categories, catalogue chips, attachments
 from routes import procurement_budget as budget  # pt.285 — monthly budgets per category + over-budget check
 from routes import procurement_setup as setup  # pt.316 — IT setup tickets raised from approved IT purchases
+from routes import procurement_po_docs as po_docs  # pt.343 — logo on the PDF, signature readiness, e-mail PO to supplier
 
 router = APIRouter(prefix="/api/procurement", tags=["Procurement"])
 
@@ -1899,6 +1900,7 @@ async def convert_to_po(pr_id: str, body: ConvertIn, request: Request):
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "po_created", "po_id": po["po_id"], "po_number": po["number"], "updated_at": _now()}, "$push": {"history": _hist(actor, "po_created", po["number"])}})
     await _audit(actor, "po_created", "purchase_order", po["po_id"], po["number"], f"{sup['name']} · AED {po['total']:,.2f}", pr["branch"])
     await _sync_linked_ticket({**pr, "status": "po_created", "po_id": po["po_id"], "po_number": po["number"]}, "po_created", actor, f"{sup['name']} · AED {po['total']:,.2f}")
+    alerts.kick(po_docs.check_and_nudge(po, settings, actor))  # pt.343 — signers without an uploaded signature are nudged right away
     return _clean(po)
 
 
@@ -1925,6 +1927,8 @@ async def get_po(po_id: str, request: Request):
     # pt.277 — delivery reminder state + the reminders actually sent for this PO
     po["delivery"] = alerts.delivery_state(po, lead=alerts.lead_days(settings))
     po["notifications"] = await db[alerts.NOTIFY_LOG].find({"po_id": po_id}, {"_id": 0, "message": 0}).sort("at", -1).to_list(12)
+    po["signatures"] = await po_docs.signature_status(po)  # pt.343 — who signs + whether every box has an uploaded signature
+    po["can_email"] = po["status"] in po_docs.EMAILABLE and (caps["procurement"] or caps["admin"] or str((po.get("created_by") or {}).get("employee_id")) == str(actor.get("employee_id")))
     return po
 
 
@@ -1936,6 +1940,7 @@ async def issue_po(po_id: str, body: ActionIn, request: Request):
         raise HTTPException(status_code=403, detail="Only procurement or the person who raised this PO can issue it")
     if po["status"] != "draft":
         raise HTTPException(status_code=400, detail="Only draft purchase orders can be issued")
+    po_docs.require_signatures(await po_docs.signature_status(po), "issued")  # pt.343 — no blank signature boxes on an issued PO
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"status": "issued", "issued_at": _now(), "issued_by": _who(actor), "updated_at": _now()}, "$push": {"history": _hist(actor, "issued", body.note or "")}})
     await _audit(actor, "po_issued", "purchase_order", po_id, po["number"], po["supplier"]["name"], po["branch"])
     pr = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0})
@@ -2119,8 +2124,9 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
             sg["image"] = res[0] if res else None
     po_date = po.get("issued_at") or po.get("created_at")
     credit = po.get("credit_days") if po.get("credit_days") is not None else _credit_days(po.get("payment_terms") or "")
+    logo = await po_docs.logo_for_pdf(settings) if with_images else {"bytes": None, "custom": bool((settings.get("company_logo") or {}).get("path"))}  # pt.343
     return {
-        "print_date": _fmt_date(datetime.now(timezone.utc).isoformat()), "company": co, "deliver_to": deliver_to, "invoice_to": invoice_to,
+        "print_date": _fmt_date(datetime.now(timezone.utc).isoformat()), "company": co, "deliver_to": deliver_to, "invoice_to": invoice_to, "logo": logo["bytes"], "logo_custom": logo["custom"],
         "po": {"number": po["number"], "date": _fmt_date(po_date), "valid_till": _fmt_date(po.get("valid_till")) if po.get("valid_till") else "", "version": int(po.get("version") or 0),
                "credit_days": int(credit or 0), "currency": po.get("currency") or settings.get("currency") or "AED"},
         "supplier": {"name": sup.get("name") or "", "address_lines": _addr_lines(sup.get("address") or ""), "email": sup.get("email") or "", "phones": phones, "website": sup.get("website") or ""},
