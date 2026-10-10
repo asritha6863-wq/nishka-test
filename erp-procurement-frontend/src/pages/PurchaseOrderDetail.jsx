@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare } from 'lucide-react';
-import { get, post, openPdf } from '../api';
+import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare, Printer, Save } from 'lucide-react';
+import { get, post, put, openPdf } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
 import { money, fmtDate, fmtDateTime, qty, todayISO } from '../format';
@@ -30,6 +30,7 @@ export default function PurchaseOrderDetail() {
   const [grn, setGrn] = useState({ delivery_note_no: '', received_at: todayISO(), notes: '', lines: {} });
   const [inv, setInv] = useState({ supplier_invoice_no: '', invoice_date: todayISO(), due_date: '', vat_amount: '', notes: '', lines: {} });
   const [err, setErr] = useState('');
+  const [pd, setPd] = useState({ lines: {}, valid_till: '', credit_days: 0, ref_no: '', ref_date: '' });  // pt.342 — PO PDF print details
 
   const act = async (path, body, ok) => {
     setBusy(true); setErr('');
@@ -42,6 +43,15 @@ export default function PurchaseOrderDetail() {
   const remaining = (l) => Number(l.qty) - Number(l.received_qty || 0);
   const invoiceable = (l) => Math.max(0, Number(l.received_qty || 0) - Number(l.invoiced_qty || 0));
   const openGrn = () => { setErr(''); setGrn({ delivery_note_no: '', received_at: todayISO(), notes: '', lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { received_qty: remaining(l), rejected_qty: 0, remarks: '' }])) }); setModal('grn'); };
+  const openPrint = () => { setErr(''); setPd({ lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { brand: l.brand || '', description: l.description }])), valid_till: (po.valid_till || '').slice(0, 10), credit_days: po.credit_days ?? 0, ref_no: po.ref_no || '', ref_date: (po.ref_date || '').slice(0, 10) }); setModal('print'); };
+  const savePrint = async () => {
+    setBusy(true); setErr('');
+    try {
+      await put(`/api/procurement/purchase-orders/${id}/print-details`, { lines: Object.entries(pd.lines).map(([line_id, v]) => ({ line_id, brand: v.brand, description: v.description })), valid_till: pd.valid_till || '', credit_days: Number(pd.credit_days || 0), ref_no: pd.ref_no || '', ref_date: pd.ref_date || '' });
+      toast('Print details saved', 'success'); setModal(null); await reload();
+    } catch (e) { setErr(e.detail || 'Save failed'); } finally { setBusy(false); }
+  };
+  const canPrintEdit = (caps.procurement || caps.admin) && !['cancelled', 'closed'].includes(po?.status);
   const openInv = () => { setErr(''); setInv({ supplier_invoice_no: '', invoice_date: todayISO(), due_date: '', vat_amount: '', notes: '', lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { qty: invoiceable(l), unit_price: l.unit_price }])) }); setModal('invoice'); };
   const invSubtotal = Object.values(inv.lines).reduce((s, l) => s + Number(l.qty || 0) * Number(l.unit_price || 0), 0);
 
@@ -49,7 +59,8 @@ export default function PurchaseOrderDetail() {
     <>
       <PageHeader eyebrow={`Purchase order · ${po.branch}`} title={<span className="num">{po.number}</span>} sub={<span className="flex items-center gap-2"><Badge status={po.status} /> <span>{po.supplier?.name} · from <span className="num">{po.pr_number}</span></span></span>}
         actions={<>
-          <button className="btn-ghost" onClick={() => openPdf(`/api/procurement/purchase-orders/${id}/pdf`)} data-testid="po-pdf-btn"><FileDown size={15} /> PDF</button>
+          <button className="btn-ghost" onClick={() => openPdf(`/api/procurement/purchase-orders/${id}/pdf`)} data-testid="po-pdf-btn"><FileDown size={15} /> Generate PO (PDF)</button>
+          {canPrintEdit && <button className="btn-ghost" onClick={openPrint} data-testid="po-print-details-btn"><Printer size={15} /> Print details</button>}
           {po.status === 'draft' && caps.procurement && <button className="btn-primary" onClick={() => act(`/api/procurement/purchase-orders/${id}/issue`, {}, `${po.number} issued to ${po.supplier?.name}`)} data-testid="po-issue-btn"><Send size={15} /> Issue to supplier</button>}
           {po.can_receive && <button className="btn-success" onClick={openGrn} data-testid="po-grn-btn"><PackageCheck size={15} /> Receive goods</button>}
           {po.can_invoice && <button className="btn-dark" onClick={openInv} data-testid="po-invoice-btn"><Receipt size={15} /> Record invoice</button>}
@@ -62,7 +73,7 @@ export default function PurchaseOrderDetail() {
           <Card title="Lines" pad={false} className="rise" testId="po-lines">
             <Table testId="po-lines-table" rows={po.lines} rowKey={(l) => l.line_id} cols={[
               { h: '#', render: (l, i) => <span className="text-ink/40">{i + 1}</span> },
-              { h: 'Description', render: (l) => <span className="font-semibold">{l.description}</span> },
+              { h: 'Description', render: (l) => <><span className="font-semibold">{l.description}</span>{l.brand && <div className="text-[11px] text-ink/50" data-testid={`po-line-brand-${l.line_id}`}>Brand: {l.brand}</div>}</> },
               { h: 'Ordered', right: true, render: (l) => `${qty(l.qty)} ${l.unit || ''}` },
               { h: 'Received', right: true, render: (l) => <span className={Number(l.received_qty) >= Number(l.qty) ? 'text-moss font-bold' : Number(l.received_qty) > 0 ? 'text-amber font-bold' : 'text-ink/40'}>{qty(l.received_qty)}</span> },
               { h: 'Invoiced', right: true, render: (l) => <span className="text-ink/60">{qty(l.invoiced_qty)}</span> },
@@ -100,7 +111,7 @@ export default function PurchaseOrderDetail() {
             <div className="text-[12.5px] text-ink/60 mt-1 space-y-0.5">{po.supplier?.contact_person && <div>{po.supplier.contact_person}</div>}{po.supplier?.phone && <div>{po.supplier.phone}</div>}{po.supplier?.email && <div>{po.supplier.email}</div>}{po.supplier?.address && <div>{po.supplier.address}</div>}{po.supplier?.trn && <div>TRN {po.supplier.trn}</div>}</div>
           </Card>
           <Card title="Details" className="rise rise-2" testId="po-details">
-            <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Deliver to', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Delivery', <DeliveryPill d={po.delivery} />], ['Payment terms', po.payment_terms || '—'], ['Requested by', po.requested_by?.name], ['Created', fmtDateTime(po.created_at)], ['Issued', fmtDateTime(po.issued_at)], ['Received', `${po.received_pct}%`]].map(([k, v]) => (
+            <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Deliver to', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Delivery', <DeliveryPill d={po.delivery} />], ['Payment terms', po.payment_terms || '—'], ['Valid till', po.valid_till ? fmtDate(po.valid_till) : '—'], ['Credit period', `${po.credit_days ?? 0} days`], ['Quotation ref', po.ref_no ? `${po.ref_no}${po.ref_date ? ' · ' + fmtDate(po.ref_date) : ''}` : '—'], ['PDF version', po.version ?? 0], ['Requested by', po.requested_by?.name], ['Created', fmtDateTime(po.created_at)], ['Issued', fmtDateTime(po.issued_at)], ['Received', `${po.received_pct}%`]].map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}</dl>
             {po.notes && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Notes</div>{po.notes}</div>}
           </Card>
@@ -131,6 +142,22 @@ export default function PurchaseOrderDetail() {
         <Field label={modal === 'close' ? 'Note (optional)' : 'Reason'} className="mt-3"><Textarea value={note} onChange={(e) => setNote(e.target.value)} data-testid="po-action-note" autoFocus /></Field>
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
           <button className={modal === 'close' ? 'btn-dark' : 'btn-danger'} disabled={busy || (modal === 'cancel' && !note.trim())} data-testid="po-action-confirm" onClick={() => act(`/api/procurement/purchase-orders/${id}/${modal}`, { note }, modal === 'close' ? 'Purchase order closed' : 'Purchase order cancelled')}>Confirm</button></div>
+      </Modal>
+
+      <Modal open={modal === 'print'} onClose={() => setModal(null)} title={`PO print details · ${po.number}`} testId="po-print-modal">
+        {err && <div className="mb-3"><Notice tone="error" testId="po-print-error">{err}</Notice></div>}
+        <Notice tone="info">These appear on the PO PDF only. Brand and the exact item wording print in the table; Valid till, Credit period and the quotation REF # fill the right-hand blocks.{po.status !== 'draft' && ' Saving on an issued PO raises the version number.'}</Notice>
+        <div className="mt-4 overflow-x-auto"><table className="w-full text-[13px]"><thead><tr><th className="th">Item (as printed)</th><th className="th w-44">Brand name</th></tr></thead>
+          <tbody>{po.lines.map((l) => (<tr key={l.line_id}><td className="td"><Input value={pd.lines[l.line_id]?.description ?? l.description} onChange={(e) => setPd({ ...pd, lines: { ...pd.lines, [l.line_id]: { ...pd.lines[l.line_id], description: e.target.value } } })} data-testid={`po-print-desc-${l.line_id}`} /></td>
+            <td className="td"><Input value={pd.lines[l.line_id]?.brand ?? ''} placeholder="e.g. APPLE" onChange={(e) => setPd({ ...pd, lines: { ...pd.lines, [l.line_id]: { ...pd.lines[l.line_id], brand: e.target.value } } })} data-testid={`po-print-brand-${l.line_id}`} /></td></tr>))}</tbody></table></div>
+        <div className="grid sm:grid-cols-4 gap-3 mt-4">
+          <Field label="Valid till"><Input type="date" value={pd.valid_till} onChange={(e) => setPd({ ...pd, valid_till: e.target.value })} data-testid="po-print-valid" /></Field>
+          <Field label="Credit period (days)"><Input type="number" min="0" max="365" value={pd.credit_days} onChange={(e) => setPd({ ...pd, credit_days: e.target.value })} data-testid="po-print-credit" /></Field>
+          <Field label="REF # (quotation)"><Input value={pd.ref_no} onChange={(e) => setPd({ ...pd, ref_no: e.target.value })} data-testid="po-print-ref" /></Field>
+          <Field label="REF date"><Input type="date" value={pd.ref_date} onChange={(e) => setPd({ ...pd, ref_date: e.target.value })} data-testid="po-print-ref-date" /></Field>
+        </div>
+        <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
+          <button className="btn-primary" disabled={busy} data-testid="po-print-save" onClick={savePrint}><Save size={15} /> Save print details</button></div>
       </Modal>
 
       <Modal open={modal === 'grn'} onClose={() => setModal(null)} title={`Goods receipt · ${po.number}`} testId="grn-modal">

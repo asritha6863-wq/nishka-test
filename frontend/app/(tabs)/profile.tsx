@@ -18,6 +18,7 @@ import { api } from '../../services/api';
 import * as WebBrowser from 'expo-web-browser';
 import Colors from '../../constants/Colors';
 import { formatDateDDMMYYYY } from '../../utils/dateFormat';
+import { SignatureCard } from '../../components/SignatureCard';
 
 export default function Profile() {
   const router = useRouter();
@@ -146,6 +147,14 @@ export default function Profile() {
             <Text style={styles.roleText}>{user?.role?.toUpperCase() || 'EMPLOYEE'}</Text>
           </View>
         </View>
+
+        {/* pt.342 — signature printed on purchase orders */}
+        {!!user?.employee_id && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Signature (purchase orders)</Text>
+            <SignatureCard employeeId={String(user.employee_id)} />
+          </View>
+        )}
 
         {/* Display Name */}
         <View style={styles.section}>

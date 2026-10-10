@@ -164,6 +164,8 @@ class CategoryIn(BaseModel):
     owner_ids: Optional[List[str]] = None
     validator_ids: Optional[List[str]] = None  # pt.313 — technical validation before the Category Head (e.g. IT assistant)
     po_issuer_ids: Optional[List[str]] = None  # pt.320 — who raises the PO for this category (empty → Procurement team)
+    po_checked_by_id: Optional[str] = None  # pt.342 — fixed "Checked and Verified by" on the PO PDF ("" → from the approval chain)
+    po_approved_by_id: Optional[str] = None  # pt.342 — fixed "Approved by" on the PO PDF
     default_type: Optional[str] = None
     icon: Optional[str] = None
     color: Optional[str] = None
@@ -204,6 +206,7 @@ async def create_category(body: CategoryIn, request: Request):
     n = await db[CATEGORIES].count_documents({})
     doc = {"category_id": cid, "name": name, "icon": body.icon or "tag", "color": body.color or "#6B7280", "default_type": body.default_type or "purchase",
            "keywords": [k.strip().lower() for k in (body.keywords or []) if k.strip()], "owner_ids": [str(x) for x in (body.owner_ids or [])], "validator_ids": [str(x) for x in (body.validator_ids or [])], "po_issuer_ids": [str(x) for x in (body.po_issuer_ids or [])], "owner_auto": False,
+           "po_checked_by_id": str(body.po_checked_by_id or ""), "po_approved_by_id": str(body.po_approved_by_id or ""),
            "sort": body.sort if body.sort is not None else n, "is_active": True, "seeded": False, "created_at": _now(), "created_by": actor.get("employee_id")}
     await db[CATEGORIES].insert_one(doc)
     doc.pop("_id", None)
@@ -227,6 +230,9 @@ async def update_category(category_id: str, body: CategoryIn, request: Request):
         upd["owner_auto"] = False
     if body.po_issuer_ids is not None:
         upd["po_issuer_ids"] = [str(x) for x in body.po_issuer_ids]
+    for k in ("po_checked_by_id", "po_approved_by_id"):
+        if getattr(body, k) is not None:
+            upd[k] = str(getattr(body, k) or "")
     for k in ("default_type", "icon", "color", "is_active", "sort"):
         v = getattr(body, k)
         if v is not None:

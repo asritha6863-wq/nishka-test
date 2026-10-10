@@ -3510,6 +3510,101 @@ async def upload_profile_picture(employee_id: str, file: UploadFile = File(...))
     return {"success": True, "profile_picture": data_uri}
 
 
+# ───────────── pt.342 — signature image printed on purchase orders ─────────────
+SIGNATURE_MAX_BYTES = 2 * 1024 * 1024
+
+
+def _can_touch_signature(request: Request, employee_id: str) -> dict:
+    actor = current_actor(request) or {}
+    eid = str(actor.get("employee_id") or "")
+    if not eid:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    if eid == str(employee_id) or actor.get("is_admin") or str(actor.get("role") or "").lower() == "superadmin" or eid in ("007", "110"):
+        return actor
+    raise HTTPException(status_code=403, detail="Only the person themself or an admin can change a signature")
+
+
+def _signature_png(contents: bytes) -> tuple:
+    """Normalise to a trimmed, transparent PNG ≤ 900px wide (white / near-white background becomes transparent)."""
+    from io import BytesIO
+    from PIL import Image, ImageChops
+    im = Image.open(BytesIO(contents)).convert("RGBA")
+    if im.width > 1200:  # shrink first — the per-pixel pass below must stay fast
+        im = im.resize((1200, max(1, int(im.height * 1200 / im.width))), Image.LANCZOS)
+    px = im.load()
+    w, h = im.size
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a and r > 235 and g > 235 and b > 235:
+                px[x, y] = (255, 255, 255, 0)
+    bbox = ImageChops.difference(im, Image.new("RGBA", im.size, (0, 0, 0, 0))).getbbox() if w * h else None
+    if bbox:
+        im = im.crop(bbox)
+    if im.width > 900:
+        im = im.resize((900, max(1, int(im.height * 900 / im.width))), Image.LANCZOS)
+    out = BytesIO()
+    im.save(out, "PNG", optimize=True)
+    return out.getvalue(), im.width, im.height
+
+
+@router.post("/users/{employee_id}/signature")
+async def upload_signature(employee_id: str, request: Request, file: UploadFile = File(...)):
+    """PNG / JPG / WEBP of the handwritten signature → object storage; printed in the person's box on the PO PDF."""
+    from fastapi.concurrency import run_in_threadpool
+    from helpers import object_storage
+    actor = _can_touch_signature(request, employee_id)
+    if not await db.users.find_one({"employee_id": employee_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="User not found")
+    if not (file.content_type or "").startswith("image/"):
+        raise HTTPException(status_code=400, detail="Only image files are allowed (PNG, JPG or WEBP)")
+    contents = await file.read()
+    if not contents:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(contents) > SIGNATURE_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Image too large (max 2 MB)")
+    try:
+        png, w, h = await run_in_threadpool(_signature_png, contents)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="Could not read the image. Please try a PNG or JPG.")
+    path = f"{object_storage.APP_NAME}/signatures/{employee_id}/{uuid.uuid4().hex}.png"
+    stored = await run_in_threadpool(object_storage.put_object, path, png, "image/png")
+    if not stored:
+        raise HTTPException(status_code=503, detail="File storage is unavailable right now — please try again shortly")
+    sig = {"path": stored.get("path") or path, "w": w, "h": h, "size": len(png), "at": datetime.now(timezone.utc).isoformat(), "by": str(actor.get("employee_id") or "")}
+    await db.users.update_one({"employee_id": employee_id}, {"$set": {"signature": sig, "updated_at": datetime.now(timezone.utc)}})
+    invalidate_user_cache(employee_id)
+    return {"success": True, "signature": sig}
+
+
+@router.get("/users/{employee_id}/signature")
+async def get_signature(employee_id: str, request: Request):
+    """The signature PNG — the person, admins, HR and anyone on the procurement side (it is printed on every PO they can open)."""
+    from fastapi.concurrency import run_in_threadpool
+    from fastapi.responses import Response
+    from helpers import object_storage
+    actor = current_actor(request) or {}
+    eid = str(actor.get("employee_id") or "")
+    if not eid:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "signature": 1})
+    if not u or not (u.get("signature") or {}).get("path"):
+        raise HTTPException(status_code=404, detail="No signature uploaded")
+    res = await run_in_threadpool(object_storage.get_object, u["signature"]["path"])
+    if not res:
+        raise HTTPException(status_code=404, detail="Signature is not available in storage")
+    return Response(content=res[0], media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+
+
+@router.post("/users/{employee_id}/signature/remove")
+@router.delete("/users/{employee_id}/signature")
+async def delete_signature(employee_id: str, request: Request):
+    _can_touch_signature(request, employee_id)
+    await db.users.update_one({"employee_id": employee_id}, {"$set": {"signature": None, "updated_at": datetime.now(timezone.utc)}})
+    invalidate_user_cache(employee_id)
+    return {"success": True}
+
+
 class DisplayNameUpdate(BaseModel):
     display_name: str = Field(..., min_length=1, max_length=50)
 

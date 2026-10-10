@@ -31,6 +31,12 @@ from routes import procurement_setup as setup  # pt.316 — IT setup tickets rai
 router = APIRouter(prefix="/api/procurement", tags=["Procurement"])
 
 SETTINGS_KEY = "main"
+PO_TERMS_DEFAULT = [  # pt.342 — printed under "Payment terms & other remarks" on the PO PDF (editable in Settings)
+    "Goods once sold are not returnable or refundable unless covered under the return policy.",
+    "Warranty is provided by the respective manufacturer/service provider. The seller is not responsible for warranty claims.",
+    "All disputes are subject to the jurisdiction of the United Arab Emirates.",
+    "Payments must be made on or before the due date.",
+]
 DEFAULT_SETTINGS = {
     "key": SETTINGS_KEY,
     "procurement_ids": [],
@@ -42,8 +48,11 @@ DEFAULT_SETTINGS = {
     "currency": "AED",
     "price_tolerance_pct": 2.0,
     "company_name": "Nishka Jewellery LLC",
-    "company_address": "Dubai, United Arab Emirates",
-    "company_trn": "",
+    "company_address": "#227, Al Garhoud Business Center, (Al Majid Property LLC), Al Garhoud, Dubai, Post Box No: 125659",
+    "company_trn": "100551630500003",
+    "company_phone": "971 50 280 0896",  # pt.342 — PO PDF header / Delivery-to / Invoice-to blocks
+    "po_valid_days": 30,
+    "po_terms": None,  # None → PO_TERMS_DEFAULT
     # pt.276 — notifications + aging
     "notify_whatsapp": True,
     "notify_email": True,
@@ -397,6 +406,9 @@ def _clean(doc):
 
 # ─────────────────────────────── models ───────────────────────────────
 class SettingsUpdate(BaseModel):
+    company_phone: Optional[str] = None  # pt.342
+    po_valid_days: Optional[int] = None
+    po_terms: Optional[List[str]] = None
     procurement_ids: Optional[List[str]] = None
     finance_ids: Optional[List[str]] = None
     budget_ids: Optional[List[str]] = None
@@ -437,6 +449,7 @@ class SupplierIn(BaseModel):
     phone: Optional[str] = ""
     email: Optional[str] = ""
     address: Optional[str] = ""
+    website: Optional[str] = ""  # pt.342 — printed on the PO
     trn: Optional[str] = ""
     payment_terms: Optional[str] = "30 days"
     lead_time_days: Optional[int] = 7
@@ -623,6 +636,7 @@ async def read_settings(request: Request):
     ids = list({*(settings.get("procurement_ids") or []), *(settings.get("finance_ids") or []), *(settings.get("budget_ids") or []), *(settings.get("operations_ids") or []), *(settings.get("issue_ids") or []), *(settings.get("md_ids") or []), *(settings.get("aging_cc_ids") or [])})
     users = await db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(200) if ids else []
     settings["people"] = {u["employee_id"]: u for u in users}
+    settings["po_terms"] = list(settings.get("po_terms") or PO_TERMS_DEFAULT)  # pt.342
     return settings
 
 
@@ -640,6 +654,10 @@ async def update_settings(body: SettingsUpdate, request: Request):
         raise HTTPException(status_code=400, detail="Delivery reminder lead time must be between 0 and 14 days")
     if "digest_top_n" in upd and not (1 <= upd["digest_top_n"] <= 20):
         raise HTTPException(status_code=400, detail="Digest size must be between 1 and 20 categories")
+    if "po_valid_days" in upd and not (0 <= upd["po_valid_days"] <= 365):
+        raise HTTPException(status_code=400, detail="PO validity must be 0–365 days")
+    if "po_terms" in upd:
+        upd["po_terms"] = [str(x).strip()[:300] for x in upd["po_terms"] if str(x).strip()][:12]
     if "digest_hour_uae" in upd and not (6 <= upd["digest_hour_uae"] <= 20):
         raise HTTPException(status_code=400, detail="Digest hour must be between 06:00 and 20:00 UAE")
     if "ho_branch" in upd:
@@ -1866,12 +1884,16 @@ async def convert_to_po(pr_id: str, body: ConvertIn, request: Request):
     po = {
         "po_id": str(uuid.uuid4()), "number": await next_number("PO"), "pr_id": pr_id, "pr_number": pr["number"],
         "quote_id": (quote or {}).get("quote_id"), "supplier_id": sup["supplier_id"],
-        "supplier": {k: sup.get(k, "") for k in ("name", "code", "contact_person", "phone", "email", "address", "trn", "payment_terms")},
+        "supplier": {k: sup.get(k, "") for k in ("name", "code", "contact_person", "phone", "email", "address", "website", "trn", "payment_terms")},
         "branch": pr["branch"], "requested_by": pr["requested_by"], "lines": lines, "subtotal": _r2(subtotal), "vat_pct": vat_pct, "vat_amount": vat,
         "total": _r2(subtotal + vat), "currency": settings.get("currency", "AED"),
         "payment_terms": body.payment_terms or (quote or {}).get("payment_terms") or sup.get("payment_terms") or "",
         "expected_delivery": body.expected_delivery, "notes": body.notes or "", "status": "draft",
         "created_at": _now(), "created_by": _who(actor), "history": [_hist(actor, "created", f"from {pr['number']}")],
+        # pt.342 — print details for the PO PDF (editable via /print-details)
+        "valid_till": (datetime.now(timezone.utc) + timedelta(days=int(settings.get("po_valid_days") or 30))).date().isoformat(),
+        "credit_days": _credit_days(body.payment_terms or (quote or {}).get("payment_terms") or sup.get("payment_terms") or ""),
+        "ref_no": (quote or {}).get("quote_ref") or "", "ref_date": (quote or {}).get("quote_date") or None, "version": 0,
     }
     await db.proc_purchase_orders.insert_one(po)
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "po_created", "po_id": po["po_id"], "po_number": po["number"], "updated_at": _now()}, "$push": {"history": _hist(actor, "po_created", po["number"])}})
@@ -1969,25 +1991,160 @@ def _fmt_date(s: Optional[str]) -> str:
             return str(s)
 
 
-@router.get("/purchase-orders/{po_id}/pdf")
-async def po_pdf(po_id: str, request: Request):
+def _credit_days(terms: str) -> int:
+    """'30 days' / 'Net 45' / 'COD' → 30 / 45 / 0."""
+    m = re.search(r"(\d{1,3})", str(terms or ""))
+    return int(m.group(1)) if m else 0
+
+
+class PrintLine(BaseModel):
+    line_id: str
+    brand: Optional[str] = ""
+    description: Optional[str] = None
+
+
+class PrintDetailsIn(BaseModel):
+    lines: Optional[List[PrintLine]] = None
+    valid_till: Optional[str] = None
+    credit_days: Optional[int] = None
+    ref_no: Optional[str] = None
+    ref_date: Optional[str] = None
+
+
+@router.put("/purchase-orders/{po_id}/print-details")
+async def po_print_details(po_id: str, body: PrintDetailsIn, request: Request):
+    """pt.342 — brand per line, valid-till, credit period, quotation reference for the PDF. Editing an ISSUED PO bumps the version number."""
     actor, settings, caps = await _ctx(request)
     po = await _get_po(po_id, actor, caps)
-    sup = po["supplier"]
-    rows = [[i + 1, ln["description"], f"{ln['qty']:g} {ln.get('unit') or ''}", f"{ln['unit_price']:,.2f}", f"{ln['total']:,.2f}"] for i, ln in enumerate(po["lines"])]
-    rows.append(["", "", "", "Subtotal", f"{po['subtotal']:,.2f}"])
-    rows.append(["", "", "", f"VAT {po['vat_pct']:g}%", f"{po['vat_amount']:,.2f}"])
-    rows.append(["", "", "", "TOTAL AED", f"{po['total']:,.2f}"])
-    kpis = [("Supplier", sup.get("name", "")), ("Deliver to", po["branch"]), ("Status", po["status"].replace("_", " ").title()),
-            ("Expected", _fmt_date(po.get("expected_delivery"))), ("Payment", po.get("payment_terms") or "—")]
-    note = (f"{settings.get('company_name')} · {settings.get('company_address')}" + (f" · TRN {settings.get('company_trn')}" if settings.get("company_trn") else "")
-            + f"  |  Supplier: {sup.get('address') or ''} {('· TRN ' + sup['trn']) if sup.get('trn') else ''} {sup.get('phone') or ''} {sup.get('email') or ''}"
-            + f"  |  Ref {po['pr_number']} · Requested by {po['requested_by'].get('name')}" + (f"  |  Notes: {po['notes']}" if po.get("notes") else ""))
-    pdf = generate_table_pdf(
-        title=f"Purchase Order {po['number']}", columns=["#", "Description", "Qty", "Unit Price (AED)", "Total (AED)"], rows=rows,
-        period_label=f"Issued {_fmt_date(po.get('issued_at') or po.get('created_at'))}", summary_kpis=kpis,
-        col_widths=[10, 110, 30, 40, 40], landscape_mode=False, note=note,
-    )
+    if not (caps["procurement"] or caps["admin"] or str((po.get("created_by") or {}).get("employee_id")) == str(actor.get("employee_id"))):
+        raise HTTPException(status_code=403, detail="Only procurement or the person who raised this PO can edit its print details")
+    if po["status"] in ("cancelled", "closed"):
+        raise HTTPException(status_code=400, detail=f"A {po['status']} purchase order cannot be edited")
+    upd = {"updated_at": _now()}
+    if body.lines is not None:
+        by_id = {l.line_id: l for l in body.lines}
+        lines = []
+        for ln in po["lines"]:
+            e = by_id.get(ln["line_id"])
+            if e:
+                ln = {**ln, "brand": (e.brand or "").strip()[:60], **({"description": e.description.strip()[:200]} if e.description and e.description.strip() else {})}
+            lines.append(ln)
+        upd["lines"] = lines
+    for k in ("valid_till", "ref_no", "ref_date"):
+        v = getattr(body, k)
+        if v is not None:
+            upd[k] = v.strip()[:60] if isinstance(v, str) else v
+    if body.credit_days is not None:
+        if not (0 <= body.credit_days <= 365):
+            raise HTTPException(status_code=400, detail="Credit period must be 0–365 days")
+        upd["credit_days"] = body.credit_days
+    if po["status"] != "draft":
+        upd["version"] = int(po.get("version") or 0) + 1
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": upd, "$push": {"history": _hist(actor, "print_details", "PO print details updated" + (f" → version {upd['version']}" if "version" in upd else ""))}})
+    return _clean(await db.proc_purchase_orders.find_one({"po_id": po_id}, {"_id": 0}))
+
+
+def _addr_lines(addr: str) -> list:
+    """Split a one-line address at the first comma after ~40 chars so the header reads like the sample (or on explicit newlines)."""
+    a = str(addr or "").strip()
+    if not a:
+        return []
+    if "\n" in a:
+        return [x.strip() for x in a.split("\n") if x.strip()]
+    if len(a) <= 55:
+        return [a]
+    cut = a.find(",", 40)
+    return [a[: cut + 1].strip(), a[cut + 1:].strip()] if 0 < cut < len(a) - 5 else [a]
+
+
+def _short_name(name: str) -> str:
+    parts = [p for p in str(name or "").split() if p]
+    return " ".join(parts[:2]).upper() if parts else ""
+
+
+async def _signers_for(po: dict, pr: dict) -> list:
+    """Prepared by = who created the PO · Checked = category override → Category Head approval → Tech validator ·
+    Approved = category override → MD → Operations → the last approval in the chain."""
+    cat = await db.proc_categories.find_one({"category_id": pr.get("category_id") or ""}, {"_id": 0, "po_checked_by_id": 1, "po_approved_by_id": 1}) or {}
+    approvals = [a for a in (pr.get("approvals") or []) if (a.get("action") or "approved") in ("approved", "approve")]
+    by_stage = {a.get("stage"): a for a in approvals}
+
+    async def _user(eid):
+        if not eid:
+            return None
+        u = await db.users.find_one({"employee_id": str(eid)}, {"_id": 0, "employee_id": 1, "name": 1, "signature": 1})
+        return {"employee_id": u["employee_id"], "name": u.get("name") or "", "signature": u.get("signature")} if u else None
+
+    def _from(a):
+        return {"employee_id": str((a.get("by") or {}).get("employee_id") or ""), "name": (a.get("by") or {}).get("name") or ""} if a else None
+
+    prepared = {"employee_id": str((po.get("created_by") or {}).get("employee_id") or ""), "name": (po.get("created_by") or {}).get("name") or ""}
+    checked = await _user(cat.get("po_checked_by_id")) or _from(by_stage.get("pending_category_head")) or _from(by_stage.get("pending_validation"))
+    approved = await _user(cat.get("po_approved_by_id")) or _from(by_stage.get("pending_md")) or _from(by_stage.get("pending_operations")) or _from(approvals[-1] if approvals else None)
+    out = []
+    for label, who in (("Prepared by", prepared), ("Checked and Verified by", checked), ("Approved by", approved)):
+        who = dict(who or {})
+        if who.get("employee_id") and "signature" not in who:
+            who["signature"] = ((await _user(who["employee_id"])) or {}).get("signature")
+        out.append({"label": label, "employee_id": who.get("employee_id") or "", "name": _short_name(who.get("name") or ""), "signature": who.get("signature")})
+    return out
+
+
+async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> dict:
+    """Everything the PDF needs (also served by GET /purchase-orders/{id}/print-preview for the portal)."""
+    from fastapi.concurrency import run_in_threadpool
+    from helpers import object_storage
+    from helpers.po_pdf import amount_in_words
+    pr = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0, "approvals": 1, "category_id": 1, "number": 1}) or {}
+    co_name = settings.get("company_name") or "Nishka Jewellery LLC"
+    co_addr = settings.get("company_address") or ""
+    co = {"name": co_name, "address_lines": _addr_lines(co_addr), "phone": settings.get("company_phone") or "", "trn": settings.get("company_trn") or ""}
+    ho = str(settings.get("ho_branch") or "HO").upper()
+    br = await db.branches.find_one({"$or": [{"branch_id": po["branch"]}, {"name": po["branch"]}]}, {"_id": 0, "name": 1, "address": 1, "phone": 1, "trn": 1}) or {}
+    full_addr = co_addr + (", UAE" if co_addr and "UAE" not in co_addr.upper() and "EMIRATES" not in co_addr.upper() else "")
+    invoice_to = {"name": co_name, "address": full_addr, "phone": co["phone"], "trn": co["trn"]}
+    is_ho = str(po["branch"]).upper() == ho
+    if is_ho or not (br.get("address") or br.get("phone")):
+        deliver_to = {**invoice_to, "name": co_name if is_ho else f"{co_name} — {br.get('name') or po['branch']}"}
+    else:
+        deliver_to = {"name": f"{co_name} — {br.get('name') or po['branch']}", "address": br.get("address") or full_addr, "phone": br.get("phone") or co["phone"], "trn": br.get("trn") or co["trn"]}
+    sup = po.get("supplier") or {}
+    phones = [x.strip() for x in re.split(r"[,/|;]| {2,}", str(sup.get("phone") or "")) if x.strip()]
+    signers = await _signers_for(po, pr)
+    for sg in signers:
+        sig = sg.pop("signature", None) or {}
+        sg["has_signature"] = bool(sig.get("path"))
+        if with_images and sig.get("path"):
+            res = await run_in_threadpool(object_storage.get_object, sig["path"])
+            sg["image"] = res[0] if res else None
+    po_date = po.get("issued_at") or po.get("created_at")
+    credit = po.get("credit_days") if po.get("credit_days") is not None else _credit_days(po.get("payment_terms") or "")
+    return {
+        "print_date": _fmt_date(datetime.now(timezone.utc).isoformat()), "company": co, "deliver_to": deliver_to, "invoice_to": invoice_to,
+        "po": {"number": po["number"], "date": _fmt_date(po_date), "valid_till": _fmt_date(po.get("valid_till")) if po.get("valid_till") else "", "version": int(po.get("version") or 0),
+               "credit_days": int(credit or 0), "currency": po.get("currency") or settings.get("currency") or "AED"},
+        "supplier": {"name": sup.get("name") or "", "address_lines": _addr_lines(sup.get("address") or ""), "email": sup.get("email") or "", "phones": phones, "website": sup.get("website") or ""},
+        "lines": [{"item": ln.get("description") or "", "brand": ln.get("brand") or "", "unit_price": ln.get("unit_price"), "qty": ln.get("qty"), "amount": ln.get("total")} for ln in po.get("lines") or []],
+        "subtotal": po.get("subtotal"), "vat_pct": po.get("vat_pct"), "vat": po.get("vat_amount"), "total": po.get("total"), "words": amount_in_words(po.get("total") or 0, po.get("currency") or "AED"),
+        "terms": list(settings.get("po_terms") or PO_TERMS_DEFAULT), "ref_no": po.get("ref_no") or "", "ref_date": _fmt_date(po.get("ref_date")) if po.get("ref_date") else "",
+        "signers": signers, "pr_number": pr.get("number") or po.get("pr_number"),
+    }
+
+
+@router.get("/purchase-orders/{po_id}/print-preview")
+async def po_print_preview(po_id: str, request: Request):
+    actor, settings, caps = await _ctx(request)
+    po = await _get_po(po_id, actor, caps)
+    return await po_pdf_context(po, settings, with_images=False)
+
+
+@router.get("/purchase-orders/{po_id}/pdf")
+async def po_pdf(po_id: str, request: Request):
+    """pt.342 — the Nishka PO layout (sample NJLLC-PO-1002): pink band, Delivery-to / Invoice-to / Supplier blocks, item table, VAT, words, terms, signatures."""
+    from helpers.po_pdf import build_po_pdf
+    actor, settings, caps = await _ctx(request)
+    po = await _get_po(po_id, actor, caps)
+    pdf = build_po_pdf(await po_pdf_context(po, settings))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{po["number"]}.pdf"'})
 
 

@@ -1379,6 +1379,12 @@ async function editEmployee(eid) {
   html += '</div>';
   html += '<div><input type="file" id="edit-profile-pic-input" accept="image/*" onchange="previewProfilePic(this)" style="font-size:12px"><p style="font-size:11px;color:#999;margin:4px 0 0">Max 2MB. JPG/PNG recommended.</p></div>';
   html += '</div>';
+  // pt.342 — signature printed in this person's box on purchase-order PDFs
+  html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Signature (purchase orders)</h4>';
+  html += '<div style="display:flex;align-items:center;gap:16px;margin-bottom:12px" data-testid="edit-signature-block">';
+  html += '<div id="edit-sig-preview" data-testid="edit-signature-preview" style="width:180px;height:70px;border:1px dashed #D1D5DB;border-radius:8px;background:#FAFAFA;display:flex;align-items:center;justify-content:center;overflow:hidden">' + (u.signature && u.signature.path ? '<img src="'+API+'/users/'+encodeURIComponent(u.employee_id)+'/signature?v='+encodeURIComponent(u.signature.at||'')+'" style="max-width:100%;max-height:100%" alt="signature">' : '<span style="font-size:11px;color:#9CA3AF">none</span>') + '</div>';
+  html += '<div><input type="file" id="edit-signature-input" accept="image/png,image/jpeg,image/webp" onchange="uploadEmployeeSignature(this, \''+u.employee_id+'\')" style="font-size:12px" data-testid="edit-signature-input"><p style="font-size:11px;color:#999;margin:4px 0 0">PNG / JPG, max 2 MB. Uploads immediately; white background becomes transparent.' + (u.signature && u.signature.path ? ' <a href="#" onclick="removeEmployeeSignature(\''+u.employee_id+'\');return false" style="color:#DC2626" data-testid="edit-signature-remove">Remove</a>' : '') + '</p></div>';
+  html += '</div>';
   
   // Load all master lists first (before using them in HTML)
   const _natList = mGet('nationality');
@@ -2979,4 +2985,32 @@ async function _empBulkApply() {
     var btn = document.getElementById('emp-bulk-apply'); if (btn) { btn.disabled = true; btn.style.opacity = '.6'; }
     setTimeout(_empBulkPreview, 600);
   } catch (e) { if (msg) msg.innerHTML = '<span style="color:#DC2626">Failed: ' + e.message + '</span>'; }
+}
+
+
+// pt.342 — signature upload / removal from the employee edit modal (admins)
+async function uploadEmployeeSignature(input, eid) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  if (f.size > 2 * 1024 * 1024) { alert('Please choose an image under 2 MB.'); input.value = ''; return; }
+  const fd = new FormData(); fd.append('file', f);
+  const box = document.getElementById('edit-sig-preview');
+  if (box) box.innerHTML = '<span style="font-size:11px;color:#9CA3AF">Uploading…</span>';
+  try {
+    const res = await fetch(API + '/users/' + encodeURIComponent(eid) + '/signature', { method: 'POST', body: fd });
+    const d = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
+    if (box) box.innerHTML = '<img src="' + API + '/users/' + encodeURIComponent(eid) + '/signature?v=' + Date.now() + '" style="max-width:100%;max-height:100%" alt="signature">';
+    if (typeof showToast === 'function') showToast('Signature saved', 'success');
+  } catch (e) { alert('Could not upload the signature: ' + e.message); if (box) box.innerHTML = '<span style="font-size:11px;color:#9CA3AF">none</span>'; }
+  input.value = '';
+}
+async function removeEmployeeSignature(eid) {
+  if (!confirm('Remove this signature? The box on purchase orders will be left blank.')) return;
+  try {
+    const res = await fetch(API + '/users/' + encodeURIComponent(eid) + '/signature/remove', { method: 'POST' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const box = document.getElementById('edit-sig-preview'); if (box) box.innerHTML = '<span style="font-size:11px;color:#9CA3AF">none</span>';
+    if (typeof showToast === 'function') showToast('Signature removed', 'success');
+  } catch (e) { alert('Could not remove: ' + e.message); }
 }

@@ -1,0 +1,212 @@
+"""pt.342 — Nishka purchase-order PDF (A4 portrait) replicating the approved sample:
+pink PURCHASE ORDER band, NISHKA / MOMENTOUS JEWELLERY wordmark, Delivery-to / Invoice-to / Supplier blocks,
+SI NO · Item · Brand · Price/Unit · Quantity · Amount table, Total / VAT / Total incl. VAT, amount in words,
+payment terms, REF # + date, three-box signature strip (with uploaded signature images)."""
+from io import BytesIO
+from typing import List, Optional
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
+from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+PINK = colors.HexColor("#D83A5D")
+GREY = colors.HexColor("#D8D8D8")
+GREY_SOFT = colors.HexColor("#EFEFEF")
+LINE = colors.HexColor("#969696")
+BLACK = colors.black
+PAGE_W, PAGE_H = A4
+MARGIN = 40
+CONTENT_W = PAGE_W - 2 * MARGIN  # 515pt
+
+_body = ParagraphStyle("body", fontName="Helvetica", fontSize=10.5, leading=14, textColor=BLACK)
+_body_c = ParagraphStyle("body_c", parent=_body, alignment=TA_CENTER)
+_body_r = ParagraphStyle("body_r", parent=_body, alignment=TA_RIGHT)
+_bold = ParagraphStyle("bold", parent=_body, fontName="Helvetica-Bold")
+_bold_c = ParagraphStyle("bold_c", parent=_bold, alignment=TA_CENTER)
+_bold_r = ParagraphStyle("bold_r", parent=_bold, alignment=TA_RIGHT)
+_small = ParagraphStyle("small", parent=_body, fontSize=9.5, leading=12.5)
+_band = ParagraphStyle("band", parent=_bold, fontSize=12, leading=15, textColor=colors.white, alignment=TA_CENTER)
+_company = ParagraphStyle("company", parent=_bold, fontSize=15, leading=19)
+_words = ParagraphStyle("words", parent=_body, fontName="Helvetica-Oblique", alignment=TA_CENTER)
+_logo = ParagraphStyle("logo", parent=_bold, fontSize=20, leading=24, textColor=colors.HexColor("#D93A5E"), alignment=TA_RIGHT)
+_logo_sub = ParagraphStyle("logo_sub", parent=_body, fontSize=6, leading=8, textColor=colors.HexColor("#D93A5E"), alignment=TA_RIGHT)
+
+
+def _esc(s) -> str:
+    return str(s if s is not None else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _kv(label: str, value, style=_body) -> Paragraph:
+    return Paragraph(f"<b>{_esc(label)}:</b> {_esc(value)}", style)
+
+
+def _money(v) -> str:
+    try:
+        return f"{float(v or 0):,.2f}"
+    except (TypeError, ValueError):
+        return "0.00"
+
+
+def _qty(v) -> str:
+    try:
+        f = float(v or 0)
+    except (TypeError, ValueError):
+        return "0.00"
+    return f"{f:,.2f}"
+
+
+_ONES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+_TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+
+
+def _words_int(n: int) -> str:
+    if n == 0:
+        return "zero"
+    parts = []
+    for div, name in ((1_000_000_000, "billion"), (1_000_000, "million"), (1_000, "thousand")):
+        if n >= div:
+            parts.append(_words_int(n // div) + " " + name)
+            n %= div
+    if n >= 100:
+        parts.append(_ONES[n // 100] + " hundred")
+        n %= 100
+    if n >= 20:
+        parts.append(_TENS[n // 10] + ("-" + _ONES[n % 10] if n % 10 else ""))
+    elif n:
+        parts.append(_ONES[n])
+    return " ".join(parts)
+
+
+def amount_in_words(total: float, currency: str = "AED") -> str:
+    """'AED Five thousand seven hundred seventy-five and 00/100 only'"""
+    whole = int(round(float(total or 0), 2))
+    fils = int(round((float(total or 0) - whole) * 100))
+    if fils == 100:
+        whole, fils = whole + 1, 0
+    w = _words_int(whole)
+    return f"{currency} {w[:1].upper()}{w[1:]} and {fils:02d}/100 only"
+
+
+def _sig_image(data: Optional[bytes], max_w: float = 110, max_h: float = 44):
+    if not data:
+        return ""
+    try:
+        reader = ImageReader(BytesIO(data))
+        iw, ih = reader.getSize()
+        scale = min(max_w / iw, max_h / ih, 1.0)
+        return Image(BytesIO(data), width=iw * scale, height=ih * scale)
+    except Exception:  # noqa: BLE001 — a broken upload must never block the PO
+        return ""
+
+
+def build_po_pdf(ctx: dict) -> bytes:
+    """ctx keys: print_date, company{name, address_lines[], phone, trn}, deliver_to{name, address, phone, trn}, invoice_to{…},
+    po{number, date, valid_till, version, credit_days, currency}, supplier{name, address_lines[], email, phones[], website},
+    lines[{item, brand, unit_price, qty, amount}], subtotal, vat_pct, vat, total, words, terms[], ref_no, ref_date,
+    signers[{label, name, image(bytes|None)}]"""
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=24, bottomMargin=22,
+                            title=f"Purchase Order {ctx['po']['number']}", author=ctx["company"].get("name") or "Nishka Jewellery LLC")
+    el: List = []
+    co = ctx["company"]
+    # ── header: date + company (left) · wordmark (right) ──
+    left = [Paragraph(f"<b>DATE:</b> {_esc(ctx.get('print_date'))}", _body), Spacer(1, 4), Paragraph(_esc(co.get("name")), _company)]
+    for ln in co.get("address_lines") or []:
+        left.append(Paragraph(_esc(ln), _body))
+    right = [Paragraph("NISHKA", _logo), Spacer(1, 6), Paragraph("MOMENTOUS JEWELLERY", _logo_sub)]
+    head = Table([[left, right]], colWidths=[CONTENT_W - 150, 150])
+    head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+    el += [head, Spacer(1, 8)]
+    # ── pink band ──
+    band = Table([[Paragraph("PURCHASE ORDER", _band)]], colWidths=[CONTENT_W], rowHeights=[22])
+    band.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), PINK), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    el.append(band)
+    # ── Delivery to / Invoice to ──
+    half = CONTENT_W / 2
+    d, i = ctx["deliver_to"], ctx["invoice_to"]
+    po = ctx["po"]
+    dcell = [_kv("Cost center name", d.get("name")), _kv("Address", d.get("address")), _kv("Phone", d.get("phone")), _kv("TRN", d.get("trn"))]
+    icell = [_kv("Cost center name", i.get("name")), _kv("Address", i.get("address")), _kv("Phone", i.get("phone")), _kv("TRN", i.get("trn")), _kv("PO number", po.get("number"))]
+    blocks = Table([[Paragraph("Delivery to:", _bold), Paragraph("Invoice to:", _bold)], [dcell, icell]], colWidths=[half, half])
+    blocks.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), GREY), ("GRID", (0, 0), (-1, -1), 0.75, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4), ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    el.append(blocks)
+    # ── Supplier information ──
+    s = ctx["supplier"]
+    scell = [_kv("Supplier name", s.get("name"))]
+    addr = " ".join(s.get("address_lines") or []).strip()
+    if addr:
+        scell.append(_kv("Address", addr))
+    contact = "   ".join([x for x in [s.get("email")] + list(s.get("phones") or []) if x])
+    if contact:
+        scell.append(Paragraph(_esc(contact), _body))
+    if s.get("website"):
+        scell.append(Paragraph(_esc(s["website"]), _body))
+    pcell = [_kv("PO number", po.get("number")), _kv("PO date", po.get("date")), _kv("Valid till", po.get("valid_till") or ""), _kv("Version number", po.get("version", 0)),
+             _kv("Credit period in days", po.get("credit_days", 0)), _kv("PO currency", po.get("currency") or "AED")]
+    sup = Table([[Paragraph("Supplier information:", _bold), ""], [scell, pcell]], colWidths=[half, half])
+    sup.setStyle(TableStyle([
+        ("SPAN", (0, 0), (1, 0)), ("BACKGROUND", (0, 0), (-1, 0), GREY), ("GRID", (0, 0), (-1, -1), 0.75, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4), ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    el += [sup, Spacer(1, 8)]
+    # ── line items ──
+    widths = [36, 194, 80, 70, 60, 75]
+    rows = [[Paragraph("SI<br/>NO", _bold_c), Paragraph("Item", _bold_c), Paragraph("Brand name", _bold_c), Paragraph("Price/Unit<br/>(AED)", _bold_c), Paragraph("Quantity", _bold_c), Paragraph("Amount/Unit<br/>(AED)", _bold_c)]]
+    lines = list(ctx.get("lines") or [])
+    for n, ln in enumerate(lines, 1):
+        rows.append([Paragraph(str(n), _body_c), Paragraph(_esc(ln.get("item")), _bold), Paragraph(_esc(ln.get("brand") or ""), _body_c),
+                     Paragraph(_money(ln.get("unit_price")), _body_r), Paragraph(_qty(ln.get("qty")), _body_r), Paragraph(_money(ln.get("amount")), _body_r)])
+    n_lines = len(rows) - 1
+    rows.append([Paragraph("Total", _body_r), "", "", "", "", Paragraph(_money(ctx.get("subtotal")), _body_r)])
+    rows.append([Paragraph(f"Vat @ {float(ctx.get('vat_pct') or 0):g}%", _body_r), "", "", "", "", Paragraph(_money(ctx.get("vat")), _body_r)])
+    rows.append([Paragraph("Total Amount Include Vat", _bold_r), "", "", "", "", Paragraph(_money(ctx.get("total")), _bold_r)])
+    t = Table(rows, colWidths=widths, repeatRows=1)
+    st = [
+        ("BACKGROUND", (0, 0), (-1, 0), GREY), ("GRID", (0, 0), (-1, n_lines), 0.75, LINE), ("BOX", (0, 0), (-1, -1), 0.75, LINE),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5), ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+    ]
+    if n_lines:
+        st.append(("BACKGROUND", (0, 1), (0, n_lines), GREY_SOFT))
+    for r in range(n_lines + 1, n_lines + 4):  # totals: label spans the first five columns, lines under each row
+        st += [("SPAN", (0, r), (4, r)), ("LINEBELOW", (0, r), (-1, r), 0.75, LINE), ("LINEBEFORE", (5, r), (5, r), 0.75, LINE)]
+    st.append(("BACKGROUND", (0, n_lines + 3), (-1, n_lines + 3), GREY))
+    t.setStyle(TableStyle(st))
+    el += [t, Spacer(1, 6)]
+    # ── amount in words ──
+    words = Table([[Paragraph(_esc(ctx.get("words")), _words)]], colWidths=[CONTENT_W])
+    words.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.75, LINE), ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    el += [words, Spacer(1, 6)]
+    # ── payment terms ──
+    terms = [Paragraph(f"{k}. {_esc(x)}", _small) for k, x in enumerate(ctx.get("terms") or [], 1)]
+    tt = Table([[Paragraph("Payment terms &amp; other remarks:", _bold)], [terms or Paragraph("—", _small)]], colWidths=[CONTENT_W])
+    tt.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), GREY), ("BOX", (0, 0), (-1, -1), 0.75, LINE), ("LINEBELOW", (0, 0), (-1, 0), 0.75, LINE),
+                            ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4), ("LEFTPADDING", (0, 0), (-1, -1), 6)]))
+    el += [tt, Spacer(1, 6)]
+    # ── reference ──
+    el.append(Paragraph(f"<b>REF #:</b> {_esc(ctx.get('ref_no') or '')}", _body))
+    el.append(Paragraph(f"<b>DATE:</b> {_esc(ctx.get('ref_date') or '')}", _body))
+    el.append(Spacer(1, 6))
+    # ── signatures ──
+    signers = list(ctx.get("signers") or [])[:3]
+    while len(signers) < 3:
+        signers.append({"label": "", "name": ""})
+    third = CONTENT_W / 3
+    sig = Table([[Paragraph(_esc(x.get("label")), _bold_c) for x in signers],
+                 [_sig_image(x.get("image")) for x in signers],
+                 [Paragraph(_esc(x.get("name") or ""), _body_c) for x in signers]], colWidths=[third] * 3, rowHeights=[19, 52, 19])
+    sig.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), GREY), ("BOX", (0, 0), (-1, -1), 0.75, LINE), ("LINEBELOW", (0, 0), (-1, 0), 0.75, LINE),
+        ("LINEBEFORE", (1, 0), (1, -1), 0.75, LINE), ("LINEBEFORE", (2, 0), (2, -1), 0.75, LINE),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("ALIGN", (0, 1), (-1, 1), "CENTER"),
+    ]))
+    el.append(sig)
+    doc.build(el)
+    return buf.getvalue()

@@ -5,7 +5,7 @@ import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Modal, Field, Input, Select, Textarea, useToast, useAsync, Empty, Notice, GradePill } from '../ui';
 import { money } from '../format';
 
-const blank = { name: '', contact_person: '', phone: '', email: '', address: '', trn: '', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
+const blank = { name: '', contact_person: '', phone: '', email: '', address: '', website: '', trn: '', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
 
 export default function Suppliers() {
   const toast = useToast();
@@ -62,6 +62,7 @@ export default function Suppliers() {
               <Field label="Email"><Input value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} data-testid="supplier-email" /></Field>
               <Field label="TRN (VAT)"><Input value={edit.trn} onChange={(e) => setEdit({ ...edit, trn: e.target.value })} data-testid="supplier-trn" /></Field>
               <Field label="Address" className="sm:col-span-2"><Input value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
+              <Field label="Website" hint="Printed on the PO"><Input value={edit.website || ''} onChange={(e) => setEdit({ ...edit, website: e.target.value })} data-testid="supplier-website" /></Field>
               <Field label="Payment terms"><Input value={edit.payment_terms} onChange={(e) => setEdit({ ...edit, payment_terms: e.target.value })} data-testid="supplier-terms" /></Field>
               <Field label="Lead time (days)"><Input type="number" value={edit.lead_time_days} onChange={(e) => setEdit({ ...edit, lead_time_days: e.target.value })} /></Field>
               <Field label="Categories" hint="Comma separated, e.g. Packaging, Displays, IT"><Input value={edit.categories} onChange={(e) => setEdit({ ...edit, categories: e.target.value })} data-testid="supplier-categories" /></Field>
