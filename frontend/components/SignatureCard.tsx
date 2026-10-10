@@ -35,7 +35,7 @@ export function SignatureCard({ employeeId, canEdit = true }: { employeeId: stri
       setBusy(true);
       try {
         const fd = new FormData(); fd.append('file', file);
-        await api.post(`/users/${employeeId}/signature`, fd);
+        await api.post(`/users/${employeeId}/signature`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
         notify('Signature saved', 'It will print in your box on purchase orders from now on.');
         await load();
       } catch (e: any) { notify('Could not upload', e?.response?.data?.detail || 'Please try a PNG or JPG.'); }

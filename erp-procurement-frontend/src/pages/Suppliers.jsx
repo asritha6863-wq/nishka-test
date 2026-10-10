@@ -21,7 +21,7 @@ export default function Suppliers() {
   const save = async () => {
     setBusy(true); setErr('');
     const body = { ...edit, lead_time_days: Number(edit.lead_time_days || 0), rating: Number(edit.rating || 0), categories: String(edit.categories || '').split(',').map((s) => s.trim()).filter(Boolean) };
-    try { if (edit.supplier_id) await put(`/api/procurement/suppliers/${edit.supplier_id}`, body); else await post('/api/procurement/suppliers', body); toast('Supplier saved', 'success'); setEdit(null); reload(); }
+    try { if (edit.supplier_id) await put(`/api/procurement/suppliers/${edit.supplier_id}`, body); else await post('/api/procurement/suppliers', body); toast('Supplier saved', 'success'); setEdit(null); await reload(); }
     catch (e) { setErr(e.detail); } finally { setBusy(false); }
   };
   const rows = (data?.suppliers || []).filter((s) => !q || s.name.toLowerCase().includes(q.toLowerCase()) || (s.categories || []).join(' ').toLowerCase().includes(q.toLowerCase()) || (s.code || '').toLowerCase().includes(q.toLowerCase()));
