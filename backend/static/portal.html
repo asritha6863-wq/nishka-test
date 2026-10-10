@@ -683,7 +683,7 @@ function renderSidebar() {
   // pt.214 — Manual / Help is available to EVERY portal user (not gated), always first.
   html += '<div class="nav-item" onclick="navigate(\'manual\')" data-testid="nav-manual" style="font-weight:700;color:#C04365">&#128216; Manual / Help</div>';
   if (canSeeDashboard()) {
-    html += '<div class="nav-item" onclick="navigate(\'dashboard\')">Dashboard</div>';
+    html += '<div class="nav-item" data-nav="dashboard" data-testid="nav-dashboard" onclick="navigate(\'dashboard\')">Dashboard</div>';
   }
   // BUG FIX (v208 — 15/05/2026): These 5 HR/People items used to be hardcoded
   // as "baseline navigation everyone needs". That broke the explicit "Pick
@@ -694,7 +694,7 @@ function renderSidebar() {
   // canSeeModule() like every other item.
   const _addRoot = (key, label) => {
     if (!canSeeModule(key)) return;
-    html += '<div class="nav-item" onclick="navigate(\'' + key + '\')">' + label + '</div>';
+    html += '<div class="nav-item" data-nav="' + key + '" data-testid="nav-' + key + '" onclick="navigate(\'' + key + '\')">' + label + '</div>';
   };
   _addRoot('users', 'Employee Management');
   _addRoot('scores', 'Score Dashboard');
@@ -708,17 +708,17 @@ function renderSidebar() {
   const _add = (key, label, opts) => {
     if (!canSeeModule(key)) return;
     const style = opts && opts.style ? ' style="' + opts.style + '"' : '';
-    html += '<div class="nav-item" data-nav="' + key + '" onclick="navigate(\'' + key + '\')"' + style + '>' + label + '</div>';
+    html += '<div class="nav-item" data-nav="' + key + '" data-testid="nav-' + key + '" onclick="navigate(\'' + key + '\')"' + style + '>' + label + '</div>';
   };
   // Sub-menu helper — renders the parent + sub-items only if at least
   // one sub-item is visible.
   const _addGroup = (groupId, parentLabel, items) => {
     const visible = items.filter(it => canSeeModule(it.key));
     if (visible.length === 0) return;
-    html += '<div class="nav-item" onclick="toggleMenu(\'' + groupId + '\')">' + parentLabel + ' <span class="arrow">&#8250;</span></div>';
+    html += '<div class="nav-item" data-testid="nav-group-' + groupId + '" onclick="toggleMenu(\'' + groupId + '\')">' + parentLabel + ' <span class="arrow">&#8250;</span></div>';
     html += '<div class="sub-menu" id="menu-' + groupId + '">';
     visible.forEach(it => {
-      html += '<div class="sub-item" onclick="navigate(\'' + it.key + '\')">' + it.label + '</div>';
+      html += '<div class="sub-item" data-testid="nav-' + it.key + '" onclick="navigate(\'' + it.key + '\')">' + it.label + '</div>';
     });
     html += '</div>';
   };
