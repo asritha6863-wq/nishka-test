@@ -380,6 +380,13 @@ See `/app/memory/test_credentials.md` (superadmin/25101986; 149/12121999; 004/17
 - Manual: "most-read this week" strip; callouts on remaining modules.
 - Deploy: pt.217/218/219 need a Render backend redeploy + frontend build to go live.
 
+## Signature Pad pt.345 (2026-10-10) — draw signature everywhere (Expo app · Vite procurement SPA · admin portal) — DONE & VERIFIED
+- Root cause of the "strokes not registering" bug in `frontend/components/SignaturePad.tsx`: pointer events were fine; `end()` appended `liveRef.current` inside a lazy `setStrokes` updater AFTER the ref had been reset → every committed stroke was `[]` (`<path d="">`). Fixed by snapshotting the points first. Coordinates rounded to 0.1 px.
+- Vite SPA: `components/SignaturePad.jsx` (canvas, Pointer Events, DPR-aware, Undo/Clear, Save ≥ 6 points), `components/SignatureCard.jsx` (preview via blobUrl + Draw / Upload photo / Remove), page `/my-signature` (`pages/MySignature.jsx`, sidebar link `nav-my-signature`), PO page banner: missing signer who is the logged-in user gets a **you** pill + `po-signatures-sign-now` ("Draw my signature now") → saves → PO reloads; link `po-signatures-my-link`. Portal shell `PROC_SECTIONS` gained 'My signature' (`proc-sub-my-signature`) for the embedded iframe.
+- General Vite fix: `ui.jsx` Modal now renders through `createPortal(document.body)` — a `.rise` (transform-animated) Card ancestor used to trap/clip every fixed modal (seen on My signature; also affected Settings → Category edit).
+- Verified: testing_agent iter494 (backend 8/8, Expo pad draw/undo/clear/save/remove, SPA My signature, Settings modal regression, embedded portal, Employee Management pad) + main-agent E2E of the PO banner with a QA PO (cleaned: PO/PR/supplier removed, counters PR-2026 88 / PO-2026 0 / SUP-2026 1, 019 signature None).
+- Needs Save-to-GitHub → Render redeploy + Expo web build (+ `yarn build` output of erp-procurement-frontend is committed in dist).
+
 ## Backlog (P2)
 - Assets: import of the real register (user's Excel, via template — dry-run first); photo compression / thumbnails.
 - Procurement ↔ Helpdesk: (done pt.328) per-item steps + role profiles — next: Expo editor for item steps / role profiles (today Vite Settings only).
