@@ -185,9 +185,18 @@ textarea:not([id*="email"]) {
     </div>
     <div class="form-group">
       <label style="font-size:12px;color:#666;margin-bottom:4px;display:block">Password</label>
-      <input type="password" id="login-pwd" placeholder="Enter your password" onkeypress="if(event.key==='Enter')portalLogin()">
+      <div style="position:relative">
+        <input type="password" id="login-pwd" placeholder="Enter your password" style="padding-right:44px" onkeypress="if(event.key==='Enter')portalLogin()">
+        <button type="button" id="login-pwd-toggle" data-testid="login-pwd-toggle" onclick="togglePortalPw()" aria-label="Show password" title="Show password" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#8A8F98;padding:4px;line-height:0">
+          <svg id="login-pwd-eye" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+          <svg id="login-pwd-eye-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+        </button>
+      </div>
     </div>
     <button class="login-btn" id="login-btn" onclick="portalLogin()">Login</button>
+    <div id="login-locked-hint" data-testid="login-locked-hint" style="display:none;background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;padding:10px 12px;border-radius:8px;font-size:12.5px;margin-top:12px;line-height:1.45">
+      <strong>Locked out?</strong> Ask an admin — HR, IT or SuperAdmin — to unlock you: <em>Portal → Employee Management → Unlock</em> (or <em>Reset password</em>, which also unlocks). The lock also lifts by itself after the lockout window (default 1 hour).
+    </div>
     <div class="allowed-roles">
       <strong>Allowed Roles:</strong> HR, COO, Chairman, MD, Director, Super Admin, IT<br>
       <small style="opacity:0.8">Users with Admin access can also log in</small>
@@ -1296,10 +1305,13 @@ function showAccessToast() {
 }
 
 async function portalLogin() {
-  const empId = document.getElementById('login-emp-id').value.trim();
+  const empIdRaw = document.getElementById('login-emp-id').value.trim();
+  const empId = empIdRaw.toLowerCase() === 'superadmin' ? 'superadmin' : empIdRaw;  // pt.344 — caps / Caps Lock never fail the login
   const pwd = document.getElementById('login-pwd').value;
   const btn = document.getElementById('login-btn');
   const error = document.getElementById('login-error');
+  const lockedHint = document.getElementById('login-locked-hint');
+  if (lockedHint) lockedHint.style.display = 'none';
   
   if (!empId || !pwd) { error.textContent = 'Please enter Employee ID and Password'; error.style.display = 'block'; return; }
   
@@ -1348,6 +1360,7 @@ async function portalLogin() {
         ? '<div style="background:#FFF3CD;border:1px solid #FBBF24;padding:12px;border-radius:8px;color:#92400E"><strong>Warning</strong><br>'+msg+'</div>'
         : msg;
       error.style.display = 'block';
+      if (isLockout && lockedHint) lockedHint.style.display = 'block';
     }
   } catch (e) {
     error.textContent = 'Connection error: ' + e.message;
@@ -1356,6 +1369,16 @@ async function portalLogin() {
   
   btn.disabled = false;
   btn.textContent = 'Login';
+}
+
+function togglePortalPw() {  // pt.344 — show / hide the password on the login form
+  const inp = document.getElementById('login-pwd'), btn = document.getElementById('login-pwd-toggle');
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  document.getElementById('login-pwd-eye').style.display = show ? 'none' : '';
+  document.getElementById('login-pwd-eye-off').style.display = show ? '' : 'none';
+  btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); btn.title = show ? 'Hide password' : 'Show password';
+  inp.focus();
 }
 
 function logout() {

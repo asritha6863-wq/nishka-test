@@ -58,6 +58,10 @@ class PasswordValidateRequest(BaseModel):
 @router.post("/login")
 async def login(credentials: UserLogin, request: Request = None):
     import re
+    # pt.344 — one canonical id for lookup, lockout counters and audit: trim spaces; 'superadmin' is case-insensitive
+    credentials.employee_id = credentials.employee_id.strip()
+    if credentials.employee_id.casefold() == "superadmin":
+        credentials.employee_id = "superadmin"
     # Validate employee_id: must be 3-4 digits only (exception: 'superadmin')
     if credentials.employee_id.lower() != "superadmin":
         if not re.match(r'^\d{3,4}$', credentials.employee_id):

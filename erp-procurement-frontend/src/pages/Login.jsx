@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Lock, User, ArrowRight, Loader2 } from 'lucide-react';
+import { Lock, User, ArrowRight, Loader2, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../auth';
 
 export default function Login() {
   const { login } = useAuth();
   const [id, setId] = useState('');
   const [pw, setPw] = useState('');
+  const [showPw, setShowPw] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -52,7 +53,8 @@ export default function Login() {
           <label className="block mb-5">
             <span className="label">Password</span>
             <div className="relative"><Lock size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" />
-              <input data-testid="login-password" type="password" className="input pl-9" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="••••••••" autoComplete="current-password" /></div>
+              <input data-testid="login-password" type={showPw ? 'text' : 'password'} className="input pl-9 pr-10" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="••••••••" autoComplete="current-password" />
+              <button type="button" className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-ink/40 hover:text-ink/70" onClick={() => setShowPw((v) => !v)} aria-label={showPw ? 'Hide password' : 'Show password'} title={showPw ? 'Hide password' : 'Show password'} data-testid="login-password-toggle">{showPw ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
           </label>
           {err && <div className="mb-4 rounded-xl bg-rust-soft text-rust px-4 py-2.5 text-[13px]" data-testid="login-error">{err}</div>}
           <button type="submit" disabled={busy || !id || !pw} className="btn-primary w-full justify-center py-3" data-testid="login-submit">
