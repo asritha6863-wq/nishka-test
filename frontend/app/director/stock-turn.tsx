@@ -7,7 +7,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Polyline, Line as SvgLine, Circle as SvgCircle, Text as SvgText } from 'react-native-svg';
-import { api, authedUrl } from '../../services/api';
+import { api, authedUrl, openAuthedUrl } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
@@ -345,18 +345,20 @@ function BigTrendChart({ series, prop, prevAvg, isVal, unit, category, branch }:
 // pt.126 — Value/Weight Stock Turn from daily current-stock uploads (read-only on mobile).
 // Studded (Diamond/Precious/Uncut/Platinum): Cost of Sale ÷ Avg Stock Value.
 // Gold (GJW/GCGB): Sale Gross Wt ÷ Avg Stock Gross Wt. Avg = Σ daily uploads ÷ calendar days.
-function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string; toISO: string }) {
+function StockValueTurn({ eid, fromISO, toISO, branchFilter }: { eid: string; fromISO: string; toISO: string; branchFilter?: string }) {
   const [loading, setLoading] = useState(true);
   const [vd, setVd] = useState<any>(null);
   const [ann, setAnn] = useState(false);  // pt.130 — annualise the turn to a full-year projection
   const [bigChart, setBigChart] = useState<any>(null);   // pt.222 — tap-to-expand day-by-day stock chart
   const [openTypes, setOpenTypes] = useState<Record<string, boolean>>({});   // pt.348 — category → product-type rows
+  const [reloadN, setReloadN] = useState(0);   // pt.349 — bump after a target edit
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     let alive = true;
     (async () => {
       if (!eid) return;  // pt.186 — wait for auth store to hydrate; avoids a 422 empty-state flash on direct nav
-      setLoading(true);
+      if (!reloadN) setLoading(true); else setRefreshing(true);
       try {
         const res = await api.get('/sales-dashboard/stock-turn/value-report', {
           params: { employee_id: eid, from_date: fromISO, to_date: toISO },
@@ -365,11 +367,11 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
       } catch (e) {
         if (alive) setVd({ branches: [] });
       } finally {
-        if (alive) setLoading(false);
+        if (alive) { setLoading(false); setRefreshing(false); }
       }
     })();
     return () => { alive = false; };
-  }, [eid, fromISO, toISO]);
+  }, [eid, fromISO, toISO, reloadN]);
 
   const fmtVal = (n: number) => 'AED ' + Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
   const fmtWt = (n: number) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' g';
@@ -380,12 +382,15 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
   };
   const openExport = (fmt: 'xlsx' | 'pdf') => {
     const base = (api.defaults.baseURL || '').replace(/\/$/, '');
-    const q = `employee_id=${encodeURIComponent(eid)}&from_date=${fromISO}&to_date=${toISO}&format=${fmt}`;
-    Linking.openURL(authedUrl(`${base}/sales-dashboard/stock-turn/value-report/export?${q}`));
+    const q = `employee_id=${encodeURIComponent(eid)}&from_date=${fromISO}&to_date=${toISO}&format=${fmt}`
+      + (branchFilter && branchFilter !== 'all' ? `&branch=${encodeURIComponent(branchFilter)}` : '');   // pt.349
+    openAuthedUrl(`${base}/sales-dashboard/stock-turn/value-report/export?${q}`).catch(() => {});
   };
 
   if (loading) return <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>;
-  const branches = (vd && vd.branches) || [];
+  const allBranches = (vd && vd.branches) || [];
+  const branches = (branchFilter && branchFilter !== 'all') ? allBranches.filter((b: any) => b.branch === branchFilter) : allBranches;   // pt.349 — store chip filters the Value view too
+  const canEdit = !!(vd && vd.can_edit_targets);   // pt.349 — SuperAdmin & co. edit type / karat targets from the app
   const ht = (vd && vd.health_thresholds) || null;
   const annF = (ann && vd?.calendar_days) ? 365 / vd.calendar_days : 1;
   const annSfx = ann ? '×/yr' : '×';
@@ -416,6 +421,12 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
           </TouchableOpacity>
         </View>
       )}
+      {refreshing ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 6 }} testID="st-value-refreshing">
+          <ActivityIndicator size="small" color="#7C3AED" />
+          <Text style={{ fontSize: 12, color: '#7C3AED', fontWeight: '700' }}>Target saved — refreshing the turn figures…</Text>
+        </View>
+      ) : null}
       {branches.length === 0 ? (
         <View style={styles.center}><Text style={styles.empty} testID="st-value-empty">No daily stock uploaded for this period yet. Upload the Daily Current Stock file (branch &amp; date) from the admin portal.</Text></View>
       ) : (<>
@@ -521,7 +532,7 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
                   ) : null}
                 </View>
               </View>
-              {typesOpen ? <StvTypeRows branch={b.branch} cat={c} annF={annF} annSfx={annSfx} fmt={isVal ? fmtVal : fmtWt} /> : null}
+              {typesOpen ? <StvTypeRows branch={b.branch} cat={c} annF={annF} annSfx={annSfx} fmt={isVal ? fmtVal : fmtWt} canEdit={canEdit} eid={eid} onSaved={() => setReloadN((n) => n + 1)} /> : null}
               </View>
             );
           })}
@@ -977,14 +988,12 @@ export default function StockTurnPage() {
     return { categoryList, activeCat, purities, rows };
   }, [branches, compareCategory, unit]);
 
+  // pt.349 — exports carry the selected store chip (was: always every branch) and a guaranteed-fresh download token
   const dlUrl = (path: string) =>
-    `${api.defaults.baseURL}/sales-dashboard/stock-turn/${path}?employee_id=${encodeURIComponent(eid || '')}&from_date=${fromISO}&to_date=${toISO}`;
+    `${api.defaults.baseURL}/sales-dashboard/stock-turn/${path}?employee_id=${encodeURIComponent(eid || '')}&from_date=${fromISO}&to_date=${toISO}`
+    + (branchFilter && branchFilter !== 'all' ? `&branch=${encodeURIComponent(branchFilter)}` : '');
 
-  const openUrl = (url: string) => {
-    const u = authedUrl(url);
-    if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(u, '_blank');
-    else import('expo-linking').then((L) => L.openURL(u)).catch(() => {});
-  };
+  const openUrl = (url: string) => { openAuthedUrl(url).catch(() => {}); };
 
   // pt.197 — ERP deep-link: turn an invoice number into a real link when an ERP
   // URL template ({invoice_no}) is configured; otherwise it stays plain text.
@@ -1603,13 +1612,13 @@ export default function StockTurnPage() {
           </View>
         )}
 
-        {valueMode && <StockValueTurn eid={eid} fromISO={fromISO} toISO={toISO} />}
+        {valueMode && <StockValueTurn eid={eid} fromISO={fromISO} toISO={toISO} branchFilter={branchFilter} />}
         {valueMode && renderScrapCard()}
         {trendMode && <MonthTrendView eid={eid} branchFilter={branchFilter} />}
         {heatMode && !loading && <GapHeatmap branches={branches} onCell={drillTo} />}
 
         {/* Branch filter */}
-        {!valueMode && !trendMode && !heatMode && branches.length > 1 && (
+        {!trendMode && !heatMode && branches.length > 1 && (   /* pt.349 — store chips also filter the Value view + exports */
           <View style={styles.chipRow}>
             <TouchableOpacity style={[styles.bchip, branchFilter === 'all' && styles.bchipActive]} onPress={() => setBranchFilter('all')} testID="st-branch-all">
               <Text style={[styles.bchipTxt, branchFilter === 'all' && styles.bchipTxtActive]}>All Branches</Text>

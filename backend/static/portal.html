@@ -338,10 +338,25 @@ function _startDownloadTokenLoop() {
 function _stopDownloadTokenLoop() { if (_dlTimer) { clearInterval(_dlTimer); _dlTimer = null; } _dlToken = ''; _dlTokenAt = 0; }
 function authUrl(u) {
   if (!_isApiUrl(u) || /[?&]_tk=/.test(String(u))) return u;
-  if (!_dlToken || Date.now() - _dlTokenAt > 5 * 60 * 1000) { _refreshDownloadToken(); }
+  if (_dlStale()) { _refreshDownloadToken(); }
   if (!_dlToken) return u;
   return u + (String(u).indexOf('?') >= 0 ? '&' : '?') + '_tk=' + encodeURIComponent(_dlToken);
 }
+// pt.349 — a token older than 4 min may be dead by the time the server sees it (background tabs pause the
+// refresh timer; laptops sleep). Treat it as stale and fetch a fresh one BEFORE the download is opened.
+function _dlStale() { return !_dlToken || Date.now() - _dlTokenAt > 4 * 60 * 1000; }
+function _openWithFreshToken(u, args) {
+  const win = _rawOpenRef.apply(window, ['about:blank'].concat(args && args.length ? args : ['_blank']));
+  _refreshDownloadToken().then(function () {
+    const target = authUrl(u);
+    if (win && !win.closed) { try { win.location.replace(target); } catch (e) { win.location.href = target; } }
+    else { _rawOpenRef.call(window, target, '_blank'); }
+  });
+  return win;
+}
+let _rawOpenRef = window.open.bind(window);
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && typeof getAuthToken === 'function' && getAuthToken() && _dlStale()) _refreshDownloadToken(); });
+window.addEventListener('focus', function () { if (typeof getAuthToken === 'function' && getAuthToken() && _dlStale()) _refreshDownloadToken(); });
 function _sessionExpired(code) {
   if (typeof currentUser === 'undefined' || !currentUser) return;
   try { localStorage.setItem('portal_logout_reason', code === 'account_inactive' ? 'forced' : _SESSION_REASON_EXPIRED); } catch (e) {}
@@ -408,15 +423,19 @@ window.addEventListener('storage', function (e) {
     });
   };
   const _rawOpen = window.open.bind(window);
+  _rawOpenRef = _rawOpen;
   window.open = function (u) {
     const args = Array.prototype.slice.call(arguments, 1);
+    if (_isApiUrl(u) && !/[?&]_tk=/.test(String(u)) && _dlStale() && getAuthToken()) return _openWithFreshToken(u, args);   // pt.349
     return _rawOpen.apply(window, [authUrl(u)].concat(args));
   };
   document.addEventListener('click', function (e) {
     const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
     if (!a) return;
     const href = a.getAttribute('href') || '';
-    if (_isApiUrl(href)) a.setAttribute('href', authUrl(href));
+    if (!_isApiUrl(href) || /[?&]_tk=/.test(href)) return;
+    if (_dlStale() && getAuthToken()) { e.preventDefault(); _openWithFreshToken(href, [a.getAttribute('target') || '_blank']); return; }   // pt.349
+    a.setAttribute('href', authUrl(href));
   }, true);
 })();
 

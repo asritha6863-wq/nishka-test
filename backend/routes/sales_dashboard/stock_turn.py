@@ -407,6 +407,99 @@ _ST_SETTINGS_DEFAULTS = {
 _ST_SETTINGS_ADMIN_ROLES = {"superadmin", "coo", "chairman", "md", "hr"}
 
 
+async def _is_goal_admin(employee_id: Optional[str]) -> bool:
+    if not employee_id:
+        return False
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
+    return bool(u and (u.get("role") or "").lower() in _ST_SETTINGS_ADMIN_ROLES)
+
+
+# ---------------------------------------------------------------------------
+# pt.349 — Target history: every change to turn goals / targets is logged with a before + after snapshot
+# (one entry per save — the portal passes the same save_id to both PUTs) and can be restored in one tap.
+# ---------------------------------------------------------------------------
+_ST_HISTORY_COL = "stock_turn_target_history"
+_ST_TARGET_KEYS = ["jewellery_turn", "coins_turn", "diamond_turn", "diamond_aed_per_ct_override", "value_turn_green", "value_turn_amber",
+                   "weight_turn_green", "weight_turn_amber", "old_stock_days", "diff_amber_pct", "diff_thresholds", "branch_targets",
+                   "branch_type_targets", "branch_type_karat_targets", "custom_product_types", "branch_proposal", "branch_proposal_val",
+                   "overstock_pct", "trailing_digest"]
+_ST_KEY_LABELS = {"jewellery_turn": "Jewellery turn goal", "coins_turn": "Coins turn goal", "diamond_turn": "Diamond turn goal",
+                  "diamond_aed_per_ct_override": "Diamond AED/ct", "value_turn_green": "Value turn green", "value_turn_amber": "Value turn amber",
+                  "weight_turn_green": "Weight turn green", "weight_turn_amber": "Weight turn amber", "old_stock_days": "Old-stock days",
+                  "diff_amber_pct": "Global diff %", "diff_thresholds": "Diff %", "branch_targets": "Store target", "branch_type_targets": "Type target",
+                  "branch_type_karat_targets": "Karat target", "custom_product_types": "Product types", "branch_proposal": "Proposal (wt)",
+                  "branch_proposal_val": "Proposal (AED)", "overstock_pct": "Overstock %", "trailing_digest": "Monday digest"}
+
+
+def _targets_snapshot(doc: Optional[dict]) -> dict:
+    doc = doc or {}
+    snap = {k: doc[k] for k in _ST_TARGET_KEYS if k in doc}
+    if isinstance(snap.get("trailing_digest"), dict):
+        snap["trailing_digest"] = {k: v for k, v in snap["trailing_digest"].items() if k != "last_sent"}
+    return snap
+
+
+def _flatten_targets(snap: dict) -> dict:
+    out: dict = {}
+
+    def walk(prefix: str, v):
+        if isinstance(v, dict):
+            for k2, v2 in v.items():
+                walk(f"{prefix} › {k2}" if prefix else str(k2), v2)
+        elif isinstance(v, list):
+            out[prefix] = ", ".join(sorted(str(x.get("label") if isinstance(x, dict) else x) for x in v)) or "—"
+        else:
+            out[prefix] = v
+    for k in _ST_TARGET_KEYS:
+        if k in snap:
+            walk(k, snap[k])
+    return out
+
+
+def _fmt_target_val(v) -> str:
+    if v is None or v == "" or v == {}:
+        return "—"
+    if isinstance(v, bool):
+        return "on" if v else "off"
+    if isinstance(v, float):
+        return f"{v:g}"
+    return str(v)
+
+
+def _diff_lines(before: dict, after: dict) -> list:
+    fb, fa = _flatten_targets(before), _flatten_targets(after)
+    lines = []
+    for path in sorted(set(fb) | set(fa)):
+        b, a = fb.get(path), fa.get(path)
+        if b == a:
+            continue
+        top, _, rest = path.partition(" › ")
+        rest = rest.replace(" › ", " › ")
+        lines.append(f"{_ST_KEY_LABELS.get(top, top)}{(' ' + rest) if rest else ''}: {_fmt_target_val(b)} → {_fmt_target_val(a)}")
+    return lines
+
+
+async def _record_target_history(before_doc: Optional[dict], employee_id: str, source: str, save_id: Optional[str] = None, note: str = "") -> Optional[dict]:
+    """Compare the settings doc before this change with the stored doc now; log one history entry (merged by save_id)."""
+    after_doc = await db.app_settings.find_one({"_id": _ST_SETTINGS_KEY}) or {}
+    before, after = _targets_snapshot(before_doc), _targets_snapshot(after_doc)
+    lines = _diff_lines(before, after)
+    if not lines and not note:
+        return None
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1}) or {}
+    now = datetime.now(timezone.utc).isoformat()
+    if save_id:
+        existing = await db[_ST_HISTORY_COL].find_one({"save_id": save_id}, {"_id": 0, "history_id": 1, "changes": 1})
+        if existing:
+            await db[_ST_HISTORY_COL].update_one({"save_id": save_id}, {"$set": {"after": after, "at": now, "changes": (existing.get("changes") or []) + lines}})
+            return await db[_ST_HISTORY_COL].find_one({"save_id": save_id}, {"_id": 0})
+    entry = {"history_id": str(uuid.uuid4()), "save_id": save_id or None, "at": now, "by": employee_id, "by_name": u.get("name") or employee_id,
+             "source": source, "note": note, "changes": lines, "before": before, "after": after}
+    await db[_ST_HISTORY_COL].insert_one(entry)
+    entry.pop("_id", None)
+    return entry
+
+
 async def _get_turn_settings() -> dict:
     global _CUSTOM_PTYPES
     doc = await db.app_settings.find_one({"_id": _ST_SETTINGS_KEY}) or {}
@@ -1268,11 +1361,13 @@ async def update_stock_turn_settings(
     weight_turn_amber: Optional[float] = Query(None),
     old_stock_days: Optional[float] = Query(None),
     erp_invoice_url: Optional[str] = Query(None),
+    save_id: Optional[str] = Query(None, description="pt.349 — groups this PUT with the targets PUT of the same save in the history"),
 ):
     from datetime import datetime, timezone
     u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
     if not u or (u.get("role") or "").lower() not in _ST_SETTINGS_ADMIN_ROLES:
         raise HTTPException(status_code=403, detail="Only admins can change turn goals.")
+    before_doc = await db.app_settings.find_one({"_id": _ST_SETTINGS_KEY}) or {}   # pt.349
     upd: Dict = {}
     for k, v in {"jewellery_turn": jewellery_turn, "coins_turn": coins_turn, "diamond_turn": diamond_turn,
                  "value_turn_green": value_turn_green, "value_turn_amber": value_turn_amber,
@@ -1298,6 +1393,7 @@ async def update_stock_turn_settings(
     upd["updated_at"] = datetime.now(timezone.utc).isoformat()
     upd["updated_by"] = employee_id
     await db.app_settings.update_one({"_id": _ST_SETTINGS_KEY}, {"$set": upd}, upsert=True)
+    await _record_target_history(before_doc, employee_id, "portal", save_id)   # pt.349
     _clear_stock_turn_cache()
     return await _get_turn_settings()
 
@@ -1347,6 +1443,8 @@ async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict
     u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
     if not u or (u.get("role") or "").lower() not in _ST_SETTINGS_ADMIN_ROLES:
         raise HTTPException(status_code=403, detail="Only admins can change turn targets.")
+    before_doc = await db.app_settings.find_one({"_id": _ST_SETTINGS_KEY}) or {}   # pt.349
+    save_id = str(payload.get("save_id") or "").strip()[:64] or None
     upd: Dict = {}
     await _get_turn_settings()   # pt.347 — hydrates the admin-defined product types before any per-type validation
     # pt.347 — admin-defined product types (name + name keywords), validated before the per-type targets below
@@ -1580,7 +1678,118 @@ async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict
     upd["targets_updated_by"] = employee_id
     await db.app_settings.update_one({"_id": _ST_SETTINGS_KEY}, {"$set": upd}, upsert=True)
     _clear_stock_turn_cache()
+    await _record_target_history(before_doc, employee_id, str(payload.get("source") or "portal")[:20], save_id)   # pt.349
     return await _get_turn_settings()
+
+
+# ---------------------------------------------------------------------------
+# pt.349 — one type / karat target cell from the app (SuperAdmin & co.), optionally for every store.
+# ---------------------------------------------------------------------------
+@router.put("/stock-turn/settings/targets/cell")
+async def update_stock_turn_target_cell(payload: dict = Body(...), employee_id: str = Query(...)):
+    """body {branch, code, type, karat?, value (null/0 clears), all_stores?} → writes branch_type_targets or branch_type_karat_targets."""
+    if not await _is_goal_admin(employee_id):
+        raise HTTPException(status_code=403, detail="Only admins can change turn targets.")
+    await _get_turn_settings()
+    code = str(payload.get("code") or "").upper()
+    ptype = str(payload.get("type") or "").upper()
+    karat = str(payload.get("karat") or "").upper().strip()
+    branch = normalize_branch(str(payload.get("branch") or "")) or str(payload.get("branch") or "").strip().upper()
+    if code not in DAILY_STOCK_CODES or ptype not in _ptype_codes():
+        raise HTTPException(status_code=400, detail="Unknown category or product type.")
+    if not branch and not payload.get("all_stores"):
+        raise HTTPException(status_code=400, detail="branch is required.")
+    val = payload.get("value")
+    if val in (None, "", 0, "0"):
+        fv = None
+    else:
+        try:
+            fv = round(float(val), 3)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="value must be a number.")
+        if fv <= 0 or fv > 100000:
+            raise HTTPException(status_code=400, detail="value must be greater than 0.")
+    before_doc = await db.app_settings.find_one({"_id": _ST_SETTINGS_KEY}) or {}
+    key = "branch_type_karat_targets" if karat else "branch_type_targets"
+    import copy
+    cur = copy.deepcopy(before_doc.get(key) or {})   # deep — the nested dicts must not leak into the "before" snapshot
+    if payload.get("all_stores"):   # every store that uploads daily stock (∪ stores already carrying targets)
+        snap_branches = {normalize_branch(b) or b for b in await db[DAILY_STOCK_COL].distinct("branch") if b}
+        stores = sorted(snap_branches | set(cur.keys()) | ({branch} if branch else set()))
+    else:
+        stores = [branch]
+    for b in stores:
+        cur.setdefault(b, {}).setdefault(code, {})
+        if karat:
+            tk = cur[b][code].setdefault(ptype, {})
+            if fv is None:
+                tk.pop(karat, None)
+            else:
+                tk[karat] = fv
+            if not tk:
+                cur[b][code].pop(ptype, None)
+        else:
+            if fv is None:
+                cur[b][code].pop(ptype, None)
+            else:
+                cur[b][code][ptype] = fv
+        if not cur[b][code]:
+            cur[b].pop(code, None)
+        if not cur[b]:
+            cur.pop(b, None)
+    await db.app_settings.update_one({"_id": _ST_SETTINGS_KEY}, {"$set": {key: cur, "targets_updated_at": datetime.now(timezone.utc).isoformat(), "targets_updated_by": employee_id}}, upsert=True)
+    _clear_stock_turn_cache()
+    await _record_target_history(before_doc, employee_id, "app")
+    return await _get_turn_settings()
+
+
+@router.get("/stock-turn/settings/history")
+async def stock_turn_target_history(employee_id: str = Query(...), limit: int = Query(30, ge=1, le=200)):
+    if not await _is_goal_admin(employee_id):
+        raise HTTPException(status_code=403, detail="Only admins can see the target history.")
+    rows = await db[_ST_HISTORY_COL].find({}, {"_id": 0, "before": 0, "after": 0}).sort("at", -1).to_list(limit)
+    return {"rows": rows, "count": len(rows)}
+
+
+@router.post("/stock-turn/settings/history/{history_id}/restore")
+async def stock_turn_target_history_restore(history_id: str, employee_id: str = Query(...), to: str = Query("before", description="before = undo this change · after = re-apply it")):
+    """One-tap restore: put every goal / target back to the snapshot taken BEFORE that change (or AFTER it)."""
+    if not await _is_goal_admin(employee_id):
+        raise HTTPException(status_code=403, detail="Only admins can restore targets.")
+    entry = await db[_ST_HISTORY_COL].find_one({"history_id": history_id}, {"_id": 0})
+    if not entry:
+        raise HTTPException(status_code=404, detail="History entry not found.")
+    snap = entry.get("after" if to == "after" else "before") or {}
+    before_doc = await db.app_settings.find_one({"_id": _ST_SETTINGS_KEY}) or {}
+    cur_td = before_doc.get("trailing_digest") or {}
+    upd: Dict = {}
+    unset: Dict = {}
+    for k in _ST_TARGET_KEYS:
+        if k in snap:
+            v = snap[k]
+            if k == "trailing_digest" and isinstance(v, dict) and cur_td.get("last_sent"):
+                v = {**v, "last_sent": cur_td["last_sent"]}
+            upd[k] = v
+        elif k in before_doc:
+            unset[k] = ""
+    upd["targets_updated_at"] = datetime.now(timezone.utc).isoformat()
+    upd["targets_updated_by"] = employee_id
+    ops: Dict = {"$set": upd}
+    if unset:
+        ops["$unset"] = unset
+    await db.app_settings.update_one({"_id": _ST_SETTINGS_KEY}, ops, upsert=True)
+    _clear_stock_turn_cache()
+    when = _ddmmyyyy_hhmm(entry.get("at"))
+    hist = await _record_target_history(before_doc, employee_id, "restore", None, note=f"Restored the set from {'after' if to == 'after' else 'before'} {entry.get('by_name') or entry.get('by')}'s change of {when}")
+    return {"restored": True, "to": to, "from_entry": history_id, "history": hist, "settings": await _get_turn_settings()}
+
+
+def _ddmmyyyy_hhmm(iso: Optional[str]) -> str:
+    try:
+        d = datetime.fromisoformat(str(iso).replace("Z", "+00:00")) + timedelta(hours=4)
+        return d.strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        return str(iso or "")[:16]
 
 
 # ---------------------------------------------------------------------------
@@ -3688,10 +3897,11 @@ async def stock_turn_value_report(
     _vck = f"{_scope_sig(final)}|{d_from}|{d_to}"
     _register_warm("value", _vck, {"employee_id": employee_id, "from_date": from_date,
                                    "to_date": to_date, "branch": branch})
+    can_edit = await _is_goal_admin(employee_id)   # pt.349 — per user, so it stays outside the scope-keyed cache
     if not refresh:
         _vhit = _ST_VALUE_CACHE.get(_vck)
         if _vhit and (_st_time.time() - _vhit[0]) < _ST_REPORT_TTL:
-            return _vhit[1]
+            return {**_vhit[1], "can_edit_targets": can_edit}
     match: Dict = {"date": {"$gte": d_from, "$lte": d_to}, "article_type": {"$in": list(DAILY_STOCK_CODES)}}
     if clause:
         match["branch"] = clause
@@ -4169,7 +4379,7 @@ async def stock_turn_value_report(
         "branches": branches_out,
     }
     _ST_VALUE_CACHE[_vck] = (_st_time.time(), _payload)
-    return _payload
+    return {**_payload, "can_edit_targets": can_edit}
 
 
 @router.get("/stock-turn/target-misses")

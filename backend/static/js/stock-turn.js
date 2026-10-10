@@ -515,6 +515,7 @@ function _stvTargetNote(row, testId, annF, annSuffix, fs) {
 function _stvExport(fmt) {
   const kd = document.getElementById('stv-karat-detail');
   const p = new URLSearchParams({ employee_id: _stEid(), from_date: _st_from, to_date: _st_to, format: fmt, karat_detail: (kd && !kd.checked) ? 'false' : 'true' });
+  if (_st_branch && _st_branch !== 'all') p.set('branch', _st_branch);   // pt.349
   window.open(API + '/sales-dashboard/stock-turn/value-report/export?' + p.toString(), '_blank');
 }
 function _stvRender() {
@@ -2307,13 +2308,15 @@ function _stCompareExport(cat) {
   window.open(url, '_blank');
 }
 
+// pt.349 — exports honour the store dropdown (was: always every branch)
+function _stBranchQs() { return (_st_branch && _st_branch !== 'all') ? '&branch=' + encodeURIComponent(_st_branch) : ''; }
 function _stTemplate() {
-  const url = API + '/sales-dashboard/stock-turn/template?employee_id=' + encodeURIComponent(_stEid()) + '&from_date=' + _st_from + '&to_date=' + _st_to;
+  const url = API + '/sales-dashboard/stock-turn/template?employee_id=' + encodeURIComponent(_stEid()) + '&from_date=' + _st_from + '&to_date=' + _st_to + _stBranchQs();
   window.open(url, '_blank');
 }
 function _stExport(fmt) {
   const f = (fmt === 'pdf') ? 'pdf' : 'xlsx';
-  const url = API + '/sales-dashboard/stock-turn/report/export?employee_id=' + encodeURIComponent(_stEid()) + '&from_date=' + _st_from + '&to_date=' + _st_to + '&format=' + f
+  const url = API + '/sales-dashboard/stock-turn/report/export?employee_id=' + encodeURIComponent(_stEid()) + '&from_date=' + _st_from + '&to_date=' + _st_to + '&format=' + f + _stBranchQs()
     + (_st_gapSort !== 'none' ? '&gap_sort=' + _st_gapSort : '');   // pt.269 — carry the GAP % header sort into the file
   window.open(url, '_blank');
 }
@@ -2468,6 +2471,12 @@ function _stOpenGoals(section) {
       </div>
     </div>
     ${_stDigestBlockHtml(st)}
+    <div data-testid="st-history-block" style="border-top:1px solid #EEF2F7;margin:2px 0 14px;padding-top:12px">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><div style="font-size:12px;font-weight:800;color:#334155"><i class="fas fa-clock-rotate-left" style="margin-right:5px"></i>Target history</div>
+      <button type="button" data-testid="st-history-toggle" onclick="_stHistoryToggle()" style="padding:5px 10px;border:1px solid #CBD5E1;border-radius:6px;background:#fff;color:#334155;font-weight:700;font-size:11px;cursor:pointer">Show changes</button>
+      <span style="font-size:11px;color:#64748B">Who changed which goal / target and when. <b>Restore</b> puts every goal and target back to how it was <i>before</i> that change — one tap.</span></div>
+      <div id="st-history-list" data-testid="st-history-list" style="margin-top:8px"></div>
+    </div>
     <button onclick="_stSaveGoals()" data-testid="st-goals-save" id="st-goals-save-btn" style="width:100%;padding:12px;border:none;border-radius:12px;background:#4338CA;color:#fff;font-size:14px;font-weight:800;cursor:pointer">Save goals &amp; targets</button>
     <div id="st-goals-err" data-testid="st-goals-err" style="color:#B91C1C;font-size:12px;margin-top:8px"></div>
   </div>`;
@@ -2479,6 +2488,49 @@ function _stOpenGoals(section) {
     const sec = document.getElementById('st-types-section');
     if (sec) { setTimeout(function () { sec.scrollIntoView({ block: 'start', behavior: 'smooth' }); sec.style.transition = 'box-shadow .3s'; sec.style.boxShadow = 'inset 0 0 0 2px #C4B5FD'; sec.style.borderRadius = '10px'; setTimeout(function () { sec.style.boxShadow = 'none'; }, 1800); }, 60); }
   }
+}
+// pt.349 — Target history list + one-tap restore.
+let _stHistoryOpen = false;
+async function _stHistoryToggle() {
+  const list = document.getElementById('st-history-list'); const btn = document.querySelector('[data-testid="st-history-toggle"]');
+  _stHistoryOpen = !_stHistoryOpen;
+  if (btn) btn.textContent = _stHistoryOpen ? 'Hide changes' : 'Show changes';
+  if (!_stHistoryOpen) { if (list) list.innerHTML = ''; return; }
+  await _stHistoryLoad();
+}
+async function _stHistoryLoad() {
+  const list = document.getElementById('st-history-list'); if (!list) return;
+  list.innerHTML = '<div style="font-size:11px;color:#94A3B8">Loading…</div>';
+  try {
+    const r = await fetch(API + '/sales-dashboard/stock-turn/settings/history?employee_id=' + encodeURIComponent(_stEid()) + '&limit=40');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    const rows = d.rows || [];
+    if (!rows.length) { list.innerHTML = '<div data-testid="st-history-empty" style="font-size:11px;color:#94A3B8">No changes recorded yet — the log starts with the next save.</div>'; return; }
+    list.innerHTML = rows.map(function (h, i) {
+      const ch = h.changes || [];
+      const shown = ch.slice(0, 6).map(function (c) { return '<div style="font-size:10.5px;color:#475569">' + _stEsc(c) + '</div>'; }).join('') + (ch.length > 6 ? '<div style="font-size:10px;color:#94A3B8">+' + (ch.length - 6) + ' more</div>' : '');
+      const src = h.source === 'app' ? 'app' : (h.source === 'restore' ? 'restore' : 'portal');
+      return '<div data-testid="st-history-row-' + i + '" style="display:flex;gap:10px;align-items:flex-start;padding:7px 10px;border:1px solid #E2E8F0;border-radius:8px;margin-bottom:6px;background:' + (src === 'restore' ? '#F0FDF4' : '#fff') + '">'
+        + '<div style="flex:none;width:118px"><div style="font-size:11px;font-weight:800;color:#1A1A2E">' + _stDdmmyyyyHm(h.at) + '</div><div style="font-size:10px;color:#64748B">' + _stEsc((h.by_name || h.by || '').split(' ')[0]) + ' · ' + src + '</div></div>'
+        + '<div style="flex:1;min-width:0">' + (h.note ? '<div style="font-size:10.5px;color:#15803D;font-weight:700">' + _stEsc(h.note) + '</div>' : '') + shown + (!ch.length && !h.note ? '<div style="font-size:10.5px;color:#94A3B8">No visible change</div>' : '') + '</div>'
+        + '<button type="button" data-testid="st-history-restore-' + i + '" onclick="_stHistoryRestore(\'' + h.history_id + '\', \'' + _stDdmmyyyyHm(h.at) + '\')" title="Put every goal & target back to how it was before this change" style="flex:none;padding:5px 9px;border:1px solid #CBD5E1;border-radius:6px;background:#F8FAFC;color:#334155;font-weight:700;font-size:10.5px;cursor:pointer"><i class="fas fa-rotate-left" style="margin-right:3px"></i>Restore to before</button>'
+        + '</div>';
+    }).join('');
+  } catch (e) { list.innerHTML = '<div style="font-size:11px;color:#B91C1C">Could not load history: ' + _stEsc(e.message) + '</div>'; }
+}
+function _stDdmmyyyyHm(iso) { if (!iso) return ''; const d = new Date(iso); if (isNaN(d)) return String(iso).slice(0, 16); return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+async function _stHistoryRestore(id, when) {
+  if (!confirm('Restore every turn goal and target to how it was BEFORE the change of ' + when + '?\n\nThis replaces the current set (the current set is itself logged, so you can come back).')) return;
+  try {
+    const r = await fetch(API + '/sales-dashboard/stock-turn/settings/history/' + encodeURIComponent(id) + '/restore?employee_id=' + encodeURIComponent(_stEid()) + '&to=before', { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    _st_settings = d.settings || _st_settings;
+    _stCloseGoals();
+    if (_st_valueMode) { _stvLoad(); } else { _stLoad(); }
+    setTimeout(function () { _stOpenGoals(); setTimeout(function () { _stHistoryOpen = false; _stHistoryToggle(); }, 200); }, 400);
+  } catch (e) { alert('Could not restore: ' + e.message); }
 }
 // pt.348 — Monday trailing digest settings (WhatsApp + in-app + e-mail to store Directors; extra IDs get the chain).
 function _stDigestBlockHtml(st) {
@@ -2939,12 +2991,13 @@ async function _stSaveGoals() {
   const btn = document.getElementById('st-goals-save-btn');
   if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   try {
-    const params = new URLSearchParams({ employee_id: _stEid(), jewellery_turn: j, coins_turn: c, diamond_turn: dm, diamond_aed_per_ct: dr, value_turn_green: vg, value_turn_amber: va, weight_turn_green: wg, weight_turn_amber: wa, old_stock_days: old_stock_days });
+    const saveId = 'sv-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);   // pt.349 — one history entry per save
+    const params = new URLSearchParams({ employee_id: _stEid(), jewellery_turn: j, coins_turn: c, diamond_turn: dm, diamond_aed_per_ct: dr, value_turn_green: vg, value_turn_amber: va, weight_turn_green: wg, weight_turn_amber: wa, old_stock_days: old_stock_days, save_id: saveId });
     const r = await fetch(API + '/sales-dashboard/stock-turn/settings?' + params.toString(), { method: 'PUT' });
     if (!r.ok) { const jd = await r.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r.status)); }
     const r2 = await fetch(API + '/sales-dashboard/stock-turn/settings/targets?employee_id=' + encodeURIComponent(_stEid()), {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ branch_targets: branch_targets, branch_type_targets: _stTypeDraft, branch_type_karat_targets: _stTypeKaratDraft, custom_product_types: (_stPtypeDraft || []).filter(function (t) { return (t.label || '').trim() || (t.keywords || []).length; }), trailing_digest: _stDigestCollect(), diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds, branch_proposal: branch_proposal, branch_proposal_val: branch_proposal_val, overstock_pct: overstock_pct }),
+      body: JSON.stringify({ branch_targets: branch_targets, branch_type_targets: _stTypeDraft, branch_type_karat_targets: _stTypeKaratDraft, custom_product_types: (_stPtypeDraft || []).filter(function (t) { return (t.label || '').trim() || (t.keywords || []).length; }), trailing_digest: _stDigestCollect(), save_id: saveId, source: 'portal', diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds, branch_proposal: branch_proposal, branch_proposal_val: branch_proposal_val, overstock_pct: overstock_pct }),
     });
     if (!r2.ok) { const jd = await r2.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r2.status)); }
     _st_settings = await r2.json();

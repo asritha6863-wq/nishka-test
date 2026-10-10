@@ -201,6 +201,24 @@ export const authedUrl = (url: string): string => {
   return url + (url.includes('?') ? '&' : '?') + '_tk=' + encodeURIComponent(dlToken);
 };
 
+// pt.349 — open a download with a token that is guaranteed fresh (a 4-min-old token may be dead by the time the
+// server sees it: background tabs pause the refresh timer). Web opens a blank tab synchronously (popup blockers)
+// and navigates it once the token is refreshed; native awaits the refresh then hands the URL to the OS.
+export const openAuthedUrl = async (url: string): Promise<void> => {
+  const stale = !dlToken || Date.now() - dlTokenAt > DL_REFRESH_MS;
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    const win = stale ? window.open('about:blank', '_blank') : null;
+    if (stale) await refreshDownloadToken(true);
+    const target = authedUrl(url);
+    if (win && !win.closed) { try { win.location.replace(target); } catch { win.location.href = target; } }
+    else if (!win) window.open(target, '_blank');
+    return;
+  }
+  if (stale) await refreshDownloadToken(true);
+  const L = await import('expo-linking');
+  await L.openURL(authedUrl(url));
+};
+
 export const sessionAPI = {
   list: () => api.get('/auth/sessions'),
   revoke: (sid: string) => api.post(`/auth/sessions/${sid}/revoke`),
