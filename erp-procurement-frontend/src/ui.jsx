@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Loader2, Inbox, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { statusOf } from './format';
 
@@ -92,7 +93,8 @@ export function Modal({ open, onClose, title, children, width = 'max-w-2xl', tes
     return () => window.removeEventListener('keydown', h);
   }, [open, onClose]);
   if (!open) return null;
-  return (
+  // portal → document.body so a `.rise` (transformed) Card ancestor cannot trap the fixed overlay
+  return createPortal(
     <div className="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-ink/50 backdrop-blur-sm p-4 sm:p-8" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
       <div className={`rise w-full ${width} card p-6 my-4`} data-testid={testId} role="dialog">
         <div className="flex items-start justify-between mb-4">
@@ -101,7 +103,8 @@ export function Modal({ open, onClose, title, children, width = 'max-w-2xl', tes
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

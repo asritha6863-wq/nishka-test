@@ -52,6 +52,8 @@ _PUBLIC_EXACT = {
     ("POST", "/api/auth/password-reset/request"),   # pt.318 — forgot password (OTP-verified)
     ("POST", "/api/auth/password-reset/verify"),
     ("POST", "/api/auth/password-reset/complete"),
+    ("POST", "/api/auth/unlock/request"),   # pt.345 — self-unlock with a WhatsApp / e-mail code
+    ("POST", "/api/auth/unlock/verify"),
     ("POST", "/api/auth/device-login"),
     ("GET", "/api/auth/session-policy"),
     ("GET", "/api/health"),
@@ -77,6 +79,8 @@ _PUBLIC_PREFIXES = (
     "/api/portal-assets/",
     "/api/procurement-portal",
     "/api/procurement/go/",  # pt.280 — WhatsApp short links (302 → portal, which still needs login)
+    "/api/auth/unlock-link/",  # pt.345 — admin one-tap unlock page (token in URL, single-use)
+    "/api/procurement/po-ack/",  # pt.345 — supplier PO acknowledgement page (token in URL)
     "/api/sales-report/file/",
     "/api/sales-dashboard/v2/stock-velocity-radar/views/by-token/",
 )

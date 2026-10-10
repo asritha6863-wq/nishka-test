@@ -1,30 +1,58 @@
 import React, { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, Link } from 'react-router-dom';
 import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare, Printer, Save, Mail, PenLine, BellRing } from 'lucide-react';
 import { get, post, put, openPdf } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
 import { money, fmtDate, fmtDateTime, qty, todayISO } from '../format';
 import { DeliveryPill } from '../components/DeliveryPill';
+import { SignaturePad } from '../components/SignaturePad';
 
-const NOTIF_LABEL = { delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge', requester_po_issued: 'Requester told: PO issued', po_signature_needed: 'Signer reminded: upload signature' };
+const NOTIF_LABEL = { delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge', requester_po_issued: 'Requester told: PO issued', po_signature_needed: 'Signer reminded: upload signature', supplier_ack: 'Buyer told: supplier confirmed', supplier_query: 'Buyer told: supplier query' };
+
+/** pt.345 — what the supplier said on the e-mail link (confirm + promised date, or a query) */
+function SupplierAck({ ack }) {
+  if (!ack?.status) return null;
+  const ok = ack.status === 'confirmed';
+  return (
+    <div className={`mt-3 rounded-xl p-2.5 text-[12px] ${ok ? 'bg-moss-soft/60' : 'bg-amber-soft/70'}`} data-testid="po-supplier-ack">
+      <b className={ok ? 'text-moss' : 'text-amber'}>{ok ? '✓ Supplier confirmed' : '❓ Supplier query'}</b> · {fmtDateTime(ack.at)} · {ack.name}
+      {ok && <div className="text-ink/70">Delivery promised <b>{fmtDate(ack.delivery_date)}</b></div>}
+      {ack.note && <div className="text-ink/60">“{ack.note}”</div>}
+    </div>
+  );
+}
 
 /** pt.343 — the three signature boxes and whether each has an uploaded signature; blocks Issue / E-mail while incomplete */
-function SignaturesBanner({ po, onRemind, busy }) {
+function SignaturesBanner({ po, onRemind, busy, meId, onSigned }) {
+  const toast = useToast();
+  const [pad, setPad] = useState(false);
+  const [saving, setSaving] = useState(false);
   const s = po.signatures;
   if (!s || s.complete) return null;
   const closed = ['cancelled', 'closed'].includes(po.status);
+  const mine = s.missing.filter((m) => m.employee_id && m.employee_id === meId);
+  const saveDrawn = async (strokes, width, height) => {
+    setSaving(true);
+    try { await post(`/api/users/${encodeURIComponent(meId)}/signature/draw`, { strokes, width, height }); setPad(false); toast('Signature saved — your box on this PO is now signed', 'success'); await onSigned(); }
+    catch (e) { toast(e.detail || 'Could not save the signature', 'error'); }
+    finally { setSaving(false); }
+  };
   return (
     <div className="mb-4 rounded-2xl border border-amber/40 bg-amber-soft/60 p-4 rise" data-testid="po-signatures-banner">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="text-[13px]">
           <div className="font-extrabold text-amber inline-flex items-center gap-1.5"><PenLine size={15} /> Signatures missing · {s.signed}/{s.total}</div>
           <ul className="mt-1.5 space-y-0.5 text-ink/80">{s.missing.map((m) => (
-            <li key={m.label} data-testid={`po-signature-missing-${m.label.split(' ')[0].toLowerCase()}`}><b>{m.label}</b>: {m.unmapped ? <span className="text-rust">not mapped — set the signer in Settings → Categories</span> : <>{m.name} <span className="text-ink/50">— no signature uploaded</span></>}</li>))}</ul>
-          {!closed && <div className="text-[12px] text-ink/60 mt-2">“Issue to supplier” and “E-mail to supplier” stay blocked until every box has a signature (Profile → Signature in the app).{s.last_nudge?.at && <> Last reminder {fmtDateTime(s.last_nudge.at)} → {s.last_nudge.names}.</>}</div>}
+            <li key={m.label} data-testid={`po-signature-missing-${m.label.split(' ')[0].toLowerCase()}`}><b>{m.label}</b>: {m.unmapped ? <span className="text-rust">not mapped — set the signer in Settings → Categories</span> : <>{m.name}{m.employee_id === meId && <span className="pill bg-amber text-white !py-0 ml-1">you</span>} <span className="text-ink/50">— no signature uploaded</span></>}</li>))}</ul>
+          {!closed && <div className="text-[12px] text-ink/60 mt-2">“Issue to supplier” and “E-mail to supplier” stay blocked until every box has a signature (<Link to="/my-signature" className="underline" data-testid="po-signatures-my-link">My signature</Link> here, or Profile → Signature in the app).{s.last_nudge?.at && <> Last reminder {fmtDateTime(s.last_nudge.at)} → {s.last_nudge.names}.</>}</div>}
         </div>
-        {!closed && onRemind && <button className="btn-ghost text-amber" disabled={busy} onClick={onRemind} data-testid="po-signatures-remind"><BellRing size={14} /> Remind signers</button>}
+        <div className="flex flex-wrap gap-2">
+          {!closed && mine.length > 0 && <button className="btn-primary" disabled={busy || saving} onClick={() => setPad(true)} data-testid="po-signatures-sign-now"><PenLine size={14} /> Draw my signature now</button>}
+          {!closed && onRemind && <button className="btn-ghost text-amber" disabled={busy} onClick={onRemind} data-testid="po-signatures-remind"><BellRing size={14} /> Remind signers</button>}
+        </div>
       </div>
+      <SignaturePad open={pad} onClose={() => setPad(false)} onSave={saveDrawn} saving={saving} title={`Draw your signature · ${mine.map((m) => m.label).join(' / ')}`} />
     </div>
   );
 }
@@ -33,7 +61,7 @@ export default function PurchaseOrderDetail() {
   const { id } = useParams();
   const nav = useNavigate();
   const toast = useToast();
-  const { caps } = useAuth();
+  const { caps, me } = useAuth();
   const { data: po, loading, reload } = useAsync(() => get(`/api/procurement/purchase-orders/${id}`), [id]);
   const [modal, setModal] = useState(null);
   const [note, setNote] = useState('');
@@ -95,7 +123,7 @@ export default function PurchaseOrderDetail() {
           {['draft', 'issued'].includes(po.status) && caps.procurement && <button className="btn-ghost text-rust" onClick={() => setModal('cancel')} data-testid="po-cancel-btn"><Ban size={15} /> Cancel</button>}
         </>} />
 
-      <SignaturesBanner po={po} busy={busy} onRemind={(caps.procurement || caps.admin || po.can_email) ? remindSigners : null} />
+      <SignaturesBanner po={po} busy={busy} meId={me?.employee_id} onSigned={reload} onRemind={(caps.procurement || caps.admin || po.can_email) ? remindSigners : null} />
 
       <div className="grid lg:grid-cols-[1fr_340px] gap-4 items-start">
         <div className="space-y-4">
@@ -138,12 +166,14 @@ export default function PurchaseOrderDetail() {
           <Card title="Supplier" className="rise rise-1" testId="po-supplier">
             <button type="button" className="font-bold text-[15px] text-brand hover:underline text-left" onClick={() => nav(`/suppliers/${po.supplier_id}`)} data-testid="po-supplier-link">{po.supplier?.name}</button>
             <div className="text-[12.5px] text-ink/60 mt-1 space-y-0.5">{po.supplier?.contact_person && <div>{po.supplier.contact_person}</div>}{po.supplier?.phone && <div>{po.supplier.phone}</div>}{po.supplier?.email ? <div data-testid="po-supplier-email">{po.supplier.email}</div> : <div className="text-amber" data-testid="po-supplier-no-email">No e-mail on file</div>}{po.supplier?.website && <div>{po.supplier.website}</div>}{po.supplier?.address && <div>{po.supplier.address}</div>}{po.supplier?.trn && <div>TRN {po.supplier.trn}</div>}</div>
-            {lastMail && <div className="mt-3 rounded-xl bg-moss-soft/60 p-2.5 text-[12px]" data-testid="po-emailed-chip"><b className="text-moss">✉ PO e-mailed</b> · {fmtDateTime(lastMail.at)} → {lastMail.to}{lastMail.status === 'suppressed' && <span className="text-ink/50"> (suppressed on preview)</span>}{(po.supplier_emails || []).length > 1 && <span className="text-ink/50"> · sent {(po.supplier_emails || []).length}×</span>}<div className="text-ink/50">by {lastMail.by?.name} · PDF v{lastMail.version}{lastMail.cc_names?.length ? ` · cc ${lastMail.cc_names.join(', ')}` : ''}</div></div>}
+            {lastMail && <div className="mt-3 rounded-xl bg-moss-soft/60 p-2.5 text-[12px]" data-testid="po-emailed-chip"><b className="text-moss">✉ PO e-mailed</b> · {fmtDateTime(lastMail.at)} → {lastMail.to}{lastMail.status === 'suppressed' && <span className="text-ink/50"> (suppressed on preview)</span>}{(po.supplier_emails || []).length > 1 && <span className="text-ink/50"> · sent {(po.supplier_emails || []).length}×</span>}<div className="text-ink/50">by {lastMail.by?.name} · PDF v{lastMail.version}{lastMail.cc_names?.length ? ` · cc ${lastMail.cc_names.join(', ')}` : ''}{!po.supplier_ack?.status && ' · awaiting supplier confirmation'}</div></div>}
+            <SupplierAck ack={po.supplier_ack} />
           </Card>
           <Card title="Details" className="rise rise-2" testId="po-details">
             <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Deliver to', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Delivery', <DeliveryPill d={po.delivery} />], ['Payment terms', po.payment_terms || '—'], ['Valid till', po.valid_till ? fmtDate(po.valid_till) : '—'], ['Credit period', `${po.credit_days ?? 0} days`], ['Quotation ref', po.ref_no ? `${po.ref_no}${po.ref_date ? ' · ' + fmtDate(po.ref_date) : ''}` : '—'], ['PDF version', po.version ?? 0],
               ['Signatures', po.signatures ? <span className={po.signatures.complete ? 'text-moss' : 'text-amber'} title={po.signatures.signers.map((s) => `${s.label}: ${s.name || 'not mapped'}${s.has_signature ? ' ✓' : ' ✗'}`).join('\n')} data-testid="po-signatures-state">{po.signatures.signed}/{po.signatures.total}{po.signatures.complete ? ' ✓' : ' missing'}</span> : '—'],
               ['E-mailed to supplier', <span data-testid="po-emailed-state">{lastMail ? `${fmtDate(lastMail.at)}${(po.supplier_emails || []).length > 1 ? ` ×${(po.supplier_emails || []).length}` : ''}` : '—'}</span>],
+              ['Supplier confirmation', <span data-testid="po-ack-state" className={po.supplier_ack?.status === 'confirmed' ? 'text-moss' : po.supplier_ack?.status === 'query' ? 'text-amber' : ''}>{po.supplier_ack?.status === 'confirmed' ? `✓ ${fmtDate(po.supplier_ack.at)} · delivery ${fmtDate(po.supplier_ack.delivery_date)}` : po.supplier_ack?.status === 'query' ? `query ${fmtDate(po.supplier_ack.at)}` : lastMail ? 'awaiting' : '—'}</span>],
               ['Requested by', po.requested_by?.name], ['Created', fmtDateTime(po.created_at)], ['Issued', fmtDateTime(po.issued_at)], ['Received', `${po.received_pct}%`]].map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}</dl>
             {po.notes && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Notes</div>{po.notes}</div>}

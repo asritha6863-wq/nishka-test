@@ -136,6 +136,10 @@ async def login(credentials: UserLogin, request: Request = None):
             from helpers.session_auth import describe_client
             _aio.create_task(notify_failed_login(credentials.employee_id, describe_client(request), real_ip, current_fails, remaining))
         if remaining <= 0:
+            if user:  # pt.345 — 007 / IT / HR get a WhatsApp one-tap unlock link the moment the lock engages
+                from routes.account_unlock import kick_lock_alert
+                from helpers.session_auth import describe_client as _dc
+                kick_lock_alert(user, _dc(request), real_ip, current_fails)
             raise HTTPException(status_code=423, detail="Account temporarily locked due to too many failed attempts. Please contact your administrator to unlock your account.")
         elif remaining == 1:
             raise HTTPException(status_code=401, detail=f"Invalid credentials. WARNING: 1 attempt remaining before your account is temporarily locked.")

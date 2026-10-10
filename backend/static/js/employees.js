@@ -1383,7 +1383,7 @@ async function editEmployee(eid) {
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Signature (purchase orders)</h4>';
   html += '<div style="display:flex;align-items:center;gap:16px;margin-bottom:12px" data-testid="edit-signature-block">';
   html += '<div id="edit-sig-preview" data-testid="edit-signature-preview" style="width:180px;height:70px;border:1px dashed #D1D5DB;border-radius:8px;background:#FAFAFA;display:flex;align-items:center;justify-content:center;overflow:hidden">' + (u.signature && u.signature.path ? '<img src="'+API+'/users/'+encodeURIComponent(u.employee_id)+'/signature?v='+encodeURIComponent(u.signature.at||'')+'" style="max-width:100%;max-height:100%" alt="signature">' : '<span style="font-size:11px;color:#9CA3AF">none</span>') + '</div>';
-  html += '<div><input type="file" id="edit-signature-input" accept="image/png,image/jpeg,image/webp" onchange="uploadEmployeeSignature(this, \''+u.employee_id+'\')" style="font-size:12px" data-testid="edit-signature-input"><p style="font-size:11px;color:#999;margin:4px 0 0">PNG / JPG, max 2 MB. Uploads immediately; white background becomes transparent.' + (u.signature && u.signature.path ? ' <a href="#" onclick="removeEmployeeSignature(\''+u.employee_id+'\');return false" style="color:#DC2626" data-testid="edit-signature-remove">Remove</a>' : '') + '</p></div>';
+  html += '<div><button type="button" class="btn" onclick="openSignaturePad(\''+u.employee_id+'\')" data-testid="edit-signature-draw" style="background:#C04365;color:#fff;padding:5px 12px;font-size:12px;margin-bottom:6px"><i class="fas fa-pen-nib" style="margin-right:4px"></i>Draw signature</button><br><input type="file" id="edit-signature-input" accept="image/png,image/jpeg,image/webp" onchange="uploadEmployeeSignature(this, \''+u.employee_id+'\')" style="font-size:12px" data-testid="edit-signature-input"><p style="font-size:11px;color:#999;margin:4px 0 0">Draw with the mouse / finger, or upload PNG / JPG (max 2 MB). White background becomes transparent.' + (u.signature && u.signature.path ? ' <a href="#" onclick="removeEmployeeSignature(\''+u.employee_id+'\');return false" style="color:#DC2626" data-testid="edit-signature-remove">Remove</a>' : '') + '</p></div>';
   html += '</div>';
   
   // Load all master lists first (before using them in HTML)
@@ -3013,4 +3013,50 @@ async function removeEmployeeSignature(eid) {
     const box = document.getElementById('edit-sig-preview'); if (box) box.innerHTML = '<span style="font-size:11px;color:#9CA3AF">none</span>';
     if (typeof showToast === 'function') showToast('Signature removed', 'success');
   } catch (e) { alert('Could not remove: ' + e.message); }
+}
+
+// pt.345 — draw the signature on a canvas (mouse / touch / pen) → strokes rendered to PNG by the backend
+function openSignaturePad(eid) {
+  var old = document.getElementById('sig-pad-overlay'); if (old) old.remove();
+  var ov = document.createElement('div'); ov.id = 'sig-pad-overlay'; ov.setAttribute('data-testid', 'sig-pad-overlay');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(20,20,43,.55);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px';
+  var w = Math.min(window.innerWidth - 64, 720), h = Math.round(w * 0.42);
+  ov.innerHTML = '<div style="background:#fff;border-radius:18px;padding:16px;width:' + (w + 32) + 'px;max-width:100%">'
+    + '<div style="font-weight:800;font-size:16px;color:#14142B">Draw signature</div><div style="font-size:12px;color:#6B7280;margin:2px 0 10px">Use the mouse, finger or pen. Sign large — it is shrunk to fit the box on the PO.</div>'
+    + '<canvas id="sig-pad-canvas" data-testid="sig-pad-canvas" width="' + w + '" height="' + h + '" style="display:block;width:' + w + 'px;height:' + h + 'px;border:1.5px solid #D1D5DB;border-radius:12px;background:#fff;touch-action:none;cursor:crosshair"></canvas>'
+    + '<div style="display:flex;gap:8px;margin-top:12px;align-items:center;flex-wrap:wrap">'
+    + '<button type="button" class="btn" id="sig-pad-undo" data-testid="sig-pad-undo" style="background:#F3F4F6;color:#374151;padding:7px 12px;font-size:12.5px">Undo</button>'
+    + '<button type="button" class="btn" id="sig-pad-clear" data-testid="sig-pad-clear" style="background:#F3F4F6;color:#374151;padding:7px 12px;font-size:12.5px">Clear</button><span style="flex:1"></span>'
+    + '<button type="button" class="btn" id="sig-pad-cancel" data-testid="sig-pad-cancel" style="background:#F3F4F6;color:#374151;padding:7px 12px;font-size:12.5px">Cancel</button>'
+    + '<button type="button" class="btn" id="sig-pad-save" data-testid="sig-pad-save" style="background:#C04365;color:#fff;padding:7px 14px;font-size:12.5px;font-weight:700">Save signature</button></div></div>';
+  document.body.appendChild(ov);
+  var cv = document.getElementById('sig-pad-canvas'), ctx = cv.getContext('2d'), strokes = [], live = null;
+  function redraw() {
+    ctx.clearRect(0, 0, w, h); ctx.save(); ctx.setLineDash([6, 6]); ctx.strokeStyle = '#E5E7EB'; ctx.beginPath(); ctx.moveTo(16, h - 28); ctx.lineTo(w - 16, h - 28); ctx.stroke(); ctx.restore();
+    ctx.lineWidth = 3.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#14142B';
+    strokes.concat(live ? [live] : []).forEach(function (s) { ctx.beginPath(); s.forEach(function (p, i) { if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y); }); if (s.length === 1) ctx.lineTo(s[0].x + 0.1, s[0].y); ctx.stroke(); });
+  }
+  function pt(e) { var r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * (w / r.width), y: (e.clientY - r.top) * (h / r.height) }; }
+  cv.addEventListener('pointerdown', function (e) { e.preventDefault(); cv.setPointerCapture(e.pointerId); live = [pt(e)]; redraw(); });
+  cv.addEventListener('pointermove', function (e) { if (!live) return; e.preventDefault(); live.push(pt(e)); redraw(); });
+  function up(e) { if (!live) return; strokes.push(live); live = null; redraw(); }
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('pointerleave', up);
+  document.getElementById('sig-pad-undo').onclick = function () { strokes.pop(); redraw(); };
+  document.getElementById('sig-pad-clear').onclick = function () { strokes = []; redraw(); };
+  document.getElementById('sig-pad-cancel').onclick = function () { ov.remove(); };
+  document.getElementById('sig-pad-save').onclick = async function () {
+    var points = strokes.reduce(function (n, s) { return n + s.length; }, 0);
+    if (points < 6) { alert('Please draw the signature first.'); return; }
+    this.disabled = true; this.textContent = 'Saving…';
+    var box = document.getElementById('edit-sig-preview');
+    try {
+      const res = await fetch(API + '/users/' + encodeURIComponent(eid) + '/signature/draw', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ strokes: strokes, width: w, height: h }) });
+      const d = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
+      if (box) box.innerHTML = '<img src="' + API + '/users/' + encodeURIComponent(eid) + '/signature?v=' + Date.now() + '" style="max-width:100%;max-height:100%" alt="signature">';
+      if (typeof showToast === 'function') showToast('Signature saved', 'success');
+      ov.remove();
+    } catch (e) { alert('Could not save the signature: ' + e.message); this.disabled = false; this.textContent = 'Save signature'; }
+  };
+  redraw();
 }

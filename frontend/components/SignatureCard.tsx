@@ -4,6 +4,7 @@ import { View, Text, StyleSheet, TouchableOpacity, Image, ActivityIndicator, Pla
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../services/api';
 import Colors from '../constants/Colors';
+import { SignaturePad } from './SignaturePad';
 
 const notify = (title: string, msg: string) => (Platform.OS === 'web' ? window.alert(`${title}\n\n${msg}`) : Alert.alert(title, msg));
 
@@ -11,6 +12,7 @@ export function SignatureCard({ employeeId, canEdit = true }: { employeeId: stri
   const [src, setSrc] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [pad, setPad] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -49,21 +51,35 @@ export function SignatureCard({ employeeId, canEdit = true }: { employeeId: stri
     catch (e: any) { notify('Could not remove', e?.response?.data?.detail || 'Please try again'); }
     finally { setBusy(false); }
   };
+  const saveDrawn = async (strokes: { x: number; y: number }[][], width: number, height: number) => {
+    setBusy(true);
+    try {
+      await api.post(`/users/${employeeId}/signature/draw`, { strokes, width, height });
+      setPad(false);
+      notify('Signature saved', 'It will print in your box on purchase orders from now on.');
+      await load();
+    } catch (e: any) { notify('Could not save', e?.response?.data?.detail || 'Please try again.'); }
+    finally { setBusy(false); }
+  };
 
   return (
     <View style={styles.card} testID="signature-card">
-      <Text style={styles.hint}>Sign on white paper, photograph or scan it, and upload. The background is made transparent automatically. It prints in the <Text style={{ fontWeight: '800' }}>Prepared / Checked / Approved by</Text> box on purchase-order PDFs that name you.</Text>
+      <Text style={styles.hint}>Draw your signature on the screen, or upload a photo of it signed on white paper (the background is made transparent automatically). It prints in the <Text style={{ fontWeight: '800' }}>Prepared / Checked / Approved by</Text> box on purchase-order PDFs that name you.</Text>
       <View style={styles.preview} testID="signature-preview">
-        {loading ? <ActivityIndicator color={Colors.primary} /> : src ? <Image source={{ uri: src }} style={styles.img} resizeMode="contain" testID="signature-image" /> : <Text style={styles.none} testID="signature-none">No signature uploaded — your box stays blank for a wet signature.</Text>}
+        {loading ? <ActivityIndicator color={Colors.primary} /> : src ? <Image source={{ uri: src }} style={styles.img} resizeMode="contain" testID="signature-image" /> : <Text style={styles.none} testID="signature-none">No signature yet — your box stays blank for a wet signature.</Text>}
       </View>
       {canEdit && (
         <View style={styles.row}>
-          <TouchableOpacity style={styles.btn} onPress={pick} disabled={busy} testID="signature-upload-btn">
-            {busy ? <ActivityIndicator size="small" color="#fff" /> : <><Ionicons name="cloud-upload-outline" size={15} color="#fff" /><Text style={styles.btnTxt}>{src ? 'Replace signature' : 'Upload signature'}</Text></>}
+          <TouchableOpacity style={styles.btn} onPress={() => setPad(true)} disabled={busy} testID="signature-draw-btn">
+            <Ionicons name="create-outline" size={15} color="#fff" /><Text style={styles.btnTxt}>{src ? 'Draw new' : 'Draw signature'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.secondary} onPress={pick} disabled={busy} testID="signature-upload-btn">
+            {busy && !pad ? <ActivityIndicator size="small" color={Colors.primary} /> : <><Ionicons name="cloud-upload-outline" size={15} color={Colors.primary} /><Text style={styles.secondaryTxt}>{src ? 'Upload photo' : 'Upload photo'}</Text></>}
           </TouchableOpacity>
           {!!src && <TouchableOpacity style={styles.ghost} onPress={remove} disabled={busy} testID="signature-remove-btn"><Text style={styles.ghostTxt}>Remove</Text></TouchableOpacity>}
         </View>
       )}
+      <SignaturePad visible={pad} onCancel={() => setPad(false)} onSave={saveDrawn} saving={busy} />
     </View>
   );
 }
@@ -77,6 +93,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 8, marginTop: 10, alignItems: 'center' },
   btn: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: Colors.primary, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 10 },
   btnTxt: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  secondary: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, borderWidth: 1, borderColor: Colors.primary },
+  secondaryTxt: { color: Colors.primary, fontWeight: '800', fontSize: 13 },
   ghost: { paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, borderWidth: 1, borderColor: '#FECACA' },
   ghostTxt: { color: '#B91C1C', fontWeight: '800', fontSize: 13 },
 });

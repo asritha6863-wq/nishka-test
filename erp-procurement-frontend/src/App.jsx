@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Routes, Route, Navigate, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, ClipboardList, Inbox, Building2, FileText, PackageCheck, Receipt, Boxes, Settings as SettingsIcon, BookOpen, History, LogOut, Menu, ShieldAlert, PauseCircle } from 'lucide-react';
+import { LayoutDashboard, ClipboardList, Inbox, Building2, FileText, PackageCheck, Receipt, Boxes, Settings as SettingsIcon, BookOpen, History, LogOut, Menu, ShieldAlert, PauseCircle, PenLine } from 'lucide-react';
 import { useAuth } from './auth';
 import { get, EMBED, postToPortal } from './api';
 import { Spinner } from './ui';
@@ -22,6 +22,7 @@ import Settings from './pages/Settings';
 import ErpGuide from './pages/ErpGuide';
 import Audit from './pages/Audit';
 import ReorderHolds from './pages/ReorderHolds';
+import MySignature from './pages/MySignature';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -68,7 +69,8 @@ function Sidebar({ inboxCount, open, onClose }) {
           {roleTags.map((t) => <span key={t} className="pill bg-white/10 text-white/80 uppercase" data-testid={`cap-${t}`}>{t}</span>)}
           {!roleTags.length && <span className="pill bg-white/10 text-white/80 uppercase" data-testid="cap-requester">requester</span>}
         </div>
-        <button onClick={() => logout()} className="mt-3 flex items-center gap-2 text-[12.5px] text-white/60 hover:text-white" data-testid="logout-btn"><LogOut size={14} /> Sign out</button>
+        <NavLink to="/my-signature" onClick={onClose} className={({ isActive }) => `mt-3 flex items-center gap-2 text-[12.5px] ${isActive ? 'text-white' : 'text-white/60 hover:text-white'}`} data-testid="nav-my-signature"><PenLine size={14} /> My signature</NavLink>
+        <button onClick={() => logout()} className="mt-2 flex items-center gap-2 text-[12.5px] text-white/60 hover:text-white" data-testid="logout-btn"><LogOut size={14} /> Sign out</button>
       </div>
     </aside>
   );
@@ -123,6 +125,7 @@ function Shell() {
           <Route path="/holds" element={<ReorderHolds />} />
           <Route path="/erp-guide" element={<ErpGuide />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/my-signature" element={<MySignature />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

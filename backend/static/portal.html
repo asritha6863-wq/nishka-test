@@ -196,6 +196,25 @@ textarea:not([id*="email"]) {
     <button class="login-btn" id="login-btn" onclick="portalLogin()">Login</button>
     <div id="login-locked-hint" data-testid="login-locked-hint" style="display:none;background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;padding:10px 12px;border-radius:8px;font-size:12.5px;margin-top:12px;line-height:1.45">
       <strong>Locked out?</strong> Ask an admin — HR, IT or SuperAdmin — to unlock you: <em>Portal → Employee Management → Unlock</em> (or <em>Reset password</em>, which also unlocks). The lock also lifts by itself after the lockout window (default 1 hour).
+      <div id="self-unlock" style="margin-top:10px">
+        <button type="button" id="self-unlock-btn" data-testid="self-unlock-btn" onclick="selfUnlockStart()" style="background:#C04365;color:#fff;border:0;border-radius:999px;padding:8px 14px;font-weight:700;font-size:12.5px;cursor:pointer">Unlock myself with a code</button>
+        <div id="self-unlock-pick" style="display:none;margin-top:8px">
+          <div style="font-weight:700;margin-bottom:6px">Send a 6-digit unlock code to my…</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" data-testid="self-unlock-whatsapp" onclick="selfUnlockRequest('whatsapp')" style="background:#fff;border:1px solid #FCD34D;border-radius:999px;padding:7px 12px;font-weight:700;font-size:12px;cursor:pointer;color:#92400E">WhatsApp (mobile on file)</button>
+            <button type="button" data-testid="self-unlock-email" onclick="selfUnlockRequest('email')" style="background:#fff;border:1px solid #FCD34D;border-radius:999px;padding:7px 12px;font-weight:700;font-size:12px;cursor:pointer;color:#92400E">E-mail on file</button>
+          </div>
+        </div>
+        <div id="self-unlock-code" style="display:none;margin-top:8px">
+          <div id="self-unlock-sent" style="font-weight:700;margin-bottom:6px"></div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input id="self-unlock-input" data-testid="self-unlock-input" inputmode="numeric" maxlength="6" placeholder="••••••" style="width:120px;text-align:center;letter-spacing:.3em;font-size:16px;padding:8px;border:1px solid #D1D5DB;border-radius:8px;text-transform:none" oninput="this.value=this.value.replace(/\D/g,'')" onkeypress="if(event.key==='Enter')selfUnlockVerify()">
+            <button type="button" data-testid="self-unlock-verify" onclick="selfUnlockVerify()" style="background:#C04365;color:#fff;border:0;border-radius:999px;padding:8px 14px;font-weight:700;font-size:12.5px;cursor:pointer">Unlock</button>
+            <a href="#" data-testid="self-unlock-resend" onclick="selfUnlockRequest(window._selfUnlockChannel);return false" style="font-size:12px;color:#92400E">Resend</a>
+          </div>
+        </div>
+        <div id="self-unlock-msg" data-testid="self-unlock-msg" style="display:none;margin-top:8px;font-weight:600"></div>
+      </div>
     </div>
     <div class="allowed-roles">
       <strong>Allowed Roles:</strong> HR, COO, Chairman, MD, Director, Super Admin, IT<br>
@@ -1360,7 +1379,13 @@ async function portalLogin() {
         ? '<div style="background:#FFF3CD;border:1px solid #FBBF24;padding:12px;border-radius:8px;color:#92400E"><strong>Warning</strong><br>'+msg+'</div>'
         : msg;
       error.style.display = 'block';
-      if (isLockout && lockedHint) lockedHint.style.display = 'block';
+      if (isLockout && lockedHint) {
+        lockedHint.style.display = 'block';
+        document.getElementById('self-unlock-btn').style.display = '';
+        document.getElementById('self-unlock-pick').style.display = 'none';
+        document.getElementById('self-unlock-code').style.display = 'none';
+        _suMsg('', true);
+      }
     }
   } catch (e) {
     error.textContent = 'Connection error: ' + e.message;
@@ -1369,6 +1394,45 @@ async function portalLogin() {
   
   btn.disabled = false;
   btn.textContent = 'Login';
+}
+
+// pt.345 — self-unlock with a WhatsApp / e-mail code (failed-password lock only)
+window._selfUnlockChannel = 'whatsapp';
+function _suEid() { const v = (document.getElementById('login-emp-id').value || '').trim(); return v.toLowerCase() === 'superadmin' ? 'superadmin' : v; }
+function _suMsg(text, ok) { const m = document.getElementById('self-unlock-msg'); m.textContent = text || ''; m.style.display = text ? 'block' : 'none'; m.style.color = ok ? '#0F766E' : '#B91C1C'; }
+function selfUnlockStart() {
+  if (!_suEid()) { _suMsg('Enter your Employee ID above first.', false); return; }
+  document.getElementById('self-unlock-btn').style.display = 'none';
+  document.getElementById('self-unlock-pick').style.display = 'block';
+  _suMsg('', true);
+}
+async function selfUnlockRequest(channel) {
+  window._selfUnlockChannel = channel || 'whatsapp';
+  _suMsg('Sending…', true);
+  try {
+    const res = await fetch(API + '/auth/unlock/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: _suEid(), channel: window._selfUnlockChannel }) });
+    const data = await res.json();
+    if (!res.ok) { _suMsg(data.detail || 'Could not send the code', false); return; }
+    document.getElementById('self-unlock-pick').style.display = 'none';
+    document.getElementById('self-unlock-code').style.display = 'block';
+    document.getElementById('self-unlock-sent').textContent = 'Code sent by ' + (data.channel === 'email' ? 'e-mail' : 'WhatsApp') + ' to ' + data.masked + ' · valid 5 min';
+    _suMsg(data.dev_otp ? ('Preview mode — code: ' + data.dev_otp) : '', true);
+    const inp = document.getElementById('self-unlock-input'); inp.value = ''; inp.focus();
+  } catch (e) { _suMsg('Connection error: ' + e.message, false); }
+}
+async function selfUnlockVerify() {
+  const code = (document.getElementById('self-unlock-input').value || '').trim();
+  if (code.length !== 6) { _suMsg('Enter the 6-digit code.', false); return; }
+  _suMsg('Checking…', true);
+  try {
+    const res = await fetch(API + '/auth/unlock/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: _suEid(), code: code }) });
+    const data = await res.json();
+    if (!res.ok) { _suMsg(data.detail || 'Incorrect code', false); return; }
+    document.getElementById('self-unlock-code').style.display = 'none';
+    _suMsg('✓ ' + (data.message || 'Unlocked — sign in with your password now.'), true);
+    const err = document.getElementById('login-error'); err.style.display = 'none';
+    document.getElementById('login-pwd').value = ''; document.getElementById('login-pwd').focus();
+  } catch (e) { _suMsg('Connection error: ' + e.message, false); }
 }
 
 function togglePortalPw() {  // pt.344 — show / hide the password on the login form
@@ -1415,6 +1479,7 @@ const PROC_SECTIONS = [
   {route: '/holds', label: 'Reorder Holds', caps: true},
   {route: '/audit', label: 'Audit Trail'},
   {route: '/erp-guide', label: 'JewelStep API Guide'},
+  {route: '/my-signature', label: 'My signature'},
   {route: '/settings', label: 'Settings', caps: true},
 ];
 let _procRoute = '/';

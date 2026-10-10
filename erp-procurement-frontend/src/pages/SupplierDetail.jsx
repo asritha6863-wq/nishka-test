@@ -4,7 +4,7 @@ import { Pencil, ArrowLeft, Mail, Globe, Phone, MapPin } from 'lucide-react';
 import { get } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Notice, useToast, useAsync, Empty, GradePill, Stat } from '../ui';
-import { money, fmtDate, fmtDateTime } from '../format';
+import { money, fmtDate } from '../format';
 import { DeliveryPill } from '../components/DeliveryPill';
 import { SupplierModal, toForm } from '../components/SupplierModal';
 
@@ -53,6 +53,7 @@ export default function SupplierDetail() {
             { h: 'PDF', right: true, render: (p) => <span className="num" data-testid={`sup-po-version-${p.number}`}>v{p.version}</span> },
             { h: 'Delivery', render: (p) => <>{['received', 'closed'].includes(p.status) ? <span className="pill bg-moss-soft text-moss" data-testid={`sup-po-delivery-${p.number}`}>✓ received</span> : <DeliveryPill d={p.delivery} testId={`sup-po-delivery-${p.number}`} />}{p.received_pct > 0 && p.received_pct < 100 && <div className="text-[11px] text-amber">{p.received_pct}% in</div>}</> },
             { h: 'E-mailed', render: (p) => <EmailState p={p} /> },
+            { h: 'Confirmed', render: (p) => { const a = p.supplier_ack; return !a?.status ? <span className="text-ink/35" data-testid={`sup-po-ack-${p.number}`}>{p.emailed ? 'awaiting' : '—'}</span> : <span className={`pill ${a.status === 'confirmed' ? 'bg-moss-soft text-moss' : 'bg-amber-soft text-amber'}`} title={`${a.name}${a.note ? ` · ${a.note}` : ''}`} data-testid={`sup-po-ack-${p.number}`}>{a.status === 'confirmed' ? `✓ ${fmtDate(a.delivery_date)}` : 'query'}</span>; } },
             { h: 'Total', right: true, render: (p) => <b>{money(p.total)}</b> },
           ]} />
         </Card>

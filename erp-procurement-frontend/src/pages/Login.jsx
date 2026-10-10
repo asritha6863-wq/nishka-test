@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Lock, User, ArrowRight, Loader2, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../auth';
+import { UnlockWithCode } from '../components/UnlockWithCode';
 
 export default function Login() {
   const { login } = useAuth();
@@ -8,12 +9,13 @@ export default function Login() {
   const [pw, setPw] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [err, setErr] = useState('');
+  const [locked, setLocked] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const submit = async (e) => {
     e.preventDefault();
     setErr(''); setBusy(true);
-    try { await login(id, pw); } catch (ex) { setErr(ex.detail || 'Sign-in failed'); } finally { setBusy(false); }
+    try { await login(id, pw); } catch (ex) { setErr(ex.detail || 'Sign-in failed'); if (ex.status === 423) setLocked(true); } finally { setBusy(false); }
   };
 
   return (
@@ -57,6 +59,7 @@ export default function Login() {
               <button type="button" className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-ink/40 hover:text-ink/70" onClick={() => setShowPw((v) => !v)} aria-label={showPw ? 'Hide password' : 'Show password'} title={showPw ? 'Hide password' : 'Show password'} data-testid="login-password-toggle">{showPw ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
           </label>
           {err && <div className="mb-4 rounded-xl bg-rust-soft text-rust px-4 py-2.5 text-[13px]" data-testid="login-error">{err}</div>}
+          {locked && <UnlockWithCode employeeId={id} onUnlocked={() => { setErr(''); }} />}
           <button type="submit" disabled={busy || !id || !pw} className="btn-primary w-full justify-center py-3" data-testid="login-submit">
             {busy ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={16} />} Enter Procurement
           </button>

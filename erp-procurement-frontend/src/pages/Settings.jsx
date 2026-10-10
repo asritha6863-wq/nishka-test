@@ -237,7 +237,7 @@ export default function Settings() {
               <Field label="Phone" hint="Printed in the Delivery-to / Invoice-to blocks"><Input value={form.company_phone} onChange={(e) => setForm({ ...form, company_phone: e.target.value })} disabled={ro} data-testid="settings-company-phone" /></Field>
               <Field label="PO valid for (days)" hint="“Valid till” = PO date + this many days"><Input type="number" min="0" max="365" value={form.po_valid_days} onChange={(e) => setForm({ ...form, po_valid_days: e.target.value })} disabled={ro} data-testid="settings-po-valid-days" /></Field>
               <Field label="Payment terms & other remarks (one per line)" hint="Printed at the bottom of every PO PDF"><Textarea rows={5} value={form.po_terms} onChange={(e) => setForm({ ...form, po_terms: e.target.value })} disabled={ro} data-testid="settings-po-terms" /></Field>
-              <p className="text-[12px] text-ink/55">Delivery-to on the PDF uses the ordering store's address and phone from <b>Branch Management</b> (falls back to the HO address above). Signatures: each signer uploads theirs once under Profile → Signature in the app (admins: Employee Management).</p>
+              <p className="text-[12px] text-ink/55">Delivery-to on the PDF uses the ordering store's address and phone from <b>Branch Management</b> (falls back to the HO address above). Signatures: each signer draws or uploads theirs once under <b>My signature</b> (sidebar) — or Profile → Signature in the app; admins can also set them in Employee Management.</p>
             </div>
           </Card>
           <Card title="Notifications & aging alerts" className="rise rise-3" testId="settings-notify">

@@ -4,7 +4,7 @@ import logging
 import os
 import re
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from typing import List, Optional
 
@@ -244,12 +244,14 @@ class EmailIn(BaseModel):
     note: Optional[str] = None
 
 
-def _supplier_html(po: dict, settings: dict, actor: dict, note: str, cc_names: List[str]) -> str:
+def _supplier_html(po: dict, settings: dict, actor: dict, note: str, cc_names: List[str], ack_link: str = "") -> str:
     co = settings.get("company_name") or "Nishka Jewellery LLC"
     lines = "".join(f"<tr><td style='padding:5px 10px;border-bottom:1px solid #eee'>{i}</td><td style='padding:5px 10px;border-bottom:1px solid #eee'>{(l.get('description') or '')}{(' · ' + l['brand']) if l.get('brand') else ''}</td>"
                     f"<td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{float(l.get('qty') or 0):g} {l.get('unit') or ''}</td><td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{alerts._money(l.get('total'))}</td></tr>"
                     for i, l in enumerate(po.get("lines") or [], 1))
     extra = f"<p style='margin:0 0 14px;font-size:14px;color:#374151;white-space:pre-line'>{note.strip()}</p>" if (note or "").strip() else ""
+    cta = (f"<p style='margin:18px 0 6px'><a href='{ack_link}' style='display:inline-block;background:#0F766E;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:999px;font-size:14px'>✓ Confirm this order &amp; delivery date</a></p>"
+           f"<p style='margin:0 0 14px;font-size:12px;color:#6B7280'>One minute, no login — tell us who confirms and when you will deliver (or raise a query). Link valid 45 days.</p>") if ack_link else ""
     return f"""<html><body style="margin:0;background:#F6F7F9;font-family:Segoe UI,Arial,sans-serif;color:#111827">
   <div style="max-width:620px;margin:24px auto;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #E5E7EB">
     <div style="background:#D83A5D;color:#fff;padding:14px 20px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700">{co} · Purchase order</div>
@@ -257,7 +259,7 @@ def _supplier_html(po: dict, settings: dict, actor: dict, note: str, cc_names: L
       <h2 style="margin:0 0 6px;font-size:18px">Purchase Order {po.get('number')}</h2>
       <p style="margin:0 0 14px;font-size:14px;color:#374151">Dear {(po.get('supplier') or {}).get('contact_person') or (po.get('supplier') or {}).get('name') or 'Supplier'},<br/>
       please find attached our purchase order <b>{po.get('number')}</b> (PDF). Kindly confirm receipt and the delivery date{(' — expected on ' + alerts._ddmmyyyy(po.get('expected_delivery'))) if po.get('expected_delivery') else ''}.</p>
-      {extra}
+      {extra}{cta}
       <table style="border-collapse:collapse;width:100%;font-size:13px"><tr style="background:#F3F4F6"><th style="padding:6px 10px;text-align:left">#</th><th style="padding:6px 10px;text-align:left">Item</th><th style="padding:6px 10px;text-align:right">Qty</th><th style="padding:6px 10px;text-align:right">Amount</th></tr>{lines}
       <tr><td colspan="3" style="padding:8px 10px;text-align:right;font-weight:700">Total incl. VAT</td><td style="padding:8px 10px;text-align:right;font-weight:700">{alerts._money(po.get('total'))}</td></tr></table>
       <p style="margin:16px 0 0;font-size:13px;color:#374151">Deliver to: <b>{po.get('branch')}</b> · Payment terms: {po.get('payment_terms') or '—'}</p>
@@ -295,8 +297,9 @@ async def email_po_to_supplier(po_id: str, body: EmailIn, request: Request):
     cc_names = [alerts._first(p.get("name")) for p in cc_people if p.get("email") and p["email"].lower() != to.lower()]
     pdf = build_po_pdf(await po_pdf_context(po, settings))
     subject = f"Purchase Order {po['number']} — {settings.get('company_name') or 'Nishka Jewellery LLC'}"
+    ack_link = await mint_ack_link(po, to)  # pt.345 — supplier confirms order + delivery date from the e-mail
     try:
-        res = await send_email_with_attachments([to], subject, _supplier_html(po, settings, actor, body.note or "", cc_names), [(f"{po['number']}.pdf", pdf, "application/pdf")], cc=cc)
+        res = await send_email_with_attachments([to], subject, _supplier_html(po, settings, actor, body.note or "", cc_names, ack_link), [(f"{po['number']}.pdf", pdf, "application/pdf")], cc=cc)
     except Exception as e:  # noqa: BLE001
         res = {"success": False, "error": str(e)}
     status = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else "failed"
@@ -310,7 +313,151 @@ async def email_po_to_supplier(po_id: str, body: EmailIn, request: Request):
     return {"ok": True, "status": status, "to": to, "cc": cc, "cc_names": cc_names, "record": rec, "po": await get_po(po_id, request)}
 
 
-# ─────────────────────────────── supplier detail + PO history ───────────────────────────────
+# ─────────────────────────────── supplier acknowledgement (public, token page) ───────────────────────────────
+import hashlib  # noqa: E402
+import hmac  # noqa: E402
+import html as _html  # noqa: E402
+import secrets  # noqa: E402
+from fastapi import Form  # noqa: E402
+from fastapi.responses import HTMLResponse  # noqa: E402
+
+ACK_TOKENS = "proc_po_ack_tokens"
+ACK_TTL = timedelta(days=45)
+
+
+def _ack_hash(raw: str) -> str:
+    return hmac.new((os.environ.get("JWT_SECRET") or "nishka-one").encode(), raw.encode(), hashlib.sha256).hexdigest()
+
+
+async def mint_ack_link(po: dict, to: str) -> str:
+    raw = secrets.token_urlsafe(24)
+    now = datetime.now(timezone.utc)
+    await db[ACK_TOKENS].insert_one({"token_hash": _ack_hash(raw), "po_id": po["po_id"], "number": po.get("number"), "to": to, "created_at": now, "expires_at": now + ACK_TTL})
+    return f"{alerts._base_url()}/api/procurement/po-ack/{raw}"
+
+
+def _ack_page(title: str, body: str, status: int = 200) -> HTMLResponse:
+    doc = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">
+<title>{_html.escape(title)} · Nishka Jewellery</title>
+<style>body{{margin:0;background:#FBF4F6;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1F2937}}.box{{max-width:560px;margin:28px auto;background:#fff;border-radius:16px;box-shadow:0 10px 30px rgba(192,67,101,.12);overflow:hidden}}
+.hd{{background:#D83A5D;color:#fff;padding:14px 20px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700}}.bd{{padding:22px 20px}}h1{{font-size:20px;margin:0 0 6px}}p{{margin:0 0 10px;font-size:14px;line-height:1.5}}
+table{{width:100%;border-collapse:collapse;font-size:13px;margin:10px 0}}th,td{{padding:6px 8px;border-bottom:1px solid #F3F4F6;text-align:left}}th{{background:#F9FAFB;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#6B7280}}.r{{text-align:right}}
+label{{display:block;font-size:12px;font-weight:700;color:#6B7280;margin:12px 0 4px;text-transform:uppercase;letter-spacing:.06em}}input,textarea{{width:100%;box-sizing:border-box;border:1px solid #D1D5DB;border-radius:10px;padding:10px 12px;font-size:15px;font-family:inherit}}
+.btns{{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}}button{{flex:1;border:0;border-radius:999px;font-weight:800;font-size:15px;padding:13px;cursor:pointer}}.ok{{background:#0F766E;color:#fff}}.q{{background:#FEF3C7;color:#92400E}}
+.pill{{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700}}.g{{background:#DCFCE7;color:#166534}}.a{{background:#FEF3C7;color:#92400E}}.muted{{color:#6B7280;font-size:12px}}.bad{{color:#B91C1C}}</style></head>
+<body><div class="box"><div class="hd">Nishka Jewellery · Purchase order</div><div class="bd">{body}</div></div></body></html>"""
+    return HTMLResponse(doc, status_code=status, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"})
+
+
+async def _ack_lookup(token: str):
+    rec = await db[ACK_TOKENS].find_one({"token_hash": _ack_hash(token)})
+    if not rec:
+        return None, _ack_page("Link not valid", "<h1 class='bad'>This link is not valid</h1><p>Please use the link from the purchase-order e-mail, or contact Nishka Procurement.</p>", 404)
+    exp = rec["expires_at"] if rec["expires_at"].tzinfo else rec["expires_at"].replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) > exp:
+        return None, _ack_page("Link expired", "<h1 class='bad'>This link has expired</h1><p>Please reply to the purchase-order e-mail instead.</p>", 410)
+    po = await db.proc_purchase_orders.find_one({"po_id": rec["po_id"]}, {"_id": 0, "history": 0})
+    if not po:
+        return None, _ack_page("Not found", "<h1 class='bad'>Purchase order not found</h1>", 404)
+    return (rec, po), None
+
+
+def _ack_form(po: dict, msg: str = "", err: str = "") -> str:
+    ack = po.get("supplier_ack") or {}
+    closed = po.get("status") in ("cancelled", "closed", "received")
+    rows = "".join(f"<tr><td>{i}</td><td>{_html.escape(l.get('description') or '')}{(' · ' + _html.escape(l['brand'])) if l.get('brand') else ''}</td><td class='r'>{float(l.get('qty') or 0):g} {_html.escape(l.get('unit') or '')}</td><td class='r'>{alerts._money(l.get('total'))}</td></tr>"
+                   for i, l in enumerate(po.get("lines") or [], 1))
+    state = ""
+    if ack.get("status") == "confirmed":
+        state = f"<p><span class='pill g'>✓ Confirmed</span> by {_html.escape(ack.get('name') or '')} on {alerts._ddmmyyyy(ack.get('at'))} · delivery {alerts._ddmmyyyy(ack.get('delivery_date'))}{(' · ' + _html.escape(ack['note'])) if ack.get('note') else ''}</p>"
+    elif ack.get("status") == "query":
+        state = f"<p><span class='pill a'>Query raised</span> by {_html.escape(ack.get('name') or '')} on {alerts._ddmmyyyy(ack.get('at'))}: {_html.escape(ack.get('note') or '')}</p>"
+    head = (f"<h1>Purchase Order {_html.escape(po.get('number') or '')}</h1><p class='muted'>To {_html.escape((po.get('supplier') or {}).get('name') or '')} · deliver to {_html.escape(po.get('branch') or '')}"
+            f"{(' · expected ' + alerts._ddmmyyyy(po.get('expected_delivery'))) if po.get('expected_delivery') else ''} · {_html.escape(po.get('payment_terms') or '')}</p>")
+    table = f"<table><tr><th>#</th><th>Item</th><th class='r'>Qty</th><th class='r'>Amount</th></tr>{rows}<tr><td colspan='3' class='r'><b>Total incl. VAT</b></td><td class='r'><b>{alerts._money(po.get('total'))}</b></td></tr></table>"
+    if closed:
+        return head + table + state + f"<p class='muted'>This order is {_html.escape(po.get('status') or '')} — no confirmation is needed.</p>"
+    form = f"""{('<p style="background:#DCFCE7;color:#166534;padding:10px 12px;border-radius:10px;font-weight:700">' + _html.escape(msg) + '</p>') if msg else ''}
+{('<p style="background:#FEE2E2;color:#991B1B;padding:10px 12px;border-radius:10px;font-weight:700">' + _html.escape(err) + '</p>') if err else ''}
+<form method="post">
+<label>Your name</label><input name="name" required maxlength="80" value="{_html.escape(ack.get('name') or (po.get('supplier') or {}).get('contact_person') or '')}" data-testid="ack-name">
+<label>Promised delivery date</label><input type="date" name="delivery_date" value="{_html.escape(str(ack.get('delivery_date') or po.get('expected_delivery') or '')[:10])}" data-testid="ack-date">
+<label>Note (optional · required for a query)</label><textarea name="note" rows="3" maxlength="500" placeholder="e.g. 2 pcs ship Monday, balance Thursday" data-testid="ack-note">{_html.escape(ack.get('note') or '') if ack.get('status') == 'query' else ''}</textarea>
+<div class="btns"><button class="ok" name="action" value="confirm" data-testid="ack-confirm">{'Update confirmation' if ack.get('status') == 'confirmed' else 'Confirm this order'}</button><button class="q" name="action" value="query" data-testid="ack-query">Raise a query</button></div>
+</form><p class="muted" style="margin-top:12px">Confirming updates the expected delivery date at Nishka and tells the buyer immediately.</p>"""
+    return head + table + state + form
+
+
+@router.get("/po-ack/{token}", response_class=HTMLResponse)
+async def po_ack_page(token: str):
+    found, err_page = await _ack_lookup(token)
+    if err_page:
+        return err_page
+    rec, po = found
+    return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po))
+
+
+@router.post("/po-ack/{token}", response_class=HTMLResponse)
+async def po_ack_submit(token: str, request: Request, action: str = Form("confirm"), name: str = Form(""), delivery_date: str = Form(""), note: str = Form("")):
+    from routes.procurement import _audit, _hist, _now, get_settings
+    found, err_page = await _ack_lookup(token)
+    if err_page:
+        return err_page
+    rec, po = found
+    name, note, delivery_date = name.strip()[:80], note.strip()[:500], delivery_date.strip()[:10]
+    if po.get("status") in ("cancelled", "closed", "received"):
+        return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po))
+    if len(name) < 2:
+        return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="Please enter your name."))
+    if action == "query" and not note:
+        return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="Please describe your query in the note."))
+    if action == "confirm":
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", delivery_date):
+            return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="Please pick the promised delivery date."))
+        if delivery_date < (datetime.now(timezone.utc) + timedelta(hours=4)).date().isoformat():
+            return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="The delivery date cannot be in the past."))
+    now = _now()
+    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
+    sup_name = (po.get("supplier") or {}).get("name") or "Supplier"
+    actor = {"employee_id": "supplier", "name": f"{name} · {sup_name}"}
+    ack = {"status": "confirmed" if action == "confirm" else "query", "name": name, "delivery_date": delivery_date if action == "confirm" else None, "note": note, "at": now, "ip": ip, "to": rec.get("to")}
+    sets = {"supplier_ack": ack, "updated_at": now}
+    hist = []
+    old = str(po.get("expected_delivery") or "")[:10]
+    if action == "confirm":
+        if delivery_date != old:
+            sets["expected_delivery"] = delivery_date
+            hist.append(_hist(actor, "supplier_confirmed", f"Order confirmed · delivery {alerts._ddmmyyyy(delivery_date)}" + (f" (was {alerts._ddmmyyyy(old)})" if old else " (expected date was blank)") + (f" · {note}" if note else "")))
+        else:
+            hist.append(_hist(actor, "supplier_confirmed", f"Order confirmed · delivery {alerts._ddmmyyyy(delivery_date)}" + (f" · {note}" if note else "")))
+    else:
+        hist.append(_hist(actor, "supplier_query", note))
+    await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$set": sets, "$push": {"history": {"$each": hist}, "supplier_ack_history": ack}})
+    await _audit(actor, "po_supplier_confirmed" if action == "confirm" else "po_supplier_query", "purchase_order", po["po_id"], po.get("number", ""), note or delivery_date, po.get("branch", ""))
+    # tell the buyer side: PO creator + category PO owners / procurement team
+    try:
+        settings = await get_settings()
+        pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1, "number": 1, "branch": 1}) or {}
+        creator = str((po.get("created_by") or {}).get("employee_id") or "")
+        people = (await alerts._contacts({"employee_id": creator}) if creator else []) + await alerts.po_team(pr, settings)
+        pseudo_pr = {"pr_id": po.get("pr_id"), "number": po.get("pr_number"), "branch": po.get("branch"), "status": po.get("status")}
+        link = f"{alerts._base_url()}/api/portal?page=procurement&route=/purchase-orders/{po['po_id']}"
+        if action == "confirm":
+            head = f"✅ Supplier confirmed · {po.get('number')} · {sup_name}"
+            lead = f"{name} confirmed the order; delivery promised {alerts._ddmmyyyy(delivery_date)}" + (f" (expected date updated from {alerts._ddmmyyyy(old)})" if old and delivery_date != old else "") + (f". Note: {note}" if note else ".")
+            tone = "#0F766E"
+        else:
+            head = f"❓ Supplier query · {po.get('number')} · {sup_name}"
+            lead = f"{name} raised a query on the order: {note}"
+            tone = "#B45309"
+        rows = [("Purchase order", po.get("number", "")), ("Supplier", sup_name), ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get("total"))), ("Delivery", alerts._ddmmyyyy(delivery_date) if action == "confirm" else "—")]
+        await alerts._dispatch(kind="supplier_ack" if action == "confirm" else "supplier_query", pr=pseudo_pr, people=people, wa_text=f"{head} | {lead} | Open: {link}",
+                               subject=f"[Nishka One] {head}", html=alerts._html(head, lead, rows, "Open the PO", link, tone), settings=settings,
+                               notif_title=head[:80], notif_type="proc_supplier_ack" if action == "confirm" else "proc_supplier_query", stage=po.get("status"), po=po, notif_message=lead)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[po-ack] notify failed: %s", e)
+    fresh = await db.proc_purchase_orders.find_one({"po_id": po["po_id"]}, {"_id": 0, "history": 0})
+    return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(fresh, msg="Thank you — your confirmation has been recorded and the buyer has been told." if action == "confirm" else "Thank you — your query has been sent to Nishka Procurement."))
 @router.get("/suppliers/{supplier_id}")
 async def supplier_detail(supplier_id: str, request: Request):
     from routes.procurement import _branch_filter, _ctx, _r2, _receive_pct, _supplier_scorecard
@@ -328,11 +475,12 @@ async def supplier_detail(supplier_id: str, request: Request):
                      "date": po.get("issued_at") or po.get("created_at"), "created_at": po.get("created_at"), "issued_at": po.get("issued_at"), "total": po.get("total"), "currency": po.get("currency") or "AED",
                      "version": int(po.get("version") or 0), "received_pct": _receive_pct(po), "expected_delivery": po.get("expected_delivery"), "delivery": alerts.delivery_state(po, lead=lead),
                      "emailed": {"at": last["at"], "to": last.get("to"), "status": last.get("status"), "by": (last.get("by") or {}).get("name"), "version": last.get("version")} if last else None,
-                     "email_count": len(mails), "lines_brief": alerts._po_lines_brief(po), "requested_by": (po.get("requested_by") or {}).get("name"), "line_count": len(po.get("lines") or [])})
+                     "email_count": len(mails), "supplier_ack": po.get("supplier_ack"), "lines_brief": alerts._po_lines_brief(po), "requested_by": (po.get("requested_by") or {}).get("name"), "line_count": len(po.get("lines") or [])})
     card = await _supplier_scorecard(scope, settings)
     sc = next((s for s in card["suppliers"] if s["supplier_id"] == supplier_id), None) or {}
     counted = [r for r in rows if r["status"] not in ("draft", "cancelled")]
     summary = {"po_count": len(counted), "open": sum(1 for r in rows if r["status"] in ("issued", "partially_received")), "spend": _r2(sum(float(r.get("total") or 0) for r in counted)),
-               "last_po_at": rows[0]["date"] if rows else None, "emailed": sum(1 for r in rows if r.get("emailed")), "overdue": sum(1 for r in rows if (r["delivery"].get("days_to_due") or 0) < 0)}
+               "last_po_at": rows[0]["date"] if rows else None, "emailed": sum(1 for r in rows if r.get("emailed")), "confirmed": sum(1 for r in rows if (r.get("supplier_ack") or {}).get("status") == "confirmed"),
+               "overdue": sum(1 for r in rows if (r["delivery"].get("days_to_due") or 0) < 0)}
     return {"supplier": sup, "purchase_orders": rows, "scorecard": {k: sc.get(k) for k in ("on_time_pct", "avg_days_late", "price_variance_pct", "grade", "rated_deliveries", "invoice_count", "mismatch_count", "overdue_open")},
             "tolerance_pct": card["tolerance_pct"], "legend": card["legend"], "summary": summary}

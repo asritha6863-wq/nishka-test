@@ -3577,6 +3577,62 @@ async def upload_signature(employee_id: str, request: Request, file: UploadFile 
     return {"success": True, "signature": sig}
 
 
+class SignatureStrokes(BaseModel):
+    strokes: list
+    width: float
+    height: float
+
+
+def _render_strokes(strokes: list, width: float, height: float) -> bytes:
+    """pt.345 — finger / stylus strokes from the app's signature pad → anti-aliased PNG (3× supersampled, round caps)."""
+    from io import BytesIO
+    from PIL import Image, ImageDraw
+    scale = 3
+    w, h = max(1, int(width * scale)), max(1, int(height * scale))
+    im = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    d = ImageDraw.Draw(im)
+    pen = max(2, int(3.2 * scale))
+    for stroke in strokes:
+        pts = [(float(p["x"]) * scale, float(p["y"]) * scale) for p in stroke if isinstance(p, dict) and "x" in p and "y" in p]
+        if len(pts) == 1:
+            x, y = pts[0]
+            d.ellipse([x - pen / 2, y - pen / 2, x + pen / 2, y + pen / 2], fill=(20, 20, 40, 255))
+        for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+            d.line([(x1, y1), (x2, y2)], fill=(20, 20, 40, 255), width=pen)
+            d.ellipse([x2 - pen / 2, y2 - pen / 2, x2 + pen / 2, y2 + pen / 2], fill=(20, 20, 40, 255))
+    im = im.resize((max(1, w // scale), max(1, h // scale)), Image.LANCZOS)
+    out = BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
+@router.post("/users/{employee_id}/signature/draw")
+async def draw_signature(employee_id: str, body: SignatureStrokes, request: Request):
+    """Signature drawn on the phone screen (app) or a canvas (portal) → same storage and PO printing as an upload."""
+    from fastapi.concurrency import run_in_threadpool
+    from helpers import object_storage
+    actor = _can_touch_signature(request, employee_id)
+    if not await db.users.find_one({"employee_id": employee_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="User not found")
+    strokes = [s for s in (body.strokes or []) if isinstance(s, list) and s]
+    if not strokes or sum(len(s) for s in strokes) < 6:
+        raise HTTPException(status_code=400, detail="Please draw your signature first")
+    if not (50 <= body.width <= 4000 and 30 <= body.height <= 4000) or sum(len(s) for s in strokes) > 20000:
+        raise HTTPException(status_code=400, detail="Signature pad data is out of range")
+    try:
+        png, w, h = await run_in_threadpool(lambda: _signature_png(_render_strokes(strokes, body.width, body.height)))
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="Could not render the signature. Please try again.")
+    path = f"{object_storage.APP_NAME}/signatures/{employee_id}/{uuid.uuid4().hex}.png"
+    stored = await run_in_threadpool(object_storage.put_object, path, png, "image/png")
+    if not stored:
+        raise HTTPException(status_code=503, detail="File storage is unavailable right now — please try again shortly")
+    sig = {"path": stored.get("path") or path, "w": w, "h": h, "size": len(png), "at": datetime.now(timezone.utc).isoformat(), "by": str(actor.get("employee_id") or ""), "source": "drawn"}
+    await db.users.update_one({"employee_id": employee_id}, {"$set": {"signature": sig, "updated_at": datetime.now(timezone.utc)}})
+    invalidate_user_cache(employee_id)
+    return {"success": True, "signature": sig}
+
+
 @router.get("/users/{employee_id}/signature")
 async def get_signature(employee_id: str, request: Request):
     """The signature PNG — the person, admins, HR and anyone on the procurement side (it is printed on every PO they can open)."""

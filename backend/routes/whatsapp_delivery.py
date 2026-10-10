@@ -36,7 +36,7 @@ DIGEST_HOUR_UAE = 11                 # pt.318 — daily flagged-numbers digest t
 DIGEST_DAYS = 7
 DIGEST_LOG = "whatsapp_digest_log"
 UAE = timedelta(hours=4)
-_SECRET_SOURCES = ("routes.otp_auth",)   # never store the text of login codes
+_SECRET_SOURCES = ("routes.otp_auth", "routes.account_unlock")   # never store the text of login / unlock codes and one-tap unlock links
 
 
 def _now() -> datetime:

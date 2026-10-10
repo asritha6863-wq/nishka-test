@@ -43,6 +43,7 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [serverStatus, setServerStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [errorMessage, setErrorMessage] = useState('');
+  const [lockedOut, setLockedOut] = useState(false);
   // One-time note when the app auto/forced-logged the user out (v213.139).
   // Primary = module-level pending reason captured at mount via useState
   // initializer (survives logout()'s storage clear, navigation + remounts).
@@ -391,6 +392,7 @@ export default function Login() {
       }
       
       setErrorMessage(message);
+      setLockedOut(error.response?.status === 423);  // pt.345 — point to the WhatsApp OTP path, which signs in and clears the lock
     } finally {
       setLoading(false);
     }
@@ -514,6 +516,11 @@ export default function Login() {
           {errorMessage ? (
             <View style={styles.errorBanner}>
               <Text style={styles.errorText}>{errorMessage}</Text>
+              {lockedOut && loginMode === 'password' && (
+                <TouchableOpacity onPress={() => { setLoginMode('otp'); setErrorMessage(''); setLockedOut(false); }} style={{ marginTop: 8, alignSelf: 'flex-start', backgroundColor: '#FEF3C7', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 }} testID="login-locked-otp-hint">
+                  <Text style={{ color: '#92400E', fontWeight: '800', fontSize: 12.5 }}>Locked out? Sign in with a WhatsApp OTP instead — it also clears the lock →</Text>
+                </TouchableOpacity>
+              )}
             </View>
           ) : null}
 
