@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
+import { StvTypeRows, TargetNote } from '../../components/StockTurnTypeRows';  // pt.348 — type / karat drill-down
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   ActivityIndicator, RefreshControl, TextInput, Platform, Modal, Linking, Animated, Dimensions, Share,
@@ -349,6 +350,7 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
   const [vd, setVd] = useState<any>(null);
   const [ann, setAnn] = useState(false);  // pt.130 — annualise the turn to a full-year projection
   const [bigChart, setBigChart] = useState<any>(null);   // pt.222 — tap-to-expand day-by-day stock chart
+  const [openTypes, setOpenTypes] = useState<Record<string, boolean>>({});   // pt.348 — category → product-type rows
 
   useEffect(() => {
     let alive = true;
@@ -444,10 +446,24 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
             const propStr = (propVal && propVal > 0)
               ? (isVal ? fmtVal(propVal) : `${Number(propVal).toLocaleString(undefined, { maximumFractionDigits: 1 })}${propUnit}`)
               : null;
+            const tKey = `${b.branch}-${c.code}`;
+            const nTypes = (c.types || []).length;
+            const typesOpen = !!openTypes[tKey];
             return (
-              <View key={c.code} style={styles.prodRow} testID={`st-value-row-${b.branch}-${c.code}`}>
+              <View key={c.code}>
+              <View style={styles.prodRow} testID={`st-value-row-${b.branch}-${c.code}`}>
                 <View style={{ flex: 2 }}>
-                  <Text style={styles.prodTxt} numberOfLines={1}>{c.category}</Text>
+                  <TouchableOpacity
+                    style={{ flexDirection: 'row', alignItems: 'center' }}
+                    onPress={() => nTypes && setOpenTypes((o) => ({ ...o, [tKey]: !o[tKey] }))}
+                    disabled={!nTypes}
+                    testID={`st-value-expand-${b.branch}-${c.code}`}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  >
+                    {nTypes ? <Ionicons name={typesOpen ? 'chevron-down' : 'chevron-forward'} size={13} color="#7C3AED" style={{ marginRight: 3 }} /> : null}
+                    <Text style={styles.prodTxt} numberOfLines={1}>{c.category}</Text>
+                  </TouchableOpacity>
+                  <TargetNote row={c} annF={annF} annSfx={annSfx} testID={`st-value-target-${b.branch}-${c.code}`} />
                   <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
                     <Text style={styles.valBasis}>{isVal ? 'VALUE' : 'WEIGHT'}{!c.has_stock ? ' · no stock' : ''}</Text>
                     {c.dead_stock ? (
@@ -504,6 +520,8 @@ function StockValueTurn({ eid, fromISO, toISO }: { eid: string; fromISO: string;
                     )
                   ) : null}
                 </View>
+              </View>
+              {typesOpen ? <StvTypeRows branch={b.branch} cat={c} annF={annF} annSfx={annSfx} fmt={isVal ? fmtVal : fmtWt} /> : null}
               </View>
             );
           })}

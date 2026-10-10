@@ -203,6 +203,8 @@ app.include_router(procurement_statements.router)
 from routes import procurement_alerts  # pt.276 — approval notifications + aging alerts
 app.include_router(procurement_alerts.router)
 app.include_router(procurement_alerts.deliveries_router)  # pt.277 — PO delivery reminders
+from routes import stock_turn_trailing_digest  # pt.348 — Monday trailing digest (Stock Turn)
+app.include_router(stock_turn_trailing_digest.router)
 from routes import assets  # pt.308 — IT asset register (hand-over, receipt confirmation, import/export)
 app.include_router(assets.router)
 app.include_router(procurement_alerts.links_router)  # pt.280 — short links for WhatsApp deep links
@@ -636,6 +638,8 @@ async def _deferred_boot():
             # pt.276 — hourly requisition aging nudges (Procurement)
             from routes.procurement_alerts import start_procurement_aging_scheduler
             start_procurement_aging_scheduler()
+            from routes.stock_turn_trailing_digest import start_trailing_digest_scheduler  # pt.348 — Monday trailing digest
+            start_trailing_digest_scheduler()
             from routes.ticket_escalation import start_ticket_escalation_scheduler  # pt.324 — helpdesk Level 2 / 3 escalations
             start_ticket_escalation_scheduler()
 

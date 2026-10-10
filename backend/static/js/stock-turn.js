@@ -2467,22 +2467,140 @@ function _stOpenGoals(section) {
         <div style="font-size:11px;color:#64748B;line-height:1.5;padding-bottom:14px">A store whose average stock exceeds its proposal by more than this % is flagged <b style="color:#9A3412">OVERSTOCK</b> (idle stock) in the Value Turn.</div>
       </div>
     </div>
+    ${_stDigestBlockHtml(st)}
     <button onclick="_stSaveGoals()" data-testid="st-goals-save" id="st-goals-save-btn" style="width:100%;padding:12px;border:none;border-radius:12px;background:#4338CA;color:#fff;font-size:14px;font-weight:800;cursor:pointer">Save goals &amp; targets</button>
     <div id="st-goals-err" data-testid="st-goals-err" style="color:#B91C1C;font-size:12px;margin-top:8px"></div>
   </div>`;
   document.body.appendChild(wrap);
   _stRenderTypeEditor();
+  _stLoadPtypePreview();   // pt.348 — real product names per type (async)
+  _stLoadDigestStatus();   // pt.348 — recipients + last sent
   if (section === 'types') {
     const sec = document.getElementById('st-types-section');
     if (sec) { setTimeout(function () { sec.scrollIntoView({ block: 'start', behavior: 'smooth' }); sec.style.transition = 'box-shadow .3s'; sec.style.boxShadow = 'inset 0 0 0 2px #C4B5FD'; sec.style.borderRadius = '10px'; setTimeout(function () { sec.style.boxShadow = 'none'; }, 1800); }, 60); }
   }
 }
+// pt.348 — Monday trailing digest settings (WhatsApp + in-app + e-mail to store Directors; extra IDs get the chain).
+function _stDigestBlockHtml(st) {
+  const d = (st && st.trailing_digest) || {};
+  const on = d.enabled !== false;
+  const hh = String(d.hour_uae === undefined ? 10 : d.hour_uae).padStart(2, '0'), mm = String(d.minute_uae === undefined ? 30 : d.minute_uae).padStart(2, '0');
+  const last = d.last_sent ? ('Last sent ' + _stDdmmyyyy(d.last_sent.at) + ' · ' + d.last_sent.count + ' recipient' + (d.last_sent.count === 1 ? '' : 's') + ' · ' + d.last_sent.lines + ' line' + (d.last_sent.lines === 1 ? '' : 's')) : 'Not sent yet';
+  return '<div data-testid="st-digest-block" style="border-top:1px solid #EEF2F7;margin:2px 0 14px;padding-top:12px">'
+    + '<div style="font-size:12px;font-weight:800;color:#B91C1C;margin-bottom:2px"><i class="fab fa-whatsapp" style="margin-right:5px"></i>Monday trailing digest</div>'
+    + '<p style="font-size:11px;color:#64748B;margin:0 0 10px;line-height:1.5">Every Monday each <b>store Director</b> (role Director / Zonal Director) gets a WhatsApp + in-app note listing <b>their</b> stores\u2019 lines — category, product type and karat — whose turn trails its target by more than the % below (last 30 days, worst first, capped per store). The extra recipients get the <b>chain-wide</b> version.</p>'
+    + '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">'
+    + '<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:#1A1A2E;padding-bottom:14px;cursor:pointer"><input type="checkbox" id="st-digest-enabled" data-testid="st-digest-enabled" ' + (on ? 'checked' : '') + '>Send every Monday</label>'
+    + '<div style="width:120px">' + _stGoalField('TRAILING BY MORE THAN (%)', 'st-digest-pct', d.pct === undefined ? 25 : d.pct, '25') + '</div>'
+    + '<div style="width:120px;margin-bottom:12px"><div style="font-size:10px;font-weight:800;color:#94A3B8;letter-spacing:.5px;margin-bottom:4px">TIME (UAE)</div><input id="st-digest-time" data-testid="st-digest-time" type="time" value="' + hh + ':' + mm + '" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #E2E8F0;border-radius:10px;font-size:14px;font-weight:700;color:#1A1A2E;background:#F8FAFC"></div>'
+    + '<div style="width:110px">' + _stGoalField('WORST N PER STORE', 'st-digest-topn', d.top_n === undefined ? 10 : d.top_n, '10') + '</div>'
+    + '<div style="flex:1;min-width:220px;margin-bottom:12px"><div style="font-size:10px;font-weight:800;color:#94A3B8;letter-spacing:.5px;margin-bottom:4px">EXTRA RECIPIENTS — EMPLOYEE IDs (chain-wide copy)</div><input id="st-digest-extra" data-testid="st-digest-extra" value="' + _stEsc((d.extra_ids || []).join(', ')) + '" placeholder="e.g. 007, 114" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #E2E8F0;border-radius:10px;font-size:13px;font-weight:700;color:#1A1A2E;background:#F8FAFC"></div>'
+    + '</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:11px;color:#64748B">'
+    + '<button type="button" data-testid="st-digest-preview" onclick="_stDigestPreview()" style="padding:6px 12px;border:1px solid #FCA5A5;border-radius:6px;background:#FEF2F2;color:#B91C1C;font-weight:700;font-size:11px;cursor:pointer"><i class="fas fa-eye" style="margin-right:4px"></i>Preview this week\u2019s digest</button>'
+    + '<button type="button" data-testid="st-digest-test" onclick="_stDigestSendMe()" style="padding:6px 12px;border:1px solid #FCA5A5;border-radius:6px;background:#fff;color:#B91C1C;font-weight:700;font-size:11px;cursor:pointer"><i class="fab fa-whatsapp" style="margin-right:4px"></i>Send me a test now</button>'
+    + '<span data-testid="st-digest-last">' + last + '</span>'
+    + '<span id="st-digest-recipients" data-testid="st-digest-recipients" style="width:100%"></span>'
+    + '</div>'
+    + '<div id="st-digest-preview-box" data-testid="st-digest-preview-box"></div>'
+    + '</div>';
+}
+function _stDdmmyyyy(iso) { if (!iso) return ''; const d = new Date(iso); if (isNaN(d)) return String(iso).slice(0, 10); return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear(); }
+async function _stLoadDigestStatus() {
+  const el = document.getElementById('st-digest-recipients'); if (!el) return;
+  try {
+    const r = await fetch(API + '/sales-dashboard/stock-turn/trailing-digest/status?employee_id=' + encodeURIComponent(_stEid()));
+    if (!r.ok) return;
+    const d = await r.json();
+    const rec = d.recipients || [];
+    el.innerHTML = 'Goes to <b>' + rec.length + '</b>: ' + rec.map(function (p) { return '<span title="' + (p.branches === 'all' ? 'all stores' : (p.branches || []).join(', ')) + '" style="display:inline-block;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:999px;padding:0 7px;margin:1px 2px;font-weight:700;color:#334155">' + _stEsc(p.name.split(' ')[0]) + ' <span style="color:#94A3B8;font-weight:600">' + (p.branches === 'all' ? 'all' : (p.branches || []).join(' · ')) + (p.has_mobile ? '' : ' · no mobile') + '</span></span>'; }).join('');
+  } catch (e) { /* optional */ }
+}
+function _stDigestCollect() {
+  const t = ((document.getElementById('st-digest-time') || {}).value || '10:30').split(':');
+  const pct = parseFloat((document.getElementById('st-digest-pct') || {}).value || '25');
+  const topn = parseInt((document.getElementById('st-digest-topn') || {}).value || '10', 10);
+  return { enabled: !!((document.getElementById('st-digest-enabled') || {}).checked), pct: isNaN(pct) ? 25 : pct, hour_uae: parseInt(t[0], 10) || 0, minute_uae: parseInt(t[1], 10) || 0, top_n: isNaN(topn) ? 10 : topn,
+    extra_ids: ((document.getElementById('st-digest-extra') || {}).value || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean) };
+}
+async function _stDigestPreview() {
+  const box = document.getElementById('st-digest-preview-box'); if (!box) return;
+  box.innerHTML = '<div style="font-size:11px;color:#94A3B8;margin-top:8px">Building the preview (30-day Value Turn)…</div>';
+  try {
+    const r = await fetch(API + '/sales-dashboard/stock-turn/trailing-digest/run?employee_id=' + encodeURIComponent(_stEid()) + '&dry_run=true', { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    const stores = Object.keys(d.stores || {});
+    box.innerHTML = '<div style="margin-top:8px;padding:9px 12px;background:#FEF2F2;border:1px solid #FECACA;border-radius:9px;font-size:11px;color:#7F1D1D">'
+      + '<div style="font-weight:800;margin-bottom:4px">' + _stDdmmyyyy(d.from) + ' – ' + _stDdmmyyyy(d.to) + ' · ' + d.total_lines + ' line' + (d.total_lines === 1 ? '' : 's') + ' trailing by more than ' + d.pct + '% in ' + stores.length + ' store' + (stores.length === 1 ? '' : 's') + '</div>'
+      + (stores.length ? stores.map(function (b) { const sdata = d.stores[b]; return '<div data-testid="st-digest-preview-store-' + b + '" style="margin-top:4px"><b>' + b + '</b> (' + sdata.total + '): ' + sdata.lines.map(function (l) { return _stEsc(l.label) + ' <b style="color:#B91C1C">' + l.gap_pct + '%</b> (' + (l.turn === null ? '—' : Number(l.turn).toFixed(2) + '×') + ' vs ' + Number(l.target).toFixed(2) + '×)'; }).join(' · ') + '</div>'; }).join('') : '<div>No line is trailing — every recipient gets the short “all good” note.</div>')
+      + '<div style="margin-top:6px;color:#991B1B">Recipients: ' + (d.would_notify || []).map(function (p) { return _stEsc(p.name.split(' ')[0]) + ' (' + (p.branches === 'all' ? 'all' : p.branches.join(', ')) + ')'; }).join(' · ') + '</div>'
+      + '</div>';
+  } catch (e) { box.innerHTML = '<div style="font-size:11px;color:#B91C1C;margin-top:8px">Preview failed: ' + _stEsc(e.message) + '</div>'; }
+}
+async function _stDigestSendMe() {
+  const box = document.getElementById('st-digest-preview-box'); if (!box) return;
+  box.innerHTML = '<div style="font-size:11px;color:#94A3B8;margin-top:8px">Sending the chain-wide digest to you…</div>';
+  try {
+    const r = await fetch(API + '/sales-dashboard/stock-turn/trailing-digest/run?employee_id=' + encodeURIComponent(_stEid()) + '&dry_run=false&only_me=true', { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    const rec = (d.recipients || [])[0] || {};
+    box.innerHTML = '<div data-testid="st-digest-test-result" style="font-size:11px;color:#15803D;margin-top:8px"><i class="fas fa-check" style="margin-right:3px"></i>Sent to you — ' + d.total_lines + ' trailing line' + (d.total_lines === 1 ? '' : 's') + (rec.whatsapp === false || rec.wa === false ? ' (WhatsApp not delivered — check your mobile number)' : '') + '. Check WhatsApp / the bell.</div>';
+  } catch (e) { box.innerHTML = '<div style="font-size:11px;color:#B91C1C;margin-top:8px">Could not send: ' + _stEsc(e.message) + '</div>'; }
+}
 // pt.347 — Product types editor: built-in chips + admin-defined types (name + keywords found in product names).
+let _stPtypePreview = null;   // pt.348 — {types:[{code,label,count,wt_g,names:[...]}], names:[...]} from /product-type-preview
+async function _stLoadPtypePreview() {
+  try {
+    const r = await fetch(API + '/sales-dashboard/stock-turn/product-type-preview?employee_id=' + encodeURIComponent(_stEid()));
+    if (!r.ok) return;
+    _stPtypePreview = await r.json();
+    _stPtypeChipsRefresh();
+    _stPtypesRenderRows();
+  } catch (e) { /* preview is optional */ }
+}
+function _stPtypeChipsRefresh() {
+  if (!_stPtypePreview) return;
+  const byCode = {};
+  (_stPtypePreview.types || []).forEach(function (t) { byCode[t.code] = t; });
+  document.querySelectorAll('[data-testid^="st-ptype-chip-"]').forEach(function (el) {
+    const t = byCode[el.getAttribute('data-code')];
+    const cnt = el.querySelector('.st-ptype-chip-count');
+    if (t && cnt) cnt.textContent = ' ' + t.count;
+    if (t && t.code === 'OTHER' && t.count) { el.style.background = '#FEF3C7'; el.style.borderColor = '#FCD34D'; el.style.color = '#92400E'; }
+  });
+}
+// pt.348 — same whole-word rule as the backend (optional plural S) for the live custom-type preview
+function _stMatchKeywords(name, keywords) {
+  const n = String(name || '').toUpperCase();
+  return (keywords || []).some(function (kw) {
+    const k = String(kw || '').trim().toUpperCase(); if (k.length < 2) return false;
+    return new RegExp('(?<![A-Z0-9])' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + 'S?(?![A-Z0-9])').test(n);
+  });
+}
+function _stPtypeShowNames(code) {
+  const panel = document.getElementById('st-ptype-preview-panel'); if (!panel) return;
+  if (!_stPtypePreview) { panel.innerHTML = '<span style="font-size:10.5px;color:#94A3B8">Loading product names…</span>'; return; }
+  const t = (_stPtypePreview.types || []).find(function (x) { return x.code === code; });
+  if (!t) return;
+  if (panel.getAttribute('data-code') === code && panel.innerHTML) { panel.innerHTML = ''; panel.removeAttribute('data-code'); return; }
+  panel.setAttribute('data-code', code);
+  const rows = (t.names || []).map(function (n) { return '<span data-testid="st-ptype-name" title="' + n.category + ' · ' + n.karat + ' · ' + n.stores + ' store(s)" style="display:inline-block;background:#fff;border:1px solid ' + (code === 'OTHER' ? '#FCD34D' : '#E9D5FF') + ';border-radius:6px;padding:1px 7px;margin:2px;font-size:10.5px;color:#1E293B">' + _stEsc(n.name) + ' <span style="color:#64748B;font-weight:700">' + Number(n.wt_g).toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' g</span></span>'; }).join('');
+  panel.innerHTML = '<div data-testid="st-ptype-preview-' + code + '" style="margin-top:6px;padding:7px 9px;background:' + (code === 'OTHER' ? '#FFFBEB' : '#fff') + ';border:1px dashed ' + (code === 'OTHER' ? '#FCD34D' : '#C4B5FD') + ';border-radius:8px">'
+    + '<div style="font-size:10.5px;font-weight:800;color:' + (code === 'OTHER' ? '#92400E' : '#5B21B6') + ';margin-bottom:3px">' + _stEsc(t.label) + ' — ' + t.count + ' product name' + (t.count === 1 ? '' : 's') + ' · ' + Number(t.wt_g).toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' g in the latest uploads' + (code === 'OTHER' ? ' · <i>nothing catches these — add a type below with one of these words to pull them out</i>' : '') + '</div>'
+    + (rows || '<span style="font-size:10.5px;color:#94A3B8">No product in the latest uploads lands here' + (code === 'OTHER' ? ' — every name is typed.' : '.') + '</span>') + '</div>';
+}
 function _stPtypesEditorHtml() {
-  const builtins = _stProductTypes().filter(function (t) { return t.builtin && t.code !== 'OTHER'; });
+  const all = _stProductTypes();
+  const builtins = all.filter(function (t) { return t.builtin && t.code !== 'OTHER'; });
+  const chip = function (t, other) {
+    return '<span data-testid="st-ptype-chip-' + t.code + '" data-code="' + t.code + '" onclick="_stPtypeShowNames(\'' + t.code + '\')" title="' + (other ? 'Product names no type catches' : 'Words: ' + (t.keywords || []).join(', ') + ' — click to see the real product names it catches') + '" style="display:inline-block;background:#fff;border:1px solid #E9D5FF;border-radius:999px;padding:0 7px;font-weight:700;color:#5B21B6;margin:1px 2px;cursor:pointer">' + t.label + '<span class="st-ptype-chip-count" style="font-weight:600;color:#94A3B8"></span></span>';
+  };
   return '<div data-testid="st-ptypes-editor" style="margin:0 0 12px;padding:9px 12px;background:#FAF5FF;border:1px solid #E9D5FF;border-radius:9px">'
     + '<div style="font-size:11px;font-weight:800;color:#6D28D9;margin-bottom:4px"><i class="fas fa-tags" style="margin-right:4px"></i>Product types</div>'
-    + '<div style="font-size:10.5px;color:#64748B;line-height:1.5;margin-bottom:6px">A piece is typed by words in its product name. Built-in: ' + builtins.map(function (t) { return '<span title="' + (t.keywords || []).join(', ') + '" style="display:inline-block;background:#fff;border:1px solid #E9D5FF;border-radius:999px;padding:0 7px;font-weight:700;color:#5B21B6;margin:1px 2px">' + t.label + '</span>'; }).join('') + ' · anything else lands in <b>Other</b>. Need Anklet-style extras not covered? Add a type below with the words that appear in those product names (e.g. <i>Mogappu</i> → MOGAPPU, MUGAPPU).</div>'
+    + '<div style="font-size:10.5px;color:#64748B;line-height:1.5;margin-bottom:6px">A piece is typed by words in its product name. Click a type to see the real product names it catches (latest upload per store, grams). Built-in: ' + builtins.map(function (t) { return chip(t, false); }).join('') + ' · anything else lands in ' + chip({ code: 'OTHER', label: 'Other' }, true) + '. Need Anklet-style extras not covered? Add a type below with the words that appear in those product names (e.g. <i>Mogappu</i> → MOGAPPU, MUGAPPU) — the matches preview live as you type.</div>'
+    + '<div id="st-ptype-preview-panel"></div>'
     + '<div id="st-ptypes-rows"></div>'
     + '<button type="button" onclick="_stPtypeAdd()" data-testid="st-ptype-add" style="margin-top:4px;padding:5px 10px;border:1px dashed #A78BFA;border-radius:6px;background:#fff;color:#6D28D9;font-weight:700;font-size:11px;cursor:pointer"><i class="fas fa-plus" style="margin-right:4px"></i>Add a product type</button>'
     + '</div>';
@@ -2492,12 +2610,26 @@ function _stPtypesRenderRows() {
   box.innerHTML = (_stPtypeDraft || []).map(function (t, i) {
     return '<div style="display:flex;gap:6px;align-items:center;margin-top:4px" data-testid="st-ptype-row-' + i + '">'
       + '<input data-testid="st-ptype-label-' + i + '" value="' + _stEsc(t.label || '') + '" placeholder="Type name (e.g. Anklet)" oninput="_stPtypeDraft[' + i + '].label=this.value" style="width:150px;padding:6px 8px;border:1px solid #DDD6FE;border-radius:6px;font-size:12px;font-weight:700;color:#1A1A2E;background:#fff">'
-      + '<input data-testid="st-ptype-keywords-' + i + '" value="' + _stEsc((t.keywords || []).join(', ')) + '" placeholder="Words in the product name, comma-separated (ANKLET, PAYAL)" oninput="_stPtypeDraft[' + i + '].keywords=this.value.split(\',\').map(function(x){return x.trim();}).filter(Boolean)" style="flex:1;padding:6px 8px;border:1px solid #DDD6FE;border-radius:6px;font-size:12px;color:#1A1A2E;background:#fff">'
+      + '<input data-testid="st-ptype-keywords-' + i + '" value="' + _stEsc((t.keywords || []).join(', ')) + '" placeholder="Words in the product name, comma-separated (ANKLET, PAYAL)" oninput="_stPtypeDraft[' + i + '].keywords=this.value.split(\',\').map(function(x){return x.trim();}).filter(Boolean);_stPtypeLiveRefresh(' + i + ')" style="flex:1;padding:6px 8px;border:1px solid #DDD6FE;border-radius:6px;font-size:12px;color:#1A1A2E;background:#fff">'
       + '<button type="button" data-testid="st-ptype-remove-' + i + '" onclick="_stPtypeRemove(' + i + ')" title="Remove this type" style="border:1px solid #FECACA;background:#FEF2F2;color:#B91C1C;border-radius:6px;padding:5px 8px;cursor:pointer;font-size:11px"><i class="fas fa-trash"></i></button>'
-      + '</div>';
+      + '</div>' + _stPtypeLivePreview(t, i);
   }).join('');
 }
+function _stPtypeLivePreview(t, i) {
+  if (!_stPtypePreview || !(t.keywords || []).length) return '<div data-testid="st-ptype-live-' + i + '" style="font-size:10px;color:#94A3B8;margin:2px 0 0 4px">' + (_stPtypePreview ? 'Type one or more words to see which product names this will catch.' : '') + '</div>';
+  const hits = (_stPtypePreview.names || []).filter(function (n) { return _stMatchKeywords(n.name, t.keywords); });
+  const builtinHits = hits.filter(function (n) { return n.type !== 'OTHER'; });
+  return '<div data-testid="st-ptype-live-' + i + '" style="font-size:10px;margin:2px 0 0 4px;color:' + (hits.length ? '#15803D' : '#B45309') + '">'
+    + (hits.length ? '<i class="fas fa-check" style="margin-right:3px"></i>Catches ' + hits.length + ' product name' + (hits.length === 1 ? '' : 's') + ': ' + hits.slice(0, 12).map(function (n) { return '<b>' + _stEsc(n.name) + '</b>' + (n.type !== 'OTHER' ? ' <i style="color:#B45309">(now ' + _stEsc(((_stProductTypes().find(function (x) { return x.code === n.type; }) || {}).label || n.type)) + ')</i>' : ''); }).join(', ') + (hits.length > 12 ? ' …' : '') + (builtinHits.length ? ' — custom types win over built-ins, so those move here.' : '')
+      : '<i class="fas fa-triangle-exclamation" style="margin-right:3px"></i>No product name in the latest uploads contains these words — check the spelling against the names under <b>Other</b>.')
+    + '</div>';
+}
 function _stEsc(v) { return String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+function _stPtypeLiveRefresh(i) {
+  const el = document.querySelector('[data-testid="st-ptype-live-' + i + '"]'); if (!el) return;
+  const tmp = document.createElement('div'); tmp.innerHTML = _stPtypeLivePreview(_stPtypeDraft[i] || {}, i);
+  el.replaceWith(tmp.firstChild);
+}
 function _stPtypeAdd() { _stPtypeDraft = _stPtypeDraft || []; if (_stPtypeDraft.length >= 20) return; _stPtypeDraft.push({ label: '', keywords: [] }); _stPtypesRenderRows(); const el = document.querySelector('[data-testid="st-ptype-label-' + (_stPtypeDraft.length - 1) + '"]'); if (el) el.focus(); }
 function _stPtypeRemove(i) { _stPtypeDraft.splice(i, 1); _stPtypesRenderRows(); }
 // pt.162 — Copy Targets helpers (operate on the grid .st-tgt-input cells).
@@ -2615,7 +2747,7 @@ function _stRenderTypeEditor() {
   const cur = ((_stTypeDraft[br] || {})[code]) || {};
   const karCur = ((_stTypeKaratDraft[br] || {})[code]) || {};  // pt.227
   _stPtypesRenderRows();  // pt.347
-  box.innerHTML = _stPtypesForCategory(code).map(function (t) { return [t.code, t.label]; }).map(function (p) {
+  box.innerHTML = _stKaratPresetHtml(code) + _stPtypesForCategory(code).map(function (t) { return [t.code, t.label]; }).map(function (p) {
     const v = (cur[p[0]] !== undefined && cur[p[0]] !== null) ? cur[p[0]] : '';
     // pt.227 — data-driven karats for this store×category×type (∪ any already-set)
     const karats = _stvKaratsFor(br, code, p[0], karCur[p[0]] || {});
@@ -2629,6 +2761,47 @@ function _stRenderTypeEditor() {
       : '<div style="margin-top:6px;font-size:8.5px;color:#CBD5E1">No karat for this line</div>';
     return '<div style="width:132px;border:1px solid #F1E9FF;border-radius:9px;padding:8px;background:#FCFAFF"><div style="font-size:9px;font-weight:800;color:#7C3AED;margin-bottom:3px">' + p[1].toUpperCase() + '</div><input class="st-type-input" data-testid="st-type-input-' + p[0] + '" data-type="' + p[0] + '" oninput="_stTypeDraftSet(this)" type="number" step="0.1" min="0" value="' + v + '" placeholder="type target" style="width:100%;box-sizing:border-box;padding:6px 7px;border:1px solid #E2E8F0;border-radius:7px;font-size:12px;font-weight:700;color:#1A1A2E;background:#FAF5FF">' + karBlock + '</div>';
   }).join('');
+}
+// pt.348 — Karat Target Presets: one 22K/18K/14K (coins 24K/22K) set → every type × every store of the selected category.
+let _stKaratPreset = {};          // {karat: value} typed in the preset row
+let _stKaratPresetOverwrite = false;
+function _stKaratPresetHtml(code) {
+  const ks = _stFixedKarats(code);
+  if (!ks.length) return '';
+  const catLabel = ((_STV_CATS.find(function (c) { return c[0] === code; }) || [])[1]) || code;
+  return '<div data-testid="st-karat-preset" style="width:100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:9px 12px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:9px;font-size:11px;color:#075985;margin-bottom:4px">'
+    + '<b><i class="fas fa-wand-magic-sparkles" style="margin-right:4px"></i>Karat preset for ' + catLabel + '</b>'
+    + ks.map(function (k) { const v = (_stKaratPreset[k] !== undefined && _stKaratPreset[k] !== null) ? _stKaratPreset[k] : ''; return '<span style="display:inline-flex;align-items:center;gap:4px"><span style="font-weight:800">' + k + '</span><input data-testid="st-karat-preset-' + k + '" type="number" step="0.1" min="0" value="' + v + '" placeholder="—" oninput="_stKaratPreset[\'' + k + '\']=this.value" style="width:62px;padding:5px 6px;border:1px solid #BAE6FD;border-radius:6px;font-size:11px;font-weight:700;color:#075985;background:#fff"></span>'; }).join('')
+    + '<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin-left:4px"><input type="checkbox" data-testid="st-karat-preset-overwrite" ' + (_stKaratPresetOverwrite ? 'checked' : '') + ' onchange="_stKaratPresetOverwrite=this.checked">Overwrite boxes that already have a value</label>'
+    + '<button type="button" data-testid="st-karat-preset-apply" onclick="_stKaratPresetApply()" style="padding:6px 12px;border:none;border-radius:6px;background:#0369A1;color:#fff;font-weight:800;font-size:11px;cursor:pointer"><i class="fas fa-arrows-turn-to-dots" style="margin-right:4px"></i>Apply to every type &amp; every store</button>'
+    + '<span data-testid="st-karat-preset-note" style="font-size:10px;color:#0369A1;width:100%">Type the ' + ks.join(' / ') + ' targets once → every product type in ' + catLabel + ' at every store. Unticked = only blank boxes are filled (what you already typed stays). Then <b>Save</b>.</span>'
+    + '</div>';
+}
+function _stKaratPresetApply() {
+  const code = (document.getElementById('st-type-cat') || {}).value;
+  if (!code) return;
+  const vals = {};
+  _stFixedKarats(code).forEach(function (k) { const n = parseFloat(_stKaratPreset[k]); if (!isNaN(n) && n > 0) vals[k] = n; });
+  const note = document.querySelector('[data-testid="st-karat-preset-note"]');
+  if (!Object.keys(vals).length) { if (note) { note.textContent = 'Type at least one karat target first.'; note.style.color = '#B91C1C'; } return; }
+  const types = _stPtypesForCategory(code).map(function (t) { return t.code; });
+  const stores = _stAllBranches();
+  let filled = 0, kept = 0;
+  stores.forEach(function (b) {
+    _stTypeKaratDraft[b] = _stTypeKaratDraft[b] || {};
+    _stTypeKaratDraft[b][code] = _stTypeKaratDraft[b][code] || {};
+    types.forEach(function (t) {
+      _stTypeKaratDraft[b][code][t] = _stTypeKaratDraft[b][code][t] || {};
+      Object.keys(vals).forEach(function (k) {
+        const has = _stTypeKaratDraft[b][code][t][k] !== undefined && _stTypeKaratDraft[b][code][t][k] !== null;
+        if (has && !_stKaratPresetOverwrite) { kept++; return; }
+        _stTypeKaratDraft[b][code][t][k] = vals[k]; filled++;
+      });
+    });
+  });
+  _stRenderTypeEditor();
+  const n2 = document.querySelector('[data-testid="st-karat-preset-note"]');
+  if (n2) { n2.innerHTML = '<i class="fas fa-check" style="margin-right:3px"></i>Filled <b>' + filled + '</b> karat box' + (filled === 1 ? '' : 'es') + ' across ' + types.length + ' types × ' + stores.length + ' store' + (stores.length === 1 ? '' : 's') + (kept ? ' — ' + kept + ' already-set box' + (kept === 1 ? '' : 'es') + ' kept' : '') + '. Review, then <b>Save goals &amp; targets</b>.'; n2.style.color = '#15803D'; }
 }
 // pt.227 — karats present (with stock/sales) for a store×category×type, unioned
 // with any karats already set in the draft, sorted 24K→9K then PT950/OTHER.
@@ -2771,7 +2944,7 @@ async function _stSaveGoals() {
     if (!r.ok) { const jd = await r.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r.status)); }
     const r2 = await fetch(API + '/sales-dashboard/stock-turn/settings/targets?employee_id=' + encodeURIComponent(_stEid()), {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ branch_targets: branch_targets, branch_type_targets: _stTypeDraft, branch_type_karat_targets: _stTypeKaratDraft, custom_product_types: (_stPtypeDraft || []).filter(function (t) { return (t.label || '').trim() || (t.keywords || []).length; }), diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds, branch_proposal: branch_proposal, branch_proposal_val: branch_proposal_val, overstock_pct: overstock_pct }),
+      body: JSON.stringify({ branch_targets: branch_targets, branch_type_targets: _stTypeDraft, branch_type_karat_targets: _stTypeKaratDraft, custom_product_types: (_stPtypeDraft || []).filter(function (t) { return (t.label || '').trim() || (t.keywords || []).length; }), trailing_digest: _stDigestCollect(), diff_amber_pct: diff_amber_pct, diff_thresholds: diff_thresholds, branch_proposal: branch_proposal, branch_proposal_val: branch_proposal_val, overstock_pct: overstock_pct }),
     });
     if (!r2.ok) { const jd = await r2.json().catch(() => ({})); throw new Error(jd.detail || ('HTTP ' + r2.status)); }
     _st_settings = await r2.json();

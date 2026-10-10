@@ -394,6 +394,8 @@ _ST_SETTINGS_KEY = "stock_turn_settings"
 # Value-turn (studded) is a small raw ratio while the Weight-turn (gold) can be
 # large, so each basis carries its own green/amber cutoff:
 #   turn ≥ green → 🟢 healthy · amber ≤ turn < green → 🟡 watch · below → 🔴 slow
+# pt.348 — Monday trailing digest (WhatsApp + in-app + e-mail): store Directors get their stores, extra_ids get the chain
+_TRAILING_DIGEST_DEFAULTS = {"enabled": True, "pct": 25.0, "hour_uae": 10, "minute_uae": 30, "top_n": 10, "days": 30, "extra_ids": []}
 _ST_SETTINGS_DEFAULTS = {
     "jewellery_turn": 4.0, "coins_turn": 6.0, "diamond_turn": 2.0,
     "value_turn_green": 0.15, "value_turn_amber": 0.05,
@@ -414,6 +416,7 @@ async def _get_turn_settings() -> dict:
     out["custom_product_types"] = [{"code": c, "label": l, "keywords": list(k)} for c, l, k in _CUSTOM_PTYPES]
     out["product_types"] = _product_types_payload()
     out["fixed_karats"] = {k: list(v) for k, v in _FIXED_KARATS.items()}
+    out["trailing_digest"] = {**_TRAILING_DIGEST_DEFAULTS, **(doc.get("trailing_digest") or {})}   # pt.348
     for k in list(out.keys()):
         try:
             v = float(doc.get(k))
@@ -1542,6 +1545,35 @@ async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict
         if op <= 0 or op > 1000:
             raise HTTPException(status_code=400, detail="overstock_pct must be between 0 and 1000.")
         upd["overstock_pct"] = round(op, 2)
+    if "trailing_digest" in payload:   # pt.348
+        raw_td = payload.get("trailing_digest") or {}
+        if not isinstance(raw_td, dict):
+            raise HTTPException(status_code=400, detail="trailing_digest must be an object.")
+        cur_td = {**_TRAILING_DIGEST_DEFAULTS, **(((await db.app_settings.find_one({"_id": _ST_SETTINGS_KEY}, {"trailing_digest": 1})) or {}).get("trailing_digest") or {})}
+        td = dict(cur_td)
+        if "enabled" in raw_td:
+            td["enabled"] = bool(raw_td.get("enabled"))
+        for key, lo, hi, cast in (("pct", 1, 100, float), ("hour_uae", 0, 23, int), ("minute_uae", 0, 59, int), ("top_n", 1, 50, int), ("days", 7, 120, int)):
+            if raw_td.get(key) in (None, ""):
+                continue
+            try:
+                v = cast(float(raw_td[key]))
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail=f"trailing_digest.{key} must be a number.")
+            if v < lo or v > hi:
+                raise HTTPException(status_code=400, detail=f"trailing_digest.{key} must be between {lo} and {hi}.")
+            td[key] = v
+        if "extra_ids" in raw_td:
+            ids = raw_td.get("extra_ids") or []
+            if isinstance(ids, str):
+                ids = ids.split(",")
+            ids = [str(x).strip() for x in ids if str(x).strip()][:20]
+            known = {u["employee_id"] async for u in db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1})}
+            bad = [x for x in ids if x not in known]
+            if bad:
+                raise HTTPException(status_code=400, detail=f"Unknown employee ID(s) for the digest: {', '.join(bad)}")
+            td["extra_ids"] = ids
+        upd["trailing_digest"] = td
     if not upd:
         raise HTTPException(status_code=400, detail="Nothing to update.")
     upd["targets_updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -1549,6 +1581,47 @@ async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict
     await db.app_settings.update_one({"_id": _ST_SETTINGS_KEY}, {"$set": upd}, upsert=True)
     _clear_stock_turn_cache()
     return await _get_turn_settings()
+
+
+# ---------------------------------------------------------------------------
+# pt.348 — Type keyword preview: which real product names (latest upload per store × category) land in each type.
+# ---------------------------------------------------------------------------
+@router.get("/stock-turn/product-type-preview")
+async def stock_turn_product_type_preview(employee_id: str = Query(...)):
+    final, _clause = await _stock_scope(employee_id, None)
+    await _get_turn_settings()
+    match: Dict = {"article_type": {"$in": list(DAILY_STOCK_CODES)}}
+    if final is not None:
+        match["branch"] = {"$in": [normalize_branch(x) for x in final]}
+    names: Dict[tuple, dict] = {}
+    async for r in db[DAILY_STOCK_COL].aggregate([
+        {"$match": match}, {"$sort": {"date": -1}},
+        {"$group": {"_id": {"b": "$branch", "c": "$article_type"}, "date": {"$first": "$date"}, "products": {"$first": "$products"}}},
+    ]):
+        code = (r["_id"].get("c") or "").upper()
+        for p in r.get("products") or []:
+            nm = str(p.get("product") or "").strip().upper()
+            if not nm:
+                continue
+            a = names.setdefault((code, nm), {"wt": 0.0, "qty": 0.0, "branches": set()})
+            a["wt"] += float(p.get("gross_wt") or 0)
+            a["qty"] += float(p.get("qty") or 0)
+            a["branches"].add(normalize_branch(r["_id"].get("b")) or r["_id"].get("b"))
+    by_type: Dict[str, list] = {}
+    flat = []
+    for (code, nm), a in names.items():
+        pt = _product_type(nm) or _OTHER_PTYPE
+        row = {"name": nm, "category": code, "type": pt, "karat": _karat_bucket(code, nm), "wt_g": round(a["wt"], 1), "qty": int(a["qty"]), "stores": len(a["branches"])}
+        by_type.setdefault(pt, []).append(row)
+        flat.append(row)
+    for rows in by_type.values():
+        rows.sort(key=lambda x: -x["wt_g"])
+    flat.sort(key=lambda x: (x["type"], -x["wt_g"]))
+    types = []
+    for t in _product_types_payload():
+        rows = by_type.get(t["code"], [])
+        types.append({**t, "count": len(rows), "wt_g": round(sum(r["wt_g"] for r in rows), 1), "names": rows})
+    return {"types": types, "names": flat, "total_names": len(flat), "other_count": len(by_type.get(_OTHER_PTYPE, []))}
 
 
 # ---------------------------------------------------------------------------
@@ -2584,7 +2657,8 @@ def _infer_stock_code(product_name: Optional[str]) -> str:
 # first so e.g. 'PENDANT SET' → PENDANT before the broad SET keyword. No
 # catch-all: names that match nothing simply don't roll into any type bucket.
 _PRODUCT_TYPES = [
-    ("COINBAR", "Coin / Bar", ("COIN", "BAR", "BISCUIT", "INGOT", "BULLION", "TOLA")),
+    ("COINBAR", "Coin / Bar", ("COIN", "BAR", "BISCUIT", "INGOT", "BULLION", "TOLA", "99.9", "99.99", "999", "995", "GIFT COIN")),
+    ("BULK", "Bulk", ("BULK", "LOOSE GOLD")),
     ("CHAINPENDANT", "Chain Pendant", ("CHAIN PENDANT", "PENDANT CHAIN", "CHAIN WITH PENDANT", "PENDANT WITH CHAIN", "CHAIN & PENDANT", "CHAIN AND PENDANT")),
     ("NOSEPIN", "Nosepin", ("NOSEPIN", "NOSE PIN", "NOSE RING", "NOSERING", "NATH", "MUKKUTHI")),
     ("CHUTTY", "Chutty / Tikka", ("CHUTTY", "CHUTTI", "NETHICHUTTI", "TIKKA", "TIKA", "MAANG TIKKA")),
@@ -2645,7 +2719,7 @@ def _ptype_codes() -> set:
     return {t[0] for t in _all_ptypes()} | {_OTHER_PTYPE}
 
 
-_PTYPE_DISPLAY = ["CHAIN", "BANGLE", "RING", "EARRING", "PENDANT", "NECKLACE", "BRACELET", "SET", "CHAINPENDANT", "ANKLET", "MOGAPPU", "BLACKBEADS", "NOSEPIN", "CHUTTY", "ARMLET", "MATTY", "COINBAR"]
+_PTYPE_DISPLAY = ["CHAIN", "BANGLE", "RING", "EARRING", "PENDANT", "NECKLACE", "BRACELET", "SET", "CHAINPENDANT", "ANKLET", "MOGAPPU", "BLACKBEADS", "NOSEPIN", "CHUTTY", "ARMLET", "MATTY", "BULK", "COINBAR"]
 
 
 def _ptype_order(code: str) -> int:
