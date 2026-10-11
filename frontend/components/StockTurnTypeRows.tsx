@@ -37,7 +37,7 @@ function TurnPill({ row, annF, annSfx, testID, small }: { row: any; annF: number
   );
 }
 
-type EditTarget = { branch: string; code: string; category: string; type: string; typeLabel: string; karat?: string; current: number | null };
+export type EditTarget = { branch: string; code: string; category: string; type: string; typeLabel: string; karat?: string; current: number | null };
 
 /** pt.349 — set / clear one type or karat target (PUT …/settings/targets/cell). */
 export function TargetEditModal({ edit, eid, onClose, onSaved }: { edit: EditTarget | null; eid: string; onClose: () => void; onSaved: () => void }) {
@@ -52,26 +52,26 @@ export function TargetEditModal({ edit, eid, onClose, onSaved }: { edit: EditTar
     if (!clear && (isNaN(num as number) || (num as number) <= 0)) { setErr('Enter a turn target above 0 (e.g. 1.5).'); return; }
     setBusy(true); setErr('');
     try {
-      await api.put('/sales-dashboard/stock-turn/settings/targets/cell', { branch: edit.branch, code: edit.code, type: edit.type, karat: edit.karat || null, value: num, all_stores: allStores }, { params: { employee_id: eid } });
+      await api.put('/sales-dashboard/stock-turn/settings/targets/cell', { branch: edit.branch, code: edit.code, type: edit.type || null, karat: edit.karat || null, value: num, all_stores: allStores }, { params: { employee_id: eid } });
       onSaved(); onClose();
     } catch (e: any) { setErr(e?.response?.data?.detail || e?.message || 'Could not save'); }
     finally { setBusy(false); }
   };
-  const where = `${edit.branch} › ${edit.category} › ${edit.typeLabel}${edit.karat ? ' · ' + edit.karat : ''}`;
+  const where = edit.type ? `${edit.branch} › ${edit.category} › ${edit.typeLabel}${edit.karat ? ' · ' + edit.karat : ''}` : `${edit.branch} › ${edit.category}`;
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <View style={s.overlay}>
         <View style={s.sheet} testID="st-target-edit-modal">
-          <Text style={s.sheetTitle}>{edit.karat ? 'Karat target' : 'Type target'}</Text>
+          <Text style={s.sheetTitle}>{edit.karat ? 'Karat target' : edit.type ? 'Type target' : 'Store × category target'}</Text>
           <Text style={s.sheetSub} testID="st-target-edit-where">{where}</Text>
           <TextInput
             value={val} onChangeText={setVal} keyboardType="decimal-pad" placeholder={edit.current != null ? String(edit.current) : 'e.g. 1.5'} placeholderTextColor="#94A3B8"
             style={s.input} autoFocus testID="st-target-edit-input"
           />
-          <Text style={s.hint}>Turn target (× per period). A karat with no target falls back to the type target, then the category target.</Text>
+          <Text style={s.hint}>{edit.type ? 'Turn target (× per period). A karat with no target falls back to the type target, then the category target.' : 'Turn target (× per period) for this store and category — colours the category row and is the fallback for its types and karats. No target = the global goal colours apply.'}</Text>
           <View style={s.switchRow}>
             <Switch value={allStores} onValueChange={setAllStores} testID="st-target-edit-all" trackColor={{ true: '#A78BFA', false: '#CBD5E1' }} thumbColor={Platform.OS === 'android' ? (allStores ? '#7C3AED' : '#fff') : undefined} />
-            <Text style={s.switchTxt}>Apply to every store ({edit.category} › {edit.typeLabel}{edit.karat ? ' · ' + edit.karat : ''})</Text>
+            <Text style={s.switchTxt}>Apply to every store ({edit.category}{edit.type ? ' › ' + edit.typeLabel : ''}{edit.karat ? ' · ' + edit.karat : ''})</Text>
           </View>
           {err ? <Text style={s.err} testID="st-target-edit-err">{err}</Text> : null}
           <View style={s.btnRow}>

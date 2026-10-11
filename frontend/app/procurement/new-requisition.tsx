@@ -17,7 +17,7 @@ import { BackButton } from '../../components/BackButton';
 import { EmployeePicker, Person } from '../../components/EmployeePicker';
 import { api } from '../../services/api';
 
-interface Line { description: string; qty: string; unit: string; price: string; item_id?: string | null }
+interface Line { description: string; brand?: string; model?: string; qty: string; unit: string; price: string; item_id?: string | null }
 interface Category { category_id: string; name: string; color: string; default_type: string; owner_ids: string[]; owners: { name: string }[] }
 interface CatalogueItem { item_id: string; code: string; name: string; category: string; unit: string; default_price: number }
 interface Attachment { file_id: string; name: string; size?: number; uploading?: boolean }
@@ -37,7 +37,7 @@ const PRIORITIES: { key: string; label: string; color: string }[] = [
   { key: 'high', label: 'High', color: '#B45309' }, { key: 'urgent', label: 'Urgent', color: '#DC2626' },
 ];
 const UNITS = ['pcs', 'box', 'roll', 'pack', 'set', 'kg', 'litre'];
-const blankLine = (): Line => ({ description: '', qty: '1', unit: 'pcs', price: '', item_id: null });
+const blankLine = (): Line => ({ description: '', brand: '', model: '', qty: '1', unit: 'pcs', price: '', item_id: null });
 const money = (n: number) => `AED ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** DD/MM/YYYY → YYYY-MM-DD (null when blank, undefined when invalid) */
@@ -287,7 +287,7 @@ export default function NewRequisition() {
         branch, priority, request_type: rtype, category_id: effectiveCategory || null, for_department: forDept.trim(), needed_by: toISO(neededBy) || null,
         for_employee: forEmployee ? { employee_id: forEmployee.employee_id } : undefined,
         justification: justification.trim(), submit, stock_review: stockReview, attachment_ids: files.filter((f) => !f.uploading).map((f) => f.file_id),
-        lines: lines.filter((l) => l.description.trim()).map((l) => ({ item_id: l.item_id || null, description: l.description.trim(), qty: Number(l.qty), unit: l.unit || 'pcs', est_unit_price: Number(l.price) || 0 })),
+        lines: lines.filter((l) => l.description.trim()).map((l) => ({ item_id: l.item_id || null, description: l.description.trim(), brand: (l.brand || '').trim(), model: (l.model || '').trim(), qty: Number(l.qty), unit: l.unit || 'pcs', est_unit_price: Number(l.price) || 0 })),
         bill: isBill ? { supplier_name: bill.supplier_name.trim(), bill_no: bill.bill_no.trim(), bill_date: toISO(bill.bill_date) || null, amount_incl_vat: billAmt, description: bill.description.trim() } : null,
         recurring: isBill && recurring ? 'monthly' : null,
       };
@@ -481,6 +481,18 @@ export default function NewRequisition() {
                   </TouchableOpacity>
                 </View>
                 <TextInput style={styles.input} value={l.description} onChangeText={(v) => setLine(i, { description: v, item_id: null })} placeholder={isBill ? 'e.g. Radio spots × 20' : 'What do you need? e.g. Invoice roll 80mm'} placeholderTextColor="#9CA3AF" testID={`pr-line-desc-${i}`} />
+                {!isBill ? (
+                  <View style={[styles.lineRow, { marginTop: 6 }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.miniLabel}>Brand (optional)</Text>
+                      <TextInput style={styles.input} value={l.brand || ''} onChangeText={(v) => setLine(i, { brand: v })} placeholder="e.g. Dell" placeholderTextColor="#9CA3AF" testID={`pr-line-brand-${i}`} />
+                    </View>
+                    <View style={{ flex: 1.3 }}>
+                      <Text style={styles.miniLabel}>Model no. (optional)</Text>
+                      <TextInput style={styles.input} value={l.model || ''} onChangeText={(v) => setLine(i, { model: v })} placeholder="e.g. Latitude 5440" placeholderTextColor="#9CA3AF" testID={`pr-line-model-${i}`} />
+                    </View>
+                  </View>
+                ) : null}
                 <View style={styles.lineRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.miniLabel}>Qty</Text>

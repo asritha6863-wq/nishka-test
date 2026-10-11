@@ -75,11 +75,11 @@ export default function PurchaseOrderDetail() {
   const remaining = (l) => Number(l.qty) - Number(l.received_qty || 0);
   const invoiceable = (l) => Math.max(0, Number(l.received_qty || 0) - Number(l.invoiced_qty || 0));
   const openGrn = () => { setErr(''); setGrn({ delivery_note_no: '', received_at: todayISO(), notes: '', lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { received_qty: remaining(l), rejected_qty: 0, remarks: '' }])) }); setModal('grn'); };
-  const openPrint = () => { setErr(''); setPd({ lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { brand: l.brand || '', description: l.description }])), valid_till: (po.valid_till || '').slice(0, 10), credit_days: po.credit_days ?? 0, ref_no: po.ref_no || '', ref_date: (po.ref_date || '').slice(0, 10) }); setModal('print'); };
+  const openPrint = () => { setErr(''); setPd({ lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { brand: l.brand || '', model: l.model || '', description: l.description }])), valid_till: (po.valid_till || '').slice(0, 10), credit_days: po.credit_days ?? 0, ref_no: po.ref_no || '', ref_date: (po.ref_date || '').slice(0, 10) }); setModal('print'); };
   const savePrint = async () => {
     setBusy(true); setErr('');
     try {
-      await put(`/api/procurement/purchase-orders/${id}/print-details`, { lines: Object.entries(pd.lines).map(([line_id, v]) => ({ line_id, brand: v.brand, description: v.description })), valid_till: pd.valid_till || '', credit_days: Number(pd.credit_days || 0), ref_no: pd.ref_no || '', ref_date: pd.ref_date || '' });
+      await put(`/api/procurement/purchase-orders/${id}/print-details`, { lines: Object.entries(pd.lines).map(([line_id, v]) => ({ line_id, brand: v.brand, model: v.model ?? '', description: v.description })), valid_till: pd.valid_till || '', credit_days: Number(pd.credit_days || 0), ref_no: pd.ref_no || '', ref_date: pd.ref_date || '' });
       toast('Print details saved', 'success'); setModal(null); await reload();
     } catch (e) { setErr(e.detail || 'Save failed'); } finally { setBusy(false); }
   };
@@ -121,7 +121,7 @@ export default function PurchaseOrderDetail() {
           <Card title="Lines" pad={false} className="rise" testId="po-lines">
             <Table testId="po-lines-table" rows={po.lines} rowKey={(l) => l.line_id} cols={[
               { h: '#', render: (l, i) => <span className="text-ink/40">{i + 1}</span> },
-              { h: 'Description', render: (l) => <><span className="font-semibold">{l.description}</span>{l.brand && <div className="text-[11px] text-ink/50" data-testid={`po-line-brand-${l.line_id}`}>Brand: {l.brand}</div>}</> },
+              { h: 'Description', render: (l) => <><span className="font-semibold">{l.description}</span>{(l.brand || l.model) && <div className="text-[11px] text-ink/50" data-testid={`po-line-brand-${l.line_id}`}>{[l.brand && `Brand: ${l.brand}`, l.model && `Model: ${l.model}`].filter(Boolean).join(' · ')}</div>}</> },
               { h: 'Ordered', right: true, render: (l) => `${qty(l.qty)} ${l.unit || ''}` },
               { h: 'Received', right: true, render: (l) => <span className={Number(l.received_qty) >= Number(l.qty) ? 'text-moss font-bold' : Number(l.received_qty) > 0 ? 'text-amber font-bold' : 'text-ink/40'}>{qty(l.received_qty)}</span> },
               { h: 'Invoiced', right: true, render: (l) => <span className="text-ink/60">{qty(l.invoiced_qty)}</span> },
@@ -210,9 +210,10 @@ export default function PurchaseOrderDetail() {
       <Modal open={modal === 'print'} onClose={() => setModal(null)} title={`PO print details · ${po.number}`} testId="po-print-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="po-print-error">{err}</Notice></div>}
         <Notice tone="info">These appear on the PO PDF only. Brand and the exact item wording print in the table; Valid till, Credit period and the quotation REF # fill the right-hand blocks.{po.status !== 'draft' && ' Saving on an issued PO raises the version number.'}</Notice>
-        <div className="mt-4 overflow-x-auto"><table className="w-full text-[13px]"><thead><tr><th className="th">Item (as printed)</th><th className="th w-44">Brand name</th></tr></thead>
+        <div className="mt-4 overflow-x-auto"><table className="w-full text-[13px]"><thead><tr><th className="th">Item (as printed)</th><th className="th w-40">Brand name</th><th className="th w-44">Model no.</th></tr></thead>
           <tbody>{po.lines.map((l) => (<tr key={l.line_id}><td className="td"><Input value={pd.lines[l.line_id]?.description ?? l.description} onChange={(e) => setPd({ ...pd, lines: { ...pd.lines, [l.line_id]: { ...pd.lines[l.line_id], description: e.target.value } } })} data-testid={`po-print-desc-${l.line_id}`} /></td>
-            <td className="td"><Input value={pd.lines[l.line_id]?.brand ?? ''} placeholder="e.g. APPLE" onChange={(e) => setPd({ ...pd, lines: { ...pd.lines, [l.line_id]: { ...pd.lines[l.line_id], brand: e.target.value } } })} data-testid={`po-print-brand-${l.line_id}`} /></td></tr>))}</tbody></table></div>
+            <td className="td"><Input value={pd.lines[l.line_id]?.brand ?? ''} placeholder="e.g. APPLE" onChange={(e) => setPd({ ...pd, lines: { ...pd.lines, [l.line_id]: { ...pd.lines[l.line_id], brand: e.target.value } } })} data-testid={`po-print-brand-${l.line_id}`} /></td>
+            <td className="td"><Input value={pd.lines[l.line_id]?.model ?? ''} placeholder="e.g. MacBook Air M3" onChange={(e) => setPd({ ...pd, lines: { ...pd.lines, [l.line_id]: { ...pd.lines[l.line_id], model: e.target.value } } })} data-testid={`po-print-model-${l.line_id}`} /></td></tr>))}</tbody></table></div>
         <div className="grid sm:grid-cols-4 gap-3 mt-4">
           <Field label="Valid till"><Input type="date" value={pd.valid_till} onChange={(e) => setPd({ ...pd, valid_till: e.target.value })} data-testid="po-print-valid" /></Field>
           <Field label="Credit period (days)"><Input type="number" min="0" max="365" value={pd.credit_days} onChange={(e) => setPd({ ...pd, credit_days: e.target.value })} data-testid="po-print-credit" /></Field>

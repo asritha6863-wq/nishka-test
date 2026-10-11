@@ -38,7 +38,7 @@ function PersonPicker({ value, onChange, testId = 'pr-for' }) {
   );
 }
 
-const blankLine = () => ({ line_id: Math.random().toString(36).slice(2, 10), item_id: '', description: '', qty: 1, unit: 'pcs', est_unit_price: 0 });
+const blankLine = () => ({ line_id: Math.random().toString(36).slice(2, 10), item_id: '', description: '', brand: '', model: '', qty: 1, unit: 'pcs', est_unit_price: 0 });
 const TYPE_ICON = { purchase: ShoppingCart, issue: PackageOpen, bill: Receipt };
 const MAX_FILES = 6;
 
@@ -70,7 +70,7 @@ export default function RequisitionForm() {
     setJoiner({ ...j, steps, title });
     setForm((f) => ({ ...f, request_type: 'purchase', category_id: category_id || f.category_id, for_department: '', branch: (branch || f.branch || '').toUpperCase(), priority: f.priority === 'normal' ? 'high' : f.priority,
       justification: f.justification || `${title}. Kit per the ${j.designation} access profile${steps?.length ? ` — IT to set up: ${steps.join(', ')}` : ''}.`,
-      lines: lines.map((l) => ({ ...blankLine(), item_id: l.item_id, description: l.description, qty: l.qty, unit: l.unit || 'pcs', est_unit_price: l.est_unit_price || 0 })) }));
+      lines: lines.map((l) => ({ ...blankLine(), item_id: l.item_id, description: l.description, brand: l.brand || '', model: l.model || '', qty: l.qty, unit: l.unit || 'pcs', est_unit_price: l.est_unit_price || 0 })) }));
   };
   const [form, setForm] = useState({
     request_type: sp.get('type') || 'purchase', category_id: reorder || (stockReview ? stockCategoryId(stockReview.category) : ''), for_department: '',
@@ -357,7 +357,9 @@ export default function RequisitionForm() {
             <div className="space-y-3">
               {form.lines.map((l, i) => (
                 <div key={l.line_id} className="grid grid-cols-12 gap-2 items-end rounded-xl bg-paper/70 p-3" data-testid={`pr-line-${i}`}>
-                  <Field label="Description" className="col-span-12 sm:col-span-6"><Input value={l.description} onChange={(e) => setLine(i, { description: e.target.value, item_id: '' })} placeholder={isBill ? 'e.g. Radio spots × 20' : 'What exactly is needed'} data-testid={`pr-line-desc-${i}`} /></Field>
+                  <Field label="Description" className="col-span-12 sm:col-span-6"><Input value={l.description} onChange={(e) => setLine(i, { description: e.target.value, item_id: '' })} placeholder={isBill ? 'e.g. Radio spots × 20' : 'What exactly is needed, e.g. Laptop'} data-testid={`pr-line-desc-${i}`} /></Field>
+                  {!isBill && <Field label="Brand" className="col-span-6 sm:col-span-3"><Input value={l.brand || ''} onChange={(e) => setLine(i, { brand: e.target.value })} placeholder="e.g. Dell" data-testid={`pr-line-brand-${i}`} /></Field>}
+                  {!isBill && <Field label="Model no." className="col-span-6 sm:col-span-3"><Input value={l.model || ''} onChange={(e) => setLine(i, { model: e.target.value })} placeholder="e.g. Latitude 5440" data-testid={`pr-line-model-${i}`} /></Field>}
                   <Field label="Qty" className="col-span-4 sm:col-span-2"><Input type="number" min="0.001" step="any" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} data-testid={`pr-line-qty-${i}`} /></Field>
                   <Field label="Unit" className="col-span-4 sm:col-span-1"><Input value={l.unit} onChange={(e) => setLine(i, { unit: e.target.value })} data-testid={`pr-line-unit-${i}`} /></Field>
                   <Field label={form.request_type === 'issue' ? 'Value / unit' : 'Est. price'} className="col-span-4 sm:col-span-2"><Input type="number" min="0" step="any" value={l.est_unit_price} onChange={(e) => setLine(i, { est_unit_price: e.target.value })} data-testid={`pr-line-price-${i}`} /></Field>

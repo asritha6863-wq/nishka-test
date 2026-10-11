@@ -2,6 +2,7 @@
 pink PURCHASE ORDER band, NISHKA / MOMENTOUS JEWELLERY wordmark, Delivery-to / Invoice-to / Supplier blocks,
 SI NO · Item · Brand · Price/Unit · Quantity · Amount table, Total / VAT / Total incl. VAT, amount in words,
 payment terms, REF # + date, three-box signature strip (with uploaded signature images)."""
+import os
 from io import BytesIO
 from typing import List, Optional
 
@@ -81,14 +82,36 @@ def _words_int(n: int) -> str:
     return " ".join(parts)
 
 
+_CURRENCY_WORDS = {"AED": ("dirham", "dirhams", "fils", "fils"), "SAR": ("riyal", "riyals", "halala", "halalas"), "INR": ("rupee", "rupees", "paisa", "paise"),
+                   "USD": ("dollar", "dollars", "cent", "cents"), "EUR": ("euro", "euros", "cent", "cents"), "GBP": ("pound", "pounds", "penny", "pence")}
+
+
 def amount_in_words(total: float, currency: str = "AED") -> str:
-    """'AED Five thousand seven hundred seventy-five and 00/100 only'"""
-    whole = int(round(float(total or 0), 2))
-    fils = int(round((float(total or 0) - whole) * 100))
+    """pt.350 — 'Four thousand two hundred dirhams only' · 'One million two hundred thousand dirhams and fifty fils only'
+    (thousand / million / billion — never lakhs; no more '00/100')."""
+    amt = round(float(total or 0), 2)
+    whole = int(amt)
+    fils = int(round((amt - whole) * 100))
     if fils == 100:
         whole, fils = whole + 1, 0
+    cur = str(currency or "AED").upper()
+    one, many, sub_one, sub_many = _CURRENCY_WORDS.get(cur, (cur, cur, "fils", "fils"))
     w = _words_int(whole)
-    return f"{currency} {w[:1].upper()}{w[1:]} and {fils:02d}/100 only"
+    text = f"{w} {one if whole == 1 else many}"
+    if fils:
+        text += f" and {_words_int(fils)} {sub_one if fils == 1 else sub_many}"
+    text += " only"
+    return text[:1].upper() + text[1:]
+
+
+_SYMBOL_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "img", "dirham_symbol.png")
+
+
+def currency_mark(currency: str = "AED", size: float = 9) -> str:
+    """pt.350 — the UAE Dirham sign (U+20C3, placed left of the value) as an inline image for Paragraph markup; other currencies as text."""
+    if str(currency or "AED").upper() == "AED" and os.path.exists(_SYMBOL_PATH):
+        return f'<img src="{_SYMBOL_PATH}" width="{size}" height="{size}" valign="-1"/>'
+    return _esc(currency or "AED")
 
 
 def _sig_image(data: Optional[bytes], max_w: float = 110, max_h: float = 44, align: str = "CENTER"):
@@ -115,8 +138,8 @@ def _logo_cell(ctx: dict) -> list:
 
 def build_po_pdf(ctx: dict) -> bytes:
     """ctx keys: print_date, company{name, address_lines[], phone, trn}, deliver_to{name, address, phone, trn}, invoice_to{…},
-    po{number, date, valid_till, version, credit_days, currency}, supplier{name, address_lines[], email, phones[], website},
-    lines[{item, brand, unit_price, qty, amount}], subtotal, vat_pct, vat, total, words, terms[], ref_no, ref_date,
+    po{number, date, valid_till, version, credit_days, currency}, supplier{name, address_lines[], contact_person, email, phones[], trn, website},
+    lines[{item, model, brand, unit_price, qty, amount}], subtotal, vat_pct, vat, total, words, terms[], ref_no, ref_date,
     signers[{label, name, image(bytes|None)}]"""
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=24, bottomMargin=22,
@@ -139,8 +162,15 @@ def build_po_pdf(ctx: dict) -> bytes:
     half = CONTENT_W / 2
     d, i = ctx["deliver_to"], ctx["invoice_to"]
     po = ctx["po"]
-    dcell = [_kv("Cost center name", d.get("name")), _kv("Address", d.get("address")), _kv("Phone", d.get("phone")), _kv("TRN", d.get("trn"))]
-    icell = [_kv("Cost center name", i.get("name")), _kv("Address", i.get("address")), _kv("Phone", i.get("phone")), _kv("TRN", i.get("trn")), _kv("PO number", po.get("number"))]
+    def _block(x: dict) -> list:   # pt.350 — blank phone / TRN lines are left out instead of printing "Phone:" with nothing
+        cell = [_kv("Cost center name", x.get("name")), _kv("Address", x.get("address"))]
+        if x.get("phone"):
+            cell.append(_kv("Phone", x["phone"]))
+        if x.get("trn"):
+            cell.append(_kv("TRN", x["trn"]))
+        return cell
+    dcell = _block(d)
+    icell = _block(i) + [_kv("PO number", po.get("number"))]
     blocks = Table([[Paragraph("Delivery to:", _bold), Paragraph("Invoice to:", _bold)], [dcell, icell]], colWidths=[half, half])
     blocks.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), GREY), ("GRID", (0, 0), (-1, -1), 0.75, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -150,16 +180,22 @@ def build_po_pdf(ctx: dict) -> bytes:
     # ── Supplier information ──
     s = ctx["supplier"]
     scell = [_kv("Supplier name", s.get("name"))]
-    addr = " ".join(s.get("address_lines") or []).strip()
-    if addr:
-        scell.append(_kv("Address", addr))
-    contact = "   ".join([x for x in [s.get("email")] + list(s.get("phones") or []) if x])
-    if contact:
-        scell.append(Paragraph(_esc(contact), _body))
+    addr_lines = [str(x).strip() for x in (s.get("address_lines") or []) if str(x or "").strip()]
+    if addr_lines:   # pt.350 — line 1 after the label, line 2 (area / city / country) underneath
+        scell.append(Paragraph(f"<b>Address:</b> {_esc(addr_lines[0])}" + "".join(f"<br/>{_esc(x)}" for x in addr_lines[1:]), _body))
+    if s.get("contact_person"):
+        scell.append(_kv("Contact person", s["contact_person"]))
+    if s.get("email"):
+        scell.append(_kv("Email", s["email"]))
+    if s.get("phones"):
+        scell.append(_kv("Phone" if len(s["phones"]) == 1 else "Phones", " · ".join(s["phones"])))
+    if s.get("trn"):
+        scell.append(_kv("TRN", s["trn"]))
     if s.get("website"):
-        scell.append(Paragraph(_esc(s["website"]), _body))
+        scell.append(_kv("Website", s["website"]))
+    cur = po.get("currency") or "AED"
     pcell = [_kv("PO number", po.get("number")), _kv("PO date", po.get("date")), _kv("Valid till", po.get("valid_till") or ""), _kv("Version number", po.get("version", 0)),
-             _kv("Credit period in days", po.get("credit_days", 0)), _kv("PO currency", po.get("currency") or "AED")]
+             _kv("Credit period in days", po.get("credit_days", 0)), Paragraph(f"<b>PO currency:</b> {_esc(cur)} {currency_mark(cur, 9.5) if str(cur).upper() == 'AED' else ''}", _body)]
     sup = Table([[Paragraph("Supplier information:", _bold), ""], [scell, pcell]], colWidths=[half, half])
     sup.setStyle(TableStyle([
         ("SPAN", (0, 0), (1, 0)), ("BACKGROUND", (0, 0), (-1, 0), GREY), ("GRID", (0, 0), (-1, -1), 0.75, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -168,15 +204,19 @@ def build_po_pdf(ctx: dict) -> bytes:
     el += [sup, Spacer(1, 8)]
     # ── line items ──
     widths = [36, 194, 80, 70, 60, 75]
-    rows = [[Paragraph("SI<br/>NO", _bold_c), Paragraph("Item", _bold_c), Paragraph("Brand name", _bold_c), Paragraph("Price/Unit<br/>(AED)", _bold_c), Paragraph("Quantity", _bold_c), Paragraph("Amount/Unit<br/>(AED)", _bold_c)]]
+    mark = currency_mark(cur, 9)          # pt.350 — the Dirham sign instead of "AED"
+    rows = [[Paragraph("SI<br/>NO", _bold_c), Paragraph("Item", _bold_c), Paragraph("Brand name", _bold_c), Paragraph(f"Price/Unit<br/>({mark})", _bold_c), Paragraph("Quantity", _bold_c), Paragraph(f"Amount<br/>({mark})", _bold_c)]]
     lines = list(ctx.get("lines") or [])
     for n, ln in enumerate(lines, 1):
-        rows.append([Paragraph(str(n), _body_c), Paragraph(_esc(ln.get("item")), _bold), Paragraph(_esc(ln.get("brand") or ""), _body_c),
+        item = f"<b>{_esc(ln.get('item'))}</b>"
+        if ln.get("model"):   # pt.350 — model number under the item name
+            item += f"<br/><font size=9.5>Model: {_esc(ln['model'])}</font>"
+        rows.append([Paragraph(str(n), _body_c), Paragraph(item, _body), Paragraph(_esc(ln.get("brand") or ""), _body_c),
                      Paragraph(_money(ln.get("unit_price")), _body_r), Paragraph(_qty(ln.get("qty")), _body_r), Paragraph(_money(ln.get("amount")), _body_r)])
     n_lines = len(rows) - 1
-    rows.append([Paragraph("Total", _body_r), "", "", "", "", Paragraph(_money(ctx.get("subtotal")), _body_r)])
-    rows.append([Paragraph(f"Vat @ {float(ctx.get('vat_pct') or 0):g}%", _body_r), "", "", "", "", Paragraph(_money(ctx.get("vat")), _body_r)])
-    rows.append([Paragraph("Total Amount Include Vat", _bold_r), "", "", "", "", Paragraph(_money(ctx.get("total")), _bold_r)])
+    rows.append([Paragraph("Total", _body_r), "", "", "", "", Paragraph(f"{mark} {_money(ctx.get('subtotal'))}", _body_r)])
+    rows.append([Paragraph(f"Vat @ {float(ctx.get('vat_pct') or 0):g}%", _body_r), "", "", "", "", Paragraph(f"{mark} {_money(ctx.get('vat'))}", _body_r)])
+    rows.append([Paragraph("Total Amount Include Vat", _bold_r), "", "", "", "", Paragraph(f"{mark} {_money(ctx.get('total'))}", _bold_r)])
     t = Table(rows, colWidths=widths, repeatRows=1)
     st = [
         ("BACKGROUND", (0, 0), (-1, 0), GREY), ("GRID", (0, 0), (-1, n_lines), 0.75, LINE), ("BOX", (0, 0), (-1, -1), 0.75, LINE),

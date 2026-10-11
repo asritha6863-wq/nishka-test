@@ -51,7 +51,7 @@ DEFAULT_SETTINGS = {
     "company_name": "Nishka Jewellery LLC",
     "company_address": "#227, Al Garhoud Business Center, (Al Majid Property LLC), Al Garhoud, Dubai, Post Box No: 125659",
     "company_trn": "100551630500003",
-    "company_phone": "971 50 280 0896",  # pt.342 — PO PDF header / Delivery-to / Invoice-to blocks
+    "company_phone": "",  # pt.342 — PO PDF Delivery-to / Invoice-to blocks (pt.350: company landline from Settings — never a personal mobile)
     "po_valid_days": 30,
     "po_terms": None,  # None → PO_TERMS_DEFAULT
     # pt.276 — notifications + aging
@@ -450,6 +450,7 @@ class SupplierIn(BaseModel):
     phone: Optional[str] = ""
     email: Optional[str] = ""
     address: Optional[str] = ""
+    address2: Optional[str] = ""  # pt.350 — second address line (area · city · country) printed under line 1 on the PO
     website: Optional[str] = ""  # pt.342 — printed on the PO
     trn: Optional[str] = ""
     payment_terms: Optional[str] = "30 days"
@@ -474,6 +475,8 @@ class PRLine(BaseModel):
     line_id: Optional[str] = None
     item_id: Optional[str] = None
     description: str
+    brand: Optional[str] = ""   # pt.350 — brand asked for (printed in the PO "Brand name" column)
+    model: Optional[str] = ""   # pt.350 — model number (printed under the item on the PO)
     qty: float = Field(gt=0)
     unit: Optional[str] = "pcs"
     est_unit_price: Optional[float] = 0
@@ -893,6 +896,8 @@ def _pr_lines(lines: List[PRLine], bill: Optional[dict] = None) -> tuple:
         d["description"] = (d.get("description") or "").strip()
         if not d["description"]:
             raise HTTPException(status_code=400, detail="Every line needs a description")
+        d["brand"] = (d.get("brand") or "").strip()[:60]
+        d["model"] = (d.get("model") or "").strip()[:80]
         d["est_unit_price"] = _r2(d.get("est_unit_price"))
         d["est_total"] = _r2(d["qty"] * d["est_unit_price"])
         total += d["est_total"]
@@ -1878,8 +1883,8 @@ async def convert_to_po(pr_id: str, body: ConvertIn, request: Request):
         qty = float(ql["qty"] if ql else ln["qty"])
         total = _r2(qty * unit_price)
         subtotal += total
-        lines.append({"line_id": ln["line_id"], "item_id": ln.get("item_id"), "description": ln["description"], "qty": qty, "unit": ln.get("unit") or "pcs",
-                      "unit_price": unit_price, "total": total, "received_qty": 0.0, "rejected_qty": 0.0, "invoiced_qty": 0.0})
+        lines.append({"line_id": ln["line_id"], "item_id": ln.get("item_id"), "description": ln["description"], "brand": ln.get("brand") or "", "model": ln.get("model") or "",
+                      "qty": qty, "unit": ln.get("unit") or "pcs", "unit_price": unit_price, "total": total, "received_qty": 0.0, "rejected_qty": 0.0, "invoiced_qty": 0.0})
     vat_pct = float(settings.get("vat_pct") or 0)
     vat = _r2(subtotal * vat_pct / 100)
     po = {
@@ -2005,6 +2010,7 @@ def _credit_days(terms: str) -> int:
 class PrintLine(BaseModel):
     line_id: str
     brand: Optional[str] = ""
+    model: Optional[str] = None   # pt.350
     description: Optional[str] = None
 
 
@@ -2032,7 +2038,8 @@ async def po_print_details(po_id: str, body: PrintDetailsIn, request: Request):
         for ln in po["lines"]:
             e = by_id.get(ln["line_id"])
             if e:
-                ln = {**ln, "brand": (e.brand or "").strip()[:60], **({"description": e.description.strip()[:200]} if e.description and e.description.strip() else {})}
+                ln = {**ln, "brand": (e.brand or "").strip()[:60], **({"model": (e.model or "").strip()[:80]} if e.model is not None else {}),
+                      **({"description": e.description.strip()[:200]} if e.description and e.description.strip() else {})}
             lines.append(ln)
         upd["lines"] = lines
     for k in ("valid_till", "ref_no", "ref_date"):
@@ -2129,8 +2136,9 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
         "print_date": _fmt_date(datetime.now(timezone.utc).isoformat()), "company": co, "deliver_to": deliver_to, "invoice_to": invoice_to, "logo": logo["bytes"], "logo_custom": logo["custom"],
         "po": {"number": po["number"], "date": _fmt_date(po_date), "valid_till": _fmt_date(po.get("valid_till")) if po.get("valid_till") else "", "version": int(po.get("version") or 0),
                "credit_days": int(credit or 0), "currency": po.get("currency") or settings.get("currency") or "AED"},
-        "supplier": {"name": sup.get("name") or "", "address_lines": _addr_lines(sup.get("address") or ""), "email": sup.get("email") or "", "phones": phones, "website": sup.get("website") or ""},
-        "lines": [{"item": ln.get("description") or "", "brand": ln.get("brand") or "", "unit_price": ln.get("unit_price"), "qty": ln.get("qty"), "amount": ln.get("total")} for ln in po.get("lines") or []],
+        "supplier": {"name": sup.get("name") or "", "address_lines": [x for x in [str(sup.get("address") or "").strip(), str(sup.get("address2") or "").strip()] if x] or _addr_lines(sup.get("address") or ""),
+                     "contact_person": sup.get("contact_person") or "", "email": sup.get("email") or "", "phones": phones, "trn": sup.get("trn") or "", "website": sup.get("website") or ""},
+        "lines": [{"item": ln.get("description") or "", "model": ln.get("model") or "", "brand": ln.get("brand") or "", "unit_price": ln.get("unit_price"), "qty": ln.get("qty"), "amount": ln.get("total")} for ln in po.get("lines") or []],
         "subtotal": po.get("subtotal"), "vat_pct": po.get("vat_pct"), "vat": po.get("vat_amount"), "total": po.get("total"), "words": amount_in_words(po.get("total") or 0, po.get("currency") or "AED"),
         "terms": list(settings.get("po_terms") or PO_TERMS_DEFAULT), "ref_no": po.get("ref_no") or "", "ref_date": _fmt_date(po.get("ref_date")) if po.get("ref_date") else "",
         "signers": signers, "pr_number": pr.get("number") or po.get("pr_number"),
@@ -2518,7 +2526,7 @@ async def create_pr_auto(*, requester_id: str, actor: dict, branch: str, lines_i
         raise HTTPException(status_code=404, detail="Requester not found")
     cats = await catalog.list_categories()
     cat = next((c for c in cats if c["category_id"] == category_id), None) or {}
-    lines, total = _pr_lines([PRLine(**{k: l.get(k) for k in ("item_id", "description", "qty", "unit", "est_unit_price") if k in l}) for l in lines_in], None)
+    lines, total = _pr_lines([PRLine(**{k: l.get(k) for k in ("item_id", "description", "brand", "model", "qty", "unit", "est_unit_price") if k in l}) for l in lines_in], None)
     ts = _now()
     doc = {
         "pr_id": str(uuid.uuid4()), "number": await next_number("PR"), "branch": str(branch or settings.get("ho_branch") or "HO").upper(), "department": str(requester.get("department") or "").upper(),

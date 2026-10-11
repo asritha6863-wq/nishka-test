@@ -1687,7 +1687,8 @@ async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict
 # ---------------------------------------------------------------------------
 @router.put("/stock-turn/settings/targets/cell")
 async def update_stock_turn_target_cell(payload: dict = Body(...), employee_id: str = Query(...)):
-    """body {branch, code, type, karat?, value (null/0 clears), all_stores?} → writes branch_type_targets or branch_type_karat_targets."""
+    """body {branch, code, type?, karat?, value (null/0 clears), all_stores?} → writes branch_targets (no type · pt.350 store × category),
+    branch_type_targets (type) or branch_type_karat_targets (type + karat)."""
     if not await _is_goal_admin(employee_id):
         raise HTTPException(status_code=403, detail="Only admins can change turn targets.")
     await _get_turn_settings()
@@ -1695,8 +1696,10 @@ async def update_stock_turn_target_cell(payload: dict = Body(...), employee_id: 
     ptype = str(payload.get("type") or "").upper()
     karat = str(payload.get("karat") or "").upper().strip()
     branch = normalize_branch(str(payload.get("branch") or "")) or str(payload.get("branch") or "").strip().upper()
-    if code not in DAILY_STOCK_CODES or ptype not in _ptype_codes():
+    if code not in DAILY_STOCK_CODES or (ptype and ptype not in _ptype_codes()):
         raise HTTPException(status_code=400, detail="Unknown category or product type.")
+    if karat and not ptype:
+        raise HTTPException(status_code=400, detail="A karat target needs its product type.")
     if not branch and not payload.get("all_stores"):
         raise HTTPException(status_code=400, detail="branch is required.")
     val = payload.get("value")
@@ -1710,7 +1713,7 @@ async def update_stock_turn_target_cell(payload: dict = Body(...), employee_id: 
         if fv <= 0 or fv > 100000:
             raise HTTPException(status_code=400, detail="value must be greater than 0.")
     before_doc = await db.app_settings.find_one({"_id": _ST_SETTINGS_KEY}) or {}
-    key = "branch_type_karat_targets" if karat else "branch_type_targets"
+    key = "branch_type_karat_targets" if karat else ("branch_type_targets" if ptype else "branch_targets")
     import copy
     cur = copy.deepcopy(before_doc.get(key) or {})   # deep — the nested dicts must not leak into the "before" snapshot
     if payload.get("all_stores"):   # every store that uploads daily stock (∪ stores already carrying targets)
@@ -1719,6 +1722,15 @@ async def update_stock_turn_target_cell(payload: dict = Body(...), employee_id: 
     else:
         stores = [branch]
     for b in stores:
+        if not ptype:   # pt.350 — store × category target
+            cur.setdefault(b, {})
+            if fv is None:
+                cur[b].pop(code, None)
+            else:
+                cur[b][code] = fv
+            if not cur[b]:
+                cur.pop(b, None)
+            continue
         cur.setdefault(b, {}).setdefault(code, {})
         if karat:
             tk = cur[b][code].setdefault(ptype, {})

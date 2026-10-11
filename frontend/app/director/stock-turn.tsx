@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
-import { StvTypeRows, TargetNote } from '../../components/StockTurnTypeRows';  // pt.348 — type / karat drill-down
+import { StvTypeRows, TargetNote, TargetEditModal, type EditTarget } from '../../components/StockTurnTypeRows';  // pt.348 — type / karat drill-down · pt.350 category target
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   ActivityIndicator, RefreshControl, TextInput, Platform, Modal, Linking, Animated, Dimensions, Share,
@@ -353,6 +353,7 @@ function StockValueTurn({ eid, fromISO, toISO, branchFilter }: { eid: string; fr
   const [openTypes, setOpenTypes] = useState<Record<string, boolean>>({});   // pt.348 — category → product-type rows
   const [reloadN, setReloadN] = useState(0);   // pt.349 — bump after a target edit
   const [refreshing, setRefreshing] = useState(false);
+  const [catEdit, setCatEdit] = useState<EditTarget | null>(null);   // pt.350 — store × category target from the app
 
   useEffect(() => {
     let alive = true;
@@ -473,6 +474,11 @@ function StockValueTurn({ eid, fromISO, toISO, branchFilter }: { eid: string; fr
                   >
                     {nTypes ? <Ionicons name={typesOpen ? 'chevron-down' : 'chevron-forward'} size={13} color="#7C3AED" style={{ marginRight: 3 }} /> : null}
                     <Text style={styles.prodTxt} numberOfLines={1}>{c.category}</Text>
+                    {canEdit ? (
+                      <TouchableOpacity onPress={() => setCatEdit({ branch: b.branch, code: c.code, category: c.category, type: '', typeLabel: '', current: c.target ?? null })} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} testID={`st-value-cat-edit-${b.branch}-${c.code}`} style={{ marginLeft: 6 }}>
+                        <Ionicons name="pencil" size={12} color="#7C3AED" />
+                      </TouchableOpacity>
+                    ) : null}
                   </TouchableOpacity>
                   <TargetNote row={c} annF={annF} annSfx={annSfx} testID={`st-value-target-${b.branch}-${c.code}`} />
                   <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -538,6 +544,7 @@ function StockValueTurn({ eid, fromISO, toISO, branchFilter }: { eid: string; fr
           })}
         </View>
       ))}
+      {canEdit ? <TargetEditModal edit={catEdit} eid={eid} onClose={() => setCatEdit(null)} onSaved={() => setReloadN((n) => n + 1)} /> : null}
       </>)}
       <View style={{ height: 40 }} />
 

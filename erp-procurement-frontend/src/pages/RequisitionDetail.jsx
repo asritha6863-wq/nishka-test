@@ -156,7 +156,7 @@ export default function RequisitionDetail() {
           <Card title={isBill ? 'Line detail' : isIssue ? `Items to issue → ${pr.branch}` : 'Lines'} pad={false} className="rise" testId="pr-lines">
             <Table testId="pr-lines-table" rows={pr.lines} rowKey={(l) => l.line_id} cols={[
               { h: '#', render: (l, i) => <span className="text-ink/40">{i + 1}</span> },
-              { h: 'Description', render: (l) => <><span className="font-semibold">{l.description}</span>{l.item_id && <span className="pill bg-moss-soft text-moss ml-2 !py-0">catalogue</span>}</> },
+              { h: 'Description', render: (l) => <><span className="font-semibold">{l.description}</span>{l.item_id && <span className="pill bg-moss-soft text-moss ml-2 !py-0">catalogue</span>}{(l.brand || l.model) && <div className="text-[11px] text-ink/50" data-testid={`pr-line-brand-model-${l.line_id}`}>{[l.brand && `Brand: ${l.brand}`, l.model && `Model: ${l.model}`].filter(Boolean).join(' · ')}</div>}</> },
               { h: 'Qty', right: true, render: (l) => `${qty(l.qty)} ${l.unit || ''}` },
               { h: isIssue ? 'Value' : 'Unit price', right: true, render: (l) => money(l.est_unit_price) },
               { h: 'Total', right: true, render: (l) => <b>{money(l.est_total)}</b> },
