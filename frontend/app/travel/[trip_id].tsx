@@ -1,8 +1,8 @@
 /** pt.353 — one travel request (mobile): summary · approvals · travelers · options · booking & documents · bill · timeline */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Text, ScrollView, ActivityIndicator, RefreshControl, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
@@ -25,7 +25,7 @@ export default function TravelRequestScreen() {
     catch (e: any) { setErr(e?.response?.data?.detail || 'Could not load this travel request'); }
     finally { setRefreshing(false); }
   }, [trip_id]);
-  useEffect(() => { load(); }, [load]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
   return (
     <SafeAreaView style={st.container} testID="travel-request">
       <View style={st.header}>

@@ -66,7 +66,7 @@ export default function NewTravelRequest() {
         travelers: travelers.map((t) => ({ employee_id: t.employee_id, ...(t.employee_id === me?.employee_id || me?.caps?.pii ? cleanProfile(t.profile) : {}), return_date: t.return_date || null, hotel_note: t.hotel_note || '', advance_amount: Number(t.advance_amount || 0), per_diem_days: Number(t.per_diem_days || 0) })) };
       const r = edit ? await api.put(`/travel/requests/${edit}`, body) : await api.post('/travel/requests', body);
       notify(asDraft ? 'Draft saved' : 'Submitted', asDraft ? `${r.data.number} saved as a draft.` : `${r.data.number} sent for approval${r.data.warnings?.length ? `\n\n${r.data.warnings.join('\n')}` : ''}`);
-      router.replace(`/travel/${r.data.trip_id}` as any);
+      if (edit && router.canGoBack()) router.back(); else router.replace(`/travel/${r.data.trip_id}` as any);
     } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not submit'); } finally { setSaving(false); }
   };
 
