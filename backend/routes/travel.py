@@ -54,7 +54,7 @@ DEFAULT_SETTINGS = {
     "reapproval_limits": {"AED": 5000.0, "INR": 100000.0, "USD": 1500.0},
     "fx_per_aed": {"INR": 26.0, "USD": round(1 / 3.67, 6)},
     "option_mode": "three", "quote_validity_days": 3, "sla_approver_hours": 24, "sla_desk_hours": 48,
-    "passport_warn_months": 6, "min_advance_days": 3,
+    "passport_warn_months": 6, "min_advance_days": 3, "passport_nudge_repeat_days": 7, "passport_nudge_enabled": True,
     "class_by_grade": {"A": "business", "B": "business", "C": "economy", "D": "economy", "E": "economy"},
     "hotel_cap_per_night": {"AED": 600.0, "INR": 8000.0, "USD": 160.0},
     "per_diem_daily": {"AED": 150.0, "INR": 2000.0, "USD": 50.0},
@@ -288,6 +288,26 @@ async def _load_profile(eid: str) -> tuple:
 
 async def _save_profile(eid: str, enc: dict, actor: dict):
     await db[PROFILES].update_one({"employee_id": str(eid)}, {"$set": {"employee_id": str(eid), "profile": enc, "updated_at": _now(), "updated_by": _who(actor)}}, upsert=True)
+    await _sync_profile_to_open_trips(str(eid), enc, actor)
+
+
+SYNC_STAGES = APPROVAL_STAGES + ("with_travel_desk", "options_sent", "option_selected")
+
+
+async def _sync_profile_to_open_trips(eid: str, enc: dict, actor: dict) -> int:
+    """pt.354 — a renewed passport / visa on the profile flows into the traveler's open (not yet booked) requests, so expiry nudges clear."""
+    n = 0
+    async for doc in db[REQ].find({"status": {"$in": list(SYNC_STAGES)}, "travelers": {"$elemMatch": {"employee_id": eid, "status": {"$ne": "removed"}}}}, {"_id": 0, "trip_id": 1, "travelers": 1, "depart_date": 1}):
+        s = await get_settings()
+        lines = doc.get("travelers") or []
+        for t in lines:
+            if t.get("employee_id") == eid and t.get("status") != "removed":
+                t["profile"] = enc
+                t["missing"] = _missing(enc)
+                t["passport_warning"] = _passport_warning(_dec_profile(enc), doc.get("depart_date"), s)
+        await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$set": {"travelers": lines}, "$push": {"history": _hist(actor, "profile_synced", f"passport details updated from the profile of {eid}")}})
+        n += 1
+    return n
 
 
 def _merge_profile(base_enc: dict, incoming: dict) -> dict:
@@ -394,6 +414,8 @@ class SettingsIn(BaseModel):
     sla_desk_hours: Optional[int] = None
     passport_warn_months: Optional[int] = None
     min_advance_days: Optional[int] = None
+    passport_nudge_repeat_days: Optional[int] = None
+    passport_nudge_enabled: Optional[bool] = None
     class_by_grade: Optional[dict] = None
     hotel_cap_per_night: Optional[dict] = None
     per_diem_daily: Optional[dict] = None
@@ -461,7 +483,7 @@ async def write_settings(body: SettingsIn, request: Request):
         if body.option_mode not in ("three", "single"):
             raise HTTPException(status_code=400, detail="Option mode must be 'three' or 'single'")
         upd["option_mode"] = body.option_mode
-    for k, lo, hi in (("quote_validity_days", 1, 30), ("sla_approver_hours", 1, 240), ("sla_desk_hours", 1, 240), ("passport_warn_months", 1, 12), ("min_advance_days", 0, 60)):
+    for k, lo, hi in (("quote_validity_days", 1, 30), ("sla_approver_hours", 1, 240), ("sla_desk_hours", 1, 240), ("passport_warn_months", 1, 12), ("min_advance_days", 0, 60), ("passport_nudge_repeat_days", 1, 60)):
         v = getattr(body, k)
         if v is not None:
             if not lo <= int(v) <= hi:
@@ -486,7 +508,7 @@ async def write_settings(body: SettingsIn, request: Request):
             if f and t and f != t:
                 dl.append({"for": f, "to": t, "until": _parse_date(d.get("until"))})
         upd["delegates"] = dl[:50]
-    for k in ("notify_whatsapp", "notify_email"):
+    for k in ("notify_whatsapp", "notify_email", "passport_nudge_enabled"):
         v = getattr(body, k)
         if v is not None:
             upd[k] = bool(v)
@@ -506,7 +528,7 @@ async def me(request: Request):
     return {"employee_id": eid, "name": actor.get("name"), "role": actor.get("role"), "department": actor.get("department"), "designation": actor.get("designation"),
             "grade": actor.get("grade"), "country": _country_of(actor), "default_currency": COUNTRY_CURRENCY.get(_country_of(actor), "AED"), "caps": caps,
             "profile_source": source, "profile_missing": _missing(enc), "option_mode": s["option_mode"],
-            "settings": {k: s[k] for k in ("reapproval_limits", "fx_per_aed", "quote_validity_days", "sla_approver_hours", "sla_desk_hours", "passport_warn_months", "min_advance_days", "class_by_grade", "hotel_cap_per_night", "per_diem_daily", "desk_contact")},
+            "settings": {k: s[k] for k in ("reapproval_limits", "fx_per_aed", "quote_validity_days", "sla_approver_hours", "sla_desk_hours", "passport_warn_months", "min_advance_days", "passport_nudge_repeat_days", "passport_nudge_enabled", "class_by_grade", "hotel_cap_per_night", "per_diem_daily", "desk_contact")},
             "fx_text": {c: fx_rate_text(c, s) for c in CURRENCIES}, "currencies": [{"code": c, "label": CURRENCY_LABEL[c]} for c in CURRENCIES],
             "reasons": [{"key": k, "label": v} for k, v in REASONS.items()], "cabins": [{"key": k, "label": v} for k, v in CABINS.items()],
             "trip_types": [{"key": k, "label": v} for k, v in TRIP_TYPES.items()], "statuses": STATUSES,
@@ -831,6 +853,7 @@ async def _public(doc: dict, actor: dict, caps: dict, s: dict, files: Optional[l
     out["ops_people"] = await _people(s["operations_head_ids"])
     out["desk_people"] = await _people(s["travel_desk_ids"])
     out["desk_contact"] = s.get("desk_contact") or ""
+    out["option_mode"] = s.get("option_mode") or "three"
     if not caps["view_all"]:
         out["possible_group"] = []
     if doc.get("booking"):
@@ -1007,7 +1030,7 @@ async def withdraw_request(trip_id: str, body: NoteIn, request: Request):
 class DecideIn(BaseModel):
     action: str
     comment: Optional[str] = ""
-    employee_id: Optional[str] = None
+    traveler: Optional[str] = None  # not `employee_id` — the identity guard would block managers acting on a colleague
 
 
 def _need_comment(action: str, comment: str):
@@ -1137,10 +1160,10 @@ async def remove_traveler(trip_id: str, body: DecideIn, request: Request):
     actor, s, caps = await _ctx(request)
     doc = await _get(trip_id, actor, caps, s)
     c = _can(doc, actor, caps, s)
-    line = next((t for t in _active_lines(doc) if t["employee_id"] == str(body.employee_id or "")), None)
+    line = next((t for t in _active_lines(doc) if t["employee_id"] == str(body.traveler or "")), None)
     if not line:
         raise HTTPException(status_code=404, detail="Traveler not on this request")
-    allowed = c["decide_ops"] or body.employee_id in c["decide_lines"] or ((str(actor["employee_id"]) == doc["requested_by"]["employee_id"] or caps["admin"]) and doc["status"] in APPROVAL_STAGES[:2] + EDITABLE)
+    allowed = c["decide_ops"] or body.traveler in c["decide_lines"] or ((str(actor["employee_id"]) == doc["requested_by"]["employee_id"] or caps["admin"]) and doc["status"] in APPROVAL_STAGES[:2] + EDITABLE)
     if not allowed or len(_active_lines(doc)) < 2:
         raise HTTPException(status_code=403, detail="You cannot remove this traveler here (an approver or the requester can, while at least one traveler remains)")
     _need_comment("remove", body.comment or "")

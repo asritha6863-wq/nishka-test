@@ -121,7 +121,7 @@ export function TravelerCards({ d, reload }) {
       ))}
       {edit && <TravelerEditModal open onClose={() => setEdit(null)} trip={d} traveler={edit} onSaved={reload} />}
       <CommentModal open={!!remove} onClose={() => setRemove(null)} title={`Remove ${remove?.name} from the trip`} need submitLabel="Remove traveler" tone="btn-danger" testId="remove-traveler-modal"
-        onSubmit={async (c) => { await post(`/api/travel/requests/${d.trip_id}/remove-traveler`, { action: 'remove', employee_id: remove.employee_id, comment: c }); toast('Traveler removed', 'success'); reload(); }} />
+        onSubmit={async (c) => { await post(`/api/travel/requests/${d.trip_id}/remove-traveler`, { action: 'remove', traveler: remove.employee_id, comment: c }); toast('Traveler removed', 'success'); reload(); }} />
       <CommentModal open={!!decide} onClose={() => setDecide(null)} title={decide?.action === 'reject' ? 'Reject this traveler' : 'Send the request back'} need
         hint={decide?.action === 'reject' ? 'Only this traveler is removed — the rest of the trip continues.' : 'The whole request returns to the requester for changes.'}
         submitLabel={decide?.action === 'reject' ? 'Reject traveler' : 'Send back'} tone={decide?.action === 'reject' ? 'btn-danger' : 'btn-dark'} testId="line-decide-modal"

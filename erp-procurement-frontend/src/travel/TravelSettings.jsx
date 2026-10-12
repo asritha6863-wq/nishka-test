@@ -27,7 +27,7 @@ export default function TravelSettings() {
         reapproval_limits: Object.fromEntries(CUR.map((c) => [c, Number(f.reapproval_limits[c] || 0)])), hotel_cap_per_night: Object.fromEntries(CUR.map((c) => [c, Number(f.hotel_cap_per_night[c] || 0)])),
         per_diem_daily: Object.fromEntries(CUR.map((c) => [c, Number(f.per_diem_daily[c] || 0)])),
         fx_per_aed: { INR: Number(f.fx_per_aed.INR || 0), USD: Number(f._usd_aed) > 0 ? 1 / Number(f._usd_aed) : 0 },
-        option_mode: f.option_mode, quote_validity_days: Number(f.quote_validity_days), sla_approver_hours: Number(f.sla_approver_hours), sla_desk_hours: Number(f.sla_desk_hours), passport_warn_months: Number(f.passport_warn_months), min_advance_days: Number(f.min_advance_days),
+        option_mode: f.option_mode, quote_validity_days: Number(f.quote_validity_days), sla_approver_hours: Number(f.sla_approver_hours), sla_desk_hours: Number(f.sla_desk_hours), passport_warn_months: Number(f.passport_warn_months), min_advance_days: Number(f.min_advance_days), passport_nudge_repeat_days: Number(f.passport_nudge_repeat_days || 7), passport_nudge_enabled: !!f.passport_nudge_enabled,
         class_by_grade: f.class_by_grade, desk_contact: f.desk_contact, vendors: f.vendors, delegates: f.delegates, notify_whatsapp: !!f.notify_whatsapp, notify_email: !!f.notify_email };
       await put('/api/travel/settings', body);
       toast('Travel settings saved', 'success'); reload(); reloadMe();
@@ -60,7 +60,9 @@ export default function TravelSettings() {
             <Field label="Min. advance booking (days)"><Input type="number" value={f.min_advance_days} onChange={set('min_advance_days')} disabled={ro} data-testid="ts-min-advance" /></Field>
             <Field label="Approver SLA (hours)"><Input type="number" value={f.sla_approver_hours} onChange={set('sla_approver_hours')} disabled={ro} data-testid="ts-sla-approver" /></Field>
             <Field label="Travel desk SLA (hours)"><Input type="number" value={f.sla_desk_hours} onChange={set('sla_desk_hours')} disabled={ro} data-testid="ts-sla-desk" /></Field>
-            <Field label="Passport warning (months before expiry)"><Input type="number" value={f.passport_warn_months} onChange={set('passport_warn_months')} disabled={ro} data-testid="ts-passport-months" /></Field>
+            <Field label="Passport / visa warning (months before expiry)"><Input type="number" value={f.passport_warn_months} onChange={set('passport_warn_months')} disabled={ro} data-testid="ts-passport-months" /></Field>
+            <Field label="Expiry nudge repeats every (days)" hint="Traveler + line manager + travel desk, WhatsApp / e-mail / in-app, until the passport details are fixed"><Input type="number" value={f.passport_nudge_repeat_days ?? 7} onChange={set('passport_nudge_repeat_days')} disabled={ro} data-testid="ts-nudge-days" /></Field>
+            <Field label="Expiry nudges"><label className="flex items-center gap-2 input"><input type="checkbox" checked={f.passport_nudge_enabled !== false} onChange={set('passport_nudge_enabled')} disabled={ro} data-testid="ts-nudge-enabled" /> Send passport / visa expiry nudges</label></Field>
           </div>
           <div className="flex flex-wrap gap-4 mt-3 text-[13px]">
             <label className="flex items-center gap-2"><input type="checkbox" checked={!!f.notify_whatsapp} onChange={set('notify_whatsapp')} disabled={ro} data-testid="ts-notify-wa" /> WhatsApp alerts</label>

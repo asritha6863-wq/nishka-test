@@ -1,0 +1,8 @@
+crons:
+  - name: travel-passport
+    description: "Daily 09:00 UAE — passport / visa expiry nudges for upcoming travel (traveler, line manager, desk)"
+    cron: "0 5 * * *"
+    endpoint: "{{BASE_URL}}/api/cron/travel-passport-nudges"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true

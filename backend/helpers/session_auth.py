@@ -74,6 +74,7 @@ _PUBLIC_EXACT = {
     ("POST", "/api/whatsapp/engati/delivery-webhook"),
     ("GET", "/api/crm/webhooks/meta"),
     ("POST", "/api/crm/webhooks/meta"),
+    ("POST", "/api/cron/travel-passport-nudges"),  # pt.354 — platform cron; the route checks WEBHOOK_CRON_SECRET itself
 }
 _PUBLIC_PREFIXES = (
     "/api/portal-assets/",

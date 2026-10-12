@@ -18,6 +18,7 @@ import Colors from '../constants/Colors';
 import { BackButton } from '../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 import { MessageComposer } from '../components/MessageComposer';
+import { CurText } from '../components/travel/shared';  // pt.354 — travel notifications show currency logos, never codes
 
 interface Notification {
   id: string;
@@ -166,7 +167,7 @@ export default function NotificationsScreen() {
           <Text style={[styles.title, !item.is_read && styles.unreadTitle]}>{item.title}</Text>
           {!item.is_read && <View style={styles.unreadDot} />}
         </View>
-        <Text style={styles.message} numberOfLines={2}>{item.message}</Text>
+        {item.reference_type === 'travel_request' ? <CurText text={item.message} style={styles.message} /> : <Text style={styles.message} numberOfLines={2}>{item.message}</Text>}
         <Text style={styles.time}>{formatTime(item.created_at)}{item.notification_type === 'direct_message' ? '  ·  Tap to reply' : ''}</Text>
       </View>
     </TouchableOpacity>

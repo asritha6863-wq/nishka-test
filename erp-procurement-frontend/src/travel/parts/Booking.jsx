@@ -85,7 +85,7 @@ export function ChangeModal({ open, onClose, d, onSaved, cancel = false }) {
   const desk = d.can?.changes || d.can?.cancel;
   const save = async () => {
     setBusy(true);
-    try { await post(`/api/travel/requests/${d.trip_id}/changes`, { ...f, penalty: Number(f.penalty || 0), refund: Number(f.refund || 0), employee_id: f.employee_id || null }); toast(f.type === 'cancellation' && desk ? 'Trip cancelled' : 'Change recorded', 'success'); onSaved(); onClose(); }
+    try { await post(`/api/travel/requests/${d.trip_id}/changes`, { ...f, penalty: Number(f.penalty || 0), refund: Number(f.refund || 0), traveler: f.employee_id || null, employee_id: undefined }); toast(f.type === 'cancellation' && desk ? 'Trip cancelled' : 'Change recorded', 'success'); onSaved(); onClose(); }
     catch (e) { toast(e.detail || 'Could not save', 'error'); } finally { setBusy(false); }
   };
   return (
@@ -115,7 +115,7 @@ export function Documents({ d, reload }) {
     if (!file) return;
     setBusy(true);
     try {
-      await uploadForm(`/api/travel/requests/${d.trip_id}/files?kind=${kind}${kind === 'eticket' ? `&employee_id=${who}` : ''}`, {}, file);
+      await uploadForm(`/api/travel/requests/${d.trip_id}/files?kind=${kind}${kind === 'eticket' ? `&traveler=${who}` : ''}`, {}, file);
       toast('Uploaded', 'success'); reload();
     } catch (err) { toast(err.detail || 'Upload failed', 'error'); } finally { setBusy(false); e.target.value = ''; }
   };

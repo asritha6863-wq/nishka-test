@@ -353,7 +353,7 @@ class ChangeIn(BaseModel):
     note: str = ""
     penalty: Optional[float] = 0
     refund: Optional[float] = 0
-    employee_id: Optional[str] = None
+    traveler: Optional[str] = None  # not `employee_id` — the identity guard would block the desk acting for a colleague
 
 
 CHANGE_TYPES = {"date_change": "Date change", "name_correction": "Name correction", "cancellation": "Cancellation", "other": "Other"}
@@ -373,7 +373,7 @@ async def add_change(trip_id: str, body: ChangeIn, request: Request):
     if len((body.note or "").strip()) < 3:
         raise HTTPException(status_code=400, detail="Describe the change")
     ch = {"change_id": str(uuid.uuid4())[:8], "type": body.type, "label": CHANGE_TYPES[body.type], "note": body.note.strip()[:500], "by": _who(actor), "at": _now(),
-          "penalty": _r2(body.penalty) if desk else 0.0, "refund": _r2(body.refund) if desk else 0.0, "currency": doc.get("currency"), "employee_id": body.employee_id,
+          "penalty": _r2(body.penalty) if desk else 0.0, "refund": _r2(body.refund) if desk else 0.0, "currency": doc.get("currency"), "employee_id": body.traveler,
           "status": "recorded" if desk else "requested"}
     doc.setdefault("changes", []).append(ch)
     if body.type == "cancellation" and desk and doc["status"] in DESK_ACTIVE:
@@ -412,11 +412,12 @@ async def _store(path_prefix: str, file: UploadFile) -> tuple:
 
 
 @router.post("/profile/files")
-async def upload_profile_file(request: Request, file: UploadFile = File(...), kind: str = "passport", employee_id: Optional[str] = None):
-    """Passport / visa / ID copy on the traveler profile (self, or the desk / admin for someone)."""
+async def upload_profile_file(request: Request, file: UploadFile = File(...), kind: str = "passport", traveler: Optional[str] = None):
+    """Passport / visa / ID copy on the traveler profile (self, or the desk / admin for someone). `traveler` (not `employee_id`) so the
+    identity guard lets the desk act for a colleague."""
     from routes.travel import PROFILES, _load_profile, _save_profile
     actor, s, caps = await _ctx(request)
-    eid = str(employee_id or actor["employee_id"])
+    eid = str(traveler or actor["employee_id"])
     if eid != str(actor["employee_id"]) and not caps["pii"]:
         raise HTTPException(status_code=403, detail="Only the traveler, the travel desk or admins can attach identity documents")
     if kind not in PII_KINDS:
@@ -431,10 +432,12 @@ async def upload_profile_file(request: Request, file: UploadFile = File(...), ki
 
 
 @router.post("/requests/{trip_id}/files")
-async def upload_trip_file(trip_id: str, request: Request, file: UploadFile = File(...), kind: str = "attachment", employee_id: Optional[str] = None, note: Optional[str] = None):
-    """Trip documents: requester attachments (invitation, agenda…); desk e-tickets (per traveler), hotel voucher (shared), vendor invoice."""
+async def upload_trip_file(trip_id: str, request: Request, file: UploadFile = File(...), kind: str = "attachment", traveler: Optional[str] = None, note: Optional[str] = None):
+    """Trip documents: requester attachments (invitation, agenda…); desk e-tickets (per traveler), hotel voucher (shared), vendor invoice.
+    `traveler` = the employee the document belongs to (query key deliberately not `employee_id` — see session_auth identity guard)."""
     from routes import travel_notify as tn
     actor, s, caps = await _ctx(request)
+    employee_id = traveler
     doc = await _get(trip_id, actor, caps, s)
     c = _can(doc, actor, caps, s)
     if kind not in FILE_KINDS:

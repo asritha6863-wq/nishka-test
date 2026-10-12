@@ -238,7 +238,7 @@ async def run_travel_reminders(force: bool = False, dry_run: bool = False) -> di
     hour_uae = (now + UAE).hour
     if not force and not 8 <= hour_uae <= 20:
         return {"skipped": "outside 08:00–20:00 UAE"}
-    out = {"approver_nudges": 0, "desk_nudges": 0, "quote_alerts": 0, "passport_alerts": 0, "closed": 0}
+    out = {"approver_nudges": 0, "desk_nudges": 0, "quote_alerts": 0, "closed": 0}
     async for doc in db[REQ].find({"status": {"$in": list(LIVE) + ["paid"]}}, {"_id": 0}):
         rem = doc.get("reminders") or {}
         st = doc["status"]
@@ -274,28 +274,10 @@ async def run_travel_reminders(force: bool = False, dry_run: bool = False) -> di
                                    lead="Select an option before the quote lapses, or ask the desk for alternatives.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_reminder", cta="Choose now", tone="#B45309")
                     upd["reminders.quote_alert_at"] = _iso_now()
                 out["quote_alerts"] += 1
-        # passport / visa expiry for trips within 60 days
-        dep = _d(doc.get("depart_date"))
-        if st in LIVE and dep and 0 <= (dep - date.today()).days <= 60 and not rem.get("passport_alert_at"):
-            flagged = []
-            for t in _active_lines(doc):
-                p = _dec_profile(t.get("profile") or {})
-                w = _passport_warning(p, doc.get("depart_date"), s)
-                ve = _d(p.get("visa_expiry"))
-                if ve and ve <= dep:
-                    w = (w + " · " if w else "") + f"visa expires {ve.strftime('%d/%m/%Y')}"
-                if w:
-                    flagged.append((t, w))
-            if flagged:
-                if not dry_run:
-                    for t, w in flagged:
-                        await dispatch(kind="passport_alert", doc=doc, people_rows=await people([t["employee_id"]] + s["travel_desk_ids"]), head=f"🛂 Passport / visa check · {doc['number']}",
-                                       lead=f"{t['name']}: {w}. Please renew or confirm with the travel desk.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_reminder", tone="#B45309")
-                    upd["reminders.passport_alert_at"] = _iso_now()
-                out["passport_alerts"] += len(flagged)
+        # passport / visa expiry → pt.354 weekly nudges handled by run_passport_nudges()
         # paid + travel dates passed → closed
         if st == "paid" and not doc.get("closed_at"):
-            last = _d(doc.get("return_date")) or dep
+            last = _d(doc.get("return_date")) or _d(doc.get("depart_date"))
             if last and last < date.today():
                 if not dry_run:
                     upd["closed_at"] = _iso_now()
@@ -304,5 +286,68 @@ async def run_travel_reminders(force: bool = False, dry_run: bool = False) -> di
         if upd and not dry_run:
             await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$set": upd})
     if not dry_run:
+        out["passport_nudges"] = await run_passport_nudges(force=force)
         await db[SETTINGS_COLL].update_one({"key": "main"}, {"$set": {"reminders_last_run": _iso_now(), "reminders_last_result": out}}, upsert=True)
+    return out
+
+
+def _expiry_warning(p: dict, depart: Optional[str], s: dict) -> Optional[str]:
+    """Passport warning (shared rule) + visa expiring before / within the same window of the travel date."""
+    w = _passport_warning(p, depart, s)
+    dep, ve = _d(depart), _d(p.get("visa_expiry"))
+    if dep and ve:
+        months = int(s.get("passport_warn_months") or 6)
+        if ve <= dep:
+            w = (w + " · " if w else "") + f"Visa expires {ve.strftime('%d/%m/%Y')} — before or on the travel date"
+        elif ve < dep + timedelta(days=30 * months):
+            w = (w + " · " if w else "") + f"Visa expires {ve.strftime('%d/%m/%Y')} — within {months} months of travel"
+    return w
+
+
+async def run_passport_nudges(force: bool = False, dry_run: bool = False) -> dict:
+    """pt.354 — passport / visa expiring within N months of an upcoming trip: WhatsApp + e-mail + in-app to the traveler,
+    their line manager and the travel desk; first when detected, then every `passport_nudge_repeat_days` until the profile is fixed."""
+    s = await get_settings()
+    if not s.get("passport_nudge_enabled", True):
+        return {"skipped": "disabled in travel settings"}
+    hour_uae = (datetime.now(timezone.utc) + UAE).hour
+    if not force and not 8 <= hour_uae <= 20:
+        return {"skipped": "outside 08:00–20:00 UAE"}
+    repeat_h = int(s.get("passport_nudge_repeat_days") or 7) * 24
+    out = {"trips": 0, "travelers": 0, "flagged": 0, "nudged": 0, "cleared": 0}
+    today = date.today()
+    async for doc in db[REQ].find({"status": {"$in": list(LIVE)}, "depart_date": {"$gte": today.isoformat()}}, {"_id": 0, "history": 0}):
+        dep = _d(doc.get("depart_date"))
+        if not dep:
+            continue
+        out["trips"] += 1
+        rem = (doc.get("reminders") or {}).get("passport_nudges") or {}
+        upd = {}
+        for t in _active_lines(doc):
+            out["travelers"] += 1
+            eid = t["employee_id"]
+            prev = rem.get(eid) or {}
+            w = _expiry_warning(_dec_profile(t.get("profile") or {}), doc.get("depart_date"), s)
+            if not w:
+                if prev.get("at") and not prev.get("cleared"):
+                    upd[f"reminders.passport_nudges.{eid}.cleared"] = _iso_now()
+                    out["cleared"] += 1
+                continue
+            out["flagged"] += 1
+            if prev.get("at") and not prev.get("cleared") and _hours_since(prev["at"]) < repeat_h:
+                continue
+            n = int(prev.get("count") or 0) + 1
+            days = (dep - today).days
+            head = f"🛂 {'Reminder #' + str(n) + ' · ' if n > 1 else ''}Passport / visa check · {doc['number']}"
+            lead = f"{t['name']}: {w}. Travel on {ddmmyyyy(doc['depart_date'])} ({days} day{'s' if days != 1 else ''} away). Renew it and update the passport details in the app, or tell the travel desk."
+            if not dry_run:
+                ids = [eid] + [str(a) for a in (t.get("approver_ids") or [])] + list(s["travel_desk_ids"])
+                await dispatch(kind="passport_nudge", doc=doc, people_rows=await people(ids), head=head, lead=lead, link=app_link(doc["trip_id"]), s=s,
+                               notif_type="travel_passport", cta="Update passport details", tone="#B45309")
+                upd[f"reminders.passport_nudges.{eid}"] = {"at": _iso_now(), "count": n, "warning": w}
+            out["nudged"] += 1
+        if upd and not dry_run:
+            await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$set": upd})
+    if not dry_run:
+        await db[SETTINGS_COLL].update_one({"key": "main"}, {"$set": {"passport_nudges_last_run": _iso_now(), "passport_nudges_last_result": out}}, upsert=True)
     return out

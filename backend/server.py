@@ -211,6 +211,9 @@ app.include_router(procurement_alerts.links_router)  # pt.280 — short links fo
 from routes import travel, travel_desk  # pt.353 — Travel requests (approvals · travel desk · bill to Accounts)
 app.include_router(travel.router)
 app.include_router(travel_desk.router)
+from routes import travel_reports  # pt.354 — travel spend reports · trip calendar · passport-nudge cron
+app.include_router(travel_reports.router)
+app.include_router(travel_reports.cron_router)
 from routes import region_check  # pt.282 — backend ⇄ MongoDB region diagnostics
 app.include_router(region_check.router)
 

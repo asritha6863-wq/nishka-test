@@ -1,5 +1,5 @@
 /** pt.353 — one travel request (mobile): summary · approvals · travelers · options · booking & documents · bill · timeline */
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, ScrollView, ActivityIndicator, RefreshControl, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
@@ -13,11 +13,13 @@ import { TravelerLines } from '../../components/travel/TravelerLines';
 import { OptionsPicker } from '../../components/travel/OptionsPicker';
 import { BookingCard } from '../../components/travel/BookingCard';
 import { Timeline } from '../../components/travel/Timeline';
+import { DeskPanel } from '../../components/travel/desk/DeskPanel';
 
 export default function TravelRequestScreen() {
   const router = useRouter();
   const { trip_id } = useLocalSearchParams<{ trip_id: string }>();
   const [d, setD] = useState<any>(null);
+  const [me, setMe] = useState<any>(null);
   const [err, setErr] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const load = useCallback(async () => {
@@ -26,6 +28,7 @@ export default function TravelRequestScreen() {
     finally { setRefreshing(false); }
   }, [trip_id]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useEffect(() => { api.get('/travel/me').then((r) => setMe(r.data)).catch(() => {}); }, []);
   return (
     <SafeAreaView style={st.container} testID="travel-request">
       <View style={st.header}>
@@ -41,6 +44,7 @@ export default function TravelRequestScreen() {
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
           <TripSummary d={d} />
           <DecisionBar d={d} reload={load} />
+          <DeskPanel d={d} me={me} reload={load} />
           <OptionsPicker d={d} reload={load} />
           <TravelerLines d={d} reload={load} />
           <BookingCard d={d} reload={load} />

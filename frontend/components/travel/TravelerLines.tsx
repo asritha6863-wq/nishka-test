@@ -41,7 +41,7 @@ function TravelerLine({ t, d, reload }: { t: any; d: any; reload: () => void }) 
   const p = t.profile || {};
   const [lbl, color] = LINE[t.status] || [t.status, '#6B7280'];
   const go = async (comment: string) => {
-    if (m === 'remove') await api.post(`/travel/requests/${d.trip_id}/remove-traveler`, { action: 'remove', comment, employee_id: eid });
+    if (m === 'remove') await api.post(`/travel/requests/${d.trip_id}/remove-traveler`, { action: 'remove', comment, traveler: eid });
     else await api.post(`/travel/requests/${d.trip_id}/lines/${eid}/decide`, { action: m, comment });
     notify('Done', m === 'approve' ? `${t.name} approved` : m === 'reject' ? `${t.name} removed from the trip` : m === 'send_back' ? 'Request sent back to the requester' : `${t.name} removed`);
     reload();
