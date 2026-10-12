@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Check, X, Undo2, Ban, Pencil, FileText, Plus, Trophy, Send, ArrowRight, Paperclip, PackageCheck, Receipt, Image as ImageIcon, ExternalLink } from 'lucide-react';
 import { get, post, upload, openFile } from '../api';
+import { DhText } from '../components/Money';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Select, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
 import { money, fmtDate, fmtDateTime, qty, PRIORITY, OPEN_STAGES, POST_APPROVAL, DOC_KIND, typeOf } from '../format';

@@ -2,6 +2,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Plus, ArrowUpRight, Boxes, UserPlus } from 'lucide-react';
 import { get } from '../api';
+import { DhText } from '../components/Money';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Stat, Empty, useAsync, Badge, GradePill } from '../ui';
 import { money, amount, fmtDateTime, actionLabel } from '../format';

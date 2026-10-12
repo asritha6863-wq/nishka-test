@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Check, X, RefreshCw, Banknote, FileText } from 'lucide-react';
 import { get, post, openFile } from '../api';
+import { DhText } from '../components/Money';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync } from '../ui';
 import { money, fmtDate, fmtDateTime, qty, todayISO } from '../format';

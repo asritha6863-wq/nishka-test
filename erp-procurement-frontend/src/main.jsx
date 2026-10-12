@@ -27,14 +27,32 @@ if (EMBED) {
   document.head.appendChild(guard);
 }
 
+// A render error must never leave the frame blank — show it so it can be reported.
+class ErrorBoundary extends React.Component {
+  state = { error: null };
+  static getDerivedStateFromError(error) { return { error }; }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="p-8 max-w-xl mx-auto text-center" data-testid="app-crash">
+        <div className="text-lg font-bold text-ink mb-2">Something went wrong on this page</div>
+        <div className="text-sm text-ink/60 mb-4 num break-words">{String(this.state.error?.message || this.state.error)}</div>
+        <button className="btn btn-primary" data-testid="app-crash-reload" onClick={() => window.location.reload()}>Reload</button>
+      </div>
+    );
+  }
+}
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <BrowserRouter basename="/api/procurement-portal">
-      <AuthProvider>
-        <ToastProvider>
-          <App />
-        </ToastProvider>
-      </AuthProvider>
-    </BrowserRouter>
+    <ErrorBoundary>
+      <BrowserRouter basename="/api/procurement-portal">
+        <AuthProvider>
+          <ToastProvider>
+            <App />
+          </ToastProvider>
+        </AuthProvider>
+      </BrowserRouter>
+    </ErrorBoundary>
   </React.StrictMode>
 );
