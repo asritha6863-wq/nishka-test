@@ -4,8 +4,7 @@ routes/sales_dashboard.py (package split, v213.117). Logic unchanged;
 shared names (router, constants, helpers, imports) come from `.core`."""
 from .core import *  # noqa: F401,F403
 from .core import _build_gold_making_discount, _build_studded_discount, _is_sales_target_eligible  # noqa: F401
-from helpers.incentive_exempt import get_exempt_barcodes  # noqa: E402
-from helpers.gp_expr import build_incentive_gp_expr, _exempt_cost_expr  # noqa: E402
+from helpers.incentive_exempt import incentive_gp_expr  # noqa: E402
 from helpers.gold_gp_tiers import tier_for as _gp_tier_for  # noqa: E402
 
 # --- /v2/targets (Target vs Actual) TTL cache -----------------------------
@@ -420,7 +419,8 @@ async def get_my_dashboard(
         else:
             match_filter["branch"] = {"$in": branch_filter}
 
-    # Aggregate sales by salesperson
+    # Aggregate sales by salesperson — per-person GP = shared incentive GP
+    _inc_gp = await incentive_gp_expr(from_date, to_date)
     pipeline = [
         {"$match": match_filter},
         {"$group": {
@@ -431,7 +431,7 @@ async def get_my_dashboard(
             "sales_amount": {"$sum": "$sales_amount"},
             "net_amount": {"$sum": "$net_amount"},
             "collected_making": {"$sum": "$collected_making"},
-            "profit": {"$sum": SAFE_GP_EXPR}
+            "profit": {"$sum": _inc_gp}
         }}
     ]
     rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
@@ -790,15 +790,14 @@ async def get_dashboard_v2(
             match_filter["purity"] = {"$in": purities}
 
     # Aggregate: by salesperson + article type + branch
-    # v213.243 — the per-SALESPERSON GP (by_sp) treats making/stone cost as 0
-    # for zero-making EXEMPT barcodes so a promo offer doesn't penalise HIS
-    # incentive; the STORE totals (by_branch / gold_weight) stay TRUE.
-    _exempt_bc = await get_exempt_barcodes()
-    from helpers.incentive_exempt import get_zero_making_threshold as _get_zm_thr, get_returned_barcodes as _get_ret_bc
-    _zm_threshold = await _get_zm_thr()
-    _ret_bc = await _get_ret_bc(date_from, date_to)
-    _exempt_mc = _exempt_cost_expr("making_cost", _exempt_bc, _zm_threshold, _ret_bc)
-    _exempt_sc = _exempt_cost_expr("stone_cost", _exempt_bc, _zm_threshold, _ret_bc)
+    # pt.356 — the per-SALESPERSON GP (by_sp → leaderboard + staff "My
+    # Performance" card) sums the SHARED salesman-incentive expression
+    # (helpers.incentive_exempt.incentive_gp_expr): exempt / zero-making
+    # protection AND the implausible-GP guard. Gold rows used to bypass the
+    # guard here, so one corrupt ~85 %-GP bill inflated a seller's GP on the
+    # staff card while the Audit / Payout Sheet counted it as 0. The STORE
+    # totals (by_branch / gold_weight) stay TRUE store GP.
+    _inc_gp_expr = await incentive_gp_expr(date_from, date_to)
     _facet_defs = {
             "by_sp": [
                 {"$group": {
@@ -810,16 +809,7 @@ async def get_dashboard_v2(
                     "net_amount": {"$sum": "$net_amount"},
                     "collected_making": {"$sum": "$collected_making"},
                     "profit": {"$sum": GUARDED_RAW_GP_EXPR},
-                    "gold_collected_making": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, "$collected_making", 0]}},
-                    "gold_making_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, _exempt_mc, 0]}},
-                    "gold_stone_collected": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, {"$ifNull": ["$stone_collected", 0]}, 0]}},
-                    "gold_stone_cost": {"$sum": {"$cond": [{"$in": ["$article_type", ["GJW", "GCGB"]]}, _exempt_sc, 0]}},
-                    # v.pt29: apply the SAME plausibility guard the KPI Summary uses
-                    # (GUARDED_RAW_GP_EXPR) so studded GP here reconciles with the
-                    # KPI diamond_profit facet — a corrupt ~100%-GP studded row was
-                    # inflating the branch/salesperson tables above the KPI total.
-                    "studded_profit": {"$sum": {"$cond": [{"$in": ["$article_type", ["DJW", "PRJW", "UDJW", "PTJW"]]}, GUARDED_RAW_GP_EXPR, 0]}},
-                    "silver_profit": {"$sum": {"$cond": [{"$in": ["$article_type", list(SILVER_TYPES)]}, GUARDED_RAW_GP_EXPR, 0]}},
+                    "inc_profit": {"$sum": _inc_gp_expr},
                 }}
             ],
             "by_article": [
@@ -1472,7 +1462,7 @@ async def get_dashboard_v2(
             "profit": round(item.get("profit", 0), 2),
         }
 
-    # Salesperson rankings — corrected profit: gold = making + stone, studded = guarded GP
+    # Salesperson rankings — per-person GP = shared salesman-incentive GP (pt.356)
     sp_map = {}
     for s in facets.get("by_sp", []):
         sp = s["_id"]["sp"]
@@ -1480,11 +1470,7 @@ async def get_dashboard_v2(
         if sp not in sp_map:
             sp_map[sp] = {"sales_person": sp, "branch": br, "total_sales": 0, "total_profit": 0, "total_gross_wt": 0, "total_bills": 0, "_by_branch": {}}
         sp_map[sp]["total_sales"] += s["sales_amount"]
-        # Corrected profit: gold = making + stone, studded = guarded GP, silver = Profit column (pt.252)
-        s_gold_making = s.get("gold_collected_making", 0) - s.get("gold_making_cost", 0)
-        s_gold_stone = s.get("gold_stone_collected", 0) - s.get("gold_stone_cost", 0)
-        s_corrected_profit = (s_gold_making + s_gold_stone) + s.get("studded_profit", 0) + s.get("silver_profit", 0)
-        sp_map[sp]["total_profit"] += s_corrected_profit
+        sp_map[sp]["total_profit"] += s.get("inc_profit", 0) or 0
         sp_map[sp]["total_gross_wt"] += s["gross_wt"]
         _sp_bills = len(s.get("invoices", []))
         sp_map[sp]["total_bills"] += _sp_bills
@@ -1602,7 +1588,7 @@ async def get_dashboard_v2(
         my_match = {**match_filter, "sales_person": my_data["sales_person"]}
         art_rows = await db[SALES_COL].aggregate([
             {"$match": my_match},
-            {"$addFields": {"_row_gp": build_incentive_gp_expr(_exempt_bc, _zm_threshold, _ret_bc)}},
+            {"$addFields": {"_row_gp": _inc_gp_expr}},
             {"$group": {
                 "_id": "$article_type",
                 "gross_wt": {"$sum": "$gross_wt"},
@@ -2497,12 +2483,15 @@ async def get_targets_vs_actuals(
     # May target vs Jan-May YTD actuals (the "in millions" complaint).
     scope_by_person = bool(ytd_filter_max_month) and ytd_filter_max_month < 12
 
+    # pt.356 — per-SALESPERSON actual GP = shared salesman-incentive GP (same
+    # figure as the staff card / Performance Review / Audit); store GP above stays TRUE.
+    _sp_inc_gp = await incentive_gp_expr(date_from, date_to)
     if scope_by_person:
         # Per-month aggregation — we'll filter rows by per-person months.
         sp_actuals_pipeline = [
             {"$match": match_filter},
             {"$addFields": {
-                "_row_gp": SAFE_GP_EXPR,
+                "_row_gp": _sp_inc_gp,
                 "_month": {"$toInt": {"$substr": ["$date", 5, 2]}},
             }},
             {"$group": {
@@ -2541,7 +2530,7 @@ async def get_targets_vs_actuals(
     else:
         sp_actuals_pipeline = [
             {"$match": match_filter},
-            {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+            {"$addFields": {"_row_gp": _sp_inc_gp}},
             {"$group": {
                 "_id": "$sales_person",
                 "actual": {"$sum": "$sales_amount"},

@@ -69,6 +69,20 @@ async def get_zero_making_threshold(force: bool = False) -> float:
 SALES_COLLECTION = "sales_invoices"
 
 
+async def incentive_gp_expr(from_date: str, to_date: str):
+    """SINGLE SOURCE OF TRUTH for a salesperson's GP in a period: the guarded
+    (implausible-GP ceiling, gp_trusted honoured) salesman-incentive expression
+    with exempt / zero-making protection and returned-piece netting. Every
+    per-salesperson surface (staff card, leaderboard, Performance Review, Payout
+    Sheet, Incentive Audit, trends, target suggestions) MUST sum this expression
+    so the figures can never drift again."""
+    from helpers.gp_expr import build_incentive_gp_expr
+    return build_incentive_gp_expr(
+        await get_exempt_barcodes(), await get_zero_making_threshold(),
+        await get_returned_barcodes(from_date, to_date),
+    )
+
+
 async def get_returned_barcodes(from_date: str, to_date: str):
     """Distinct barcodes that have a sales-RETURN line within [from_date, to_date]
     (inclusive, YYYY-MM-DD strings). Zero-making incentive protection is stripped

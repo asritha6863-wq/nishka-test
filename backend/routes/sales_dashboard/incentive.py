@@ -4,6 +4,7 @@ routes/sales_dashboard.py (package split, v213.117). Logic unchanged;
 shared names (router, constants, helpers, imports) come from `.core`."""
 from .core import *  # noqa: F401,F403
 from .dashboard import get_dashboard_v2  # noqa: F401
+from helpers.incentive_exempt import incentive_gp_expr  # noqa: E402
 
 
 @router.get("/my-bills/{employee_id}")
@@ -312,10 +313,10 @@ async def get_branch_incentive_trend(
             "branch": {"$in": branch_variants},
         }
         # Aggregate per salesperson × article — enough data to run
-        # calc_incentive for every peer.
+        # calc_incentive for every peer. pt.356 — shared salesman-incentive GP.
         pipe = [
             {"$match": match},
-            {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+            {"$addFields": {"_row_gp": await incentive_gp_expr(date_from, date_to)}},
             {"$group": {
                 "_id": {"sp": "$sales_person", "art": "$article_type"},
                 "gross_wt": {"$sum": "$gross_wt"},
@@ -488,9 +489,11 @@ async def incentive_audit(
             elif not branch:
                 match["$or"] = [{"branch": branch_match_regex(b)} for b in allowed]
 
+    # pt.356 — the audit recomputes the INCENTIVE, so each row's GP is the shared
+    # salesman-incentive GP (same expression as the staff card / Payout Sheet).
     pipe = [
         {"$match": match},
-        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+        {"$addFields": {"_row_gp": await incentive_gp_expr(date_from, date_to)}},
         {"$group": {
             "_id": {"sp": "$sales_person", "branch": "$branch", "art": "$article_type"},
             "gross_wt": {"$sum": "$gross_wt"},
@@ -1079,10 +1082,7 @@ async def top_salespeople_leaderboard(
         sd = f"{y}-{m:02d}-01"
         ed = f"{y}-{m:02d}-31"
 
-    try:
-        from helpers.gp_expr import SAFE_GP_EXPR
-    except Exception:
-        SAFE_GP_EXPR = {"$ifNull": ["$profit", 0]}
+    _inc_gp = await incentive_gp_expr(sd, ed)
 
     sort_field_map = {
         "sales":  "total_sales",
@@ -1115,7 +1115,7 @@ async def top_salespeople_leaderboard(
 
     pipe = [
         {"$match": match},
-        {"$addFields": {"_row_gp": SAFE_GP_EXPR}},
+        {"$addFields": {"_row_gp": _inc_gp}},
         {"$group": {
             "_id": {
                 "name": {"$ifNull": ["$sales_person", "Unknown"]},

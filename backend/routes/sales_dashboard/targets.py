@@ -4,6 +4,7 @@ routes/sales_dashboard.py (package split, v213.117). Logic unchanged;
 shared names (router, constants, helpers, imports) come from `.core`."""
 from .core import *  # noqa: F401,F403
 from .core import _is_sales_target_eligible  # noqa: F401
+from helpers.incentive_exempt import incentive_gp_expr  # noqa: E402
 
 
 @router.get("/targets/unlinked-salespeople")
@@ -2231,6 +2232,8 @@ async def get_target_suggestions(
             "date": {"$gte": f"{yy}-{mm:02d}-01", "$lte": f"{yy}-{mm:02d}-{last_day}"}
         })
 
+    _inc_gp = await incentive_gp_expr(
+        min(c["date"]["$gte"] for c in date_clauses), max(c["date"]["$lte"] for c in date_clauses))
     pipeline = [
         {"$match": {"$or": date_clauses, "sales_person": {"$exists": True, "$nin": [None, ""]}}},
         {"$group": {
@@ -2241,7 +2244,7 @@ async def get_target_suggestions(
                 "month": {"$toInt": {"$substr": ["$date", 5, 2]}},
             },
             "sales": {"$sum": "$net_amount"},
-            "gp": {"$sum": SAFE_GP_EXPR},
+            "gp": {"$sum": _inc_gp},
         }},
     ]
 

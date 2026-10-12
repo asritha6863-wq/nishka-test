@@ -944,11 +944,9 @@ async def aggregate_salespeople_performance(
 
     # v213.243 — salesman-incentive GP treats making_cost/stone_cost as 0 for
     # zero-making EXEMPT barcodes. Empty list -> identical to SAFE_GP_EXPR.
-    from helpers.incentive_exempt import get_exempt_barcodes, get_zero_making_threshold, get_returned_barcodes
+    from helpers.incentive_exempt import get_exempt_barcodes, incentive_gp_expr
     _exempt_bc = await get_exempt_barcodes()
-    _zm_threshold = await get_zero_making_threshold()
-    _ret_bc = await get_returned_barcodes(from_date, to_date)
-    _inc_gp_expr = build_incentive_gp_expr(_exempt_bc, _zm_threshold, _ret_bc)
+    _inc_gp_expr = await incentive_gp_expr(from_date, to_date)
 
     _group = {
         "_id": {"sp": "$sales_person", "branch": "$branch", "cat": "$article_type"},

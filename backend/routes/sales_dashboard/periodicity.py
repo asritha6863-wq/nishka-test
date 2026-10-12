@@ -27,11 +27,8 @@ _PERSON_TARGET_CACHE: dict = {}  # (year, month) -> (expires_at, maps) — 60 s,
 
 
 async def _incentive_gp_expr_for(date_from: str, date_to: str):
-    from helpers.incentive_exempt import get_exempt_barcodes, get_zero_making_threshold, get_returned_barcodes
-    return build_incentive_gp_expr(
-        await get_exempt_barcodes(), await get_zero_making_threshold(),
-        await get_returned_barcodes(date_from, date_to),
-    )
+    from helpers.incentive_exempt import incentive_gp_expr
+    return await incentive_gp_expr(date_from, date_to)
 
 
 async def _person_target_maps(year: int, month: int) -> dict:
