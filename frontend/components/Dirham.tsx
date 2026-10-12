@@ -6,8 +6,7 @@
 //   <Dirham raw />                             -> just the glyph (for inline legends/labels)
 import React from 'react';
 import { Image, Text, View, StyleSheet } from 'react-native';
-
-const DIRHAM_ICON = require('../assets/images/dirham.png');
+import { DIRHAM_ICON, DIRHAM_ASPECT, dirhamHeight } from './DirhamSymbol';
 
 type Props = {
   amount?: number | string;
@@ -28,20 +27,21 @@ export default function Dirham({ amount, decimals = 2, style, iconSize, color, r
   // Derive icon height from the style's fontSize if not explicitly set
   const flatStyle = StyleSheet.flatten(style) || {};
   const fontSize = (flatStyle.fontSize as number) || 14;
-  const h = iconSize ?? Math.round(fontSize * 0.92);
+  // pt.351 — the sign is exactly as tall as the digits and sits on the baseline
+  const h = iconSize ?? dirhamHeight(fontSize);
   const tint = color || (flatStyle.color as string) || '#1A1A2E';
 
   const rendered = typeof amount === 'number' ? fmt(amount, decimals) : amount;
 
   if (raw) {
-    return <Image source={DIRHAM_ICON} style={{ width: h * 1.15, height: h, tintColor: tint, resizeMode: 'contain' }} />;
+    return <Image source={DIRHAM_ICON} style={{ width: h * DIRHAM_ASPECT, height: h, tintColor: tint, resizeMode: 'contain' }} />;
   }
 
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+    <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
       <Image
         source={DIRHAM_ICON}
-        style={{ width: h * 1.15, height: h, tintColor: tint, resizeMode: 'contain', marginRight: 3 }}
+        style={{ width: h * DIRHAM_ASPECT, height: h, tintColor: tint, resizeMode: 'contain', marginRight: 3 }}
       />
       <Text style={[style, { color: tint }]}>{prefix || ''}{rendered}</Text>
     </View>

@@ -1,8 +1,7 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, Image, StyleSheet } from 'react-native';
 import Svg, { Polyline } from 'react-native-svg';
-
-const DIRHAM_ICON = require('../../assets/images/dirham.png');
+import { DIRHAM_ICON, DIRHAM_ASPECT, dirhamHeight } from '../DirhamSymbol';
 // Render "AED 1,234.56" style strings with the Dirham glyph instead of the "AED" text.
 function DhValue({value, style}:{value:string; style?:any}) {
   // v211 (15/05/2026): Fix for the Đ-glyph spreading away from the
@@ -22,7 +21,7 @@ function DhValue({value, style}:{value:string; style?:any}) {
   const flat = StyleSheet.flatten(style) || {};
   const m = typeof value === 'string' ? value.match(/^AED\s+(.*)$/) : null;
   const fontSize = (flat.fontSize as number) || 14;
-  const h = Math.round(fontSize * 0.92);
+  const h = dirhamHeight(fontSize);   // pt.351 — sign as tall as the digits, on the baseline
   const color = (flat.color as string) || '#1A1A2E';
   if (!m) return <Text style={style} numberOfLines={1}>{value}</Text>;
   const layoutKeys = ['flex', 'width', 'minWidth', 'maxWidth', 'marginRight',
@@ -32,7 +31,7 @@ function DhValue({value, style}:{value:string; style?:any}) {
   const textAlign = flat.textAlign || 'left';
   const justify = textAlign === 'right' ? 'flex-end'
                  : textAlign === 'center' ? 'center' : 'flex-start';
-  const outerStyle: any = {flexDirection: 'row', alignItems: 'center', justifyContent: justify};
+  const outerStyle: any = {flexDirection: 'row', alignItems: 'baseline', justifyContent: justify};
   const innerTextStyle: any = {...flat};
   for (const k of layoutKeys) {
     if (flat[k] !== undefined) outerStyle[k] = flat[k];
@@ -40,7 +39,7 @@ function DhValue({value, style}:{value:string; style?:any}) {
   }
   return (
     <View style={outerStyle}>
-      <Image source={DIRHAM_ICON} style={{width: h*1.15, height: h, tintColor: color, resizeMode: 'contain', marginRight: 4}} />
+      <Image source={DIRHAM_ICON} style={{width: h*DIRHAM_ASPECT, height: h, tintColor: color, resizeMode: 'contain', marginRight: 4}} />
       <Text style={innerTextStyle} numberOfLines={1}>{m[1]}</Text>
     </View>
   );

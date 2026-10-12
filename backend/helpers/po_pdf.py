@@ -104,13 +104,17 @@ def amount_in_words(total: float, currency: str = "AED") -> str:
     return text[:1].upper() + text[1:]
 
 
-_SYMBOL_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "img", "dirham_symbol.png")
+# pt.351 — the ONE official Dirham glyph (source: static/img/dirham_official.png — never redraw it)
+_SYMBOL_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "img", "dirham_inline.png")
+DIRHAM_ASPECT = 1.153      # glyph width / height (trimmed to the ink)
+DIGIT_HEIGHT = 0.70        # Helvetica digit height as a fraction of the font size
 
 
-def currency_mark(currency: str = "AED", size: float = 9) -> str:
-    """pt.350 — the UAE Dirham sign (U+20C3, placed left of the value) as an inline image for Paragraph markup; other currencies as text."""
+def currency_mark(currency: str = "AED", font_size: float = 10.5) -> str:
+    """The UAE Dirham sign as an inline image: exactly as tall as the digits next to it, sitting on the baseline."""
     if str(currency or "AED").upper() == "AED" and os.path.exists(_SYMBOL_PATH):
-        return f'<img src="{_SYMBOL_PATH}" width="{size}" height="{size}" valign="-1"/>'
+        h = round(font_size * DIGIT_HEIGHT, 2)
+        return f'<img src="{_SYMBOL_PATH}" width="{round(h * DIRHAM_ASPECT, 2)}" height="{h}" valign="baseline"/>'
     return _esc(currency or "AED")
 
 
@@ -195,7 +199,7 @@ def build_po_pdf(ctx: dict) -> bytes:
         scell.append(_kv("Website", s["website"]))
     cur = po.get("currency") or "AED"
     pcell = [_kv("PO number", po.get("number")), _kv("PO date", po.get("date")), _kv("Valid till", po.get("valid_till") or ""), _kv("Version number", po.get("version", 0)),
-             _kv("Credit period in days", po.get("credit_days", 0)), Paragraph(f"<b>PO currency:</b> {_esc(cur)} {currency_mark(cur, 9.5) if str(cur).upper() == 'AED' else ''}", _body)]
+             _kv("Credit period in days", po.get("credit_days", 0)), Paragraph(f"<b>PO currency:</b> {_esc(cur)} {currency_mark(cur, _body.fontSize) if str(cur).upper() == 'AED' else ''}", _body)]
     sup = Table([[Paragraph("Supplier information:", _bold), ""], [scell, pcell]], colWidths=[half, half])
     sup.setStyle(TableStyle([
         ("SPAN", (0, 0), (1, 0)), ("BACKGROUND", (0, 0), (-1, 0), GREY), ("GRID", (0, 0), (-1, -1), 0.75, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -204,7 +208,7 @@ def build_po_pdf(ctx: dict) -> bytes:
     el += [sup, Spacer(1, 8)]
     # ── line items ──
     widths = [36, 194, 80, 70, 60, 75]
-    mark = currency_mark(cur, 9)          # pt.350 — the Dirham sign instead of "AED"
+    mark = currency_mark(cur, _body.fontSize)          # pt.350 — the Dirham sign instead of "AED"
     rows = [[Paragraph("SI<br/>NO", _bold_c), Paragraph("Item", _bold_c), Paragraph("Brand name", _bold_c), Paragraph(f"Price/Unit<br/>({mark})", _bold_c), Paragraph("Quantity", _bold_c), Paragraph(f"Amount<br/>({mark})", _bold_c)]]
     lines = list(ctx.get("lines") or [])
     for n, ln in enumerate(lines, 1):

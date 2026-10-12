@@ -337,10 +337,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     _HAS_DIRHAM = _os.path.exists(_DIRHAM_PATH)
 
     def _dh(amount_str: str, size: int = 10) -> str:
-        """Inline-image the dirham glyph before an amount for use inside Paragraph flowables."""
+        """Inline-image the dirham glyph before an amount for use inside Paragraph flowables.
+        pt.351: glyph height == digit height (0.70 × font size), bottom on the baseline — same rule as the PO PDF."""
         if _HAS_DIRHAM:
-            # width ~= size * 1.1 for the glyph proportions, vertical align slightly below baseline
-            return f'<img src="{_DIRHAM_PATH}" width="{int(size*1.15)}" height="{size}" valign="-1"/>&nbsp;{amount_str}'
+            h = round(size * 0.70, 2)
+            return f'<img src="{_DIRHAM_PATH}" width="{round(h * 1.153, 2)}" height="{h}" valign="baseline"/>&nbsp;{amount_str}'
         return f"AED {amount_str}"
 
     buf = io.BytesIO()

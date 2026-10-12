@@ -55,6 +55,20 @@ All FastAPI routes MUST be prefixed with `/api` so Kubernetes ingress routes the
 
 Currency is always AED. Use `{:,.2f}` for amounts (`AED 8,044,012.70`). Drop the `.00` decimals only for headline totals if it helps fit a cell, never for line items.
 
+### 5a. 🪙 The Dirham sign — ONE official file, NEVER redraw, NEVER ask the user again (12/10/2026)
+
+The user supplied the exact UAE Dirham logo. It is saved permanently at
+**`/app/backend/static/img/dirham_official.png`** (backup copy: `/app/memory/assets/dirham_official.png`).
+Every rendered glyph is derived from it by `python3 /app/backend/scripts/build_dirham_assets.py`
+(black ink on transparent, trimmed → `static/img/dirham.png` for portal + Expo, `static/img/dirham_inline.png` ≤128 px for PDFs,
+`frontend/assets/images/dirham.png` / `dirham-symbol.png`). Do NOT hand-draw, generate, download or ask for another Dirham image.
+
+**Size rule (user requirement): the sign is exactly as tall as the digits beside it and sits on the baseline.**
+- PDFs (ReportLab): `height = 0.70 × font size`, `width = height × 1.153`, `valign="baseline"` — `po_pdf.currency_mark(cur, font_size)`, `pdf_generator._dh(str, size)`.
+- Portal: `_dirham.js` → `height:.72em; width:.83em; vertical-align:baseline` (follows the text size automatically; the legacy `h` arg is ignored).
+- Expo: `components/DirhamSymbol.tsx` exports `DIRHAM_ICON`, `DIRHAM_ASPECT` (1.153), `dirhamHeight(fontSize)` (= 0.72 × fontSize); `<DirhamSymbol size={fontSize}/>`, `<Aed/>`, `<Dirham/>`, `DhValue` all use it with `alignItems: 'baseline'`.
+- Vite procurement SPA prints the word "AED" (text, no glyph) via `format.js money()`.
+
 ## 6. ⚖️ Weight formatting
 
 Gold weights are always in grams to **3 decimals** (`14,889.118 g`). Diamonds are in carats to **3 decimals** (`12.345 ct`).

@@ -37,7 +37,7 @@ export const Aed: React.FC<AedProps> = ({
   return (
     <View
       testID={testID}
-      style={[{ flexDirection: 'row', alignItems: 'center' }, style]}
+      style={[{ flexDirection: 'row', alignItems: 'baseline' }, style]}
     >
       <DirhamSymbol size={size} color={color} />
       <Text
