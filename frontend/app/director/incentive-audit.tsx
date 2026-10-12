@@ -14,6 +14,7 @@ import { Aed } from '../../components/Aed';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
 import { PdfDownloadButton } from '../../components/PdfDownloadButton';
 import { ReconcilePanel } from '../../components/sales/ReconcilePanel';
+import { useReconcile, reconcileWarning } from '../../components/sales/useReconcile';
 import { confirmDialog, showAlert } from '../../utils/dialog';
 
 const MONTHS = [
@@ -71,6 +72,7 @@ export default function IncentiveAuditPage() {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
+  const rc = useReconcile(year, month, user?.employee_id);
   const [branch, setBranch] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -175,10 +177,16 @@ export default function IncentiveAuditPage() {
     if (!payable.length) return;
     const total = payable.reduce((a, r) => a + (r.topup_owed || 0), 0);
     const who = scope === 'company' ? 'the WHOLE company' : scope === 'branch' ? branchName : payable[0]?.name;
+    // pt.359 — "Reconcile before pay": the 3-way check runs first for month / store payouts (warn-only, result shows inline above)
+    let check = '';
+    if (scope !== 'employee') {
+      const w = reconcileWarning(await rc.run());
+      check = `\n\n${w.text}`;
+    }
     const ok = await confirmDialog(
       'Mark as PAID?',
-      `Confirm you've paid ${payable.length} person(s) in ${who} — AED ${total.toFixed(2)} for ${MONTHS[month - 1]} ${year}. This clears them from "owed".`,
-      'Mark PAID',
+      `Confirm you've paid ${payable.length} person(s) in ${who} — AED ${total.toFixed(2)} for ${MONTHS[month - 1]} ${year}. This clears them from "owed".${check}`,
+      check && !check.includes('✓') ? 'Mark PAID anyway' : 'Mark PAID',
     );
     if (ok) doSettle(payable, scope, branchName);
   };
@@ -520,7 +528,7 @@ export default function IncentiveAuditPage() {
         style={{ flex: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
       >
-        <ReconcilePanel year={year} month={month} employeeId={user?.employee_id} />
+        <ReconcilePanel year={year} month={month} rc={rc} />
         {loading ? (
           <View style={styles.centerStatus}>
             <ActivityIndicator size="large" color={Colors.primary} />

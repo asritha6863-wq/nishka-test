@@ -2467,6 +2467,33 @@ async def _can_trust_gp(request: Request) -> dict:
     raise HTTPException(status_code=403, detail="Only Tharique, Javeed, a Finance HOD or an admin can accept a row's profit")
 
 
+_DIRECTOR_ROLES = ("director", "zonal_director", "cluster_director")
+
+
+async def _trust_actor(request: Request) -> tuple:
+    """(actor, scope) — scope None = may accept ANY row (GP managers / admins); a set of normalized
+    branches = a store / zonal director may accept rows in their own branches only (pt.359)."""
+    try:
+        return await _can_trust_gp(request), None
+    except HTTPException as e:
+        if e.status_code == 401:
+            raise
+    from helpers.session_auth import current_actor
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+    actor = dict(current_actor(request) or {})
+    if (actor.get("role") or "").lower() in _DIRECTOR_ROLES:
+        allowed = await get_user_allowed_branches(db, str(actor.get("employee_id") or ""))
+        if allowed is None:
+            return actor, None
+        return actor, {normalize_branch(b) or b for b in allowed}
+    raise HTTPException(status_code=403, detail="Only Tharique, Javeed, Finance, admins or the store's director can accept a bill's profit")
+
+
+def _in_scope(scope, branch) -> bool:
+    from helpers.branch_scope import normalize_branch
+    return scope is None or (normalize_branch(branch or "") or branch) in scope
+
+
 def _gp_flag_row_project():
     return {"$project": {
         "_id": 0, "row_fingerprint": 1, "branch": 1, "date": 1, "invoice_no": {"$ifNull": ["$invoice_no", ""]}, "sales_person": 1,
@@ -2501,13 +2528,17 @@ async def get_upload_gp_flags(batch_id: str, request: Request):
               "reclaimed": sum(1 for r in rows if r["status"] == "reclaimed"),
               "excluded_profit": round(sum(r["excluded_profit"] for r in rows), 2), "gold": sum(1 for r in rows if r["is_gold"]), "studded": sum(1 for r in rows if not r["is_gold"])}
     can = False
+    scope = set()
     try:
-        await _can_trust_gp(request)
+        _, scope = await _trust_actor(request)
         can = True
     except HTTPException:
         can = False
+    for r in rows:
+        r["can_accept"] = can and _in_scope(scope, r.get("branch"))
     return {"batch_id": batch_id, "file_name": hist.get("file_name"), "file_type": hist.get("file_type"), "uploaded_at": hist.get("created_at"), "date_range": hist.get("date_range"),
-            "cap_pct": round(ratio * 100, 1), "counts": counts, "rows": rows, "can_trust": can, "viewer": str(actor.get("employee_id") or "")}
+            "cap_pct": round(ratio * 100, 1), "counts": counts, "rows": rows, "can_trust": can and scope is None, "can_accept_some": can,
+            "viewer": str(actor.get("employee_id") or "")}
 
 
 class GpTrustIn(BaseModel):
@@ -2518,12 +2549,15 @@ class GpTrustIn(BaseModel):
 
 @router.post("/rows/gp-trust")
 async def set_row_gp_trust(body: GpTrustIn, request: Request):
-    """pt.319 — accept ONE sale row as genuine ("Count full profit"): its real profit counts in store AND incentive GP. `trusted:false` undoes it."""
-    actor = await _can_trust_gp(request)
+    """pt.319 — accept ONE sale row as genuine ("Count full profit"): its real profit counts in store AND incentive GP. `trusted:false` undoes it.
+    pt.359 — a store / zonal director may do this for bills in their own branches."""
+    actor, scope = await _trust_actor(request)
     row = await db[SALES_COLLECTION].find_one({"row_fingerprint": body.row_fingerprint}, {"_id": 0, "invoice_no": 1, "barcode": 1, "product": 1, "branch": 1, "date": 1, "upload_batch_id": 1,
                                                                                         "net_amount": 1, "profit": 1, "gp_trusted": 1})
     if not row:
         raise HTTPException(status_code=404, detail="Sale row not found")
+    if not _in_scope(scope, row.get("branch")):
+        raise HTTPException(status_code=403, detail=f"You may only accept bills in your own branch(es) — this bill is {row.get('branch')}")
     now = datetime.now(timezone.utc)
     eid = str(actor.get("employee_id") or "")
     if body.trusted:

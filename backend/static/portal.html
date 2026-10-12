@@ -561,9 +561,10 @@ function _consumeDeepLink() {
   try {
     var qs = new URLSearchParams(window.location.search || '');
     var page = qs.get('page'); var batch = qs.get('fix_batch'); var lock = qs.get('lock'); var fix = qs.get('fix'); var route = qs.get('route');
-    if (!page && !batch && !lock && !fix) return null;
+    var gpBatch = qs.get('gp_batch'); var trustRow = qs.get('trust_row');   // pt.359 — profit-warning one-tap links
+    if (!page && !batch && !lock && !fix && !gpBatch) return null;
     try { window.history.replaceState({}, '', window.location.pathname); } catch (e) {}
-    return { page: page || (lock ? 'security-log' : 'sales-analysis'), batch: batch || '', lock: lock || '', fix: fix || '', route: route || '' };
+    return { page: page || (lock ? 'security-log' : 'sales-analysis'), batch: batch || '', lock: lock || '', fix: fix || '', route: route || '', gpBatch: gpBatch || '', trustRow: trustRow || '' };
   } catch (e) { return null; }
 }
 function _landAfterAuth() {
@@ -580,6 +581,15 @@ function _landAfterAuth() {
       tries++;
       if (tries >= 6 && typeof uaOpenModal === 'function') { clearInterval(t); uaOpenModal(dl.batch, ''); }
       else if (tries > 40) clearInterval(t);
+    }, 250);
+  }
+  if (dl && dl.gpBatch) {
+    // pt.359 — "Count full profit" / "Review upload" link from a profit-warning alert → Profit warnings modal (+ one-tap confirm for the bill)
+    var tries4 = 0;
+    var t4 = setInterval(function () {
+      tries4++;
+      if (tries4 >= 6 && typeof gpFlagOneTap === 'function') { clearInterval(t4); gpFlagOneTap(dl.gpBatch, dl.trustRow); }
+      else if (tries4 > 40) clearInterval(t4);
     }, 250);
   }
   if (dl && dl.fix === 'visa') {
@@ -1735,8 +1745,8 @@ async function renderPage(page) {
     case 'employee-positions': await renderEmployeePositions(c); break;
     case 'hr-completed': await renderHRCompleted(c); break;
     case 'settings': if (await _ensure('renderSettings', 'forms-settings.js')) await _safeCall('System Settings', () => renderSettings(c)); break;
-    case 'incentive-settings': await renderIncentiveSettings(c); break;
-    case 'incentive-pool': await renderPoolDistribution(c); break;
+    case 'incentive-settings': if (await _ensure('renderIncentiveSettings', 'admin-incentives.js')) await _safeCall('Incentive Settings', () => renderIncentiveSettings(c)); break;
+    case 'incentive-pool': if (await _ensure('renderPoolDistribution', 'pool-distribution.js')) await _safeCall('Pool Distribution', () => renderPoolDistribution(c)); break;
     case 'incentive-calculator': await renderIncentiveCalculator(c); break;
     case 'incentive-exemptions': await renderIncentiveExemptions(c); break;
     case 'erp-integration': await renderERPIntegration(c); break;
@@ -1797,7 +1807,7 @@ async function renderPage(page) {
     case 'hr-scheduler': await renderHrScheduler(c); break;
     case 'performance-reports': await renderPerformanceReports(c); break;
     case 'analytics-dashboard': await renderAnalyticsDashboard(c); break;
-    case 'alert-config': await renderAlertConfig(c); break;
+    case 'alert-config': if (await _ensure('renderAlertConfig', 'alert-config.js')) await _safeCall('Alert Configuration', () => renderAlertConfig(c)); break;
     case 'data-migration': renderDataMigration(c); break;
     case 'trusted-devices-admin': await renderTrustedDevicesAdmin(c); break;
     case 'security-log':
@@ -2367,6 +2377,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/performance-reports.js"></script>
 <script src="/api/portal-assets/analytics-dashboard.js"></script>
 <script src="/api/portal-assets/alert-config.js"></script>
+<script src="/api/portal-assets/gp-flag-alerts.js"></script>
 <script src="/api/portal-assets/trusted-devices-admin.js"></script>
 <script src="/api/portal-assets/category-remap.js"></script>
 <script src="/api/portal-assets/geo-face-admin.js"></script>

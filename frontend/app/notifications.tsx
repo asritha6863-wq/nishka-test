@@ -49,6 +49,8 @@ export default function NotificationsScreen() {
       router.push('/(tabs)/profile');  // pt.343 — one tap to Profile → Signature
     } else if (n.reference_type === 'travel_request' && n.reference_id) {
       router.push(`/travel/${n.reference_id}` as any);  // pt.353 — travel approvals / options / tickets open the trip
+    } else if (n.reference_type === 'gp_flags') {
+      router.push(`/director/profit-warnings?ref=${encodeURIComponent(n.reference_id || '')}` as any);  // pt.359 — capped-bill alerts open the review list
     }
   };
 

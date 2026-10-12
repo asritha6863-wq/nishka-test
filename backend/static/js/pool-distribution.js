@@ -826,10 +826,11 @@ async function _payoutSettleEntries(entries, scope, branch) {
   }
 }
 
-function payoutSettleStore(branch) {
+async function payoutSettleStore(branch) {
   const s = (_payoutCtx.stores || []).find(x => x.branch === branch);
   if (!s) return;
-  if (!confirm('Confirm you have PAID ' + branch + ' — AED ' + Number(s.amount || 0).toFixed(2) + ' for this month?')) return;
+  const chk = await _payoutPreCheck('payout-settle-store');
+  if (!confirm('Confirm you have PAID ' + branch + ' — AED ' + Number(s.amount || 0).toFixed(2) + ' for this month?\n\n' + chk.text + (chk.ok ? '' : '\n\nMark PAID anyway?'))) return;
   _payoutSettleEntries([{ settle_key: 'branch:' + branch, name: branch + ' store payout', branch: branch, amount: s.amount }], 'branch', branch);
 }
 
@@ -840,11 +841,12 @@ function payoutSettleEmployee(empId) {
   _payoutSettleEntries([{ settle_key: 'emp:' + empId, name: e.name + ' (direct payout)', branch: e.branch || null, amount: e.direct }], 'employee', e.branch || null);
 }
 
-function payoutSettleMonth() {
+async function payoutSettleMonth() {
   const stores = _payoutCtx.stores || [];
   if (!stores.length) return;
   const total = stores.reduce((a, s) => a + (s.amount || 0), 0);
-  if (!confirm('Mark the WHOLE month PAID across ' + stores.length + ' store(s) — AED ' + total.toFixed(2) + '?')) return;
+  const chk = await _payoutPreCheck('payout-settle-month');
+  if (!confirm('Mark the WHOLE month PAID across ' + stores.length + ' store(s) — AED ' + total.toFixed(2) + '?\n\n' + chk.text + (chk.ok ? '' : '\n\nMark PAID anyway?'))) return;
   const entries = stores.map(s => ({ settle_key: 'branch:' + s.branch, name: s.branch + ' store payout', branch: s.branch, amount: s.amount }));
   _payoutSettleEntries(entries, 'company', null);
 }
@@ -996,9 +998,28 @@ async function payoutAttributionReview() {
     h += '</div>';
     box.innerHTML = h;
     _renderUnlinkedSalespeople();
+    return d;
   } catch (e) {
     box.innerHTML = '<div data-testid="payout-reconcile-error" style="color:#C62828;font-size:12px">Error: ' + e.message + '</div>';
+    return null;
   }
+}
+
+// pt.359 — "Reconcile before pay": run the 3-way check, then build the confirm text (warn-only — never blocks).
+async function _payoutPreCheck(btnTestId) {
+  const btns = document.querySelectorAll('[data-testid="' + btnTestId + '"], [data-testid="payout-settle-month"], [data-testid="payout-settle-store"]');
+  btns.forEach(b => { b.disabled = true; b.dataset.label = b.textContent; b.textContent = 'Checking…'; });
+  const box = document.getElementById('payout-reconcile');
+  if (box && box.scrollIntoView) box.scrollIntoView({ block: 'nearest' });
+  let d = null;
+  try { d = await payoutAttributionReview(); } finally { btns.forEach(b => { b.disabled = false; b.textContent = b.dataset.label || b.textContent; }); }
+  if (!d) return { ok: false, text: 'The 3-way check could not run — you can still mark PAID, but please re-check afterwards.' };
+  const capped = (d.open_capped_bills || {}).count || 0;
+  const parts = [];
+  if (d.mismatch_count > 0) parts.push(d.mismatch_count + ' seller(s) differ between Staff Card / Audit / Payout');
+  if (capped > 0) parts.push(capped + ' capped bill(s) still under review (GP not counted anywhere)');
+  if (!parts.length) return { ok: true, text: '✓ 3-way check clean — ' + d.checked_count + ' sellers match on Staff Card, Audit and Payout.' };
+  return { ok: false, text: '⚠ ' + parts.join(' · ') + '. Nothing is blocked — details are shown above the table.' };
 }
 
 async function _renderUnlinkedSalespeople() {

@@ -207,6 +207,8 @@ from routes import stock_turn_trailing_digest  # pt.348 — Monday trailing dige
 app.include_router(stock_turn_trailing_digest.router)
 from routes import gp_flag_alerts  # pt.358 — capped-bill (profit warning) alerts
 app.include_router(gp_flag_alerts.router)
+from routes import gp_flag_review  # pt.359 — review / accept / nudge capped bills from the app + one-tap links
+app.include_router(gp_flag_review.router)
 from routes import assets  # pt.308 — IT asset register (hand-over, receipt confirmation, import/export)
 app.include_router(assets.router)
 app.include_router(procurement_alerts.links_router)  # pt.280 — short links for WhatsApp deep links

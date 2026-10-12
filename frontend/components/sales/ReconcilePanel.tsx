@@ -1,46 +1,18 @@
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { api } from '../../services/api';
+import { useRouter } from 'expo-router';
 import { Aed } from '../Aed';
-
-type Row = {
-  employee_id: string; name: string; branch: string; issues: string[];
-  card_gp: number; audit_gp: number; payout_gp: number;
-  card_ach: number; audit_ach: number; payout_ach: number;
-  card_direct: number; audit_direct: number; payout_direct: number;
-};
-type Missing = { employee_id: string; name: string; branch: string; missing_from: string[] };
-type Result = {
-  reconciled: boolean; checked_count: number; mismatch_count: number; period_label: string; scope: string | string[];
-  payout_matched_direct_total: number; audit_matched_direct_total: number; card_matched_direct_total: number;
-  mismatches: Row[]; missing: Missing[];
-  open_capped_bills: { count: number; excluded_gp: number; by_branch: Record<string, { count: number; excluded_gp: number }> };
-};
+import type { ReconcileController } from './useReconcile';
 
 const SRC: Record<string, string> = { staff_card: 'Staff Card', audit: 'Audit', payout: 'Payout Sheet' };
 const money = (v: number) => Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /* pt.358 — one-tap 3-way check (Staff Card ↔ Incentive Audit ↔ Payout Sheet). Warn-only. */
-export function ReconcilePanel({ year, month, employeeId }: { year: number; month: number; employeeId?: string }) {
-  const [busy, setBusy] = useState(false);
-  const [res, setRes] = useState<Result | null>(null);
-  const [err, setErr] = useState('');
+export function ReconcilePanel({ year, month, rc }: { year: number; month: number; rc: ReconcileController }) {
+  const router = useRouter();
   const [showMissing, setShowMissing] = useState(false);
-  const [forKey, setForKey] = useState('');
-  const key = `${year}-${month}`;
-
-  const run = async () => {
-    if (!employeeId) return;
-    setBusy(true); setErr(''); setRes(null);
-    try {
-      const r = await api.get('/incentive-pool/reconciliation', { params: { year, month, employee_id: employeeId } });
-      setRes(r.data); setForKey(key);
-    } catch (e: any) {
-      setErr(e?.response?.data?.detail || e?.message || 'Could not reconcile');
-    } finally { setBusy(false); }
-  };
-  const stale = !!res && forKey !== key;
+  const { busy, res, err, stale, run } = rc;
   const ok = !!res && res.reconciled;
   const capped = res?.open_capped_bills;
 
@@ -49,7 +21,7 @@ export function ReconcilePanel({ year, month, employeeId }: { year: number; mont
       <View style={s.head}>
         <View style={{ flex: 1 }}>
           <Text style={s.title}>3-way check before payout</Text>
-          <Text style={s.sub}>Staff Card · Incentive Audit · Payout Sheet — GP, achievement % and direct incentive</Text>
+          <Text style={s.sub}>Staff Card · Incentive Audit · Payout Sheet — GP, achievement % and direct incentive. Runs automatically when you mark PAID.</Text>
         </View>
         <TouchableOpacity onPress={run} disabled={busy} style={[s.btn, busy && { opacity: 0.5 }]} testID="reconcile-now-btn">
           {busy ? <ActivityIndicator size="small" color="#FFF" /> : <Ionicons name="git-compare-outline" size={14} color="#FFF" />}
@@ -89,7 +61,8 @@ export function ReconcilePanel({ year, month, employeeId }: { year: number; mont
             </View>
           ))}
           {!!capped && capped.count > 0 && (
-            <View style={s.capped} testID="reconcile-capped">
+            <TouchableOpacity style={s.capped} testID="reconcile-capped" activeOpacity={0.8}
+              onPress={() => router.push(`/director/profit-warnings?year=${year}&month=${month}` as any)}>
               <Ionicons name="alert-circle" size={14} color="#92400E" />
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -98,10 +71,11 @@ export function ReconcilePanel({ year, month, employeeId }: { year: number; mont
                   <Text style={s.cappedText}> GP not counted on any surface</Text>
                 </View>
                 <Text style={s.cappedText}>
-                  {Object.entries(capped.by_branch).map(([b, v]) => `${b} ${v.count}`).join(', ')} — review in portal Sales Analysis → Profit warnings before payout.
+                  {Object.entries(capped.by_branch).map(([b, v]) => `${b} ${v.count}`).join(', ')} — tap to review (Count full profit / leave capped).
                 </Text>
               </View>
-            </View>
+              <Ionicons name="chevron-forward" size={14} color="#92400E" />
+            </TouchableOpacity>
           )}
           {res.missing.length > 0 && (
             <TouchableOpacity onPress={() => setShowMissing(m => !m)} style={s.missingToggle} testID="reconcile-missing-toggle">
@@ -143,7 +117,7 @@ const s = StyleSheet.create({
   mmGrid: { flexDirection: 'row', gap: 10, flexWrap: 'wrap' },
   mmCell: { fontSize: 11, color: '#1F2937', fontWeight: '600' },
   meta: { fontSize: 10, color: '#6B7280', fontWeight: '500' },
-  capped: { flexDirection: 'row', gap: 6, alignItems: 'flex-start', backgroundColor: '#FFF', borderRadius: 8, borderWidth: 1, borderColor: '#FDE68A', padding: 8 },
+  capped: { flexDirection: 'row', gap: 6, alignItems: 'center', backgroundColor: '#FFF', borderRadius: 8, borderWidth: 1, borderColor: '#FDE68A', padding: 8 },
   cappedText: { fontSize: 11, color: '#78350F', lineHeight: 16 },
   missingToggle: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   missingText: { fontSize: 11, color: '#4B5563', fontWeight: '600' },

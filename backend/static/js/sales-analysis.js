@@ -153,6 +153,8 @@ async function renderSalesAnalysis(c) {
   html += '<div id="sa-upload-history" style="margin-top:24px"></div>';
   // pt.252 — cost-missing gold rows (Finance fix-up)
   html += '<div id="sa-zero-cost" style="margin-top:24px"></div>';
+  // pt.359 — profit-warning alert settings (GP managers / HR only; card hides itself otherwise)
+  html += '<div id="sa-gp-alerts"></div>';
 
   html += '</div>';
   c.innerHTML = html;
@@ -163,6 +165,7 @@ async function renderSalesAnalysis(c) {
   }
   loadSalesUploadHistory();
   if (typeof zcRenderPanel === 'function') zcRenderPanel('sa-zero-cost');
+  if (typeof renderGpFlagAlertsCard === 'function') renderGpFlagAlertsCard('sa-gp-alerts');
 }
 
 
@@ -1021,19 +1024,20 @@ function _gpFlagsRender() {
   rows.forEach(function (r) {
     const fp = _saEsc(r.row_fingerprint);
     let action = '';
+    const canRow = (r.can_accept !== undefined) ? !!r.can_accept : can;   // pt.359 — directors: own branches only
     if (r.status === 'capped') {
-      action = can
+      action = canRow
         ? '<button onclick="gpFlagTrust(\'' + fp + '\', true)" data-testid="gp-flag-accept-' + fp + '" style="padding:3px 9px;background:#2d6a4f;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:10px;font-weight:700;white-space:nowrap">Count full profit</button>'
-        : '<span style="font-size:10px;color:#999">Finance / admin only</span>';
+        : '<button onclick="gpFlagNudge(\'' + fp + '\')" data-testid="gp-flag-nudge-' + fp + '" title="Not your store — ask Tharique / Javeed / Finance to review it" style="padding:3px 9px;background:#EFF6FF;color:#1E3A8A;border:1px solid #BFDBFE;border-radius:5px;cursor:pointer;font-size:10px;font-weight:700;white-space:nowrap">Ask Finance to count</button>';
     } else if (r.status === 'accepted') {
       action = '<div style="font-size:10px;color:#2d6a4f">' + _saEsc(r.gp_trusted_by_name || r.gp_trusted_by || '') + (r.gp_trusted_at ? '<br>' + fmtDateTime(r.gp_trusted_at) : '') + '</div>'
-        + (can ? '<button onclick="gpFlagTrust(\'' + fp + '\', false)" data-testid="gp-flag-undo-' + fp + '" style="margin-top:3px;padding:2px 8px;background:#fff;color:#c1121f;border:1px solid #c1121f;border-radius:5px;cursor:pointer;font-size:10px;font-weight:700">Undo</button>' : '');
+        + (canRow ? '<button onclick="gpFlagTrust(\'' + fp + '\', false)" data-testid="gp-flag-undo-' + fp + '" style="margin-top:3px;padding:2px 8px;background:#fff;color:#c1121f;border:1px solid #c1121f;border-radius:5px;cursor:pointer;font-size:10px;font-weight:700">Undo</button>' : '');
     } else {
       action = '<span style="font-size:10px;color:#1565c0">via Reclaim list</span>';
     }
     const gpBasis = r.is_gold ? 'making ' + _saNum(r.collected_making) + ' \u2212 cost ' + _saNum(r.making_cost) + ' + stone ' + _saNum(r.stone_collected) + ' \u2212 cost ' + _saNum(r.stone_cost)
       : 'Excel Profit column' + (r.formula_gp !== undefined ? ' (making + stone margin would be ' + _saNum(r.formula_gp) + ')' : '');
-    body += '<tr style="border-bottom:1px solid #f4eef1" data-testid="gp-flag-row-' + fp + '">'
+    body += '<tr style="border-bottom:1px solid #f4eef1' + (r.row_fingerprint === _gpFlagsFocus ? ';background:#FFFBEB;outline:2px solid #F59E0B' : '') + '" data-testid="gp-flag-row-' + fp + '" id="gp-flag-row-' + fp + '">'
       + '<td style="padding:6px 8px">' + _gpTag(r.is_gold) + '</td>'
       + '<td style="padding:6px 8px;white-space:nowrap">' + _saEsc(r.date_ddmm) + '<div style="font-size:10px;color:#888">' + _saEsc(r.branch) + '</div></td>'
       + '<td style="padding:6px 8px"><div style="font-weight:600">' + _saEsc(r.invoice_no) + '</div><div style="font-size:10px;color:#888">' + _saEsc(r.barcode) + ' \u00b7 ' + _saEsc(r.sales_person || '') + '</div></td>'
@@ -1079,6 +1083,34 @@ async function gpFlagTrust(fp, trusted) {
     if (r2.ok) { _gpFlags = await r2.json(); _gpFlagsRender(); }
     loadSalesUploadHistory();
   } catch (e) { alert('Error: ' + e.message); }
+}
+
+// pt.359 — "Ask Finance to count": a viewer who may not accept this store's bill nudges Tharique / Javeed / Finance (once a day per bill).
+async function gpFlagNudge(fp) {
+  if (!_gpFlags || !fp) return;
+  const row = (_gpFlags.rows || []).find(function (r) { return r.row_fingerprint === fp; }) || {};
+  if (!confirm('Ask Tharique / Javeed / Finance to review ' + (row.invoice_no || 'this bill') + ' (' + (row.branch || '') + ')?\n\nThey get a WhatsApp + in-app note with a one-tap "Count full profit" link.')) return;
+  try {
+    const res = await fetch(API + '/gp-flags/review/' + encodeURIComponent(fp) + '/nudge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const j = await res.json();
+    if (!res.ok) { alert(j.detail || 'Failed.'); return; }
+    alert('Sent to ' + ((j.recipients || []).map(function (p) { return p.name; }).join(', ') || 'Finance') + '.');
+  } catch (e) { alert('Error: ' + e.message); }
+}
+
+// pt.359 — one-tap link from a WhatsApp / e-mail alert: ?page=sales-analysis&gp_batch=<upload>&trust_row=<fingerprint>
+var _gpFlagsFocus = '';
+async function gpFlagOneTap(batchId, fp) {
+  _gpFlagsFocus = fp || '';
+  await gpFlagsOpenModal(batchId, '');
+  if (!fp || !_gpFlags) return;
+  const row = (_gpFlags.rows || []).find(function (r) { return r.row_fingerprint === fp; });
+  const el = document.getElementById('gp-flag-row-' + fp);
+  if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+  if (!row) { alert('That bill is not in this upload\'s profit warnings any more.'); return; }
+  if (row.status !== 'capped') { alert(row.invoice_no + ' is already ' + row.status + '.'); return; }
+  if (row.can_accept === false) { alert('This bill is in ' + row.branch + ' — not one of your stores. Use "Ask Finance to count" to nudge Tharique / Javeed / Finance.'); return; }
+  gpFlagTrust(fp, true);
 }
 
 function closeGpExclusionsModal() {

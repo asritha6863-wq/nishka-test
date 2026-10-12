@@ -36,7 +36,12 @@ async def get_settings() -> dict:
 
 def _fix_link(batch_id: Optional[str]) -> str:
     base = f"{_base_url()}/api/portal?page=sales-analysis"
-    return f"{base}&fix_batch={batch_id}" if batch_id else base
+    return f"{base}&gp_batch={batch_id}" if batch_id else base
+
+
+def _row_link(r: dict) -> str:
+    """One-tap portal link → login → Profit warnings for the upload with THIS bill pre-selected for 'Count full profit'."""
+    return f"{_fix_link(r.get('upload_batch_id'))}&trust_row={r.get('row_fingerprint') or ''}"
 
 
 def _first(name: str) -> str:
@@ -82,32 +87,39 @@ def _line(r: dict) -> str:
             f"· GP {r.get('gp_pct')}% → AED {float(r.get('excluded_profit') or 0):,.2f} not counted")
 
 
-def _messages(rows: list, first: str, label: str, links: list) -> tuple:
+def _messages(rows: list, first: str, label: str, links: list, row_links: Optional[dict] = None) -> tuple:
     n = len(rows)
+    row_links = row_links or {}
     excluded = round(sum(float(r.get("excluded_profit") or 0) for r in rows), 2)
     cap = round(get_gp_plausible_ratio() * 100)
     stores = sorted({r.get("branch") or "?" for r in rows})
     head = f"{n} profit warning{'s' if n != 1 else ''} to review — {label}"
+
+    def wa_line(r):
+        lk = row_links.get(r.get("row_fingerprint"))
+        return _line(r) + (f" · Count full profit: {lk}" if lk else "")
+
     wa = (f"Hi {first}, {n} bill{'s' if n != 1 else ''} {label} ({', '.join(stores)}) exceed the {cap}% GP cap and are NOT counted in GP or incentives "
-          f"until reviewed — AED {excluded:,.2f} excluded. | " + " | ".join(_line(r) for r in rows[:3])
-          + (f" | +{n - 3} more" if n > 3 else "") + f" | Review (Count full profit / leave capped): {links[0][1]}")
+          f"until reviewed — AED {excluded:,.2f} excluded. | " + " | ".join(wa_line(r) for r in rows[:3])
+          + (f" | +{n - 3} more" if n > 3 else "") + f" | Review all (Count full profit / leave capped): {links[0][1]}")
     trs = "".join(
         f"<tr style='background:{'#fff' if i % 2 else '#FAFAFA'}'><td style='padding:6px 8px'>{ddmm(r.get('date'))}</td><td style='padding:6px 8px'>{r.get('branch') or ''}</td>"
         f"<td style='padding:6px 8px;font-family:monospace'>{r.get('invoice_no') or ''}</td><td style='padding:6px 8px'>{r.get('sales_person') or ''}</td>"
         f"<td style='padding:6px 8px'>{(r.get('product') or '')[:40]}</td><td style='padding:6px 8px;text-align:right'>{float(r.get('net_amount') or 0):,.2f}</td>"
-        f"<td style='padding:6px 8px;text-align:right'>{r.get('gp_pct')}%</td><td style='padding:6px 8px;text-align:right'><b>{float(r.get('excluded_profit') or 0):,.2f}</b></td></tr>"
+        f"<td style='padding:6px 8px;text-align:right'>{r.get('gp_pct')}%</td><td style='padding:6px 8px;text-align:right'><b>{float(r.get('excluded_profit') or 0):,.2f}</b></td>"
+        f"<td style='padding:6px 8px;text-align:center'><a href='{_row_link(r)}' style='background:#2d6a4f;color:#fff;text-decoration:none;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;white-space:nowrap'>Count full profit</a></td></tr>"
         for i, r in enumerate(rows[:60]))
     btns = "".join(f"<a href='{u}' style='background:#7A1E38;color:#fff;text-decoration:none;padding:9px 16px;border-radius:8px;font-weight:700;display:inline-block;margin:4px 6px 4px 0'>{t}</a>" for t, u in links)
-    html = (f"<div style='font-family:Arial,sans-serif;color:#1F2937;max-width:760px'><h2 style='color:#B45309;margin:0 0 8px'>{head}</h2>"
+    html = (f"<div style='font-family:Arial,sans-serif;color:#1F2937;max-width:820px'><h2 style='color:#B45309;margin:0 0 8px'>{head}</h2>"
             f"<p>Hi {first}, the bills below have a GP above <b>{cap}%</b> of the sale, so the implausible-GP guard counts them as <b>0</b> in every report "
             f"and in the salesperson's incentive (<b>AED {excluded:,.2f}</b> excluded in total). Please review them before payout: "
-            f"<b>Count full profit</b> if the bill is genuine, or leave it capped if the source row is wrong.</p>"
+            f"<b>Count full profit</b> if the bill is genuine (one tap per bill below — you will be asked to sign in), or leave it capped if the source row is wrong.</p>"
             f"<table style='border-collapse:collapse;font-size:12px;width:100%'><thead><tr style='background:#7A1E38;color:#fff'>"
             f"<th style='padding:6px 8px;text-align:left'>Date</th><th style='padding:6px 8px;text-align:left'>Store</th><th style='padding:6px 8px;text-align:left'>Invoice</th>"
             f"<th style='padding:6px 8px;text-align:left'>Salesperson</th><th style='padding:6px 8px;text-align:left'>Product</th><th style='padding:6px 8px'>Sale</th>"
-            f"<th style='padding:6px 8px'>GP %</th><th style='padding:6px 8px'>Not counted</th></tr></thead><tbody>{trs}</tbody></table>"
+            f"<th style='padding:6px 8px'>GP %</th><th style='padding:6px 8px'>Not counted</th><th style='padding:6px 8px'>Action</th></tr></thead><tbody>{trs}</tbody></table>"
             + (f"<p style='color:#6B7280;font-size:12px'>+{n - 60} more in the portal.</p>" if n > 60 else "")
-            + f"<p>{btns}</p><p style='color:#6B7280;font-size:12px'>Auto-generated by Nishka One · Sales Analysis → Profit warnings.</p></div>")
+            + f"<p>{btns}</p><p style='color:#6B7280;font-size:12px'>Auto-generated by Nishka One · Sales Analysis → Profit warnings. Directors can act on bills in their own stores; Finance / Javeed / Tharique on all.</p></div>")
     return head, wa, f"[Nishka One] {head}", html
 
 
@@ -124,15 +136,30 @@ def _links_for(rows: list) -> list:
 
 async def _send(rows: list, label: str, kind: str, ref_id: str, cfg: dict, dry_run: bool = False, requested_by: str = "") -> dict:
     from routes.procurement import get_settings as _proc_settings
+    from routes.procurement_alerts import short_link
     people = await _recipients({r.get("branch") for r in rows}, cfg)
     previews, sent = [], []
     settings = None if dry_run else await _proc_settings()
+    short: dict = {}
+
+    async def links_for_wa(mine: list) -> dict:
+        # WhatsApp-friendly short "Count full profit" links for the first 3 bills (long links in dry-run previews)
+        out = {}
+        for r in mine[:3]:
+            fp = r.get("row_fingerprint")
+            if not fp:
+                continue
+            if fp not in short:
+                short[fp] = _row_link(r) if dry_run else await short_link(_row_link(r))
+            out[fp] = short[fp]
+        return out
+
     for p in people:
         mine = _rows_for(rows, p["branches"])
         if not mine:
             continue
         links = _links_for(mine)
-        head, wa, subject, html = _messages(mine, _first(p.get("name")), label, links)
+        head, wa, subject, html = _messages(mine, _first(p.get("name")), label, links, await links_for_wa(mine))
         if dry_run:
             previews.append({"employee_id": p["employee_id"], "name": p["name"], "role": p.get("role"), "has_mobile": bool(p.get("mobile")), "has_email": bool(p.get("email")),
                              "branches": sorted(p["branches"]) if p["branches"] is not None else "all", "bills": len(mine), "message": wa})

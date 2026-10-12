@@ -182,6 +182,12 @@ const PLATFORM_MODULES = [
     color: '#B45309', route: '/director/incentive-audit', 
     roles: ['director', 'coo', 'chairman', 'md', 'hr', 'superadmin'], priority: 6.8
   },
+  {
+    key: 'profit-warnings', icon: 'alert-circle-outline', title: 'Profit Warnings',
+    description: 'Capped bills to review before payout',
+    color: '#DC2626', route: '/director/profit-warnings',
+    roles: ['director', 'zonal_director', 'cluster_director', 'coo', 'chairman', 'md', 'hr', 'superadmin'], priority: 6.81
+  },
   { 
     key: 'workflow-hub', icon: 'git-network-outline', title: 'Workflows', 
     description: 'Requests, approvals & automations',
@@ -376,6 +382,7 @@ export default function Home() {
       'sales-targets':      'sales-targets',
       'performance-review': 'performance-review',
       'incentive-audit':    'incentive-audit',
+      'profit-warnings':    'incentive-audit',
       'stock-turn':         'stock-turn',
       'procurement':        'procurement',
       'assets':             'assets',

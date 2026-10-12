@@ -84,7 +84,10 @@ async function renderAlertConfig(container) {
     }
 
     html += '</div>';
+    // pt.359 — profit-warning (capped bill) alerts
+    html += '<div id="ac-gp-alerts"></div>';
     container.innerHTML = html;
+    if (typeof renderGpFlagAlertsCard === 'function') renderGpFlagAlertsCard('ac-gp-alerts');
   } catch (e) {
     container.innerHTML = '<div style="text-align:center;padding:40px;color:#EF4444">Failed to load alert config: '+e.message+'</div>';
   }
