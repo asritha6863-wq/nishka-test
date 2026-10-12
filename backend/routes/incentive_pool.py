@@ -1060,77 +1060,140 @@ async def payout_sheet(
     return data
 
 
-# ── Payout ↔ Audit reconciliation safety-check ─────────────────────────────
+# ── 3-way reconciliation safety-check: Staff Card ↔ Incentive Audit ↔ Payout Sheet ──
 async def _build_reconciliation(year: int, month: int) -> dict:
-    """Independently recompute each salesperson's DIRECT (75%) incentive via
-    the Incentive-Audit code path and compare it to the Payout Sheet. The two
-    use SEPARATE aggregations (audit = own per-salesperson roll-up; payout =
-    shared aggregate_salespeople_performance), so this catches any future
-    divergence between the two — a self-audit before Accounts release payments.
-
-    Matched by employee_id (aliased spellings summed to the same person), so
-    only employees present on BOTH sheets are compared; directors / HO staff
-    who appear on one side only are skipped rather than flagged."""
+    """pt.358 — recompute every salesperson three independent ways and compare GP,
+    achievement % and the DIRECT (75 %) incentive:
+      • Staff Card  — what the person sees on My Performance (/v2/dashboard path)
+      • Audit       — /sales-dashboard/incentive-audit (own per-seller roll-up)
+      • Payout      — the Payout Sheet (aggregate_salespeople_performance)
+    Matched by employee_id; a person missing from one source is listed under
+    `missing` (not a mismatch). Also reports capped bills still open for the
+    month, since those make every surface read low until reviewed — a warn-only
+    self-audit before Accounts release payments."""
     from routes.sales_dashboard.incentive import incentive_audit
+    from routes.sales_dashboard.dashboard import staff_card_rows
+    from helpers.gp_flags import month_range, open_capped_rows
 
-    payout = await _build_payout_data(year, month)
-    # Payout side: direct (75%) keyed by employee_id.
+    frm, to = month_range(year, month)
+    payout, audit, cards, capped = await asyncio.gather(
+        _build_payout_data(year, month),
+        incentive_audit(year=year, month=month, branch=None, min_topup_aed=0.0, employee_id=None),
+        staff_card_rows(year, month),
+        open_capped_rows({"date": {"$gte": frm, "$lte": to}}),
+    )
     payout_by_id: Dict[str, dict] = {}
     for e in payout.get("employees", []):
-        eid = e.get("employee_id")
-        if not eid:
-            continue
-        payout_by_id[str(eid)] = {
-            "name": e.get("name"), "branch": e.get("branch"),
-            "direct": round(float(e.get("direct") or 0), 2),
-        }
+        eid = str(e.get("employee_id") or "")
+        if eid:
+            payout_by_id[eid] = {"name": e.get("name"), "branch": e.get("branch"), "gp": round(float(e.get("total_gp") or 0), 2),
+                                 "ach": round(float(e.get("achievement_pct") or 0), 1), "direct": round(float(e.get("direct") or 0), 2)}
 
-    # Audit side: sum direct_now by employee_id (collapses aliased spellings).
-    audit = await incentive_audit(year=year, month=month, branch=None,
-                                  min_topup_aed=0.0, employee_id=None)
-    audit_by_id: Dict[str, float] = {}
+    audit_by_id: Dict[str, dict] = {}
     for s in audit.get("salespeople", []):
-        eid = s.get("employee_id")
-        if not eid:
+        eid = str(s.get("employee_id") or "")
+        if not eid or not (s.get("total_bills") or 0):
             continue
-        audit_by_id[str(eid)] = round(audit_by_id.get(str(eid), 0.0) + float(s.get("direct_now") or 0), 2)
+        a = audit_by_id.setdefault(eid, {"name": s.get("name"), "branch": s.get("branch"), "gp": 0.0, "ach": round(float(s.get("achievement_pct") or 0), 1), "direct": 0.0})
+        a["gp"] = round(a["gp"] + float(s.get("total_gp") or 0), 2)
+        a["direct"] = round(a["direct"] + float(s.get("direct_now") or 0), 2)
 
-    TOL = 1.0  # AED — absorbs per-row rounding when aliased spellings are summed
+    card_by_id: Dict[str, dict] = {}
+    for c in cards.values():
+        eid = str(c.get("employee_id") or "")
+        if eid:
+            k = card_by_id.setdefault(eid, {"name": c["name"], "branch": c["branch"], "gp": 0.0, "ach": c["achievement_pct"], "direct": 0.0})
+            k["gp"] = round(k["gp"] + c["gp"], 2)
+            k["direct"] = round(k["direct"] + c["direct"], 2)
+
+    TOL = 1.0      # AED — absorbs per-row rounding when aliased spellings are summed
+    ACH_TOL = 0.15  # percentage points (each source rounds to 1 dp)
+    rows: List[dict] = []
     mismatches: List[dict] = []
-    checked = 0
-    payout_matched_total = 0.0
-    audit_matched_total = 0.0
-    for eid, prow in payout_by_id.items():
-        if eid not in audit_by_id:
-            continue  # not on the audit sheet (e.g. no target / no sales row)
-        checked += 1
-        pdir = prow["direct"]
-        adir = audit_by_id[eid]
-        payout_matched_total += pdir
-        audit_matched_total += adir
-        diff = round(pdir - adir, 2)
-        if abs(diff) > TOL:
-            mismatches.append({
-                "employee_id": eid, "name": prow["name"], "branch": prow["branch"],
-                "payout_direct": pdir, "audit_direct": adir, "diff": diff,
-            })
-    mismatches.sort(key=lambda x: -abs(x["diff"]))
+    missing: List[dict] = []
+    totals = {"card": 0.0, "audit": 0.0, "payout": 0.0}
+    for eid in sorted(set(payout_by_id) | set(audit_by_id) | set(card_by_id)):
+        p, a, c = payout_by_id.get(eid), audit_by_id.get(eid), card_by_id.get(eid)
+        base = p or a or c
+        if not (p and a and c):
+            missing.append({"employee_id": eid, "name": base["name"], "branch": base["branch"],
+                            "missing_from": [n for n, v in (("staff_card", c), ("audit", a), ("payout", p)) if not v]})
+            continue
+        issues = []
+        if max(p["gp"], a["gp"], c["gp"]) - min(p["gp"], a["gp"], c["gp"]) > TOL:
+            issues.append("gp")
+        if max(p["ach"], a["ach"], c["ach"]) - min(p["ach"], a["ach"], c["ach"]) > ACH_TOL:
+            issues.append("achievement")
+        if max(p["direct"], a["direct"], c["direct"]) - min(p["direct"], a["direct"], c["direct"]) > TOL:
+            issues.append("direct")
+        row = {"employee_id": eid, "name": p["name"], "branch": p["branch"],
+               "card_gp": c["gp"], "audit_gp": a["gp"], "payout_gp": p["gp"],
+               "card_ach": c["ach"], "audit_ach": a["ach"], "payout_ach": p["ach"],
+               "card_direct": c["direct"], "audit_direct": a["direct"], "payout_direct": p["direct"],
+               "diff": round(p["direct"] - a["direct"], 2), "issues": issues, "status": "mismatch" if issues else "ok"}
+        rows.append(row)
+        totals["card"] += c["direct"]
+        totals["audit"] += a["direct"]
+        totals["payout"] += p["direct"]
+        if issues:
+            mismatches.append(row)
+    mismatches.sort(key=lambda x: -max(abs(x["card_direct"] - x["payout_direct"]), abs(x["audit_direct"] - x["payout_direct"]), abs(x["card_gp"] - x["payout_gp"])))
+
+    by_branch: Dict[str, dict] = {}
+    for r in capped:
+        b = by_branch.setdefault(r.get("branch") or "?", {"count": 0, "excluded_gp": 0.0})
+        b["count"] += 1
+        b["excluded_gp"] = round(b["excluded_gp"] + float(r.get("excluded_profit") or 0), 2)
 
     return {
         "year": year,
         "month": month,
         "period_label": payout.get("period_label"),
+        "sources": ["staff_card", "audit", "payout"],
         "reconciled": len(mismatches) == 0,
-        "checked_count": checked,
+        "checked_count": len(rows),
         "mismatch_count": len(mismatches),
         "tolerance_aed": TOL,
-        "payout_matched_direct_total": round(payout_matched_total, 2),
-        "audit_matched_direct_total": round(audit_matched_total, 2),
-        "matched_total_diff": round(payout_matched_total - audit_matched_total, 2),
+        "tolerance_pct_points": ACH_TOL,
+        "payout_matched_direct_total": round(totals["payout"], 2),
+        "audit_matched_direct_total": round(totals["audit"], 2),
+        "card_matched_direct_total": round(totals["card"], 2),
+        "matched_total_diff": round(totals["payout"] - totals["audit"], 2),
         "payout_employees": len(payout.get("employees", [])),
         "audit_salespeople": len(audit.get("salespeople", [])),
+        "card_salespeople": len(card_by_id),
+        "rows": rows,
         "mismatches": mismatches,
+        "missing": missing,
+        "open_capped_bills": {"count": len(capped), "excluded_gp": round(sum(float(r.get("excluded_profit") or 0) for r in capped), 2), "by_branch": by_branch,
+                              "bills": [{"invoice_no": r.get("invoice_no"), "date": r.get("date"), "branch": r.get("branch"), "sales_person": r.get("sales_person"),
+                                         "excluded_profit": r.get("excluded_profit"), "upload_batch_id": r.get("upload_batch_id")} for r in capped[:50]]},
         "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _scope_reconciliation(data: dict, allowed: set) -> dict:
+    """Keep only rows / mismatches / missing / capped bills in the viewer's branches (director scope)."""
+    from helpers.branch_scope import normalize_branch
+
+    def keep(r):
+        return (normalize_branch(r.get("branch") or "") or r.get("branch")) in allowed
+
+    rows = [r for r in data["rows"] if keep(r)]
+    mismatches = [r for r in data["mismatches"] if keep(r)]
+    missing = [r for r in data["missing"] if keep(r)]
+    capped = data["open_capped_bills"]
+    bills = [b for b in capped["bills"] if keep(b)]
+    by_branch = {b: v for b, v in capped["by_branch"].items() if (normalize_branch(b) or b) in allowed}
+    return {
+        **data, "scope": sorted(allowed), "rows": rows, "mismatches": mismatches, "missing": missing,
+        "reconciled": len(mismatches) == 0, "checked_count": len(rows), "mismatch_count": len(mismatches),
+        "payout_matched_direct_total": round(sum(r["payout_direct"] for r in rows), 2),
+        "audit_matched_direct_total": round(sum(r["audit_direct"] for r in rows), 2),
+        "card_matched_direct_total": round(sum(r["card_direct"] for r in rows), 2),
+        "matched_total_diff": round(sum(r["payout_direct"] - r["audit_direct"] for r in rows), 2),
+        "open_capped_bills": {"count": sum(v["count"] for v in by_branch.values()),
+                              "excluded_gp": round(sum(v["excluded_gp"] for v in by_branch.values()), 2), "by_branch": by_branch, "bills": bills},
     }
 
 
@@ -1140,15 +1203,19 @@ async def reconciliation(
     month: int = Query(..., ge=1, le=12),
     employee_id: str = Query(...),
 ):
-    """Payout Sheet vs independent Incentive-Audit recompute — a safety-net for
-    Accounts. Returns reconciled=True with an empty mismatch list when the two
-    code paths agree (they should, to within AED 1)."""
+    """pt.358 one-tap 3-way check (Staff Card ↔ Incentive Audit ↔ Payout Sheet) — warn-only
+    safety net before Accounts release incentives. Branch-scoped for directors; HQ roles see all."""
     u = await db.users.find_one({"employee_id": employee_id})
     if not u:
         raise HTTPException(404, "User not found")
     if u.get("role") not in PAYOUT_ROLES and not u.get("is_admin"):
         raise HTTPException(403, "Access denied. Executive / HR role required.")
-    return await _build_reconciliation(year, month)
+    data = await _build_reconciliation(year, month)
+    from helpers.branch_scope import get_user_allowed_branches
+    allowed = await get_user_allowed_branches(db, employee_id)
+    if allowed is None:
+        return {**data, "scope": "all"}
+    return _scope_reconciliation(data, set(allowed))
 
 
 # ── Payout ↔ Settlements (marked PAID) reconciliation ──────────────────────

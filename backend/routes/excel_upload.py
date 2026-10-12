@@ -1574,6 +1574,16 @@ async def upload_and_save(
         # Count null dates for debugging
         null_date_count = sum(1 for r in new_rows if r.get("date") is None)
 
+        # pt.358 — capped (profit-warning) bills left by this upload → alert the store director(s) + HR
+        _gp_flags = (await _gp_flag_counts([batch_id])).get(batch_id) or {"open": 0, "total": 0}
+        if _gp_flags.get("open"):
+            try:
+                import asyncio as _aio3
+                from routes.gp_flag_alerts import run_upload_alert
+                _aio3.create_task(run_upload_alert(batch_id, requested_by=created_by or ""))
+            except Exception as _gfe:  # noqa: BLE001
+                logger.warning(f"Profit-warning alert failed (non-blocking): {_gfe}")
+
         return {
             "success": True,
             "file_name": file.filename,
@@ -1607,7 +1617,7 @@ async def upload_and_save(
             "branches_found": sorted(branch_set),
             "upload_batch_id": batch_id,
             # pt.319 — rows of this batch auto-capped by the implausible-GP guard → "Review profit warnings" link
-            "gp_flags": (await _gp_flag_counts([batch_id])).get(batch_id) or {"open": 0, "total": 0},
+            "gp_flags": _gp_flags,
             # pt.116 — "what changed vs the last upload" recap for finance.
             "diff_vs_last": diff_vs_last,
             "detected_columns": list(col_map.keys()),
@@ -2422,42 +2432,7 @@ def _gp_exclusion_stages(match_filter, ratio, whitelist):
 
 
 # ───────────────────────── pt.319 — per-upload "Profit warnings" review ─────────────────────────
-def _gp_flag_stages(match_filter, ratio, whitelist):
-    """Like _gp_exclusion_stages but keeps reclaimed / accepted rows too and labels each row's status:
-    capped (report counts the alternate / 0) · accepted (gp_trusted) · reclaimed (barcode whitelist)."""
-    making = {"$add": [
-        {"$subtract": [{"$ifNull": ["$collected_making", 0]}, {"$ifNull": ["$making_cost", 0]}]},
-        {"$subtract": [{"$ifNull": ["$stone_collected", 0]}, {"$ifNull": ["$stone_cost", 0]}]},
-    ]}
-    return [
-        {"$match": match_filter},
-        {"$addFields": {
-            "_is_gold": {"$in": ["$article_type", ["GJW", "GCGB"]]},
-            "_net": {"$ifNull": ["$net_amount", 0]},
-            "_raw": {"$ifNull": ["$profit", 0]},
-            "_making": making,
-            "_wl": {"$in": [{"$toUpper": {"$ifNull": ["$barcode", ""]}}, whitelist]},
-            "_trusted": {"$eq": [{"$ifNull": ["$gp_trusted", False]}, True]},
-        }},
-        {"$addFields": {
-            "_primary": {"$cond": ["$_is_gold", "$_making", "$_raw"]},
-            "_alt": {"$cond": ["$_is_gold", "$_raw", "$_making"]},
-            "_ceil": {"$multiply": [ratio, "$_net"]},
-        }},
-        {"$match": {"$expr": {"$and": [
-            {"$gt": ["$_net", 0]},
-            {"$gt": ["$_primary", "$_ceil"]},
-            {"$not": [{"$in": ["$article_type", SILVER_GUARD_EXEMPT]}]},
-        ]}}},
-        {"$addFields": {
-            "_status": {"$cond": ["$_trusted", "accepted", {"$cond": ["$_wl", "reclaimed", "capped"]}]},
-            "_capped": {"$cond": [
-                {"$or": ["$_trusted", "$_wl"]}, "$_primary",
-                {"$cond": [{"$and": [{"$gte": ["$_alt", 0]}, {"$lte": ["$_alt", "$_ceil"]}]}, "$_alt", 0]},
-            ]},
-        }},
-        {"$addFields": {"_excluded": {"$subtract": ["$_primary", "$_capped"]}}},
-    ]
+from helpers.gp_flags import gp_flag_stages as _gp_flag_stages  # pt.358 — shared with staff card / audit / alerts
 
 
 async def _gp_flag_counts(batch_ids: list) -> dict:

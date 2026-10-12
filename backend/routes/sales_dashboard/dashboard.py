@@ -696,6 +696,142 @@ async def branch_match_clause(effective_branches: Optional[list]) -> Optional[di
     return {"branch": {"$nin": list(excluded_branches)}}
 
 
+# ============================================================================
+# pt.358 — the staff "My Performance" card's per-person math, factored out so
+# the 3-way reconciliation (Staff Card ↔ Incentive Audit ↔ Payout Sheet) can
+# recompute EVERY salesperson exactly the way their own card does.
+# ============================================================================
+async def resolve_card_target(sales_person: str, year: int, month: int, employee_id: Optional[str],
+                              month_targets: Optional[list] = None, branch_by_id: Optional[dict] = None) -> tuple:
+    """(sales_target, gp_target) exactly as the card resolves them: target rows for
+    (year, month) saved under this employee_id (pt.299 — the id is the identity, so a
+    POS spelling such as 'NITHYALAKSHMI M' still finds the HR-named target) or under
+    the POS name — prefer the id match, then the user's HR branch (v206: an orphan
+    stub in another branch must not shadow the real row), then a non-zero GP
+    target, then a non-zero sales target.
+    `month_targets` / `branch_by_id` = optional prefetched month rows / {employee_id: branch_id}
+    so bulk callers (staff_card_rows) avoid 2 round-trips per seller."""
+    from helpers.branch_scope import normalize_branch as _nb_v206
+    if month_targets is not None:
+        candidate_targets = [t for t in month_targets
+                             if t.get("employee_name") == sales_person or (employee_id and str(t.get("employee_id") or "") == str(employee_id))]
+    else:
+        _or = [{"employee_name": sales_person}]
+        if employee_id:
+            _or.append({"employee_id": str(employee_id)})
+        candidate_targets = await db[EMP_TARGETS_COL].find(
+            {"year": year, "month": month, "$or": _or}, {"_id": 0}).to_list(None)
+    if not candidate_targets:
+        return 0.0, 0.0
+    _user_branch = ""
+    if employee_id:
+        if branch_by_id is not None:
+            _user_branch = _nb_v206(branch_by_id.get(str(employee_id)) or "")
+        else:
+            _user_doc = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "branch_id": 1}) or {}
+            _user_branch = _nb_v206(_user_doc.get("branch_id") or "")
+
+    def _score(d):
+        sc = 0
+        if employee_id and str(d.get("employee_id") or "") == str(employee_id):
+            sc += 1000
+        if _user_branch and (d.get("branch") or "").upper() == _user_branch:
+            sc += 100
+        if float(d.get("gp_target_amount") or 0) > 0:
+            sc += 10
+        if float(d.get("target_amount") or 0) > 0:
+            sc += 5
+        return sc
+
+    candidate_targets.sort(key=_score, reverse=True)
+    doc = candidate_targets[0]
+    return float(doc.get("target_amount", 0) or 0), float(doc.get("gp_target_amount", 0) or 0)
+
+
+def card_sales_data(art_rows: list, total_bills: int) -> tuple:
+    """calc_incentive inputs (`sd`) + the Gold / Diamond display split from per-article
+    rows {_id: article_type, gross_wt, sales_amount, collected_making, gp, pieces}.
+    gold = GJW + GCGB; diamond bucket = DJW + PTJW + UDJW + PRJW + silver (pt.252)."""
+    sd = {"gold_gjw_wt": 0.0, "diamond_making": 0.0, "precious_making": 0.0, "uncut_making": 0.0,
+          "gold_gp": 0.0, "diamond_gp": 0.0, "precious_gp": 0.0, "uncut_gp": 0.0,
+          "total_pieces": 0, "total_bills": total_bills or 0}
+    mix = {"gold_sales": 0.0, "gold_wt": 0.0, "gold_profit": 0.0, "diamond_sales": 0.0, "diamond_wt": 0.0, "diamond_profit": 0.0}
+    for r in art_rows:
+        cat = r.get("_id")
+        sd["total_pieces"] += int(r.get("pieces", 0) or 0)
+        r_wt = r.get("gross_wt", 0) or 0
+        r_sales = r.get("sales_amount", 0) or 0
+        r_gp = r.get("gp", 0) or 0
+        if cat in ("GJW", "GCGB"):
+            mix["gold_sales"] += r_sales
+            mix["gold_wt"] += r_wt
+            mix["gold_profit"] += r_gp
+            sd["gold_gjw_wt"] += r_wt
+            sd["gold_gp"] += r_gp
+        elif cat in ("DJW", "PTJW", "UDJW", "PRJW") or cat in SILVER_TYPES:
+            mix["diamond_sales"] += r_sales
+            mix["diamond_wt"] += r_wt
+            mix["diamond_profit"] += r_gp
+            if cat == "DJW" or cat in SILVER_TYPES:
+                sd["diamond_making"] += r.get("collected_making", 0) or 0
+                sd["diamond_gp"] += r_gp
+            elif cat == "PTJW":
+                # pt.358 — platinum GP pays at the diamond rate (same as core._add_metrics)
+                sd["diamond_gp"] += r_gp
+            elif cat == "PRJW":
+                sd["precious_making"] += r.get("collected_making", 0) or 0
+                sd["precious_gp"] += r_gp
+            elif cat == "UDJW":
+                sd["uncut_making"] += r.get("collected_making", 0) or 0
+                sd["uncut_gp"] += r_gp
+    return sd, mix
+
+
+async def staff_card_rows(year: int, month: int) -> dict:
+    """{UPPER salesperson: {employee_id, name, branch, gp, sales, sales_target, gp_target,
+    achievement_pct, direct, eligible}} — every seller's figures exactly as THEIR card
+    computes them (company-wide /v2/dashboard leaderboard GP + card target lookup +
+    card incentive inputs → calc_incentive)."""
+    import calendar
+    from helpers.salesperson_match import resolve_salesperson_codes
+    board = await get_dashboard_v2(employee_id="superadmin", period="month", year=year, month=month,
+                                   from_date=None, to_date=None, branch=None, article_type=None)
+    people = board.get("salespeople") or []
+    date_from = f"{year}-{month:02d}-01"
+    date_to = f"{year}-{month:02d}-{calendar.monthrange(year, month)[1]}"
+    _inc = await incentive_gp_expr(date_from, date_to)
+    art_by_sp: dict = {}
+    for r in await db[SALES_COL].aggregate([
+        {"$match": {"date": {"$gte": date_from, "$lte": date_to}}},
+        {"$addFields": {"_row_gp": _inc}},
+        {"$group": {"_id": {"sp": "$sales_person", "art": "$article_type"}, "gross_wt": {"$sum": "$gross_wt"},
+                    "sales_amount": {"$sum": "$sales_amount"}, "collected_making": {"$sum": "$collected_making"},
+                    "gp": {"$sum": "$_row_gp"}, "pieces": {"$sum": {"$ifNull": ["$pcs", 0]}}}},
+    ]).to_list(None):
+        art_by_sp.setdefault(r["_id"]["sp"], []).append({**r, "_id": r["_id"]["art"]})
+    codes = await resolve_salesperson_codes(db, [p["sales_person"] for p in people])
+    setting = await get_incentive_setting()
+    month_targets = await db[EMP_TARGETS_COL].find({"year": year, "month": month}, {"_id": 0}).to_list(None)
+    branch_by_id = {str(u["employee_id"]): u.get("branch_id") or ""
+                    async for u in db.users.find({"employee_id": {"$ne": None}}, {"_id": 0, "employee_id": 1, "branch_id": 1})}
+    out: dict = {}
+    for p in people:
+        name = p["sales_person"]
+        eid = (codes.get(name) or {}).get("code")
+        sales_t, gp_t = await resolve_card_target(name, year, month, eid, month_targets, branch_by_id)
+        sd, _mix = card_sales_data(art_by_sp.get(name, []), p.get("total_bills", 0))
+        ach = (p["total_sales"] / sales_t * 100) if sales_t > 0 else 0
+        gp_ach = (p["total_profit"] / gp_t * 100) if gp_t > 0 else 0
+        slab_pct = ach if sales_t > 0 else gp_ach
+        inc = calc_incentive(slab_pct, sd, setting)
+        out[" ".join(name.upper().split())] = {
+            "employee_id": eid, "name": name, "branch": p.get("branch"), "gp": round(p["total_profit"], 2), "sales": round(p["total_sales"], 2),
+            "sales_target": round(sales_t, 2), "gp_target": round(gp_t, 2), "achievement_pct": round(slab_pct, 1),
+            "direct": round(float(inc.get("direct_to_staff") or 0), 2), "eligible": bool(inc.get("eligible")),
+        }
+    return out
+
+
 @router.get("/v2/dashboard")
 async def get_dashboard_v2(
     employee_id: str = Query(...),
@@ -1553,36 +1689,7 @@ async def get_dashboard_v2(
         # in the user's current branch. Also prefer the row with non-zero
         # gp_target_amount when multiple exist (defensive against legacy
         # duplicate rows from the pre-v206 upload bug).
-        target_filter = {
-            "year": target_year,
-            "month": target_month,
-            "employee_name": my_data["sales_person"],
-        }
-        candidate_targets = await db[EMP_TARGETS_COL].find(target_filter, {"_id": 0}).to_list(None)
-        # Resolve the user's branch (UPPER, normalized) so we can prefer rows
-        # in that branch over any orphan stubs in other branches.
-        _user_branch = ""
-        try:
-            from helpers.branch_scope import normalize_branch as _nb_v206
-            _user_doc = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "branch_id": 1}) or {}
-            _user_branch = _nb_v206((_user_doc.get("branch_id") or ""))
-        except Exception:
-            pass
-        emp_target_doc: Optional[dict] = None
-        if candidate_targets:
-            def _score(d):
-                s = 0
-                if _user_branch and (d.get("branch") or "").upper() == _user_branch:
-                    s += 100
-                if float(d.get("gp_target_amount") or 0) > 0:
-                    s += 10
-                if float(d.get("target_amount") or 0) > 0:
-                    s += 5
-                return s
-            candidate_targets.sort(key=_score, reverse=True)
-            emp_target_doc = candidate_targets[0]
-        sales_target = float((emp_target_doc or {}).get("target_amount", 0) or 0)
-        gp_target = float((emp_target_doc or {}).get("gp_target_amount", 0) or 0)
+        sales_target, gp_target = await resolve_card_target(my_data["sales_person"], target_year, target_month, employee_id)
 
         # Per-article aggregation scoped to the user (needed for incentive math).
         my_match = {**match_filter, "sales_person": my_data["sales_person"]}
@@ -1598,60 +1705,9 @@ async def get_dashboard_v2(
                 "pieces": {"$sum": {"$ifNull": ["$pcs", 0]}},
             }},
         ]).to_list(None)
-        sd = {
-            "gold_gjw_wt": 0.0,
-            "diamond_making": 0.0,
-            "precious_making": 0.0,
-            "uncut_making": 0.0,
-            # New 08/05/2026 policy inputs.
-            "gold_gp": 0.0,
-            "diamond_gp": 0.0,
-            "precious_gp": 0.0,
-            "uncut_gp": 0.0,
-            "total_pieces": 0,
-            "total_bills": my_data.get("total_bills", 0),
-        }
-        # Per-article presentation buckets so the mobile UI can show
-        # Total / Gold / Diamond breakdowns alongside the aggregate row.
-        # `gold_*` = GJW + GCGB (yellow metal). `diamond_*` = DJW + PTJW +
-        # UDJW + PRJW — the broader "studded" bucket. This is purely a
-        # display roll-up so Gold + Diamond reconciles to the headline
-        # totals on the My Sales / My GP / Weight cards; calc_incentive
-        # still treats Diamond/Uncut/Precious as distinct streams with
-        # their own rates.
-        gold_sales_val = 0.0
-        gold_wt_val = 0.0
-        gold_profit_val = 0.0
-        diamond_sales_val = 0.0
-        diamond_wt_val = 0.0
-        diamond_profit_val = 0.0
-        for r in art_rows:
-            cat = r.get("_id")
-            sd["total_pieces"] += int(r.get("pieces", 0) or 0)
-            r_wt = r.get("gross_wt", 0) or 0
-            r_sales = r.get("sales_amount", 0) or 0
-            r_gp = r.get("gp", 0) or 0
-            if cat in ("GJW", "GCGB"):
-                gold_sales_val += r_sales
-                gold_wt_val += r_wt
-                gold_profit_val += r_gp
-            elif cat in ("DJW", "PTJW", "UDJW", "PRJW") or cat in SILVER_TYPES:
-                # pt.252 — silver is paid like diamond (Profit-column GP, other_gp_rate)
-                diamond_sales_val += r_sales
-                diamond_wt_val += r_wt
-                diamond_profit_val += r_gp
-            if cat in ("GJW", "GCGB"):
-                sd["gold_gjw_wt"] += r_wt
-                sd["gold_gp"] += r_gp
-            elif cat == "DJW" or cat in SILVER_TYPES:
-                sd["diamond_making"] += r.get("collected_making", 0) or 0
-                sd["diamond_gp"] += r_gp
-            elif cat == "PRJW":
-                sd["precious_making"] += r.get("collected_making", 0) or 0
-                sd["precious_gp"] += r_gp
-            elif cat == "UDJW":
-                sd["uncut_making"] += r.get("collected_making", 0) or 0
-                sd["uncut_gp"] += r_gp
+        sd, _mix = card_sales_data(art_rows, my_data.get("total_bills", 0))
+        gold_sales_val, gold_wt_val, gold_profit_val = _mix["gold_sales"], _mix["gold_wt"], _mix["gold_profit"]
+        diamond_sales_val, diamond_wt_val, diamond_profit_val = _mix["diamond_sales"], _mix["diamond_wt"], _mix["diamond_profit"]
 
         achievement_pct = (my_data["total_sales"] / sales_target * 100) if sales_target > 0 else 0
         gp_achievement_pct = (my_data["total_profit"] / gp_target * 100) if gp_target > 0 else 0
@@ -1736,6 +1792,10 @@ async def get_dashboard_v2(
         my_data["diamond_sales"] = round(diamond_sales_val, 2)
         my_data["diamond_gross_wt"] = round(diamond_wt_val, 3)
         my_data["diamond_profit"] = round(diamond_profit_val, 2)
+        # pt.358 — bills the implausible-GP guard is holding back (shown as "under review" on the card)
+        from helpers.gp_flags import under_review_by_salesperson, under_review_for
+        my_data["bills_under_review"] = under_review_for(
+            await under_review_by_salesperson(date_from, date_to, [my_data["sales_person"]]), my_data["sales_person"])
 
     # Last data date
     last_date_doc = await db[SALES_COL].find_one(

@@ -5,6 +5,7 @@
   "scripts": {
     "start": "expo start",
     "check:undef": "bash scripts/check-undef.sh",
+    "check:all": "bash ../scripts/check-all.sh",
     "test": "jest",
     "test:unit": "jest --ci",
     "check:dates": "python3 ../scripts/check-dates.py",

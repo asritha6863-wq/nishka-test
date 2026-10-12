@@ -7,6 +7,7 @@ import { useAuthStore } from '../../store/authStore';
 import { api, authedUrl } from '../../services/api';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
 import { Aed } from '../../components/Aed';
+import { UnderReviewChip } from '../../components/sales/UnderReviewChip';
 import { useRouter } from 'expo-router';
 import Svg, { Polyline, Circle as SvgCircle } from 'react-native-svg';
 
@@ -208,6 +209,8 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
         </View>
         <View style={personalStyles.mini}><Text style={personalStyles.miniLbl}>Bills</Text><Text style={[personalStyles.miniVal,{color:'#374151'}]}>{my.total_bills||0}</Text></View>
       </View>
+      {/* pt.358 — capped bills awaiting director review (excluded from GP / incentive until then) */}
+      <UnderReviewChip data={my.bills_under_review} />
 
       {/* Target progress */}
       {((my.gp_target_amount || 0) > 0 || (my.target_amount || 0) > 0) ? (

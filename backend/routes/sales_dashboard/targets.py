@@ -2772,6 +2772,9 @@ async def get_performance_review(
             allowed_branches = set(allowed)
 
     _CAT_MAP = {"GJW": "gold", "GCGB": "coins", "DJW": "diamond"}
+    # pt.358 — capped bills under review this month, per seller
+    from helpers.gp_flags import month_range as _ur_range, under_review_by_salesperson, under_review_for
+    _ur_map = await under_review_by_salesperson(*_ur_range(year, month))
     results = []
     for sp_key, s in sp_map.items():
         name = (s.get("sales_person") or sp_key).strip()
@@ -2865,6 +2868,8 @@ async def get_performance_review(
             "gp": round(gp, 2),
             "true_gp": round(s.get("true_profit", gp), 2),
             "promo_adjustment": round(s.get("promo_adjustment", 0), 2),
+            "under_review_count": under_review_for(_ur_map, name)["count"],
+            "under_review_gp": under_review_for(_ur_map, name)["excluded_gp"],
             "gp_pct": gp_pct,
             "bill_count": s["total_bills"],
             "return_count": int(s.get("return_bills", 0)),

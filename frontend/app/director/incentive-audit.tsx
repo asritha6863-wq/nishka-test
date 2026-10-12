@@ -13,6 +13,7 @@ import { BackButton } from '../../components/BackButton';
 import { Aed } from '../../components/Aed';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
 import { PdfDownloadButton } from '../../components/PdfDownloadButton';
+import { ReconcilePanel } from '../../components/sales/ReconcilePanel';
 import { confirmDialog, showAlert } from '../../utils/dialog';
 
 const MONTHS = [
@@ -519,6 +520,7 @@ export default function IncentiveAuditPage() {
         style={{ flex: 1 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
       >
+        <ReconcilePanel year={year} month={month} employeeId={user?.employee_id} />
         {loading ? (
           <View style={styles.centerStatus}>
             <ActivityIndicator size="large" color={Colors.primary} />

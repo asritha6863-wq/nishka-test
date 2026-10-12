@@ -609,7 +609,7 @@ async function previewPayoutSheet() {
     h += '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;padding:8px 12px;margin-bottom:12px">'
       + '<div style="flex:1;min-width:160px"><div style="font-size:12px;font-weight:800;color:#065F46">💵 Settled: ' + aed(settledSummary.settled_amount) + ' <span style="font-weight:600;color:#047857">(' + settledSummary.settled_count + ' store(s))</span></div></div>'
       + '<button class="btn btn-outline btn-sm" data-testid="payout-reconcile-payments-btn" onclick="payoutReconcilePayments()">Reconcile Payments</button>'
-      + '<button class="btn btn-outline btn-sm" data-testid="payout-attribution-review-btn" onclick="payoutAttributionReview()">Attribution Review</button>'
+      + '<button class="btn btn-primary btn-sm" data-testid="payout-reconcile-now-btn" onclick="payoutAttributionReview()">⇄ Reconcile now (3-way)</button>'
       + '<button class="btn btn-outline btn-sm" data-testid="payout-history-btn" onclick="payoutHistory()">History</button>'
       + '<button class="btn btn-outline btn-sm" data-testid="payout-export-settlements-btn" onclick="exportSettlements()">⬇ Export settlements</button>'
       + (canSettle ? '<button class="btn btn-success btn-sm" data-testid="payout-settle-month" onclick="payoutSettleMonth()">Mark month PAID</button>' : '')
@@ -940,39 +940,56 @@ async function payoutReconcilePayments() {
 }
 
 
-// ── Attribution Review: Payout Sheet vs independent Incentive-Audit recompute ─
+// ── pt.358 Reconcile now: 3-way Staff Card ↔ Incentive Audit ↔ Payout Sheet (warn-only) ─
+const _RECON_SRC = { staff_card: 'Staff Card', audit: 'Audit', payout: 'Payout Sheet' };
 async function payoutAttributionReview() {
   const { y, m } = _payoutPeriod();
   const box = document.getElementById('payout-reconcile');
   if (!box) return;
-  box.innerHTML = '<div style="font-size:12px;color:#666">Cross-checking against the Incentive Audit…</div>';
+  box.innerHTML = '<div data-testid="payout-reconcile-busy" style="font-size:12px;color:#666">⇄ Recomputing Staff Cards, Incentive Audit and Payout Sheet — about 15 seconds…</div>';
   const aed = v => 'AED ' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const td = (txt, extra) => '<td style="padding:6px 8px;border:1px solid #E5E7EB;' + (extra || '') + '">' + txt + '</td>';
   try {
     const res = await fetch(API + '/incentive-pool/reconciliation?year=' + y + '&month=' + m
       + '&employee_id=' + encodeURIComponent(currentUser.employee_id));
     const d = await res.json();
     if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
-    let h = '<div data-testid="payout-attribution-review" style="border:1px solid #BFDBFE;background:#EFF6FF;border-radius:8px;padding:12px">';
-    if (d.mismatch_count === 0) {
-      h += '<div style="font-size:13px;font-weight:800;color:#1E40AF">✓ Attribution matches — the Payout Sheet and Incentive Audit agree for all ' + d.checked_count + ' matched employee(s)</div>';
-    } else {
-      h += '<div style="font-size:13px;font-weight:800;color:#1E40AF;margin-bottom:2px">ℹ Attribution review — ' + d.mismatch_count + ' employee(s) attributed differently between the two reports</div>';
-      h += '<p style="margin:0 0 10px;font-size:11px;color:#666">These are usually <b>Salesperson-Linking</b> differences: the Payout Sheet uses your <b>manual</b> links only, while the Incentive Audit also <b>auto-matches</b> names. Link these names in <b>Salesperson Linking</b> so both reports agree. This is a data-hygiene note, not a calculation error.</p>';
-      h += '<table style="width:100%;border-collapse:collapse;font-size:12px">';
-      h += '<tr style="background:#DBEAFE"><th style="padding:6px 8px;text-align:left;border:1px solid #BFDBFE">Employee</th>'
-         + '<th style="padding:6px 8px;text-align:left;border:1px solid #BFDBFE">Branch</th>'
-         + '<th style="padding:6px 8px;text-align:right;border:1px solid #BFDBFE">Payout Direct</th>'
-         + '<th style="padding:6px 8px;text-align:right;border:1px solid #BFDBFE">Audit Direct</th>'
-         + '<th style="padding:6px 8px;text-align:right;border:1px solid #BFDBFE">Diff</th></tr>';
+    const ok = d.mismatch_count === 0;
+    let h = '<div data-testid="payout-reconcile-3way" style="border:1px solid ' + (ok ? '#A7F3D0' : '#FCD34D') + ';background:' + (ok ? '#ECFDF5' : '#FFFBEB') + ';border-radius:8px;padding:12px">';
+    h += '<div data-testid="payout-reconcile-headline" style="font-size:13px;font-weight:800;color:' + (ok ? '#065F46' : '#92400E') + '">'
+      + (ok ? '✓ Reconciled — ' + d.checked_count + ' sellers match on Staff Card, Incentive Audit and Payout Sheet'
+            : '⚠ ' + d.mismatch_count + ' mismatch' + (d.mismatch_count === 1 ? '' : 'es') + ' across Staff Card / Audit / Payout — review before releasing (warn only, nothing is blocked)') + '</div>';
+    h += '<p style="margin:4px 0 10px;font-size:11px;color:#666">' + d.period_label + ' · matched direct (75%) totals — Staff Card <b>' + aed(d.card_matched_direct_total)
+      + '</b> · Audit <b>' + aed(d.audit_matched_direct_total) + '</b> · Payout <b>' + aed(d.payout_matched_direct_total)
+      + '</b> · tolerance AED ' + d.tolerance_aed + ' / ' + d.tolerance_pct_points + ' pp</p>';
+    if (!ok) {
+      h += '<table style="width:100%;border-collapse:collapse;font-size:12px;background:#fff">';
+      h += '<tr style="background:#FEF3C7"><th style="padding:6px 8px;text-align:left;border:1px solid #E5E7EB">Employee</th>'
+         + '<th style="padding:6px 8px;text-align:left;border:1px solid #E5E7EB">Branch</th>'
+         + '<th style="padding:6px 8px;text-align:left;border:1px solid #E5E7EB">Differs on</th>'
+         + '<th style="padding:6px 8px;text-align:right;border:1px solid #E5E7EB">Card</th>'
+         + '<th style="padding:6px 8px;text-align:right;border:1px solid #E5E7EB">Audit</th>'
+         + '<th style="padding:6px 8px;text-align:right;border:1px solid #E5E7EB">Payout</th></tr>';
       d.mismatches.forEach(mm => {
-        h += '<tr><td style="padding:6px 8px;border:1px solid #BFDBFE;font-weight:600">' + mm.name
-          + ' <span style="color:#999">(' + (mm.employee_id || '—') + ')</span></td>'
-          + '<td style="padding:6px 8px;border:1px solid #BFDBFE">' + (mm.branch || '') + '</td>'
-          + '<td style="padding:6px 8px;border:1px solid #BFDBFE;text-align:right">' + aed(mm.payout_direct) + '</td>'
-          + '<td style="padding:6px 8px;border:1px solid #BFDBFE;text-align:right">' + aed(mm.audit_direct) + '</td>'
-          + '<td style="padding:6px 8px;border:1px solid #BFDBFE;text-align:right;color:' + (mm.diff >= 0 ? '#065F46' : '#991B1B') + ';font-weight:700">' + aed(mm.diff) + '</td></tr>';
+        const gp = mm.issues.includes('gp') ? '<div style="font-size:10px;color:#6B7280">GP ' + aed(mm.card_gp) + ' / ' + aed(mm.audit_gp) + ' / ' + aed(mm.payout_gp) + '</div>' : '';
+        const ach = mm.issues.includes('achievement') ? '<div style="font-size:10px;color:#6B7280">Ach ' + mm.card_ach + '% / ' + mm.audit_ach + '% / ' + mm.payout_ach + '%</div>' : '';
+        h += '<tr data-testid="payout-reconcile-mismatch-' + (mm.employee_id || '') + '">'
+          + td('<b>' + mm.name + '</b> <span style="color:#999">(' + (mm.employee_id || '—') + ')</span>' + gp + ach)
+          + td(mm.branch || '') + td(mm.issues.join(', '), 'color:#92400E;font-weight:700')
+          + td(aed(mm.card_direct), 'text-align:right') + td(aed(mm.audit_direct), 'text-align:right') + td(aed(mm.payout_direct), 'text-align:right') + '</tr>';
       });
       h += '</table>';
+    }
+    const cb = d.open_capped_bills || { count: 0 };
+    if (cb.count > 0) {
+      const perBranch = Object.keys(cb.by_branch || {}).map(b => b + ' ' + cb.by_branch[b].count).join(', ');
+      h += '<div data-testid="payout-reconcile-capped" style="margin-top:10px;background:#fff;border:1px solid #FDE68A;border-radius:8px;padding:8px 10px;font-size:12px;color:#78350F">'
+        + '⚠ <b>' + cb.count + ' capped bill' + (cb.count === 1 ? '' : 's') + ' still under review</b> — ' + aed(cb.excluded_gp) + ' GP not counted on any surface (' + perBranch + '). '
+        + 'Review in <a href="#" onclick="navigate(\'sales-analysis\');return false;" style="color:#7A1E38;font-weight:700">Sales Analysis → Profit warnings</a> before payout.</div>';
+    }
+    if ((d.missing || []).length) {
+      h += '<details data-testid="payout-reconcile-missing" style="margin-top:10px;font-size:11px;color:#4B5563"><summary style="cursor:pointer;font-weight:700">ℹ ' + d.missing.length + ' present in only some sources (info — usually no login / unlinked spelling)</summary><ul style="margin:6px 0 0 16px;padding:0">'
+        + d.missing.map(x => '<li>' + x.name + ' (' + x.employee_id + ') · ' + (x.branch || '') + ' — not in ' + x.missing_from.map(k => _RECON_SRC[k] || k).join(', ') + '</li>').join('') + '</ul></details>';
     }
     // ---- Unlinked salespeople — one-tap "Link now" (feeds Salesperson Linking) ----
     h += '<div id="attr-unlinked" data-testid="payout-unlinked" style="margin-top:12px;font-size:12px;color:#666">Checking for unlinked sales names…</div>';
@@ -980,7 +997,7 @@ async function payoutAttributionReview() {
     box.innerHTML = h;
     _renderUnlinkedSalespeople();
   } catch (e) {
-    box.innerHTML = '<div style="color:#C62828;font-size:12px">Error: ' + e.message + '</div>';
+    box.innerHTML = '<div data-testid="payout-reconcile-error" style="color:#C62828;font-size:12px">Error: ' + e.message + '</div>';
   }
 }
 

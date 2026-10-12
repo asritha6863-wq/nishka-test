@@ -629,6 +629,9 @@ async def incentive_audit(
     raw_rows: list[dict] = []
     branch_store_pool_topup: dict[str, float] = {}
     ho_pool_topup_total = 0.0
+    # pt.358 — capped bills still under review this month, per seller (director sees why GP looks low)
+    from helpers.gp_flags import under_review_by_salesperson, under_review_for
+    _ur_map = await under_review_by_salesperson(date_from, date_to)
 
     for sp_name, b in per_sp.items():
         # Lookup target to get achievement % — by employee code first (robust to
@@ -708,6 +711,8 @@ async def incentive_audit(
             "target_amount": round(_target_amt, 2),
             "target_metric": _target_metric,
             "full_pool_share": 0.0,  # full MONTHLY pool share (from Payout Sheet); filled below
+            "under_review_count": under_review_for(_ur_map, sp_name)["count"],
+            "under_review_gp": under_review_for(_ur_map, sp_name)["excluded_gp"],
         })
 
     # Distribute each pool's top-up to its configured recipients.
@@ -817,6 +822,8 @@ async def incentive_audit(
             "total_topup_owed": round(total_topup, 2),
             "total_pool_topup_owed": round(total_pool_topup, 2),
             "total_pieces_credited": sum(s["total_pieces"] for s in salespeople),
+            "under_review_bills": sum(v["count"] for v in _ur_map.values()),
+            "under_review_gp": round(sum(v["excluded_gp"] for v in _ur_map.values()), 2),
         },
     }
 
