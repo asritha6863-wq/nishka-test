@@ -27,7 +27,7 @@ export default function Audit() {
             { h: 'Type', render: (a) => <span className="pill bg-paper-2 text-ink/60 uppercase">{a.entity_type.replace(/_/g, ' ')}</span> },
             { h: 'Number', render: (a) => <span className="num">{a.number || '—'}</span> },
             { h: 'Store', render: (a) => a.branch || '—' },
-            { h: 'Detail', render: (a) => <span className="text-ink/70">{a.note}</span> },
+            { h: 'Detail', render: (a) => <span className="text-ink/70"><DhText text={a.note} /></span> },
           ]} />
         )}
       </Card>

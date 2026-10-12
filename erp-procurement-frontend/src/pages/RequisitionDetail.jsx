@@ -210,7 +210,7 @@ export default function RequisitionDetail() {
               <ul className="space-y-2">{pr.approvals.map((a, i) => (
                 <li key={i} className="flex items-start gap-3 text-[13px]" data-testid={`approval-${a.action}`}>
                   <Badge status={a.action === 'approved' ? 'approved' : a.action === 'rejected' ? 'rejected' : 'draft'}>{a.action}</Badge>
-                  <div className="flex-1"><b>{a.stage_label}</b> by {a.by.name}{a.on_behalf && <span className="pill bg-amber-soft text-amber ml-1.5" data-testid="approval-on-behalf">on behalf</span>} <span className="text-ink/45">· {fmtDateTime(a.at)}</span>{a.note && <div className="text-ink/65 mt-0.5">“{a.note}”</div>}</div>
+                  <div className="flex-1"><b>{a.stage_label}</b> by {a.by.name}{a.on_behalf && <span className="pill bg-amber-soft text-amber ml-1.5" data-testid="approval-on-behalf">on behalf</span>} <span className="text-ink/45">· {fmtDateTime(a.at)}</span>{a.note && <div className="text-ink/65 mt-0.5">“<DhText text={a.note} />”</div>}</div>
                 </li>))}</ul>
             )}
           </Card>
@@ -226,7 +226,7 @@ export default function RequisitionDetail() {
           </Card>
           <Card title="Timeline" className="rise rise-2" testId="pr-timeline">
             <ul className="space-y-2 text-[12.5px]">{[...pr.history].reverse().map((h, i) => (
-              <li key={i} className="flex gap-2"><span className="w-2 h-2 rounded-full bg-brand mt-1.5 shrink-0" /><div><b className="capitalize">{h.action.replace(/[:_]/g, ' ')}</b> <span className="text-ink/50">— {h.by?.name} · {fmtDateTime(h.at)}</span>{h.note && <div className="text-ink/60">{h.note}</div>}</div></li>))}</ul>
+              <li key={i} className="flex gap-2"><span className="w-2 h-2 rounded-full bg-brand mt-1.5 shrink-0" /><div><b className="capitalize">{h.action.replace(/[:_]/g, ' ')}</b> <span className="text-ink/50">— {h.by?.name} · {fmtDateTime(h.at)}</span>{h.note && <div className="text-ink/60"><DhText text={h.note} /></div>}</div></li>))}</ul>
           </Card>
           <Card title={`Notifications sent · ${(pr.notifications || []).length}`} className="rise rise-3" testId="pr-notifications">
             {!(pr.notifications || []).length ? <div className="text-[13px] text-ink/50">No WhatsApp / e-mail alerts yet — approvers are notified the moment the requisition reaches their stage.</div> : (

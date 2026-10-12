@@ -76,7 +76,7 @@ export default function InvoiceDetail() {
             {inv.notes && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Notes</div>{inv.notes}</div>}
           </Card>
           <Card title="Timeline" className="rise rise-2" testId="inv-timeline">
-            <ul className="space-y-2 text-[12.5px]">{[...(inv.history || [])].reverse().map((h, i) => (<li key={i} className="flex gap-2"><span className="w-2 h-2 rounded-full bg-brand mt-1.5 shrink-0" /><div><b className="capitalize">{h.action.replace(/[:_]/g, ' ')}</b> <span className="text-ink/50">— {h.by?.name} · {fmtDateTime(h.at)}</span>{h.note && <div className="text-ink/60">{h.note}</div>}</div></li>))}</ul>
+            <ul className="space-y-2 text-[12.5px]">{[...(inv.history || [])].reverse().map((h, i) => (<li key={i} className="flex gap-2"><span className="w-2 h-2 rounded-full bg-brand mt-1.5 shrink-0" /><div><b className="capitalize">{h.action.replace(/[:_]/g, ' ')}</b> <span className="text-ink/50">— {h.by?.name} · {fmtDateTime(h.at)}</span>{h.note && <div className="text-ink/60"><DhText text={h.note} /></div>}</div></li>))}</ul>
           </Card>
         </div>
       </div>

@@ -12,3 +12,10 @@ export const Money = ({ v, cur = 'AED', className = '', testId }) => (
     {cur === 'AED' ? <Dh /> : `${cur} `}{fmt2(v)}
   </span>
 );
+
+/** Free text from the backend (history notes, audit lines, warnings) — every "AED 1,234.00" becomes the sign + number. */
+export const DhText = ({ text }) => {
+  const parts = String(text ?? '').split(/AED\s+(?=[-+]?\d)/);
+  if (parts.length === 1) return <>{parts[0]}</>;
+  return <>{parts.map((p, i) => (i === 0 ? p : <React.Fragment key={i}><Dh />{p}</React.Fragment>))}</>;
+};

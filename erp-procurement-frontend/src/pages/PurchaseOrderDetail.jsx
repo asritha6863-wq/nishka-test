@@ -6,6 +6,7 @@ import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
 import { money, moneyText, fmtDate, fmtDateTime, qty, todayISO } from '../format';
 import { DeliveryPill } from '../components/DeliveryPill';
+import { DhText } from '../components/Money.jsx';
 import { OnBehalfButtons } from '../components/SignaturesBoard';
 
 const NOTIF_LABEL = { delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge', requester_po_issued: 'Requester told: PO issued', po_signature_needed: 'Signer reminded: upload signature', supplier_ack: 'Buyer told: supplier confirmed', supplier_query: 'Buyer told: supplier query' };
@@ -48,7 +49,7 @@ function AuditBanner({ audit }) {
   return (
     <div className="mb-4 rounded-2xl border border-amber/40 bg-amber-soft/60 p-4 rise" data-testid="po-audit-banner">
       <div className="font-extrabold text-amber inline-flex items-center gap-1.5 text-[13px]"><AlertTriangle size={15} /> Amount check · {audit.flags.length} warning{audit.flags.length > 1 ? 's' : ''}</div>
-      <ul className="mt-1.5 space-y-1 text-[13px] text-ink/80">{audit.flags.map((f) => <li key={f.key} data-testid={`po-audit-flag-${f.key}`}>• {f.text}</li>)}</ul>
+      <ul className="mt-1.5 space-y-1 text-[13px] text-ink/80">{audit.flags.map((f) => <li key={f.key} data-testid={`po-audit-flag-${f.key}`}>• <DhText text={f.text} /></li>)}</ul>
       {audit.quote && <div className="mt-2 text-[12px] text-ink/60">Quotation {audit.quote.quote_ref ? <span className="num">{audit.quote.quote_ref}</span> : ''} · {audit.quote.supplier_name} · {money(audit.quote.total)} incl. VAT → PO {money(audit.po_total)}{audit.diff_pct != null ? ` (${audit.diff > 0 ? '+' : ''}${audit.diff_pct}%)` : ''}. Tolerance {money(audit.tolerance)}. The PO can still be issued — the deviation is written into the PO history and the audit log.</div>}
     </div>
   );
@@ -225,7 +226,7 @@ export default function PurchaseOrderDetail() {
           </Card>
           <Card title="Timeline" className="rise rise-3" testId="po-timeline">
             <ul className="space-y-2 text-[12.5px]">{[...(po.history || [])].reverse().map((h, i) => (
-              <li key={i} className="flex gap-2"><span className="w-2 h-2 rounded-full bg-brand mt-1.5 shrink-0" /><div><b className="capitalize">{h.action.replace(/_/g, ' ')}</b> <span className="text-ink/50">— {h.by?.name} · {fmtDateTime(h.at)}</span>{h.note && <div className="text-ink/60">{h.note}</div>}</div></li>))}</ul>
+              <li key={i} className="flex gap-2"><span className="w-2 h-2 rounded-full bg-brand mt-1.5 shrink-0" /><div><b className="capitalize">{h.action.replace(/_/g, ' ')}</b> <span className="text-ink/50">— {h.by?.name} · {fmtDateTime(h.at)}</span>{h.note && <div className="text-ink/60"><DhText text={h.note} /></div>}</div></li>))}</ul>
           </Card>
         </div>
       </div>

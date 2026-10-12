@@ -118,7 +118,7 @@ export default function Dashboard() {
               {d.recent.map((a) => (
                 <li key={a.audit_id} className="flex items-start gap-3 py-2.5 text-[13px]">
                   <Badge status={a.entity_type} className="mt-0.5 !bg-paper-2 !text-ink/60 uppercase">{a.entity_type.replace(/_/g, ' ')}</Badge>
-                  <div className="flex-1 min-w-0"><span className="font-bold">{actionLabel(a.action)}</span> {a.number && <span className="num text-ink/70">{a.number}</span>} <span className="text-ink/55">{a.note}</span></div>
+                  <div className="flex-1 min-w-0"><span className="font-bold">{actionLabel(a.action)}</span> {a.number && <span className="num text-ink/70">{a.number}</span>} <span className="text-ink/55"><DhText text={a.note} /></span></div>
                   <div className="text-[11.5px] text-ink/45 whitespace-nowrap">{a.by?.name?.split(' ')[0]} · {fmtDateTime(a.at)}</div>
                 </li>
               ))}
