@@ -258,7 +258,7 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
         "forms": "forms", "employees": "hr_team", "attendance": "attendance",
         "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
         "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins", "stock_turn": "stock-turn",
+        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins", "stock_turn": "stock-turn", "travel": "travel",
     }
     sync_modules = {}
     for rbac_key, mod_key in rbac_to_mod.items():
@@ -502,7 +502,7 @@ async def get_my_modules(employee_id: str):
         "forms": "forms", "employees": "hr_team", "attendance": "attendance",
         "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
         "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins", "stock_turn": "stock-turn",
+        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins", "stock_turn": "stock-turn", "travel": "travel",
         # v213.47 — Admin portal modules surfaced so per-user RBAC overrides
         # actually flow into the module visibility check.
         "user_management": "user_management",
@@ -901,7 +901,7 @@ async def save_all_permissions(data: PermissionsUpdate):
         "forms": "forms", "employees": "hr_team", "attendance": "attendance",
         "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
         "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins", "stock_turn": "stock-turn",
+        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins", "stock_turn": "stock-turn", "travel": "travel",
     }
     
     for role, perms in data.permissions.items():
@@ -995,7 +995,7 @@ async def update_role_permissions(role: str, permissions: Dict[str, List[str]], 
         "forms": "forms", "employees": "hr_team", "attendance": "attendance",
         "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
         "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins", "stock_turn": "stock-turn",
+        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins", "stock_turn": "stock-turn", "travel": "travel",
     }
     sync_modules = {}
     for rbac_key, mod_key in rbac_to_mod.items():
@@ -1353,7 +1353,7 @@ async def reset_role_permissions(role: str, reset_by: str = "system"):
         "forms": "forms", "employees": "hr_team", "attendance": "attendance",
         "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
         "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins", "stock_turn": "stock-turn",
+        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins", "stock_turn": "stock-turn", "travel": "travel",
     }
     sync_modules = {}
     for rbac_key, mod_key in rbac_to_mod.items():

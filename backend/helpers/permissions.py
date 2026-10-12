@@ -548,6 +548,10 @@ for _role, _perms in DEFAULT_RBAC_PERMISSIONS.items():
     elif _role in _STOCK_TURN_VIEW_ROLES:
         _perms["stock_turn"] = ["view", "export"]
 
+# pt.353 — Travel Requests tile: ticked for every role by default (anyone may travel); admins untick per role / user in the Permission Center.
+for _role, _perms in DEFAULT_RBAC_PERMISSIONS.items():
+    _perms.setdefault("travel", ["view"])
+
 # Default module visibility per role
 DEFAULT_MODULE_PERMISSIONS = {
     "employee": {
@@ -680,6 +684,7 @@ for _role, _mods in DEFAULT_MODULE_PERMISSIONS.items():
 for _role, _mods in DEFAULT_MODULE_PERMISSIONS.items():
     _mods.setdefault("procurement", _role in ("manager", "director", "cluster_director", "zonal_director", "hod", "hr", "coo", "md", "chairman", "superadmin"))
     _mods.setdefault("assets", _role in ("director", "cluster_director", "zonal_director", "hod", "hr", "coo", "md", "chairman", "superadmin"))  # pt.308
+    _mods.setdefault("travel", True)  # pt.353 — /my-modules re-derives it from the RBAC `travel` key
 
 
 def get_role_default_permissions(role: str) -> Dict[str, bool]:

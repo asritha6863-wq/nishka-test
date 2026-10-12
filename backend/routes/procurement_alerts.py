@@ -681,6 +681,10 @@ async def _loop():
                 kres = await run_supplier_ack_reminders()
                 if kres.get("sent"):
                     logger.info("[proc-supplier-ack] re-sent the confirmation request on %s PO(s)", kres["sent"])
+                from routes.travel_notify import run_travel_reminders  # pt.353 — travel approvals / desk SLA / quote + passport expiry
+                tres = await run_travel_reminders()
+                if any(v for k, v in tres.items() if k != "skipped"):
+                    logger.info("[travel-reminders] %s", tres)
         except Exception as e:  # noqa: BLE001
             logger.error("[proc-aging] loop error: %s", e)
         await asyncio.sleep(3600)

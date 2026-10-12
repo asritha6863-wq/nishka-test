@@ -157,6 +157,13 @@ const PLATFORM_MODULES = [
     roles: ['director', 'cluster_director', 'zonal_director', 'hod', 'hr', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.77
   },
   {
+    // pt.353 — Travel requests: raise, approve, choose options, tickets & vouchers. Visibility = Permission Center tick (RBAC key `travel`).
+    key: 'travel', icon: 'airplane-outline', title: 'Travel',
+    description: 'Trips, approvals, tickets & vouchers',
+    color: '#1D4ED8', route: '/travel',
+    roles: ['all'], priority: 6.772
+  },
+  {
     // pt.317 — WhatsApp delivery board: IT team (dept IT) + 007 / 107 + SuperAdmin (see getVisibleModules special-case)
     key: 'whatsapp-delivery', icon: 'logo-whatsapp', title: 'WhatsApp Delivery',
     description: 'Sent · delivered · read — flagged numbers',
@@ -372,6 +379,7 @@ export default function Home() {
       'stock-turn':         'stock-turn',
       'procurement':        'procurement',
       'assets':             'assets',
+      'travel':             'travel',
     };
     // Wait until permissions are loaded to avoid flashing all modules
     if (!permissionsLoaded) return [];

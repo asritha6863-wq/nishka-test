@@ -23,6 +23,13 @@ import ErpGuide from './pages/ErpGuide';
 import Audit from './pages/Audit';
 import ReorderHolds from './pages/ReorderHolds';
 import MySignature from './pages/MySignature';
+import { TravelProvider, useTravel } from './travel/shared';
+import TravelDesk from './travel/TravelDesk';
+import TravelRequests from './travel/TravelRequests';
+import TravelRequestDetail from './travel/TravelRequestDetail';
+import TravelAccounts from './travel/TravelAccounts';
+import TravelSettings from './travel/TravelSettings';
+import { Plane } from 'lucide-react';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -38,9 +45,17 @@ const NAV = [
   { to: '/erp-guide', label: 'JewelStep API Guide', icon: BookOpen },
   { to: '/settings', label: 'Settings', icon: SettingsIcon, caps: ['admin', 'procurement', 'finance'], show: (me) => !!me?.can_edit_setup_templates },
 ];
+// pt.353 — Travel section (desk / Accounts / admin on the web; requesters & approvers use the Nishka One app)
+const TRAVEL_NAV = [
+  { to: '/travel', label: 'Travel desk', icon: Plane, end: true },
+  { to: '/travel/requests', label: 'Travel requests', icon: ClipboardList },
+  { to: '/travel/accounts', label: 'Travel bills', icon: Receipt, tcaps: ['accounts', 'admin', 'desk', 'ops_head'] },
+  { to: '/travel/settings', label: 'Travel settings', icon: SettingsIcon, tcaps: ['admin', 'ops_head', 'desk', 'accounts'] },
+];
 
 function Sidebar({ inboxCount, open, onClose }) {
   const { me, caps, logout } = useAuth();
+  const { caps: tcaps } = useTravel();
   const roleTags = ['admin', 'coo', 'finance', 'procurement'].filter((c) => caps[c]);
   return (
     <aside className={`fixed inset-y-0 left-0 z-40 w-[248px] bg-ink text-white flex flex-col transition-transform lg:translate-x-0 ${open ? 'translate-x-0' : '-translate-x-full'}`} data-testid="sidebar">
@@ -59,6 +74,13 @@ function Sidebar({ inboxCount, open, onClose }) {
             className={({ isActive }) => `flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold transition-colors ${isActive ? 'bg-brand text-white shadow-[0_8px_20px_-8px_rgba(192,67,101,.9)]' : 'text-white/65 hover:bg-white/[0.07] hover:text-white'}`}>
             <n.icon size={17} /><span className="flex-1">{n.label}</span>
             {n.badge && inboxCount > 0 && <span className="text-[10.5px] font-extrabold bg-white text-brand-deep rounded-full px-1.5 py-0.5 min-w-[20px] text-center" data-testid="nav-inbox-count">{inboxCount}</span>}
+          </NavLink>
+        ))}
+        <div className="section-title !text-white/35 px-3 pt-4 pb-1">Travel</div>
+        {TRAVEL_NAV.filter((n) => !n.tcaps || n.tcaps.some((c) => tcaps[c])).map((n) => (
+          <NavLink key={n.to} to={n.to} end={n.end} onClick={onClose} data-testid={`nav-${n.label.toLowerCase().replace(/[^a-z]+/g, '-')}`}
+            className={({ isActive }) => `flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold transition-colors ${isActive ? 'bg-sky text-white' : 'text-white/65 hover:bg-white/[0.07] hover:text-white'}`}>
+            <n.icon size={17} /><span className="flex-1">{n.label}</span>
           </NavLink>
         ))}
       </nav>
@@ -126,6 +148,11 @@ function Shell() {
           <Route path="/erp-guide" element={<ErpGuide />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/my-signature" element={<MySignature />} />
+          <Route path="/travel" element={<TravelDesk />} />
+          <Route path="/travel/requests" element={<TravelRequests />} />
+          <Route path="/travel/requests/:id" element={<TravelRequestDetail />} />
+          <Route path="/travel/accounts" element={<TravelAccounts />} />
+          <Route path="/travel/settings" element={<TravelSettings />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
@@ -151,5 +178,5 @@ export default function App() {
   const { user, me, loading, authError, retry } = useAuth();
   if (loading) return <div className="h-full flex items-center justify-center"><Spinner label="Signing you in…" /></div>;
   if (!user || !me) return EMBED ? <EmbedGate error={authError} onRetry={retry} /> : <Login />;
-  return <Shell />;
+  return <TravelProvider><Shell /></TravelProvider>;
 }

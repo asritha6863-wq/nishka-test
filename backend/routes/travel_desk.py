@@ -1,0 +1,705 @@
+"""pt.353 — Travel desk + Accounts: queue, options (3-option / single quote), selection (+ re-approval over the limit or policy),
+booking, documents (e-tickets, vouchers, vendor invoice → object storage), changes / cancellation, the bill to Accounts,
+Accounts clearance and the Excel export."""
+import io
+import logging
+import mimetypes
+import re
+import uuid
+from datetime import datetime, timezone, date
+from typing import Optional, List
+
+from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel
+
+from database import db
+from helpers import object_storage
+from routes.travel import (REQ, FILES, STATUSES, DESK_ACTIVE, CURRENCIES, CABINS, CABIN_RANK, _ctx, _get, _save, _public, _summary, _can, _active_lines,
+                           _now, _r2, _who, _hist, _parse_date, _d, ddmmyyyy, audit, next_number, to_aed, fx_rate_text, _allowed_cabin, _sla, _norm_cur, _file_pub)
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/travel", tags=["Travel desk"])
+
+FILE_KINDS = {"passport": "Passport copy", "visa": "Visa copy", "id": "ID copy", "attachment": "Attachment", "eticket": "E-ticket", "voucher": "Hotel voucher",
+              "vendor_invoice": "Vendor invoice", "other": "Other"}
+FILE_EXT = {"pdf", "jpg", "jpeg", "png", "webp", "heic"}
+FILE_MAX_MB = 10
+DESK_KINDS = ("eticket", "voucher", "vendor_invoice", "other")
+PII_KINDS = ("passport", "visa", "id")
+
+
+def _desk_only(caps: dict):
+    if not (caps["desk"] or caps["admin"]):
+        raise HTTPException(status_code=403, detail="Only the travel desk can do this")
+
+
+# ─────────────────────────────── queue ───────────────────────────────
+@router.get("/desk/queue")
+async def desk_queue(request: Request, country: Optional[str] = None, include_closed: int = 0):
+    actor, s, caps = await _ctx(request)
+    if not caps["view_all"]:
+        raise HTTPException(status_code=403, detail="Only the travel desk, Operations Head, Accounts or admins can see the queue")
+    filt = {"status": {"$in": list(DESK_ACTIVE) + (["bill_submitted", "paid", "cancelled"] if include_closed else [])}}
+    if country:
+        filt["requester_country"] = country
+    rows = []
+    async for r in db[REQ].find(filt, {"_id": 0, "history": 0}):
+        row = _summary(r, s)
+        row["passport_warnings"] = [f"{t['name']}: {t['passport_warning']}" for t in _active_lines(r) if t.get("passport_warning")]
+        row["unconfirmed"] = [t["name"] for t in _active_lines(r) if not t.get("confirmed")]
+        row["incomplete"] = [t["name"] for t in _active_lines(r) if t.get("missing")]
+        row["days_to_travel"] = (_d(r.get("depart_date")) - date.today()).days if _d(r.get("depart_date")) else None
+        rows.append(row)
+    rows.sort(key=lambda r: (0 if r.get("urgent") else 1, r.get("depart_date") or "9999", r.get("number") or ""))
+    counts = {k: sum(1 for r in rows if r["status"] == k) for k in DESK_ACTIVE}
+    pending_approval = await db[REQ].count_documents({"status": {"$in": ["pending_line_manager", "pending_operations_head", "pending_reapproval"]}})
+    return {"queue": rows, "counts": {**counts, "pending_approval": pending_approval, "sla_breached": sum(1 for r in rows if (r.get("sla") or {}).get("breached"))},
+            "sla_desk_hours": s["sla_desk_hours"], "option_mode": s["option_mode"]}
+
+
+# ─────────────────────────────── options ───────────────────────────────
+class FlightOptionIn(BaseModel):
+    option_id: Optional[str] = None
+    airline: str = ""
+    flight_numbers: Optional[str] = ""
+    depart_at: Optional[str] = ""
+    arrive_at: Optional[str] = ""
+    return_depart_at: Optional[str] = ""
+    return_arrive_at: Optional[str] = ""
+    cabin_class: Optional[str] = "economy"
+    fare_per_person: Optional[float] = 0
+    taxes: Optional[float] = 0
+    baggage: Optional[str] = ""
+    rules: Optional[str] = ""
+    total: Optional[float] = None
+    valid_until: Optional[str] = None
+    note: Optional[str] = ""
+    recommended: Optional[bool] = False
+
+
+class HotelOptionIn(BaseModel):
+    option_id: Optional[str] = None
+    name: str = ""
+    address: Optional[str] = ""
+    distance: Optional[str] = ""
+    room_type: Optional[str] = ""
+    rate_per_night: Optional[float] = 0
+    nights: Optional[int] = None
+    rooms: Optional[int] = None
+    taxes: Optional[float] = 0
+    total: Optional[float] = None
+    valid_until: Optional[str] = None
+    note: Optional[str] = ""
+    recommended: Optional[bool] = False
+
+
+class OptionsIn(BaseModel):
+    mode: Optional[str] = None
+    flight: List[FlightOptionIn] = []
+    hotel: List[HotelOptionIn] = []
+    message: Optional[str] = ""
+
+
+def _valid_until(v, s) -> str:
+    d = _parse_date(v)
+    if d:
+        return d
+    from datetime import timedelta
+    return (date.today() + timedelta(days=int(s.get("quote_validity_days") or 3))).isoformat()
+
+
+@router.put("/requests/{trip_id}/options")
+async def put_options(trip_id: str, body: OptionsIn, request: Request):
+    from routes import travel_notify as tn
+    actor, s, caps = await _ctx(request)
+    _desk_only(caps)
+    doc = await _get(trip_id, actor, caps, s)
+    if doc["status"] not in ("with_travel_desk", "options_sent", "option_selected"):
+        raise HTTPException(status_code=400, detail=f"Options can be sent while the request is with the travel desk (now: {STATUSES[doc['status']]})")
+    mode = body.mode if body.mode in ("three", "single") else (doc.get("option_mode") or s["option_mode"])
+    limit = 1 if mode == "single" else 3
+    n = len(_active_lines(doc))
+    if len(body.flight) > limit or len(body.hotel) > limit:
+        raise HTTPException(status_code=400, detail=f"{'Single-quote' if mode == 'single' else '3-option'} mode allows up to {limit} flight and {limit} hotel option(s)")
+    fl, ho = [], []
+    for o in body.flight:
+        if not o.airline.strip():
+            raise HTTPException(status_code=400, detail="Each flight option needs the airline")
+        fare, tax = _r2(o.fare_per_person), _r2(o.taxes)
+        total = _r2(o.total) if o.total not in (None, 0) else _r2(fare * n + tax)
+        fl.append({"option_id": o.option_id or str(uuid.uuid4())[:8], "airline": o.airline.strip()[:80], "flight_numbers": str(o.flight_numbers or "").strip()[:80], "depart_at": str(o.depart_at or "").strip()[:60],
+                   "arrive_at": str(o.arrive_at or "").strip()[:60], "return_depart_at": str(o.return_depart_at or "").strip()[:60], "return_arrive_at": str(o.return_arrive_at or "").strip()[:60],
+                   "cabin_class": o.cabin_class if o.cabin_class in CABINS else "economy", "fare_per_person": fare, "taxes": tax, "baggage": str(o.baggage or "").strip()[:120],
+                   "rules": str(o.rules or "").strip()[:400], "total": total, "valid_until": _valid_until(o.valid_until, s), "note": str(o.note or "").strip()[:300], "recommended": bool(o.recommended)})
+    hn = int((doc.get("hotel") or {}).get("nights") or 0)
+    for o in body.hotel:
+        if not o.name.strip():
+            raise HTTPException(status_code=400, detail="Each hotel option needs the hotel name")
+        nights = int(o.nights or hn or 1)
+        rooms = int(o.rooms or (1 if (doc.get("hotel") or {}).get("sharing_ok") else n) or 1)
+        rate, tax = _r2(o.rate_per_night), _r2(o.taxes)
+        total = _r2(o.total) if o.total not in (None, 0) else _r2(rate * nights * rooms + tax)
+        ho.append({"option_id": o.option_id or str(uuid.uuid4())[:8], "name": o.name.strip()[:120], "address": str(o.address or "").strip()[:240], "distance": str(o.distance or "").strip()[:120],
+                   "room_type": str(o.room_type or "").strip()[:60], "rate_per_night": rate, "nights": nights, "rooms": rooms, "taxes": tax, "total": total,
+                   "valid_until": _valid_until(o.valid_until, s), "note": str(o.note or "").strip()[:300], "recommended": bool(o.recommended)})
+    if not fl and not ho:
+        raise HTTPException(status_code=400, detail="Add at least one flight or hotel option")
+    doc["options"] = {"flight": fl, "hotel": ho, "sent_by": _who(actor), "sent_at": _now(), "message": str(body.message or "").strip()[:500]}
+    doc["option_mode"] = mode
+    if fl and (doc.get("flight") or {}).get("status") != "booked":
+        doc["flight"]["status"] = "options_sent"
+    if ho and (doc.get("hotel") or {}).get("status") != "booked":
+        doc["hotel"]["status"] = "options_sent"
+    doc["selection"] = None
+    doc["status"] = "options_sent"
+    doc["stage_since"] = _now()
+    doc["reminders"] = {k: v for k, v in (doc.get("reminders") or {}).items() if k.startswith("passport")}
+    doc["history"].append(_hist(actor, "options_sent", f"{len(fl)} flight · {len(ho)} hotel · {mode}"))
+    await _save(doc)
+    await audit(actor, "options_sent", doc, f"{len(fl)} flight · {len(ho)} hotel")
+    tn.kick(tn.on_status(doc, actor, s, "options_sent", body.message or ""))
+    return await _public(doc, actor, caps, s)
+
+
+class SelectIn(BaseModel):
+    flight_option_id: Optional[str] = None
+    hotel_option_id: Optional[str] = None
+    on_behalf: Optional[bool] = False
+    cheapest: Optional[bool] = False
+    comment: Optional[str] = ""
+
+
+def _policy_check(doc: dict, fo: Optional[dict], ho: Optional[dict], s: dict) -> list:
+    reasons = []
+    cur = doc.get("currency")
+    total = _r2((fo or {}).get("total")) + _r2((ho or {}).get("total"))
+    limit = float((s.get("reapproval_limits") or {}).get(cur) or 0)
+    if limit and total > limit:
+        reasons.append(f"total {cur} {total:,.2f} is above the {cur} {limit:,.2f} re-approval limit")
+    if doc.get("budget_estimate") and total > float(doc["budget_estimate"]) * 1.1:
+        reasons.append(f"total is more than 10% above the estimated budget ({cur} {float(doc['budget_estimate']):,.2f})")
+    allowed = _allowed_cabin(_active_lines(doc), s)
+    if fo and CABIN_RANK.get(fo.get("cabin_class"), 0) > CABIN_RANK.get(allowed, 0):
+        reasons.append(f"{CABINS.get(fo.get('cabin_class'))} class is above the {CABINS[allowed]} class allowed for the travelers' grade")
+    cap = float((s.get("hotel_cap_per_night") or {}).get(cur) or 0)
+    if ho and cap and _r2(ho.get("rate_per_night")) > cap:
+        reasons.append(f"hotel rate {cur} {_r2(ho.get('rate_per_night')):,.2f}/night is above the {cur} {cap:,.2f} cap")
+    return reasons
+
+
+@router.post("/requests/{trip_id}/select")
+async def select_option(trip_id: str, body: SelectIn, request: Request):
+    from routes import travel_notify as tn
+    actor, s, caps = await _ctx(request)
+    doc = await _get(trip_id, actor, caps, s)
+    c = _can(doc, actor, caps, s)
+    if not c["select"]:
+        raise HTTPException(status_code=403, detail="Options can be selected by the requester (or the travel desk on their behalf) once options are sent")
+    on_behalf = bool(body.on_behalf or body.cheapest) and (caps["desk"] or caps["admin"])
+    opts = doc.get("options") or {}
+    fls, hos = opts.get("flight") or [], opts.get("hotel") or []
+    if on_behalf and body.cheapest:
+        fo = min(fls, key=lambda o: o["total"]) if fls else None
+        ho = min(hos, key=lambda o: o["total"]) if hos else None
+    else:
+        fo = next((o for o in fls if o["option_id"] == body.flight_option_id), None) if body.flight_option_id else None
+        ho = next((o for o in hos if o["option_id"] == body.hotel_option_id), None) if body.hotel_option_id else None
+    if fls and not fo and (doc.get("flight") or {}).get("status") != "booked":
+        raise HTTPException(status_code=400, detail="Choose a flight option")
+    if hos and not ho and (doc.get("hotel") or {}).get("status") != "booked":
+        raise HTTPException(status_code=400, detail="Choose a hotel option")
+    today = date.today().isoformat()
+    for o in (fo, ho):
+        if o and o.get("valid_until") and o["valid_until"] < today:
+            raise HTTPException(status_code=400, detail=f"That quote expired on {ddmmyyyy(o['valid_until'])} — ask the desk for fresh options")
+    total = _r2((fo or {}).get("total")) + _r2((ho or {}).get("total"))
+    reasons = _policy_check(doc, fo, ho, s)
+    doc["selection"] = {"flight_option_id": (fo or {}).get("option_id"), "hotel_option_id": (ho or {}).get("option_id"), "total": total, "currency": doc.get("currency"),
+                        "total_aed": to_aed(total, doc.get("currency"), s), "by": _who(actor), "at": _now(), "on_behalf": on_behalf, "comment": str(body.comment or "").strip()[:300],
+                        "reapproval_reasons": reasons}
+    doc["status"] = "pending_reapproval" if reasons else "option_selected"
+    doc["stage_since"] = _now()
+    doc["history"].append(_hist(actor, "option_selected" + ("_on_behalf" if on_behalf else ""), f"{doc['currency']} {total:,.2f}" + (f" · re-approval: {'; '.join(reasons)}" if reasons else "")))
+    await _save(doc)
+    await audit(actor, "option_selected", doc, f"{doc['currency']} {total:,.2f}{' (on behalf)' if on_behalf else ''}")
+    if reasons:
+        tn.kick(tn.on_status(doc, actor, s, "reapproval_needed", "; ".join(reasons)))
+    else:
+        tn.kick(tn.on_status(doc, actor, s, "selected", body.comment or ""))
+    if on_behalf:
+        tn.kick(tn.on_status(doc, actor, s, "selected_on_behalf", body.comment or ""))
+    return await _public(doc, actor, caps, s)
+
+
+class NoteIn(BaseModel):
+    comment: Optional[str] = ""
+
+
+@router.post("/requests/{trip_id}/request-alternatives")
+async def request_alternatives(trip_id: str, body: NoteIn, request: Request):
+    from routes import travel_notify as tn
+    actor, s, caps = await _ctx(request)
+    doc = await _get(trip_id, actor, caps, s)
+    if not _can(doc, actor, caps, s)["request_alternatives"]:
+        raise HTTPException(status_code=403, detail="Only the requester can ask for alternatives")
+    if len((body.comment or "").strip()) < 3:
+        raise HTTPException(status_code=400, detail="Tell the desk what you need instead")
+    doc["status"] = "with_travel_desk"
+    doc["selection"] = None
+    doc["alternatives_requested"] = {"by": _who(actor), "at": _now(), "comment": body.comment.strip()[:500]}
+    doc["stage_since"] = _now()
+    doc["history"].append(_hist(actor, "alternatives_requested", body.comment))
+    await _save(doc)
+    await audit(actor, "alternatives_requested", doc, body.comment)
+    tn.kick(tn.on_status(doc, actor, s, "alternatives_requested", body.comment))
+    return await _public(doc, actor, caps, s)
+
+
+# ─────────────────────────────── booking ───────────────────────────────
+class TicketIn(BaseModel):
+    employee_id: str
+    ticket_no: Optional[str] = ""
+    cost: Optional[float] = 0
+
+
+class FlightBookIn(BaseModel):
+    pnr: Optional[str] = ""
+    airline: Optional[str] = ""
+    cost: Optional[float] = None
+    tickets: List[TicketIn] = []
+
+
+class HotelBookIn(BaseModel):
+    confirmation_no: Optional[str] = ""
+    name: Optional[str] = ""
+    cost: Optional[float] = None
+
+
+class BookIn(BaseModel):
+    flight: Optional[FlightBookIn] = None
+    hotel: Optional[HotelBookIn] = None
+    other_cost: Optional[float] = None
+    other_note: Optional[str] = ""
+    note: Optional[str] = ""
+
+
+@router.post("/requests/{trip_id}/book")
+async def book(trip_id: str, body: BookIn, request: Request):
+    from routes import travel_notify as tn
+    actor, s, caps = await _ctx(request)
+    _desk_only(caps)
+    doc = await _get(trip_id, actor, caps, s)
+    if doc["status"] not in ("option_selected", "booked", "with_travel_desk", "options_sent"):
+        raise HTTPException(status_code=400, detail=f"Booking is recorded after an option is selected (now: {STATUSES[doc['status']]})")
+    if doc["status"] == "pending_reapproval":
+        raise HTTPException(status_code=400, detail="Wait for the Operations Head to re-approve the selection")
+    incomplete = [t["name"] for t in _active_lines(doc) if t.get("missing")]
+    if incomplete and body.flight:
+        raise HTTPException(status_code=400, detail=f"Passport details incomplete for {', '.join(incomplete)} — complete them (or ask the traveler to confirm) before ticketing")
+    bk = doc.get("booking") or {"by": _who(actor), "at": _now()}
+    sel = doc.get("selection") or {}
+    fo = next((o for o in (doc.get("options") or {}).get("flight", []) if o.get("option_id") == sel.get("flight_option_id")), None) or {}
+    ho = next((o for o in (doc.get("options") or {}).get("hotel", []) if o.get("option_id") == sel.get("hotel_option_id")), None) or {}
+    if body.flight is not None:
+        f = body.flight
+        if not (f.pnr or "").strip():
+            raise HTTPException(status_code=400, detail="PNR is required for the flight booking")
+        ids = {t["employee_id"] for t in _active_lines(doc)}
+        per = {t.employee_id: t for t in f.tickets if t.employee_id in ids}
+        for t in _active_lines(doc):
+            tk = per.get(t["employee_id"])
+            t["ticket"] = {"pnr": f.pnr.strip().upper()[:20], "ticket_no": str((tk.ticket_no if tk else "") or "").strip()[:40], "cost": _r2(tk.cost) if tk and tk.cost else None}
+        cost = _r2(f.cost) if f.cost is not None else (_r2(sum(_r2(t.cost) for t in f.tickets)) or _r2(fo.get("total")))
+        bk["flight"] = {"pnr": f.pnr.strip().upper()[:20], "airline": (f.airline or fo.get("airline") or "").strip()[:80], "cost": cost, "at": _now(), "by": _who(actor)}
+        doc["flight"]["status"] = "booked"
+    if body.hotel is not None:
+        h = body.hotel
+        if not (h.confirmation_no or "").strip():
+            raise HTTPException(status_code=400, detail="Hotel confirmation number is required")
+        bk["hotel"] = {"confirmation_no": h.confirmation_no.strip()[:40], "name": (h.name or ho.get("name") or "").strip()[:120], "cost": _r2(h.cost) if h.cost is not None else _r2(ho.get("total")), "at": _now(), "by": _who(actor)}
+        doc["hotel"]["status"] = "booked"
+    if body.other_cost is not None:
+        bk["other"] = {"cost": _r2(body.other_cost), "note": str(body.other_note or "").strip()[:200]}
+    bk["actual_total"] = _r2(_r2((bk.get("flight") or {}).get("cost")) + _r2((bk.get("hotel") or {}).get("cost")) + _r2((bk.get("other") or {}).get("cost")))
+    bk["actual_total_aed"] = to_aed(bk["actual_total"], doc.get("currency"), s)
+    bk["note"] = str(body.note or "").strip()[:500]
+    doc["booking"] = bk
+    parts_done = all((doc.get(p) or {}).get("status") in ("booked", "not_required") for p in ("flight", "hotel"))
+    was = doc["status"]
+    if parts_done:
+        doc["status"] = "booked"
+        doc["stage_since"] = _now()
+    doc["history"].append(_hist(actor, "booked", " · ".join(x for x in [f"flight PNR {bk['flight']['pnr']}" if body.flight else "", f"hotel {bk['hotel']['confirmation_no']}" if body.hotel else ""] if x)))
+    await _save(doc)
+    await audit(actor, "booked", doc, f"{doc['currency']} {bk['actual_total']:,.2f}")
+    if parts_done and was != "booked":
+        tn.kick(tn.on_status(doc, actor, s, "booked", body.note or ""))
+    return await _public(doc, actor, caps, s)
+
+
+@router.get("/requests/{trip_id}/itinerary")
+async def itinerary(trip_id: str, request: Request):
+    from routes.travel import itinerary_text
+    actor, s, caps = await _ctx(request)
+    doc = await _get(trip_id, actor, caps, s)
+    return Response(content=itinerary_text(doc, s), media_type="text/plain; charset=utf-8")
+
+
+# ─────────────────────────────── changes / cancellation ───────────────────────────────
+class ChangeIn(BaseModel):
+    type: str = "other"
+    note: str = ""
+    penalty: Optional[float] = 0
+    refund: Optional[float] = 0
+    employee_id: Optional[str] = None
+
+
+CHANGE_TYPES = {"date_change": "Date change", "name_correction": "Name correction", "cancellation": "Cancellation", "other": "Other"}
+
+
+@router.post("/requests/{trip_id}/changes")
+async def add_change(trip_id: str, body: ChangeIn, request: Request):
+    from routes import travel_notify as tn
+    actor, s, caps = await _ctx(request)
+    doc = await _get(trip_id, actor, caps, s)
+    c = _can(doc, actor, caps, s)
+    desk = caps["desk"] or caps["admin"]
+    if not (c["changes"] or c["raise_change"] or (desk and c["cancel"])):
+        raise HTTPException(status_code=403, detail="Changes are recorded by the travel desk (travelers can raise one after booking)")
+    if body.type not in CHANGE_TYPES:
+        raise HTTPException(status_code=400, detail="Unknown change type")
+    if len((body.note or "").strip()) < 3:
+        raise HTTPException(status_code=400, detail="Describe the change")
+    ch = {"change_id": str(uuid.uuid4())[:8], "type": body.type, "label": CHANGE_TYPES[body.type], "note": body.note.strip()[:500], "by": _who(actor), "at": _now(),
+          "penalty": _r2(body.penalty) if desk else 0.0, "refund": _r2(body.refund) if desk else 0.0, "currency": doc.get("currency"), "employee_id": body.employee_id,
+          "status": "recorded" if desk else "requested"}
+    doc.setdefault("changes", []).append(ch)
+    if body.type == "cancellation" and desk and doc["status"] in DESK_ACTIVE:
+        doc["status"] = "cancelled"
+        doc["cancelled"] = {"by": _who(actor), "at": _now(), "reason": ch["note"], "penalty": ch["penalty"], "refund": ch["refund"]}
+        doc["stage_since"] = _now()
+        doc["history"].append(_hist(actor, "cancelled", ch["note"]))
+        await _save(doc)
+        await audit(actor, "cancelled", doc, ch["note"])
+        tn.kick(tn.on_status(doc, actor, s, "cancelled", ch["note"]))
+        return await _public(doc, actor, caps, s)
+    doc["history"].append(_hist(actor, "change_" + ("recorded" if desk else "requested"), f"{ch['label']} · {ch['note']}"))
+    await _save(doc)
+    await audit(actor, "change", doc, f"{ch['label']} · {ch['note']}")
+    tn.kick(tn.on_status(doc, actor, s, "change", f"{ch['label']}: {ch['note']}"))
+    return await _public(doc, actor, caps, s)
+
+
+# ─────────────────────────────── files ───────────────────────────────
+async def _store(path_prefix: str, file: UploadFile) -> tuple:
+    ext = (file.filename or "").rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else ""
+    if ext not in FILE_EXT:
+        raise HTTPException(status_code=400, detail="Allowed: PDF, JPG, PNG, WEBP or HEIC")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(data) > FILE_MAX_MB * 1024 * 1024:
+        raise HTTPException(status_code=413, detail=f"File is larger than {FILE_MAX_MB} MB")
+    file_id = str(uuid.uuid4())
+    ctype = file.content_type or mimetypes.guess_type(file.filename or "")[0] or "application/octet-stream"
+    path = f"{object_storage.APP_NAME}/travel/{path_prefix}/{file_id}.{ext}"
+    stored = await run_in_threadpool(object_storage.put_object, path, data, ctype)
+    if not stored:
+        raise HTTPException(status_code=503, detail="File storage is unavailable right now — please try again shortly")
+    return {"file_id": file_id, "name": (file.filename or f"file.{ext}")[:140], "size": len(data), "content_type": ctype, "storage_path": stored.get("path") or path, "at": _now(), "deleted": False}, data
+
+
+@router.post("/profile/files")
+async def upload_profile_file(request: Request, file: UploadFile = File(...), kind: str = "passport", employee_id: Optional[str] = None):
+    """Passport / visa / ID copy on the traveler profile (self, or the desk / admin for someone)."""
+    from routes.travel import PROFILES, _load_profile, _save_profile
+    actor, s, caps = await _ctx(request)
+    eid = str(employee_id or actor["employee_id"])
+    if eid != str(actor["employee_id"]) and not caps["pii"]:
+        raise HTTPException(status_code=403, detail="Only the traveler, the travel desk or admins can attach identity documents")
+    if kind not in PII_KINDS:
+        raise HTTPException(status_code=400, detail="kind must be passport, visa or id")
+    doc, _ = await _store(f"profiles/{eid}", file)
+    doc.update({"trip_id": None, "employee_id": eid, "kind": kind, "uploaded_by": _who(actor)})
+    await db[FILES].insert_one(doc)
+    enc, _src = await _load_profile(eid)
+    enc[f"{kind}_file_id"] = doc["file_id"]
+    await _save_profile(eid, enc, actor)
+    return _file_pub({k: v for k, v in doc.items() if k != "_id"})
+
+
+@router.post("/requests/{trip_id}/files")
+async def upload_trip_file(trip_id: str, request: Request, file: UploadFile = File(...), kind: str = "attachment", employee_id: Optional[str] = None, note: Optional[str] = None):
+    """Trip documents: requester attachments (invitation, agenda…); desk e-tickets (per traveler), hotel voucher (shared), vendor invoice."""
+    from routes import travel_notify as tn
+    actor, s, caps = await _ctx(request)
+    doc = await _get(trip_id, actor, caps, s)
+    c = _can(doc, actor, caps, s)
+    if kind not in FILE_KINDS:
+        raise HTTPException(status_code=400, detail="Unknown document kind")
+    desk = caps["desk"] or caps["admin"]
+    if kind in DESK_KINDS and not (desk and c["upload_docs"]):
+        raise HTTPException(status_code=403, detail="Only the travel desk uploads tickets, vouchers and vendor invoices")
+    if kind == "attachment" and not c["attach"]:
+        raise HTTPException(status_code=403, detail="Only the requester or the travel desk can attach files here")
+    if kind in PII_KINDS and not (caps["pii"] or employee_id == str(actor["employee_id"])):
+        raise HTTPException(status_code=403, detail="Only the traveler or the travel desk can attach identity copies")
+    if kind in ("eticket",) + PII_KINDS and not employee_id:
+        raise HTTPException(status_code=400, detail="Pick the traveler this document belongs to")
+    if employee_id and employee_id not in {t["employee_id"] for t in _active_lines(doc)}:
+        raise HTTPException(status_code=400, detail="That person is not a traveler on this trip")
+    fdoc, _ = await _store(f"trips/{doc['trip_id']}", file)
+    fdoc.update({"trip_id": doc["trip_id"], "employee_id": employee_id, "kind": kind, "label": FILE_KINDS[kind], "uploaded_by": _who(actor), "note": str(note or "").strip()[:200]})
+    await db[FILES].insert_one(fdoc)
+    if kind == "vendor_invoice" and doc.get("bill"):
+        doc["bill"]["vendor_invoice_file_id"] = fdoc["file_id"]
+    doc["history"].append(_hist(actor, "file_added", f"{FILE_KINDS[kind]} · {fdoc['name']}" + (f" · {employee_id}" if employee_id else "")))
+    await _save(doc)
+    await audit(actor, "file_added", doc, f"{FILE_KINDS[kind]} · {fdoc['name']}")
+    if kind == "eticket":
+        tn.kick(tn.on_documents(doc, kind, [employee_id], actor, s, fdoc["name"]))
+    elif kind == "voucher":
+        tn.kick(tn.on_documents(doc, kind, [t["employee_id"] for t in _active_lines(doc)], actor, s, fdoc["name"]))
+    return await _public(doc, actor, caps, s)
+
+
+@router.get("/files/{file_id}")
+async def get_file(file_id: str, request: Request, download: int = 0):
+    actor, s, caps = await _ctx(request)
+    f = await db[FILES].find_one({"file_id": file_id, "deleted": {"$ne": True}}, {"_id": 0})
+    if not f:
+        raise HTTPException(status_code=404, detail="File not found")
+    eid = str(actor["employee_id"])
+    if f.get("trip_id"):
+        doc = await _get(f["trip_id"], actor, caps, s)
+        if f.get("kind") in PII_KINDS and not (caps["pii"] or f.get("employee_id") == eid):
+            raise HTTPException(status_code=403, detail="Identity documents are visible to the traveler and the travel desk only")
+        if f.get("kind") == "eticket" and not (caps["view_all"] or f.get("employee_id") == eid or doc["requested_by"]["employee_id"] == eid):
+            raise HTTPException(status_code=403, detail="This e-ticket belongs to another traveler")
+        if f.get("kind") == "vendor_invoice" and not (caps["view_all"] or doc["requested_by"]["employee_id"] == eid):
+            raise HTTPException(status_code=403, detail="Vendor invoices are visible to the travel desk and Accounts")
+    elif not (caps["pii"] or f.get("employee_id") == eid):
+        raise HTTPException(status_code=403, detail="Identity documents are visible to the traveler and the travel desk only")
+    res = await run_in_threadpool(object_storage.get_object, f["storage_path"])
+    if not res:
+        raise HTTPException(status_code=404, detail="File is not available in storage")
+    content, ctype = res
+    safe = re.sub(r"[^A-Za-z0-9._ -]", "_", f.get("name") or "file")
+    return Response(content=content, media_type=f.get("content_type") or ctype, headers={"Content-Disposition": f'{"attachment" if download else "inline"}; filename="{safe}"', "Cache-Control": "private, max-age=600"})
+
+
+@router.delete("/files/{file_id}")
+async def delete_file(file_id: str, request: Request):
+    actor, s, caps = await _ctx(request)
+    f = await db[FILES].find_one({"file_id": file_id, "deleted": {"$ne": True}}, {"_id": 0})
+    if not f:
+        raise HTTPException(status_code=404, detail="File not found")
+    eid = str(actor["employee_id"])
+    if not (caps["desk"] or caps["admin"] or (f.get("uploaded_by") or {}).get("employee_id") == eid):
+        raise HTTPException(status_code=403, detail="Only the uploader or the travel desk can remove a file")
+    await db[FILES].update_one({"file_id": file_id}, {"$set": {"deleted": True, "deleted_at": _now(), "deleted_by": _who(actor)}})
+    if f.get("trip_id"):
+        await db[REQ].update_one({"trip_id": f["trip_id"]}, {"$push": {"history": _hist(actor, "file_removed", f.get("name") or "")}})
+    return {"ok": True}
+
+
+# ─────────────────────────────── bill → Accounts ───────────────────────────────
+class SplitIn(BaseModel):
+    employee_id: str
+    amount: float
+
+
+class BillIn(BaseModel):
+    vendor_name: str = ""
+    vendor_invoice_no: Optional[str] = ""
+    invoice_date: Optional[str] = None
+    currency: Optional[str] = None
+    flight_cost: Optional[float] = None
+    hotel_cost: Optional[float] = None
+    other_cost: Optional[float] = None
+    other_note: Optional[str] = ""
+    tax_type: Optional[str] = "none"
+    tax_amount: Optional[float] = 0
+    split: Optional[List[SplitIn]] = None
+    note: Optional[str] = ""
+
+
+@router.post("/requests/{trip_id}/bill")
+async def submit_bill(trip_id: str, body: BillIn, request: Request):
+    from routes import travel_notify as tn
+    actor, s, caps = await _ctx(request)
+    _desk_only(caps)
+    doc = await _get(trip_id, actor, caps, s)
+    if not _can(doc, actor, caps, s)["submit_bill"]:
+        raise HTTPException(status_code=400, detail=f"The bill is submitted after booking (now: {STATUSES[doc['status']]})")
+    if not body.vendor_name.strip():
+        raise HTTPException(status_code=400, detail="Vendor / agency name is required")
+    bk = doc.get("booking") or {}
+    cur = _norm_cur(body.currency or doc.get("currency"))
+    flight = _r2(body.flight_cost) if body.flight_cost is not None else _r2((bk.get("flight") or {}).get("cost"))
+    hotel = _r2(body.hotel_cost) if body.hotel_cost is not None else _r2((bk.get("hotel") or {}).get("cost"))
+    other = _r2(body.other_cost) if body.other_cost is not None else _r2((bk.get("other") or {}).get("cost"))
+    penalties = _r2(sum(_r2(c.get("penalty")) - _r2(c.get("refund")) for c in doc.get("changes") or []))
+    tax_type = body.tax_type if body.tax_type in ("VAT", "GST", "none") else "none"
+    tax = _r2(body.tax_amount) if tax_type != "none" else 0.0
+    total = _r2(flight + hotel + other + penalties + tax)
+    if total <= 0:
+        raise HTTPException(status_code=400, detail="The bill total must be above zero")
+    lines = _active_lines(doc)
+    if body.split:
+        ids = {t["employee_id"] for t in lines}
+        split = [{"employee_id": x.employee_id, "name": next((t["name"] for t in lines if t["employee_id"] == x.employee_id), x.employee_id), "amount": _r2(x.amount)} for x in body.split if x.employee_id in ids]
+        if abs(sum(x["amount"] for x in split) - total) > 0.05:
+            raise HTTPException(status_code=400, detail=f"The cost split ({sum(x['amount'] for x in split):,.2f}) must add up to the total ({total:,.2f})")
+    else:
+        n = max(1, len(lines))
+        each = round(total / n, 2)
+        split = [{"employee_id": t["employee_id"], "name": t["name"], "department": t.get("department"), "amount": each} for t in lines]
+        if split:
+            split[-1]["amount"] = _r2(total - each * (n - 1))
+    prev = doc.get("bill") or {}
+    bill = {"bill_no": prev.get("bill_no") or await next_number("TB"), "vendor_name": body.vendor_name.strip()[:120], "vendor_invoice_no": str(body.vendor_invoice_no or "").strip()[:60],
+            "invoice_date": _parse_date(body.invoice_date), "currency": cur, "flight_cost": flight, "hotel_cost": hotel, "other_cost": other, "other_note": str(body.other_note or "").strip()[:200],
+            "penalties": penalties, "tax_type": tax_type, "tax_amount": tax, "total": total, "fx_rate_text": fx_rate_text(cur, s), "fx_per_aed": 1.0 if cur == "AED" else float((s.get("fx_per_aed") or {}).get(cur) or 0),
+            "total_aed": to_aed(total, cur, s), "split": split, "note": str(body.note or "").strip()[:500], "submitted_by": _who(actor), "submitted_at": _now(), "status": "submitted",
+            "vendor_invoice_file_id": prev.get("vendor_invoice_file_id") or next((f["file_id"] for f in await db[FILES].find({"trip_id": doc["trip_id"], "kind": "vendor_invoice", "deleted": {"$ne": True}}, {"_id": 0, "file_id": 1}).sort("at", -1).to_list(1)), None),
+            "booked_total": _r2(bk.get("actual_total")), "variance": _r2(total - _r2(bk.get("actual_total")) - tax - penalties), "resubmitted": bool(prev), "accounts": None,
+            "advance_total": _r2(doc.get("advance_total")), "per_diem_total": _r2(doc.get("per_diem_total"))}
+    doc["bill"] = bill
+    doc["status"] = "bill_submitted"
+    doc["stage_since"] = _now()
+    doc["history"].append(_hist(actor, "bill_submitted", f"{bill['bill_no']} · {cur} {total:,.2f} · {bill['vendor_name']}"))
+    await _save(doc)
+    await audit(actor, "bill_submitted", doc, f"{bill['bill_no']} · {cur} {total:,.2f}")
+    tn.kick(tn.on_status(doc, actor, s, "bill_submitted", body.note or ""))
+    return await _public(doc, actor, caps, s)
+
+
+class BillDecideIn(BaseModel):
+    action: str
+    comment: Optional[str] = ""
+    payment_ref: Optional[str] = ""
+    paid_on: Optional[str] = None
+
+
+@router.post("/requests/{trip_id}/bill/decide")
+async def decide_bill(trip_id: str, body: BillDecideIn, request: Request):
+    from routes import travel_notify as tn
+    actor, s, caps = await _ctx(request)
+    doc = await _get(trip_id, actor, caps, s)
+    if not _can(doc, actor, caps, s)["accounts_decide"]:
+        raise HTTPException(status_code=403, detail="Only Accounts can clear or return a submitted bill")
+    if body.action not in ("paid", "return"):
+        raise HTTPException(status_code=400, detail="action must be 'paid' or 'return'")
+    bill = doc["bill"]
+    rec = {"by": _who(actor), "at": _now(), "action": body.action, "comment": str(body.comment or "").strip()[:500]}
+    if body.action == "paid":
+        if not (body.payment_ref or "").strip():
+            raise HTTPException(status_code=400, detail="Payment reference is required")
+        bill.update({"status": "paid", "accounts": {**rec, "payment_ref": body.payment_ref.strip()[:80], "paid_on": _parse_date(body.paid_on) or date.today().isoformat()}})
+        doc["status"] = "paid"
+        doc["paid_at"] = _now()
+        doc["history"].append(_hist(actor, "bill_paid", f"{bill['bill_no']} · ref {body.payment_ref}"))
+        ev = "bill_paid"
+    else:
+        if len(rec["comment"]) < 3:
+            raise HTTPException(status_code=400, detail="Tell the travel desk what to correct")
+        bill.update({"status": "returned", "accounts": rec})
+        doc["status"] = "cancelled" if doc.get("cancelled") else "booked"
+        doc["history"].append(_hist(actor, "bill_returned", rec["comment"]))
+        ev = "bill_returned"
+    doc["stage_since"] = _now()
+    await _save(doc)
+    await audit(actor, ev, doc, rec["comment"] or body.payment_ref or "")
+    tn.kick(tn.on_status(doc, actor, s, ev, rec["comment"]))
+    return await _public(doc, actor, caps, s)
+
+
+@router.get("/accounts/queue")
+async def accounts_queue(request: Request, status: str = "all", limit: int = 300):
+    actor, s, caps = await _ctx(request)
+    if not (caps["accounts"] or caps["admin"] or caps["desk"] or caps["ops_head"]):
+        raise HTTPException(status_code=403, detail="Only Accounts, the travel desk or admins can see travel bills")
+    filt = {"bill": {"$ne": None}}
+    if status == "unpaid":
+        filt["status"] = "bill_submitted"
+    elif status == "paid":
+        filt["status"] = "paid"
+    elif status == "returned":
+        filt["bill.status"] = "returned"
+    rows = []
+    async for r in db[REQ].find(filt, {"_id": 0, "history": 0}).sort("bill.submitted_at", -1).limit(max(1, min(limit, 1000))):
+        b = r["bill"]
+        rows.append({**_summary(r, s), "bill": {k: b.get(k) for k in ("bill_no", "vendor_name", "vendor_invoice_no", "invoice_date", "currency", "total", "total_aed", "status", "submitted_at", "submitted_by", "accounts", "variance", "tax_type", "tax_amount")},
+                     "age_days": round((datetime.now(timezone.utc) - datetime.fromisoformat(b["submitted_at"])).total_seconds() / 86400, 1) if r["status"] == "bill_submitted" else None,
+                     "approvals": [a for a in r.get("approvals") or [] if a.get("action") == "approve"]})
+    totals = {}
+    for r in rows:
+        if r["status"] == "bill_submitted":
+            totals[r["bill"]["currency"]] = _r2(totals.get(r["bill"]["currency"], 0) + _r2(r["bill"]["total"]))
+    return {"bills": rows, "unpaid_count": sum(1 for r in rows if r["status"] == "bill_submitted"), "unpaid_totals": totals,
+            "unpaid_total_aed": _r2(sum(_r2(r["bill"]["total_aed"]) for r in rows if r["status"] == "bill_submitted")), "fx_text": {c: fx_rate_text(c, s) for c in CURRENCIES}}
+
+
+@router.get("/accounts/export.xlsx")
+async def export_bills(request: Request, status: str = "all"):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    actor, s, caps = await _ctx(request)
+    if not (caps["accounts"] or caps["admin"] or caps["desk"] or caps["ops_head"]):
+        raise HTTPException(status_code=403, detail="Only Accounts, the travel desk or admins can export travel bills")
+    data = await accounts_queue(request, status=status, limit=1000)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Travel bills"
+    cols = ["Bill no", "Trip", "Status", "Travelers", "Employee IDs", "Departments", "Route", "Depart", "Return", "Reason", "Cost center", "Project", "Line manager approval", "Operations Head approval",
+            "Flight", "Hotel", "Other", "Penalties", "Tax type", "Tax", "Total", "Currency", "FX", "Total (AED)", "Vendor", "Vendor invoice no", "Invoice date", "Submitted by", "Submitted on", "Payment ref", "Paid on", "Accounts comment"]
+    ws.append(cols)
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="1D4ED8")
+        c.alignment = Alignment(vertical="center")
+    for r in data["bills"]:
+        full = await db[REQ].find_one({"trip_id": r["trip_id"]}, {"_id": 0, "travelers": 1, "approvals": 1, "bill": 1, "cost_center": 1, "project": 1, "reason_label": 1, "reason": 1})
+        b = full.get("bill") or {}
+        lines = [t for t in full.get("travelers") or [] if t.get("status") != "removed"]
+        lm = [a for a in full.get("approvals") or [] if a.get("stage") == "line_manager" and a.get("action") == "approve"]
+        ops = [a for a in full.get("approvals") or [] if a.get("stage") in ("operations_head", "reapproval") and a.get("action") == "approve"]
+        acc = b.get("accounts") or {}
+        ws.append([b.get("bill_no"), r["number"], STATUSES.get(r["status"], r["status"]), ", ".join(t["name"] for t in lines), ", ".join(t["employee_id"] for t in lines), ", ".join(sorted({t.get("department") or "" for t in lines} - {""})),
+                   f"{r['from_city']} → {r['to_city']}", ddmmyyyy(r.get("depart_date")), ddmmyyyy(r.get("return_date")), f"{full.get('reason_label') or ''} — {full.get('reason') or ''}", full.get("cost_center") or "", full.get("project") or "",
+                   "; ".join(f"{a['by']['name']} {ddmmyyyy(a['at'])}" for a in lm) or "—", "; ".join(f"{a['by']['name']} {ddmmyyyy(a['at'])}" for a in ops) or "—",
+                   b.get("flight_cost"), b.get("hotel_cost"), b.get("other_cost"), b.get("penalties"), b.get("tax_type"), b.get("tax_amount"), b.get("total"), b.get("currency"), b.get("fx_rate_text"), b.get("total_aed"),
+                   b.get("vendor_name"), b.get("vendor_invoice_no"), ddmmyyyy(b.get("invoice_date")), (b.get("submitted_by") or {}).get("name"), ddmmyyyy(b.get("submitted_at")), acc.get("payment_ref") or "", ddmmyyyy(acc.get("paid_on")), acc.get("comment") or ""])
+    for i, w in enumerate([14, 14, 18, 30, 16, 22, 26, 12, 12, 40, 14, 16, 28, 28, 12, 12, 10, 10, 8, 10, 14, 8, 18, 14, 22, 16, 12, 20, 12, 16, 12, 30], start=1):
+        ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = w
+    for row in ws.iter_rows(min_row=2):
+        for idx in (15, 16, 17, 18, 20, 21, 24):
+            row[idx - 1].number_format = "#,##0.00"
+    ws.freeze_panes = "C2"
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    fname = f"Travel_Bills_{status}_{datetime.now(timezone.utc).strftime('%Y-%m-%d')}.xlsx"
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+@router.post("/reminders/run")
+async def reminders_run(request: Request, dry_run: int = 0):
+    from routes.travel_notify import run_travel_reminders
+    actor, s, caps = await _ctx(request)
+    if not caps["manage"]:
+        raise HTTPException(status_code=403, detail="Only the travel desk, Operations Head or admins can run the reminders")
+    return await run_travel_reminders(force=True, dry_run=bool(dry_run))
+
+
+@router.get("/notify-log")
+async def notify_log(request: Request, trip_id: Optional[str] = None, limit: int = 100):
+    from routes.travel_notify import NOTIFY_LOG
+    actor, s, caps = await _ctx(request)
+    if not caps["view_all"]:
+        raise HTTPException(status_code=403, detail="Only the travel desk, Operations Head, Accounts or admins can read the notification log")
+    filt = {"trip_id": trip_id} if trip_id else {}
+    return {"log": await db[NOTIFY_LOG].find(filt, {"_id": 0}).sort("at", -1).to_list(max(1, min(limit, 500)))}

@@ -208,6 +208,9 @@ app.include_router(stock_turn_trailing_digest.router)
 from routes import assets  # pt.308 — IT asset register (hand-over, receipt confirmation, import/export)
 app.include_router(assets.router)
 app.include_router(procurement_alerts.links_router)  # pt.280 — short links for WhatsApp deep links
+from routes import travel, travel_desk  # pt.353 — Travel requests (approvals · travel desk · bill to Accounts)
+app.include_router(travel.router)
+app.include_router(travel_desk.router)
 from routes import region_check  # pt.282 — backend ⇄ MongoDB region diagnostics
 app.include_router(region_check.router)
 

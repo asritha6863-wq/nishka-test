@@ -1,0 +1,308 @@
+"""pt.353 — Travel notifications (WhatsApp + e-mail + in-app) and the hourly reminder pass
+(approver SLA, travel-desk SLA, quote expiry, passport expiry for upcoming trips, trip close-out)."""
+import asyncio
+import logging
+import uuid
+from datetime import datetime, timezone, timedelta, date
+from typing import Optional
+
+from database import db
+from helpers.notifications import create_bulk_notifications
+from routes.procurement_alerts import _contacts, _base_url, kick  # noqa: F401 — shared contact lookup / fire-and-forget
+from routes.travel import (REQ, SETTINGS_COLL, STATUSES, LIVE, APPROVAL_STAGES, CURRENCY_LABEL, _active_lines, _now as _iso_now, _sla, ddmmyyyy, _d,
+                           _r2, _hist, audit, get_settings, _dec_profile, _passport_warning)
+
+logger = logging.getLogger(__name__)
+NOTIFY_LOG = "travel_notify_log"
+UAE = timedelta(hours=4)
+SYSTEM = {"employee_id": "system", "name": "Nishka One"}
+
+
+def app_link(trip_id: str) -> str:
+    return f"{_base_url()}/travel/{trip_id}"
+
+
+def portal_link(trip_id: str) -> str:
+    return f"{_base_url()}/api/portal?page=travel&route=/travel/requests/{trip_id}"
+
+
+def _money(v, cur: str) -> str:
+    return f"{cur} {float(v or 0):,.2f}"
+
+
+def _route(doc: dict) -> str:
+    r = f"{doc.get('from_city')} → {doc.get('to_city')}"
+    d = ddmmyyyy(doc.get("depart_date"))
+    if doc.get("return_date"):
+        d += f" – {ddmmyyyy(doc.get('return_date'))}"
+    return f"{r} · {d}"
+
+
+def _rows(doc: dict) -> list:
+    rows = [("Trip", doc.get("number", "")), ("Route", _route(doc)), ("Travelers", ", ".join(t["name"] for t in _active_lines(doc)) or "—"),
+            ("Reason", f"{doc.get('reason_label') or ''} — {doc.get('reason') or ''}"[:160]), ("Requested by", (doc.get("requested_by") or {}).get("name", ""))]
+    if doc.get("cost_center"):
+        rows.append(("Cost center", doc["cost_center"]))
+    if (doc.get("selection") or {}).get("total"):
+        rows.append(("Selected total", _money(doc["selection"]["total"], doc.get("currency"))))
+    if (doc.get("bill") or {}).get("total"):
+        rows.append(("Bill", f"{doc['bill'].get('bill_no')} · {_money(doc['bill']['total'], doc['bill'].get('currency'))}"))
+    rows.append(("Status", STATUSES.get(doc.get("status"), doc.get("status"))))
+    return rows
+
+
+def _html(title: str, lead: str, rows: list, cta_label: str, cta_url: str, tone: str = "#1D4ED8") -> str:
+    trs = "".join(f"<tr><td style='padding:6px 10px;color:#6B7280;font-size:13px;white-space:nowrap'>{k}</td><td style='padding:6px 10px;font-size:13px;font-weight:600;color:#111827'>{v}</td></tr>" for k, v in rows)
+    return f"""<html><body style="margin:0;background:#F6F7F9;font-family:Segoe UI,Arial,sans-serif;color:#111827">
+  <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #E5E7EB">
+    <div style="background:{tone};color:#fff;padding:14px 20px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700">Nishka One · Travel</div>
+    <div style="padding:20px">
+      <h2 style="margin:0 0 6px;font-size:18px">{title}</h2>
+      <p style="margin:0 0 14px;font-size:14px;color:#374151">{lead}</p>
+      <table style="border-collapse:collapse;width:100%;background:#F9FAFB;border-radius:10px">{trs}</table>
+      <p style="margin:18px 0 0"><a href="{cta_url}" style="display:inline-block;background:{tone};color:#fff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:999px;font-size:14px">{cta_label}</a></p>
+      <p style="margin:14px 0 0;font-size:11px;color:#9CA3AF">Automated notification from Nishka One — please do not reply.</p>
+    </div></div></body></html>"""
+
+
+async def people(ids: list) -> list:
+    ids = [str(x) for x in ids or [] if str(x)]
+    return await _contacts({"employee_id": {"$in": ids}}) if ids else []
+
+
+async def dispatch(*, kind: str, doc: dict, people_rows: list, head: str, lead: str, link: str, s: dict, notif_type: str,
+                   exclude_id: Optional[str] = None, inapp_only: bool = False, cta: str = "Open request", tone: str = "#1D4ED8") -> list:
+    from routes.whatsapp_service import send_whatsapp_text
+    from routes.email_service import send_email
+    use_wa = s.get("notify_whatsapp", True) and not inapp_only
+    use_em = s.get("notify_email", True) and not inapp_only
+    wa_text = f"{head} · {_route(doc)} | {lead} | Open: {link}"
+    subject = f"[Nishka One] {head}"
+    html = _html(head, lead, _rows(doc), cta, link, tone)
+    rows, seen = [], set()
+    for p in people_rows:
+        eid = p.get("employee_id")
+        if not eid or eid in seen or eid == exclude_id:
+            continue
+        seen.add(eid)
+        row = {"employee_id": eid, "name": p.get("name"), "whatsapp": None, "email": None}
+        if use_wa:
+            if p.get("mobile"):
+                try:
+                    r = await send_whatsapp_text(p["mobile"], wa_text, context={"module": "routes.travel_notify", "kind": kind, "employee_id": eid, "trip_id": doc.get("trip_id")})
+                except Exception as e:  # noqa: BLE001
+                    r = {"success": False, "error": str(e)}
+                row["whatsapp"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
+            else:
+                row["whatsapp"] = "no mobile"
+        if use_em:
+            if p.get("email"):
+                try:
+                    r = await send_email([p["email"]], subject, html)
+                except Exception as e:  # noqa: BLE001
+                    r = {"success": False, "error": str(e)}
+                row["email"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
+            else:
+                row["email"] = "no email"
+        rows.append(row)
+    if rows:
+        try:
+            await create_bulk_notifications([r["employee_id"] for r in rows], head[:80], lead[:240], notif_type, reference_type="travel_request", reference_id=doc.get("trip_id"))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[travel-notify] in-app notification failed: %s", e)
+    await db[NOTIFY_LOG].insert_one({"log_id": str(uuid.uuid4()), "trip_id": doc.get("trip_id"), "number": doc.get("number"), "kind": kind, "at": _iso_now(),
+                                     "recipients": rows, "message": wa_text, "subject": subject})
+    return rows
+
+
+def _req_id(doc: dict) -> str:
+    return str((doc.get("requested_by") or {}).get("employee_id") or "")
+
+
+async def _requester(doc: dict) -> list:
+    return await people([_req_id(doc)])
+
+
+async def _travelers(doc: dict, only_unconfirmed: bool = False) -> list:
+    return await people([t["employee_id"] for t in _active_lines(doc) if not only_unconfirmed or not t.get("confirmed")])
+
+
+# ─────────────────────────────── events ───────────────────────────────
+async def on_submitted(doc: dict, actor: dict, s: dict):
+    num, aid = doc.get("number"), str(actor.get("employee_id") or "")
+    n = len(_active_lines(doc))
+    who = (actor.get("name") or "").split(" ")[0]
+    if doc["status"] == "pending_line_manager":
+        for lm in sorted({a for t in _active_lines(doc) if t["status"] == "pending" for a in (t.get("approver_ids") or [])}):
+            names = ", ".join(t["name"] for t in _active_lines(doc) if t["status"] == "pending" and lm in (t.get("approver_ids") or []))
+            await dispatch(kind="approval_needed", doc=doc, people_rows=await people([lm]), head=f"✈️ Travel approval needed · {num}",
+                           lead=f"{who} raised a travel request for {names}. Please approve, send back or reject your team member's line.", link=app_link(doc["trip_id"]), s=s,
+                           notif_type="travel_approval_needed", exclude_id=aid, cta="Decide now")
+    elif doc["status"] == "pending_operations_head":
+        await dispatch(kind="ops_needed", doc=doc, people_rows=await people(s["operations_head_ids"]), head=f"✈️ Travel approval needed · {num}",
+                       lead=f"{n} traveler(s) · line managers approved. Operations Head approval is the last step before the travel desk.", link=app_link(doc["trip_id"]), s=s,
+                       notif_type="travel_approval_needed", exclude_id=aid, cta="Decide now")
+    elif doc["status"] == "with_travel_desk":
+        await _to_desk(doc, actor, s, "")
+    # every traveler other than the requester hears about the trip and is asked to confirm the passport block
+    others = [t for t in _active_lines(doc) if t["employee_id"] != aid]
+    if others:
+        await dispatch(kind="added_to_trip", doc=doc, people_rows=await people([t["employee_id"] for t in others]), head=f"🧳 You are on trip {num}",
+                       lead=f"{who} added you to {doc.get('from_city')} → {doc.get('to_city')} ({ddmmyyyy(doc.get('depart_date'))}). Please confirm your passport details in the app so the desk can book exactly as per passport.",
+                       link=app_link(doc["trip_id"]), s=s, notif_type="travel_added", exclude_id=aid, cta="Confirm my details")
+
+
+async def _to_desk(doc: dict, actor: Optional[dict], s: dict, note: str):
+    num = doc.get("number")
+    n = len(_active_lines(doc))
+    await dispatch(kind="to_desk", doc=doc, people_rows=await people(s["travel_desk_ids"]), head=f"🛫 Approved · {num} is with the travel desk",
+                   lead=f"{n} traveler(s) · {'flight' if (doc.get('flight') or {}).get('required') else ''}{' + hotel' if (doc.get('hotel') or {}).get('required') else ''} needed. Source options and send them to the requester." + (f" Note: {note}" if note else ""),
+                   link=portal_link(doc["trip_id"]), s=s, notif_type="travel_to_desk", cta="Open travel desk", tone="#0F766E")
+    await dispatch(kind="approved_requester", doc=doc, people_rows=await _requester(doc) + await _travelers(doc), head=f"✅ Travel approved · {num}",
+                   lead="Fully approved — the travel desk is now sourcing flight and hotel options." + (f" Note: {note}" if note else ""), link=app_link(doc["trip_id"]), s=s,
+                   notif_type="travel_approved", exclude_id=str((actor or {}).get("employee_id") or "") or None, tone="#0F766E")
+
+
+async def on_status(doc: dict, actor: Optional[dict], s: dict, event: str, note: str = ""):
+    num = doc.get("number")
+    aid = str((actor or {}).get("employee_id") or "") or None
+    who = ((actor or {}).get("name") or "").split(" ")[0]
+    q = f" — {note.strip()}" if (note or "").strip() else ""
+    if event == "sent_back":
+        await dispatch(kind=event, doc=doc, people_rows=await _requester(doc), head=f"↩️ Travel request sent back · {num}", lead=f"{who} sent it back{q}. Edit and resubmit.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_sent_back", exclude_id=aid, tone="#B45309")
+    elif event == "rejected":
+        await dispatch(kind=event, doc=doc, people_rows=await _requester(doc) + await _travelers(doc), head=f"❌ Travel request rejected · {num}", lead=f"{who} rejected it{q}.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_rejected", exclude_id=aid, tone="#B91C1C")
+    elif event == "withdrawn":
+        ids = sorted({a for t in _active_lines(doc) for a in (t.get("approver_ids") or [])} | set(s["operations_head_ids"]))
+        await dispatch(kind=event, doc=doc, people_rows=await people(ids), head=f"🚫 Travel request withdrawn · {num}", lead=f"The requester withdrew it{q}. No action needed.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_withdrawn", exclude_id=aid, inapp_only=True)
+    elif event == "ops_needed":
+        await dispatch(kind=event, doc=doc, people_rows=await people(s["operations_head_ids"]), head=f"✈️ Travel approval needed · {num}", lead=f"{len(_active_lines(doc))} traveler(s) · line managers approved. Your approval sends it to the travel desk.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_approval_needed", exclude_id=aid, cta="Decide now")
+    elif event == "to_desk":
+        await _to_desk(doc, actor, s, note)
+    elif event == "options_sent":
+        sel = doc.get("options") or {}
+        await dispatch(kind=event, doc=doc, people_rows=await _requester(doc), head=f"🧾 Travel options ready · {num}",
+                       lead=f"The travel desk sent {len(sel.get('flight') or [])} flight and {len(sel.get('hotel') or [])} hotel option(s). Compare and select{q}. Quotes expire — please choose soon.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_options", exclude_id=aid, cta="Choose an option")
+    elif event == "selected":
+        await dispatch(kind=event, doc=doc, people_rows=await people(s["travel_desk_ids"]), head=f"👍 Option selected · {num}", lead=f"{who} selected {_money((doc.get('selection') or {}).get('total'), doc.get('currency'))}{q}. Please book and upload the documents.", link=portal_link(doc["trip_id"]), s=s, notif_type="travel_selected", exclude_id=aid, cta="Book now", tone="#0F766E")
+    elif event == "selected_on_behalf":
+        await dispatch(kind=event, doc=doc, people_rows=await _requester(doc), head=f"ℹ️ Option chosen for you · {num}", lead=f"The travel desk picked the lowest-cost option ({_money((doc.get('selection') or {}).get('total'), doc.get('currency'))}){q}. Reply in the app if you want alternatives before the quote expires.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_selected", exclude_id=aid)
+    elif event == "reapproval_needed":
+        await dispatch(kind=event, doc=doc, people_rows=await people(s["operations_head_ids"]), head=f"⚠️ Travel re-approval needed · {num}", lead=f"The selected option totals {_money((doc.get('selection') or {}).get('total'), doc.get('currency'))}{q}. Approve or decline the selection.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_approval_needed", exclude_id=aid, cta="Decide now", tone="#B45309")
+    elif event == "selection_approved":
+        await dispatch(kind=event, doc=doc, people_rows=await people(s["travel_desk_ids"]) + await _requester(doc), head=f"✅ Selection approved · {num}", lead=f"The Operations Head approved the selected option{q}. Travel desk: please book.", link=portal_link(doc["trip_id"]), s=s, notif_type="travel_selected", exclude_id=aid, tone="#0F766E")
+    elif event == "selection_declined":
+        await dispatch(kind=event, doc=doc, people_rows=await _requester(doc) + await people(s["travel_desk_ids"]), head=f"↩️ Selection declined · {num}", lead=f"The Operations Head declined the selected option{q}. Please choose another option (or the desk sends new ones).", link=app_link(doc["trip_id"]), s=s, notif_type="travel_options", exclude_id=aid, tone="#B45309")
+    elif event == "alternatives_requested":
+        await dispatch(kind=event, doc=doc, people_rows=await people(s["travel_desk_ids"]), head=f"🔁 Alternatives requested · {num}", lead=f"{who} asked for other options{q}.", link=portal_link(doc["trip_id"]), s=s, notif_type="travel_to_desk", exclude_id=aid, tone="#B45309")
+    elif event == "booked":
+        await dispatch(kind=event, doc=doc, people_rows=await _requester(doc) + await _travelers(doc), head=f"🎫 Booked · {num}", lead=f"Your trip is booked{q}. Tickets and vouchers appear under My Trips as the desk uploads them.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_booked", exclude_id=aid, tone="#0F766E")
+    elif event == "cancelled":
+        await dispatch(kind=event, doc=doc, people_rows=await _requester(doc) + await _travelers(doc), head=f"🚫 Trip cancelled · {num}", lead=f"The travel desk cancelled this trip{q}.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_cancelled", exclude_id=aid, tone="#B91C1C")
+    elif event == "bill_submitted":
+        b = doc.get("bill") or {}
+        await dispatch(kind=event, doc=doc, people_rows=await people(s["accounts_ids"] + s["finance_head_ids"]), head=f"🧾 Travel bill submitted · {b.get('bill_no')}", lead=f"{num} · {_money(b.get('total'), b.get('currency'))} from {b.get('vendor_name') or 'vendor'}. Verify against the booking and approvals, then clear or return it.", link=portal_link(doc["trip_id"]), s=s, notif_type="travel_bill", exclude_id=aid, cta="Open bill", tone="#7C3AED")
+    elif event == "bill_paid":
+        b = doc.get("bill") or {}
+        await dispatch(kind=event, doc=doc, people_rows=await people(s["travel_desk_ids"]) + await _requester(doc), head=f"✅ Travel bill paid · {b.get('bill_no')}", lead=f"Accounts cleared {_money(b.get('total'), b.get('currency'))}{q}. The trip is closed.", link=portal_link(doc["trip_id"]), s=s, notif_type="travel_bill", exclude_id=aid, inapp_only=True, tone="#0F766E")
+    elif event == "bill_returned":
+        b = doc.get("bill") or {}
+        await dispatch(kind=event, doc=doc, people_rows=await people(s["travel_desk_ids"]), head=f"↩️ Travel bill returned · {b.get('bill_no')}", lead=f"Accounts returned the bill{q}. Correct and resubmit.", link=portal_link(doc["trip_id"]), s=s, notif_type="travel_bill", exclude_id=aid, tone="#B45309")
+    elif event == "change":
+        await dispatch(kind=event, doc=doc, people_rows=await _requester(doc) + await _travelers(doc) + await people(s["travel_desk_ids"]), head=f"✏️ Trip change · {num}", lead=f"{who} recorded a change{q}.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_change", exclude_id=aid, inapp_only=True)
+
+
+async def on_traveler_removed(doc: dict, line: dict, actor: dict, s: dict, comment: str):
+    aid = str(actor.get("employee_id") or "")
+    await dispatch(kind="traveler_removed", doc=doc, people_rows=await people([line["employee_id"], _req_id(doc)]), head=f"➖ {line['name'].split(' ')[0]} removed from trip {doc.get('number')}",
+                   lead=f"{(actor.get('name') or '').split(' ')[0]} removed this traveler — {comment}. The rest of the trip continues.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_removed", exclude_id=aid, tone="#B45309")
+
+
+async def on_documents(doc: dict, kind: str, employee_ids: list, actor: dict, s: dict, name: str):
+    label = {"eticket": "e-ticket", "voucher": "hotel voucher"}.get(kind, "document")
+    await dispatch(kind=f"doc_{kind}", doc=doc, people_rows=await people(employee_ids), head=f"📎 Your {label} is ready · {doc.get('number')}",
+                   lead=f"The travel desk uploaded {name}. Open My Trips to view or download it.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_document", exclude_id=str(actor.get("employee_id") or ""), cta="View documents", tone="#0F766E")
+
+
+# ─────────────────────────────── hourly reminders ───────────────────────────────
+def _hours_since(iso: Optional[str]) -> float:
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(str(iso).replace("Z", "+00:00"))).total_seconds() / 3600
+    except (TypeError, ValueError):
+        return 0.0
+
+
+async def run_travel_reminders(force: bool = False, dry_run: bool = False) -> dict:
+    s = await get_settings()
+    now = datetime.now(timezone.utc)
+    hour_uae = (now + UAE).hour
+    if not force and not 8 <= hour_uae <= 20:
+        return {"skipped": "outside 08:00–20:00 UAE"}
+    out = {"approver_nudges": 0, "desk_nudges": 0, "quote_alerts": 0, "passport_alerts": 0, "closed": 0}
+    async for doc in db[REQ].find({"status": {"$in": list(LIVE) + ["paid"]}}, {"_id": 0}):
+        rem = doc.get("reminders") or {}
+        st = doc["status"]
+        upd = {}
+        waited = _hours_since(doc.get("stage_since"))
+        # approvers over the SLA → nudge once per 24 h; second nudge copies the Operations Head
+        if st in APPROVAL_STAGES and waited > float(s["sla_approver_hours"]) and _hours_since(rem.get("approver_at")) > 24:
+            n = int(rem.get("approver_count") or 0) + 1
+            ids = s["operations_head_ids"] if st != "pending_line_manager" else sorted({a for t in _active_lines(doc) if t["status"] == "pending" for a in (t.get("approver_ids") or [])})
+            if st == "pending_line_manager" and n >= 2:
+                ids = sorted(set(ids) | set(s["operations_head_ids"]))
+            if not dry_run and ids:
+                await dispatch(kind="approver_reminder", doc=doc, people_rows=await people(ids), head=f"⏳ Reminder #{n} · travel approval waiting · {doc['number']}",
+                               lead=f"Waiting {waited:.0f} h at {STATUSES[st]} (SLA {s['sla_approver_hours']} h). Please decide.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_reminder", cta="Decide now", tone="#B45309")
+                upd.update({"reminders.approver_at": _iso_now(), "reminders.approver_count": n})
+            out["approver_nudges"] += 1
+        # travel desk over the SLA
+        if st in ("with_travel_desk", "option_selected") and waited > float(s["sla_desk_hours"]) and _hours_since(rem.get("desk_at")) > 24:
+            n = int(rem.get("desk_count") or 0) + 1
+            if not dry_run:
+                await dispatch(kind="desk_reminder", doc=doc, people_rows=await people(s["travel_desk_ids"] + (s["operations_head_ids"] if n >= 2 else [])),
+                               head=f"⏳ Reminder #{n} · travel desk SLA · {doc['number']}", lead=f"{'Options' if st == 'with_travel_desk' else 'Booking'} pending for {waited:.0f} h (SLA {s['sla_desk_hours']} h).",
+                               link=portal_link(doc["trip_id"]), s=s, notif_type="travel_reminder", cta="Open travel desk", tone="#B45309")
+                upd.update({"reminders.desk_at": _iso_now(), "reminders.desk_count": n})
+            out["desk_nudges"] += 1
+        # quotes expiring within 24 h and nothing selected yet
+        if st == "options_sent" and not rem.get("quote_alert_at"):
+            vals = [_d(o.get("valid_until")) for part in ("flight", "hotel") for o in (doc.get("options") or {}).get(part, []) if o.get("valid_until")]
+            soonest = min([v for v in vals if v], default=None)
+            if soonest and soonest <= (now + UAE).date() + timedelta(days=1):
+                if not dry_run:
+                    await dispatch(kind="quote_expiry", doc=doc, people_rows=await _requester(doc), head=f"⌛ Quotes expire {ddmmyyyy(soonest.isoformat())} · {doc['number']}",
+                                   lead="Select an option before the quote lapses, or ask the desk for alternatives.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_reminder", cta="Choose now", tone="#B45309")
+                    upd["reminders.quote_alert_at"] = _iso_now()
+                out["quote_alerts"] += 1
+        # passport / visa expiry for trips within 60 days
+        dep = _d(doc.get("depart_date"))
+        if st in LIVE and dep and 0 <= (dep - date.today()).days <= 60 and not rem.get("passport_alert_at"):
+            flagged = []
+            for t in _active_lines(doc):
+                p = _dec_profile(t.get("profile") or {})
+                w = _passport_warning(p, doc.get("depart_date"), s)
+                ve = _d(p.get("visa_expiry"))
+                if ve and ve <= dep:
+                    w = (w + " · " if w else "") + f"visa expires {ve.strftime('%d/%m/%Y')}"
+                if w:
+                    flagged.append((t, w))
+            if flagged:
+                if not dry_run:
+                    for t, w in flagged:
+                        await dispatch(kind="passport_alert", doc=doc, people_rows=await people([t["employee_id"]] + s["travel_desk_ids"]), head=f"🛂 Passport / visa check · {doc['number']}",
+                                       lead=f"{t['name']}: {w}. Please renew or confirm with the travel desk.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_reminder", tone="#B45309")
+                    upd["reminders.passport_alert_at"] = _iso_now()
+                out["passport_alerts"] += len(flagged)
+        # paid + travel dates passed → closed
+        if st == "paid" and not doc.get("closed_at"):
+            last = _d(doc.get("return_date")) or dep
+            if last and last < date.today():
+                if not dry_run:
+                    upd["closed_at"] = _iso_now()
+                    await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$push": {"history": _hist(None, "closed", "travel dates passed and the bill is paid")}})
+                out["closed"] += 1
+        if upd and not dry_run:
+            await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$set": upd})
+    if not dry_run:
+        await db[SETTINGS_COLL].update_one({"key": "main"}, {"$set": {"reminders_last_run": _iso_now(), "reminders_last_result": out}}, upsert=True)
+    return out

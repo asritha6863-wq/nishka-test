@@ -571,6 +571,7 @@ function _landAfterAuth() {
   var land = (dl && dl.page) || _firstNavKey || 'dashboard';
   // pt.274 — ?page=procurement&route=/requisitions/PR-… lands inside the embedded ERP section
   if (dl && dl.page === 'procurement' && dl.route && dl.route.charAt(0) === '/') _procRoute = dl.route;
+  if (dl && dl.page === 'travel' && dl.route && dl.route.charAt(0) === '/') _travelRoute = dl.route;
   if (typeof navigate === 'function') navigate(land); else renderPage(land);
   if (dl && dl.batch) {
     var tries = 0;
@@ -777,6 +778,7 @@ function renderSidebar() {
       {key: 'erp-integration', label: 'JewelStep ERP'},
     ]);
     html += _procGroupHtml();
+    html += _travelGroupHtml();
     _add('it-assets', 'IT Assets', {style: 'font-weight:600;color:#0F766E'});
     _add('settings', 'System Settings');
     _add('incentive-settings', 'Incentive Settings');
@@ -1022,6 +1024,7 @@ const CMD_MODULES = [
   {key:'erp-integration',label:'JewelStep ERP Integration',cat:'Sales',icon:'J'},
   {key:'procurement',label:'Procurement',cat:'Procurement',icon:'P'},
   {key:'it-assets',label:'IT Assets',cat:'Helpdesk',icon:'A'},
+  {key:'travel',label:'Travel',cat:'Operations',icon:'T'},
   {key:'ticket-categories-mgmt',label:'Ticket Categories',cat:'Helpdesk',icon:'T'},
   {key:'ticket-dashboard',label:'Ticketing Dashboard',cat:'Helpdesk',icon:'T'},
   {key:'ticket-routing',label:'Ticket Routing Settings',cat:'Helpdesk',icon:'R'},
@@ -1564,10 +1567,64 @@ function _procLoadSidebarMeta() {
     if (d) _procSetInboxBadge(d.count || 0);
   }).catch(function () {});
 }
+
+// pt.353 — Travel module: the same React app (/api/procurement-portal) under /travel/* routes, its own
+// sidebar group + module key 'travel' (Portal Access grants it to the travel desk / Accounts).
+const TRAVEL_SECTIONS = [
+  {route: '/travel', label: 'Travel desk'},
+  {route: '/travel/requests', label: 'Requests'},
+  {route: '/travel/accounts', label: 'Bills & Accounts'},
+  {route: '/travel/settings', label: 'Settings'},
+];
+let _travelRoute = '/travel';
+function _travelGroupHtml() {
+  if (!canSeeModule('travel')) return '';
+  let h = '<div class="nav-item" data-nav="travel" data-testid="nav-travel" onclick="toggleMenu(\'travel\')" style="font-weight:600;color:#1D4ED8">Travel <span class="arrow">&#8250;</span></div>';
+  h += '<div class="sub-menu" id="menu-travel">';
+  TRAVEL_SECTIONS.forEach(function (s) {
+    const id = 'travel-sub-' + (s.route === '/travel' ? 'desk' : s.route.split('/')[2]);
+    h += '<div class="sub-item" id="' + id + '" data-testid="' + id + '" data-travel-route="' + s.route + '" onclick="navigateTravel(\'' + s.route + '\')">' + s.label + '</div>';
+  });
+  h += '</div>';
+  return h;
+}
+function navigateTravel(route) {
+  _travelRoute = route || '/travel';
+  const frame = document.getElementById('travel-frame');
+  if (currentPage === 'travel' && frame && frame.contentWindow) {
+    frame.contentWindow.postMessage({ type: 'proc:navigate', route: _travelRoute }, window.location.origin);
+    _travelSyncActive(_travelRoute);
+    return;
+  }
+  navigate('travel');
+}
+function renderTravel(c) {
+  const src = '/api/procurement-portal' + _travelRoute + (_travelRoute.indexOf('?') >= 0 ? '&embed=1' : '?embed=1');
+  c.innerHTML = '<iframe id="travel-frame" data-testid="travel-frame" title="Travel" src="' + src + '" ' +
+    'style="display:block;width:100%;height:calc(100vh - 104px);border:0;border-radius:14px;background:#FDF5F7"></iframe>';
+  _travelSyncActive(_travelRoute);
+}
+function _travelSyncActive(route) {
+  const parts = String(route || '/travel').split('/');
+  const seg = '/travel' + (parts[2] ? '/' + parts[2] : '');
+  const menu = document.getElementById('menu-travel');
+  if (menu) {
+    menu.classList.add('open');
+    const parent = menu.previousElementSibling;
+    if (parent) { parent.classList.add('open'); parent.classList.toggle('active', currentPage === 'travel'); }
+  }
+  document.querySelectorAll('.sub-item[data-travel-route]').forEach(function (el) {
+    el.classList.toggle('active', currentPage === 'travel' && el.getAttribute('data-travel-route') === seg);
+  });
+  const sec = TRAVEL_SECTIONS.find(function (s) { return s.route === seg; });
+  const t = document.getElementById('page-title');
+  if (t && currentPage === 'travel') t.textContent = 'Travel' + (sec && seg !== '/travel' ? ' · ' + sec.label : '');
+}
 window.addEventListener('message', function (ev) {
   if (ev.origin !== window.location.origin || !ev.data || ev.data.source !== 'nishka-procurement') return;
   const d = ev.data;
-  if (d.type === 'proc:route') { _procRoute = d.route || '/'; _procSyncActive(_procRoute); }
+  if (d.type === 'proc:route' && currentPage === 'travel') { _travelRoute = d.route || '/travel'; _travelSyncActive(_travelRoute); }
+  else if (d.type === 'proc:route') { _procRoute = d.route || '/'; _procSyncActive(_procRoute); }
   else if (d.type === 'proc:inbox') { _procSetInboxBadge(d.count); }
   else if (d.type === 'proc:unauthorized') { _sessionExpired('token_expired'); }
 });
@@ -1581,7 +1638,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',manual:'Manual / Help',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-pool':'Pool Distribution','incentive-calculator':'Incentive Calculator','incentive-exemptions':'Zero-Making Exemptions','sales-analysis':'Sales Analysis','target-audit':'Target Audit Log','stock-turn':'Stock Turn','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','escalation-board':'Escalation Board','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','bulk-branch-assign':'Bulk Branch Assignment','branches-admin':'Branches','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration','trusted-devices-admin':'Trusted Devices','category-remap':'Category Re-map','security-log':'Security Log','procurement':'Procurement','it-assets':'IT Assets'};
+  const titles = {dashboard:'Dashboard',manual:'Manual / Help',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-pool':'Pool Distribution','incentive-calculator':'Incentive Calculator','incentive-exemptions':'Zero-Making Exemptions','sales-analysis':'Sales Analysis','target-audit':'Target Audit Log','stock-turn':'Stock Turn','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','escalation-board':'Escalation Board','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','bulk-branch-assign':'Bulk Branch Assignment','branches-admin':'Branches','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration','trusted-devices-admin':'Trusted Devices','category-remap':'Category Re-map','security-log':'Security Log','procurement':'Procurement','it-assets':'IT Assets',travel:'Travel'};
   return titles[page] || page;
 }
 
@@ -1747,6 +1804,7 @@ async function renderPage(page) {
       await renderSecurityLog(c); break;
     case 'category-remap': renderCategoryRemap(c); break;
     case 'procurement': renderProcurement(c); break;
+    case 'travel': renderTravel(c); break;
     default: c.innerHTML = '<div class="placeholder"><div class="icon">🚧</div><h3>Coming Soon</h3><p>This page is under development</p></div>';
     }
   } catch (err) {
