@@ -4,7 +4,7 @@ import { Plus, ArrowUpRight, Boxes, UserPlus } from 'lucide-react';
 import { get } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Stat, Empty, useAsync, Badge, GradePill } from '../ui';
-import { money, fmtDateTime, actionLabel } from '../format';
+import { money, amount, fmtDateTime, actionLabel } from '../format';
 import { SpendCard } from '../SpendCard';
 import { SignaturesBoard } from '../components/SignaturesBoard';
 
@@ -15,7 +15,7 @@ function Bars({ data }) {
     <div className="flex items-end gap-3 h-40 pt-2" data-testid="spend-bars">
       {data.map((d) => (
         <div key={d.month} className="flex-1 flex flex-col items-center gap-1 group">
-          <div className="text-[11px] num text-ink/60 opacity-0 group-hover:opacity-100 transition-opacity">{money(d.value).replace('AED ', '')}</div>
+          <div className="text-[11px] num text-ink/60 opacity-0 group-hover:opacity-100 transition-opacity">{amount(d.value)}</div>
           <div className="w-full rounded-t-lg bg-brand/85 group-hover:bg-brand-deep transition-colors" style={{ height: `${Math.max(6, (d.value / max) * 120)}px` }} />
           <div className="text-[11px] font-bold text-ink/55">{d.month.slice(5)}/{d.month.slice(2, 4)}</div>
         </div>
@@ -42,7 +42,7 @@ export default function Dashboard() {
         <Stat label="Open POs" value={d.open_pos?.n || 0} tone="sky" sub={money(d.open_pos?.value)} onClick={() => nav('/purchase-orders?status=issued,partially_received')} testId="stat-open-pos" />
         <Stat label="Overdue deliveries" value={d.overdue_deliveries || 0} tone={d.overdue_deliveries ? 'rust' : 'ink'} sub="past expected date" onClick={() => nav('/purchase-orders?status=issued,partially_received')} testId="stat-overdue" />
         <Stat label="Invoices to approve" value={d.invoices_pending?.n || 0} tone={d.invoices_pending?.mismatch ? 'amber' : 'moss'} sub={`${d.invoices_pending?.mismatch || 0} with mismatches`} onClick={() => nav('/invoices?status=matched,mismatch')} testId="stat-invoices" />
-        <Stat label="Approved, unpaid" value={money(d.invoices_unpaid?.value).replace('AED ', '')} tone="ink" sub={`${d.invoices_unpaid?.n || 0} invoice(s) · AED`} onClick={() => nav('/invoices?status=approved')} testId="stat-unpaid" />
+        <Stat label="Approved, unpaid" value={money(d.invoices_unpaid?.value)} tone="ink" sub={`${d.invoices_unpaid?.n || 0} invoice(s)`} onClick={() => nav('/invoices?status=approved')} testId="stat-unpaid" />
         <Stat label="Your inbox" value={d.inbox_count || 0} tone="moss" sub="actions waiting" onClick={() => nav('/approvals')} testId="stat-inbox" />
       </div>
       <div className="grid lg:grid-cols-3 gap-4">

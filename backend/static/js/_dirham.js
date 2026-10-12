@@ -11,8 +11,8 @@
 (function () {
   // Resolve the image URL via the portal assets route
   const ICON_URL = '/api/portal-assets/img/dirham.png';
-  // height = digit height of the surrounding font; width keeps the glyph's true 1.153 aspect
-  const STYLE = 'height:.72em;width:.83em;vertical-align:baseline;';
+  // height = digit height of the surrounding font; width keeps the glyph's true 1.153 aspect; currentColor mask → follows the text colour
+  const STYLE = `display:inline-block;height:.72em;width:.83em;vertical-align:baseline;background-color:currentColor;-webkit-mask:url(${ICON_URL}) center/contain no-repeat;mask:url(${ICON_URL}) center/contain no-repeat;`;
 
   function fmt(n, decimals) {
     if (n === null || n === undefined || isNaN(n)) return '0.00';
@@ -21,7 +21,7 @@
   }
 
   function icon(gap) {
-    return `<img src="${ICON_URL}" alt="AED" class="dirham-glyph" style="${STYLE}${gap ? 'margin-right:.18em;' : ''}">`;
+    return `<span class="dirham-glyph" role="img" aria-label="AED" style="${STYLE}${gap ? 'margin-right:.18em;' : ''}"></span>`;
   }
 
   // `h` (legacy pixel height) is accepted but ignored — the glyph always follows the text size.

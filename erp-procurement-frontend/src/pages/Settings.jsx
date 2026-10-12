@@ -4,6 +4,7 @@ import { get, put, post, upload, blobUrl } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice, useAsync, Modal } from '../ui';
 import { TYPES, fmtDate } from '../format';
+import { Dh } from '../components/Money.jsx';
 import { BudgetsCard } from '../BudgetsCard';
 import { SetupChecklistsCard } from '../SetupChecklistsCard';
 import { SetupExtrasCard } from '../SetupExtrasCard';
@@ -185,7 +186,7 @@ export default function Settings() {
               <li><b className="text-ink">6. Operations Head</b> approves.</li>
               <li><b className="text-ink">7. Finance</b> approves.</li>
             </>) : <li><b className="text-ink">6. Operations Head</b> approves (purchases: Finance joins later, at the bill-clearing step; bills: Finance still gives the final approval).</li>}
-            <li><b className="text-ink">{form.purchase_finance_stage ? '8' : '7'}. Managing Director</b> — <b>only above AED {Number(form.md_threshold || 0).toLocaleString('en-AE')}</b>; smaller requests end with the step before.</li>
+            <li><b className="text-ink">{form.purchase_finance_stage ? '8' : '7'}. Managing Director</b> — <b>only above <Dh />{Number(form.md_threshold || 0).toLocaleString('en-AE')}</b>; smaller requests end with the step before.</li>
             <li><b className="text-ink">Then, in the same request:</b> Procurement (or the Category Head) raises / records the <b>PO</b> → the requester / store confirms <b>goods received</b> (delivery note) → the <b>supplier invoice</b> goes to Accounts → Accounts <b>clears the bill</b> (payment proof) → closed. <b>Bill →</b> lands in Invoices as approved, Finance marks it paid. <b>Issue →</b> the HO store team hands the items over and marks it issued.</li>
             <li className="text-ink/60">One person holding consecutive steps approves once — the later steps clear with the same approval. Admins see only their own steps in the inbox{form.admin_inbox_own_only ? '' : ' (currently: all steps)'} and can “Approve on behalf” from the request itself.</li>
           </ol>

@@ -1,4 +1,10 @@
-export const money = (v, cur = 'AED') => `${cur} ${Number(v || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+import React from 'react';
+import { Money, fmt2 } from './components/Money.jsx';
+
+// pt.352 — `money()` renders the Dirham sign + amount (JSX); `moneyText()` is the plain "AED 1,234.00" for places that cannot carry the sign (placeholders).
+export const money = (v, cur = 'AED') => React.createElement(Money, { v, cur });
+export const moneyText = (v, cur = 'AED') => `${cur} ${fmt2(v)}`;
+export const amount = fmt2;
 export const num = (v, dp = 0) => Number(v || 0).toLocaleString('en-AE', { minimumFractionDigits: dp, maximumFractionDigits: Math.max(dp, 3) });
 export const qty = (v) => Number(v || 0).toLocaleString('en-AE', { maximumFractionDigits: 3 });
 

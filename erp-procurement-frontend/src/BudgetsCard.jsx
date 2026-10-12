@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Save, ChevronDown, Wallet } from 'lucide-react';
 import { get, put } from './api';
 import { Card, Spinner, Input, useToast, useAsync, Notice } from './ui';
-import { money } from './format';
+import { money, amount } from './format';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -47,8 +47,8 @@ export function BudgetsCard({ branches }) {
                 <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: r.color }} />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 text-[13px]"><b className="truncate">{r.name}</b>{storeCount > 0 && <span className="pill bg-paper-2 text-ink/60 !py-0">{storeCount} store limit{storeCount > 1 ? 's' : ''}</span>}</div>
-                  {r.amount ? <div className="flex items-center gap-2 mt-1"><div className="h-1.5 flex-1 rounded-full bg-ink/[0.06] overflow-hidden"><div className={`h-full rounded-full ${r.spent > r.amount ? 'bg-rust' : pct >= 80 ? 'bg-amber' : 'bg-moss'}`} style={{ width: `${pct}%` }} /></div><span className={`num text-[11px] ${r.spent > r.amount ? 'text-rust font-bold' : 'text-ink/55'}`} data-testid={`settings-budget-spent-${r.category_id}`}>{money(r.spent)} · {r.spent > r.amount ? `over by ${money(r.spent - r.amount)}` : `${money(r.remaining)} left`}</span></div>
-                    : <div className="text-[11px] text-ink/40 mt-0.5">No company limit{r.spent ? ` · ${money(r.spent)} approved this month` : ''}</div>}
+                  {r.amount ? <div className="flex items-center gap-2 mt-1"><div className="h-1.5 flex-1 rounded-full bg-ink/[0.06] overflow-hidden"><div className={`h-full rounded-full ${r.spent > r.amount ? 'bg-rust' : pct >= 80 ? 'bg-amber' : 'bg-moss'}`} style={{ width: `${pct}%` }} /></div><span className={`num text-[11px] ${r.spent > r.amount ? 'text-rust font-bold' : 'text-ink/55'}`} data-testid={`settings-budget-spent-${r.category_id}`}>{money(r.spent)} · {r.spent > r.amount ? <>over by {money(r.spent - r.amount)}</> : <>{money(r.remaining)} left</>}</span></div>
+                    : <div className="text-[11px] text-ink/40 mt-0.5">No company limit{r.spent ? <> · {money(r.spent)} approved this month</> : null}</div>}
                 </div>
                 <div className="w-36"><Input type="number" min="0" step="any" placeholder="AED / month" value={e.amount} disabled={ro} onChange={(ev) => setAmt(r.category_id, ev.target.value)} data-testid={`settings-budget-amount-${r.category_id}`} /></div>
               </div>
@@ -57,7 +57,7 @@ export function BudgetsCard({ branches }) {
                   {allBranches.map((br) => (
                     <label key={br} className="flex items-center gap-2 text-[12px]"><span className="w-24 font-bold text-ink/70 truncate">{br}</span>
                       <Input type="number" min="0" step="any" placeholder={r.amount ? 'share of company' : 'AED / month'} value={e.branches[br] ?? ''} disabled={ro} onChange={(ev) => setBr(r.category_id, br, ev.target.value)} data-testid={`settings-budget-store-${r.category_id}-${br}`} />
-                      {r.spent_branches?.[br] ? <span className="num text-[11px] text-ink/45 whitespace-nowrap">{money(r.spent_branches[br]).replace('AED ', '')} used</span> : null}
+                      {r.spent_branches?.[br] ? <span className="num text-[11px] text-ink/45 whitespace-nowrap">{amount(r.spent_branches[br])} used</span> : null}
                     </label>))}
                   {!allBranches.length && <Notice tone="info">No stores found.</Notice>}
                 </div>

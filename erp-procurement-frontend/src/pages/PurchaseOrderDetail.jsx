@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare, Printer, Save, Mail, PenLine, BellRing } from 'lucide-react';
+import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare, Printer, Save, Mail, PenLine, BellRing, AlertTriangle } from 'lucide-react';
 import { get, post, put, openPdf } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
-import { money, fmtDate, fmtDateTime, qty, todayISO } from '../format';
+import { money, moneyText, fmtDate, fmtDateTime, qty, todayISO } from '../format';
 import { DeliveryPill } from '../components/DeliveryPill';
 import { OnBehalfButtons } from '../components/SignaturesBoard';
 
@@ -17,8 +17,39 @@ function SupplierAck({ ack }) {
   return (
     <div className={`mt-3 rounded-xl p-2.5 text-[12px] ${ok ? 'bg-moss-soft/60' : 'bg-amber-soft/70'}`} data-testid="po-supplier-ack">
       <b className={ok ? 'text-moss' : 'text-amber'}>{ok ? '✓ Supplier confirmed' : '❓ Supplier query'}</b> · {fmtDateTime(ack.at)} · {ack.name}
-      {ok && <div className="text-ink/70">Delivery promised <b>{fmtDate(ack.delivery_date)}</b></div>}
+      {ok && <div className="text-ink/70">{ack.delivery_date ? <>Delivery promised <b>{fmtDate(ack.delivery_date)}</b></> : 'No delivery date given'}</div>}
       {ack.note && <div className="text-ink/60">“{ack.note}”</div>}
+    </div>
+  );
+}
+
+/** pt.352 — confirmation still awaited: reminders sent · next automatic reminder · one-tap "Remind supplier" */
+function AckReminders({ po, onRemind, busy }) {
+  const s = po.supplier_ack_state;
+  if (!s || s.status !== 'awaiting') return null;
+  const rems = po.supplier_ack_reminders || [];
+  return (
+    <div className="mt-3 rounded-xl bg-amber-soft/50 p-2.5 text-[12px]" data-testid="po-ack-waiting">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span><b className="text-amber">⏳ Awaiting supplier confirmation</b> · {s.waiting_days} working day{s.waiting_days === 1 ? '' : 's'}</span>
+        {po.can_remind_supplier && <button className="btn-ghost btn-sm text-amber" disabled={busy} onClick={onRemind} data-testid="po-ack-remind"><BellRing size={13} /> Remind supplier</button>}
+      </div>
+      <div className="text-ink/60 mt-1" data-testid="po-ack-reminders">
+        {rems.length ? <>Reminder{rems.length > 1 ? 's' : ''} sent: {rems.map((r) => `#${r.n} ${fmtDate(r.at)}${r.auto ? ' (auto)' : ''}`).join(' · ')}.</> : 'No reminder sent yet.'}
+        {' '}{s.exhausted ? `Both automatic reminders are done — use “Remind supplier” to nudge again.` : s.next_due_at ? `Next automatic reminder ${fmtDate(s.next_due_at)} (after ${s.after_working_days} working days, max ${s.max}).` : ''}
+      </div>
+    </div>
+  );
+}
+
+/** pt.352 — PO amounts vs the selected quotation / approved estimate. Warning only — never blocks Issue. */
+function AuditBanner({ audit }) {
+  if (!audit?.flags?.length) return null;
+  return (
+    <div className="mb-4 rounded-2xl border border-amber/40 bg-amber-soft/60 p-4 rise" data-testid="po-audit-banner">
+      <div className="font-extrabold text-amber inline-flex items-center gap-1.5 text-[13px]"><AlertTriangle size={15} /> Amount check · {audit.flags.length} warning{audit.flags.length > 1 ? 's' : ''}</div>
+      <ul className="mt-1.5 space-y-1 text-[13px] text-ink/80">{audit.flags.map((f) => <li key={f.key} data-testid={`po-audit-flag-${f.key}`}>• {f.text}</li>)}</ul>
+      {audit.quote && <div className="mt-2 text-[12px] text-ink/60">Quotation {audit.quote.quote_ref ? <span className="num">{audit.quote.quote_ref}</span> : ''} · {audit.quote.supplier_name} · {money(audit.quote.total)} incl. VAT → PO {money(audit.po_total)}{audit.diff_pct != null ? ` (${audit.diff > 0 ? '+' : ''}${audit.diff_pct}%)` : ''}. Tolerance {money(audit.tolerance)}. The PO can still be issued — the deviation is written into the PO history and the audit log.</div>}
     </div>
   );
 }
@@ -96,6 +127,11 @@ export default function PurchaseOrderDetail() {
   };
   const emailSupplier = () => { if (po.supplier?.email) sendMail(''); else { setErr(''); setMailTo(''); setModal('email'); } };
   const remindSigners = async () => { setBusy(true); try { const r = await post(`/api/procurement/purchase-orders/${id}/signatures/remind`, {}); toast(r.message, r.nudged?.length ? 'success' : 'error'); await reload(); } catch (e) { toast(e.detail || 'Could not remind', 'error'); } finally { setBusy(false); } };
+  const remindSupplier = async () => { setBusy(true); try { const r = await post(`/api/procurement/purchase-orders/${id}/ack/remind`, {}); toast(r.message, 'success'); await reload(); } catch (e) { toast(e.detail || 'Could not remind the supplier', 'error'); } finally { setBusy(false); } };
+  const issuePo = async () => {
+    const r = await act(`/api/procurement/purchase-orders/${id}/issue`, {}, `${po.number} issued to ${po.supplier?.name}`);
+    if (r?.audit?.flags?.length) toast(<>Issued with {r.audit.flags.length} amount warning{r.audit.flags.length > 1 ? 's' : ''} — {r.audit.flags[0].text}</>, 'info');
+  };
   const lastMail = (po.supplier_emails || []).slice(-1)[0];
   const openInv = () => { setErr(''); setInv({ supplier_invoice_no: '', invoice_date: todayISO(), due_date: '', vat_amount: '', notes: '', lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { qty: invoiceable(l), unit_price: l.unit_price }])) }); setModal('invoice'); };
   const invSubtotal = Object.values(inv.lines).reduce((s, l) => s + Number(l.qty || 0) * Number(l.unit_price || 0), 0);
@@ -107,7 +143,7 @@ export default function PurchaseOrderDetail() {
           <button className="btn-ghost" onClick={() => openPdf(`/api/procurement/purchase-orders/${id}/pdf`)} data-testid="po-pdf-btn"><FileDown size={15} /> Generate PO (PDF)</button>
           {canPrintEdit && <button className="btn-ghost" onClick={openPrint} data-testid="po-print-details-btn"><Printer size={15} /> Print details</button>}
           {po.can_email && <button className="btn-dark" disabled={busy || !sigOk} title={sigTitle} onClick={emailSupplier} data-testid="po-email-btn"><Mail size={15} /> {lastMail ? 'E-mail again' : 'E-mail to supplier'}</button>}
-          {po.status === 'draft' && caps.procurement && <button className="btn-primary" disabled={busy || !sigOk} title={sigTitle} onClick={() => act(`/api/procurement/purchase-orders/${id}/issue`, {}, `${po.number} issued to ${po.supplier?.name}`)} data-testid="po-issue-btn"><Send size={15} /> Issue to supplier</button>}
+          {po.status === 'draft' && caps.procurement && <button className="btn-primary" disabled={busy || !sigOk} title={sigTitle} onClick={issuePo} data-testid="po-issue-btn"><Send size={15} /> Issue to supplier</button>}
           {po.can_receive && <button className="btn-success" onClick={openGrn} data-testid="po-grn-btn"><PackageCheck size={15} /> Receive goods</button>}
           {po.can_invoice && <button className="btn-dark" onClick={openInv} data-testid="po-invoice-btn"><Receipt size={15} /> Record invoice</button>}
           {['received', 'partially_received'].includes(po.status) && caps.procurement && <button className="btn-ghost" onClick={() => setModal('close')} data-testid="po-close-btn"><CheckSquare size={15} /> Close PO</button>}
@@ -115,6 +151,7 @@ export default function PurchaseOrderDetail() {
         </>} />
 
       <SignaturesBanner po={po} busy={busy} meId={me?.employee_id} canSignFor={!!(caps.admin || caps.procurement || ['007', '110'].includes(String(me?.employee_id)) || String(me?.role || '').toLowerCase() === 'hr')} onSigned={reload} onRemind={(caps.procurement || caps.admin || po.can_email) ? remindSigners : null} />
+      <AuditBanner audit={po.audit} />
 
       <div className="grid lg:grid-cols-[1fr_340px] gap-4 items-start">
         <div className="space-y-4">
@@ -159,12 +196,14 @@ export default function PurchaseOrderDetail() {
             <div className="text-[12.5px] text-ink/60 mt-1 space-y-0.5">{po.supplier?.contact_person && <div>{po.supplier.contact_person}</div>}{po.supplier?.phone && <div>{po.supplier.phone}</div>}{po.supplier?.email ? <div data-testid="po-supplier-email">{po.supplier.email}</div> : <div className="text-amber" data-testid="po-supplier-no-email">No e-mail on file</div>}{po.supplier?.website && <div>{po.supplier.website}</div>}{po.supplier?.address && <div>{po.supplier.address}</div>}{po.supplier?.trn && <div>TRN {po.supplier.trn}</div>}</div>
             {lastMail && <div className="mt-3 rounded-xl bg-moss-soft/60 p-2.5 text-[12px]" data-testid="po-emailed-chip"><b className="text-moss">✉ PO e-mailed</b> · {fmtDateTime(lastMail.at)} → {lastMail.to}{lastMail.status === 'suppressed' && <span className="text-ink/50"> (suppressed on preview)</span>}{(po.supplier_emails || []).length > 1 && <span className="text-ink/50"> · sent {(po.supplier_emails || []).length}×</span>}<div className="text-ink/50">by {lastMail.by?.name} · PDF v{lastMail.version}{lastMail.cc_names?.length ? ` · cc ${lastMail.cc_names.join(', ')}` : ''}{!po.supplier_ack?.status && ' · awaiting supplier confirmation'}</div></div>}
             <SupplierAck ack={po.supplier_ack} />
+            <AckReminders po={po} busy={busy} onRemind={remindSupplier} />
           </Card>
           <Card title="Details" className="rise rise-2" testId="po-details">
             <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Deliver to', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Delivery', <DeliveryPill d={po.delivery} />], ['Payment terms', po.payment_terms || '—'], ['Valid till', po.valid_till ? fmtDate(po.valid_till) : '—'], ['Credit period', `${po.credit_days ?? 0} days`], ['Quotation ref', po.ref_no ? `${po.ref_no}${po.ref_date ? ' · ' + fmtDate(po.ref_date) : ''}` : '—'], ['PDF version', po.version ?? 0],
               ['Signatures', po.signatures ? <span className={po.signatures.complete ? 'text-moss' : 'text-amber'} title={po.signatures.signers.map((s) => `${s.label}: ${s.name || 'not mapped'}${s.has_signature ? ' ✓' : ' ✗'}`).join('\n')} data-testid="po-signatures-state">{po.signatures.signed}/{po.signatures.total}{po.signatures.complete ? ' ✓' : ' missing'}</span> : '—'],
               ['E-mailed to supplier', <span data-testid="po-emailed-state">{lastMail ? `${fmtDate(lastMail.at)}${(po.supplier_emails || []).length > 1 ? ` ×${(po.supplier_emails || []).length}` : ''}` : '—'}</span>],
-              ['Supplier confirmation', <span data-testid="po-ack-state" className={po.supplier_ack?.status === 'confirmed' ? 'text-moss' : po.supplier_ack?.status === 'query' ? 'text-amber' : ''}>{po.supplier_ack?.status === 'confirmed' ? `✓ ${fmtDate(po.supplier_ack.at)} · delivery ${fmtDate(po.supplier_ack.delivery_date)}` : po.supplier_ack?.status === 'query' ? `query ${fmtDate(po.supplier_ack.at)}` : lastMail ? 'awaiting' : '—'}</span>],
+              ['Supplier confirmation', <span data-testid="po-ack-state" className={po.supplier_ack?.status === 'confirmed' ? 'text-moss' : po.supplier_ack?.status === 'query' ? 'text-amber' : ''}>{po.supplier_ack?.status === 'confirmed' ? <>✓ {fmtDate(po.supplier_ack.at)}{po.supplier_ack.delivery_date ? ` · delivery ${fmtDate(po.supplier_ack.delivery_date)}` : ''}</> : po.supplier_ack?.status === 'query' ? `query ${fmtDate(po.supplier_ack.at)}` : lastMail ? `awaiting${(po.supplier_ack_reminders || []).length ? ` · ${(po.supplier_ack_reminders || []).length} reminder(s)` : ''}` : '—'}</span>],
+              ['Amount check', <span data-testid="po-audit-state" className={po.audit?.flags?.length ? 'text-amber' : po.audit?.checked ? 'text-moss' : 'text-ink/40'} title={(po.audit?.flags || []).map((f) => f.text).join('\n')}>{po.audit?.flags?.length ? `⚠ ${po.audit.flags.length} warning${po.audit.flags.length > 1 ? 's' : ''}` : po.audit?.quote ? '✓ matches quotation' : po.audit?.checked ? '✓ within estimate' : '—'}</span>],
               ['Requested by', po.requested_by?.name], ['Created', fmtDateTime(po.created_at)], ['Issued', fmtDateTime(po.issued_at)], ['Received', `${po.received_pct}%`]].map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}</dl>
             {po.notes && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Notes</div>{po.notes}</div>}
@@ -254,7 +293,7 @@ export default function PurchaseOrderDetail() {
             <td className="td text-right"><Input type="number" min="0" step="any" className="w-28 ml-auto text-right" value={inv.lines[l.line_id]?.unit_price ?? 0} onChange={(e) => setInv({ ...inv, lines: { ...inv.lines, [l.line_id]: { ...inv.lines[l.line_id], unit_price: e.target.value } } })} data-testid={`inv-price-${l.line_id}`} /></td>
             <td className="td text-right num">{money(Number(inv.lines[l.line_id]?.qty || 0) * Number(inv.lines[l.line_id]?.unit_price || 0))}</td></tr>))}</tbody></table></div>
         <div className="grid sm:grid-cols-3 gap-3 mt-3 items-end">
-          <Field label={`VAT amount (blank = ${po.vat_pct}% auto)`}><Input type="number" step="any" value={inv.vat_amount} onChange={(e) => setInv({ ...inv, vat_amount: e.target.value })} placeholder={money(invSubtotal * po.vat_pct / 100)} data-testid="inv-vat" /></Field>
+          <Field label={`VAT amount (blank = ${po.vat_pct}% auto)`}><Input type="number" step="any" value={inv.vat_amount} onChange={(e) => setInv({ ...inv, vat_amount: e.target.value })} placeholder={moneyText(invSubtotal * po.vat_pct / 100)} data-testid="inv-vat" /></Field>
           <Field label="Notes"><Input value={inv.notes} onChange={(e) => setInv({ ...inv, notes: e.target.value })} /></Field>
           <div className="text-right text-[13px]"><div className="text-ink/50">Subtotal</div><div className="num font-extrabold text-lg">{money(invSubtotal)}</div></div>
         </div>

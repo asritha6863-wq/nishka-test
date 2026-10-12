@@ -674,10 +674,13 @@ async def _loop():
                 pres = await run_po_owner_reminders()  # pt.322 — approved but no PO after 2 working days
                 if pres.get("nudged"):
                     logger.info("[proc-po-nudge] nudged %s approved request(s) without a PO", pres["nudged"])
-                from routes.procurement_po_docs import run_signature_reminders  # pt.343 — draft POs with blank signature boxes
+                from routes.procurement_po_docs import run_signature_reminders, run_supplier_ack_reminders  # pt.343 · pt.352
                 sres = await run_signature_reminders()
                 if sres.get("nudged"):
                     logger.info("[proc-signatures] reminded signers on %s draft PO(s)", sres["nudged"])
+                kres = await run_supplier_ack_reminders()
+                if kres.get("sent"):
+                    logger.info("[proc-supplier-ack] re-sent the confirmation request on %s PO(s)", kres["sent"])
         except Exception as e:  # noqa: BLE001
             logger.error("[proc-aging] loop error: %s", e)
         await asyncio.sleep(3600)

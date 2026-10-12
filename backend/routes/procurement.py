@@ -1458,6 +1458,7 @@ async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings:
         hist.append(_hist(actor, "budget_override", f"{snap['headline']} — override: {note}"))
     if nxt == "approved":
         upd["approved_at"] = _now()
+        upd["approved_est_total"] = _r2(pr.get("est_total"))  # pt.352 — the estimate the chain approved; the PO audit compares against it
     elif nxt == "invoice_created":
         upd["approved_at"] = _now()
         inv = await _finalize_bill(pr, actor, settings)
@@ -1920,6 +1921,51 @@ async def _get_po(po_id: str, actor: dict, caps: dict) -> dict:
     return po
 
 
+PO_AUDIT_TOLERANCE = 1.0   # AED — rounding only
+
+
+async def po_amount_audit(po: dict, pr: Optional[dict] = None) -> dict:
+    """pt.352 — warn (never block) when a PO drifts from the selected quotation (total · line prices · supplier) or exceeds the approved estimate."""
+    pr = pr if pr is not None else (await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "selected_quotation_id": 1, "est_total": 1, "approved_est_total": 1, "quotations_required": 1}) or {})
+    qid = po.get("quote_id") or pr.get("selected_quotation_id")
+    quote = await db.proc_quotations.find_one({"quote_id": qid}, {"_id": 0}) if qid else None
+    out: dict = {"tolerance": PO_AUDIT_TOLERANCE, "flags": [], "quote": None, "lines": [], "po_total": _r2(po.get("total")), "po_subtotal": _r2(po.get("subtotal"))}
+    if quote:
+        q_total = _r2(quote.get("total"))
+        diff = _r2(out["po_total"] - q_total)
+        out["quote"] = {"quote_id": quote["quote_id"], "supplier_name": quote.get("supplier_name"), "total": q_total, "subtotal": _r2(quote.get("subtotal")), "quote_ref": quote.get("quote_ref"),
+                        "is_selected": bool(quote.get("is_selected")), "supplier_matches": quote.get("supplier_id") == po.get("supplier_id")}
+        out["diff"], out["diff_pct"] = diff, (round(diff / q_total * 100, 2) if q_total else None)
+        qlines = {l.get("line_id"): l for l in quote.get("lines") or []}
+        for ln in po.get("lines") or []:
+            ql = qlines.get(ln.get("line_id"))
+            row = {"line_id": ln.get("line_id"), "description": ln.get("description"), "po_price": _r2(ln.get("unit_price")), "po_qty": float(ln.get("qty") or 0),
+                   "quote_price": _r2(ql.get("unit_price")) if ql else None, "quote_qty": float(ql.get("qty") or 0) if ql else None}
+            row["price_diff"] = _r2(row["po_price"] - row["quote_price"]) if ql else None
+            row["flag"] = ql is None or abs(row["price_diff"]) >= 0.01 or abs(row["po_qty"] - row["quote_qty"]) > 1e-9
+            out["lines"].append(row)
+        if abs(diff) > PO_AUDIT_TOLERANCE:
+            out["flags"].append({"key": "total_vs_quote", "text": f"PO total AED {out['po_total']:,.2f} differs from the selected quotation ({quote.get('supplier_name')} · AED {q_total:,.2f}) by AED {diff:+,.2f}"})
+        bad = [r for r in out["lines"] if r["flag"]]
+        if bad:
+            out["flags"].append({"key": "line_prices", "text": f"{len(bad)} line(s) priced or quantified differently from the quotation: " + "; ".join(f"{r['description']} (PO {r['po_price']:,.2f} vs quote {r['quote_price']:,.2f})" if r["quote_price"] is not None else f"{r['description']} (not on the quotation)" for r in bad[:4])})
+        if not out["quote"]["supplier_matches"]:
+            out["flags"].append({"key": "supplier", "text": f"The PO supplier is not the quotation's supplier ({quote.get('supplier_name')})"})
+    elif pr.get("quotations_required"):
+        out["flags"].append({"key": "no_quote", "text": "No quotation is linked to this PO although quotations were required"})
+    approved = pr.get("approved_est_total")
+    if approved is None:
+        approved = pr.get("est_total")
+    if approved is not None:
+        over = _r2(out["po_subtotal"] - _r2(approved))
+        out["approved_estimate"], out["over_estimate"] = _r2(approved), over
+        if over > PO_AUDIT_TOLERANCE:
+            out["flags"].append({"key": "over_estimate", "text": f"PO subtotal (ex-VAT) AED {out['po_subtotal']:,.2f} exceeds the approved estimate AED {_r2(approved):,.2f} by AED {over:,.2f}"})
+    out["checked"] = bool(quote) or approved is not None
+    out["ok"] = not out["flags"]
+    return out
+
+
 @router.get("/purchase-orders/{po_id}")
 async def get_po(po_id: str, request: Request):
     actor, settings, caps = await _ctx(request)
@@ -1934,6 +1980,9 @@ async def get_po(po_id: str, request: Request):
     po["notifications"] = await db[alerts.NOTIFY_LOG].find({"po_id": po_id}, {"_id": 0, "message": 0}).sort("at", -1).to_list(12)
     po["signatures"] = await po_docs.signature_status(po)  # pt.343 — who signs + whether every box has an uploaded signature
     po["can_email"] = po["status"] in po_docs.EMAILABLE and (caps["procurement"] or caps["admin"] or str((po.get("created_by") or {}).get("employee_id")) == str(actor.get("employee_id")))
+    po["audit"] = await po_amount_audit(po)  # pt.352 — amounts vs the selected quotation / approved estimate (warning only)
+    po["supplier_ack_state"] = po_docs.ack_state(po)  # pt.352 — confirmation request · reminders · next auto reminder
+    po["can_remind_supplier"] = po["supplier_ack_state"]["status"] == "awaiting" and po["supplier_ack_state"]["can_remind"] and po["can_email"]
     return po
 
 
@@ -1946,8 +1995,16 @@ async def issue_po(po_id: str, body: ActionIn, request: Request):
     if po["status"] != "draft":
         raise HTTPException(status_code=400, detail="Only draft purchase orders can be issued")
     po_docs.require_signatures(await po_docs.signature_status(po), "issued")  # pt.343 — no blank signature boxes on an issued PO
-    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"status": "issued", "issued_at": _now(), "issued_by": _who(actor), "updated_at": _now()}, "$push": {"history": _hist(actor, "issued", body.note or "")}})
+    audit = await po_amount_audit(po)  # pt.352 — deviation from the quotation / approved estimate is recorded, never blocks
+    sets = {"status": "issued", "issued_at": _now(), "issued_by": _who(actor), "updated_at": _now()}
+    hist = [_hist(actor, "issued", body.note or "")]
+    if audit["flags"]:
+        sets["amount_audit"] = {"at": _now(), "by": _who(actor), "flags": audit["flags"], "diff": audit.get("diff"), "over_estimate": audit.get("over_estimate"), "quote_total": (audit.get("quote") or {}).get("total"), "po_total": audit["po_total"]}
+        hist.append(_hist(actor, "amount_audit", "Issued with an amount deviation — " + " · ".join(f["text"] for f in audit["flags"])))
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": sets, "$push": {"history": {"$each": hist}}})
     await _audit(actor, "po_issued", "purchase_order", po_id, po["number"], po["supplier"]["name"], po["branch"])
+    if audit["flags"]:
+        await _audit(actor, "po_amount_deviation", "purchase_order", po_id, po["number"], " · ".join(f["text"] for f in audit["flags"]), po["branch"])
     pr = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0})
     if pr:
         alerts.kick(alerts.notify_requester(pr, "po_issued", actor, settings, po["supplier"]["name"]))

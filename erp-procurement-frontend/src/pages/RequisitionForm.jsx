@@ -6,6 +6,7 @@ import { get, post, put, upload } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice } from '../ui';
 import { money, TYPES } from '../format';
+import { Dh } from '../components/Money.jsx';
 
 /* pt.333 — "For whom": pick an active colleague (IT's setup & hand-over ticket is opened in their name) */
 function PersonPicker({ value, onChange, testId = 'pr-for' }) {
@@ -194,7 +195,7 @@ export default function RequisitionForm() {
       bill_date: r.bill_date || f.bill.bill_date, amount_incl_vat: r.amount_incl_vat ?? f.bill.amount_incl_vat, vat_amount: r.vat_amount ?? f.bill.vat_amount, description: r.description || f.bill.description } }));
     setScan({ busy: false, result: r });
     const got = ['supplier_name', 'bill_no', 'bill_date', 'amount_incl_vat'].filter((k) => r[k] != null && r[k] !== '').length;
-    toast(got >= 3 ? `Bill read — ${r.supplier_name || 'supplier'} · ${r.bill_no || ''} · ${money(r.amount_incl_vat || 0)}. Check the values before submitting.` : 'Bill partly read — fill in the missing fields.', got >= 3 ? 'success' : 'info');
+    toast(got >= 3 ? <>Bill read — {r.supplier_name || 'supplier'} · {r.bill_no || ''} · {money(r.amount_incl_vat || 0)}. Check the values before submitting.</> : 'Bill partly read — fill in the missing fields.', got >= 3 ? 'success' : 'info');
   };
   const scanUpload = async (list) => {
     const file = Array.from(list || [])[0];
@@ -393,7 +394,7 @@ export default function RequisitionForm() {
           <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Attachments</span><span className="num font-bold">{files.length}</span></div>
           {isBill && form.recurring && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Repeats</span><span className="font-bold text-sky" data-testid="pr-form-recurring-label">🔁 monthly</span></div>}
           <div className="mt-2 text-[12px] text-ink/50" data-testid="pr-form-chain-note">Chain: Requester → {chain.map((c) => c.label.replace(' approval', '').replace('HO store issue', `${lk.ho_branch || 'HO'} store`)).join(' → ')} → {chainEnd}.</div>
-          {!isBill && form.request_type !== 'issue' && mdLimit > 0 && <div className="mt-1 text-[11.5px]" data-testid="pr-form-md-note">{total > mdLimit ? <span className="text-brand-deep font-bold">Above AED {mdLimit.toLocaleString('en-AE')} — the Managing Director approves after Operations.</span> : <span className="text-ink/45">Up to AED {mdLimit.toLocaleString('en-AE')} the Operations Head's approval is final; above it the Managing Director also approves.</span>}</div>}
+          {!isBill && form.request_type !== 'issue' && mdLimit > 0 && <div className="mt-1 text-[11.5px]" data-testid="pr-form-md-note">{total > mdLimit ? <span className="text-brand-deep font-bold">Above <Dh />{mdLimit.toLocaleString('en-AE')} — the Managing Director approves after Operations.</span> : <span className="text-ink/45">Up to <Dh />{mdLimit.toLocaleString('en-AE')} the Operations Head's approval is final; above it the Managing Director also approves.</span>}</div>}
           <div className="flex flex-col gap-2 mt-4">
             <button className="btn-primary justify-center" disabled={busy || !form.branch} onClick={() => save(true)} data-testid="pr-submit"><Send size={15} /> Submit for approval</button>
             <button className="btn-ghost justify-center" disabled={busy || !form.branch} onClick={() => save(false)} data-testid="pr-save-draft"><Save size={15} /> Save as draft</button>

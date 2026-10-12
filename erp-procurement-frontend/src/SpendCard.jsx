@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight } from 'lucide-react';
 import { get } from './api';
 import { Card, Spinner, Empty, useAsync } from './ui';
-import { money } from './format';
+import { money, amount } from './format';
 import { OverheadsBox } from './OverheadsBox';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -44,12 +44,12 @@ export function SpendCard() {
                     <ChevronDown size={14} className={`text-ink/40 transition-transform ${open === c.category_id ? '' : '-rotate-90'}`} />
                     <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-3 text-[13px]"><span className="font-bold truncate">{c.name}{c.over && <span className="pill bg-rust-soft text-rust ml-2 !py-0" data-testid={`spend-cat-over-${c.category_id}`}>over budget</span>}</span><span className="num font-extrabold" data-testid={`spend-cat-value-${c.category_id}`}>{money(c.value)}{c.budget ? <span className="text-ink/40 font-semibold text-[11px]"> / {money(c.budget).replace('AED ', '')}</span> : null}</span></div>
+                      <div className="flex items-center justify-between gap-3 text-[13px]"><span className="font-bold truncate">{c.name}{c.over && <span className="pill bg-rust-soft text-rust ml-2 !py-0" data-testid={`spend-cat-over-${c.category_id}`}>over budget</span>}</span><span className="num font-extrabold" data-testid={`spend-cat-value-${c.category_id}`}>{money(c.value)}{c.budget ? <span className="text-ink/40 font-semibold text-[11px]"> / {amount(c.budget)}</span> : null}</span></div>
                       <div className="relative h-1.5 rounded-full bg-ink/[0.06] mt-1 overflow-hidden">
                         {c.budget ? <div className="absolute inset-y-0 left-0 rounded-full bg-ink/[0.08]" style={{ width: `${Math.max(3, (c.budget / max) * 100)}%` }} /> : null}
                         <div className="absolute inset-y-0 left-0 h-full rounded-full" style={{ width: `${Math.max(3, (c.value / max) * 100)}%`, backgroundColor: c.over ? '#B42318' : c.color }} />
                       </div>
-                      <div className="text-[11px] text-ink/45 mt-0.5">{c.n} request(s){c.bills ? ` · bills ${money(c.bills)}` : ''} · {c.departments.length} department(s){c.budget ? <span className={c.over ? 'text-rust font-bold' : ''} data-testid={`spend-cat-budget-${c.category_id}`}> · {c.over ? `over by ${money(c.value - c.budget)}` : `${money(c.remaining)} left (${c.pct}%)`}</span> : null}</div>
+                      <div className="text-[11px] text-ink/45 mt-0.5">{c.n} request(s){c.bills ? <> · bills {money(c.bills)}</> : null} · {c.departments.length} department(s){c.budget ? <span className={c.over ? 'text-rust font-bold' : ''} data-testid={`spend-cat-budget-${c.category_id}`}> · {c.over ? <>over by {money(c.value - c.budget)}</> : <>{money(c.remaining)} left ({c.pct}%)</>}</span> : null}</div>
                     </div>
                     <button className="btn-ghost btn-sm !px-2" onClick={(e) => { e.stopPropagation(); go(c); }} title="Open these requests" data-testid={`spend-cat-open-${c.category_id}`}><ArrowUpRight size={14} /></button>
                   </div>
@@ -72,7 +72,7 @@ export function SpendCard() {
             <div className="mt-4 pt-3 border-t border-ink/[0.06]">
               <div className="label">By department</div>
               <div className="flex flex-wrap gap-1.5" data-testid="spend-departments">
-                {d.by_department.map((dp) => <button key={dp.department} className="pill bg-paper-2 text-ink/75 hover:bg-brand-soft hover:text-brand-deep !py-1" onClick={() => nav(`/requisitions?tab=all&month=${month}&dept=${encodeURIComponent(dp.department)}`)} data-testid={`spend-dept-pill-${dp.department.replace(/[^A-Z0-9]+/gi, '-')}`}>{dp.department === 'UNASSIGNED' ? 'No department' : dp.department} <span className="num font-extrabold ml-1">{money(dp.value).replace('AED ', '')}</span></button>)}
+                {d.by_department.map((dp) => <button key={dp.department} className="pill bg-paper-2 text-ink/75 hover:bg-brand-soft hover:text-brand-deep !py-1" onClick={() => nav(`/requisitions?tab=all&month=${month}&dept=${encodeURIComponent(dp.department)}`)} data-testid={`spend-dept-pill-${dp.department.replace(/[^A-Z0-9]+/gi, '-')}`}>{dp.department === 'UNASSIGNED' ? 'No department' : dp.department} <span className="num font-extrabold ml-1">{amount(dp.value)}</span></button>)}
               </div>
             </div>
           )}

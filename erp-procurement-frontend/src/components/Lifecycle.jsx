@@ -19,13 +19,13 @@ function doneInfo(pr, key) {
   const w = (o) => (o?.by?.name ? `${o.by.name} · ${fmtDateTime(o.at)}` : '');
   if (key === 'approved') return pr.approved_at ? { line: pr.approved_by?.name ? `${pr.approved_by.name} · ${fmtDateTime(pr.approved_at)}` : fmtDateTime(pr.approved_at) } : null;
   if (key === 'po_created') {
-    if (pr.external_po) return { head: `${pr.external_po.po_number}${pr.external_po.supplier_name ? ` · ${pr.external_po.supplier_name}` : ''}${pr.external_po.total ? ` · ${money(pr.external_po.total)}` : ''}${pr.external_po.expected_delivery ? ` · expected ${fmtDate(pr.external_po.expected_delivery)}` : ''}`, line: w(pr.external_po) };
-    if (pr.po_id) return { head: `${pr.po_number} (internal PO)${pr.po?.total ? ` · ${money(pr.po.total)}` : ''}`, line: pr.po?.created_by?.name ? `${pr.po.created_by.name} · ${fmtDateTime(pr.po.created_at)}` : '' };
+    if (pr.external_po) return { head: <>{pr.external_po.po_number}{pr.external_po.supplier_name ? ` · ${pr.external_po.supplier_name}` : ''}{pr.external_po.total ? <> · {money(pr.external_po.total)}</> : null}{pr.external_po.expected_delivery ? ` · expected ${fmtDate(pr.external_po.expected_delivery)}` : ''}</>, line: w(pr.external_po) };
+    if (pr.po_id) return { head: <>{pr.po_number} (internal PO){pr.po?.total ? <> · {money(pr.po.total)}</> : null}</>, line: pr.po?.created_by?.name ? `${pr.po.created_by.name} · ${fmtDateTime(pr.po.created_at)}` : '' };
     return null;
   }
   if (key === 'goods_received') return pr.goods_received ? { head: pr.goods_received.grn ? `${pr.goods_received.grn}` : `Received${pr.goods_received.received_on ? ` on ${fmtDate(pr.goods_received.received_on)}` : ''}`, line: w(pr.goods_received), note: pr.goods_received.note } : null;
-  if (key === 'invoice_submitted') return pr.supplier_invoice ? { head: `${pr.supplier_invoice.no}${pr.supplier_invoice.amount ? ` · ${money(pr.supplier_invoice.amount)}` : ''}${pr.supplier_invoice.invoice_date ? ` · dated ${fmtDate(pr.supplier_invoice.invoice_date)}` : ''}`, line: w(pr.supplier_invoice), note: pr.supplier_invoice.note } : null;
-  if (key === 'bill_cleared') return pr.bill_cleared ? { head: `${pr.bill_cleared.payment_ref}${pr.bill_cleared.amount ? ` · ${money(pr.bill_cleared.amount)}` : ''}${pr.bill_cleared.paid_on ? ` · paid ${fmtDate(pr.bill_cleared.paid_on)}` : ''}`, line: w(pr.bill_cleared), note: pr.bill_cleared.note } : null;
+  if (key === 'invoice_submitted') return pr.supplier_invoice ? { head: <>{pr.supplier_invoice.no}{pr.supplier_invoice.amount ? <> · {money(pr.supplier_invoice.amount)}</> : null}{pr.supplier_invoice.invoice_date ? ` · dated ${fmtDate(pr.supplier_invoice.invoice_date)}` : ''}</>, line: w(pr.supplier_invoice), note: pr.supplier_invoice.note } : null;
+  if (key === 'bill_cleared') return pr.bill_cleared ? { head: <>{pr.bill_cleared.payment_ref}{pr.bill_cleared.amount ? <> · {money(pr.bill_cleared.amount)}</> : null}{pr.bill_cleared.paid_on ? ` · paid ${fmtDate(pr.bill_cleared.paid_on)}` : ''}</>, line: w(pr.bill_cleared), note: pr.bill_cleared.note } : null;
   return null;
 }
 

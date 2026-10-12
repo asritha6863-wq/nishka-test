@@ -386,14 +386,17 @@ class EmailIn(BaseModel):
     note: Optional[str] = None
 
 
-def _supplier_html(po: dict, settings: dict, actor: dict, note: str, cc_names: List[str], ack_link: str = "") -> str:
+def _supplier_html(po: dict, settings: dict, actor: dict, note: str, cc_names: List[str], ack_link: str = "", reminder: int = 0) -> str:
     co = settings.get("company_name") or "Nishka Jewellery LLC"
+    if reminder:   # pt.352 — gentle reminder wording; the PDF is attached again
+        note = (f"Gentle reminder ({reminder} of {ACK_MAX_REMINDERS}): we have not yet received your confirmation of this purchase order. "
+                f"Please tap the button below to confirm receipt and your delivery date — it takes a few seconds and needs no login.")
     lines = "".join(f"<tr><td style='padding:5px 10px;border-bottom:1px solid #eee'>{i}</td><td style='padding:5px 10px;border-bottom:1px solid #eee'>{(l.get('description') or '')}{(' · ' + l['brand']) if l.get('brand') else ''}</td>"
                     f"<td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{float(l.get('qty') or 0):g} {l.get('unit') or ''}</td><td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{alerts._money(l.get('total'))}</td></tr>"
                     for i, l in enumerate(po.get("lines") or [], 1))
     extra = f"<p style='margin:0 0 14px;font-size:14px;color:#374151;white-space:pre-line'>{note.strip()}</p>" if (note or "").strip() else ""
-    cta = (f"<p style='margin:18px 0 6px'><a href='{ack_link}' style='display:inline-block;background:#0F766E;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:999px;font-size:14px'>✓ Confirm this order &amp; delivery date</a></p>"
-           f"<p style='margin:0 0 14px;font-size:12px;color:#6B7280'>One minute, no login — tell us who confirms and when you will deliver (or raise a query). Link valid 45 days.</p>") if ack_link else ""
+    cta = (f"<p style='margin:18px 0 6px'><a href='{ack_link}' style='display:inline-block;background:#0F766E;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:999px;font-size:14px'>✓ Confirm receipt of this PO</a></p>"
+           f"<p style='margin:0 0 14px;font-size:12px;color:#6B7280'>One tap, no login — the delivery date is pre-filled; change it or raise a query on the same page. Link valid 45 days.</p>") if ack_link else ""
     return f"""<html><body style="margin:0;background:#F6F7F9;font-family:Segoe UI,Arial,sans-serif;color:#111827">
   <div style="max-width:620px;margin:24px auto;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #E5E7EB">
     <div style="background:#D83A5D;color:#fff;padding:14px 20px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700">{co} · Purchase order</div>
@@ -465,6 +468,9 @@ from fastapi.responses import HTMLResponse  # noqa: E402
 
 ACK_TOKENS = "proc_po_ack_tokens"
 ACK_TTL = timedelta(days=45)
+ACK_REMIND_AFTER_WD = 2      # pt.352 — working days without a confirmation before the request is re-sent
+ACK_MAX_REMINDERS = 2        # automatic reminders per PO (manual "Remind supplier" is unlimited)
+ACK_REMIND_HOUR_UAE = 9
 
 
 def _ack_hash(raw: str) -> str:
@@ -519,14 +525,21 @@ def _ack_form(po: dict, msg: str = "", err: str = "") -> str:
     table = f"<table><tr><th>#</th><th>Item</th><th class='r'>Qty</th><th class='r'>Amount</th></tr>{rows}<tr><td colspan='3' class='r'><b>Total incl. VAT</b></td><td class='r'><b>{alerts._money(po.get('total'))}</b></td></tr></table>"
     if closed:
         return head + table + state + f"<p class='muted'>This order is {_html.escape(po.get('status') or '')} — no confirmation is needed.</p>"
+    # pt.352 — ONE tap: the big button confirms with the pre-filled name + delivery date; details are editable under "Change"
+    who = ack.get("name") or (po.get("supplier") or {}).get("contact_person") or (po.get("supplier") or {}).get("name") or ""
+    when = str(ack.get("delivery_date") or po.get("expected_delivery") or "")[:10]
+    summary = f"Confirming as <b>{_html.escape(who) or '—'}</b>" + (f" · delivery <b>{alerts._ddmmyyyy(when)}</b>" if when else " · no delivery date yet") + " — <u>change</u>"
     form = f"""{('<p style="background:#DCFCE7;color:#166534;padding:10px 12px;border-radius:10px;font-weight:700">' + _html.escape(msg) + '</p>') if msg else ''}
 {('<p style="background:#FEE2E2;color:#991B1B;padding:10px 12px;border-radius:10px;font-weight:700">' + _html.escape(err) + '</p>') if err else ''}
 <form method="post">
-<label>Your name</label><input name="name" required maxlength="80" value="{_html.escape(ack.get('name') or (po.get('supplier') or {}).get('contact_person') or '')}" data-testid="ack-name">
-<label>Promised delivery date</label><input type="date" name="delivery_date" value="{_html.escape(str(ack.get('delivery_date') or po.get('expected_delivery') or '')[:10])}" data-testid="ack-date">
+<div class="btns" style="margin-top:6px"><button class="ok" name="action" value="confirm" data-testid="ack-confirm" style="flex:2;font-size:17px;padding:16px">{'✓ Update my confirmation' if ack.get('status') == 'confirmed' else '✓ Confirm receipt of this PO'}</button></div>
+<details data-testid="ack-details" {'open' if err else ''} style="margin-top:12px"><summary class="muted" style="cursor:pointer" data-testid="ack-summary">{summary}</summary>
+<label>Your name</label><input name="name" maxlength="80" value="{_html.escape(who)}" data-testid="ack-name">
+<label>Promised delivery date</label><input type="date" name="delivery_date" value="{_html.escape(when)}" data-testid="ack-date">
 <label>Note (optional · required for a query)</label><textarea name="note" rows="3" maxlength="500" placeholder="e.g. 2 pcs ship Monday, balance Thursday" data-testid="ack-note">{_html.escape(ack.get('note') or '') if ack.get('status') == 'query' else ''}</textarea>
-<div class="btns"><button class="ok" name="action" value="confirm" data-testid="ack-confirm">{'Update confirmation' if ack.get('status') == 'confirmed' else 'Confirm this order'}</button><button class="q" name="action" value="query" data-testid="ack-query">Raise a query</button></div>
-</form><p class="muted" style="margin-top:12px">Confirming updates the expected delivery date at Nishka and tells the buyer immediately.</p>"""
+</details>
+<div class="btns"><button class="q" name="action" value="query" data-testid="ack-query">Raise a query instead</button></div>
+</form><p class="muted" style="margin-top:12px">Confirming tells the buyer immediately and updates the expected delivery date at Nishka. A query goes to Nishka Procurement — write it in the note first.</p>"""
     return head + table + state + form
 
 
@@ -549,15 +562,19 @@ async def po_ack_submit(token: str, request: Request, action: str = Form("confir
     name, note, delivery_date = name.strip()[:80], note.strip()[:500], delivery_date.strip()[:10]
     if po.get("status") in ("cancelled", "closed", "received"):
         return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po))
-    if len(name) < 2:
-        return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="Please enter your name."))
+    sup = po.get("supplier") or {}
+    if len(name) < 2:   # pt.352 — one tap: fall back to the contact person / supplier name
+        name = (sup.get("contact_person") or sup.get("name") or "Supplier")[:80]
     if action == "query" and not note:
-        return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="Please describe your query in the note."))
+        return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="Please describe your query in the note (open “change” below the button)."))
     if action == "confirm":
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", delivery_date):
-            return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="Please pick the promised delivery date."))
-        if delivery_date < (datetime.now(timezone.utc) + timedelta(hours=4)).date().isoformat():
-            return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="The delivery date cannot be in the past."))
+        if not delivery_date:
+            delivery_date = str(po.get("expected_delivery") or "")[:10] or None
+        if delivery_date:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", delivery_date):
+                return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="Please pick a valid delivery date."))
+            if delivery_date < (datetime.now(timezone.utc) + timedelta(hours=4)).date().isoformat():
+                return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="The delivery date cannot be in the past — open “change” and pick a new one."))
     now = _now()
     ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
     sup_name = (po.get("supplier") or {}).get("name") or "Supplier"
@@ -567,11 +584,12 @@ async def po_ack_submit(token: str, request: Request, action: str = Form("confir
     hist = []
     old = str(po.get("expected_delivery") or "")[:10]
     if action == "confirm":
-        if delivery_date != old:
+        when = f" · delivery {alerts._ddmmyyyy(delivery_date)}" if delivery_date else " · no delivery date given"
+        if delivery_date and delivery_date != old:
             sets["expected_delivery"] = delivery_date
-            hist.append(_hist(actor, "supplier_confirmed", f"Order confirmed · delivery {alerts._ddmmyyyy(delivery_date)}" + (f" (was {alerts._ddmmyyyy(old)})" if old else " (expected date was blank)") + (f" · {note}" if note else "")))
+            hist.append(_hist(actor, "supplier_confirmed", f"Order confirmed{when}" + (f" (was {alerts._ddmmyyyy(old)})" if old else " (expected date was blank)") + (f" · {note}" if note else "")))
         else:
-            hist.append(_hist(actor, "supplier_confirmed", f"Order confirmed · delivery {alerts._ddmmyyyy(delivery_date)}" + (f" · {note}" if note else "")))
+            hist.append(_hist(actor, "supplier_confirmed", f"Order confirmed{when}" + (f" · {note}" if note else "")))
     else:
         hist.append(_hist(actor, "supplier_query", note))
     await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$set": sets, "$push": {"history": {"$each": hist}, "supplier_ack_history": ack}})
@@ -586,13 +604,13 @@ async def po_ack_submit(token: str, request: Request, action: str = Form("confir
         link = f"{alerts._base_url()}/api/portal?page=procurement&route=/purchase-orders/{po['po_id']}"
         if action == "confirm":
             head = f"✅ Supplier confirmed · {po.get('number')} · {sup_name}"
-            lead = f"{name} confirmed the order; delivery promised {alerts._ddmmyyyy(delivery_date)}" + (f" (expected date updated from {alerts._ddmmyyyy(old)})" if old and delivery_date != old else "") + (f". Note: {note}" if note else ".")
+            lead = f"{name} confirmed the order; " + (f"delivery promised {alerts._ddmmyyyy(delivery_date)}" if delivery_date else "no delivery date given") + (f" (expected date updated from {alerts._ddmmyyyy(old)})" if old and delivery_date and delivery_date != old else "") + (f". Note: {note}" if note else ".")
             tone = "#0F766E"
         else:
             head = f"❓ Supplier query · {po.get('number')} · {sup_name}"
             lead = f"{name} raised a query on the order: {note}"
             tone = "#B45309"
-        rows = [("Purchase order", po.get("number", "")), ("Supplier", sup_name), ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get("total"))), ("Delivery", alerts._ddmmyyyy(delivery_date) if action == "confirm" else "—")]
+        rows = [("Purchase order", po.get("number", "")), ("Supplier", sup_name), ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get("total"))), ("Delivery", alerts._ddmmyyyy(delivery_date) if action == "confirm" and delivery_date else "—")]
         await alerts._dispatch(kind="supplier_ack" if action == "confirm" else "supplier_query", pr=pseudo_pr, people=people, wa_text=f"{head} | {lead} | Open: {link}",
                                subject=f"[Nishka One] {head}", html=alerts._html(head, lead, rows, "Open the PO", link, tone), settings=settings,
                                notif_title=head[:80], notif_type="proc_supplier_ack" if action == "confirm" else "proc_supplier_query", stage=po.get("status"), po=po, notif_message=lead)
@@ -600,6 +618,128 @@ async def po_ack_submit(token: str, request: Request, action: str = Form("confir
         logger.warning("[po-ack] notify failed: %s", e)
     fresh = await db.proc_purchase_orders.find_one({"po_id": po["po_id"]}, {"_id": 0, "history": 0})
     return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(fresh, msg="Thank you — your confirmation has been recorded and the buyer has been told." if action == "confirm" else "Thank you — your query has been sent to Nishka Procurement."))
+
+
+# ─────────────────────────────── pt.352 — confirmation reminders to the supplier ───────────────────────────────
+def ack_state(po: dict, now: Optional[datetime] = None) -> dict:
+    """Where the supplier confirmation stands: not requested · awaiting (with reminder count / next auto reminder) · confirmed · query."""
+    ack = po.get("supplier_ack") or {}
+    mails = po.get("supplier_emails") or []
+    reminders = po.get("supplier_ack_reminders") or []
+    auto = [r for r in reminders if r.get("auto")]
+    base = {"reminders": len(reminders), "auto_reminders": len(auto), "max": ACK_MAX_REMINDERS, "after_working_days": ACK_REMIND_AFTER_WD,
+            "requested_at": mails[0]["at"] if mails else None, "to": (mails[-1].get("to") if mails else None), "next_due_at": None, "due": False, "can_remind": False}
+    if not mails:
+        return {**base, "requested": False, "status": "not_requested"}
+    if ack.get("status"):
+        return {**base, "requested": True, "status": ack["status"]}
+    last_at = max([mails[-1]["at"]] + [r["at"] for r in reminders])
+    now = now or alerts._now()
+    last = alerts._parse(last_at) or now
+    waiting = alerts.working_seconds(last, now) / 86400.0
+    open_po = po.get("status") in EMAILABLE
+    exhausted = len(auto) >= ACK_MAX_REMINDERS
+    return {**base, "requested": True, "status": "awaiting", "last_sent_at": last_at, "waiting_days": round(waiting, 1), "exhausted": exhausted, "can_remind": open_po,
+            "due": open_po and not exhausted and waiting >= ACK_REMIND_AFTER_WD,
+            "next_due_at": None if (exhausted or not open_po) else alerts._iso(alerts._next_working_instant(last, ACK_REMIND_AFTER_WD))}
+
+
+async def send_ack_reminder(po: dict, settings: dict, actor: Optional[dict] = None, by: str = "system", auto: bool = False) -> dict:
+    """Re-send the confirmation request (fresh one-tap link, PDF attached) to the e-mail the PO went to. Recorded on the PO."""
+    from helpers.po_pdf import build_po_pdf
+    from routes.email_service import send_email_with_attachments
+    from routes.procurement import _audit, _hist, _now, po_pdf_context
+    mails = po.get("supplier_emails") or []
+    to = str((mails[-1].get("to") if mails else "") or (po.get("supplier") or {}).get("email") or "").strip()
+    if not to:
+        raise HTTPException(status_code=400, detail="No supplier e-mail on record for this PO — e-mail the PO first")
+    n = len(po.get("supplier_ack_reminders") or []) + 1
+    sender = (mails[-1].get("by") if mails else None) or actor or alerts.SYSTEM
+    pdf = build_po_pdf(await po_pdf_context(po, settings))
+    link = await mint_ack_link(po, to)
+    co = settings.get("company_name") or "Nishka Jewellery LLC"
+    subject = f"Reminder {n}: please confirm Purchase Order {po['number']} — {co}"
+    try:
+        res = await send_email_with_attachments([to], subject, _supplier_html(po, settings, sender, "", [], link, reminder=n), [(f"{po['number']}.pdf", pdf, "application/pdf")])
+    except Exception as e:  # noqa: BLE001
+        res = {"success": False, "error": str(e)}
+    status = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else "failed"
+    if status == "failed":
+        raise HTTPException(status_code=502, detail=f"Reminder could not be sent: {res.get('error') or 'unknown error'}")
+    now = _now()
+    rec = {"n": n, "at": now, "to": to, "status": status, "by": by, "auto": auto, "day": (alerts._now() + timedelta(hours=4)).date().isoformat()}
+    note = f"Confirmation reminder {n} e-mailed to {to}" + (" (automatic)" if auto else "") + (" — suppressed on preview (Safety Mode)" if status == "suppressed" else "")
+    await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"supplier_ack_reminders": rec, "history": _hist(actor or alerts.SYSTEM, "supplier_ack_reminder", note)}, "$set": {"updated_at": now}})
+    await _audit(actor or alerts.SYSTEM, "po_ack_reminder", "purchase_order", po["po_id"], po.get("number", ""), f"{to} · #{n} · {status}", po.get("branch", ""))
+    return rec
+
+
+async def run_supplier_ack_reminders(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
+    """Mon–Sat from 09:00 UAE: e-mailed POs with no supplier confirmation after 2 working days → the request is re-sent (max 2 automatic reminders, once per PO per day)."""
+    from routes.procurement import get_settings
+    settings = await get_settings()
+    now = alerts._now()
+    now_uae = now + timedelta(hours=4)
+    if not force and (now_uae.weekday() == 6 or now_uae.hour < ACK_REMIND_HOUR_UAE):
+        return {"skipped": True, "reason": "Sunday / before 09:00 UAE", "sent": 0}
+    day = now_uae.date().isoformat()
+    results, sent = [], 0
+    async for po in db.proc_purchase_orders.find({"status": {"$in": list(EMAILABLE)}, "supplier_emails.0": {"$exists": True}}, {"_id": 0, "history": 0}):
+        st = ack_state(po, now)
+        if st["status"] != "awaiting":
+            continue
+        base = {"po_id": po["po_id"], "number": po.get("number"), "branch": po.get("branch"), "supplier": (po.get("supplier") or {}).get("name"), "to": st["to"], "waiting_days": st["waiting_days"], "reminders": st["auto_reminders"]}
+        if not st["due"]:
+            results.append({**base, "skipped": "exhausted" if st["exhausted"] else f"next reminder {alerts._ddmmyyyy(st['next_due_at'])}"})
+            continue
+        if not force and any(r.get("day") == day for r in po.get("supplier_ack_reminders") or []):
+            results.append({**base, "skipped": "already reminded today"})
+            continue
+        if dry_run:
+            results.append({**base, "would_send": True})
+            continue
+        try:
+            rec = await send_ack_reminder(po, settings, by=requested_by or "scheduler", auto=True)
+            sent += 1
+            results.append({**base, "sent": rec})
+        except HTTPException as e:
+            results.append({**base, "error": e.detail})
+    return {"day": day, "checked": len(results), "sent": sent, "dry_run": dry_run, "results": results, "ran_at": alerts._iso(now),
+            "rule": f"e-mailed POs without a supplier confirmation · re-sent after {ACK_REMIND_AFTER_WD} working days · max {ACK_MAX_REMINDERS} automatic reminders · Mon–Sat from {ACK_REMIND_HOUR_UAE:02d}:00 UAE"}
+
+
+@router.get("/ack-reminders/status")
+async def ack_reminders_status(request: Request):
+    await alerts._gate(request)
+    preview = await run_supplier_ack_reminders(force=True, dry_run=True)
+    return {"rule": preview["rule"], "pending": [r for r in preview["results"] if r.get("would_send")], "waiting": preview["results"]}
+
+
+@router.post("/ack-reminders/run-now")
+async def ack_reminders_run_now(body: alerts.RunIn, request: Request):
+    actor, settings, caps = await alerts._gate(request)
+    return await run_supplier_ack_reminders(force=True, dry_run=bool(body.dry_run), requested_by=str(actor.get("employee_id") or ""))
+
+
+@router.post("/purchase-orders/{po_id}/ack/remind")
+async def remind_supplier_ack(po_id: str, request: Request):
+    """Manual “Remind supplier” from the PO page — procurement / admin / the person who raised the PO."""
+    from routes.procurement import _ctx, _get_po, get_po
+    actor, settings, caps = await _ctx(request)
+    po = await _get_po(po_id, actor, caps)
+    if not (caps["procurement"] or caps["admin"] or str((po.get("created_by") or {}).get("employee_id")) == str(actor.get("employee_id"))):
+        raise HTTPException(status_code=403, detail="Only procurement or the person who raised this PO can remind the supplier")
+    st = ack_state(po)
+    if st["status"] == "not_requested":
+        raise HTTPException(status_code=400, detail="E-mail the PO to the supplier first — the confirmation request goes with it")
+    if st["status"] in ("confirmed", "query"):
+        raise HTTPException(status_code=400, detail=f"The supplier has already responded ({st['status']})")
+    if not st["can_remind"]:
+        raise HTTPException(status_code=400, detail=f"A {po.get('status')} purchase order needs no confirmation")
+    rec = await send_ack_reminder(po, settings, actor, by=str(actor.get("employee_id") or ""))
+    return {"ok": True, "record": rec, "message": f"Reminder {rec['n']} e-mailed to {rec['to']}" + (" (suppressed on preview)" if rec["status"] == "suppressed" else ""), "po": await get_po(po_id, request)}
+
+
 @router.get("/suppliers/{supplier_id}")
 async def supplier_detail(supplier_id: str, request: Request):
     from routes.procurement import _branch_filter, _ctx, _r2, _receive_pct, _supplier_scorecard

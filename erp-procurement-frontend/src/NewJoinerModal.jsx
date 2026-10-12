@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Dh } from './components/Money.jsx';
 import { UserPlus, Search, Sparkles } from 'lucide-react';
 import { get } from './api';
 import { Modal, Input, Select, Field, Notice, useToast } from './ui';
@@ -78,7 +79,7 @@ export function NewJoinerModal({ open, onClose, onApply, branches = [], defaultB
           {preview.lines.length ? (
             <>
               <div className="text-[12px] font-bold mb-1 flex items-center gap-1.5"><Sparkles size={13} /> Kit for {preview.joiner?.designation} · {preview.profile?.name}</div>
-              <ul className="text-[12.5px] space-y-0.5">{preview.lines.map((l) => <li key={l.item_id} data-testid={`joiner-line-${l.item_id}`}>• {l.description} × {l.qty} {l.unit}{l.est_unit_price ? ` · AED ${l.est_unit_price.toLocaleString()}` : ''}</li>)}</ul>
+              <ul className="text-[12.5px] space-y-0.5">{preview.lines.map((l) => <li key={l.item_id} data-testid={`joiner-line-${l.item_id}`}>• {l.description} × {l.qty} {l.unit}{l.est_unit_price ? <> · <Dh />{l.est_unit_price.toLocaleString()}</> : null}</li>)}</ul>
               {preview.profile?.steps?.length > 0 && <div className="text-[12px] text-ink/60 mt-2">IT will set up: {preview.profile.steps.join(' · ')}</div>}
             </>
           ) : <Notice tone="warn" testId="joiner-no-kit">No kit defined for <b>{preview.joiner?.designation || 'this designation'}</b> yet. Add kit items to its access profile in Settings, or build the lines by hand.</Notice>}

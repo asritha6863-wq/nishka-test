@@ -2,9 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { ChevronDown, Lock, Unlock, Save, Plus, X, Sparkles } from 'lucide-react';
 import { get, put, post } from './api';
 import { Spinner, Input, useToast, useAsync } from './ui';
-import { money, fmtDateTime } from './format';
+import { money, amount, fmtDateTime } from './format';
 
-const fmt = (v) => money(v).replace('AED ', '');
+const fmt = amount;
 const n = (v) => (v === '' || v == null ? 0 : Number(v) || 0);
 const cleanVals = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, Number(v)]));
 const toEdit = (d) => ({ company: { ...(d.company || {}) }, by_store: Object.fromEntries(d.stores.map((s) => [s, { ...((d.by_store || {})[s] || {}) }])), heads: d.heads.filter((h) => !h.builtin).map(({ key, label }) => ({ key, label })) });
