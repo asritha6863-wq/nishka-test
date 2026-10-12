@@ -7,7 +7,19 @@ import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
-import { st, StatusPill, Amt, ddmmyyyy, openPortal, TRAVEL_BLUE } from '../../components/travel/shared';
+import { st, StatusPill, Amt, Pill, ddmmyyyy, dateTime, openPortal, TRAVEL_BLUE } from '../../components/travel/shared';
+
+const CLAIM_COLOR: Record<string, string> = { submitted: '#0369A1', approved: '#7C3AED', returned: '#D97706', rejected: '#DC2626', settled: '#16A34A', withdrawn: '#6B7280' };
+const ClaimRow = ({ c, onPress }: { c: any; onPress: () => void }) => (
+  <TouchableOpacity style={st.card} onPress={onPress} testID={`claim-row-${c.number}`}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <Text style={{ fontWeight: '800', fontSize: 14, color: Colors.textPrimary, fontVariant: ['tabular-nums'] }}>{c.number}</Text>
+      <View style={{ flex: 1 }} />
+      <Pill text={c.status_label} color={CLAIM_COLOR[c.status] || '#6B7280'} />
+    </View>
+    <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}><Text style={{ flex: 1, fontSize: 12.5, color: Colors.textSecondary }}>{c.name} · {c.trip_number} · {c.to_city} · {dateTime(c.submitted_at)}</Text><Amt v={c.net_payable} cur={c.currency} size={14} /></View>
+  </TouchableOpacity>
+);
 
 const TripRow = ({ r, onPress, extra }: { r: any; onPress: () => void; extra?: React.ReactNode }) => (
   <TouchableOpacity style={st.card} onPress={onPress} testID={`trip-row-${r.number}`}>
@@ -31,17 +43,22 @@ export default function TravelHome() {
   const router = useRouter();
   const [d, setD] = useState<any>(null);
   const [me, setMe] = useState<any>(null);
+  const [claims, setClaims] = useState<any>({ mine: [], approvals: [] });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const [showClaims, setShowClaims] = useState(false);
   const load = useCallback(async () => {
     try { const [m, my] = await Promise.all([api.get('/travel/me'), api.get('/travel/my')]); setMe(m.data); setD(my.data); } catch { /* keep */ }
     finally { setLoading(false); setRefreshing(false); }
+    api.get('/travel/claims/my').then((r) => setClaims(r.data)).catch(() => {});
   }, []);
   useEffect(() => { load(); }, [load]);
   const caps = me?.caps || {};
   const live = (d?.mine || []).filter((r: any) => !['paid', 'rejected', 'cancelled'].includes(r.status));
   const past = (d?.mine || []).filter((r: any) => ['paid', 'rejected', 'cancelled'].includes(r.status));
+  const openClaims = (claims.mine || []).filter((c: any) => ['submitted', 'approved', 'returned'].includes(c.status));
+  const closedClaims = (claims.mine || []).filter((c: any) => !['submitted', 'approved', 'returned'].includes(c.status));
   return (
     <SafeAreaView style={st.container} testID="travel-home">
       <View style={st.header}>
@@ -60,6 +77,10 @@ export default function TravelHome() {
           {d?.approvals?.length > 0 && <>
             <Text style={st.section}>Waiting for your approval · {d.approvals.length}</Text>
             {d.approvals.map((r: any) => <TripRow key={r.trip_id} r={r} onPress={() => router.push(`/travel/${r.trip_id}` as any)} extra={<Text style={{ fontSize: 11.5, color: '#B45309', fontWeight: '700' }}>{r.ops_turn ? 'Operations Head decision' : `Line manager decision for ${r.my_lines.length} traveler(s)`} · requested by {r.requested_by?.name}</Text>} />)}
+          </>}
+          {claims.approvals?.length > 0 && <>
+            <Text style={st.section}>Expense claims to approve · {claims.approvals.length}</Text>
+            {claims.approvals.map((c: any) => <ClaimRow key={c.claim_id} c={c} onPress={() => router.push(`/travel/${c.trip_id}` as any)} />)}
           </>}
           {d?.selections?.length > 0 && <>
             <Text style={st.section}>Options to choose · {d.selections.length}</Text>
@@ -80,6 +101,12 @@ export default function TravelHome() {
             <TouchableOpacity onPress={() => setShowAll((s) => !s)} testID="travel-toggle-past"><Text style={{ color: TRAVEL_BLUE, fontWeight: '700', fontSize: 13 }}>{showAll ? 'Hide' : 'Show'} closed / cancelled trips ({past.length})</Text></TouchableOpacity>
           )}
           {showAll && past.map((r: any) => <TripRow key={r.trip_id} r={r} onPress={() => router.push(`/travel/${r.trip_id}` as any)} />)}
+          {(openClaims.length > 0 || closedClaims.length > 0) && <>
+            <Text style={st.section}>My expense claims · {openClaims.length} open</Text>
+            {openClaims.map((c: any) => <ClaimRow key={c.claim_id} c={c} onPress={() => router.push(`/travel/${c.trip_id}` as any)} />)}
+            {closedClaims.length > 0 && <TouchableOpacity onPress={() => setShowClaims((s) => !s)} testID="travel-toggle-claims"><Text style={{ color: TRAVEL_BLUE, fontWeight: '700', fontSize: 13 }}>{showClaims ? 'Hide' : 'Show'} settled / closed claims ({closedClaims.length})</Text></TouchableOpacity>}
+            {showClaims && closedClaims.map((c: any) => <ClaimRow key={c.claim_id} c={c} onPress={() => router.push(`/travel/${c.trip_id}` as any)} />)}
+          </>}
           {(caps.manage || caps.accounts) && (
             <View style={[st.card, { gap: 6 }]} testID="travel-portal-links">
               <Text style={st.section}>{caps.manage ? 'Travel desk · management' : 'Accounts'}</Text>

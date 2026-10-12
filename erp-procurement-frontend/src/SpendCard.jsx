@@ -22,7 +22,7 @@ export function SpendCard() {
   const delta = d.prev_total ? ((d.total - d.prev_total) / d.prev_total) * 100 : null;
   const go = (c, dept) => nav(`/requisitions?tab=all&month=${month}&category=${c.category_id}${dept ? `&dept=${encodeURIComponent(dept)}` : ''}`);
   return (
-    <Card title="Approved spend by category" className="rise rise-1" testId="card-spend-category" right={
+    <Card title={d.scope?.department ? `Approved spend · ${d.scope.department} department` : "Approved spend by category"} className="rise rise-1" testId="card-spend-category" right={
       <div className="flex items-center gap-1">
         <button className="btn-ghost btn-sm !px-2" onClick={() => setMonth(shift(month, -1))} aria-label="Previous month" data-testid="spend-prev"><ChevronLeft size={14} /></button>
         <span className="text-[12.5px] font-extrabold num min-w-[80px] text-center" data-testid="spend-month">{monthLabel(month)}</span>

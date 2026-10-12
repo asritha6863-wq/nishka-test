@@ -52,3 +52,23 @@ export default function Dirham({ amount, decimals = 2, style, iconSize, color, r
 export function dhText(amount: number, decimals = 2): string {
   return `AED ${fmt(amount, decimals)}`;
 }
+
+const SIGN: Record<string, string> = { INR: '₹', USD: '$' };
+
+/** pt.355 — any text containing "AED 1,234.00" / "26.00 INR" / "USD 12" → the Dirham logo / ₹ / $ inline (never the code).
+ *  Drop-in replacement for <Text> wherever money strings are rendered. */
+export function DhText({ text, style, testID, numberOfLines }: { text: any; style?: any; testID?: string; numberOfLines?: number }) {
+  const flat = StyleSheet.flatten(style) || {};
+  const size = (flat.fontSize as number) || 14;
+  const color = (flat.color as string) || '#1A1A2E';
+  const s = String(text ?? '').replace(/(\d[\d,.]*)\s*(AED|INR|USD)\b/g, '$2 $1');
+  const parts = s.split(/(AED|INR|USD)\s*/);
+  const h = dirhamHeight(size);
+  return (
+    <Text style={style} testID={testID} numberOfLines={numberOfLines}>
+      {parts.map((p, i) => (p === 'AED'
+        ? <Image key={i} source={DIRHAM_ICON} style={{ width: h * DIRHAM_ASPECT, height: h, tintColor: color, resizeMode: 'contain' }} />
+        : p === 'INR' || p === 'USD' ? SIGN[p] : p))}
+    </Text>
+  );
+}

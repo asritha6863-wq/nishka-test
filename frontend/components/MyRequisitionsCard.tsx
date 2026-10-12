@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { api } from '../services/api';
 import Colors from '../constants/Colors';
+import { DhText } from './Dirham';
 
 interface Step { key: string; label: string; state: 'done' | 'current' | 'todo' | 'failed' }
 interface Row {
@@ -76,7 +77,7 @@ function InboxItem({ row, busy, onAct }: { row: InboxRow; busy: boolean; onAct: 
         {!!row.over_budget && <Text style={styles.overTag} testID={`my-pr-over-budget-${row.number}`}>⚠ over budget</Text>}
         <Text style={styles.branch}>{row.branch}</Text>
         <Text style={styles.by} numberOfLines={1}>by {row.requested_by}{(row as any).for_employee ? ` · for ${(row as any).for_employee}` : ''}</Text>
-        <Text style={styles.amt}>{money(row.est_total)}</Text>
+        <DhText style={styles.amt} text={money(row.est_total)} />
       </View>
       <Text style={styles.inboxLines} numberOfLines={2} testID={`my-pr-inbox-lines-${row.number}`}>{row.lines_brief}</Text>
       {!!row.justification && <Text style={styles.note} numberOfLines={2}>“{row.justification}”</Text>}
@@ -191,7 +192,7 @@ export function MyRequisitionsCard() {
             {!!r.over_budget && <Text style={styles.overTag} testID={`my-pr-over-budget-${r.number}`}>⚠ over budget</Text>}
             <Text style={styles.branch}>{r.branch}</Text>
             {!r.is_mine && !!r.requested_by && <Text style={styles.by} numberOfLines={1}>by {r.requested_by}</Text>}
-            <Text style={styles.amt}>{money(r.est_total)}</Text>
+            <DhText style={styles.amt} text={money(r.est_total)} />
           </View>
           <View style={styles.rowMid}>
             <View style={[styles.statusPill, r.status === 'draft' && styles.pillGrey, ['approved', 'po_created', 'goods_received', 'invoice_submitted', 'bill_cleared', 'closed', 'invoice_created', 'issued'].includes(r.status) && styles.pillGreen]}>
@@ -242,7 +243,7 @@ export function MyRequisitionsCard() {
             {pending && (
               <>
                 <Text style={styles.modalTitle}>{ACTION_META[pending.action].title}</Text>
-                <Text style={styles.modalSub}>{pending.row.number} · {pending.row.branch} · {money(pending.row.est_total)} · by {pending.row.requested_by}</Text>
+                <DhText style={styles.modalSub} text={`${pending.row.number} · ${pending.row.branch} · ${money(pending.row.est_total)} · by ${pending.row.requested_by}`} />
                 <Text style={styles.modalLines} numberOfLines={3}>{pending.row.lines_brief}</Text>
                 {pending.action === 'approve' && !!pending.row.over_budget && <Text style={styles.overWarn} testID="my-pr-over-budget-warn">⚠ Over budget this month{pending.row.status === 'pending_finance' ? ' — an override note is required to approve.' : ' — Finance will need an override note at the final step.'}</Text>}
                 <Text style={styles.modalLabel}>{pending.action === 'approve' && pending.row.status === 'pending_tech_validation' ? 'Technical recommendation (required)' : ACTION_META[pending.action].needsNote || (pending.action === 'approve' && !!pending.row.over_budget && pending.row.status === 'pending_finance') ? (pending.action === 'reject' ? 'Reason (required)' : pending.action === 'approve' ? 'Override note (required)' : pending.action === 'hand-back' ? 'Why does this go back to IT? (required)' : 'What should change? (required)') : 'Note (optional)'}</Text>

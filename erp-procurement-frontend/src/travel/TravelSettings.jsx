@@ -1,9 +1,9 @@
 /* pt.353 — Travel settings: who is who · re-approval limits · exchange rates · option mode · SLAs · policy · vendors · delegates */
 import React, { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
-import { get, put } from '../api';
+import { Plus, Trash2, Eye, Send } from 'lucide-react';
+import { get, put, post } from '../api';
 import { Card, PageHeader, Spinner, Field, Input, Select, Notice, useAsync, useToast } from '../ui';
-import { Cur, CUR_NAME } from '../components/Money';
+import { Cur, CUR_NAME, DhText } from '../components/Money';
 import { TravelSubnav, useTravel } from './shared';
 
 const CUR = ['AED', 'INR', 'USD'];
@@ -15,7 +15,9 @@ export default function TravelSettings() {
   const { data, loading, reload } = useAsync(() => get('/api/travel/settings'), []);
   const [f, setF] = useState(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (data) setF({ ...data, _ops: data.operations_head_ids.join(', '), _desk: data.travel_desk_ids.join(', '), _acc: data.accounts_ids.join(', '), _fin: data.finance_head_ids.join(', '), _usd_aed: data.fx_per_aed?.USD ? (1 / data.fx_per_aed.USD).toFixed(4) : '3.67' }); }, [data]);
+  const [digest, setDigest] = useState(null);
+  const [digestBusy, setDigestBusy] = useState(false);
+  useEffect(() => { if (data) setF({ ...data, _ops: data.operations_head_ids.join(', '), _desk: data.travel_desk_ids.join(', '), _acc: data.accounts_ids.join(', '), _fin: data.finance_head_ids.join(', '), _digest: (data.digest_recipient_ids || []).join(', '), _usd_aed: data.fx_per_aed?.USD ? (1 / data.fx_per_aed.USD).toFixed(4) : '3.67', rules: (data.policy_rules_effective || []).map((r) => ({ ...r })) }); }, [data]);
   if (loading || !f) return <Spinner />;
   const ro = !data.can_edit;
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
@@ -28,10 +30,19 @@ export default function TravelSettings() {
         per_diem_daily: Object.fromEntries(CUR.map((c) => [c, Number(f.per_diem_daily[c] || 0)])),
         fx_per_aed: { INR: Number(f.fx_per_aed.INR || 0), USD: Number(f._usd_aed) > 0 ? 1 / Number(f._usd_aed) : 0 },
         option_mode: f.option_mode, quote_validity_days: Number(f.quote_validity_days), sla_approver_hours: Number(f.sla_approver_hours), sla_desk_hours: Number(f.sla_desk_hours), passport_warn_months: Number(f.passport_warn_months), min_advance_days: Number(f.min_advance_days), passport_nudge_repeat_days: Number(f.passport_nudge_repeat_days || 7), passport_nudge_enabled: !!f.passport_nudge_enabled,
-        class_by_grade: f.class_by_grade, desk_contact: f.desk_contact, vendors: f.vendors, delegates: f.delegates, notify_whatsapp: !!f.notify_whatsapp, notify_email: !!f.notify_email };
+        class_by_grade: f.class_by_grade, desk_contact: f.desk_contact, emergency_contact: f.emergency_contact || '', vendors: f.vendors, delegates: f.delegates, notify_whatsapp: !!f.notify_whatsapp, notify_email: !!f.notify_email,
+        policy_rules: (f.rules || []).map((r) => ({ key: r.key, enabled: r.enabled !== false, action: r.action, params: r.param ? { [r.param.name]: r.params?.[r.param.name] } : {} })),
+        digest_enabled: f.digest_enabled !== false, digest_recipient_ids: ids(f._digest), digest_day: Number(f.digest_day || 1), digest_hour_uae: Number(f.digest_hour_uae ?? 9) };
       await put('/api/travel/settings', body);
       toast('Travel settings saved', 'success'); reload(); reloadMe();
     } catch (e) { toast(e.detail || 'Could not save', 'error'); } finally { setBusy(false); }
+  };
+  const setRule = (i, patch) => setF({ ...f, rules: f.rules.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
+  const runDigest = async (dry) => {
+    if (!dry && !window.confirm('Send the travel spend digest for last month to the recipients now (WhatsApp + e-mail + in-app)?')) return;
+    setDigestBusy(true);
+    try { const r = await post('/api/travel/digest/run-now', { dry_run: dry }); setDigest(r); toast(dry ? 'Preview ready' : 'Digest sent', 'success'); }
+    catch (e) { toast(e.detail || 'Could not run the digest', 'error'); } finally { setDigestBusy(false); }
   };
   const people = (k, label, hint) => <Field label={label} hint={hint}><Input value={f[k]} onChange={set(k)} disabled={ro} placeholder="employee IDs, comma separated" data-testid={`ts-${k.slice(1)}`} /><div className="text-[11.5px] text-ink/50 mt-1">{(data.people?.[{ _ops: 'operations_head_ids', _desk: 'travel_desk_ids', _acc: 'accounts_ids', _fin: 'finance_head_ids' }[k]] || []).map((p) => p.name).join(' · ') || '—'}</div></Field>;
   return (
@@ -78,7 +89,41 @@ export default function TravelSettings() {
             {CUR.map((c) => <Field key={c} label={<span>Hotel cap / night <Cur cur={c} /> ({CUR_NAME[c]})</span>}><Input type="number" value={f.hotel_cap_per_night[c]} onChange={setMap('hotel_cap_per_night', c)} disabled={ro} data-testid={`ts-hotel-cap-${c}`} /></Field>)}
             {CUR.map((c) => <Field key={c} label={<span>Per diem / day <Cur cur={c} /> ({CUR_NAME[c]})</span>}><Input type="number" value={f.per_diem_daily[c]} onChange={setMap('per_diem_daily', c)} disabled={ro} data-testid={`ts-per-diem-${c}`} /></Field>)}
           </div>
-          <div className="text-[11.5px] text-ink/50 mt-2">A selection above the class or hotel cap goes back to the Operations Head for re-approval — nothing is blocked.</div>
+          <div className="text-[11.5px] text-ink/50 mt-2">What happens when a limit is crossed is decided per rule below (Policy rules).</div>
+          <Field label="Company emergency contact (printed in the trip pack)" className="mt-3"><Input value={f.emergency_contact || ''} onChange={set('emergency_contact')} disabled={ro} placeholder="HR / Admin · +971 …" data-testid="ts-emergency-contact" /></Field>
+        </Card>
+        <Card title="Policy rules — what happens when a rule is crossed" testId="ts-policy-rules" className="lg:col-span-2">
+          <div className="text-[12.5px] text-ink/60 mb-3"><b>Flag</b> warns the approvers and the desk · <b>Block</b> stops the submission / selection · <b>Needs Operations Head</b> skips the line manager at submission, or asks for re-approval at selection.</div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[13px]" data-testid="ts-rules-table">
+              <thead><tr><th className="th w-10">On</th><th className="th">Rule</th><th className="th">Stage</th><th className="th w-56">Parameter</th><th className="th w-56">Action</th></tr></thead>
+              <tbody>
+                {(f.rules || []).map((r, i) => (
+                  <tr key={r.key} className={r.enabled === false ? 'opacity-50' : ''} data-testid={`ts-rule-${r.key}`}>
+                    <td className="td"><input type="checkbox" checked={r.enabled !== false} onChange={(e) => setRule(i, { enabled: e.target.checked })} disabled={ro} data-testid={`ts-rule-${r.key}-enabled`} /></td>
+                    <td className="td"><b>{r.label}</b><div className="text-[11.5px] text-ink/50">{r.hint}</div></td>
+                    <td className="td text-[12px] text-ink/60">{{ submit: 'At submission', select: 'At option selection', both: 'Submission + selection' }[r.stage]}</td>
+                    <td className="td">{r.param ? <div className="flex items-center gap-2"><Input type="number" step={r.param.type === 'money' ? '0.01' : '1'} value={r.params?.[r.param.name] ?? ''} onChange={(e) => setRule(i, { params: { ...(r.params || {}), [r.param.name]: e.target.value } })} disabled={ro || r.key === 'advance_notice'} className="!w-28" data-testid={`ts-rule-${r.key}-param`} /><span className="text-[11.5px] text-ink/50">{r.key === 'advance_notice' ? 'uses "Min. advance booking" above' : r.param.label}</span></div> : <span className="text-[11.5px] text-ink/40">{r.key === 'hotel_cap' ? 'cap per night above' : r.key === 'selection_limit' ? 're-approval limits above' : r.key === 'cabin_by_grade' ? 'class by grade above' : '—'}</span>}</td>
+                    <td className="td"><Select value={r.action} onChange={(e) => setRule(i, { action: e.target.value })} disabled={ro} data-testid={`ts-rule-${r.key}-action`}>{(data.policy_actions || []).map((a) => <option key={a.key} value={a.key}>{a.label}</option>)}</Select></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+        <Card title="Monthly Finance digest" testId="ts-digest" className="lg:col-span-2">
+          <div className="grid sm:grid-cols-4 gap-3">
+            <Field label="Send the digest"><label className="flex items-center gap-2 input"><input type="checkbox" checked={f.digest_enabled !== false} onChange={set('digest_enabled')} disabled={ro} data-testid="ts-digest-enabled" /> Enabled</label></Field>
+            <Field label="Day of month (1–28)"><Input type="number" min="1" max="28" value={f.digest_day ?? 1} onChange={set('digest_day')} disabled={ro} data-testid="ts-digest-day" /></Field>
+            <Field label="Hour (UAE, 0–23)"><Input type="number" min="0" max="23" value={f.digest_hour_uae ?? 9} onChange={set('digest_hour_uae')} disabled={ro} data-testid="ts-digest-hour" /></Field>
+            <Field label="Recipients (employee IDs)"><Input value={f._digest} onChange={set('_digest')} disabled={ro} placeholder="107, 007" data-testid="ts-digest-recipients" /><div className="text-[11.5px] text-ink/50 mt-1">{(data.people?.digest_recipient_ids || []).map((p) => p.name).join(' · ') || '—'}</div></Field>
+          </div>
+          <div className="text-[12px] text-ink/55 mt-2">Last month's travel spend by department, cost center, project and destination + the Excel — WhatsApp, e-mail and in-app. Runs once per month on the day above (hourly scheduler + platform cron).{data.digest_last_month ? <> Last sent for <b>{data.digest_last_month}</b>.</> : null}</div>
+          <div className="flex flex-wrap gap-2 mt-3">
+            <button className="btn-ghost btn-sm" onClick={() => runDigest(true)} disabled={digestBusy} data-testid="ts-digest-preview"><Eye size={13} /> Preview last month</button>
+            {!ro && <button className="btn-primary btn-sm" onClick={() => runDigest(false)} disabled={digestBusy} data-testid="ts-digest-send"><Send size={13} /> Send now</button>}
+          </div>
+          {digest && <div className="mt-3 rounded-xl bg-paper-2 p-3 text-[12.5px] whitespace-pre-wrap" data-testid="ts-digest-out"><DhText text={digest.text} />{digest.recipients && <div className="text-ink/50 mt-2">Recipients: {digest.recipients.join(', ') || '—'}</div>}{digest.sent && <div className="text-ink/50 mt-2">Sent: {digest.sent.map((r) => `${r.name} (WhatsApp ${r.whatsapp || '—'} · e-mail ${r.email || '—'})`).join(' · ')}</div>}</div>}
         </Card>
         <Card title="Vendors & delegates" testId="ts-vendors">
           <div className="label">Preferred agencies / airlines / hotels</div>

@@ -6,7 +6,8 @@ import { st, Pill, CurText, dateTime, hoursText, TRAVEL_BLUE } from './shared';
 
 const ACTION: Record<string, string> = { created: 'Created', submitted: 'Submitted', edited: 'Edited', line_approved: 'Line manager approved', traveler_removed: 'Traveler removed', to_operations_head: 'To Operations Head', approved: 'Approved by Operations Head', rejected: 'Rejected', sent_back: 'Sent back', withdrawn: 'Withdrawn',
   options_sent: 'Options sent', option_selected: 'Option selected', option_selected_on_behalf: 'Option selected by the desk', reapproved: 'Selection re-approved', selection_declined: 'Selection declined', alternatives_requested: 'Alternatives requested', booked: 'Booking recorded',
-  file_added: 'Document added', file_removed: 'Document removed', details_confirmed: 'Passport details confirmed', change_recorded: 'Change recorded', change_requested: 'Change requested', cancelled: 'Cancelled', bill_submitted: 'Bill submitted', bill_returned: 'Bill returned', bill_paid: 'Bill paid', closed: 'Closed' };
+  file_added: 'Document added', file_removed: 'Document removed', details_confirmed: 'Passport details confirmed', change_recorded: 'Change recorded', change_requested: 'Change requested', cancelled: 'Cancelled', bill_submitted: 'Bill submitted', bill_returned: 'Bill returned', bill_paid: 'Bill paid', closed: 'Closed',
+  claim_submitted: 'Expense claim submitted', claim_approved: 'Expense claim approved', claim_returned: 'Expense claim returned', claim_rejected: 'Expense claim rejected', claim_settled: 'Expense claim paid', trip_pack: 'Trip pack downloaded', profile_synced: 'Passport details synced' };
 const STAGE: Record<string, string> = { line_manager: 'Line manager', operations_head: 'Operations Head', reapproval: 'Re-approval' };
 const TONE: Record<string, string> = { approve: '#16A34A', reject: '#DC2626', send_back: '#D97706', remove: '#DC2626' };
 

@@ -17,7 +17,7 @@ from routes.travel import REQ, STATUSES, _ctx, _active_lines, _r2, _d, ddmmyyyy
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/travel", tags=["Travel reports"])
 
-METRICS = ("booked_aed", "billed_aed", "paid_aed", "spend_aed")
+METRICS = ("booked_aed", "billed_aed", "paid_aed", "spend_aed", "claims_aed")  # pt.355 — claims = approved + settled expense claims
 CAL_HIDDEN = ("draft", "rejected", "cancelled", "sent_back")
 
 
@@ -40,13 +40,13 @@ def _month_range(frm: Optional[str], to: Optional[str]) -> tuple:
     return start, end
 
 
-def _trip_amounts(doc: dict, s: dict) -> dict:
+def _trip_amounts(doc: dict, s: dict, claims_aed: float = 0.0) -> dict:
     bk, bill = doc.get("booking") or {}, doc.get("bill") or {}
     booked = _r2(bk.get("actual_total_aed")) if bk else 0.0
     bill_ok = bool(bill) and bill.get("status") in ("submitted", "paid")
     billed = _r2(bill.get("total_aed")) if bill_ok else 0.0
     paid = billed if bill_ok and bill.get("status") == "paid" else 0.0
-    return {"booked_aed": booked, "billed_aed": billed, "paid_aed": paid, "spend_aed": billed if bill_ok else booked,
+    return {"booked_aed": booked, "billed_aed": billed, "paid_aed": paid, "spend_aed": billed if bill_ok else booked, "claims_aed": _r2(claims_aed),
             "currency": (bill.get("currency") if bill_ok else doc.get("currency")) or "AED",
             "amount_native": _r2(bill.get("total")) if bill_ok else _r2(bk.get("actual_total")) if bk else 0.0,
             "bill_status": bill.get("status") if bill else None, "bill_no": bill.get("bill_no") if bill else None}
@@ -90,8 +90,10 @@ async def _spend(frm: str, to: str, attribution: str, s: dict) -> dict:
     for d in docs:
         req_ids.add(str((d.get("requested_by") or {}).get("employee_id") or ""))
     users = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": list(req_ids)}}, {"_id": 0, "employee_id": 1, "department": 1})} if req_ids else {}
+    from routes.travel_claims import claims_aed_by_trip
+    claims = await claims_aed_by_trip([d["trip_id"] for d in docs]) if docs else {}
     for d in docs:
-        a = _trip_amounts(d, s)
+        a = _trip_amounts(d, s, claims.get(d["trip_id"], 0.0))
         if not any(a[m] for m in METRICS):
             continue
         lines = _active_lines(d)
@@ -136,16 +138,13 @@ async def spend_report(request: Request, frm: Optional[str] = None, to: Optional
     return await _spend(a, b, "requester" if attribution == "requester" else "traveler", s)
 
 
-@router.get("/reports/spend.xlsx")
-async def spend_export(request: Request, frm: Optional[str] = None, to: Optional[str] = None, attribution: str = "traveler"):
+async def spend_workbook(a: str, b: str, attribution: str, s: dict) -> bytes:
+    """The spend report as an Excel workbook (also attached to the monthly Finance digest)."""
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment
-    actor, s, caps = await _ctx(request)
-    _reports_only(caps)
-    a, b = _month_range(frm, to)
     data = await _spend(a, b, "requester" if attribution == "requester" else "traveler", s)
     wb = Workbook()
-    money = ["Booked (AED)", "Billed (AED)", "Paid (AED)", "Spend (AED)"]
+    money = ["Booked (AED)", "Billed (AED)", "Paid (AED)", "Spend (AED)", "Claims (AED)"]
 
     def sheet(title: str, first: str, rows: list, key: str, widths: list):
         ws = wb.create_sheet(title)
@@ -155,26 +154,26 @@ async def spend_export(request: Request, frm: Optional[str] = None, to: Optional
             c.fill = PatternFill("solid", fgColor="1D4ED8")
             c.alignment = Alignment(vertical="center")
         for r in rows:
-            ws.append([r[key], r["booked_aed"], r["billed_aed"], r["paid_aed"], r["spend_aed"], r["trips"], r["travelers"]])
-        ws.append(["Total", data["totals"]["booked_aed"], data["totals"]["billed_aed"], data["totals"]["paid_aed"], data["totals"]["spend_aed"], data["totals"]["trips"], data["totals"]["travelers"]])
+            ws.append([r[key], r["booked_aed"], r["billed_aed"], r["paid_aed"], r["spend_aed"], r["claims_aed"], r["trips"], r["travelers"]])
+        ws.append(["Total", data["totals"]["booked_aed"], data["totals"]["billed_aed"], data["totals"]["paid_aed"], data["totals"]["spend_aed"], data["totals"]["claims_aed"], data["totals"]["trips"], data["totals"]["travelers"]])
         for c in ws[ws.max_row]:
             c.font = Font(bold=True)
         for row in ws.iter_rows(min_row=2):
-            for idx in (2, 3, 4, 5):
+            for idx in (2, 3, 4, 5, 6):
                 row[idx - 1].number_format = "#,##0.00"
         for i, w in enumerate(widths, start=1):
             ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = w
         ws.freeze_panes = "A2"
 
     wb.remove(wb.active)
-    sheet("By month", "Month", data["by_month"], "month", [12, 16, 16, 16, 16, 8, 10])
-    sheet(f"By department ({data['attribution']})", "Department", data["by_department"], "department", [28, 16, 16, 16, 16, 8, 10])
-    sheet("By cost center", "Cost center", data["by_cost_center"], "cost_center", [24, 16, 16, 16, 16, 8, 10])
-    sheet("By project", "Project", data["by_project"], "project", [24, 16, 16, 16, 16, 8, 10])
-    sheet("By destination", "Destination", data["by_destination"], "destination", [22, 16, 16, 16, 16, 8, 10])
+    sheet("By month", "Month", data["by_month"], "month", [12, 16, 16, 16, 16, 16, 8, 10])
+    sheet(f"By department ({data['attribution']})", "Department", data["by_department"], "department", [28, 16, 16, 16, 16, 16, 8, 10])
+    sheet("By cost center", "Cost center", data["by_cost_center"], "cost_center", [24, 16, 16, 16, 16, 16, 8, 10])
+    sheet("By project", "Project", data["by_project"], "project", [24, 16, 16, 16, 16, 16, 8, 10])
+    sheet("By destination", "Destination", data["by_destination"], "destination", [22, 16, 16, 16, 16, 16, 8, 10])
     ws = wb.create_sheet("Trips")
     cols = ["Trip", "Month", "Status", "Depart", "Return", "Route", "Reason", "Requested by", "Requester department", "Travelers", "Traveler departments", "Cost center", "Project",
-            "Currency", "Amount (native)", "Booked (AED)", "Billed (AED)", "Paid (AED)", "Spend (AED)", "Bill no", "Bill status"]
+            "Currency", "Amount (native)", "Booked (AED)", "Billed (AED)", "Paid (AED)", "Spend (AED)", "Claims (AED)", "Bill no", "Bill status"]
     ws.append(cols)
     for c in ws[1]:
         c.font = Font(bold=True, color="FFFFFF")
@@ -182,18 +181,63 @@ async def spend_export(request: Request, frm: Optional[str] = None, to: Optional
     for t in data["trips"]:
         ws.append([t["number"], t["month"], t["status_label"], ddmmyyyy(t["depart_date"]), ddmmyyyy(t["return_date"]), f"{t['from_city']} → {t['to_city']}", t["reason_label"], t["requested_by"], t["requester_department"],
                    ", ".join(x["name"] for x in t["travelers"]), ", ".join(t["departments"]), t["cost_center"], t["project"], t["currency"], t["amount_native"],
-                   t["booked_aed"], t["billed_aed"], t["paid_aed"], t["spend_aed"], t["bill_no"] or "", t["bill_status"] or ""])
+                   t["booked_aed"], t["billed_aed"], t["paid_aed"], t["spend_aed"], t["claims_aed"], t["bill_no"] or "", t["bill_status"] or ""])
     for row in ws.iter_rows(min_row=2):
-        for idx in (15, 16, 17, 18, 19):
+        for idx in (15, 16, 17, 18, 19, 20):
             row[idx - 1].number_format = "#,##0.00"
-    for i, w in enumerate([14, 10, 20, 12, 12, 26, 18, 22, 22, 32, 26, 14, 16, 9, 14, 14, 14, 14, 14, 12, 12], start=1):
+    for i, w in enumerate([14, 10, 20, 12, 12, 26, 18, 22, 22, 32, 26, 14, 16, 9, 14, 14, 14, 14, 14, 14, 12, 12], start=1):
         ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = w
     ws.freeze_panes = "B2"
     buf = io.BytesIO()
     wb.save(buf)
-    buf.seek(0)
-    fname = f"Travel_Spend_{a}_to_{b}_{data['attribution']}.xlsx"
-    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    return buf.getvalue()
+
+
+@router.get("/reports/spend.xlsx")
+async def spend_export(request: Request, frm: Optional[str] = None, to: Optional[str] = None, attribution: str = "traveler"):
+    actor, s, caps = await _ctx(request)
+    _reports_only(caps)
+    a, b = _month_range(frm, to)
+    attribution = "requester" if attribution == "requester" else "traveler"
+    data = await spend_workbook(a, b, attribution, s)
+    fname = f"Travel_Spend_{a}_to_{b}_{attribution}.xlsx"
+    return StreamingResponse(io.BytesIO(data), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+# ─────────────────────────────── pt.355 — monthly Finance digest (preview / send now / status) ───────────────────────────────
+def _digest_only(caps: dict):
+    if not (caps["admin"] or caps["ops_head"] or caps["finance_head"]):
+        raise HTTPException(status_code=403, detail="Only admins, the Operations Head or the Finance head can run the travel digest")
+
+
+@router.get("/digest/status")
+async def digest_status(request: Request):
+    actor, s, caps = await _ctx(request)
+    _digest_only(caps)
+    from routes.travel import _people
+    return {"enabled": bool(s.get("digest_enabled", True)), "day": int(s.get("digest_day") or 1), "hour_uae": int(s.get("digest_hour_uae") or 9),
+            "recipients": await _people(s.get("digest_recipient_ids") or []), "last_month": s.get("digest_last_month"), "last_run": s.get("digest_last_run"), "last_result": s.get("digest_last_result"),
+            "rule": f"Day {int(s.get('digest_day') or 1)} of every month at {int(s.get('digest_hour_uae') or 9):02d}:00 UAE — last month's spend by department / cost center / project + Excel, WhatsApp + e-mail + in-app"}
+
+
+@router.post("/digest/run-now")
+async def digest_run_now(request: Request):
+    """{dry_run: true} → preview text + data (nothing sent); {dry_run: false, month?: 'YYYY-MM'} → send now to the configured recipients."""
+    from routes.travel_notify import run_finance_digest
+    actor, s, caps = await _ctx(request)
+    _digest_only(caps)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    month = str(body.get("month") or "")[:7] or None
+    if month:
+        try:
+            datetime.strptime(month, "%Y-%m")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="month must be YYYY-MM")
+    return await run_finance_digest(force=True, dry_run=bool(body.get("dry_run", True)), month=month)
 
 
 # ─────────────────────────────── calendar ───────────────────────────────
@@ -229,9 +273,53 @@ async def calendar_month(request: Request, month: Optional[str] = None):
                         "destinations": sorted({t["to_city"] for t in trips if t.get("to_city")})}}
 
 
-# ─────────────────────────────── platform cron → passport / visa nudges ───────────────────────────────
+# ─────────────────────────────── platform cron → passport / visa nudges · finance digest ───────────────────────────────
 _CRON_SEEN: dict = {}
 cron_router = APIRouter(prefix="/api/cron", tags=["Cron"])
+
+
+async def _cron_gate(request: Request, prefix: str) -> Optional[JSONResponse]:
+    """Bearer WEBHOOK_CRON_SECRET (constant-time) + run-id dedupe; returns a 202 duplicate response or None to proceed."""
+    secret = os.environ.get("WEBHOOK_CRON_SECRET") or ""
+    auth = request.headers.get("authorization") or ""
+    token = auth[7:] if auth.lower().startswith("bearer ") else ""
+    if not secret or not token or not hmac.compare_digest(token, secret):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    if body is not None and not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid body")
+    run_id = prefix + (request.headers.get("x-webhook-id") or (body or {}).get("run_id") or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M"))
+    now = datetime.now(timezone.utc).timestamp()
+    for k in [k for k, v in _CRON_SEEN.items() if now - v > 86400]:
+        _CRON_SEEN.pop(k, None)
+    if run_id in _CRON_SEEN:
+        return JSONResponse({"accepted": True, "duplicate": True, "run_id": run_id}, status_code=202)
+    _CRON_SEEN[run_id] = now
+    request.state.run_id = run_id
+    return None
+
+
+@cron_router.post("/travel-finance-digest")
+async def cron_finance_digest(request: Request, background: BackgroundTasks):
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    dup = await _cron_gate(request, "digest:")
+    if dup:
+        return dup
+    run_id = request.state.run_id
+
+    async def work():
+        from routes.travel_notify import run_finance_digest
+        try:
+            res = await run_finance_digest()
+            logger.info("[travel-finance-digest] run %s → %s", run_id, res)
+        except Exception as e:  # noqa: BLE001
+            logger.error("[travel-finance-digest] run %s failed: %s", run_id, e)
+
+    background.add_task(work)
+    return JSONResponse({"accepted": True, "run_id": run_id}, status_code=202)
 
 
 @cron_router.post("/travel-passport-nudges")

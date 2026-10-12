@@ -6,3 +6,10 @@ crons:
     method: POST
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
+  - name: travel-finance-digest
+    description: "Daily 09:00 UAE — sends the monthly travel spend digest to Finance on the configured day of the month (once per month)"
+    cron: "0 5 * * *"
+    endpoint: "{{BASE_URL}}/api/cron/travel-finance-digest"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true

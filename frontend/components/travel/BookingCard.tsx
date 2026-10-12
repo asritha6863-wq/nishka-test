@@ -4,8 +4,8 @@ import { View, Text, TouchableOpacity, TextInput, Share } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import Colors from '../../constants/Colors';
-import { api } from '../../services/api';
-import { st, notify, openFile, postFile, Amt, CurText, Pill, KV, Chips, ddmmyyyy, dateTime, TRAVEL_BLUE } from './shared';
+import { api, openAuthedUrl } from '../../services/api';
+import { st, notify, openFile, postFile, apiBase, Amt, CurText, Pill, KV, Chips, ddmmyyyy, dateTime, TRAVEL_BLUE } from './shared';
 
 const CHANGE_TYPES = [{ key: 'date_change', label: 'Date change' }, { key: 'name_correction', label: 'Name correction' }, { key: 'cancellation', label: 'Cancellation' }, { key: 'other', label: 'Other' }];
 const FILE_LABEL: Record<string, string> = { voucher: 'Hotel voucher', attachment: 'Attachment', vendor_invoice: 'Vendor invoice', other: 'Document' };
@@ -67,6 +67,7 @@ export function BookingCard({ d, reload }: { d: any; reload: () => void }) {
             <View style={{ backgroundColor: '#F8FAFC', borderRadius: 10, padding: 10, borderWidth: 1, borderColor: Colors.border }}><Text style={{ fontSize: 12, color: Colors.textPrimary, lineHeight: 18 }} testID="booking-itinerary">{d.itinerary}</Text></View>
             <TouchableOpacity style={st.btnGhost} onPress={share} testID="booking-share"><Ionicons name="share-social-outline" size={16} color={TRAVEL_BLUE} /><Text style={st.btnGhostTxt}>Share itinerary</Text></TouchableOpacity>
           </>}
+          {can.trip_pack && <TouchableOpacity style={st.btn} onPress={() => openAuthedUrl(`${apiBase()}/travel/requests/${d.trip_id}/trip-pack.pdf`)} testID="trip-pack-btn"><Ionicons name="document-text-outline" size={16} color="#fff" /><Text style={st.btnTxt}>Download trip pack (PDF)</Text></TouchableOpacity>}
         </View>
       )}
 

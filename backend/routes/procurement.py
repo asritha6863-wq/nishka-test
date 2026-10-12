@@ -2816,9 +2816,22 @@ async def approvals_inbox(request: Request):
             "count": len(prs) + len(invoices) + len(pos_to_issue) + len(to_convert) + len(lifecycle)}
 
 
+def _spend_scope(actor: dict, caps: dict, cats: list) -> Optional[dict]:
+    """pt.355 — who sees company-wide spend / budgets. Full view: admins, COO/MD, Finance (cap or department), budget owners,
+    Operations Head, Supply-Chain / Procurement department. Everyone else (e.g. a department buyer who is a category
+    validator) sees only their OWN department's spend plus the budget of the categories they own / validate / issue POs for."""
+    dept = (actor.get("department") or "").upper()
+    if caps["admin"] or caps["coo"] or caps["finance"] or caps["budget"] or caps["operations"] or any(k in dept for k in ("FINANCE", "ACCOUNT", "SUPPLY", "PROCUREMENT", "PURCHAS")):
+        return None
+    eid = str(actor.get("employee_id") or "")
+    mine = sorted({c["category_id"] for c in cats if eid in [str(x) for x in (c.get("owner_ids") or []) + (c.get("validator_ids") or []) + (c.get("po_issuer_ids") or [])]})
+    return {"department": dept or "UNASSIGNED", "categories": mine}
+
+
 @router.get("/spend")
 async def spend_by_category(request: Request, month: Optional[str] = None):
-    """pt.284 — approved spend (purchase + bill requests that passed final approval in `month`) by category × department."""
+    """pt.284 — approved spend (purchase + bill requests that passed final approval in `month`) by category × department.
+    pt.355 — department-scoped for non-finance users (see _spend_scope)."""
     actor, settings, caps = await _ctx(request)
     if not (caps["finance"] or caps["procurement"] or caps["admin"] or caps["budget"] or caps["operations"]):
         raise HTTPException(status_code=403, detail="Finance, procurement and approvers can see spend")
@@ -2828,18 +2841,23 @@ async def spend_by_category(request: Request, month: Optional[str] = None):
     y, m = int(month[:4]), int(month[5:7])
     prev = f"{y - 1}-12" if m == 1 else f"{y}-{m - 1:02d}"
     scope = _branch_filter(actor, caps)
-    base = {**scope, "request_type": {"$in": ["purchase", "bill"]}, "status": {"$in": ["approved", "po_created", "invoice_created", "closed"]}}
+    cats = await catalog.list_categories(include_inactive=True)
+    vis = _spend_scope(actor, caps, cats)
     dept_expr = {"$let": {"vars": {"fd": {"$ifNull": ["$for_department", ""]}, "rd": {"$ifNull": ["$department", ""]}},
                           "in": {"$cond": [{"$ne": ["$$fd", ""]}, "$$fd", {"$cond": [{"$ne": ["$$rd", ""]}, "$$rd", "UNASSIGNED"]}]}}}
+    if vis:
+        scope = {**scope, "$expr": {"$or": [{"$eq": [{"$toUpper": dept_expr}, vis["department"]]}, {"$in": [{"$ifNull": ["$category_id", "other"]}, vis["categories"]]}]}}
+    base = {**scope, "request_type": {"$in": ["purchase", "bill"]}, "status": {"$in": ["approved", "po_created", "invoice_created", "closed"]}}
     rows = await db.proc_requisitions.aggregate([
         {"$match": {**base, "approved_at": {"$regex": f"^{month}"}}},
         {"$group": {"_id": {"c": {"$ifNull": ["$category_id", "other"]}, "cn": {"$ifNull": ["$category_name", "Other"]}, "d": dept_expr}, "value": {"$sum": "$est_total"}, "n": {"$sum": 1},
                     "bills": {"$sum": {"$cond": [{"$eq": ["$request_type", "bill"]}, "$est_total", 0]}}}},
     ]).to_list(500)
     prev_total = await db.proc_requisitions.aggregate([{"$match": {**base, "approved_at": {"$regex": f"^{prev}"}}}, {"$group": {"_id": None, "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}]).to_list(1)
-    cats = await catalog.list_categories(include_inactive=True)
     color = {c["category_id"]: c["color"] for c in cats}
     budgets = budget.budgets_of(settings)
+    if vis:  # budgets are company-wide — a department user only sees the ones for categories they own / validate
+        budgets = {cid: b for cid, b in budgets.items() if cid in vis["categories"]}
     by_cat: dict = {}
     by_dept: dict = {}
     for r in rows:
@@ -2866,6 +2884,7 @@ async def spend_by_category(request: Request, month: Optional[str] = None):
     total_budget = _r2(sum(b["amount"] or 0 for b in budgets.values()))
     pipeline_open = await db.proc_requisitions.aggregate([{"$match": {**scope, "request_type": {"$in": ["purchase", "bill"]}, "status": {"$in": list(PR_STAGES)}}}, {"$group": {"_id": None, "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}]).to_list(1)
     return {"month": month, "prev_month": prev, "total": total, "count": sum(c["n"] for c in by_cat.values()),
+            "scope": vis or {"department": None, "categories": None},
             "total_budget": total_budget, "budget_pct": round(total / total_budget * 100) if total_budget else None, "over_count": sum(1 for c in by_cat.values() if c["over"]),
             "prev_total": _r2(prev_total[0]["value"]) if prev_total else 0.0, "prev_count": prev_total[0]["n"] if prev_total else 0,
             "in_approval": {"value": _r2(pipeline_open[0]["value"]) if pipeline_open else 0.0, "n": pipeline_open[0]["n"] if pipeline_open else 0},

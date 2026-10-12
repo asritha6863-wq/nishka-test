@@ -14,6 +14,8 @@ import { OptionsPicker } from '../../components/travel/OptionsPicker';
 import { BookingCard } from '../../components/travel/BookingCard';
 import { Timeline } from '../../components/travel/Timeline';
 import { DeskPanel } from '../../components/travel/desk/DeskPanel';
+import { PolicyCard } from '../../components/travel/PolicyCard';
+import { ClaimsCard } from '../../components/travel/ClaimsCard';
 
 export default function TravelRequestScreen() {
   const router = useRouter();
@@ -44,10 +46,12 @@ export default function TravelRequestScreen() {
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
           <TripSummary d={d} />
           <DecisionBar d={d} reload={load} />
+          <PolicyCard d={d} />
           <DeskPanel d={d} me={me} reload={load} />
           <OptionsPicker d={d} reload={load} />
           <TravelerLines d={d} reload={load} />
           <BookingCard d={d} reload={load} />
+          <ClaimsCard d={d} reload={load} />
           <Timeline d={d} />
           <Text style={{ fontSize: 11, color: Colors.textSecondary, textAlign: 'center' }}>Passport and ID numbers are encrypted; other travelers see them masked.</Text>
         </ScrollView>

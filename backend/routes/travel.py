@@ -54,7 +54,8 @@ DEFAULT_SETTINGS = {
     "reapproval_limits": {"AED": 5000.0, "INR": 100000.0, "USD": 1500.0},
     "fx_per_aed": {"INR": 26.0, "USD": round(1 / 3.67, 6)},
     "option_mode": "three", "quote_validity_days": 3, "sla_approver_hours": 24, "sla_desk_hours": 48,
-    "passport_warn_months": 6, "min_advance_days": 3, "passport_nudge_repeat_days": 7, "passport_nudge_enabled": True,
+    "passport_warn_months": 6, "min_advance_days": 3, "passport_nudge_repeat_days": 7, "passport_nudge_enabled": True, "policy_rules": [],
+    "digest_enabled": True, "digest_recipient_ids": ["107", "007"], "digest_day": 1, "digest_hour_uae": 9, "emergency_contact": "",
     "class_by_grade": {"A": "business", "B": "business", "C": "economy", "D": "economy", "E": "economy"},
     "hotel_cap_per_night": {"AED": 600.0, "INR": 8000.0, "USD": 160.0},
     "per_diem_daily": {"AED": 150.0, "INR": 2000.0, "USD": 50.0},
@@ -416,6 +417,12 @@ class SettingsIn(BaseModel):
     min_advance_days: Optional[int] = None
     passport_nudge_repeat_days: Optional[int] = None
     passport_nudge_enabled: Optional[bool] = None
+    policy_rules: Optional[List[dict]] = None
+    digest_enabled: Optional[bool] = None
+    digest_recipient_ids: Optional[List[str]] = None
+    digest_day: Optional[int] = None
+    digest_hour_uae: Optional[int] = None
+    emergency_contact: Optional[str] = None
     class_by_grade: Optional[dict] = None
     hotel_cap_per_night: Optional[dict] = None
     per_diem_daily: Optional[dict] = None
@@ -442,8 +449,12 @@ def _settings_view(s: dict) -> dict:
 @router.get("/settings")
 async def read_settings(request: Request):
     actor, s, caps = await _ctx(request)
+    from helpers import travel_policy
     out = _settings_view(s)
     out["people"] = {k: await _people(s[k]) for k in ("operations_head_ids", "travel_desk_ids", "accounts_ids", "finance_head_ids")}
+    out["people"]["digest_recipient_ids"] = await _people(s.get("digest_recipient_ids") or [])
+    out["policy_rules_effective"] = travel_policy.rules_of(s)
+    out["policy_actions"] = [{"key": k, "label": v} for k, v in travel_policy.ACTION_LABEL.items()]
     out["can_edit"] = bool(caps["admin"] or caps["ops_head"])
     return out
 
@@ -483,7 +494,7 @@ async def write_settings(body: SettingsIn, request: Request):
         if body.option_mode not in ("three", "single"):
             raise HTTPException(status_code=400, detail="Option mode must be 'three' or 'single'")
         upd["option_mode"] = body.option_mode
-    for k, lo, hi in (("quote_validity_days", 1, 30), ("sla_approver_hours", 1, 240), ("sla_desk_hours", 1, 240), ("passport_warn_months", 1, 12), ("min_advance_days", 0, 60), ("passport_nudge_repeat_days", 1, 60)):
+    for k, lo, hi in (("quote_validity_days", 1, 30), ("sla_approver_hours", 1, 240), ("sla_desk_hours", 1, 240), ("passport_warn_months", 1, 12), ("min_advance_days", 0, 60), ("passport_nudge_repeat_days", 1, 60), ("digest_day", 1, 28), ("digest_hour_uae", 0, 23)):
         v = getattr(body, k)
         if v is not None:
             if not lo <= int(v) <= hi:
@@ -498,6 +509,38 @@ async def write_settings(body: SettingsIn, request: Request):
         upd["class_by_grade"] = {**s["class_by_grade"], **cg}
     if body.desk_contact is not None:
         upd["desk_contact"] = str(body.desk_contact).strip()[:160]
+    if body.emergency_contact is not None:
+        upd["emergency_contact"] = str(body.emergency_contact).strip()[:200]
+    if body.policy_rules is not None:  # pt.355 — [{key, enabled, action, params}]
+        from helpers import travel_policy
+        known = {r["key"]: r for r in travel_policy.RULES}
+        rules = []
+        for r in body.policy_rules:
+            k = str(r.get("key") or "")
+            if k not in known:
+                raise HTTPException(status_code=400, detail=f"Unknown policy rule '{k}'")
+            action = str(r.get("action") or known[k]["default_action"])
+            if action not in travel_policy.ACTIONS:
+                raise HTTPException(status_code=400, detail=f"Rule '{known[k]['label']}': action must be flag, block or needs-Ops-Head")
+            params = {}
+            p = known[k].get("param")
+            if p and (r.get("params") or {}).get(p["name"]) not in (None, ""):
+                try:
+                    val = float(r["params"][p["name"]])
+                except (TypeError, ValueError):
+                    raise HTTPException(status_code=400, detail=f"Rule '{known[k]['label']}': {p['label']} must be a number")
+                if val < 0:
+                    raise HTTPException(status_code=400, detail=f"Rule '{known[k]['label']}': {p['label']} cannot be negative")
+                params[p["name"]] = val if p["type"] == "money" else int(val)
+            rules.append({"key": k, "enabled": bool(r.get("enabled", True)), "action": action, "params": params})
+        upd["policy_rules"] = rules
+    if body.digest_recipient_ids is not None:
+        ids = [str(x).strip() for x in body.digest_recipient_ids if str(x).strip()]
+        found = {u["employee_id"] async for u in db.users.find({"employee_id": {"$in": ids}, **ACTIVE_FILTER}, {"_id": 0, "employee_id": 1})}
+        bad = [i for i in ids if i not in found]
+        if bad:
+            raise HTTPException(status_code=400, detail=f"Unknown or inactive employee ID(s): {', '.join(bad)}")
+        upd["digest_recipient_ids"] = ids
     if body.vendors is not None:
         upd["vendors"] = [{"name": str(v.get("name") or "").strip()[:120], "type": str(v.get("type") or "agency")[:20], "contact": str(v.get("contact") or "").strip()[:160],
                            "country": str(v.get("country") or "")[:10]} for v in body.vendors if str(v.get("name") or "").strip()][:100]
@@ -508,7 +551,7 @@ async def write_settings(body: SettingsIn, request: Request):
             if f and t and f != t:
                 dl.append({"for": f, "to": t, "until": _parse_date(d.get("until"))})
         upd["delegates"] = dl[:50]
-    for k in ("notify_whatsapp", "notify_email", "passport_nudge_enabled"):
+    for k in ("notify_whatsapp", "notify_email", "passport_nudge_enabled", "digest_enabled"):
         v = getattr(body, k)
         if v is not None:
             upd[k] = bool(v)
@@ -634,7 +677,7 @@ async def _build_line(ti: TravelerIn, idx: int, trip: dict, actor: dict, caps: d
     rate = _r2(ti.per_diem_rate) or _r2((s.get("per_diem_daily") or {}).get(cur))
     days = float(ti.per_diem_days or 0)
     line = {
-        "line_no": f"{idx + 1:02d}", "line_id": f"{trip['number']}-{idx + 1:02d}", "employee_id": eid, "name": u.get("name"), "department": u.get("department"),
+        "line_no": f"{idx + 1:02d}", "line_id": f"{trip.get('number') or 'NEW'}-{idx + 1:02d}", "employee_id": eid, "name": u.get("name"), "department": u.get("department"),
         "designation": u.get("designation"), "grade": u.get("grade"), "branch_id": u.get("branch_id"), "country": _country_of(u),
         "status": "pending", "approver_ids": (prev or {}).get("approver_ids") or [], "decision": None, "auto_approved": None,
         "confirmed": bool((prev or {}).get("confirmed")) or (is_self and gave_details), "confirmed_at": (prev or {}).get("confirmed_at") or (_now() if is_self and gave_details else None),
@@ -679,7 +722,7 @@ async def _build_request(body: RequestIn, actor: dict, caps: dict, s: dict, exis
         if co < ci:
             raise HTTPException(status_code=400, detail="Hotel check-out cannot be before check-in")
     nights = max(0, (_d(co) - _d(ci)).days) if hotel_required and ci and co else 0
-    doc = dict(existing) if existing else {"trip_id": str(uuid.uuid4()), "number": await next_number("TR"), "created_at": _now(), "history": [], "status": "draft",
+    doc = dict(existing) if existing else {"trip_id": str(uuid.uuid4()), "number": None, "created_at": _now(), "history": [], "status": "draft",
                                             "requested_by": _who(actor), "requester_country": _country_of(actor), "approvals": [], "options": {"flight": [], "hotel": []},
                                             "selection": None, "booking": None, "bill": None, "changes": [], "possible_group": []}
     doc.update({
@@ -736,7 +779,14 @@ async def _flag_possible_group(doc: dict):
 
 async def _submit(doc: dict, actor: dict, s: dict) -> dict:
     """Resolve each traveler's line manager; requester's own submission counts as approval for his reports;
-    a line whose manager is the Operations Head skips straight to that stage."""
+    a line whose manager is the Operations Head skips straight to that stage. pt.355 — policy rules run first:
+    block → 400, ops → straight to the Operations Head, flag → warnings."""
+    from helpers import travel_policy
+    pol = await travel_policy.evaluate_submit(doc, s)
+    if pol["blocked"]:
+        raise HTTPException(status_code=400, detail="Travel policy: " + " · ".join(pol["blocked"]))
+    doc["policy"] = pol
+    doc["warnings"] = [f"{t['name']}: {t['passport_warning']}" for t in _active_lines(doc) if t.get("passport_warning")] + pol["flags"] + [f"Needs the Operations Head: {m}" for m in pol["ops"]]
     req = str(doc["requested_by"]["employee_id"])
     ops = s["operations_head_ids"]
     pending_ids = set()
@@ -750,6 +800,8 @@ async def _submit(doc: dict, actor: dict, s: dict) -> dict:
             t.update({"status": "approved", "approver_ids": [lm], "auto_approved": "raised by the line manager"})
         elif lm in ops:
             t.update({"status": "approved", "approver_ids": [lm], "auto_approved": "line manager is the Operations Head — approved once there"})
+        elif pol["ops_required"]:
+            t.update({"status": "approved", "approver_ids": [lm], "auto_approved": "travel policy rule — goes straight to the Operations Head"})
         else:
             t.update({"status": "pending", "approver_ids": [lm], "auto_approved": None, "decision": None})
             pending_ids.add(lm)
@@ -766,7 +818,7 @@ async def _submit(doc: dict, actor: dict, s: dict) -> dict:
     doc["submitted_at"] = now
     doc["stage_since"] = now
     doc["reminders"] = {}
-    doc["history"].append(_hist(actor, "submitted", f"{len([t for t in doc['travelers'] if t['status'] != 'removed'])} traveler(s) · {STATUSES[doc['status']]}"))
+    doc["history"].append(_hist(actor, "submitted", f"{len([t for t in doc['travelers'] if t['status'] != 'removed'])} traveler(s) · {STATUSES[doc['status']]}" + (f" · policy: {'; '.join(pol['ops'])}" if pol["ops_required"] else "") + (f" · flags: {'; '.join(pol['flags'])}" if pol["flags"] else "")))
     await _flag_possible_group(doc)
     return doc
 
@@ -827,6 +879,8 @@ def _can(doc: dict, actor: dict, caps: dict, s: dict) -> dict:
         "accounts_decide": (caps["accounts"] or caps["admin"]) and st == "bill_submitted",
         "attach": (is_req or desk) and st not in ("paid", "rejected"),
         "reveal_pii": caps["pii"],
+        "trip_pack": bool(doc.get("booking")),
+        "claim": bool(my_lines) and st in ("booked", "bill_submitted", "paid"),
     }
 
 
@@ -912,11 +966,24 @@ async def _save(doc: dict):
     await db[REQ].replace_one({"trip_id": doc["trip_id"]}, doc, upsert=True)
 
 
+async def _assign_number(doc: dict):
+    """TR number is taken only once the request is accepted (a policy block must not burn a number)."""
+    doc["number"] = await next_number("TR")
+    for i, t in enumerate(doc.get("travelers") or []):
+        t["line_id"] = f"{doc['number']}-{i + 1:02d}"
+
+
 @router.post("/requests")
 async def create_request(body: RequestIn, request: Request):
     from routes import travel_notify as tn
+    from helpers import travel_policy
     actor, s, caps = await _ctx(request)
     doc = await _build_request(body, actor, caps, s, None)
+    if body.submit:
+        pol = await travel_policy.evaluate_submit(doc, s)
+        if pol["blocked"]:
+            raise HTTPException(status_code=400, detail="Travel policy: " + " · ".join(pol["blocked"]))
+    await _assign_number(doc)
     doc["history"].append(_hist(actor, "created", f"{doc['request_type']} · {len(doc['travelers'])} traveler(s)"))
     if body.submit:
         await _submit(doc, actor, s)

@@ -171,22 +171,10 @@ class SelectIn(BaseModel):
     comment: Optional[str] = ""
 
 
-def _policy_check(doc: dict, fo: Optional[dict], ho: Optional[dict], s: dict) -> list:
-    reasons = []
-    cur = doc.get("currency")
-    total = _r2((fo or {}).get("total")) + _r2((ho or {}).get("total"))
-    limit = float((s.get("reapproval_limits") or {}).get(cur) or 0)
-    if limit and total > limit:
-        reasons.append(f"total {cur} {total:,.2f} is above the {cur} {limit:,.2f} re-approval limit")
-    if doc.get("budget_estimate") and total > float(doc["budget_estimate"]) * 1.1:
-        reasons.append(f"total is more than 10% above the estimated budget ({cur} {float(doc['budget_estimate']):,.2f})")
-    allowed = _allowed_cabin(_active_lines(doc), s)
-    if fo and CABIN_RANK.get(fo.get("cabin_class"), 0) > CABIN_RANK.get(allowed, 0):
-        reasons.append(f"{CABINS.get(fo.get('cabin_class'))} class is above the {CABINS[allowed]} class allowed for the travelers' grade")
-    cap = float((s.get("hotel_cap_per_night") or {}).get(cur) or 0)
-    if ho and cap and _r2(ho.get("rate_per_night")) > cap:
-        reasons.append(f"hotel rate {cur} {_r2(ho.get('rate_per_night')):,.2f}/night is above the {cur} {cap:,.2f} cap")
-    return reasons
+def _policy_check(doc: dict, fo: Optional[dict], ho: Optional[dict], s: dict) -> dict:
+    """pt.355 — selection rules from the policy engine: block / ops (re-approval) / flag."""
+    from helpers import travel_policy
+    return travel_policy.evaluate_select(doc, fo, ho, s)
 
 
 @router.post("/requests/{trip_id}/select")
@@ -215,13 +203,16 @@ async def select_option(trip_id: str, body: SelectIn, request: Request):
         if o and o.get("valid_until") and o["valid_until"] < today:
             raise HTTPException(status_code=400, detail=f"That quote expired on {ddmmyyyy(o['valid_until'])} — ask the desk for fresh options")
     total = _r2((fo or {}).get("total")) + _r2((ho or {}).get("total"))
-    reasons = _policy_check(doc, fo, ho, s)
+    pol = _policy_check(doc, fo, ho, s)
+    if pol["blocked"]:
+        raise HTTPException(status_code=400, detail="Travel policy: " + " · ".join(pol["blocked"]))
+    reasons = pol["ops"]
     doc["selection"] = {"flight_option_id": (fo or {}).get("option_id"), "hotel_option_id": (ho or {}).get("option_id"), "total": total, "currency": doc.get("currency"),
                         "total_aed": to_aed(total, doc.get("currency"), s), "by": _who(actor), "at": _now(), "on_behalf": on_behalf, "comment": str(body.comment or "").strip()[:300],
-                        "reapproval_reasons": reasons}
+                        "reapproval_reasons": reasons, "policy_flags": pol["flags"]}
     doc["status"] = "pending_reapproval" if reasons else "option_selected"
     doc["stage_since"] = _now()
-    doc["history"].append(_hist(actor, "option_selected" + ("_on_behalf" if on_behalf else ""), f"{doc['currency']} {total:,.2f}" + (f" · re-approval: {'; '.join(reasons)}" if reasons else "")))
+    doc["history"].append(_hist(actor, "option_selected" + ("_on_behalf" if on_behalf else ""), f"{doc['currency']} {total:,.2f}" + (f" · re-approval: {'; '.join(reasons)}" if reasons else "") + (f" · flags: {'; '.join(pol['flags'])}" if pol["flags"] else "")))
     await _save(doc)
     await audit(actor, "option_selected", doc, f"{doc['currency']} {total:,.2f}{' (on behalf)' if on_behalf else ''}")
     if reasons:
@@ -706,3 +697,48 @@ async def notify_log(request: Request, trip_id: Optional[str] = None, limit: int
         raise HTTPException(status_code=403, detail="Only the travel desk, Operations Head, Accounts or admins can read the notification log")
     filt = {"trip_id": trip_id} if trip_id else {}
     return {"log": await db[NOTIFY_LOG].find(filt, {"_id": 0}).sort("at", -1).to_list(max(1, min(limit, 500)))}
+
+
+# ─────────────────────────────── pt.355 — traveler trip pack (PDF) ───────────────────────────────
+PACK_STATUSES = ("booked", "bill_submitted", "paid", "cancelled")
+
+
+@router.get("/requests/{trip_id}/trip-pack.pdf")
+async def trip_pack(trip_id: str, request: Request):
+    """Cover · itinerary · hotel · travelers (masked passports) · contacts + every e-ticket / voucher / attachment merged behind.
+    A traveler gets only their own e-ticket; requester, desk, Ops Head, Accounts and admins get everyone's."""
+    from helpers import travel_pack
+    from routes.travel import _dec_profile, _people
+    from routes.procurement_po_docs import DEFAULT_LOGO
+    actor, s, caps = await _ctx(request)
+    doc = await _get(trip_id, actor, caps, s)
+    if not doc.get("booking"):
+        raise HTTPException(status_code=400, detail="The trip pack is available once the travel desk records the booking")
+    eid = str(actor["employee_id"])
+    reveal_all = caps["view_all"] or eid == doc["requested_by"]["employee_id"]
+    lines = [{**t, "profile": _dec_profile(t.get("profile") or {})} for t in _active_lines(doc)]
+    doc = {**doc, "status_label": STATUSES.get(doc.get("status"), doc.get("status")), "desk_people": await _people(s["travel_desk_ids"])}
+    logo = None
+    try:
+        with open(DEFAULT_LOGO, "rb") as fh:
+            logo = fh.read()
+    except OSError:
+        pass
+    cover = travel_pack.build_cover(doc, s, lines, eid, reveal_all, ddmmyyyy, logo)
+    files = await db[FILES].find({"trip_id": doc["trip_id"], "deleted": {"$ne": True}, "kind": {"$in": ["eticket", "voucher", "attachment", "other"]}}, {"_id": 0}).sort("at", 1).to_list(100)
+    order = {"eticket": 0, "voucher": 1, "attachment": 2, "other": 3}
+    files.sort(key=lambda f: (order.get(f.get("kind"), 9), f.get("at") or ""))
+    attachments = []
+    for f in files:
+        if f.get("kind") == "eticket" and not (reveal_all or f.get("employee_id") == eid):
+            continue
+        res = await run_in_threadpool(object_storage.get_object, f["storage_path"])
+        if not res:
+            continue
+        content, ctype = res
+        owner = next((t["name"] for t in lines if t["employee_id"] == f.get("employee_id")), "")
+        attachments.append((f"{FILE_KINDS.get(f.get('kind'), 'Document')}{' · ' + owner if owner else ''} · {f.get('name')}", f.get("content_type") or ctype, content))
+    pdf = await run_in_threadpool(travel_pack.merge_pack, cover, attachments)
+    await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$push": {"history": _hist(actor, "trip_pack", f"{len(attachments)} attachment(s)")}})
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", f"Trip_pack_{doc.get('number')}.pdf")
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{safe}"', "Cache-Control": "private, no-store"})

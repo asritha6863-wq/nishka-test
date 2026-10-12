@@ -8,9 +8,10 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../constants/Colors';
 import { api } from '../services/api';
+import { DhText } from './Dirham';
 
 export interface SpendCat { category_id: string; name: string; color: string; value: number; n: number; budget?: number | null; remaining?: number | null; pct?: number | null; over?: boolean; departments: { department: string; value: number; n: number }[] }
-export interface Spend { month: string; total: number; count: number; prev_total: number; prev_month: string; total_budget: number; budget_pct: number | null; over_count: number; in_approval: { value: number; n: number }; by_category: SpendCat[]; by_department: { department: string; value: number; n: number }[]; basis: string }
+export interface Spend { month: string; scope?: { department: string | null; categories: string[] | null }; total: number; count: number; prev_total: number; prev_month: string; total_budget: number; budget_pct: number | null; over_count: number; in_approval: { value: number; n: number }; by_category: SpendCat[]; by_department: { department: string; value: number; n: number }[]; basis: string }
 
 export const money = (n: number | null | undefined) => `AED ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export const monthLabel = (m: string) => { const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']; return `${M[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`; };
@@ -31,13 +32,9 @@ export function SpendCard() {
     <TouchableOpacity style={styles.card} onPress={() => router.push('/procurement/spend')} activeOpacity={0.85} testID="spend-card">
       <View style={styles.head}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.eyebrow}>APPROVED SPEND · {monthLabel(data.month).toUpperCase()}</Text>
-          <Text style={styles.total} testID="spend-card-total">{money(data.total)}</Text>
-          <Text style={styles.sub} testID="spend-card-sub">
-            {data.count} request{data.count === 1 ? '' : 's'}
-            {data.total_budget > 0 ? ` · ${data.budget_pct}% of ${money(data.total_budget)} budget` : ''}
-            {delta != null ? ` · ${delta > 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(0)}% vs ${monthLabel(data.prev_month)}` : ''}
-          </Text>
+          <Text style={styles.eyebrow}>APPROVED SPEND · {monthLabel(data.month).toUpperCase()}{data.scope?.department ? ` · ${data.scope.department} DEPARTMENT` : ''}</Text>
+          <DhText style={styles.total} testID="spend-card-total" text={money(data.total)} />
+          <DhText style={styles.sub} testID="spend-card-sub" text={`${data.count} request${data.count === 1 ? '' : 's'}${data.total_budget > 0 ? ` · ${data.budget_pct}% of ${money(data.total_budget)} budget` : ''}${delta != null ? ` · ${delta > 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(0)}% vs ${monthLabel(data.prev_month)}` : ''}`} />
         </View>
         <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
       </View>
@@ -46,7 +43,7 @@ export function SpendCard() {
         <View key={c.category_id} style={styles.row} testID={`spend-card-cat-${c.category_id}`}>
           <View style={[styles.dot, { backgroundColor: c.color }]} />
           <View style={{ flex: 1 }}>
-            <View style={styles.rowTop}><Text style={styles.name} numberOfLines={1}>{c.name}</Text><Text style={[styles.val, c.over && { color: '#B42318' }]}>{money(c.value)}{c.budget ? <Text style={styles.ofBudget}> / {money(c.budget).replace('AED ', '')}</Text> : null}</Text></View>
+            <View style={styles.rowTop}><Text style={styles.name} numberOfLines={1}>{c.name}</Text><View style={{ flexDirection: 'row', alignItems: 'baseline' }}><DhText style={[styles.val, c.over && { color: '#B42318' }]} text={money(c.value)} />{c.budget ? <Text style={styles.ofBudget}> / {money(c.budget).replace('AED ', '')}</Text> : null}</View></View>
             <View style={styles.track}>
               {!!c.budget && <View style={[styles.budgetBar, { width: `${Math.max(3, (c.budget / max) * 100)}%` }]} />}
               <View style={[styles.bar, { width: `${Math.max(3, (c.value / max) * 100)}%`, backgroundColor: c.over ? '#B42318' : c.color }]} />
@@ -54,7 +51,8 @@ export function SpendCard() {
           </View>
         </View>
       ))}
-      {data.in_approval?.n > 0 && <Text style={styles.foot} testID="spend-card-in-approval">{money(data.in_approval.value)} in {data.in_approval.n} request{data.in_approval.n === 1 ? '' : 's'} still in the approval chain</Text>}
+      {data.in_approval?.n > 0 && <DhText style={styles.foot} testID="spend-card-in-approval" text={`${money(data.in_approval.value)} in ${data.in_approval.n} request${data.in_approval.n === 1 ? '' : 's'} still in the approval chain`} />}
+      {!!data.scope?.department && <Text style={styles.scopeHint} testID="spend-card-scope">Showing {data.scope.department} department spend{data.scope.categories?.length ? ` and the ${data.scope.categories.length === 1 ? 'budget' : 'budgets'} you look after` : ''} — company-wide figures are for Finance.</Text>}
     </TouchableOpacity>
   );
 }
@@ -78,4 +76,5 @@ const styles = StyleSheet.create({
   bar: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 3 },
   empty: { fontSize: 12, color: Colors.textSecondary, lineHeight: 17 },
   foot: { fontSize: 11, color: '#B45309', marginTop: 2 },
+  scopeHint: { fontSize: 10.5, color: Colors.textSecondary, marginTop: 2, fontStyle: 'italic' },
 });

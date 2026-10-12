@@ -214,6 +214,8 @@ app.include_router(travel_desk.router)
 from routes import travel_reports  # pt.354 — travel spend reports · trip calendar · passport-nudge cron
 app.include_router(travel_reports.router)
 app.include_router(travel_reports.cron_router)
+from routes import travel_claims  # pt.355 — expense claims against a trip (traveler → line manager → Accounts)
+app.include_router(travel_claims.router)
 from routes import region_check  # pt.282 — backend ⇄ MongoDB region diagnostics
 app.include_router(region_check.router)
 

@@ -117,6 +117,10 @@ async def get_budgets(request: Request, month: Optional[str] = None):
     budgets = budgets_of(settings)
     spent = await spent_matrix(month)
     cats = await catalog.list_categories(include_inactive=True)
+    from routes.procurement import _spend_scope
+    vis = _spend_scope(actor, caps, cats)
+    if vis:  # pt.355 — department users only see the budgets of the categories they own / validate
+        cats = [c for c in cats if c["category_id"] in vis["categories"]]
     rows = []
     for c in cats:
         b = budgets.get(c["category_id"], {"amount": None, "branches": {}})
@@ -125,6 +129,7 @@ async def get_budgets(request: Request, month: Optional[str] = None):
                      "spent": s["company"], "spent_branches": s["branches"],
                      "remaining": _r2(b["amount"] - s["company"]) if b["amount"] else None, "pct": round(s["company"] / b["amount"] * 100) if b["amount"] else None})
     return {"month": month, "can_edit": bool(caps["finance"] or caps["admin"]), "rows": rows, "total_budget": _r2(sum(r["amount"] or 0 for r in rows)),
+            "scope": vis or {"department": None, "categories": None},
             "total_spent": _r2(sum(r["spent"] for r in rows if r["amount"])), "branches": sorted({b for r in rows for b in r["branches"]} | {b for r in rows for b in r["spent_branches"]})}
 
 

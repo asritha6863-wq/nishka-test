@@ -224,6 +224,112 @@ async def on_documents(doc: dict, kind: str, employee_ids: list, actor: dict, s:
                    lead=f"The travel desk uploaded {name}. Open My Trips to view or download it.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_document", exclude_id=str(actor.get("employee_id") or ""), cta="View documents", tone="#0F766E")
 
 
+async def on_claim(c: dict, doc: dict, actor: dict, s: dict, event: str, note: str = ""):
+    """pt.355 — expense claim events: submitted → line manager · approved → Accounts (+ traveler) · returned / rejected / settled → traveler."""
+    aid = str(actor.get("employee_id") or "")
+    who = (actor.get("name") or "").split(" ")[0]
+    q = f" — {note.strip()}" if (note or "").strip() else ""
+    amt = _money(c.get("total"), c.get("currency"))
+    net = _money(c.get("net_payable"), c.get("currency"))
+    if event == "submitted":
+        await dispatch(kind="claim_submitted", doc=doc, people_rows=await people(c.get("approver_ids") or []), head=f"🧾 Expense claim · {c['number']}",
+                       lead=f"{c['name']} claimed {amt} for trip {doc.get('number')} ({doc.get('to_city')}) · advance deducted → net {net}. Please approve, return or reject.", link=app_link(doc["trip_id"]), s=s,
+                       notif_type="travel_claim", exclude_id=aid, cta="Review claim", tone="#7C3AED")
+    elif event == "approved":
+        await dispatch(kind="claim_approved", doc=doc, people_rows=await people(s["accounts_ids"] + s["finance_head_ids"]), head=f"✅ Expense claim approved · {c['number']}",
+                       lead=f"{who} approved {c['name']}'s claim of {amt} (net payable {net}){q}. Please settle and record the payment reference.", link=portal_link(doc["trip_id"]), s=s,
+                       notif_type="travel_claim", exclude_id=aid, cta="Settle claim", tone="#7C3AED")
+        await dispatch(kind="claim_approved_traveler", doc=doc, people_rows=await people([c["employee_id"]]), head=f"✅ Your expense claim is approved · {c['number']}",
+                       lead=f"Approved by {who}{q}. Accounts will pay {net}.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_claim", exclude_id=aid, inapp_only=True, tone="#0F766E")
+    elif event in ("returned", "rejected"):
+        await dispatch(kind=f"claim_{event}", doc=doc, people_rows=await people([c["employee_id"]]), head=f"{'↩️' if event == 'returned' else '❌'} Expense claim {event} · {c['number']}",
+                       lead=f"{who} {event} your claim of {amt}{q}." + (" Edit and resubmit." if event == "returned" else ""), link=app_link(doc["trip_id"]), s=s, notif_type="travel_claim", exclude_id=aid, tone="#B45309" if event == "returned" else "#B91C1C")
+    elif event == "settled":
+        await dispatch(kind="claim_settled", doc=doc, people_rows=await people([c["employee_id"]] + (c.get("approver_ids") or [])), head=f"💸 Expense claim paid · {c['number']}",
+                       lead=f"Accounts settled {net} (ref {note}). Thank you.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_claim", exclude_id=aid, tone="#0F766E")
+
+
+# ─────────────────────────────── monthly Finance digest ───────────────────────────────
+def _prev_month() -> str:
+    d = (datetime.now(timezone.utc) + UAE).date().replace(day=1) - timedelta(days=1)
+    return d.strftime("%Y-%m")
+
+
+async def digest_data(month: str, s: dict) -> dict:
+    from routes.travel_reports import _spend
+    rep = await _spend(month, month, "traveler", s)
+    unpaid = [d async for d in db[REQ].find({"status": "bill_submitted"}, {"_id": 0, "number": 1, "bill": 1, "to_city": 1})]
+    claims = [c async for c in db.travel_claims.find({"status": "approved"}, {"_id": 0, "number": 1, "name": 1, "net_aed": 1})]
+    top = sorted(rep["trips"], key=lambda t: -t["spend_aed"])[:5]
+    return {"month": month, "totals": rep["totals"], "by_department": rep["by_department"][:10], "by_cost_center": rep["by_cost_center"][:10], "top_trips": top,
+            "unpaid": {"n": len(unpaid), "aed": round(sum(float((d.get("bill") or {}).get("total_aed") or 0) for d in unpaid), 2)},
+            "claims_pending": {"n": len(claims), "aed": round(sum(float(c.get("net_aed") or 0) for c in claims), 2)}}
+
+
+def digest_text(d: dict) -> str:
+    mlabel = datetime.strptime(d["month"] + "-01", "%Y-%m-%d").strftime("%B %Y")
+    t = d["totals"]
+    lines = [f"✈️ Travel spend · {mlabel}", f"Spend AED {t['spend_aed']:,.2f} · {t['trips']} trip(s) · {t['travelers']} traveler(s)",
+             f"Booked AED {t['booked_aed']:,.2f} · Billed AED {t['billed_aed']:,.2f} · Paid AED {t['paid_aed']:,.2f} · Expense claims AED {t.get('claims_aed', 0):,.2f}"]
+    if d["by_department"]:
+        lines.append("By department: " + " · ".join(f"{r['department']} AED {r['spend_aed']:,.0f}" for r in d["by_department"][:5]))
+    if d["by_cost_center"]:
+        lines.append("By cost center: " + " · ".join(f"{r['cost_center']} AED {r['spend_aed']:,.0f}" for r in d["by_cost_center"][:5]))
+    if d["top_trips"]:
+        lines.append("Top trips: " + " · ".join(f"{x['number']} {x['to_city']} AED {x['spend_aed']:,.0f}" for x in d["top_trips"]))
+    lines.append(f"Unpaid travel bills: {d['unpaid']['n']} (AED {d['unpaid']['aed']:,.2f}) · Approved claims awaiting settlement: {d['claims_pending']['n']} (AED {d['claims_pending']['aed']:,.2f})")
+    return "\n".join(lines)
+
+
+async def run_finance_digest(force: bool = False, dry_run: bool = False, month: Optional[str] = None) -> dict:
+    """pt.355 — on `digest_day` of each month at `digest_hour_uae`: last month's travel spend to Finance (WhatsApp + e-mail with the Excel)."""
+    from routes.whatsapp_service import send_whatsapp_text
+    from routes.email_service import send_email_with_attachments
+    from routes.travel_reports import spend_workbook
+    s = await get_settings()
+    month = month or _prev_month()
+    if not force:
+        if not s.get("digest_enabled", True):
+            return {"skipped": "disabled in travel settings"}
+        now_uae = datetime.now(timezone.utc) + UAE
+        if now_uae.day < int(s.get("digest_day") or 1) or now_uae.hour < int(s.get("digest_hour_uae") or 9):
+            return {"skipped": f"waits for day {s.get('digest_day')} {int(s.get('digest_hour_uae') or 9):02d}:00 UAE"}
+        if s.get("digest_last_month") == month:
+            return {"skipped": f"already sent for {month}"}
+    d = await digest_data(month, s)
+    text = digest_text(d)
+    if dry_run:
+        return {"month": month, "text": text, "data": d, "recipients": [p.get("name") for p in await people(s.get("digest_recipient_ids") or [])]}
+    rows = await people(s.get("digest_recipient_ids") or [])
+    xlsx = await spend_workbook(month, month, "traveler", s)
+    mlabel = datetime.strptime(month + "-01", "%Y-%m-%d").strftime("%B %Y")
+    html = "<html><body style='font-family:Segoe UI,Arial,sans-serif;color:#111827'><h2 style='margin:0 0 8px'>Travel spend · " + mlabel + "</h2><pre style='font:13px/1.5 Segoe UI,Arial,sans-serif;white-space:pre-wrap'>" + text + "</pre><p style='color:#6B7280;font-size:12px'>The Excel attached has the month by department, cost center, project, destination and every trip. Open the portal → Travel → Travel spend for the live view.</p></body></html>"
+    out = []
+    for p in rows:
+        row = {"employee_id": p["employee_id"], "name": p.get("name"), "whatsapp": None, "email": None}
+        if s.get("notify_whatsapp", True) and p.get("mobile"):
+            try:
+                r = await send_whatsapp_text(p["mobile"], text + f"\nPortal: {_base_url()}/api/portal?page=travel&route=/travel/reports", context={"module": "routes.travel_notify", "kind": "finance_digest", "employee_id": p["employee_id"]})
+            except Exception as e:  # noqa: BLE001
+                r = {"success": False, "error": str(e)}
+            row["whatsapp"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
+        if s.get("notify_email", True) and p.get("email"):
+            try:
+                r = await send_email_with_attachments([p["email"]], f"[Nishka One] Travel spend · {mlabel}", html, [(f"Travel_Spend_{month}.xlsx", xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")])
+            except Exception as e:  # noqa: BLE001
+                r = {"success": False, "error": str(e)}
+            row["email"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
+        out.append(row)
+    if rows:
+        try:
+            await create_bulk_notifications([p["employee_id"] for p in rows], f"✈️ Travel spend · {mlabel}", text.split("\n")[1][:240], "travel_digest", reference_type="travel_digest", reference_id=month)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[travel-digest] in-app notification failed: %s", e)
+    await db[NOTIFY_LOG].insert_one({"log_id": str(uuid.uuid4()), "trip_id": None, "number": f"digest-{month}", "kind": "finance_digest", "at": _iso_now(), "recipients": out, "message": text, "subject": f"Travel spend · {mlabel}"})
+    await db[SETTINGS_COLL].update_one({"key": "main"}, {"$set": {"digest_last_month": month, "digest_last_run": _iso_now(), "digest_last_result": out}}, upsert=True)
+    return {"month": month, "sent": out, "text": text}
+
+
 # ─────────────────────────────── hourly reminders ───────────────────────────────
 def _hours_since(iso: Optional[str]) -> float:
     try:
@@ -287,6 +393,10 @@ async def run_travel_reminders(force: bool = False, dry_run: bool = False) -> di
             await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$set": upd})
     if not dry_run:
         out["passport_nudges"] = await run_passport_nudges(force=force)
+        try:
+            out["finance_digest"] = await run_finance_digest()  # pt.355 — fires on digest_day/hour, once per month (Render has no platform cron)
+        except Exception as e:  # noqa: BLE001
+            logger.error("[travel-digest] hourly run failed: %s", e)
         await db[SETTINGS_COLL].update_one({"key": "main"}, {"$set": {"reminders_last_run": _iso_now(), "reminders_last_result": out}}, upsert=True)
     return out
 

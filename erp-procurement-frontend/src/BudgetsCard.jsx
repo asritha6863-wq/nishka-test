@@ -29,7 +29,7 @@ export function BudgetsCard({ branches }) {
   const m = data.month;
   const allBranches = Array.from(new Set([...(branches || []), ...(data.branches || [])])).sort();
   return (
-    <Card title="Monthly budgets by category" className="rise rise-2" testId="settings-budgets" right={!ro && <button className="btn-primary btn-sm" disabled={busy} onClick={save} data-testid="settings-budgets-save"><Save size={14} /> Save budgets</button>}>
+    <Card title={data.scope?.department ? "Budgets you look after" : "Monthly budgets by category"} className="rise rise-2" testId="settings-budgets" right={!ro && <button className="btn-primary btn-sm" disabled={busy} onClick={save} data-testid="settings-budgets-save"><Save size={14} /> Save budgets</button>}>
       <p className="text-[12.5px] text-ink/60 mb-3">Company-wide AED per month per category; expand a row to give a store its own limit. When a purchase or bill would push the month's <b>approved</b> spend over the limit, every approver sees a red <b>over budget</b> flag (request, inbox, WhatsApp/e-mail) and <b>Finance must add an override note</b> to approve. Blank = no limit. {ro && <span className="text-amber font-semibold">Only Finance or SuperAdmin can edit.</span>}</p>
       <div className="flex flex-wrap gap-x-6 gap-y-1 mb-3 text-[12.5px]">
         <span><span className="text-ink/50">{MONTHS[Number(m.slice(5, 7)) - 1]} {m.slice(0, 4)} budget</span> <b className="num" data-testid="settings-budgets-total">{money(data.total_budget)}</b></span>
