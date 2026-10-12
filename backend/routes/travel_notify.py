@@ -304,9 +304,17 @@ def _expiry_warning(p: dict, depart: Optional[str], s: dict) -> Optional[str]:
     return w
 
 
+_NUDGE_LOCK = asyncio.Lock()
+
+
 async def run_passport_nudges(force: bool = False, dry_run: bool = False) -> dict:
     """pt.354 — passport / visa expiring within N months of an upcoming trip: WhatsApp + e-mail + in-app to the traveler,
     their line manager and the travel desk; first when detected, then every `passport_nudge_repeat_days` until the profile is fixed."""
+    async with _NUDGE_LOCK:  # concurrent cron / manual runs serialize so the cadence check never races
+        return await _run_passport_nudges(force, dry_run)
+
+
+async def _run_passport_nudges(force: bool, dry_run: bool) -> dict:
     s = await get_settings()
     if not s.get("passport_nudge_enabled", True):
         return {"skipped": "disabled in travel settings"}
