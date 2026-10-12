@@ -947,7 +947,7 @@ async function payoutAttributionReview() {
   const box = document.getElementById('payout-reconcile');
   if (!box) return;
   box.innerHTML = '<div data-testid="payout-reconcile-busy" style="font-size:12px;color:#666">⇄ Recomputing Staff Cards, Incentive Audit and Payout Sheet — about 15 seconds…</div>';
-  const aed = v => 'AED ' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const aed = v => (window.aedHTML ? window.aedHTML(Number(v || 0)) : 'AED ' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const td = (txt, extra) => '<td style="padding:6px 8px;border:1px solid #E5E7EB;' + (extra || '') + '">' + txt + '</td>';
   try {
     const res = await fetch(API + '/incentive-pool/reconciliation?year=' + y + '&month=' + m
@@ -961,7 +961,7 @@ async function payoutAttributionReview() {
             : '⚠ ' + d.mismatch_count + ' mismatch' + (d.mismatch_count === 1 ? '' : 'es') + ' across Staff Card / Audit / Payout — review before releasing (warn only, nothing is blocked)') + '</div>';
     h += '<p style="margin:4px 0 10px;font-size:11px;color:#666">' + d.period_label + ' · matched direct (75%) totals — Staff Card <b>' + aed(d.card_matched_direct_total)
       + '</b> · Audit <b>' + aed(d.audit_matched_direct_total) + '</b> · Payout <b>' + aed(d.payout_matched_direct_total)
-      + '</b> · tolerance AED ' + d.tolerance_aed + ' / ' + d.tolerance_pct_points + ' pp</p>';
+      + '</b> · tolerance ' + aed(d.tolerance_aed) + ' / ' + d.tolerance_pct_points + ' pp</p>';
     if (!ok) {
       h += '<table style="width:100%;border-collapse:collapse;font-size:12px;background:#fff">';
       h += '<tr style="background:#FEF3C7"><th style="padding:6px 8px;text-align:left;border:1px solid #E5E7EB">Employee</th>'

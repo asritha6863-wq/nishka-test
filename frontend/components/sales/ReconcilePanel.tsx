@@ -91,11 +91,16 @@ export function ReconcilePanel({ year, month, employeeId }: { year: number; mont
           {!!capped && capped.count > 0 && (
             <View style={s.capped} testID="reconcile-capped">
               <Ionicons name="alert-circle" size={14} color="#92400E" />
-              <Text style={s.cappedText}>
-                {capped.count} capped {capped.count === 1 ? 'bill' : 'bills'} still under review (
-                <Text style={{ fontWeight: '800' }}>AED {money(capped.excluded_gp)}</Text> GP not counted on any surface) —{' '}
-                {Object.entries(capped.by_branch).map(([b, v]) => `${b} ${v.count}`).join(', ')}. Review in portal Sales Analysis → Profit warnings before payout.
-              </Text>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Text style={s.cappedText}>{capped.count} capped {capped.count === 1 ? 'bill' : 'bills'} still under review · </Text>
+                  <Aed amount={capped.excluded_gp} size={11} bold color="#78350F" format={money} />
+                  <Text style={s.cappedText}> GP not counted on any surface</Text>
+                </View>
+                <Text style={s.cappedText}>
+                  {Object.entries(capped.by_branch).map(([b, v]) => `${b} ${v.count}`).join(', ')} — review in portal Sales Analysis → Profit warnings before payout.
+                </Text>
+              </View>
             </View>
           )}
           {res.missing.length > 0 && (
@@ -139,7 +144,7 @@ const s = StyleSheet.create({
   mmCell: { fontSize: 11, color: '#1F2937', fontWeight: '600' },
   meta: { fontSize: 10, color: '#6B7280', fontWeight: '500' },
   capped: { flexDirection: 'row', gap: 6, alignItems: 'flex-start', backgroundColor: '#FFF', borderRadius: 8, borderWidth: 1, borderColor: '#FDE68A', padding: 8 },
-  cappedText: { flex: 1, fontSize: 11, color: '#78350F', lineHeight: 16 },
+  cappedText: { fontSize: 11, color: '#78350F', lineHeight: 16 },
   missingToggle: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   missingText: { fontSize: 11, color: '#4B5563', fontWeight: '600' },
 });
