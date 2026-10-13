@@ -1,0 +1,892 @@
+{
+ "proc_requisitions": [
+  {
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "department": "RETAIL SALES",
+   "requested_by": {
+    "employee_id": "057",
+    "name": "AFNAS CHONARATH KANDI"
+   },
+   "needed_by": "2026-10-08",
+   "priority": "high",
+   "justification": "store cabin",
+   "lines": [
+    {
+     "line_id": "ceeb7c44",
+     "item_id": "e33c53ed-e246-429f-a723-33e367c4d8fc",
+     "description": "Laptop",
+     "qty": 1.0,
+     "unit": "pcs",
+     "est_unit_price": 4000.0,
+     "est_total": 4000.0
+    }
+   ],
+   "est_total": 4000.0,
+   "status": "po_created",
+   "approvals": [
+    {
+     "stage": "pending_tech_validation",
+     "stage_label": "Technical validation",
+     "action": "approved",
+     "by": {
+      "employee_id": "007",
+      "name": "JAVEED KERNDOLLY AZEEZ"
+     },
+     "at": "2026-10-10T11:28:11.536606+00:00",
+     "on_behalf": true,
+     "note": "approvd for testing "
+    },
+    {
+     "stage": "pending_category_head",
+     "stage_label": "Category Head approval",
+     "action": "approved",
+     "by": {
+      "employee_id": "007",
+      "name": "JAVEED KERNDOLLY AZEEZ"
+     },
+     "at": "2026-10-10T11:28:36.833538+00:00",
+     "on_behalf": true,
+     "note": "approved "
+    },
+    {
+     "stage": "pending_budget",
+     "stage_label": "Budget Controller approval",
+     "action": "approved",
+     "by": {
+      "employee_id": "007",
+      "name": "JAVEED KERNDOLLY AZEEZ"
+     },
+     "at": "2026-10-10T11:28:53.614330+00:00",
+     "on_behalf": true,
+     "note": "approved "
+    },
+    {
+     "stage": "pending_operations",
+     "stage_label": "Operations Head approval",
+     "action": "approved",
+     "by": {
+      "employee_id": "007",
+      "name": "JAVEED KERNDOLLY AZEEZ"
+     },
+     "at": "2026-10-10T11:29:26.031857+00:00",
+     "on_behalf": false,
+     "note": "approved"
+    }
+   ],
+   "selected_quotation_id": null,
+   "po_id": "8f0cbff6-237e-41a7-8f58-83100473d527",
+   "po_number": "PO-2026-0002",
+   "created_at": "2026-10-06T15:57:46.490429+00:00",
+   "updated_at": "2026-10-11T12:42:15.635861+00:00",
+   "history": [
+    {
+     "at": "2026-10-06T15:57:46.490456+00:00",
+     "by": {
+      "employee_id": "057",
+      "name": "AFNAS CHONARATH KANDI"
+     },
+     "action": "created",
+     "note": ""
+    },
+    {
+     "at": "2026-10-06T15:57:47.654459+00:00",
+     "by": {
+      "employee_id": "057",
+      "name": "AFNAS CHONARATH KANDI"
+     },
+     "action": "submitted",
+     "note": ""
+    },
+    {
+     "at": "2026-10-06T15:57:47.515695+00:00",
+     "by": {
+      "employee_id": "system",
+      "name": "Nishka One"
+     },
+     "action": "over_budget",
+     "note": "Over budget \u2014 IT & Electronics \u00b7 company: AED 7,500.00 of AED 5,000.00 this month (+AED 2,500.00)"
+    },
+    {
+     "at": "2026-10-08T06:58:25.672816+00:00",
+     "by": {
+      "employee_id": "system",
+      "name": "Nishka One"
+     },
+     "action": "stage_skipped",
+     "note": "Store Head raised this request \u2014 Store Head step skipped (never routed down to the store manager); goes straight to the next approver"
+    },
+    {
+     "at": "2026-10-08T06:58:25.672816+00:00",
+     "by": {
+      "employee_id": "system",
+      "name": "Nishka One"
+     },
+     "action": "re_routed",
+     "note": "Re-routed on 08/10/2026 after the Store Head rule change: moved from Store Head approval to Technical validation"
+    },
+    {
+     "at": "2026-10-10T07:18:33.015089+00:00",
+     "by": {
+      "employee_id": "system",
+      "name": "Nishka One"
+     },
+     "action": "aging_alert",
+     "note": "Reminder #1 \u00b7 2 working days at Technical validation \u2014 nudged AHAMMED MANZOOR MANNARAKKAL PURAYA"
+    },
+    {
+     "at": "2026-10-10T11:28:11.536625+00:00",
+     "by": {
+      "employee_id": "007",
+      "name": "JAVEED KERNDOLLY AZEEZ"
+     },
+     "action": "approved:pending_tech_validation",
+     "note": "Approved on behalf of the named approver (admin override). approvd for testing"
+    },
+    {
+     "at": "2026-10-10T11:28:36.833557+00:00",
+     "by": {
+      "employee_id": "007",
+      "name": "JAVEED KERNDOLLY AZEEZ"
+     },
+     "action": "approved:pending_category_head",
+     "note": "Approved on behalf of the named approver (admin override). approved"
+    },
+    {
+     "at": "2026-10-10T11:28:53.614343+00:00",
+     "by": {
+      "employee_id": "007",
+      "name": "JAVEED KERNDOLLY AZEEZ"
+     },
+     "action": "approved:pending_budget",
+     "note": "Approved on behalf of the named approver (admin override). approved"
+    },
+    {
+     "at": "2026-10-10T11:29:26.031873+00:00",
+     "by": {
+      "employee_id": "007",
+      "name": "JAVEED KERNDOLLY AZEEZ"
+     },
+     "action": "approved:pending_operations",
+     "note": "approved"
+    },
+    {
+     "at": "2026-10-10T11:29:31.510597+00:00",
+     "by": {
+      "employee_id": "system",
+      "name": "Nishka One"
+     },
+     "action": "setup_ticket_raised",
+     "note": "TKT-2026-00018 \u00b7 Device setup & hand-over \u2192 AHAMMED MANZOOR MANNARAKKAL PURAYA"
+    },
+    {
+     "at": "2026-10-10T15:47:44.182442+00:00",
+     "by": {
+      "employee_id": "007",
+      "name": "JAVEED KERNDOLLY AZEEZ"
+     },
+     "action": "po_created",
+     "note": "PO-2026-0001"
+    },
+    {
+     "at": "2026-10-11T12:41:30.485115+00:00",
+     "by": {
+      "employee_id": "007",
+      "name": "JAVEED KERNDOLLY AZEEZ"
+     },
+     "action": "po_cancelled",
+     "note": "PO-2026-0001"
+    },
+    {
+     "at": "2026-10-11T12:42:15.635887+00:00",
+     "by": {
+      "employee_id": "007",
+      "name": "JAVEED KERNDOLLY AZEEZ"
+     },
+     "action": "po_created",
+     "note": "PO-2026-0002"
+    }
+   ],
+   "request_type": "purchase",
+   "type_label": "Purchase",
+   "category_id": "it",
+   "category_name": "IT & Electronics",
+   "category_owner_ids": [
+    "113",
+    "178"
+   ],
+   "category_auto": false,
+   "for_department": "RETAIL SALES",
+   "bill": null,
+   "recurring": null,
+   "attachments": [],
+   "reorder_hold_warnings": [],
+   "stages": [
+    "pending_tech_validation",
+    "pending_category_head",
+    "pending_budget",
+    "pending_operations"
+   ],
+   "submitted_at": "2026-10-06T15:57:47.515695+00:00",
+   "stage_entered_at": "2026-10-10T11:29:26.031857+00:00",
+   "skipped_stages": [
+    "pending_store_head"
+   ],
+   "line_manager_ids": [],
+   "tech_validator_ids": [
+    "019"
+   ],
+   "dept_head_id": "178",
+   "category_head_label": "Category & Dept Heads",
+   "budget": {
+    "month": "2026-10",
+    "category_id": "it",
+    "amount": 4000.0,
+    "lines": [
+     {
+      "scope": "company",
+      "label": "IT & Electronics \u00b7 company",
+      "budget": 5000.0,
+      "spent": 3500.0,
+      "after": 7500.0,
+      "remaining": 1500.0,
+      "over_by": 2500.0,
+      "pct_after": 150,
+      "over": true
+     }
+    ],
+    "over": true,
+    "headline": "Over budget \u2014 IT & Electronics \u00b7 company: AED 7,500.00 of AED 5,000.00 this month (+AED 2,500.00)",
+    "checked_at": "2026-10-10T11:29:26.031826+00:00"
+   },
+   "issuer_ids": [],
+   "aging_alert": {
+    "stage": "pending_tech_validation",
+    "since": "2026-10-08T06:58:25.672816+00:00",
+    "at": "2026-10-10T07:18:33.015089+00:00",
+    "days": 2.0,
+    "by": "scheduler",
+    "recipients": [
+     "019"
+    ],
+    "count": 1,
+    "first_at": "2026-10-10T07:18:33.015089+00:00",
+    "cc": []
+   },
+   "approved_at": "2026-10-10T11:29:26.031881+00:00",
+   "setup_tickets": [
+    {
+     "ticket_id": "TKT-2026-00018",
+     "ticket_number": "TKT-2026-00018",
+     "kind": "hardware",
+     "kind_label": "Device setup & hand-over",
+     "title": "Set up & hand over Laptop \u00d7 1 \u2014 for Retail Sales department",
+     "auto": true,
+     "by": {
+      "employee_id": "system",
+      "name": "Nishka One"
+     },
+     "at": "2026-10-10T11:29:31.510517+00:00",
+     "assigned_to": "019",
+     "assigned_to_name": "AHAMMED MANZOOR MANNARAKKAL PURAYA"
+    }
+   ]
+  }
+ ],
+ "proc_purchase_orders": [
+  {
+   "po_id": "a0e029d0-dba9-495a-8f2e-41f45f5f3cab",
+   "number": "PO-2026-0001",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "pr_number": "PR-2026-0088",
+   "quote_id": null,
+   "supplier_id": "6603a5a4-0c97-40ae-ba3d-fb299d731aef",
+   "supplier": {
+    "name": "S R I JEWELLERS",
+    "code": "SUP-2026-0001",
+    "contact_person": "JEEVA",
+    "phone": "052686548",
+    "email": "",
+    "address": "",
+    "website": "",
+    "trn": "",
+    "payment_terms": "30 days"
+   },
+   "branch": "MUSAFFAH",
+   "requested_by": {
+    "employee_id": "057",
+    "name": "AFNAS CHONARATH KANDI"
+   },
+   "lines": [
+    {
+     "line_id": "ceeb7c44",
+     "item_id": "e33c53ed-e246-429f-a723-33e367c4d8fc",
+     "description": "Laptop",
+     "qty": 1.0,
+     "unit": "pcs",
+     "unit_price": 4000.0,
+     "total": 4000.0,
+     "received_qty": 0.0,
+     "rejected_qty": 0.0,
+     "invoiced_qty": 0.0
+    }
+   ],
+   "subtotal": 4000.0,
+   "vat_pct": 5.0,
+   "vat_amount": 200.0,
+   "total": 4200.0,
+   "currency": "AED",
+   "payment_terms": "30 DAYS ",
+   "expected_delivery": "2026-10-11",
+   "notes": "ASAP",
+   "status": "cancelled",
+   "created_at": "2026-10-10T15:47:44.031922+00:00",
+   "created_by": {
+    "employee_id": "007",
+    "name": "JAVEED KERNDOLLY AZEEZ"
+   },
+   "history": [
+    {
+     "at": "2026-10-10T15:47:44.031943+00:00",
+     "by": {
+      "employee_id": "007",
+      "name": "JAVEED KERNDOLLY AZEEZ"
+     },
+     "action": "created",
+     "note": "from PR-2026-0088"
+    },
+    {
+     "at": "2026-10-11T12:41:30.339598+00:00",
+     "by": {
+      "employee_id": "007",
+      "name": "JAVEED KERNDOLLY AZEEZ"
+     },
+     "action": "cancelled",
+     "note": "ITS PART OF TESTING"
+    }
+   ],
+   "valid_till": "2026-11-09",
+   "credit_days": 30,
+   "ref_no": "",
+   "ref_date": null,
+   "version": 0,
+   "updated_at": "2026-10-11T12:41:30.339573+00:00"
+  },
+  {
+   "po_id": "8f0cbff6-237e-41a7-8f58-83100473d527",
+   "number": "PO-2026-0002",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "pr_number": "PR-2026-0088",
+   "quote_id": null,
+   "supplier_id": "e8a28e73-05b9-4e9d-a5fa-d969008a5934",
+   "supplier": {
+    "name": "JAVEED KERNDOLLY AZEEZ",
+    "code": "SUP-2026-0002",
+    "contact_person": "javeed kerndolly azeez",
+    "phone": "0502800896",
+    "email": "javeedka@gmail.com",
+    "address": "al garhoud business center",
+    "website": "WWW.JAVEED.COM",
+    "trn": "100551630500003",
+    "payment_terms": "30 days"
+   },
+   "branch": "MUSAFFAH",
+   "requested_by": {
+    "employee_id": "057",
+    "name": "AFNAS CHONARATH KANDI"
+   },
+   "lines": [
+    {
+     "line_id": "ceeb7c44",
+     "item_id": "e33c53ed-e246-429f-a723-33e367c4d8fc",
+     "description": "Laptop",
+     "qty": 1.0,
+     "unit": "pcs",
+     "unit_price": 4000.0,
+     "total": 4000.0,
+     "received_qty": 0.0,
+     "rejected_qty": 0.0,
+     "invoiced_qty": 0.0
+    }
+   ],
+   "subtotal": 4000.0,
+   "vat_pct": 5.0,
+   "vat_amount": 200.0,
+   "total": 4200.0,
+   "currency": "AED",
+   "payment_terms": "30 days",
+   "expected_delivery": "2026-10-13",
+   "notes": "",
+   "status": "draft",
+   "created_at": "2026-10-11T12:42:15.483507+00:00",
+   "created_by": {
+    "employee_id": "007",
+    "name": "JAVEED KERNDOLLY AZEEZ"
+   },
+   "history": [
+    {
+     "at": "2026-10-11T12:42:15.483525+00:00",
+     "by": {
+      "employee_id": "007",
+      "name": "JAVEED KERNDOLLY AZEEZ"
+     },
+     "action": "created",
+     "note": "from PR-2026-0088"
+    }
+   ],
+   "valid_till": "2026-11-10",
+   "credit_days": 30,
+   "ref_no": "",
+   "ref_date": null,
+   "version": 0
+  }
+ ],
+ "proc_suppliers": [
+  {
+   "name": "JAVEED KERNDOLLY AZEEZ",
+   "contact_person": "javeed kerndolly azeez",
+   "phone": "0502800896",
+   "email": "javeedka@gmail.com",
+   "address": "al garhoud business center",
+   "website": "WWW.JAVEED.COM",
+   "trn": "100551630500003",
+   "payment_terms": "30 days",
+   "lead_time_days": 7,
+   "categories": [
+    "ELECTRONICS"
+   ],
+   "rating": 4,
+   "notes": "",
+   "is_active": true,
+   "supplier_id": "e8a28e73-05b9-4e9d-a5fa-d969008a5934",
+   "code": "SUP-2026-0002",
+   "name_lc": "javeed kerndolly azeez",
+   "created_at": "2026-10-11T12:39:09.329265+00:00",
+   "created_by": {
+    "employee_id": "007",
+    "name": "JAVEED KERNDOLLY AZEEZ"
+   },
+   "updated_at": "2026-10-11T12:40:07.333598+00:00",
+   "updated_by": {
+    "employee_id": "007",
+    "name": "JAVEED KERNDOLLY AZEEZ"
+   }
+  }
+ ],
+ "proc_notify_log": [
+  {
+   "log_id": "243a6741-df7e-4821-8dd7-30b66993e89a",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "kind": "approval_needed",
+   "stage": "pending_store_head",
+   "at": "2026-10-06T15:57:53.941686+00:00",
+   "recipients": [
+    {
+     "employee_id": "018",
+     "name": "YAKOOB KOPPAN",
+     "whatsapp": "sent",
+     "email": "sent"
+    }
+   ],
+   "message": "\ud83d\uded2 Purchase \u00b7 Approval needed \u00b7 PR-2026-0088 \u00b7 MUSAFFAH | AED 4,000.00 \u00b7 High priority \u00b7 IT & Electronics \u00b7 needed by 08/10/2026 | \u26a0 OVER BUDGET \u2014 Over budget \u2014 IT & Electronics \u00b7 company: AED 7,500.00 of AED 5,000.00 this month (+AED 2,500.00) | Items: Laptop \u00d7 1 pcs | Submitted by AFNAS CHONARATH KANDI. Waiting for your Store Head approval. | Review & approve: https://api.nishkaone.nishkajewellery.com/api/portal?page=procurement&route=/requisitions/f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "subject": "[Nishka One] Approval needed \u00b7 PR-2026-0088 \u00b7 MUSAFFAH \u00b7 AED 4,000.00"
+  },
+  {
+   "log_id": "57165f33-3379-4eb9-bc50-6048a86c5da9",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "kind": "approval_needed",
+   "stage": "pending_tech_validation",
+   "at": "2026-10-08T06:58:26.876608+00:00",
+   "recipients": [
+    {
+     "employee_id": "019",
+     "name": "AHAMMED MANZOOR MANNARAKKAL PURAYA",
+     "whatsapp": "suppressed",
+     "email": "suppressed"
+    }
+   ],
+   "message": "\ud83d\uded2 Purchase \u00b7 Approval needed \u00b7 PR-2026-0088 \u00b7 MUSAFFAH | AED 4,000.00 \u00b7 High priority \u00b7 IT & Electronics \u00b7 needed by 08/10/2026 | \u26a0 OVER BUDGET \u2014 Over budget \u2014 IT & Electronics \u00b7 company: AED 7,500.00 of AED 5,000.00 this month (+AED 2,500.00) | Items: Laptop \u00d7 1 pcs | Submitted by AFNAS CHONARATH KANDI. Waiting for your Technical validation. | Review & approve: https://api.nishkaone.nishkajewellery.com/api/portal?page=procurement&route=/requisitions/f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "subject": "[Nishka One] Approval needed \u00b7 PR-2026-0088 \u00b7 MUSAFFAH \u00b7 AED 4,000.00"
+  },
+  {
+   "log_id": "43178e6a-b5c4-4af4-a52c-15968ed0c156",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "kind": "aging_approver",
+   "stage": "pending_tech_validation",
+   "at": "2026-10-10T07:18:39.180513+00:00",
+   "recipients": [
+    {
+     "employee_id": "019",
+     "name": "AHAMMED MANZOOR MANNARAKKAL PURAYA",
+     "whatsapp": "sent",
+     "email": "sent"
+    }
+   ],
+   "message": "\u23f3 Requisition waiting 2 working days \u00b7 PR-2026-0088 \u00b7 MUSAFFAH | AED 4,000.00 \u00b7 sitting at Technical validation since 08/10/2026 (limit 2 working days) | Items: Laptop \u00d7 1 pcs | Please decide: https://api.nishkaone.nishkajewellery.com/api/portal?page=procurement&route=/requisitions/f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "subject": "[Nishka One] \u23f3 PR-2026-0088 waiting 2 working days at Technical validation"
+  },
+  {
+   "log_id": "6b70411c-c993-4925-b067-63b270df589c",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "kind": "aging_requester",
+   "stage": "pending_tech_validation",
+   "at": "2026-10-10T07:18:44.545770+00:00",
+   "recipients": [
+    {
+     "employee_id": "057",
+     "name": "AFNAS CHONARATH KANDI",
+     "whatsapp": "sent",
+     "email": "sent"
+    }
+   ],
+   "message": "\u23f3 Your requisition PR-2026-0088 (MUSAFFAH) has waited 2 working days at Technical validation. | We have reminded Ahammed. | Track it: https://api.nishkaone.nishkajewellery.com/api/portal?page=procurement&route=/requisitions/f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "subject": "[Nishka One] \u23f3 PR-2026-0088 still waiting at Technical validation"
+  },
+  {
+   "log_id": "a315ad92-d481-40d2-9558-49717f7f880c",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "kind": "requester_approved_stage",
+   "stage": "pending_category_head",
+   "at": "2026-10-10T11:28:18.295669+00:00",
+   "recipients": [
+    {
+     "employee_id": "057",
+     "name": "AFNAS CHONARATH KANDI",
+     "whatsapp": "sent",
+     "email": "sent"
+    }
+   ],
+   "message": "\u2705 PR-2026-0088 approved by JAVEED KERNDOLLY AZEEZ \u00b7 MUSAFFAH \u00b7 AED 4,000.00 | Now waiting for Category Head approval. | Open: https://api.nishkaone.nishkajewellery.com/api/portal?page=procurement&route=/requisitions/f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "subject": "[Nishka One] \u2705 PR-2026-0088 approved by JAVEED KERNDOLLY AZEEZ"
+  },
+  {
+   "log_id": "55d81f36-bffa-4b6b-ab86-b79a351d68bd",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "kind": "approval_needed",
+   "stage": "pending_category_head",
+   "at": "2026-10-10T11:28:23.914356+00:00",
+   "recipients": [
+    {
+     "employee_id": "113",
+     "name": "SHANBACKER CHONDRATH KANDY",
+     "whatsapp": "sent",
+     "email": "sent"
+    },
+    {
+     "employee_id": "178",
+     "name": "AHAMMED AFREEDY ASHARI THODUKAYIL",
+     "whatsapp": "sent",
+     "email": "sent"
+    }
+   ],
+   "message": "\ud83d\uded2 Purchase \u00b7 Approval needed \u00b7 PR-2026-0088 \u00b7 MUSAFFAH | AED 4,000.00 \u00b7 High priority \u00b7 IT & Electronics \u00b7 needed by 08/10/2026 | \u26a0 OVER BUDGET \u2014 Over budget \u2014 IT & Electronics \u00b7 company: AED 7,500.00 of AED 5,000.00 this month (+AED 2,500.00) | Items: Laptop \u00d7 1 pcs | Forwarded by JAVEED KERNDOLLY AZEEZ. Waiting for your Category & Dept Heads approval. | Review & approve: https://api.nishkaone.nishkajewellery.com/api/portal?page=procurement&route=/requisitions/f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "subject": "[Nishka One] Approval needed \u00b7 PR-2026-0088 \u00b7 MUSAFFAH \u00b7 AED 4,000.00"
+  },
+  {
+   "log_id": "af8213d3-cff9-47ab-83eb-496eee808d0e",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "kind": "requester_approved_stage",
+   "stage": "pending_budget",
+   "at": "2026-10-10T11:28:43.110521+00:00",
+   "recipients": [
+    {
+     "employee_id": "057",
+     "name": "AFNAS CHONARATH KANDI",
+     "whatsapp": "sent",
+     "email": "sent"
+    }
+   ],
+   "message": "\u2705 PR-2026-0088 approved by JAVEED KERNDOLLY AZEEZ \u00b7 MUSAFFAH \u00b7 AED 4,000.00 | Now waiting for Budget Controller approval. | Open: https://api.nishkaone.nishkajewellery.com/api/portal?page=procurement&route=/requisitions/f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "subject": "[Nishka One] \u2705 PR-2026-0088 approved by JAVEED KERNDOLLY AZEEZ"
+  },
+  {
+   "log_id": "63d45557-653e-4ae0-a15c-938057ef55d6",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "kind": "approval_needed",
+   "stage": "pending_budget",
+   "at": "2026-10-10T11:28:43.363116+00:00",
+   "recipients": [
+    {
+     "employee_id": "172",
+     "name": "SHAMNAS AYYAR",
+     "whatsapp": "sent",
+     "email": "sent"
+    }
+   ],
+   "message": "\ud83d\uded2 Purchase \u00b7 Approval needed \u00b7 PR-2026-0088 \u00b7 MUSAFFAH | AED 4,000.00 \u00b7 High priority \u00b7 IT & Electronics \u00b7 needed by 08/10/2026 | \u26a0 OVER BUDGET \u2014 Over budget \u2014 IT & Electronics \u00b7 company: AED 7,500.00 of AED 5,000.00 this month (+AED 2,500.00) | Items: Laptop \u00d7 1 pcs | Forwarded by JAVEED KERNDOLLY AZEEZ. Waiting for your Budget Controller approval. | Review & approve: https://api.nishkaone.nishkajewellery.com/api/portal?page=procurement&route=/requisitions/f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "subject": "[Nishka One] Approval needed \u00b7 PR-2026-0088 \u00b7 MUSAFFAH \u00b7 AED 4,000.00"
+  },
+  {
+   "log_id": "858d897b-4d73-439d-a2c7-646a57569de7",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "kind": "approval_needed",
+   "stage": "pending_operations",
+   "at": "2026-10-10T11:28:54.237493+00:00",
+   "recipients": [],
+   "message": "\ud83d\uded2 Purchase \u00b7 Approval needed \u00b7 PR-2026-0088 \u00b7 MUSAFFAH | AED 4,000.00 \u00b7 High priority \u00b7 IT & Electronics \u00b7 needed by 08/10/2026 | \u26a0 OVER BUDGET \u2014 Over budget \u2014 IT & Electronics \u00b7 company: AED 7,500.00 of AED 5,000.00 this month (+AED 2,500.00) | Items: Laptop \u00d7 1 pcs | Forwarded by JAVEED KERNDOLLY AZEEZ. Waiting for your Operations Head approval. | Review & approve: https://api.nishkaone.nishkajewellery.com/api/portal?page=procurement&route=/requisitions/f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "subject": "[Nishka One] Approval needed \u00b7 PR-2026-0088 \u00b7 MUSAFFAH \u00b7 AED 4,000.00"
+  },
+  {
+   "log_id": "4f2ae75f-1a1e-4a7a-bc4f-87ed2f79b5fa",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "kind": "requester_approved_stage",
+   "stage": "pending_operations",
+   "at": "2026-10-10T11:28:59.461854+00:00",
+   "recipients": [
+    {
+     "employee_id": "057",
+     "name": "AFNAS CHONARATH KANDI",
+     "whatsapp": "sent",
+     "email": "sent"
+    }
+   ],
+   "message": "\u2705 PR-2026-0088 approved by JAVEED KERNDOLLY AZEEZ \u00b7 MUSAFFAH \u00b7 AED 4,000.00 | Now waiting for Operations Head approval. | Open: https://api.nishkaone.nishkajewellery.com/api/portal?page=procurement&route=/requisitions/f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "subject": "[Nishka One] \u2705 PR-2026-0088 approved by JAVEED KERNDOLLY AZEEZ"
+  },
+  {
+   "log_id": "b8787f76-6d16-4a2b-b0a9-764287363d75",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "kind": "ready_for_po",
+   "stage": "approved",
+   "at": "2026-10-10T11:29:37.623369+00:00",
+   "recipients": [
+    {
+     "employee_id": "113",
+     "name": "SHANBACKER CHONDRATH KANDY",
+     "whatsapp": "sent",
+     "email": "sent"
+    }
+   ],
+   "message": "\ud83e\uddfe Ready for purchase order \u00b7 PR-2026-0088 \u00b7 MUSAFFAH | AED 4,000.00 \u2014 fully approved | Create the PO: https://api.nishkaone.nishkajewellery.com/api/portal?page=procurement&route=/requisitions/f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "subject": "[Nishka One] PR-2026-0088 fully approved \u2014 raise the purchase order"
+  },
+  {
+   "log_id": "00328271-8721-4921-a30e-2e66f36be96c",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "kind": "requester_approved_final",
+   "stage": "approved",
+   "at": "2026-10-10T11:29:37.622602+00:00",
+   "recipients": [
+    {
+     "employee_id": "057",
+     "name": "AFNAS CHONARATH KANDI",
+     "whatsapp": "sent",
+     "email": "sent"
+    }
+   ],
+   "message": "\ud83c\udf89 PR-2026-0088 fully approved \u00b7 MUSAFFAH \u00b7 AED 4,000.00 | Procurement will now raise the purchase order. | Open: https://api.nishkaone.nishkajewellery.com/api/portal?page=procurement&route=/requisitions/f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "subject": "[Nishka One] \ud83c\udf89 PR-2026-0088 fully approved"
+  },
+  {
+   "log_id": "62fb867f-54fa-41e6-baee-47b71f7e563f",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "kind": "setup_ticket",
+   "stage": "approved",
+   "at": "2026-10-10T11:29:42.975386+00:00",
+   "recipients": [
+    {
+     "employee_id": "019",
+     "name": "AHAMMED MANZOOR MANNARAKKAL PURAYA",
+     "whatsapp": "sent",
+     "email": "sent"
+    },
+    {
+     "employee_id": "113",
+     "name": "SHANBACKER CHONDRATH KANDY",
+     "whatsapp": "sent",
+     "email": "sent"
+    }
+   ],
+   "message": "\ud83d\udee0 IT setup task \u00b7 TKT-2026-00018 \u00b7 MUSAFFAH | PR-2026-0088 (Laptop \u00d7 1) is approved \u2014 device setup & hand-over for Retail Sales department. Once the item is delivered: prepare it (OS, company apps, e-mail, security), register it in IT Assets and hand it over. | Open: https://api.nishkaone.nishkajewellery.com/tickets/TKT-2026-00018",
+   "subject": "[Nishka One] \ud83d\udee0 IT setup task \u00b7 TKT-2026-00018 \u2014 PR-2026-0088"
+  }
+ ],
+ "proc_audit": [
+  {
+   "audit_id": "0f1be1cf-a68d-44d8-8839-e470027154fb",
+   "at": "2026-10-06T15:57:47.817048+00:00",
+   "by": {
+    "employee_id": "057",
+    "name": "AFNAS CHONARATH KANDI"
+   },
+   "action": "pr_submitted",
+   "entity_type": "requisition",
+   "entity_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "note": "Purchase \u00b7 MUSAFFAH \u00b7 AED 4,000.00",
+   "branch": "MUSAFFAH"
+  },
+  {
+   "audit_id": "5e16fe11b8dd4d6fa3f72fd9f8fbb7f3",
+   "at": "2026-10-08T06:58:25.672816+00:00",
+   "by": {
+    "employee_id": "system",
+    "name": "Nishka One"
+   },
+   "action": "pr_rerouted",
+   "entity_type": "requisition",
+   "entity_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "note": "Re-routed on 08/10/2026 after the Store Head rule change: moved from Store Head approval to Technical validation",
+   "branch": "MUSAFFAH"
+  },
+  {
+   "audit_id": "14ee0e46-09e7-4abb-8504-67b784f24123",
+   "at": "2026-10-10T11:28:11.683927+00:00",
+   "by": {
+    "employee_id": "007",
+    "name": "JAVEED KERNDOLLY AZEEZ"
+   },
+   "action": "pr_approved",
+   "entity_type": "requisition",
+   "entity_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "note": "Technical validation \u2192 pending category head",
+   "branch": "MUSAFFAH"
+  },
+  {
+   "audit_id": "3d2e83c1-10b8-4fd4-a689-55518d6da17a",
+   "at": "2026-10-10T11:28:36.980543+00:00",
+   "by": {
+    "employee_id": "007",
+    "name": "JAVEED KERNDOLLY AZEEZ"
+   },
+   "action": "pr_approved",
+   "entity_type": "requisition",
+   "entity_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "note": "Category Head approval \u2192 pending budget",
+   "branch": "MUSAFFAH"
+  },
+  {
+   "audit_id": "9202c399-d987-43da-974c-4a182a60e824",
+   "at": "2026-10-10T11:28:53.778107+00:00",
+   "by": {
+    "employee_id": "007",
+    "name": "JAVEED KERNDOLLY AZEEZ"
+   },
+   "action": "pr_approved",
+   "entity_type": "requisition",
+   "entity_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "note": "Budget Controller approval \u2192 pending operations",
+   "branch": "MUSAFFAH"
+  },
+  {
+   "audit_id": "5ac50c43-2e5c-4ffd-94d2-44cf8c82e689",
+   "at": "2026-10-10T11:29:26.181877+00:00",
+   "by": {
+    "employee_id": "007",
+    "name": "JAVEED KERNDOLLY AZEEZ"
+   },
+   "action": "pr_approved",
+   "entity_type": "requisition",
+   "entity_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "note": "Operations Head approval \u2192 approved",
+   "branch": "MUSAFFAH"
+  },
+  {
+   "audit_id": "dcc7c723-f362-4786-80db-0cd7278ce58a",
+   "at": "2026-10-10T15:47:44.323583+00:00",
+   "by": {
+    "employee_id": "007",
+    "name": "JAVEED KERNDOLLY AZEEZ"
+   },
+   "action": "po_created",
+   "entity_type": "purchase_order",
+   "entity_id": "a0e029d0-dba9-495a-8f2e-41f45f5f3cab",
+   "number": "PO-2026-0001",
+   "note": "S R I JEWELLERS \u00b7 AED 4,200.00",
+   "branch": "MUSAFFAH"
+  },
+  {
+   "audit_id": "7988d0ec-30e3-4ab6-8578-a7898b23a761",
+   "at": "2026-10-11T12:41:30.625621+00:00",
+   "by": {
+    "employee_id": "007",
+    "name": "JAVEED KERNDOLLY AZEEZ"
+   },
+   "action": "po_cancelled",
+   "entity_type": "purchase_order",
+   "entity_id": "a0e029d0-dba9-495a-8f2e-41f45f5f3cab",
+   "number": "PO-2026-0001",
+   "note": "ITS PART OF TESTING",
+   "branch": "MUSAFFAH"
+  },
+  {
+   "audit_id": "46d37508-1302-4369-9238-7674c59b30af",
+   "at": "2026-10-11T12:42:15.778582+00:00",
+   "by": {
+    "employee_id": "007",
+    "name": "JAVEED KERNDOLLY AZEEZ"
+   },
+   "action": "po_created",
+   "entity_type": "purchase_order",
+   "entity_id": "8f0cbff6-237e-41a7-8f58-83100473d527",
+   "number": "PO-2026-0002",
+   "note": "JAVEED KERNDOLLY AZEEZ \u00b7 AED 4,200.00",
+   "branch": "MUSAFFAH"
+  }
+ ],
+ "proc_aging_log": [
+  {
+   "log_id": "786a8467-d93a-4941-8688-dbe371d23a20",
+   "pr_id": "f100c9b4-2d4d-4755-80b7-01004282f8b9",
+   "number": "PR-2026-0088",
+   "branch": "MUSAFFAH",
+   "stage": "pending_tech_validation",
+   "stage_label": "Technical validation",
+   "aging_days": 2.0,
+   "stage_since": "2026-10-08T06:58:25.672816+00:00",
+   "est_total": 4000.0,
+   "nudge_no": 1,
+   "at": "2026-10-10T07:18:33.015089+00:00",
+   "by": "scheduler",
+   "approvers": [
+    {
+     "employee_id": "019",
+     "name": "AHAMMED MANZOOR MANNARAKKAL PURAYA",
+     "whatsapp": "sent",
+     "email": "sent"
+    }
+   ],
+   "cc": [],
+   "requester": [
+    {
+     "employee_id": "057",
+     "name": "AFNAS CHONARATH KANDI",
+     "whatsapp": "sent",
+     "email": "sent"
+    }
+   ]
+  }
+ ]
+}
