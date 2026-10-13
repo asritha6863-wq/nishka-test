@@ -18,7 +18,7 @@ equally.
 """
 from fastapi import APIRouter, HTTPException, Query, Body
 from fastapi.responses import Response
-from typing import Optional, Dict, List
+from typing import Optional, Dict, List, Any
 from datetime import datetime, timezone
 import calendar
 import logging
@@ -641,6 +641,12 @@ async def my_pool_payout(employee_id: str, year: int = Query(...),
             finalised_at = srec.get("settled_at")
             finalised_by_name = srec.get("settled_by_name")
 
+    # pt.360 — books closed through <month>: the month is paid via payroll even without a settlement row
+    from helpers.incentive_books import closed_info
+    books_closed = await closed_info(year, month)
+    if books_closed:
+        finalised = True
+
     return {
         "employee_id": employee_id,
         "year": year,
@@ -653,6 +659,8 @@ async def my_pool_payout(employee_id: str, year: int = Query(...),
         "finalised": finalised,
         "finalised_at": finalised_at,
         "finalised_by_name": finalised_by_name,
+        "finalised_note": books_closed["employee_note"] if books_closed else None,
+        "books_closed": books_closed,
     }
 
 
@@ -1040,6 +1048,8 @@ async def payout_sheet(
         raise HTTPException(403, "Access denied. Executive / HR role required to view payout sheets.")
 
     data = await _build_payout_data(year, month)
+    from helpers.incentive_books import closed_info
+    data["books_closed"] = await closed_info(year, month)
 
     fmt = (format or "json").lower()
     if fmt == "excel":
@@ -1197,6 +1207,37 @@ def _scope_reconciliation(data: dict, allowed: set) -> dict:
     }
 
 
+@router.get("/books-closed")
+async def books_closed_get():
+    """pt.360 — the "books closed through" cutoff (any signed-in user; employees use it for the Final — paid tag)."""
+    from helpers import incentive_books as ib
+    ct = await ib.get_closed_through()
+    return {"closed_through": ct, "label": ib.label(ct["year"], ct["month"]) if ct else None}
+
+
+@router.put("/books-closed")
+async def books_closed_put(body: Dict[str, Any] = Body(...)):
+    """Set / clear the cutoff. Finance-level roles only (HR, COO, MD, Chairman, SuperAdmin, portal admins)."""
+    from helpers import incentive_books as ib
+    eid = str(body.get("employee_id") or "").strip()
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_admin": 1})
+    if not u:
+        raise HTTPException(404, "User not found")
+    if (u.get("role") or "").lower() not in {"superadmin", "hr", "coo", "md", "chairman"} and not u.get("is_admin"):
+        raise HTTPException(403, "Only Finance / HR / executives can close or reopen incentive books.")
+    year, month = body.get("year"), body.get("month")
+    if year and month:
+        year, month = int(year), int(month)
+        if not (1 <= month <= 12) or year < 2024:
+            raise HTTPException(422, "Invalid month")
+        now = datetime.now(timezone.utc)
+        if (year, month) >= (now.year, now.month):
+            raise HTTPException(422, "You can only close months that have already ended.")
+    doc = await ib.set_closed_through(year, month, u, body.get("note") or "")
+    clear_payout_cache()
+    return {"closed_through": doc, "label": ib.label(doc["year"], doc["month"]) if doc else None}
+
+
 @router.get("/reconciliation")
 async def reconciliation(
     year: int = Query(...),
@@ -1210,6 +1251,15 @@ async def reconciliation(
         raise HTTPException(404, "User not found")
     if u.get("role") not in PAYOUT_ROLES and not u.get("is_admin"):
         raise HTTPException(403, "Access denied. Executive / HR role required.")
+    from helpers.incentive_books import closed_info
+    books_closed = await closed_info(year, month)
+    if books_closed:
+        # pt.360 — closed month: informational only, nothing left to release
+        return {"year": year, "month": month, "period_label": datetime(year, month, 1).strftime("%B %Y"), "sources": ["staff_card", "audit", "payout"],
+                "reconciled": True, "checked_count": 0, "mismatch_count": 0, "rows": [], "mismatches": [], "missing": [],
+                "payout_matched_direct_total": 0, "audit_matched_direct_total": 0, "card_matched_direct_total": 0, "matched_total_diff": 0,
+                "open_capped_bills": {"count": 0, "excluded_gp": 0, "by_branch": {}, "bills": []}, "books_closed": books_closed,
+                "scope": "all", "generated_at": datetime.now(timezone.utc).isoformat()}
     data = await _build_reconciliation(year, month)
     from helpers.branch_scope import get_user_allowed_branches
     allowed = await get_user_allowed_branches(db, employee_id)

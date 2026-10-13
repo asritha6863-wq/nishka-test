@@ -1,0 +1,42 @@
+{
+ "proc_suppliers": [
+  {
+   "name": "S R I JEWELLERS",
+   "contact_person": "JEEVA",
+   "phone": "052686548",
+   "email": "",
+   "address": "",
+   "trn": "",
+   "payment_terms": "30 days",
+   "lead_time_days": 7,
+   "categories": [],
+   "rating": 0,
+   "notes": "",
+   "is_active": true,
+   "supplier_id": "6603a5a4-0c97-40ae-ba3d-fb299d731aef",
+   "code": "SUP-2026-0001",
+   "name_lc": "s r i jewellers",
+   "created_at": "2026-10-08T14:59:32.878762+00:00",
+   "created_by": {
+    "employee_id": "081",
+    "name": "BIMAL KALARICKAL CHANDY"
+   }
+  }
+ ],
+ "proc_audit": [
+  {
+   "audit_id": "edbb79fa-6f7d-4abf-a0dd-09aa1afa8556",
+   "at": "2026-10-08T14:59:33.025628+00:00",
+   "by": {
+    "employee_id": "081",
+    "name": "BIMAL KALARICKAL CHANDY"
+   },
+   "action": "supplier_created",
+   "entity_type": "supplier",
+   "entity_id": "6603a5a4-0c97-40ae-ba3d-fb299d731aef",
+   "number": "SUP-2026-0001",
+   "note": "S R I JEWELLERS",
+   "branch": ""
+  }
+ ]
+}

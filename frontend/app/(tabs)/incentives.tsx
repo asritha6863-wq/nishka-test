@@ -102,7 +102,7 @@ function MyIncentiveForecast({my, avgBill}:{my:any;avgBill:number}) {
   );
 }
 
-function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPeers, onTogglePeers, poolPayout}:{my:any;month:number;specialDuty?:any;history?:any[];peerHistory?:any[];showPeers?:boolean;onTogglePeers?:()=>void;poolPayout?:any}) {
+function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPeers, onTogglePeers, poolPayout, monthClosed}:{my:any;month:number;specialDuty?:any;history?:any[];peerHistory?:any[];showPeers?:boolean;onTogglePeers?:()=>void;poolPayout?:any;monthClosed?:boolean}) {
   const avgBill = (my.total_sales && my.total_bills) ? (my.total_sales / my.total_bills) : 0;
   const showForecast = my.next_slab && (() => {
     const nr = my.next_slab.gold_per_gm ?? my.next_slab.gold_fills_per_gm ?? 0;
@@ -239,6 +239,7 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
           <View style={personalStyles.incentiveHeader}>
             <Text style={personalStyles.incentiveTitle}>
               {my.incentive.eligible === false ? 'Incentive (Not eligible)' : "This Month's Incentive"}
+              {monthClosed && (!my.target_month || my.target_month === month) ? <Text style={personalStyles.finalTag} testID="incentive-final-paid-tag">  ✓ FINAL — PAID</Text> : null}
             </Text>
             <Aed
               amount={my.incentive.total_incentive || 0}
@@ -359,7 +360,7 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
             )}
             {poolPayout.finalised ? (
               <Text style={personalStyles.poolFinalised} testID="pool-finalised-note">
-                ✓ Finalised &amp; paid{poolPayout.finalised_at ? ` on ${fmtDMY(poolPayout.finalised_at)}` : ''}
+                {poolPayout.finalised_note ? `✓ ${poolPayout.finalised_note}` : `✓ Finalised & paid${poolPayout.finalised_at ? ` on ${fmtDMY(poolPayout.finalised_at)}` : ''}`}
               </Text>
             ) : (
               <Text style={personalStyles.poolPending} testID="pool-pending-note">
@@ -865,6 +866,7 @@ const personalStyles = StyleSheet.create({
   specialDutyAmount: { fontWeight: '800', color: '#1E3A8A' },
   incentiveHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
   incentiveTitle: { fontSize: 11, fontWeight: '800', color: '#166534', letterSpacing: 0.8, textTransform: 'uppercase' },
+  finalTag: { fontSize: 10, fontWeight: '800', color: '#047857', letterSpacing: 0.4 },
   incentiveTotal: { fontSize: 18, fontWeight: '800', color: '#166534' },
   incentiveSlabRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' },
   incentiveSlabLabel: { fontSize: 9, fontWeight: '700', color: '#166534', letterSpacing: 0.5, textTransform: 'uppercase' },
@@ -1048,6 +1050,7 @@ export default function IncentivesTab() {
   const [specialDuty, setSpecialDuty] = useState<any | null>(null);
   const [ytdSummary, setYtdSummary] = useState<any | null>(null);
   const [poolPayout, setPoolPayout] = useState<any | null>(null);
+  const [booksClosed, setBooksClosed] = useState<{ year: number; month: number } | null>(null);
   const [leaderboard, setLeaderboard] = useState<any | null>(null);
   // Compare-to-Peers — anonymous branch trend overlay on the 3-month chart.
   // Persists across month-offset changes; the user explicitly toggles it
@@ -1109,16 +1112,18 @@ export default function IncentivesTab() {
   const loadStatic = useCallback(async () => {
     if (!user?.employee_id) return;
     try {
-      const [summaryRes, schemesRes, ytdRes, peerRes] = await Promise.all([
+      const [summaryRes, schemesRes, ytdRes, peerRes, booksRes] = await Promise.all([
         api.get(`/scheme-incentives/summary/${user.employee_id}`).catch(() => ({ data: null })),
         api.get(`/scheme-incentives?employee_id=${user.employee_id}`).catch(() => ({ data: [] })),
         api.get(`/sales-dashboard/my-incentive-summary/${user.employee_id}?year=${year}&months_back=6`).catch(() => ({ data: null })),
         api.get(`/sales-dashboard/branch-incentive-trend/${user.employee_id}?months_back=3`).catch(() => ({ data: null })),
+        api.get('/incentive-pool/books-closed').catch(() => ({ data: null })),
       ]);
       setSummary(summaryRes.data);
       setSchemes(schemesRes.data || []);
       setYtdSummary(ytdRes.data || null);
       setPeerTrend(peerRes.data || null);
+      setBooksClosed(booksRes.data?.closed_through || null);
     } catch (error) {
       console.error('Error loading incentives (static):', error);
     }
@@ -1234,6 +1239,7 @@ export default function IncentivesTab() {
             showPeers={showPeers}
             onTogglePeers={() => setShowPeers(s => !s)}
             poolPayout={poolPayout}
+            monthClosed={!!booksClosed && (year * 100 + month) <= (booksClosed.year * 100 + booksClosed.month)}
           />
         )}
 

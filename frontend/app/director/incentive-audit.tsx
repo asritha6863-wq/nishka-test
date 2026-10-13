@@ -83,6 +83,7 @@ export default function IncentiveAuditPage() {
   const [data, setData] = useState<{
     year?: number;
     month?: number;
+    books_closed?: { through_label: string; message: string; note?: string | null } | null;
     summary: any;
     salespeople: AuditRow[];
     pool_pct: number;
@@ -537,6 +538,15 @@ export default function IncentiveAuditPage() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
       >
         <ReconcilePanel year={year} month={month} rc={rc} />
+        {!loading && data?.books_closed ? (
+          <View style={styles.closedBanner} testID="audit-closed-banner">
+            <Ionicons name="lock-closed" size={18} color="#065F46" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.closedTitle}>{MONTHS[month - 1]} {year} is closed — paid via payroll</Text>
+              <Text style={styles.closedText}>{data.books_closed.message}{data.books_closed.note ? ` ${data.books_closed.note}.` : ''}</Text>
+            </View>
+          </View>
+        ) : null}
         {loading ? (
           <View style={styles.centerStatus}>
             <ActivityIndicator size="large" color={Colors.primary} />
@@ -545,8 +555,8 @@ export default function IncentiveAuditPage() {
         ) : !data || !data.salespeople?.length ? (
           <View style={styles.centerStatus}>
             <Ionicons name="checkmark-circle" size={48} color="#10B981" />
-            <Text style={styles.emptyText}>No top-up owed for {MONTHS[month - 1]} {year}</Text>
-            <Text style={styles.emptySubtext}>All salespeople already credited correctly</Text>
+            <Text style={styles.emptyText}>{data?.books_closed ? `Nothing to be paid for ${MONTHS[month - 1]} ${year}` : `No top-up owed for ${MONTHS[month - 1]} ${year}`}</Text>
+            <Text style={styles.emptySubtext}>{data?.books_closed ? `Incentives through ${data.books_closed.through_label} were settled in full with payroll.` : 'All salespeople already credited correctly'}</Text>
           </View>
         ) : (
           <>
@@ -1161,6 +1171,9 @@ const styles = StyleSheet.create({
   branchGroupTitle: { fontSize: 13, fontWeight: '800', color: Colors.textPrimary },
   branchGroupSub: { fontSize: 11, fontWeight: '600', color: Colors.textSecondary },
   centerStatus: { alignItems: 'center', justifyContent: 'center', padding: 48, gap: 8 },
+  closedBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 16, marginTop: 10, padding: 12, borderRadius: 10, borderWidth: 1, backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' },
+  closedTitle: { fontSize: 13, fontWeight: '800', color: '#065F46' },
+  closedText: { fontSize: 11, color: '#047857', marginTop: 2, lineHeight: 16 },
   loadingText: { fontSize: 12, color: Colors.textSecondary, marginTop: 8 },
   emptyText: { fontSize: 15, fontWeight: '700', color: Colors.textPrimary, marginTop: 8 },
   emptySubtext: { fontSize: 11, color: Colors.textSecondary },

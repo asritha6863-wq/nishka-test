@@ -30,7 +30,16 @@ export function ReconcilePanel({ year, month, rc }: { year: number; month: numbe
       </View>
       {busy && <Text style={s.busyHint} testID="reconcile-busy">Recomputing all three surfaces — about 15 seconds…</Text>}
       {!!err && <Text style={s.err} testID="reconcile-error">{err}</Text>}
-      {res && !busy && (
+      {res && !busy && res.books_closed ? (
+        <View style={[s.result, s.resultOk]} testID="reconcile-closed">
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Ionicons name="lock-closed" size={18} color="#065F46" />
+            <Text style={[s.resultTitle, { color: '#065F46' }]} testID="reconcile-headline">{res.period_label} is closed — paid via payroll</Text>
+          </View>
+          <Text style={s.hint}>{res.books_closed.message} The 3-way check is informational for closed months; nothing is left to release.</Text>
+        </View>
+      ) : null}
+      {res && !busy && !res.books_closed && (
         <View style={[s.result, ok ? s.resultOk : s.resultWarn]} testID={ok ? 'reconcile-ok' : 'reconcile-warn'}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Ionicons name={ok ? 'checkmark-circle' : 'warning'} size={18} color={ok ? '#065F46' : '#92400E'} />
@@ -108,6 +117,7 @@ const s = StyleSheet.create({
   resultWarn: { backgroundColor: '#FFFBEB', borderColor: '#FCD34D' },
   resultTitle: { fontSize: 13, fontWeight: '800', flex: 1 },
   stale: { fontSize: 10, color: '#92400E', fontWeight: '600' },
+  hint: { fontSize: 11, color: '#065F46', lineHeight: 16 },
   totals: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   total: { flex: 1, minWidth: 90, backgroundColor: 'rgba(255,255,255,0.7)', borderRadius: 8, padding: 6 },
   totalLbl: { fontSize: 9, color: '#6B7280', fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.4 },

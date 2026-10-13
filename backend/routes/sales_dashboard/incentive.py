@@ -798,10 +798,15 @@ async def incentive_audit(
             })
 
     # Keep rows with a direct top-up at/above the threshold OR a pool share.
+    # pt.360 — books closed through <month>: everything up to that month is fully paid → owed columns read nil.
+    from helpers.incentive_books import closed_info
+    books_closed = await closed_info(year, month)
     salespeople: list[dict] = []
     total_topup = 0.0
     total_pool_topup = 0.0
     for row in raw_rows:
+        if books_closed:
+            continue
         if row["topup_owed"] < min_topup_aed and row["pool_topup_owed"] <= 0:
             continue
         total_topup += row["topup_owed"]
@@ -816,6 +821,7 @@ async def incentive_audit(
         "branch": branch,
         "pool_pct": pool_pct,
         "direct_share_pct": round(direct_pct * 100, 2),
+        "books_closed": books_closed,
         "salespeople": salespeople,
         "summary": {
             "salespeople_count": len(salespeople),
@@ -872,6 +878,10 @@ async def notify_underpaid_employees(
         )
 
     # ---- 2. Reuse the audit endpoint to get the list ----------------------
+    from helpers.incentive_books import closed_info
+    _closed = await closed_info(year, month)
+    if _closed:
+        raise HTTPException(status_code=400, detail=f"Books are closed through {_closed['through_label']} — {_closed['message']} No top-up notifications can be sent for this month.")
     audit = await incentive_audit(
         year=year, month=month, branch=branch, min_topup_aed=min_topup_aed,
         employee_id=None,

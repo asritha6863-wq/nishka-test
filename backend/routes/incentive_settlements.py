@@ -75,6 +75,14 @@ def _kind(kind: str) -> str:
     return k
 
 
+async def _reject_if_closed(year: int, month: int) -> None:
+    """pt.360 — months up to the "books closed through" cutoff are fully paid: nothing to settle or undo."""
+    from helpers.incentive_books import closed_info
+    c = await closed_info(year, month)
+    if c:
+        raise HTTPException(400, f"Books are closed through {c['through_label']} — {c['message']}")
+
+
 @router.get("/status")
 async def settlement_status(
     kind: str = Query(...),
@@ -121,11 +129,14 @@ async def settlement_status(
         }
         total += float(d.get("amount") or 0)
 
+    from helpers.incentive_books import closed_info
+    books_closed = await closed_info(year, month)
     return {
         "kind": k, "year": year, "month": month,
         "settled": settled,
         "summary": {"settled_count": len(settled), "settled_amount": round(total, 2)},
-        "can_settle": can_settle,
+        "can_settle": can_settle and not books_closed,
+        "books_closed": books_closed,
         "viewer_role": viewer_role,
         "viewer_branches": viewer_allowed,
     }
@@ -142,6 +153,7 @@ async def settle(body: Dict[str, Any] = Body(...)):
     if not (1 <= month <= 12):
         raise HTTPException(422, "month must be 1..12")
     actor = await _actor(body.get("actor_employee_id"))
+    await _reject_if_closed(year, month)
     scope = (body.get("scope") or "employee").strip().lower()
     note = (body.get("note") or "").strip() or None
     entries = body.get("entries") or []
@@ -214,6 +226,7 @@ async def unsettle(body: Dict[str, Any] = Body(...)):
     year = int(body.get("year"))
     month = int(body.get("month"))
     actor = await _actor(body.get("actor_employee_id"))
+    await _reject_if_closed(year, month)
     keys = body.get("settle_keys") or []
     if not isinstance(keys, list) or not keys:
         raise HTTPException(422, "settle_keys is required")

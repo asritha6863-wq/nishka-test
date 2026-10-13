@@ -13,6 +13,13 @@ export type ReconResult = {
   payout_matched_direct_total: number; audit_matched_direct_total: number; card_matched_direct_total: number;
   mismatches: ReconRow[]; missing: ReconMissing[];
   open_capped_bills: { count: number; excluded_gp: number; by_branch: Record<string, { count: number; excluded_gp: number }> };
+  books_closed?: BooksClosed | null;
+};
+
+/* pt.360 — "books closed through <month>": the month is fully paid via payroll (nothing to settle / correct). */
+export type BooksClosed = {
+  closed: true; through_year: number; through_month: number; through_label: string;
+  message: string; employee_note: string; note?: string | null; set_by?: string; set_by_name?: string | null; set_at?: string;
 };
 
 /* pt.358/359 — one 3-way check (Staff Card ↔ Audit ↔ Payout) shared by the panel and "Mark PAID". */
@@ -44,6 +51,7 @@ export type ReconcileController = ReturnType<typeof useReconcile>;
 /* Text for the "Mark PAID" confirm — warn-only (user choice): never blocks, says what was found. */
 export function reconcileWarning(r: ReconResult | null): { ok: boolean; text: string } {
   if (!r) return { ok: false, text: 'The 3-way check could not run — you can still mark PAID, but please re-check afterwards.' };
+  if (r.books_closed) return { ok: true, text: `🔒 ${r.books_closed.message}` };
   const capped = r.open_capped_bills?.count || 0;
   const parts: string[] = [];
   if (r.mismatch_count > 0) parts.push(`${r.mismatch_count} seller${r.mismatch_count === 1 ? '' : 's'} differ between Staff Card / Audit / Payout`);

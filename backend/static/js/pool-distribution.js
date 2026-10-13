@@ -81,6 +81,8 @@ function _renderPoolUI(c) {
   html += '<button class="btn btn-primary btn-sm" onclick="emailPayoutSheet()" data-testid="payout-email-btn">Email to Accounts</button>';
   html += '<span id="payout-email-status" data-testid="payout-email-status" style="font-size:12px;color:#666"></span>';
   html += '</div>';
+  // pt.360 — Books closed through <month> (Finance / HR / executives)
+  html += '<div id="payout-books" data-testid="payout-books" style="margin-top:12px;padding-top:12px;border-top:1px dashed #F0D4DB;font-size:12px;color:#666">Loading books status…</div>';
   html += '<div id="payout-preview" data-testid="payout-preview" style="margin-top:14px"></div>';
   html += '</div>';
 
@@ -186,6 +188,64 @@ function _renderPoolUI(c) {
   _poolUpdateSplitTotal();
   _poolBranches.forEach((br, i) => _poolRecalcGroup('store', i));
   _poolRecalcGroup('ho', 'ho');
+  _payoutBooksRender();
+}
+
+// ── pt.360 — Books closed through <month> ───────────────────────────────────
+var _booksClosed = null;
+function _booksCanEdit() {
+  const r = String((currentUser && currentUser.role) || '').toLowerCase();
+  return !!(currentUser && (currentUser.is_admin || ['superadmin', 'hr', 'coo', 'md', 'chairman'].includes(r)));
+}
+async function _payoutBooksRender() {
+  const box = document.getElementById('payout-books');
+  if (!box) return;
+  try {
+    const r = await fetch(API + '/incentive-pool/books-closed');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    _booksClosed = d.closed_through || null;
+  } catch (e) { box.innerHTML = '<span style="color:#C62828">Books status: ' + e.message + '</span>'; return; }
+  const MN = ['', 'January','February','March','April','May','June','July','August','September','October','November','December'];
+  const ct = _booksClosed;
+  let h = '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">';
+  h += '<div style="flex:1;min-width:260px"><div style="font-size:12px;font-weight:800;color:' + (ct ? '#065F46' : '#92400E') + '" data-testid="payout-books-status">'
+    + (ct ? '🔒 Books closed through ' + MN[ct.month] + ' ' + ct.year : '🔓 Books open — no paid-through cutoff set') + '</div>'
+    + '<div style="font-size:11px;color:#666;margin-top:2px">' + (ct
+      ? 'Every month up to ' + MN[ct.month] + ' ' + ct.year + ' is fully paid: audit top-ups read nil, the Payout Sheet shows "paid via payroll", employees see "Final — paid", and nothing can be settled or notified for those months.' + (ct.note ? ' Note: ' + _poolAttr(ct.note) + '.' : '') + (ct.set_by_name ? ' Set by ' + _poolAttr(ct.set_by_name) + (ct.set_at ? ' on ' + new Date(ct.set_at).toLocaleDateString('en-GB') : '') + '.' : '')
+      : 'Set the last month that was paid in full via payroll so earlier calculation corrections are not shown as owed.') + '</div></div>';
+  if (_booksCanEdit()) {
+    const now = new Date();
+    let mo = '', yo = '';
+    for (let m = 1; m <= 12; m++) mo += '<option value="' + m + '"' + (m === (ct ? ct.month : now.getMonth() || 12) ? ' selected' : '') + '>' + MN[m] + '</option>';
+    for (let y = now.getFullYear(); y >= now.getFullYear() - 2; y--) yo += '<option value="' + y + '"' + (y === (ct ? ct.year : (now.getMonth() ? now.getFullYear() : now.getFullYear() - 1)) ? ' selected' : '') + '>' + y + '</option>';
+    h += '<div class="form-group" style="max-width:130px;margin:0"><label style="font-size:11px">Closed through</label><select id="books-month" data-testid="books-month">' + mo + '</select></div>'
+      + '<div class="form-group" style="max-width:100px;margin:0"><label style="font-size:11px">Year</label><select id="books-year" data-testid="books-year">' + yo + '</select></div>'
+      + '<button class="btn btn-primary btn-sm" data-testid="books-save" onclick="payoutBooksSave()">' + (ct ? 'Update' : 'Close books') + '</button>'
+      + (ct ? '<button class="btn btn-outline btn-sm" data-testid="books-reopen" onclick="payoutBooksSave(true)">Reopen all</button>' : '')
+      + '<span id="books-status" data-testid="books-save-status" style="font-size:12px;color:#666"></span>';
+  }
+  box.innerHTML = h + '</div>';
+}
+async function payoutBooksSave(reopen) {
+  const MN = ['', 'January','February','March','April','May','June','July','August','September','October','November','December'];
+  const st = document.getElementById('books-status');
+  const y = reopen ? null : Number(document.getElementById('books-year').value);
+  const m = reopen ? null : Number(document.getElementById('books-month').value);
+  const html = reopen
+    ? '<div>Reopen <b>all</b> months? Earlier calculation corrections will show as owed again in the Incentive Audit and Payout Sheet.</div>'
+    : '<div>Close incentive books through <b>' + MN[m] + ' ' + y + '</b>?</div><div style="margin-top:8px;font-size:12.5px;color:#374151">Every month up to then is treated as fully paid via payroll: audit top-ups read nil, the Payout Sheet shows "paid via payroll", employees see "Final — paid", and nothing can be settled or notified for those months.</div>';
+  if (!await confirmHTML(html, { title: reopen ? 'Reopen books' : 'Close books', okLabel: reopen ? 'Reopen' : 'Close books' })) return;
+  st.style.color = '#666'; st.textContent = 'Saving…';
+  try {
+    const r = await fetch(API + '/incentive-pool/books-closed', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employee_id: currentUser.employee_id, year: y, month: m }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    st.style.color = '#2d6a4f'; st.textContent = reopen ? '✓ Books reopened' : '✓ Closed through ' + d.label;
+    await _payoutBooksRender();
+    if (document.querySelector('[data-testid="payout-outstanding-banner"], [data-testid="payout-closed-banner"], #payout-reconcile')) previewPayoutSheet();
+  } catch (e) { st.style.color = '#C62828'; st.textContent = e.message; }
 }
 
 function _poolPctField(id, label, val) {
@@ -572,6 +632,9 @@ async function previewPayoutSheet() {
         + '&employee_id=' + encodeURIComponent(currentUser.employee_id));
       if (sr.ok) { const sd = await sr.json(); settledMap = sd.settled || {}; canSettle = !!sd.can_settle; settledSummary = sd.summary || settledSummary; }
     } catch (e) { /* non-fatal */ }
+    // pt.360 — books closed through <month>: paid via payroll, nothing to settle
+    const closed = d.books_closed || null;
+    if (closed) canSettle = false;
     // Store settlement context for the settle helpers (store-level payout).
     _payoutCtx = {
       y: y, m: m,
@@ -581,10 +644,15 @@ async function previewPayoutSheet() {
 
     // ---- Reconcile alert: month has payouts not yet marked PAID ----
     const _mn = ['', 'January','February','March','April','May','June','July','August','September','October','November','December'][m] || '';
-    const outstanding = d.stores.filter(s => ((s.direct || 0) + (s.store_pool || 0)) > 0.5 && !settledMap['branch:' + s.branch]);
+    const outstanding = closed ? [] : d.stores.filter(s => ((s.direct || 0) + (s.store_pool || 0)) > 0.5 && !settledMap['branch:' + s.branch]);
     const outAmt = outstanding.reduce((a, s) => a + (s.direct || 0) + (s.store_pool || 0), 0);
     let h = '';
-    if (outstanding.length) {
+    if (closed) {
+      h += '<div data-testid="payout-closed-banner" style="border:1px solid #6EE7B7;background:#ECFDF5;border-radius:8px;padding:10px 14px;margin-bottom:12px;display:flex;align-items:center;gap:10px">'
+        + '<span style="font-size:18px">🔒</span>'
+        + '<div style="flex:1"><div style="font-size:13px;font-weight:800;color:#065F46">' + _mn + ' ' + y + ' is closed · paid via payroll</div>'
+        + '<div style="font-size:11px;color:#047857;margin-top:2px">' + closed.message + (closed.note ? ' · ' + closed.note : '') + (closed.set_by_name ? ' — closed by ' + closed.set_by_name : '') + '</div></div></div>';
+    } else if (outstanding.length) {
       h += '<div data-testid="payout-outstanding-banner" style="border:1px solid #FCA5A5;background:#FEF2F2;border-radius:8px;padding:10px 14px;margin-bottom:12px;display:flex;align-items:center;gap:10px">'
         + '<span style="font-size:18px">⛔</span>'
         + '<div style="flex:1"><div style="font-size:13px;font-weight:800;color:#991B1B">' + outstanding.length + ' store(s) not yet marked PAID for ' + _mn + ' — ' + aed(outAmt) + ' outstanding</div>'
@@ -606,8 +674,9 @@ async function previewPayoutSheet() {
     h += '</div>';
 
     // Settlement bar
+    const _paidPill = closed ? '<span data-testid="payout-paid-payroll" style="display:inline-block;background:#D1FAE5;border:1px solid #6EE7B7;color:#065F46;font-weight:800;border-radius:999px;padding:2px 8px;font-size:11px" title="' + _poolAttr(closed.message) + '">✔ PAID · payroll</span>' : null;
     h += '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;padding:8px 12px;margin-bottom:12px">'
-      + '<div style="flex:1;min-width:160px"><div style="font-size:12px;font-weight:800;color:#065F46">💵 Settled: ' + aed(settledSummary.settled_amount) + ' <span style="font-weight:600;color:#047857">(' + settledSummary.settled_count + ' store(s))</span></div></div>'
+      + '<div style="flex:1;min-width:160px"><div style="font-size:12px;font-weight:800;color:#065F46">💵 ' + (closed ? 'Closed · paid via payroll (books closed through ' + closed.through_label + ')' : 'Settled: ' + aed(settledSummary.settled_amount) + ' <span style="font-weight:600;color:#047857">(' + settledSummary.settled_count + ' store(s))</span>') + '</div></div>'
       + '<button class="btn btn-outline btn-sm" data-testid="payout-reconcile-payments-btn" onclick="payoutReconcilePayments()">Reconcile Payments</button>'
       + '<button class="btn btn-primary btn-sm" data-testid="payout-reconcile-now-btn" onclick="payoutAttributionReview()">⇄ Reconcile now (3-way)</button>'
       + '<button class="btn btn-outline btn-sm" data-testid="payout-history-btn" onclick="payoutHistory()">History</button>'
@@ -630,7 +699,9 @@ async function previewPayoutSheet() {
       const skey = 'branch:' + s.branch;
       const st = settledMap[skey];
       let payCell;
-      if (st) {
+      if (_paidPill && !st) {
+        payCell = _paidPill;
+      } else if (st) {
         const dt = st.settled_at ? new Date(st.settled_at).toLocaleDateString('en-GB') : '';
         payCell = '<span style="display:inline-block;background:#D1FAE5;border:1px solid #6EE7B7;color:#065F46;font-weight:800;border-radius:999px;padding:2px 8px;font-size:11px">✔ PAID ' + dt + '</span>'
           + (canSettle ? ' <a href="#" style="font-size:10px;color:#B45309" onclick="payoutUnsettle(\'' + _poolAttr(skey) + '\');return false;">undo</a>' : '');
@@ -705,7 +776,9 @@ async function previewPayoutSheet() {
         const ekey = 'emp:' + e.employee_id;
         const est = settledMap[ekey];
         let cell;
-        if (est) {
+        if (_paidPill && !est) {
+          cell = _paidPill;
+        } else if (est) {
           const dt = est.settled_at ? new Date(est.settled_at).toLocaleDateString('en-GB') : '';
           cell = '<span style="display:inline-block;background:#D1FAE5;border:1px solid #6EE7B7;color:#065F46;font-weight:800;border-radius:999px;padding:2px 8px;font-size:11px">✔ PAID ' + dt + '</span>'
             + (canSettle ? ' <a href="#" style="font-size:10px;color:#B45309" onclick="payoutUnsettle(\'' + _poolAttr(ekey) + '\');return false;">undo</a>' : '');
@@ -994,6 +1067,12 @@ async function payoutAttributionReview() {
       + '&employee_id=' + encodeURIComponent(currentUser.employee_id));
     const d = await res.json();
     if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
+    if (d.books_closed) {
+      box.innerHTML = '<div data-testid="payout-reconcile-closed" style="border:1px solid #A7F3D0;background:#ECFDF5;border-radius:8px;padding:12px">'
+        + '<div data-testid="payout-reconcile-headline" style="font-size:13px;font-weight:800;color:#065F46">🔒 ' + d.period_label + ' is closed — paid via payroll</div>'
+        + '<p style="margin:4px 0 0;font-size:11px;color:#047857">' + d.books_closed.message + ' The 3-way check is informational for closed months; nothing is left to release.</p></div>';
+      return;
+    }
     const ok = d.mismatch_count === 0;
     let h = '<div data-testid="payout-reconcile-3way" style="border:1px solid ' + (ok ? '#A7F3D0' : '#FCD34D') + ';background:' + (ok ? '#ECFDF5' : '#FFFBEB') + ';border-radius:8px;padding:12px">';
     h += '<div data-testid="payout-reconcile-headline" style="font-size:13px;font-weight:800;color:' + (ok ? '#065F46' : '#92400E') + '">'
