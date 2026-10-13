@@ -35,7 +35,7 @@ STATUSES = {
     "option_selected": "Option selected", "pending_reapproval": "Pending re-approval", "booked": "Booked, documents uploaded",
     "bill_submitted": "Bill submitted", "paid": "Paid, trip closed", "cancelled": "Cancelled",
 }
-NEXT_BY = {"draft": "Requester", "pending_line_manager": "Line Manager", "pending_operations_head": "Operations Head", "sent_back": "Requester",
+NEXT_BY = {"draft": "Requester", "pending_line_manager": "Line approvers (manager → store director / HOD)", "pending_operations_head": "Operations Head", "sent_back": "Requester",
            "rejected": "—", "with_travel_desk": "Travel Desk", "options_sent": "Requester", "option_selected": "Travel Desk",
            "pending_reapproval": "Operations Head", "booked": "Travel Desk (submit bill)", "bill_submitted": "Accounts", "paid": "—",
            "cancelled": "Travel Desk (refund / penalty)"}
@@ -663,6 +663,37 @@ async def _line_manager(eid: str) -> Optional[str]:
     return str(head) if head and str(head) != str(eid) else None
 
 
+async def _approval_chain(eid: str) -> List[dict]:
+    """pt.362 — the two line approvals before the Operations Head, in order.
+    Store staff: line manager → store director. HO staff: line manager → department head (HOD).
+    Each step: {employee_id, label}. Self, inactive and duplicate approvers are skipped."""
+    from helpers.org import HO_BRANCH, _branch_leaders
+    eid = str(eid)
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "manager_id": 1, "hod_id": 1, "director_id": 1, "department": 1, "branch_id": 1})
+    if not u:
+        return []
+    branch_id = str(u.get("branch_id") or "")
+    store = bool(branch_id) and branch_id != HO_BRANCH
+    b_mgr, b_dir = await _branch_leaders(branch_id) if branch_id else (None, None)
+    steps = [(u.get("manager_id") or (b_mgr if store else None), "Line manager")]
+    if store:
+        steps.append((u.get("director_id") or b_dir, "Store director"))
+    else:
+        steps.append((u.get("hod_id") or await get_department_head(u.get("department") or ""), "Department head"))
+    out: List[dict] = []
+    for mid, label in steps:
+        mid = str(mid or "").strip()
+        if not mid or mid == eid or any(o["employee_id"] == mid for o in out):
+            continue
+        if await db.users.find_one({"employee_id": mid, **ACTIVE_FILTER}, {"_id": 1}):
+            out.append({"employee_id": mid, "label": label})
+    if not out:
+        lm = await _line_manager(eid)
+        if lm:
+            out.append({"employee_id": lm, "label": "Line manager"})
+    return out
+
+
 async def _build_line(ti: TravelerIn, idx: int, trip: dict, actor: dict, caps: dict, s: dict, prev: Optional[dict]) -> dict:
     u = await _user(ti.employee_id)
     eid = u["employee_id"]
@@ -778,9 +809,9 @@ async def _flag_possible_group(doc: dict):
 
 
 async def _submit(doc: dict, actor: dict, s: dict) -> dict:
-    """Resolve each traveler's line manager; requester's own submission counts as approval for his reports;
-    a line whose manager is the Operations Head skips straight to that stage. pt.355 — policy rules run first:
-    block → 400, ops → straight to the Operations Head, flag → warnings."""
+    """pt.362 — each traveler walks a 2-step line chain (store: line manager → store director · HO: line manager → HOD) before the
+    Operations Head. The requester's own submission counts as his approval step; a step held by the Operations Head is taken at
+    that stage. pt.355 — policy rules run first: block → 400, ops → straight to the Operations Head, flag → warnings."""
     from helpers import travel_policy
     pol = await travel_policy.evaluate_submit(doc, s)
     if pol["blocked"]:
@@ -793,18 +824,27 @@ async def _submit(doc: dict, actor: dict, s: dict) -> dict:
     for t in doc["travelers"]:
         if t["status"] == "removed":
             continue
-        lm = await _line_manager(t["employee_id"])
-        if lm is None:
+        chain = await _approval_chain(t["employee_id"])
+        done, remaining = [], []
+        for step in chain:
+            aid = step["employee_id"]
+            if aid == req:
+                done.append({**step, "status": "approved", "auto": "raised by the " + step["label"].lower(), "at": _now()})
+            elif aid in ops:
+                done.append({**step, "status": "skipped", "auto": step["label"] + " is the Operations Head — approved at that stage"})
+            elif pol["ops_required"]:
+                done.append({**step, "status": "skipped", "auto": "travel policy rule — goes straight to the Operations Head"})
+            else:
+                remaining.append({**step, "status": "pending"})
+        t["chain"] = done + remaining
+        t["decisions"] = []
+        if not chain:
             t.update({"status": "approved", "approver_ids": [], "auto_approved": "no line manager above — goes to the Operations Head"})
-        elif lm == req:
-            t.update({"status": "approved", "approver_ids": [lm], "auto_approved": "raised by the line manager"})
-        elif lm in ops:
-            t.update({"status": "approved", "approver_ids": [lm], "auto_approved": "line manager is the Operations Head — approved once there"})
-        elif pol["ops_required"]:
-            t.update({"status": "approved", "approver_ids": [lm], "auto_approved": "travel policy rule — goes straight to the Operations Head"})
+        elif not remaining:
+            t.update({"status": "approved", "approver_ids": [chain[-1]["employee_id"]], "auto_approved": "; ".join(d["auto"] for d in done if d.get("auto"))})
         else:
-            t.update({"status": "pending", "approver_ids": [lm], "auto_approved": None, "decision": None})
-            pending_ids.add(lm)
+            t.update({"status": "pending", "approver_ids": [remaining[0]["employee_id"]], "auto_approved": "; ".join(d["auto"] for d in done if d.get("auto")) or None, "decision": None})
+            pending_ids.add(remaining[0]["employee_id"])
     if not any(t["status"] != "removed" for t in doc["travelers"]):
         raise HTTPException(status_code=400, detail="Every traveler has been removed")
     now = _now()
@@ -903,7 +943,10 @@ async def _public(doc: dict, actor: dict, caps: dict, s: dict, files: Optional[l
     out["currency_label"] = CURRENCY_LABEL.get(doc.get("currency"), doc.get("currency"))
     out["fx_text"] = fx_rate_text(doc.get("currency"), s)
     out["selection_total_aed"] = to_aed(_selection_total(doc), doc.get("currency"), s)
-    out["approver_people"] = await _people(sorted({a for t in _active_lines(doc) for a in (t.get("approver_ids") or [])}))
+    out["approver_people"] = await _people(sorted({a for t in _active_lines(doc) for a in (t.get("approver_ids") or [])} | {c["employee_id"] for t in _active_lines(doc) for c in (t.get("chain") or [])}))
+    _names = {p["employee_id"]: p.get("name") for p in out["approver_people"]}
+    for t in out.get("travelers") or []:
+        t["chain"] = [{**c, "name": _names.get(c["employee_id"]) or c["employee_id"]} for c in (t.get("chain") or [])]
     out["ops_people"] = await _people(s["operations_head_ids"])
     out["desk_people"] = await _people(s["travel_desk_ids"])
     out["desk_contact"] = s.get("desk_contact") or ""
@@ -1134,9 +1177,21 @@ async def decide_line(trip_id: str, eid: str, body: DecideIn, request: Request):
         tn.kick(tn.on_status(doc, actor, s, "sent_back", body.comment or ""))
         return await _public(doc, actor, caps, s)
     line["decision"] = decision
+    line.setdefault("decisions", []).append(decision)
     if action == "approve":
-        line["status"] = "approved"
-        doc["history"].append(_hist(actor, "line_approved", line["name"]))
+        # pt.362 — mark this step done and move to the next approver in the chain (store director / HOD), if any
+        chain = line.get("chain") or []
+        cur = next((c for c in chain if c["status"] == "pending"), None)
+        if cur:
+            cur.update({"status": "approved", "by": _who(actor), "at": now})
+        nxt = next((c for c in chain if c["status"] == "pending"), None)
+        if nxt:
+            line["approver_ids"] = [nxt["employee_id"]]
+            doc["history"].append(_hist(actor, "line_approved", f"{line['name']} · {cur['label'] if cur else 'line manager'} approved → waiting for {nxt['label'].lower()}"))
+            tn.kick(tn.on_line_step(doc, line, nxt, actor, s))
+        else:
+            line["status"] = "approved"
+            doc["history"].append(_hist(actor, "line_approved", line["name"]))
     else:
         line["status"] = "removed"
         doc["history"].append(_hist(actor, "traveler_removed", f"{line['name']} · {body.comment}"))

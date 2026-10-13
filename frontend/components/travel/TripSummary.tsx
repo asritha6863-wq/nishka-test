@@ -47,7 +47,7 @@ export function TripSummary({ d }: { d: any }) {
       <View style={st.card} testID="trip-people">
         <Text style={st.section}>People</Text>
         <KV k="Requester" v={`${d.requested_by?.name} (${d.requested_by?.employee_id})`} />
-        <KV k="Line managers" v={d.approver_people?.length ? d.approver_people.map((p: any) => p.name).join(', ') : '—'} />
+        <KV k="Line approvers" v={d.approver_people?.length ? d.approver_people.map((p: any) => p.name).join(', ') : '—'} />
         <KV k="Operations Head" v={d.ops_people?.map((p: any) => p.name).join(', ')} />
         <KV k="Travel desk" v={d.desk_people?.map((p: any) => p.name).join(', ')} />
         <KV k="Desk contact" v={d.desk_contact} />

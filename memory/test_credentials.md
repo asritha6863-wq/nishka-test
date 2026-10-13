@@ -20,6 +20,7 @@
 |------|------------|----------|--------|-------|
 | SuperAdmin | superadmin | 25101986 | ALL | Manually set 2026-06-09 (was `1`, no DOB). Same account for frontend + portal. Email: javeed@nishkajewellery.com |
 | Chairman | 001 | 21051983 | HO | NISHIN THASLIM — DOB 21/05/1983 |
+| Salesperson (KARAMA, plain employee) | 125 | 05061996 | KARAMA | MOHAMMED ASLAM — manager 133, director 012; used for pt.362 travel-chain tests. DOB 05/06/1996 |
 | Salesperson (MUSAFFAH, plain employee) | 100 | 10031994 | MUSAFFAH | ABDUL JABIR KUNDUPARAMBIL ABDUL JABBAR — role=employee; has Aug/Sep 2026 sales & incentive; used for pt.360 "Final — paid" checks. DOB 10/03/1994 |
 | CRM Incharge | 149 | 12121999 | HO | ZEBA NAFEESA — role=employee, `crm_view_all=True` → sees ALL branches' leads. DOB 12/12/1999. pt.130: now has `portal_access=['crm-admin']` → can log into the WEB PORTAL (CRM module only) AND use the mobile app. |
 | CRM Incharge | 064 | 14051991 | HO | KEERTHI MOHAN — role=employee, `crm_view_all=True` → all-branch CRM view. DOB 14/05/1991. pt.130: `portal_access=['crm-admin']` (web portal CRM). |

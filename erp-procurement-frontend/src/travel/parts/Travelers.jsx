@@ -91,8 +91,24 @@ export function TravelerCards({ d, reload }) {
             <span className={`pill ${LINE[t.status] || LINE.pending}`} data-testid={`traveler-status-${t.employee_id}`}>{t.status}{t.auto_approved ? ' · auto' : ''}</span>
           </div>
           {t.auto_approved && <div className="text-[11.5px] text-ink/50 mt-1">{t.auto_approved}</div>}
-          {t.decision && <div className="text-[11.5px] text-ink/60 mt-1">{t.decision.action} by {t.decision.by?.name} · {fmtDate(t.decision.at)}{t.decision.comment ? ` — ${t.decision.comment}` : ''}</div>}
-          {t.status === 'pending' && t.approver_ids?.length > 0 && <div className="text-[11.5px] text-ink/50 mt-1">waiting for line manager {d.approver_people?.filter((p) => t.approver_ids.includes(p.employee_id)).map((p) => p.name).join(', ') || t.approver_ids.join(', ')}</div>}
+          {t.chain?.length > 0 && t.status !== 'removed' && (
+            <div className="flex flex-wrap items-center gap-1 text-[11.5px] mt-1" data-testid={`traveler-chain-${t.employee_id}`}>
+              {t.chain.map((c, i) => {
+                const cur = c.status === 'pending' && t.approver_ids?.includes(c.employee_id);
+                return (
+                  <React.Fragment key={c.employee_id}>
+                    {i > 0 && <span className="text-ink/30">›</span>}
+                    <span className={c.status === 'approved' ? 'text-emerald-700 font-semibold' : c.status === 'skipped' ? 'text-ink/40' : cur ? 'text-amber-700 font-extrabold' : 'text-ink/60 font-semibold'}>
+                      {c.status === 'approved' ? '✓ ' : c.status === 'skipped' ? '↷ ' : cur ? '⏳ ' : ''}{(c.name || c.employee_id).split(' ')[0]} <span className="font-normal">({c.label.toLowerCase()})</span>
+                    </span>
+                  </React.Fragment>
+                );
+              })}
+              <span className="text-ink/30">›</span><span className="text-ink/60">Operations Head</span>
+            </div>
+          )}
+          {(t.decisions?.length > 1 ? t.decisions : t.decision ? [t.decision] : []).map((dec, i) => <div key={i} className="text-[11.5px] text-ink/60 mt-1">{dec.action} by {dec.by?.name} · {fmtDate(dec.at)}{dec.comment ? ` — ${dec.comment}` : ''}</div>)}
+          {t.status === 'pending' && t.approver_ids?.length > 0 && <div className="text-[11.5px] text-ink/50 mt-1">waiting for {(t.chain || []).find((c) => c.status === 'pending' && t.approver_ids.includes(c.employee_id))?.label?.toLowerCase() || 'line manager'} {d.approver_people?.filter((p) => t.approver_ids.includes(p.employee_id)).map((p) => p.name).join(', ') || t.approver_ids.join(', ')}</div>}
           <Passport t={t} trip={d} />
           <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-[12.5px]">
             {t.exceptions?.return_date && <span>Returns <b>{fmtDate(t.exceptions.return_date)}</b> (exception)</span>}

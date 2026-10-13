@@ -152,6 +152,15 @@ async def on_submitted(doc: dict, actor: dict, s: dict):
                        link=app_link(doc["trip_id"]), s=s, notif_type="travel_added", exclude_id=aid, cta="Confirm my details")
 
 
+async def on_line_step(doc: dict, line: dict, nxt: dict, actor: dict, s: dict):
+    """pt.362 — a line manager approved; the next approver in the chain (store director / HOD) is asked to decide."""
+    num, aid = doc.get("number"), str(actor.get("employee_id") or "")
+    who = (actor.get("name") or "").split(" ")[0]
+    await dispatch(kind="approval_needed", doc=doc, people_rows=await people([nxt["employee_id"]]), head=f"✈️ Travel approval needed · {num}",
+                   lead=f"{who} (line manager) approved {line['name']}'s travel. As {nxt['label'].lower()} you are the next step before the Operations Head — please approve, send back or reject.",
+                   link=app_link(doc["trip_id"]), s=s, notif_type="travel_approval_needed", exclude_id=aid, cta="Decide now")
+
+
 async def _to_desk(doc: dict, actor: Optional[dict], s: dict, note: str):
     num = doc.get("number")
     n = len(_active_lines(doc))

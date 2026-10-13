@@ -120,7 +120,7 @@ export default function TravelRequestDetail() {
           <div className="card p-4" data-testid="trip-people">
             <h3 className="section-title mb-2">People</h3>
             <Row k="Requester" v={<Who p={d.requested_by} />} />
-            <Row k="Line managers" v={d.approver_people?.length ? d.approver_people.map((p) => p.name).join(', ') : '—'} />
+            <Row k="Line approvers" v={d.approver_people?.length ? d.approver_people.map((p) => p.name).join(', ') : '—'} />
             <Row k="Operations Head" v={d.ops_people?.map((p) => p.name).join(', ')} />
             <Row k="Travel desk" v={d.desk_people?.map((p) => p.name).join(', ')} />
             {d.desk_contact && <Row k="Desk contact" v={d.desk_contact} />}

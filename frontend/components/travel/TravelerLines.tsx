@@ -40,6 +40,8 @@ function TravelerLine({ t, d, reload }: { t: any; d: any; reload: () => void }) 
   const canRemove = can.remove_traveler && t.status !== 'removed';
   const p = t.profile || {};
   const [lbl, color] = LINE[t.status] || [t.status, '#6B7280'];
+  const curStep = t.status === 'pending' ? (t.chain || []).find((c: any) => c.status === 'pending' && t.approver_ids?.includes(c.employee_id)) : null;
+  const lineLbl = curStep ? `awaiting ${curStep.label.toLowerCase()}` : lbl;
   const go = async (comment: string) => {
     if (m === 'remove') await api.post(`/travel/requests/${d.trip_id}/remove-traveler`, { action: 'remove', comment, traveler: eid });
     else await api.post(`/travel/requests/${d.trip_id}/lines/${eid}/decide`, { action: m, comment });
@@ -51,10 +53,25 @@ function TravelerLine({ t, d, reload }: { t: any; d: any; reload: () => void }) 
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Ionicons name="person-circle-outline" size={28} color={TRAVEL_BLUE} />
         <View style={{ flex: 1 }}><Text style={{ fontWeight: '800', fontSize: 14, color: Colors.textPrimary }}>{t.name}{t.is_me ? ' (me)' : ''}</Text><Text style={{ fontSize: 11.5, color: Colors.textSecondary }}>{[eid, t.department, t.designation, t.grade && `grade ${t.grade}`].filter(Boolean).join(' · ')}</Text></View>
-        <Pill text={lbl} color={color} testID={`traveler-line-status-${eid}`} />
+        <Pill text={lineLbl} color={color} testID={`traveler-line-status-${eid}`} />
       </View>
       {!!t.auto_approved && <Text style={st.hint}>{t.auto_approved}</Text>}
-      {t.decision && <Text style={{ fontSize: 12, color: Colors.textSecondary }}>{t.decision.action} by {t.decision.by?.name} · {dateTime(t.decision.at)}{t.decision.comment ? ` — ${t.decision.comment}` : ''}</Text>}
+      {t.chain?.length > 0 && t.status !== 'removed' && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 }} testID={`traveler-chain-${eid}`}>
+          {t.chain.map((c: any, i: number) => (
+            <React.Fragment key={c.employee_id}>
+              {i > 0 && <Ionicons name="chevron-forward" size={11} color="#9CA3AF" />}
+              <Text style={{ fontSize: 11.5, fontWeight: c.status === 'pending' && t.approver_ids?.includes(c.employee_id) ? '800' : '600', color: c.status === 'approved' ? '#16A34A' : c.status === 'skipped' ? '#9CA3AF' : t.approver_ids?.includes(c.employee_id) ? '#D97706' : Colors.textSecondary }}>
+                {c.status === 'approved' ? '✓ ' : c.status === 'skipped' ? '↷ ' : t.approver_ids?.includes(c.employee_id) ? '⏳ ' : ''}{(c.name || c.employee_id).split(' ')[0]} <Text style={{ fontWeight: '500' }}>({c.label.toLowerCase()})</Text>
+              </Text>
+            </React.Fragment>
+          ))}
+          <Ionicons name="chevron-forward" size={11} color="#9CA3AF" /><Text style={{ fontSize: 11.5, color: Colors.textSecondary }}>Operations Head</Text>
+        </View>
+      )}
+      {(t.decisions?.length > 1 ? t.decisions : t.decision ? [t.decision] : []).map((dec: any, i: number) => (
+        <Text key={i} style={{ fontSize: 12, color: Colors.textSecondary }}>{dec.action} by {dec.by?.name} · {dateTime(dec.at)}{dec.comment ? ` — ${dec.comment}` : ''}</Text>
+      ))}
       {t.status !== 'removed' && (t.confirmed
         ? <Text style={{ fontSize: 12, color: '#16A34A', fontWeight: '700' }} testID={`traveler-confirmed-${eid}`}>Passport details confirmed ✓{t.confirmed_at ? ` · ${ddmmyyyy(t.confirmed_at)}` : ''}</Text>
         : <Text style={{ fontSize: 12, color: '#B45309', fontWeight: '700' }} testID={`traveler-unconfirmed-${eid}`}>Passport details not yet confirmed by the traveler</Text>)}
