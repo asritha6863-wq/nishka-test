@@ -142,6 +142,39 @@ function _gpaTick(r) {
   return '<span data-testid="gpa-tick-' + _gpaEsc(r.employee_id) + '" data-tick="' + _gpaEsc(t) + '" title="' + _gpaEsc(m[2]) + '" style="color:' + m[1] + ';font-weight:800;margin-left:3px;cursor:help">' + m[0] + '</span>';
 }
 
+function _gpaWebhookHtml(conn) {
+  var h = '<div data-testid="gpa-webhook" style="margin:0 0 10px;padding:8px 10px;border:1px dashed #FCD34D;background:#FFFBEB;border-radius:8px;font-size:11px;color:#78350F;line-height:1.5">';
+  h += '<b>Turn on ✓✓ ticks:</b> paste the status-webhook URL into ConnectPanels → Configure → Deployment → WhatsApp → <b>Status Webhook</b>. ';
+  if (conn.webhook_url) {
+    h += '<div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap"><input id="gpa-webhook-url" data-testid="gpa-webhook-url" readonly value="' + _gpaEsc(conn.webhook_url) + '" onclick="this.select()" style="flex:1;min-width:280px;font-family:monospace;font-size:11px;padding:5px 8px;border:1px solid #FCD34D;border-radius:6px;background:#fff;color:#111;text-transform:none">'
+      + '<button type="button" class="btn btn-sm" data-testid="gpa-webhook-copy" onclick="_gpaCopyWebhook()" style="padding:5px 10px;font-size:11px;background:#B45309;color:#fff;border:none;border-radius:6px;cursor:pointer">Copy URL</button>'
+      + '<span id="gpa-webhook-copied" data-testid="gpa-webhook-copied" style="font-size:11px;color:#065F46"></span></div>';
+    h += '<div style="margin-top:4px;color:#92400E">Keep the <code>?token=…</code> part — it is the secret that lets ConnectPanels post to Nishka One.</div>';
+  } else if (conn.webhook_url_hint) {
+    h += '<div data-testid="gpa-webhook-hint" style="margin-top:4px">' + _gpaEsc(conn.webhook_url_hint) + '</div>';
+  }
+  if (conn.setup_steps && conn.setup_steps.length) {
+    h += '<details data-testid="gpa-webhook-steps" style="margin-top:6px"><summary style="cursor:pointer;font-weight:700">Step-by-step</summary><ol style="margin:4px 0 0 18px;padding:0">' + conn.setup_steps.map(function (s) { return '<li>' + _gpaEsc(s) + '</li>'; }).join('') + '</ol></details>';
+  }
+  return h + '</div>';
+}
+
+async function _gpaCopyWebhook() {
+  var inp = document.getElementById('gpa-webhook-url'); var st = document.getElementById('gpa-webhook-copied');
+  if (!inp) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(inp.value);
+    else throw new Error('no clipboard api');
+    st.textContent = '✓ Copied';
+  } catch (e) {
+    inp.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    st.textContent = ok ? '✓ Copied' : 'Press Ctrl+C to copy';
+  }
+  setTimeout(function () { if (st) st.textContent = ''; }, 2500);
+}
+
 async function gpaLog() {
   var out = document.getElementById('gpa-out'); out.innerHTML = '<div style="font-size:12px;color:#666">Loading…</div>';
   try {
@@ -152,7 +185,8 @@ async function gpaLog() {
     if (!items.length) { out.innerHTML = '<div data-testid="gpa-log-list" style="font-size:12px;color:#888">No alerts sent yet.</div>'; return; }
     var conn = d.connection || {};
     var legend = '<div data-testid="gpa-log-legend" style="font-size:10.5px;color:#6B7280;margin:0 0 6px">WhatsApp ticks: <span style="color:#6B7280;font-weight:800">✓</span> sent · <span style="color:#6B7280;font-weight:800">✓✓</span> delivered · <span style="color:#2563EB;font-weight:800">✓✓</span> read · <span style="color:#B45309;font-weight:800">⏳</span> no receipt · <span style="color:#DC2626;font-weight:800">✗</span> failed'
-      + (conn.connected === false ? ' — <span data-testid="gpa-log-receipts-off" style="color:#92400E">receipts not connected yet: delivered / read ticks appear once ConnectPanels posts status callbacks (IT → WhatsApp delivery board)</span>' : '') + '</div>';
+      + (conn.connected === false ? ' — <span data-testid="gpa-log-receipts-off" style="color:#92400E">receipts not connected yet: delivered / read ticks appear once ConnectPanels posts status callbacks.</span>' : (conn.connected ? ' — <span data-testid="gpa-log-receipts-on" style="color:#065F46">receipts connected · ' + (conn.receipts_30d || 0) + ' callbacks in 30 days</span>' : '')) + '</div>'
+      + (conn.connected === false ? _gpaWebhookHtml(conn) : '');
     out.innerHTML = '<div data-testid="gpa-log-list" style="font-size:12px">' + legend + '<table style="width:100%;border-collapse:collapse;background:#fff"><tr style="background:#F3F4F6"><th style="padding:5px 8px;border:1px solid #E5E7EB;text-align:left">When (UAE)</th><th style="padding:5px 8px;border:1px solid #E5E7EB;text-align:left">What</th><th style="padding:5px 8px;border:1px solid #E5E7EB">Bills</th><th style="padding:5px 8px;border:1px solid #E5E7EB;text-align:left">To (WhatsApp tick · e-mail)</th></tr>'
       + items.map(function (it) {
         var kind = { gp_flags_upload: 'Upload alert', gp_flags_prepayout: 'Pre-payout reminder', gp_flags_nudge: 'Ask Finance' }[it.kind] || it.kind;
