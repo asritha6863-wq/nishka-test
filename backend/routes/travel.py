@@ -694,6 +694,51 @@ async def _approval_chain(eid: str) -> List[dict]:
     return out
 
 
+def _plan_chain(chain: List[dict], req: str, ops: list, ops_required: bool, now: Optional[str] = None) -> List[dict]:
+    """pt.363 — mark each line step: approved (the requester's own step), skipped (held by the Operations Head / policy) or pending.
+    The first pending step gets `since` — every step is timed from the moment it becomes current (reminders use it)."""
+    now = now or _now()
+    out: List[dict] = []
+    for step in chain:
+        aid = step["employee_id"]
+        if aid == req:
+            out.append({**step, "status": "approved", "auto": "raised by the " + step["label"].lower(), "at": now})
+        elif aid in ops:
+            out.append({**step, "status": "skipped", "auto": step["label"] + " is the Operations Head — approved at that stage"})
+        elif ops_required:
+            out.append({**step, "status": "skipped", "auto": "travel policy rule — goes straight to the Operations Head"})
+        else:
+            out.append({**step, "status": "pending"})
+    first = next((c for c in out if c["status"] == "pending"), None)
+    if first:
+        first["since"] = now
+    return out
+
+
+@router.get("/approval-preview")
+async def approval_preview(request: Request, travelers: str = ""):
+    """pt.363 — who will approve, before submitting: per traveler the line chain as it would be planned for this requester,
+    then the Operations Head and the travel desk."""
+    actor, s, caps = await _ctx(request)
+    req = str(actor["employee_id"])
+    ops = s["operations_head_ids"]
+    ids = [x.strip() for x in (travelers or "").split(",") if x.strip()] or [req]
+    rows = []
+    for eid in ids[:25]:
+        u = await db.users.find_one({"employee_id": eid, **ACTIVE_FILTER}, {"_id": 0, "employee_id": 1, "name": 1})
+        if not u:
+            continue
+        chain = [{k: v for k, v in c.items() if k not in ("since", "at")} for c in _plan_chain(await _approval_chain(eid), req, ops, False)]
+        rows.append({"employee_id": eid, "name": u.get("name"), "chain": chain, "pending_count": len([c for c in chain if c["status"] == "pending"])})
+    names = {p["employee_id"]: p.get("name") for p in await _people(sorted({c["employee_id"] for r in rows for c in r["chain"]}))}
+    for r in rows:
+        for c in r["chain"]:
+            c["name"] = names.get(c["employee_id"]) or c["employee_id"]
+    return {"travelers": rows, "ops_people": await _people(ops), "desk_people": await _people(s["travel_desk_ids"]), "ops_auto": req in ops,
+            "sla_approver_hours": s["sla_approver_hours"],
+            "note": "Each approver is reminded after %s h at their step. Travel policy rules (class above grade, late notice…) may add the Operations Head's confirmation or block the request." % s["sla_approver_hours"]}
+
+
 async def _build_line(ti: TravelerIn, idx: int, trip: dict, actor: dict, caps: dict, s: dict, prev: Optional[dict]) -> dict:
     u = await _user(ti.employee_id)
     eid = u["employee_id"]
@@ -821,23 +866,15 @@ async def _submit(doc: dict, actor: dict, s: dict) -> dict:
     req = str(doc["requested_by"]["employee_id"])
     ops = s["operations_head_ids"]
     pending_ids = set()
+    now = _now()
     for t in doc["travelers"]:
         if t["status"] == "removed":
             continue
         chain = await _approval_chain(t["employee_id"])
-        done, remaining = [], []
-        for step in chain:
-            aid = step["employee_id"]
-            if aid == req:
-                done.append({**step, "status": "approved", "auto": "raised by the " + step["label"].lower(), "at": _now()})
-            elif aid in ops:
-                done.append({**step, "status": "skipped", "auto": step["label"] + " is the Operations Head — approved at that stage"})
-            elif pol["ops_required"]:
-                done.append({**step, "status": "skipped", "auto": "travel policy rule — goes straight to the Operations Head"})
-            else:
-                remaining.append({**step, "status": "pending"})
-        t["chain"] = done + remaining
+        t["chain"] = _plan_chain(chain, req, ops, pol["ops_required"], now)
         t["decisions"] = []
+        done = [c for c in t["chain"] if c["status"] != "pending"]
+        remaining = [c for c in t["chain"] if c["status"] == "pending"]
         if not chain:
             t.update({"status": "approved", "approver_ids": [], "auto_approved": "no line manager above — goes to the Operations Head"})
         elif not remaining:
@@ -847,7 +884,6 @@ async def _submit(doc: dict, actor: dict, s: dict) -> dict:
             pending_ids.add(remaining[0]["employee_id"])
     if not any(t["status"] != "removed" for t in doc["travelers"]):
         raise HTTPException(status_code=400, detail="Every traveler has been removed")
-    now = _now()
     if pending_ids:
         doc["status"] = "pending_line_manager"
     elif req in ops:
@@ -867,12 +903,31 @@ def _active_lines(doc: dict) -> list:
     return [t for t in doc.get("travelers") or [] if t.get("status") != "removed"]
 
 
+def _current_step(line: dict) -> Optional[dict]:
+    """pt.363 — the chain step a pending line is waiting at (None for pre-chain requests)."""
+    return next((c for c in line.get("chain") or [] if c.get("status") == "pending" and c["employee_id"] in (line.get("approver_ids") or [])), None)
+
+
+def _hours_since(iso: Optional[str], default: float = 0.0) -> float:
+    """Hours elapsed since an ISO timestamp; `default` when missing/invalid (pass a large value for "never happened yet")."""
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(str(iso).replace("Z", "+00:00"))).total_seconds() / 3600
+    except (TypeError, ValueError):
+        return default
+
+
+NEVER = 1e9
+
+
 def _sla(doc: dict, s: dict) -> dict:
     since = doc.get("stage_since") or doc.get("updated_at") or doc.get("created_at")
-    try:
-        hrs = (datetime.now(timezone.utc) - datetime.fromisoformat(str(since).replace("Z", "+00:00"))).total_seconds() / 3600
-    except (TypeError, ValueError):
-        hrs = 0
+    if doc.get("status") == "pending_line_manager":
+        # pt.363 — timed from the moment the longest-waiting line reached its CURRENT step (store director / HOD), not from submission
+        starts = [(_current_step(t) or {}).get("since") for t in _active_lines(doc) if t.get("status") == "pending"]
+        starts = [x for x in starts if x]
+        if starts:
+            since = min(starts)
+    hrs = _hours_since(since)
     limit = {"pending_line_manager": s["sla_approver_hours"], "pending_operations_head": s["sla_approver_hours"], "pending_reapproval": s["sla_approver_hours"],
              "with_travel_desk": s["sla_desk_hours"], "option_selected": s["sla_desk_hours"]}.get(doc.get("status"))
     return {"hours": round(hrs, 1), "limit_hours": limit, "breached": bool(limit and hrs > limit), "since": since}
@@ -946,7 +1001,9 @@ async def _public(doc: dict, actor: dict, caps: dict, s: dict, files: Optional[l
     out["approver_people"] = await _people(sorted({a for t in _active_lines(doc) for a in (t.get("approver_ids") or [])} | {c["employee_id"] for t in _active_lines(doc) for c in (t.get("chain") or [])}))
     _names = {p["employee_id"]: p.get("name") for p in out["approver_people"]}
     for t in out.get("travelers") or []:
-        t["chain"] = [{**c, "name": _names.get(c["employee_id"]) or c["employee_id"]} for c in (t.get("chain") or [])]
+        cur = _current_step(t) if t.get("status") == "pending" else None
+        t["chain"] = [{**c, "name": _names.get(c["employee_id"]) or c["employee_id"],
+                       **({"current": True, "waiting_hours": round(_hours_since(c.get("since") or doc.get("stage_since")), 1)} if cur is c else {})} for c in (t.get("chain") or [])]
     out["ops_people"] = await _people(s["operations_head_ids"])
     out["desk_people"] = await _people(s["travel_desk_ids"])
     out["desk_contact"] = s.get("desk_contact") or ""
@@ -1186,6 +1243,7 @@ async def decide_line(trip_id: str, eid: str, body: DecideIn, request: Request):
             cur.update({"status": "approved", "by": _who(actor), "at": now})
         nxt = next((c for c in chain if c["status"] == "pending"), None)
         if nxt:
+            nxt["since"] = now  # pt.363 — the next approver's clock starts now (per-step SLA + reminders)
             line["approver_ids"] = [nxt["employee_id"]]
             doc["history"].append(_hist(actor, "line_approved", f"{line['name']} · {cur['label'] if cur else 'line manager'} approved → waiting for {nxt['label'].lower()}"))
             tn.kick(tn.on_line_step(doc, line, nxt, actor, s))

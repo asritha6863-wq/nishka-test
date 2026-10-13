@@ -10,7 +10,7 @@ from database import db
 from helpers.notifications import create_bulk_notifications
 from routes.procurement_alerts import _contacts, _base_url, kick  # noqa: F401 — shared contact lookup / fire-and-forget
 from routes.travel import (REQ, SETTINGS_COLL, STATUSES, LIVE, APPROVAL_STAGES, CURRENCY_LABEL, _active_lines, _now as _iso_now, _sla, ddmmyyyy, _d,
-                           _r2, _hist, audit, get_settings, _dec_profile, _passport_warning)
+                           _r2, _hist, audit, get_settings, _dec_profile, _passport_warning, _current_step, _hours_since, NEVER)
 
 logger = logging.getLogger(__name__)
 NOTIFY_LOG = "travel_notify_log"
@@ -340,11 +340,48 @@ async def run_finance_digest(force: bool = False, dry_run: bool = False, month: 
 
 
 # ─────────────────────────────── hourly reminders ───────────────────────────────
-def _hours_since(iso: Optional[str]) -> float:
-    try:
-        return (datetime.now(timezone.utc) - datetime.fromisoformat(str(iso).replace("Z", "+00:00"))).total_seconds() / 3600
-    except (TypeError, ValueError):
-        return 0.0
+async def _nudge_line_steps(doc: dict, s: dict, dry_run: bool, out: dict, upd: dict):
+    """pt.363 — every waiting traveler line is timed at ITS current step. The approver there (line manager / store director / HOD)
+    is nudged on WhatsApp + in-app once the step has waited > SLA, then every 24 h; the requester is copied; the Operations Head is never copied."""
+    sla = float(s["sla_approver_hours"])
+    groups: dict = {}
+    for t in _active_lines(doc):
+        if t.get("status") != "pending":
+            continue
+        step = _current_step(t)
+        since = (step or {}).get("since") or doc.get("stage_since")
+        reminded = (step or {}).get("reminded_at") if step else (doc.get("reminders") or {}).get("approver_at")
+        if _hours_since(since) > sla and _hours_since(reminded, NEVER) > 24:
+            for a in t.get("approver_ids") or []:
+                groups.setdefault(a, []).append((t, step, _hours_since(since)))
+    if not groups:
+        return
+    stuck = []
+    for aid, items in groups.items():
+        names = ", ".join(t["name"] for t, _, _ in items)
+        label = ((items[0][1] or {}).get("label") or "Line manager").lower()
+        waited = max(h for _, _, h in items)
+        n = max(int((stp or {}).get("reminder_count") or 0) for _, stp, _ in items) + 1
+        rows = await people([aid])
+        if not dry_run:
+            await dispatch(kind="approver_reminder", doc=doc, people_rows=rows, head=f"⏳ Reminder #{n} · travel approval waiting · {doc['number']}",
+                           lead=f"{names}: waiting {waited:.0f} h at your step ({label} · SLA {sla:.0f} h). Please approve, send back or reject.",
+                           link=app_link(doc["trip_id"]), s=s, notif_type="travel_reminder", cta="Decide now", tone="#B45309")
+            for _, stp, _ in items:
+                if stp is not None:
+                    stp["reminded_at"] = _iso_now()
+                    stp["reminder_count"] = n
+        out["approver_nudges"] += 1
+        out.setdefault("details", []).append({"number": doc.get("number"), "kind": "approver_reminder", "to": aid, "step": label, "waited_h": round(waited, 1), "n": n, "travelers": names})
+        stuck.append(f"{(rows[0].get('name') if rows else aid) or aid} ({label}) for {waited:.0f} h — reminder #{n} sent")
+    req = _req_id(doc)
+    if req and req not in groups:
+        if not dry_run:
+            await dispatch(kind="approver_reminder_requester", doc=doc, people_rows=await people([req]), head=f"⏳ {doc['number']} is waiting for approval",
+                           lead="Stuck with " + "; ".join(stuck) + ".", link=app_link(doc["trip_id"]), s=s, notif_type="travel_reminder", cta="Open request", tone="#B45309")
+        out.setdefault("details", []).append({"number": doc.get("number"), "kind": "approver_reminder_requester", "to": req})
+    if not dry_run:
+        upd.update({"travelers": doc["travelers"], "reminders.approver_at": _iso_now(), "reminders.approver_count": int((doc.get("reminders") or {}).get("approver_count") or 0) + 1})
 
 
 async def run_travel_reminders(force: bool = False, dry_run: bool = False) -> dict:
@@ -359,19 +396,20 @@ async def run_travel_reminders(force: bool = False, dry_run: bool = False) -> di
         st = doc["status"]
         upd = {}
         waited = _hours_since(doc.get("stage_since"))
-        # approvers over the SLA → nudge once per 24 h; second nudge copies the Operations Head
-        if st in APPROVAL_STAGES and waited > float(s["sla_approver_hours"]) and _hours_since(rem.get("approver_at")) > 24:
+        # line approvers → per-step nudges (pt.363); Operations Head over the SLA → nudge once per 24 h
+        if st == "pending_line_manager":
+            await _nudge_line_steps(doc, s, dry_run, out, upd)
+        elif st in APPROVAL_STAGES and waited > float(s["sla_approver_hours"]) and _hours_since(rem.get("approver_at"), NEVER) > 24:
             n = int(rem.get("approver_count") or 0) + 1
-            ids = s["operations_head_ids"] if st != "pending_line_manager" else sorted({a for t in _active_lines(doc) if t["status"] == "pending" for a in (t.get("approver_ids") or [])})
-            if st == "pending_line_manager" and n >= 2:
-                ids = sorted(set(ids) | set(s["operations_head_ids"]))
+            ids = s["operations_head_ids"]
             if not dry_run and ids:
                 await dispatch(kind="approver_reminder", doc=doc, people_rows=await people(ids), head=f"⏳ Reminder #{n} · travel approval waiting · {doc['number']}",
                                lead=f"Waiting {waited:.0f} h at {STATUSES[st]} (SLA {s['sla_approver_hours']} h). Please decide.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_reminder", cta="Decide now", tone="#B45309")
                 upd.update({"reminders.approver_at": _iso_now(), "reminders.approver_count": n})
             out["approver_nudges"] += 1
+            out.setdefault("details", []).append({"number": doc.get("number"), "kind": "approver_reminder", "to": ids, "step": "operations head", "waited_h": round(waited, 1), "n": n})
         # travel desk over the SLA
-        if st in ("with_travel_desk", "option_selected") and waited > float(s["sla_desk_hours"]) and _hours_since(rem.get("desk_at")) > 24:
+        if st in ("with_travel_desk", "option_selected") and waited > float(s["sla_desk_hours"]) and _hours_since(rem.get("desk_at"), NEVER) > 24:
             n = int(rem.get("desk_count") or 0) + 1
             if not dry_run:
                 await dispatch(kind="desk_reminder", doc=doc, people_rows=await people(s["travel_desk_ids"] + (s["operations_head_ids"] if n >= 2 else [])),

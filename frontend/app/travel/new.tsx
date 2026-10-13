@@ -10,6 +10,7 @@ import { DateInput } from '../../components/DateInput';
 import { api } from '../../services/api';
 import { st, notify, Field, Chips, Toggle, PeoplePicker, Person, CABIN, TRAVEL_BLUE, CurText, CurName } from '../../components/travel/shared';
 import { ProfileForm, EMPTY_PROFILE, cleanProfile, Profile } from '../../components/travel/ProfileForm';
+import { ChainPreview } from '../../components/travel/ChainPreview';
 
 type Trav = Person & { profile: Profile; source?: string; missing?: string[]; open?: boolean; return_date?: string; hotel_note?: string; advance_amount?: string; per_diem_days?: string };
 
@@ -105,6 +106,7 @@ export default function NewTravelRequest() {
               </View>
             );
           })}
+          <ChainPreview ids={travelers.map((t) => t.employee_id)} />
         </View>
 
         <View style={st.card}>

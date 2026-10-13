@@ -5,7 +5,7 @@ import { post } from '../../api';
 import { Modal, Field, Input, Select, useToast } from '../../ui';
 import { fmtDate } from '../../format';
 import { Money } from '../../components/Money';
-import { openTravelFile } from '../shared';
+import { openTravelFile, hoursText } from '../shared';
 import { CommentModal, Row } from './common';
 
 const LINE = { pending: 'bg-amber-soft text-amber', approved: 'bg-moss-soft text-moss', removed: 'bg-ink/5 text-ink/40', rejected: 'bg-rust-soft text-rust' };
@@ -100,6 +100,7 @@ export function TravelerCards({ d, reload }) {
                     {i > 0 && <span className="text-ink/30">›</span>}
                     <span className={c.status === 'approved' ? 'text-emerald-700 font-semibold' : c.status === 'skipped' ? 'text-ink/40' : cur ? 'text-amber-700 font-extrabold' : 'text-ink/60 font-semibold'}>
                       {c.status === 'approved' ? '✓ ' : c.status === 'skipped' ? '↷ ' : cur ? '⏳ ' : ''}{(c.name || c.employee_id).split(' ')[0]} <span className="font-normal">({c.label.toLowerCase()})</span>
+                      {c.current && c.waiting_hours != null && <span className={`font-semibold ${c.waiting_hours > (d.sla?.limit_hours || 24) ? 'text-rust' : 'text-ink/50'}`} data-testid={`traveler-step-wait-${t.employee_id}`}> · {hoursText(c.waiting_hours)}{c.reminder_count ? ` · reminded ×${c.reminder_count}` : ''}</span>}
                     </span>
                   </React.Fragment>
                 );

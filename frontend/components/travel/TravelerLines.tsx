@@ -4,7 +4,7 @@ import { View, Text, TouchableOpacity, Modal, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
-import { st, notify, openFile, Pill, Amt, KV, CommentSheet, ddmmyyyy, dateTime, TRAVEL_BLUE } from './shared';
+import { st, notify, openFile, Pill, Amt, KV, CommentSheet, ddmmyyyy, dateTime, hoursText, TRAVEL_BLUE } from './shared';
 import { ProfileForm, EMPTY_PROFILE, cleanProfile, Profile } from './ProfileForm';
 
 const LINE: Record<string, [string, string]> = { pending: ['awaiting line manager', '#D97706'], approved: ['approved', '#16A34A'], removed: ['removed', '#9CA3AF'] };
@@ -63,6 +63,7 @@ function TravelerLine({ t, d, reload }: { t: any; d: any; reload: () => void }) 
               {i > 0 && <Ionicons name="chevron-forward" size={11} color="#9CA3AF" />}
               <Text style={{ fontSize: 11.5, fontWeight: c.status === 'pending' && t.approver_ids?.includes(c.employee_id) ? '800' : '600', color: c.status === 'approved' ? '#16A34A' : c.status === 'skipped' ? '#9CA3AF' : t.approver_ids?.includes(c.employee_id) ? '#D97706' : Colors.textSecondary }}>
                 {c.status === 'approved' ? '✓ ' : c.status === 'skipped' ? '↷ ' : t.approver_ids?.includes(c.employee_id) ? '⏳ ' : ''}{(c.name || c.employee_id).split(' ')[0]} <Text style={{ fontWeight: '500' }}>({c.label.toLowerCase()})</Text>
+                {c.current && c.waiting_hours != null && <Text style={{ fontWeight: '600', color: c.waiting_hours > (d.sla?.limit_hours || 24) ? '#DC2626' : '#6B7280' }} testID={`traveler-step-wait-${eid}`}> · {hoursText(c.waiting_hours)}{c.reminder_count ? ` · reminded ×${c.reminder_count}` : ''}</Text>}
               </Text>
             </React.Fragment>
           ))}
