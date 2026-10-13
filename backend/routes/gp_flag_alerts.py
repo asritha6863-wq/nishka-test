@@ -350,4 +350,37 @@ async def run_now(request: Request, dry_run: bool = Query(True), year: Optional[
 @router.get("/log")
 async def alert_log(request: Request, limit: int = Query(20, ge=1, le=100)):
     await _manager(request)
-    return {"items": await db[LOG].find({}, {"_id": 0}, sort=[("at", -1)]).to_list(limit)}
+    items = await db[LOG].find({}, {"_id": 0}, sort=[("at", -1)]).to_list(limit)
+    conn = await _attach_ticks(items)
+    return {"items": items, "connection": conn}
+
+
+_TICK_WINDOW_S = 300
+
+
+async def _attach_ticks(items: list) -> dict:
+    """Pair each alert's WhatsApp sends (whatsapp_send_log: same kind + employee_id, sent just before the log entry) with the
+    provider's delivery / read receipts → recipient['tick'] = read · delivered · sent · awaiting · failed · suppressed · no mobile."""
+    from datetime import datetime, timedelta
+    from routes.whatsapp_delivery import SEND_LOG, receipts_connected, ticks_for
+    conn = await receipts_connected()
+    if not items:
+        return conn
+    since = min(it["at"] for it in items if it.get("at"))
+    since = (datetime.fromisoformat(since) - timedelta(seconds=_TICK_WINDOW_S)).isoformat()
+    rows = await db[SEND_LOG].find({"kind": {"$in": sorted({it.get("kind") for it in items if it.get("kind")})}, "sent_at": {"$gte": since}}, {"_id": 0, "message": 0}).to_list(2000)
+    rows = await ticks_for(rows, conn["connected"])
+    for it in items:
+        at = it.get("at") or ""
+        lo = (datetime.fromisoformat(at) - timedelta(seconds=_TICK_WINDOW_S)).isoformat() if at else ""
+        for r in it.get("recipients") or []:
+            wa = str(r.get("whatsapp") or "")
+            if wa == "no mobile" or not wa:
+                r["tick"] = "no mobile"
+                continue
+            mine = [s for s in rows if s.get("kind") == it.get("kind") and str(s.get("employee_id")) == str(r.get("employee_id")) and lo <= s["sent_at"] <= at]
+            best = max(mine, key=lambda s: s["sent_at"]) if mine else None
+            r["tick"] = best["tick"] if best else ("suppressed" if wa == "suppressed" else "failed" if wa.startswith("failed") else "sent")
+            r["tick_at"] = best.get("tick_at") if best else None
+            r["tick_error"] = (best.get("tick_error") or best.get("error")) if best else (wa if wa.startswith("failed") else None)
+    return conn

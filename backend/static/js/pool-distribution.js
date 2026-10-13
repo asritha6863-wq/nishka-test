@@ -884,18 +884,49 @@ function exportSettlements() {
 }
 
 async function payoutHistory() {
+  const box = document.getElementById('payout-reconcile');
+  if (!box) return;
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  box.innerHTML = '<div style="font-size:12px;color:#666">Loading settlement history…</div>';
+  const aed = v => window.aedHTML(Number(v || 0));
+  const when = iso => iso ? new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Dubai', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  const mn = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][Number(_payoutCtx.m)] + ' ' + _payoutCtx.y;
   try {
     const res = await fetch(API + '/incentive-settlements/history?kind=payout&year=' + _payoutCtx.y + '&month=' + _payoutCtx.m);
     const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
     const ev = data.events || [];
-    if (!ev.length) { alert('No settlements recorded yet for this month.'); return; }
-    const lines = ev.map(e => (e.action === 'settle' ? '✔ PAID' : '↩ Undone')
-      + ' · ' + e.count + ' store(s) · AED ' + Number(e.total_amount || 0).toFixed(2)
-      + (e.branch ? ' · ' + e.branch : '')
-      + '  — ' + (e.actor_name || e.actor) + ' · ' + (e.at ? new Date(e.at).toLocaleString('en-GB') : ''));
-    alert('Settlements history (' + _payoutCtx.m + '/' + _payoutCtx.y + '):\n\n' + lines.join('\n'));
+    let h = '<div data-testid="payout-history" style="border:1px solid #E2C9D2;background:#FFF7FA;border-radius:8px;padding:12px">';
+    h += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="font-size:13px;font-weight:800;color:#C04365">🕘 Settlement history — ' + mn + '</div>'
+      + '<button class="btn btn-outline btn-sm" data-testid="payout-history-close" style="padding:2px 8px;font-size:11px" onclick="previewPayoutSheet()">✕ Close</button></div>';
+    if (!ev.length) { box.innerHTML = h + '<p data-testid="payout-history-empty" style="margin:8px 0 0;font-size:12px;color:#666">No settlements recorded yet for this month.</p></div>'; return; }
+    const paid = ev.filter(e => e.action === 'settle').reduce((a, e) => a + (e.total_amount || 0), 0);
+    const undone = ev.filter(e => e.action !== 'settle').reduce((a, e) => a + (e.total_amount || 0), 0);
+    h += '<p style="margin:6px 0 10px;font-size:11px;color:#666">' + ev.length + ' event(s) · marked PAID <b>' + aed(paid) + '</b>' + (undone ? ' · undone <b>' + aed(undone) + '</b>' : '') + '</p>';
+    h += '<table style="width:100%;border-collapse:collapse;font-size:12px">';
+    h += '<tr style="background:#F8E8EC"><th style="padding:6px 8px;text-align:left;border:1px solid #eee">When (UAE)</th>'
+       + '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Action</th>'
+       + '<th style="padding:6px 8px;text-align:left;border:1px solid #eee">Scope</th>'
+       + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Amount</th>'
+       + '<th style="padding:6px 8px;text-align:left;border:1px solid #eee">By</th></tr>';
+    ev.forEach((e, i) => {
+      const settle = e.action === 'settle';
+      const pill = settle
+        ? '<span style="background:#D1FAE5;border:1px solid #6EE7B7;color:#065F46;font-weight:800;border-radius:999px;padding:2px 8px;font-size:11px">✔ PAID</span>'
+        : '<span style="background:#F3F4F6;border:1px solid #D1D5DB;color:#6B7280;font-weight:700;border-radius:999px;padding:2px 8px;font-size:11px">↩ Undone</span>';
+      const unit = e.scope === 'employee' ? 'person' : 'store';
+      const scope = (e.scope === 'company' ? 'Whole month' : e.scope === 'branch' ? 'Store' : e.scope === 'employee' ? 'Individual' : 'Manual')
+        + ' · ' + (e.count || 0) + ' ' + unit + ((e.count || 0) === 1 ? '' : 's') + (e.branch ? '<div style="font-size:10.5px;color:#6B7280">' + e.branch + '</div>' : '');
+      h += '<tr data-testid="payout-history-row-' + i + '"' + (settle ? '' : ' style="opacity:.7"') + '><td style="padding:6px 8px;border:1px solid #eee;white-space:nowrap">' + when(e.at) + '</td>'
+        + '<td style="padding:6px 8px;border:1px solid #eee;text-align:center">' + pill + '</td>'
+        + '<td style="padding:6px 8px;border:1px solid #eee">' + scope + '</td>'
+        + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;font-weight:700">' + aed(e.total_amount) + '</td>'
+        + '<td style="padding:6px 8px;border:1px solid #eee;color:#444">' + (e.actor_name || e.actor || '') + (e.actor && e.actor_name ? ' <span style="color:#999">(' + e.actor + ')</span>' : '') + (e.note ? '<div style="font-size:10.5px;color:#6B7280">' + e.note + '</div>' : '') + '</td></tr>';
+    });
+    h += '</table></div>';
+    box.innerHTML = h;
   } catch (e) {
-    alert('Could not load history: ' + e.message);
+    box.innerHTML = '<div data-testid="payout-history-error" style="color:#C62828;font-size:12px">Could not load history: ' + e.message + '</div>';
   }
 }
 

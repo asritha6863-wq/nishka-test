@@ -130,6 +130,18 @@ async function gpaTest() {
   } catch (e) { st.style.color = '#C62828'; st.textContent = 'Error: ' + e.message; }
 }
 
+function _gpaTick(r) {
+  var t = r.tick || 'sent';
+  var when = r.tick_at ? ' · ' + _gpaWhen(r.tick_at) : '';
+  var m = {
+    read: ['✓✓', '#2563EB', 'Read' + when], delivered: ['✓✓', '#6B7280', 'Delivered' + when], sent: ['✓', '#6B7280', 'Sent — no receipt yet'],
+    awaiting: ['⏳', '#B45309', 'Sent, but no delivery receipt after 2 h — check the number'], failed: ['✗', '#DC2626', 'Send failed' + (r.tick_error ? ' · ' + r.tick_error : '')],
+    undelivered: ['✗', '#DC2626', 'Not delivered' + (r.tick_error ? ' · ' + r.tick_error : '')], rejected: ['✗', '#DC2626', 'Rejected by WhatsApp' + (r.tick_error ? ' · ' + r.tick_error : '')],
+    suppressed: ['◌', '#9CA3AF', 'Not sent (preview safety mode)'], 'no mobile': ['—', '#9CA3AF', 'No WhatsApp number on file'],
+  }[t] || ['✓', '#6B7280', t];
+  return '<span data-testid="gpa-tick-' + _gpaEsc(r.employee_id) + '" data-tick="' + _gpaEsc(t) + '" title="' + _gpaEsc(m[2]) + '" style="color:' + m[1] + ';font-weight:800;margin-left:3px;cursor:help">' + m[0] + '</span>';
+}
+
 async function gpaLog() {
   var out = document.getElementById('gpa-out'); out.innerHTML = '<div style="font-size:12px;color:#666">Loading…</div>';
   try {
@@ -138,11 +150,19 @@ async function gpaLog() {
     if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
     var items = d.items || [];
     if (!items.length) { out.innerHTML = '<div data-testid="gpa-log-list" style="font-size:12px;color:#888">No alerts sent yet.</div>'; return; }
-    out.innerHTML = '<div data-testid="gpa-log-list" style="font-size:12px"><table style="width:100%;border-collapse:collapse;background:#fff"><tr style="background:#F3F4F6"><th style="padding:5px 8px;border:1px solid #E5E7EB;text-align:left">When (UAE)</th><th style="padding:5px 8px;border:1px solid #E5E7EB;text-align:left">What</th><th style="padding:5px 8px;border:1px solid #E5E7EB">Bills</th><th style="padding:5px 8px;border:1px solid #E5E7EB;text-align:left">To</th></tr>'
+    var conn = d.connection || {};
+    var legend = '<div data-testid="gpa-log-legend" style="font-size:10.5px;color:#6B7280;margin:0 0 6px">WhatsApp ticks: <span style="color:#6B7280;font-weight:800">✓</span> sent · <span style="color:#6B7280;font-weight:800">✓✓</span> delivered · <span style="color:#2563EB;font-weight:800">✓✓</span> read · <span style="color:#B45309;font-weight:800">⏳</span> no receipt · <span style="color:#DC2626;font-weight:800">✗</span> failed'
+      + (conn.connected === false ? ' — <span data-testid="gpa-log-receipts-off" style="color:#92400E">receipts not connected yet: delivered / read ticks appear once ConnectPanels posts status callbacks (IT → WhatsApp delivery board)</span>' : '') + '</div>';
+    out.innerHTML = '<div data-testid="gpa-log-list" style="font-size:12px">' + legend + '<table style="width:100%;border-collapse:collapse;background:#fff"><tr style="background:#F3F4F6"><th style="padding:5px 8px;border:1px solid #E5E7EB;text-align:left">When (UAE)</th><th style="padding:5px 8px;border:1px solid #E5E7EB;text-align:left">What</th><th style="padding:5px 8px;border:1px solid #E5E7EB">Bills</th><th style="padding:5px 8px;border:1px solid #E5E7EB;text-align:left">To (WhatsApp tick · e-mail)</th></tr>'
       + items.map(function (it) {
         var kind = { gp_flags_upload: 'Upload alert', gp_flags_prepayout: 'Pre-payout reminder', gp_flags_nudge: 'Ask Finance' }[it.kind] || it.kind;
-        return '<tr><td style="padding:5px 8px;border:1px solid #E5E7EB;white-space:nowrap">' + _gpaWhen(it.at) + '</td><td style="padding:5px 8px;border:1px solid #E5E7EB"><b>' + _gpaEsc(kind) + '</b><div style="font-size:10px;color:#6B7280">' + _gpaEsc(it.label || '') + (it.by ? ' · by ' + _gpaEsc(it.by) : '') + '</div></td>'
-          + '<td style="padding:5px 8px;border:1px solid #E5E7EB;text-align:center">' + (it.bills || 0) + '</td><td style="padding:5px 8px;border:1px solid #E5E7EB;font-size:11px">' + (it.recipients || []).map(function (r) { return _gpaEsc(r.name || r.employee_id); }).join(', ') + '</td></tr>';
+        var to = (it.recipients || []).map(function (r) {
+          var em = String(r.email || '');
+          var emTxt = em === 'sent' ? '✉' : em === 'no email' || !em ? '' : em === 'suppressed' ? '◌✉' : '✉✗';
+          return '<span data-testid="gpa-log-recipient-' + _gpaEsc(r.employee_id) + '" style="display:inline-block;white-space:nowrap;margin:1px 8px 1px 0">' + _gpaEsc(r.name || r.employee_id) + _gpaTick(r) + (emTxt ? ' <span title="E-mail ' + _gpaEsc(em) + '" style="color:' + (em === 'sent' ? '#6B7280' : '#DC2626') + ';font-size:10px">' + emTxt + '</span>' : '') + '</span>';
+        }).join('');
+        return '<tr data-testid="gpa-log-row-' + _gpaEsc(it.log_id || '') + '"><td style="padding:5px 8px;border:1px solid #E5E7EB;white-space:nowrap">' + _gpaWhen(it.at) + '</td><td style="padding:5px 8px;border:1px solid #E5E7EB"><b>' + _gpaEsc(kind) + '</b><div style="font-size:10px;color:#6B7280">' + _gpaEsc(it.label || '') + (it.by ? ' · by ' + _gpaEsc(it.by) : '') + '</div></td>'
+          + '<td style="padding:5px 8px;border:1px solid #E5E7EB;text-align:center">' + (it.bills || 0) + '</td><td style="padding:5px 8px;border:1px solid #E5E7EB;font-size:11px">' + to + '</td></tr>';
       }).join('') + '</table></div>';
   } catch (e) { out.innerHTML = '<div style="font-size:12px;color:#C62828">Error: ' + _gpaEsc(e.message) + '</div>'; }
 }

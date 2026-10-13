@@ -69,7 +69,8 @@ async def log_send(phone: str, text: str, res: Dict[str, Any], caller: str, ctx:
     await db[SEND_LOG].insert_one({
         "log_id": str(uuid.uuid4()), "phone": ph, "phone_masked": _mask(ph), "message": msg, "sent_at": _now().isoformat(),
         "success": bool(res.get("success")), "suppressed": bool(res.get("suppressed")), "error": None if res.get("success") else (res.get("error") or res.get("reason")),
-        "provider": res.get("provider") or ("engati" if res.get("message_id") == "engati" else None), "source": src, "label": source_label(src),
+        "provider": res.get("provider") or ("engati" if res.get("message_id") == "engati" else None), "source": src,
+        "label": "Profit warnings" if str(ctx.get("kind") or "").startswith("gp_flags") else source_label(src),
         "kind": ctx.get("kind"), "employee_id": str(ctx["employee_id"]) if ctx.get("employee_id") else None,
         "pr_id": ctx.get("pr_id"), "ticket_id": ctx.get("ticket_id"),
     })

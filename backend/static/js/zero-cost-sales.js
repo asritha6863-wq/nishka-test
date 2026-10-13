@@ -35,7 +35,7 @@ function _zcHTML(d) {
   var overstated = groups.reduce(function (a, g) { return a + (g.overstated || 0); }, 0);
   var h = '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">';
   var anom = d.total_anomaly || 0;
-  h += '<div style="font-size:13px;color:#475569" data-testid="zc-summary"><b style="color:' + (all ? '#B45309' : '#166534') + '">' + all + '</b> row' + (all === 1 ? '' : 's') + ' missing cost' + (all ? ' · GP currently overstated by up to <b>AED ' + _zcNum(overstated) + '</b>' : '') + (anom ? ' · <span data-testid="zc-anomaly-count" title="Stone charge collected but gross = net (no stone weight) — a stone cost cannot apply; shown greyed for review" style="color:#64748B"><b>' + anom + '</b> stone charge' + (anom === 1 ? '' : 's') + ' without stone wt (greyed)</span>' : '') + (d.allowed_branches ? ' · your branches: ' + _zcEsc(d.allowed_branches.join(', ')) : '') + '</div>';
+  h += '<div style="font-size:13px;color:#475569" data-testid="zc-summary"><b style="color:' + (all ? '#B45309' : '#166534') + '">' + all + '</b> row' + (all === 1 ? '' : 's') + ' missing cost' + (all ? ' · GP currently overstated by up to <b>' + aed(overstated) + '</b>' : '') + (anom ? ' · <span data-testid="zc-anomaly-count" title="Stone charge collected but gross = net (no stone weight) — a stone cost cannot apply; shown greyed for review" style="color:#64748B"><b>' + anom + '</b> stone charge' + (anom === 1 ? '' : 's') + ' without stone wt (greyed)</span>' : '') + (d.allowed_branches ? ' · your branches: ' + _zcEsc(d.allowed_branches.join(', ')) : '') + '</div>';
   h += '<div style="display:flex;gap:6px">';
   if (d.ingot_missing) h += '<button class="btn" onclick="_zcBulkIngots()" data-testid="zc-bulk-ingots" title="Apply one per-gram making cost to every cost-missing 24K INGOT row in the selected month" style="padding:4px 10px;font-size:11px;background:#B45309;color:#fff"><i class="fas fa-coins" style="margin-right:4px"></i>Bulk fill 24K ingots (' + d.ingot_missing + ')</button>';
   h += '<button class="btn" onclick="_zcExport()" data-testid="zc-export" style="padding:4px 10px;font-size:11px;background:#1F2937;color:#fff"><i class="fas fa-file-csv" style="margin-right:4px"></i>Export CSV' + ((_zcState.branch || _zcState.month) ? ' (filtered)' : '') + '</button>';
@@ -45,7 +45,7 @@ function _zcHTML(d) {
   h += '<button onclick="_zcFilter(\'\',\'\')" data-testid="zc-group-all" style="border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;border:1.5px solid ' + (!_zcState.branch && !_zcState.month ? '#7C2D12;background:#7C2D12;color:#fff' : '#E5E7EB;background:#fff;color:#475569') + ';cursor:pointer">All · ' + all + (anom ? ' <span style="opacity:.7">(+' + anom + ')</span>' : '') + '</button>';
   groups.forEach(function (g, i) {
     var on = _zcState.branch === g.branch && _zcState.month === g.month;
-    h += '<button onclick="_zcFilter(\'' + _zcEsc(g.branch) + '\',\'' + _zcEsc(g.month) + '\')" data-testid="zc-group-' + i + '" title="Overstated GP ≈ AED ' + _zcNum(g.overstated) + '" style="border-radius:999px;padding:3px 10px;font-size:11px;font-weight:600;border:1.5px solid ' + (on ? '#7C2D12;background:#7C2D12;color:#fff' : '#E5E7EB;background:#fff;color:#475569') + ';cursor:pointer">' + _zcEsc(g.branch) + ' · ' + _zcEsc(_zcMon(g.month)) + ' · ' + g.count + '</button>';
+    h += '<button onclick="_zcFilter(\'' + _zcEsc(g.branch) + '\',\'' + _zcEsc(g.month) + '\')" data-testid="zc-group-' + i + '" title="Overstated GP ≈ Dh ' + _zcNum(g.overstated) + '" style="border-radius:999px;padding:3px 10px;font-size:11px;font-weight:600;border:1.5px solid ' + (on ? '#7C2D12;background:#7C2D12;color:#fff' : '#E5E7EB;background:#fff;color:#475569') + ';cursor:pointer">' + _zcEsc(g.branch) + ' · ' + _zcEsc(_zcMon(g.month)) + ' · ' + g.count + '</button>';
   });
   h += '</div>';
   h += '<div style="max-height:480px;overflow:auto;border:1px solid #E5E7EB;border-radius:8px"><table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="zc-table"><thead><tr style="background:#FFF7ED;color:#7C2D12;text-align:left;position:sticky;top:0">'
@@ -108,7 +108,7 @@ async function _zcSave(i) {
   setTimeout(_zcLoad, 1400);
 }
 
-// pt.264 — Bulk fill: one AED/g making cost for every cost-missing 24K INGOT row in a month.
+// pt.264 — Bulk fill: one Dh/g making cost for every cost-missing 24K INGOT row in a month.
 async function _zcBulkIngots() {
   var month = _zcState.month;
   if (!month) {
@@ -118,7 +118,7 @@ async function _zcBulkIngots() {
     month = month.trim();
   }
   if (!/^\d{4}-\d{2}$/.test(month)) { alert('Month must be YYYY-MM.'); return; }
-  var pg = prompt('Making cost per gram (AED/g) to apply to every cost-missing 24K INGOT row in ' + month + (_zcState.branch ? ' · ' + _zcState.branch : '') + ':', '1.75');
+  var pg = prompt('Making cost per gram (Dh/g) to apply to every cost-missing 24K INGOT row in ' + month + (_zcState.branch ? ' · ' + _zcState.branch : '') + ':', '1.75');
   if (pg === null) return;
   var perGram = Number(String(pg).replace(/[^0-9.]/g, ''));
   if (!(perGram > 0)) { alert('Enter a per-gram cost greater than 0.'); return; }
@@ -127,16 +127,16 @@ async function _zcBulkIngots() {
     var pr = await fetch(API + '/sales/zero-cost/bulk-preview' + q);
     var pv = await pr.json();
     if (!pr.ok) throw new Error(pv.detail || 'HTTP ' + pr.status);
-    if (!pv.count) { alert('No cost-missing 24K ingot rows in ' + month + (pv.skipped && pv.skipped.length ? ' can take AED ' + perGram + '/g (' + pv.skipped.length + ' would exceed 3× the collected making).' : '.')); return; }
-    var msg = 'Apply AED ' + perGram.toFixed(2) + '/g making cost to ' + pv.count + ' INGOT row' + (pv.count === 1 ? '' : 's') + ' in ' + month + (_zcState.branch ? ' · ' + _zcState.branch : '') + '?\n\n'
-      + 'Total weight: ' + _zcNum(pv.total_net_wt) + ' g\nCost to be recorded: AED ' + _zcNum(pv.total_cost) + ' (GP reduces by the same amount)'
-      + (pv.skipped && pv.skipped.length ? '\n' + pv.skipped.length + ' row(s) will be skipped (cost would exceed 3× the collected making).' : '')
-      + '\n\nThis is logged in the finance audit trail.';
-    if (!confirm(msg)) return;
+    if (!pv.count) { alert('No cost-missing 24K ingot rows in ' + month + (pv.skipped && pv.skipped.length ? ' can take Dh ' + perGram + '/g (' + pv.skipped.length + ' would exceed 3× the collected making).' : '.')); return; }
+    var msg = '<div>Apply <b>' + aed(perGram) + '/g</b> making cost to <b>' + pv.count + ' INGOT row' + (pv.count === 1 ? '' : 's') + '</b> in ' + _zcEsc(month) + (_zcState.branch ? ' · ' + _zcEsc(_zcState.branch) : '') + '?</div>'
+      + '<div style="margin-top:10px;font-size:13px">Total weight: <b>' + _zcNum(pv.total_net_wt) + ' g</b></div><div style="font-size:13px">Cost to be recorded: <b>' + aed(pv.total_cost) + '</b> <span style="color:#6B7280">(GP reduces by the same amount)</span></div>'
+      + (pv.skipped && pv.skipped.length ? '<div style="margin-top:8px;font-size:12px;color:#92400E">' + pv.skipped.length + ' row(s) will be skipped (cost would exceed 3× the collected making).</div>' : '')
+      + '<div style="margin-top:10px;font-size:11.5px;color:#6B7280">This is logged in the finance audit trail.</div>';
+    if (!await confirmHTML(msg, { title: 'Bulk fill 24K ingots', okLabel: 'Apply cost' })) return;
     var r = await fetch(API + '/sales/zero-cost/bulk-making-cost', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ month: month, branch: _zcState.branch || '', per_gram: perGram }) });
     var d = await r.json();
     if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
-    alert('Done — ' + d.updated + ' ingot row(s) now carry AED ' + perGram.toFixed(2) + '/g making cost (AED ' + _zcNum(d.total_cost) + ' total).' + (d.skipped ? ' ' + d.skipped + ' skipped.' : ''));
+    alert('Done — ' + d.updated + ' ingot row(s) now carry Dh ' + perGram.toFixed(2) + '/g making cost (Dh ' + _zcNum(d.total_cost) + ' total).' + (d.skipped ? ' ' + d.skipped + ' skipped.' : ''));
     _zcLoad();
   } catch (e) { alert('Bulk fill failed: ' + e.message); }
 }
