@@ -159,13 +159,14 @@ async function renderSalesAnalysis(c) {
   html += '</div>';
   c.innerHTML = html;
 
+  // pt.359 — alert card first so its request is not queued behind the heavy analysis loads
+  if (typeof renderGpFlagAlertsCard === 'function') renderGpFlagAlertsCard('sa-gp-alerts');
   // Auto-load if data exists
   if (hasData) {
     loadSalesAnalysis();
   }
   loadSalesUploadHistory();
   if (typeof zcRenderPanel === 'function') zcRenderPanel('sa-zero-cost');
-  if (typeof renderGpFlagAlertsCard === 'function') renderGpFlagAlertsCard('sa-gp-alerts');
 }
 
 

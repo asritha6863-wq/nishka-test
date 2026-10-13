@@ -16,11 +16,14 @@ import { PdfDownloadButton } from '../../components/PdfDownloadButton';
 import { ReconcilePanel } from '../../components/sales/ReconcilePanel';
 import { useReconcile, reconcileWarning } from '../../components/sales/useReconcile';
 import { confirmDialog, showAlert } from '../../utils/dialog';
+import { useConfirmSheet } from '../../components/ConfirmSheet';
 
 const MONTHS = [
   'January','February','March','April','May','June',
   'July','August','September','October','November','December',
 ];
+
+const fmt2 = (n: number) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 // DD/MM/YYYY HH:mm in UAE time (Asia/Dubai) for the pool audit trail.
 const fmtDubai = (iso?: string | null): string => {
@@ -73,10 +76,13 @@ export default function IncentiveAuditPage() {
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
   const rc = useReconcile(year, month, user?.employee_id);
+  const sheet = useConfirmSheet();
   const [branch, setBranch] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [data, setData] = useState<{
+    year?: number;
+    month?: number;
     summary: any;
     salespeople: AuditRow[];
     pool_pct: number;
@@ -146,7 +152,7 @@ export default function IncentiveAuditPage() {
         scope, branch: branchName || null, entries,
       });
       await loadSettled();
-      showAlert('Marked as paid', `${r.data?.settled_count} person(s) settled · AED ${(r.data?.total_amount || 0).toFixed(2)}.`);
+      showAlert('Marked as paid', `${r.data?.settled_count} person(s) settled · Dh ${fmt2(r.data?.total_amount || 0)}.`);
     } catch (e: any) {
       showAlert('Could not settle', String(e?.response?.data?.detail || e?.message || 'Unknown error'));
     } finally {
@@ -174,20 +180,19 @@ export default function IncentiveAuditPage() {
     // pool-only recipient rows (topup 0) are excluded — their pool share is
     // released via the Payout Sheet, not the audit top-up.
     const payable = rows.filter(r => (r.topup_owed || 0) > 0);
-    if (!payable.length) return;
+    if (!payable.length || settleLocked) return;
     const total = payable.reduce((a, r) => a + (r.topup_owed || 0), 0);
     const who = scope === 'company' ? 'the WHOLE company' : scope === 'branch' ? branchName : payable[0]?.name;
     // pt.359 — "Reconcile before pay": the 3-way check runs first for month / store payouts (warn-only, result shows inline above)
-    let check = '';
-    if (scope !== 'employee') {
-      const w = reconcileWarning(await rc.run());
-      check = `\n\n${w.text}`;
-    }
-    const ok = await confirmDialog(
-      'Mark as PAID?',
-      `Confirm you've paid ${payable.length} person(s) in ${who} — AED ${total.toFixed(2)} for ${MONTHS[month - 1]} ${year}. This clears them from "owed".${check}`,
-      check && !check.includes('✓') ? 'Mark PAID anyway' : 'Mark PAID',
-    );
+    const note = scope !== 'employee' ? reconcileWarning(await rc.run()) : null;
+    const ok = await sheet.confirm({
+      title: 'Mark as PAID?',
+      lead: `Confirm you've paid ${payable.length} person(s) in ${who} for ${MONTHS[month - 1]} ${year}:`,
+      amount: total,
+      tail: 'This clears them from "owed".',
+      note,
+      confirmLabel: note && !note.ok ? 'Mark PAID anyway' : 'Mark PAID',
+    });
     if (ok) doSettle(payable, scope, branchName);
   };
 
@@ -405,7 +410,7 @@ export default function IncentiveAuditPage() {
         body.push_sent_count > 0 ? `${body.push_sent_count} push delivered` : null,
         body.skipped_already_notified > 0 ? `${body.skipped_already_notified} already notified` : null,
         body.skipped_no_employee_id > 0 ? `${body.skipped_no_employee_id} skipped (no employee_id)` : null,
-        `AED ${(body.total_topup_aed || 0).toFixed(2)} of top-up communicated`,
+        `Dh ${fmt2(body.total_topup_aed || 0)} of top-up communicated`,
       ].filter(Boolean).join(' · ');
       showAlert('Notifications sent', msg);
       setNotifyOpen(false);
@@ -456,6 +461,9 @@ export default function IncentiveAuditPage() {
   );
   const totalOwed = data?.summary?.total_topup_owed || 0;
   const remainingOwed = Math.max(0, totalOwed - (settledSummary.settled_amount || 0));
+  // Guard: between a month change and the reload there is one render where `data` still belongs to the previous month
+  const dataStale = !!data && (Number(data.year) !== year || Number(data.month) !== month);
+  const settleLocked = settling || loading || dataStale;
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -556,7 +564,7 @@ export default function IncentiveAuditPage() {
               <View style={[styles.summaryCard, { backgroundColor: '#D1FAE5', borderColor: '#A7F3D0' }]}>
                 <Text style={styles.summaryLabel}>Pieces uncredited</Text>
                 <Text style={[styles.summaryValue, { color: '#065F46' }]}>{data.summary.total_pieces_credited}</Text>
-                <Text style={styles.summaryHint}>× AED 1/pc slab rate</Text>
+                <Text style={styles.summaryHint}>× <DirhamSymbol size={10} />1/pc slab rate</Text>
               </View>
             </View>
 
@@ -565,10 +573,10 @@ export default function IncentiveAuditPage() {
                 <Ionicons name="pie-chart-outline" size={14} color="#6D28D9" />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.poolNoteText}>
-                    Pool {(100 - (data.direct_share_pct || 75)).toFixed(0)}%: <Text style={{ fontWeight: '800' }}>AED {(data.summary.total_pool_topup_owed || 0).toFixed(2)}</Text> — the retroactive <Text style={{ fontWeight: '700' }}>top-up</Text> portion of this pieces-fix correction, distributed to your configured pool recipients. This is only the back-pay correction — each recipient row below now shows their <Text style={{ fontWeight: '700' }}>FULL monthly pool share</Text> (Pool AED …), with this top-up <Text style={{ fontWeight: '700' }}>already included</Text> (don&apos;t pay it on top). Full shares also live on Admin Pool Distribution → Payout Sheet. Sellers who aren&apos;t recipients show <DirhamSymbol size={10} />0.
+                    Pool {(100 - (data.direct_share_pct || 75)).toFixed(0)}%: <Text style={{ fontWeight: '800' }}><DirhamSymbol size={12} /> {fmt2(data.summary.total_pool_topup_owed || 0)}</Text> — the retroactive <Text style={{ fontWeight: '700' }}>top-up</Text> portion of this pieces-fix correction, distributed to your configured pool recipients. This is only the back-pay correction — each recipient row below now shows their <Text style={{ fontWeight: '700' }}>FULL monthly pool share</Text> (Pool <DirhamSymbol size={10} /> …), with this top-up <Text style={{ fontWeight: '700' }}>already included</Text> (don&apos;t pay it on top). Full shares also live on Admin Pool Distribution → Payout Sheet. Sellers who aren&apos;t recipients show <DirhamSymbol size={10} />0.
                   </Text>
                   <Text style={styles.grandTotalText} testID="audit-grand-total">
-                    = Grand total this month (Direct top-up + Pool top-up): <Text style={{ fontWeight: '900' }}>AED {(totalOwed + (data.summary.total_pool_topup_owed || 0)).toFixed(2)}</Text>
+                    = Grand total this month (Direct top-up + Pool top-up): <Text style={{ fontWeight: '900' }}><DirhamSymbol size={12} /> {fmt2(totalOwed + (data.summary.total_pool_topup_owed || 0))}</Text>
                   </Text>
                 </View>
               </View>
@@ -589,10 +597,10 @@ export default function IncentiveAuditPage() {
             <View style={styles.settleBar} testID="audit-settle-bar">
               <View style={{ flex: 1 }}>
                 <Text style={styles.settleBarTitle}>
-                  <Ionicons name="cash-outline" size={13} color="#065F46" /> Settled: AED {settledSummary.settled_amount.toFixed(2)}
+                  <Ionicons name="cash-outline" size={13} color="#065F46" /> Settled: <DirhamSymbol size={12} color="#065F46" /> {fmt2(settledSummary.settled_amount)}
                   <Text style={styles.settleBarSub}>  ({settledSummary.settled_count} paid)</Text>
                 </Text>
-                <Text style={styles.settleBarSub}>Remaining owed: AED {remainingOwed.toFixed(2)}</Text>
+                <Text style={styles.settleBarSub}>Remaining owed: <DirhamSymbol size={10} color="#6B7280" /> {fmt2(remainingOwed)}</Text>
               </View>
               <TouchableOpacity onPress={() => setShowSettled(s => !s)} style={styles.settleGhostBtn} testID="audit-toggle-settled">
                 <Ionicons name={showSettled ? 'eye-off-outline' : 'eye-outline'} size={14} color={Colors.textPrimary} />
@@ -609,8 +617,8 @@ export default function IncentiveAuditPage() {
               {canSettle && (
                 <TouchableOpacity
                   onPress={() => confirmSettle(unsettledScoped, 'company')}
-                  disabled={settling || !unsettledScoped.length}
-                  style={[styles.settlePayBtn, (settling || !unsettledScoped.length) && { opacity: 0.4 }]}
+                  disabled={settleLocked || !unsettledScoped.length}
+                  style={[styles.settlePayBtn, (settleLocked || !unsettledScoped.length) && { opacity: 0.4 }]}
                   testID="audit-settle-all"
                 >
                   <Ionicons name="checkmark-done" size={14} color="#FFF" />
@@ -644,7 +652,7 @@ export default function IncentiveAuditPage() {
                   <Text style={styles.branchGroupTitle}>{g.branch} · {g.count} staff</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     {canSettle && g.unsettled.length > 0 && (
-                      <TouchableOpacity onPress={() => confirmSettle(g.unsettled, 'branch', g.branch)} disabled={settling} style={styles.branchPayBtn} testID={`audit-settle-branch-${g.branch}`}>
+                      <TouchableOpacity onPress={() => confirmSettle(g.unsettled, 'branch', g.branch)} disabled={settleLocked} style={styles.branchPayBtn} testID={`audit-settle-branch-${g.branch}`}>
                         <Ionicons name="checkmark" size={12} color="#065F46" />
                         <Text style={styles.branchPayText}>Mark PAID</Text>
                       </TouchableOpacity>
@@ -702,7 +710,7 @@ export default function IncentiveAuditPage() {
                           ) : null)}
                           {p.topup_owed > 0 ? (
                             canSettle ? (
-                              <TouchableOpacity onPress={() => confirmSettle([p], 'employee')} disabled={settling} style={styles.rowPayBtn} testID={`audit-settle-row-${idx}`}>
+                              <TouchableOpacity onPress={() => confirmSettle([p], 'employee')} disabled={settleLocked} style={styles.rowPayBtn} testID={`audit-settle-row-${idx}`}>
                                 <Text style={styles.rowPayText}>Mark paid</Text>
                               </TouchableOpacity>
                             ) : (
@@ -743,11 +751,11 @@ export default function IncentiveAuditPage() {
               <Text style={{ fontWeight: '800', color: '#1E40AF' }}>{notifiableCount}</Text>
               {' '}salesperson(s) with a total of{' '}
               <Text style={{ fontWeight: '800', color: '#92400E' }}>
-                AED {notifiableTopup.toFixed(2)}
+                <DirhamSymbol size={13} color="#92400E" /> {fmt2(notifiableTopup)}
               </Text>{' '}top-up owed for {MONTHS[month - 1]} {year}.
               {'\n\n'}
               Each person receives a private notification with their own
-              AED amount and a hint that payroll will top it up. People
+              amount and a hint that payroll will top it up. People
               already notified for this period will be skipped automatically.
             </Text>
             <View style={styles.modalActions}>
@@ -797,7 +805,7 @@ export default function IncentiveAuditPage() {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.histText}>
                       <Text style={{ fontWeight: '800' }}>{ev.action === 'settle' ? 'Marked PAID' : 'Undone'}</Text>
-                      {' '}· {ev.count} person(s) · AED {(ev.total_amount || 0).toFixed(2)}
+                      {' '}· {ev.count} person(s) · <DirhamSymbol size={11} /> {fmt2(ev.total_amount || 0)}
                       {ev.branch ? ` · ${ev.branch}` : ''}
                     </Text>
                     <Text style={styles.histMeta}>
@@ -837,28 +845,28 @@ export default function IncentiveAuditPage() {
                   <ScrollView style={{ maxHeight: 340 }}>
                     <View style={styles.bdRow}>
                       <Text style={styles.bdLabel}>Direct incentive (75% take-home)</Text>
-                      <Text style={styles.bdVal}>AED {direct.toFixed(2)}</Text>
+                      <Text style={styles.bdVal}><DirhamSymbol size={13} /> {fmt2(direct)}</Text>
                     </View>
                     {direct <= 0 ? (
                       <Text style={styles.bdNote}>Not eligible for a direct incentive — achieved {bd.achievement_pct}% (below the target threshold), so earns nothing from own sales.</Text>
                     ) : null}
                     <View style={styles.bdRow}>
                       <Text style={styles.bdLabel}>Pool share</Text>
-                      <Text style={styles.bdVal}>AED {pool.toFixed(2)}</Text>
+                      <Text style={styles.bdVal}><DirhamSymbol size={13} /> {fmt2(pool)}</Text>
                     </View>
                     {pool > 0 ? (
                       <Text style={styles.bdNote}>
-                        {rec ? `= ${rec.pct}% of the ${rec.branch || bd.branch} store pool (≈ AED ${(rec.pool_total || 0).toFixed(2)})` : 'from the store pool'}
-                        {(bd.pool_topup_owed || 0) > 0 ? ` · incl. AED ${Math.round(bd.pool_topup_owed)} pieces-fix back-pay (already counted)` : ''}
+                        {rec ? <>= {rec.pct}% of the {rec.branch || bd.branch} store pool (≈ <DirhamSymbol size={10} /> {fmt2(rec.pool_total || 0)})</> : 'from the store pool'}
+                        {(bd.pool_topup_owed || 0) > 0 ? <> · incl. <DirhamSymbol size={10} /> {Math.round(bd.pool_topup_owed).toLocaleString('en-US')} pieces-fix back-pay (already counted)</> : null}
                       </Text>
                     ) : (
                       <Text style={styles.bdNote}>Not a configured pool recipient this month.</Text>
                     )}
                     <View style={[styles.bdRow, styles.bdTotalRow]}>
                       <Text style={styles.bdTotalLabel}>Total payable</Text>
-                      <Text style={styles.bdTotalVal} testID="audit-breakdown-total">AED {total.toFixed(2)}</Text>
+                      <Text style={styles.bdTotalVal} testID="audit-breakdown-total"><DirhamSymbol size={15} /> {fmt2(total)}</Text>
                     </View>
-                    <Text style={styles.bdFoot}>Bills: {bd.total_bills} · pieces: {bd.total_pieces} · GP: AED {(bd.total_gp || 0).toFixed(0)}. The full company Payout Sheet lives in Admin → Pool Distribution.</Text>
+                    <Text style={styles.bdFoot}>Bills: {bd.total_bills} · pieces: {bd.total_pieces} · GP: <DirhamSymbol size={10} /> {Math.round(bd.total_gp || 0).toLocaleString('en-US')}. The full company Payout Sheet lives in Admin → Pool Distribution.</Text>
                   </ScrollView>
                   <View style={styles.modalActions}>
                     <TouchableOpacity style={[styles.modalBtn, styles.modalBtnGhost]} onPress={() => { const b = bd.branch; setBreakdownRow(null); setStorePayout(b || null); }} testID="audit-breakdown-store">
@@ -896,7 +904,7 @@ export default function IncentiveAuditPage() {
                 return (
                   <View key={st.branch} style={styles.poolStoreCard} testID={`audit-pool-store-${st.branch}`}>
                     <View style={styles.poolStoreHead}>
-                      <Text style={styles.poolStoreTitle} numberOfLines={1}>{st.branch} · pool AED {(st.pool_total || 0).toFixed(2)}</Text>
+                      <Text style={styles.poolStoreTitle} numberOfLines={1}>{st.branch} · pool <DirhamSymbol size={12} /> {fmt2(st.pool_total || 0)}</Text>
                       {canEditPool && !editing ? (
                         <TouchableOpacity onPress={() => startEditStore(st)} testID={`audit-pool-edit-${st.branch}`} style={styles.poolEditBtn}>
                           <Ionicons name="create-outline" size={13} color={Colors.primary} />
@@ -922,7 +930,7 @@ export default function IncentiveAuditPage() {
                         ) : (
                           <Text style={styles.poolRecipPct}>{r.pct}%</Text>
                         )}
-                        <Text style={styles.poolRecipAmt}>AED {(r.amount || 0).toFixed(2)}</Text>
+                        <Text style={styles.poolRecipAmt}><DirhamSymbol size={12} /> {fmt2(r.amount || 0)}</Text>
                       </View>
                     ))}
                     {editing ? (
@@ -958,12 +966,12 @@ export default function IncentiveAuditPage() {
               })}
               {poolRecips?.ho ? (
                 <View style={styles.poolStoreCard} testID="audit-pool-store-HO">
-                  <Text style={styles.poolStoreTitle}>Head Office pool · AED {(poolRecips.ho.pool_total || 0).toFixed(2)}</Text>
+                  <Text style={styles.poolStoreTitle}>Head Office pool · <DirhamSymbol size={12} /> {fmt2(poolRecips.ho.pool_total || 0)}</Text>
                   {(poolRecips.ho.recipients || []).map((r: any) => (
                     <View key={r.employee_id} style={styles.poolRecipRow}>
                       <Text style={styles.poolRecipName} numberOfLines={1}>{r.name}</Text>
                       <Text style={styles.poolRecipPct}>{r.pct}%</Text>
-                      <Text style={styles.poolRecipAmt}>AED {(r.amount || 0).toFixed(2)}</Text>
+                      <Text style={styles.poolRecipAmt}><DirhamSymbol size={12} /> {fmt2(r.amount || 0)}</Text>
                     </View>
                   ))}
                 </View>
@@ -1066,7 +1074,7 @@ export default function IncentiveAuditPage() {
                     <Text style={[styles.spCol, { fontWeight: '900' }]}>{tPool.toFixed(0)}</Text>
                     <Text style={[styles.spCol, styles.spTotalCol, { fontSize: 14 }]} testID="audit-store-payout-total">{(tDirect + tPool).toFixed(0)}</Text>
                   </View>
-                  <Text style={styles.bdFoot}>Direct = 75% take-home from own sales · Pool = share of the store pool. Amounts in AED.</Text>
+                  <Text style={styles.bdFoot}>Direct = 75% take-home from own sales · Pool = share of the store pool. Amounts in Dirhams.</Text>
                   <View style={styles.modalActions}>
                     <TouchableOpacity style={[styles.modalBtn, styles.modalBtnGhost]} onPress={() => setStorePayout(null)} testID="audit-store-payout-close">
                       <Text style={styles.modalBtnGhostText}>Close</Text>
@@ -1078,6 +1086,7 @@ export default function IncentiveAuditPage() {
           </View>
         </View>
       </Modal>
+      {sheet.element}
     </SafeAreaView>
   );
 }

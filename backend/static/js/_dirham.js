@@ -31,11 +31,38 @@
   function aedRaw(formattedStr) { return `${icon(true)}${formattedStr}`; }
   function dirhamIcon() { return icon(false); }
 
+  // Promise-based confirm that renders HTML (so `aed()` glyphs show) — window.confirm is text-only.
+  // confirmHTML('<b>Pay?</b> ' + aed(1234.5), { title, okLabel, cancelLabel }) -> Promise<boolean>
+  function confirmHTML(html, opts) {
+    opts = opts || {};
+    return new Promise(function (resolve) {
+      var wrap = document.createElement('div');
+      wrap.setAttribute('data-testid', 'confirm-modal');
+      wrap.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(17,24,39,.55);display:flex;align-items:center;justify-content:center;padding:20px';
+      wrap.innerHTML = '<div role="dialog" aria-modal="true" style="width:100%;max-width:440px;background:#fff;border-radius:14px;padding:22px;box-shadow:0 20px 50px rgba(0,0,0,.25);font-family:inherit">'
+        + (opts.title ? '<div data-testid="confirm-modal-title" style="font-size:17px;font-weight:800;color:#36121B;margin-bottom:10px">' + opts.title + '</div>' : '')
+        + '<div data-testid="confirm-modal-body" style="font-size:14px;color:#374151;line-height:1.5">' + html + '</div>'
+        + '<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px">'
+        + '<button type="button" data-testid="confirm-modal-cancel" style="padding:9px 16px;border:none;border-radius:8px;background:#F3F4F6;color:#111827;font-weight:600;font-size:13px;cursor:pointer;min-width:100px">' + (opts.cancelLabel || 'Cancel') + '</button>'
+        + '<button type="button" data-testid="confirm-modal-ok" style="padding:9px 16px;border:none;border-radius:8px;background:#92400E;color:#fff;font-weight:700;font-size:13px;cursor:pointer;min-width:100px">' + (opts.okLabel || 'OK') + '</button>'
+        + '</div></div>';
+      function done(v) { document.removeEventListener('keydown', onKey); wrap.remove(); resolve(v); }
+      function onKey(e) { if (e.key === 'Escape') done(false); else if (e.key === 'Enter') done(true); }
+      wrap.querySelector('[data-testid="confirm-modal-cancel"]').onclick = function () { done(false); };
+      wrap.querySelector('[data-testid="confirm-modal-ok"]').onclick = function () { done(true); };
+      wrap.addEventListener('click', function (e) { if (e.target === wrap) done(false); });
+      document.addEventListener('keydown', onKey);
+      document.body.appendChild(wrap);
+      wrap.querySelector('[data-testid="confirm-modal-ok"]').focus();
+    });
+  }
+
   // Expose globally
   window.aed = aed;
   window.aedHTML = aedHTML;
   window.aedTxt = aedTxt;
   window.aedRaw = aedRaw;
   window.dirhamIcon = dirhamIcon;
+  window.confirmHTML = confirmHTML;
   window.DIRHAM_ICON_URL = ICON_URL;
 })();

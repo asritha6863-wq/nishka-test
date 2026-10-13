@@ -8,6 +8,7 @@ that review happens before payout:
   • pre-payout reminder — from `reminder_day` of each month at `hour_uae`,
     once a day while last month still has open capped bills.
 """
+import asyncio
 import logging
 import uuid
 from typing import Optional
@@ -67,8 +68,9 @@ async def _recipients(branches: set, cfg: dict) -> list:
     if cfg.get("notify_hr", True):
         for p in await _contacts({"role": "hr"}):
             add(p, None)
-    for p in await _contacts({"role": {"$in": _DIRECTOR_ROLES}}):
-        allowed = await get_user_allowed_branches(db, p["employee_id"])
+    directors = await _contacts({"role": {"$in": _DIRECTOR_ROLES}})
+    scopes = await asyncio.gather(*[get_user_allowed_branches(db, p["employee_id"]) for p in directors])
+    for p, allowed in zip(directors, scopes):
         covered = want if allowed is None else ({normalize_branch(b) or b for b in allowed} & want)
         if covered:
             add(p, covered)
@@ -284,11 +286,16 @@ async def alert_settings(request: Request):
     cfg = await get_settings()
     now_uae = _now() + UAE
     py, pm = _prev_month(now_uae)
-    people = await _recipients(set(await db.sales_invoices.distinct("branch", {"date": {"$gte": month_range(py, pm)[0]}})), cfg)
-    last = await db[LOG].find_one({}, {"_id": 0, "kind": 1, "label": 1, "at": 1, "by": 1, "bills": 1, "recipients": 1}, sort=[("at", -1)])
+    branches = set(await db.sales_invoices.distinct("branch", {"date": {"$gte": month_range(py, pm)[0]}}))
+    people, last, open_prev, open_cur = await asyncio.gather(
+        _recipients(branches, cfg),
+        db[LOG].find_one({}, {"_id": 0, "kind": 1, "label": 1, "at": 1, "by": 1, "bills": 1, "recipients": 1}, sort=[("at", -1)]),
+        _open_summary(py, pm),
+        _open_summary(now_uae.year, now_uae.month),
+    )
     return {"settings": cfg, "recipients": [{"employee_id": p["employee_id"], "name": p["name"], "role": p.get("role"), "has_mobile": bool(p.get("mobile")), "has_email": bool(p.get("email")),
                                             "branches": sorted(p["branches"]) if p["branches"] is not None else "all"} for p in people],
-            "open_previous_month": await _open_summary(py, pm), "open_current_month": await _open_summary(now_uae.year, now_uae.month),
+            "open_previous_month": open_prev, "open_current_month": open_cur,
             "last_alert": last, "cap_pct": round(get_gp_plausible_ratio() * 100, 1)}
 
 

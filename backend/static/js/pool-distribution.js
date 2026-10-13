@@ -390,7 +390,7 @@ async function poolRecipientSearch(immediate) {
   if (!input || !results) return;
   const raw = (input.value || '').trim();
   const q = raw.toLowerCase();
-  const aed = v => 'AED ' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const aed = v => window.aedHTML(Number(v || 0));
 
   const run = async () => {
     if (q.length < 2) { results.innerHTML = '<p style="color:#999;font-size:12px">Type at least 2 characters…</p>'; return; }
@@ -563,7 +563,7 @@ async function previewPayoutSheet() {
     const d = await res.json();
     status.textContent = '';
     const t = d.totals;
-    const aed = v => 'AED ' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const aed = v => window.aedHTML(Number(v || 0));
 
     // Settlement ("Mark as PAID") status for this month (kind=payout).
     let settledMap = {}, canSettle = false, settledSummary = { settled_count: 0, settled_amount: 0 };
@@ -587,7 +587,7 @@ async function previewPayoutSheet() {
     if (outstanding.length) {
       h += '<div data-testid="payout-outstanding-banner" style="border:1px solid #FCA5A5;background:#FEF2F2;border-radius:8px;padding:10px 14px;margin-bottom:12px;display:flex;align-items:center;gap:10px">'
         + '<span style="font-size:18px">⛔</span>'
-        + '<div style="flex:1"><div style="font-size:13px;font-weight:800;color:#991B1B">' + outstanding.length + ' store(s) not yet marked PAID for ' + _mn + ' — AED ' + Number(outAmt).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) + ' outstanding</div>'
+        + '<div style="flex:1"><div style="font-size:13px;font-weight:800;color:#991B1B">' + outstanding.length + ' store(s) not yet marked PAID for ' + _mn + ' — ' + aed(outAmt) + ' outstanding</div>'
         + '<div style="font-size:11px;color:#B91C1C;margin-top:2px">' + outstanding.map(s => s.branch).join(', ') + '</div></div>'
         + '<button class="btn btn-outline btn-sm" data-testid="payout-outstanding-reconcile-btn" onclick="payoutReconcilePayments()">Review</button>'
         + '</div>';
@@ -826,18 +826,25 @@ async function _payoutSettleEntries(entries, scope, branch) {
   }
 }
 
+// pt.359 — confirm with the Dirham glyph + thousands separator (confirmHTML from _dirham.js)
+function _payoutConfirm(lead, amount, tail, chk) {
+  var note = chk ? '<div style="margin-top:12px;padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.5;background:' + (chk.ok ? '#ECFDF5;color:#065F46' : '#FFFBEB;color:#78350F') + '">' + chk.text + '</div>' : '';
+  var html = '<div>' + lead + '</div><div data-testid="confirm-modal-amount" style="font-size:24px;font-weight:800;color:#36121B;margin:10px 0">' + aed(amount) + '</div>' + (tail ? '<div>' + tail + '</div>' : '') + note;
+  return confirmHTML(html, { title: 'Mark PAID?', okLabel: chk && !chk.ok ? 'Mark PAID anyway' : 'Mark PAID' });
+}
+
 async function payoutSettleStore(branch) {
   const s = (_payoutCtx.stores || []).find(x => x.branch === branch);
   if (!s) return;
   const chk = await _payoutPreCheck('payout-settle-store');
-  if (!confirm('Confirm you have PAID ' + branch + ' — AED ' + Number(s.amount || 0).toFixed(2) + ' for this month?\n\n' + chk.text + (chk.ok ? '' : '\n\nMark PAID anyway?'))) return;
+  if (!await _payoutConfirm('Confirm you have PAID <b>' + branch + '</b> for this month:', s.amount, '', chk)) return;
   _payoutSettleEntries([{ settle_key: 'branch:' + branch, name: branch + ' store payout', branch: branch, amount: s.amount }], 'branch', branch);
 }
 
-function payoutSettleEmployee(empId) {
+async function payoutSettleEmployee(empId) {
   const e = (_payoutCtx.employees || []).find(x => String(x.employee_id) === String(empId));
   if (!e) return;
-  if (!confirm('Confirm you have PAID ' + e.name + ' (' + empId + ') — AED ' + Number(e.direct || 0).toFixed(2) + ' direct incentive for this month?')) return;
+  if (!await _payoutConfirm('Confirm you have PAID <b>' + e.name + '</b> (' + empId + ') direct incentive for this month:', e.direct, '', null)) return;
   _payoutSettleEntries([{ settle_key: 'emp:' + empId, name: e.name + ' (direct payout)', branch: e.branch || null, amount: e.direct }], 'employee', e.branch || null);
 }
 
@@ -846,7 +853,7 @@ async function payoutSettleMonth() {
   if (!stores.length) return;
   const total = stores.reduce((a, s) => a + (s.amount || 0), 0);
   const chk = await _payoutPreCheck('payout-settle-month');
-  if (!confirm('Mark the WHOLE month PAID across ' + stores.length + ' store(s) — AED ' + total.toFixed(2) + '?\n\n' + chk.text + (chk.ok ? '' : '\n\nMark PAID anyway?'))) return;
+  if (!await _payoutConfirm('Mark the <b>WHOLE month</b> PAID across ' + stores.length + ' store(s):', total, '', chk)) return;
   const entries = stores.map(s => ({ settle_key: 'branch:' + s.branch, name: s.branch + ' store payout', branch: s.branch, amount: s.amount }));
   _payoutSettleEntries(entries, 'company', null);
 }
@@ -899,7 +906,7 @@ async function payoutReconcilePayments() {
   const box = document.getElementById('payout-reconcile');
   if (!box) return;
   box.innerHTML = '<div style="font-size:12px;color:#666">Reconciling payments…</div>';
-  const aed = v => 'AED ' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const aed = v => window.aedHTML(Number(v || 0));
   try {
     const res = await fetch(API + '/incentive-pool/settlement-reconciliation?year=' + y + '&month=' + m
       + '&employee_id=' + encodeURIComponent(currentUser.employee_id));
@@ -1109,7 +1116,7 @@ async function payoutEmployeeHistory(empId) {
   if (!box) return;
   box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   box.innerHTML = '<div style="font-size:12px;color:#666">Loading payment history…</div>';
-  const aed = v => 'AED ' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const aed = v => window.aedHTML(Number(v || 0));
   try {
     const res = await fetch(API + '/incentive-settlements/employee-history?employee_id=' + encodeURIComponent(empId)
       + '&requester_id=' + encodeURIComponent(currentUser.employee_id));
