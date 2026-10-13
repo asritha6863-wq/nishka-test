@@ -102,7 +102,14 @@ async def _candidates():
 
 @router.get("/config")
 async def get_pool_config(employee_id: str = Query(...)):
-    await _verify(employee_id)
+    # pt.361 — Finance ledger viewers (107 / finance_ids) may open the page read-only to reach the Payout Sheet + adjustments
+    from helpers.incentive_ledger import can_view_ledger
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "is_admin": 1})
+    if not u:
+        raise HTTPException(404, "User not found")
+    can_edit = u.get("role") in ALLOWED_ROLES or bool(u.get("is_admin"))
+    if not can_edit and not await can_view_ledger(employee_id):
+        raise HTTPException(403, "Access denied. SuperAdmin or HR role required.")
 
     setting = await db.incentive_settings.find_one({"is_active": True}) or {}
     split = {
@@ -115,6 +122,7 @@ async def get_pool_config(employee_id: str = Query(...)):
     store_candidates, ho_candidates = await _candidates()
 
     return {
+        "can_edit": can_edit,
         "split": split,
         "store_recipients": dist.get("store_recipients", {}),   # {branch: [{employee_id, pct}]}
         "ho_recipients": dist.get("ho_recipients", []),         # [{employee_id, pct}]
@@ -755,14 +763,19 @@ def _build_payout_excel(data: dict) -> bytes:
     cols = ["#", "Emp ID", "Name", "Branch", "Sales (AED)", "GP (AED)", "Ach %",
             f"Gross Incentive", f"Direct ({sp['split_direct_pct']:.0f}%)",
             f"Store Pool ({sp['split_store_pool_pct']:.0f}%)", f"HO Pool ({sp['split_ho_pool_pct']:.0f}%)"]
+    has_adj = "adjustment" in (data.get("totals") or {})   # pt.361 — applied prior-month adjustments
+    if has_adj:
+        cols += ["Adjustment (prior months)", "Net Direct"]
     ws.append(cols)
     _style_header(ws, len(cols))
     for i, e in enumerate(data["employees"], start=1):
         ws.append([i, e["employee_id"] or "-", e["name"], e["branch"],
                    e["total_sales"], e["total_gp"], e["achievement_pct"],
-                   e["gross"], e["direct"], e["store_pool"], e["ho_pool"]])
+                   e["gross"], e["direct"], e["store_pool"], e["ho_pool"]]
+                  + ([e.get("adjustment", 0), e.get("net_direct", e["direct"])] if has_adj else []))
     t = data["totals"]
-    ws.append(["", "", "TOTAL", "", "", "", "", t["gross"], t["direct"], t["store_pool"], t["ho_pool"]])
+    ws.append(["", "", "TOTAL", "", "", "", "", t["gross"], t["direct"], t["store_pool"], t["ho_pool"]]
+              + ([t.get("adjustment", 0), round(t["direct"] + t.get("adjustment", 0), 2)] if has_adj else []))
     last = ws.max_row
     for col in range(1, len(cols) + 1):
         ws.cell(row=last, column=col).font = bold
@@ -771,7 +784,7 @@ def _build_payout_excel(data: dict) -> bytes:
             cell = ws.cell(row=r, column=c)
             if c != 7:  # Ach % column stays plain
                 cell.number_format = money
-    widths = [5, 9, 28, 16, 15, 14, 8, 16, 16, 16, 16]
+    widths = [5, 9, 28, 16, 15, 14, 8, 16, 16, 16, 16] + ([22, 16] if has_adj else [])
     for idx, w in enumerate(widths, start=1):
         ws.column_dimensions[chr(64 + idx)].width = w
     ws.freeze_panes = "A2"
@@ -1032,6 +1045,32 @@ def _build_payout_pdf(data: dict) -> bytes:
     return buf.getvalue()
 
 
+def _apply_adjustments_to_payout(data: dict, adj: dict) -> None:
+    """pt.361 — fold an APPLIED prior-month adjustment into the payout rows (data is a fresh copy, never the cache)."""
+    by_emp = {str(r["employee_id"]): round(float(r["amount"] or 0), 2) for r in adj.get("rows") or []}
+    store_adj: Dict[str, float] = {}
+    for e in data.get("employees") or []:
+        a = by_emp.get(str(e.get("employee_id") or ""), 0.0)
+        e["adjustment"] = a
+        e["net_direct"] = round(float(e.get("direct") or 0) + a, 2)
+        if a:
+            store_adj[e.get("branch") or ""] = round(store_adj.get(e.get("branch") or "", 0.0) + a, 2)
+    seen_emp = {str(e.get("employee_id") or "") for e in data.get("employees") or []}
+    # people with an adjustment but no sales this month (leavers etc.) still need a line
+    extra = [r for r in adj.get("rows") or [] if str(r["employee_id"]) not in seen_emp]
+    for r in extra:
+        (data.setdefault("employees", [])).append({"employee_id": r["employee_id"], "name": r.get("name"), "branch": r.get("branch") or "", "total_sales": 0, "total_gp": 0,
+                                                   "gross_wt": 0, "achievement_pct": 0, "eligible": False, "gross": 0, "direct": 0, "store_pool": 0, "ho_pool": 0,
+                                                   "adjustment": round(float(r["amount"] or 0), 2), "net_direct": round(float(r["amount"] or 0), 2)})
+        store_adj[r.get("branch") or ""] = round(store_adj.get(r.get("branch") or "", 0.0) + float(r["amount"] or 0), 2)
+    for st in data.get("stores") or []:
+        st["adjustment"] = store_adj.pop(st["branch"], 0.0)
+    for br, a in store_adj.items():
+        if a:
+            (data.setdefault("stores", [])).append({"branch": br, "employees_count": 0, "total_sales": 0, "total_gp": 0, "gross": 0, "direct": 0, "store_pool": 0, "ho_pool": 0, "recipients": [], "adjustment": a})
+    data.setdefault("totals", {})["adjustment"] = round(float(adj.get("total") or 0), 2)
+
+
 @router.get("/payout-sheet")
 async def payout_sheet(
     year: int = Query(...),
@@ -1050,6 +1089,17 @@ async def payout_sheet(
     data = await _build_payout_data(year, month)
     from helpers.incentive_books import closed_info
     data["books_closed"] = await closed_info(year, month)
+    # pt.361 — prior-month adjustments (Finance / HR / 007 / SuperAdmin). Applied ones change the payable for everyone.
+    from helpers.incentive_ledger import can_view_ledger, applied_doc
+    adj = await applied_doc(year, month)
+    if adj:
+        _apply_adjustments_to_payout(data, adj)
+        data["prior_adjustments"] = {**adj, "applied": True}
+    elif await can_view_ledger(employee_id):
+        from helpers.incentive_ledger import prior_adjustments
+        data["prior_adjustments"] = await prior_adjustments(year, month)
+    else:
+        data["prior_adjustments"] = None
 
     fmt = (format or "json").lower()
     if fmt == "excel":
@@ -1208,22 +1258,34 @@ def _scope_reconciliation(data: dict, allowed: set) -> dict:
 
 
 @router.get("/books-closed")
-async def books_closed_get():
-    """pt.360 — the "books closed through" cutoff (any signed-in user; employees use it for the Final — paid tag)."""
+async def books_closed_get(employee_id: Optional[str] = Query(None)):
+    """pt.360 — the "books closed through" cutoff (any signed-in user; employees use it for the Final — paid tag).
+    `can_edit` tells the portal whether this viewer may close / reopen (Finance 107 · HR · 007 · SuperAdmin · execs)."""
     from helpers import incentive_books as ib
     ct = await ib.get_closed_through()
-    return {"closed_through": ct, "label": ib.label(ct["year"], ct["month"]) if ct else None}
+    return {"closed_through": ct, "label": ib.label(ct["year"], ct["month"]) if ct else None,
+            "can_edit": await _can_close_books(employee_id) if employee_id else False}
+
+
+async def _can_close_books(employee_id: str) -> bool:
+    from helpers.incentive_ledger import can_view_ledger
+    u = await db.users.find_one({"employee_id": str(employee_id)}, {"_id": 0, "role": 1, "is_admin": 1})
+    if not u:
+        return False
+    if (u.get("role") or "").lower() in {"superadmin", "hr", "coo", "md", "chairman"} or u.get("is_admin"):
+        return True
+    return await can_view_ledger(employee_id)
 
 
 @router.put("/books-closed")
 async def books_closed_put(body: Dict[str, Any] = Body(...)):
-    """Set / clear the cutoff. Finance-level roles only (HR, COO, MD, Chairman, SuperAdmin, portal admins)."""
+    """Set / clear the cutoff. Finance-level roles only (HR, COO, MD, Chairman, SuperAdmin, portal admins, Finance 107)."""
     from helpers import incentive_books as ib
     eid = str(body.get("employee_id") or "").strip()
     u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_admin": 1})
     if not u:
         raise HTTPException(404, "User not found")
-    if (u.get("role") or "").lower() not in {"superadmin", "hr", "coo", "md", "chairman"} and not u.get("is_admin"):
+    if not await _can_close_books(eid):
         raise HTTPException(403, "Only Finance / HR / executives can close or reopen incentive books.")
     year, month = body.get("year"), body.get("month")
     if year and month:
@@ -1236,6 +1298,42 @@ async def books_closed_put(body: Dict[str, Any] = Body(...)):
     doc = await ib.set_closed_through(year, month, u, body.get("note") or "")
     clear_payout_cache()
     return {"closed_through": doc, "label": ib.label(doc["year"], doc["month"]) if doc else None}
+
+
+@router.get("/prior-adjustments")
+async def prior_adjustments_get(year: int = Query(...), month: int = Query(..., ge=1, le=12), employee_id: str = Query(...), refresh: bool = Query(False)):
+    """pt.361 — net difference of closed months not yet applied, for the Payout Sheet of (year, month). Finance-level viewers only."""
+    from helpers.incentive_ledger import can_view_ledger, prior_adjustments
+    if not await can_view_ledger(employee_id):
+        raise HTTPException(403, "Only Finance / HR / 007 / SuperAdmin can see prior-month adjustments.")
+    return {"year": year, "month": month, "prior_adjustments": await prior_adjustments(year, month, force=refresh)}
+
+
+@router.post("/prior-adjustments/apply")
+async def prior_adjustments_apply(body: Dict[str, Any] = Body(...)):
+    from helpers.incentive_ledger import can_view_ledger, apply_adjustments
+    eid = str(body.get("employee_id") or "")
+    if not await can_view_ledger(eid):
+        raise HTTPException(403, "Only Finance / HR / 007 / SuperAdmin can apply prior-month adjustments.")
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1}) or {"employee_id": eid}
+    try:
+        doc = await apply_adjustments(int(body.get("year")), int(body.get("month")), u)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "prior_adjustments": doc}
+
+
+@router.post("/prior-adjustments/undo")
+async def prior_adjustments_undo(body: Dict[str, Any] = Body(...)):
+    from helpers.incentive_ledger import can_view_ledger, undo_adjustments
+    eid = str(body.get("employee_id") or "")
+    if not await can_view_ledger(eid):
+        raise HTTPException(403, "Only Finance / HR / 007 / SuperAdmin can undo prior-month adjustments.")
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1}) or {"employee_id": eid}
+    try:
+        return await undo_adjustments(int(body.get("year")), int(body.get("month")), u)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @router.get("/reconciliation")

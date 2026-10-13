@@ -25,7 +25,7 @@ let UPC_MODULES = [
   {key:'roles_permissions',label:'Roles & Permissions',rbac:'roles_permissions',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'shield-alt',route:'portal: Permission Center'},
 ];
 
-const UPC_ACT_LABELS = {view:'View',add:'Create',update:'Edit',delete:'Delete',approve:'Approve',publish:'Publish',export:'Export',assign:'Assign',view_all:'View All (all stores)'};
+const UPC_ACT_LABELS = {view:'View',add:'Create',update:'Edit',delete:'Delete',approve:'Approve',publish:'Publish',export:'Export',assign:'Assign',view_all:'View All (all stores)',set_targets:'Set targets'};
 const UPC_ROLES = ['chairman','md','coo','director','hod','manager','hr','employee'];
 const UPC_ROLE_COLORS = {chairman:'#7C3AED',md:'#2563EB',coo:'#0891B2',director:'#059669',hod:'#D97706',manager:'#DC2626',hr:'#C04365',employee:'#6B7280'};
 
@@ -317,7 +317,7 @@ function _renderRoleMatrix() {
 }
 
 function _actionIcon(action) {
-  const map = {view:'eye',add:'plus',update:'edit',delete:'trash-alt',approve:'check-circle',publish:'paper-plane',export:'file-export',assign:'user-plus',view_all:'globe'};
+  const map = {view:'eye',add:'plus',update:'edit',delete:'trash-alt',approve:'check-circle',publish:'paper-plane',export:'file-export',assign:'user-plus',view_all:'globe',set_targets:'bullseye'};
   return map[action] || 'circle';
 }
 

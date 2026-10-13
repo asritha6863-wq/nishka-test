@@ -408,10 +408,26 @@ _ST_SETTINGS_ADMIN_ROLES = {"superadmin", "coo", "chairman", "md", "hr"}
 
 
 async def _is_goal_admin(employee_id: Optional[str]) -> bool:
+    """pt.361 — who may set turn goals / targets: SuperAdmin, plus anyone granted the Stock Turn "set_targets" action in the
+    Permission Center (per user or per role). Role alone (COO / MD / Chairman / HR) no longer qualifies."""
     if not employee_id:
         return False
+    from helpers.permissions import DEFAULT_RBAC_PERMISSIONS, is_full_access
     u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
-    return bool(u and (u.get("role") or "").lower() in _ST_SETTINGS_ADMIN_ROLES)
+    if not u:
+        return False
+    role = (u.get("role") or "employee").lower()
+    if is_full_access(employee_id, role):
+        return True
+    ov = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0, "permissions": 1})
+    perms = ((ov or {}).get("permissions") or {}).get("stock_turn")
+    if perms is not None:
+        return "set_targets" in perms
+    merged = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
+    saved = await db.rbac_permissions.find_one({"role": role}, {"_id": 0, "permissions": 1})
+    if saved and "permissions" in saved:
+        merged.update(saved["permissions"])
+    return "set_targets" in (merged.get("stock_turn") or [])
 
 
 # ---------------------------------------------------------------------------
@@ -1364,8 +1380,7 @@ async def update_stock_turn_settings(
     save_id: Optional[str] = Query(None, description="pt.349 — groups this PUT with the targets PUT of the same save in the history"),
 ):
     from datetime import datetime, timezone
-    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
-    if not u or (u.get("role") or "").lower() not in _ST_SETTINGS_ADMIN_ROLES:
+    if not await _is_goal_admin(employee_id):
         raise HTTPException(status_code=403, detail="Only admins can change turn goals.")
     before_doc = await db.app_settings.find_one({"_id": _ST_SETTINGS_KEY}) or {}   # pt.349
     upd: Dict = {}
@@ -1440,8 +1455,7 @@ async def update_stock_turn_targets(employee_id: str = Query(...), payload: dict
     A 0/blank target clears that store+category (falls back to global colours)."""
     global _CUSTOM_PTYPES
     from datetime import datetime, timezone
-    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1})
-    if not u or (u.get("role") or "").lower() not in _ST_SETTINGS_ADMIN_ROLES:
+    if not await _is_goal_admin(employee_id):
         raise HTTPException(status_code=403, detail="Only admins can change turn targets.")
     before_doc = await db.app_settings.find_one({"_id": _ST_SETTINGS_KEY}) or {}   # pt.349
     save_id = str(payload.get("save_id") or "").strip()[:64] or None

@@ -432,6 +432,7 @@ async def incentive_audit(
     branch: str | None = Query(None),
     min_topup_aed: float = Query(0.0, ge=0),
     employee_id: Optional[str] = Query(None, description="Viewer — scopes the audit to their branch(es); HQ roles see all"),
+    ledger: bool = Query(False, description="pt.361 — for a closed month, return the Finance ledger (Paid / Recalculated / Difference) when the viewer may see it"),
 ):
     """Per-salesperson incentive recompute with the corrected pieces math.
 
@@ -799,8 +800,14 @@ async def incentive_audit(
 
     # Keep rows with a direct top-up at/above the threshold OR a pool share.
     # pt.360 — books closed through <month>: everything up to that month is fully paid → owed columns read nil.
+    # pt.361 — Finance / HR / 007 / SuperAdmin may still see the closed-month ledger (Paid · Recalculated · Difference).
     from helpers.incentive_books import closed_info
+    from helpers.incentive_ledger import can_view_ledger, ledger_rows, ledger_totals, settled_topups
     books_closed = await closed_info(year, month)
+    ledger_out = None
+    if books_closed and ledger and (employee_id is None or await can_view_ledger(employee_id)):
+        _rows = ledger_rows(raw_rows, await settled_topups(year, month))
+        ledger_out = {"rows": _rows, "totals": ledger_totals(_rows)}
     salespeople: list[dict] = []
     total_topup = 0.0
     total_pool_topup = 0.0
@@ -822,6 +829,9 @@ async def incentive_audit(
         "pool_pct": pool_pct,
         "direct_share_pct": round(direct_pct * 100, 2),
         "books_closed": books_closed,
+        "ledger": bool(ledger_out),
+        "ledger_rows": ledger_out["rows"] if ledger_out else [],
+        "ledger_totals": ledger_out["totals"] if ledger_out else None,
         "salespeople": salespeople,
         "summary": {
             "salespeople_count": len(salespeople),

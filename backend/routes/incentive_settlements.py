@@ -434,3 +434,59 @@ async def settlement_history(
     async for e in db[EVENTS_COL].find(q, {"_id": 0}).sort("at", -1).limit(limit):
         events.append(e)
     return {"kind": k, "year": year, "month": month, "events": events}
+
+
+@router.get("/history.xlsx")
+async def settlement_history_excel(kind: str = Query(...), year: int = Query(...), month: int = Query(..., ge=1, le=12), limit: int = Query(500, ge=1, le=2000)):
+    """pt.361 — the settlement history as Excel (same columns as the portal list: When · Action · Scope · Count · Branch · Amount · By · ID · Note)."""
+    import asyncio
+    k = _kind(kind)
+    events = await db[EVENTS_COL].find({"kind": k, "year": year, "month": month}, {"_id": 0}).sort("at", -1).to_list(limit)
+    label = datetime(year, month, 1).strftime("%B %Y")
+
+    def _build() -> bytes:
+        from io import BytesIO
+        from zoneinfo import ZoneInfo
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill, Alignment
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Settlement history"
+        ws.append([f"Settlement history — {'Payout Sheet' if k == 'payout' else 'Incentive Audit top-ups'} — {label}"])
+        ws.cell(row=1, column=1).font = Font(bold=True, size=13, color="C04365")
+        ws.append([])
+        cols = ["When (UAE)", "Action", "Scope", "Count", "Branch", "Amount (AED)", "By", "By ID", "Note"]
+        ws.append(cols)
+        for c in range(1, len(cols) + 1):
+            cell = ws.cell(row=3, column=c)
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="C04365")
+            cell.alignment = Alignment(horizontal="center")
+        scope_lbl = {"company": "Whole month", "branch": "Store", "employee": "Individual", "manual": "Manual"}
+        uae = ZoneInfo("Asia/Dubai")
+        for e in events:
+            when = ""
+            if e.get("at"):
+                try:
+                    when = datetime.fromisoformat(e["at"]).astimezone(uae).strftime("%d/%m/%Y %H:%M")
+                except ValueError:
+                    when = e["at"]
+            ws.append([when, "PAID" if e.get("action") == "settle" else "Undone", scope_lbl.get(e.get("scope"), e.get("scope") or ""), e.get("count") or 0,
+                       e.get("branch") or "", round(float(e.get("total_amount") or 0), 2), e.get("actor_name") or "", e.get("actor") or "", e.get("note") or ""])
+            ws.cell(row=ws.max_row, column=6).number_format = '#,##0.00'
+        ws.append([])
+        ws.append(["", "TOTAL PAID", "", "", "", round(sum(float(e.get("total_amount") or 0) for e in events if e.get("action") == "settle"), 2)])
+        ws.cell(row=ws.max_row, column=2).font = Font(bold=True)
+        ws.cell(row=ws.max_row, column=6).font = Font(bold=True)
+        ws.cell(row=ws.max_row, column=6).number_format = '#,##0.00'
+        for idx, w in enumerate([18, 10, 14, 7, 16, 14, 28, 8, 40], start=1):
+            ws.column_dimensions[chr(64 + idx)].width = w
+        ws.freeze_panes = "A4"
+        buf = BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+
+    content = await asyncio.to_thread(_build)
+    fname = f"settlement_history_{k}_{year}-{month:02d}.xlsx"
+    return Response(content=content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})

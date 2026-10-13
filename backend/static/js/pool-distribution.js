@@ -181,7 +181,9 @@ function _renderPoolUI(c) {
   // ---- Save bar ----
   html += '<div class="card" style="display:flex;justify-content:space-between;align-items:center">';
   html += '<div id="pool-save-result" class="result"></div>';
-  html += '<button class="btn btn-success" onclick="savePoolConfig()" data-testid="pool-save-btn">Save Pool Distribution</button>';
+  html += _poolCfg.can_edit === false
+    ? '<p data-testid="pool-readonly-note" style="font-size:12px;color:#92400E;margin:0">Read-only — split and recipients are changed by HR / SuperAdmin. You can use the Payout Sheet, ledger and adjustments above.</p>'
+    : '<button class="btn btn-success" onclick="savePoolConfig()" data-testid="pool-save-btn">Save Pool Distribution</button>';
   html += '</div>';
 
   c.innerHTML = html;
@@ -193,7 +195,9 @@ function _renderPoolUI(c) {
 
 // ── pt.360 — Books closed through <month> ───────────────────────────────────
 var _booksClosed = null;
+var _booksCanEditFlag = null;
 function _booksCanEdit() {
+  if (_booksCanEditFlag !== null) return _booksCanEditFlag;
   const r = String((currentUser && currentUser.role) || '').toLowerCase();
   return !!(currentUser && (currentUser.is_admin || ['superadmin', 'hr', 'coo', 'md', 'chairman'].includes(r)));
 }
@@ -201,10 +205,11 @@ async function _payoutBooksRender() {
   const box = document.getElementById('payout-books');
   if (!box) return;
   try {
-    const r = await fetch(API + '/incentive-pool/books-closed');
+    const r = await fetch(API + '/incentive-pool/books-closed?employee_id=' + encodeURIComponent(currentUser.employee_id));
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
     _booksClosed = d.closed_through || null;
+    _booksCanEditFlag = !!d.can_edit;
   } catch (e) { box.innerHTML = '<span style="color:#C62828">Books status: ' + e.message + '</span>'; return; }
   const MN = ['', 'January','February','March','April','May','June','July','August','September','October','November','December'];
   const ct = _booksClosed;
@@ -682,8 +687,17 @@ async function previewPayoutSheet() {
       + '<button class="btn btn-outline btn-sm" data-testid="payout-history-btn" onclick="payoutHistory()">History</button>'
       + '<button class="btn btn-outline btn-sm" data-testid="payout-export-settlements-btn" onclick="exportSettlements()">⬇ Export settlements</button>'
       + (canSettle ? '<button class="btn btn-success btn-sm" data-testid="payout-settle-month" onclick="payoutSettleMonth()">Mark month PAID</button>' : '')
+      + (!closed && _booksCanEdit() && (Number(y) * 100 + Number(m)) < (new Date().getFullYear() * 100 + new Date().getMonth() + 1)
+          ? '<button class="btn btn-outline btn-sm" data-testid="payout-close-month" style="border-color:#065F46;color:#065F46" onclick="payoutCloseMonth()" title="Books closed through ' + _mn + ' ' + y + ' — audit top-ups read nil, employees see Final — paid">🔒 Close this month</button>' : '')
       + '</div>';
     h += '<div id="payout-reconcile" style="margin-bottom:12px"></div>';
+    h += _payoutAdjHtml(d.prior_adjustments, y, m);
+    const adj = d.prior_adjustments && d.prior_adjustments.applied ? d.prior_adjustments : null;
+    if (adj) {
+      _payoutCtx.stores = d.stores.map(s => ({ branch: s.branch, amount: (s.direct || 0) + (s.store_pool || 0) + (s.adjustment || 0) }));
+      _payoutCtx.employees = (d.employees || []).map(e => ({ employee_id: e.employee_id, name: e.name, branch: e.branch, direct: (e.direct || 0) + (e.adjustment || 0) }));
+    }
+    const _adjCell = v => '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;font-weight:700;color:' + (v > 0 ? '#B45309' : v < 0 ? '#DC2626' : '#999') + '">' + (v ? (v > 0 ? '+' : '−') + aed(Math.abs(v)) : '—') + '</td>';
 
     // Store pool table (+ settlement column)
     h += '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:12px">';
@@ -692,6 +706,7 @@ async function previewPayoutSheet() {
        + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">GP</th>'
        + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Incentive (75%)</th>'
        + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Store Pool</th>'
+       + (adj ? '<th style="padding:6px 8px;text-align:right;border:1px solid #eee" title="Applied prior-month adjustment">Adj. (prior)</th><th style="padding:6px 8px;text-align:right;border:1px solid #eee">Net payable</th>' : '')
        + '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Recipients</th>'
        + '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Payment</th></tr>';
     d.stores.forEach(s => {
@@ -715,6 +730,7 @@ async function previewPayoutSheet() {
          + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + aed(s.total_gp) + '</td>'
          + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#16A34A;font-weight:700">' + aed(s.direct) + '</td>'
          + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#2d6a4f;font-weight:600">' + aed(s.store_pool) + '</td>'
+         + (adj ? _adjCell(s.adjustment || 0) + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;font-weight:800">' + aed((s.direct || 0) + (s.store_pool || 0) + (s.adjustment || 0)) + '</td>' : '')
          + '<td style="padding:6px 8px;border:1px solid #eee;text-align:center">'
          + (warn ? '<span style="color:#C62828">⚠ none</span>' : s.recipients.length) + '</td>'
          + '<td style="padding:6px 8px;border:1px solid #eee;text-align:center">' + payCell + '</td></tr>';
@@ -724,6 +740,7 @@ async function previewPayoutSheet() {
        + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + aed(d.stores.reduce((a,s)=>a+s.total_gp,0)) + '</td>'
        + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#16A34A">' + aed(t.direct) + '</td>'
        + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#2d6a4f">' + aed(t.store_pool) + '</td>'
+       + (adj ? _adjCell(t.adjustment || 0) + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right">' + aed((t.direct || 0) + (t.store_pool || 0) + (t.adjustment || 0)) + '</td>' : '')
        + '<td style="padding:6px 8px;border:1px solid #eee"></td><td style="padding:6px 8px;border:1px solid #eee"></td></tr>';
     h += '</table>';
 
@@ -760,8 +777,8 @@ async function previewPayoutSheet() {
         h += '</div>';
       });
     }
-    const _emps = (d.employees || []).filter(e => e.employee_id && (e.direct || 0) > 0.5)
-      .slice().sort((a, b) => (b.direct || 0) - (a.direct || 0));
+    const _emps = (d.employees || []).filter(e => e.employee_id && ((e.direct || 0) > 0.5 || Math.abs(e.adjustment || 0) >= 0.5))
+      .slice().sort((a, b) => ((b.direct || 0) + (b.adjustment || 0)) - ((a.direct || 0) + (a.adjustment || 0)));
     if (_emps.length) {
       h += '<details data-testid="payout-employees-details" style="margin-bottom:14px;border:1px solid #F0D4DB;border-radius:8px;padding:8px 12px">';
       h += '<summary style="cursor:pointer;font-weight:700;color:#C04365;font-size:13px">Employee-wise payments — mark individuals PAID (' + _emps.length + ')</summary>';
@@ -771,6 +788,7 @@ async function previewPayoutSheet() {
       h += '<tr style="background:#F8E8EC"><th style="padding:6px 8px;text-align:left;border:1px solid #eee">Employee</th>'
          + '<th style="padding:6px 8px;text-align:left;border:1px solid #eee">Store</th>'
          + '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Direct (75%)</th>'
+         + (adj ? '<th style="padding:6px 8px;text-align:right;border:1px solid #eee">Adj. (prior)</th><th style="padding:6px 8px;text-align:right;border:1px solid #eee">Net payable</th>' : '')
          + '<th style="padding:6px 8px;text-align:center;border:1px solid #eee">Payment</th></tr>';
       _emps.forEach(e => {
         const ekey = 'emp:' + e.employee_id;
@@ -792,6 +810,7 @@ async function previewPayoutSheet() {
            + ' <span style="color:#999">(' + e.employee_id + ')</span></td>'
            + '<td style="padding:6px 8px;border:1px solid #eee;color:#666">' + (e.branch || '') + '</td>'
            + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;color:#16A34A;font-weight:700">' + aed(e.direct) + '</td>'
+           + (adj ? _adjCell(e.adjustment || 0) + '<td style="padding:6px 8px;border:1px solid #eee;text-align:right;font-weight:800">' + aed((e.direct || 0) + (e.adjustment || 0)) + '</td>' : '')
            + '<td style="padding:6px 8px;border:1px solid #eee;text-align:center">' + cell + '</td></tr>';
       });
       h += '</table></details>';
@@ -956,6 +975,104 @@ function exportSettlements() {
   window.open(url, '_blank');
 }
 
+// ── pt.361 — Prior-month adjustments (Finance / HR / 007 / SuperAdmin) ──────
+function _payoutAdjHtml(pa, y, m) {
+  if (!pa) return '';
+  const aed = v => window.aedHTML(Number(v || 0));
+  const signed = v => '<span style="font-weight:800;color:' + (v > 0 ? '#B45309' : v < 0 ? '#DC2626' : '#065F46') + '">' + (v > 0 ? '+' : v < 0 ? '−' : '') + aed(Math.abs(v)) + '</span>';
+  const months = (pa.months || []).map(x => x.label.replace(' ' + x.year, '')).join(', ') + (pa.months && pa.months.length ? ' ' + pa.months[pa.months.length - 1].year : '');
+  const rows = pa.rows || [];
+  let h = '<details data-testid="payout-adjustments" ' + (pa.applied ? '' : 'open ') + 'style="margin-bottom:12px;border:1px solid ' + (pa.applied ? '#A7F3D0' : '#FCD34D') + ';background:' + (pa.applied ? '#F0FDF4' : '#FFFBEB') + ';border-radius:8px;padding:8px 12px">';
+  h += '<summary style="cursor:pointer;font-weight:800;color:' + (pa.applied ? '#065F46' : '#92400E') + ';font-size:13px" data-testid="payout-adjustments-summary">'
+    + (pa.applied ? '✔ Prior-month adjustments applied' : '⚖ Adjustments from closed months — not yet applied') + ' · net ' + signed(pa.total || 0) + ' across ' + rows.length + ' people</summary>';
+  h += '<div style="font-size:11px;color:#555;margin:6px 0 8px">Closed months <b>' + _poolAttr(months) + '</b> compared <b>Paid</b> (incentive as originally calculated + top-ups HR marked PAID) with <b>Recalculated now</b>. '
+    + '<span style="color:#B45309;font-weight:700">+ still due</span> is added to, <span style="color:#DC2626;font-weight:700">− overpaid</span> deducted from this month\'s payable'
+    + (pa.applied ? ' — applied on ' + (pa.applied_at ? new Date(pa.applied_at).toLocaleString('en-GB', { timeZone: 'Asia/Dubai', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') + ' by ' + _poolAttr(pa.applied_by_name || pa.applied_by || '') + '. Only Finance / HR / 007 / SuperAdmin see this block.'
+      : ' <b>only after you tap Apply</b>. Until then the payable below is unchanged. Only Finance / HR / 007 / SuperAdmin see this block.') + '</div>';
+  h += '<div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px;margin-bottom:8px">'
+    + '<span data-testid="payout-adj-due">Still due: ' + signed(pa.due_total || 0) + '</span>'
+    + '<span data-testid="payout-adj-over">Overpaid: ' + signed(-(pa.overpaid_total || 0)) + '</span>'
+    + '<span data-testid="payout-adj-net">Net: ' + signed(pa.total || 0) + '</span>'
+    + '<span style="flex:1"></span>'
+    + (pa.applied
+      ? '<button class="btn btn-outline btn-sm" data-testid="payout-adj-undo" style="padding:2px 10px;font-size:11px;border-color:#B45309;color:#B45309" onclick="payoutAdjApply(true)">Undo apply</button>'
+      : '<button class="btn btn-outline btn-sm" data-testid="payout-adj-refresh" style="padding:2px 10px;font-size:11px" onclick="payoutAdjRefresh()">↻ Recompute</button>'
+        + (rows.length ? '<button class="btn btn-primary btn-sm" data-testid="payout-adj-apply" style="padding:2px 10px;font-size:11px;background:#92400E;border-color:#92400E" onclick="payoutAdjApply(false)">Apply to this month\'s payable</button>' : ''))
+    + '</div>';
+  if (!rows.length) { h += '<p data-testid="payout-adj-empty" style="font-size:12px;color:#065F46;margin:0">No differences ≥ 0.50 — the closed months reconcile with what was paid.</p></details>'; return h; }
+  h += '<table style="width:100%;border-collapse:collapse;font-size:12px;background:#fff">';
+  h += '<tr style="background:#F3F4F6"><th style="padding:5px 8px;text-align:left;border:1px solid #E5E7EB">Employee</th><th style="padding:5px 8px;text-align:left;border:1px solid #E5E7EB">Store</th>'
+    + '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E7EB">Paid (closed months)</th><th style="padding:5px 8px;text-align:right;border:1px solid #E5E7EB">Recalculated</th>'
+    + '<th style="padding:5px 8px;text-align:right;border:1px solid #E5E7EB">Adjustment</th><th style="padding:5px 8px;text-align:left;border:1px solid #E5E7EB">By month</th></tr>';
+  rows.forEach((r, i) => {
+    h += '<tr data-testid="payout-adj-row-' + i + '"><td style="padding:5px 8px;border:1px solid #E5E7EB;font-weight:600">' + _poolAttr(r.name || r.employee_id) + ' <span style="color:#999">(' + r.employee_id + ')</span></td>'
+      + '<td style="padding:5px 8px;border:1px solid #E5E7EB;color:#666">' + _poolAttr(r.branch || '') + '</td>'
+      + '<td style="padding:5px 8px;border:1px solid #E5E7EB;text-align:right">' + aed(r.paid_total) + '</td>'
+      + '<td style="padding:5px 8px;border:1px solid #E5E7EB;text-align:right">' + aed(r.now_total) + '</td>'
+      + '<td style="padding:5px 8px;border:1px solid #E5E7EB;text-align:right">' + signed(r.amount) + '</td>'
+      + '<td style="padding:5px 8px;border:1px solid #E5E7EB;font-size:10.5px;color:#666">' + (r.breakdown || []).map(b => b.label.split(' ')[0].slice(0, 3) + ' ' + (b.difference > 0 ? '+' : '−') + Math.abs(b.difference).toFixed(2)).join(' · ') + '</td></tr>';
+  });
+  h += '</table></details>';
+  return h;
+}
+async function payoutAdjRefresh() {
+  const box = document.querySelector('[data-testid="payout-adjustments"]');
+  if (box) box.querySelector('summary').textContent = 'Recomputing closed-month ledgers…';
+  try {
+    const r = await fetch(API + '/incentive-pool/prior-adjustments?year=' + _payoutCtx.y + '&month=' + _payoutCtx.m + '&employee_id=' + encodeURIComponent(currentUser.employee_id) + '&refresh=true');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    if (box) box.outerHTML = _payoutAdjHtml(d.prior_adjustments, _payoutCtx.y, _payoutCtx.m);
+  } catch (e) { alert('Could not recompute: ' + e.message); }
+}
+async function payoutAdjApply(undo) {
+  const mn = ['', 'January','February','March','April','May','June','July','August','September','October','November','December'][Number(_payoutCtx.m)] + ' ' + _payoutCtx.y;
+  const html = undo
+    ? '<div>Undo the prior-month adjustments applied to <b>' + mn + '</b>? The payable goes back to this month\'s own incentive only; the differences become pending again.</div>'
+    : '<div>Apply the closed-month differences to <b>' + mn + '</b>?</div><div style="margin-top:8px;font-size:12.5px;color:#374151">Each person\'s <b>+ still due</b> is added to and <b>− overpaid</b> deducted from their payable this month. Store totals, Mark PAID amounts and the Excel sheet will include the adjustment. This is logged and can be undone before the month is marked PAID.</div>';
+  if (!await confirmHTML(html, { title: undo ? 'Undo adjustments' : 'Apply adjustments', okLabel: undo ? 'Undo' : 'Apply' })) return;
+  try {
+    const r = await fetch(API + '/incentive-pool/prior-adjustments/' + (undo ? 'undo' : 'apply'), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employee_id: currentUser.employee_id, year: _payoutCtx.y, month: _payoutCtx.m }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    previewPayoutSheet();
+  } catch (e) { alert((undo ? 'Undo' : 'Apply') + ' failed: ' + e.message); }
+}
+
+// pt.361 — one-tap "Close this month" (books closed through the month being viewed)
+async function payoutCloseMonth() {
+  const MN = ['', 'January','February','March','April','May','June','July','August','September','October','November','December'];
+  const y = Number(_payoutCtx.y), m = Number(_payoutCtx.m);
+  const html = '<div>Close incentive books through <b>' + MN[m] + ' ' + y + '</b>?</div><div style="margin-top:8px;font-size:12.5px;color:#374151">Every month up to then is treated as fully paid via payroll: audit top-ups read nil, this Payout Sheet shows "paid via payroll", employees see "Final — paid", and nothing can be settled or notified for those months. Finance / HR keep the Paid · Recalculated · Difference ledger.</div>';
+  if (!await confirmHTML(html, { title: 'Close ' + MN[m] + ' ' + y, okLabel: 'Close this month' })) return;
+  try {
+    const r = await fetch(API + '/incentive-pool/books-closed', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employee_id: currentUser.employee_id, year: y, month: m, note: 'Closed from the Payout Sheet' }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    await _payoutBooksRender();
+    previewPayoutSheet();
+  } catch (e) { alert('Could not close the month: ' + e.message); }
+}
+
+// pt.361 — settlement history as Excel (same columns as the list)
+async function payoutHistoryExcel() {
+  const st = document.getElementById('payout-history-xlsx-status');
+  if (st) st.textContent = 'Generating…';
+  try {
+    const res = await fetch(API + '/incentive-settlements/history.xlsx?kind=payout&year=' + _payoutCtx.y + '&month=' + _payoutCtx.m);
+    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.detail || ('HTTP ' + res.status)); }
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'settlement_history_' + _payoutCtx.y + '-' + String(_payoutCtx.m).padStart(2, '0') + '.xlsx';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    if (st) st.textContent = '✓ Downloaded';
+  } catch (e) { if (st) st.textContent = e.message; }
+}
+
 async function payoutHistory() {
   const box = document.getElementById('payout-reconcile');
   if (!box) return;
@@ -971,7 +1088,9 @@ async function payoutHistory() {
     const ev = data.events || [];
     let h = '<div data-testid="payout-history" style="border:1px solid #E2C9D2;background:#FFF7FA;border-radius:8px;padding:12px">';
     h += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div style="font-size:13px;font-weight:800;color:#C04365">🕘 Settlement history — ' + mn + '</div>'
-      + '<button class="btn btn-outline btn-sm" data-testid="payout-history-close" style="padding:2px 8px;font-size:11px" onclick="previewPayoutSheet()">✕ Close</button></div>';
+      + '<div style="display:flex;gap:6px;align-items:center"><span id="payout-history-xlsx-status" data-testid="payout-history-xlsx-status" style="font-size:11px;color:#666"></span>'
+      + '<button class="btn btn-outline btn-sm" data-testid="payout-history-xlsx" style="padding:2px 8px;font-size:11px" onclick="payoutHistoryExcel()">⬇ Excel</button>'
+      + '<button class="btn btn-outline btn-sm" data-testid="payout-history-close" style="padding:2px 8px;font-size:11px" onclick="previewPayoutSheet()">✕ Close</button></div></div>';
     if (!ev.length) { box.innerHTML = h + '<p data-testid="payout-history-empty" style="margin:8px 0 0;font-size:12px;color:#666">No settlements recorded yet for this month.</p></div>'; return; }
     const paid = ev.filter(e => e.action === 'settle').reduce((a, e) => a + (e.total_amount || 0), 0);
     const undone = ev.filter(e => e.action !== 'settle').reduce((a, e) => a + (e.total_amount || 0), 0);

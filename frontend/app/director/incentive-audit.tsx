@@ -17,6 +17,7 @@ import { ReconcilePanel } from '../../components/sales/ReconcilePanel';
 import { useReconcile, reconcileWarning } from '../../components/sales/useReconcile';
 import { confirmDialog, showAlert } from '../../utils/dialog';
 import { useConfirmSheet } from '../../components/ConfirmSheet';
+import { ClosedMonthLedger } from '../../components/sales/ClosedMonthLedger';
 
 const MONTHS = [
   'January','February','March','April','May','June',
@@ -84,6 +85,9 @@ export default function IncentiveAuditPage() {
     year?: number;
     month?: number;
     books_closed?: { through_label: string; message: string; note?: string | null } | null;
+    ledger?: boolean;
+    ledger_rows?: any[];
+    ledger_totals?: any;
     summary: any;
     salespeople: AuditRow[];
     pool_pct: number;
@@ -208,7 +212,7 @@ export default function IncentiveAuditPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const params: any = { year, month, min_topup_aed: 0.5, employee_id: user?.employee_id };
+      const params: any = { year, month, min_topup_aed: 0.5, employee_id: user?.employee_id, ledger: true };
       if (branch) params.branch = branch;
       const r = await api.get('/sales-dashboard/incentive-audit', { params });
       setData(r.data);
@@ -553,11 +557,15 @@ export default function IncentiveAuditPage() {
             <Text style={styles.loadingText}>Recomputing incentives…</Text>
           </View>
         ) : !data || !data.salespeople?.length ? (
+          data?.ledger ? (
+            <ClosedMonthLedger rows={data.ledger_rows || []} totals={data.ledger_totals} monthLabel={`${MONTHS[month - 1]} ${year}`} />
+          ) : (
           <View style={styles.centerStatus}>
             <Ionicons name="checkmark-circle" size={48} color="#10B981" />
             <Text style={styles.emptyText}>{data?.books_closed ? `Nothing to be paid for ${MONTHS[month - 1]} ${year}` : `No top-up owed for ${MONTHS[month - 1]} ${year}`}</Text>
             <Text style={styles.emptySubtext}>{data?.books_closed ? `Incentives through ${data.books_closed.through_label} were settled in full with payroll.` : 'All salespeople already credited correctly'}</Text>
           </View>
+          )
         ) : (
           <>
             <View style={styles.summaryRow}>
