@@ -9,7 +9,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { DateInput } from '../../components/DateInput';
 import { api } from '../../services/api';
-import { st, notify, Field, Chips, Toggle, PeoplePicker, Person, CABIN, TRAVEL_BLUE, CurText, CurName } from '../../components/travel/shared';
+import { st, notify, Field, Row, Chips, Toggle, PeoplePicker, Person, CABIN, TRAVEL_BLUE, CurText, CurName } from '../../components/travel/shared';
 import { ProfileForm, EMPTY_PROFILE, cleanProfile, Profile } from '../../components/travel/ProfileForm';
 import { ChainPreview } from '../../components/travel/ChainPreview';
 import { LegsEditor, emptyLeg, Leg } from '../../components/travel/LegsEditor';
@@ -122,14 +122,14 @@ export default function NewTravelRequest() {
                   : <Text style={{ fontSize: 12, color: '#16A34A', fontWeight: '700' }}>Passport details on file ✓{!isMe ? ' — they confirm after you submit' : ''}</Text>)}
                 {!ground && canEdit && <TouchableOpacity onPress={() => upd(i, { open: !t.open })} testID={`traveler-toggle-${t.employee_id}`}><Text style={{ color: TRAVEL_BLUE, fontWeight: '700', fontSize: 12.5 }}>{t.open ? 'Hide' : 'Check / edit'} passport details</Text></TouchableOpacity>}
                 {!ground && t.open && canEdit && <ProfileForm p={t.profile} onChange={(p) => upd(i, { profile: p })} compact testID={`tv-${t.employee_id}`} />}
-                {!ground && <View style={st.two}>
+                {!ground && <Row>
                   <Field label="Advance" hint={<CurText text={`${f.currency}, if needed`} style={st.hint} />}><In value={t.advance_amount || ''} onChangeText={(v: string) => upd(i, { advance_amount: v })} keyboardType="decimal-pad" placeholder="0" testID={`traveler-advance-${t.employee_id}`} /></Field>
                   <Field label="Per diem days"><In value={t.per_diem_days || ''} onChangeText={(v: string) => upd(i, { per_diem_days: v })} keyboardType="decimal-pad" placeholder="0" testID={`traveler-perdiem-${t.employee_id}`} /></Field>
-                </View>}
-                {!ground && travelers.length > 1 && <View style={st.two}>
+                </Row>}
+                {!ground && travelers.length > 1 && <Row>
                   <Field label="Different return (exception)"><DateInput style={st.input} value={t.return_date || ''} onChangeISO={(v) => upd(i, { return_date: v })} placeholderTextColor={Colors.textDisabled} testID={`traveler-return-${t.employee_id}`} /></Field>
                   <Field label="Hotel exception"><In value={t.hotel_note || ''} onChangeText={(v: string) => upd(i, { hotel_note: v })} placeholder="e.g. no hotel needed" /></Field>
-                </View>}
+                </Row>}
               </View>
             );
           })}
@@ -142,16 +142,16 @@ export default function NewTravelRequest() {
           <Text style={st.section}>{ground ? 'Purpose' : 'Trip'}</Text>
           <Field label="Reason for travel" required><Chips options={reasons} value={f.reason_category} onChange={set('reason_category')} testID="reason" /></Field>
           <Field label="Short description" required><In value={f.reason} onChangeText={set('reason')} placeholder={ground ? 'Stock transfer to the Abu Dhabi store, client visit…' : 'Client meeting with …, purpose, agenda'} multiline testID="travel-reason" /></Field>
-          <View style={st.two}><Field label="Cost center"><In value={f.cost_center} onChangeText={set('cost_center')} placeholder="e.g. SCM-HO" testID="travel-cost-center" /></Field><Field label="Project / client"><In value={f.project} onChangeText={set('project')} testID="travel-project" /></Field></View>
+          <Row><Field label="Cost center"><In value={f.cost_center} onChangeText={set('cost_center')} placeholder="e.g. SCM-HO" testID="travel-cost-center" /></Field><Field label="Project / client"><In value={f.project} onChangeText={set('project')} testID="travel-project" /></Field></Row>
           {!ground && <>
             <Field label="Trip type"><Chips options={me.trip_types || []} value={f.trip_type} onChange={setTripType} testID="trip-type" /></Field>
             {multi ? <LegsEditor legs={f.multi_city || []} onChange={set('multi_city')} /> : <>
-              <View style={st.two}><Field label="From city" required><In value={f.from_city} onChangeText={set('from_city')} placeholder="Dubai" testID="travel-from-city" /></Field><Field label="Airport"><In value={f.from_airport} onChangeText={set('from_airport')} placeholder="DXB" autoCapitalize="characters" testID="travel-from-airport" /></Field></View>
-              <View style={st.two}><Field label="To city" required><In value={f.to_city} onChangeText={set('to_city')} placeholder="Mumbai" testID="travel-to-city" /></Field><Field label="Airport"><In value={f.to_airport} onChangeText={set('to_airport')} placeholder="BOM" autoCapitalize="characters" testID="travel-to-airport" /></Field></View>
-              <View style={st.two}>
+              <Row><Field label="From city" required><In value={f.from_city} onChangeText={set('from_city')} placeholder="Dubai" testID="travel-from-city" /></Field><Field label="Airport"><In value={f.from_airport} onChangeText={set('from_airport')} placeholder="DXB" autoCapitalize="characters" testID="travel-from-airport" /></Field></Row>
+              <Row><Field label="To city" required><In value={f.to_city} onChangeText={set('to_city')} placeholder="Mumbai" testID="travel-to-city" /></Field><Field label="Airport"><In value={f.to_airport} onChangeText={set('to_airport')} placeholder="BOM" autoCapitalize="characters" testID="travel-to-airport" /></Field></Row>
+              <Row>
                 <Field label="Departure" required><DateInput style={st.input} value={f.depart_date} onChangeISO={set('depart_date')} placeholderTextColor={Colors.textDisabled} testID="travel-depart" /></Field>
                 {f.trip_type !== 'one_way' && <Field label="Return" required={f.trip_type === 'return'}><DateInput style={st.input} value={f.return_date} onChangeISO={set('return_date')} placeholderTextColor={Colors.textDisabled} testID="travel-return" /></Field>}
-              </View>
+              </Row>
             </>}
             <Field label="Preferred time window"><In value={f.time_window} onChangeText={set('time_window')} placeholder="morning / after 6 pm" testID="travel-time-window" /></Field>
           </>}
@@ -171,7 +171,7 @@ export default function NewTravelRequest() {
           <Toggle label="Flight needed" value={f.flight_required} onChange={set('flight_required')} testID="travel-flight-required" />
           {f.flight_required && <>
             <Field label="Class" hint={`Your grade allows ${CABIN[allowed]}${f.cabin_class !== allowed && (f.cabin_class === 'business' || f.cabin_class === 'first') ? ' — a higher class goes to the Operations Head for confirmation' : ''}`}><Chips options={me.cabins || []} value={f.cabin_class} onChange={set('cabin_class')} testID="cabin" /></Field>
-            <View style={st.two}><Field label="Preferred airline"><In value={f.preferred_airline} onChangeText={set('preferred_airline')} testID="travel-airline" /></Field><Field label="Baggage needs"><In value={f.baggage} onChangeText={set('baggage')} placeholder="30 kg + samples" testID="travel-baggage" /></Field></View>
+            <Row><Field label="Preferred airline"><In value={f.preferred_airline} onChangeText={set('preferred_airline')} testID="travel-airline" /></Field><Field label="Baggage needs"><In value={f.baggage} onChangeText={set('baggage')} placeholder="30 kg + samples" testID="travel-baggage" /></Field></Row>
           </>}
         </View>}
 
@@ -179,12 +179,12 @@ export default function NewTravelRequest() {
           <Text style={st.section}>Accommodation</Text>
           <Toggle label="Hotel needed" value={f.hotel_required} onChange={(v) => setF((s: any) => ({ ...s, hotel_required: v, hotel_city: s.hotel_city || (s.trip_type === 'multi_city' ? s.multi_city?.[0]?.to_city : s.to_city) || '', check_in: s.check_in || (s.trip_type === 'multi_city' ? s.multi_city?.[0]?.date : s.depart_date) || '', check_out: s.check_out || (s.trip_type === 'multi_city' ? s.multi_city?.[s.multi_city.length - 1]?.date : s.return_date) || '' }))} testID="travel-hotel-required" />
           {f.hotel_required && <>
-            <View style={st.two}><Field label="City"><In value={f.hotel_city} onChangeText={set('hotel_city')} testID="travel-hotel-city" /></Field><Field label="Near (office / client site)"><In value={f.hotel_area} onChangeText={set('hotel_area')} testID="travel-hotel-area" /></Field></View>
-            <View style={st.two}>
+            <Row><Field label="City"><In value={f.hotel_city} onChangeText={set('hotel_city')} testID="travel-hotel-city" /></Field><Field label="Near (office / client site)"><In value={f.hotel_area} onChangeText={set('hotel_area')} testID="travel-hotel-area" /></Field></Row>
+            <Row>
               <Field label="Check-in"><DateInput style={st.input} value={f.check_in} onChangeISO={set('check_in')} placeholderTextColor={Colors.textDisabled} testID="travel-check-in" /></Field>
               <Field label="Check-out"><DateInput style={st.input} value={f.check_out} onChangeISO={set('check_out')} placeholderTextColor={Colors.textDisabled} testID="travel-check-out" /></Field>
-            </View>
-            <View style={st.two}><Field label="Room type"><In value={f.room_type} onChangeText={set('room_type')} placeholder="single / twin" testID="travel-room-type" /></Field><Field label="Preferred hotel"><In value={f.preferred_hotel} onChangeText={set('preferred_hotel')} placeholder="company-preferred or open" /></Field></View>
+            </Row>
+            <Row><Field label="Room type"><In value={f.room_type} onChangeText={set('room_type')} placeholder="single / twin" testID="travel-room-type" /></Field><Field label="Preferred hotel"><In value={f.preferred_hotel} onChangeText={set('preferred_hotel')} placeholder="company-preferred or open" /></Field></Row>
             <Toggle label="Sharing allowed" value={f.sharing_ok} onChange={set('sharing_ok')} testID="travel-sharing" />
           </>}
         </View>}

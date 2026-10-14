@@ -6,7 +6,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import Colors from '../../../constants/Colors';
 import { api } from '../../../services/api';
 import { DateInput } from '../../DateInput';
-import { st, notify, postFile, Chips, Field, CommentSheet, TRAVEL_BLUE } from '../shared';
+import { st, notify, postFile, Chips, Field, Row, CommentSheet, TRAVEL_BLUE } from '../shared';
 import { OptionsEditor } from './OptionsEditor';
 import { BookingSheet, BillSheet } from './BookingBillSheets';
 
@@ -61,10 +61,10 @@ function ChangeForm({ d, reload, onClose }: { d: any; reload: () => void; onClos
     <View style={{ gap: 8, borderWidth: 1, borderColor: type === 'cancellation' ? '#FCA5A5' : Colors.border, borderRadius: 12, padding: 10 }} testID="desk-change-form">
       <Chips options={types} value={type} onChange={setType} testID="desk-change-type" />
       <TextInput style={[st.input, { minHeight: 56, textAlignVertical: 'top' }]} value={note} onChangeText={setNote} multiline placeholder={type === 'cancellation' ? 'Reason for cancelling' : 'What changed?'} placeholderTextColor={Colors.textDisabled} testID="desk-change-note" />
-      <View style={{ flexDirection: 'row', gap: 8 }}>
+      <Row style={{ gap: 8 }}>
         <Field label="Penalty"><TextInput style={st.input} value={penalty} onChangeText={(x) => setPenalty(x.replace(/[^\d.]/g, ''))} keyboardType="decimal-pad" placeholderTextColor={Colors.textDisabled} testID="desk-change-penalty" /></Field>
         <Field label="Refund"><TextInput style={st.input} value={refund} onChangeText={(x) => setRefund(x.replace(/[^\d.]/g, ''))} keyboardType="decimal-pad" placeholderTextColor={Colors.textDisabled} testID="desk-change-refund" /></Field>
-      </View>
+      </Row>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <TouchableOpacity style={[type === 'cancellation' ? st.btnDanger : st.btn, { flex: 1 }]} onPress={send} disabled={busy} testID="desk-change-send"><Text style={type === 'cancellation' ? st.btnDangerTxt : st.btnTxt}>{busy ? 'Saving…' : type === 'cancellation' ? 'Cancel the trip' : 'Record change'}</Text></TouchableOpacity>
         <TouchableOpacity style={st.btnGhost} onPress={onClose} testID="desk-change-close"><Text style={st.btnGhostTxt}>Close</Text></TouchableOpacity>
@@ -85,10 +85,10 @@ function AccountsBar({ d, reload }: { d: any; reload: () => void }) {
   return (
     <View style={{ gap: 8 }} testID="accounts-bar">
       <Text style={{ fontWeight: '800', fontSize: 14, color: Colors.textPrimary }}>Accounts · bill {d.bill?.bill_no}</Text>
-      <View style={{ flexDirection: 'row', gap: 8 }}>
+      <Row style={{ gap: 8 }}>
         <Field label="Payment reference" required><TextInput style={st.input} value={ref} onChangeText={setRef} placeholder="TRF-2026-…" placeholderTextColor={Colors.textDisabled} testID="acc-payment-ref" /></Field>
         <Field label="Paid on"><DateInput value={paidOn} onChangeISO={setPaidOn} style={st.input} testID="acc-paid-on" /></Field>
-      </View>
+      </Row>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <TouchableOpacity style={[st.btn, { flex: 1, backgroundColor: '#16A34A' }]} onPress={() => setMode('paid')} testID="acc-paid-btn"><Ionicons name="checkmark-done-outline" size={16} color="#fff" /><Text style={st.btnTxt}>Mark paid</Text></TouchableOpacity>
         <TouchableOpacity style={[st.btnDanger, { flex: 1 }]} onPress={() => setMode('return')} testID="acc-return-btn"><Ionicons name="return-down-back-outline" size={16} color="#DC2626" /><Text style={st.btnDangerTxt}>Return to desk</Text></TouchableOpacity>

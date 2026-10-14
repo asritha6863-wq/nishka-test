@@ -143,9 +143,19 @@ export const Pill = ({ text, color = TRAVEL_BLUE, testID }: { text: string; colo
 );
 export const StatusPill = ({ status, testID }: { status: string; testID?: string }) => <Pill text={STATUS_LABEL[status] || status} color={STATUS_COLOR[status] || '#6B7280'} testID={testID} />;
 
-export const Field = ({ label, children, hint, required }: { label: string; children: React.ReactNode; hint?: React.ReactNode; required?: boolean }) => (
-  <View style={{ gap: 4, flex: 1, minWidth: 140 }}><Text style={st.label}>{label}{required ? ' *' : ''}</Text>{children}{!!hint && (typeof hint === 'string' ? <Text style={st.hint}>{hint}</Text> : hint)}</View>
+const RowCtx = React.createContext(false);
+/** Two-up (or more) fields on one line — Fields inside a Row share the width; stacked Fields keep their own height (never `flex: 1` in a column). */
+export const Row = ({ children, style, testID }: { children: React.ReactNode; style?: any; testID?: string }) => (
+  <RowCtx.Provider value={true}><View style={[st.two, style]} testID={testID}>{children}</View></RowCtx.Provider>
 );
+export const Field = ({ label, children, hint, required }: { label: string; children: React.ReactNode; hint?: React.ReactNode; required?: boolean }) => {
+  const inRow = React.useContext(RowCtx);
+  return (
+    <RowCtx.Provider value={false}>
+      <View style={[{ gap: 4, minWidth: 140 }, inRow && { flex: 1 }]}><Text style={st.label}>{label}{required ? ' *' : ''}</Text>{children}{!!hint && (typeof hint === 'string' ? <Text style={st.hint}>{hint}</Text> : hint)}</View>
+    </RowCtx.Provider>
+  );
+};
 export const Chips = ({ options, value, onChange, testID }: { options: Array<{ key: string; label: string }>; value: string; onChange: (k: string) => void; testID?: string }) => (
   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
     {options.map((o) => (

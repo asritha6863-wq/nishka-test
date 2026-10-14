@@ -3,7 +3,7 @@ import React from 'react';
 import { View, Text, TextInput } from 'react-native';
 import Colors from '../../constants/Colors';
 import { DateInput } from '../DateInput';
-import { Field, Chips, Toggle, st } from './shared';
+import { Field, Row, Chips, Toggle, st } from './shared';
 
 export type Profile = Record<string, any>;
 export const EMPTY_PROFILE: Profile = { first_name: '', middle_name: '', last_name: '', gender: '', dob: '', nationality: '', passport_number: '', passport_issue: '', passport_expiry: '', passport_place: '',
@@ -26,22 +26,22 @@ export function ProfileForm({ p, onChange, compact = false, testID = 'pf' }: { p
   return (
     <View style={{ gap: 10 }}>
       <Text style={st.section}>As per passport</Text>
-      <View style={st.two}>{T('First name', 'first_name', '', true)}{T('Middle name', 'middle_name', 'blank if not on passport')}</View>
-      <View style={st.two}>{T('Last name / surname', 'last_name', '', true)}
-        <Field label="Gender" required><Chips options={[{ key: 'Male', label: 'Male' }, { key: 'Female', label: 'Female' }]} value={p.gender || ''} onChange={set('gender')} testID={`${testID}-gender`} /></Field></View>
-      <View style={st.two}>{D('Date of birth', 'dob', true)}{T('Nationality', 'nationality', '', true)}</View>
-      <View style={st.two}>{T('Passport number', 'passport_number', '', true)}{T('Place of issue', 'passport_place')}</View>
-      <View style={st.two}>{D('Passport issue date', 'passport_issue')}{D('Passport expiry', 'passport_expiry', true)}</View>
+      <Row>{T('First name', 'first_name', '', true)}{T('Middle name', 'middle_name', 'blank if not on passport')}</Row>
+      <Row>{T('Last name / surname', 'last_name', '', true)}
+        <Field label="Gender" required><Chips options={[{ key: 'Male', label: 'Male' }, { key: 'Female', label: 'Female' }]} value={p.gender || ''} onChange={set('gender')} testID={`${testID}-gender`} /></Field></Row>
+      <Row>{D('Date of birth', 'dob', true)}{T('Nationality', 'nationality', '', true)}</Row>
+      <Row>{T('Passport number', 'passport_number', '', true)}{T('Place of issue', 'passport_place')}</Row>
+      <Row>{D('Passport issue date', 'passport_issue')}{D('Passport expiry', 'passport_expiry', true)}</Row>
       <Text style={st.section}>Visa & IDs</Text>
       <Toggle label="Visa required for this trip" value={!!p.visa_required} onChange={set('visa_required')} testID={`${testID}-visa_required`} />
-      <View style={st.two}>{T('Visa type', 'visa_type')}{T('Visa number', 'visa_number')}{D('Visa expiry', 'visa_expiry')}</View>
-      <View style={st.two}>{T('Emirates ID', 'emirates_id')}{T('Aadhaar', 'aadhaar')}{T('PAN', 'pan')}</View>
+      <Row>{T('Visa type', 'visa_type')}{T('Visa number', 'visa_number')}{D('Visa expiry', 'visa_expiry')}</Row>
+      <Row>{T('Emirates ID', 'emirates_id')}{T('Aadhaar', 'aadhaar')}{T('PAN', 'pan')}</Row>
       {!compact && <>
         <Text style={st.section}>Contact & preferences</Text>
-        <View style={st.two}>{T('Mobile', 'mobile', '+971…', false, 'phone-pad')}{T('E-mail', 'email', '', false, 'email-address')}</View>
-        <View style={st.two}>{T('Frequent-flyer no.', 'ffn')}{T('Meal preference', 'meal_pref', 'veg / non-veg')}{T('Seat preference', 'seat_pref', 'aisle / window')}</View>
+        <Row>{T('Mobile', 'mobile', '+971…', false, 'phone-pad')}{T('E-mail', 'email', '', false, 'email-address')}</Row>
+        <Row>{T('Frequent-flyer no.', 'ffn')}{T('Meal preference', 'meal_pref', 'veg / non-veg')}{T('Seat preference', 'seat_pref', 'aisle / window')}</Row>
         <Text style={st.section}>Emergency contact</Text>
-        <View style={st.two}>{T('Name', 'emergency_name')}{T('Relation', 'emergency_relation')}{T('Phone', 'emergency_phone', '', false, 'phone-pad')}</View>
+        <Row>{T('Name', 'emergency_name')}{T('Relation', 'emergency_relation')}{T('Phone', 'emergency_phone', '', false, 'phone-pad')}</Row>
       </>}
     </View>
   );

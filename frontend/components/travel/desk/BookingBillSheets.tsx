@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../../constants/Colors';
 import { api } from '../../../services/api';
 import { DateInput } from '../../DateInput';
-import { st, notify, Field, Chips, Amt, CurName, CurText, TRAVEL_BLUE } from '../shared';
+import { st, notify, Field, Row, Chips, Amt, CurName, CurText, TRAVEL_BLUE } from '../shared';
 
 const num = (v: any) => (v === '' || v == null ? 0 : Number(v) || 0);
 const Num = ({ v, set, testID, ph }: { v: any; set: (x: string) => void; testID: string; ph?: string }) => (
@@ -49,17 +49,17 @@ export function BookingSheet({ d, visible, onClose, onDone }: { d: any; visible:
       <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
         {d.flight?.required && <>
           <Text style={st.section}>Flight</Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}><Field label="PNR" required><Txt v={f.pnr} set={set('pnr')} testID="book-pnr" ph="ABC123" /></Field><Field label="Airline"><Txt v={f.airline} set={set('airline')} testID="book-airline" /></Field></View>
+          <Row style={{ gap: 8 }}><Field label="PNR" required><Txt v={f.pnr} set={set('pnr')} testID="book-pnr" ph="ABC123" /></Field><Field label="Airline"><Txt v={f.airline} set={set('airline')} testID="book-airline" /></Field></Row>
           <Field label="Flight cost (total)"><Num v={f.fcost} set={set('fcost')} testID="book-fcost" /></Field>
           {lines.map((t: any) => <Field key={t.employee_id} label={`Ticket no · ${t.name}`}><Txt v={f.tickets[t.employee_id]} set={(v) => setF((x: any) => ({ ...x, tickets: { ...x.tickets, [t.employee_id]: v } }))} testID={`book-ticket-${t.employee_id}`} ph="176-1234567890" /></Field>)}
         </>}
         {d.hotel?.required && <>
           <Text style={st.section}>Hotel</Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}><Field label="Confirmation no" required><Txt v={f.conf} set={set('conf')} testID="book-hotel-conf" /></Field><Field label="Hotel"><Txt v={f.hname} set={set('hname')} testID="book-hotel-name" /></Field></View>
+          <Row style={{ gap: 8 }}><Field label="Confirmation no" required><Txt v={f.conf} set={set('conf')} testID="book-hotel-conf" /></Field><Field label="Hotel"><Txt v={f.hname} set={set('hname')} testID="book-hotel-name" /></Field></Row>
           <Field label="Hotel cost (total)"><Num v={f.hcost} set={set('hcost')} testID="book-hcost" /></Field>
         </>}
         <Text style={st.section}>Other</Text>
-        <View style={{ flexDirection: 'row', gap: 8 }}><Field label="Other charges"><Num v={f.other} set={set('other')} testID="book-other" /></Field><Field label="What for"><Txt v={f.onote} set={set('onote')} testID="book-other-note" ph="Visa fee · transfer" /></Field></View>
+        <Row style={{ gap: 8 }}><Field label="Other charges"><Num v={f.other} set={set('other')} testID="book-other" /></Field><Field label="What for"><Txt v={f.onote} set={set('onote')} testID="book-other-note" ph="Visa fee · transfer" /></Field></Row>
         <Field label="Note to the traveler"><Txt v={f.note} set={set('note')} testID="book-note" multi /></Field>
         <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'baseline', gap: 6 }}><Text style={st.hint}>Actual total</Text><Amt v={total} cur={d.currency} size={16} testID="book-total" /></View>
       </ScrollView>
@@ -91,13 +91,13 @@ export function BillSheet({ d, me, visible, onClose, onDone }: { d: any; me: any
       <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
         {prev.status === 'returned' && <View style={st.warn}><Text style={st.warnTxt}>Returned by Accounts: {prev.accounts?.comment}</Text></View>}
         <Field label="Vendor / agency" required><Txt v={f.vendor} set={set('vendor')} testID="bill-vendor" /></Field>
-        <View style={{ flexDirection: 'row', gap: 8 }}><Field label="Vendor invoice no"><Txt v={f.inv} set={set('inv')} testID="bill-invoice-no" /></Field><Field label="Invoice date"><DateInput value={f.date} onChangeISO={set('date')} style={st.input} testID="bill-invoice-date" /></Field></View>
+        <Row style={{ gap: 8 }}><Field label="Vendor invoice no"><Txt v={f.inv} set={set('inv')} testID="bill-invoice-no" /></Field><Field label="Invoice date"><DateInput value={f.date} onChangeISO={set('date')} style={st.input} testID="bill-invoice-date" /></Field></Row>
         <Field label="Currency">
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{(me?.currencies || [{ code: 'AED' }, { code: 'INR' }, { code: 'USD' }]).map((c: any) => (
             <TouchableOpacity key={c.code} onPress={() => set('currency')(c.code)} style={[st.chip, f.currency === c.code && st.chipOn]} testID={`bill-currency-${c.code}`}><CurName cur={c.code} size={12.5} color={f.currency === c.code ? '#fff' : TRAVEL_BLUE} /></TouchableOpacity>
           ))}</View>
         </Field>
-        <View style={{ flexDirection: 'row', gap: 8 }}><Field label="Flight"><Num v={f.flight} set={set('flight')} testID="bill-flight" /></Field><Field label="Hotel"><Num v={f.hotel} set={set('hotel')} testID="bill-hotel" /></Field><Field label="Other"><Num v={f.other} set={set('other')} testID="bill-other" /></Field></View>
+        <Row style={{ gap: 8 }}><Field label="Flight"><Num v={f.flight} set={set('flight')} testID="bill-flight" /></Field><Field label="Hotel"><Num v={f.hotel} set={set('hotel')} testID="bill-hotel" /></Field><Field label="Other"><Num v={f.other} set={set('other')} testID="bill-other" /></Field></Row>
         <Field label="Other — what for"><Txt v={f.onote} set={set('onote')} testID="bill-other-note" /></Field>
         <Field label="Tax"><Chips options={TAX} value={f.tax_type} onChange={set('tax_type')} testID="bill-tax-type" /></Field>
         {f.tax_type !== 'none' && <Field label={`${f.tax_type} amount`}><Num v={f.tax} set={set('tax')} testID="bill-tax" /></Field>}

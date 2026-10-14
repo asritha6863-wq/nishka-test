@@ -4,7 +4,7 @@ import { View, Text, TouchableOpacity, TextInput, Modal, ScrollView, ActivityInd
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
-import { st, Amt, CurName, CurText, Chips, Field, ddmmyyyy, TRAVEL_BLUE } from './shared';
+import { st, Amt, CurName, CurText, Chips, Field, Row, ddmmyyyy, TRAVEL_BLUE } from './shared';
 
 type Item = { item_id?: string; type: string; description: string; date: string; amount: string };
 const blank = (): Item => ({ type: 'taxi', description: '', date: '', amount: '' });
@@ -61,10 +61,10 @@ export function ClaimForm({ visible, d, claim, onClose, onSaved }: { visible: bo
                   </View>
                   <Chips options={types} value={it.type} onChange={(k) => upd(i, 'type', k)} testID={`claim-line-${i}-type`} />
                   <TextInput style={st.input} value={it.description} onChangeText={(v) => upd(i, 'description', v)} placeholder="What was it for?" placeholderTextColor={Colors.textDisabled} testID={`claim-line-${i}-desc`} />
-                  <View style={st.two}>
+                  <Row>
                     <Field label="Date (DD/MM/YYYY)"><TextInput style={st.input} value={it.date} onChangeText={(v) => upd(i, 'date', v)} placeholder="DD/MM/YYYY" placeholderTextColor={Colors.textDisabled} testID={`claim-line-${i}-date`} /></Field>
                     <Field label="Amount"><TextInput style={st.input} value={it.amount} onChangeText={(v) => upd(i, 'amount', v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={Colors.textDisabled} testID={`claim-line-${i}-amount`} /></Field>
-                  </View>
+                  </Row>
                 </View>
               ))}
               <TouchableOpacity style={st.btnGhost} onPress={() => setItems((r) => [...r, blank()])} testID="claim-add-line"><Ionicons name="add" size={16} color={TRAVEL_BLUE} /><Text style={st.btnGhostTxt}>Add expense line</Text></TouchableOpacity>

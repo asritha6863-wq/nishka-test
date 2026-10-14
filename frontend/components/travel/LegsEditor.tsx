@@ -4,7 +4,7 @@ import { View, Text, TextInput, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { DateInput } from '../DateInput';
-import { st, Field, TRAVEL_BLUE } from './shared';
+import { st, Field, Row, TRAVEL_BLUE } from './shared';
 
 export type Leg = { from_city: string; from_airport: string; to_city: string; to_airport: string; date: string };
 export const emptyLeg = (from = '', from_airport = ''): Leg => ({ from_city: from, from_airport, to_city: '', to_airport: '', date: '' });
@@ -25,14 +25,14 @@ export function LegsEditor({ legs, onChange }: { legs: Leg[]; onChange: (legs: L
             <Text style={{ flex: 1, fontSize: 12.5, fontWeight: '800', color: TRAVEL_BLUE }}>Leg {i + 1}</Text>
             {legs.length > 1 && <TouchableOpacity onPress={() => remove(i)} testID={`leg-remove-${i}`}><Ionicons name="close-circle" size={20} color={Colors.textSecondary} /></TouchableOpacity>}
           </View>
-          <View style={st.two}>
+          <Row>
             <Field label="From city" required><In value={l.from_city} onChangeText={(v: string) => upd(i, { from_city: v })} placeholder="Dubai" testID={`leg-${i}-from`} /></Field>
             <Field label="Airport"><In value={l.from_airport} onChangeText={(v: string) => upd(i, { from_airport: v })} placeholder="DXB" autoCapitalize="characters" testID={`leg-${i}-from-airport`} /></Field>
-          </View>
-          <View style={st.two}>
+          </Row>
+          <Row>
             <Field label="To city" required><In value={l.to_city} onChangeText={(v: string) => upd(i, { to_city: v })} placeholder="Mumbai" testID={`leg-${i}-to`} /></Field>
             <Field label="Airport"><In value={l.to_airport} onChangeText={(v: string) => upd(i, { to_airport: v })} placeholder="BOM" autoCapitalize="characters" testID={`leg-${i}-to-airport`} /></Field>
-          </View>
+          </Row>
           <Field label="Date" required><DateInput style={st.input} value={l.date} onChangeISO={(v: string) => upd(i, { date: v })} placeholderTextColor={Colors.textDisabled} testID={`leg-${i}-date`} /></Field>
         </View>
       ))}
