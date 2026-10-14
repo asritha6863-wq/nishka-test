@@ -1360,8 +1360,12 @@ async def stock_turn_month_compare(
 # SETTINGS — configurable turn goals (admins set; mobile reads).
 # ---------------------------------------------------------------------------
 @router.get("/stock-turn/settings")
-async def get_stock_turn_settings():
-    return await _get_turn_settings()
+async def get_stock_turn_settings(employee_id: Optional[str] = Query(None)):
+    s = await _get_turn_settings()
+    if not employee_id:
+        return s
+    # pt.365 — the portal shows "Turn Goals & Targets" only on this server-decided flag (same rule as the PUTs).
+    return {**s, "can_edit_targets": await _is_goal_admin(employee_id)}
 
 
 @router.put("/stock-turn/settings")

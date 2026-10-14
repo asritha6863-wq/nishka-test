@@ -1932,6 +1932,7 @@ async function showPortalAccessModal(eid, name) {
     'trusted-devices-admin': 'Trusted Devices',
     'security-log': 'Security Log',
     'procurement': 'Procurement (ERP)',
+    'travel': 'Travel Requests',
   };
   const labelOf = (k) => LABELS[k] || (metaByKey[k] && metaByKey[k].label) || k.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 
@@ -1944,6 +1945,7 @@ async function showPortalAccessModal(eid, name) {
     {title: 'Masters & Branches', keys: ['master-settings', 'categories', 'branches-admin', 'bulk-branch-assign', 'category-remap']},
     {title: 'CRM / Tickets / Tasks', keys: ['crm-customers', 'crm-admin', 'walkins-admin', 'helpdesk-settings', 'ticket-visibility', 'ticket-categories-mgmt', 'ticket-dashboard', 'ticket-routing', 'escalation-board', 'task-management', 'task-compliance']},
     {title: 'Procurement & IT Assets', keys: ['procurement', 'it-assets']},
+    {title: 'Travel', keys: ['travel']},
     {title: 'Admin & Integrations', keys: ['settings', 'admin-management', 'team-assignment', 'permission-center', 'password-mgmt', 'login-audit', 'audit-log', 'trusted-devices-admin', 'notification-center', 'notification-report', 'email-settings', 'hr-scheduler', 'performance-reports', 'analytics-dashboard', 'alert-config', 'sop-management', 'api-config', 'api-docs', 'erp-integration', 'db-backup', 'data-migration', 'security-log']},
     {title: 'Data', keys: ['upload', 'reports', 'forms']},
   ];
@@ -1954,8 +1956,8 @@ async function showPortalAccessModal(eid, name) {
     'Sales': 'Sales & Incentives', 'Incentives': 'Sales & Incentives', 'Payroll': 'Payroll',
     'People': 'HR & People', 'Performance': 'HR & People', 'Home': 'HR & People',
     'Attendance': 'Attendance', 'Leave': 'Attendance', 'Data': 'Data',
-    'Helpdesk': 'CRM / Tickets / Tasks', 'Operations': 'CRM / Tickets / Tasks',
-    'Procurement': 'Procurement', 'Admin': 'Admin & Integrations', 'Permissions': 'Admin & Integrations', 'Reports': 'Admin & Integrations',
+    'Helpdesk': 'CRM / Tickets / Tasks', 'Operations': 'CRM / Tickets / Tasks', 'Travel': 'Travel',
+    'Procurement': 'Procurement & IT Assets', 'Admin': 'Admin & Integrations', 'Permissions': 'Admin & Integrations', 'Reports': 'Admin & Integrations',
   };
   const _grouped = new Set();
   GROUPS.forEach(g => g.keys.forEach(k => _grouped.add(k)));

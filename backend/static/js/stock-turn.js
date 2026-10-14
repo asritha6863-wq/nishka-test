@@ -188,8 +188,19 @@ function _stStoneNote(cat, rate) {
   const val = Math.round(cat.avg_stock_wt * rate);
   return `<div data-testid="st-diamond-note-${cat.category}" style="display:flex;align-items:center;gap:5px;padding:6px 12px;background:#F5F3FF;border-left:3px solid #7C3AED;font-size:11px;font-weight:700;color:#6D28D9"><i class="fas fa-gem"></i>Diamond stock ≈ AED ${val.toLocaleString()} · ${Number(cat.avg_stock_wt).toLocaleString(undefined, { maximumFractionDigits: 2 })} ct @ AED ${Number(rate).toLocaleString(undefined, { maximumFractionDigits: 0 })}/ct</div>`;
 }
+// pt.365 — server-decided (Permission Center "Set targets" on Stock Turn, or SuperAdmin). Role alone no longer qualifies;
+// the role list is only a fallback while the flag has not been fetched yet.
+let _st_can_set_targets = null;
 function _stIsGoalAdmin() {
+  if (_st_can_set_targets !== null) return _st_can_set_targets === true;
   return typeof currentUser !== 'undefined' && currentUser && ['superadmin', 'coo', 'chairman', 'md', 'hr'].includes(String(currentUser.role || '').toLowerCase());
+}
+async function _stLoadGoalAdmin() {
+  if (_st_can_set_targets !== null) return;
+  try {
+    const r = await fetch(API + '/sales-dashboard/stock-turn/settings?employee_id=' + encodeURIComponent(_stEid()));
+    if (r.ok) { const d = await r.json(); _st_can_set_targets = d.can_edit_targets === true; }
+  } catch (e) { /* keep the role fallback */ }
 }
 // pt.160.1 — Value-Turn category codes ↔ labels (for the target grid & diff %).
 const _STV_CATS = [['GJW', 'Gold Jewellery'], ['GCGB', 'Gold Coins & Bars'], ['DJW', 'Diamond'], ['PRJW', 'Precious'], ['UDJW', 'Uncut'], ['PTJW', 'Platinum']];
@@ -254,6 +265,7 @@ function _stBullionNote(cat, wt) {
 
 async function renderStockTurn(c) {
   if (!c) return;
+  await _stLoadGoalAdmin();
   if (!_st_from || !_st_to) {
     const n = new Date();
     const s = new Date(n.getFullYear(), n.getMonth() - 1, 1);
