@@ -27,6 +27,8 @@ COUNTRY_CURRENCY = {"UAE": "AED", "India": "INR"}
 REASONS = {"client_meeting": "Client meeting", "site_visit": "Site visit", "audit": "Audit", "training": "Training", "conference": "Conference",
            "internal_meeting": "Internal meeting", "other": "Other"}
 TRIP_TYPES = {"one_way": "One-way", "return": "Return", "multi_city": "Multi-city"}
+TRAVEL_MODES = {"air": "Air travel", "ground": "Local / ground travel"}
+GROUND_MODES = {"taxi": "Taxi", "company_car": "Company car", "rental": "Rental car", "train": "Train", "bus": "Bus / metro", "other": "Other"}
 CABINS = {"economy": "Economy", "premium_economy": "Premium economy", "business": "Business", "first": "First"}
 CABIN_RANK = {"economy": 0, "premium_economy": 1, "business": 2, "first": 3}
 STATUSES = {
@@ -34,14 +36,15 @@ STATUSES = {
     "sent_back": "Sent back", "rejected": "Rejected", "with_travel_desk": "With travel desk", "options_sent": "Options sent",
     "option_selected": "Option selected", "pending_reapproval": "Pending re-approval", "booked": "Booked, documents uploaded",
     "bill_submitted": "Bill submitted", "paid": "Paid, trip closed", "cancelled": "Cancelled",
+    "approved": "Approved — travel & claim fares",
 }
 NEXT_BY = {"draft": "Requester", "pending_line_manager": "Line approvers (manager → store director / HOD)", "pending_operations_head": "Operations Head", "sent_back": "Requester",
            "rejected": "—", "with_travel_desk": "Travel Desk", "options_sent": "Requester", "option_selected": "Travel Desk",
            "pending_reapproval": "Operations Head", "booked": "Travel Desk (submit bill)", "bill_submitted": "Accounts", "paid": "—",
-           "cancelled": "Travel Desk (refund / penalty)"}
+           "cancelled": "Travel Desk (refund / penalty)", "approved": "Traveler (claim the fares with receipts after the trip)"}
 APPROVAL_STAGES = ("pending_line_manager", "pending_operations_head", "pending_reapproval")
 DESK_ACTIVE = ("with_travel_desk", "options_sent", "option_selected", "pending_reapproval", "booked")
-LIVE = APPROVAL_STAGES + DESK_ACTIVE + ("bill_submitted",)
+LIVE = APPROVAL_STAGES + DESK_ACTIVE + ("bill_submitted", "approved")
 EDITABLE = ("draft", "sent_back")
 PII_FIELDS = ("passport_number", "visa_number", "emirates_id", "aadhaar", "pan")
 PROFILE_KEYS = ("first_name", "middle_name", "last_name", "gender", "dob", "nationality", "passport_number", "passport_issue", "passport_expiry",
@@ -443,7 +446,8 @@ async def _people(ids: list) -> list:
 def _settings_view(s: dict) -> dict:
     return {**s, "fx_text": {c: fx_rate_text(c, s) for c in CURRENCIES}, "currencies": [{"code": c, "label": CURRENCY_LABEL[c]} for c in CURRENCIES],
             "reasons": [{"key": k, "label": v} for k, v in REASONS.items()], "cabins": [{"key": k, "label": v} for k, v in CABINS.items()],
-            "trip_types": [{"key": k, "label": v} for k, v in TRIP_TYPES.items()], "statuses": [{"key": k, "label": v} for k, v in STATUSES.items()]}
+            "trip_types": [{"key": k, "label": v} for k, v in TRIP_TYPES.items()], "statuses": [{"key": k, "label": v} for k, v in STATUSES.items()],
+            "ground_modes": [{"key": k, "label": v} for k, v in GROUND_MODES.items()]}
 
 
 @router.get("/settings")
@@ -575,6 +579,7 @@ async def me(request: Request):
             "fx_text": {c: fx_rate_text(c, s) for c in CURRENCIES}, "currencies": [{"code": c, "label": CURRENCY_LABEL[c]} for c in CURRENCIES],
             "reasons": [{"key": k, "label": v} for k, v in REASONS.items()], "cabins": [{"key": k, "label": v} for k, v in CABINS.items()],
             "trip_types": [{"key": k, "label": v} for k, v in TRIP_TYPES.items()], "statuses": STATUSES,
+            "ground_modes": [{"key": k, "label": v} for k, v in GROUND_MODES.items()],
             "allowed_cabin": _allowed_cabin([actor], s)}
 
 
@@ -636,6 +641,9 @@ class RequestIn(BaseModel):
     urgent: Optional[bool] = False
     link_to: Optional[str] = None
     submit: Optional[bool] = True
+    travel_mode: Optional[str] = "air"
+    ground_mode: Optional[str] = "taxi"
+    within_city: Optional[bool] = False
 
 
 def _grade_letter(g) -> str:
@@ -694,6 +702,28 @@ async def _approval_chain(eid: str) -> List[dict]:
     return out
 
 
+async def _chain_gaps(eid: str) -> List[str]:
+    """pt.364 — what HR must fill for this employee's travel approval chain to be complete (manager / store director / HOD)."""
+    from helpers.org import HO_BRANCH, _branch_leaders
+    u = await db.users.find_one({"employee_id": str(eid)}, {"_id": 0, "manager_id": 1, "hod_id": 1, "director_id": 1, "department": 1, "branch_id": 1})
+    if not u:
+        return []
+    branch_id = str(u.get("branch_id") or "")
+    store = bool(branch_id) and branch_id != HO_BRANCH
+    b_mgr, b_dir = await _branch_leaders(branch_id) if branch_id else (None, None)
+
+    async def active(mid) -> bool:
+        return bool(mid) and bool(await db.users.find_one({"employee_id": str(mid), **ACTIVE_FILTER}, {"_id": 1}))
+    gaps = []
+    if not await active(u.get("manager_id") or (b_mgr if store else None)):
+        gaps.append("no active line manager set" + (" (and none in Branch Management)" if store else ""))
+    if store and not await active(u.get("director_id") or b_dir):
+        gaps.append(f"no active store director set for {branch_id}")
+    if not store and not await active(u.get("hod_id") or await get_department_head(u.get("department") or "")):
+        gaps.append(f"no active department head for {u.get('department') or 'the department'}")
+    return gaps
+
+
 def _plan_chain(chain: List[dict], req: str, ops: list, ops_required: bool, now: Optional[str] = None) -> List[dict]:
     """pt.363 — mark each line step: approved (the requester's own step), skipped (held by the Operations Head / policy) or pending.
     The first pending step gets `since` — every step is timed from the moment it becomes current (reminders use it)."""
@@ -716,12 +746,13 @@ def _plan_chain(chain: List[dict], req: str, ops: list, ops_required: bool, now:
 
 
 @router.get("/approval-preview")
-async def approval_preview(request: Request, travelers: str = ""):
+async def approval_preview(request: Request, travelers: str = "", mode: str = "air"):
     """pt.363 — who will approve, before submitting: per traveler the line chain as it would be planned for this requester,
-    then the Operations Head and the travel desk."""
+    then the Operations Head and the travel desk. pt.364 — `mode=ground` (local travel): no Operations Head stage; chain gaps for HR."""
     actor, s, caps = await _ctx(request)
     req = str(actor["employee_id"])
-    ops = s["operations_head_ids"]
+    ground = mode == "ground"
+    ops = [] if ground else s["operations_head_ids"]
     ids = [x.strip() for x in (travelers or "").split(",") if x.strip()] or [req]
     rows = []
     for eid in ids[:25]:
@@ -729,14 +760,107 @@ async def approval_preview(request: Request, travelers: str = ""):
         if not u:
             continue
         chain = [{k: v for k, v in c.items() if k not in ("since", "at")} for c in _plan_chain(await _approval_chain(eid), req, ops, False)]
-        rows.append({"employee_id": eid, "name": u.get("name"), "chain": chain, "pending_count": len([c for c in chain if c["status"] == "pending"])})
+        gaps = await _chain_gaps(eid)
+        fix_log = await db.travel_notify_log.find_one({"kind": "chain_fix", "employee_id": eid, "at": {"$gte": (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()}}, {"_id": 0, "at": 1}) if gaps else None
+        rows.append({"employee_id": eid, "name": u.get("name"), "chain": chain, "pending_count": len([c for c in chain if c["status"] == "pending"]),
+                     "gaps": gaps, "fix_requested_at": (fix_log or {}).get("at")})
     names = {p["employee_id"]: p.get("name") for p in await _people(sorted({c["employee_id"] for r in rows for c in r["chain"]}))}
     for r in rows:
         for c in r["chain"]:
             c["name"] = names.get(c["employee_id"]) or c["employee_id"]
-    return {"travelers": rows, "ops_people": await _people(ops), "desk_people": await _people(s["travel_desk_ids"]), "ops_auto": req in ops,
-            "sla_approver_hours": s["sla_approver_hours"],
-            "note": "Each approver is reminded after %s h at their step. Travel policy rules (class above grade, late notice…) may add the Operations Head's confirmation or block the request." % s["sla_approver_hours"]}
+    note = ("Local travel: the line approvals are the whole chain — you pay the fares and claim them with receipts; Accounts settles the claim."
+            if ground else "Travel policy rules (class above grade, late notice…) may add the Operations Head's confirmation or block the request.")
+    return {"travelers": rows, "mode": "ground" if ground else "air", "ops_people": [] if ground else await _people(s["operations_head_ids"]),
+            "desk_people": await _people(s["accounts_ids"] if ground else s["travel_desk_ids"]), "ops_auto": (req in s["operations_head_ids"]) and not ground,
+            "sla_approver_hours": s["sla_approver_hours"], "hr_people": await _people([p["employee_id"] for p in await _hr_people()]),
+            "note": f"Each approver gets a 09:00 digest of everything waiting on them (SLA {s['sla_approver_hours']} h). " + note}
+
+
+async def _hr_people() -> list:
+    from helpers.roster_sanity import hr_people
+    rows = await hr_people()
+    ids = {str(p.get("employee_id")) for p in rows} | {"110"}
+    return [{"employee_id": i} for i in sorted(ids)]
+
+
+class ChainFixIn(BaseModel):
+    employee_id: str
+    trip_id: Optional[str] = None
+
+
+@router.post("/chain-fix")
+async def chain_fix(body: ChainFixIn, request: Request):
+    """pt.364 — "Ask HR to fix": WhatsApp + in-app to HR with a one-tap link to the employee's record (manager / store director / HOD missing)."""
+    from routes import travel_notify as tn
+    actor, s, caps = await _ctx(request)
+    eid = str(body.employee_id).strip()
+    u = await db.users.find_one({"employee_id": eid, **ACTIVE_FILTER}, {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "department": 1})
+    if not u:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    gaps = await _chain_gaps(eid)
+    if not gaps:
+        return {"sent": False, "detail": "The approval chain for this employee is complete — nothing to fix"}
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    prev = await db.travel_notify_log.find_one({"kind": "chain_fix", "employee_id": eid, "at": {"$gte": since}}, {"_id": 0, "at": 1})
+    if prev:
+        return {"sent": False, "detail": f"HR was already asked at {prev['at'][11:16]} UTC today — give them a day", "gaps": gaps}
+    rows = await tn.chain_fix_request(actor, u, gaps, s, body.trip_id)
+    await audit(actor, "chain_fix_requested", {"trip_id": body.trip_id, "number": None}, f"{u.get('name')} ({eid}): {'; '.join(gaps)}")
+    return {"sent": True, "gaps": gaps, "to": [r.get("name") for r in rows]}
+
+
+@router.post("/requests/{trip_id}/lines/{eid}/escalate")
+async def escalate_line(trip_id: str, eid: str, request: Request):
+    """pt.364 — after two unanswered digests, the requester / traveler asks the Operations Head to step in: he is added as an approver of that line."""
+    from routes import travel_notify as tn
+    actor, s, caps = await _ctx(request)
+    doc = await _get(trip_id, actor, caps, s)
+    line = next((t for t in _active_lines(doc) if t["employee_id"] == eid), None)
+    if not line:
+        raise HTTPException(status_code=404, detail="Traveler not on this request")
+    me = str(actor["employee_id"])
+    if not (me == str(doc["requested_by"]["employee_id"]) or me == eid or caps["admin"]):
+        raise HTTPException(status_code=403, detail="Only the requester or the traveler can escalate")
+    if not _escalatable(doc, line, s):
+        raise HTTPException(status_code=400, detail="Escalation opens after two unanswered reminders at the current step")
+    step = _current_step(line)
+    now = _now()
+    step.update({"escalated_at": now, "escalated_by": _who(actor)})
+    line["approver_ids"] = sorted(set(line.get("approver_ids") or []) | set(s["operations_head_ids"]))
+    doc["history"].append(_hist(actor, "escalated", f"{line['name']} · {step['label'].lower()} step waited {_hours_since(step.get('since')):.0f} h after {step.get('reminder_count')} reminders → Operations Head asked to step in"))
+    await _save(doc)
+    await audit(actor, "escalated", doc, f"{line['name']} · {step['label']}")
+    tn.kick(tn.on_escalation(doc, line, step, actor, s))
+    return await _public(doc, actor, caps, s)
+
+
+@router.get("/requests/{trip_id}/nudges")
+async def nudge_log(trip_id: str, request: Request):
+    """pt.364 — "Nudges sent" panel: reminders, digests, escalations and HR chain-fix asks behind one trip, with WhatsApp ticks (travel desk / Ops Head / Accounts / admin)."""
+    from routes.whatsapp_delivery import ticks_for, receipts_connected
+    actor, s, caps = await _ctx(request)
+    doc = await _get(trip_id, actor, caps, s)
+    if not (caps["manage"] or caps["accounts"]):
+        raise HTTPException(status_code=403, detail="The nudge log is for the travel desk, the Operations Head and Accounts")
+    kinds = ("approver_reminder", "approver_reminder_requester", "approver_digest", "approver_digest_requester", "escalation", "chain_fix", "desk_reminder", "quote_expiry", "passport_nudge", "approval_needed", "ops_needed")
+    rows = await db.travel_notify_log.find({"$or": [{"trip_id": doc["trip_id"]}, {"trip_ids": doc["trip_id"]}], "kind": {"$in": list(kinds)}}, {"_id": 0}).sort("at", -1).to_list(200)
+    eids = sorted({r.get("employee_id") for lg in rows for r in (lg.get("recipients") or []) if r.get("employee_id")})
+    since = min((lg["at"] for lg in rows), default=None)
+    sends = []
+    if eids and since:
+        sends = await db.whatsapp_send_log.find({"source": "routes.travel_notify", "employee_id": {"$in": eids}, "sent_at": {"$gte": since[:19]}}, {"_id": 0}).to_list(500)
+        conn = await receipts_connected()
+        sends = await ticks_for(sends, conn["connected"])
+
+    def tick_for(eid: str, kind: str, at: str):
+        cands = [x for x in sends if x.get("employee_id") == eid and x.get("kind") == kind and abs(_hours_since(x["sent_at"]) - _hours_since(at)) * 60 < 3]
+        return (sorted(cands, key=lambda x: x["sent_at"])[-1].get("tick") if cands else None)
+    for lg in rows:
+        for r in lg.get("recipients") or []:
+            r["tick"] = tick_for(r.get("employee_id"), lg["kind"], lg["at"]) if r.get("whatsapp") == "sent" else None
+    return {"rows": rows, "kinds": {"approver_reminder": "Approver reminder", "approver_reminder_requester": "Requester copy", "approver_digest": "Morning digest", "approver_digest_requester": "Requester digest",
+                                     "escalation": "Escalated to the Operations Head", "chain_fix": "HR asked to fix the chain", "desk_reminder": "Travel desk reminder", "quote_expiry": "Quote expiry alert",
+                                     "passport_nudge": "Passport / visa nudge", "approval_needed": "Approval request", "ops_needed": "Operations Head asked"}}
 
 
 async def _build_line(ti: TravelerIn, idx: int, trip: dict, actor: dict, caps: dict, s: dict, prev: Optional[dict]) -> dict:
@@ -766,6 +890,33 @@ async def _build_line(ti: TravelerIn, idx: int, trip: dict, actor: dict, caps: d
     return line
 
 
+def _legs(raw: list) -> List[dict]:
+    """pt.364 — multi-city legs: [{from_city, from_airport, to_city, to_airport, date}], dates must be in order."""
+    legs = []
+    for m in raw or []:
+        if not str(m.get("to_city") or "").strip() or not str(m.get("from_city") or "").strip():
+            continue
+        legs.append({"from_city": str(m.get("from_city") or "").strip()[:80], "from_airport": str(m.get("from_airport") or "").strip().upper()[:8],
+                     "to_city": str(m.get("to_city") or "").strip()[:80], "to_airport": str(m.get("to_airport") or "").strip().upper()[:8], "date": _parse_date(m.get("date"))})
+    if len(legs) > 6:
+        raise HTTPException(status_code=400, detail="A multi-city trip can have up to 6 legs")
+    for i, leg in enumerate(legs):
+        if not leg["date"]:
+            raise HTTPException(status_code=400, detail=f"Leg {i + 1} ({leg['from_city']} → {leg['to_city']}) needs a date")
+        if i and leg["date"] < legs[i - 1]["date"]:
+            raise HTTPException(status_code=400, detail=f"Leg {i + 1} ({leg['from_city']} → {leg['to_city']}) is dated before leg {i}")
+    return legs
+
+
+def _route_text(doc: dict) -> str:
+    if doc.get("travel_mode") == "ground" and doc.get("within_city"):
+        return f"Within {doc.get('from_city')}"
+    legs = doc.get("multi_city") or []
+    if doc.get("trip_type") == "multi_city" and legs:
+        return " → ".join([legs[0]["from_city"]] + [lg["to_city"] for lg in legs])
+    return f"{doc.get('from_city')} → {doc.get('to_city')}"
+
+
 async def _build_request(body: RequestIn, actor: dict, caps: dict, s: dict, existing: Optional[dict]) -> dict:
     if not body.travelers:
         raise HTTPException(status_code=400, detail="Add at least one traveler")
@@ -778,20 +929,30 @@ async def _build_request(body: RequestIn, actor: dict, caps: dict, s: dict, exis
         raise HTTPException(status_code=400, detail="Choose a reason for travel")
     if len((body.reason or "").strip()) < 5:
         raise HTTPException(status_code=400, detail="Describe the reason for travel (at least 5 characters)")
+    ground = body.travel_mode == "ground"
+    trip_type = body.trip_type if body.trip_type in TRIP_TYPES else "return"
+    legs = _legs(body.multi_city) if trip_type == "multi_city" and not ground else []
+    if trip_type == "multi_city" and not ground:
+        if len(legs) < 2:
+            raise HTTPException(status_code=400, detail="A multi-city trip needs at least 2 legs — use the + button to add each leg")
+        body.from_city, body.from_airport, body.to_city, body.to_airport = legs[0]["from_city"], legs[0]["from_airport"], legs[0]["to_city"], legs[0]["to_airport"]
+        body.depart_date, body.return_date = legs[0]["date"], legs[-1]["date"]
+    if ground and body.within_city and (body.from_city or "").strip():
+        body.to_city = body.to_city or body.from_city
     if not (body.from_city or "").strip() or not (body.to_city or "").strip():
         raise HTTPException(status_code=400, detail="From and To city are required")
-    trip_type = body.trip_type if body.trip_type in TRIP_TYPES else "return"
     dep = _parse_date(body.depart_date)
     if not dep:
         raise HTTPException(status_code=400, detail="Departure date is required (DD/MM/YYYY)")
     ret = _parse_date(body.return_date)
-    if trip_type == "return" and not ret:
+    if trip_type == "return" and not ret and not ground:
         raise HTTPException(status_code=400, detail="Return date is required for a return trip")
     if ret and ret < dep:
         raise HTTPException(status_code=400, detail="Return date cannot be before departure")
     cur = _norm_cur(body.currency or COUNTRY_CURRENCY.get(_country_of(actor), "AED"))
-    cabin = body.cabin_class if body.cabin_class in CABINS else "economy"
-    hotel_required = bool(body.hotel_required)
+    cabin = body.cabin_class if body.cabin_class in CABINS and not ground else "economy"
+    flight_required = bool(body.flight_required) and not ground
+    hotel_required = bool(body.hotel_required) and not ground
     ci, co = _parse_date(body.check_in), _parse_date(body.check_out)
     if hotel_required:
         ci, co = ci or dep, co or ret or dep
@@ -803,26 +964,33 @@ async def _build_request(body: RequestIn, actor: dict, caps: dict, s: dict, exis
                                             "selection": None, "booking": None, "bill": None, "changes": [], "possible_group": []}
     doc.update({
         "request_type": "group" if len(ids) > 1 else "individual",
+        "travel_mode": "ground" if ground else "air", "ground_mode": (body.ground_mode if body.ground_mode in GROUND_MODES else "taxi") if ground else None, "within_city": bool(body.within_city) if ground else False,
         "reason_category": body.reason_category, "reason_label": REASONS[body.reason_category], "reason": body.reason.strip()[:1000],
         "cost_center": str(body.cost_center or "").strip()[:80], "project": str(body.project or "").strip()[:120],
         "from_city": body.from_city.strip()[:80], "from_airport": str(body.from_airport or "").strip().upper()[:8], "to_city": body.to_city.strip()[:80], "to_airport": str(body.to_airport or "").strip().upper()[:8],
         "trip_type": trip_type, "depart_date": dep, "return_date": ret, "time_window": str(body.time_window or "").strip()[:80],
-        "multi_city": [{"from_city": str(m.get("from_city") or "")[:80], "to_city": str(m.get("to_city") or "")[:80], "date": _parse_date(m.get("date"))} for m in (body.multi_city or []) if m.get("to_city")][:6],
+        "multi_city": legs,
         "currency": cur,
-        "flight": {"required": bool(body.flight_required), "cabin_class": cabin, "preferred_airline": str(body.preferred_airline or "").strip()[:80], "baggage": str(body.baggage or "").strip()[:120],
-                   "status": ((existing or {}).get("flight") or {}).get("status") if existing and (existing.get("status") not in EDITABLE) else ("pending" if body.flight_required else "not_required")},
+        "flight": {"required": flight_required, "cabin_class": cabin, "preferred_airline": str(body.preferred_airline or "").strip()[:80], "baggage": str(body.baggage or "").strip()[:120],
+                   "status": ((existing or {}).get("flight") or {}).get("status") if existing and (existing.get("status") not in EDITABLE) else ("pending" if flight_required else "not_required")},
         "hotel": {"required": hotel_required, "city": str(body.hotel_city or body.to_city or "").strip()[:80], "check_in": ci if hotel_required else None, "check_out": co if hotel_required else None, "nights": nights,
                   "area": str(body.hotel_area or "").strip()[:160], "room_type": str(body.room_type or "").strip()[:60], "sharing_ok": bool(body.sharing_ok), "preferred_hotel": str(body.preferred_hotel or "").strip()[:120],
                   "status": ((existing or {}).get("hotel") or {}).get("status") if existing and (existing.get("status") not in EDITABLE) else ("pending" if hotel_required else "not_required")},
-        "other": {"transfer_needed": bool(body.transfer_needed), "notes": str(body.notes or "").strip()[:1000]},
+        "other": {"transfer_needed": bool(body.transfer_needed) and not ground, "notes": str(body.notes or "").strip()[:1000]},
         "budget_estimate": _r2(body.budget_estimate) if body.budget_estimate not in (None, "") else None,
         "urgent": bool(body.urgent), "linked_trip_id": body.link_to or (existing or {}).get("linked_trip_id"), "updated_at": _now(),
     })
+    doc["route"] = _route_text(doc)
     prev_lines = {t["employee_id"]: t for t in (existing or {}).get("travelers") or []}
     doc["travelers"] = [await _build_line(t, i, doc, actor, caps, s, prev_lines.get(str(t.employee_id).strip())) for i, t in enumerate(body.travelers)]
     warnings = []
-    if (_d(dep) - date.today()).days < int(s.get("min_advance_days") or 0):
-        warnings.append(f"Less than {s.get('min_advance_days')} days' notice — fares may be higher")
+    if ground:
+        # pt.364 — no passport step, no flight / hotel; the traveler pays and claims the fare with receipts after the trip
+        for t in doc["travelers"]:
+            t.update({"missing": [], "passport_warning": None, "confirmed": True, "confirmed_at": t.get("confirmed_at") or _now()})
+    else:
+        if (_d(dep) - date.today()).days < int(s.get("min_advance_days") or 0):
+            warnings.append(f"Less than {s.get('min_advance_days')} days' notice — fares may be higher")
     allowed = _allowed_cabin(doc["travelers"], s)
     if CABIN_RANK.get(cabin, 0) > CABIN_RANK.get(allowed, 0):
         warnings.append(f"{CABINS[cabin]} is above the {CABINS[allowed]} class allowed for the travelers' grade — the Operations Head will be asked to confirm")
@@ -858,13 +1026,14 @@ async def _submit(doc: dict, actor: dict, s: dict) -> dict:
     Operations Head. The requester's own submission counts as his approval step; a step held by the Operations Head is taken at
     that stage. pt.355 — policy rules run first: block → 400, ops → straight to the Operations Head, flag → warnings."""
     from helpers import travel_policy
-    pol = await travel_policy.evaluate_submit(doc, s)
+    ground = doc.get("travel_mode") == "ground"
+    pol = {"blocked": [], "flags": [], "ops": [], "ops_required": False} if ground else await travel_policy.evaluate_submit(doc, s)
     if pol["blocked"]:
         raise HTTPException(status_code=400, detail="Travel policy: " + " · ".join(pol["blocked"]))
     doc["policy"] = pol
     doc["warnings"] = [f"{t['name']}: {t['passport_warning']}" for t in _active_lines(doc) if t.get("passport_warning")] + pol["flags"] + [f"Needs the Operations Head: {m}" for m in pol["ops"]]
     req = str(doc["requested_by"]["employee_id"])
-    ops = s["operations_head_ids"]
+    ops = [] if ground else s["operations_head_ids"]  # pt.364 — local travel has no Operations Head stage: every line step is a real approval
     pending_ids = set()
     now = _now()
     for t in doc["travelers"]:
@@ -886,8 +1055,10 @@ async def _submit(doc: dict, actor: dict, s: dict) -> dict:
         raise HTTPException(status_code=400, detail="Every traveler has been removed")
     if pending_ids:
         doc["status"] = "pending_line_manager"
-    elif req in ops:
-        doc["status"] = "with_travel_desk"
+    elif ground and any(t.get("chain") for t in _active_lines(doc)):
+        doc["status"] = "approved"  # every line step was the requester's own — nothing left to approve
+    elif req in s["operations_head_ids"]:
+        doc["status"] = "approved" if ground else "with_travel_desk"
         doc["approvals"].append({"stage": "operations_head", "by": doc["requested_by"], "at": now, "action": "approve", "comment": "Raised by the Operations Head", "auto": True})
     else:
         doc["status"] = "pending_operations_head"
@@ -946,9 +1117,18 @@ async def _files_for(trip_id: str) -> list:
     return await db[FILES].find({"trip_id": trip_id, "deleted": {"$ne": True}}, {"_id": 0}).sort("at", 1).to_list(200)
 
 
+def _escalatable(doc: dict, line: dict, s: dict) -> bool:
+    """pt.364 — a line can be escalated to the Operations Head once its current step has been reminded twice and nobody acted."""
+    if doc.get("status") != "pending_line_manager" or line.get("status") != "pending":
+        return False
+    step = _current_step(line)
+    return bool(step and int(step.get("reminder_count") or 0) >= 2 and not step.get("escalated_at") and step["employee_id"] not in s["operations_head_ids"])
+
+
 def _can(doc: dict, actor: dict, caps: dict, s: dict) -> dict:
     eid = str(actor.get("employee_id") or "")
     st = doc.get("status")
+    ground = doc.get("travel_mode") == "ground"
     is_req = eid == str(doc["requested_by"]["employee_id"])
     my_lines = [t["employee_id"] for t in _active_lines(doc) if t["employee_id"] == eid]
     decide_lines = [t["employee_id"] for t in _active_lines(doc) if t["status"] == "pending" and _can_act_for(actor, caps, t.get("approver_ids") or [], s)] if st == "pending_line_manager" else []
@@ -959,8 +1139,9 @@ def _can(doc: dict, actor: dict, caps: dict, s: dict) -> dict:
         "submit": (is_req or caps["admin"]) and st in EDITABLE,
         "withdraw": (is_req or caps["admin"]) and st in APPROVAL_STAGES[:2],
         "decide_lines": decide_lines, "decide_ops": ops_turn,
+        "escalate_lines": [t["employee_id"] for t in _active_lines(doc) if (is_req or t["employee_id"] == eid or caps["admin"]) and _escalatable(doc, t, s)],
         "remove_traveler": (ops_turn or bool(decide_lines) or ((is_req or caps["admin"]) and st in APPROVAL_STAGES[:2])) and len(_active_lines(doc)) > 1,
-        "confirm_lines": my_lines + ([t["employee_id"] for t in _active_lines(doc) if t["employee_id"] not in my_lines] if caps["pii"] else []) if st in LIVE or st in EDITABLE else [],
+        "confirm_lines": (my_lines + ([t["employee_id"] for t in _active_lines(doc) if t["employee_id"] not in my_lines] if caps["pii"] else []) if st in LIVE or st in EDITABLE else []) if not ground else [],
         "select": (is_req or caps["admin"] or desk) and st == "options_sent",
         "select_on_behalf": desk and st == "options_sent",
         "request_alternatives": (is_req or caps["admin"]) and st in ("options_sent", "option_selected"),
@@ -975,7 +1156,8 @@ def _can(doc: dict, actor: dict, caps: dict, s: dict) -> dict:
         "attach": (is_req or desk) and st not in ("paid", "rejected"),
         "reveal_pii": caps["pii"],
         "trip_pack": bool(doc.get("booking")),
-        "claim": bool(my_lines) and st in ("booked", "bill_submitted", "paid"),
+        "claim": bool(my_lines) and st in (("approved", "paid") if ground else ("booked", "bill_submitted", "paid")),
+        "nudge_log": caps["manage"] or caps["accounts"],
     }
 
 
@@ -1037,7 +1219,8 @@ def itinerary_text(doc: dict, s: dict) -> str:
 
 def _summary(doc: dict, s: dict) -> dict:
     keys = ("trip_id", "number", "request_type", "status", "requested_by", "from_city", "to_city", "from_airport", "to_airport", "depart_date", "return_date", "currency",
-            "reason_label", "urgent", "updated_at", "submitted_at", "flight", "hotel", "budget_estimate", "possible_group", "linked_trip_number")
+            "reason_label", "urgent", "updated_at", "submitted_at", "flight", "hotel", "budget_estimate", "possible_group", "linked_trip_number",
+            "route", "travel_mode", "ground_mode", "within_city", "trip_type", "multi_city")
     out = {k: doc.get(k) for k in keys}
     out["status_label"] = STATUSES.get(doc.get("status"), doc.get("status"))
     out["next_by"] = NEXT_BY.get(doc.get("status"), "")
@@ -1274,7 +1457,12 @@ async def _advance_after_lines(doc: dict, actor: dict, s: dict):
     if any(t["status"] == "pending" for t in active):
         return
     req = str(doc["requested_by"]["employee_id"])
-    if req in s["operations_head_ids"]:
+    if doc.get("travel_mode") == "ground" and any(t.get("chain") for t in active):
+        # pt.364 — local travel: manager → store director / HOD is the whole approval; no Operations Head, no desk
+        doc["status"] = "approved"
+        doc["history"].append(_hist(actor, "approved", "line approvals complete — travel at own cost and claim the fares with receipts"))
+        tn.kick(tn.on_status(doc, actor, s, "ground_approved"))
+    elif req in s["operations_head_ids"]:
         doc["status"] = "with_travel_desk"
         doc["approvals"].append({"stage": "operations_head", "by": doc["requested_by"], "at": now, "action": "approve", "comment": "Raised by the Operations Head", "auto": True})
         doc["history"].append(_hist(actor, "approved", "Operations Head step skipped — raised by the Operations Head"))
@@ -1305,7 +1493,11 @@ async def decide_request(trip_id: str, body: DecideIn, request: Request):
     doc["approvals"].append(rec)
     doc["stage_since"] = now
     if doc["status"] == "pending_operations_head":
-        if action == "approve":
+        if action == "approve" and doc.get("travel_mode") == "ground":
+            doc["status"] = "approved"
+            doc["history"].append(_hist(actor, "approved", body.comment or "local travel — claim the fares with receipts"))
+            tn.kick(tn.on_status(doc, actor, s, "ground_approved", body.comment or ""))
+        elif action == "approve":
             doc["status"] = "with_travel_desk"
             doc["history"].append(_hist(actor, "approved", body.comment or ""))
             tn.kick(tn.on_status(doc, actor, s, "to_desk", body.comment or ""))

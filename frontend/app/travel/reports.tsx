@@ -7,7 +7,7 @@ import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api, openAuthedUrl } from '../../services/api';
-import { st, Chips, Amt, Pill, ddmmyyyy, apiBase, TRAVEL_BLUE } from '../../components/travel/shared';
+import { st, Chips, Amt, Pill, ddmmyyyy, apiBase, routeText, TRAVEL_BLUE } from '../../components/travel/shared';
 
 const BASIS = [{ key: 'spend_aed', label: 'Spend (bill, else booking)' }, { key: 'paid_aed', label: 'Paid bills' }, { key: 'booked_aed', label: 'Booking actuals' }];
 const ATTR = [{ key: 'traveler', label: "Traveler's department" }, { key: 'requester', label: "Requester's department" }];
@@ -83,7 +83,7 @@ export default function TravelReports() {
             {d.trips.map((r: any) => (
               <TouchableOpacity key={r.trip_id} style={st.card} onPress={() => router.push(`/travel/${r.trip_id}` as any)} testID={`reports-trip-${r.number}`}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Text style={{ fontWeight: '800', fontSize: 13.5, color: Colors.textPrimary }}>{r.number}</Text><Pill text={r.bill_status ? `bill ${r.bill_status}` : 'booked, no bill'} color={r.bill_status === 'paid' ? '#16A34A' : r.bill_status ? '#7C3AED' : '#6B7280'} /><View style={{ flex: 1 }} /><Amt v={r[basis]} size={14} /></View>
-                <Text style={{ fontSize: 12.5, color: Colors.textSecondary }}>{r.from_city} → {r.to_city} · {ddmmyyyy(r.depart_date)} · {r.travelers.map((x: any) => x.name).join(', ')}</Text>
+                <Text style={{ fontSize: 12.5, color: Colors.textSecondary }}>{routeText(r)} · {ddmmyyyy(r.depart_date)} · {r.travelers.map((x: any) => x.name).join(', ')}</Text>
                 <Text style={st.hint}>{[r.departments.join(' / '), r.cost_center && `CC ${r.cost_center}`, r.project].filter(Boolean).join(' · ')}</Text>
               </TouchableOpacity>
             ))}

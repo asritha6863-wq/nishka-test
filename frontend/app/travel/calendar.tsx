@@ -7,7 +7,7 @@ import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
-import { st, StatusPill, Pill, ddmmyyyy, TRAVEL_BLUE } from '../../components/travel/shared';
+import { st, StatusPill, Pill, ddmmyyyy, routeText, TRAVEL_BLUE } from '../../components/travel/shared';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DOW = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
@@ -81,7 +81,7 @@ export default function TravelCalendar() {
           {dayTrips.map((t: any) => (
             <TouchableOpacity key={t.trip_id} style={st.card} onPress={() => router.push(`/travel/${t.trip_id}` as any)} testID={`cal-trip-${t.number}`}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Text style={{ fontWeight: '800', fontSize: 14, color: Colors.textPrimary }}>{t.number}</Text>{t.urgent && <Text style={{ color: '#DC2626', fontSize: 11, fontWeight: '800' }}>⚡</Text>}<View style={{ flex: 1 }} /><StatusPill status={t.status} /></View>
-              <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.textPrimary }}>{t.from_city} → {t.to_city}</Text>
+              <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.textPrimary }}>{routeText(t)}</Text>
               <Text style={{ fontSize: 12, color: Colors.textSecondary }}>{ddmmyyyy(t.depart_date)}{t.return_date ? ` – ${ddmmyyyy(t.return_date)}` : ''} · {t.days} day{t.days === 1 ? '' : 's'} · {t.reason_label}</Text>
               <Text style={{ fontSize: 12.5, color: Colors.textPrimary }}>{t.travelers.map((x: any) => `${x.name}${x.department ? ` (${x.department})` : ''}`).join(', ')}</Text>
             </TouchableOpacity>

@@ -562,9 +562,10 @@ function _consumeDeepLink() {
     var qs = new URLSearchParams(window.location.search || '');
     var page = qs.get('page'); var batch = qs.get('fix_batch'); var lock = qs.get('lock'); var fix = qs.get('fix'); var route = qs.get('route');
     var gpBatch = qs.get('gp_batch'); var trustRow = qs.get('trust_row');   // pt.359 — profit-warning one-tap links
-    if (!page && !batch && !lock && !fix && !gpBatch) return null;
+    var edit = qs.get('edit');                                               // pt.364 — "Ask HR to fix" travel chain link → employee record
+    if (!page && !batch && !lock && !fix && !gpBatch && !edit) return null;
     try { window.history.replaceState({}, '', window.location.pathname); } catch (e) {}
-    return { page: page || (lock ? 'security-log' : 'sales-analysis'), batch: batch || '', lock: lock || '', fix: fix || '', route: route || '', gpBatch: gpBatch || '', trustRow: trustRow || '' };
+    return { page: page || (lock ? 'security-log' : edit ? 'users' : 'sales-analysis'), batch: batch || '', lock: lock || '', fix: fix || '', route: route || '', gpBatch: gpBatch || '', trustRow: trustRow || '', edit: edit || '' };
   } catch (e) { return null; }
 }
 function _landAfterAuth() {
@@ -608,6 +609,15 @@ function _landAfterAuth() {
       tries2++;
       if (tries2 >= 6 && typeof secLockAccountModal === 'function') { clearInterval(t2); secLockAccountModal(dl.lock); }
       else if (tries2 > 40) clearInterval(t2);
+    }, 250);
+  }
+  if (dl && dl.edit) {
+    // pt.364 — "Ask HR to fix" link from a travel chain-gap alert → open that employee's record (manager / store director / HOD)
+    var tries5 = 0;
+    var t5 = setInterval(function () {
+      tries5++;
+      if (tries5 >= 8 && typeof editEmployee === 'function') { clearInterval(t5); editEmployee(dl.edit); }
+      else if (tries5 > 60) clearInterval(t5);
     }, 250);
   }
 }

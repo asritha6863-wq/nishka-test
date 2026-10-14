@@ -111,7 +111,7 @@ async def _spend(frm: str, to: str, attribution: str, s: dict) -> dict:
             for t, share in _shares(d, a):
                 _add(by_dept, t.get("department") or "Unassigned", a, share, d["trip_id"], 1)
         trips.append({"trip_id": d["trip_id"], "number": d["number"], "month": month, "status": d["status"], "status_label": STATUSES.get(d["status"], d["status"]),
-                      "depart_date": d.get("depart_date"), "return_date": d.get("return_date"), "from_city": d.get("from_city"), "to_city": d.get("to_city"),
+                      "depart_date": d.get("depart_date"), "return_date": d.get("return_date"), "from_city": d.get("from_city"), "to_city": d.get("to_city"), "route": d.get("route"), "travel_mode": d.get("travel_mode"), "ground_mode": d.get("ground_mode"),
                       "reason_label": d.get("reason_label"), "cost_center": d.get("cost_center") or "", "project": d.get("project") or "",
                       "requested_by": (d.get("requested_by") or {}).get("name"), "requester_department": req_dept,
                       "travelers": [{"employee_id": t["employee_id"], "name": t["name"], "department": t.get("department") or "Unassigned"} for t in lines],
@@ -179,7 +179,7 @@ async def spend_workbook(a: str, b: str, attribution: str, s: dict) -> bytes:
         c.font = Font(bold=True, color="FFFFFF")
         c.fill = PatternFill("solid", fgColor="1D4ED8")
     for t in data["trips"]:
-        ws.append([t["number"], t["month"], t["status_label"], ddmmyyyy(t["depart_date"]), ddmmyyyy(t["return_date"]), f"{t['from_city']} → {t['to_city']}", t["reason_label"], t["requested_by"], t["requester_department"],
+        ws.append([t["number"], t["month"], t["status_label"], ddmmyyyy(t["depart_date"]), ddmmyyyy(t["return_date"]), t.get("route") or f"{t['from_city']} → {t['to_city']}", t["reason_label"], t["requested_by"], t["requester_department"],
                    ", ".join(x["name"] for x in t["travelers"]), ", ".join(t["departments"]), t["cost_center"], t["project"], t["currency"], t["amount_native"],
                    t["booked_aed"], t["billed_aed"], t["paid_aed"], t["spend_aed"], t["claims_aed"], t["bill_no"] or "", t["bill_status"] or ""])
     for row in ws.iter_rows(min_row=2):
@@ -258,7 +258,7 @@ async def calendar_month(request: Request, month: Optional[str] = None):
             continue
         lines = _active_lines(d)
         trips.append({"trip_id": d["trip_id"], "number": d["number"], "status": d["status"], "status_label": STATUSES.get(d["status"], d["status"]), "request_type": d.get("request_type"),
-                      "from_city": d.get("from_city"), "to_city": d.get("to_city"), "depart_date": d.get("depart_date"), "return_date": d.get("return_date"), "urgent": bool(d.get("urgent")),
+                      "from_city": d.get("from_city"), "to_city": d.get("to_city"), "route": d.get("route"), "travel_mode": d.get("travel_mode"), "ground_mode": d.get("ground_mode"), "depart_date": d.get("depart_date"), "return_date": d.get("return_date"), "urgent": bool(d.get("urgent")),
                       "reason_label": d.get("reason_label"), "requested_by": (d.get("requested_by") or {}).get("name"), "currency": d.get("currency"),
                       "travelers": [{"employee_id": t["employee_id"], "name": t["name"], "department": t.get("department")} for t in lines],
                       "booked": bool(d.get("booking")), "days": (ret - dep).days + 1})
@@ -317,6 +317,26 @@ async def cron_finance_digest(request: Request, background: BackgroundTasks):
             logger.info("[travel-finance-digest] run %s → %s", run_id, res)
         except Exception as e:  # noqa: BLE001
             logger.error("[travel-finance-digest] run %s failed: %s", run_id, e)
+
+    background.add_task(work)
+    return JSONResponse({"accepted": True, "run_id": run_id}, status_code=202)
+
+
+@cron_router.post("/travel-approver-digest")
+async def cron_approver_digest(request: Request, background: BackgroundTasks):
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    dup = await _cron_gate(request, "approver-digest:")
+    if dup:
+        return dup
+    run_id = request.state.run_id
+
+    async def work():
+        from routes.travel_notify import run_approver_digest
+        try:
+            res = await run_approver_digest()  # idempotent per UAE day — the hourly in-app loop may already have sent it
+            logger.info("[travel-approver-digest] run %s → %s", run_id, {k: v for k, v in res.items() if k != "details"})
+        except Exception as e:  # noqa: BLE001
+            logger.error("[travel-approver-digest] run %s failed: %s", run_id, e)
 
     background.add_task(work)
     return JSONResponse({"accepted": True, "run_id": run_id}, status_code=202)

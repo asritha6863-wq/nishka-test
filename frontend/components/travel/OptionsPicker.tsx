@@ -26,6 +26,7 @@ function OptionCard({ o, kind, cur, selected, picked, canPick, onPick, testID }:
           <Text style={st.hint}>{o.flight_numbers || '—'} · {CABIN[o.cabin_class] || o.cabin_class}</Text>
           <Text style={st.hint}>dep {o.depart_at || '—'} · arr {o.arrive_at || '—'}{o.return_depart_at ? ` · back ${o.return_depart_at} → ${o.return_arrive_at || '—'}` : ''}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4, flexWrap: 'wrap' }}><Text style={st.hint}>fare</Text><Amt v={o.fare_per_person} cur={cur} size={11} bold={false} color={Colors.textSecondary} /><Text style={st.hint}>/person · taxes</Text><Amt v={o.taxes} cur={cur} size={11} bold={false} color={Colors.textSecondary} />{!!o.baggage && <Text style={st.hint}>· {o.baggage}</Text>}</View>
+          {!!o.itinerary && <Text style={[st.hint, { color: Colors.textPrimary }]} testID={`${testID}-itinerary`}>{o.itinerary}</Text>}
           {!!o.rules && <Text style={st.hint}>{o.rules}</Text>}
         </View>
       ) : (

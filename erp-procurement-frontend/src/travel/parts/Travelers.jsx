@@ -100,17 +100,17 @@ export function TravelerCards({ d, reload }) {
                     {i > 0 && <span className="text-ink/30">›</span>}
                     <span className={c.status === 'approved' ? 'text-emerald-700 font-semibold' : c.status === 'skipped' ? 'text-ink/40' : cur ? 'text-amber-700 font-extrabold' : 'text-ink/60 font-semibold'}>
                       {c.status === 'approved' ? '✓ ' : c.status === 'skipped' ? '↷ ' : cur ? '⏳ ' : ''}{(c.name || c.employee_id).split(' ')[0]} <span className="font-normal">({c.label.toLowerCase()})</span>
-                      {c.current && c.waiting_hours != null && <span className={`font-semibold ${c.waiting_hours > (d.sla?.limit_hours || 24) ? 'text-rust' : 'text-ink/50'}`} data-testid={`traveler-step-wait-${t.employee_id}`}> · {hoursText(c.waiting_hours)}{c.reminder_count ? ` · reminded ×${c.reminder_count}` : ''}</span>}
+                      {c.current && c.waiting_hours != null && <span className={`font-semibold ${c.waiting_hours > (d.sla?.limit_hours || 24) ? 'text-rust' : 'text-ink/50'}`} data-testid={`traveler-step-wait-${t.employee_id}`}> · {hoursText(c.waiting_hours)}{c.reminder_count ? ` · reminded ×${c.reminder_count}` : ''}{c.escalated_at ? ' · 🚨 escalated to the Ops Head' : ''}</span>}
                     </span>
                   </React.Fragment>
                 );
               })}
-              <span className="text-ink/30">›</span><span className="text-ink/60">Operations Head</span>
+              <span className="text-ink/30">›</span><span className="text-ink/60">{d.travel_mode === 'ground' ? 'Accounts (claim)' : 'Operations Head'}</span>
             </div>
           )}
           {(t.decisions?.length > 1 ? t.decisions : t.decision ? [t.decision] : []).map((dec, i) => <div key={i} className="text-[11.5px] text-ink/60 mt-1">{dec.action} by {dec.by?.name} · {fmtDate(dec.at)}{dec.comment ? ` — ${dec.comment}` : ''}</div>)}
           {t.status === 'pending' && t.approver_ids?.length > 0 && <div className="text-[11.5px] text-ink/50 mt-1">waiting for {(t.chain || []).find((c) => c.status === 'pending' && t.approver_ids.includes(c.employee_id))?.label?.toLowerCase() || 'line manager'} {d.approver_people?.filter((p) => t.approver_ids.includes(p.employee_id)).map((p) => p.name).join(', ') || t.approver_ids.join(', ')}</div>}
-          <Passport t={t} trip={d} />
+          {d.travel_mode !== 'ground' && <Passport t={t} trip={d} />}
           <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-[12.5px]">
             {t.exceptions?.return_date && <span>Returns <b>{fmtDate(t.exceptions.return_date)}</b> (exception)</span>}
             {t.exceptions?.hotel_note && <span>Hotel: <b>{t.exceptions.hotel_note}</b></span>}

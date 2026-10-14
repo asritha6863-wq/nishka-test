@@ -6,7 +6,7 @@ import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
-import { st, StatusPill, Pill, Chips, Amt, ddmmyyyy, hoursText, TRAVEL_BLUE } from '../../components/travel/shared';
+import { st, StatusPill, Pill, Chips, Amt, ddmmyyyy, hoursText, routeText, TRAVEL_BLUE } from '../../components/travel/shared';
 
 const FILTERS = [{ key: 'all', label: 'All' }, { key: 'with_travel_desk', label: 'Need options' }, { key: 'options_sent', label: 'Options sent' }, { key: 'option_selected', label: 'To book' }, { key: 'pending_reapproval', label: 'Re-approval' }, { key: 'booked', label: 'Booked' }, { key: 'closed', label: 'Billed / closed' }];
 
@@ -40,7 +40,7 @@ export default function TravelDeskQueue() {
                 {r.urgent && <Text style={{ color: '#DC2626', fontSize: 11, fontWeight: '800' }}>⚡ urgent</Text>}
                 <View style={{ flex: 1 }} /><StatusPill status={r.status} />
               </View>
-              <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.textPrimary }}>{r.from_city} → {r.to_city}</Text>
+              <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.textPrimary }}>{routeText(r)}</Text>
               <Text style={{ fontSize: 12, color: Colors.textSecondary }}>{ddmmyyyy(r.depart_date)}{r.return_date ? ` – ${ddmmyyyy(r.return_date)}` : ''}{r.days_to_travel != null ? ` · in ${r.days_to_travel} d` : ''} · {r.request_type === 'group' ? `${r.traveler_count} travelers` : r.travelers?.[0]?.name} · by {r.requested_by?.name}</Text>
               <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                 {r.sla?.limit_hours != null && <Pill text={`${hoursText(r.sla.hours)} at step`} color={r.sla.breached ? '#DC2626' : '#6B7280'} />}

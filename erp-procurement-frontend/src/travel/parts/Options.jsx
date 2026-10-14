@@ -8,7 +8,7 @@ import { Money } from '../../components/Money';
 import { CABIN } from '../shared';
 import { CommentModal } from './common';
 
-const blankFlight = () => ({ airline: '', flight_numbers: '', depart_at: '', arrive_at: '', return_depart_at: '', return_arrive_at: '', cabin_class: 'economy', fare_per_person: '', taxes: '', baggage: '', rules: '', total: '', valid_until: '', note: '', recommended: false });
+const blankFlight = () => ({ airline: '', flight_numbers: '', itinerary: '', depart_at: '', arrive_at: '', return_depart_at: '', return_arrive_at: '', cabin_class: 'economy', fare_per_person: '', taxes: '', baggage: '', rules: '', total: '', valid_until: '', note: '', recommended: false });
 const blankHotel = () => ({ name: '', address: '', distance: '', room_type: '', rate_per_night: '', nights: '', rooms: '', taxes: '', total: '', valid_until: '', note: '', recommended: false });
 
 export function OptionsEditorModal({ open, onClose, d, onSaved }) {
@@ -52,6 +52,7 @@ export function OptionsEditorModal({ open, onClose, d, onSaved }) {
             <Field label="Total (optional)">{Num(o.total, (v) => uf(i, 'total', v), 'auto', `opt-flight-${i}-total`)}</Field>
             <Field label="Baggage"><Input value={o.baggage || ''} onChange={(e) => uf(i, 'baggage', e.target.value)} placeholder="30 kg + 7 kg" /></Field>
             <Field label="Refund / change rules"><Input value={o.rules || ''} onChange={(e) => uf(i, 'rules', e.target.value)} /></Field>
+            {d.trip_type === 'multi_city' && <div className="sm:col-span-4"><Field label="Itinerary per leg"><textarea className="input min-h-[64px]" value={o.itinerary || ''} onChange={(e) => uf(i, 'itinerary', e.target.value)} placeholder={"DXB → BOM EK500 20/11 08:15\nBOM → HYD 6E201 23/11 …"} data-testid={`opt-flight-${i}-itinerary`} /></Field></div>}
             <Field label="Quote valid until"><Input type="date" value={o.valid_until || ''} onChange={(e) => uf(i, 'valid_until', e.target.value)} data-testid={`opt-flight-${i}-valid`} /></Field>
             <Field label="Recommended"><label className="flex items-center gap-2 text-[13px] mt-2"><input type="checkbox" checked={!!o.recommended} onChange={(e) => uf(i, 'recommended', e.target.checked)} /> mark as recommended</label></Field>
             <div className="sm:col-span-4 flex justify-end"><button className="btn-ghost btn-sm text-rust" onClick={() => setFl((r) => r.filter((_, j) => j !== i))} data-testid={`opt-flight-${i}-remove`}><Trash2 size={13} /> remove</button></div>
@@ -98,6 +99,7 @@ function OptionCard({ o, kind, cur, selected, picked, onPick, canPick, testId })
       {kind === 'flight' ? (
         <div className="text-[12px] text-ink/65 mt-1 space-y-0.5">
           <div>{o.flight_numbers} · {CABIN[o.cabin_class] || o.cabin_class}</div>
+          {o.itinerary && <div className="whitespace-pre-line text-ink/80" data-testid="opt-itinerary">{o.itinerary}</div>}
           <div>dep {o.depart_at || '—'} · arr {o.arrive_at || '—'}{o.return_depart_at ? ` · back ${o.return_depart_at} → ${o.return_arrive_at || '—'}` : ''}</div>
           <div>fare <Money v={o.fare_per_person} cur={cur} />/person · taxes <Money v={o.taxes} cur={cur} />{o.baggage ? ` · ${o.baggage}` : ''}</div>
           {o.rules && <div>{o.rules}</div>}

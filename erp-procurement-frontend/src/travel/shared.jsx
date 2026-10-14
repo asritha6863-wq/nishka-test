@@ -22,6 +22,7 @@ export const TSTATUS = {
   pending_operations_head: { label: 'Pending Operations Head', cls: 'bg-brand-soft text-brand-deep' },
   sent_back: { label: 'Sent back', cls: 'bg-amber-soft text-amber' },
   rejected: { label: 'Rejected', cls: 'bg-rust-soft text-rust' },
+  approved: { label: 'Approved — travel & claim', cls: 'bg-moss-soft text-moss' },
   with_travel_desk: { label: 'With travel desk', cls: 'bg-sky-soft text-sky' },
   options_sent: { label: 'Options sent', cls: 'bg-amber-soft text-amber' },
   option_selected: { label: 'Option selected', cls: 'bg-moss-soft text-moss' },
@@ -38,7 +39,8 @@ export const PART = { not_required: { label: 'not needed', cls: 'bg-ink/5 text-i
 export const PartPill = ({ status, label }) => { const p = PART[status] || PART.pending; return <span className={`pill ${p.cls}`}>{label} · {p.label}</span>; };
 
 export const CABIN = { economy: 'Economy', premium_economy: 'Premium economy', business: 'Business', first: 'First' };
-export const route = (r) => `${r.from_city}${r.from_airport ? ` (${r.from_airport})` : ''} → ${r.to_city}${r.to_airport ? ` (${r.to_airport})` : ''}`;
+export const route = (r) => r?.route || `${r.from_city}${r.from_airport ? ` (${r.from_airport})` : ''} → ${r.to_city}${r.to_airport ? ` (${r.to_airport})` : ''}`;
+export const GROUND_MODE = { taxi: 'Taxi', company_car: 'Company car', rental: 'Rental car', train: 'Train', bus: 'Bus / metro', other: 'Other' };
 export const first = (n) => String(n || '').split(' ')[0];
 export const hoursText = (h) => (h == null ? '—' : h < 48 ? `${Math.round(h)} h` : `${(h / 24).toFixed(1)} d`);
 

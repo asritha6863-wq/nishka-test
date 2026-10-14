@@ -8,7 +8,7 @@ import { DateInput } from '../../DateInput';
 import { st, notify, Field, Chips, Toggle, Amt, CABIN, TRAVEL_BLUE } from '../shared';
 
 const CABINS = Object.entries(CABIN).map(([key, label]) => ({ key, label }));
-const newFlight = () => ({ airline: '', flight_numbers: '', depart_at: '', arrive_at: '', return_depart_at: '', return_arrive_at: '', cabin_class: 'economy', fare_per_person: '', taxes: '', baggage: '', rules: '', valid_until: '', note: '', recommended: false });
+const newFlight = () => ({ airline: '', flight_numbers: '', itinerary: '', depart_at: '', arrive_at: '', return_depart_at: '', return_arrive_at: '', cabin_class: 'economy', fare_per_person: '', taxes: '', baggage: '', rules: '', valid_until: '', note: '', recommended: false });
 const newHotel = () => ({ name: '', address: '', distance: '', room_type: '', rate_per_night: '', nights: '', rooms: '', taxes: '', valid_until: '', note: '', recommended: false });
 const num = (v: any) => (v === '' || v == null ? 0 : Number(v) || 0);
 
@@ -33,6 +33,7 @@ function FlightCard({ o, i, n, cur, travelers, onChange, onRemove }: { o: any; i
       <View style={{ flexDirection: 'row', gap: 8 }}><Field label="Fare / person" required><Num v={o.fare_per_person} set={set('fare_per_person')} testID={`fe-${i}-fare`} /></Field><Field label="Taxes (all)"><Num v={o.taxes} set={set('taxes')} testID={`fe-${i}-taxes`} /></Field></View>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}><Field label="Quote valid until"><DateInput value={o.valid_until} onChangeISO={set('valid_until')} style={st.input} testID={`fe-${i}-valid`} /></Field><View style={{ flex: 1, alignItems: 'flex-end', paddingBottom: 10 }}><Text style={st.hint}>total · {travelers} pax</Text><Amt v={total} cur={cur} size={15} testID={`fe-${i}-total`} /></View></View>
       <Field label="Fare rules / note"><Txt v={o.rules} set={set('rules')} testID={`fe-${i}-rules`} ph="Non-refundable · date change fee…" /></Field>
+      <Field label="Itinerary per leg (multi-city)"><Txt v={o.itinerary} set={set('itinerary')} testID={`fe-${i}-itinerary`} ph={"DXB → BOM EK500 20/11 08:15\nBOM → HYD 6E201 23/11 …"} multi /></Field>
       <Toggle label="Recommended by the desk" value={!!o.recommended} onChange={set('recommended')} testID={`fe-${i}-recommended`} />
     </View>
   );

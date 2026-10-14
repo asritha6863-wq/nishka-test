@@ -11,11 +11,11 @@ export const TRAVEL_BLUE = '#1D4ED8';
 export const STATUS_LABEL: Record<string, string> = {
   draft: 'Draft', pending_line_manager: 'Pending line manager', pending_operations_head: 'Pending Operations Head', sent_back: 'Sent back', rejected: 'Rejected',
   with_travel_desk: 'With travel desk', options_sent: 'Options sent — choose', option_selected: 'Option selected', pending_reapproval: 'Pending re-approval', booked: 'Booked',
-  bill_submitted: 'Bill with Accounts', paid: 'Paid · closed', cancelled: 'Cancelled',
+  bill_submitted: 'Bill with Accounts', paid: 'Paid · closed', cancelled: 'Cancelled', approved: 'Approved — travel & claim',
 };
 export const STATUS_COLOR: Record<string, string> = {
   draft: '#6B7280', pending_line_manager: '#0369A1', pending_operations_head: '#B45309', sent_back: '#D97706', rejected: '#DC2626', with_travel_desk: '#0369A1', options_sent: '#D97706',
-  option_selected: '#16A34A', pending_reapproval: '#B45309', booked: '#16A34A', bill_submitted: '#7C3AED', paid: '#111827', cancelled: '#6B7280',
+  option_selected: '#16A34A', pending_reapproval: '#B45309', booked: '#16A34A', bill_submitted: '#7C3AED', paid: '#111827', cancelled: '#6B7280', approved: '#16A34A',
 };
 export const CABIN: Record<string, string> = { economy: 'Economy', premium_economy: 'Premium economy', business: 'Business', first: 'First' };
 
@@ -129,7 +129,8 @@ export function CommentSheet({ visible, title, hint, need = false, submitLabel =
 export const hoursText = (h?: number | null) => (h == null ? '—' : h < 48 ? `${Math.round(h)} h` : `${(h / 24).toFixed(1)} d`);
 export const PART_LABEL: Record<string, string> = { not_required: 'not needed', pending: 'pending', options_sent: 'options sent', booked: 'booked' };
 export const PART_COLOR: Record<string, string> = { not_required: '#9CA3AF', pending: '#D97706', options_sent: '#0369A1', booked: '#16A34A' };
-export const routeText = (r: any) => `${r.from_city}${r.from_airport ? ` (${r.from_airport})` : ''} → ${r.to_city}${r.to_airport ? ` (${r.to_airport})` : ''}`;
+export const routeText = (r: any) => r?.route || `${r.from_city}${r.from_airport ? ` (${r.from_airport})` : ''} → ${r.to_city}${r.to_airport ? ` (${r.to_airport})` : ''}`;
+export const GROUND_MODE: Record<string, string> = { taxi: 'Taxi', company_car: 'Company car', rental: 'Rental car', train: 'Train', bus: 'Bus / metro', other: 'Other' };
 export const dateTime = (iso?: string | null) => {
   if (!iso) return '—';
   const d = new Date(iso);

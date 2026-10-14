@@ -13,3 +13,10 @@ crons:
     method: POST
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
+  - name: travel-approver-digest
+    description: "Daily 09:00 UAE — one WhatsApp per approver listing every travel line waiting on them (replaces per-trip reminders)"
+    cron: "0 5 * * *"
+    endpoint: "{{BASE_URL}}/api/cron/travel-approver-digest"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true

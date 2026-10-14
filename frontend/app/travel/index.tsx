@@ -7,7 +7,7 @@ import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
-import { st, StatusPill, Amt, Pill, ddmmyyyy, dateTime, openPortal, TRAVEL_BLUE } from '../../components/travel/shared';
+import { st, StatusPill, Amt, Pill, ddmmyyyy, dateTime, openPortal, routeText, GROUND_MODE, TRAVEL_BLUE } from '../../components/travel/shared';
 
 const CLAIM_COLOR: Record<string, string> = { submitted: '#0369A1', approved: '#7C3AED', returned: '#D97706', rejected: '#DC2626', settled: '#16A34A', withdrawn: '#6B7280' };
 const ClaimRow = ({ c, onPress }: { c: any; onPress: () => void }) => (
@@ -29,7 +29,7 @@ const TripRow = ({ r, onPress, extra }: { r: any; onPress: () => void; extra?: R
       <View style={{ flex: 1 }} />
       <StatusPill status={r.status} />
     </View>
-    <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.textPrimary }}>{r.from_city} → {r.to_city}</Text>
+    <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.textPrimary }}>{r.travel_mode === 'ground' ? `🚕 ${GROUND_MODE[r.ground_mode] || 'Local'} · ` : ''}{routeText(r)}</Text>
     <Text style={{ fontSize: 12, color: Colors.textSecondary }}>{ddmmyyyy(r.depart_date)}{r.return_date ? ` – ${ddmmyyyy(r.return_date)}` : ''} · {r.reason_label} · {r.request_type === 'group' ? `${r.traveler_count} travelers` : r.travelers?.[0]?.name}</Text>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       <Text style={{ fontSize: 11.5, color: Colors.textSecondary, flex: 1 }}>next: {r.next_by}</Text>
@@ -68,7 +68,10 @@ export default function TravelHome() {
       </View>
       {loading ? <ActivityIndicator color={TRAVEL_BLUE} style={{ marginTop: 40 }} /> : (
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
-          <TouchableOpacity style={st.btn} onPress={() => router.push('/travel/new' as any)} testID="travel-new-btn"><Ionicons name="airplane-outline" size={18} color="#fff" /><Text style={st.btnTxt}>New travel request</Text></TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TouchableOpacity style={[st.btn, { flex: 1 }]} onPress={() => router.push('/travel/new' as any)} testID="travel-new-btn"><Ionicons name="airplane-outline" size={18} color="#fff" /><Text style={st.btnTxt}>New travel request</Text></TouchableOpacity>
+            <TouchableOpacity style={[st.btn, { flex: 1, backgroundColor: '#0F766E' }]} onPress={() => router.push('/travel/new?mode=ground' as any)} testID="travel-new-ground-btn"><Ionicons name="car-outline" size={18} color="#fff" /><Text style={st.btnTxt}>Local travel</Text></TouchableOpacity>
+          </View>
           {me?.profile_missing?.length > 0 && (
             <TouchableOpacity style={st.warn} onPress={() => router.push('/travel/profile' as any)} testID="travel-profile-warning">
               <Text style={st.warnTxt}>Your traveler profile is incomplete ({me.profile_missing.map((m: string) => m.replace(/_/g, ' ')).join(', ')}). Tap to fill it once — it auto-fills every request.</Text>

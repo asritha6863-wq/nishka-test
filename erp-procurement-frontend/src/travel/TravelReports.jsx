@@ -67,7 +67,7 @@ export default function TravelReports() {
             <Table testId="spend-trips-table" rows={d.trips} rowKey={(r) => r.trip_id} onRow={(r) => nav(`/travel/requests/${r.trip_id}`)} empty={<Empty title="No booked or billed trips in this period" />}
               cols={[
                 { h: 'Trip', render: (r) => <><span className="num font-bold">{r.number}</span><div className="text-[11px] text-ink/45">{fmtDate(r.depart_date)}{r.return_date ? ` – ${fmtDate(r.return_date)}` : ''}</div></> },
-                { h: 'Route', render: (r) => `${r.from_city} → ${r.to_city}` },
+                { h: 'Route', render: (r) => r.route || `${r.from_city} → ${r.to_city}` },
                 { h: 'Travelers', render: (r) => <>{r.travelers.map((x) => x.name).join(', ')}<div className="text-[11px] text-ink/45">{r.departments.join(' · ')}</div></> },
                 { h: 'Cost center · project', render: (r) => [r.cost_center, r.project].filter(Boolean).join(' · ') || '—' },
                 { h: 'Status', render: (r) => <><TBadge status={r.status} />{r.bill_no && <div className="text-[11px] text-ink/45 mt-0.5">{r.bill_no} · {r.bill_status}</div>}</> },

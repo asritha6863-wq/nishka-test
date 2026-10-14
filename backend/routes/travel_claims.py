@@ -85,7 +85,11 @@ def _totals(c: dict, s: dict):
 
 
 def _claimable(doc: dict) -> Optional[str]:
-    if doc.get("status") not in CLAIMABLE:
+    if doc.get("travel_mode") == "ground":
+        # pt.364 — local travel: claim the fares once approved and the travel date has come
+        if doc.get("status") not in ("approved", "paid"):
+            return "Claims open once the local travel is approved"
+    elif doc.get("status") not in CLAIMABLE:
         return "Claims open once the trip is booked"
     dep = _d(doc.get("depart_date"))
     if dep and dep > date.today():
@@ -107,6 +111,9 @@ async def suggest(trip_id: str, request: Request):
     items = []
     if _r2(pd.get("total")) > 0:
         items.append({"type": "per_diem", "description": f"Per diem · {float(pd.get('days') or 0):g} day(s) × {_r2(pd.get('rate')):,.2f} per day", "date": doc.get("depart_date"), "amount": _r2(pd.get("total"))})
+    if doc.get("travel_mode") == "ground":
+        from routes.travel import GROUND_MODES
+        items.append({"type": "taxi", "description": f"{GROUND_MODES.get(doc.get('ground_mode'), 'Taxi')} · {doc.get('route') or ''}".strip(" ·"), "date": doc.get("depart_date"), "amount": _r2(doc.get("budget_estimate")) if len(_active_lines(doc)) == 1 else 0})
     open_claim = await db[CLAIMS].find_one({"trip_id": trip_id, "employee_id": eid, "status": {"$in": list(OPEN)}}, {"_id": 0, "claim_id": 1, "number": 1, "status": 1})
     return {"currency": cur, "items": items, "advance": _r2(adv.get("amount")), "advance_currency": adv.get("currency") or cur, "blocked": _claimable(doc), "open_claim": open_claim,
             "item_types": [{"key": k, "label": v} for k, v in ITEM_TYPES.items()], "currencies": list(CURRENCIES), "fx_text": {c: fx_rate_text(c, s) for c in CURRENCIES}}
@@ -286,6 +293,9 @@ async def settle_claim(claim_id: str, body: SettleIn, request: Request):
     c["history"].append(_hist(actor, "claim_settled", f"ref {c['settlement']['payment_ref']}"))
     await db[CLAIMS].replace_one({"claim_id": claim_id}, c)
     await db[REQ].update_one({"trip_id": c["trip_id"]}, {"$push": {"history": _hist(actor, "claim_settled", f"{c['number']} · {c['currency']} {c['net_payable']:,.2f} · ref {c['settlement']['payment_ref']}")}})
+    if doc.get("travel_mode") == "ground" and doc.get("status") == "approved" and not await db[CLAIMS].find_one({"trip_id": c["trip_id"], "status": {"$in": list(OPEN)}}, {"_id": 1}):
+        # pt.364 — local travel closes when Accounts has settled every claim
+        await db[REQ].update_one({"trip_id": c["trip_id"]}, {"$set": {"status": "paid", "stage_since": _now(), "updated_at": _now()}, "$push": {"history": _hist(actor, "closed", "all fare claims settled — local travel closed")}})
     await audit(actor, "claim_settled", doc, f"{c['number']} · ref {c['settlement']['payment_ref']}")
     tn.kick(tn.on_claim(c, doc, actor, s, "settled", body.payment_ref))
     return await _pub(c, actor, caps, doc)

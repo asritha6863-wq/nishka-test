@@ -42,6 +42,14 @@ function TravelerLine({ t, d, reload }: { t: any; d: any; reload: () => void }) 
   const [lbl, color] = LINE[t.status] || [t.status, '#6B7280'];
   const curStep = t.status === 'pending' ? (t.chain || []).find((c: any) => c.status === 'pending' && t.approver_ids?.includes(c.employee_id)) : null;
   const lineLbl = curStep ? `awaiting ${curStep.label.toLowerCase()}` : lbl;
+  const ground = d.travel_mode === 'ground';
+  const canEscalate = can.escalate_lines?.includes(eid);
+  const [escalating, setEscalating] = useState(false);
+  const escalate = async () => {
+    setEscalating(true);
+    try { await api.post(`/travel/requests/${d.trip_id}/lines/${eid}/escalate`); notify('Escalated', 'The Operations Head got a WhatsApp and can now decide this line directly.'); reload(); }
+    catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not escalate'); } finally { setEscalating(false); }
+  };
   const go = async (comment: string) => {
     if (m === 'remove') await api.post(`/travel/requests/${d.trip_id}/remove-traveler`, { action: 'remove', comment, traveler: eid });
     else await api.post(`/travel/requests/${d.trip_id}/lines/${eid}/decide`, { action: m, comment });
@@ -63,22 +71,28 @@ function TravelerLine({ t, d, reload }: { t: any; d: any; reload: () => void }) 
               {i > 0 && <Ionicons name="chevron-forward" size={11} color="#9CA3AF" />}
               <Text style={{ fontSize: 11.5, fontWeight: c.status === 'pending' && t.approver_ids?.includes(c.employee_id) ? '800' : '600', color: c.status === 'approved' ? '#16A34A' : c.status === 'skipped' ? '#9CA3AF' : t.approver_ids?.includes(c.employee_id) ? '#D97706' : Colors.textSecondary }}>
                 {c.status === 'approved' ? '✓ ' : c.status === 'skipped' ? '↷ ' : t.approver_ids?.includes(c.employee_id) ? '⏳ ' : ''}{(c.name || c.employee_id).split(' ')[0]} <Text style={{ fontWeight: '500' }}>({c.label.toLowerCase()})</Text>
-                {c.current && c.waiting_hours != null && <Text style={{ fontWeight: '600', color: c.waiting_hours > (d.sla?.limit_hours || 24) ? '#DC2626' : '#6B7280' }} testID={`traveler-step-wait-${eid}`}> · {hoursText(c.waiting_hours)}{c.reminder_count ? ` · reminded ×${c.reminder_count}` : ''}</Text>}
+                {c.current && c.waiting_hours != null && <Text style={{ fontWeight: '600', color: c.waiting_hours > (d.sla?.limit_hours || 24) ? '#DC2626' : '#6B7280' }} testID={`traveler-step-wait-${eid}`}> · {hoursText(c.waiting_hours)}{c.reminder_count ? ` · reminded ×${c.reminder_count}` : ''}{c.escalated_at ? ' · 🚨 escalated' : ''}</Text>}
               </Text>
             </React.Fragment>
           ))}
-          <Ionicons name="chevron-forward" size={11} color="#9CA3AF" /><Text style={{ fontSize: 11.5, color: Colors.textSecondary }}>Operations Head</Text>
+          <Ionicons name="chevron-forward" size={11} color="#9CA3AF" /><Text style={{ fontSize: 11.5, color: Colors.textSecondary }}>{ground ? 'Accounts (claim)' : 'Operations Head'}</Text>
         </View>
+      )}
+      {curStep?.escalated_at && <View style={st.warn} testID={`traveler-escalated-${eid}`}><Text style={st.warnTxt}>Escalated to the Operations Head by {curStep.escalated_by?.name} · {dateTime(curStep.escalated_at)} — the Operations Head can decide this line directly.</Text></View>}
+      {canEscalate && (
+        <TouchableOpacity style={[st.btnGhost, { borderColor: '#DC2626' }]} onPress={escalate} disabled={escalating} testID={`line-escalate-${eid}`}>
+          <Ionicons name="alert-circle-outline" size={16} color="#DC2626" /><Text style={[st.btnGhostTxt, { color: '#DC2626' }]}>{escalating ? 'Asking…' : `Ask the Operations Head to step in · ${(curStep?.name || '').split(' ')[0]} has not responded after ${curStep?.reminder_count} reminders`}</Text>
+        </TouchableOpacity>
       )}
       {(t.decisions?.length > 1 ? t.decisions : t.decision ? [t.decision] : []).map((dec: any, i: number) => (
         <Text key={i} style={{ fontSize: 12, color: Colors.textSecondary }}>{dec.action} by {dec.by?.name} · {dateTime(dec.at)}{dec.comment ? ` — ${dec.comment}` : ''}</Text>
       ))}
-      {t.status !== 'removed' && (t.confirmed
+      {t.status !== 'removed' && !ground && (t.confirmed
         ? <Text style={{ fontSize: 12, color: '#16A34A', fontWeight: '700' }} testID={`traveler-confirmed-${eid}`}>Passport details confirmed ✓{t.confirmed_at ? ` · ${ddmmyyyy(t.confirmed_at)}` : ''}</Text>
         : <Text style={{ fontSize: 12, color: '#B45309', fontWeight: '700' }} testID={`traveler-unconfirmed-${eid}`}>Passport details not yet confirmed by the traveler</Text>)}
       {t.missing?.length > 0 && <Text style={{ fontSize: 12, color: '#DC2626', fontWeight: '700' }} testID={`traveler-missing-${eid}`}>Missing: {t.missing.map((x: string) => x.replace(/_/g, ' ')).join(', ')}</Text>}
       {!!t.passport_warning && <View style={st.warn}><Text style={st.warnTxt}>{t.passport_warning}</Text></View>}
-      <View>
+      {!ground && <View>
         <KV k="As per passport" v={[p.first_name, p.middle_name, p.last_name].filter(Boolean).join(' ') || undefined} />
         <KV k="Passport" v={p.passport_number ? `${p.passport_number}${p.passport_expiry ? ` · expires ${ddmmyyyy(p.passport_expiry)}` : ''}${p.nationality ? ` · ${p.nationality}` : ''}` : undefined} />
         {!p.masked && <KV k="Date of birth" v={p.dob ? ddmmyyyy(p.dob) : undefined} />}
@@ -88,7 +102,7 @@ function TravelerLine({ t, d, reload }: { t: any; d: any; reload: () => void }) 
         {t.advance?.amount > 0 && <KV k="Advance" v={<Amt v={t.advance.amount} cur={t.advance.currency} size={13} testID={`traveler-advance-${eid}`} />} />}
         {t.per_diem?.total > 0 && <KV k="Per diem" v={<View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4 }}><Text style={st.v}>{t.per_diem.days} d ×</Text><Amt v={t.per_diem.rate} cur={t.per_diem.currency} size={13} /><Text style={st.v}>=</Text><Amt v={t.per_diem.total} cur={t.per_diem.currency} size={13} /></View>} />}
         {t.ticket?.pnr && <KV k="Flight" v={`PNR ${t.ticket.pnr}${t.ticket.ticket_no ? ` · ticket ${t.ticket.ticket_no}` : ''}`} testID={`traveler-ticket-${eid}`} />}
-      </View>
+      </View>}
       {t.documents?.length > 0 && t.documents.map((f: any) => (
         <TouchableOpacity key={f.file_id} style={st.row} onPress={() => openFile(f.file_id)} testID={`traveler-doc-${f.file_id}`}>
           <Ionicons name={f.kind === 'eticket' ? 'airplane-outline' : 'document-text-outline'} size={18} color={TRAVEL_BLUE} /><Text style={{ flex: 1, marginLeft: 8, fontSize: 13, color: Colors.textPrimary }}>{f.kind === 'eticket' ? 'E-ticket' : f.kind} · {f.name}</Text><Ionicons name="download-outline" size={16} color={Colors.textSecondary} />

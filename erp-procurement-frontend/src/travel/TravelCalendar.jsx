@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { get } from '../api';
 import { Card, PageHeader, Spinner, Empty, useAsync } from '../ui';
 import { fmtDate } from '../format';
-import { TBadge, TravelSubnav } from './shared';
+import { TBadge, TravelSubnav, route } from './shared';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -65,7 +65,7 @@ export default function TravelCalendar() {
                 {list.map((t) => (
                   <button key={t.trip_id} onClick={() => nav(`/travel/requests/${t.trip_id}`)} className="w-full text-left rounded-xl border border-ink/8 p-3 hover:bg-paper-2 transition-colors" data-testid={`cal-trip-${t.number}`}>
                     <div className="flex items-center gap-2"><span className="num font-bold">{t.number}</span>{t.urgent && <span className="text-rust text-[11px] font-bold">⚡ urgent</span>}<span className="flex-1" /><TBadge status={t.status} /></div>
-                    <div className="font-semibold text-[13.5px] mt-1">{t.from_city} → {t.to_city} <span className="text-ink/45 font-normal">· {fmtDate(t.depart_date)}{t.return_date ? ` – ${fmtDate(t.return_date)}` : ''} · {t.days} day{t.days === 1 ? '' : 's'}</span></div>
+                    <div className="font-semibold text-[13.5px] mt-1">{route(t)} <span className="text-ink/45 font-normal">· {fmtDate(t.depart_date)}{t.return_date ? ` – ${fmtDate(t.return_date)}` : ''} · {t.days} day{t.days === 1 ? '' : 's'}</span></div>
                     <div className="text-[12.5px] text-ink/70 mt-0.5">{t.travelers.map((x) => `${x.name}${x.department ? ` (${x.department})` : ''}`).join(', ')}</div>
                     <div className="text-[11px] text-ink/45 mt-0.5">{t.reason_label} · requested by {t.requested_by}</div>
                   </button>

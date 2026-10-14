@@ -7,7 +7,8 @@ import { st, Pill, CurText, dateTime, hoursText, TRAVEL_BLUE } from './shared';
 const ACTION: Record<string, string> = { created: 'Created', submitted: 'Submitted', edited: 'Edited', line_approved: 'Line manager approved', traveler_removed: 'Traveler removed', to_operations_head: 'To Operations Head', approved: 'Approved by Operations Head', rejected: 'Rejected', sent_back: 'Sent back', withdrawn: 'Withdrawn',
   options_sent: 'Options sent', option_selected: 'Option selected', option_selected_on_behalf: 'Option selected by the desk', reapproved: 'Selection re-approved', selection_declined: 'Selection declined', alternatives_requested: 'Alternatives requested', booked: 'Booking recorded',
   file_added: 'Document added', file_removed: 'Document removed', details_confirmed: 'Passport details confirmed', change_recorded: 'Change recorded', change_requested: 'Change requested', cancelled: 'Cancelled', bill_submitted: 'Bill submitted', bill_returned: 'Bill returned', bill_paid: 'Bill paid', closed: 'Closed',
-  claim_submitted: 'Expense claim submitted', claim_approved: 'Expense claim approved', claim_returned: 'Expense claim returned', claim_rejected: 'Expense claim rejected', claim_settled: 'Expense claim paid', trip_pack: 'Trip pack downloaded', profile_synced: 'Passport details synced' };
+  claim_submitted: 'Expense claim submitted', claim_approved: 'Expense claim approved', claim_returned: 'Expense claim returned', claim_rejected: 'Expense claim rejected', claim_settled: 'Expense claim paid', trip_pack: 'Trip pack downloaded', profile_synced: 'Passport details synced',
+  escalated: 'Escalated to the Operations Head', chain_fix_requested: 'HR asked to fix the approval chain' };
 const STAGE: Record<string, string> = { line_manager: 'Line manager', operations_head: 'Operations Head', reapproval: 'Re-approval' };
 const TONE: Record<string, string> = { approve: '#16A34A', reject: '#DC2626', send_back: '#D97706', remove: '#DC2626' };
 
@@ -32,7 +33,7 @@ export function Timeline({ d }: { d: any }) {
         <Text style={st.hint}>Submitted {dateTime(d.submitted_at)} · at this stage {hoursText(d.sla?.hours)}</Text>
         {shown.map((h: any, i: number) => (
           <View key={i} style={{ paddingVertical: 4, gap: 1, borderBottomWidth: i < shown.length - 1 ? 0.5 : 0, borderBottomColor: Colors.border }} testID={`history-${i}`}>
-            <Text style={{ fontSize: 12.5, color: Colors.textPrimary }}><Text style={{ fontWeight: '800' }}>{ACTION[h.action] || String(h.action).replace(/_/g, ' ')}</Text> <Text style={{ color: Colors.textSecondary }}>· {h.by?.name} · {dateTime(h.at)}</Text></Text>
+            <Text style={{ fontSize: 12.5, color: Colors.textPrimary }}><Text style={{ fontWeight: '800' }}>{h.action === 'approved' && d.travel_mode === 'ground' ? 'Approved' : ACTION[h.action] || String(h.action).replace(/_/g, ' ')}</Text> <Text style={{ color: Colors.textSecondary }}>· {h.by?.name} · {dateTime(h.at)}</Text></Text>
             {!!h.note && <CurText text={h.note} style={{ fontSize: 12, color: Colors.textSecondary }} />}
           </View>
         ))}

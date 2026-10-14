@@ -6,7 +6,8 @@ import { get, post } from '../api';
 import { PageHeader, Spinner, Notice, useAsync, useToast } from '../ui';
 import { fmtDate, fmtDateTime } from '../format';
 import { Money, DhText, CurName } from '../components/Money';
-import { TBadge, PartPill, SlaPill, CABIN, route, hoursText, useTravel, openTravelExport } from './shared';
+import { TBadge, PartPill, SlaPill, CABIN, route, hoursText, useTravel, openTravelExport, GROUND_MODE } from './shared';
+import { NudgePanel } from './parts/Nudges';
 import { ClaimsPanel } from './parts/Claims';
 import { TravelerCards } from './parts/Travelers';
 import { OptionsPanel } from './parts/Options';
@@ -61,7 +62,8 @@ function OpsBar({ d, reload }) {
 const ACTION = { created: 'Created', submitted: 'Submitted', edited: 'Edited', line_approved: 'Line manager approved', traveler_removed: 'Traveler removed', to_operations_head: 'To Operations Head', approved: 'Approved by Operations Head', rejected: 'Rejected', sent_back: 'Sent back', withdrawn: 'Withdrawn',
   options_sent: 'Options sent', option_selected: 'Option selected', option_selected_on_behalf: 'Option selected by the desk', reapproved: 'Selection re-approved', selection_declined: 'Selection declined', alternatives_requested: 'Alternatives requested', booked: 'Booking recorded',
   file_added: 'Document added', file_removed: 'Document removed', details_confirmed: 'Passport details confirmed', change_recorded: 'Change recorded', change_requested: 'Change requested', cancelled: 'Cancelled', bill_submitted: 'Bill submitted', bill_returned: 'Bill returned', bill_paid: 'Bill paid', closed: 'Closed',
-  claim_submitted: 'Expense claim submitted', claim_approved: 'Expense claim approved', claim_returned: 'Expense claim returned', claim_rejected: 'Expense claim rejected', claim_settled: 'Expense claim paid', trip_pack: 'Trip pack downloaded', profile_synced: 'Passport details synced' };
+  claim_submitted: 'Expense claim submitted', claim_approved: 'Expense claim approved', claim_returned: 'Expense claim returned', claim_rejected: 'Expense claim rejected', claim_settled: 'Expense claim paid', trip_pack: 'Trip pack downloaded', profile_synced: 'Passport details synced',
+  escalated: 'Escalated to the Operations Head', chain_fix_requested: 'HR asked to fix the approval chain' };
 
 export default function TravelRequestDetail() {
   const { id } = useParams();
@@ -72,15 +74,17 @@ export default function TravelRequestDetail() {
   if (error || !d) return <Notice tone="error" testId="trip-error">{error?.detail || 'Travel request not found'}</Notice>;
   const dd = { ...d, me_id: me?.employee_id };
   const active = d.travelers.filter((t) => t.status !== 'removed');
+  const ground = d.travel_mode === 'ground';
   return (
     <>
       <button className="btn-ghost btn-sm mb-3" onClick={() => nav(-1)} data-testid="trip-back"><ArrowLeft size={13} /> Back</button>
-      <PageHeader eyebrow={`Travel · ${d.request_type === 'group' ? 'group request' : 'individual request'}`} title={<span className="num">{d.number}</span>}
+      <PageHeader eyebrow={`Travel · ${ground ? `local travel · ${GROUND_MODE[d.ground_mode] || ''}` : d.request_type === 'group' ? 'group request' : 'individual request'}`} title={<span className="num">{d.number}</span>}
         sub={<span>{route(d)} · {fmtDate(d.depart_date)}{d.return_date ? ` – ${fmtDate(d.return_date)}` : ''} · {d.reason_label} · requested by {d.requested_by?.name}</span>}
         actions={<div className="flex flex-wrap items-center gap-2">{d.can?.trip_pack && <button className="btn-primary btn-sm" onClick={() => openTravelExport(`/api/travel/requests/${d.trip_id}/trip-pack.pdf`)} data-testid="trip-pack-btn"><FileDown size={13} /> Trip pack (PDF)</button>}<TBadge status={d.status} testId="trip-status" /><SlaPill sla={d.sla} />{d.urgent && <span className="pill bg-rust-soft text-rust" data-testid="trip-urgent"><Zap size={11} /> urgent</span>}{d.request_type === 'group' && <span className="pill bg-brand-soft text-brand-deep"><Users size={11} /> {active.length} travelers</span>}<span className="text-[12px] text-ink/50">next: <b>{d.next_by}</b></span></div>} />
       {d.warnings?.length > 0 && <div className="mb-4"><Notice tone="warn" testId="trip-warnings">{d.warnings.map((w, i) => <div key={i}>{w}</div>)}</Notice></div>}
       {d.possible_group?.length > 0 && <div className="mb-4"><Notice tone="info" testId="trip-possible-group"><Link2 size={13} className="inline mr-1" />Possible group — same destination and dates as {d.possible_group.map((g) => <button key={g.trip_id} className="underline font-bold mr-1" onClick={() => nav(`/travel/requests/${g.trip_id}`)}>{g.number}</button>)}</Notice></div>}
-      {d.linked_trip_number && <div className="mb-4"><Notice tone="info">Linked to trip <b>{d.linked_trip_number}</b> (joined later).</Notice></div>}
+      {d.linked_trip_number && <div className="mb-4"><Notice tone="info">Linked to trip <b>{d.linked_trip_number}</b>{ground ? '' : ' (joined later)'}.</Notice></div>}
+      {ground && d.status === 'approved' && <div className="mb-4"><Notice tone="info" testId="trip-ground-approved">Local travel approved — the traveler pays the {(GROUND_MODE[d.ground_mode] || 'taxi').toLowerCase()} and claims the fare with receipts; Accounts settles the claim below.</Notice></div>}
       <div className="grid lg:grid-cols-[1fr_340px] gap-4">
         <div className="space-y-4">
           <OpsBar d={dd} reload={reload} />
@@ -92,18 +96,20 @@ export default function TravelRequestDetail() {
                 <Row k="Reason" v={<span>{d.reason_label} — {d.reason}</span>} />
                 <Row k="Cost center · project" v={[d.cost_center, d.project].filter(Boolean).join(' · ') || '—'} />
                 <Row k="Route" v={route(d)} />
-                <Row k="Dates" v={`${{ one_way: 'One-way', return: 'Return', multi_city: 'Multi-city' }[d.trip_type]} · ${fmtDate(d.depart_date)}${d.return_date ? ` – ${fmtDate(d.return_date)}` : ''}${d.time_window ? ` · ${d.time_window}` : ''}`} />
-                {d.multi_city?.length > 0 && <Row k="Legs" v={d.multi_city.map((m) => `${m.from_city} → ${m.to_city} ${fmtDate(m.date)}`).join(' · ')} />}
+                <Row k="Dates" v={`${ground ? (d.within_city ? 'Within the city' : 'Local travel') : { one_way: 'One-way', return: 'Return', multi_city: 'Multi-city' }[d.trip_type]} · ${fmtDate(d.depart_date)}${d.return_date && d.return_date !== d.depart_date ? ` – ${fmtDate(d.return_date)}` : ''}${d.time_window ? ` · ${d.time_window}` : ''}`} />
+                {d.multi_city?.length > 0 && <Row k="Legs" v={<div data-testid="trip-legs">{d.multi_city.map((m, i) => <div key={i}>{i + 1}. {m.from_city}{m.from_airport ? ` (${m.from_airport})` : ''} → {m.to_city}{m.to_airport ? ` (${m.to_airport})` : ''} · {fmtDate(m.date)}</div>)}</div>} />}
                 <Row k="Currency" v={<span><CurName cur={d.currency} />{d.currency !== 'AED' ? <> · <DhText text={d.fx_text} /></> : null}</span>} testId="trip-currency" />
-                {d.budget_estimate != null && <Row k="Estimated budget" v={<Money v={d.budget_estimate} cur={d.currency} />} />}
+                {d.budget_estimate != null && <Row k={ground ? 'Estimated fare' : 'Estimated budget'} v={<Money v={d.budget_estimate} cur={d.currency} />} />}
+                {ground && <Row k="How" v={`${GROUND_MODE[d.ground_mode] || d.ground_mode} · traveler pays and claims the fare with receipts`} />}
               </div>
-              <div>
+              {!ground && <div>
                 <Row k="Flight" v={<span><PartPill status={d.flight?.status} label="Flight" /> {d.flight?.required ? <>{CABIN[d.flight.cabin_class]}{d.allowed_cabin && d.flight.cabin_class !== d.allowed_cabin ? <span className="text-amber"> (grade allows {CABIN[d.allowed_cabin]})</span> : ''}{d.flight.preferred_airline ? ` · ${d.flight.preferred_airline}` : ''}{d.flight.baggage ? ` · ${d.flight.baggage}` : ''}</> : null}</span>} />
                 <Row k="Hotel" v={<span><PartPill status={d.hotel?.status} label="Hotel" /> {d.hotel?.required ? <>{d.hotel.city} · {fmtDate(d.hotel.check_in)} → {fmtDate(d.hotel.check_out)} · {d.hotel.nights} night(s){d.hotel.room_type ? ` · ${d.hotel.room_type}` : ''}{d.hotel.sharing_ok ? ' · sharing OK' : ''}{d.hotel.area ? ` · near ${d.hotel.area}` : ''}{d.hotel.preferred_hotel ? ` · ${d.hotel.preferred_hotel}` : ''}</> : null}</span>} />
                 <Row k="Transport" v={d.other?.transfer_needed ? 'Airport transfer / local transport needed' : 'No transfer needed'} />
                 {(d.advance_total > 0 || d.per_diem_total > 0) && <Row k="Advance · per diem" v={<span><Money v={d.advance_total} cur={d.currency} /> · <Money v={d.per_diem_total} cur={d.currency} /></span>} />}
                 {d.other?.notes && <Row k="Notes" v={d.other.notes} />}
-              </div>
+              </div>}
+              {ground && d.other?.notes && <div><Row k="Notes" v={d.other.notes} /></div>}
             </div>
           </div>
           <div>
@@ -115,14 +121,15 @@ export default function TravelRequestDetail() {
           <Documents d={dd} reload={reload} />
           <BillPanel d={dd} reload={reload} />
           <ClaimsPanel d={dd} reload={reload} />
+          <NudgePanel d={dd} />
         </div>
         <aside className="space-y-4">
           <div className="card p-4" data-testid="trip-people">
             <h3 className="section-title mb-2">People</h3>
             <Row k="Requester" v={<Who p={d.requested_by} />} />
             <Row k="Line approvers" v={d.approver_people?.length ? d.approver_people.map((p) => p.name).join(', ') : '—'} />
-            <Row k="Operations Head" v={d.ops_people?.map((p) => p.name).join(', ')} />
-            <Row k="Travel desk" v={d.desk_people?.map((p) => p.name).join(', ')} />
+            {!ground && <Row k="Operations Head" v={d.ops_people?.map((p) => p.name).join(', ')} />}
+            {ground ? <Row k="Accounts" v="settles the fare claim after the store head / HOD approves it" /> : <Row k="Travel desk" v={d.desk_people?.map((p) => p.name).join(', ')} />}
             {d.desk_contact && <Row k="Desk contact" v={d.desk_contact} />}
           </div>
           <div className="card p-4" data-testid="trip-approvals">

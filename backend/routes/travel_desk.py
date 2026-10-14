@@ -77,6 +77,7 @@ class FlightOptionIn(BaseModel):
     valid_until: Optional[str] = None
     note: Optional[str] = ""
     recommended: Optional[bool] = False
+    itinerary: Optional[str] = ""
 
 
 class HotelOptionIn(BaseModel):
@@ -132,7 +133,8 @@ async def put_options(trip_id: str, body: OptionsIn, request: Request):
         fl.append({"option_id": o.option_id or str(uuid.uuid4())[:8], "airline": o.airline.strip()[:80], "flight_numbers": str(o.flight_numbers or "").strip()[:80], "depart_at": str(o.depart_at or "").strip()[:60],
                    "arrive_at": str(o.arrive_at or "").strip()[:60], "return_depart_at": str(o.return_depart_at or "").strip()[:60], "return_arrive_at": str(o.return_arrive_at or "").strip()[:60],
                    "cabin_class": o.cabin_class if o.cabin_class in CABINS else "economy", "fare_per_person": fare, "taxes": tax, "baggage": str(o.baggage or "").strip()[:120],
-                   "rules": str(o.rules or "").strip()[:400], "total": total, "valid_until": _valid_until(o.valid_until, s), "note": str(o.note or "").strip()[:300], "recommended": bool(o.recommended)})
+                   "rules": str(o.rules or "").strip()[:400], "total": total, "valid_until": _valid_until(o.valid_until, s), "note": str(o.note or "").strip()[:300], "recommended": bool(o.recommended),
+                   "itinerary": str(o.itinerary or "").strip()[:800]})
     hn = int((doc.get("hotel") or {}).get("nights") or 0)
     for o in body.hotel:
         if not o.name.strip():
@@ -663,7 +665,7 @@ async def export_bills(request: Request, status: str = "all"):
         ops = [a for a in full.get("approvals") or [] if a.get("stage") in ("operations_head", "reapproval") and a.get("action") == "approve"]
         acc = b.get("accounts") or {}
         ws.append([b.get("bill_no"), r["number"], STATUSES.get(r["status"], r["status"]), ", ".join(t["name"] for t in lines), ", ".join(t["employee_id"] for t in lines), ", ".join(sorted({t.get("department") or "" for t in lines} - {""})),
-                   f"{r['from_city']} → {r['to_city']}", ddmmyyyy(r.get("depart_date")), ddmmyyyy(r.get("return_date")), f"{full.get('reason_label') or ''} — {full.get('reason') or ''}", full.get("cost_center") or "", full.get("project") or "",
+                   r.get("route") or f"{r['from_city']} → {r['to_city']}", ddmmyyyy(r.get("depart_date")), ddmmyyyy(r.get("return_date")), f"{full.get('reason_label') or ''} — {full.get('reason') or ''}", full.get("cost_center") or "", full.get("project") or "",
                    "; ".join(f"{a['by']['name']} {ddmmyyyy(a['at'])}" for a in lm) or "—", "; ".join(f"{a['by']['name']} {ddmmyyyy(a['at'])}" for a in ops) or "—",
                    b.get("flight_cost"), b.get("hotel_cost"), b.get("other_cost"), b.get("penalties"), b.get("tax_type"), b.get("tax_amount"), b.get("total"), b.get("currency"), b.get("fx_rate_text"), b.get("total_aed"),
                    b.get("vendor_name"), b.get("vendor_invoice_no"), ddmmyyyy(b.get("invoice_date")), (b.get("submitted_by") or {}).get("name"), ddmmyyyy(b.get("submitted_at")), acc.get("payment_ref") or "", ddmmyyyy(acc.get("paid_on")), acc.get("comment") or ""])
@@ -687,6 +689,16 @@ async def reminders_run(request: Request, dry_run: int = 0):
     if not caps["manage"]:
         raise HTTPException(status_code=403, detail="Only the travel desk, Operations Head or admins can run the reminders")
     return await run_travel_reminders(force=True, dry_run=bool(dry_run))
+
+
+@router.post("/approver-digest/run")
+async def approver_digest_run(request: Request, dry_run: int = 0):
+    """pt.364 — preview (dry_run=1) or send now the 09:00 approver digest (one message per approver with every line waiting on them)."""
+    from routes.travel_notify import run_approver_digest
+    actor, s, caps = await _ctx(request)
+    if not caps["manage"]:
+        raise HTTPException(status_code=403, detail="Only the travel desk, Operations Head or admins can run the approver digest")
+    return await run_approver_digest(force=True, dry_run=bool(dry_run))
 
 
 @router.get("/notify-log")

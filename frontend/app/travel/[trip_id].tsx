@@ -16,6 +16,7 @@ import { Timeline } from '../../components/travel/Timeline';
 import { DeskPanel } from '../../components/travel/desk/DeskPanel';
 import { PolicyCard } from '../../components/travel/PolicyCard';
 import { ClaimsCard } from '../../components/travel/ClaimsCard';
+import { NudgeLog } from '../../components/travel/NudgeLog';
 
 export default function TravelRequestScreen() {
   const router = useRouter();
@@ -37,7 +38,7 @@ export default function TravelRequestScreen() {
         <BackButton testID="trip-back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/travel' as any))} />
         <View style={{ flex: 1 }}>
           <Text style={st.headerTitle} testID="trip-number">{d?.number || 'Travel request'}</Text>
-          <Text style={st.headerSub} numberOfLines={1}>{d ? `${d.request_type === 'group' ? 'Group' : 'Individual'} · ${routeText(d)}` : ' '}</Text>
+          <Text style={st.headerSub} numberOfLines={1}>{d ? `${d.travel_mode === 'ground' ? 'Local travel' : d.request_type === 'group' ? 'Group' : 'Individual'} · ${routeText(d)}` : ' '}</Text>
         </View>
       </View>
       {err ? (
@@ -52,8 +53,9 @@ export default function TravelRequestScreen() {
           <TravelerLines d={d} reload={load} />
           <BookingCard d={d} reload={load} />
           <ClaimsCard d={d} reload={load} />
+          <NudgeLog d={d} />
           <Timeline d={d} />
-          <Text style={{ fontSize: 11, color: Colors.textSecondary, textAlign: 'center' }}>Passport and ID numbers are encrypted; other travelers see them masked.</Text>
+          {d.travel_mode !== 'ground' && <Text style={{ fontSize: 11, color: Colors.textSecondary, textAlign: 'center' }}>Passport and ID numbers are encrypted; other travelers see them masked.</Text>}
         </ScrollView>
       )}
     </SafeAreaView>
