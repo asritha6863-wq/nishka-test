@@ -95,3 +95,6 @@ db.coll.find_one({...}, {"_id": 0})
   RESETS the passwords of superadmin/007/110 to "1" and grants is_admin — an agent once "tested" it and had to restore
   passwords + revert 110's is_admin. Test break-glass/secret-gated endpoints ONLY with a wrong secret (expect 403).
 - Same for /migrate-data (wipes users), admin-reset-*, /password/change on real staff. Use throwaway users if needed.
+
+## pt.367 — Deploy Reminder stamp
+- `backend/helpers/build_info.py`: bump `CODE_LABEL` (pt.N) **and** `CODE_STAMP` (UTC ISO, later than the previous one) in the SAME change set as any backend / portal / Vite / Expo code change. The portal banner compares the running stamp with the newest stamp recorded in `build_registry` (shared DB), so a forgotten bump means production never learns it is behind.
