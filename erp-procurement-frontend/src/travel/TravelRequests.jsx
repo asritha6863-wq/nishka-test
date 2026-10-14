@@ -36,7 +36,7 @@ export default function TravelRequests() {
               { h: 'Trip', render: (r) => <><span className="num font-bold">{r.number}</span>{r.urgent && <span className="pill bg-rust-soft text-rust ml-1.5">urgent</span>}<div className="text-[11px] text-ink/45">{r.request_type === 'group' ? `group · ${r.traveler_count}` : 'individual'}</div></> },
               { h: 'Travelers', render: (r) => r.travelers.filter((t) => t.status !== 'removed').map((t) => t.name).join(', ') },
               { h: 'Route', render: (r) => <>{route(r)}<div className="text-[11px] text-ink/45">{fmtDate(r.depart_date)}{r.return_date ? ` – ${fmtDate(r.return_date)}` : ''}</div></> },
-              { h: 'Reason', render: (r) => r.reason_label },
+              { h: 'Reason', render: (r) => <>{r.reason_label}{r.purchase && <div className="text-[11px] text-ink/50" data-testid={`purchase-${r.number}`}>{r.purchase.supplier}{r.purchase.value > 0 && <> · <Money v={r.purchase.value} cur={r.purchase.currency || r.currency} /></>}</div>}</>},
               { h: 'Requested by', render: (r) => r.requested_by?.name },
               { h: 'Status', render: (r) => <><TBadge status={r.status} /> <SlaPill sla={r.sla} /><div className="text-[11px] text-ink/45 mt-0.5">next: {r.next_by}</div></> },
               { h: 'Updated', render: (r) => fmtDateTime(r.updated_at) },

@@ -47,6 +47,9 @@ def _rows(doc: dict) -> list:
             ("Reason", f"{doc.get('reason_label') or ''} — {doc.get('reason') or ''}"[:160]), ("Requested by", (doc.get("requested_by") or {}).get("name", ""))]
     if doc.get("cost_center"):
         rows.append(("Cost center", doc["cost_center"]))
+    if doc.get("purchase"):
+        pu = doc["purchase"]
+        rows.append(("Purchase", f"{pu.get('supplier') or ''}" + (f" · expected {_money(pu['value'], pu.get('currency') or doc.get('currency'))}" if pu.get("value") else "")))
     if (doc.get("selection") or {}).get("total"):
         rows.append(("Selected total", _money(doc["selection"]["total"], doc.get("currency"))))
     if (doc.get("bill") or {}).get("total"):

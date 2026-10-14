@@ -36,6 +36,7 @@ export function TripSummary({ d }: { d: any }) {
       <View style={st.card} testID="trip-details">
         <Text style={st.section}>Trip</Text>
         <KV k="Reason" v={`${d.reason_label} — ${d.reason}`} />
+        {!!d.purchase && <KV k="Purchase" v={<View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }} testID="trip-purchase"><Text style={st.v}>{d.purchase.supplier}</Text>{d.purchase.value > 0 && <><Text style={st.v}>· expected</Text><Amt v={d.purchase.value} cur={d.purchase.currency || d.currency} size={13} /></>}</View>} />}
         <KV k="Cost center · project" v={[d.cost_center, d.project].filter(Boolean).join(' · ')} />
         {d.multi_city?.length > 0 && <KV k="Legs" v={<View style={{ gap: 2 }} testID="trip-legs">{d.multi_city.map((m: any, i: number) => <Text key={i} style={st.v}>{i + 1}. {m.from_city}{m.from_airport ? ` (${m.from_airport})` : ''} → {m.to_city}{m.to_airport ? ` (${m.to_airport})` : ''} · {ddmmyyyy(m.date)}</Text>)}</View>} />}
         <KV k="Currency" v={<View style={{ gap: 2 }}><CurName cur={d.currency} testID="trip-currency" />{d.currency !== 'AED' && <CurText text={d.fx_text} style={st.hint} />}</View>} />

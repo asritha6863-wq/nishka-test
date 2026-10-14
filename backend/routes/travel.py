@@ -638,6 +638,8 @@ class RequestIn(BaseModel):
     transfer_needed: Optional[bool] = False
     notes: Optional[str] = ""
     budget_estimate: Optional[float] = None
+    purchase_supplier: Optional[str] = ""      # pt.368 — reason "Purchase": who we buy from
+    purchase_value: Optional[float] = None     # pt.368 — expected purchase value (trip currency)
     urgent: Optional[bool] = False
     link_to: Optional[str] = None
     submit: Optional[bool] = True
@@ -929,6 +931,15 @@ async def _build_request(body: RequestIn, actor: dict, caps: dict, s: dict, exis
         raise HTTPException(status_code=400, detail="Choose a reason for travel")
     if len((body.reason or "").strip()) < 5:
         raise HTTPException(status_code=400, detail="Describe the reason for travel (at least 5 characters)")
+    purchase = None
+    if body.reason_category == "purchase":
+        supplier = str(body.purchase_supplier or "").strip()[:120]
+        if len(supplier) < 2:
+            raise HTTPException(status_code=400, detail="Purchase trips need the supplier / vendor you are buying from")
+        pv = _r2(body.purchase_value) if body.purchase_value not in (None, "") else None
+        if pv is not None and pv < 0:
+            raise HTTPException(status_code=400, detail="Expected purchase value cannot be negative")
+        purchase = {"supplier": supplier, "value": pv or None}
     ground = body.travel_mode == "ground"
     trip_type = body.trip_type if body.trip_type in TRIP_TYPES else "return"
     legs = _legs(body.multi_city) if trip_type == "multi_city" and not ground else []
@@ -978,6 +989,7 @@ async def _build_request(body: RequestIn, actor: dict, caps: dict, s: dict, exis
                   "status": ((existing or {}).get("hotel") or {}).get("status") if existing and (existing.get("status") not in EDITABLE) else ("pending" if hotel_required else "not_required")},
         "other": {"transfer_needed": bool(body.transfer_needed) and not ground, "notes": str(body.notes or "").strip()[:1000]},
         "budget_estimate": _r2(body.budget_estimate) if body.budget_estimate not in (None, "") else None,
+        "purchase": {**purchase, "currency": cur} if purchase else None,
         "urgent": bool(body.urgent), "linked_trip_id": body.link_to or (existing or {}).get("linked_trip_id"), "updated_at": _now(),
     })
     doc["route"] = _route_text(doc)
@@ -1220,7 +1232,7 @@ def itinerary_text(doc: dict, s: dict) -> str:
 def _summary(doc: dict, s: dict) -> dict:
     keys = ("trip_id", "number", "request_type", "status", "requested_by", "from_city", "to_city", "from_airport", "to_airport", "depart_date", "return_date", "currency",
             "reason_label", "urgent", "updated_at", "submitted_at", "flight", "hotel", "budget_estimate", "possible_group", "linked_trip_number",
-            "route", "travel_mode", "ground_mode", "within_city", "trip_type", "multi_city")
+            "route", "travel_mode", "ground_mode", "within_city", "trip_type", "multi_city", "desk_handler", "purchase")
     out = {k: doc.get(k) for k in keys}
     out["status_label"] = STATUSES.get(doc.get("status"), doc.get("status"))
     out["next_by"] = NEXT_BY.get(doc.get("status"), "")

@@ -93,6 +93,27 @@ export async function postFile(path: string, uri: string, name: string, type: st
   return (await api.post(path, fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000, transformRequest: (d: any) => d })).data;
 }
 
+export type Snap = { uri: string; name: string; type: string };
+/** pt.368 — take a receipt photo: native camera on the phone app; on the web (PWA on a phone) a file input with `capture` opens the camera directly. */
+export async function snapPhoto(): Promise<Snap | null> {
+  if (Platform.OS === 'web') {
+    return new Promise((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file'; input.accept = 'image/*'; (input as any).capture = 'environment'; input.style.display = 'none';
+      input.onchange = () => { const f = input.files?.[0]; input.remove(); resolve(f ? { uri: URL.createObjectURL(f), name: f.name || `receipt_${Date.now()}.jpg`, type: f.type || 'image/jpeg' } : null); };
+      (input as any).oncancel = () => { input.remove(); resolve(null); };
+      document.body.appendChild(input); input.click();
+    });
+  }
+  const ImagePicker = await import('expo-image-picker');
+  const { status } = await ImagePicker.requestCameraPermissionsAsync();
+  if (status !== 'granted') { notify('Camera', 'Camera permission is needed to snap a receipt.'); return null; }
+  const r = await ImagePicker.launchCameraAsync({ quality: 0.6 });
+  if (r.canceled || !r.assets?.[0]) return null;
+  const a = r.assets[0];
+  return { uri: a.uri, name: (a as any).fileName || `receipt_${Date.now()}.jpg`, type: a.mimeType || 'image/jpeg' };
+}
+
 /** Bottom sheet with one comment box — `onSubmit(comment)`; comment required when `need` */
 export function CommentSheet({ visible, title, hint, need = false, submitLabel = 'Confirm', danger = false, onClose, onSubmit, testID = 'comment-sheet' }:
   { visible: boolean; title: string; hint?: string; need?: boolean; submitLabel?: string; danger?: boolean; onClose: () => void; onSubmit: (c: string) => Promise<void> | void; testID?: string }) {

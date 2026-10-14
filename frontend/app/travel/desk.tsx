@@ -6,7 +6,7 @@ import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
-import { st, StatusPill, Pill, Chips, Amt, ddmmyyyy, hoursText, routeText, TRAVEL_BLUE } from '../../components/travel/shared';
+import { st, StatusPill, Pill, Chips, Amt, notify, ddmmyyyy, hoursText, routeText, TRAVEL_BLUE } from '../../components/travel/shared';
 
 const FILTERS = [{ key: 'all', label: 'All' }, { key: 'with_travel_desk', label: 'Need options' }, { key: 'options_sent', label: 'Options sent' }, { key: 'option_selected', label: 'To book' }, { key: 'pending_reapproval', label: 'Re-approval' }, { key: 'booked', label: 'Booked' }, { key: 'closed', label: 'Billed / closed' }];
 
@@ -15,14 +15,25 @@ export default function TravelDeskQueue() {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState('');
   const [f, setF] = useState('all');
+  const [who, setWho] = useState('');   // pt.368 — handler filter: '' all · 'unassigned' · employee_id
+  const [busy, setBusy] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const load = useCallback(async () => {
     try { const r = await api.get('/travel/desk/queue?include_closed=1'); setD(r.data); setErr(''); }
     catch (e: any) { setErr(e?.response?.data?.detail || 'Could not load the queue'); } finally { setRefreshing(false); }
   }, []);
   useEffect(() => { load(); }, [load]);
-  const rows = (d?.queue || []).filter((r: any) => f === 'all' ? !['bill_submitted', 'paid', 'cancelled'].includes(r.status) : f === 'closed' ? ['bill_submitted', 'paid', 'cancelled'].includes(r.status) : r.status === f);
+  const w = d?.workload || { members: [], unassigned: 0, me: '', can_assign: false };
+  const deskIds = new Set((w.members || []).map((m: any) => m.employee_id));
+  const rows = (d?.queue || []).filter((r: any) => f === 'all' ? !['bill_submitted', 'paid', 'cancelled'].includes(r.status) : f === 'closed' ? ['bill_submitted', 'paid', 'cancelled'].includes(r.status) : r.status === f)
+    .filter((r: any) => !who ? true : who === 'unassigned' ? !deskIds.has(r.desk_handler?.employee_id) : r.desk_handler?.employee_id === who);
   const c = d?.counts || {};
+  const take = async (r: any) => {
+    setBusy(r.trip_id);
+    try { await api.post(`/travel/requests/${r.trip_id}/desk-assign`, { employee_id: w.me }); notify('Taken', `${r.number} is yours now`); load(); }
+    catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not take the trip'); } finally { setBusy(''); }
+  };
+  const workChips = [{ key: '', label: 'Everyone' }, ...(w.members || []).map((m: any) => ({ key: m.employee_id, label: `${m.employee_id === w.me ? 'Me' : (m.name || '').split(' ')[0]} · ${m.active}` })), { key: 'unassigned', label: `Unassigned · ${w.unassigned || 0}` }];
   return (
     <SafeAreaView style={st.container} testID="travel-desk-queue">
       <View style={st.header}>
@@ -32,6 +43,12 @@ export default function TravelDeskQueue() {
       {err ? <View style={{ padding: 20 }}><View style={st.warn}><Text style={st.warnTxt} testID="desk-error">{err}</Text></View></View> : !d ? <ActivityIndicator color={TRAVEL_BLUE} style={{ marginTop: 40 }} /> : (
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
           <Chips options={FILTERS} value={f} onChange={setF} testID="desk-filter" />
+          {(w.members || []).length > 0 && (
+            <View style={{ gap: 6 }} testID="desk-workload">
+              <Text style={st.hint}>Desk workload · active trips per handler</Text>
+              <Chips options={workChips} value={who} onChange={setWho} testID="desk-workload-filter" />
+            </View>
+          )}
           {rows.length === 0 && <View style={st.card}><Text style={{ color: Colors.textSecondary, fontSize: 13 }} testID="desk-empty">Nothing here right now.</Text></View>}
           {rows.map((r: any) => (
             <TouchableOpacity key={r.trip_id} style={[st.card, r.sla?.breached && { borderColor: '#FCA5A5' }]} onPress={() => router.push(`/travel/${r.trip_id}` as any)} testID={`desk-row-${r.number}`}>
@@ -46,6 +63,12 @@ export default function TravelDeskQueue() {
                 {r.sla?.limit_hours != null && <Pill text={`${hoursText(r.sla.hours)} at step`} color={r.sla.breached ? '#DC2626' : '#6B7280'} />}
                 {r.unconfirmed?.length > 0 && <Pill text={`unconfirmed: ${r.unconfirmed.join(', ')}`} color="#D97706" />}
                 {r.incomplete?.length > 0 && <Pill text={`incomplete: ${r.incomplete.join(', ')}`} color="#DC2626" />}
+                {r.desk_handler ? <Pill text={`${r.desk_handler.employee_id === w.me ? 'you' : r.desk_handler.name}`} color={r.desk_handler.employee_id === w.me ? TRAVEL_BLUE : '#6B7280'} testID={`desk-handler-${r.number}`} />
+                  : !['bill_submitted', 'paid', 'cancelled'].includes(r.status) && deskIds.has(w.me) && (
+                    <TouchableOpacity onPress={() => take(r)} disabled={busy === r.trip_id} style={{ paddingVertical: 3, paddingHorizontal: 10, borderRadius: 999, backgroundColor: TRAVEL_BLUE }} testID={`desk-take-${r.number}`}>
+                      <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>{busy === r.trip_id ? '…' : 'Take'}</Text>
+                    </TouchableOpacity>
+                  )}
                 <View style={{ flex: 1 }} />
                 {r.selection_total > 0 && <Amt v={r.bill_total ?? r.selection_total} cur={r.currency} size={13} />}
               </View>

@@ -35,6 +35,57 @@ def _desk_only(caps: dict):
         raise HTTPException(status_code=403, detail="Only the travel desk can do this")
 
 
+# pt.368 — desk workload: the first desk member who works a trip (options / booking) becomes its handler unless it was assigned.
+def _handler(actor: dict, by: Optional[dict] = None) -> dict:
+    return {"employee_id": str(actor.get("employee_id") or ""), "name": actor.get("name") or "", "at": _now(), "by": _who(by or actor)}
+
+
+def _auto_handler(doc: dict, actor: dict, caps: dict):
+    if doc.get("desk_handler") or not caps.get("desk"):
+        return
+    doc["desk_handler"] = _handler(actor)
+    doc["history"].append(_hist(actor, "desk_taken", actor.get("name") or ""))
+
+
+class AssignIn(BaseModel):
+    employee_id: Optional[str] = None   # empty → unassign
+
+
+@router.post("/requests/{trip_id}/desk-assign")
+async def desk_assign(trip_id: str, body: AssignIn, request: Request):
+    """Take a trip (desk member) or hand it to a colleague (desk / Ops Head / admin); empty employee_id clears the handler."""
+    from routes.travel import _people
+    from routes import travel_notify as tn
+    actor, s, caps = await _ctx(request)
+    if not (caps["desk"] or caps["manage"] or caps["admin"]):
+        raise HTTPException(status_code=403, detail="Only the travel desk or the Operations Head can assign trips")
+    doc = await _get(trip_id, actor, caps, s)
+    if doc["status"] not in DESK_ACTIVE:
+        raise HTTPException(status_code=400, detail=f"Only trips in the desk queue can be assigned (now: {STATUSES[doc['status']]})")
+    target = str(body.employee_id or "").strip()
+    me = str(actor.get("employee_id") or "")
+    if target:
+        if target not in set(s.get("travel_desk_ids") or []):
+            raise HTTPException(status_code=400, detail="Pick a travel-desk member (Travel → Settings → Travel desk)")
+        if target != me and not (caps["manage"] or caps["admin"] or caps["desk"]):
+            raise HTTPException(status_code=403, detail="Only the travel desk or the Operations Head can hand a trip to someone else")
+        p = (await _people([target]) or [{}])[0]
+        doc["desk_handler"] = _handler({"employee_id": target, "name": p.get("name") or target}, by=actor)
+        doc["history"].append(_hist(actor, "desk_taken" if target == me else "desk_assigned", p.get("name") or target))
+        await _save(doc)
+        if target != me:
+            tn.kick(tn.dispatch(kind="desk_assigned", doc=doc, people_rows=await tn.people([target]), head=f"🧳 Trip handed to you · {doc['number']}",
+                                lead=f"{actor.get('name')} asked you to handle this trip for the travel desk.", link=tn.app_link(doc["trip_id"]), s=s, notif_type="travel_desk_assigned", inapp_only=True))
+    else:
+        prev = (doc.get("desk_handler") or {}).get("employee_id")
+        if prev and prev != me and not (caps["manage"] or caps["admin"]):
+            raise HTTPException(status_code=403, detail="Only the handler or the Operations Head can release this trip")
+        doc["desk_handler"] = None
+        doc["history"].append(_hist(actor, "desk_released", ""))
+        await _save(doc)
+    return await _public(doc, actor, caps, s)
+
+
 # ─────────────────────────────── queue ───────────────────────────────
 @router.get("/desk/queue")
 async def desk_queue(request: Request, country: Optional[str] = None, include_closed: int = 0):
@@ -55,8 +106,19 @@ async def desk_queue(request: Request, country: Optional[str] = None, include_cl
     rows.sort(key=lambda r: (0 if r.get("urgent") else 1, r.get("depart_date") or "9999", r.get("number") or ""))
     counts = {k: sum(1 for r in rows if r["status"] == k) for k in DESK_ACTIVE}
     pending_approval = await db[REQ].count_documents({"status": {"$in": ["pending_line_manager", "pending_operations_head", "pending_reapproval"]}})
+    # pt.368 — desk workload: active trips per desk member (handler) so the team can balance the queue
+    from routes.travel import _people
+    active = [r for r in rows if r["status"] in DESK_ACTIVE]
+    members = []
+    for p in await _people(list(s.get("travel_desk_ids") or [])):
+        mine = [r for r in active if (r.get("desk_handler") or {}).get("employee_id") == p["employee_id"]]
+        members.append({"employee_id": p["employee_id"], "name": p.get("name"), "active": len(mine), "urgent": sum(1 for r in mine if r.get("urgent")),
+                        "sla_breached": sum(1 for r in mine if (r.get("sla") or {}).get("breached")), "by_status": {k: sum(1 for r in mine if r["status"] == k) for k in DESK_ACTIVE}})
+    desk_ids = {m["employee_id"] for m in members}
+    unassigned = sum(1 for r in active if (r.get("desk_handler") or {}).get("employee_id") not in desk_ids)
+    workload = {"members": members, "unassigned": unassigned, "me": str(actor.get("employee_id") or ""), "can_assign": bool(caps["desk"] or caps["manage"] or caps["admin"])}
     return {"queue": rows, "counts": {**counts, "pending_approval": pending_approval, "sla_breached": sum(1 for r in rows if (r.get("sla") or {}).get("breached"))},
-            "sla_desk_hours": s["sla_desk_hours"], "option_mode": s["option_mode"]}
+            "sla_desk_hours": s["sla_desk_hours"], "option_mode": s["option_mode"], "workload": workload}
 
 
 # ─────────────────────────────── options ───────────────────────────────
@@ -159,6 +221,7 @@ async def put_options(trip_id: str, body: OptionsIn, request: Request):
     doc["stage_since"] = _now()
     doc["reminders"] = {k: v for k, v in (doc.get("reminders") or {}).items() if k.startswith("passport")}
     doc["history"].append(_hist(actor, "options_sent", f"{len(fl)} flight · {len(ho)} hotel · {mode}"))
+    _auto_handler(doc, actor, caps)
     await _save(doc)
     await audit(actor, "options_sent", doc, f"{len(fl)} flight · {len(ho)} hotel")
     tn.kick(tn.on_status(doc, actor, s, "options_sent", body.message or ""))
@@ -325,6 +388,7 @@ async def book(trip_id: str, body: BookIn, request: Request):
         doc["status"] = "booked"
         doc["stage_since"] = _now()
     doc["history"].append(_hist(actor, "booked", " · ".join(x for x in [f"flight PNR {bk['flight']['pnr']}" if body.flight else "", f"hotel {bk['hotel']['confirmation_no']}" if body.hotel else ""] if x)))
+    _auto_handler(doc, actor, caps)
     await _save(doc)
     await audit(actor, "booked", doc, f"{doc['currency']} {bk['actual_total']:,.2f}")
     if parts_done and was != "booked":

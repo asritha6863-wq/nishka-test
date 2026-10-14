@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
-import { st, notify, confirmAsk, openFile, postFile, Amt, CurText, Pill, CommentSheet, ddmmyyyy, dateTime, TRAVEL_BLUE } from './shared';
+import { st, notify, confirmAsk, openFile, postFile, snapPhoto, Amt, CurText, Pill, CommentSheet, ddmmyyyy, dateTime, TRAVEL_BLUE } from './shared';
 import { ClaimForm } from './ClaimForm';
 
 const CLAIM_COLOR: Record<string, string> = { submitted: '#0369A1', approved: '#7C3AED', returned: '#D97706', rejected: '#DC2626', settled: '#16A34A', withdrawn: '#6B7280' };
@@ -25,6 +25,15 @@ function Claim({ c, d, reload }: { c: any; d: any; reload: () => void }) {
       await postFile(`/travel/claims/${c.claim_id}/receipt?item_id=${encodeURIComponent(itemId)}`, r.assets[0].uri, r.assets[0].name, r.assets[0].mimeType || 'application/pdf');
       reload();
     } catch (e: any) { notify('Upload failed', e?.response?.data?.detail || 'Could not upload the receipt'); } finally { setBusy(false); }
+  };
+  const snap = async (itemId: string) => {
+    try {
+      const p = await snapPhoto();
+      if (!p) return;
+      setBusy(true);
+      await postFile(`/travel/claims/${c.claim_id}/receipt?item_id=${encodeURIComponent(itemId)}`, p.uri, p.name, p.type);
+      reload();
+    } catch (e: any) { notify('Upload failed', e?.response?.data?.detail || 'Could not upload the receipt photo'); } finally { setBusy(false); }
   };
   const withdraw = async () => {
     if (!(await confirmAsk(`Withdraw claim ${c.number}?`))) return;
@@ -53,7 +62,8 @@ function Claim({ c, d, reload }: { c: any; d: any; reload: () => void }) {
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
             {(it.receipts || []).map((f: any) => <TouchableOpacity key={f.file_id} onPress={() => openFile(f.file_id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }} testID={`receipt-${f.file_id}`}><Ionicons name="receipt-outline" size={13} color={TRAVEL_BLUE} /><Text style={{ fontSize: 11.5, color: TRAVEL_BLUE, fontWeight: '700' }} numberOfLines={1}>{f.name}</Text></TouchableOpacity>)}
-            {can.receipt && <TouchableOpacity onPress={() => receipt(it.item_id)} disabled={busy} testID={`claim-item-${it.item_id}-receipt`}><Text style={{ fontSize: 11.5, color: TRAVEL_BLUE, fontWeight: '700' }}>{busy ? 'Uploading…' : '+ Add receipt'}</Text></TouchableOpacity>}
+            {can.receipt && <TouchableOpacity onPress={() => snap(it.item_id)} disabled={busy} style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }} testID={`claim-item-${it.item_id}-snap`}><Ionicons name="camera-outline" size={14} color={TRAVEL_BLUE} /><Text style={{ fontSize: 11.5, color: TRAVEL_BLUE, fontWeight: '700' }}>{busy ? 'Uploading…' : 'Snap'}</Text></TouchableOpacity>}
+            {can.receipt && <TouchableOpacity onPress={() => receipt(it.item_id)} disabled={busy} testID={`claim-item-${it.item_id}-receipt`}><Text style={{ fontSize: 11.5, color: TRAVEL_BLUE, fontWeight: '700' }}>+ Add receipt</Text></TouchableOpacity>}
           </View>
         </View>
       ))}

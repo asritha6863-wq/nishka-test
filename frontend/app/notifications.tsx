@@ -10,7 +10,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { notificationsAPI } from '../services/api';
+import { notificationsAPI, api } from '../services/api';
+import { showAlert } from '../utils/dialog';
 import { useAuthStore } from '../store/authStore';
 import { useNotificationStore } from '../store/notificationStore';
 import Colors from '../constants/Colors';
@@ -30,6 +31,8 @@ interface Notification {
   reference_id?: string;
   is_read: boolean;
   created_at: string;
+  action_done?: boolean;   // pt.368 — "Set targets requested" → granted from the notification
+  action_label?: string;
 }
 
 export default function NotificationsScreen() {
@@ -76,6 +79,20 @@ export default function NotificationsScreen() {
     loadNotifications();
   };
 
+  // pt.368 — one tap grants "Set targets" to the requester (admins only; backend re-checks)
+  const [granting, setGranting] = useState<string | null>(null);
+  const grantTargets = async (n: Notification) => {
+    if (!user?.employee_id || !n.reference_id || granting) return;
+    setGranting(n.notification_id);
+    try {
+      const r = await api.post('/sales-dashboard/stock-turn/targets/grant', null, { params: { employee_id: n.reference_id, granted_by: user.employee_id } });
+      const label = r.data?.already ? 'Already granted' : `Granted by ${r.data?.granted_by || 'you'}`;
+      setNotifications((list) => list.map((x) => (x.notification_type === 'stock_turn_access_request' && x.reference_id === n.reference_id ? { ...x, action_done: true, action_label: label, is_read: true } : x)));
+      fetchUnreadCount(user.employee_id);
+      showAlert('Done', r.data?.message || 'Granted');
+    } catch (e: any) { showAlert('Could not grant', e?.response?.data?.detail || e?.message || 'Try from Permission Center'); }
+    finally { setGranting(null); }
+  };
   const markAsRead = async (notification: Notification) => {
     if (notification.is_read) return;
     
@@ -171,6 +188,13 @@ export default function NotificationsScreen() {
         </View>
         {item.reference_type === 'travel_request' ? <CurText text={item.message} style={styles.message} /> : <Text style={styles.message} numberOfLines={2}>{item.message}</Text>}
         <Text style={styles.time}>{formatTime(item.created_at)}{item.notification_type === 'direct_message' ? '  ·  Tap to reply' : ''}</Text>
+        {item.notification_type === 'stock_turn_access_request' && (
+          item.action_done
+            ? <Text style={{ marginTop: 6, fontSize: 12, fontWeight: '700', color: '#16A34A' }} testID={`notif-granted-${item.notification_id}`}>✓ {item.action_label || 'Granted'}</Text>
+            : <TouchableOpacity onPress={() => grantTargets(item)} disabled={granting === item.notification_id} style={{ marginTop: 8, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6, paddingHorizontal: 12, borderRadius: 999, backgroundColor: '#4338CA' }} testID={`notif-grant-${item.notification_id}`}>
+                <Ionicons name="checkmark-circle-outline" size={15} color="#fff" /><Text style={{ color: '#fff', fontSize: 12.5, fontWeight: '800' }}>{granting === item.notification_id ? 'Granting…' : "Grant 'Set targets'"}</Text>
+              </TouchableOpacity>
+        )}
       </View>
     </TouchableOpacity>
   );

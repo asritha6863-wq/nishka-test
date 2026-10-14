@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 
 from database import db
 
-CODE_LABEL = "pt.367"
-CODE_STAMP = "2026-10-14T11:30:00+00:00"
+CODE_LABEL = "pt.368"
+CODE_STAMP = "2026-10-14T14:30:00+00:00"
 COLL = "build_registry"
 _LATEST = "_latest"
 

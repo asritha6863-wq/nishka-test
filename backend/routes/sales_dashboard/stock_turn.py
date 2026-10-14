@@ -26,6 +26,8 @@ STOCK_INV_COL = "stock_turn_inventory"
 # /v2/targets cache. Invalidated immediately on upload so a freshly-saved stock
 # reflects on the next load.
 import time as _st_time  # noqa: E402
+from fastapi import Request as _Request  # noqa: E402
+from helpers.session_auth import current_actor as _current_actor  # noqa: E402
 _ST_REPORT_CACHE: Dict[str, tuple] = {}
 _ST_VALUE_CACHE: Dict[str, tuple] = {}  # pt.173 — value-report (Value Turn) cache
 _ST_SCRAP_CACHE: Dict[str, tuple] = {}  # pt.196 — scrap + old-jewellery panel cache
@@ -1388,11 +1390,44 @@ async def request_targets_access(employee_id: str = Query(...)):
     for eid in told:
         await create_notification(title="Stock Turn — 'Set targets' access requested",
                                   message=f"{u.get('name') or employee_id} ({employee_id}) asked for permission to set stock-turn targets. "
-                                          f"Permission Center → Stock Turn → tick 'Set targets' for them.",
+                                          f"Tap Grant below, or Permission Center → Stock Turn → tick 'Set targets' for them.",
                                   notification_type="stock_turn_access_request", recipient_employee_id=eid,
                                   reference_type="employee", reference_id=employee_id)
     await db.stock_turn_access_requests.insert_one({"employee_id": employee_id, "name": u.get("name"), "at_ts": now_ts, "told": told})
     return {"ok": True, "told": told, "message": f"Asked {len(told)} admin(s) — you will be told when it is granted."}
+
+
+@router.post("/stock-turn/targets/grant")
+async def grant_targets_access(request: _Request, employee_id: str = Query(...), granted_by: Optional[str] = Query(None)):
+    """pt.368 — one tap from the "Set targets requested" notification: adds `set_targets` (+ view) to the user's
+    Stock Turn override via the Permission Center logic, tells the requester, and marks the admins' notifications done."""
+    actor = _current_actor(request) or {}
+    granted_by = str(actor.get("employee_id") or granted_by or "").strip()   # the signed-in admin, never a spoofed query param
+    if not granted_by or not await _can_delete_stock_upload(granted_by):
+        raise HTTPException(status_code=403, detail="Only an admin can grant 'Set targets'")
+    target = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "role": 1})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    granter = await db.users.find_one({"employee_id": granted_by}, {"_id": 0, "name": 1}) or {}
+    gname = granter.get("name") or granted_by
+    done = {"$set": {"action_done": True, "action_label": f"Granted by {gname}", "is_read": True}}
+    if await _is_goal_admin(employee_id):
+        await db.notifications.update_many({"notification_type": "stock_turn_access_request", "reference_id": employee_id, "action_done": {"$ne": True}}, done)
+        return {"ok": True, "already": True, "employee_id": employee_id, "name": target.get("name"), "message": f"{target.get('name')} can already set targets"}
+    from routes.permissions import get_user_rbac, update_user_rbac, UserRbacOverride
+    cur = await get_user_rbac(employee_id)
+    acts = list((cur.get("effective_permissions") or {}).get("stock_turn") or [])
+    for a in ("view", "set_targets"):
+        if a not in acts:
+            acts.append(a)
+    await update_user_rbac(employee_id, UserRbacOverride(permissions={**(cur.get("override_permissions") or {}), "stock_turn": acts}), updated_by=granted_by)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    await db.stock_turn_access_requests.update_many({"employee_id": employee_id, "granted_at": {"$exists": False}}, {"$set": {"granted_at": now_iso, "granted_by": granted_by}})
+    await db.notifications.update_many({"notification_type": "stock_turn_access_request", "reference_id": employee_id, "action_done": {"$ne": True}}, done)
+    from helpers.notifications import create_notification
+    await create_notification(title="You can now set stock-turn targets", message=f"{gname} granted you 'Set targets' on Stock Turn. Open Stock Turn → Turn Goals & Targets. (Sign out and in if the button does not appear.)",
+                              notification_type="stock_turn_access_granted", recipient_employee_id=employee_id, reference_type="stock_turn", reference_id=employee_id)
+    return {"ok": True, "employee_id": employee_id, "name": target.get("name"), "granted_by": gname, "message": f"{target.get('name')} can now set stock-turn targets"}
 
 
 @router.put("/stock-turn/settings")

@@ -1,12 +1,12 @@
 /** pt.355 — file / edit an expense claim: per diem auto-suggested, out-of-pocket lines, advance deducted → net payable */
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, TextInput, Modal, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, TextInput, Modal, ScrollView, ActivityIndicator, Image } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
-import { st, Amt, CurName, CurText, Chips, Field, Row, ddmmyyyy, TRAVEL_BLUE } from './shared';
+import { st, Amt, CurName, CurText, Chips, Field, Row, ddmmyyyy, snapPhoto, postFile, notify, Snap, TRAVEL_BLUE } from './shared';
 
-type Item = { item_id?: string; type: string; description: string; date: string; amount: string };
+type Item = { item_id?: string; type: string; description: string; date: string; amount: string; photo?: Snap | null };
 const blank = (): Item => ({ type: 'taxi', description: '', date: '', amount: '' });
 const toInput = (iso?: string | null) => (iso ? ddmmyyyy(iso) : '');
 
@@ -29,13 +29,26 @@ export function ClaimForm({ visible, d, claim, onClose, onSaved }: { visible: bo
   const total = items.reduce((a, i) => a + (Number(i.amount) || 0), 0);
   const adv = Number(sug?.advance || 0);
   const upd = (idx: number, k: keyof Item, v: string) => setItems((r) => r.map((x, j) => (j === idx ? { ...x, [k]: v } : x)));
+  const snap = async (idx: number) => {
+    try { const p = await snapPhoto(); if (p) upd(idx, 'photo', p as any); }
+    catch { notify('Camera', 'Could not open the camera.'); }
+  };
   const submit = async () => {
-    const lines = items.filter((i) => Number(i.amount) > 0).map((i) => ({ item_id: i.item_id, type: i.type, description: i.description.trim(), date: i.date.trim() || null, amount: Number(i.amount) }));
+    const kept = items.filter((i) => Number(i.amount) > 0);
+    const lines = kept.map((i) => ({ item_id: i.item_id, type: i.type, description: i.description.trim(), date: i.date.trim() || null, amount: Number(i.amount) }));
     if (!lines.length) { setErr('Add at least one expense line with an amount'); return; }
     setBusy(true); setErr('');
     try {
-      if (claim) await api.put(`/travel/claims/${claim.claim_id}`, { currency: cur, items: lines, note });
-      else await api.post(`/travel/requests/${d.trip_id}/claims`, { currency: cur, items: lines, note });
+      const r = claim ? await api.put(`/travel/claims/${claim.claim_id}`, { currency: cur, items: lines, note }) : await api.post(`/travel/requests/${d.trip_id}/claims`, { currency: cur, items: lines, note });
+      // pt.368 — receipts snapped while filling the form go straight onto their lines (same order as sent)
+      const saved = r.data?.items || [];
+      let failed = 0;
+      for (let i = 0; i < kept.length; i++) {
+        const ph = kept[i].photo; const id = saved[i]?.item_id;
+        if (!ph || !id) continue;
+        try { await postFile(`/travel/claims/${r.data.claim_id}/receipt?item_id=${encodeURIComponent(id)}`, ph.uri, ph.name, ph.type); } catch { failed += 1; }
+      }
+      if (failed) notify('Claim saved', `${failed} receipt photo(s) could not be uploaded — add them from the claim with "+ Add receipt".`);
       onSaved(); onClose();
     } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not submit the claim'); } finally { setBusy(false); }
   };
@@ -65,6 +78,21 @@ export function ClaimForm({ visible, d, claim, onClose, onSaved }: { visible: bo
                     <Field label="Date (DD/MM/YYYY)"><TextInput style={st.input} value={it.date} onChangeText={(v) => upd(i, 'date', v)} placeholder="DD/MM/YYYY" placeholderTextColor={Colors.textDisabled} testID={`claim-line-${i}-date`} /></Field>
                     <Field label="Amount"><TextInput style={st.input} value={it.amount} onChangeText={(v) => upd(i, 'amount', v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={Colors.textDisabled} testID={`claim-line-${i}-amount`} /></Field>
                   </Row>
+                  {it.type !== 'per_diem' && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      {it.photo ? (
+                        <>
+                          <Image source={{ uri: it.photo.uri }} style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: '#EEF2FF' }} testID={`claim-line-${i}-photo`} />
+                          <Text style={[st.hint, { flex: 1 }]} numberOfLines={1}>Receipt photo attached · uploads with the claim</Text>
+                          <TouchableOpacity onPress={() => upd(i, 'photo', null as any)} testID={`claim-line-${i}-photo-remove`}><Ionicons name="close-circle" size={20} color="#DC2626" /></TouchableOpacity>
+                        </>
+                      ) : (
+                        <TouchableOpacity onPress={() => snap(i)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: '#C7D2FE', backgroundColor: '#F5F7FF' }} testID={`claim-line-${i}-snap`}>
+                          <Ionicons name="camera-outline" size={16} color={TRAVEL_BLUE} /><Text style={{ fontSize: 12.5, fontWeight: '700', color: TRAVEL_BLUE }}>Snap receipt</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  )}
                 </View>
               ))}
               <TouchableOpacity style={st.btnGhost} onPress={() => setItems((r) => [...r, blank()])} testID="claim-add-line"><Ionicons name="add" size={16} color={TRAVEL_BLUE} /><Text style={st.btnGhostTxt}>Add expense line</Text></TouchableOpacity>
@@ -74,7 +102,7 @@ export function ClaimForm({ visible, d, claim, onClose, onSaved }: { visible: bo
                 {adv > 0 && <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={st.infoTxt}>Advance received (deducted)</Text><Amt v={-adv} cur={sug?.advance_currency || cur} size={13} bold={false} /></View>}
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={[st.infoTxt, { fontWeight: '800' }]}>Net payable to you</Text><Amt v={total - adv} cur={cur} size={15} testID="claim-net" /></View>
                 {adv > 0 && sug?.advance_currency !== cur && <Text style={st.hint}>The advance was paid in {sug?.advance_currency} — Accounts converts it at the Settings rate.</Text>}
-                <Text style={st.hint}>Add receipts after submitting — tap "Add receipt" on each line. Your line approver (store head / HOD) approves, then Accounts settles.</Text>
+                <Text style={st.hint}>Snap a photo of each receipt now, or add it later from the claim. Your line approver (store head / HOD) approves, then Accounts settles.</Text>
               </View>
               {!!err && <Text style={{ color: '#DC2626', fontSize: 12.5 }} testID="claim-form-error">{err}</Text>}
               <TouchableOpacity style={st.btn} onPress={submit} disabled={busy || !!sug?.blocked} testID="claim-submit"><Ionicons name="paper-plane-outline" size={16} color="#fff" /><Text style={st.btnTxt}>{busy ? 'Submitting…' : claim ? 'Resubmit claim' : 'Submit claim'}</Text></TouchableOpacity>

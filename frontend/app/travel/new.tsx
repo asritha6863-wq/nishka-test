@@ -20,7 +20,8 @@ type Trav = Person & { profile: Profile; source?: string; missing?: string[]; op
 const In = (props: any) => <TextInput {...props} style={st.input} placeholderTextColor={Colors.textDisabled} />;
 const BLANK = { reason_category: 'client_meeting', reason: '', cost_center: '', project: '', from_city: '', from_airport: '', to_city: '', to_airport: '', trip_type: 'return', depart_date: '', return_date: '', time_window: '',
   currency: 'AED', flight_required: true, cabin_class: 'economy', preferred_airline: '', baggage: '', hotel_required: false, hotel_city: '', check_in: '', check_out: '', hotel_area: '', room_type: '', sharing_ok: false, preferred_hotel: '',
-  transfer_needed: false, notes: '', budget_estimate: '', urgent: false, travel_mode: 'air', ground_mode: 'taxi', within_city: false, link_to: null as string | null, multi_city: [] as Leg[] };
+  transfer_needed: false, notes: '', budget_estimate: '', urgent: false, travel_mode: 'air', ground_mode: 'taxi', within_city: false, link_to: null as string | null, multi_city: [] as Leg[],
+  purchase_supplier: '', purchase_value: '' };
 
 export default function NewTravelRequest() {
   const router = useRouter();
@@ -47,6 +48,7 @@ export default function NewTravelRequest() {
           setF({ reason_category: d.reason_category, reason: d.reason, cost_center: d.cost_center || '', project: d.project || '', from_city: d.from_city, from_airport: d.from_airport || '', to_city: d.to_city, to_airport: d.to_airport || '', trip_type: d.trip_type, depart_date: d.depart_date || '', return_date: d.return_date || '', time_window: d.time_window || '',
             currency: d.currency, flight_required: !!d.flight?.required, cabin_class: d.flight?.cabin_class || 'economy', preferred_airline: d.flight?.preferred_airline || '', baggage: d.flight?.baggage || '', hotel_required: !!d.hotel?.required, hotel_city: d.hotel?.city || '', check_in: d.hotel?.check_in || '', check_out: d.hotel?.check_out || '', hotel_area: d.hotel?.area || '', room_type: d.hotel?.room_type || '', sharing_ok: !!d.hotel?.sharing_ok, preferred_hotel: d.hotel?.preferred_hotel || '',
             transfer_needed: !!d.other?.transfer_needed, notes: d.other?.notes || '', budget_estimate: d.budget_estimate != null ? String(d.budget_estimate) : '', urgent: !!d.urgent,
+            purchase_supplier: d.purchase?.supplier || '', purchase_value: d.purchase?.value != null ? String(d.purchase.value) : '',
             travel_mode: d.travel_mode || 'air', ground_mode: d.ground_mode || 'taxi', within_city: !!d.within_city, link_to: d.linked_trip_id || null, multi_city: (d.multi_city || []).map((l: any) => ({ from_city: l.from_city || '', from_airport: l.from_airport || '', to_city: l.to_city || '', to_airport: l.to_airport || '', date: l.date || '' })) });
           const ts = await Promise.all(d.travelers.filter((t: any) => t.status !== 'removed').map((t: any) => loadTraveler({ employee_id: t.employee_id, name: t.name, department: t.department, designation: t.designation, grade: t.grade })));
           setTravelers(ts.map((t, i) => { const line = d.travelers.find((x: any) => x.employee_id === t.employee_id); return { ...t, return_date: line?.exceptions?.return_date || '', hotel_note: line?.exceptions?.hotel_note || '', advance_amount: line?.advance?.amount ? String(line.advance.amount) : '', per_diem_days: line?.per_diem?.days ? String(line.per_diem.days) : '' }; }));
@@ -65,6 +67,7 @@ export default function NewTravelRequest() {
   const submit = async (asDraft = false) => {
     if (!travelers.length) { notify('Error', 'Add at least one traveler'); return; }
     if (f.reason.trim().length < 5) { notify('Error', 'Describe the reason for travel'); return; }
+    if (f.reason_category === 'purchase' && f.purchase_supplier.trim().length < 2) { notify('Error', 'Purchase trips need the supplier / vendor you are buying from'); return; }
     const multi = !ground && f.trip_type === 'multi_city';
     if (multi) {
       const legs = f.multi_city || [];
@@ -79,7 +82,7 @@ export default function NewTravelRequest() {
     if (ground && !(Number(f.budget_estimate) > 0)) { notify('Error', 'Enter the estimated fare'); return; }
     setSaving(true);
     try {
-      const body = { ...f, budget_estimate: f.budget_estimate === '' ? null : Number(f.budget_estimate), request_type: travelers.length > 1 ? 'group' : 'individual', submit: !asDraft,
+      const body = { ...f, budget_estimate: f.budget_estimate === '' ? null : Number(f.budget_estimate), purchase_value: f.purchase_value === '' ? null : Number(f.purchase_value), request_type: travelers.length > 1 ? 'group' : 'individual', submit: !asDraft,
         trip_type: ground ? (f.return_date ? 'return' : 'one_way') : f.trip_type, to_city: ground && f.within_city ? f.from_city : f.to_city, flight_required: !ground && f.flight_required, hotel_required: !ground && f.hotel_required,
         travelers: travelers.map((t) => ({ employee_id: t.employee_id, ...(!ground && (t.employee_id === me?.employee_id || me?.caps?.pii) ? cleanProfile(t.profile) : {}), return_date: t.return_date || null, hotel_note: t.hotel_note || '', advance_amount: Number(t.advance_amount || 0), per_diem_days: Number(t.per_diem_days || 0) })) };
       const r = edit ? await api.put(`/travel/requests/${edit}`, body) : await api.post('/travel/requests', body);
@@ -141,6 +144,15 @@ export default function NewTravelRequest() {
         <View style={st.card}>
           <Text style={st.section}>{ground ? 'Purpose' : 'Trip'}</Text>
           <Field label="Reason for travel" required><Chips options={reasons} value={f.reason_category} onChange={set('reason_category')} testID="reason" /></Field>
+          {f.reason_category === 'purchase' && (
+            <View style={[st.info, { gap: 8 }]} testID="purchase-fields">
+              <Text style={st.infoTxt}>Purchase trip — Finance sees the supplier and the expected value on the request.</Text>
+              <Row>
+                <Field label="Supplier / vendor" required><In value={f.purchase_supplier} onChangeText={set('purchase_supplier')} placeholder="e.g. Rajesh Exports, Mumbai" testID="purchase-supplier" /></Field>
+                <Field label="Expected purchase value" hint={<View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4 }}><Text style={st.hint}>in</Text><CurName cur={f.currency} size={11} color={Colors.textDisabled} /><Text style={st.hint}>· optional</Text></View>}><In value={f.purchase_value} onChangeText={(v: string) => set('purchase_value')(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder="0" testID="purchase-value" /></Field>
+              </Row>
+            </View>
+          )}
           <Field label="Short description" required><In value={f.reason} onChangeText={set('reason')} placeholder={ground ? 'Stock transfer to the Abu Dhabi store, client visit…' : 'Client meeting with …, purpose, agenda'} multiline testID="travel-reason" /></Field>
           <Row><Field label="Cost center"><In value={f.cost_center} onChangeText={set('cost_center')} placeholder="e.g. SCM-HO" testID="travel-cost-center" /></Field><Field label="Project / client"><In value={f.project} onChangeText={set('project')} testID="travel-project" /></Field></Row>
           {!ground && <>

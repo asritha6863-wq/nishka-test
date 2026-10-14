@@ -94,6 +94,7 @@ export default function TravelRequestDetail() {
             <div className="grid md:grid-cols-2 gap-x-6">
               <div>
                 <Row k="Reason" v={<span>{d.reason_label} — {d.reason}</span>} />
+                {d.purchase && <Row k="Purchase" v={<span data-testid="trip-purchase"><b>{d.purchase.supplier}</b>{d.purchase.value > 0 && <> · expected <Money v={d.purchase.value} cur={d.purchase.currency || d.currency} /></>}</span>} />}
                 <Row k="Cost center · project" v={[d.cost_center, d.project].filter(Boolean).join(' · ') || '—'} />
                 <Row k="Route" v={route(d)} />
                 <Row k="Dates" v={`${ground ? (d.within_city ? 'Within the city' : 'Local travel') : { one_way: 'One-way', return: 'Return', multi_city: 'Multi-city' }[d.trip_type]} · ${fmtDate(d.depart_date)}${d.return_date && d.return_date !== d.depart_date ? ` – ${fmtDate(d.return_date)}` : ''}${d.time_window ? ` · ${d.time_window}` : ''}`} />
