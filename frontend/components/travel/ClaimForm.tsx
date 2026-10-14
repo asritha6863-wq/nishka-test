@@ -74,7 +74,7 @@ export function ClaimForm({ visible, d, claim, onClose, onSaved }: { visible: bo
                 {adv > 0 && <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={st.infoTxt}>Advance received (deducted)</Text><Amt v={-adv} cur={sug?.advance_currency || cur} size={13} bold={false} /></View>}
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={[st.infoTxt, { fontWeight: '800' }]}>Net payable to you</Text><Amt v={total - adv} cur={cur} size={15} testID="claim-net" /></View>
                 {adv > 0 && sug?.advance_currency !== cur && <Text style={st.hint}>The advance was paid in {sug?.advance_currency} — Accounts converts it at the Settings rate.</Text>}
-                <Text style={st.hint}>Add receipts after submitting — tap "Add receipt" on each line. Your line manager approves, then Accounts settles.</Text>
+                <Text style={st.hint}>Add receipts after submitting — tap "Add receipt" on each line. Your line approver (store head / HOD) approves, then Accounts settles.</Text>
               </View>
               {!!err && <Text style={{ color: '#DC2626', fontSize: 12.5 }} testID="claim-form-error">{err}</Text>}
               <TouchableOpacity style={st.btn} onPress={submit} disabled={busy || !!sug?.blocked} testID="claim-submit"><Ionicons name="paper-plane-outline" size={16} color="#fff" /><Text style={st.btnTxt}>{busy ? 'Submitting…' : claim ? 'Resubmit claim' : 'Submit claim'}</Text></TouchableOpacity>

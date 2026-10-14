@@ -56,7 +56,7 @@ function ClaimLines({ c }) {
 /** On the request page: every claim on the trip with the viewer's actions */
 export function ClaimsPanel({ d, reload }) {
   const toast = useToast();
-  const show = ['booked', 'bill_submitted', 'paid'].includes(d.status);
+  const show = ['booked', 'bill_submitted', 'paid'].includes(d.status) || (d.travel_mode === 'ground' && d.status === 'approved');
   const { data, reload: reloadClaims } = useAsync(() => (show ? get(`/api/travel/requests/${d.trip_id}/claims`) : Promise.resolve(null)), [d.trip_id, d.updated_at]);
   const [decide, setDecide] = useState(null); // {claim, action}
   const [settle, setSettle] = useState(null);

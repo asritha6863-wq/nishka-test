@@ -10,6 +10,7 @@ import { ClaimForm } from './ClaimForm';
 
 const CLAIM_COLOR: Record<string, string> = { submitted: '#0369A1', approved: '#7C3AED', returned: '#D97706', rejected: '#DC2626', settled: '#16A34A', withdrawn: '#6B7280' };
 const SHOW_FOR = ['booked', 'bill_submitted', 'paid'];
+const showClaims = (d: any) => SHOW_FOR.includes(d.status) || (d.travel_mode === 'ground' && d.status === 'approved');
 
 function Claim({ c, d, reload }: { c: any; d: any; reload: () => void }) {
   const [mode, setMode] = useState<'approve' | 'return' | 'reject' | 'settle' | null>(null);
@@ -83,7 +84,7 @@ function Claim({ c, d, reload }: { c: any; d: any; reload: () => void }) {
 export function ClaimsCard({ d, reload }: { d: any; reload: () => void }) {
   const [data, setData] = useState<any>(null);
   const [open, setOpen] = useState(false);
-  const show = SHOW_FOR.includes(d.status);
+  const show = showClaims(d);
   const load = useCallback(async () => { if (!show) return; try { const r = await api.get(`/travel/requests/${d.trip_id}/claims`); setData(r.data); } catch { /* keep */ } }, [d.trip_id, d.status, show]);
   useEffect(() => { load(); }, [load, d.updated_at]);
   if (!show || !data) return null;

@@ -1460,7 +1460,7 @@ async def _advance_after_lines(doc: dict, actor: dict, s: dict):
     if doc.get("travel_mode") == "ground" and any(t.get("chain") for t in active):
         # pt.364 — local travel: manager → store director / HOD is the whole approval; no Operations Head, no desk
         doc["status"] = "approved"
-        doc["history"].append(_hist(actor, "approved", "line approvals complete — travel at own cost and claim the fares with receipts"))
+        doc["history"].append(_hist(actor, "ground_approved", "line approvals complete — travel at own cost and claim the fares with receipts"))
         tn.kick(tn.on_status(doc, actor, s, "ground_approved"))
     elif req in s["operations_head_ids"]:
         doc["status"] = "with_travel_desk"
