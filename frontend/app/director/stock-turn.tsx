@@ -739,6 +739,18 @@ export default function StockTurnPage() {
   const setPermissions = useAuthStore((s) => s.setPermissions);
   const canUpload = hasPermission('stock_turn', 'add');
   const canView = hasPermission('stock_turn', 'view');
+  // pt.367 — "Turn Goals" follows the Permission Center grant (same rule as the backend `_is_goal_admin`), not the role.
+  const canSetGoals = hasPermission('stock_turn', 'set_targets');
+  const [askingAccess, setAskingAccess] = useState(false);
+  const askTargetsAccess = async () => {
+    if (!user?.employee_id || askingAccess) return;
+    setAskingAccess(true);
+    try {
+      const r = await api.post('/sales-dashboard/stock-turn/targets/request-access', null, { params: { employee_id: user.employee_id } });
+      showAlert('Asked an admin', r.data?.message || 'Request sent.');
+    } catch (e: any) { showAlert('Could not send', e?.response?.data?.detail || e?.message || 'Try again later'); }
+    finally { setAskingAccess(false); }
+  };
   // Route guard: block direct-URL access for users without the module.
   const [permsReady, setPermsReady] = useState(user?.role === 'superadmin' || Object.keys(permissions).length > 0);
   useEffect(() => {
@@ -1563,10 +1575,16 @@ export default function StockTurnPage() {
             <Ionicons name="grid-outline" size={15} color={heatMode ? '#fff' : '#B42318'} />
             <Text style={[styles.compareBtnTxt, { color: heatMode ? '#fff' : '#B42318' }]}>Heatmap</Text>
           </TouchableOpacity>
-          {isGoalAdmin && (
+          {canSetGoals ? (
             <TouchableOpacity style={styles.goalsBtn} onPress={openGoals} testID="st-goals-btn">
               <Ionicons name="options-outline" size={15} color="#4338CA" />
               <Text style={styles.goalsBtnTxt}>Turn Goals</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity style={[styles.goalsBtn, { backgroundColor: '#F5F7FF', borderStyle: 'dashed' }]} onPress={askTargetsAccess} disabled={askingAccess} testID="st-targets-hint"
+              accessibilityHint="Setting targets is a Permission Center grant — an admin ticks 'Set targets' under Stock Turn for you">
+              <Ionicons name="lock-closed-outline" size={13} color="#4338CA" />
+              <Text style={styles.goalsBtnTxt}>{askingAccess ? 'Asking…' : 'Targets view-only · Ask admin'}</Text>
             </TouchableOpacity>
           )}
         </View>

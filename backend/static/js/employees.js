@@ -339,6 +339,7 @@ async function renderUsers(c) {
       html += '<tr class="user-row" data-eid="'+u.employee_id+'" data-search="'+(u.name+' '+u.employee_id).toLowerCase()+'" data-status="'+(isActive?'active':'inactive')+'" data-branch="'+String(u.branch_id||'').toUpperCase()+'" data-dept="'+String(u.department||'').trim().toUpperCase()+'" data-empstatus="'+String(u.employment_category||'').trim().toUpperCase()+'" data-mobile="'+(_noMobile?'no':'yes')+'" data-email="'+(_noEmail?'no':'yes')+'" data-passport="'+(_noPassport?'no':'yes')+'" data-visa="'+(_noVisa?'no':'yes')+'" data-passexp="'+(_pExp?'yes':'no')+'" data-visaexp="'+(_vExp?'yes':'no')+'" '+rowBg+'><td>'+(i+1)+'</td><td><strong>'+u.employee_id+'</strong></td><td>'+u.name+(_full?_mobBadge+_emailBadge+_passBadge+_visaBadge:'')+'</td>'+(_full?'<td style="font-size:12px">'+(u.work_email||u.email||'-')+'</td>':'');
       html += '<td><span style="background:'+color+'20;color:'+color+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+u.role.toUpperCase()+'</span>';
       if(u.is_admin) html += ' <span style="background:#C04365;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600">ADMIN</span>';
+      if(_full) html += '<div class="acc-badges" data-eid="'+u.employee_id+'" data-testid="acc-badges-'+u.employee_id+'" style="display:flex;flex-wrap:wrap;gap:3px;margin-top:4px;max-width:260px">'+_accPortalBadge(u)+'</div>';
       html += '</td>';
       html += '<td style="font-size:12px">'+(u.designation||'-')+'</td><td>'+(u.department||'-')+'</td><td>'+brName+'</td>';
       html += '<td style="white-space:nowrap">'+(isActive?'<span style="color:#10B981;font-weight:600">Active</span>':'<span style="color:#EF4444;font-weight:600">Disabled</span>')+_empStatusBadge(u)+'</td>';
@@ -376,7 +377,7 @@ async function renderUsers(c) {
     c.innerHTML = html;
     // Default to Active tab on load
     filterByStatus('active');
-    if(_full) { _loadHierarchyCheck(); _loadSignatureGaps(); }
+    if(_full) { _loadHierarchyCheck(); _loadSignatureGaps(); _loadAccessBadges(); }
   } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error: '+e.message+'</p></div>'; }
 }
 
@@ -1824,35 +1825,10 @@ async function toggleAdminAccess(eid, makeAdmin) {
 }
 
 // =========== Portal Access modal ===========
-// Lets a superadmin grant per-module portal access to a non-admin user
-// (e.g. Accounts team). Loads the module whitelist + bundles from the
-// backend; pre-checks whatever the user already has. Includes a one-
-// click "Apply Accounts bundle" button so the Accounts hire workflow is
-// fast.
-async function showPortalAccessModal(eid, name) {
-  let bundles = {}, allModules = [], metaByKey = {};
-  let current = [], currentBranches = [];
-  let allBranches = [];
-  try {
-    const [bundlesRes, currentRes, branchesRes] = await Promise.all([
-      fetch(API+'/portal-access/bundles?requester_id='+encodeURIComponent(currentUser.employee_id)).then(r => r.json()),
-      fetch(API+'/users/'+eid+'/portal-access?requester_id='+encodeURIComponent(currentUser.employee_id)).then(r => r.json()),
-      fetch(API+'/portal-access/branches?requester_id='+encodeURIComponent(currentUser.employee_id)).then(r => r.json()),
-    ]);
-    bundles = bundlesRes.bundles || {};
-    allModules = bundlesRes.all_modules || [];
-    (bundlesRes.all_modules_meta || []).forEach(m => { metaByKey[m.key] = m; });
-    current = currentRes.portal_access || [];
-    currentBranches = (currentRes.portal_branches || []).map(b => b.toUpperCase());
-    allBranches = (branchesRes.branches || []).map(b => b.toUpperCase());
-  } catch(e) {
-    alert('Failed to load portal access info: '+e.message);
-    return;
-  }
-
-  // Friendly labels for each module key — falls back to title-cased key
-  // for any module the map doesn't cover yet.
-  const LABELS = {
+// Friendly labels for each portal module key — falls back to the backend meta label /
+// title-cased key for any module the map doesn't cover yet. Shared by the picker and
+// the row badges (pt.367).
+const PORTAL_MODULE_LABELS = {
     'dashboard': 'Dashboard (Home)',
     'sales-analysis': 'Sales Analysis',
     'sales-dashboard': 'Sales Dashboard',
@@ -1933,7 +1909,68 @@ async function showPortalAccessModal(eid, name) {
     'security-log': 'Security Log',
     'procurement': 'Procurement (ERP)',
     'travel': 'Travel Requests',
-  };
+};
+const _portalModuleLabel = (k) => PORTAL_MODULE_LABELS[k] || String(k || '').replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+
+// pt.367 — Access Summary badges on each employee row (HR / 007 / SuperAdmin view):
+// portal modules (hover for the list) + special roles (Travel desk, Accounts, store head …).
+const _ACC_GROUP_STYLE = {
+  travel: ['#1D4ED8', '#DBEAFE'], procurement: ['#0F766E', '#CCFBF1'], store: ['#7C3AED', '#EDE9FE'],
+  hod: ['#B45309', '#FEF3C7'], stock: ['#4338CA', '#E0E7FF'], it: ['#0369A1', '#E0F2FE'], crm: ['#BE185D', '#FCE7F3'],
+};
+function _accPill(text, fg, bg, title, testid) {
+  return '<span data-testid="'+testid+'" title="'+String(title || text).replace(/"/g, '&quot;')+'" style="display:inline-block;background:'+bg+';color:'+fg+';border:1px solid '+fg+'33;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;white-space:nowrap;line-height:16px">'+text+'</span>';
+}
+function _accPortalBadge(u) {
+  const list = Array.isArray(u.portal_access) ? u.portal_access : [];
+  if (!list.length) return '';
+  const names = list.map(_portalModuleLabel);
+  const text = '<i class="fas fa-window-maximize" style="margin-right:3px;font-size:9px"></i>Portal · ' + list.length;
+  return _accPill(text, '#0369A1', '#E0F2FE', 'Web portal modules: ' + names.join(', '), 'acc-portal-'+u.employee_id);
+}
+async function _loadAccessBadges() {
+  try {
+    const r = await fetch(API + '/employees/access-summary');
+    if (!r.ok) return;
+    const d = await r.json();
+    const roles = d.roles || {};
+    document.querySelectorAll('.acc-badges').forEach(el => {
+      const eid = el.getAttribute('data-eid');
+      (roles[eid] || []).forEach((role, i) => {
+        const [fg, bg] = _ACC_GROUP_STYLE[role.group] || ['#374151', '#F3F4F6'];
+        el.insertAdjacentHTML('beforeend', _accPill(role.label, fg, bg, role.label, 'acc-role-'+eid+'-'+i));
+      });
+    });
+  } catch (e) { /* badges are decoration — never block the list */ }
+}
+
+// Lets a superadmin grant per-module portal access to a non-admin user
+// (e.g. Accounts team). Loads the module whitelist + bundles from the
+// backend; pre-checks whatever the user already has. Includes a one-
+// click "Apply Accounts bundle" button so the Accounts hire workflow is
+// fast.
+async function showPortalAccessModal(eid, name) {
+  let bundles = {}, allModules = [], metaByKey = {};
+  let current = [], currentBranches = [];
+  let allBranches = [];
+  try {
+    const [bundlesRes, currentRes, branchesRes] = await Promise.all([
+      fetch(API+'/portal-access/bundles?requester_id='+encodeURIComponent(currentUser.employee_id)).then(r => r.json()),
+      fetch(API+'/users/'+eid+'/portal-access?requester_id='+encodeURIComponent(currentUser.employee_id)).then(r => r.json()),
+      fetch(API+'/portal-access/branches?requester_id='+encodeURIComponent(currentUser.employee_id)).then(r => r.json()),
+    ]);
+    bundles = bundlesRes.bundles || {};
+    allModules = bundlesRes.all_modules || [];
+    (bundlesRes.all_modules_meta || []).forEach(m => { metaByKey[m.key] = m; });
+    current = currentRes.portal_access || [];
+    currentBranches = (currentRes.portal_branches || []).map(b => b.toUpperCase());
+    allBranches = (branchesRes.branches || []).map(b => b.toUpperCase());
+  } catch(e) {
+    alert('Failed to load portal access info: '+e.message);
+    return;
+  }
+
+  const LABELS = PORTAL_MODULE_LABELS;
   const labelOf = (k) => LABELS[k] || (metaByKey[k] && metaByKey[k].label) || k.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 
   // Group modules by section for a cleaner UI.

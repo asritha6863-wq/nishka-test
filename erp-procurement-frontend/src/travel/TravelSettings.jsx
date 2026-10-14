@@ -5,9 +5,12 @@ import { get, put, post } from '../api';
 import { Card, PageHeader, Spinner, Field, Input, Select, Notice, useAsync, useToast } from '../ui';
 import { Cur, CUR_NAME, DhText } from '../components/Money';
 import { TravelSubnav, useTravel } from './shared';
+import { PeopleSelect } from './parts/PeopleSelect';
 
 const CUR = ['AED', 'INR', 'USD'];
-const ids = (s) => String(s || '').split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
+const ids = (arr) => (arr || []).map((p) => String(p.employee_id || '').trim()).filter(Boolean);
+const PEOPLE_KEY = { _ops: 'operations_head_ids', _desk: 'travel_desk_ids', _acc: 'accounts_ids', _fin: 'finance_head_ids', _digest: 'digest_recipient_ids' };
+const peopleOf = (data, k) => (data.people?.[PEOPLE_KEY[k]] || []).map((p) => ({ ...p }));
 
 export default function TravelSettings() {
   const toast = useToast();
@@ -17,7 +20,7 @@ export default function TravelSettings() {
   const [busy, setBusy] = useState(false);
   const [digest, setDigest] = useState(null);
   const [digestBusy, setDigestBusy] = useState(false);
-  useEffect(() => { if (data) setF({ ...data, _ops: data.operations_head_ids.join(', '), _desk: data.travel_desk_ids.join(', '), _acc: data.accounts_ids.join(', '), _fin: data.finance_head_ids.join(', '), _digest: (data.digest_recipient_ids || []).join(', '), _usd_aed: data.fx_per_aed?.USD ? (1 / data.fx_per_aed.USD).toFixed(4) : '3.67', rules: (data.policy_rules_effective || []).map((r) => ({ ...r })) }); }, [data]);
+  useEffect(() => { if (data) setF({ ...data, _ops: peopleOf(data, '_ops'), _desk: peopleOf(data, '_desk'), _acc: peopleOf(data, '_acc'), _fin: peopleOf(data, '_fin'), _digest: peopleOf(data, '_digest'), _usd_aed: data.fx_per_aed?.USD ? (1 / data.fx_per_aed.USD).toFixed(4) : '3.67', rules: (data.policy_rules_effective || []).map((r) => ({ ...r })) }); }, [data]);
   if (loading || !f) return <Spinner />;
   const ro = !data.can_edit;
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
@@ -44,7 +47,7 @@ export default function TravelSettings() {
     try { const r = await post('/api/travel/digest/run-now', { dry_run: dry }); setDigest(r); toast(dry ? 'Preview ready' : 'Digest sent', 'success'); }
     catch (e) { toast(e.detail || 'Could not run the digest', 'error'); } finally { setDigestBusy(false); }
   };
-  const people = (k, label, hint) => <Field label={label} hint={hint}><Input value={f[k]} onChange={set(k)} disabled={ro} placeholder="employee IDs, comma separated" data-testid={`ts-${k.slice(1)}`} /><div className="text-[11.5px] text-ink/50 mt-1">{(data.people?.[{ _ops: 'operations_head_ids', _desk: 'travel_desk_ids', _acc: 'accounts_ids', _fin: 'finance_head_ids' }[k]] || []).map((p) => p.name).join(' · ') || '—'}</div></Field>;
+  const people = (k, label, hint) => <Field label={label} hint={hint}><PeopleSelect value={f[k]} onChange={(v) => setF({ ...f, [k]: v })} disabled={ro} testId={`ts-${k.slice(1)}`} /></Field>;
   return (
     <>
       <TravelSubnav />
@@ -116,7 +119,7 @@ export default function TravelSettings() {
             <Field label="Send the digest"><label className="flex items-center gap-2 input"><input type="checkbox" checked={f.digest_enabled !== false} onChange={set('digest_enabled')} disabled={ro} data-testid="ts-digest-enabled" /> Enabled</label></Field>
             <Field label="Day of month (1–28)"><Input type="number" min="1" max="28" value={f.digest_day ?? 1} onChange={set('digest_day')} disabled={ro} data-testid="ts-digest-day" /></Field>
             <Field label="Hour (UAE, 0–23)"><Input type="number" min="0" max="23" value={f.digest_hour_uae ?? 9} onChange={set('digest_hour_uae')} disabled={ro} data-testid="ts-digest-hour" /></Field>
-            <Field label="Recipients (employee IDs)"><Input value={f._digest} onChange={set('_digest')} disabled={ro} placeholder="107, 007" data-testid="ts-digest-recipients" /><div className="text-[11.5px] text-ink/50 mt-1">{(data.people?.digest_recipient_ids || []).map((p) => p.name).join(' · ') || '—'}</div></Field>
+            <Field label="Recipients"><PeopleSelect value={f._digest} onChange={(v) => setF({ ...f, _digest: v })} disabled={ro} testId="ts-digest-recipients" /></Field>
           </div>
           <div className="text-[12px] text-ink/55 mt-2">Last month's travel spend by department, cost center, project and destination + the Excel — WhatsApp, e-mail and in-app. Runs once per month on the day above (hourly scheduler + platform cron).{data.digest_last_month ? <> Last sent for <b>{data.digest_last_month}</b>.</> : null}</div>
           <div className="flex flex-wrap gap-2 mt-3">

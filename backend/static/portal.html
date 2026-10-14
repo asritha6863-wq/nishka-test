@@ -1220,6 +1220,7 @@ function checkAuth() {
     // while the user has the portal open shows a "access updated" toast —
     // no need for them to know to refresh.
     if (!_accessPollTimer) _accessPollTimer = setInterval(() => refreshCurrentUserAccess(true), 45000);
+    _checkBuildStatus();   // pt.367 — admins: "live build is behind the saved code" banner
     _idleCheck();          // reopen-after-idle: log out if the persisted timestamp is stale
     _startIdleWatch();
     return true;
@@ -1231,6 +1232,41 @@ function checkAuth() {
 }
 
 let _accessPollTimer = null;
+
+// pt.367 — Deploy reminder. Every backend records its code stamp in the shared DB on boot;
+// when THIS build's stamp is older than the newest one recorded (= the latest saved code,
+// normally the preview), admins see a banner until they redeploy. Dismissable per stamp.
+const _BUILD_ADMIN_ROLES = ['superadmin', 'coo', 'chairman', 'md', 'it', 'hr'];
+function _fmtStamp(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return iso;
+  const p = (n) => String(n).padStart(2, '0');
+  return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+async function _checkBuildStatus() {
+  const old = document.getElementById('build-banner'); if (old) old.remove();
+  if (!currentUser || !(currentUser.is_admin || _BUILD_ADMIN_ROLES.includes(String(currentUser.role || '').toLowerCase()))) return;
+  try {
+    const r = await fetch(API + '/build/status');
+    if (!r.ok) return;
+    const d = await r.json();
+    if (!d.behind) return;
+    const key = 'build_banner_dismissed:' + (d.latest && d.latest.stamp);
+    if (localStorage.getItem(key)) return;
+    const run = d.running || {}, latest = d.latest || {};
+    const div = document.createElement('div');
+    div.id = 'build-banner';
+    div.setAttribute('data-testid', 'build-banner');
+    div.style.cssText = 'margin:12px 22px 0;padding:10px 14px;border:1px solid #FCD34D;background:#FFFBEB;border-radius:10px;display:flex;align-items:center;gap:12px;font-size:12.5px;color:#92400E';
+    div.innerHTML = '<i class="fas fa-triangle-exclamation" style="color:#D97706"></i>'
+      + '<div style="flex:1"><b>This live build is older than the latest saved code.</b> Running <b>' + (run.label || '?') + '</b> (' + _fmtStamp(run.stamp) + (run.commit ? ' · ' + run.commit : '') + ') · latest saved <b>' + (latest.label || '?') + '</b> (' + _fmtStamp(latest.stamp) + (latest.seen_env ? ' · seen on ' + latest.seen_env : '') + '). '
+      + '<span style="color:#78350F">Save to GitHub → redeploy on Render (backend + portal); rebuild the Expo web app if the mobile app changed.</span></div>'
+      + '<button data-testid="build-banner-dismiss" onclick="localStorage.setItem(\'' + key + '\',\'1\');this.parentElement.remove()" style="padding:5px 10px;border:1px solid #FCD34D;border-radius:6px;background:#fff;color:#92400E;font-size:11px;font-weight:700;cursor:pointer">Dismiss</button>';
+    const main = document.querySelector('.main'), content = document.getElementById('content');
+    if (main && content) main.insertBefore(div, content);
+  } catch (e) { /* banner is best-effort */ }
+}
 
 // ── 60-min inactivity auto-logout (parity with the mobile app's SessionGuard).
 // Logs the portal user out after `_idleMinutes` (default 60, overridable via the

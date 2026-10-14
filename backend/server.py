@@ -178,6 +178,7 @@ app.include_router(procurement_po_docs.router)
 from routes import account_unlock  # pt.345 — self-unlock with a code, admin one-tap unlock links
 app.include_router(account_unlock.router)
 from routes import ticket_setup, whatsapp_delivery  # pt.317 — setup checklist + sealed hand-over · WhatsApp delivery board
+from routes import build_status  # pt.367 — live-build vs saved-code banner
 app.include_router(ticket_setup.router)
 from routes import ticket_escalation  # pt.324 — helpdesk assignment pings · Emergency tickets · escalation engine
 app.include_router(ticket_escalation.router)
@@ -196,6 +197,7 @@ app.include_router(admin_test_data.router)
 from routes import procurement_joiner  # pt.329 — New Joiner Kit
 app.include_router(procurement_joiner.router)
 app.include_router(whatsapp_delivery.router)
+app.include_router(build_status.router)
 from routes import password_reset  # pt.318 — forgot password (WhatsApp OTP)
 app.include_router(password_reset.router)
 from routes import procurement_statements  # pt.286 — supplier statements PDF
@@ -481,6 +483,13 @@ async def startup_db_client():
 
 async def _deferred_boot():
     try:
+        # pt.367 — record this build's code stamp (feeds the portal "build is behind" banner)
+        try:
+            from helpers.build_info import register_build
+            _b = await register_build()
+            logger.info(f"[build] {_b['env']} running {_b['label']} ({_b['stamp']})")
+        except Exception as _e:
+            logger.warning(f"[build] registry skipped: {_e}")
         # pt.211 — prime the allowed-email-domains cache for sync validators.
         try:
             from helpers.email_settings import get_settings as _es_prime

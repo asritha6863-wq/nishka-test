@@ -155,7 +155,7 @@ export default function NewTravelRequest() {
             </>}
             <Field label="Preferred time window"><In value={f.time_window} onChangeText={set('time_window')} placeholder="morning / after 6 pm" testID="travel-time-window" /></Field>
           </>}
-          <Field label="Currency" hint={f.currency !== 'AED' ? <CurText text={me.fx_text?.[f.currency]} style={st.hint} /> : undefined}>
+          {!ground && <Field label="Currency" hint={f.currency !== 'AED' ? <CurText text={me.fx_text?.[f.currency]} style={st.hint} /> : undefined}>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
               {(me.currencies || []).map((c: any) => (
                 <TouchableOpacity key={c.code} onPress={() => set('currency')(c.code)} style={[st.chip, f.currency === c.code && st.chipOn]} testID={`currency-${c.code}`}>
@@ -163,7 +163,7 @@ export default function NewTravelRequest() {
                 </TouchableOpacity>
               ))}
             </View>
-          </Field>
+          </Field>}
         </View>
 
         {!ground && <View style={st.card}>

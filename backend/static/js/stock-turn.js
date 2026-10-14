@@ -202,6 +202,23 @@ async function _stLoadGoalAdmin() {
     if (r.ok) { const d = await r.json(); _st_can_set_targets = d.can_edit_targets === true; }
   } catch (e) { /* keep the role fallback */ }
 }
+// pt.367 — shown in place of the Goals button for users without "Set targets": explains the grant + one-tap ask.
+function _stTargetsHintHtml(prefix) {
+  return `<span data-testid="${prefix}-targets-hint" title="Setting targets is a Permission Center grant — an admin opens Permission Center → Stock Turn and ticks 'Set targets' for you. Everything else here stays available." style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px dashed #C7D2FE;border-radius:6px;background:#F5F7FF;color:#4338CA;font-size:11.5px;font-weight:600"><i class="fas fa-lock" style="font-size:10px"></i>Targets are view-only for you<button onclick="_stAskTargetsAccess(this)" data-testid="${prefix}-targets-ask" style="padding:3px 9px;border:1px solid #4338CA;border-radius:999px;background:#fff;color:#4338CA;font-size:11px;font-weight:800;cursor:pointer">Ask an admin</button></span>`;
+}
+async function _stAskTargetsAccess(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Asking…'; }
+  try {
+    const r = await fetch(API + '/sales-dashboard/stock-turn/targets/request-access?employee_id=' + encodeURIComponent(_stEid()), { method: 'POST' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    alert(d.message || 'Request sent.');
+    if (btn) btn.textContent = d.already ? 'Already granted' : 'Asked ✓';
+  } catch (e) {
+    alert('Could not send the request: ' + e.message);
+    if (btn) { btn.disabled = false; btn.textContent = 'Ask an admin'; }
+  }
+}
 // pt.160.1 — Value-Turn category codes ↔ labels (for the target grid & diff %).
 const _STV_CATS = [['GJW', 'Gold Jewellery'], ['GCGB', 'Gold Coins & Bars'], ['DJW', 'Diamond'], ['PRJW', 'Precious'], ['UDJW', 'Uncut'], ['PTJW', 'Platinum']];
 // pt.171 — studded lines that also carry an AED value proposal.
@@ -298,7 +315,7 @@ async function renderStockTurn(c) {
         <button onclick="_st_compare=!_st_compare;_st_alerts=false;_stRender()" data-testid="st-compare-toggle" id="st-compare-toggle" style="padding:8px 14px;border:1px solid #99F6E4;border-radius:6px;background:#CCFBF1;color:#0D9488;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-code-compare" style="margin-right:5px"></i>Compare</button>
         <button onclick="_stvToggle()" data-testid="stv-toggle" id="stv-toggle" style="padding:8px 14px;border:1px solid #C7D2FE;border-radius:6px;background:${_st_valueMode ? '#4338CA' : '#EEF2FF'};color:${_st_valueMode ? '#fff' : '#4338CA'};font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-coins" style="margin-right:5px"></i>Value Turn</button>
         <button onclick="_stTrendToggle()" data-testid="st-trend-toggle" id="st-trend-toggle" style="padding:8px 14px;border:1px solid #E9D5FF;border-radius:6px;background:${_st_trend ? '#7E22CE' : '#FaF5FF'};color:${_st_trend ? '#fff' : '#7E22CE'};font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-arrow-trend-up" style="margin-right:5px"></i>Trends</button>
-        ${_stIsGoalAdmin() ? `<button onclick="_stOpenGoals()" data-testid="st-goals-btn" title="One window for every goal: global turn goals, health colours, per-store targets, product-type & karat targets, proposed stock" style="padding:8px 14px;border:1px solid #C7D2FE;border-radius:6px;background:#E0E7FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-bullseye" style="margin-right:5px"></i>Turn Goals &amp; Targets</button>` : ''}
+        ${_stIsGoalAdmin() ? `<button onclick="_stOpenGoals()" data-testid="st-goals-btn" title="One window for every goal: global turn goals, health colours, per-store targets, product-type & karat targets, proposed stock" style="padding:8px 14px;border:1px solid #C7D2FE;border-radius:6px;background:#E0E7FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-bullseye" style="margin-right:5px"></i>Turn Goals &amp; Targets</button>` : _stTargetsHintHtml('st')}
         <input type="file" id="st-file" accept=".xlsx" style="display:none" onchange="_stUpload(this)">
       </div>
 
@@ -570,7 +587,7 @@ function _stvRender() {
     html += `<div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-bottom:10px" data-testid="stv-export-bar">
       <span style="font-size:11px;color:#64748B;margin-right:auto">🟢 Healthy · 🟡 Watch · 🔴 Slow (cutoffs: value ≥${(d.health_thresholds&&d.health_thresholds.value.green)||'—'}× / weight ≥${(d.health_thresholds&&d.health_thresholds.weight.green)||'—'}×)</span>
       <button onclick="_st_annualised=!_st_annualised;_stvRender()" data-testid="stv-annualise-toggle" id="stv-annualise-toggle" title="Project the turn to a full-year equivalent: (sold ÷ days in range) × 365 ÷ average stock. Lets you compare periods of different lengths." style="padding:7px 14px;border:1px solid #C7D2FE;border-radius:6px;background:${_st_annualised ? '#4338CA' : '#EEF2FF'};color:${_st_annualised ? '#fff' : '#4338CA'};font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-calendar-day" style="margin-right:5px"></i>Annualised /yr ${_st_annualised ? 'ON' : 'OFF'}</button>
-      ${_stIsGoalAdmin() ? `<button onclick="_stOpenGoals('types')" data-testid="stv-goals-btn" title="Same window as the top button — opens straight at the per-store product-type & karat targets" style="padding:7px 14px;border:1px solid #C7D2FE;border-radius:6px;background:#E0E7FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-bullseye" style="margin-right:5px"></i>Turn Goals &amp; Targets</button>` : ''}
+      ${_stIsGoalAdmin() ? `<button onclick="_stOpenGoals('types')" data-testid="stv-goals-btn" title="Same window as the top button — opens straight at the per-store product-type & karat targets" style="padding:7px 14px;border:1px solid #C7D2FE;border-radius:6px;background:#E0E7FF;color:#4338CA;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-bullseye" style="margin-right:5px"></i>Turn Goals &amp; Targets</button>` : _stTargetsHintHtml('stv')}
       <button onclick="_stvExport('xlsx')" data-testid="stv-export-xlsx" style="padding:7px 14px;border:1px solid #16A34A;border-radius:6px;background:#F0FDF4;color:#15803D;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:5px"></i>Export Excel</button>
       <label data-testid="stv-karat-detail-label" title="Include an indented 18K / 22K / 14K row under each product type so buyers can review purity offline" style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:#475569;cursor:pointer;border:1px solid #E2E8F0;border-radius:6px;padding:6px 10px;background:#fff"><input type="checkbox" id="stv-karat-detail" data-testid="stv-karat-detail" checked style="cursor:pointer">Karat detail</label>
       <button onclick="_stvExport('pdf')" data-testid="stv-export-pdf" style="padding:7px 14px;border:1px solid #DC2626;border-radius:6px;background:#FEF2F2;color:#B91C1C;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-file-pdf" style="margin-right:5px"></i>Export PDF</button>

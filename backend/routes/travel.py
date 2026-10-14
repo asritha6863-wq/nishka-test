@@ -24,7 +24,7 @@ REQ, PROFILES, FILES, AUDIT, SETTINGS_COLL, COUNTERS = "travel_requests", "trave
 CURRENCIES = ("AED", "INR", "USD")
 CURRENCY_LABEL = {"AED": "UAE Dirham", "INR": "Indian Rupee", "USD": "US Dollar"}
 COUNTRY_CURRENCY = {"UAE": "AED", "India": "INR"}
-REASONS = {"client_meeting": "Client meeting", "site_visit": "Site visit", "audit": "Audit", "training": "Training", "conference": "Conference",
+REASONS = {"client_meeting": "Client meeting", "site_visit": "Site visit", "purchase": "Purchase", "audit": "Audit", "training": "Training", "conference": "Conference",
            "internal_meeting": "Internal meeting", "other": "Other"}
 TRIP_TYPES = {"one_way": "One-way", "return": "Return", "multi_city": "Multi-city"}
 TRAVEL_MODES = {"air": "Air travel", "ground": "Local / ground travel"}

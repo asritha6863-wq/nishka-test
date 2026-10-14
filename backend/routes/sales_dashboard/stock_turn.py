@@ -1368,6 +1368,33 @@ async def get_stock_turn_settings(employee_id: Optional[str] = Query(None)):
     return {**s, "can_edit_targets": await _is_goal_admin(employee_id)}
 
 
+@router.post("/stock-turn/targets/request-access")
+async def request_targets_access(employee_id: str = Query(...)):
+    """pt.367 — one-tap "Ask an admin" from the Stock Turn page: in-app note to SuperAdmin / admins / 007,
+    at most once per 24 h per requester."""
+    if await _is_goal_admin(employee_id):
+        return {"ok": True, "already": True, "message": "You can already set targets."}
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1})
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    now_ts = _st_time.time()
+    recent = await db.stock_turn_access_requests.find_one({"employee_id": employee_id, "at_ts": {"$gte": now_ts - 86400}}, {"_id": 0})
+    if recent:
+        return {"ok": True, "repeat": True, "told": recent.get("told") or [], "message": "You already asked in the last 24 hours — the admins have been told."}
+    admins = await db.users.find({"is_active": {"$ne": False}, "$or": [{"role": "superadmin"}, {"is_admin": True}, {"employee_id": "007"}]},
+                                 {"_id": 0, "employee_id": 1}).to_list(50)
+    told = sorted({a["employee_id"] for a in admins})
+    from helpers.notifications import create_notification
+    for eid in told:
+        await create_notification(title="Stock Turn — 'Set targets' access requested",
+                                  message=f"{u.get('name') or employee_id} ({employee_id}) asked for permission to set stock-turn targets. "
+                                          f"Permission Center → Stock Turn → tick 'Set targets' for them.",
+                                  notification_type="stock_turn_access_request", recipient_employee_id=eid,
+                                  reference_type="employee", reference_id=employee_id)
+    await db.stock_turn_access_requests.insert_one({"employee_id": employee_id, "name": u.get("name"), "at_ts": now_ts, "told": told})
+    return {"ok": True, "told": told, "message": f"Asked {len(told)} admin(s) — you will be told when it is granted."}
+
+
 @router.put("/stock-turn/settings")
 async def update_stock_turn_settings(
     employee_id: str = Query(...),

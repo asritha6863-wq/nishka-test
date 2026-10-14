@@ -3903,6 +3903,50 @@ async def _require_employees_perm(requester_id: str, action: str):
 
 
 
+@router.get("/employees/access-summary")
+async def employees_access_summary(request: Request):
+    """pt.367 — one call for the Employee Management row badges: special roles per employee
+    (travel desk / Accounts, procurement chain, store manager / director, HOD, stock targets, IT head, CRM)."""
+    await _require_employees_perm(actor_id(request), "view")
+    roles: Dict[str, list] = {}
+
+    def add(eid, group: str, label: str):
+        eid = str(eid or "").strip()
+        if eid and not any(r["label"] == label for r in roles.setdefault(eid, [])):
+            roles[eid].append({"group": group, "label": label})
+
+    from routes.travel import get_settings as _travel_settings
+    ts = await _travel_settings()
+    for k, label in (("operations_head_ids", "Travel · Ops Head"), ("travel_desk_ids", "Travel desk"), ("accounts_ids", "Travel · Accounts"), ("finance_head_ids", "Travel · Finance head")):
+        for eid in ts.get(k) or []:
+            add(eid, "travel", label)
+    proc = await db.proc_settings.find_one({"key": "main"}, {"_id": 0}) or {}
+    for k, label in (("procurement_ids", "Procurement team"), ("budget_ids", "Budget controller"), ("finance_ids", "PR · Finance approver"), ("operations_ids", "PR · Operations"), ("md_ids", "PR · MD approval")):
+        for eid in proc.get(k) or []:
+            add(eid, "procurement", label)
+    async for b in db.branches.find({"status": {"$ne": "inactive"}}, {"_id": 0, "branch_id": 1, "manager_id": 1, "director_id": 1}):
+        add(b.get("manager_id"), "store", f"Store manager · {b.get('branch_id')}")
+        add(b.get("director_id"), "store", f"Store director · {b.get('branch_id')}")
+    async for m in db.masters.find({"master_type": "department", "metadata.hod_id": {"$nin": [None, ""]}}, {"_id": 0, "value": 1, "metadata.hod_id": 1}):
+        dept = " ".join(w if len(w) <= 3 or "&" in w else w.title() for w in str(m.get("value") or "").split())
+        add((m.get("metadata") or {}).get("hod_id"), "hod", f"HOD · {dept}")
+    async for o in db.user_rbac_overrides.find({"permissions.stock_turn": {"$in": ["set_targets", "view_all"]}}, {"_id": 0, "employee_id": 1, "permissions.stock_turn": 1}):
+        perms = (o.get("permissions") or {}).get("stock_turn") or []
+        if "set_targets" in perms:
+            add(o["employee_id"], "stock", "Sets stock targets")
+        if "view_all" in perms:
+            add(o["employee_id"], "stock", "Stock · all stores")
+    cat = await db.proc_categories.find_one({"category_id": "it"}, {"_id": 0, "owner_ids": 1}) or {}
+    routing = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0, "level_1": 1, "level_2": 1}) or {}
+    for eid in cat.get("owner_ids") or []:
+        add(eid, "it", "IT head")
+    add((routing.get("level_2") or {}).get("employee_id"), "it", "IT head")
+    add((routing.get("level_1") or {}).get("employee_id"), "it", "IT helpdesk · Level 1")
+    async for u in db.users.find({"crm_view_all": True}, {"_id": 0, "employee_id": 1}):
+        add(u["employee_id"], "crm", "CRM · all branches")
+    return {"roles": roles, "groups": ["travel", "procurement", "store", "hod", "stock", "it", "crm"]}
+
+
 @router.put("/users/{employee_id}/portal-access")
 async def set_portal_access(employee_id: str, body: dict, request: Request = None):
     """Set the list of portal modules a user can see/use in the sidebar.

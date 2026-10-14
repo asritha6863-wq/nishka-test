@@ -4,7 +4,7 @@ import { View, Text, TextInput, TouchableOpacity } from 'react-native';
 import Colors from '../../constants/Colors';
 import { DateInput } from '../DateInput';
 import { api } from '../../services/api';
-import { st, Field, Row, Chips, Toggle, CurName, TRAVEL_BLUE } from './shared';
+import { st, Field, Row, Chips, Toggle, CurName, CurText, TRAVEL_BLUE } from './shared';
 
 const In = (props: any) => <TextInput {...props} style={st.input} placeholderTextColor={Colors.textDisabled} />;
 
@@ -25,7 +25,16 @@ export function GroundFields({ f, set, me }: { f: any; set: (k: string) => (v: a
         <Field label="Return (if another day)"><DateInput style={st.input} value={f.return_date} onChangeISO={set('return_date')} placeholderTextColor={Colors.textDisabled} testID="travel-return" /></Field>
       </Row>
       <Field label="Time"><In value={f.time_window} onChangeText={set('time_window')} placeholder="09:00 – back by 18:00" testID="travel-time-window" /></Field>
-        <Field label="Estimated fare" required hint={<View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4, flexWrap: 'wrap' }}><Text style={st.hint}>in</Text><CurName cur={f.currency} size={11} color={Colors.textDisabled} /><Text style={st.hint}>— you pay and claim it with the receipts after the trip</Text></View>}><In value={f.budget_estimate} onChangeText={set('budget_estimate')} keyboardType="decimal-pad" placeholder="0" testID="travel-budget" /></Field>
+      <Field label="Estimated fare" required hint="you pay and claim it with the receipts after the trip"><In value={f.budget_estimate} onChangeText={set('budget_estimate')} keyboardType="decimal-pad" placeholder="0" testID="travel-budget" /></Field>
+      <Field label="Currency of the fare" hint={f.currency !== 'AED' ? <CurText text={me.fx_text?.[f.currency]} style={st.hint} /> : undefined}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }} testID="ground-currency">
+          {(me.currencies || []).map((c: any) => (
+            <TouchableOpacity key={c.code} onPress={() => set('currency')(c.code)} style={[st.chip, f.currency === c.code && st.chipOn]} testID={`currency-${c.code}`}>
+              <CurName cur={c.code} size={12.5} color={f.currency === c.code ? '#fff' : TRAVEL_BLUE} />
+            </TouchableOpacity>
+          ))}
+        </View>
+      </Field>
       {trips.length > 0 && (
         <Field label="Part of a trip? (optional)">
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
