@@ -7,7 +7,7 @@ import { api } from '../../services/api';
 import { st, Amt, CurName, CurText, Chips, Field, Row, ddmmyyyy, snapPhoto, postFile, notify, Snap, TRAVEL_BLUE } from './shared';
 
 type Ocr = { note: string; currency?: string | null; ok: boolean; reading?: boolean };
-type Item = { item_id?: string; type: string; description: string; date: string; amount: string; photo?: Snap | null; ocr?: Ocr | null };
+type Item = { item_id?: string; type: string; description: string; date: string; amount: string; photo?: Snap | null; ocr?: Ocr | null; suggested?: boolean };
 const blank = (): Item => ({ type: 'taxi', description: '', date: '', amount: '' });
 const toInput = (iso?: string | null) => (iso ? ddmmyyyy(iso) : '');
 
@@ -24,12 +24,13 @@ export function ClaimForm({ visible, d, claim, onClose, onSaved }: { visible: bo
     api.get(`/travel/requests/${d.trip_id}/claims/suggest`).then((r) => {
       setSug(r.data);
       if (claim) { setCur(claim.currency); setNote(claim.note || ''); setItems((claim.items || []).map((i: any) => ({ item_id: i.item_id, type: i.type, description: i.description, date: toInput(i.date), amount: String(i.amount) }))); }
-      else { setCur(r.data.currency); setNote(''); setItems([...(r.data.items || []).map((i: any) => ({ type: i.type, description: i.description, date: toInput(i.date), amount: String(i.amount) })), blank()]); }
+      else { setCur(r.data.currency); setNote(''); setItems([...(r.data.items || []).map((i: any) => ({ type: i.type, description: i.description, date: toInput(i.date), amount: String(i.amount), suggested: true })), blank()]); }
     }).catch((e) => setErr(e?.response?.data?.detail || 'Could not load the claim details'));
   }, [visible]);
   const total = items.reduce((a, i) => a + (Number(i.amount) || 0), 0);
   const adv = Number(sug?.advance || 0);
-  const upd = (idx: number, k: keyof Item, v: string) => setItems((r) => r.map((x, j) => (j === idx ? { ...x, [k]: v } : x)));
+  // typing into a suggested (estimate) line makes it the traveler's own — OCR then stops overriding it
+  const upd = (idx: number, k: keyof Item, v: string) => setItems((r) => r.map((x, j) => (j === idx ? { ...x, [k]: v, ...(k === 'amount' || k === 'date' || k === 'description' ? { suggested: false } : {}) } : x)));
   const patch = (idx: number, p: Partial<Item>) => setItems((r) => r.map((x, j) => (j === idx ? { ...x, ...p } : x)));
   const snap = async (idx: number) => {
     let p: Snap | null = null;
@@ -42,11 +43,13 @@ export function ClaimForm({ visible, d, claim, onClose, onSaved }: { visible: bo
       setItems((rows) => rows.map((x, j) => {
         if (j !== idx) return x;
         const fresh = !x.description.trim() && !(Number(x.amount) > 0);
+        const est = !!x.suggested;   // estimate line (e.g. ground fare from the request) → the receipt's real figures win
         return {
           ...x,
-          amount: r.ok && !(Number(x.amount) > 0) ? String(r.amount) : x.amount,
-          date: r.date_ddmmyyyy && !x.date.trim() ? r.date_ddmmyyyy : x.date,
-          description: r.merchant && !x.description.trim() ? r.merchant : x.description,
+          suggested: false,
+          amount: r.ok && (est || !(Number(x.amount) > 0)) ? String(r.amount) : x.amount,
+          date: r.date_ddmmyyyy && (est || !x.date.trim()) ? r.date_ddmmyyyy : x.date,
+          description: r.merchant && (est || !x.description.trim()) ? (est && x.description.trim() ? `${x.description.trim()} · ${r.merchant}` : r.merchant) : x.description,
           type: fresh && r.type && x.type !== 'per_diem' ? r.type : x.type,
           ocr: { ok: !!r.ok, currency: r.currency, note: r.ok ? 'Read from the receipt — check the figures' : (r.note || 'Could not read the receipt — type the amount') },
         };
