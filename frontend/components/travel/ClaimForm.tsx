@@ -6,7 +6,8 @@ import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 import { st, Amt, CurName, CurText, Chips, Field, Row, ddmmyyyy, snapPhoto, postFile, notify, Snap, TRAVEL_BLUE } from './shared';
 
-type Item = { item_id?: string; type: string; description: string; date: string; amount: string; photo?: Snap | null };
+type Ocr = { note: string; currency?: string | null; ok: boolean; reading?: boolean };
+type Item = { item_id?: string; type: string; description: string; date: string; amount: string; photo?: Snap | null; ocr?: Ocr | null };
 const blank = (): Item => ({ type: 'taxi', description: '', date: '', amount: '' });
 const toInput = (iso?: string | null) => (iso ? ddmmyyyy(iso) : '');
 
@@ -29,9 +30,28 @@ export function ClaimForm({ visible, d, claim, onClose, onSaved }: { visible: bo
   const total = items.reduce((a, i) => a + (Number(i.amount) || 0), 0);
   const adv = Number(sug?.advance || 0);
   const upd = (idx: number, k: keyof Item, v: string) => setItems((r) => r.map((x, j) => (j === idx ? { ...x, [k]: v } : x)));
+  const patch = (idx: number, p: Partial<Item>) => setItems((r) => r.map((x, j) => (j === idx ? { ...x, ...p } : x)));
   const snap = async (idx: number) => {
-    try { const p = await snapPhoto(); if (p) upd(idx, 'photo', p as any); }
-    catch { notify('Camera', 'Could not open the camera.'); }
+    let p: Snap | null = null;
+    try { p = await snapPhoto(); } catch { notify('Camera', 'Could not open the camera.'); return; }
+    if (!p) return;
+    patch(idx, { photo: p, ocr: { note: 'Reading the receipt…', ok: false, reading: true } });
+    // pt.369 — vision OCR pre-fills amount / date / merchant; the traveler can still edit everything
+    try {
+      const r = await postFile('/travel/receipts/read', p.uri, p.name, p.type);
+      setItems((rows) => rows.map((x, j) => {
+        if (j !== idx) return x;
+        const fresh = !x.description.trim() && !(Number(x.amount) > 0);
+        return {
+          ...x,
+          amount: r.ok && !(Number(x.amount) > 0) ? String(r.amount) : x.amount,
+          date: r.date_ddmmyyyy && !x.date.trim() ? r.date_ddmmyyyy : x.date,
+          description: r.merchant && !x.description.trim() ? r.merchant : x.description,
+          type: fresh && r.type && x.type !== 'per_diem' ? r.type : x.type,
+          ocr: { ok: !!r.ok, currency: r.currency, note: r.ok ? 'Read from the receipt — check the figures' : (r.note || 'Could not read the receipt — type the amount') },
+        };
+      }));
+    } catch (e: any) { patch(idx, { ocr: { ok: false, note: e?.response?.data?.detail || 'Could not read the receipt — type the amount' } }); }
   };
   const submit = async () => {
     const kept = items.filter((i) => Number(i.amount) > 0);
@@ -83,7 +103,15 @@ export function ClaimForm({ visible, d, claim, onClose, onSaved }: { visible: bo
                       {it.photo ? (
                         <>
                           <Image source={{ uri: it.photo.uri }} style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: '#EEF2FF' }} testID={`claim-line-${i}-photo`} />
-                          <Text style={[st.hint, { flex: 1 }]} numberOfLines={1}>Receipt photo attached · uploads with the claim</Text>
+                          <View style={{ flex: 1, gap: 2 }}>
+                            <Text style={st.hint} numberOfLines={1}>Receipt photo attached · uploads with the claim</Text>
+                            {!!it.ocr && (
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }} testID={`claim-line-${i}-ocr`}>
+                                {it.ocr.reading ? <ActivityIndicator size="small" color={TRAVEL_BLUE} /> : <Ionicons name={it.ocr.ok ? 'sparkles-outline' : 'alert-circle-outline'} size={13} color={it.ocr.ok ? TRAVEL_BLUE : '#D97706'} />}
+                                <Text style={{ fontSize: 11.5, fontWeight: '700', color: it.ocr.ok ? TRAVEL_BLUE : '#D97706', flex: 1 }} numberOfLines={2}>{it.ocr.note}{it.ocr.ok && it.ocr.currency && it.ocr.currency !== cur ? ` · receipt is in ${it.ocr.currency}, claim is in ${cur}` : ''}</Text>
+                              </View>
+                            )}
+                          </View>
                           <TouchableOpacity onPress={() => upd(i, 'photo', null as any)} testID={`claim-line-${i}-photo-remove`}><Ionicons name="close-circle" size={20} color="#DC2626" /></TouchableOpacity>
                         </>
                       ) : (

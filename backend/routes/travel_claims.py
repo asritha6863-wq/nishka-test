@@ -97,6 +97,74 @@ def _claimable(doc: dict) -> Optional[str]:
     return None
 
 
+@router.post("/receipts/read")
+async def read_receipt(request: Request, file: UploadFile = File(...)):
+    """pt.369 — vision OCR of a snapped receipt (gpt-5.6-terra via the Emergent key) → merchant / date / total / currency
+    to pre-fill a claim line. Returns ok:false with a note instead of failing when nothing readable is found."""
+    import base64
+    import io
+    import json
+    import re
+    import logging
+    from database import EMERGENT_LLM_KEY, EMERGENT_AVAILABLE, LlmChat, UserMessage
+    await _ctx(request)
+    if not EMERGENT_AVAILABLE or not EMERGENT_LLM_KEY:
+        raise HTTPException(status_code=503, detail="Receipt reading is not configured on this server")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(raw) > 12 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Photo is too large (max 12 MB)")
+    try:
+        from PIL import Image, ImageOps
+        im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw)))
+        im = im.convert("RGB")
+        im.thumbnail((1600, 1600))
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", quality=82)
+        b64 = base64.b64encode(buf.getvalue()).decode()
+    except Exception:
+        raise HTTPException(status_code=400, detail="That file is not a readable photo (JPEG / PNG / WEBP)")
+    from emergentintegrations.llm.chat import ImageContent
+    system = ("You read photos of expense receipts (taxi, restaurant, hotel, visa fee, baggage, shop) for an employee expense claim. "
+              "Reply with ONE JSON object only, no prose, no code fence: "
+              '{"merchant": string|null, "date": "YYYY-MM-DD"|null, "total": number|null, "currency": "AED"|"INR"|"USD"|<ISO code>|null, '
+              '"category": "taxi"|"meals"|"hotel"|"visa"|"baggage"|"other", "confidence": 0..1, "note": string}. '
+              "total = the final amount paid (after tax / tip). Dirham symbols (د.إ, Dhs, DH, AED) → AED; ₹ / Rs → INR; $ → USD. "
+              "If a field is not legible use null and lower the confidence. If the photo is not a receipt, set all fields null and explain in note.")
+    chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"receipt-{uuid.uuid4()}", system_message=system).with_model("openai", "gpt-5.6-terra")
+    try:
+        out = await chat.send_message(UserMessage(text="Read this receipt and return the JSON.", file_contents=[ImageContent(image_base64=b64)]))
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).warning("[receipt-ocr] %s", e)
+        raise HTTPException(status_code=502, detail="Could not read the receipt right now — type the amount instead")
+    txt = (out or "").strip()
+    if txt.startswith("```"):
+        txt = re.sub(r"^```[a-zA-Z]*\n?", "", txt).rstrip("`").strip()
+    m = re.search(r"\{.*\}", txt, re.DOTALL)
+    try:
+        data = json.loads(m.group(0) if m else txt)
+    except Exception:
+        data = {}
+    cur_map = {"DHS": "AED", "DH": "AED", "د.إ": "AED", "AED": "AED", "RS": "INR", "RS.": "INR", "₹": "INR", "INR": "INR", "$": "USD", "US$": "USD", "USD": "USD"}
+    cur_raw = str(data.get("currency") or "").strip().upper()
+    currency = cur_map.get(cur_raw, cur_raw if re.fullmatch(r"[A-Z]{3}", cur_raw) else None)
+    try:
+        amount = round(float(str(data.get("total")).replace(",", "")), 2) if data.get("total") not in (None, "") else None
+    except (TypeError, ValueError):
+        amount = None
+    iso = _parse_date(str(data.get("date") or "")) if data.get("date") else None
+    cat = data.get("category") if data.get("category") in ("taxi", "meals", "hotel", "visa", "baggage", "other") else None
+    try:
+        conf = max(0.0, min(1.0, float(data.get("confidence") or 0)))
+    except (TypeError, ValueError):
+        conf = 0.0
+    ok = amount is not None and amount > 0
+    return {"ok": ok, "merchant": (str(data.get("merchant") or "").strip()[:120] or None), "date": iso, "date_ddmmyyyy": ddmmyyyy(iso) if iso else None,
+            "amount": amount if ok else None, "currency": currency, "type": cat, "confidence": conf,
+            "note": str(data.get("note") or "").strip()[:200] or ("Read from the receipt — please check the figures" if ok else "Could not find a total on this photo — type the amount")}
+
+
 @router.get("/requests/{trip_id}/claims/suggest")
 async def suggest(trip_id: str, request: Request):
     actor, s, caps = await _ctx(request)

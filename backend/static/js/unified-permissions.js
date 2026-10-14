@@ -1635,6 +1635,7 @@ function _renderAuditLogTab() {
   html += '<option value="rbac_override_set"'+(_auditFilters.action_type==='rbac_override_set'?' selected':'')+'>Employee Override Set</option>';
   html += '<option value="rbac_override_reset"'+(_auditFilters.action_type==='rbac_override_reset'?' selected':'')+'>Employee Override Reset</option>';
   html += '<option value="module_override_set"'+(_auditFilters.action_type==='module_override_set'?' selected':'')+'>Module Override</option>';
+  html += '<option value="rbac_grant_from_notification"'+(_auditFilters.action_type==='rbac_grant_from_notification'?' selected':'')+'>Granted From Notification</option>';
   html += '</select>';
   html += '<input type="text" data-testid="audit-filter-target" placeholder="Filter by role/employee ID..." value="'+(_auditFilters.target_id||'')+'" oninput="clearTimeout(window._auditDebounce);window._auditDebounce=setTimeout(()=>{_auditFilters.target_id=this.value;_auditPage=0;_upcLoadAudit()},400)" style="padding:7px 10px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px;width:200px">';
   html += '</div>';
@@ -1677,6 +1678,7 @@ function _renderAuditEntries(entries) {
     rbac_override_reset: 'Reset Employee Override',
     module_override_set: 'Set Module Override',
     module_override_reset: 'Reset Module Override',
+    rbac_grant_from_notification: 'Granted From Notification',
   };
   const actionColors = {
     role_rbac_update: '#2563EB',
@@ -1685,6 +1687,7 @@ function _renderAuditEntries(entries) {
     rbac_override_reset: '#DC2626',
     module_override_set: '#059669',
     module_override_reset: '#DC2626',
+    rbac_grant_from_notification: '#4338CA',
   };
   const actionIcons = {
     role_rbac_update: 'fa-edit',
@@ -1693,6 +1696,7 @@ function _renderAuditEntries(entries) {
     rbac_override_reset: 'fa-user-times',
     module_override_set: 'fa-toggle-on',
     module_override_reset: 'fa-toggle-off',
+    rbac_grant_from_notification: 'fa-bell',
   };
 
   let html = '<div style="position:relative;padding-left:24px">';
@@ -1717,15 +1721,24 @@ function _renderAuditEntries(entries) {
     html += '<i class="fas '+icon+'" style="color:'+color+';font-size:12px"></i>';
     html += '<span style="font-weight:600;color:#1E293B;font-size:13px">'+label+'</span>';
     html += '<span style="font-size:10px;padding:1px 8px;border-radius:4px;background:'+color+'12;color:'+color+';font-weight:600;text-transform:uppercase">'+entry.target_type+'</span>';
+    if (entry.details?.source === 'notification') html += '<span data-testid="audit-via-notification-'+i+'" style="font-size:10px;padding:1px 8px;border-radius:999px;background:#E0E7FF;color:#4338CA;font-weight:700"><i class="fas fa-bell" style="font-size:9px;margin-right:3px"></i>via notification</span>';
     html += '</div>';
     html += '<span style="font-size:11px;color:#9CA3AF;white-space:nowrap">'+ts+'</span>';
     html += '</div>';
 
     // Details
     html += '<div style="margin-top:6px;font-size:12px;color:#4B5563">';
-    html += '<span style="color:#6B7280">Target:</span> <span style="font-weight:600;color:#C04365">'+entry.target_id+'</span>';
+    html += '<span style="color:#6B7280">Target:</span> <span style="font-weight:600;color:#C04365">'+(entry.details?.target_name ? entry.details.target_name + ' (' + entry.target_id + ')' : entry.target_id)+'</span>';
     html += ' &middot; <span style="color:#6B7280">By:</span> <span style="font-weight:500">'+changedBy+'</span>';
     html += '</div>';
+    // pt.369 — grants made from the "Set targets requested" notification: say exactly what was granted + when it was asked
+    if (entry.action_type === 'rbac_grant_from_notification') {
+      html += '<div data-testid="audit-grant-detail-'+i+'" style="margin-top:6px;font-size:12px;color:#312E81;background:#EEF2FF;border:1px solid #C7D2FE;border-radius:6px;padding:6px 10px">'
+        + '<i class="fas fa-check-circle" style="color:#4338CA;margin-right:5px"></i>' + (entry.details?.action || 'Granted a permission from a notification')
+        + (entry.details?.module ? ' <span style="color:#6B7280">·</span> <b>' + entry.details.module.replace(/_/g, ' ') + ' → ' + (entry.details.permission || '').replace(/_/g, ' ') + '</b>' : '')
+        + (entry.details?.requested_at ? ' <span style="color:#6B7280">· requested ' + _formatAuditDate(entry.details.requested_at) + '</span>' : '')
+        + '</div>';
+    }
 
     // Changes detail (expandable)
     if (entry.details?.modules_changed && Object.keys(entry.details.modules_changed).length > 0) {

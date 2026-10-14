@@ -35,7 +35,7 @@ export default function TravelSettings() {
         option_mode: f.option_mode, quote_validity_days: Number(f.quote_validity_days), sla_approver_hours: Number(f.sla_approver_hours), sla_desk_hours: Number(f.sla_desk_hours), passport_warn_months: Number(f.passport_warn_months), min_advance_days: Number(f.min_advance_days), passport_nudge_repeat_days: Number(f.passport_nudge_repeat_days || 7), passport_nudge_enabled: !!f.passport_nudge_enabled,
         class_by_grade: f.class_by_grade, desk_contact: f.desk_contact, emergency_contact: f.emergency_contact || '', vendors: f.vendors, delegates: f.delegates, notify_whatsapp: !!f.notify_whatsapp, notify_email: !!f.notify_email,
         policy_rules: (f.rules || []).map((r) => ({ key: r.key, enabled: r.enabled !== false, action: r.action, params: r.param ? { [r.param.name]: r.params?.[r.param.name] } : {} })),
-        digest_enabled: f.digest_enabled !== false, digest_recipient_ids: ids(f._digest), digest_day: Number(f.digest_day || 1), digest_hour_uae: Number(f.digest_hour_uae ?? 9) };
+        digest_enabled: f.digest_enabled !== false, digest_recipient_ids: ids(f._digest), digest_day: Number(f.digest_day || 1), digest_hour_uae: Number(f.digest_hour_uae ?? 9), desk_auto_assign: f.desk_auto_assign !== false };
       await put('/api/travel/settings', body);
       toast('Travel settings saved', 'success'); reload(); reloadMe();
     } catch (e) { toast(e.detail || 'Could not save', 'error'); } finally { setBusy(false); }
@@ -58,6 +58,7 @@ export default function TravelSettings() {
           <div className="grid gap-3">
             {people('_ops', 'Operations Head (second approval)')}
             {people('_desk', 'Travel desk (one queue for UAE + India)')}
+            <Field label="Desk workload" hint="A trip that reaches the desk is handed to the member with the fewest active trips (ties → fewest urgent → order above). Anyone can still Take or hand it over."><label className="flex items-center gap-2 input"><input type="checkbox" checked={f.desk_auto_assign !== false} onChange={set('desk_auto_assign')} disabled={ro} data-testid="ts-desk-auto-assign" /> Auto-assign new desk trips to the lightest-loaded member</label></Field>
             {people('_acc', 'Accounts — bill verification')}
             {people('_fin', 'Finance head (sees bills, clears payment)')}
             <Field label="Travel desk contact shown on itineraries"><Input value={f.desk_contact || ''} onChange={set('desk_contact')} disabled={ro} placeholder="Amina · +971 …" data-testid="ts-desk-contact" /></Field>

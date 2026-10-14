@@ -1414,14 +1414,23 @@ async def grant_targets_access(request: _Request, employee_id: str = Query(...),
     if await _is_goal_admin(employee_id):
         await db.notifications.update_many({"notification_type": "stock_turn_access_request", "reference_id": employee_id, "action_done": {"$ne": True}}, done)
         return {"ok": True, "already": True, "employee_id": employee_id, "name": target.get("name"), "message": f"{target.get('name')} can already set targets"}
-    from routes.permissions import get_user_rbac, update_user_rbac, UserRbacOverride
+    from routes.permissions import get_user_rbac, update_user_rbac, UserRbacOverride, log_permission_change
     cur = await get_user_rbac(employee_id)
-    acts = list((cur.get("effective_permissions") or {}).get("stock_turn") or [])
+    before = list((cur.get("effective_permissions") or {}).get("stock_turn") or [])
+    acts = list(before)
     for a in ("view", "set_targets"):
         if a not in acts:
             acts.append(a)
     await update_user_rbac(employee_id, UserRbacOverride(permissions={**(cur.get("override_permissions") or {}), "stock_turn": acts}), updated_by=granted_by)
     now_iso = datetime.now(timezone.utc).isoformat()
+    req = await db.stock_turn_access_requests.find_one({"employee_id": employee_id, "granted_at": {"$exists": False}}, {"_id": 0, "at_ts": 1})
+    # pt.369 — Permission Center → History: who granted what to whom from the notification
+    await log_permission_change("rbac_grant_from_notification", "employee", employee_id, granted_by,
+                                {"action": f"Granted 'Set targets' on Stock Turn to {target.get('name') or employee_id} from the access-request notification",
+                                 "source": "notification", "module": "stock_turn", "permission": "set_targets", "target_name": target.get("name"),
+                                 "requested_at": datetime.fromtimestamp(req["at_ts"], tz=timezone.utc).isoformat() if req and req.get("at_ts") else None,
+                                 "modules_changed": {"stock_turn": {"added": [a for a in acts if a not in before], "removed": []}}},
+                                before={"stock_turn": before}, after={"stock_turn": acts})
     await db.stock_turn_access_requests.update_many({"employee_id": employee_id, "granted_at": {"$exists": False}}, {"$set": {"granted_at": now_iso, "granted_by": granted_by}})
     await db.notifications.update_many({"notification_type": "stock_turn_access_request", "reference_id": employee_id, "action_done": {"$ne": True}}, done)
     from helpers.notifications import create_notification

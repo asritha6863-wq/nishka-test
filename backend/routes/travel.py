@@ -63,6 +63,7 @@ DEFAULT_SETTINGS = {
     "hotel_cap_per_night": {"AED": 600.0, "INR": 8000.0, "USD": 160.0},
     "per_diem_daily": {"AED": 150.0, "INR": 2000.0, "USD": 50.0},
     "desk_contact": "", "vendors": [], "delegates": [], "notify_whatsapp": True, "notify_email": True,
+    "desk_auto_assign": True,   # pt.369 — new desk trips go to the member with the lightest load
 }
 
 
@@ -84,6 +85,31 @@ def _who(u: dict) -> dict:
 
 def _hist(actor: Optional[dict], action: str, note: str = "") -> dict:
     return {"at": _now(), "by": _who(actor or {"employee_id": "system", "name": "System"}), "action": action, "note": note or ""}
+
+
+async def _auto_balance(doc: dict, s: dict):
+    """pt.369 — a trip that just reached the desk goes to the member with the lightest load
+    (fewest active trips → fewest urgent → Settings order) unless someone already holds it. Settings toggle `desk_auto_assign`."""
+    if doc.get("desk_handler") or not s.get("desk_auto_assign", True):
+        return
+    ids = [str(x) for x in s.get("travel_desk_ids") or []]
+    if not ids:
+        return
+    load = {i: [0, 0] for i in ids}
+    async for r in db[REQ].find({"status": {"$in": list(DESK_ACTIVE)}, "desk_handler.employee_id": {"$in": ids}, "trip_id": {"$ne": doc.get("trip_id")}},
+                                {"_id": 0, "desk_handler.employee_id": 1, "urgent": 1}):
+        e = r["desk_handler"]["employee_id"]
+        load[e][0] += 1
+        load[e][1] += 1 if r.get("urgent") else 0
+    pick = min(ids, key=lambda i: (load[i][0], load[i][1], ids.index(i)))
+    p = (await _people([pick]) or [{}])[0]
+    name = p.get("name") or pick
+    doc["desk_handler"] = {"employee_id": pick, "name": name, "at": _now(), "by": {"employee_id": "system", "name": "Auto-balance"}, "auto": True}
+    doc["history"].append(_hist(None, "desk_assigned", f"{name} · auto-balanced (lightest load · {load[pick][0]} active)"))
+    from routes import travel_notify as tn
+    tn.kick(tn.dispatch(kind="desk_assigned", doc=doc, people_rows=await tn.people([pick]), head=f"🧳 New trip in your queue · {doc['number']}",
+                        lead="Assigned to you automatically (lightest load). Work it from the desk queue — or hand it to a colleague.",
+                        link=tn.app_link(doc["trip_id"]), s=s, notif_type="travel_desk_assigned", inapp_only=True))
 
 
 def _parse_date(v) -> Optional[str]:
@@ -422,6 +448,7 @@ class SettingsIn(BaseModel):
     passport_nudge_enabled: Optional[bool] = None
     policy_rules: Optional[List[dict]] = None
     digest_enabled: Optional[bool] = None
+    desk_auto_assign: Optional[bool] = None
     digest_recipient_ids: Optional[List[str]] = None
     digest_day: Optional[int] = None
     digest_hour_uae: Optional[int] = None
@@ -555,7 +582,7 @@ async def write_settings(body: SettingsIn, request: Request):
             if f and t and f != t:
                 dl.append({"for": f, "to": t, "until": _parse_date(d.get("until"))})
         upd["delegates"] = dl[:50]
-    for k in ("notify_whatsapp", "notify_email", "passport_nudge_enabled", "digest_enabled"):
+    for k in ("notify_whatsapp", "notify_email", "passport_nudge_enabled", "digest_enabled", "desk_auto_assign"):
         v = getattr(body, k)
         if v is not None:
             upd[k] = bool(v)
@@ -1479,6 +1506,7 @@ async def _advance_after_lines(doc: dict, actor: dict, s: dict):
         doc["approvals"].append({"stage": "operations_head", "by": doc["requested_by"], "at": now, "action": "approve", "comment": "Raised by the Operations Head", "auto": True})
         doc["history"].append(_hist(actor, "approved", "Operations Head step skipped — raised by the Operations Head"))
         tn.kick(tn.on_status(doc, actor, s, "to_desk"))
+        await _auto_balance(doc, s)
     else:
         doc["status"] = "pending_operations_head"
         doc["history"].append(_hist(actor, "to_operations_head", "all line managers approved"))
@@ -1513,6 +1541,7 @@ async def decide_request(trip_id: str, body: DecideIn, request: Request):
             doc["status"] = "with_travel_desk"
             doc["history"].append(_hist(actor, "approved", body.comment or ""))
             tn.kick(tn.on_status(doc, actor, s, "to_desk", body.comment or ""))
+            await _auto_balance(doc, s)
         elif action == "reject":
             doc["status"] = "rejected"
             doc["history"].append(_hist(actor, "rejected", body.comment or ""))
