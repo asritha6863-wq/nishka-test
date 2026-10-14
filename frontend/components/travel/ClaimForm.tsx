@@ -7,7 +7,7 @@ import { api } from '../../services/api';
 import { st, Amt, CurName, CurText, Chips, Field, Row, ddmmyyyy, snapPhoto, postFile, notify, Snap, TRAVEL_BLUE } from './shared';
 
 type Ocr = { note: string; currency?: string | null; ok: boolean; reading?: boolean };
-type Item = { item_id?: string; type: string; description: string; date: string; amount: string; photo?: Snap | null; ocr?: Ocr | null; suggested?: boolean };
+type Item = { item_id?: string; type: string; description: string; date: string; amount: string; photo?: Snap | null; ocr?: Ocr | null; suggested?: boolean; bill_id?: string; bill_name?: string; ocrRaw?: any };
 const blank = (): Item => ({ type: 'taxi', description: '', date: '', amount: '' });
 const toInput = (iso?: string | null) => (iso ? ddmmyyyy(iso) : '');
 
@@ -24,7 +24,7 @@ export function ClaimForm({ visible, d, claim, onClose, onSaved }: { visible: bo
     api.get(`/travel/requests/${d.trip_id}/claims/suggest`).then((r) => {
       setSug(r.data);
       if (claim) { setCur(claim.currency); setNote(claim.note || ''); setItems((claim.items || []).map((i: any) => ({ item_id: i.item_id, type: i.type, description: i.description, date: toInput(i.date), amount: String(i.amount) }))); }
-      else { setCur(r.data.currency); setNote(''); setItems([...(r.data.items || []).map((i: any) => ({ type: i.type, description: i.description, date: toInput(i.date), amount: String(i.amount), suggested: true })), blank()]); }
+      else { setCur(r.data.currency); setNote(''); setItems([...(r.data.items || []).map((i: any) => ({ type: i.type, description: i.description, date: toInput(i.date), amount: String(i.amount), suggested: !i.bill_id, bill_id: i.bill_id, bill_name: i.bill_name, ocr: i.bill_id ? { ok: !!i.bill_ocr?.ok, currency: i.bill_ocr?.currency, note: i.bill_ocr?.ok ? 'Read from the bill you attached — check the figures' : 'Bill attached · amount not read — type it' } : undefined })), blank()]); }
     }).catch((e) => setErr(e?.response?.data?.detail || 'Could not load the claim details'));
   }, [visible]);
   const total = items.reduce((a, i) => a + (Number(i.amount) || 0), 0);
@@ -52,13 +52,14 @@ export function ClaimForm({ visible, d, claim, onClose, onSaved }: { visible: bo
           description: r.merchant && (est || !x.description.trim()) ? (est && x.description.trim() ? `${x.description.trim()} · ${r.merchant}` : r.merchant) : x.description,
           type: fresh && r.type && x.type !== 'per_diem' ? r.type : x.type,
           ocr: { ok: !!r.ok, currency: r.currency, note: r.ok ? 'Read from the receipt — check the figures' : (r.note || 'Could not read the receipt — type the amount') },
+          ocrRaw: r,
         };
       }));
     } catch (e: any) { patch(idx, { ocr: { ok: false, note: e?.response?.data?.detail || 'Could not read the receipt — type the amount' } }); }
   };
   const submit = async () => {
     const kept = items.filter((i) => Number(i.amount) > 0);
-    const lines = kept.map((i) => ({ item_id: i.item_id, type: i.type, description: i.description.trim(), date: i.date.trim() || null, amount: Number(i.amount) }));
+    const lines = kept.map((i) => ({ item_id: i.item_id, type: i.type, description: i.description.trim(), date: i.date.trim() || null, amount: Number(i.amount), bill_id: i.bill_id || null }));
     if (!lines.length) { setErr('Add at least one expense line with an amount'); return; }
     setBusy(true); setErr('');
     try {
@@ -69,7 +70,7 @@ export function ClaimForm({ visible, d, claim, onClose, onSaved }: { visible: bo
       for (let i = 0; i < kept.length; i++) {
         const ph = kept[i].photo; const id = saved[i]?.item_id;
         if (!ph || !id) continue;
-        try { await postFile(`/travel/claims/${r.data.claim_id}/receipt?item_id=${encodeURIComponent(id)}`, ph.uri, ph.name, ph.type); } catch { failed += 1; }
+        try { await postFile(`/travel/claims/${r.data.claim_id}/receipt?item_id=${encodeURIComponent(id)}`, ph.uri, ph.name, ph.type, kept[i].ocrRaw ? { ocr_json: JSON.stringify(kept[i].ocrRaw) } : undefined); } catch { failed += 1; }
       }
       if (failed) notify('Claim saved', `${failed} receipt photo(s) could not be uploaded — add them from the claim with "+ Add receipt".`);
       onSaved(); onClose();
@@ -101,7 +102,13 @@ export function ClaimForm({ visible, d, claim, onClose, onSaved }: { visible: bo
                     <Field label="Date (DD/MM/YYYY)"><TextInput style={st.input} value={it.date} onChangeText={(v) => upd(i, 'date', v)} placeholder="DD/MM/YYYY" placeholderTextColor={Colors.textDisabled} testID={`claim-line-${i}-date`} /></Field>
                     <Field label="Amount"><TextInput style={st.input} value={it.amount} onChangeText={(v) => upd(i, 'amount', v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={Colors.textDisabled} testID={`claim-line-${i}-amount`} /></Field>
                   </Row>
-                  {it.type !== 'per_diem' && (
+                  {it.type !== 'per_diem' && it.bill_id && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }} testID={`claim-line-${i}-bill`}>
+                      <Ionicons name="receipt-outline" size={14} color="#16A34A" />
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#16A34A', flex: 1 }} numberOfLines={2}>Taxi bill attached · {it.bill_name}{it.ocr ? ` · ${it.ocr.note}` : ''}</Text>
+                    </View>
+                  )}
+                  {it.type !== 'per_diem' && !it.bill_id && (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                       {it.photo ? (
                         <>

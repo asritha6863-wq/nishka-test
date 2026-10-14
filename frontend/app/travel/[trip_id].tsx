@@ -16,6 +16,7 @@ import { Timeline } from '../../components/travel/Timeline';
 import { DeskPanel } from '../../components/travel/desk/DeskPanel';
 import { PolicyCard } from '../../components/travel/PolicyCard';
 import { ClaimsCard } from '../../components/travel/ClaimsCard';
+import { BillsCard } from '../../components/travel/BillsCard';
 import { NudgeLog } from '../../components/travel/NudgeLog';
 
 export default function TravelRequestScreen() {
@@ -52,6 +53,7 @@ export default function TravelRequestScreen() {
           <OptionsPicker d={d} reload={load} />
           <TravelerLines d={d} reload={load} />
           <BookingCard d={d} reload={load} />
+          <BillsCard d={d} reload={load} />
           <ClaimsCard d={d} reload={load} />
           <NudgeLog d={d} />
           <Timeline d={d} />

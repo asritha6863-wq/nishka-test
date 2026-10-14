@@ -79,6 +79,7 @@ export default function TravelDesk() {
         <Stat label="Booked · bill due" value={c.booked || 0} tone="ink" testId="desk-stat-booked" />
         <Stat label="SLA breached" value={c.sla_breached || 0} tone="rust" testId="desk-stat-sla" />
       </div>
+      {w.alert && <div className="mb-4"><Notice tone="warn" testId="desk-load-alert"><b>Load alert:</b> {w.alert.note}</Notice></div>}
       <Card title="Desk workload · active trips per handler" right={<span className="text-[11.5px] text-ink/45">Tap a person to see only their trips · a trip becomes yours when you send options or book it, or tap Take</span>} testId="desk-workload-card">
         <Workload w={w} pick={pick} onPick={setPick} />
       </Card>

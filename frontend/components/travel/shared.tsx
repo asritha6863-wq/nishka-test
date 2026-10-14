@@ -86,10 +86,11 @@ export const CurText = ({ text, style, testID }: { text: any; style?: any; testI
 };
 
 /** Upload one file (web File / native uri) as multipart `file` */
-export async function postFile(path: string, uri: string, name: string, type: string) {
+export async function postFile(path: string, uri: string, name: string, type: string, extra?: Record<string, string>) {
   const fd = new FormData();
   if (Platform.OS === 'web') { const blob = await (await fetch(uri)).blob(); fd.append('file', new File([blob], name, { type: type || blob.type || 'application/octet-stream' })); }
   else fd.append('file', { uri, name, type: type || 'application/octet-stream' } as any);
+  Object.entries(extra || {}).forEach(([k, v]) => fd.append(k, v));
   return (await api.post(path, fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000, transformRequest: (d: any) => d })).data;
 }
 

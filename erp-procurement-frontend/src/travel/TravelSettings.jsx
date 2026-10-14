@@ -6,6 +6,7 @@ import { Card, PageHeader, Spinner, Field, Input, Select, Notice, useAsync, useT
 import { Cur, CUR_NAME, DhText } from '../components/Money';
 import { TravelSubnav, useTravel } from './shared';
 import { PeopleSelect } from './parts/PeopleSelect';
+import { OcrUsageCard } from './parts/OcrUsageCard';
 
 const CUR = ['AED', 'INR', 'USD'];
 const ids = (arr) => (arr || []).map((p) => String(p.employee_id || '').trim()).filter(Boolean);
@@ -152,6 +153,7 @@ export default function TravelSettings() {
           ))}
           {!ro && <button className="btn-ghost btn-sm mt-1" onClick={() => setF({ ...f, delegates: [...(f.delegates || []), { for: '', to: '', until: '' }] })} data-testid="ts-delegate-add"><Plus size={13} /> Add delegate</button>}
         </Card>
+        <OcrUsageCard />
       </div>
     </>
   );

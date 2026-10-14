@@ -50,6 +50,7 @@ function Claim({ c, d, reload }: { c: any; d: any; reload: () => void }) {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <Text style={{ fontWeight: '800', fontSize: 13.5, color: Colors.textPrimary, fontVariant: ['tabular-nums'] }}>{c.number}</Text>
         <Pill text={c.status_label} color={CLAIM_COLOR[c.status] || '#6B7280'} testID={`claim-${c.number}-status`} />
+        {c.mismatches > 0 && <Pill text={`${c.mismatches} receipt mismatch${c.mismatches > 1 ? 'es' : ''}`} color="#B45309" testID={`claim-${c.number}-mismatches`} />}
         <View style={{ flex: 1 }} />
         <Amt v={c.net_payable} cur={c.currency} size={15} testID={`claim-${c.number}-net`} />
       </View>
@@ -60,7 +61,13 @@ function Claim({ c, d, reload }: { c: any; d: any; reload: () => void }) {
             <Text style={{ flex: 1, fontSize: 12.5, color: Colors.textPrimary }}><Text style={{ fontWeight: '700' }}>{it.type_label}</Text> · {it.description}{it.date ? ` · ${ddmmyyyy(it.date)}` : ''}</Text>
             <Amt v={it.amount} cur={c.currency} size={12.5} bold={false} />
           </View>
+          {it.receipt_check?.status === 'mismatch' && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#FEF3C7', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 }} testID={`claim-item-${it.item_id}-mismatch`}>
+              <Ionicons name="alert-circle-outline" size={13} color="#B45309" /><Text style={{ fontSize: 11.5, fontWeight: '700', color: '#92400E', flex: 1 }}>{it.receipt_check.note}</Text>
+            </View>
+          )}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            {it.receipt_check?.status === 'match' && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }} testID={`claim-item-${it.item_id}-match`}><Ionicons name="checkmark-circle" size={13} color="#16A34A" /><Text style={{ fontSize: 11, color: '#16A34A', fontWeight: '700' }}>matches receipt</Text></View>}
             {(it.receipts || []).map((f: any) => <TouchableOpacity key={f.file_id} onPress={() => openFile(f.file_id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }} testID={`receipt-${f.file_id}`}><Ionicons name="receipt-outline" size={13} color={TRAVEL_BLUE} /><Text style={{ fontSize: 11.5, color: TRAVEL_BLUE, fontWeight: '700' }} numberOfLines={1}>{f.name}</Text></TouchableOpacity>)}
             {can.receipt && <TouchableOpacity onPress={() => snap(it.item_id)} disabled={busy} style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }} testID={`claim-item-${it.item_id}-snap`}><Ionicons name="camera-outline" size={14} color={TRAVEL_BLUE} /><Text style={{ fontSize: 11.5, color: TRAVEL_BLUE, fontWeight: '700' }}>{busy ? 'Uploading…' : 'Snap'}</Text></TouchableOpacity>}
             {can.receipt && <TouchableOpacity onPress={() => receipt(it.item_id)} disabled={busy} testID={`claim-item-${it.item_id}-receipt`}><Text style={{ fontSize: 11.5, color: TRAVEL_BLUE, fontWeight: '700' }}>+ Add receipt</Text></TouchableOpacity>}

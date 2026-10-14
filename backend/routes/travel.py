@@ -110,6 +110,8 @@ async def _auto_balance(doc: dict, s: dict):
     tn.kick(tn.dispatch(kind="desk_assigned", doc=doc, people_rows=await tn.people([pick]), head=f"🧳 New trip in your queue · {doc['number']}",
                         lead="Assigned to you automatically (lightest load). Work it from the desk queue — or hand it to a colleague.",
                         link=tn.app_link(doc["trip_id"]), s=s, notif_type="travel_desk_assigned", inapp_only=True))
+    from routes.travel_desk import check_desk_load
+    await check_desk_load(s)
 
 
 def _parse_date(v) -> Optional[str]:

@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
@@ -43,6 +44,11 @@ export default function TravelDeskQueue() {
       {err ? <View style={{ padding: 20 }}><View style={st.warn}><Text style={st.warnTxt} testID="desk-error">{err}</Text></View></View> : !d ? <ActivityIndicator color={TRAVEL_BLUE} style={{ marginTop: 40 }} /> : (
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
           <Chips options={FILTERS} value={f} onChange={setF} testID="desk-filter" />
+          {!!w.alert && (
+            <View style={[st.warn, { flexDirection: 'row', alignItems: 'center', gap: 8 }]} testID="desk-load-alert">
+              <Ionicons name="scale-outline" size={16} color="#B45309" /><Text style={[st.warnTxt, { flex: 1 }]}>{w.alert.note}</Text>
+            </View>
+          )}
           {(w.members || []).length > 0 && (
             <View style={{ gap: 6 }} testID="desk-workload">
               <Text style={st.hint}>Desk workload · active trips per handler</Text>

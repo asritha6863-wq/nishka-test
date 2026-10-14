@@ -5,6 +5,7 @@ import io
 import logging
 import mimetypes
 import re
+import time as _st_time
 import uuid
 from datetime import datetime, timezone, date
 from typing import Optional, List
@@ -47,6 +48,57 @@ def _auto_handler(doc: dict, actor: dict, caps: dict):
     doc["history"].append(_hist(actor, "desk_taken", actor.get("name") or ""))
 
 
+# pt.370 — load alert: one desk member holding more than twice the trips of anyone else → tell the Ops Head (once a day per member).
+LOAD_ALERT_MIN = 4
+ALERT_LOG = "travel_alert_log"
+
+
+async def desk_load(s: dict) -> dict:
+    from routes.travel import _people
+    ids = [str(x) for x in s.get("travel_desk_ids") or []]
+    load = {i: {"active": 0, "urgent": 0} for i in ids}
+    async for r in db[REQ].find({"status": {"$in": list(DESK_ACTIVE)}, "desk_handler.employee_id": {"$in": ids}}, {"_id": 0, "desk_handler.employee_id": 1, "urgent": 1}):
+        e = r["desk_handler"]["employee_id"]
+        load[e]["active"] += 1
+        load[e]["urgent"] += 1 if r.get("urgent") else 0
+    names = {p["employee_id"]: p.get("name") for p in await _people(ids)} if ids else {}
+    members = [{"employee_id": i, "name": names.get(i) or i, **load[i]} for i in ids]
+    alert = None
+    if len(members) >= 2:
+        top = max(members, key=lambda m: m["active"])
+        others_max = max(m["active"] for m in members if m["employee_id"] != top["employee_id"])
+        if top["active"] >= LOAD_ALERT_MIN and top["active"] > 2 * others_max:
+            alert = {"employee_id": top["employee_id"], "name": top["name"], "active": top["active"], "others_max": others_max,
+                     "note": f"{top['name']} holds {top['active']} active trips — more than twice anyone else ({others_max}). Hand some over from the desk queue."}
+    return {"members": members, "alert": alert}
+
+
+async def check_desk_load(s: dict):
+    """Called after every handler change. Notifies the Operations Head(s) at most once per 24 h per overloaded member."""
+    try:
+        from routes import travel_notify as tn
+        info = await desk_load(s)
+        a = info.get("alert")
+        if not a:
+            return
+        now_ts = _st_time.time()
+        if await db[ALERT_LOG].find_one({"kind": "desk_load", "employee_id": a["employee_id"], "at_ts": {"$gte": now_ts - 86400}}):
+            return
+        heads = [str(x) for x in s.get("operations_head_ids") or []]
+        if not heads:
+            return
+        await db[ALERT_LOG].insert_one({"kind": "desk_load", "employee_id": a["employee_id"], "active": a["active"], "others_max": a["others_max"], "at_ts": now_ts, "at": _now(), "told": heads})
+        head, lead = "⚖️ Travel desk load is uneven", a["note"]
+        link = f"{tn._base_url()}/api/portal?page=travel&route=/travel"
+        rows = [("Desk member", f"{a['name']} ({a['employee_id']})"), ("Active trips", str(a["active"])), ("Next busiest", str(a["others_max"]))] + \
+               [(m["name"], f"{m['active']} active · {m['urgent']} urgent") for m in info["members"]]
+        tn.kick(tn.send_plain(kind="desk_load", people_rows=await tn.people(heads), head=head, lead=lead, wa_text=f"{head} | {lead} | Desk: {link}",
+                              html=tn._html(head, lead, rows, "Open the desk queue", link, "#B45309"), s=s, notif_type="travel_desk_load", ref_type="travel_desk", ref_id=None,
+                              log={"employee_id": a["employee_id"]}))
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).warning("[desk-load] %s", e)
+
+
 class AssignIn(BaseModel):
     employee_id: Optional[str] = None   # empty → unassign
 
@@ -73,6 +125,7 @@ async def desk_assign(trip_id: str, body: AssignIn, request: Request):
         doc["desk_handler"] = _handler({"employee_id": target, "name": p.get("name") or target}, by=actor)
         doc["history"].append(_hist(actor, "desk_taken" if target == me else "desk_assigned", p.get("name") or target))
         await _save(doc)
+        await check_desk_load(s)
         if target != me:
             tn.kick(tn.dispatch(kind="desk_assigned", doc=doc, people_rows=await tn.people([target]), head=f"🧳 Trip handed to you · {doc['number']}",
                                 lead=f"{actor.get('name')} asked you to handle this trip for the travel desk.", link=tn.app_link(doc["trip_id"]), s=s, notif_type="travel_desk_assigned", inapp_only=True))
@@ -116,7 +169,8 @@ async def desk_queue(request: Request, country: Optional[str] = None, include_cl
                         "sla_breached": sum(1 for r in mine if (r.get("sla") or {}).get("breached")), "by_status": {k: sum(1 for r in mine if r["status"] == k) for k in DESK_ACTIVE}})
     desk_ids = {m["employee_id"] for m in members}
     unassigned = sum(1 for r in active if (r.get("desk_handler") or {}).get("employee_id") not in desk_ids)
-    workload = {"members": members, "unassigned": unassigned, "me": str(actor.get("employee_id") or ""), "can_assign": bool(caps["desk"] or caps["manage"] or caps["admin"])}
+    workload = {"members": members, "unassigned": unassigned, "me": str(actor.get("employee_id") or ""), "can_assign": bool(caps["desk"] or caps["manage"] or caps["admin"]),
+                "alert": (await desk_load(s)).get("alert")}
     return {"queue": rows, "counts": {**counts, "pending_approval": pending_approval, "sla_breached": sum(1 for r in rows if (r.get("sla") or {}).get("breached"))},
             "sla_desk_hours": s["sla_desk_hours"], "option_mode": s["option_mode"], "workload": workload}
 
@@ -223,6 +277,7 @@ async def put_options(trip_id: str, body: OptionsIn, request: Request):
     doc["history"].append(_hist(actor, "options_sent", f"{len(fl)} flight · {len(ho)} hotel · {mode}"))
     _auto_handler(doc, actor, caps)
     await _save(doc)
+    await check_desk_load(s)
     await audit(actor, "options_sent", doc, f"{len(fl)} flight · {len(ho)} hotel")
     tn.kick(tn.on_status(doc, actor, s, "options_sent", body.message or ""))
     return await _public(doc, actor, caps, s)
@@ -390,6 +445,7 @@ async def book(trip_id: str, body: BookIn, request: Request):
     doc["history"].append(_hist(actor, "booked", " · ".join(x for x in [f"flight PNR {bk['flight']['pnr']}" if body.flight else "", f"hotel {bk['hotel']['confirmation_no']}" if body.hotel else ""] if x)))
     _auto_handler(doc, actor, caps)
     await _save(doc)
+    await check_desk_load(s)
     await audit(actor, "booked", doc, f"{doc['currency']} {bk['actual_total']:,.2f}")
     if parts_done and was != "booked":
         tn.kick(tn.on_status(doc, actor, s, "booked", body.note or ""))
