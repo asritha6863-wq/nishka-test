@@ -64,6 +64,7 @@ DEFAULT_SETTINGS = {
     "per_diem_daily": {"AED": 150.0, "INR": 2000.0, "USD": 50.0},
     "desk_contact": "", "vendors": [], "delegates": [], "notify_whatsapp": True, "notify_email": True,
     "desk_auto_assign": True,   # pt.369 — new desk trips go to the member with the lightest load
+    "ocr_monthly_cap": 0,       # pt.371 — receipts the vision model may read per month (0 = no cap); alerts at 80 % and 100 %
 }
 
 
@@ -451,6 +452,7 @@ class SettingsIn(BaseModel):
     policy_rules: Optional[List[dict]] = None
     digest_enabled: Optional[bool] = None
     desk_auto_assign: Optional[bool] = None
+    ocr_monthly_cap: Optional[int] = None
     digest_recipient_ids: Optional[List[str]] = None
     digest_day: Optional[int] = None
     digest_hour_uae: Optional[int] = None
@@ -588,10 +590,17 @@ async def write_settings(body: SettingsIn, request: Request):
         v = getattr(body, k)
         if v is not None:
             upd[k] = bool(v)
+    if body.ocr_monthly_cap is not None:
+        if not 0 <= int(body.ocr_monthly_cap) <= 100000:
+            raise HTTPException(status_code=400, detail="Monthly OCR cap must be between 0 (no cap) and 100,000 receipts")
+        upd["ocr_monthly_cap"] = int(body.ocr_monthly_cap)
     if upd:
         upd.update({"updated_at": _now(), "updated_by": _who(actor)})
         await db[SETTINGS_COLL].update_one({"key": "main"}, {"$set": upd}, upsert=True)
         await db[AUDIT].insert_one({"audit_id": str(uuid.uuid4()), "at": _now(), "by": _who(actor), "action": "settings_updated", "trip_id": None, "number": "", "note": ", ".join(sorted(k for k in upd if k not in ("updated_at", "updated_by")))})
+        if "ocr_monthly_cap" in upd:
+            from routes.travel_claims import _ocr_cap_alerts
+            await _ocr_cap_alerts()   # pt.371 — a cap set below this month's usage alerts right away
     return await read_settings(request)
 
 

@@ -51,6 +51,7 @@ function Claim({ c, d, reload }: { c: any; d: any; reload: () => void }) {
         <Text style={{ fontWeight: '800', fontSize: 13.5, color: Colors.textPrimary, fontVariant: ['tabular-nums'] }}>{c.number}</Text>
         <Pill text={c.status_label} color={CLAIM_COLOR[c.status] || '#6B7280'} testID={`claim-${c.number}-status`} />
         {c.mismatches > 0 && <Pill text={`${c.mismatches} receipt mismatch${c.mismatches > 1 ? 'es' : ''}`} color="#B45309" testID={`claim-${c.number}-mismatches`} />}
+        {c.confirmed_mismatches > 0 && <Pill text={`${c.confirmed_mismatches} difference${c.confirmed_mismatches > 1 ? 's' : ''} confirmed`} color="#4338CA" testID={`claim-${c.number}-confirmed`} />}
         <View style={{ flex: 1 }} />
         <Amt v={c.net_payable} cur={c.currency} size={15} testID={`claim-${c.number}-net`} />
       </View>
@@ -64,6 +65,11 @@ function Claim({ c, d, reload }: { c: any; d: any; reload: () => void }) {
           {it.receipt_check?.status === 'mismatch' && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#FEF3C7', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 }} testID={`claim-item-${it.item_id}-mismatch`}>
               <Ionicons name="alert-circle-outline" size={13} color="#B45309" /><Text style={{ fontSize: 11.5, fontWeight: '700', color: '#92400E', flex: 1 }}>{it.receipt_check.note}</Text>
+            </View>
+          )}
+          {it.receipt_check?.status === 'confirmed' && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#EEF2FF', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 }} testID={`claim-item-${it.item_id}-confirmed`}>
+              <Ionicons name="hand-left-outline" size={13} color="#4338CA" /><Text style={{ fontSize: 11.5, fontWeight: '700', color: '#3730A3', flex: 1 }}>{it.receipt_check.note}</Text>
             </View>
           )}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>

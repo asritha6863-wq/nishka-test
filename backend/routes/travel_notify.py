@@ -543,6 +543,11 @@ async def run_travel_reminders(force: bool = False, dry_run: bool = False) -> di
                 out["closed"] += 1
         if upd and not dry_run:
             await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$set": upd})
+    try:
+        from routes.travel_claims import run_bill_nudges
+        out["bill_nudges"] = await run_bill_nudges(s, force=force, dry_run=dry_run)  # pt.371 — evening nudge: bills attached, claim not filed
+    except Exception as e:  # noqa: BLE001
+        logger.error("[travel-bill-nudge] hourly run failed: %s", e)
     if not dry_run:
         out["passport_nudges"] = await run_passport_nudges(force=force)
         try:

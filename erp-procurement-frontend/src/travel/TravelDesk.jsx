@@ -2,7 +2,7 @@
    pt.368 — desk workload: who is handling how many trips, take / hand over a trip, filter the queue by handler */
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Users, AlertTriangle, Zap, Hand } from 'lucide-react';
+import { Users, AlertTriangle, Zap, Hand, Scale } from 'lucide-react';
 import { get, post } from '../api';
 import { Card, PageHeader, Spinner, Table, Empty, Stat, Notice, useAsync, useToast } from '../ui';
 import { fmtDate } from '../format';
@@ -43,6 +43,7 @@ export default function TravelDesk() {
   const [pick, setPick] = useState('');
   const { data, loading, reload } = useAsync(() => get(`/api/travel/desk/queue?country=${country}&include_closed=${closed ? 1 : 0}`), [country, closed]);
   const [busy, setBusy] = useState(false);
+  const [plan, setPlan] = useState(null);
   if (loading) return <Spinner />;
   const d = data || { queue: [], counts: {} };
   const c = d.counts || {};
@@ -61,6 +62,14 @@ export default function TravelDesk() {
     catch (e) { toast(e.detail || 'Could not assign', 'error'); }
     finally { setBusy(false); }
   };
+  // pt.371 — one tap: unassigned trips → lightest member, then not-yet-worked trips move from the heaviest to the lightest
+  const rebalance = async () => {
+    setBusy(true);
+    try { const r = await post('/api/travel/desk/rebalance'); setPlan(r); toast(r.note, r.moves?.length ? 'success' : 'info'); reload(); }
+    catch (e) { toast(e.detail || 'Could not rebalance the desk', 'error'); }
+    finally { setBusy(false); }
+  };
+  const first = (n) => (n || '').split(' ')[0];
   const stop = (e) => e.stopPropagation();
   return (
     <>
@@ -80,8 +89,19 @@ export default function TravelDesk() {
         <Stat label="SLA breached" value={c.sla_breached || 0} tone="rust" testId="desk-stat-sla" />
       </div>
       {w.alert && <div className="mb-4"><Notice tone="warn" testId="desk-load-alert"><b>Load alert:</b> {w.alert.note}</Notice></div>}
-      <Card title="Desk workload · active trips per handler" right={<span className="text-[11.5px] text-ink/45">Tap a person to see only their trips · a trip becomes yours when you send options or book it, or tap Take</span>} testId="desk-workload-card">
+      <Card title="Desk workload · active trips per handler" testId="desk-workload-card"
+        right={<div className="flex items-center gap-3">
+          <span className="text-[11.5px] text-ink/45 hidden md:inline">Tap a person to see only their trips · a trip becomes yours when you send options or book it, or tap Take</span>
+          {w.can_rebalance && <button className={w.alert ? 'btn-primary btn-sm' : 'btn-ghost btn-sm'} onClick={rebalance} disabled={busy} title="Unassigned trips go to the lightest member; trips still waiting for options move from the heaviest member to the lightest" data-testid="desk-rebalance"><Scale size={13} /> {busy ? 'Spreading…' : 'Spread the load'}</button>}
+        </div>}>
         <Workload w={w} pick={pick} onPick={setPick} />
+        {plan && (
+          <div className="mt-3 rounded-xl bg-paper-2 p-3 text-[12.5px]" data-testid="desk-rebalance-result">
+            <div className="font-bold">{plan.note}</div>
+            {plan.moves?.length > 0 && <ul className="mt-1 grid sm:grid-cols-2 gap-x-4">{plan.moves.map((m) => <li key={m.trip_id} data-testid={`desk-rebalance-move-${m.number}`}><span className="num font-semibold">{m.number}</span> · {m.from ? `${first(m.from.name)} → ` : 'unassigned → '}<b>{first(m.to?.name)}</b>{m.urgent ? ' · urgent' : ''}</li>)}</ul>}
+            <div className="text-ink/50 mt-1">Before: {(plan.before || []).map((a) => `${first(a.name)} ${a.active}`).join(' · ')} → after: {(plan.after || []).map((a) => `${first(a.name)} ${a.active}`).join(' · ')}</div>
+          </div>
+        )}
       </Card>
       {c.sla_breached > 0 && <div className="my-4"><Notice tone="warn" testId="desk-sla-notice">{c.sla_breached} trip(s) have waited longer than the desk SLA — they show a red timer.</Notice></div>}
       <Card title={pick ? `Queue · ${pick === 'unassigned' ? 'unassigned' : (w.members.find((m) => m.employee_id === pick)?.name || pick)}` : 'Queue · by travel date'} pad={false} testId="desk-queue"

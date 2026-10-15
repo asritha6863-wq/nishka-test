@@ -18,6 +18,7 @@ export default function TravelDeskQueue() {
   const [f, setF] = useState('all');
   const [who, setWho] = useState('');   // pt.368 — handler filter: '' all · 'unassigned' · employee_id
   const [busy, setBusy] = useState('');
+  const [plan, setPlan] = useState<any>(null);   // pt.371 — last rebalance result
   const [refreshing, setRefreshing] = useState(false);
   const load = useCallback(async () => {
     try { const r = await api.get('/travel/desk/queue?include_closed=1'); setD(r.data); setErr(''); }
@@ -33,6 +34,11 @@ export default function TravelDeskQueue() {
     setBusy(r.trip_id);
     try { await api.post(`/travel/requests/${r.trip_id}/desk-assign`, { employee_id: w.me }); notify('Taken', `${r.number} is yours now`); load(); }
     catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not take the trip'); } finally { setBusy(''); }
+  };
+  const rebalance = async () => {
+    setBusy('rebalance');
+    try { const r = await api.post('/travel/desk/rebalance', {}); setPlan(r.data); notify('Desk load', r.data.note); load(); }
+    catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not rebalance'); } finally { setBusy(''); }
   };
   const workChips = [{ key: '', label: 'Everyone' }, ...(w.members || []).map((m: any) => ({ key: m.employee_id, label: `${m.employee_id === w.me ? 'Me' : (m.name || '').split(' ')[0]} · ${m.active}` })), { key: 'unassigned', label: `Unassigned · ${w.unassigned || 0}` }];
   return (
@@ -51,8 +57,22 @@ export default function TravelDeskQueue() {
           )}
           {(w.members || []).length > 0 && (
             <View style={{ gap: 6 }} testID="desk-workload">
-              <Text style={st.hint}>Desk workload · active trips per handler</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={[st.hint, { flex: 1 }]}>Desk workload · active trips per handler</Text>
+                {w.can_rebalance && (
+                  <TouchableOpacity onPress={rebalance} disabled={busy === 'rebalance'} style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 999, backgroundColor: w.alert ? '#B45309' : TRAVEL_BLUE }} testID="desk-rebalance">
+                    <Ionicons name="git-compare-outline" size={14} color="#fff" /><Text style={{ color: '#fff', fontSize: 11.5, fontWeight: '800' }}>{busy === 'rebalance' ? 'Spreading…' : 'Spread the load'}</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
               <Chips options={workChips} value={who} onChange={setWho} testID="desk-workload-filter" />
+              {!!plan && (
+                <View style={[st.info, { gap: 3 }]} testID="desk-rebalance-result">
+                  <Text style={[st.infoTxt, { fontWeight: '800' }]}>{plan.note}</Text>
+                  {(plan.moves || []).map((m: any) => <Text key={m.trip_id} style={st.infoTxt} testID={`desk-rebalance-move-${m.number}`}>{m.number} · {m.from ? `${(m.from.name || '').split(' ')[0]} → ` : 'unassigned → '}{(m.to?.name || '').split(' ')[0]}</Text>)}
+                  <Text style={st.hint}>After: {(plan.after || []).map((a: any) => `${(a.name || a.employee_id).split(' ')[0]} ${a.active}`).join(' · ')}</Text>
+                </View>
+              )}
             </View>
           )}
           {rows.length === 0 && <View style={st.card}><Text style={{ color: Colors.textSecondary, fontSize: 13 }} testID="desk-empty">Nothing here right now.</Text></View>}

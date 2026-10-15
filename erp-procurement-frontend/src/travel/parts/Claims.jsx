@@ -1,7 +1,7 @@
 /* pt.355 — expense claims: panel on the request page (list · decide · settle) and the Accounts settlement queue */
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BadgeCheck, Check, Undo2, X, Receipt, AlertTriangle } from 'lucide-react';
+import { BadgeCheck, Check, Undo2, X, Receipt, AlertTriangle, Hand } from 'lucide-react';
 import { get, post } from '../../api';
 import { Card, Modal, Field, Input, Textarea, Table, Empty, Stat, Spinner, Tabs, useAsync, useToast } from '../../ui';
 import { fmtDate, fmtDateTime } from '../../format';
@@ -42,6 +42,7 @@ function ClaimLines({ c }) {
           <span className="flex-1"><b>{it.type_label}</b> · {it.description}{it.date ? ` · ${fmtDate(it.date)}` : ''}
             {it.receipts?.map((f) => <button key={f.file_id} className="ml-2 underline text-brand-deep" onClick={(e) => { e.stopPropagation(); openTravelFile(f.file_id); }} data-testid={`receipt-${f.file_id}`}><Receipt size={11} className="inline mr-0.5" />{f.name}</button>)}
             {it.receipt_check?.status === 'mismatch' && <div className="mt-1 inline-flex items-center gap-1 rounded-md bg-amber-soft text-amber px-2 py-0.5 text-[11.5px] font-bold" data-testid={`claim-item-${it.item_id}-mismatch`}><AlertTriangle size={11} /> {it.receipt_check.note}</div>}
+            {it.receipt_check?.status === 'confirmed' && <div className="mt-1 inline-flex items-center gap-1 rounded-md bg-brand-soft text-brand-deep px-2 py-0.5 text-[11.5px] font-bold" data-testid={`claim-item-${it.item_id}-confirmed`}><Hand size={11} /> {it.receipt_check.note}</div>}
             {it.receipt_check?.status === 'match' && <span className="ml-2 text-[11px] text-moss font-bold" data-testid={`claim-item-${it.item_id}-match`}>✓ matches receipt</span>}
           </span>
           <span className="num"><Money v={it.amount} cur={c.currency} /></span>
@@ -75,7 +76,7 @@ export function ClaimsPanel({ d, reload }) {
       {data.claims.map((c) => (
         <div key={c.claim_id} className="py-2 border-b border-ink/[0.06] last:border-0" data-testid={`claim-${c.number}`}>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="num font-bold">{c.number}</span><ClaimBadge c={c} />{c.mismatches > 0 && <span className="pill bg-amber-soft text-amber" data-testid={`claim-${c.number}-mismatches`}><AlertTriangle size={11} /> {c.mismatches} receipt mismatch{c.mismatches > 1 ? 'es' : ''}</span>}<span className="text-[12.5px] text-ink/60">{c.name} · submitted {fmtDateTime(c.submitted_at)}</span>
+            <span className="num font-bold">{c.number}</span><ClaimBadge c={c} />{c.mismatches > 0 && <span className="pill bg-amber-soft text-amber" data-testid={`claim-${c.number}-mismatches`}><AlertTriangle size={11} /> {c.mismatches} receipt mismatch{c.mismatches > 1 ? 'es' : ''}</span>}{c.confirmed_mismatches > 0 && <span className="pill bg-brand-soft text-brand-deep" data-testid={`claim-${c.number}-confirmed`}><Hand size={11} /> {c.confirmed_mismatches} difference{c.confirmed_mismatches > 1 ? 's' : ''} confirmed by traveler</span>}<span className="text-[12.5px] text-ink/60">{c.name} · submitted {fmtDateTime(c.submitted_at)}</span>
             <span className="flex-1" /><span className="num font-extrabold text-[15px]" data-testid={`claim-${c.number}-net`}><Money v={c.net_payable} cur={c.currency} /></span>
             {c.can?.decide && <><button className="btn-success btn-sm" onClick={() => setDecide({ claim: c, action: 'approve' })} data-testid={`claim-${c.number}-approve`}><Check size={13} /> Approve</button><button className="btn-ghost btn-sm" onClick={() => setDecide({ claim: c, action: 'return' })} data-testid={`claim-${c.number}-return`}><Undo2 size={13} /> Return</button><button className="btn-danger btn-sm" onClick={() => setDecide({ claim: c, action: 'reject' })} data-testid={`claim-${c.number}-reject`}><X size={13} /> Reject</button></>}
             {c.can?.settle && <button className="btn-primary btn-sm" onClick={() => setSettle(c)} data-testid={`claim-${c.number}-settle`}><BadgeCheck size={13} /> Settle</button>}

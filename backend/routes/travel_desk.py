@@ -69,7 +69,7 @@ async def desk_load(s: dict) -> dict:
         others_max = max(m["active"] for m in members if m["employee_id"] != top["employee_id"])
         if top["active"] >= LOAD_ALERT_MIN and top["active"] > 2 * others_max:
             alert = {"employee_id": top["employee_id"], "name": top["name"], "active": top["active"], "others_max": others_max,
-                     "note": f"{top['name']} holds {top['active']} active trips — more than twice anyone else ({others_max}). Hand some over from the desk queue."}
+                     "note": f"{top['name']} holds {top['active']} active trips — more than twice anyone else ({others_max}). Hand some over from the desk queue, or tap Spread the load."}
     return {"members": members, "alert": alert}
 
 
@@ -139,6 +139,87 @@ async def desk_assign(trip_id: str, body: AssignIn, request: Request):
     return await _public(doc, actor, caps, s)
 
 
+# pt.371 — one-tap rebalance: unassigned trips → lightest member; then move not-yet-worked trips (still "to source") from the heaviest
+# member to the lightest until nobody holds 2+ more than anyone else. Trips already being worked (options sent / booking) stay put.
+MOVABLE = ("with_travel_desk",)
+
+
+async def _rebalance_plan(s: dict) -> dict:
+    from routes.travel import _people
+    ids = [str(x) for x in s.get("travel_desk_ids") or []]
+    if len(ids) < 2:
+        raise HTTPException(status_code=400, detail="Add at least two travel-desk members (Travel → Settings) before rebalancing")
+    names = {p["employee_id"]: p.get("name") or p["employee_id"] for p in await _people(ids)}
+    trips = await db[REQ].find({"status": {"$in": list(DESK_ACTIVE)}}, {"_id": 0, "trip_id": 1, "number": 1, "status": 1, "urgent": 1, "depart_date": 1, "desk_handler": 1}).to_list(2000)
+    holder = {t["trip_id"]: ((t.get("desk_handler") or {}).get("employee_id") if (t.get("desk_handler") or {}).get("employee_id") in ids else None) for t in trips}
+    before = {i: sum(1 for v in holder.values() if v == i) for i in ids}
+    load = dict(before)
+    moves = []
+
+    def lightest():
+        return min(ids, key=lambda i: (load[i], ids.index(i)))
+
+    def move(t, to):
+        frm = holder[t["trip_id"]]
+        holder[t["trip_id"]] = to
+        if frm:
+            load[frm] -= 1
+        load[to] += 1
+        moves.append({"trip_id": t["trip_id"], "number": t["number"], "status": t["status"], "urgent": bool(t.get("urgent")), "depart_date": t.get("depart_date"),
+                      "from": {"employee_id": frm, "name": names.get(frm)} if frm else None, "to": {"employee_id": to, "name": names.get(to)}})
+
+    # 1) every unassigned active trip goes to whoever is lightest right now
+    for t in sorted([t for t in trips if holder[t["trip_id"]] is None], key=lambda t: (0 if t.get("urgent") else 1, t.get("depart_date") or "9999")):
+        move(t, lightest())
+    # 2) even out: heaviest → lightest while the gap is 2+ and the heaviest still has a movable (not yet worked) trip
+    stuck = 0
+    while True:
+        hi = max(ids, key=lambda i: (load[i], -ids.index(i)))
+        lo = lightest()
+        if load[hi] - load[lo] < 2:
+            break
+        cands = [t for t in trips if holder[t["trip_id"]] == hi and t["status"] in MOVABLE and not any(m["trip_id"] == t["trip_id"] for m in moves)]
+        if not cands:
+            stuck = load[hi] - load[lo]
+            break
+        # hand over the least pressing one first: non-urgent, travelling latest
+        cands.sort(key=lambda t: (1 if t.get("urgent") else 0, t.get("depart_date") or "0000"), reverse=True)
+        move(cands[0], lo)
+    rows = lambda ld: [{"employee_id": i, "name": names.get(i), "active": ld[i]} for i in ids]  # noqa: E731
+    note = (f"{len(moves)} trip{'s' if len(moves) != 1 else ''} moved" if moves else "Already balanced — nothing to move") + \
+           (f" · {stuck} trip gap remains: the rest are already being worked (options sent / booking) and were left alone" if stuck else "")
+    return {"moves": moves, "before": rows(before), "after": rows(load), "stuck": stuck, "note": note}
+
+
+@router.post("/desk/rebalance")
+async def desk_rebalance(request: Request, dry_run: int = 0):
+    from routes import travel_notify as tn
+    actor, s, caps = await _ctx(request)
+    if not (caps["manage"] or caps["admin"]):
+        raise HTTPException(status_code=403, detail="Only the Operations Head, the travel desk or admins can rebalance the desk")
+    plan = await _rebalance_plan(s)
+    plan["dry_run"] = bool(dry_run)
+    if dry_run or not plan["moves"]:
+        return plan
+    by_to = {}
+    for m in plan["moves"]:
+        doc = await db[REQ].find_one({"trip_id": m["trip_id"]}, {"_id": 0})
+        if not doc or doc.get("status") not in DESK_ACTIVE:
+            continue
+        doc["desk_handler"] = {**_handler({"employee_id": m["to"]["employee_id"], "name": m["to"]["name"]}, by=actor), "rebalanced": True}
+        doc["history"].append(_hist(actor, "desk_assigned", f"{m['to']['name']} · rebalanced" + (f" (from {m['from']['name']})" if m.get("from") else " (was unassigned)")))
+        await _save(doc)
+        await audit(actor, "desk_rebalanced", doc, f"→ {m['to']['name']}" + (f" (from {m['from']['name']})" if m.get("from") else ""))
+        by_to.setdefault(m["to"]["employee_id"], []).append(doc)
+    for eid, docs in by_to.items():
+        nums = ", ".join(d["number"] for d in docs)
+        tn.kick(tn.send_plain(kind="desk_rebalanced", people_rows=await tn.people([eid]), head=f"🧳 {len(docs)} trip{'s' if len(docs) != 1 else ''} moved to your queue",
+                              lead=f"{actor.get('name')} spread the desk load — now yours: {nums}. Work them from the desk queue.", wa_text="", html="", s=s, notif_type="travel_desk_assigned",
+                              ref_type="travel_request", ref_id=docs[0]["trip_id"], inapp_only=True, log={"number": f"rebalance-{_now()[:10]}", "trip_ids": [d["trip_id"] for d in docs], "employee_id": eid}))
+    await check_desk_load(s)
+    return plan
+
+
 # ─────────────────────────────── queue ───────────────────────────────
 @router.get("/desk/queue")
 async def desk_queue(request: Request, country: Optional[str] = None, include_closed: int = 0):
@@ -170,7 +251,7 @@ async def desk_queue(request: Request, country: Optional[str] = None, include_cl
     desk_ids = {m["employee_id"] for m in members}
     unassigned = sum(1 for r in active if (r.get("desk_handler") or {}).get("employee_id") not in desk_ids)
     workload = {"members": members, "unassigned": unassigned, "me": str(actor.get("employee_id") or ""), "can_assign": bool(caps["desk"] or caps["manage"] or caps["admin"]),
-                "alert": (await desk_load(s)).get("alert")}
+                "can_rebalance": bool((caps["manage"] or caps["admin"]) and len(members) >= 2), "alert": (await desk_load(s)).get("alert")}
     return {"queue": rows, "counts": {**counts, "pending_approval": pending_approval, "sla_breached": sum(1 for r in rows if (r.get("sla") or {}).get("breached"))},
             "sla_desk_hours": s["sla_desk_hours"], "option_mode": s["option_mode"], "workload": workload}
 

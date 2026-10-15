@@ -33,6 +33,7 @@ class ItemIn(BaseModel):
     amount: float = 0
     item_id: Optional[str] = None
     bill_id: Optional[str] = None   # pt.370 — pre-attached taxi bill (travel_files.file_id)
+    confirm_mismatch: Optional[bool] = False   # pt.371 — traveler keeps an amount that differs from the receipt
 
 
 class ClaimIn(BaseModel):
@@ -69,7 +70,7 @@ async def _pub(c: dict, actor: dict, caps: dict, doc: Optional[dict] = None) -> 
     items = [{**i, "type_label": ITEM_TYPES.get(i["type"], i["type"]), "receipts": rec.get(i["item_id"], []),
               "receipt_check": _receipt_check(i, rec.get(i["item_id"], []), c.get("currency") or "AED")} for i in c.get("items") or []]
     out = {**c, "status_label": CLAIM_STATUSES.get(c["status"], c["status"]), "items": items,
-           "mismatches": sum(1 for i in items if i["receipt_check"]["status"] == "mismatch")}
+           "mismatches": sum(1 for i in items if i["receipt_check"]["status"] == "mismatch"), "confirmed_mismatches": sum(1 for i in items if i["receipt_check"]["status"] == "confirmed")}
     mine = c["employee_id"] == eid
     approver = _can_act_for(actor, caps, c.get("approver_ids") or [], await _settings()) or caps["ops_head"] or caps["admin"]
     out["can"] = {"edit": mine and c["status"] in ("returned",), "withdraw": mine and c["status"] in ("submitted", "returned"),
@@ -156,7 +157,7 @@ def _normalise_ocr(data: dict) -> dict:
 
 
 async def _ocr_bytes(raw: bytes) -> dict:
-    """Run the vision model on an image. Raises HTTPException 400 (not an image) / 503 (no key) / 502 (model failed)."""
+    """Run the vision model on an image. Raises HTTPException 400 (not an image) / 503 (no key) / 429 (monthly cap) / 502 (model failed)."""
     from database import EMERGENT_LLM_KEY, EMERGENT_AVAILABLE, LlmChat, UserMessage
     if not EMERGENT_AVAILABLE or not EMERGENT_LLM_KEY:
         raise HTTPException(status_code=503, detail="Receipt reading is not configured on this server")
@@ -164,6 +165,7 @@ async def _ocr_bytes(raw: bytes) -> dict:
         b64 = _prep_image(raw)
     except ValueError:
         raise HTTPException(status_code=400, detail="That file is not a readable photo (JPEG / PNG / WEBP)")
+    await _ocr_guard(await _settings())
     from emergentintegrations.llm.chat import ImageContent
     chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"receipt-{uuid.uuid4()}", system_message=_OCR_SYSTEM).with_model(*OCR_MODEL)
     try:
@@ -189,6 +191,57 @@ async def _ocr_log(actor_id: str, source: str, result: Optional[dict], ms: int, 
                                   "error": error, "amount": (result or {}).get("amount"), "currency": (result or {}).get("currency"), "merchant": (result or {}).get("merchant"),
                                   "confidence": (result or {}).get("confidence"), "ms": ms, "model": OCR_MODEL[1], "est_cost_usd": OCR_EST_COST_USD if not error else 0,
                                   "trip_id": trip_id, "claim_id": claim_id, "file_id": file_id})
+    await _ocr_cap_alerts()
+
+
+# ───────────────────────── pt.371 — monthly OCR budget cap (Settings `ocr_monthly_cap`, 0 = unlimited) ─────────────────────────
+OCR_ALERT_KIND = "ocr_cap"
+
+
+async def _ocr_cap_state(s: dict, month: Optional[str] = None) -> dict:
+    month = month or _now()[:7]
+    cap = int(s.get("ocr_monthly_cap") or 0)
+    used = await db[OCR_LOG].count_documents({"month": month})
+    pct = int(round(100 * used / cap)) if cap else 0
+    alerts = {}
+    async for a in db["travel_alert_log"].find({"kind": OCR_ALERT_KIND, "month": month}, {"_id": 0, "level": 1, "at": 1}):
+        alerts[str(a["level"])] = a["at"]
+    return {"cap": cap, "used": used, "pct": pct, "reached": bool(cap and used >= cap), "warned_80": alerts.get("80"), "warned_100": alerts.get("100"),
+            "remaining": max(0, cap - used) if cap else None}
+
+
+async def _ocr_guard(s: dict):
+    st = await _ocr_cap_state(s)
+    if st["reached"]:
+        raise HTTPException(status_code=429, detail=f"Monthly receipt-reading limit reached ({st['used']}/{st['cap']}) — type the amount instead. Admins can raise the cap in Travel → Settings → Receipt OCR usage")
+
+
+async def _ocr_cap_alerts():
+    """After every model call: tell the Operations Head + Finance head once at 80 % and once at 100 % of the month's cap."""
+    try:
+        s = await _settings()
+        st = await _ocr_cap_state(s)
+        if not st["cap"]:
+            return
+        level = 100 if st["used"] >= st["cap"] else 80 if st["used"] >= 0.8 * st["cap"] else None
+        if not level or st.get(f"warned_{level}"):
+            return
+        month = _now()[:7]
+        await db["travel_alert_log"].insert_one({"kind": OCR_ALERT_KIND, "month": month, "level": level, "used": st["used"], "cap": st["cap"], "at": _now(), "at_ts": _time.time()})
+        from routes import travel_notify as tn
+        heads = list(dict.fromkeys([str(x) for x in (s.get("operations_head_ids") or []) + (s.get("finance_head_ids") or [])]))
+        if not heads:
+            return
+        head = "🧾 Receipt OCR cap reached" if level == 100 else "🧾 Receipt OCR at 80 % of the monthly cap"
+        lead = (f"{st['used']} of {st['cap']} receipt reads used this month — travelers now type amounts by hand until next month or until the cap is raised (Travel → Settings → Receipt OCR usage)."
+                if level == 100 else f"{st['used']} of {st['cap']} receipt reads used this month ({st['pct']} %). Est. cost so far ≈ ${st['used'] * OCR_EST_COST_USD:,.2f}. Raise the cap in Travel → Settings if needed.")
+        link = f"{tn._base_url()}/api/portal?page=travel&route=/travel/settings"
+        rows = [("Month", month), ("Reads used", f"{st['used']} / {st['cap']}"), ("Model", OCR_MODEL[1]), ("Est. cost", f"${st['used'] * OCR_EST_COST_USD:,.2f}")]
+        tn.kick(tn.send_plain(kind="ocr_cap", people_rows=await tn.people(heads), head=head, lead=lead, wa_text=f"{head} | {lead} | Settings: {link}",
+                              html=tn._html(head, lead, rows, "Open travel settings", link, "#B45309"), s=s, notif_type="travel_ocr_cap", ref_type="travel_settings", ref_id=None,
+                              log={"number": f"ocr-cap-{level}-{month}"}))
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).warning("[ocr-cap] %s", e)
 
 
 async def _ocr_file_later(file_id: str, data: bytes, actor_id: str, source: str, trip_id: str, claim_id: Optional[str] = None):
@@ -200,7 +253,8 @@ async def _ocr_file_later(file_id: str, data: bytes, actor_id: str, source: str,
         await _ocr_log(actor_id, source, res, int((_time.time() - t0) * 1000), trip_id, claim_id, file_id)
     except HTTPException as e:
         await db[FILES].update_one({"file_id": file_id}, {"$set": {"ocr": {"ok": False, "note": e.detail, "source": "server", "at": _now()}}})
-        await _ocr_log(actor_id, source, None, int((_time.time() - t0) * 1000), trip_id, claim_id, file_id, error=str(e.detail))
+        if e.status_code != 429:
+            await _ocr_log(actor_id, source, None, int((_time.time() - t0) * 1000), trip_id, claim_id, file_id, error=str(e.detail))
     except Exception as e:  # noqa: BLE001
         logging.getLogger(__name__).warning("[receipt-ocr/bg] %s", e)
 
@@ -218,7 +272,8 @@ def _client_ocr(ocr_json: Optional[str]) -> Optional[dict]:
 
 
 def _receipt_check(item: dict, receipts: list, claim_cur: str) -> dict:
-    """pt.370 — compare the line amount with what the receipt photo(s) say. Only same-currency, readable receipts count."""
+    """pt.370 — compare the line amount with what the receipt photo(s) say. Only same-currency, readable receipts count.
+    pt.371 — a difference the traveler confirmed on submission is reported as `confirmed` (approver still sees both figures)."""
     read = [r.get("ocr") for r in receipts if (r.get("ocr") or {}).get("ok") and (r["ocr"].get("currency") in (None, claim_cur))]
     if not receipts:
         return {"status": "none"}
@@ -229,8 +284,37 @@ def _receipt_check(item: dict, receipts: list, claim_cur: str) -> dict:
     diff = round(amt - total, 2)
     if abs(diff) <= max(0.5, 0.02 * max(amt, total)):
         return {"status": "match", "receipt_amount": total}
-    return {"status": "mismatch", "receipt_amount": total, "diff": diff, "currency": claim_cur,
-            "note": f"Receipt says {claim_cur} {total:,.2f} — line is {claim_cur} {amt:,.2f} ({'over' if diff > 0 else 'under'} by {abs(diff):,.2f})"}
+    words = f"Receipt says {claim_cur} {total:,.2f} — line is {claim_cur} {amt:,.2f} ({'over' if diff > 0 else 'under'} by {abs(diff):,.2f})"
+    conf = item.get("mismatch_confirmed") or {}
+    if conf and round(float(conf.get("receipt_amount") or 0), 2) == total and round(float(conf.get("line_amount") or 0), 2) == round(amt, 2):
+        return {"status": "confirmed", "receipt_amount": total, "diff": diff, "currency": claim_cur, "confirmed_at": conf.get("at"),
+                "note": f"Traveler confirmed the difference · {words}" + (f" — {conf['reason']}" if conf.get("reason") else "")}
+    return {"status": "mismatch", "receipt_amount": total, "diff": diff, "currency": claim_cur, "note": words}
+
+
+async def _guard_mismatches(c: dict, items: list):
+    """pt.371 — Mismatch guard: a line whose amount differs from its receipt (pre-attached bill or receipts already on the line) is
+    refused with 409 + the list, unless the traveler sent `confirm_mismatch` for it (then the confirmation is stored on the line)."""
+    cur = c.get("currency") or "AED"
+    bad = []
+    for idx, i in enumerate(items):
+        confirm = bool(i.pop("_confirm", False))
+        q = {"$or": [{"claim_id": c["claim_id"], "item_id": i["item_id"]}], "deleted": {"$ne": True}}
+        if i.get("bill_id"):
+            q["$or"].append({"file_id": i["bill_id"], "trip_id": c["trip_id"], "employee_id": c["employee_id"], "from_bill": True, "claim_id": None})
+        recs = await db[FILES].find(q, {"_id": 0, "ocr": 1, "file_id": 1}).to_list(20)
+        chk = _receipt_check({**i, "mismatch_confirmed": None}, recs, cur)
+        if chk["status"] != "mismatch":
+            i.pop("mismatch_confirmed", None)
+            continue
+        if confirm:
+            i["mismatch_confirmed"] = {"at": _now(), "line_amount": i["amount"], "receipt_amount": chk["receipt_amount"]}
+        else:
+            bad.append({"index": idx, "item_id": i["item_id"], "description": i.get("description"), "line_amount": i["amount"], "receipt_amount": chk["receipt_amount"],
+                        "diff": chk["diff"], "currency": cur, "note": chk["note"]})
+    if bad:
+        raise HTTPException(status_code=409, detail={"code": "receipt_mismatch", "mismatches": bad,
+                                                     "message": f"{len(bad)} line{'s' if len(bad) > 1 else ''} differ from the receipt — use the receipt amount or confirm your figure"})
 
 
 @router.post("/receipts/read")
@@ -247,7 +331,7 @@ async def read_receipt(request: Request, file: UploadFile = File(...)):
     try:
         res = await _ocr_bytes(raw)
     except HTTPException as e:
-        if e.status_code != 400:
+        if e.status_code not in (400, 429):
             await _ocr_log(str(actor["employee_id"]), "read", None, int((_time.time() - t0) * 1000), error=str(e.detail))
         raise
     await _ocr_log(str(actor["employee_id"]), "read", res, int((_time.time() - t0) * 1000))
@@ -270,10 +354,12 @@ async def ocr_usage(request: Request, month: Optional[str] = None):
     failed = sum(1 for r in rows if r.get("error"))
     months = sorted({r["month"] for r in await db[OCR_LOG].find({}, {"_id": 0, "month": 1}).to_list(20000)}, reverse=True)
     names = {p["employee_id"]: p.get("name") for p in await _people(list({r.get("employee_id") for r in rows if r.get("employee_id")}))}
+    cap = await _ocr_cap_state(s, month)
     return {"month": month, "months": months or [month], "total": len(rows), "ok": ok, "unreadable": len(rows) - ok - failed, "failed": failed,
             "by_source": by_source, "by_day": [{"day": d, "n": n} for d, n in sorted(by_day.items())],
             "est_cost_usd": round(sum(float(r.get("est_cost_usd") or 0) for r in rows), 2), "per_call_est_usd": OCR_EST_COST_USD, "model": OCR_MODEL[1],
             "avg_ms": int(sum(int(r.get("ms") or 0) for r in rows) / len(rows)) if rows else 0,
+            "cap": cap, "can_edit_cap": bool(caps["admin"] or caps["ops_head"]),
             "recent": [{**{k: r.get(k) for k in ("at", "source", "ok", "amount", "currency", "merchant", "confidence", "ms", "error", "employee_id")}, "name": names.get(r.get("employee_id"))} for r in rows[:15]]}
 
 
@@ -300,8 +386,67 @@ async def list_bills(trip_id: str, request: Request):
     if not (caps["manage"] or caps["admin"] or caps["accounts"] or caps["desk"]):
         q["employee_id"] = eid
     rows = await db[FILES].find(q, {"_id": 0}).sort("at", 1).to_list(100)
+    nud = ((doc.get("reminders") or {}).get("bill_nudges") or {}).get(eid) or {}
     return {"bills": [_bill_pub(f) for f in rows], "can_add": mine and not _bill_ok(doc), "blocked": _bill_ok(doc) if mine else None,
-            "claim_opens": _claimable(doc), "unused": sum(1 for f in rows if not f.get("claim_id") and f.get("employee_id") == eid)}
+            "claim_opens": _claimable(doc), "unused": sum(1 for f in rows if not f.get("claim_id") and f.get("employee_id") == eid),
+            "nudge": {"count": int(nud.get("count") or 0), "last_at": nud.get("at")} if nud else None}
+
+
+# ───────────────────────── pt.371 — evening bill reminder: bills attached, claim not filed ─────────────────────────
+BILL_NUDGE_HOUR_UAE = 18
+BILL_NUDGE_MAX = 5
+
+
+async def run_bill_nudges(s: dict, force: bool = False, dry_run: bool = False) -> dict:
+    """Every evening (18:00–20:00 UAE, once a day, max 5 per traveler per trip): a traveler on a local trip whose claim period is open,
+    with taxi bills attached but no claim filed yet, gets a WhatsApp + in-app nudge."""
+    from routes import travel_notify as tn
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc) + timedelta(hours=4)
+    if not force and now.hour < BILL_NUDGE_HOUR_UAE:
+        return {"skipped": f"before {BILL_NUDGE_HOUR_UAE}:00 UAE"}
+    today = now.date().isoformat()
+    out = {"trips": 0, "nudged": 0, "nudges": []}
+    async for doc in db[REQ].find({"travel_mode": "ground", "status": "approved"}, {"_id": 0, "history": 0}):
+        if _claimable(doc):
+            continue
+        out["trips"] += 1
+        rem = (doc.get("reminders") or {}).get("bill_nudges") or {}
+        upd = {}
+        for line in _active_lines(doc):
+            eid = line["employee_id"]
+            prev = rem.get(eid) or {}
+            if prev.get("day") == today or int(prev.get("count") or 0) >= BILL_NUDGE_MAX:
+                continue
+            bills = await db[FILES].find({"trip_id": doc["trip_id"], "employee_id": eid, "from_bill": True, "claim_id": None, "deleted": {"$ne": True}}, {"_id": 0, "ocr": 1}).to_list(50)
+            if not bills:
+                continue
+            if await db[CLAIMS].find_one({"trip_id": doc["trip_id"], "employee_id": eid, "status": {"$in": list(OPEN)}}, {"_id": 1}):
+                continue
+            total = _r2(sum(float((b.get("ocr") or {}).get("amount") or 0) for b in bills if (b.get("ocr") or {}).get("ok")))
+            cur = next((b["ocr"].get("currency") for b in bills if (b.get("ocr") or {}).get("ok") and b["ocr"].get("currency")), doc.get("currency") or "AED")
+            n = int(prev.get("count") or 0) + 1
+            head = f"🧾 File your taxi fare claim · {doc['number']}"
+            lead = (f"You attached {len(bills)} taxi bill{'s' if len(bills) != 1 else ''}" + (f" ({cur} {total:,.2f})" if total else "") +
+                    f" on your {doc.get('to_city') or 'local'} trip but no claim is filed yet. It takes a minute — the lines are pre-filled from your bills." +
+                    (f" (reminder {n} of {BILL_NUDGE_MAX})" if n > 1 else ""))
+            out["nudges"].append({"trip_id": doc["trip_id"], "number": doc["number"], "employee_id": eid, "name": line.get("name"), "bills": len(bills), "total": total, "currency": cur, "n": n})
+            if not dry_run:
+                await tn.dispatch(kind="bill_nudge", doc=doc, people_rows=await tn.people([eid]), head=head, lead=lead, link=tn.app_link(doc["trip_id"]), s=s,
+                                  notif_type="travel_bill_nudge", cta="File the claim", tone="#B45309")
+                upd[f"reminders.bill_nudges.{eid}"] = {"at": _now(), "day": today, "count": n}
+            out["nudged"] += 1
+        if upd:
+            await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$set": upd})
+    return out
+
+
+@router.post("/bill-reminders/run")
+async def bill_reminders_run(request: Request, dry_run: int = 0):
+    actor, s, caps = await _ctx(request)
+    if not caps["manage"]:
+        raise HTTPException(status_code=403, detail="Only the travel desk, Operations Head or admins can run the bill reminders")
+    return await run_bill_nudges(s, force=True, dry_run=bool(dry_run))
 
 
 @router.post("/requests/{trip_id}/bills")
@@ -326,7 +471,8 @@ async def add_bill(trip_id: str, request: Request, file: UploadFile = File(...),
             await _ocr_log(eid, "bill", ocr, int((_time.time() - t0) * 1000), trip_id, file_id=fdoc["file_id"])
         except HTTPException as e:
             ocr = {"ok": False, "note": e.detail, "source": "server", "at": _now()}
-            await _ocr_log(eid, "bill", None, int((_time.time() - t0) * 1000), trip_id, file_id=fdoc["file_id"], error=str(e.detail))
+            if e.status_code != 429:
+                await _ocr_log(eid, "bill", None, int((_time.time() - t0) * 1000), trip_id, file_id=fdoc["file_id"], error=str(e.detail))
     if ocr:
         fdoc["ocr"] = ocr
     await db[FILES].insert_one(fdoc)
@@ -411,7 +557,7 @@ def _clean_items(body: ClaimIn) -> list:
             continue
         t = i.type if i.type in ITEM_TYPES else "other"
         items.append({"item_id": i.item_id or str(uuid.uuid4()), "type": t, "description": str(i.description or "").strip()[:200] or ITEM_TYPES[t], "date": _parse_date(i.date), "amount": amt,
-                      **({"bill_id": i.bill_id} if i.bill_id else {})})
+                      **({"bill_id": i.bill_id} if i.bill_id else {}), **({"_confirm": True} if i.confirm_mismatch else {})})
     if not items:
         raise HTTPException(status_code=400, detail="Add at least one expense line with an amount")
     if len(items) > 40:
@@ -456,6 +602,7 @@ async def create_claim(trip_id: str, body: ClaimIn, request: Request):
          "history": [_hist(actor, "claim_submitted", "")], "requested_by": doc.get("requested_by")}
     _totals(c, s)
     c["history"][0]["note"] = f"{cur} {c['total']:,.2f} · net {cur} {c['net_payable']:,.2f}"
+    await _guard_mismatches(c, c["items"])
     await _attach_bills(c, actor)
     await db[CLAIMS].insert_one({**c})
     c.pop("_id", None)
@@ -480,6 +627,7 @@ async def edit_claim(claim_id: str, body: ClaimIn, request: Request):
     if body.currency:
         c["currency"] = _norm_cur(body.currency)
     _totals(c, s)
+    await _guard_mismatches(c, c["items"])
     c.update({"status": "submitted", "submitted_at": _now(), "stage_since": _now(), "decision": None})
     c["history"].append(_hist(actor, "claim_resubmitted", f"{c['currency']} {c['total']:,.2f}"))
     await _attach_bills(c, actor)

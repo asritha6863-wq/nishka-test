@@ -65,7 +65,7 @@ export function BillsCard({ d, reload }: { d: any; reload: () => void }) {
         </View>
       )}
       <Text style={st.hint} testID="bills-hint">
-        {data.claim_opens ? `${data.claim_opens}. Bills you attach now are read automatically and become pre-filled lines in that claim.` : data.unused ? `${data.unused} bill(s) ready — they appear as pre-filled lines when you file the claim.` : 'Attach taxi bills as you go; they become claim lines with the receipt attached.'}
+        {data.claim_opens ? `${data.claim_opens}. Bills you attach now are read automatically and become pre-filled lines in that claim.` : data.unused ? `${data.unused} bill(s) ready — they appear as pre-filled lines when you file the claim. We'll remind you each evening until it is filed${data.nudge?.count ? ` (reminded ${data.nudge.count}×)` : ''}.` : 'Attach taxi bills as you go; they become claim lines with the receipt attached.'}
       </Text>
     </View>
   );
