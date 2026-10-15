@@ -79,6 +79,7 @@ export function OptionsEditorModal({ open, onClose, d, onSaved }) {
             <Field label="Refund / change rules"><Input value={o.rules || ''} onChange={(e) => uf(i, 'rules', e.target.value)} /></Field>
             {d.trip_type === 'multi_city' && <div className="sm:col-span-4"><Field label="Itinerary per leg"><textarea className="input min-h-[64px]" value={o.itinerary || ''} onChange={(e) => uf(i, 'itinerary', e.target.value)} placeholder={"DXB → BOM EK500 20/11 08:15\nBOM → HYD 6E201 23/11 …"} data-testid={`opt-flight-${i}-itinerary`} /></Field></div>}
             <Field label="Quote valid until"><Input type="date" value={o.valid_until || ''} onChange={(e) => uf(i, 'valid_until', e.target.value)} data-testid={`opt-flight-${i}-valid`} /></Field>
+            <Field label="Note to requester"><Input value={o.note || ''} onChange={(e) => uf(i, 'note', e.target.value)} placeholder="e.g. as booked on TR-…, agency Al Rais" data-testid={`opt-flight-${i}-note`} /></Field>
             <Field label="Recommended"><label className="flex items-center gap-2 text-[13px] mt-2"><input type="checkbox" checked={!!o.recommended} onChange={(e) => uf(i, 'recommended', e.target.checked)} /> mark as recommended</label></Field>
             <Flags flags={optionFlags('flight', o, pol, n, fm)} testId={`opt-flight-${i}-flags`} onUse={useAirline(i)} />
             <div className="sm:col-span-4 flex justify-end"><button className="btn-ghost btn-sm text-rust" onClick={() => setFl((r) => r.filter((_, j) => j !== i))} data-testid={`opt-flight-${i}-remove`}><Trash2 size={13} /> remove</button></div>
@@ -100,6 +101,7 @@ export function OptionsEditorModal({ open, onClose, d, onSaved }) {
             <Field label="Taxes">{Num(o.taxes, (v) => uh(i, 'taxes', v), '', `opt-hotel-${i}-taxes`)}</Field>
             <Field label="Total (optional)">{Num(o.total, (v) => uh(i, 'total', v), 'auto', `opt-hotel-${i}-total`)}</Field>
             <Field label="Quote valid until"><Input type="date" value={o.valid_until || ''} onChange={(e) => uh(i, 'valid_until', e.target.value)} /></Field>
+            <Field label="Note to requester"><Input value={o.note || ''} onChange={(e) => uh(i, 'note', e.target.value)} placeholder="e.g. breakfast included, agency Musafir" data-testid={`opt-hotel-${i}-note`} /></Field>
             <Field label="Note"><Input value={o.note || ''} onChange={(e) => uh(i, 'note', e.target.value)} /></Field>
             <Field label="Recommended"><label className="flex items-center gap-2 text-[13px] mt-2"><input type="checkbox" checked={!!o.recommended} onChange={(e) => uh(i, 'recommended', e.target.checked)} /> mark as recommended</label></Field>
             <Flags flags={optionFlags('hotel', o, pol, n)} testId={`opt-hotel-${i}-flags`} />

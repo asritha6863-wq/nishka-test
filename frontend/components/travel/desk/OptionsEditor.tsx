@@ -35,7 +35,8 @@ function FlightCard({ o, i, n, cur, travelers, pol, fm, onChange, onRemove }: { 
       <Field label="Cabin"><Chips options={CABINS} value={o.cabin_class} onChange={set('cabin_class')} testID={`fe-${i}-cabin`} /></Field>
       <Row style={{ gap: 8 }}><Field label="Fare / person" required><Num v={o.fare_per_person} set={set('fare_per_person')} testID={`fe-${i}-fare`} /></Field><Field label="Taxes (all)"><Num v={o.taxes} set={set('taxes')} testID={`fe-${i}-taxes`} /></Field></Row>
       <Row style={{ gap: 8, alignItems: 'flex-end' }}><Field label="Quote valid until"><DateInput value={o.valid_until} onChangeISO={set('valid_until')} style={st.input} testID={`fe-${i}-valid`} /></Field><View style={{ flex: 1, alignItems: 'flex-end', paddingBottom: 10 }}><Text style={st.hint}>total · {travelers} pax</Text><Amt v={total} cur={cur} size={15} testID={`fe-${i}-total`} /></View></Row>
-      <Field label="Fare rules / note"><Txt v={o.rules} set={set('rules')} testID={`fe-${i}-rules`} ph="Non-refundable · date change fee…" /></Field>
+      <Field label="Fare rules"><Txt v={o.rules} set={set('rules')} testID={`fe-${i}-rules`} ph="Non-refundable · date change fee…" /></Field>
+      <Field label="Note to requester"><Txt v={o.note} set={set('note')} testID={`fe-${i}-note`} ph="e.g. as booked on TR-…, agency Al Rais" /></Field>
       <Field label="Itinerary per leg (multi-city)"><Txt v={o.itinerary} set={set('itinerary')} testID={`fe-${i}-itinerary`} ph={"DXB → BOM EK500 20/11 08:15\nBOM → HYD 6E201 23/11 …"} multi /></Field>
       <Toggle label="Recommended by the desk" value={!!o.recommended} onChange={set('recommended')} testID={`fe-${i}-recommended`} />
       <Flags flags={optionFlags('flight', o, pol, travelers, fm)} testID={`fe-${i}-flags`} onUse={useAirline} />

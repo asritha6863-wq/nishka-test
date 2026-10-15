@@ -48,3 +48,10 @@ html.embed body { background: #FDF5F7; }
 .md td { @apply px-2.5 py-1.5 border border-ink/10 align-top; }
 .md hr { @apply my-6 border-ink/10; }
 .md blockquote { @apply border-l-4 border-brand pl-3 text-ink/70 italic; }
+
+@media print {
+  aside[data-testid="sidebar"], header, .print\:hidden { display: none !important; }
+  .lg\:pl-\[248px\] { padding-left: 0 !important; }
+  main { padding: 0 !important; max-width: none !important; }
+  .card { box-shadow: none !important; border: 0 !important; }
+}

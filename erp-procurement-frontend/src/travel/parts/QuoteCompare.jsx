@@ -20,7 +20,8 @@ export function buildCompare({ d, ctx, current }) {
   for (const e of ctx?.quote_inbox?.entries || []) sources.push({ key: `inbox-${e.inbox_id}`, kind: 'inbox', label: short(e.sender), sub: `${e.subject || 'e-mail'} · ${fmtDateTime(e.at)}${e.status !== 'new' ? ` · ${e.status}` : ''}`, currency: e.currency || d.currency, flight: e.flight || [], hotel: e.hotel || [], entry: e });
   if (current && (current.flight?.some((o) => o.airline) || current.hotel?.some((o) => o.name))) sources.push({ key: 'current', kind: 'current', label: 'Current options', sub: 'as entered in the editor', currency: d.currency, flight: (current.flight || []).filter((o) => o.airline), hotel: (current.hotel || []).filter((o) => o.name) });
   if (fm?.flights?.length || fm?.hotels?.length) sources.push({ key: 'memory', kind: 'memory', label: 'Paid last time', sub: 'previous bookings on this route / city', currency: d.currency, mixed: true,
-    flight: (fm.flights || []).slice(0, 3).map((f) => ({ ...f, currency: f.currency, note: `${f.number} · ${fmtDate(f.depart_date)}` })), hotel: (fm.hotels || []).slice(0, 3).map((h) => ({ ...h, currency: h.currency, note: `${h.number} · ${fmtDate(h.depart_date)}` })) });
+    flight: (fm.flights || []).slice(0, 3).map((f) => ({ ...f, taxes: null, total: null, currency: f.currency, note: `${f.number} · ${fmtDate(f.depart_date)} · scaled to ${pax} pax` })),
+    hotel: (fm.hotels || []).slice(0, 3).map((h) => ({ ...h, taxes: null, total: null, nights, rooms, currency: h.currency, note: `${h.number} · ${fmtDate(h.depart_date)} · scaled to ${nights} n × ${rooms} room${rooms > 1 ? 's' : ''}` })) });
   const flights = [], hotels = [];
   for (const s of sources) {
     s.flight.forEach((o, idx) => {

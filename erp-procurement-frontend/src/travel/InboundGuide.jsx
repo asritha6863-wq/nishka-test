@@ -4,15 +4,18 @@ import { Link } from 'react-router-dom';
 import { Printer, ArrowLeft, Copy } from 'lucide-react';
 import { get } from '../api';
 import { useAsync, useToast, Spinner } from '../ui';
+import { useTravel } from './shared';
 
 const Code = ({ children, testId }) => <pre className="rounded-lg bg-ink text-paper text-[11.5px] leading-relaxed p-3 overflow-x-auto whitespace-pre-wrap break-all print:bg-paper-2 print:text-ink print:border print:border-ink/20" data-testid={testId}>{children}</pre>;
 const H = ({ n, children }) => <h2 className="text-[15px] font-black mt-5 mb-1 flex items-center gap-2"><span className="w-6 h-6 rounded-full bg-ink text-white text-[12px] inline-flex items-center justify-center print:bg-paper-2 print:text-ink print:border print:border-ink/30">{n}</span>{children}</h2>;
 
 export default function InboundGuide() {
   const toast = useToast();
-  const { data, loading, error } = useAsync(() => get('/api/travel/settings'), []);
+  const { caps } = useTravel();
+  const allowed = caps.admin || caps.ops_head || caps.desk || caps.accounts;
+  const { data, loading, error } = useAsync(() => (allowed ? get('/api/travel/settings') : Promise.resolve(null)), [allowed]);
   if (loading) return <Spinner />;
-  if (error || !data?.inbound_quote) return <div className="card p-6 text-[13px] text-rust" data-testid="inbound-guide-error">Only Travel admins / the Operations Head can open this guide.</div>;
+  if (!allowed || error || !data?.inbound_quote) return <div className="card p-6 text-[13px] text-rust" data-testid="inbound-guide-error">Only the travel desk, Travel admins, Accounts or the Operations Head can open this guide.</div>;
   const info = data.inbound_quote;
   const url = `${window.location.origin}${info.path}`;
   const secret = info.secret || '<secret — ask a Travel admin: Travel → Settings → Quote inbox → Show>';
@@ -32,7 +35,7 @@ export default function InboundGuide() {
 
         <div className="grid sm:grid-cols-[auto_1fr_auto] gap-x-3 gap-y-1 items-center rounded-xl bg-paper-2/70 p-3 mt-3">
           <span className="label">Endpoint</span><code className="break-all" data-testid="inbound-guide-url">POST {url}</code><span><button className="btn-ghost btn-sm print:hidden" onClick={() => copy(url)} data-testid="inbound-guide-url-copy"><Copy size={12} /></button></span>
-          <span className="label">Auth header</span><code>{info.header}: {info.secret ? info.secret : '<secret>'}</code><span>{info.secret && <button className="btn-ghost btn-sm print:hidden" onClick={() => copy(info.secret)} data-testid="inbound-guide-secret-copy"><Copy size={12} /></button>}</span>
+          <span className="label">Auth header</span><code className="break-all">{info.header}: {secret}</code><span>{info.secret && <button className="btn-ghost btn-sm print:hidden" onClick={() => copy(info.secret)} data-testid="inbound-guide-secret-copy"><Copy size={12} /></button>}</span>
           <span className="label">Alternative</span><code>?secret=&lt;secret&gt;</code><span className="text-ink/50">query parameter — for Mailgun / SendGrid, which cannot set headers</span>
           <span className="label">Trip match</span><span className="sm:col-span-2 text-ink/70">the trip number <b>TR-YYYY-NNNN</b> must appear in the subject or body. Replies / forwards of the RFQ that Nishka One sends keep it in the subject automatically.</span>
           <span className="label">Limits</span><span className="sm:col-span-2 text-ink/70">12 MB per attachment · PDF / JPG / PNG / WEBP attachments are read · each e-mail counts once on the Receipt OCR monthly cap · HTTPS only</span>
@@ -64,7 +67,7 @@ export default function InboundGuide() {
         <ol className="list-decimal pl-5 space-y-1">
           <li>Mailgun → Sending → Domains → <i>Add domain</i> <code>mg.nishkajewellery.com</code> and add the DNS records it shows, <b>including the two MX records</b> (<code>mxa.mailgun.org</code>, <code>mxb.mailgun.org</code>, priority 10) on <code>mg.nishkajewellery.com</code>.</li>
           <li>Mailgun → Receiving → <i>Create route</i>: Expression type <i>Match recipient</i> = <code>quotes@mg.nishkajewellery.com</code>; Actions: tick <i>Forward</i> and enter
-            <Code testId="inbound-guide-mailgun">{`${url}?secret=${info.secret ? info.secret : '<secret>'}`}</Code>
+            <Code testId="inbound-guide-mailgun">{`${url}?secret=${secret}`}</Code>
             Tick <i>Stop</i>. Mailgun posts <code>subject</code>, <code>from</code>, <code>body-plain</code>, <code>stripped-text</code>, <code>body-html</code> and the attachments as multipart form data — all understood by the endpoint.</li>
           <li>Exchange: make <code>quotes@nishkajewellery.com</code> a mail contact / forwarding mailbox that forwards to <code>quotes@mg.nishkajewellery.com</code> (or let the desk forward straight to the mg address).</li>
         </ol>
@@ -73,7 +76,7 @@ export default function InboundGuide() {
         <ol className="list-decimal pl-5 space-y-1">
           <li>DNS: add an MX record on a sub-domain, e.g. <code>quotes.nishkajewellery.com</code> → <code>mx.sendgrid.net</code>, priority 10.</li>
           <li>SendGrid → Settings → <i>Inbound Parse</i> → <i>Add Host &amp; URL</i>: Receiving domain <code>quotes.nishkajewellery.com</code>, Destination URL
-            <Code testId="inbound-guide-sendgrid">{`${url}?secret=${info.secret ? info.secret : '<secret>'}`}</Code>
+            <Code testId="inbound-guide-sendgrid">{`${url}?secret=${secret}`}</Code>
             Tick <b>"POST the raw, full MIME message"</b> (the endpoint also accepts the default parsed fields).</li>
           <li>The desk forwards to <code>anything@quotes.nishkajewellery.com</code>, or Exchange forwards quotes@ there.</li>
         </ol>
