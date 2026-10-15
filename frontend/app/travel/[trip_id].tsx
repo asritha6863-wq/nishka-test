@@ -14,6 +14,7 @@ import { OptionsPicker } from '../../components/travel/OptionsPicker';
 import { BookingCard } from '../../components/travel/BookingCard';
 import { Timeline } from '../../components/travel/Timeline';
 import { DeskPanel } from '../../components/travel/desk/DeskPanel';
+import { DeskTools } from '../../components/travel/desk/DeskTools';
 import { PolicyCard } from '../../components/travel/PolicyCard';
 import { ClaimsCard } from '../../components/travel/ClaimsCard';
 import { BillsCard } from '../../components/travel/BillsCard';
@@ -50,6 +51,7 @@ export default function TravelRequestScreen() {
           <DecisionBar d={d} reload={load} />
           <PolicyCard d={d} />
           <DeskPanel d={d} me={me} reload={load} />
+          <DeskTools d={d} reload={load} />
           <OptionsPicker d={d} reload={load} />
           <TravelerLines d={d} reload={load} />
           <BookingCard d={d} reload={load} />

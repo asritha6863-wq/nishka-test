@@ -222,6 +222,8 @@ app.include_router(travel_reports.router)
 app.include_router(travel_reports.cron_router)
 from routes import travel_claims  # pt.355 — expense claims against a trip (traveler → line manager → Accounts)
 app.include_router(travel_claims.router)
+from routes import travel_desk_tools  # pt.372 — desk booking helpers: quote reader · e-ticket reader · RFQ · checklist · fare memory · links
+app.include_router(travel_desk_tools.router)
 from routes import region_check  # pt.282 — backend ⇄ MongoDB region diagnostics
 app.include_router(region_check.router)
 

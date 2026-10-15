@@ -34,7 +34,7 @@ export default function TravelSettings() {
         per_diem_daily: Object.fromEntries(CUR.map((c) => [c, Number(f.per_diem_daily[c] || 0)])),
         fx_per_aed: { INR: Number(f.fx_per_aed.INR || 0), USD: Number(f._usd_aed) > 0 ? 1 / Number(f._usd_aed) : 0 },
         option_mode: f.option_mode, quote_validity_days: Number(f.quote_validity_days), sla_approver_hours: Number(f.sla_approver_hours), sla_desk_hours: Number(f.sla_desk_hours), passport_warn_months: Number(f.passport_warn_months), min_advance_days: Number(f.min_advance_days), passport_nudge_repeat_days: Number(f.passport_nudge_repeat_days || 7), passport_nudge_enabled: !!f.passport_nudge_enabled,
-        class_by_grade: f.class_by_grade, desk_contact: f.desk_contact, emergency_contact: f.emergency_contact || '', vendors: f.vendors, delegates: f.delegates, notify_whatsapp: !!f.notify_whatsapp, notify_email: !!f.notify_email,
+        class_by_grade: f.class_by_grade, desk_contact: f.desk_contact, emergency_contact: f.emergency_contact || '', vendors: f.vendors, desk_links: (f.desk_links || []).filter((l) => l.name && l.url), delegates: f.delegates, notify_whatsapp: !!f.notify_whatsapp, notify_email: !!f.notify_email,
         policy_rules: (f.rules || []).map((r) => ({ key: r.key, enabled: r.enabled !== false, action: r.action, params: r.param ? { [r.param.name]: r.params?.[r.param.name] } : {} })),
         digest_enabled: f.digest_enabled !== false, digest_recipient_ids: ids(f._digest), digest_day: Number(f.digest_day || 1), digest_hour_uae: Number(f.digest_hour_uae ?? 9), desk_auto_assign: f.desk_auto_assign !== false };
       await put('/api/travel/settings', body);
@@ -142,6 +142,18 @@ export default function TravelSettings() {
             </div>
           ))}
           {!ro && <button className="btn-ghost btn-sm mt-1" onClick={() => setF({ ...f, vendors: [...(f.vendors || []), { name: '', type: 'agency', contact: '', country: '' }] })} data-testid="ts-vendor-add"><Plus size={13} /> Add vendor</button>}
+          <div className="text-[11px] text-ink/45 mt-1">Put the agency e-mail and/or WhatsApp number in Contact — the desk's "Send quote request" uses them.</div>
+          <div className="label mt-4">Desk quick links</div>
+          <div className="text-[11.5px] text-ink/50 mb-1">Skyscanner, Google Flights, Kayak, Booking.com, Google Hotels and Agoda are built in. Add your agency portals here — placeholders: {'{from_iata} {to_iata} {from_city} {to_city} {depart} {return} {check_in} {check_out} {nights} {adults} {rooms}'}</div>
+          {(f.desk_links || []).map((l, i) => (
+            <div key={i} className="grid grid-cols-[1fr_2fr_auto_auto] gap-2 mb-1 items-center" data-testid={`ts-link-${i}`}>
+              <Input value={l.name} onChange={(e) => setF({ ...f, desk_links: f.desk_links.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} disabled={ro} placeholder="Name" data-testid={`ts-link-${i}-name`} />
+              <Input value={l.url} onChange={(e) => setF({ ...f, desk_links: f.desk_links.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)) })} disabled={ro} placeholder="https://…?from={from_iata}&to={to_iata}&date={depart}" data-testid={`ts-link-${i}-url`} />
+              <Select value={l.kind || 'other'} onChange={(e) => setF({ ...f, desk_links: f.desk_links.map((x, j) => (j === i ? { ...x, kind: e.target.value } : x)) })} disabled={ro}><option value="flight">Flights</option><option value="hotel">Hotels</option><option value="other">Other</option></Select>
+              {!ro && <button className="p-1 rounded hover:bg-rust-soft text-rust" onClick={() => setF({ ...f, desk_links: f.desk_links.filter((_, j) => j !== i) })}><Trash2 size={13} /></button>}
+            </div>
+          ))}
+          {!ro && <button className="btn-ghost btn-sm mt-1" onClick={() => setF({ ...f, desk_links: [...(f.desk_links || []), { name: '', url: '', kind: 'other' }] })} data-testid="ts-link-add"><Plus size={13} /> Add quick link</button>}
           <div className="label mt-4">Approval delegation (when an approver is on leave)</div>
           {(f.delegates || []).map((d, i) => (
             <div key={i} className="grid grid-cols-[1fr_1fr_1fr_32px] gap-2 mb-1 items-center">

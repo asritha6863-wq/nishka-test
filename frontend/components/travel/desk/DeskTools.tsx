@@ -1,0 +1,109 @@
+/** pt.372 — "Desk tools" card on the trip page (desk / Ops Head / Accounts / admins):
+ *  quick search links · pre-booking checklist with "Ready to book" · passenger details to clipboard · quote request to vendors · fare memory */
+import React, { useState } from 'react';
+import { View, Text, TouchableOpacity, TextInput, ScrollView } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import Colors from '../../../constants/Colors';
+import { api } from '../../../services/api';
+import { st, notify, confirmAsk, dateTime, Chips, TRAVEL_BLUE } from '../shared';
+import { useDeskContext, FareMemory, openLink } from './DeskAssist';
+
+const ST_ICON: Record<string, { name: any; color: string }> = { ok: { name: 'checkmark-circle', color: '#15803D' }, warn: { name: 'alert-circle', color: '#B45309' }, fail: { name: 'close-circle', color: '#B91C1C' }, info: { name: 'information-circle-outline', color: '#9CA3AF' } };
+
+function Checklist({ d, chk, canEdit, onChanged }: { d: any; chk: any; canEdit: boolean; onChanged: () => void }) {
+  const [open, setOpen] = useState(chk.fails > 0);
+  const [busy, setBusy] = useState(false);
+  const toggle = async () => {
+    if (!chk.ready && chk.fails > 0 && !(await confirmAsk(`${chk.fails} item(s) still fail. Mark as ready to book anyway?`))) return;
+    setBusy(true);
+    try { await api.post(`/travel/requests/${d.trip_id}/checklist/ready`, { ready: !chk.ready }); notify(chk.ready ? 'Cleared' : 'Ready to book', chk.ready ? 'Ready flag removed' : 'Marked ready — recorded in the timeline'); onChanged(); }
+    catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not update'); } finally { setBusy(false); }
+  };
+  const summary = chk.fails ? `${chk.fails} fail${chk.warns ? ` · ${chk.warns} to check` : ''}` : chk.warns ? `${chk.warns} to check` : 'all clear';
+  return (
+    <View style={{ borderWidth: 1, borderColor: Colors.border, borderRadius: 12, padding: 10, gap: 6 }} testID="desk-checklist">
+      <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }} onPress={() => setOpen((v) => !v)} testID="desk-checklist-toggle">
+        <Ionicons name="list-circle-outline" size={18} color={Colors.textSecondary} />
+        <Text style={{ fontWeight: '800', fontSize: 13.5, color: Colors.textPrimary, flex: 1 }}>Pre-booking checklist</Text>
+        <Text style={{ fontSize: 12, fontWeight: '800', color: chk.fails ? '#B91C1C' : chk.warns ? '#B45309' : '#15803D' }} testID="desk-checklist-summary">{summary}</Text>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={Colors.textSecondary} />
+      </TouchableOpacity>
+      {chk.ready && <Text style={{ fontSize: 12, color: '#15803D', fontWeight: '700' }} testID="desk-ready-pill">✓ Ready to book · {chk.ready.by?.name} · {dateTime(chk.ready.at)}</Text>}
+      {open && (chk.items || []).map((it: any) => { const ic = ST_ICON[it.status] || ST_ICON.info; return (
+        <View key={it.key} style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-start' }} testID={`chk-${it.key}`}>
+          <Ionicons name={ic.name} size={15} color={ic.color} style={{ marginTop: 1 }} />
+          <Text style={{ flex: 1, fontSize: 12, color: Colors.textPrimary }}>{it.traveler ? <Text style={{ color: Colors.textSecondary }}>{it.traveler} · </Text> : null}<Text style={{ fontWeight: '700' }}>{it.label}</Text>{it.detail ? <Text style={{ color: Colors.textSecondary }}> — {it.detail}</Text> : null}</Text>
+        </View>); })}
+      {canEdit && <TouchableOpacity style={chk.ready ? st.btnGhost : [st.btn, { backgroundColor: '#15803D' }]} onPress={toggle} disabled={busy} testID="desk-ready-toggle"><Ionicons name={chk.ready ? 'close-outline' : 'checkmark-done-outline'} size={16} color={chk.ready ? TRAVEL_BLUE : '#fff'} /><Text style={chk.ready ? st.btnGhostTxt : st.btnTxt}>{chk.ready ? 'Clear ready flag' : 'Ready to book'}</Text></TouchableOpacity>}
+    </View>
+  );
+}
+
+function Passengers({ d, canEdit }: { d: any; canEdit: boolean }) {
+  const [pax, setPax] = useState<any>(null);
+  const [rfq, setRfq] = useState(false);
+  const [pick, setPick] = useState<string[]>([]);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<any[] | null>(null);
+  const load = async () => { if (pax) return pax; const r = (await api.get(`/travel/requests/${d.trip_id}/passenger-details`)).data; setPax(r); setText(r.rfq_text); setPick(r.vendors.filter((v: any) => v.email || v.phone).map((v: any) => v.name)); return r; };
+  const copy = async () => { try { const r = await load(); await Clipboard.setStringAsync(r.clipboard_text); notify('Copied', `Passenger details for ${r.travelers.length} traveler(s) — paste to the agency`); } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not copy'); } };
+  const openRfq = async () => { try { await load(); setResult(null); setRfq(true); } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not load'); } };
+  const send = async () => {
+    setBusy(true);
+    try { const r = (await api.post(`/travel/requests/${d.trip_id}/rfq`, { vendors: pick, text })).data; setResult(r.sent); notify('RFQ sent', `Sent to ${r.sent.length} vendor(s)`); }
+    catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not send the RFQ'); } finally { setBusy(false); }
+  };
+  const vendors = pax?.vendors || [];
+  return (
+    <View style={{ borderWidth: 1, borderColor: Colors.border, borderRadius: 12, padding: 10, gap: 8 }} testID="desk-passengers">
+      <Text style={{ fontWeight: '800', fontSize: 13.5, color: Colors.textPrimary }}>Passenger details</Text>
+      <Text style={st.hint}>Name as per passport · DOB · passport no. & expiry · nationality · FFN · meal / seat</Text>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <TouchableOpacity style={[st.btnGhost, { flex: 1 }]} onPress={copy} testID="pax-copy"><Ionicons name="copy-outline" size={16} color={TRAVEL_BLUE} /><Text style={st.btnGhostTxt}>Copy for the agency</Text></TouchableOpacity>
+        {canEdit && <TouchableOpacity style={[st.btn, { flex: 1 }]} onPress={() => (rfq ? setRfq(false) : openRfq())} testID="rfq-open"><Ionicons name="send-outline" size={16} color="#fff" /><Text style={st.btnTxt}>{rfq ? 'Hide request' : 'Send quote request'}</Text></TouchableOpacity>}
+      </View>
+      {rfq && pax && <View style={{ gap: 8 }} testID="rfq-form">
+        {vendors.length ? <>
+          <Text style={st.label}>Vendors (Travel settings → Vendors)</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {vendors.map((v: any) => { const ok = v.email || v.phone; const on = pick.includes(v.name); return (
+              <TouchableOpacity key={v.name} disabled={!ok} onPress={() => setPick((p) => (on ? p.filter((x) => x !== v.name) : [...p, v.name]))} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: on ? TRAVEL_BLUE : Colors.border, backgroundColor: on ? '#DBEAFE' : '#fff', opacity: ok ? 1 : 0.5 }} testID={`rfq-vendor-${v.name}`}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: on ? TRAVEL_BLUE : Colors.textPrimary }}>{v.name}{v.email ? ' ✉' : ''}{v.phone ? ' ☎' : ''}{!ok ? ' · no contact' : ''}</Text>
+              </TouchableOpacity>); })}
+          </View>
+        </> : <Text style={{ fontSize: 12, color: '#B45309' }}>No vendors with an e-mail / WhatsApp number in Travel settings yet.</Text>}
+        <TextInput style={[st.input, { minHeight: 140, textAlignVertical: 'top', fontSize: 12 }]} value={text} onChangeText={setText} multiline testID="rfq-text" />
+        {result && result.map((r) => <Text key={r.vendor} style={{ fontSize: 12, color: Colors.textPrimary }} testID="rfq-result"><Text style={{ fontWeight: '700' }}>{r.vendor}</Text>{r.email ? ` · e-mail ${r.email_status}` : ''}{r.phone ? ` · WhatsApp ${r.whatsapp_status}` : ''}</Text>)}
+        <TouchableOpacity style={st.btn} onPress={send} disabled={busy || !pick.length} testID="rfq-send"><Ionicons name="paper-plane-outline" size={16} color="#fff" /><Text style={st.btnTxt}>{busy ? 'Sending…' : `Send RFQ to ${pick.length} vendor(s)`}</Text></TouchableOpacity>
+      </View>}
+      {pax?.rfq_sent?.length > 0 && <Text style={st.hint} testID="rfq-history">RFQ sent {pax.rfq_sent.map((r: any) => `${dateTime(r.at)} to ${r.vendors.join(', ')}`).join(' · ')}</Text>}
+    </View>
+  );
+}
+
+export function DeskTools({ d, reload }: { d: any; reload: () => void }) {
+  const can = d.can || {};
+  const show = can.desk || can.upload_docs || can.nudge_log;
+  const { ctx, reload: reloadCtx } = useDeskContext(d.trip_id, !!show);
+  if (!show || !ctx) return null;
+  return (
+    <View style={[st.card, { borderLeftWidth: 4, borderLeftColor: TRAVEL_BLUE, gap: 10 }]} testID="desk-tools">
+      <Text style={st.section}>Desk tools</Text>
+      {ctx.links?.length > 0 && <View style={{ gap: 4 }} testID="desk-links">
+        <Text style={st.label}>Search · pre-filled with route, dates, {ctx.policy?.travelers} pax</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+          {ctx.links.map((l: any) => (
+            <TouchableOpacity key={l.key} onPress={() => openLink(l.url)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: Colors.border, backgroundColor: '#fff' }} testID={`desk-link-${l.key}`}>
+              <Ionicons name={l.kind === 'hotel' ? 'bed-outline' : l.kind === 'flight' ? 'airplane-outline' : 'open-outline'} size={13} color={TRAVEL_BLUE} /><Text style={{ fontSize: 12, fontWeight: '700', color: TRAVEL_BLUE }}>{l.name}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </View>}
+      <Checklist d={d} chk={ctx.checklist} canEdit={!!ctx.can_edit} onChanged={() => { reloadCtx(); reload(); }} />
+      {can.reveal_pii && <Passengers d={d} canEdit={!!ctx.can_edit} />}
+      <FareMemory fm={ctx.fare_memory} cur={d.currency} />
+    </View>
+  );
+}

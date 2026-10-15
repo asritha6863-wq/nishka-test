@@ -11,6 +11,7 @@ import { NudgePanel } from './parts/Nudges';
 import { ClaimsPanel } from './parts/Claims';
 import { TravelerCards } from './parts/Travelers';
 import { OptionsPanel } from './parts/Options';
+import { DeskToolsCard } from './parts/DeskTools';
 import { BookingPanel, Documents } from './parts/Booking';
 import { BillPanel } from './parts/Bill';
 import { CommentModal, Row, Who } from './parts/common';
@@ -117,6 +118,7 @@ export default function TravelRequestDetail() {
             <h3 className="section-title mb-2">Travelers · {active.length}</h3>
             <TravelerCards d={dd} reload={reload} />
           </div>
+          <DeskToolsCard d={dd} reload={reload} />
           <OptionsPanel d={dd} reload={reload} />
           <BookingPanel d={dd} reload={reload} />
           <Documents d={dd} reload={reload} />

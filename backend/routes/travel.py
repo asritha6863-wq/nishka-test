@@ -65,6 +65,7 @@ DEFAULT_SETTINGS = {
     "desk_contact": "", "vendors": [], "delegates": [], "notify_whatsapp": True, "notify_email": True,
     "desk_auto_assign": True,   # pt.369 — new desk trips go to the member with the lightest load
     "ocr_monthly_cap": 0,       # pt.371 — receipts the vision model may read per month (0 = no cap); alerts at 80 % and 100 %
+    "desk_links": [],           # pt.372 — extra quick-search links for the desk [{name, url (placeholders), kind flight|hotel|other}]
 }
 
 
@@ -453,6 +454,7 @@ class SettingsIn(BaseModel):
     digest_enabled: Optional[bool] = None
     desk_auto_assign: Optional[bool] = None
     ocr_monthly_cap: Optional[int] = None
+    desk_links: Optional[List[dict]] = None
     digest_recipient_ids: Optional[List[str]] = None
     digest_day: Optional[int] = None
     digest_hour_uae: Optional[int] = None
@@ -590,6 +592,13 @@ async def write_settings(body: SettingsIn, request: Request):
         v = getattr(body, k)
         if v is not None:
             upd[k] = bool(v)
+    if body.desk_links is not None:
+        links = []
+        for l in body.desk_links:
+            name, url = str(l.get("name") or "").strip()[:60], str(l.get("url") or "").strip()[:500]
+            if name and url.startswith("http"):
+                links.append({"name": name, "url": url, "kind": l.get("kind") if l.get("kind") in ("flight", "hotel", "other") else "other"})
+        upd["desk_links"] = links[:20]
     if body.ocr_monthly_cap is not None:
         if not 0 <= int(body.ocr_monthly_cap) <= 100000:
             raise HTTPException(status_code=400, detail="Monthly OCR cap must be between 0 (no cap) and 100,000 receipts")

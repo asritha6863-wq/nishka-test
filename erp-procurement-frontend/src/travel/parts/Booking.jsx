@@ -7,6 +7,7 @@ import { fmtDateTime } from '../../format';
 import { Money, Cur } from '../../components/Money';
 import { openTravelFile } from '../shared';
 import { Row } from './common';
+import { TicketReader, TicketPaste } from './DeskAssist';
 
 const KINDS = { attachment: 'Attachment (invitation, agenda…)', eticket: 'E-ticket (one traveler)', voucher: 'Hotel voucher (shared)', vendor_invoice: 'Vendor invoice', other: 'Other' };
 
@@ -24,6 +25,26 @@ export function BookModal({ open, onClose, d, onSaved }) {
   const [other, setOther] = useState({ cost: '', note: '' });
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [readDoc, setReadDoc] = useState(null);
+  const [flags, setFlags] = useState({});
+  const onTicket = (r, file) => {
+    if (r.kind === 'voucher' || (r.hotel?.confirmation_no && !r.pnr)) {
+      if (d.hotel?.required && d.hotel?.status !== 'booked') { setDoH(true); setH((x) => ({ confirmation_no: r.hotel?.confirmation_no || x.confirmation_no, name: r.hotel?.name || x.name, cost: !r.currency_differs && r.hotel?.cost != null ? r.hotel.cost : x.cost })); }
+      setReadDoc({ file, kind: 'voucher' });
+      return;
+    }
+    if (d.flight?.required && d.flight?.status !== 'booked') {
+      setDoF(true);
+      setF((x) => ({ pnr: r.pnr || x.pnr, airline: r.airline || x.airline, cost: !r.currency_differs && r.flight_cost != null ? r.flight_cost : x.cost }));
+      const byId = Object.fromEntries((r.matches || []).map((m) => [m.employee_id, m]));
+      setTk((rows) => rows.map((t) => { const m = byId[t.employee_id]; return m && m.ticket_no ? { ...t, ticket_no: m.ticket_no, cost: !r.currency_differs && m.cost != null ? m.cost : t.cost } : t; }));
+      setFlags(Object.fromEntries((r.matches || []).filter((m) => m.match !== 'exact').map((m) => [m.employee_id, m.warning])));
+    }
+    if (r.hotel?.confirmation_no && d.hotel?.required && d.hotel?.status !== 'booked') { setDoH(true); setH((x) => ({ confirmation_no: r.hotel.confirmation_no, name: r.hotel.name || x.name, cost: !r.currency_differs && r.hotel.cost != null ? r.hotel.cost : x.cost })); }
+    const one = (r.matches || []).filter((m) => m.ticket_no);
+    setReadDoc({ file, kind: 'eticket', traveler: one.length === 1 ? one[0].employee_id : null });
+  };
+  const applyPaste = (rows) => setTk((cur) => cur.map((t) => { const r = rows.find((x) => x.employee_id === t.employee_id); return r ? { ...t, ticket_no: r.ticket, cost: r.cost != null ? r.cost : t.cost } : t; }));
   const save = async () => {
     setBusy(true);
     try {
@@ -31,12 +52,16 @@ export function BookModal({ open, onClose, d, onSaved }) {
       if (doF) body.flight = { pnr: f.pnr, airline: f.airline, cost: f.cost === '' ? null : Number(f.cost), tickets: tk.map((t) => ({ employee_id: t.employee_id, ticket_no: t.ticket_no, cost: t.cost === '' ? 0 : Number(t.cost) })) };
       if (doH) body.hotel = { confirmation_no: h.confirmation_no, name: h.name, cost: h.cost === '' ? null : Number(h.cost) };
       const r = await post(`/api/travel/requests/${d.trip_id}/book`, body);
+      if (readDoc?.file && (readDoc.kind === 'voucher' || readDoc.traveler)) {
+        try { await uploadForm(`/api/travel/requests/${d.trip_id}/files?kind=${readDoc.kind}${readDoc.traveler ? `&traveler=${readDoc.traveler}` : ''}`, {}, readDoc.file); } catch { toast('Booking saved, but the document could not be attached — upload it under Documents', 'error'); }
+      }
       toast(r.status === 'booked' ? 'Booked — travelers notified' : 'Booking recorded', 'success'); onSaved(); onClose();
     } catch (e) { toast(e.detail || 'Could not record the booking', 'error'); } finally { setBusy(false); }
   };
   return (
     <Modal open={open} onClose={onClose} title={`Record booking · ${d.number}`} width="max-w-3xl" testId="book-modal">
       <div className="space-y-4">
+        {(d.flight?.status !== 'booked' || d.hotel?.status !== 'booked') && <TicketReader d={d} onParsed={onTicket} />}
         {d.flight?.required && (
           <div className="rounded-xl border border-ink/10 p-3">
             <label className="flex items-center gap-2 font-bold text-[13px]"><input type="checkbox" checked={doF} onChange={(e) => setDoF(e.target.checked)} disabled={d.flight?.status === 'booked'} data-testid="book-flight-toggle" /> Flight {d.flight?.status === 'booked' ? '(already booked)' : ''}</label>
@@ -47,9 +72,10 @@ export function BookModal({ open, onClose, d, onSaved }) {
                 <Field label={<>Flight cost (<Cur cur={d.currency} />)</>}><Input type="number" step="0.01" value={f.cost} onChange={(e) => setF({ ...f, cost: e.target.value })} data-testid="book-flight-cost" /></Field>
               </div>
               <div className="label mt-2">Ticket per traveler</div>
+              {tk.length > 1 && <div className="mb-2"><TicketPaste travelers={active} onApply={applyPaste} /></div>}
               {tk.map((t, i) => (
                 <div key={t.employee_id} className="grid sm:grid-cols-3 gap-2 items-center mb-1">
-                  <div className="text-[13px] font-semibold">{t.name}</div>
+                  <div className="text-[13px] font-semibold">{t.name}{flags[t.employee_id] && <div className="text-[11px] text-rust font-normal" data-testid={`book-name-flag-${t.employee_id}`}>{flags[t.employee_id]}</div>}</div>
                   <Input placeholder="Ticket number" value={t.ticket_no} onChange={(e) => setTk((r) => r.map((x, j) => (j === i ? { ...x, ticket_no: e.target.value } : x)))} data-testid={`book-ticket-${t.employee_id}`} />
                   <Input type="number" step="0.01" placeholder="Cost" value={t.cost} onChange={(e) => setTk((r) => r.map((x, j) => (j === i ? { ...x, cost: e.target.value } : x)))} data-testid={`book-ticket-cost-${t.employee_id}`} />
                 </div>

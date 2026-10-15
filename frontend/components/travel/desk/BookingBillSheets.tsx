@@ -5,7 +5,8 @@ import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../../constants/Colors';
 import { api } from '../../../services/api';
 import { DateInput } from '../../DateInput';
-import { st, notify, Field, Row, Chips, Amt, CurName, CurText, TRAVEL_BLUE } from '../shared';
+import { st, notify, Field, Row, Chips, Amt, CurName, CurText, TRAVEL_BLUE, postFile } from '../shared';
+import { TicketReader } from './DeskAssist';
 
 const num = (v: any) => (v === '' || v == null ? 0 : Number(v) || 0);
 const Num = ({ v, set, testID, ph }: { v: any; set: (x: string) => void; testID: string; ph?: string }) => (
@@ -35,23 +36,44 @@ export function BookingSheet({ d, visible, onClose, onDone }: { d: any; visible:
     tickets: Object.fromEntries(lines.map((t: any) => [t.employee_id, t.ticket?.ticket_no || ''])) });
   const set = (k: string) => (v: any) => setF((x: any) => ({ ...x, [k]: v }));
   const [busy, setBusy] = useState(false);
+  const [readDoc, setReadDoc] = useState<{ file: { uri: string; name: string; type: string }; kind: 'eticket' | 'voucher'; traveler?: string | null } | null>(null);
+  const [flags, setFlags] = useState<Record<string, string>>({});
+  const onTicket = (r: any, file: { uri: string; name: string; type: string }) => {
+    const hotelOnly = r.kind === 'voucher' || (r.hotel?.confirmation_no && !r.pnr);
+    if (!hotelOnly && d.flight?.required) {
+      const byId: Record<string, any> = Object.fromEntries((r.matches || []).map((m: any) => [m.employee_id, m]));
+      setF((x: any) => ({ ...x, pnr: r.pnr || x.pnr, airline: r.airline || x.airline, fcost: !r.currency_differs && r.flight_cost != null ? r.flight_cost : x.fcost,
+        tickets: Object.fromEntries(lines.map((t: any) => [t.employee_id, byId[t.employee_id]?.ticket_no || x.tickets[t.employee_id] || ''])) }));
+      setFlags(Object.fromEntries((r.matches || []).filter((m: any) => m.match !== 'exact').map((m: any) => [m.employee_id, m.warning])));
+    }
+    if (r.hotel?.confirmation_no && d.hotel?.required) setF((x: any) => ({ ...x, conf: r.hotel.confirmation_no, hname: r.hotel.name || x.hname, hcost: !r.currency_differs && r.hotel.cost != null ? r.hotel.cost : x.hcost }));
+    const one = (r.matches || []).filter((m: any) => m.ticket_no);
+    setReadDoc(hotelOnly ? { file, kind: 'voucher' } : { file, kind: 'eticket', traveler: one.length === 1 ? one[0].employee_id : null });
+  };
   const total = num(f.fcost) + num(f.hcost) + num(f.other);
   const save = async () => {
     const body: any = { other_cost: f.other === '' ? null : num(f.other), other_note: f.onote, note: f.note };
     if (d.flight?.required) body.flight = { pnr: f.pnr, airline: f.airline, cost: f.fcost === '' ? null : num(f.fcost), tickets: lines.map((t: any) => ({ employee_id: t.employee_id, ticket_no: f.tickets[t.employee_id] || '' })) };
     if (d.hotel?.required) body.hotel = { confirmation_no: f.conf, name: f.hname, cost: f.hcost === '' ? null : num(f.hcost) };
     setBusy(true);
-    try { await api.post(`/travel/requests/${d.trip_id}/book`, body); notify('Booked', 'Booking recorded — now upload the e-tickets / voucher'); onDone(); onClose(); }
+    try {
+      await api.post(`/travel/requests/${d.trip_id}/book`, body);
+      let attached = false;
+      if (readDoc && (readDoc.kind === 'voucher' || readDoc.traveler)) {
+        try { await postFile(`/travel/requests/${d.trip_id}/files?kind=${readDoc.kind}${readDoc.traveler ? `&traveler=${readDoc.traveler}` : ''}`, readDoc.file.uri, readDoc.file.name, readDoc.file.type); attached = true; } catch { attached = false; }
+      }
+      notify('Booked', attached ? 'Booking recorded and the document attached' : 'Booking recorded — now upload the e-tickets / voucher'); onDone(); onClose(); }
     catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not record the booking'); } finally { setBusy(false); }
   };
   return (
     <Sheet visible={visible} title={`Record booking · ${d.number}`} onClose={onClose} testID="book-sheet">
       <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
+        <TicketReader d={d} onParsed={onTicket} />
         {d.flight?.required && <>
           <Text style={st.section}>Flight</Text>
           <Row style={{ gap: 8 }}><Field label="PNR" required><Txt v={f.pnr} set={set('pnr')} testID="book-pnr" ph="ABC123" /></Field><Field label="Airline"><Txt v={f.airline} set={set('airline')} testID="book-airline" /></Field></Row>
           <Field label="Flight cost (total)"><Num v={f.fcost} set={set('fcost')} testID="book-fcost" /></Field>
-          {lines.map((t: any) => <Field key={t.employee_id} label={`Ticket no · ${t.name}`}><Txt v={f.tickets[t.employee_id]} set={(v) => setF((x: any) => ({ ...x, tickets: { ...x.tickets, [t.employee_id]: v } }))} testID={`book-ticket-${t.employee_id}`} ph="176-1234567890" /></Field>)}
+          {lines.map((t: any) => <Field key={t.employee_id} label={`Ticket no · ${t.name}`} hint={flags[t.employee_id] ? <Text style={{ color: '#B91C1C', fontWeight: '700' }} testID={`book-name-flag-${t.employee_id}`}>{flags[t.employee_id]}</Text> : undefined}><Txt v={f.tickets[t.employee_id]} set={(v) => setF((x: any) => ({ ...x, tickets: { ...x.tickets, [t.employee_id]: v } }))} testID={`book-ticket-${t.employee_id}`} ph="176-1234567890" /></Field>)}
         </>}
         {d.hotel?.required && <>
           <Text style={st.section}>Hotel</Text>

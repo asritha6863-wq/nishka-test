@@ -1,8 +1,9 @@
 /* pt.353 — flight & hotel options: desk enters up to 3 (or a single quote); requester compares and selects; desk can pick the cheapest on their behalf */
 import React, { useState } from 'react';
 import { Plane, Hotel, Plus, Trash2, Star, CheckCircle2 } from 'lucide-react';
-import { post, put } from '../../api';
-import { Modal, Field, Input, Select, Textarea, Notice, useToast } from '../../ui';
+import { get, post, put } from '../../api';
+import { Modal, Field, Input, Select, Textarea, Notice, useAsync, useToast } from '../../ui';
+import { QuoteReader, PolicyStrip, FareMemoryPicker, optionFlags, Flags } from './DeskAssist';
 import { fmtDate, fmtDateTime } from '../../format';
 import { Money } from '../../components/Money';
 import { CABIN } from '../shared';
@@ -22,6 +23,16 @@ export function OptionsEditorModal({ open, onClose, d, onSaved }) {
   const upd = (set) => (i, k, v) => set((rows) => rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
   const uf = upd(setFl); const uh = upd(setHo);
   const n = d.travelers.filter((t) => t.status !== 'removed').length;
+  const { data: ctx } = useAsync(() => (open ? get(`/api/travel/requests/${d.trip_id}/desk-context`).catch(() => null) : Promise.resolve(null)), [d.trip_id, open]);
+  const pol = ctx?.policy;
+  const merge = (rows, incoming, blank) => {
+    const out = rows.filter((r) => Object.entries(r).some(([k, v]) => !['cabin_class', 'recommended'].includes(k) && v !== '' && v != null && v !== false));
+    for (const o of incoming) { if (out.length >= max) break; out.push({ ...blank(), ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v == null ? '' : v])) }); }
+    return out;
+  };
+  const onParsed = (r) => { if (r.flight?.length) setFl((rows) => merge(rows, r.flight, blankFlight)); if (r.hotel?.length) setHo((rows) => merge(rows, r.hotel, blankHotel)); if (r.flight?.length || r.hotel?.length) setMode((m) => (r.flight.length > 1 || r.hotel.length > 1 ? 'three' : m)); };
+  const reuseFlight = (f) => setFl((rows) => merge(rows, [{ airline: f.airline, flight_numbers: f.flight_numbers, cabin_class: f.cabin_class, fare_per_person: f.currency === d.currency ? f.fare_per_person : '', baggage: f.baggage, rules: f.rules, note: `as booked on ${f.number}` }], blankFlight));
+  const reuseHotel = (h) => setHo((rows) => merge(rows, [{ name: h.name, address: h.address, distance: h.distance, room_type: h.room_type, rate_per_night: h.currency === d.currency ? h.rate_per_night : '', nights: d.hotel?.nights || h.nights, note: `as booked on ${h.number}` }], blankHotel));
   const save = async () => {
     setBusy(true);
     try {
@@ -37,6 +48,9 @@ export function OptionsEditorModal({ open, onClose, d, onSaved }) {
         <Field label="Mode"><Select value={mode} onChange={(e) => setMode(e.target.value)} data-testid="opt-mode"><option value="three">3-option · requester compares</option><option value="single">Single quote · requester confirms</option></Select></Field>
         <div className="text-[12.5px] text-ink/55 mt-4">{n} traveler(s) · {d.currency} · flight total = fare × {n} + taxes · hotel total = rate × nights × rooms + taxes (or type the total)</div>
       </div>
+      <QuoteReader d={d} onParsed={onParsed} />
+      <PolicyStrip pol={pol} travelers={n} />
+      <FareMemoryPicker fm={ctx?.fare_memory} cur={d.currency} onReuseFlight={reuseFlight} onReuseHotel={reuseHotel} />
       <div className="section-title mb-2 flex items-center gap-2"><Plane size={13} /> Flight options {fl.length}/{max}</div>
       <div className="space-y-3 mb-5">
         {fl.slice(0, max).map((o, i) => (
@@ -55,6 +69,7 @@ export function OptionsEditorModal({ open, onClose, d, onSaved }) {
             {d.trip_type === 'multi_city' && <div className="sm:col-span-4"><Field label="Itinerary per leg"><textarea className="input min-h-[64px]" value={o.itinerary || ''} onChange={(e) => uf(i, 'itinerary', e.target.value)} placeholder={"DXB → BOM EK500 20/11 08:15\nBOM → HYD 6E201 23/11 …"} data-testid={`opt-flight-${i}-itinerary`} /></Field></div>}
             <Field label="Quote valid until"><Input type="date" value={o.valid_until || ''} onChange={(e) => uf(i, 'valid_until', e.target.value)} data-testid={`opt-flight-${i}-valid`} /></Field>
             <Field label="Recommended"><label className="flex items-center gap-2 text-[13px] mt-2"><input type="checkbox" checked={!!o.recommended} onChange={(e) => uf(i, 'recommended', e.target.checked)} /> mark as recommended</label></Field>
+            <Flags flags={optionFlags('flight', o, pol, n)} testId={`opt-flight-${i}-flags`} />
             <div className="sm:col-span-4 flex justify-end"><button className="btn-ghost btn-sm text-rust" onClick={() => setFl((r) => r.filter((_, j) => j !== i))} data-testid={`opt-flight-${i}-remove`}><Trash2 size={13} /> remove</button></div>
           </div>
         ))}
@@ -76,6 +91,7 @@ export function OptionsEditorModal({ open, onClose, d, onSaved }) {
             <Field label="Quote valid until"><Input type="date" value={o.valid_until || ''} onChange={(e) => uh(i, 'valid_until', e.target.value)} /></Field>
             <Field label="Note"><Input value={o.note || ''} onChange={(e) => uh(i, 'note', e.target.value)} /></Field>
             <Field label="Recommended"><label className="flex items-center gap-2 text-[13px] mt-2"><input type="checkbox" checked={!!o.recommended} onChange={(e) => uh(i, 'recommended', e.target.checked)} /> mark as recommended</label></Field>
+            <Flags flags={optionFlags('hotel', o, pol, n)} testId={`opt-hotel-${i}-flags`} />
             <div className="sm:col-span-4 flex justify-end"><button className="btn-ghost btn-sm text-rust" onClick={() => setHo((r) => r.filter((_, j) => j !== i))}><Trash2 size={13} /> remove</button></div>
           </div>
         ))}

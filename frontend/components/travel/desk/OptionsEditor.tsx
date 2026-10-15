@@ -6,6 +6,7 @@ import Colors from '../../../constants/Colors';
 import { api } from '../../../services/api';
 import { DateInput } from '../../DateInput';
 import { st, notify, Field, Row, Chips, Toggle, Amt, CABIN, TRAVEL_BLUE } from '../shared';
+import { useDeskContext, QuoteReader, PolicyStrip, FareMemory, optionFlags, Flags } from './DeskAssist';
 
 const CABINS = Object.entries(CABIN).map(([key, label]) => ({ key, label }));
 const newFlight = () => ({ airline: '', flight_numbers: '', itinerary: '', depart_at: '', arrive_at: '', return_depart_at: '', return_arrive_at: '', cabin_class: 'economy', fare_per_person: '', taxes: '', baggage: '', rules: '', valid_until: '', note: '', recommended: false });
@@ -19,7 +20,7 @@ const Txt = ({ v, set, testID, ph, multi }: { v: any; set: (x: string) => void; 
   <TextInput style={[st.input, multi && { minHeight: 56, textAlignVertical: 'top' }]} value={String(v ?? '')} onChangeText={set} placeholder={ph} placeholderTextColor={Colors.textDisabled} multiline={!!multi} testID={testID} />
 );
 
-function FlightCard({ o, i, n, cur, travelers, onChange, onRemove }: { o: any; i: number; n: number; cur: string; travelers: number; onChange: (o: any) => void; onRemove: () => void }) {
+function FlightCard({ o, i, n, cur, travelers, pol, onChange, onRemove }: { o: any; i: number; n: number; cur: string; travelers: number; pol?: any; onChange: (o: any) => void; onRemove: () => void }) {
   const set = (k: string) => (v: any) => onChange({ ...o, [k]: v });
   const total = num(o.fare_per_person) * travelers + num(o.taxes);
   return (
@@ -35,11 +36,12 @@ function FlightCard({ o, i, n, cur, travelers, onChange, onRemove }: { o: any; i
       <Field label="Fare rules / note"><Txt v={o.rules} set={set('rules')} testID={`fe-${i}-rules`} ph="Non-refundable · date change fee…" /></Field>
       <Field label="Itinerary per leg (multi-city)"><Txt v={o.itinerary} set={set('itinerary')} testID={`fe-${i}-itinerary`} ph={"DXB → BOM EK500 20/11 08:15\nBOM → HYD 6E201 23/11 …"} multi /></Field>
       <Toggle label="Recommended by the desk" value={!!o.recommended} onChange={set('recommended')} testID={`fe-${i}-recommended`} />
+      <Flags flags={optionFlags('flight', o, pol, travelers)} testID={`fe-${i}-flags`} />
     </View>
   );
 }
 
-function HotelCard({ o, i, n, cur, nights, onChange, onRemove }: { o: any; i: number; n: number; cur: string; nights: number; onChange: (o: any) => void; onRemove: () => void }) {
+function HotelCard({ o, i, n, cur, nights, pol, onChange, onRemove }: { o: any; i: number; n: number; cur: string; nights: number; pol?: any; onChange: (o: any) => void; onRemove: () => void }) {
   const set = (k: string) => (v: any) => onChange({ ...o, [k]: v });
   const total = num(o.rate_per_night) * (num(o.nights) || nights || 1) * (num(o.rooms) || 1) + num(o.taxes);
   return (
@@ -52,6 +54,7 @@ function HotelCard({ o, i, n, cur, nights, onChange, onRemove }: { o: any; i: nu
       <Row style={{ gap: 8, alignItems: 'flex-end' }}><Field label="Quote valid until"><DateInput value={o.valid_until} onChangeISO={set('valid_until')} style={st.input} testID={`he-${i}-valid`} /></Field><View style={{ flex: 1, alignItems: 'flex-end', paddingBottom: 10 }}><Text style={st.hint}>total</Text><Amt v={total} cur={cur} size={15} testID={`he-${i}-total`} /></View></Row>
       <Field label="Note"><Txt v={o.note} set={set('note')} testID={`he-${i}-note`} /></Field>
       <Toggle label="Recommended by the desk" value={!!o.recommended} onChange={set('recommended')} testID={`he-${i}-recommended`} />
+      <Flags flags={optionFlags('hotel', o, pol, 1)} testID={`he-${i}-flags`} />
     </View>
   );
 }
@@ -67,6 +70,17 @@ export function OptionsEditor({ d, visible, onClose, onDone }: { d: any; visible
   const travelers = (d.travelers || []).filter((t: any) => t.status !== 'removed').length || 1;
   const upd = (set: any) => (i: number) => (o: any) => set((xs: any[]) => xs.map((x, j) => (j === i ? o : x)));
   const del = (set: any) => (i: number) => () => set((xs: any[]) => xs.filter((_, j) => j !== i));
+  const { ctx } = useDeskContext(d.trip_id, visible);
+  const pol = ctx?.policy;
+  const filled = (r: any) => Object.entries(r).some(([k, v]) => !['cabin_class', 'recommended'].includes(k) && v !== '' && v != null && v !== false);
+  const merge = (rows: any[], incoming: any[], blank: () => any) => {
+    const out = rows.filter(filled);
+    for (const o of incoming) { if (out.length >= max) break; out.push({ ...blank(), ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v == null ? '' : v])) }); }
+    return out.length ? out : [blank()];
+  };
+  const onParsed = (r: any) => { if (r.flight?.length) setFl((rows) => merge(rows, r.flight, newFlight)); if (r.hotel?.length) setHo((rows) => merge(rows, r.hotel, newHotel)); };
+  const reuseFlight = (f: any) => setFl((rows) => merge(rows, [{ airline: f.airline, flight_numbers: f.flight_numbers, cabin_class: f.cabin_class, fare_per_person: f.currency === d.currency ? f.fare_per_person : '', baggage: f.baggage, rules: f.rules, note: `as booked on ${f.number}` }], newFlight));
+  const reuseHotel = (h: any) => setHo((rows) => merge(rows, [{ name: h.name, address: h.address, distance: h.distance, room_type: h.room_type, rate_per_night: h.currency === d.currency ? h.rate_per_night : '', nights: d.hotel?.nights || h.nights, note: `as booked on ${h.number}` }], newHotel));
   const send = async () => {
     const flight = fl.filter((o) => o.airline.trim()).map((o) => ({ ...o, fare_per_person: num(o.fare_per_person), taxes: num(o.taxes), valid_until: o.valid_until || null }));
     const hotel = ho.filter((o) => o.name.trim()).map((o) => ({ ...o, rate_per_night: num(o.rate_per_night), taxes: num(o.taxes), nights: num(o.nights) || null, rooms: num(o.rooms) || null, valid_until: o.valid_until || null }));
@@ -83,14 +97,17 @@ export function OptionsEditor({ d, visible, onClose, onDone }: { d: any; visible
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}><Text style={{ fontSize: 16, fontWeight: '800', color: Colors.textPrimary, flex: 1 }}>{d.options?.sent_at ? 'Resend options' : 'Enter options'} · {d.number}</Text><TouchableOpacity onPress={onClose} testID="options-editor-close"><Ionicons name="close" size={22} color={Colors.textPrimary} /></TouchableOpacity></View>
           <Text style={st.hint}>{d.option_mode === 'single' ? 'Single quote mode — one option per part.' : `Up to ${max} options per part.`} Amounts in the trip currency.</Text>
           <ScrollView style={{ marginTop: 8 }} contentContainerStyle={{ gap: 10, paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
+            <QuoteReader d={d} onParsed={onParsed} />
+            <PolicyStrip pol={pol} travelers={travelers} />
+            <FareMemory fm={ctx?.fare_memory} cur={d.currency} onReuseFlight={d.flight?.required ? reuseFlight : undefined} onReuseHotel={d.hotel?.required ? reuseHotel : undefined} />
             {d.flight?.required && <>
               <Text style={st.section}>Flight</Text>
-              {fl.map((o, i) => <FlightCard key={i} o={o} i={i} n={fl.length} cur={d.currency} travelers={travelers} onChange={upd(setFl)(i)} onRemove={del(setFl)(i)} />)}
+              {fl.map((o, i) => <FlightCard key={i} o={o} i={i} n={fl.length} cur={d.currency} travelers={travelers} pol={pol} onChange={upd(setFl)(i)} onRemove={del(setFl)(i)} />)}
               {fl.length < max && <TouchableOpacity style={st.btnGhost} onPress={() => setFl((x) => [...x, newFlight()])} testID="fe-add"><Ionicons name="add" size={16} color={TRAVEL_BLUE} /><Text style={st.btnGhostTxt}>Add flight option</Text></TouchableOpacity>}
             </>}
             {d.hotel?.required && <>
               <Text style={st.section}>Hotel</Text>
-              {ho.map((o, i) => <HotelCard key={i} o={o} i={i} n={ho.length} cur={d.currency} nights={d.hotel?.nights || 0} onChange={upd(setHo)(i)} onRemove={del(setHo)(i)} />)}
+              {ho.map((o, i) => <HotelCard key={i} o={o} i={i} n={ho.length} cur={d.currency} nights={d.hotel?.nights || 0} pol={pol} onChange={upd(setHo)(i)} onRemove={del(setHo)(i)} />)}
               {ho.length < max && <TouchableOpacity style={st.btnGhost} onPress={() => setHo((x) => [...x, newHotel()])} testID="he-add"><Ionicons name="add" size={16} color={TRAVEL_BLUE} /><Text style={st.btnGhostTxt}>Add hotel option</Text></TouchableOpacity>}
             </>}
             <Field label="Message to the requester"><Txt v={msg} set={setMsg} testID="options-editor-message" multi ph="Option 1 is the recommended one — fares valid 3 days." /></Field>
