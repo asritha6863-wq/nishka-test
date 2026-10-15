@@ -7,6 +7,7 @@ import { api } from '../../../services/api';
 import { DateInput } from '../../DateInput';
 import { st, notify, Field, Row, Chips, Toggle, Amt, CABIN, TRAVEL_BLUE } from '../shared';
 import { useDeskContext, QuoteReader, PolicyStrip, FareMemory, QuoteInbox, optionFlags, Flags } from './DeskAssist';
+import { QuoteCompareSheet } from './QuoteCompare';
 
 const CABINS = Object.entries(CABIN).map(([key, label]) => ({ key, label }));
 const newFlight = () => ({ airline: '', flight_numbers: '', itinerary: '', depart_at: '', arrive_at: '', return_depart_at: '', return_arrive_at: '', cabin_class: 'economy', fare_per_person: '', taxes: '', baggage: '', rules: '', valid_until: '', note: '', recommended: false });
@@ -73,6 +74,10 @@ export function OptionsEditor({ d, visible, onClose, onDone }: { d: any; visible
   const del = (set: any) => (i: number) => () => set((xs: any[]) => xs.filter((_, j) => j !== i));
   const { ctx, reload: reloadCtx } = useDeskContext(d.trip_id, visible);
   const pol = ctx?.policy;
+  const [cmp, setCmp] = useState(false);
+  const canCompare = (ctx?.quote_inbox?.total || 0) > 0 || (ctx?.fare_memory?.typical?.flights || 0) > 0 || (ctx?.fare_memory?.typical?.hotels || 0) > 0;
+  const useCmpFlight = (r: any) => { const o = r.source.kind === 'memory' ? { airline: r.o.airline, flight_numbers: r.o.flight_numbers, cabin_class: r.o.cabin_class, fare_per_person: r.same ? r.o.fare_per_person : '', baggage: r.o.baggage, rules: r.o.rules, note: `as booked on ${r.o.number}` } : { ...r.o, fare_per_person: r.same ? r.o.fare_per_person : '', taxes: r.same ? r.o.taxes : '', total: r.same ? r.o.total : '' }; setFl((rows) => merge(rows, [o], newFlight)); setCmp(false); };
+  const useCmpHotel = (r: any) => { const o = r.source.kind === 'memory' ? { name: r.o.name, address: r.o.address, distance: r.o.distance, room_type: r.o.room_type, rate_per_night: r.same ? r.o.rate_per_night : '', nights: d.hotel?.nights || r.o.nights, note: `as booked on ${r.o.number}` } : { ...r.o, rate_per_night: r.same ? r.o.rate_per_night : '', taxes: r.same ? r.o.taxes : '', total: r.same ? r.o.total : '' }; setHo((rows) => merge(rows, [o], newHotel)); setCmp(false); };
   const filled = (r: any) => Object.entries(r).some(([k, v]) => !['cabin_class', 'recommended'].includes(k) && v !== '' && v != null && v !== false);
   const merge = (rows: any[], incoming: any[], blank: () => any) => {
     const out = rows.filter(filled);
@@ -98,6 +103,8 @@ export function OptionsEditor({ d, visible, onClose, onDone }: { d: any; visible
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}><Text style={{ fontSize: 16, fontWeight: '800', color: Colors.textPrimary, flex: 1 }}>{d.options?.sent_at ? 'Resend options' : 'Enter options'} · {d.number}</Text><TouchableOpacity onPress={onClose} testID="options-editor-close"><Ionicons name="close" size={22} color={Colors.textPrimary} /></TouchableOpacity></View>
           <Text style={st.hint}>{d.option_mode === 'single' ? 'Single quote mode — one option per part.' : `Up to ${max} options per part.`} Amounts in the trip currency.</Text>
           <ScrollView style={{ marginTop: 8 }} contentContainerStyle={{ gap: 10, paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
+            {canCompare && <TouchableOpacity style={st.btnGhost} onPress={() => setCmp(true)} testID="compare-open"><Ionicons name="scale-outline" size={16} color={TRAVEL_BLUE} /><Text style={st.btnGhostTxt}>Compare quotes side by side</Text></TouchableOpacity>}
+            {cmp && <QuoteCompareSheet d={d} ctx={ctx} current={{ flight: fl, hotel: ho }} visible={cmp} onClose={() => setCmp(false)} onUseFlight={useCmpFlight} onUseHotel={useCmpHotel} />}
             <QuoteInbox d={d} inbox={ctx?.quote_inbox} onUse={onParsed} onChanged={reloadCtx} />
             <QuoteReader d={d} onParsed={onParsed} />
             <PolicyStrip pol={pol} travelers={travelers} />

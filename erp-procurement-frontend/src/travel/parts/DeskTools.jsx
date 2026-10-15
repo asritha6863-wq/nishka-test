@@ -1,12 +1,13 @@
 /* pt.372 — "Desk tools" card on a travel request (desk / Ops Head / Accounts / admins):
    quick search links · pre-booking checklist with "Ready to book" · passenger details to clipboard · RFQ to preferred vendors · fare memory */
 import React, { useState } from 'react';
-import { ExternalLink, ClipboardCopy, Send, CheckCircle2, AlertTriangle, XCircle, Info, ListChecks, Plane, Hotel, Link2, Inbox } from 'lucide-react';
+import { ExternalLink, ClipboardCopy, Send, CheckCircle2, AlertTriangle, XCircle, Info, ListChecks, Plane, Hotel, Link2, Inbox, Scale } from 'lucide-react';
 import { get, post } from '../../api';
 import { Modal, Field, Notice, useAsync, useToast } from '../../ui';
 import { fmtDate, fmtDateTime } from '../../format';
 import { Money } from '../../components/Money';
 import { FareMemoryPicker } from './DeskAssist';
+import { QuoteCompareModal } from './QuoteCompare';
 
 const ST = { ok: { Icon: CheckCircle2, cls: 'text-moss' }, warn: { Icon: AlertTriangle, cls: 'text-amber' }, fail: { Icon: XCircle, cls: 'text-rust' }, info: { Icon: Info, cls: 'text-ink/40' } };
 
@@ -98,8 +99,10 @@ function Passengers({ d, ctx }) {
 export function DeskToolsCard({ d, reload }) {
   const show = d.can?.desk || d.can?.upload_docs || d.can?.nudge_log;
   const { data: ctx, loading, reload: reloadCtx } = useAsync(() => (show ? get(`/api/travel/requests/${d.trip_id}/desk-context`) : Promise.resolve(null)), [d.trip_id, d.updated_at]);
+  const [cmp, setCmp] = useState(false);
   if (!show || (loading && !ctx)) return null;
   if (!ctx) return null;
+  const canCompare = (ctx.quote_inbox?.total || 0) > 0 || (d.options?.flight?.length || 0) + (d.options?.hotel?.length || 0) > 0;
   const flightLinks = ctx.links.filter((l) => l.kind === 'flight');
   const hotelLinks = ctx.links.filter((l) => l.kind === 'hotel');
   const otherLinks = ctx.links.filter((l) => l.kind === 'other');
@@ -119,6 +122,8 @@ export function DeskToolsCard({ d, reload }) {
           </div>
         )}
         {ctx.quote_inbox?.new > 0 && <div className="flex flex-wrap items-center gap-2 rounded-xl bg-moss-soft/40 px-3 py-2 text-[12.5px]" data-testid="desk-quote-inbox"><Inbox size={14} className="text-moss" /><b>{ctx.quote_inbox.new} quote{ctx.quote_inbox.new > 1 ? 's' : ''} received by e-mail</b><span className="text-ink/55">— open the Options editor → "Quotes received" → Use these options</span></div>}
+        {canCompare && <div className="flex flex-wrap items-center gap-2 text-[12.5px]"><Scale size={14} className="text-ink/60" /><b>Compare quotes</b><span className="text-ink/50 flex-1">agency replies · current options · what we paid last time, side by side</span><button className="btn-ghost btn-sm" onClick={() => setCmp(true)} data-testid="desk-compare-open">Open comparison</button>
+          <QuoteCompareModal open={cmp} onClose={() => setCmp(false)} d={d} ctx={ctx} current={d.options} /></div>}
         <Checklist d={d} chk={ctx.checklist} canEdit={ctx.can_edit} onChanged={() => { reloadCtx(); reload(); }} />
         {d.can?.reveal_pii && <Passengers d={d} ctx={ctx} />}
         <FareMemoryPicker fm={ctx.fare_memory} cur={d.currency} />

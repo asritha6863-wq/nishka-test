@@ -1,6 +1,7 @@
 /* pt.373 — Settings card: how forwarded agency replies reach a trip (inbound-mail hook for IT) */
 import React, { useState } from 'react';
-import { Mail, Copy, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Mail, Copy, CheckCircle2, AlertTriangle, BookOpen } from 'lucide-react';
 import { Card, useToast } from '../../ui';
 
 export function QuoteInboxCard({ info }) {
@@ -21,6 +22,7 @@ export function QuoteInboxCard({ info }) {
           <span className="flex gap-1">{info.secret && <button className="btn-ghost btn-sm" onClick={() => setShow((v) => !v)} data-testid="ts-inbound-secret-show">{show ? 'Hide' : 'Show'}</button>}{info.secret && <button className="btn-ghost btn-sm" onClick={() => copy(info.secret, 'Secret')} data-testid="ts-inbound-secret-copy"><Copy size={12} /></button>}</span>
         </div>
         <div className="flex items-center gap-2">{info.configured ? <><CheckCircle2 size={13} className="text-moss" /> Endpoint ready — accepts {info.accepts}.</> : <><AlertTriangle size={13} className="text-amber" /> Not configured on this server.</>}</div>
+        <Link to="/travel/settings/inbound-guide" className="btn-primary btn-sm inline-flex" data-testid="ts-inbound-guide"><BookOpen size={13} /> Open the one-page IT setup guide (Power Automate · Mailgun · SendGrid)</Link>
         <div className="text-ink/55">Matching: {info.match}. Attachments (PDF quotes, screenshots) are read too and kept on the trip as "Agency quote" files; the desk handler gets a notification. Each e-mail counts once on the Receipt OCR meter.</div>
       </div>
     </Card>

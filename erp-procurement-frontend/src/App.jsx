@@ -31,6 +31,7 @@ import TravelAccounts from './travel/TravelAccounts';
 import TravelSettings from './travel/TravelSettings';
 import TravelCalendar from './travel/TravelCalendar';
 import TravelReports from './travel/TravelReports';
+import InboundGuide from './travel/InboundGuide';
 import { Plane, CalendarDays, BarChart3 } from 'lucide-react';
 
 const NAV = [
@@ -159,6 +160,7 @@ function Shell() {
           <Route path="/travel/calendar" element={<TravelCalendar />} />
           <Route path="/travel/reports" element={<TravelReports />} />
           <Route path="/travel/settings" element={<TravelSettings />} />
+          <Route path="/travel/settings/inbound-guide" element={<InboundGuide />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

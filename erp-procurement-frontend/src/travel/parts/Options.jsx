@@ -4,6 +4,8 @@ import { Plane, Hotel, Plus, Trash2, Star, CheckCircle2 } from 'lucide-react';
 import { get, post, put } from '../../api';
 import { Modal, Field, Input, Select, Textarea, Notice, useAsync, useToast } from '../../ui';
 import { QuoteReader, PolicyStrip, FareMemoryPicker, QuoteInbox, optionFlags, Flags } from './DeskAssist';
+import { QuoteCompareModal } from './QuoteCompare';
+import { Scale } from 'lucide-react';
 import { fmtDate, fmtDateTime } from '../../format';
 import { Money } from '../../components/Money';
 import { CABIN } from '../shared';
@@ -27,6 +29,10 @@ export function OptionsEditorModal({ open, onClose, d, onSaved }) {
   const pol = ctx?.policy;
   const fm = ctx?.fare_memory;
   const useAirline = (i) => (c) => setFl((rows) => rows.map((r, j) => (j === i ? { ...r, airline: c.airline, flight_numbers: c.flight_numbers || r.flight_numbers, baggage: c.baggage || r.baggage, note: r.note || `as booked on ${c.number} at ${d.currency} ${c.fare_per_person}/person` } : r)));
+  const [cmp, setCmp] = useState(false);
+  const canCompare = (ctx?.quote_inbox?.total || 0) > 0 || (ctx?.fare_memory?.typical?.flights || 0) > 0 || (ctx?.fare_memory?.typical?.hotels || 0) > 0;
+  const useCmpFlight = (r) => { const o = r.source.kind === 'memory' ? { airline: r.o.airline, flight_numbers: r.o.flight_numbers, cabin_class: r.o.cabin_class, fare_per_person: r.same ? r.o.fare_per_person : '', baggage: r.o.baggage, rules: r.o.rules, note: `as booked on ${r.o.number}` } : { ...r.o, fare_per_person: r.same ? r.o.fare_per_person : '', taxes: r.same ? r.o.taxes : '', total: r.same ? r.o.total : '' }; setFl((rows) => merge(rows, [o], blankFlight)); setMode('three'); };
+  const useCmpHotel = (r) => { const o = r.source.kind === 'memory' ? { name: r.o.name, address: r.o.address, distance: r.o.distance, room_type: r.o.room_type, rate_per_night: r.same ? r.o.rate_per_night : '', nights: d.hotel?.nights || r.o.nights, note: `as booked on ${r.o.number}` } : { ...r.o, rate_per_night: r.same ? r.o.rate_per_night : '', taxes: r.same ? r.o.taxes : '', total: r.same ? r.o.total : '' }; setHo((rows) => merge(rows, [o], blankHotel)); setMode('three'); };
   const merge = (rows, incoming, blank) => {
     const out = rows.filter((r) => Object.entries(r).some(([k, v]) => !['cabin_class', 'recommended'].includes(k) && v !== '' && v != null && v !== false));
     for (const o of incoming) { if (out.length >= max) break; out.push({ ...blank(), ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v == null ? '' : v])) }); }
@@ -50,6 +56,8 @@ export function OptionsEditorModal({ open, onClose, d, onSaved }) {
         <Field label="Mode"><Select value={mode} onChange={(e) => setMode(e.target.value)} data-testid="opt-mode"><option value="three">3-option · requester compares</option><option value="single">Single quote · requester confirms</option></Select></Field>
         <div className="text-[12.5px] text-ink/55 mt-4">{n} traveler(s) · {d.currency} · flight total = fare × {n} + taxes · hotel total = rate × nights × rooms + taxes (or type the total)</div>
       </div>
+      {canCompare && <div className="flex justify-end -mt-2 mb-2"><button className="btn-ghost btn-sm" onClick={() => setCmp(true)} data-testid="compare-open"><Scale size={13} /> Compare quotes side by side</button></div>}
+      <QuoteCompareModal open={cmp} onClose={() => setCmp(false)} d={d} ctx={ctx} current={{ flight: fl, hotel: ho }} onUseFlight={(r) => { useCmpFlight(r); setCmp(false); }} onUseHotel={(r) => { useCmpHotel(r); setCmp(false); }} onUseAll={(e) => { onParsed(e); post(`/api/travel/requests/${d.trip_id}/quote-inbox/${e.inbox_id}`, { status: 'applied' }).then(reloadCtx).catch(() => {}); setCmp(false); }} />
       <QuoteInbox d={d} inbox={ctx?.quote_inbox} onUse={onParsed} onChanged={reloadCtx} />
       <QuoteReader d={d} onParsed={onParsed} />
       <PolicyStrip pol={pol} travelers={n} />
