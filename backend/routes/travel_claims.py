@@ -606,7 +606,7 @@ async def create_claim(trip_id: str, body: ClaimIn, request: Request):
     await _attach_bills(c, actor)
     await db[CLAIMS].insert_one({**c})
     c.pop("_id", None)
-    await db[REQ].update_one({"trip_id": trip_id}, {"$push": {"history": _hist(actor, "claim_submitted", f"{c['number']} · {cur} {c['total']:,.2f}")}})
+    await db[REQ].update_one({"trip_id": trip_id}, {"$push": {"history": _hist(actor, "claim_submitted", f"{c['number']} · {cur} {c['total']:,.2f}")}, "$set": {"updated_at": _now()}})
     await audit(actor, "claim_submitted", doc, f"{c['number']} · {cur} {c['total']:,.2f}")
     tn.kick(tn.on_claim(c, doc, actor, s, "submitted"))
     return await _pub(c, actor, caps, doc)
