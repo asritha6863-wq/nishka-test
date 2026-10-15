@@ -105,7 +105,7 @@ export function OptionsEditor({ d, visible, onClose, onDone }: { d: any; visible
           <Text style={st.hint}>{d.option_mode === 'single' ? 'Single quote mode — one option per part.' : `Up to ${max} options per part.`} Amounts in the trip currency.</Text>
           <ScrollView style={{ marginTop: 8 }} contentContainerStyle={{ gap: 10, paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
             {canCompare && <TouchableOpacity style={st.btnGhost} onPress={() => setCmp(true)} testID="compare-open"><Ionicons name="scale-outline" size={16} color={TRAVEL_BLUE} /><Text style={st.btnGhostTxt}>Compare quotes side by side</Text></TouchableOpacity>}
-            {cmp && <QuoteCompareSheet d={d} ctx={ctx} current={{ flight: fl, hotel: ho }} visible={cmp} onClose={() => setCmp(false)} onUseFlight={useCmpFlight} onUseHotel={useCmpHotel} />}
+            {cmp && <QuoteCompareSheet d={d} ctx={ctx} current={{ flight: fl, hotel: ho }} visible={cmp} onClose={() => setCmp(false)} onUseFlight={useCmpFlight} onUseHotel={useCmpHotel} canPick onSent={() => { onDone(); onClose(); }} />}
             <QuoteInbox d={d} inbox={ctx?.quote_inbox} onUse={onParsed} onChanged={reloadCtx} />
             <QuoteReader d={d} onParsed={onParsed} />
             <PolicyStrip pol={pol} travelers={travelers} />

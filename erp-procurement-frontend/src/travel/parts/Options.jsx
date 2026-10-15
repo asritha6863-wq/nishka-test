@@ -4,7 +4,7 @@ import { Plane, Hotel, Plus, Trash2, Star, CheckCircle2 } from 'lucide-react';
 import { get, post, put } from '../../api';
 import { Modal, Field, Input, Select, Textarea, Notice, useAsync, useToast } from '../../ui';
 import { QuoteReader, PolicyStrip, FareMemoryPicker, QuoteInbox, optionFlags, Flags } from './DeskAssist';
-import { QuoteCompareModal } from './QuoteCompare';
+import { QuoteCompareModal, sendPicked } from './QuoteCompare';
 import { Scale } from 'lucide-react';
 import { fmtDate, fmtDateTime } from '../../format';
 import { Money } from '../../components/Money';
@@ -57,7 +57,9 @@ export function OptionsEditorModal({ open, onClose, d, onSaved }) {
         <div className="text-[12.5px] text-ink/55 mt-4">{n} traveler(s) · {d.currency} · flight total = fare × {n} + taxes · hotel total = rate × nights × rooms + taxes (or type the total)</div>
       </div>
       {canCompare && <div className="flex justify-end -mt-2 mb-2"><button className="btn-ghost btn-sm" onClick={() => setCmp(true)} data-testid="compare-open"><Scale size={13} /> Compare quotes side by side</button></div>}
-      <QuoteCompareModal open={cmp} onClose={() => setCmp(false)} d={d} ctx={ctx} current={{ flight: fl, hotel: ho }} onUseFlight={(r) => { useCmpFlight(r); setCmp(false); }} onUseHotel={(r) => { useCmpHotel(r); setCmp(false); }} onUseAll={(e) => { onParsed(e); post(`/api/travel/requests/${d.trip_id}/quote-inbox/${e.inbox_id}`, { status: 'applied' }).then(reloadCtx).catch(() => {}); setCmp(false); }} />
+      <QuoteCompareModal open={cmp} onClose={() => setCmp(false)} d={d} ctx={ctx} current={{ flight: fl, hotel: ho }} onUseFlight={(r) => { useCmpFlight(r); setCmp(false); }} onUseHotel={(r) => { useCmpHotel(r); setCmp(false); }} onUseAll={(e) => { onParsed(e); post(`/api/travel/requests/${d.trip_id}/quote-inbox/${e.inbox_id}`, { status: 'applied' }).then(reloadCtx).catch(() => {}); setCmp(false); }}
+        canPick onLoad={(p) => { setMode('single'); if (p.flight.length) setFl(p.flight.map((o) => ({ ...blankFlight(), ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v == null ? '' : v])) }))); if (p.hotel.length) setHo(p.hotel.map((o) => ({ ...blankHotel(), ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v == null ? '' : v])) }))); if (p.message) setMsg(p.message); setCmp(false); }}
+        onSend={async (p) => { await sendPicked(d, p); toast('Recommended options sent — requester notified', 'success'); setCmp(false); onSaved(); onClose(); }} />
       <QuoteInbox d={d} inbox={ctx?.quote_inbox} onUse={onParsed} onChanged={reloadCtx} />
       <QuoteReader d={d} onParsed={onParsed} />
       <PolicyStrip pol={pol} travelers={n} />

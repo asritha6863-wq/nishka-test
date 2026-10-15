@@ -66,9 +66,28 @@ DEFAULT_SETTINGS = {
     "desk_auto_assign": True,   # pt.369 — new desk trips go to the member with the lightest load
     "ocr_monthly_cap": 0,       # pt.371 — receipts the vision model may read per month (0 = no cap); alerts at 80 % and 100 %
     "desk_links": [],           # pt.372 — extra quick-search links for the desk [{name, url (placeholders), kind flight|hotel|other}]
-    "desk_links_enabled": [],   # pt.373 — keys of the built-in suggested agency / airline portals switched on in Settings
+    "desk_links_enabled": [],   # pt.373 — keys of the portal-catalog entries switched on in Settings
     "fare_watch_pct": 25,       # pt.373 — flag a typed fare more than N % above what we paid last time on the route & cabin (0 = off)
+    "portal_catalog": None,     # pt.375 — agency / airline portals the admin can switch on; None → PORTAL_DEFAULTS (admins add their own in Settings)
 }
+PORTAL_DEFAULTS = [   # pt.373/375 — seed of the portal catalog (settings.portal_catalog); edited from Travel → Settings → Desk quick links
+    {"key": "tbo", "name": "TBO Holidays", "kind": "other", "url": "https://www.tbo.com/"},
+    {"key": "ratehawk", "name": "RateHawk", "kind": "hotel", "url": "https://www.ratehawk.com/"},
+    {"key": "cleartrip", "name": "Cleartrip for Business", "kind": "other", "url": "https://www.cleartrip.ae/"},
+    {"key": "musafir", "name": "Musafir", "kind": "other", "url": "https://www.musafir.com/"},
+    {"key": "alrais", "name": "Al Rais Travel", "kind": "other", "url": "https://www.alrais.com/"},
+    {"key": "dnata", "name": "Dnata Travel", "kind": "other", "url": "https://www.dnatatravel.com/"},
+    {"key": "emirates", "name": "Emirates", "kind": "flight", "url": "https://www.emirates.com/ae/english/"},
+    {"key": "flydubai", "name": "flydubai", "kind": "flight", "url": "https://www.flydubai.com/en/"},
+    {"key": "airindia", "name": "Air India", "kind": "flight", "url": "https://www.airindia.com/"},
+    {"key": "indigo", "name": "IndiGo", "kind": "flight", "url": "https://www.goindigo.in/"},
+    {"key": "airarabia", "name": "Air Arabia", "kind": "flight", "url": "https://www.airarabia.com/en"},
+]
+
+
+def portal_catalog(s: dict) -> list:
+    cat = s.get("portal_catalog")
+    return [dict(x) for x in (cat if isinstance(cat, list) else PORTAL_DEFAULTS)]
 
 
 # ─────────────────────────────── small helpers ───────────────────────────────
@@ -458,6 +477,7 @@ class SettingsIn(BaseModel):
     ocr_monthly_cap: Optional[int] = None
     desk_links: Optional[List[dict]] = None
     desk_links_enabled: Optional[List[str]] = None
+    portal_catalog: Optional[List[dict]] = None
     fare_watch_pct: Optional[int] = None
     digest_recipient_ids: Optional[List[str]] = None
     digest_day: Optional[int] = None
@@ -497,8 +517,8 @@ async def read_settings(request: Request):
     out["policy_rules_effective"] = travel_policy.rules_of(s)
     out["policy_actions"] = [{"key": k, "label": v} for k, v in travel_policy.ACTION_LABEL.items()]
     out["can_edit"] = bool(caps["admin"] or caps["ops_head"])
-    from routes.travel_desk_tools import SUGGESTED_LINKS, inbound_info
-    out["suggested_links"] = SUGGESTED_LINKS
+    from routes.travel_desk_tools import inbound_info
+    out["suggested_links"] = portal_catalog(s)
     out["inbound_quote"] = inbound_info(reveal=bool(caps["admin"]))
     return out
 
@@ -606,9 +626,20 @@ async def write_settings(body: SettingsIn, request: Request):
             if name and url.startswith("http"):
                 links.append({"name": name, "url": url, "kind": l.get("kind") if l.get("kind") in ("flight", "hotel", "other") else "other"})
         upd["desk_links"] = links[:20]
+    if body.portal_catalog is not None:
+        cat, seen = [], set()
+        for l in body.portal_catalog[:60]:
+            name, url = str(l.get("name") or "").strip()[:60], str(l.get("url") or "").strip()[:500]
+            if not name or not url.startswith("http"):
+                continue
+            key = re.sub(r"[^a-z0-9]+", "-", str(l.get("key") or name).lower()).strip("-")[:40] or f"p{len(cat)}"
+            if key in seen:
+                continue
+            seen.add(key)
+            cat.append({"key": key, "name": name, "url": url, "kind": l.get("kind") if l.get("kind") in ("flight", "hotel", "other") else "other"})
+        upd["portal_catalog"] = cat
     if body.desk_links_enabled is not None:
-        from routes.travel_desk_tools import SUGGESTED_LINKS
-        keys = {l["key"] for l in SUGGESTED_LINKS}
+        keys = {l["key"] for l in (upd["portal_catalog"] if "portal_catalog" in upd else portal_catalog(s))}
         upd["desk_links_enabled"] = [k for k in body.desk_links_enabled if k in keys]
     if body.fare_watch_pct is not None:
         if not 0 <= int(body.fare_watch_pct) <= 200:

@@ -22,7 +22,7 @@ from pydantic import BaseModel
 
 from database import db
 from helpers import object_storage
-from routes.travel import (REQ, FILES, CABINS, CABIN_RANK, _ctx, _get, _save, _active_lines, _now, _r2, _who, _hist, _parse_date, _d, ddmmyyyy, audit,
+from routes.travel import (REQ, FILES, CABINS, CABIN_RANK, PORTAL_DEFAULTS, portal_catalog, _ctx, _get, _save, _active_lines, _now, _r2, _who, _hist, _parse_date, _d, ddmmyyyy, audit,
                            to_aed, _norm_cur, _dec_profile, _passport_warning, _allowed_cabin, _missing, _people, _selection_total)
 
 logger = logging.getLogger(__name__)
@@ -42,19 +42,7 @@ BUILTIN_LINKS = [
     {"key": "google_hotels", "name": "Google Hotels", "kind": "hotel", "url": "https://www.google.com/travel/hotels?q=hotels+in+{to_city_q}&checkin={check_in}&checkout={check_out}"},
     {"key": "agoda", "name": "Agoda", "kind": "hotel", "url": "https://www.agoda.com/search?textToSearch={to_city_q}&checkIn={check_in}&los={nights}&rooms={rooms}&adults={adults}"},
 ]
-SUGGESTED_LINKS = [   # pt.373 — agency / airline portals the admin can switch on (Settings → Desk quick links)
-    {"key": "tbo", "name": "TBO Holidays", "kind": "other", "url": "https://www.tbo.com/"},
-    {"key": "ratehawk", "name": "RateHawk", "kind": "hotel", "url": "https://www.ratehawk.com/"},
-    {"key": "cleartrip", "name": "Cleartrip for Business", "kind": "other", "url": "https://www.cleartrip.ae/"},
-    {"key": "musafir", "name": "Musafir", "kind": "other", "url": "https://www.musafir.com/"},
-    {"key": "alrais", "name": "Al Rais Travel", "kind": "other", "url": "https://www.alrais.com/"},
-    {"key": "dnata", "name": "Dnata Travel", "kind": "other", "url": "https://www.dnatatravel.com/"},
-    {"key": "emirates", "name": "Emirates", "kind": "flight", "url": "https://www.emirates.com/ae/english/"},
-    {"key": "flydubai", "name": "flydubai", "kind": "flight", "url": "https://www.flydubai.com/en/"},
-    {"key": "airindia", "name": "Air India", "kind": "flight", "url": "https://www.airindia.com/"},
-    {"key": "indigo", "name": "IndiGo", "kind": "flight", "url": "https://www.goindigo.in/"},
-    {"key": "airarabia", "name": "Air Arabia", "kind": "flight", "url": "https://www.airarabia.com/en"},
-]
+SUGGESTED_LINKS = PORTAL_DEFAULTS   # kept for callers; the live catalog is settings.portal_catalog (see routes.travel.portal_catalog)
 EMAIL_EXT = (".eml", ".msg")
 TRIP_RX = re.compile(r"TR-\d{4}-\d{3,6}", re.I)
 
@@ -636,7 +624,7 @@ def _links(doc: dict, s: dict) -> list:
             "check_in": ci.isoformat() if ci else "", "check_out": co.isoformat() if co else "", "nights": int(ho.get("nights") or ((co - ci).days if ci and co else 1) or 1), "cabin": sky_cabin, "rtn": 1 if rtn else 0, "gf_query": quote_plus(gf)}
     out = []
     enabled = set(s.get("desk_links_enabled") or [])
-    for l in BUILTIN_LINKS + [{**l, "suggested": True} for l in SUGGESTED_LINKS if l["key"] in enabled] + [{"key": f"custom-{i}", "name": v.get("name"), "kind": v.get("kind") or "other", "url": v.get("url"), "custom": True} for i, v in enumerate(s.get("desk_links") or []) if v.get("name") and v.get("url")]:
+    for l in BUILTIN_LINKS + [{**l, "suggested": True} for l in portal_catalog(s) if l["key"] in enabled] + [{"key": f"custom-{i}", "name": v.get("name"), "kind": v.get("kind") or "other", "url": v.get("url"), "custom": True} for i, v in enumerate(s.get("desk_links") or []) if v.get("name") and v.get("url")]:
         if l["kind"] == "flight" and doc.get("travel_mode") == "ground":
             continue
         if l["kind"] == "hotel" and not ho.get("required"):

@@ -1,7 +1,8 @@
 /* pt.374 — Quote Compare: received agency quotes · current options · what we paid last time, side by side, best price highlighted, one-tap Use */
 import React, { useMemo, useState } from 'react';
-import { Trophy, AlertTriangle, Plane, Hotel, Columns3, ListOrdered, Mail, PencilLine, History } from 'lucide-react';
-import { Modal } from '../../ui';
+import { Trophy, AlertTriangle, Plane, Hotel, Columns3, ListOrdered, Mail, PencilLine, History, CheckCircle2, Circle, Send, PencilRuler, Sparkles } from 'lucide-react';
+import { Modal, useToast } from '../../ui';
+import { post, put } from '../../api';
 import { fmtDate, fmtDateTime } from '../../format';
 import { Money } from '../../components/Money';
 import { CABIN } from '../shared';
@@ -48,39 +49,82 @@ export function buildCompare({ d, ctx, current }) {
 
 const SrcIcon = ({ kind }) => (kind === 'inbox' ? <Mail size={12} /> : kind === 'current' ? <PencilLine size={12} /> : <History size={12} />);
 
-function FlightCell({ r, best, onUse, cur }) {
+/** a compare row → an option object the desk can send (recommended, note carries the source) */
+export const rowToFlight = (r) => (r.source.kind === 'memory'
+  ? { airline: r.o.airline || '', flight_numbers: r.o.flight_numbers || '', cabin_class: r.o.cabin_class || 'economy', fare_per_person: r.fare, taxes: 0, baggage: r.o.baggage || '', rules: r.o.rules || '', depart_at: r.o.depart_at || '', arrive_at: r.o.arrive_at || '', return_depart_at: r.o.return_depart_at || '', return_arrive_at: r.o.return_arrive_at || '', valid_until: '', note: `as booked on ${r.o.number}`, recommended: true }
+  : { ...r.o, recommended: true, note: [r.o.note, r.source.kind === 'inbox' ? `quote from ${r.source.label}` : null].filter(Boolean).join(' · ') });
+export const rowToHotel = (r) => (r.source.kind === 'memory'
+  ? { name: r.o.name || '', address: r.o.address || '', distance: r.o.distance || '', room_type: r.o.room_type || '', rate_per_night: r.rate, nights: r.nights, rooms: r.rooms, taxes: 0, valid_until: '', note: `as booked on ${r.o.number}`, recommended: true }
+  : { ...r.o, recommended: true, note: [r.o.note, r.source.kind === 'inbox' ? `quote from ${r.source.label}` : null].filter(Boolean).join(' · ') });
+
+/** PUT the picked flight / hotel as a single-quote recommendation and mark the agency quotes used */
+export async function sendPicked(d, p) {
+  const clean = (rows) => rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !['currency', 'fare_aed', 'rate_aed', 'trip_id', 'number', 'depart_date', 'route', 'travelers'].includes(k)).map(([k, v]) => [k, v === '' ? null : v])));
+  const r = await put(`/api/travel/requests/${d.trip_id}/options`, { mode: 'single', flight: clean(p.flight), hotel: clean(p.hotel), message: p.message || '' });
+  await Promise.all([...new Set(p.sources.filter((s) => s?.kind === 'inbox' && s.entry?.status === 'new').map((s) => s.entry.inbox_id))].map((id) => post(`/api/travel/requests/${d.trip_id}/quote-inbox/${id}`, { status: 'applied' }).catch(() => {})));
+  return r;
+}
+
+const PickBtn = ({ r, picked, onPick }) => (
+  <button className={`btn-sm mt-1 inline-flex items-center gap-1 rounded-full border px-2 ${picked ? 'bg-ink text-white border-ink' : 'bg-white border-ink/15 hover:border-ink/40'}`} onClick={() => onPick(picked ? null : r.id)} data-testid={`cmp-${r.id}-pick`} aria-pressed={picked}>
+    {picked ? <CheckCircle2 size={12} /> : <Circle size={12} />} {picked ? 'Picked for requester' : 'Pick for requester'}
+  </button>
+);
+
+function FlightCell({ r, best, onUse, cur, picked, onPick }) {
   return (
-    <div className={`rounded-lg border p-2 text-[12px] ${best ? 'border-moss bg-moss-soft/40' : 'border-ink/10 bg-white'}`} data-testid={`cmp-${r.id}`}>
+    <div className={`rounded-lg border p-2 text-[12px] ${picked ? 'border-ink ring-2 ring-ink/20' : best ? 'border-moss bg-moss-soft/40' : 'border-ink/10 bg-white'} ${best && picked ? 'bg-moss-soft/40' : ''}`} data-testid={`cmp-${r.id}`}>
       <div className="flex items-center gap-1.5 flex-wrap"><Plane size={12} className="text-ink/50" /><b>{r.airline}</b>{r.flight_numbers && <span className="text-ink/55">{r.flight_numbers}</span>}<span className="pill bg-ink/5 text-ink/60">{CABIN[r.cabin_class]}</span>{best && <span className="pill bg-moss text-white" data-testid={`cmp-${r.id}-best`}><Trophy size={10} /> best price</span>}</div>
       <div className="mt-1"><b className="num"><Money v={r.fare} cur={r.cur} /></b>/person{r.taxes ? <> + <Money v={r.taxes} cur={r.cur} /> taxes</> : null} · party <b className="num"><Money v={r.total} cur={r.cur} /></b>{!r.same && <span className="text-amber"> · in {r.cur} (trip is {cur})</span>}</div>
       <div className="text-ink/55 mt-0.5">{[r.baggage, r.valid_until ? `valid till ${fmtDate(r.valid_until)}` : null, r.note].filter(Boolean).join(' · ')}</div>
       {r.vs_last != null && <div className={`mt-0.5 ${r.vs_last > 0 ? 'text-amber' : 'text-moss'}`}>{r.vs_last > 0 ? `+${r.vs_last}%` : `${r.vs_last}%`} vs last paid in {CABIN[r.cabin_class]}</div>}
       {r.flags.map((f, i) => <div key={i} className={`mt-0.5 flex items-start gap-1 ${f.tone === 'rust' ? 'text-rust' : 'text-amber'}`}><AlertTriangle size={11} className="mt-0.5 shrink-0" /> {f.text}</div>)}
-      {onUse && r.source.kind !== 'current' && <button className="btn-ghost btn-sm mt-1" onClick={() => onUse(r)} data-testid={`cmp-${r.id}-use`}>Use this flight</button>}
+      <div className="flex flex-wrap items-center gap-2">
+        {onPick && r.same && <PickBtn r={r} picked={picked} onPick={onPick} />}
+        {onUse && r.source.kind !== 'current' && <button className="btn-ghost btn-sm mt-1" onClick={() => onUse(r)} data-testid={`cmp-${r.id}-use`}>Use this flight</button>}
+      </div>
     </div>
   );
 }
 
-function HotelCell({ r, best, onUse, cur, cap }) {
+function HotelCell({ r, best, onUse, cur, cap, picked, onPick }) {
   return (
-    <div className={`rounded-lg border p-2 text-[12px] ${best ? 'border-moss bg-moss-soft/40' : 'border-ink/10 bg-white'}`} data-testid={`cmp-${r.id}`}>
+    <div className={`rounded-lg border p-2 text-[12px] ${picked ? 'border-ink ring-2 ring-ink/20' : best ? 'border-moss bg-moss-soft/40' : 'border-ink/10 bg-white'} ${best && picked ? 'bg-moss-soft/40' : ''}`} data-testid={`cmp-${r.id}`}>
       <div className="flex items-center gap-1.5 flex-wrap"><Hotel size={12} className="text-ink/50" /><b>{r.name}</b>{r.room_type && <span className="text-ink/55">{r.room_type}</span>}{best && <span className="pill bg-moss text-white" data-testid={`cmp-${r.id}-best`}><Trophy size={10} /> best price</span>}</div>
       <div className="mt-1"><b className="num"><Money v={r.rate} cur={r.cur} /></b>/night × {r.nights} n × {r.rooms} room{r.rooms > 1 ? 's' : ''}{r.taxes ? <> + <Money v={r.taxes} cur={r.cur} /> taxes</> : null} · <b className="num"><Money v={r.total} cur={r.cur} /></b>{!r.same && <span className="text-amber"> · in {r.cur} (trip is {cur})</span>}</div>
       <div className="text-ink/55 mt-0.5">{[r.distance, r.valid_until ? `valid till ${fmtDate(r.valid_until)}` : null, r.note].filter(Boolean).join(' · ')}</div>
       {cap > 0 && r.same && <div className={`mt-0.5 ${r.rate > cap ? 'text-rust' : 'text-moss'}`}>{r.rate > cap ? `above the ${cur} ${cap.toLocaleString()} cap` : `within the ${cur} ${cap.toLocaleString()} cap`}{r.vs_typical != null ? ` · ${r.vs_typical > 0 ? '+' : ''}${r.vs_typical}% vs typical rate` : ''}</div>}
       {r.flags.map((f, i) => <div key={i} className={`mt-0.5 flex items-start gap-1 ${f.tone === 'rust' ? 'text-rust' : 'text-amber'}`}><AlertTriangle size={11} className="mt-0.5 shrink-0" /> {f.text}</div>)}
-      {onUse && r.source.kind !== 'current' && <button className="btn-ghost btn-sm mt-1" onClick={() => onUse(r)} data-testid={`cmp-${r.id}-use`}>Use this hotel</button>}
+      <div className="flex flex-wrap items-center gap-2">
+        {onPick && r.same && <PickBtn r={r} picked={picked} onPick={onPick} />}
+        {onUse && r.source.kind !== 'current' && <button className="btn-ghost btn-sm mt-1" onClick={() => onUse(r)} data-testid={`cmp-${r.id}-use`}>Use this hotel</button>}
+      </div>
     </div>
   );
 }
 
-export function QuoteCompareModal({ open, onClose, d, ctx, current, onUseFlight, onUseHotel, onUseAll }) {
+export function QuoteCompareModal({ open, onClose, d, ctx, current, onUseFlight, onUseHotel, onUseAll, canPick = false, onLoad, onSend }) {
+  const toast = useToast();
   const [view, setView] = useState('agency');
+  const [pick, setPick] = useState({ flight: null, hotel: null });
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
   const cmp = useMemo(() => buildCompare({ d, ctx, current }), [d, ctx, current]);
   const cap = ctx?.policy?.hotel_cap_per_night || 0;
   const w = ctx?.fare_memory?.watch?.by_cabin || {};
   const lastEco = w.economy || Object.values(w)[0];
   const empty = !cmp.flights.length && !cmp.hotels.length;
+  const pf = cmp.flights.find((r) => r.id === pick.flight) || null;
+  const ph = cmp.hotels.find((r) => r.id === pick.hotel) || null;
+  const pickF = canPick ? (id) => setPick((p) => ({ ...p, flight: id })) : null;
+  const pickH = canPick ? (id) => setPick((p) => ({ ...p, hotel: id })) : null;
+  const pickBest = () => setPick({ flight: d.flight?.required && cmp.bestF ? cmp.bestF.id : null, hotel: d.hotel?.required && cmp.bestH ? cmp.bestH.id : null });
+  const payload = () => ({ mode: 'single', flight: pf && d.flight?.required ? [rowToFlight(pf)] : [], hotel: ph && d.hotel?.required ? [rowToHotel(ph)] : [], message: msg.trim(), sources: [pf?.source, ph?.source].filter(Boolean) });
+  const send = async () => {
+    if (!pf && !ph) { toast('Pick a flight and / or a hotel first', 'error'); return; }
+    setBusy(true);
+    try { await onSend(payload()); setPick({ flight: null, hotel: null }); setMsg(''); } catch (e) { toast(e?.detail || 'Could not send', 'error'); } finally { setBusy(false); }
+  };
   return (
     <Modal open={open} onClose={onClose} title={`Compare quotes · ${d.number}`} width="max-w-6xl" testId="quote-compare">
       <div className="flex flex-wrap items-center gap-2 rounded-xl bg-paper-2/70 px-3 py-2 text-[12.5px] mb-3" data-testid="cmp-summary">
@@ -104,8 +148,8 @@ export function QuoteCompareModal({ open, onClose, d, ctx, current, onUseFlight,
               <div className="flex items-start gap-2 mb-2"><span className="mt-0.5 text-ink/50"><SrcIcon kind={s.kind} /></span><div className="min-w-0 flex-1"><div className="font-bold text-[13px] truncate">{s.label}</div><div className="text-[11px] text-ink/50 truncate">{s.sub}</div></div>
                 {onUseAll && s.kind === 'inbox' && <button className="btn-ghost btn-sm" onClick={() => onUseAll(s.entry)} data-testid={`cmp-col-${s.key}-use-all`}>Use all</button>}</div>
               <div className="grid gap-2">
-                {cmp.flights.filter((r) => r.source.key === s.key).map((r) => <FlightCell key={r.id} r={r} best={cmp.bestF?.id === r.id} onUse={onUseFlight} cur={d.currency} />)}
-                {cmp.hotels.filter((r) => r.source.key === s.key).map((r) => <HotelCell key={r.id} r={r} best={cmp.bestH?.id === r.id} onUse={onUseHotel} cur={d.currency} cap={cap} />)}
+                {cmp.flights.filter((r) => r.source.key === s.key).map((r) => <FlightCell key={r.id} r={r} best={cmp.bestF?.id === r.id} onUse={onUseFlight} cur={d.currency} picked={pick.flight === r.id} onPick={pickF} />)}
+                {cmp.hotels.filter((r) => r.source.key === s.key).map((r) => <HotelCell key={r.id} r={r} best={cmp.bestH?.id === r.id} onUse={onUseHotel} cur={d.currency} cap={cap} picked={pick.hotel === r.id} onPick={pickH} />)}
                 {!s.flight.length && !s.hotel.length && <div className="text-[12px] text-ink/45">no options read</div>}
               </div>
             </div>
@@ -114,8 +158,27 @@ export function QuoteCompareModal({ open, onClose, d, ctx, current, onUseFlight,
       )}
       {!empty && view === 'price' && (
         <div className="grid md:grid-cols-2 gap-3" data-testid="cmp-ranked">
-          <div><div className="label mb-1">Flights · cheapest first ({cmp.pax} pax)</div><div className="grid gap-2">{cmp.flights.map((r) => <div key={r.id}><div className="text-[11px] text-ink/50 inline-flex items-center gap-1 mb-0.5"><SrcIcon kind={r.source.kind} /> {r.source.label}</div><FlightCell r={r} best={cmp.bestF?.id === r.id} onUse={onUseFlight} cur={d.currency} /></div>)}{!cmp.flights.length && <div className="text-[12px] text-ink/45">—</div>}</div></div>
-          <div><div className="label mb-1">Hotels · cheapest first ({cmp.nights} night{cmp.nights > 1 ? 's' : ''})</div><div className="grid gap-2">{cmp.hotels.map((r) => <div key={r.id}><div className="text-[11px] text-ink/50 inline-flex items-center gap-1 mb-0.5"><SrcIcon kind={r.source.kind} /> {r.source.label}</div><HotelCell r={r} best={cmp.bestH?.id === r.id} onUse={onUseHotel} cur={d.currency} cap={cap} /></div>)}{!cmp.hotels.length && <div className="text-[12px] text-ink/45">—</div>}</div></div>
+          <div><div className="label mb-1">Flights · cheapest first ({cmp.pax} pax)</div><div className="grid gap-2">{cmp.flights.map((r) => <div key={r.id}><div className="text-[11px] text-ink/50 inline-flex items-center gap-1 mb-0.5"><SrcIcon kind={r.source.kind} /> {r.source.label}</div><FlightCell r={r} best={cmp.bestF?.id === r.id} onUse={onUseFlight} cur={d.currency} picked={pick.flight === r.id} onPick={pickF} /></div>)}{!cmp.flights.length && <div className="text-[12px] text-ink/45">—</div>}</div></div>
+          <div><div className="label mb-1">Hotels · cheapest first ({cmp.nights} night{cmp.nights > 1 ? 's' : ''})</div><div className="grid gap-2">{cmp.hotels.map((r) => <div key={r.id}><div className="text-[11px] text-ink/50 inline-flex items-center gap-1 mb-0.5"><SrcIcon kind={r.source.kind} /> {r.source.label}</div><HotelCell r={r} best={cmp.bestH?.id === r.id} onUse={onUseHotel} cur={d.currency} cap={cap} picked={pick.hotel === r.id} onPick={pickH} /></div>)}{!cmp.hotels.length && <div className="text-[12px] text-ink/45">—</div>}</div></div>
+        </div>
+      )}
+      {canPick && !empty && (
+        <div className="sticky bottom-0 mt-3 rounded-xl border border-ink/10 bg-white/95 backdrop-blur p-3 shadow-lg" data-testid="cmp-pick-bar">
+          <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+            <b>Pick for requester</b>
+            <span className="inline-flex items-center gap-1" data-testid="cmp-pick-flight">{pf ? <><Plane size={12} /> <b>{pf.airline}</b> <Money v={pf.fare} cur={d.currency} />/person · {pf.source.label}</> : <span className="text-ink/45">{d.flight?.required ? 'no flight picked' : 'no flight needed'}</span>}</span>
+            <span className="text-ink/30">·</span>
+            <span className="inline-flex items-center gap-1" data-testid="cmp-pick-hotel">{ph ? <><Hotel size={12} /> <b>{ph.name}</b> <Money v={ph.rate} cur={d.currency} />/night · {ph.source.label}</> : <span className="text-ink/45">{d.hotel?.required ? 'no hotel picked' : 'no hotel needed'}</span>}</span>
+            <span className="flex-1" />
+            <button className="btn-ghost btn-sm" onClick={pickBest} disabled={!cmp.bestF && !cmp.bestH} data-testid="cmp-pick-best"><Sparkles size={12} /> Pick best price</button>
+          </div>
+          {(pf?.flags.some((f) => f.tone === 'rust') || ph?.flags.some((f) => f.tone === 'rust')) && <div className="text-[12px] text-rust mt-1 flex items-center gap-1" data-testid="cmp-pick-warning"><AlertTriangle size={12} /> A picked option breaks a hard policy rule — the requester may be blocked from selecting it or it will need the Ops Head.</div>}
+          <div className="flex flex-wrap items-center gap-2 mt-2">
+            <input className="input flex-1 min-w-[240px]" value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Message to the requester (optional) — e.g. best fare of 3 quotes, non-refundable" data-testid="cmp-pick-message" />
+            {onLoad && <button className="btn-ghost btn-sm" onClick={() => { if (!pf && !ph) { toast('Pick a flight and / or a hotel first', 'error'); return; } onLoad(payload()); }} data-testid="cmp-pick-load"><PencilRuler size={12} /> Load into editor</button>}
+            {onSend && <button className="btn-primary btn-sm" onClick={send} disabled={busy || (!pf && !ph)} data-testid="cmp-pick-send"><Send size={12} /> {busy ? 'Sending…' : 'Send as recommended'}</button>}
+          </div>
+          <div className="text-[11px] text-ink/45 mt-1">Sends a single-quote recommendation (one flight, one hotel) — the requester just confirms. The picked agency's quote is marked as used.</div>
         </div>
       )}
       <div className="text-[11px] text-ink/45 mt-3">Best price = cheapest total for the party among agency quotes / current options in {d.currency} that break no hard policy rule. "Paid last time" rows are for reference and cannot be best.</div>

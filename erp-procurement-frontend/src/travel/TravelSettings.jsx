@@ -9,6 +9,21 @@ import { PeopleSelect } from './parts/PeopleSelect';
 import { OcrUsageCard } from './parts/OcrUsageCard';
 import { QuoteInboxCard } from './parts/QuoteInboxCard';
 
+/** pt.375 — add an agency / airline portal to the server-side catalog (enabled straight away; Save to keep) */
+function PortalAdd({ onAdd }) {
+  const [p, setP] = useState({ name: '', url: '', kind: 'other' });
+  const ok = p.name.trim() && /^https?:\/\//.test(p.url.trim());
+  const add = () => { if (!ok) return; onAdd({ key: p.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40), name: p.name.trim(), url: p.url.trim(), kind: p.kind }); setP({ name: '', url: '', kind: 'other' }); };
+  return (
+    <div className="grid grid-cols-[1fr_2fr_auto_auto] gap-2 mb-2 items-center" data-testid="ts-portal-add">
+      <Input value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} placeholder="Agency / airline name" data-testid="ts-portal-name" />
+      <Input value={p.url} onChange={(e) => setP({ ...p, url: e.target.value })} placeholder="https://b2b.agency.com/login" data-testid="ts-portal-url" />
+      <Select value={p.kind} onChange={(e) => setP({ ...p, kind: e.target.value })} data-testid="ts-portal-kind"><option value="flight">Flights</option><option value="hotel">Hotels</option><option value="other">Both / other</option></Select>
+      <button type="button" className="btn-ghost btn-sm" disabled={!ok} onClick={add} data-testid="ts-portal-add-btn"><Plus size={13} /> Add to list</button>
+    </div>
+  );
+}
+
 const CUR = ['AED', 'INR', 'USD'];
 const ids = (arr) => (arr || []).map((p) => String(p.employee_id || '').trim()).filter(Boolean);
 const PEOPLE_KEY = { _ops: 'operations_head_ids', _desk: 'travel_desk_ids', _acc: 'accounts_ids', _fin: 'finance_head_ids', _digest: 'digest_recipient_ids' };
@@ -35,7 +50,7 @@ export default function TravelSettings() {
         per_diem_daily: Object.fromEntries(CUR.map((c) => [c, Number(f.per_diem_daily[c] || 0)])),
         fx_per_aed: { INR: Number(f.fx_per_aed.INR || 0), USD: Number(f._usd_aed) > 0 ? 1 / Number(f._usd_aed) : 0 },
         option_mode: f.option_mode, quote_validity_days: Number(f.quote_validity_days), sla_approver_hours: Number(f.sla_approver_hours), sla_desk_hours: Number(f.sla_desk_hours), passport_warn_months: Number(f.passport_warn_months), min_advance_days: Number(f.min_advance_days), passport_nudge_repeat_days: Number(f.passport_nudge_repeat_days || 7), passport_nudge_enabled: !!f.passport_nudge_enabled,
-        class_by_grade: f.class_by_grade, desk_contact: f.desk_contact, emergency_contact: f.emergency_contact || '', vendors: f.vendors, desk_links: (f.desk_links || []).filter((l) => l.name && l.url), desk_links_enabled: f.desk_links_enabled || [], fare_watch_pct: Number(f.fare_watch_pct ?? 25), delegates: f.delegates, notify_whatsapp: !!f.notify_whatsapp, notify_email: !!f.notify_email,
+        class_by_grade: f.class_by_grade, desk_contact: f.desk_contact, emergency_contact: f.emergency_contact || '', vendors: f.vendors, desk_links: (f.desk_links || []).filter((l) => l.name && l.url), desk_links_enabled: f.desk_links_enabled || [], ...(Array.isArray(f.portal_catalog) ? { portal_catalog: f.portal_catalog } : {}), fare_watch_pct: Number(f.fare_watch_pct ?? 25), delegates: f.delegates, notify_whatsapp: !!f.notify_whatsapp, notify_email: !!f.notify_email,
         policy_rules: (f.rules || []).map((r) => ({ key: r.key, enabled: r.enabled !== false, action: r.action, params: r.param ? { [r.param.name]: r.params?.[r.param.name] } : {} })),
         digest_enabled: f.digest_enabled !== false, digest_recipient_ids: ids(f._digest), digest_day: Number(f.digest_day || 1), digest_hour_uae: Number(f.digest_hour_uae ?? 9), desk_auto_assign: f.desk_auto_assign !== false };
       await put('/api/travel/settings', body);
@@ -146,11 +161,15 @@ export default function TravelSettings() {
           {!ro && <button className="btn-ghost btn-sm mt-1" onClick={() => setF({ ...f, vendors: [...(f.vendors || []), { name: '', type: 'agency', contact: '', country: '' }] })} data-testid="ts-vendor-add"><Plus size={13} /> Add vendor</button>}
           <div className="text-[11px] text-ink/45 mt-1">Put the agency e-mail and/or WhatsApp number in Contact — the desk's "Send quote request" uses them.</div>
           <div className="label mt-4">Desk quick links</div>
-          <div className="text-[11.5px] text-ink/50 mb-1">Skyscanner, Google Flights, Kayak, Booking.com, Google Hotels and Agoda are always on. Switch on the agency / airline portals the desk uses:</div>
+          <div className="text-[11.5px] text-ink/50 mb-1">Skyscanner, Google Flights, Kayak, Booking.com, Google Hotels and Agoda are always on. Switch on the agency / airline portals the desk uses (the list is kept on the server — add your own agencies below):</div>
           <div className="flex flex-wrap gap-1.5 mb-2" data-testid="ts-suggested">
-            {(data.suggested_links || []).map((l) => { const on = (f.desk_links_enabled || []).includes(l.key); return (
-              <button key={l.key} type="button" disabled={ro} onClick={() => setF({ ...f, desk_links_enabled: on ? f.desk_links_enabled.filter((k) => k !== l.key) : [...(f.desk_links_enabled || []), l.key] })} className={`pill border ${on ? 'bg-brand-soft text-brand-deep border-brand/40' : 'bg-white border-ink/10 text-ink/60'}`} data-testid={`ts-suggested-${l.key}`} aria-pressed={on}>{on ? '✓ ' : ''}{l.name}</button>); })}
+            {(Array.isArray(f.portal_catalog) ? f.portal_catalog : data.suggested_links || []).map((l) => { const on = (f.desk_links_enabled || []).includes(l.key); return (
+              <span key={l.key} className="inline-flex items-center">
+                <button type="button" disabled={ro} onClick={() => setF({ ...f, desk_links_enabled: on ? f.desk_links_enabled.filter((k) => k !== l.key) : [...(f.desk_links_enabled || []), l.key] })} className={`pill border ${on ? 'bg-brand-soft text-brand-deep border-brand/40' : 'bg-white border-ink/10 text-ink/60'}`} data-testid={`ts-suggested-${l.key}`} aria-pressed={on} title={l.url}>{on ? '✓ ' : ''}{l.name}</button>
+                {!ro && <button type="button" className="ml-0.5 p-0.5 rounded text-ink/30 hover:text-rust" title="Remove from the list" onClick={() => { const cat = (Array.isArray(f.portal_catalog) ? f.portal_catalog : data.suggested_links || []).filter((x) => x.key !== l.key); setF({ ...f, portal_catalog: cat, desk_links_enabled: (f.desk_links_enabled || []).filter((k) => k !== l.key) }); }} data-testid={`ts-suggested-${l.key}-remove`}><Trash2 size={11} /></button>}
+              </span>); })}
           </div>
+          {!ro && <PortalAdd onAdd={(p) => { const cat = [...(Array.isArray(f.portal_catalog) ? f.portal_catalog : data.suggested_links || []), p]; setF({ ...f, portal_catalog: cat, desk_links_enabled: [...(f.desk_links_enabled || []), p.key] }); }} />}
           <div className="text-[11.5px] text-ink/50 mb-1">Your own portals — placeholders: {'{from_iata} {to_iata} {from_city} {to_city} {depart} {return} {check_in} {check_out} {nights} {adults} {rooms}'}</div>
           {(f.desk_links || []).map((l, i) => (
             <div key={i} className="grid grid-cols-[1fr_2fr_auto_auto] gap-2 mb-1 items-center" data-testid={`ts-link-${i}`}>

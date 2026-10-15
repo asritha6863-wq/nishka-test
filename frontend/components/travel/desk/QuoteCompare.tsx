@@ -1,10 +1,25 @@
 /** pt.374 — Quote Compare on the phone: agency replies · current options · paid last time, cheapest first, best price marked, one-tap Use */
-import React, { useMemo } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Modal } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { View, Text, TouchableOpacity, ScrollView, Modal, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../../constants/Colors';
-import { st, CABIN, TRAVEL_BLUE } from '../shared';
+import { api } from '../../../services/api';
+import { st, notify, CABIN, TRAVEL_BLUE } from '../shared';
 import { optionFlags } from './DeskAssist';
+
+const rowToFlight = (r: any) => (r.source.kind === 'memory'
+  ? { airline: r.o.airline || '', flight_numbers: r.o.flight_numbers || '', cabin_class: r.o.cabin_class || 'economy', fare_per_person: num(r.o.fare_per_person), taxes: 0, baggage: r.o.baggage || '', rules: r.o.rules || '', note: `as booked on ${r.o.number}`, recommended: true }
+  : { ...r.o, recommended: true, note: [r.o.note, r.source.kind === 'inbox' ? `quote from ${r.source.label}` : null].filter(Boolean).join(' · ') });
+const rowToHotel = (r: any) => (r.source.kind === 'memory'
+  ? { name: r.o.name || '', address: r.o.address || '', distance: r.o.distance || '', room_type: r.o.room_type || '', rate_per_night: num(r.o.rate_per_night), nights: r.nt, rooms: r.rm, taxes: 0, note: `as booked on ${r.o.number}`, recommended: true }
+  : { ...r.o, recommended: true, note: [r.o.note, r.source.kind === 'inbox' ? `quote from ${r.source.label}` : null].filter(Boolean).join(' · ') });
+const clean = (rows: any[]) => rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !['currency', 'fare_aed', 'rate_aed', 'trip_id', 'number', 'depart_date', 'route', 'travelers'].includes(k)).map(([k, v]) => [k, v === '' ? null : v])));
+
+export async function sendPicked(d: any, p: { flight: any[]; hotel: any[]; message: string; sources: any[] }) {
+  const r = await api.put(`/travel/requests/${d.trip_id}/options`, { mode: 'single', flight: clean(p.flight), hotel: clean(p.hotel), message: p.message || '' });
+  await Promise.all([...new Set(p.sources.filter((s) => s?.kind === 'inbox' && s.entry?.status === 'new').map((s) => s.entry.inbox_id))].map((id) => api.post(`/travel/requests/${d.trip_id}/quote-inbox/${id}`, { status: 'applied' }).catch(() => {})));
+  return r.data;
+}
 
 const Sheet = ({ visible, title, onClose, children, testID }: { visible: boolean; title: string; onClose: () => void; children: React.ReactNode; testID: string }) => (
   <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -42,12 +57,27 @@ export function buildCompare(d: any, ctx: any, current: any) {
 
 const Src = ({ kind, label }: { kind: string; label: string }) => <Text style={{ fontSize: 11, color: Colors.textSecondary }}><Ionicons name={kind === 'inbox' ? 'mail-outline' : kind === 'current' ? 'create-outline' : 'time-outline'} size={11} /> {label}</Text>;
 
-export function QuoteCompareSheet({ d, ctx, current, visible, onClose, onUseFlight, onUseHotel }: { d: any; ctx: any; current: any; visible: boolean; onClose: () => void; onUseFlight?: (r: any) => void; onUseHotel?: (r: any) => void }) {
+export function QuoteCompareSheet({ d, ctx, current, visible, onClose, onUseFlight, onUseHotel, canPick, onSent }: { d: any; ctx: any; current: any; visible: boolean; onClose: () => void; onUseFlight?: (r: any) => void; onUseHotel?: (r: any) => void; canPick?: boolean; onSent?: () => void }) {
   const cmp = useMemo(() => buildCompare(d, ctx, current), [d, ctx, current]);
   const cur = d.currency;
   const cap = ctx?.policy?.hotel_cap_per_night || 0;
-  const Card = ({ r, best, kind }: { r: any; best: boolean; kind: 'flight' | 'hotel' }) => (
-    <View style={{ borderWidth: 1, borderColor: best ? '#15803D' : Colors.border, backgroundColor: best ? '#ECFDF5' : '#fff', borderRadius: 10, padding: 8, gap: 2 }} testID={`cmp-${r.id}`}>
+  const [pick, setPick] = useState<{ flight: string | null; hotel: string | null }>({ flight: null, hotel: null });
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pf = cmp.flights.find((r) => r.id === pick.flight) || null;
+  const ph = cmp.hotels.find((r) => r.id === pick.hotel) || null;
+  const pickBest = () => setPick({ flight: d.flight?.required && cmp.bestF ? cmp.bestF.id : null, hotel: d.hotel?.required && cmp.bestH ? cmp.bestH.id : null });
+  const send = async () => {
+    if (!pf && !ph) { notify('Pick first', 'Pick a flight and / or a hotel'); return; }
+    setBusy(true);
+    try { await sendPicked(d, { flight: pf && d.flight?.required ? [rowToFlight(pf)] : [], hotel: ph && d.hotel?.required ? [rowToHotel(ph)] : [], message: msg.trim(), sources: [pf?.source, ph?.source].filter(Boolean) }); notify('Sent', 'Recommended options sent — requester notified'); setPick({ flight: null, hotel: null }); onSent?.(); onClose(); }
+    catch (e: any) { notify('Could not send', e?.response?.data?.detail || 'Try again'); } finally { setBusy(false); }
+  };
+  const Card = ({ r, best, kind }: { r: any; best: boolean; kind: 'flight' | 'hotel' }) => {
+    const picked = kind === 'flight' ? pick.flight === r.id : pick.hotel === r.id;
+    const toggle = () => setPick((p) => (kind === 'flight' ? { ...p, flight: picked ? null : r.id } : { ...p, hotel: picked ? null : r.id }));
+    return (
+    <View style={{ borderWidth: picked ? 2 : 1, borderColor: picked ? Colors.textPrimary : best ? '#15803D' : Colors.border, backgroundColor: best ? '#ECFDF5' : '#fff', borderRadius: 10, padding: 8, gap: 2 }} testID={`cmp-${r.id}`}>
       <Src kind={r.source.kind} label={r.source.label} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
         <Text style={{ fontSize: 13, fontWeight: '800', color: Colors.textPrimary }}>{kind === 'flight' ? r.o.airline : r.o.name}</Text>
@@ -58,9 +88,12 @@ export function QuoteCompareSheet({ d, ctx, current, visible, onClose, onUseFlig
       {kind === 'hotel' && cap > 0 && r.same ? <Text style={{ fontSize: 11.5, color: num(r.o.rate_per_night) > cap ? '#B91C1C' : '#15803D' }}>{num(r.o.rate_per_night) > cap ? `above the ${cur} ${cap.toLocaleString()} cap` : `within the ${cur} ${cap.toLocaleString()} cap`}</Text> : null}
       {r.flags.map((f: any, i: number) => <Text key={i} style={{ fontSize: 11.5, color: '#B45309' }}>⚠ {f.text}</Text>)}
       {r.o.note ? <Text style={st.hint}>{r.o.note}</Text> : null}
-      {r.source.kind !== 'current' && (kind === 'flight' ? onUseFlight : onUseHotel) ? <TouchableOpacity onPress={() => (kind === 'flight' ? onUseFlight!(r) : onUseHotel!(r))} style={{ alignSelf: 'flex-start', marginTop: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: TRAVEL_BLUE }} testID={`cmp-${r.id}-use`}><Text style={{ fontSize: 12, color: TRAVEL_BLUE, fontWeight: '800' }}>Use this {kind}</Text></TouchableOpacity> : null}
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+        {canPick && r.same ? <TouchableOpacity onPress={toggle} style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: Colors.textPrimary, backgroundColor: picked ? Colors.textPrimary : '#fff' }} testID={`cmp-${r.id}-pick`}><Text style={{ fontSize: 12, color: picked ? '#fff' : Colors.textPrimary, fontWeight: '800' }}>{picked ? '✓ Picked for requester' : 'Pick for requester'}</Text></TouchableOpacity> : null}
+        {r.source.kind !== 'current' && (kind === 'flight' ? onUseFlight : onUseHotel) ? <TouchableOpacity onPress={() => (kind === 'flight' ? onUseFlight!(r) : onUseHotel!(r))} style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: TRAVEL_BLUE }} testID={`cmp-${r.id}-use`}><Text style={{ fontSize: 12, color: TRAVEL_BLUE, fontWeight: '800' }}>Use this {kind}</Text></TouchableOpacity> : null}
+      </View>
     </View>
-  );
+  ); };
   return (
     <Sheet visible={visible} onClose={onClose} title={`Compare quotes · ${d.number}`} testID="quote-compare">
       <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 8 }}>
@@ -75,6 +108,17 @@ export function QuoteCompareSheet({ d, ctx, current, visible, onClose, onUseFlig
         {cmp.hotels.map((r) => <Card key={r.id} r={r} best={cmp.bestH?.id === r.id} kind="hotel" />)}
         <Text style={st.hint}>Best price = cheapest total for the party among agency quotes / current options in {cur} that break no policy rule. "Paid last time" rows are for reference.</Text>
       </ScrollView>
+      {canPick && (cmp.flights.length > 0 || cmp.hotels.length > 0) && (
+        <View style={{ borderTopWidth: 1, borderTopColor: Colors.border, paddingTop: 8, gap: 6 }} testID="cmp-pick-bar">
+          <Text style={{ fontSize: 12.5, color: Colors.textPrimary }} testID="cmp-pick-flight">✈ {pf ? `${pf.o.airline} ${cur} ${num(pf.o.fare_per_person).toLocaleString()}/person · ${pf.source.label}` : d.flight?.required ? 'no flight picked' : 'no flight needed'}</Text>
+          <Text style={{ fontSize: 12.5, color: Colors.textPrimary }} testID="cmp-pick-hotel">🏨 {ph ? `${ph.o.name} ${cur} ${num(ph.o.rate_per_night).toLocaleString()}/night · ${ph.source.label}` : d.hotel?.required ? 'no hotel picked' : 'no hotel needed'}</Text>
+          <TextInput style={st.input} value={msg} onChangeText={setMsg} placeholder="Message to the requester (optional)" placeholderTextColor={Colors.textDisabled} testID="cmp-pick-message" />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TouchableOpacity style={[st.btnGhost, { flex: 1 }]} onPress={pickBest} testID="cmp-pick-best"><Ionicons name="sparkles-outline" size={16} color={TRAVEL_BLUE} /><Text style={st.btnGhostTxt}>Pick best price</Text></TouchableOpacity>
+            <TouchableOpacity style={[st.btn, { flex: 1 }]} onPress={send} disabled={busy || (!pf && !ph)} testID="cmp-pick-send"><Ionicons name="send-outline" size={16} color="#fff" /><Text style={st.btnTxt}>{busy ? 'Sending…' : 'Send as recommended'}</Text></TouchableOpacity>
+          </View>
+        </View>
+      )}
     </Sheet>
   );
 }
