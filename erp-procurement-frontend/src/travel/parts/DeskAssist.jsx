@@ -2,21 +2,27 @@
    QuoteReader (paste / upload an agency quote → options), PolicyStrip (live limits + per-option flags),
    FareMemoryPicker (previous bookings on the route → Reuse), TicketReader (e-ticket / voucher → booking + name check), TicketPaste (bulk tickets). */
 import React, { useRef, useState } from 'react';
-import { Sparkles, Upload, ShieldAlert, History, FileSearch, ClipboardList, AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { uploadForm } from '../../api';
+import { Sparkles, Upload, ShieldAlert, History, FileSearch, ClipboardList, AlertTriangle, CheckCircle2, Mail, Inbox, FileText } from 'lucide-react';
+import { post, uploadForm } from '../../api';
 import { Notice, useToast } from '../../ui';
-import { fmtDate } from '../../format';
+import { fmtDate, fmtDateTime } from '../../format';
+import { openTravelFile } from '../shared';
 import { Money } from '../../components/Money';
 import { CABIN } from '../shared';
 
 const RANK = { economy: 0, premium_economy: 1, business: 2, first: 3 };
 const n = (v) => (v === '' || v == null ? 0 : Number(v) || 0);
 
-/** flags for one flight / hotel option against the policy context (same rules the server applies at selection) */
-export function optionFlags(kind, o, pol, travelers) {
+/** flags for one flight / hotel option against the policy context (same rules the server applies at selection) + fare watch vs past bookings */
+export function optionFlags(kind, o, pol, travelers, fm) {
   if (!pol) return [];
   const out = [];
   if (kind === 'flight') {
+    const w = fm?.watch, base = w?.by_cabin?.[o.cabin_class || 'economy'];
+    if (w?.pct && base?.typical && n(o.fare_per_person) > base.typical * (1 + w.pct / 100)) {
+      const over = Math.round((n(o.fare_per_person) / base.typical - 1) * 100);
+      out.push({ tone: 'amber', kind: 'fare_watch', text: `${pol.currency} ${n(o.fare_per_person).toLocaleString()} is ${over}% above the ${pol.currency} ${base.typical.toLocaleString()} we paid last time in ${CABIN[o.cabin_class || 'economy']} on this route (${base.cheapest.airline} · ${base.cheapest.number})`, use: base.cheapest });
+    }
     if (RANK[o.cabin_class || 'economy'] > RANK[pol.allowed_cabin || 'economy']) out.push({ tone: 'rust', text: `${CABIN[o.cabin_class]} is above the ${pol.allowed_cabin_label} allowed for this grade${pol.actions?.cabin_by_grade === 'block' ? ' · blocked at selection' : pol.actions?.cabin_by_grade === 'ops' ? ' · needs Ops Head' : ''}` });
     const total = n(o.total) || n(o.fare_per_person) * (travelers || 1) + n(o.taxes);
     if (pol.reapproval_limit && total > pol.reapproval_limit) out.push({ tone: 'amber', text: `flight alone ${pol.currency} ${total.toLocaleString()} is above the ${pol.currency} ${pol.reapproval_limit.toLocaleString()} re-approval limit` });
@@ -28,9 +34,14 @@ export function optionFlags(kind, o, pol, travelers) {
   return out;
 }
 
-export function Flags({ flags, testId }) {
+export function Flags({ flags, testId, onUse }) {
   if (!flags?.length) return null;
-  return <div className="sm:col-span-4 flex flex-wrap gap-1.5" data-testid={testId}>{flags.map((f, i) => <span key={i} className={`pill ${f.tone === 'rust' ? 'bg-rust-soft text-rust' : 'bg-amber-soft text-amber'}`}><AlertTriangle size={11} /> {f.text}</span>)}</div>;
+  return (
+    <div className="sm:col-span-4 flex flex-wrap items-center gap-1.5" data-testid={testId}>
+      {flags.map((f, i) => <React.Fragment key={i}><span className={`pill ${f.tone === 'rust' ? 'bg-rust-soft text-rust' : 'bg-amber-soft text-amber'}`}><AlertTriangle size={11} /> {f.text}</span>
+        {f.use && onUse && f.use.airline && <button className="btn-ghost btn-sm" onClick={() => onUse(f.use)} data-testid={`${testId}-use`}>Use {f.use.airline} ({f.use.fare_per_person?.toLocaleString()}/person last time)</button>}</React.Fragment>)}
+    </div>
+  );
 }
 
 export function PolicyStrip({ pol, travelers }) {
@@ -60,29 +71,32 @@ export function QuoteReader({ d, onParsed }) {
     setBusy(true); setNote(null);
     try {
       const r = await uploadForm(`/api/travel/requests/${d.trip_id}/options/parse`, { text: text.trim() }, file);
-      setNote({ tone: r.flight?.length || r.hotel?.length ? 'info' : 'warn', text: `${r.note}${r.currency_differs ? ` · quote is in ${r.currency}, the trip is in ${d.currency} — convert before sending` : ''}` });
+      setNote({ tone: r.flight?.length || r.hotel?.length ? 'info' : 'warn', text: `${r.email ? `E-mail "${r.email.subject || '(no subject)'}" from ${r.email.sender || '?'}${r.email.attachments?.length ? ` · ${r.email.attachments.length} attachment(s)` : ''} · ` : ''}${r.note}${r.currency_differs ? ` · quote is in ${r.currency}, the trip is in ${d.currency} — convert before sending` : ''}` });
       if (r.flight?.length || r.hotel?.length) { onParsed(r); toast(`Filled ${r.flight.length} flight + ${r.hotel.length} hotel option(s) — check every figure`, 'success'); }
     } catch (e) { toast(e.detail || 'Could not read the quote', 'error'); } finally { setBusy(false); }
   };
+  const [drag, setDrag] = useState(false);
+  const onDrop = (e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer?.files?.[0]; if (f) { setFile(f); setOpen(true); } };
   return (
-    <div className="rounded-xl border border-brand/30 bg-brand-soft/20 p-3 mb-4" data-testid="quote-reader">
+    <div className={`rounded-xl border p-3 mb-4 ${drag ? 'border-brand bg-brand-soft/50' : 'border-brand/30 bg-brand-soft/20'}`} data-testid="quote-reader"
+      onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
       <div className="flex flex-wrap items-center gap-2">
-        <Sparkles size={14} className="text-brand-deep" /><b className="text-[13px]">Paste a quote</b>
-        <span className="text-[12px] text-ink/55 flex-1">Paste the agency e-mail / quote text or upload the quote (PDF, screenshot) — the options below are filled for you to check.</span>
+        <Sparkles size={14} className="text-brand-deep" /><b className="text-[13px]">Paste a quote · drop the agency e-mail</b>
+        <span className="text-[12px] text-ink/55 flex-1">Paste the quote text, or drop / upload the quote (PDF, screenshot) or the agency's reply e-mail itself (.eml / Outlook .msg, with its attachments) — the options below are filled for you to check.</span>
         <button className="btn-ghost btn-sm" onClick={() => setOpen((v) => !v)} data-testid="quote-reader-toggle">{open ? 'Hide' : 'Open'}</button>
       </div>
       {open && (
         <div className="mt-2 grid gap-2">
           <textarea className="input min-h-[96px] text-[12.5px]" value={text} onChange={(e) => setText(e.target.value)} placeholder={'Option 1: Emirates EK500 DXB-BOM 05 Dec 08:15 / 12:50, return EK501 10 Dec … Fare AED 1,250 per person + taxes AED 380 …\nHotel: Taj Santacruz, deluxe room, AED 520/night × 5 nights …'} data-testid="quote-text" />
           <div className="flex flex-wrap items-center gap-2">
-            <input ref={ref} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" className="hidden" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="quote-file" />
-            <button className="btn-ghost btn-sm" onClick={() => ref.current?.click()} data-testid="quote-file-btn"><Upload size={13} /> {file ? file.name : 'Upload quote (PDF / screenshot)'}</button>
+            <input ref={ref} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.eml,.msg,message/rfc822,application/vnd.ms-outlook" className="hidden" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="quote-file" />
+            <button className="btn-ghost btn-sm" onClick={() => ref.current?.click()} data-testid="quote-file-btn">{file ? <><Mail size={13} /> {file.name}</> : <><Upload size={13} /> Upload quote or e-mail (PDF / image / .eml / .msg)</>}</button>
             {file && <button className="btn-ghost btn-sm text-rust" onClick={() => { setFile(null); if (ref.current) ref.current.value = ''; }}>clear</button>}
             <span className="flex-1" />
             <button className="btn-primary btn-sm" onClick={read} disabled={busy} data-testid="quote-read"><Sparkles size={13} /> {busy ? 'Reading…' : 'Read quote → fill options'}</button>
           </div>
           {note && <Notice tone={note.tone} testId="quote-note">{note.text}</Notice>}
-          <div className="text-[11px] text-ink/45">Counts on the Receipt OCR meter / monthly cap (Travel → Settings).</div>
+          <div className="text-[11px] text-ink/45">Outlook: drag the e-mail to your desktop (saves a .msg), then drop it here. Counts on the Receipt OCR meter / monthly cap (Travel → Settings).</div>
         </div>
       )}
     </div>
@@ -195,6 +209,41 @@ export function TicketPaste({ travelers, onApply }) {
           <div className="flex justify-end"><button className="btn-primary btn-sm" disabled={!rows.some((r) => r.employee_id)} onClick={() => onApply(rows.filter((r) => r.employee_id))} data-testid="ticket-paste-apply">Fill {rows.filter((r) => r.employee_id).length} ticket(s)</button></div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** pt.373 — agency replies forwarded to the inbound address land here; the desk reviews and uses them */
+export function QuoteInbox({ d, inbox, onUse, onChanged }) {
+  const toast = useToast();
+  const [showAll, setShowAll] = useState(false);
+  if (!inbox?.entries?.length) return null;
+  const entries = inbox.entries.filter((e) => showAll || e.status === 'new');
+  const mark = async (e, status) => {
+    try { await post(`/api/travel/requests/${d.trip_id}/quote-inbox/${e.inbox_id}`, { status }); onChanged?.(); } catch (err) { toast(err.detail || 'Could not update', 'error'); }
+  };
+  return (
+    <div className="rounded-xl border border-moss/30 bg-moss-soft/20 p-3 mb-4" data-testid="quote-inbox">
+      <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+        <Inbox size={14} className="text-moss" /><b>Quotes received by e-mail</b>
+        <span className="pill bg-moss text-white" data-testid="quote-inbox-count">{inbox.new} new</span>
+        <span className="text-ink/50 flex-1">forwarded agency replies, read automatically</span>
+        <button className="btn-ghost btn-sm" onClick={() => setShowAll((v) => !v)} data-testid="quote-inbox-toggle">{showAll ? 'New only' : `Show all (${inbox.total})`}</button>
+      </div>
+      {entries.map((e) => (
+        <div key={e.inbox_id} className="mt-2 rounded-lg bg-white border border-ink/[0.06] p-2 text-[12px]" data-testid={`quote-inbox-${e.inbox_id}`}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Mail size={12} className="text-ink/50" /><b>{e.subject || '(no subject)'}</b><span className="text-ink/50">{e.sender} · {fmtDateTime(e.at)}</span>
+            <span className={`pill ${e.status === 'new' ? 'bg-moss-soft text-moss' : 'bg-ink/5 text-ink/50'}`}>{e.status}</span>
+            <span className="flex-1" />
+            {e.status === 'new' && <><button className="btn-primary btn-sm" onClick={() => { onUse(e); mark(e, 'applied'); }} data-testid={`quote-inbox-${e.inbox_id}-use`}>Use these options</button>
+              <button className="btn-ghost btn-sm" onClick={() => mark(e, 'dismissed')} data-testid={`quote-inbox-${e.inbox_id}-dismiss`}>Dismiss</button></>}
+          </div>
+          <div className="text-ink/60 mt-1">{(e.flight || []).map((f) => `${f.airline} ${f.flight_numbers || ''} ${CABIN[f.cabin_class] || ''} ${e.currency} ${f.fare_per_person ?? '—'}/person`).join(' · ')}{e.flight?.length && e.hotel?.length ? ' · ' : ''}{(e.hotel || []).map((h) => `${h.name} ${e.currency} ${h.rate_per_night ?? '—'}/night`).join(' · ')}{e.currency_differs ? ` · in ${e.currency} (trip is ${d.currency})` : ''}</div>
+          {e.files?.length > 0 && <div className="flex flex-wrap gap-2 mt-1">{e.files.map((f) => <button key={f.file_id} className="btn-ghost btn-sm" onClick={() => openTravelFile(f.file_id)} data-testid={`quote-inbox-file-${f.file_id}`}><FileText size={12} /> {f.name}</button>)}</div>}
+        </div>
+      ))}
+      {!entries.length && <div className="text-[12px] text-ink/50 mt-1">No new quotes — {inbox.total} already used or dismissed.</div>}
     </div>
   );
 }

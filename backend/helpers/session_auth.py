@@ -77,6 +77,7 @@ _PUBLIC_EXACT = {
     ("POST", "/api/cron/travel-passport-nudges"),  # pt.354 — platform cron; the route checks WEBHOOK_CRON_SECRET itself
     ("POST", "/api/cron/travel-finance-digest"),   # pt.355 — monthly travel spend digest to Finance (same secret check)
     ("POST", "/api/cron/travel-approver-digest"),  # pt.364 — 09:00 approver digest (same secret check)
+    ("POST", "/api/travel/inbound-quote"),         # pt.373 — inbound-mail hook (Mailgun / SendGrid / Power Automate); the route checks TRAVEL_INBOUND_SECRET itself
 }
 _PUBLIC_PREFIXES = (
     "/api/portal-assets/",

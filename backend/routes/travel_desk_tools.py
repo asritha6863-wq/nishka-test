@@ -1,9 +1,14 @@
 """pt.372 — Travel desk booking helpers: paste-a-quote (LLM) · e-ticket / voucher reader with passenger-name check · passenger details
 + agency RFQ · live policy context · fare memory · pre-booking checklist · quick search links (Skyscanner, Google Flights, Booking…)."""
 import base64
+import email
+import email.policy
+import html as _html
 import io
 import json
 import logging
+import mimetypes
+import os
 import re
 import time as _time
 import uuid
@@ -12,9 +17,11 @@ from typing import List, Optional
 from urllib.parse import quote_plus
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from database import db
+from helpers import object_storage
 from routes.travel import (REQ, FILES, CABINS, CABIN_RANK, _ctx, _get, _save, _active_lines, _now, _r2, _who, _hist, _parse_date, _d, ddmmyyyy, audit,
                            to_aed, _norm_cur, _dec_profile, _passport_warning, _allowed_cabin, _missing, _people, _selection_total)
 
@@ -35,6 +42,28 @@ BUILTIN_LINKS = [
     {"key": "google_hotels", "name": "Google Hotels", "kind": "hotel", "url": "https://www.google.com/travel/hotels?q=hotels+in+{to_city_q}&checkin={check_in}&checkout={check_out}"},
     {"key": "agoda", "name": "Agoda", "kind": "hotel", "url": "https://www.agoda.com/search?textToSearch={to_city_q}&checkIn={check_in}&los={nights}&rooms={rooms}&adults={adults}"},
 ]
+SUGGESTED_LINKS = [   # pt.373 — agency / airline portals the admin can switch on (Settings → Desk quick links)
+    {"key": "tbo", "name": "TBO Holidays", "kind": "other", "url": "https://www.tbo.com/"},
+    {"key": "ratehawk", "name": "RateHawk", "kind": "hotel", "url": "https://www.ratehawk.com/"},
+    {"key": "cleartrip", "name": "Cleartrip for Business", "kind": "other", "url": "https://www.cleartrip.ae/"},
+    {"key": "musafir", "name": "Musafir", "kind": "other", "url": "https://www.musafir.com/"},
+    {"key": "alrais", "name": "Al Rais Travel", "kind": "other", "url": "https://www.alrais.com/"},
+    {"key": "dnata", "name": "Dnata Travel", "kind": "other", "url": "https://www.dnatatravel.com/"},
+    {"key": "emirates", "name": "Emirates", "kind": "flight", "url": "https://www.emirates.com/ae/english/"},
+    {"key": "flydubai", "name": "flydubai", "kind": "flight", "url": "https://www.flydubai.com/en/"},
+    {"key": "airindia", "name": "Air India", "kind": "flight", "url": "https://www.airindia.com/"},
+    {"key": "indigo", "name": "IndiGo", "kind": "flight", "url": "https://www.goindigo.in/"},
+    {"key": "airarabia", "name": "Air Arabia", "kind": "flight", "url": "https://www.airarabia.com/en"},
+]
+EMAIL_EXT = (".eml", ".msg")
+TRIP_RX = re.compile(r"TR-\d{4}-\d{3,6}", re.I)
+
+
+def inbound_info(reveal: bool = False) -> dict:
+    sec = os.environ.get("TRAVEL_INBOUND_SECRET") or ""
+    return {"configured": bool(sec), "path": "/api/travel/inbound-quote", "header": "X-Inbound-Secret", "secret": sec if (reveal and sec) else None,
+            "accepts": "multipart/form-data (Mailgun / SendGrid Inbound Parse: subject, from, text|body-plain|stripped-text, html, attachments, raw `email`) or JSON {subject, from, text, html, attachments:[{name, content_type, content_base64}], raw_mime_base64}",
+            "match": "the trip number (TR-YYYY-NNNN) must appear in the subject or the body — the desk's forwarded reply usually carries it from the RFQ"}
 
 
 def _desk(caps: dict):
@@ -43,39 +72,118 @@ def _desk(caps: dict):
 
 
 # ───────────────────────── shared LLM reader (same model + meter + cap as receipt OCR) ─────────────────────────
-async def _extract_inputs(file: Optional[UploadFile], text: Optional[str]):
-    """→ (plain_text, [image_b64]) from a pasted text and/or an uploaded PDF / image. Scanned PDFs are rendered to images."""
+def _html_text(h: str) -> str:
+    h = re.sub(r"(?is)<(script|style).*?</\1>", " ", h or "")
+    h = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</li>", "\n", h)
+    return re.sub(r"[ \t]+", " ", re.sub(r"\n{3,}", "\n\n", _html.unescape(re.sub(r"<[^>]+>", " ", h)))).strip()
+
+
+def _pdf_inputs(raw: bytes) -> tuple:
+    """(text, [image_b64]) from a PDF — text layer first; scanned → first 3 pages rendered."""
+    import fitz
+    pdf = fitz.open(stream=raw, filetype="pdf")
+    txt = "\n".join(p.get_text() for p in list(pdf)[:6]).strip()
+    if len(txt) >= 80:
+        return txt, []
+    return "", [base64.b64encode(p.get_pixmap(dpi=110).tobytes("png")).decode() for p in list(pdf)[:3]]
+
+
+def _parse_email_bytes(raw: bytes, name: str) -> dict:
+    """.eml (RFC 822) or Outlook .msg → {subject, sender, date, text, attachments:[{name, content_type, data}]}."""
+    out = {"subject": "", "sender": "", "date": None, "text": "", "attachments": []}
+    if (name or "").lower().endswith(".msg"):
+        import extract_msg
+        m = extract_msg.openMsg(io.BytesIO(raw))
+        try:
+            out.update({"subject": m.subject or "", "sender": m.sender or "", "date": str(m.date or "") or None, "text": (m.body or "") or _html_text(getattr(m, "htmlBody", b"") .decode("utf-8", "ignore") if isinstance(getattr(m, "htmlBody", None), bytes) else (getattr(m, "htmlBody", "") or ""))})
+            for a in m.attachments or []:
+                data = getattr(a, "data", None)
+                an = getattr(a, "longFilename", None) or getattr(a, "shortFilename", None) or "attachment"
+                if isinstance(data, (bytes, bytearray)) and data:
+                    out["attachments"].append({"name": str(an)[:140], "content_type": mimetypes.guess_type(str(an))[0] or "application/octet-stream", "data": bytes(data)})
+        finally:
+            try:
+                m.close()
+            except Exception:  # noqa: BLE001
+                pass
+        return out
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    out.update({"subject": str(msg.get("subject") or ""), "sender": str(msg.get("from") or ""), "date": str(msg.get("date") or "") or None})
+    body = msg.get_body(preferencelist=("plain", "html"))
+    if body is not None:
+        content = body.get_content()
+        out["text"] = _html_text(content) if body.get_content_type() == "text/html" else str(content)
+    for part in msg.iter_attachments():
+        data = part.get_payload(decode=True)
+        if not data:
+            continue
+        an = part.get_filename() or "attachment"
+        ct = part.get_content_type() or mimetypes.guess_type(an)[0] or "application/octet-stream"
+        if ct == "message/rfc822" or an.lower().endswith(".eml"):      # forwarded as attachment → merge the inner mail
+            inner = _parse_email_bytes(data if isinstance(data, bytes) else bytes(str(data), "utf-8"), an)
+            out["text"] += "\n\n---- forwarded message ----\n" + inner["text"]
+            out["attachments"] += inner["attachments"]
+            out["subject"] = out["subject"] or inner["subject"]
+            continue
+        out["attachments"].append({"name": an[:140], "content_type": ct, "data": data})
+    return out
+
+
+def _email_inputs(parsed: dict) -> tuple:
+    """→ (text, [image_b64], readable_attachments) from a parsed e-mail: body + PDF text / scanned pages / images."""
     from routes.travel_claims import _prep_image
-    txt, imgs = (text or "").strip(), []
+    txt = f"Subject: {parsed.get('subject') or ''}\nFrom: {parsed.get('sender') or ''}\n\n{parsed.get('text') or ''}".strip()
+    imgs, used = [], []
+    for a in parsed.get("attachments") or []:
+        ct, an, data = (a.get("content_type") or "").lower(), (a.get("name") or "").lower(), a.get("data") or b""
+        if len(data) > 12 * 1024 * 1024:
+            continue
+        try:
+            if ct == "application/pdf" or an.endswith(".pdf"):
+                t, im = _pdf_inputs(data)
+                txt += f"\n\n[attachment {a.get('name')}]\n{t}" if t else ""
+                imgs += im
+                used.append(a)
+            elif ct.startswith("image/") or an.endswith((".jpg", ".jpeg", ".png", ".webp", ".heic")):
+                if len(imgs) < 4:
+                    imgs.append(_prep_image(data))
+                used.append(a)
+        except Exception as e:  # noqa: BLE001
+            logger.info("[desk-tools] attachment %s skipped: %s", a.get("name"), e)
+    return txt[:20000], imgs[:4], used
+
+
+async def _extract_inputs(file: Optional[UploadFile], text: Optional[str]):
+    """→ (plain_text, [image_b64], meta) from a pasted text and/or an uploaded PDF / image / e-mail (.eml / Outlook .msg)."""
+    from routes.travel_claims import _prep_image
+    txt, imgs, meta = (text or "").strip(), [], {}
     if file is not None:
         raw = await file.read()
         if len(raw) > 12 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="File is too large (max 12 MB)")
         ct = (file.content_type or "").lower()
-        if ct == "application/pdf" or (file.filename or "").lower().endswith(".pdf"):
-            try:
-                import fitz
-                pdf = fitz.open(stream=raw, filetype="pdf")
-                pages = [p.get_text() for p in pdf][:6]
-                ptxt = "\n".join(pages).strip()
-                if len(ptxt) >= 80:
-                    txt = (txt + "\n\n" + ptxt).strip()
-                else:   # scanned → images of the first 3 pages
-                    for p in list(pdf)[:3]:
-                        pix = p.get_pixmap(dpi=110)
-                        imgs.append(base64.b64encode(pix.tobytes("png")).decode())
-            except HTTPException:
-                raise
-            except Exception as e:  # noqa: BLE001
-                raise HTTPException(status_code=400, detail=f"Could not read that PDF ({e})")
-        else:
-            try:
-                imgs.append(_prep_image(raw))
-            except ValueError:
-                raise HTTPException(status_code=400, detail="Upload a PDF or a photo / screenshot (JPEG, PNG, WEBP)")
+        fn = (file.filename or "").lower()
+        try:
+            if fn.endswith(EMAIL_EXT) or ct in ("message/rfc822", "application/vnd.ms-outlook"):
+                parsed = _parse_email_bytes(raw, fn)
+                etxt, imgs, _used = _email_inputs(parsed)
+                txt = (txt + "\n\n" + etxt).strip()
+                meta = {"subject": parsed["subject"], "sender": parsed["sender"], "attachments": [a["name"] for a in parsed["attachments"]]}
+            elif ct == "application/pdf" or fn.endswith(".pdf"):
+                ptxt, imgs = _pdf_inputs(raw)
+                txt = (txt + "\n\n" + ptxt).strip()
+            else:
+                try:
+                    imgs.append(_prep_image(raw))
+                except ValueError:
+                    raise HTTPException(status_code=400, detail="Upload a PDF, a photo / screenshot (JPEG, PNG, WEBP) or the e-mail itself (.eml / .msg)")
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail=f"Could not read that file ({e})")
     if not txt and not imgs:
-        raise HTTPException(status_code=400, detail="Paste the quote text or upload the quote (PDF / screenshot)")
-    return txt[:20000], imgs
+        raise HTTPException(status_code=400, detail="Paste the quote text or upload the quote (PDF / screenshot / e-mail)")
+    return txt[:20000], imgs, meta
 
 
 async def _llm_json(system: str, user_text: str, imgs: list, actor_id: str, source: str, trip_id: str) -> dict:
@@ -147,13 +255,7 @@ _QUOTE_SYS = ("You convert travel-agency quotes (e-mails, PDFs, screenshots) int
               "Dirham / Dhs / DH / AED → AED, ₹ / Rs → INR, $ → USD. Missing fields → null. If nothing looks like a quote, return empty lists and explain in note.")
 
 
-@router.post("/requests/{trip_id}/options/parse")
-async def parse_quote(trip_id: str, request: Request, text: Optional[str] = Form(None), file: Optional[UploadFile] = File(None)):
-    actor, s, caps = await _ctx(request)
-    _desk(caps)
-    doc = await _get(trip_id, actor, caps, s)
-    txt, imgs = await _extract_inputs(file, text)
-    data = await _llm_json(_QUOTE_SYS, f"{_trip_ctx(doc)}\n\nQUOTE:\n{txt or '(see attached image)'}", imgs, str(actor["employee_id"]), "quote", trip_id)
+def _quote_normalize(doc: dict, data: dict) -> dict:
     n = max(1, len(_active_lines(doc)))
     cur = _norm_cur(data.get("currency") or doc.get("currency"))
     fl, ho = [], []
@@ -174,8 +276,149 @@ async def parse_quote(trip_id: str, request: Request, text: Optional[str] = Form
         ho.append({"name": str(o.get("name")).strip()[:120], "address": str(o.get("address") or "").strip()[:160], "distance": str(o.get("distance") or "").strip()[:60], "room_type": str(o.get("room_type") or "").strip()[:80],
                    "rate_per_night": _num(o.get("rate_per_night")), "nights": nights, "rooms": int(_num(o.get("rooms")) or 0) or None, "taxes": _num(o.get("taxes")), "total": _num(o.get("total")),
                    "valid_until": _parse_date(o.get("valid_until")), "note": str(o.get("note") or "").strip()[:200]})
-    return {"flight": fl, "hotel": ho, "currency": cur, "currency_differs": cur != doc.get("currency"), "confidence": data.get("confidence"), "chars": len(txt), "images": len(imgs),
+    return {"flight": fl, "hotel": ho, "currency": cur, "currency_differs": cur != doc.get("currency"), "confidence": data.get("confidence"),
             "note": (data.get("note") or "").strip()[:300] or (f"Read {len(fl)} flight and {len(ho)} hotel option(s) — check every figure before sending" if fl or ho else "Nothing that looks like a quote was found")}
+
+
+@router.post("/requests/{trip_id}/options/parse")
+async def parse_quote(trip_id: str, request: Request, text: Optional[str] = Form(None), file: Optional[UploadFile] = File(None)):
+    actor, s, caps = await _ctx(request)
+    _desk(caps)
+    doc = await _get(trip_id, actor, caps, s)
+    txt, imgs, meta = await _extract_inputs(file, text)
+    data = await _llm_json(_QUOTE_SYS, f"{_trip_ctx(doc)}\n\nQUOTE:\n{txt or '(see attached image)'}", imgs, str(actor["employee_id"]), "quote", trip_id)
+    return {**_quote_normalize(doc, data), "chars": len(txt), "images": len(imgs), "email": meta or None}
+
+
+# ───────────────────────── 1b) quote inbox — forwarded agency replies land on the trip ─────────────────────────
+async def _store_quote_file(trip_id: str, a: dict, sender: str) -> Optional[dict]:
+    data = a.get("data") or b""
+    ext = (a.get("name") or "").rsplit(".", 1)[-1].lower() if "." in (a.get("name") or "") else "bin"
+    file_id = str(uuid.uuid4())
+    path = f"{object_storage.APP_NAME}/travel/trips/{trip_id}/{file_id}.{ext}"
+    stored = await run_in_threadpool(object_storage.put_object, path, data, a.get("content_type") or "application/octet-stream")
+    if not stored:
+        return None
+    fdoc = {"file_id": file_id, "trip_id": trip_id, "employee_id": None, "kind": "quote", "label": "Agency quote", "name": (a.get("name") or f"quote.{ext}")[:140], "size": len(data),
+            "content_type": a.get("content_type") or "application/octet-stream", "storage_path": stored.get("path") or path, "at": _now(), "deleted": False,
+            "uploaded_by": {"employee_id": "inbound", "name": (sender or "agency e-mail")[:80]}, "note": "received by e-mail"}
+    await db[FILES].insert_one(fdoc)
+    return {k: v for k, v in fdoc.items() if k != "_id"}
+
+
+async def _inbound_payload(request: Request) -> dict:
+    """Normalise Mailgun / SendGrid Inbound Parse / Power-Automate JSON into {subject, sender, text, attachments[{name, content_type, data}]}."""
+    ct = (request.headers.get("content-type") or "").lower()
+    out = {"subject": "", "sender": "", "text": "", "attachments": []}
+    raw_mime = None
+    if "multipart/form-data" in ct or "application/x-www-form-urlencoded" in ct:
+        form = await request.form()
+        get = lambda *ks: next((str(form.get(k)) for k in ks if form.get(k) is not None and not hasattr(form.get(k), "read")), "")  # noqa: E731
+        out.update({"subject": get("subject", "Subject"), "sender": get("from", "sender", "From"), "text": get("stripped-text", "body-plain", "text", "TextBody") or _html_text(get("body-html", "html", "HtmlBody"))})
+        for k in form.keys():
+            for v in form.getlist(k):
+                if hasattr(v, "read"):
+                    data = await v.read()
+                    if k == "email" or (v.filename or "").lower().endswith(".eml"):
+                        raw_mime = data
+                    elif data:
+                        out["attachments"].append({"name": (v.filename or k)[:140], "content_type": v.content_type or mimetypes.guess_type(v.filename or "")[0] or "application/octet-stream", "data": data})
+        if not raw_mime and isinstance(form.get("email"), str) and form.get("email"):
+            raw_mime = form.get("email").encode("utf-8", "ignore")
+    else:
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail="Send multipart/form-data (Mailgun / SendGrid) or JSON")
+        body = body if isinstance(body, dict) else {}
+        out.update({"subject": str(body.get("subject") or ""), "sender": str(body.get("from") or body.get("sender") or ""), "text": str(body.get("text") or body.get("body") or "") or _html_text(str(body.get("html") or ""))})
+        for a in body.get("attachments") or []:
+            if isinstance(a, dict) and a.get("content_base64"):
+                try:
+                    out["attachments"].append({"name": str(a.get("name") or "attachment")[:140], "content_type": str(a.get("content_type") or mimetypes.guess_type(str(a.get("name") or ""))[0] or "application/octet-stream"), "data": base64.b64decode(a["content_base64"])})
+                except Exception:  # noqa: BLE001
+                    continue
+        if body.get("raw_mime_base64"):
+            try:
+                raw_mime = base64.b64decode(body["raw_mime_base64"])
+            except Exception:  # noqa: BLE001
+                raw_mime = None
+    if raw_mime:
+        parsed = _parse_email_bytes(raw_mime, "message.eml")
+        out["subject"], out["sender"] = out["subject"] or parsed["subject"], out["sender"] or parsed["sender"]
+        out["text"] = (out["text"] + "\n\n" + parsed["text"]).strip()
+        out["attachments"] += parsed["attachments"]
+    return out
+
+
+@router.post("/inbound-quote")
+async def inbound_quote(request: Request):
+    """Inbound-mail hook (Mailgun / SendGrid Inbound Parse / Power Automate): the desk forwards an agency reply → options land on the trip as a 'quote received'."""
+    from routes import travel_notify as tn
+    from routes.travel import get_settings
+    secret = os.environ.get("TRAVEL_INBOUND_SECRET") or ""
+    given = request.headers.get("x-inbound-secret") or request.query_params.get("secret") or ""
+    if not secret or given != secret:
+        raise HTTPException(status_code=401, detail="Bad or missing X-Inbound-Secret")
+    mail = await _inbound_payload(request)
+    s = await get_settings()
+    m = TRIP_RX.search(mail["subject"] or "") or TRIP_RX.search(mail["text"] or "")
+    number = m.group(0).upper() if m else None
+    doc = await db[REQ].find_one({"number": number}, {"_id": 0}) if number else None
+    log = {"log_id": str(uuid.uuid4()), "at": _now(), "subject": (mail["subject"] or "")[:200], "sender": (mail["sender"] or "")[:160], "attachments": [a["name"] for a in mail["attachments"]][:10], "number": number, "trip_id": doc["trip_id"] if doc else None}
+    if not doc:
+        await db["travel_inbound_log"].insert_one({**log, "status": "unmatched"})
+        desk = await tn.people(s.get("travel_desk_ids") or [])
+        tn.kick(tn.send_plain(kind="quote_unmatched", people_rows=desk, head="📨 Quote e-mail could not be matched to a trip", lead=f"'{(mail['subject'] or '(no subject)')[:80]}' from {(mail['sender'] or '?')[:60]} — add the TR number to the subject and forward again.",
+                              wa_text="", html="", s=s, notif_type="travel_quote_unmatched", ref_type="travel_inbound", ref_id=log["log_id"], inapp_only=True, log={}))
+        return {"matched": False, "reason": "no trip number (TR-YYYY-NNNN) in subject or body", "log_id": log["log_id"]}
+    if doc.get("status") in ("rejected", "withdrawn", "cancelled", "paid"):
+        await db["travel_inbound_log"].insert_one({**log, "status": "closed_trip"})
+        return {"matched": True, "number": number, "stored": False, "reason": f"trip is {doc.get('status')}"}
+    txt, imgs, used = _email_inputs(mail)
+    data = await _llm_json(_QUOTE_SYS, f"{_trip_ctx(doc)}\n\nQUOTE (forwarded e-mail):\n{txt or '(see attached image)'}", imgs, "inbound", "quote", doc["trip_id"])
+    q = _quote_normalize(doc, data)
+    files = [f for f in [await _store_quote_file(doc["trip_id"], a, mail["sender"]) for a in used[:5]] if f]
+    entry = {"inbox_id": str(uuid.uuid4())[:8], "at": _now(), "sender": (mail["sender"] or "")[:160], "subject": (mail["subject"] or "")[:200], "flight": q["flight"], "hotel": q["hotel"], "currency": q["currency"],
+             "currency_differs": q["currency_differs"], "confidence": q["confidence"], "note": q["note"], "files": [{"file_id": f["file_id"], "name": f["name"]} for f in files], "status": "new"}
+    await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$push": {"quote_inbox": {"$each": [entry], "$slice": -20}, "history": _hist({"employee_id": "inbound", "name": "Agency e-mail"}, "quote_received", f"{len(q['flight'])} flight · {len(q['hotel'])} hotel · {entry['sender'][:40]}")}, "$set": {"updated_at": _now()}})
+    await db["travel_inbound_log"].insert_one({**log, "status": "stored", "inbox_id": entry["inbox_id"], "flight": len(q["flight"]), "hotel": len(q["hotel"])})
+    handler = (doc.get("desk_handler") or {}).get("employee_id")
+    people = await tn.people([handler] if handler else (s.get("travel_desk_ids") or []))
+    tn.kick(tn.dispatch(kind="quote_received", doc=doc, people_rows=people, head=f"📨 Quote received · {doc['number']}", lead=f"{len(q['flight'])} flight and {len(q['hotel'])} hotel option(s) read from '{(mail['subject'] or 'e-mail')[:60]}'. Open the Options editor → Quotes received → Use.",
+                        link=tn.portal_link(doc["trip_id"]), s=s, notif_type="travel_quote_received"))
+    return {"matched": True, "number": number, "stored": True, "inbox_id": entry["inbox_id"], "flight": len(q["flight"]), "hotel": len(q["hotel"]), "files": len(files), "note": q["note"]}
+
+
+class InboxStatusIn(BaseModel):
+    status: str = "applied"
+
+
+@router.get("/requests/{trip_id}/quote-inbox")
+async def quote_inbox(trip_id: str, request: Request):
+    actor, s, caps = await _ctx(request)
+    if not caps["view_all"]:
+        raise HTTPException(status_code=403, detail="Only the travel desk can see received quotes")
+    doc = await _get(trip_id, actor, caps, s)
+    return {"entries": list(reversed(doc.get("quote_inbox") or [])), "inbound": inbound_info(reveal=False)}
+
+
+@router.post("/requests/{trip_id}/quote-inbox/{inbox_id}")
+async def quote_inbox_status(trip_id: str, inbox_id: str, body: InboxStatusIn, request: Request):
+    actor, s, caps = await _ctx(request)
+    _desk(caps)
+    doc = await _get(trip_id, actor, caps, s)
+    if body.status not in ("applied", "dismissed", "new"):
+        raise HTTPException(status_code=400, detail="status must be applied, dismissed or new")
+    hit = False
+    for e in doc.get("quote_inbox") or []:
+        if e.get("inbox_id") == inbox_id:
+            e["status"], e["status_by"], e["status_at"], hit = body.status, _who(actor), _now(), True
+    if not hit:
+        raise HTTPException(status_code=404, detail="Quote not found")
+    doc["history"].append(_hist(actor, f"quote_{body.status}", inbox_id))
+    await _save(doc)
+    return {"entries": list(reversed(doc.get("quote_inbox") or []))}
 
 
 # ───────────────────────── 2) e-ticket / voucher reader + passenger-name check ─────────────────────────
@@ -221,7 +464,7 @@ async def parse_ticket(trip_id: str, request: Request, file: UploadFile = File(.
     actor, s, caps = await _ctx(request)
     _desk(caps)
     doc = await _get(trip_id, actor, caps, s)
-    txt, imgs = await _extract_inputs(file, None)
+    txt, imgs, _meta = await _extract_inputs(file, None)
     data = await _llm_json(_TICKET_SYS, f"{_trip_ctx(doc)}\nTravelers on this trip: " + "; ".join(f"{t['name']} (passport: {_passport_name(t) or 'n/a'})" for t in _active_lines(doc)) +
                            f"\n\nDOCUMENT:\n{txt or '(see attached image)'}", imgs, str(actor["employee_id"]), "ticket", trip_id)
     lines = _active_lines(doc)
@@ -392,7 +635,8 @@ def _links(doc: dict, s: dict) -> list:
             "depart_yymmdd": dep.strftime("%y%m%d") if dep else "", "return_yymmdd": ret.strftime("%y%m%d") if rtn and ret else "", "adults": n, "rooms": 1 if ho.get("sharing_ok") else n,
             "check_in": ci.isoformat() if ci else "", "check_out": co.isoformat() if co else "", "nights": int(ho.get("nights") or ((co - ci).days if ci and co else 1) or 1), "cabin": sky_cabin, "rtn": 1 if rtn else 0, "gf_query": quote_plus(gf)}
     out = []
-    for l in BUILTIN_LINKS + [{"key": f"custom-{i}", "name": v.get("name"), "kind": v.get("kind") or "other", "url": v.get("url"), "custom": True} for i, v in enumerate(s.get("desk_links") or []) if v.get("name") and v.get("url")]:
+    enabled = set(s.get("desk_links_enabled") or [])
+    for l in BUILTIN_LINKS + [{**l, "suggested": True} for l in SUGGESTED_LINKS if l["key"] in enabled] + [{"key": f"custom-{i}", "name": v.get("name"), "kind": v.get("kind") or "other", "url": v.get("url"), "custom": True} for i, v in enumerate(s.get("desk_links") or []) if v.get("name") and v.get("url")]:
         if l["kind"] == "flight" and doc.get("travel_mode") == "ground":
             continue
         if l["kind"] == "hotel" and not ho.get("required"):
@@ -403,7 +647,7 @@ def _links(doc: dict, s: dict) -> list:
             url = l["url"].format(**vals)
         except (KeyError, IndexError):
             url = l["url"]
-        out.append({"key": l["key"], "name": l["name"], "kind": l["kind"], "url": url, "custom": bool(l.get("custom"))})
+        out.append({"key": l["key"], "name": l["name"], "kind": l["kind"], "url": url, "custom": bool(l.get("custom")), "suggested": bool(l.get("suggested"))})
     return out
 
 
@@ -454,9 +698,52 @@ async def _fare_memory(doc: dict, s: dict) -> dict:
     med = lambda xs: (sorted(xs)[len(xs) // 2] if xs else None)  # noqa: E731
     f_aed = [f["fare_aed"] for f in flights if f["fare_aed"]]
     h_aed = [h["rate_aed"] for h in hotels if h["rate_aed"]]
+    by_cabin = {}
+    for cab in CABINS:
+        rows = [f for f in flights if (f.get("cabin_class") or "economy") == cab and f.get("fare_aed")]
+        if not rows:
+            continue
+        cheapest = min(rows, key=lambda f: f["fare_aed"])
+        by_cabin[cab] = {"n": len(rows), "typical": _r2(med([f["fare_aed"] for f in rows]) / rate_1), "last": _r2(rows[0]["fare_aed"] / rate_1), "last_number": rows[0]["number"],
+                         "cheapest": {"airline": cheapest["airline"], "flight_numbers": cheapest.get("flight_numbers"), "baggage": cheapest.get("baggage"), "fare_per_person": _r2(cheapest["fare_aed"] / rate_1),
+                                      "number": cheapest["number"], "depart_date": cheapest.get("depart_date")}}
     return {"flights": flights[:8], "hotels": hotels[:8], "currency": cur,
             "typical": {"fare_per_person": _r2(med(f_aed) / rate_1) if f_aed else None, "fare_min": _r2(min(f_aed) / rate_1) if f_aed else None, "fare_max": _r2(max(f_aed) / rate_1) if f_aed else None,
-                        "rate_per_night": _r2(med(h_aed) / rate_1) if h_aed else None, "flights": len(flights), "hotels": len(hotels)}}
+                        "rate_per_night": _r2(med(h_aed) / rate_1) if h_aed else None, "flights": len(flights), "hotels": len(hotels)},
+            "watch": {"pct": int(s.get("fare_watch_pct") or 0), "by_cabin": by_cabin}}
+
+
+def fare_watch_hits(doc: dict, fm: dict) -> list:
+    """Flight options whose fare/person is more than `pct` % above what we paid last time on this route & cabin."""
+    w = (fm or {}).get("watch") or {}
+    pct = int(w.get("pct") or 0)
+    if not pct:
+        return []
+    hits = []
+    for o in (doc.get("options") or {}).get("flight") or []:
+        base = (w.get("by_cabin") or {}).get(o.get("cabin_class") or "economy")
+        fare = _r2(o.get("fare_per_person"))
+        if base and base.get("typical") and fare > base["typical"] * (1 + pct / 100):
+            hits.append({"option_id": o.get("option_id"), "airline": o.get("airline"), "fare_per_person": fare, "typical": base["typical"], "over_pct": round((fare / base["typical"] - 1) * 100),
+                         "cheapest": base["cheapest"], "cabin_class": o.get("cabin_class") or "economy"})
+    return hits
+
+
+async def fare_watch_after_options(doc: dict, actor: dict, s: dict):
+    """pt.373 — after options are sent: history + Ops Head alert when a flight option crosses the fare-watch line."""
+    from routes import travel_notify as tn
+    try:
+        hits = fare_watch_hits(doc, await _fare_memory(doc, s))
+        if not hits:
+            return
+        cur = doc.get("currency") or "AED"
+        lines = "; ".join(f"{h['airline']} {cur} {h['fare_per_person']:,.0f}/person is {h['over_pct']}% above the {cur} {h['typical']:,.0f} we paid last time ({h['cheapest']['airline']} · {h['cheapest']['number']})" for h in hits)
+        await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$push": {"history": _hist(actor, "fare_watch", lines[:400])}, "$set": {"fare_watch": {"at": _now(), "hits": hits}}})
+        ops = await tn.people(s.get("operations_head_ids") or [])
+        await tn.dispatch(kind="fare_watch", doc=doc, people_rows=ops, head=f"📈 Fare above watch line · {doc['number']}", lead=f"{actor.get('name')} sent options where {lines[:300]}.", link=tn.portal_link(doc["trip_id"]), s=s,
+                          notif_type="travel_fare_watch", tone="#B45309")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[fare-watch] %s", e)
 
 
 async def _checklist(doc: dict, s: dict) -> dict:
@@ -500,6 +787,12 @@ async def _checklist(doc: dict, s: dict) -> dict:
         add("options:validity", "Quotes still valid", "warn" if exp else "ok", f"expired: {', '.join(exp)}" if exp else "no expired quotes")
     else:
         add("options:none", "Options entered", "info", "no options yet")
+    if opts.get("flight"):
+        hits = fare_watch_hits(doc, await _fare_memory(doc, s))
+        if hits:
+            add("options:fare_watch", f"Fares within {int(s.get('fare_watch_pct') or 0)}% of what we paid before", "warn", "; ".join(f"{h['airline']} +{h['over_pct']}% vs {cur} {h['typical']:,.0f} ({h['cheapest']['airline']})" for h in hits))
+        elif int(s.get("fare_watch_pct") or 0):
+            add("options:fare_watch", f"Fares within {int(s.get('fare_watch_pct') or 0)}% of what we paid before", "ok", "no option above the fare-watch line")
     sel_total = _selection_total(doc)
     limit = float((s.get("reapproval_limits") or {}).get(cur) or 0)
     if sel_total:
@@ -514,8 +807,10 @@ async def desk_context(trip_id: str, request: Request):
     if not caps["view_all"]:
         raise HTTPException(status_code=403, detail="Only the travel desk, Operations Head, Accounts or admins can see the desk tools")
     doc = await _get(trip_id, actor, caps, s)
+    inbox = doc.get("quote_inbox") or []
     return {"policy": _policy(doc, s), "links": _links(doc, s), "fare_memory": await _fare_memory(doc, s), "checklist": await _checklist(doc, s),
-            "can_edit": bool(caps["desk"] or caps["admin"]), "vendors": [v.get("name") for v in (s.get("vendors") or []) if v.get("name")]}
+            "can_edit": bool(caps["desk"] or caps["admin"]), "vendors": [v.get("name") for v in (s.get("vendors") or []) if v.get("name")],
+            "quote_inbox": {"new": sum(1 for e in inbox if e.get("status") == "new"), "total": len(inbox), "entries": list(reversed(inbox))[:10]}}
 
 
 class ReadyIn(BaseModel):

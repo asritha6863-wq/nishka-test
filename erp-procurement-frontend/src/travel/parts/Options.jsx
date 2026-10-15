@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { Plane, Hotel, Plus, Trash2, Star, CheckCircle2 } from 'lucide-react';
 import { get, post, put } from '../../api';
 import { Modal, Field, Input, Select, Textarea, Notice, useAsync, useToast } from '../../ui';
-import { QuoteReader, PolicyStrip, FareMemoryPicker, optionFlags, Flags } from './DeskAssist';
+import { QuoteReader, PolicyStrip, FareMemoryPicker, QuoteInbox, optionFlags, Flags } from './DeskAssist';
 import { fmtDate, fmtDateTime } from '../../format';
 import { Money } from '../../components/Money';
 import { CABIN } from '../shared';
@@ -23,8 +23,10 @@ export function OptionsEditorModal({ open, onClose, d, onSaved }) {
   const upd = (set) => (i, k, v) => set((rows) => rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
   const uf = upd(setFl); const uh = upd(setHo);
   const n = d.travelers.filter((t) => t.status !== 'removed').length;
-  const { data: ctx } = useAsync(() => (open ? get(`/api/travel/requests/${d.trip_id}/desk-context`).catch(() => null) : Promise.resolve(null)), [d.trip_id, open]);
+  const { data: ctx, reload: reloadCtx } = useAsync(() => (open ? get(`/api/travel/requests/${d.trip_id}/desk-context`).catch(() => null) : Promise.resolve(null)), [d.trip_id, open]);
   const pol = ctx?.policy;
+  const fm = ctx?.fare_memory;
+  const useAirline = (i) => (c) => setFl((rows) => rows.map((r, j) => (j === i ? { ...r, airline: c.airline, flight_numbers: c.flight_numbers || r.flight_numbers, baggage: c.baggage || r.baggage, note: r.note || `as booked on ${c.number} at ${d.currency} ${c.fare_per_person}/person` } : r)));
   const merge = (rows, incoming, blank) => {
     const out = rows.filter((r) => Object.entries(r).some(([k, v]) => !['cabin_class', 'recommended'].includes(k) && v !== '' && v != null && v !== false));
     for (const o of incoming) { if (out.length >= max) break; out.push({ ...blank(), ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v == null ? '' : v])) }); }
@@ -48,6 +50,7 @@ export function OptionsEditorModal({ open, onClose, d, onSaved }) {
         <Field label="Mode"><Select value={mode} onChange={(e) => setMode(e.target.value)} data-testid="opt-mode"><option value="three">3-option · requester compares</option><option value="single">Single quote · requester confirms</option></Select></Field>
         <div className="text-[12.5px] text-ink/55 mt-4">{n} traveler(s) · {d.currency} · flight total = fare × {n} + taxes · hotel total = rate × nights × rooms + taxes (or type the total)</div>
       </div>
+      <QuoteInbox d={d} inbox={ctx?.quote_inbox} onUse={onParsed} onChanged={reloadCtx} />
       <QuoteReader d={d} onParsed={onParsed} />
       <PolicyStrip pol={pol} travelers={n} />
       <FareMemoryPicker fm={ctx?.fare_memory} cur={d.currency} onReuseFlight={reuseFlight} onReuseHotel={reuseHotel} />
@@ -69,7 +72,7 @@ export function OptionsEditorModal({ open, onClose, d, onSaved }) {
             {d.trip_type === 'multi_city' && <div className="sm:col-span-4"><Field label="Itinerary per leg"><textarea className="input min-h-[64px]" value={o.itinerary || ''} onChange={(e) => uf(i, 'itinerary', e.target.value)} placeholder={"DXB → BOM EK500 20/11 08:15\nBOM → HYD 6E201 23/11 …"} data-testid={`opt-flight-${i}-itinerary`} /></Field></div>}
             <Field label="Quote valid until"><Input type="date" value={o.valid_until || ''} onChange={(e) => uf(i, 'valid_until', e.target.value)} data-testid={`opt-flight-${i}-valid`} /></Field>
             <Field label="Recommended"><label className="flex items-center gap-2 text-[13px] mt-2"><input type="checkbox" checked={!!o.recommended} onChange={(e) => uf(i, 'recommended', e.target.checked)} /> mark as recommended</label></Field>
-            <Flags flags={optionFlags('flight', o, pol, n)} testId={`opt-flight-${i}-flags`} />
+            <Flags flags={optionFlags('flight', o, pol, n, fm)} testId={`opt-flight-${i}-flags`} onUse={useAirline(i)} />
             <div className="sm:col-span-4 flex justify-end"><button className="btn-ghost btn-sm text-rust" onClick={() => setFl((r) => r.filter((_, j) => j !== i))} data-testid={`opt-flight-${i}-remove`}><Trash2 size={13} /> remove</button></div>
           </div>
         ))}

@@ -361,6 +361,8 @@ async def put_options(trip_id: str, body: OptionsIn, request: Request):
     await check_desk_load(s)
     await audit(actor, "options_sent", doc, f"{len(fl)} flight · {len(ho)} hotel")
     tn.kick(tn.on_status(doc, actor, s, "options_sent", body.message or ""))
+    from routes.travel_desk_tools import fare_watch_after_options
+    tn.kick(fare_watch_after_options(doc, actor, s))
     return await _public(doc, actor, caps, s)
 
 
@@ -677,6 +679,8 @@ async def get_file(file_id: str, request: Request, download: int = 0):
             raise HTTPException(status_code=403, detail="This e-ticket belongs to another traveler")
         if f.get("kind") == "vendor_invoice" and not (caps["view_all"] or doc["requested_by"]["employee_id"] == eid):
             raise HTTPException(status_code=403, detail="Vendor invoices are visible to the travel desk and Accounts")
+        if f.get("kind") == "quote" and not caps["view_all"]:
+            raise HTTPException(status_code=403, detail="Agency quotes are visible to the travel desk only")
     elif not (caps["pii"] or f.get("employee_id") == eid):
         raise HTTPException(status_code=403, detail="Identity documents are visible to the traveler and the travel desk only")
     res = await run_in_threadpool(object_storage.get_object, f["storage_path"])

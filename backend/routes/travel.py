@@ -66,6 +66,8 @@ DEFAULT_SETTINGS = {
     "desk_auto_assign": True,   # pt.369 — new desk trips go to the member with the lightest load
     "ocr_monthly_cap": 0,       # pt.371 — receipts the vision model may read per month (0 = no cap); alerts at 80 % and 100 %
     "desk_links": [],           # pt.372 — extra quick-search links for the desk [{name, url (placeholders), kind flight|hotel|other}]
+    "desk_links_enabled": [],   # pt.373 — keys of the built-in suggested agency / airline portals switched on in Settings
+    "fare_watch_pct": 25,       # pt.373 — flag a typed fare more than N % above what we paid last time on the route & cabin (0 = off)
 }
 
 
@@ -455,6 +457,8 @@ class SettingsIn(BaseModel):
     desk_auto_assign: Optional[bool] = None
     ocr_monthly_cap: Optional[int] = None
     desk_links: Optional[List[dict]] = None
+    desk_links_enabled: Optional[List[str]] = None
+    fare_watch_pct: Optional[int] = None
     digest_recipient_ids: Optional[List[str]] = None
     digest_day: Optional[int] = None
     digest_hour_uae: Optional[int] = None
@@ -493,6 +497,9 @@ async def read_settings(request: Request):
     out["policy_rules_effective"] = travel_policy.rules_of(s)
     out["policy_actions"] = [{"key": k, "label": v} for k, v in travel_policy.ACTION_LABEL.items()]
     out["can_edit"] = bool(caps["admin"] or caps["ops_head"])
+    from routes.travel_desk_tools import SUGGESTED_LINKS, inbound_info
+    out["suggested_links"] = SUGGESTED_LINKS
+    out["inbound_quote"] = inbound_info(reveal=bool(caps["admin"]))
     return out
 
 
@@ -599,6 +606,14 @@ async def write_settings(body: SettingsIn, request: Request):
             if name and url.startswith("http"):
                 links.append({"name": name, "url": url, "kind": l.get("kind") if l.get("kind") in ("flight", "hotel", "other") else "other"})
         upd["desk_links"] = links[:20]
+    if body.desk_links_enabled is not None:
+        from routes.travel_desk_tools import SUGGESTED_LINKS
+        keys = {l["key"] for l in SUGGESTED_LINKS}
+        upd["desk_links_enabled"] = [k for k in body.desk_links_enabled if k in keys]
+    if body.fare_watch_pct is not None:
+        if not 0 <= int(body.fare_watch_pct) <= 200:
+            raise HTTPException(status_code=400, detail="Fare watch must be between 0 (off) and 200 %")
+        upd["fare_watch_pct"] = int(body.fare_watch_pct)
     if body.ocr_monthly_cap is not None:
         if not 0 <= int(body.ocr_monthly_cap) <= 100000:
             raise HTTPException(status_code=400, detail="Monthly OCR cap must be between 0 (no cap) and 100,000 receipts")
@@ -1225,6 +1240,8 @@ async def _public(doc: dict, actor: dict, caps: dict, s: dict, files: Optional[l
     files = files if files is not None else await _files_for(doc["trip_id"])
     out = {k: v for k, v in doc.items() if k not in ("travelers",)}
     out["travelers"] = []
+    if not caps["view_all"]:
+        out.pop("quote_inbox", None)
     for t in doc.get("travelers") or []:
         reveal = caps["pii"] or t["employee_id"] == eid
         docs = [_file_pub(f) for f in files if f.get("employee_id") == t["employee_id"] and f.get("kind") in ("eticket", "passport", "visa", "id")]

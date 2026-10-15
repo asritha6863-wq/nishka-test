@@ -6,7 +6,7 @@ import Colors from '../../../constants/Colors';
 import { api } from '../../../services/api';
 import { DateInput } from '../../DateInput';
 import { st, notify, Field, Row, Chips, Toggle, Amt, CABIN, TRAVEL_BLUE } from '../shared';
-import { useDeskContext, QuoteReader, PolicyStrip, FareMemory, optionFlags, Flags } from './DeskAssist';
+import { useDeskContext, QuoteReader, PolicyStrip, FareMemory, QuoteInbox, optionFlags, Flags } from './DeskAssist';
 
 const CABINS = Object.entries(CABIN).map(([key, label]) => ({ key, label }));
 const newFlight = () => ({ airline: '', flight_numbers: '', itinerary: '', depart_at: '', arrive_at: '', return_depart_at: '', return_arrive_at: '', cabin_class: 'economy', fare_per_person: '', taxes: '', baggage: '', rules: '', valid_until: '', note: '', recommended: false });
@@ -20,8 +20,9 @@ const Txt = ({ v, set, testID, ph, multi }: { v: any; set: (x: string) => void; 
   <TextInput style={[st.input, multi && { minHeight: 56, textAlignVertical: 'top' }]} value={String(v ?? '')} onChangeText={set} placeholder={ph} placeholderTextColor={Colors.textDisabled} multiline={!!multi} testID={testID} />
 );
 
-function FlightCard({ o, i, n, cur, travelers, pol, onChange, onRemove }: { o: any; i: number; n: number; cur: string; travelers: number; pol?: any; onChange: (o: any) => void; onRemove: () => void }) {
+function FlightCard({ o, i, n, cur, travelers, pol, fm, onChange, onRemove }: { o: any; i: number; n: number; cur: string; travelers: number; pol?: any; fm?: any; onChange: (o: any) => void; onRemove: () => void }) {
   const set = (k: string) => (v: any) => onChange({ ...o, [k]: v });
+  const useAirline = (c: any) => onChange({ ...o, airline: c.airline, flight_numbers: c.flight_numbers || o.flight_numbers, baggage: c.baggage || o.baggage, note: o.note || `as booked on ${c.number} at ${cur} ${c.fare_per_person}/person` });
   const total = num(o.fare_per_person) * travelers + num(o.taxes);
   return (
     <View style={[st.card, { borderColor: o.recommended ? '#B45309' : Colors.border }]} testID={`fe-${i}`}>
@@ -36,7 +37,7 @@ function FlightCard({ o, i, n, cur, travelers, pol, onChange, onRemove }: { o: a
       <Field label="Fare rules / note"><Txt v={o.rules} set={set('rules')} testID={`fe-${i}-rules`} ph="Non-refundable · date change fee…" /></Field>
       <Field label="Itinerary per leg (multi-city)"><Txt v={o.itinerary} set={set('itinerary')} testID={`fe-${i}-itinerary`} ph={"DXB → BOM EK500 20/11 08:15\nBOM → HYD 6E201 23/11 …"} multi /></Field>
       <Toggle label="Recommended by the desk" value={!!o.recommended} onChange={set('recommended')} testID={`fe-${i}-recommended`} />
-      <Flags flags={optionFlags('flight', o, pol, travelers)} testID={`fe-${i}-flags`} />
+      <Flags flags={optionFlags('flight', o, pol, travelers, fm)} testID={`fe-${i}-flags`} onUse={useAirline} />
     </View>
   );
 }
@@ -70,7 +71,7 @@ export function OptionsEditor({ d, visible, onClose, onDone }: { d: any; visible
   const travelers = (d.travelers || []).filter((t: any) => t.status !== 'removed').length || 1;
   const upd = (set: any) => (i: number) => (o: any) => set((xs: any[]) => xs.map((x, j) => (j === i ? o : x)));
   const del = (set: any) => (i: number) => () => set((xs: any[]) => xs.filter((_, j) => j !== i));
-  const { ctx } = useDeskContext(d.trip_id, visible);
+  const { ctx, reload: reloadCtx } = useDeskContext(d.trip_id, visible);
   const pol = ctx?.policy;
   const filled = (r: any) => Object.entries(r).some(([k, v]) => !['cabin_class', 'recommended'].includes(k) && v !== '' && v != null && v !== false);
   const merge = (rows: any[], incoming: any[], blank: () => any) => {
@@ -97,12 +98,13 @@ export function OptionsEditor({ d, visible, onClose, onDone }: { d: any; visible
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}><Text style={{ fontSize: 16, fontWeight: '800', color: Colors.textPrimary, flex: 1 }}>{d.options?.sent_at ? 'Resend options' : 'Enter options'} · {d.number}</Text><TouchableOpacity onPress={onClose} testID="options-editor-close"><Ionicons name="close" size={22} color={Colors.textPrimary} /></TouchableOpacity></View>
           <Text style={st.hint}>{d.option_mode === 'single' ? 'Single quote mode — one option per part.' : `Up to ${max} options per part.`} Amounts in the trip currency.</Text>
           <ScrollView style={{ marginTop: 8 }} contentContainerStyle={{ gap: 10, paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
+            <QuoteInbox d={d} inbox={ctx?.quote_inbox} onUse={onParsed} onChanged={reloadCtx} />
             <QuoteReader d={d} onParsed={onParsed} />
             <PolicyStrip pol={pol} travelers={travelers} />
             <FareMemory fm={ctx?.fare_memory} cur={d.currency} onReuseFlight={d.flight?.required ? reuseFlight : undefined} onReuseHotel={d.hotel?.required ? reuseHotel : undefined} />
             {d.flight?.required && <>
               <Text style={st.section}>Flight</Text>
-              {fl.map((o, i) => <FlightCard key={i} o={o} i={i} n={fl.length} cur={d.currency} travelers={travelers} pol={pol} onChange={upd(setFl)(i)} onRemove={del(setFl)(i)} />)}
+              {fl.map((o, i) => <FlightCard key={i} o={o} i={i} n={fl.length} cur={d.currency} travelers={travelers} pol={pol} fm={ctx?.fare_memory} onChange={upd(setFl)(i)} onRemove={del(setFl)(i)} />)}
               {fl.length < max && <TouchableOpacity style={st.btnGhost} onPress={() => setFl((x) => [...x, newFlight()])} testID="fe-add"><Ionicons name="add" size={16} color={TRAVEL_BLUE} /><Text style={st.btnGhostTxt}>Add flight option</Text></TouchableOpacity>}
             </>}
             {d.hotel?.required && <>

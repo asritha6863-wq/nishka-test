@@ -1,7 +1,7 @@
 /* pt.372 — "Desk tools" card on a travel request (desk / Ops Head / Accounts / admins):
    quick search links · pre-booking checklist with "Ready to book" · passenger details to clipboard · RFQ to preferred vendors · fare memory */
 import React, { useState } from 'react';
-import { ExternalLink, ClipboardCopy, Send, CheckCircle2, AlertTriangle, XCircle, Info, ListChecks, Plane, Hotel, Link2 } from 'lucide-react';
+import { ExternalLink, ClipboardCopy, Send, CheckCircle2, AlertTriangle, XCircle, Info, ListChecks, Plane, Hotel, Link2, Inbox } from 'lucide-react';
 import { get, post } from '../../api';
 import { Modal, Field, Notice, useAsync, useToast } from '../../ui';
 import { fmtDate, fmtDateTime } from '../../format';
@@ -118,6 +118,7 @@ export function DeskToolsCard({ d, reload }) {
             <span className="text-[11px] text-ink/40">pre-filled with route, dates, {ctx.policy.travelers} pax · add your agency portals in Settings → Desk quick links</span>
           </div>
         )}
+        {ctx.quote_inbox?.new > 0 && <div className="flex flex-wrap items-center gap-2 rounded-xl bg-moss-soft/40 px-3 py-2 text-[12.5px]" data-testid="desk-quote-inbox"><Inbox size={14} className="text-moss" /><b>{ctx.quote_inbox.new} quote{ctx.quote_inbox.new > 1 ? 's' : ''} received by e-mail</b><span className="text-ink/55">— open the Options editor → "Quotes received" → Use these options</span></div>}
         <Checklist d={d} chk={ctx.checklist} canEdit={ctx.can_edit} onChanged={() => { reloadCtx(); reload(); }} />
         {d.can?.reveal_pii && <Passengers d={d} ctx={ctx} />}
         <FareMemoryPicker fm={ctx.fare_memory} cur={d.currency} />

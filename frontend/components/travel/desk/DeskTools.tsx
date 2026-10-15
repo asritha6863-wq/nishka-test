@@ -101,6 +101,7 @@ export function DeskTools({ d, reload }: { d: any; reload: () => void }) {
           ))}
         </ScrollView>
       </View>}
+      {ctx.quote_inbox?.new > 0 && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#ECFDF5', borderRadius: 10, padding: 8 }} testID="desk-quote-inbox"><Ionicons name="mail-unread-outline" size={16} color="#047857" /><Text style={{ fontSize: 12.5, color: Colors.textPrimary, flex: 1 }}><Text style={{ fontWeight: '800' }}>{ctx.quote_inbox.new} quote{ctx.quote_inbox.new > 1 ? 's' : ''} received by e-mail</Text> — open Enter options → Use these options</Text></View>}
       <Checklist d={d} chk={ctx.checklist} canEdit={!!ctx.can_edit} onChanged={() => { reloadCtx(); reload(); }} />
       {can.reveal_pii && <Passengers d={d} canEdit={!!ctx.can_edit} />}
       <FareMemory fm={ctx.fare_memory} cur={d.currency} />

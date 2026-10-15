@@ -1,12 +1,13 @@
 /* pt.353 — Travel settings: who is who · re-approval limits · exchange rates · option mode · SLAs · policy · vendors · delegates */
 import React, { useEffect, useState } from 'react';
-import { Plus, Trash2, Eye, Send } from 'lucide-react';
+import { Plus, Trash2, Eye, Send, Copy, Mail } from 'lucide-react';
 import { get, put, post } from '../api';
 import { Card, PageHeader, Spinner, Field, Input, Select, Notice, useAsync, useToast } from '../ui';
 import { Cur, CUR_NAME, DhText } from '../components/Money';
 import { TravelSubnav, useTravel } from './shared';
 import { PeopleSelect } from './parts/PeopleSelect';
 import { OcrUsageCard } from './parts/OcrUsageCard';
+import { QuoteInboxCard } from './parts/QuoteInboxCard';
 
 const CUR = ['AED', 'INR', 'USD'];
 const ids = (arr) => (arr || []).map((p) => String(p.employee_id || '').trim()).filter(Boolean);
@@ -34,7 +35,7 @@ export default function TravelSettings() {
         per_diem_daily: Object.fromEntries(CUR.map((c) => [c, Number(f.per_diem_daily[c] || 0)])),
         fx_per_aed: { INR: Number(f.fx_per_aed.INR || 0), USD: Number(f._usd_aed) > 0 ? 1 / Number(f._usd_aed) : 0 },
         option_mode: f.option_mode, quote_validity_days: Number(f.quote_validity_days), sla_approver_hours: Number(f.sla_approver_hours), sla_desk_hours: Number(f.sla_desk_hours), passport_warn_months: Number(f.passport_warn_months), min_advance_days: Number(f.min_advance_days), passport_nudge_repeat_days: Number(f.passport_nudge_repeat_days || 7), passport_nudge_enabled: !!f.passport_nudge_enabled,
-        class_by_grade: f.class_by_grade, desk_contact: f.desk_contact, emergency_contact: f.emergency_contact || '', vendors: f.vendors, desk_links: (f.desk_links || []).filter((l) => l.name && l.url), delegates: f.delegates, notify_whatsapp: !!f.notify_whatsapp, notify_email: !!f.notify_email,
+        class_by_grade: f.class_by_grade, desk_contact: f.desk_contact, emergency_contact: f.emergency_contact || '', vendors: f.vendors, desk_links: (f.desk_links || []).filter((l) => l.name && l.url), desk_links_enabled: f.desk_links_enabled || [], fare_watch_pct: Number(f.fare_watch_pct ?? 25), delegates: f.delegates, notify_whatsapp: !!f.notify_whatsapp, notify_email: !!f.notify_email,
         policy_rules: (f.rules || []).map((r) => ({ key: r.key, enabled: r.enabled !== false, action: r.action, params: r.param ? { [r.param.name]: r.params?.[r.param.name] } : {} })),
         digest_enabled: f.digest_enabled !== false, digest_recipient_ids: ids(f._digest), digest_day: Number(f.digest_day || 1), digest_hour_uae: Number(f.digest_hour_uae ?? 9), desk_auto_assign: f.desk_auto_assign !== false };
       await put('/api/travel/settings', body);
@@ -79,6 +80,7 @@ export default function TravelSettings() {
             <Field label="Passport / visa warning (months before expiry)"><Input type="number" value={f.passport_warn_months} onChange={set('passport_warn_months')} disabled={ro} data-testid="ts-passport-months" /></Field>
             <Field label="Expiry nudge repeats every (days)" hint="Traveler + line manager + travel desk, WhatsApp / e-mail / in-app, until the passport details are fixed"><Input type="number" value={f.passport_nudge_repeat_days ?? 7} onChange={set('passport_nudge_repeat_days')} disabled={ro} data-testid="ts-nudge-days" /></Field>
             <Field label="Expiry nudges"><label className="flex items-center gap-2 input"><input type="checkbox" checked={f.passport_nudge_enabled !== false} onChange={set('passport_nudge_enabled')} disabled={ro} data-testid="ts-nudge-enabled" /> Send passport / visa expiry nudges</label></Field>
+            <Field label="Fare watch (% above what we paid before)" hint="Flags a typed fare more than this % above the typical fare we paid on the same route & cabin; the Ops Head is told when such options are sent. 0 = off"><Input type="number" min="0" max="200" value={f.fare_watch_pct ?? 25} onChange={set('fare_watch_pct')} disabled={ro} data-testid="ts-fare-watch" /></Field>
           </div>
           <div className="flex flex-wrap gap-4 mt-3 text-[13px]">
             <label className="flex items-center gap-2"><input type="checkbox" checked={!!f.notify_whatsapp} onChange={set('notify_whatsapp')} disabled={ro} data-testid="ts-notify-wa" /> WhatsApp alerts</label>
@@ -144,7 +146,12 @@ export default function TravelSettings() {
           {!ro && <button className="btn-ghost btn-sm mt-1" onClick={() => setF({ ...f, vendors: [...(f.vendors || []), { name: '', type: 'agency', contact: '', country: '' }] })} data-testid="ts-vendor-add"><Plus size={13} /> Add vendor</button>}
           <div className="text-[11px] text-ink/45 mt-1">Put the agency e-mail and/or WhatsApp number in Contact — the desk's "Send quote request" uses them.</div>
           <div className="label mt-4">Desk quick links</div>
-          <div className="text-[11.5px] text-ink/50 mb-1">Skyscanner, Google Flights, Kayak, Booking.com, Google Hotels and Agoda are built in. Add your agency portals here — placeholders: {'{from_iata} {to_iata} {from_city} {to_city} {depart} {return} {check_in} {check_out} {nights} {adults} {rooms}'}</div>
+          <div className="text-[11.5px] text-ink/50 mb-1">Skyscanner, Google Flights, Kayak, Booking.com, Google Hotels and Agoda are always on. Switch on the agency / airline portals the desk uses:</div>
+          <div className="flex flex-wrap gap-1.5 mb-2" data-testid="ts-suggested">
+            {(data.suggested_links || []).map((l) => { const on = (f.desk_links_enabled || []).includes(l.key); return (
+              <button key={l.key} type="button" disabled={ro} onClick={() => setF({ ...f, desk_links_enabled: on ? f.desk_links_enabled.filter((k) => k !== l.key) : [...(f.desk_links_enabled || []), l.key] })} className={`pill border ${on ? 'bg-brand-soft text-brand-deep border-brand/40' : 'bg-white border-ink/10 text-ink/60'}`} data-testid={`ts-suggested-${l.key}`} aria-pressed={on}>{on ? '✓ ' : ''}{l.name}</button>); })}
+          </div>
+          <div className="text-[11.5px] text-ink/50 mb-1">Your own portals — placeholders: {'{from_iata} {to_iata} {from_city} {to_city} {depart} {return} {check_in} {check_out} {nights} {adults} {rooms}'}</div>
           {(f.desk_links || []).map((l, i) => (
             <div key={i} className="grid grid-cols-[1fr_2fr_auto_auto] gap-2 mb-1 items-center" data-testid={`ts-link-${i}`}>
               <Input value={l.name} onChange={(e) => setF({ ...f, desk_links: f.desk_links.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} disabled={ro} placeholder="Name" data-testid={`ts-link-${i}-name`} />
@@ -166,6 +173,7 @@ export default function TravelSettings() {
           {!ro && <button className="btn-ghost btn-sm mt-1" onClick={() => setF({ ...f, delegates: [...(f.delegates || []), { for: '', to: '', until: '' }] })} data-testid="ts-delegate-add"><Plus size={13} /> Add delegate</button>}
         </Card>
         <OcrUsageCard />
+        <QuoteInboxCard info={data.inbound_quote} />
       </div>
     </>
   );
