@@ -75,3 +75,4 @@ websockets==15.0.1
 xlrd==2.0.2
 yarl==1.22.0
 qrcode==8.2
+PyMuPDF==1.27.2.2

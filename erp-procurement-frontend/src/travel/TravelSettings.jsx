@@ -150,7 +150,7 @@ export default function TravelSettings() {
               <Input value={l.name} onChange={(e) => setF({ ...f, desk_links: f.desk_links.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} disabled={ro} placeholder="Name" data-testid={`ts-link-${i}-name`} />
               <Input value={l.url} onChange={(e) => setF({ ...f, desk_links: f.desk_links.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)) })} disabled={ro} placeholder="https://…?from={from_iata}&to={to_iata}&date={depart}" data-testid={`ts-link-${i}-url`} />
               <Select value={l.kind || 'other'} onChange={(e) => setF({ ...f, desk_links: f.desk_links.map((x, j) => (j === i ? { ...x, kind: e.target.value } : x)) })} disabled={ro}><option value="flight">Flights</option><option value="hotel">Hotels</option><option value="other">Other</option></Select>
-              {!ro && <button className="p-1 rounded hover:bg-rust-soft text-rust" onClick={() => setF({ ...f, desk_links: f.desk_links.filter((_, j) => j !== i) })}><Trash2 size={13} /></button>}
+              {!ro && <button className="p-1 rounded hover:bg-rust-soft text-rust" onClick={() => setF({ ...f, desk_links: f.desk_links.filter((_, j) => j !== i) })} data-testid={`ts-link-${i}-remove`}><Trash2 size={13} /></button>}
             </div>
           ))}
           {!ro && <button className="btn-ghost btn-sm mt-1" onClick={() => setF({ ...f, desk_links: [...(f.desk_links || []), { name: '', url: '', kind: 'other' }] })} data-testid="ts-link-add"><Plus size={13} /> Add quick link</button>}
