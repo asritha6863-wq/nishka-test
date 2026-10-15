@@ -1296,7 +1296,7 @@ async def _public(doc: dict, actor: dict, caps: dict, s: dict, files: Optional[l
     out["ops_people"] = await _people(s["operations_head_ids"])
     out["desk_people"] = await _people(s["travel_desk_ids"])
     out["desk_contact"] = s.get("desk_contact") or ""
-    out["option_mode"] = s.get("option_mode") or "three"
+    out["option_mode"] = doc.get("option_mode") or s.get("option_mode") or "three"
     if not caps["view_all"]:
         out["possible_group"] = []
     if doc.get("booking"):

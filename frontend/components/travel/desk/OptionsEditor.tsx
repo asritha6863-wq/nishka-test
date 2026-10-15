@@ -65,7 +65,8 @@ function HotelCard({ o, i, n, cur, nights, pol, onChange, onRemove }: { o: any; 
 const fromExisting = (list: any[], blank: () => any) => (list?.length ? list.map((o) => ({ ...blank(), ...o, fare_per_person: o.fare_per_person ?? '', taxes: o.taxes ?? '', rate_per_night: o.rate_per_night ?? '', nights: o.nights ?? '', rooms: o.rooms ?? '' })) : [blank()]);
 
 export function OptionsEditor({ d, visible, onClose, onDone }: { d: any; visible: boolean; onClose: () => void; onDone: () => void }) {
-  const max = d.option_mode === 'single' ? 1 : 3;
+  const [mode, setMode] = useState<string>(d.option_mode || 'three');
+  const max = mode === 'single' ? 1 : 3;
   const [fl, setFl] = useState<any[]>(() => (d.flight?.required ? fromExisting(d.options?.flight, newFlight) : []));
   const [ho, setHo] = useState<any[]>(() => (d.hotel?.required ? fromExisting(d.options?.hotel, newHotel) : []));
   const [msg, setMsg] = useState(d.options?.message || '');
@@ -94,7 +95,7 @@ export function OptionsEditor({ d, visible, onClose, onDone }: { d: any; visible
     if (d.flight?.required && !flight.length) { notify('Missing', 'Add at least one flight option (airline + fare)'); return; }
     if (d.hotel?.required && !hotel.length) { notify('Missing', 'Add at least one hotel option (name + rate)'); return; }
     setBusy(true);
-    try { await api.put(`/travel/requests/${d.trip_id}/options`, { flight, hotel, message: msg }); notify('Sent', 'Options sent to the requester'); onDone(); onClose(); }
+    try { await api.put(`/travel/requests/${d.trip_id}/options`, { mode, flight: flight.slice(0, max), hotel: hotel.slice(0, max), message: msg }); notify('Sent', 'Options sent to the requester'); onDone(); onClose(); }
     catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not send the options'); } finally { setBusy(false); }
   };
   return (
@@ -102,7 +103,8 @@ export function OptionsEditor({ d, visible, onClose, onDone }: { d: any; visible
       <View style={st.overlay}>
         <View style={[st.sheet, { maxHeight: '94%' }]} testID="options-editor">
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}><Text style={{ fontSize: 16, fontWeight: '800', color: Colors.textPrimary, flex: 1 }}>{d.options?.sent_at ? 'Resend options' : 'Enter options'} · {d.number}</Text><TouchableOpacity onPress={onClose} testID="options-editor-close"><Ionicons name="close" size={22} color={Colors.textPrimary} /></TouchableOpacity></View>
-          <Text style={st.hint}>{d.option_mode === 'single' ? 'Single quote mode — one option per part.' : `Up to ${max} options per part.`} Amounts in the trip currency.</Text>
+          <Chips options={[{ key: 'three', label: '3-option · requester compares' }, { key: 'single', label: 'Single quote · requester confirms' }]} value={mode} onChange={(k) => { setMode(k); if (k === 'single') { setFl((rows) => rows.slice(0, 1)); setHo((rows) => rows.slice(0, 1)); } }} testID="opt-mode" />
+          <Text style={st.hint}>{mode === 'single' ? 'Single quote mode — one option per part.' : `Up to ${max} options per part.`} Amounts in the trip currency.</Text>
           <ScrollView style={{ marginTop: 8 }} contentContainerStyle={{ gap: 10, paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
             {canCompare && <TouchableOpacity style={st.btnGhost} onPress={() => setCmp(true)} testID="compare-open"><Ionicons name="scale-outline" size={16} color={TRAVEL_BLUE} /><Text style={st.btnGhostTxt}>Compare quotes side by side</Text></TouchableOpacity>}
             {cmp && <QuoteCompareSheet d={d} ctx={ctx} current={{ flight: fl, hotel: ho }} visible={cmp} onClose={() => setCmp(false)} onUseFlight={useCmpFlight} onUseHotel={useCmpHotel} canPick onSent={() => { onDone(); onClose(); }} />}

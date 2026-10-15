@@ -10,10 +10,16 @@ import { OcrUsageCard } from './parts/OcrUsageCard';
 import { QuoteInboxCard } from './parts/QuoteInboxCard';
 
 /** pt.375 — add an agency / airline portal to the server-side catalog (enabled straight away; Save to keep) */
-function PortalAdd({ onAdd }) {
+function PortalAdd({ onAdd, existing = [] }) {
+  const toast = useToast();
   const [p, setP] = useState({ name: '', url: '', kind: 'other' });
   const ok = p.name.trim() && /^https?:\/\//.test(p.url.trim());
-  const add = () => { if (!ok) return; onAdd({ key: p.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40), name: p.name.trim(), url: p.url.trim(), kind: p.kind }); setP({ name: '', url: '', kind: 'other' }); };
+  const add = () => {
+    if (!ok) return;
+    const key = p.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || `p-${existing.length + 1}`;
+    if (existing.some((x) => x.key === key)) { toast(`"${p.name.trim()}" is already in the list — remove it first to change its link`, 'error'); return; }
+    onAdd({ key, name: p.name.trim(), url: p.url.trim(), kind: p.kind }); setP({ name: '', url: '', kind: 'other' });
+  };
   return (
     <div className="grid grid-cols-[1fr_2fr_auto_auto] gap-2 mb-2 items-center" data-testid="ts-portal-add">
       <Input value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} placeholder="Agency / airline name" data-testid="ts-portal-name" />
@@ -169,7 +175,7 @@ export default function TravelSettings() {
                 {!ro && <button type="button" className="ml-0.5 p-0.5 rounded text-ink/30 hover:text-rust" title="Remove from the list" onClick={() => { const cat = (Array.isArray(f.portal_catalog) ? f.portal_catalog : data.suggested_links || []).filter((x) => x.key !== l.key); setF({ ...f, portal_catalog: cat, desk_links_enabled: (f.desk_links_enabled || []).filter((k) => k !== l.key) }); }} data-testid={`ts-suggested-${l.key}-remove`}><Trash2 size={11} /></button>}
               </span>); })}
           </div>
-          {!ro && <PortalAdd onAdd={(p) => { const cat = [...(Array.isArray(f.portal_catalog) ? f.portal_catalog : data.suggested_links || []), p]; setF({ ...f, portal_catalog: cat, desk_links_enabled: [...(f.desk_links_enabled || []), p.key] }); }} />}
+          {!ro && <PortalAdd existing={Array.isArray(f.portal_catalog) ? f.portal_catalog : data.suggested_links || []} onAdd={(p) => { const cat = [...(Array.isArray(f.portal_catalog) ? f.portal_catalog : data.suggested_links || []), p]; setF({ ...f, portal_catalog: cat, desk_links_enabled: [...(f.desk_links_enabled || []), p.key] }); }} />}
           <div className="text-[11.5px] text-ink/50 mb-1">Your own portals — placeholders: {'{from_iata} {to_iata} {from_city} {to_city} {depart} {return} {check_in} {check_out} {nights} {adults} {rooms}'}</div>
           {(f.desk_links || []).map((l, i) => (
             <div key={i} className="grid grid-cols-[1fr_2fr_auto_auto] gap-2 mb-1 items-center" data-testid={`ts-link-${i}`}>
