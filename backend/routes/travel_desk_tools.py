@@ -398,15 +398,13 @@ async def quote_inbox_status(trip_id: str, inbox_id: str, body: InboxStatusIn, r
     doc = await _get(trip_id, actor, caps, s)
     if body.status not in ("applied", "dismissed", "new"):
         raise HTTPException(status_code=400, detail="status must be applied, dismissed or new")
-    hit = False
-    for e in doc.get("quote_inbox") or []:
-        if e.get("inbox_id") == inbox_id:
-            e["status"], e["status_by"], e["status_at"], hit = body.status, _who(actor), _now(), True
-    if not hit:
+    if not any(e.get("inbox_id") == inbox_id for e in doc.get("quote_inbox") or []):
         raise HTTPException(status_code=404, detail="Quote not found")
-    doc["history"].append(_hist(actor, f"quote_{body.status}", inbox_id))
-    await _save(doc)
-    return {"entries": list(reversed(doc.get("quote_inbox") or []))}
+    # atomic positional update — several "applied" marks arrive in parallel after a Compare → Send (pt.376 fix for a lost update)
+    await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$set": {"quote_inbox.$[e].status": body.status, "quote_inbox.$[e].status_by": _who(actor), "quote_inbox.$[e].status_at": _now(), "updated_at": _now()},
+                                                           "$push": {"history": _hist(actor, f"quote_{body.status}", inbox_id)}}, array_filters=[{"e.inbox_id": inbox_id}])
+    fresh = await db[REQ].find_one({"trip_id": doc["trip_id"]}, {"_id": 0, "quote_inbox": 1}) or {}
+    return {"entries": list(reversed(fresh.get("quote_inbox") or []))}
 
 
 # ───────────────────────── 2) e-ticket / voucher reader + passenger-name check ─────────────────────────

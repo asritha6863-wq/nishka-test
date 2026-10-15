@@ -63,7 +63,7 @@ export function OptionsPicker({ d, reload }: { d: any; reload: () => void }) {
   };
   return (
     <View style={st.card} testID="options-panel">
-      <Text style={st.section}>Options{opts.sent_at ? ` · sent ${dateTime(opts.sent_at)} by ${opts.sent_by?.name}` : ''}</Text>
+      <Text style={st.section}>Options{opts.sent_at ? ` · sent ${dateTime(opts.sent_at)} by ${opts.sent_by?.name} · ${d.option_mode === 'single' ? 'single quote' : '3-option'}` : ''}</Text>
       {!!opts.message && <View style={st.info}><Text style={st.infoTxt} testID="options-message">{opts.message}</Text></View>}
       {!!d.quick_confirm && d.status === 'options_sent' && <Text style={{ fontSize: 12, color: '#15803D', fontWeight: '700' }} testID="options-quick-confirm">⚡ One-tap confirm link sent on WhatsApp / e-mail · valid till {dateTime(d.quick_confirm.expires_at)}</Text>}
       {sel && (

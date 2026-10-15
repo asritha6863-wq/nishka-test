@@ -7,6 +7,7 @@ import hmac
 import html
 import logging
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -125,9 +126,16 @@ def _closed_page(state: str, rec: dict, doc: Optional[dict]) -> HTMLResponse:
     return _page("Link not valid", "<h1 class='bad'>This link is not valid</h1><p>It may have expired. Open <b>My Trips</b> in the Nishka One app to see your options.</p>", 404)
 
 
+def _when(v) -> str:
+    """Desk free-text times stay as typed; ISO-looking values ('2026-11-24 08:10' / '2026-11-24T08:10') print as DD/MM/YYYY HH:MM."""
+    s = str(v or "").strip()
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}))?", s)
+    return f"{m.group(3)}/{m.group(2)}/{m.group(1)}" + (f" {m.group(4)}" if m.group(4) else "") if m else s
+
+
 def _flight_html(fo: dict, cur: str) -> str:
-    sub = " · ".join(x for x in [CABINS.get(fo.get("cabin_class"), ""), f"dep {fo['depart_at']}" if fo.get("depart_at") else "", f"arr {fo['arrive_at']}" if fo.get("arrive_at") else "",
-                                f"back {fo['return_depart_at']}" if fo.get("return_depart_at") else "", fo.get("baggage") or "", fo.get("rules") or ""] if x)
+    sub = " · ".join(x for x in [CABINS.get(fo.get("cabin_class"), ""), f"dep {_when(fo['depart_at'])}" if fo.get("depart_at") else "", f"arr {_when(fo['arrive_at'])}" if fo.get("arrive_at") else "",
+                                f"back {_when(fo['return_depart_at'])}" if fo.get("return_depart_at") else "", fo.get("baggage") or "", fo.get("rules") or ""] if x)
     tail = " · ".join(x for x in [f"quote valid till {ddmmyyyy(fo['valid_until'])}" if fo.get("valid_until") else "", fo.get("note") or ""] if x)
     return (f"<div class='opt' data-testid='confirm-link-flight'>✈️ <b>{html.escape(fo.get('airline') or '')}</b> <span class='muted'>{html.escape(fo.get('flight_numbers') or '')}</span>"
             f"<div class='sub'>{html.escape(sub)}</div>" + (f"<div class='sub' style='white-space:pre-line'>{html.escape(fo['itinerary'])}</div>" if fo.get("itinerary") else "")
