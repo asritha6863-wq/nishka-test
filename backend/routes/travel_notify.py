@@ -10,7 +10,7 @@ from typing import Optional
 from database import db
 from helpers.notifications import create_bulk_notifications
 from routes.procurement_alerts import _contacts, _base_url, kick  # noqa: F401 — shared contact lookup / fire-and-forget
-from routes.travel import (REQ, SETTINGS_COLL, STATUSES, LIVE, APPROVAL_STAGES, CURRENCY_LABEL, _active_lines, _now as _iso_now, _sla, ddmmyyyy, _d,
+from routes.travel import (REQ, SETTINGS_COLL, STATUSES, LIVE, APPROVAL_STAGES, CURRENCY_LABEL, CABINS, _active_lines, _now as _iso_now, _sla, ddmmyyyy, _d,
                            _r2, _hist, audit, get_settings, _dec_profile, _passport_warning, _current_step, _hours_since, NEVER)
 
 logger = logging.getLogger(__name__)
@@ -186,7 +186,7 @@ async def _to_desk(doc: dict, actor: Optional[dict], s: dict, note: str):
                    notif_type="travel_approved", exclude_id=str((actor or {}).get("employee_id") or "") or None, tone="#0F766E")
 
 
-async def on_status(doc: dict, actor: Optional[dict], s: dict, event: str, note: str = ""):
+async def on_status(doc: dict, actor: Optional[dict], s: dict, event: str, note: str = "", extra: Optional[dict] = None):
     num = doc.get("number")
     aid = str((actor or {}).get("employee_id") or "") or None
     who = ((actor or {}).get("name") or "").split(" ")[0]
@@ -204,8 +204,11 @@ async def on_status(doc: dict, actor: Optional[dict], s: dict, event: str, note:
         await _to_desk(doc, actor, s, note)
     elif event == "options_sent":
         sel = doc.get("options") or {}
-        await dispatch(kind=event, doc=doc, people_rows=await _requester(doc), head=f"🧾 Travel options ready · {num}",
-                       lead=f"The travel desk sent {len(sel.get('flight') or [])} flight and {len(sel.get('hotel') or [])} hotel option(s). Compare and select{q}. Quotes expire — please choose soon.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_options", exclude_id=aid, cta="Choose an option")
+        if (extra or {}).get("confirm_link"):
+            await _options_quick_confirm(doc, aid, s, extra["confirm_link"], q)
+        else:
+            await dispatch(kind=event, doc=doc, people_rows=await _requester(doc), head=f"🧾 Travel options ready · {num}",
+                           lead=f"The travel desk sent {len(sel.get('flight') or [])} flight and {len(sel.get('hotel') or [])} hotel option(s). Compare and select{q}. Quotes expire — please choose soon.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_options", exclude_id=aid, cta="Choose an option")
     elif event == "selected":
         await dispatch(kind=event, doc=doc, people_rows=await people(s["travel_desk_ids"]), head=f"👍 Option selected · {num}", lead=f"{who} selected {_money((doc.get('selection') or {}).get('total'), doc.get('currency'))}{q}. Please book and upload the documents.", link=portal_link(doc["trip_id"]), s=s, notif_type="travel_selected", exclude_id=aid, cta="Book now", tone="#0F766E")
     elif event == "selected_on_behalf":
@@ -239,6 +242,28 @@ async def on_status(doc: dict, actor: Optional[dict], s: dict, event: str, note:
                        lead=f"Approved{q}. Arrange the {_ground_label(doc).lower()} yourself and claim the fare in the app with the receipts after the trip — Accounts settles the claim.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_booked", exclude_id=aid, cta="Open request", tone="#0F766E")
         await dispatch(kind="ground_approved_accounts", doc=doc, people_rows=await people(s["accounts_ids"]), head=f"🚕 Local travel approved · {num}",
                        lead=f"{', '.join(t['name'] for t in _active_lines(doc))} · estimated {_money(doc.get('budget_estimate'), doc.get('currency'))}. A fare claim with receipts will follow.", link=portal_link(doc["trip_id"]), s=s, notif_type="travel_claim", exclude_id=aid, inapp_only=True)
+
+
+async def _options_quick_confirm(doc: dict, aid: Optional[str], s: dict, confirm: str, q: str):
+    """pt.376 — single-quote recommendation: WhatsApp / e-mail carry a one-tap confirm link (public, single-use) next to the app link."""
+    num = doc.get("number")
+    cur = doc.get("currency") or "AED"
+    opts = doc.get("options") or {}
+    fo = (opts.get("flight") or [None])[0]
+    ho = (opts.get("hotel") or [None])[0]
+    parts, rows = [], []
+    if fo:
+        parts.append(f"{fo.get('airline')} {fo.get('flight_numbers') or ''}".strip() + f" ({_money(fo.get('fare_per_person'), cur)}/person)")
+        rows.append(("Flight", f"{fo.get('airline')} {fo.get('flight_numbers') or ''} · {CABINS.get(fo.get('cabin_class'), '')} · {_money(fo.get('total'), cur)} total"))
+    if ho:
+        parts.append(f"{ho.get('name')} ({_money(ho.get('rate_per_night'), cur)}/night)")
+        rows.append(("Hotel", f"{ho.get('name')} · {ho.get('nights') or 1} night(s) · {_money(ho.get('total'), cur)} total"))
+    total = _r2((fo or {}).get("total")) + _r2((ho or {}).get("total"))
+    head = f"✅ Recommended travel option · {num}"
+    lead = f"The travel desk recommends {' + '.join(parts)} — total {_money(total, cur)}{q}. Confirm in one tap, or open the app if you want alternatives. Quotes expire — please decide soon."
+    wa = f"{head} · {_route(doc)} | {lead} | Confirm (one tap): {confirm} | App: {app_link(doc['trip_id'])}"
+    await send_plain(kind="options_sent", people_rows=await _requester(doc), head=head, lead=lead, wa_text=wa, html=_html(head, lead, _rows(doc) + rows, "Confirm this option", confirm, "#0F766E"),
+                     s=s, notif_type="travel_options", ref_type="travel_request", ref_id=doc.get("trip_id"), exclude_id=aid, log={"trip_id": doc.get("trip_id"), "number": num})
 
 
 def _ground_label(doc: dict) -> str:

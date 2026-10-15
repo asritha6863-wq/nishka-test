@@ -1,6 +1,6 @@
 /* pt.353 — flight & hotel options: desk enters up to 3 (or a single quote); requester compares and selects; desk can pick the cheapest on their behalf */
 import React, { useState } from 'react';
-import { Plane, Hotel, Plus, Trash2, Star, CheckCircle2 } from 'lucide-react';
+import { Plane, Hotel, Plus, Trash2, Star, CheckCircle2, Zap } from 'lucide-react';
 import { get, post, put } from '../../api';
 import { Modal, Field, Input, Select, Textarea, Notice, useAsync, useToast } from '../../ui';
 import { QuoteReader, PolicyStrip, FareMemoryPicker, QuoteInbox, optionFlags, Flags } from './DeskAssist';
@@ -179,9 +179,14 @@ export function OptionsPanel({ d, reload }) {
         </div>
       </div>
       {opts.message && <Notice tone="info" testId="options-message">{opts.message}</Notice>}
+      {d.quick_confirm && d.status === 'options_sent' && (
+        <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-moss-soft/60 text-moss px-3 py-1 text-[12px] font-semibold" data-testid="options-quick-confirm">
+          <Zap size={12} /> One-tap confirm link sent on WhatsApp / e-mail · valid till {fmtDateTime(d.quick_confirm.expires_at)}
+        </div>
+      )}
       {sel && (
         <div className="mt-3 rounded-xl bg-paper-2/70 p-3 text-[13px]" data-testid="selection-summary">
-          <b>Selected</b> <Money v={sel.total} cur={sel.currency} /> {sel.currency !== 'AED' && <span className="text-ink/50">(≈ <Money v={d.selection_total_aed} /> · {d.fx_text})</span>} by {sel.by?.name}{sel.on_behalf ? ' (travel desk, on behalf)' : ''} · {fmtDateTime(sel.at)}
+          <b>Selected</b> <Money v={sel.total} cur={sel.currency} /> {sel.currency !== 'AED' && <span className="text-ink/50">(≈ <Money v={d.selection_total_aed} /> · {d.fx_text})</span>} by {sel.by?.name}{sel.on_behalf ? ' (travel desk, on behalf)' : ''}{sel.via === 'quick_confirm' ? <span data-testid="selection-via-link"> · confirmed from the WhatsApp / e-mail link</span> : ''} · {fmtDateTime(sel.at)}
           {sel.reapproval_reasons?.length > 0 && <div className="text-amber mt-1" data-testid="selection-reapproval-reasons">⚠ Needs the Operations Head: {sel.reapproval_reasons.join('; ')}</div>}
           {sel.reapproved && <div className="text-moss mt-1">✓ re-approved by {sel.reapproved.by?.name}{sel.reapproved.comment ? ` — ${sel.reapproved.comment}` : ''}</div>}
         </div>

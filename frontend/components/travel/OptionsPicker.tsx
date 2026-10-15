@@ -65,10 +65,11 @@ export function OptionsPicker({ d, reload }: { d: any; reload: () => void }) {
     <View style={st.card} testID="options-panel">
       <Text style={st.section}>Options{opts.sent_at ? ` · sent ${dateTime(opts.sent_at)} by ${opts.sent_by?.name}` : ''}</Text>
       {!!opts.message && <View style={st.info}><Text style={st.infoTxt} testID="options-message">{opts.message}</Text></View>}
+      {!!d.quick_confirm && d.status === 'options_sent' && <Text style={{ fontSize: 12, color: '#15803D', fontWeight: '700' }} testID="options-quick-confirm">⚡ One-tap confirm link sent on WhatsApp / e-mail · valid till {dateTime(d.quick_confirm.expires_at)}</Text>}
       {sel && (
         <View style={[st.info, { backgroundColor: '#F0FDF4', borderColor: '#BBF7D0' }]} testID="selection-summary">
           <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}><Text style={[st.infoTxt, { color: '#14532D' }]}>Selected</Text><Amt v={sel.total} cur={sel.currency} size={14} color="#14532D" />{sel.currency !== 'AED' && <><Text style={[st.hint, { color: '#166534' }]}>≈</Text><Amt v={d.selection_total_aed} size={12} bold={false} color="#166534" /></>}</View>
-          <Text style={[st.hint, { color: '#166534' }]}>by {sel.by?.name}{sel.on_behalf ? ' (travel desk, on behalf)' : ''} · {dateTime(sel.at)}</Text>
+          <Text style={[st.hint, { color: '#166534' }]}>by {sel.by?.name}{sel.on_behalf ? ' (travel desk, on behalf)' : ''}{sel.via === 'quick_confirm' ? ' · confirmed from the WhatsApp / e-mail link' : ''} · {dateTime(sel.at)}</Text>
           {sel.reapproval_reasons?.length > 0 && <CurText text={`⚠ Needs the Operations Head: ${sel.reapproval_reasons.join('; ')}`} style={{ fontSize: 12.5, color: '#B45309', fontWeight: '600' }} testID="selection-reapproval-reasons" />}
           {sel.reapproved && <Text style={{ fontSize: 12.5, color: '#15803D', fontWeight: '600' }}>✓ re-approved by {sel.reapproved.by?.name}{sel.reapproved.comment ? ` — ${sel.reapproved.comment}` : ''}</Text>}
         </View>

@@ -69,6 +69,7 @@ DEFAULT_SETTINGS = {
     "desk_links_enabled": [],   # pt.373 — keys of the portal-catalog entries switched on in Settings
     "fare_watch_pct": 25,       # pt.373 — flag a typed fare more than N % above what we paid last time on the route & cabin (0 = off)
     "portal_catalog": None,     # pt.375 — agency / airline portals the admin can switch on; None → PORTAL_DEFAULTS (admins add their own in Settings)
+    "quick_confirm_enabled": True,   # pt.376 — single-quote recommendations carry a one-tap confirm link (WhatsApp / e-mail) for the requester
 }
 PORTAL_DEFAULTS = [   # pt.373/375 — seed of the portal catalog (settings.portal_catalog); edited from Travel → Settings → Desk quick links
     {"key": "tbo", "name": "TBO Holidays", "kind": "other", "url": "https://www.tbo.com/"},
@@ -491,6 +492,7 @@ class SettingsIn(BaseModel):
     delegates: Optional[List[dict]] = None
     notify_whatsapp: Optional[bool] = None
     notify_email: Optional[bool] = None
+    quick_confirm_enabled: Optional[bool] = None
 
 
 async def _people(ids: list) -> list:
@@ -615,7 +617,7 @@ async def write_settings(body: SettingsIn, request: Request):
             if f and t and f != t:
                 dl.append({"for": f, "to": t, "until": _parse_date(d.get("until"))})
         upd["delegates"] = dl[:50]
-    for k in ("notify_whatsapp", "notify_email", "passport_nudge_enabled", "digest_enabled", "desk_auto_assign"):
+    for k in ("notify_whatsapp", "notify_email", "passport_nudge_enabled", "digest_enabled", "desk_auto_assign", "quick_confirm_enabled"):
         v = getattr(body, k)
         if v is not None:
             upd[k] = bool(v)

@@ -357,10 +357,14 @@ async def put_options(trip_id: str, body: OptionsIn, request: Request):
     doc["reminders"] = {k: v for k, v in (doc.get("reminders") or {}).items() if k.startswith("passport")}
     doc["history"].append(_hist(actor, "options_sent", f"{len(fl)} flight · {len(ho)} hotel · {mode}"))
     _auto_handler(doc, actor, caps)
+    # pt.376 — single-quote recommendation → one-tap confirm link for the requester (WhatsApp / e-mail); older links for the trip retire
+    from routes.travel_quick_confirm import make_confirm_link
+    qc = await make_confirm_link(doc) if mode == "single" and s.get("quick_confirm_enabled", True) else None
+    doc["quick_confirm"] = {k: v for k, v in qc.items() if k != "link"} if qc else None
     await _save(doc)
     await check_desk_load(s)
-    await audit(actor, "options_sent", doc, f"{len(fl)} flight · {len(ho)} hotel")
-    tn.kick(tn.on_status(doc, actor, s, "options_sent", body.message or ""))
+    await audit(actor, "options_sent", doc, f"{len(fl)} flight · {len(ho)} hotel" + (" · one-tap confirm link" if qc else ""))
+    tn.kick(tn.on_status(doc, actor, s, "options_sent", body.message or "", extra={"confirm_link": qc["link"]} if qc else None))
     from routes.travel_desk_tools import fare_watch_after_options
     tn.kick(fare_watch_after_options(doc, actor, s))
     return await _public(doc, actor, caps, s)
@@ -380,23 +384,11 @@ def _policy_check(doc: dict, fo: Optional[dict], ho: Optional[dict], s: dict) ->
     return travel_policy.evaluate_select(doc, fo, ho, s)
 
 
-@router.post("/requests/{trip_id}/select")
-async def select_option(trip_id: str, body: SelectIn, request: Request):
+async def apply_selection(doc: dict, fo: Optional[dict], ho: Optional[dict], actor: dict, s: dict, on_behalf: bool = False, comment: str = "", via: Optional[str] = None) -> dict:
+    """Shared by the app / portal Select and the pt.376 WhatsApp quick-confirm link: quote validity + policy → selection written, desk / Ops told."""
     from routes import travel_notify as tn
-    actor, s, caps = await _ctx(request)
-    doc = await _get(trip_id, actor, caps, s)
-    c = _can(doc, actor, caps, s)
-    if not c["select"]:
-        raise HTTPException(status_code=403, detail="Options can be selected by the requester (or the travel desk on their behalf) once options are sent")
-    on_behalf = bool(body.on_behalf or body.cheapest) and (caps["desk"] or caps["admin"])
     opts = doc.get("options") or {}
     fls, hos = opts.get("flight") or [], opts.get("hotel") or []
-    if on_behalf and body.cheapest:
-        fo = min(fls, key=lambda o: o["total"]) if fls else None
-        ho = min(hos, key=lambda o: o["total"]) if hos else None
-    else:
-        fo = next((o for o in fls if o["option_id"] == body.flight_option_id), None) if body.flight_option_id else None
-        ho = next((o for o in hos if o["option_id"] == body.hotel_option_id), None) if body.hotel_option_id else None
     if fls and not fo and (doc.get("flight") or {}).get("status") != "booked":
         raise HTTPException(status_code=400, detail="Choose a flight option")
     if hos and not ho and (doc.get("hotel") or {}).get("status") != "booked":
@@ -411,19 +403,39 @@ async def select_option(trip_id: str, body: SelectIn, request: Request):
         raise HTTPException(status_code=400, detail="Travel policy: " + " · ".join(pol["blocked"]))
     reasons = pol["ops"]
     doc["selection"] = {"flight_option_id": (fo or {}).get("option_id"), "hotel_option_id": (ho or {}).get("option_id"), "total": total, "currency": doc.get("currency"),
-                        "total_aed": to_aed(total, doc.get("currency"), s), "by": _who(actor), "at": _now(), "on_behalf": on_behalf, "comment": str(body.comment or "").strip()[:300],
-                        "reapproval_reasons": reasons, "policy_flags": pol["flags"]}
+                        "total_aed": to_aed(total, doc.get("currency"), s), "by": _who(actor), "at": _now(), "on_behalf": on_behalf, "comment": str(comment or "").strip()[:300],
+                        "reapproval_reasons": reasons, "policy_flags": pol["flags"], "via": via}
     doc["status"] = "pending_reapproval" if reasons else "option_selected"
     doc["stage_since"] = _now()
-    doc["history"].append(_hist(actor, "option_selected" + ("_on_behalf" if on_behalf else ""), f"{doc['currency']} {total:,.2f}" + (f" · re-approval: {'; '.join(reasons)}" if reasons else "") + (f" · flags: {'; '.join(pol['flags'])}" if pol["flags"] else "")))
+    doc["history"].append(_hist(actor, "option_selected" + ("_on_behalf" if on_behalf else ""), f"{doc['currency']} {total:,.2f}" + (" · via WhatsApp / e-mail link" if via == "quick_confirm" else "") + (f" · re-approval: {'; '.join(reasons)}" if reasons else "") + (f" · flags: {'; '.join(pol['flags'])}" if pol["flags"] else "")))
     await _save(doc)
-    await audit(actor, "option_selected", doc, f"{doc['currency']} {total:,.2f}{' (on behalf)' if on_behalf else ''}")
+    await audit(actor, "option_selected", doc, f"{doc['currency']} {total:,.2f}{' (on behalf)' if on_behalf else ''}{' · one-tap confirm link' if via == 'quick_confirm' else ''}")
     if reasons:
         tn.kick(tn.on_status(doc, actor, s, "reapproval_needed", "; ".join(reasons)))
     else:
-        tn.kick(tn.on_status(doc, actor, s, "selected", body.comment or ""))
+        tn.kick(tn.on_status(doc, actor, s, "selected", comment or ""))
     if on_behalf:
-        tn.kick(tn.on_status(doc, actor, s, "selected_on_behalf", body.comment or ""))
+        tn.kick(tn.on_status(doc, actor, s, "selected_on_behalf", comment or ""))
+    return doc
+
+
+@router.post("/requests/{trip_id}/select")
+async def select_option(trip_id: str, body: SelectIn, request: Request):
+    actor, s, caps = await _ctx(request)
+    doc = await _get(trip_id, actor, caps, s)
+    c = _can(doc, actor, caps, s)
+    if not c["select"]:
+        raise HTTPException(status_code=403, detail="Options can be selected by the requester (or the travel desk on their behalf) once options are sent")
+    on_behalf = bool(body.on_behalf or body.cheapest) and (caps["desk"] or caps["admin"])
+    opts = doc.get("options") or {}
+    fls, hos = opts.get("flight") or [], opts.get("hotel") or []
+    if on_behalf and body.cheapest:
+        fo = min(fls, key=lambda o: o["total"]) if fls else None
+        ho = min(hos, key=lambda o: o["total"]) if hos else None
+    else:
+        fo = next((o for o in fls if o["option_id"] == body.flight_option_id), None) if body.flight_option_id else None
+        ho = next((o for o in hos if o["option_id"] == body.hotel_option_id), None) if body.hotel_option_id else None
+    await apply_selection(doc, fo, ho, actor, s, on_behalf=on_behalf, comment=body.comment or "")
     return await _public(doc, actor, caps, s)
 
 

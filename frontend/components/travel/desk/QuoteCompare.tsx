@@ -34,13 +34,46 @@ const Sheet = ({ visible, title, onClose, children, testID }: { visible: boolean
 
 const num = (v: any) => (v === '' || v == null ? 0 : Number(v) || 0);
 const short = (s: string) => (s || '').replace(/<.*>/, '').replace(/@.*/, '').trim() || 'agency';
+const hrs = (h: number | null) => (h == null ? null : h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} d`);
+
+/** pt.376 — "#1 · cheapest 67% · ~3 h reply" badge for an agency */
+const ScoreBadge = ({ a, testID }: { a: any; testID: string }) => (!a?.quotes ? null : (
+  <Text style={{ fontSize: 10.5, fontWeight: '800', color: a.rank === 1 ? '#15803D' : a.rank === 2 ? '#B45309' : Colors.textSecondary, backgroundColor: a.rank === 1 ? '#DCFCE7' : a.rank === 2 ? '#FEF3C7' : '#F1F5F9', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 999, overflow: 'hidden' }} testID={testID}>
+    #{a.rank}{a.win_pct != null ? ` · cheapest ${a.win_pct}%` : ''}{a.reply_hours != null ? ` · ~${hrs(a.reply_hours)} reply` : ''}
+  </Text>
+));
+
+/** pt.376 — ranked agency list (who quotes cheapest, who replies fastest) */
+function Scorecard({ sc }: { sc: any }) {
+  const [open, setOpen] = useState(false);
+  const rows: any[] = sc?.rows || [];
+  if (!rows.length) return null;
+  return (
+    <View style={{ borderWidth: 1, borderColor: Colors.border, borderRadius: 10, padding: 8, gap: 4 }} testID="cmp-scorecard">
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <Ionicons name="medal-outline" size={14} color="#B45309" /><Text style={{ fontSize: 12.5, fontWeight: '800', color: Colors.textPrimary, flex: 1 }}>Agency scorecard</Text>
+        {rows.length > 3 ? <TouchableOpacity onPress={() => setOpen((o) => !o)} testID="cmp-scorecard-toggle"><Text style={{ fontSize: 12, color: TRAVEL_BLUE, fontWeight: '700' }}>{open ? 'Top 3' : `All ${rows.length}`}</Text></TouchableOpacity> : null}
+      </View>
+      <Text style={st.hint}>{sc.quotes} quote(s) on {sc.trips} trip(s) · last {sc.months} months · ranked by how often an agency was cheapest when several quoted, then reply speed</Text>
+      {rows.slice(0, open ? 30 : 3).map((a) => (
+        <View key={a.key} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#F8FAFC', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5 }} testID={`cmp-score-${a.key}`}>
+          <Text style={{ fontSize: 12, fontWeight: '800', color: a.rank === 1 ? '#15803D' : Colors.textSecondary, width: 24 }}>#{a.rank}</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 12.5, fontWeight: '700', color: Colors.textPrimary }} numberOfLines={1}>{a.name}</Text>
+            <Text style={st.hint}>{a.quotes} quote{a.quotes > 1 ? 's' : ''} · {a.win_pct == null ? 'no head-to-head yet' : `cheapest ${a.win_pct}% (${a.wins}/${a.races})`} · {a.reply_hours == null ? 'reply —' : `replies in ~${hrs(a.reply_hours)}`} · used {a.used}×</Text>
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
 
 export function buildCompare(d: any, ctx: any, current: any) {
   const pol = ctx?.policy, fm = ctx?.fare_memory;
   const pax = Math.max(1, (d.travelers || []).filter((t: any) => t.status !== 'removed').length);
   const nights = d.hotel?.nights || 1, rooms = d.hotel?.sharing_ok ? 1 : pax;
   const sources: any[] = [];
-  for (const e of ctx?.quote_inbox?.entries || []) sources.push({ key: `inbox-${e.inbox_id}`, kind: 'inbox', label: short(e.sender), currency: e.currency || d.currency, flight: e.flight || [], hotel: e.hotel || [], entry: e });
+  for (const e of ctx?.quote_inbox?.entries || []) sources.push({ key: `inbox-${e.inbox_id}`, kind: 'inbox', label: e.agency?.name || short(e.sender), currency: e.currency || d.currency, flight: e.flight || [], hotel: e.hotel || [], entry: e, score: e.agency });
   if (current && (current.flight?.some((o: any) => o.airline) || current.hotel?.some((o: any) => o.name))) sources.push({ key: 'current', kind: 'current', label: 'Current options', currency: d.currency, flight: (current.flight || []).filter((o: any) => o.airline), hotel: (current.hotel || []).filter((o: any) => o.name) });
   if (fm?.flights?.length || fm?.hotels?.length) sources.push({ key: 'memory', kind: 'memory', label: 'Paid last time', currency: d.currency, flight: (fm.flights || []).slice(0, 3).map((f: any) => ({ ...f, taxes: null, total: null, note: `${f.number} · scaled to ${pax} pax` })), hotel: (fm.hotels || []).slice(0, 3).map((h: any) => ({ ...h, taxes: null, total: null, nights, rooms, note: `${h.number} · scaled to ${nights} n × ${rooms} room(s)` })) });
   const flights: any[] = [], hotels: any[] = [];
@@ -78,7 +111,7 @@ export function QuoteCompareSheet({ d, ctx, current, visible, onClose, onUseFlig
     const toggle = () => setPick((p) => (kind === 'flight' ? { ...p, flight: picked ? null : r.id } : { ...p, hotel: picked ? null : r.id }));
     return (
     <View style={{ borderWidth: picked ? 2 : 1, borderColor: picked ? Colors.textPrimary : best ? '#15803D' : Colors.border, backgroundColor: best ? '#ECFDF5' : '#fff', borderRadius: 10, padding: 8, gap: 2 }} testID={`cmp-${r.id}`}>
-      <Src kind={r.source.kind} label={r.source.label} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><Src kind={r.source.kind} label={r.source.label} /><ScoreBadge a={r.source.score} testID={`cmp-${r.id}-score`} /></View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
         <Text style={{ fontSize: 13, fontWeight: '800', color: Colors.textPrimary }}>{kind === 'flight' ? r.o.airline : r.o.name}</Text>
         {kind === 'flight' ? <Text style={st.hint}>{r.o.flight_numbers || ''} · {CABIN[r.o.cabin_class || 'economy']}</Text> : r.o.room_type ? <Text style={st.hint}>{r.o.room_type}</Text> : null}
@@ -102,6 +135,7 @@ export function QuoteCompareSheet({ d, ctx, current, visible, onClose, onUseFlig
           <Text style={{ fontSize: 12.5, color: Colors.textPrimary }} testID="cmp-best-hotel">{cmp.bestH ? <>Best hotel <Text style={{ fontWeight: '800' }}>{cmp.bestH.o.name}</Text> {cur} {num(cmp.bestH.o.rate_per_night).toLocaleString()}/night from {cmp.bestH.source.label}</> : 'No hotel quote within policy yet'}</Text>
         </View>
         {!cmp.flights.length && !cmp.hotels.length && <Text style={st.hint} testID="cmp-empty">Nothing to compare yet — forward or upload an agency reply, or enter options.</Text>}
+        {(cmp.flights.length > 0 || cmp.hotels.length > 0) && <Scorecard sc={ctx?.agency_scorecard} />}
         {cmp.flights.length > 0 && <Text style={st.section}>Flights · cheapest first ({cmp.pax} pax)</Text>}
         {cmp.flights.map((r) => <Card key={r.id} r={r} best={cmp.bestF?.id === r.id} kind="flight" />)}
         {cmp.hotels.length > 0 && <Text style={st.section}>Hotels · cheapest first</Text>}

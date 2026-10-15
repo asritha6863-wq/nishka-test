@@ -12,7 +12,7 @@ import os
 import re
 import time as _time
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional
 from urllib.parse import quote_plus
 
@@ -796,9 +796,117 @@ async def desk_context(trip_id: str, request: Request):
         raise HTTPException(status_code=403, detail="Only the travel desk, Operations Head, Accounts or admins can see the desk tools")
     doc = await _get(trip_id, actor, caps, s)
     inbox = doc.get("quote_inbox") or []
+    score = await agency_scorecard(s)
+    by_key = {r["key"]: r for r in score["rows"]}
+    vendors = [v for v in (s.get("vendors") or []) if v.get("name")]
+    entries = [{**e, "agency": by_key.get(agency_key(e.get("sender"), vendors)[0]) or {"key": agency_key(e.get("sender"), vendors)[0], "name": agency_key(e.get("sender"), vendors)[1], "rank": None, "quotes": 0}} for e in reversed(inbox)][:10]
     return {"policy": _policy(doc, s), "links": _links(doc, s), "fare_memory": await _fare_memory(doc, s), "checklist": await _checklist(doc, s),
-            "can_edit": bool(caps["desk"] or caps["admin"]), "vendors": [v.get("name") for v in (s.get("vendors") or []) if v.get("name")],
-            "quote_inbox": {"new": sum(1 for e in inbox if e.get("status") == "new"), "total": len(inbox), "entries": list(reversed(inbox))[:10]}}
+            "can_edit": bool(caps["desk"] or caps["admin"]), "vendors": [v["name"] for v in vendors],
+            "quote_inbox": {"new": sum(1 for e in inbox if e.get("status") == "new"), "total": len(inbox), "entries": entries}, "agency_scorecard": score}
+
+
+# ───────────────────────── 5) agency scorecard — who quotes cheapest, who replies fastest ─────────────────────────
+GENERIC_MAIL = {"gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "live.com", "icloud.com", "yahoo.co.in", "rediffmail.com"}
+SCORE_MONTHS = 12
+_EMAIL_RX = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+
+
+def agency_key(sender: str, vendors: list) -> tuple:
+    """(key, display name) for an inbox sender: a Settings vendor when its contact e-mail / domain matches, else the sender's domain (or the full address for gmail & co)."""
+    sender = sender or ""
+    em = _EMAIL_RX.search(sender)
+    email = em.group(0).lower() if em else ""
+    domain = email.split("@")[-1] if email else ""
+    for v in vendors:
+        ve = (_vendor_contact(v).get("email") or "").lower()
+        if ve and (ve == email or (domain and domain not in GENERIC_MAIL and ve.split("@")[-1] == domain)):
+            return v["name"], v["name"]
+    disp = re.sub(r"<.*?>", "", sender).strip().strip('"').strip() if em else sender.strip()
+    if disp.lower() == email:
+        disp = ""
+    if domain and domain not in GENERIC_MAIL:
+        return domain, disp or domain
+    key = email or disp.lower() or "agency"
+    return key, disp or email or "agency"
+
+
+def _hours(a: Optional[str], b: Optional[str]) -> Optional[float]:
+    try:
+        da, db_ = datetime.fromisoformat(str(a).replace("Z", "+00:00")), datetime.fromisoformat(str(b).replace("Z", "+00:00"))
+        da = da if da.tzinfo else da.replace(tzinfo=timezone.utc)
+        db_ = db_ if db_.tzinfo else db_.replace(tzinfo=timezone.utc)
+        return round((db_ - da).total_seconds() / 3600, 1)
+    except (TypeError, ValueError):
+        return None
+
+
+def _reply_start(doc: dict, e: dict, name: str) -> Optional[str]:
+    """When did we ask this agency? Its RFQ (or the latest RFQ before the reply), else the moment the trip reached the desk, else creation."""
+    stamps = [r for r in doc.get("rfq_sent") or [] if r.get("at") and r["at"] < (e.get("at") or "")]
+    mine = [r["at"] for r in stamps if name in (r.get("vendors") or [])]
+    if mine:
+        return max(mine)
+    if stamps:
+        return max(r["at"] for r in stamps)
+    ops = [a.get("at") for a in doc.get("approvals") or [] if a.get("stage") == "operations_head" and a.get("at")]
+    return max(ops) if ops else doc.get("created_at")
+
+
+async def agency_scorecard(s: dict, months: int = SCORE_MONTHS) -> dict:
+    """Per agency (sender of received quotes): quotes, cheapest-in-a-race wins, median reply time, how often the desk used its quote. Ranked."""
+    since = (date.today() - timedelta(days=30 * max(1, min(int(months or SCORE_MONTHS), 36)))).isoformat()
+    vendors = [v for v in (s.get("vendors") or []) if v.get("name")]
+    agg, trips_n, quotes_n = {}, 0, 0
+    async for doc in db[REQ].find({"quote_inbox.0": {"$exists": True}, "updated_at": {"$gte": since}}, {"_id": 0, "trip_id": 1, "number": 1, "currency": 1, "travelers": 1, "hotel": 1, "quote_inbox": 1, "rfq_sent": 1, "approvals": 1, "created_at": 1}).sort("updated_at", -1).limit(600):
+        trips_n += 1
+        pax = max(1, len(_active_lines(doc)))
+        nights = int((doc.get("hotel") or {}).get("nights") or 1)
+        best = {"flight": {}, "hotel": {}}
+        for e in doc.get("quote_inbox") or []:
+            key, name = agency_key(e.get("sender"), vendors)
+            row = agg.setdefault(key, {"key": key, "name": name, "quotes": 0, "trips": set(), "flight_quotes": 0, "hotel_quotes": 0, "races": 0, "wins": 0, "used": 0, "replies": [], "last_at": None})
+            row["quotes"] += 1
+            quotes_n += 1
+            row["trips"].add(doc["trip_id"])
+            row["last_at"] = max(row["last_at"] or "", e.get("at") or "")
+            if e.get("status") == "applied":
+                row["used"] += 1
+            if (e.get("currency") or doc.get("currency")) == doc.get("currency"):
+                fl = [_r2(o.get("total")) or _r2(o.get("fare_per_person")) * pax + _r2(o.get("taxes")) for o in e.get("flight") or []]
+                ho = [_r2(o.get("total")) or _r2(o.get("rate_per_night")) * int(o.get("nights") or nights) * int(o.get("rooms") or 1) + _r2(o.get("taxes")) for o in e.get("hotel") or []]
+                for part, totals in (("flight", fl), ("hotel", ho)):
+                    tt = [t for t in totals if t > 0]
+                    if tt:
+                        row[f"{part}_quotes"] += 1
+                        best[part][key] = min(best[part].get(key, 1e18), min(tt))
+            start = _reply_start(doc, e, name)
+            h = _hours(start, e.get("at")) if start else None
+            if h is not None and 0 <= h <= 24 * 14:
+                row["replies"].append(h)
+        for part in ("flight", "hotel"):
+            if len(best[part]) >= 2:   # a race needs at least two agencies quoting the same part in the trip currency
+                lo = min(best[part].values())
+                for k, v in best[part].items():
+                    agg[k]["races"] += 1
+                    if v <= lo + 0.005:
+                        agg[k]["wins"] += 1
+    rows = []
+    for r in agg.values():
+        rep = sorted(r.pop("replies"))
+        rows.append({**r, "trips": len(r["trips"]), "win_pct": round(100 * r["wins"] / r["races"]) if r["races"] else None,
+                     "reply_hours": rep[len(rep) // 2] if rep else None, "reply_n": len(rep)})
+    rows.sort(key=lambda r: (-(r["win_pct"] if r["win_pct"] is not None else -1), r["reply_hours"] if r["reply_hours"] is not None else 1e9, -r["quotes"]))
+    for i, r in enumerate(rows):
+        r["rank"] = i + 1
+    return {"since": since, "months": months, "trips": trips_n, "quotes": quotes_n, "rows": rows[:30]}
+
+
+@router.get("/desk/agency-scorecard")
+async def agency_scorecard_api(request: Request, months: int = SCORE_MONTHS):
+    actor, s, caps = await _ctx(request)
+    if not caps["view_all"]:
+        raise HTTPException(status_code=403, detail="Only the travel desk, Operations Head, Accounts or admins can see the agency scorecard")
+    return await agency_scorecard(s, months)
 
 
 class ReadyIn(BaseModel):

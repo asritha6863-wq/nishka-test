@@ -1,6 +1,6 @@
 /* pt.374 — Quote Compare: received agency quotes · current options · what we paid last time, side by side, best price highlighted, one-tap Use */
 import React, { useMemo, useState } from 'react';
-import { Trophy, AlertTriangle, Plane, Hotel, Columns3, ListOrdered, Mail, PencilLine, History, CheckCircle2, Circle, Send, PencilRuler, Sparkles } from 'lucide-react';
+import { Trophy, AlertTriangle, Plane, Hotel, Columns3, ListOrdered, Mail, PencilLine, History, CheckCircle2, Circle, Send, PencilRuler, Sparkles, Medal } from 'lucide-react';
 import { Modal, useToast } from '../../ui';
 import { post, put } from '../../api';
 import { fmtDate, fmtDateTime } from '../../format';
@@ -10,6 +10,48 @@ import { optionFlags } from './DeskAssist';
 
 const n = (v) => (v === '' || v == null ? 0 : Number(v) || 0);
 const short = (sender) => (sender || '').replace(/<.*>/, '').replace(/@.*/, '').trim() || 'agency';
+const hrs = (h) => (h == null ? null : h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} d`);
+
+/** pt.376 — compact "#2 · cheapest 67 % · ~3 h reply" badge for an agency column / row */
+export function ScoreBadge({ a, testId }) {
+  if (!a || !a.quotes) return null;
+  const tone = a.rank === 1 ? 'bg-moss text-white' : a.rank === 2 ? 'bg-amber-soft text-amber' : 'bg-ink/5 text-ink/65';
+  return (
+    <span className={`pill ${tone} inline-flex items-center gap-1`} title={`${a.quotes} quote(s) on ${a.trips} trip(s) · cheapest in ${a.wins}/${a.races} race(s) · median reply ${hrs(a.reply_hours) || '—'} · used ${a.used}×`} data-testid={testId}>
+      <Trophy size={10} /> #{a.rank}{a.win_pct != null && <> · cheapest {a.win_pct}%</>}{a.reply_hours != null && <> · ~{hrs(a.reply_hours)} reply</>}
+    </span>
+  );
+}
+
+/** pt.376 — ranked agency table (who quotes cheapest, who replies fastest) from ctx.agency_scorecard */
+export function Scorecard({ sc, highlight = [] }) {
+  const [open, setOpen] = useState(false);
+  const rows = sc?.rows || [];
+  if (!rows.length) return null;
+  const top = rows.slice(0, open ? 30 : 3);
+  return (
+    <div className="rounded-xl border border-ink/10 bg-white p-2.5 mb-3 text-[12px]" data-testid="cmp-scorecard">
+      <div className="flex flex-wrap items-center gap-2">
+        <Medal size={13} className="text-amber" /><b>Agency scorecard</b>
+        <span className="text-ink/50">{sc.quotes} quote(s) on {sc.trips} trip(s) in the last {sc.months} months · ranked by how often an agency was cheapest when several quoted, then by reply speed</span>
+        <span className="flex-1" />
+        {rows.length > 3 && <button className="btn-ghost btn-sm" onClick={() => setOpen((o) => !o)} data-testid="cmp-scorecard-toggle">{open ? 'Top 3' : `All ${rows.length}`}</button>}
+      </div>
+      <div className="mt-2 grid gap-1">
+        {top.map((a) => (
+          <div key={a.key} className={`grid grid-cols-[28px_minmax(120px,1.4fr)_1fr_1fr_1fr_1fr] items-center gap-2 rounded-lg px-2 py-1 ${highlight.includes(a.key) ? 'bg-moss-soft/40' : 'bg-paper-2/50'}`} data-testid={`cmp-score-${a.key}`}>
+            <b className={a.rank === 1 ? 'text-moss' : 'text-ink/60'}>#{a.rank}</b>
+            <span className="truncate font-semibold" title={a.key}>{a.name}</span>
+            <span className="text-ink/65">{a.quotes} quote{a.quotes > 1 ? 's' : ''} · {a.trips} trip{a.trips > 1 ? 's' : ''}</span>
+            <span className={a.win_pct == null ? 'text-ink/40' : a.win_pct >= 50 ? 'text-moss' : 'text-ink/65'}>{a.win_pct == null ? 'no head-to-head yet' : `cheapest ${a.win_pct}% (${a.wins}/${a.races})`}</span>
+            <span className={a.reply_hours == null ? 'text-ink/40' : a.reply_hours <= 4 ? 'text-moss' : a.reply_hours > 24 ? 'text-amber' : 'text-ink/65'}>{a.reply_hours == null ? 'reply time —' : `replies in ~${hrs(a.reply_hours)}`}</span>
+            <span className="text-ink/50 truncate">used {a.used}× · last {a.last_at ? fmtDate(a.last_at) : '—'}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /** rows for flights + hotels from every source; best = cheapest row without a hard (rust) flag, same currency as the trip */
 export function buildCompare({ d, ctx, current }) {
@@ -18,7 +60,7 @@ export function buildCompare({ d, ctx, current }) {
   const nights = d.hotel?.nights || 1;
   const rooms = d.hotel?.sharing_ok ? 1 : pax;
   const sources = [];
-  for (const e of ctx?.quote_inbox?.entries || []) sources.push({ key: `inbox-${e.inbox_id}`, kind: 'inbox', label: short(e.sender), sub: `${e.subject || 'e-mail'} · ${fmtDateTime(e.at)}${e.status !== 'new' ? ` · ${e.status}` : ''}`, currency: e.currency || d.currency, flight: e.flight || [], hotel: e.hotel || [], entry: e });
+  for (const e of ctx?.quote_inbox?.entries || []) sources.push({ key: `inbox-${e.inbox_id}`, kind: 'inbox', label: e.agency?.name || short(e.sender), sub: `${e.subject || 'e-mail'} · ${fmtDateTime(e.at)}${e.status !== 'new' ? ` · ${e.status}` : ''}`, currency: e.currency || d.currency, flight: e.flight || [], hotel: e.hotel || [], entry: e, score: e.agency });
   if (current && (current.flight?.some((o) => o.airline) || current.hotel?.some((o) => o.name))) sources.push({ key: 'current', kind: 'current', label: 'Current options', sub: 'as entered in the editor', currency: d.currency, flight: (current.flight || []).filter((o) => o.airline), hotel: (current.hotel || []).filter((o) => o.name) });
   if (fm?.flights?.length || fm?.hotels?.length) sources.push({ key: 'memory', kind: 'memory', label: 'Paid last time', sub: 'previous bookings on this route / city', currency: d.currency, mixed: true,
     flight: (fm.flights || []).slice(0, 3).map((f) => ({ ...f, taxes: null, total: null, currency: f.currency, note: `${f.number} · ${fmtDate(f.depart_date)} · scaled to ${pax} pax` })),
@@ -141,11 +183,12 @@ export function QuoteCompareModal({ open, onClose, d, ctx, current, onUseFlight,
         </div>
       </div>
       {empty && <div className="text-[13px] text-ink/55 py-6 text-center" data-testid="cmp-empty">Nothing to compare yet — forward or drop an agency reply, or enter options.</div>}
+      {!empty && <Scorecard sc={ctx?.agency_scorecard} highlight={cmp.sources.map((s) => s.score?.key).filter(Boolean)} />}
       {!empty && view === 'agency' && (
         <div className="flex gap-3 overflow-x-auto pb-2" data-testid="cmp-columns">
           {cmp.sources.map((s) => (
             <div key={s.key} className="min-w-[280px] max-w-[340px] flex-1 rounded-xl border border-ink/10 p-2 bg-paper-2/40" data-testid={`cmp-col-${s.key}`}>
-              <div className="flex items-start gap-2 mb-2"><span className="mt-0.5 text-ink/50"><SrcIcon kind={s.kind} /></span><div className="min-w-0 flex-1"><div className="font-bold text-[13px] truncate">{s.label}</div><div className="text-[11px] text-ink/50 truncate">{s.sub}</div></div>
+              <div className="flex items-start gap-2 mb-2"><span className="mt-0.5 text-ink/50"><SrcIcon kind={s.kind} /></span><div className="min-w-0 flex-1"><div className="font-bold text-[13px] truncate">{s.label}</div><div className="text-[11px] text-ink/50 truncate">{s.sub}</div><ScoreBadge a={s.score} testId={`cmp-col-${s.key}-score`} /></div>
                 {onUseAll && s.kind === 'inbox' && <button className="btn-ghost btn-sm" onClick={() => onUseAll(s.entry)} data-testid={`cmp-col-${s.key}-use-all`}>Use all</button>}</div>
               <div className="grid gap-2">
                 {cmp.flights.filter((r) => r.source.key === s.key).map((r) => <FlightCell key={r.id} r={r} best={cmp.bestF?.id === r.id} onUse={onUseFlight} cur={d.currency} picked={pick.flight === r.id} onPick={pickF} />)}
@@ -158,8 +201,8 @@ export function QuoteCompareModal({ open, onClose, d, ctx, current, onUseFlight,
       )}
       {!empty && view === 'price' && (
         <div className="grid md:grid-cols-2 gap-3" data-testid="cmp-ranked">
-          <div><div className="label mb-1">Flights · cheapest first ({cmp.pax} pax)</div><div className="grid gap-2">{cmp.flights.map((r) => <div key={r.id}><div className="text-[11px] text-ink/50 inline-flex items-center gap-1 mb-0.5"><SrcIcon kind={r.source.kind} /> {r.source.label}</div><FlightCell r={r} best={cmp.bestF?.id === r.id} onUse={onUseFlight} cur={d.currency} picked={pick.flight === r.id} onPick={pickF} /></div>)}{!cmp.flights.length && <div className="text-[12px] text-ink/45">—</div>}</div></div>
-          <div><div className="label mb-1">Hotels · cheapest first ({cmp.nights} night{cmp.nights > 1 ? 's' : ''})</div><div className="grid gap-2">{cmp.hotels.map((r) => <div key={r.id}><div className="text-[11px] text-ink/50 inline-flex items-center gap-1 mb-0.5"><SrcIcon kind={r.source.kind} /> {r.source.label}</div><HotelCell r={r} best={cmp.bestH?.id === r.id} onUse={onUseHotel} cur={d.currency} cap={cap} picked={pick.hotel === r.id} onPick={pickH} /></div>)}{!cmp.hotels.length && <div className="text-[12px] text-ink/45">—</div>}</div></div>
+          <div><div className="label mb-1">Flights · cheapest first ({cmp.pax} pax)</div><div className="grid gap-2">{cmp.flights.map((r) => <div key={r.id}><div className="text-[11px] text-ink/50 inline-flex items-center gap-1 mb-0.5 flex-wrap"><SrcIcon kind={r.source.kind} /> {r.source.label} <ScoreBadge a={r.source.score} testId={`cmp-${r.id}-score`} /></div><FlightCell r={r} best={cmp.bestF?.id === r.id} onUse={onUseFlight} cur={d.currency} picked={pick.flight === r.id} onPick={pickF} /></div>)}{!cmp.flights.length && <div className="text-[12px] text-ink/45">—</div>}</div></div>
+          <div><div className="label mb-1">Hotels · cheapest first ({cmp.nights} night{cmp.nights > 1 ? 's' : ''})</div><div className="grid gap-2">{cmp.hotels.map((r) => <div key={r.id}><div className="text-[11px] text-ink/50 inline-flex items-center gap-1 mb-0.5 flex-wrap"><SrcIcon kind={r.source.kind} /> {r.source.label} <ScoreBadge a={r.source.score} testId={`cmp-${r.id}-score`} /></div><HotelCell r={r} best={cmp.bestH?.id === r.id} onUse={onUseHotel} cur={d.currency} cap={cap} picked={pick.hotel === r.id} onPick={pickH} /></div>)}{!cmp.hotels.length && <div className="text-[12px] text-ink/45">—</div>}</div></div>
         </div>
       )}
       {canPick && !empty && (
@@ -178,7 +221,7 @@ export function QuoteCompareModal({ open, onClose, d, ctx, current, onUseFlight,
             {onLoad && <button className="btn-ghost btn-sm" onClick={() => { if (!pf && !ph) { toast('Pick a flight and / or a hotel first', 'error'); return; } onLoad(payload()); }} data-testid="cmp-pick-load"><PencilRuler size={12} /> Load into editor</button>}
             {onSend && <button className="btn-primary btn-sm" onClick={send} disabled={busy || (!pf && !ph)} data-testid="cmp-pick-send"><Send size={12} /> {busy ? 'Sending…' : 'Send as recommended'}</button>}
           </div>
-          <div className="text-[11px] text-ink/45 mt-1">Sends a single-quote recommendation (one flight, one hotel) — the requester just confirms. The picked agency's quote is marked as used.</div>
+          <div className="text-[11px] text-ink/45 mt-1">Sends a single-quote recommendation (one flight, one hotel) — the requester confirms with one tap from the WhatsApp / e-mail message. The picked agency's quote is marked as used.</div>
         </div>
       )}
       <div className="text-[11px] text-ink/45 mt-3">Best price = cheapest total for the party among agency quotes / current options in {d.currency} that break no hard policy rule. "Paid last time" rows are for reference and cannot be best.</div>

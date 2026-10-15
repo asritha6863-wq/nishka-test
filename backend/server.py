@@ -224,6 +224,8 @@ from routes import travel_claims  # pt.355 — expense claims against a trip (tr
 app.include_router(travel_claims.router)
 from routes import travel_desk_tools  # pt.372 — desk booking helpers: quote reader · e-ticket reader · RFQ · checklist · fare memory · links
 app.include_router(travel_desk_tools.router)
+from routes import travel_quick_confirm  # pt.376 — requester one-tap confirm link (public page, hashed single-use token)
+app.include_router(travel_quick_confirm.router)
 from routes import region_check  # pt.282 — backend ⇄ MongoDB region diagnostics
 app.include_router(region_check.router)
 
