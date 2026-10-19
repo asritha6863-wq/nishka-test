@@ -155,6 +155,9 @@ export default function Settings() {
   const runApproverTest = async () => { if (!window.confirm('Send the “approval alerts are live” WhatsApp + e-mail to every named approver and the procurement team now?')) return; setApBusy(true); try { const r = await post('/api/procurement/notify-test', {}); setApTest(r); toast(`Test alert sent to ${r.sent} people`, 'success'); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setApBusy(false); } };
   const [delivBusy, setDelivBusy] = useState(false);
   const runDeliveries = async (dry) => { setDelivBusy(true); try { const r = await post('/api/procurement/deliveries/run-now', { dry_run: dry }); setDeliv({ ...r, dry }); if (!dry) toast(r.sent ? `Sent ${r.sent} delivery reminder(s)` : 'Nothing to remind', 'success'); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setDelivBusy(false); } };
+  const [poCopy, setPoCopy] = useState(null);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const runPoCopy = async (dry) => { setCopyBusy(true); try { const r = await post('/api/procurement/deliveries/po-copy-nudges/run-now', { dry_run: dry }); setPoCopy({ ...r, dry }); if (!dry) toast(r.nudged ? `Reminded ${r.nudged} recorder(s)` : 'Nothing to remind', 'success'); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setCopyBusy(false); } };
   if (error) {
     const denied = error.status === 403;
     return (
@@ -319,6 +322,23 @@ export default function Settings() {
                 {!deliv.results?.length && <div className="text-ink/55">No purchase order is due within {deliv.lead_days} day(s) or overdue right now.</div>}
                 <ul className="space-y-1">{(deliv.results || []).map((r) => (
                   <li key={r.po_id} data-testid={`delivery-result-${r.number}`}><span className="num font-bold">{r.number}</span> · {r.branch} · {r.supplier} · <span className={r.kind === 'delivery_overdue' ? 'text-rust font-bold' : 'text-sky font-bold'}>{r.kind === 'delivery_overdue' ? `overdue ${Math.abs(r.days_to_due)} d` : r.days_to_due === 0 ? 'due today' : `due in ${r.days_to_due} d`}</span> · {r.received_pct}% received — {r.skipped ? <span className="text-ink/50">{r.skipped}</span> : r.would_notify ? `would notify ${r.would_notify.map((p) => p.name.split(' ')[0]).join(', ') || 'nobody'}` : `reminded ${(r.sent || []).map((p) => p.name.split(' ')[0]).join(', ') || 'nobody'}`}</li>))}</ul>
+              </div>
+            )}
+          </Card>
+          <Card title="PO copy reminders" className="rise rise-4" testId="settings-po-copy">
+            <p className="text-[12.5px] text-ink/60 mb-3">When a purchase order is recorded on a request (raised in the ERP) without the PO copy attached, the person who recorded it gets a WhatsApp + in-app nudge the next day from 09:00 UAE — daily, at most three times; the third one copies the HOD Supply Chain. Attaching the PO copy stops it.</p>
+            {(caps.admin || caps.procurement || caps.finance) && (
+              <div className="flex flex-wrap gap-2">
+                <button className="btn-ghost" disabled={copyBusy} onClick={() => runPoCopy(true)} data-testid="settings-po-copy-preview"><Clock size={15} /> Preview missing PO copies</button>
+                <button className="btn-dark" disabled={copyBusy} onClick={() => { if (window.confirm('Remind every recorder now whose PO copy is still missing (ignores the once-a-day rule)?')) runPoCopy(false); }} data-testid="settings-po-copy-run"><Send size={15} /> Send reminders now</button>
+              </div>
+            )}
+            {poCopy && (
+              <div className="mt-3 rounded-xl bg-paper p-3 text-[12.5px]" data-testid="settings-po-copy-result">
+                <div className="font-bold mb-1">{poCopy.dry ? 'Preview' : 'Sent'} · {poCopy.checked} PO(s) without a copy{poCopy.dry ? '' : ` · ${poCopy.nudged} reminded`}</div>
+                {!poCopy.results?.length && <div className="text-ink/55">Every recorded PO has its copy attached (or was recorded today).</div>}
+                <ul className="space-y-1">{(poCopy.results || []).map((r) => (
+                  <li key={r.pr_id} data-testid={`po-copy-result-${r.number}`}><span className="num font-bold">{r.number}</span> · {r.po_number}{r.supplier ? ` · ${r.supplier}` : ''} · recorded by {r.recorded_by || '—'} {Math.round(r.hours / 24)} d ago — {r.skipped ? <span className="text-ink/50">{r.skipped}</span> : r.would_notify ? `would remind ${r.would_notify.map((p) => p.name.split(' ')[0]).join(', ') || 'nobody'}${r.final ? ' (final, HOD copied)' : ''}` : `reminded ${(r.nudged || []).map((p) => p.name.split(' ')[0]).join(', ') || 'nobody'} (#${r.n})`}</li>))}</ul>
               </div>
             )}
           </Card>

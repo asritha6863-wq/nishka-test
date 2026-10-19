@@ -16,6 +16,7 @@ from datetime import datetime, timezone, date, timedelta
 import os
 import re
 import uuid
+import json
 
 from database import db
 from helpers.session_auth import current_actor, actor_rank
@@ -1651,6 +1652,29 @@ async def record_external_po(pr_id: str, request: Request):
     supplier_name = str(form.get("supplier_name") or "").strip()
     supplier_id = str(form.get("supplier_id") or "").strip() or None
     quote_id = str(form.get("quote_id") or "").strip() or None
+    # pt.378 — quick quote capture: the PO went to a supplier who never quoted → create the quotation here (new supplier allowed), then select it
+    raw_nq = str(form.get("new_quote") or "").strip()
+    if raw_nq and not pr.get("po_id"):
+        try:
+            nq = json.loads(raw_nq)
+            lines = [QuoteLine(line_id=str(x["line_id"]), unit_price=float(x["unit_price"])) for x in nq.get("lines") or [] if x.get("unit_price") not in (None, "")]
+        except (ValueError, KeyError, TypeError) as e:
+            raise HTTPException(status_code=400, detail=f"Quotation lines are not valid: {e}") from e
+        if not lines:
+            raise HTTPException(status_code=400, detail="Enter at least one unit price for the quotation")
+        sid = str(nq.get("supplier_id") or supplier_id or "").strip()
+        sname = str(nq.get("supplier_name") or supplier_name or "").strip()
+        sup = await db.proc_suppliers.find_one({"supplier_id": sid} if sid else {"name_lc": sname.lower()}, {"_id": 0}) if (sid or sname) else None
+        if not sup:
+            if not sname:
+                raise HTTPException(status_code=400, detail="Name the supplier to record its quotation")
+            sup = {**SupplierIn(name=sname).model_dump(), "supplier_id": str(uuid.uuid4()), "code": await next_number("SUP"), "name": sname, "name_lc": sname.lower(),
+                   "created_at": _now(), "created_by": _who(actor), "source": "record_po"}
+            await db.proc_suppliers.insert_one(sup)
+            await _audit(actor, "supplier_created", "supplier", sup["supplier_id"], sup["code"], f"{sname} (added while recording PO {po_number})")
+        q = await _create_quotation(pr, sup, QuotationIn(supplier_id=sup["supplier_id"], quote_ref=str(nq.get("quote_ref") or po_number), payment_terms=str(nq.get("payment_terms") or ""), notes=f"Captured while recording PO {po_number}", lines=lines), actor, settings)
+        pr = await _get_pr(pr_id, actor, caps)
+        quote_id, supplier_id, supplier_name = q["quote_id"], sup["supplier_id"], sup["name"]
     # pt.377 — PO recorded against a quotation nobody had marked as the winner yet → mark it selected (audit trail + re-priced lines)
     if quote_id and not pr.get("selected_quotation_id"):
         q = await db.proc_quotations.find_one({"quote_id": quote_id, "pr_id": pr_id}, {"_id": 0})
@@ -1752,6 +1776,12 @@ async def add_quotation(pr_id: str, body: QuotationIn, request: Request):
     sup = await db.proc_suppliers.find_one({"supplier_id": body.supplier_id}, {"_id": 0})
     if not sup:
         raise HTTPException(status_code=404, detail="Supplier not found")
+    return _clean(await _create_quotation(pr, sup, body, actor, settings))
+
+
+async def _create_quotation(pr: dict, sup: dict, body: QuotationIn, actor: dict, settings: dict) -> dict:
+    """Shared by Record quotation and pt.378 quick-quote-from-Record-PO."""
+    pr_id = pr["pr_id"]
     pr_lines = {ln["line_id"]: ln for ln in pr["lines"]}
     lines, subtotal = [], 0.0
     for ql in body.lines:
@@ -1777,7 +1807,7 @@ async def add_quotation(pr_id: str, body: QuotationIn, request: Request):
     await db.proc_quotations.insert_one(doc)
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"quotations_required": True, "updated_at": _now()}, "$push": {"history": _hist(actor, "quotation_added", f"{sup['name']} · AED {doc['total']:,.2f}")}})
     await _audit(actor, "quotation_added", "quotation", doc["quote_id"], pr["number"], f"{sup['name']} · AED {doc['total']:,.2f}", pr["branch"])
-    return _clean(doc)
+    return doc
 
 
 @router.get("/requisitions/{pr_id}/quotations/compare")

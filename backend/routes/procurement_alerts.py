@@ -674,6 +674,9 @@ async def _loop():
                 pres = await run_po_owner_reminders()  # pt.322 — approved but no PO after 2 working days
                 if pres.get("nudged"):
                     logger.info("[proc-po-nudge] nudged %s approved request(s) without a PO", pres["nudged"])
+                cres = await run_po_copy_reminders()  # pt.378 — PO recorded yesterday without the PO copy
+                if cres.get("nudged"):
+                    logger.info("[proc-po-copy] reminded %s recorder(s) to attach the PO copy", cres["nudged"])
                 from routes.procurement_po_docs import run_signature_reminders, run_supplier_ack_reminders  # pt.343 · pt.352
                 sres = await run_signature_reminders()
                 if sres.get("nudged"):
@@ -746,6 +749,73 @@ async def run_po_owner_reminders(force: bool = False, dry_run: bool = False, req
         results.append({**base, "escalated": escalate, "nudged": rows})
     return {"day": day, "checked": len(results), "nudged": nudged, "dry_run": dry_run, "results": results, "ran_at": _iso(now),
             "rule": f"after {PO_NUDGE_AFTER_WD} working days · escalate after {PO_ESCALATE_AFTER_WD} · daily from {PO_NUDGE_HOUR_UAE:02d}:00 UAE (Mon–Sat)"}
+
+
+# ─────────────────────────────── pt.378 — PO copy missing reminder ───────────────────────────────
+PO_COPY_LOG = "proc_po_copy_nudge_log"
+PO_COPY_AFTER_HOURS = 18     # "the next day": recorded yesterday, nudged from 09:00 UAE today
+PO_COPY_MAX_NUDGES = 3       # then it stops nagging — the 3rd one copies the Procurement HOD
+
+
+async def run_po_copy_reminders(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
+    """Every day from 09:00 UAE (Mon–Sat): a PO recorded in the ERP (external_po) with NO 'po' attachment since yesterday → WhatsApp + in-app
+    to whoever recorded it. Once per request per day, at most PO_COPY_MAX_NUDGES times; the last one copies the HOD Supply Chain (006)."""
+    from routes.procurement import get_settings
+    settings = await get_settings()
+    now = _now()
+    now_uae = now + UAE
+    if not force and (now_uae.weekday() == 6 or now_uae.hour < PO_NUDGE_HOUR_UAE):
+        return {"skipped": True, "reason": "Sunday / before 09:00 UAE", "nudged": 0}
+    day = now_uae.date().isoformat()
+    results, nudged = [], 0
+    q = {"external_po.po_number": {"$exists": True}, "status": {"$nin": ["closed", "cancelled", "rejected", "draft"]}}
+    async for pr in db.proc_requisitions.find(q, {"_id": 0, "history": 0}):
+        ext = pr.get("external_po") or {}
+        if any(a.get("kind") == "po" for a in pr.get("attachments") or []):
+            continue
+        at = _parse(ext.get("at"))
+        if not at:
+            continue
+        hours = round((now - at).total_seconds() / 3600, 1)
+        if hours < PO_COPY_AFTER_HOURS:
+            continue
+        prior = (pr.get("po_copy_nudge") or {}).get("count") or 0
+        base = {"pr_id": pr["pr_id"], "number": pr.get("number"), "po_number": ext.get("po_number"), "supplier": ext.get("supplier_name"), "branch": pr.get("branch"),
+                "recorded_at": ext.get("at"), "recorded_by": (ext.get("by") or {}).get("name"), "hours": hours, "prior_nudges": prior}
+        if prior >= PO_COPY_MAX_NUDGES:
+            results.append({**base, "skipped": f"already reminded {prior}× — stopped"})
+            continue
+        if not force and await db[PO_COPY_LOG].find_one({"pr_id": pr["pr_id"], "day": day}, {"_id": 1}):
+            results.append({**base, "skipped": "already nudged today"})
+            continue
+        rid = str((ext.get("by") or {}).get("employee_id") or "")
+        people = await _contacts({"employee_id": rid}) if rid else []
+        final = prior + 1 >= PO_COPY_MAX_NUDGES
+        if final:
+            seen = {p["employee_id"] for p in people}
+            people += [p for p in await _contacts({"employee_id": {"$in": [PO_ESCALATION_IDS[0]]}}) if p["employee_id"] not in seen]
+        if not people:
+            results.append({**base, "skipped": "recorder not found / inactive"})
+            continue
+        if dry_run:
+            results.append({**base, "would_notify": [{"employee_id": p["employee_id"], "name": p["name"], "has_mobile": bool(p.get("mobile"))} for p in people], "final": final})
+            continue
+        n = prior + 1
+        head = f"📎 PO copy missing · {pr.get('number')} · {ext.get('po_number')}" + (f" · {ext.get('supplier_name')}" if ext.get("supplier_name") else "")
+        lead = (f"You recorded PO {ext.get('po_number')} on {_ddmmyyyy(ext.get('at'))} without attaching the PO copy. Please open the request and attach it (Attach → PO copy) "
+                f"so Accounts can do the three-way match before paying." + (f" Reminder #{n} — copied to the HOD Supply Chain; no further reminders after this." if final else f" Reminder #{n} of {PO_COPY_MAX_NUDGES}." if n > 1 else ""))
+        wa = f"{head} | {lead} | Attach it here: {pr_link(pr['pr_id'])}"
+        rows = await _dispatch(kind="po_copy_nudge", pr=pr, people=people, wa_text=wa, subject=f"[Nishka One] {pr.get('number')} — PO copy for {ext.get('po_number')} not attached",
+                               html=_html(head, lead, _pr_rows(pr) + [("PO", f"{ext.get('po_number')} · {ext.get('supplier_name') or '—'} · {_money(ext.get('total'))}")], "Attach the PO copy", pr_link(pr["pr_id"]), "#B45309" if not final else "#C1121F"),
+                               settings=settings, notif_title=f"📎 Attach the PO copy · {pr.get('number')}", notif_type="proc_po_copy_nudge", stage=pr.get("status"))
+        await db[PO_COPY_LOG].insert_one({"log_id": str(uuid.uuid4()), **base, "day": day, "at": _iso(now), "by": requested_by or "scheduler", "n": n, "final": final, "recipients": rows})
+        await db.proc_requisitions.update_one({"pr_id": pr["pr_id"]}, {"$set": {"po_copy_nudge": {"at": _iso(now), "count": n, "final": final, "recipients": [r["employee_id"] for r in rows]}},
+                                                                       "$push": {"history": {"at": _iso(now), "by": SYSTEM, "action": "po_copy_nudge",
+                                                                                             "note": f"PO copy for {ext.get('po_number')} still not attached — reminded {', '.join(r['name'] for r in rows) or 'nobody'} (#{n})"}}})
+        nudged += 1
+        results.append({**base, "nudged": rows, "n": n, "final": final})
+    return {"day": day, "checked": len(results), "nudged": nudged, "dry_run": dry_run, "results": results, "ran_at": _iso(now),
+            "rule": f"PO recorded without a copy for {PO_COPY_AFTER_HOURS} h → recorder reminded daily from {PO_NUDGE_HOUR_UAE:02d}:00 UAE (Mon–Sat), max {PO_COPY_MAX_NUDGES}; the last copies HOD Supply Chain"}
 
 
 
@@ -1175,3 +1245,18 @@ async def po_nudges_status(request: Request):
 async def po_nudges_run_now(body: RunIn, request: Request):
     actor, settings, caps = await _gate(request)
     return await run_po_owner_reminders(force=True, dry_run=bool(body.dry_run), requested_by=str(actor.get("employee_id") or ""))
+
+
+# pt.378 — PO copy reminder endpoints
+@deliveries_router.get("/po-copy-nudges/status")
+async def po_copy_nudges_status(request: Request):
+    await _gate(request)
+    last = await db[PO_COPY_LOG].find({}, {"_id": 0}).sort("at", -1).limit(20).to_list(20)
+    preview = await run_po_copy_reminders(force=True, dry_run=True)
+    return {"rule": preview["rule"], "pending": [r for r in preview["results"] if "would_notify" in r], "recent": last}
+
+
+@deliveries_router.post("/po-copy-nudges/run-now")
+async def po_copy_nudges_run_now(body: RunIn, request: Request):
+    actor, settings, caps = await _gate(request)
+    return await run_po_copy_reminders(force=True, dry_run=bool(body.dry_run), requested_by=str(actor.get("employee_id") or ""))

@@ -1,9 +1,41 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, FileText, PackageCheck, Receipt, BadgeCheck, Paperclip, ExternalLink, Lock } from 'lucide-react';
+import { Check, FileText, PackageCheck, Receipt, BadgeCheck, Paperclip, ExternalLink, Lock, Sparkles } from 'lucide-react';
 import { uploadForm, openFile, get } from '../api';
+import { useAuth } from '../auth';
 import { Card, Modal, Field, Input, Textarea, Notice, useToast } from '../ui';
-import { money, fmtDate, fmtDateTime, todayISO, DOC_KIND } from '../format';
+import { money, fmtDate, fmtDateTime, todayISO, DOC_KIND, qty as fmtQty } from '../format';
 import { SupplierPicker } from './SupplierPicker';
+
+/* pt.378 — quick quote capture: unit prices for a supplier who never quoted; pre-filled from the estimates, or spread from the PO total */
+function QuickQuote({ pr, form, setForm, vatPct }) {
+  const prices = form.quote_prices || {};
+  const setPrice = (id, v) => setForm((f) => ({ ...f, quote_prices: { ...(f.quote_prices || {}), [id]: v } }));
+  const spread = () => {
+    const incl = Number(form.total) || 0;
+    if (!incl) return;
+    const ex = incl / (1 + (Number(vatPct) || 0) / 100);
+    const est = pr.lines.reduce((s, l) => s + Number(l.est_total || 0), 0);
+    const units = pr.lines.reduce((s, l) => s + Number(l.qty || 0), 0);
+    const next = {};
+    pr.lines.forEach((l) => { const share = est > 0 ? ex * Number(l.est_total || 0) / est : units > 0 ? ex * Number(l.qty || 0) / units : 0; next[l.line_id] = Number(l.qty) > 0 ? (share / Number(l.qty)).toFixed(2) : ''; });
+    setForm((f) => ({ ...f, quote_prices: next }));
+  };
+  const ex = pr.lines.reduce((s, l) => s + (Number(prices[l.line_id]) || 0) * Number(l.qty || 0), 0);
+  return (
+    <div className="rounded-xl border border-ink/10 bg-paper-2/40 p-3 mt-1" data-testid="life-po-quote">
+      <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+        <Sparkles size={13} className="text-brand" /><b>Quotation from {form.supplier_name || 'this supplier'}</b>
+        <span className="text-ink/50">unit prices ex-VAT · fill at least one line</span>
+        <span className="flex-1" />
+        <button type="button" className="btn-ghost btn-sm" disabled={!Number(form.total)} title="Split the PO total (incl. VAT) across the lines in proportion to the estimates, else by quantity" onClick={spread} data-testid="life-po-quote-spread">Spread PO total across lines</button>
+      </div>
+      <div className="mt-2 max-h-56 overflow-auto space-y-1.5">{pr.lines.map((l) => (
+        <div key={l.line_id} className="grid grid-cols-[1fr_80px_120px] gap-2 items-center text-[12.5px]"><span className="font-semibold truncate" title={l.description}>{l.description}</span><span className="num text-ink/50 text-right">{fmtQty(l.qty)} {l.unit}</span>
+          <Input type="number" step="any" min="0" value={prices[l.line_id] ?? ''} placeholder="unit price" onChange={(e) => setPrice(l.line_id, e.target.value)} data-testid={`life-po-quote-price-${l.line_id}`} /></div>))}</div>
+      <div className="mt-2 text-[12px] text-ink/55 num" data-testid="life-po-quote-total">Quote ex-VAT {money(ex)} · incl. {vatPct || 0}% VAT {money(ex * (1 + (Number(vatPct) || 0) / 100))}</div>
+    </div>
+  );
+}
 
 /* pt.377 — where the Record-PO supplier / total come from: the selected quote, else the only quote, else the lowest of several, else estimates */
 function poPrefill(pr) {
@@ -59,6 +91,8 @@ function Docs({ pr, kind }) {
 
 export function Lifecycle({ pr, onDone, onOpenPo }) {
   const toast = useToast();
+  const { me } = useAuth();
+  const vatPct = me?.settings?.vat_pct ?? 5;
   const [action, setAction] = useState(null);
   const [form, setForm] = useState({});
   const [file, setFile] = useState(null);
@@ -79,10 +113,17 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
     setForm(defaults); setFile(null); setAction(a);
   };
   const required = { external_po: 'po_number', goods_received: null, invoice_submitted: 'invoice_no', bill_cleared: 'payment_ref' }[action];
+  // pt.378 — the chosen supplier has no quotation on this request → offer to capture one while recording the PO
+  const quotedNames = new Set((pr.quotations || []).map((x) => (x.supplier_name || '').toLowerCase()));
+  const unquoted = action === 'external_po' && !!(form.supplier_name || '').trim() && !form.quote_id && !quotedNames.has(form.supplier_name.trim().toLowerCase());
+  const quoteLines = unquoted && form.add_quote ? pr.lines.filter((l) => form.quote_prices?.[l.line_id] !== '' && form.quote_prices?.[l.line_id] != null).map((l) => ({ line_id: l.line_id, unit_price: Number(form.quote_prices[l.line_id]) })) : [];
   const submit = async () => {
     const step = STEPS.find((s) => s.action === action);
+    if (unquoted && form.add_quote && !quoteLines.length) { toast('Enter at least one unit price for the quotation, or untick "Also record its quotation"', 'error'); return; }
+    const { quote_prices, add_quote, ...fields } = form;
+    if (quoteLines.length) fields.new_quote = JSON.stringify({ supplier_id: form.supplier_id || '', supplier_name: form.supplier_name, quote_ref: form.po_number, lines: quoteLines });
     setBusy(true);
-    try { await uploadForm(`/api/procurement/requisitions/${pr.pr_id}/${step.path}`, form, file); toast(`${step.label} recorded on ${pr.number}`, 'success'); await onDone?.(); setAction(null); }
+    try { await uploadForm(`/api/procurement/requisitions/${pr.pr_id}/${step.path}`, fields, file); toast(`${step.label} recorded on ${pr.number}${quoteLines.length ? ' · quotation captured' : ''}`, 'success'); await onDone?.(); setAction(null); }
     catch (e) { toast(e.detail || 'Could not save', 'error'); } finally { setBusy(false); }
   };
   return (
@@ -127,6 +168,13 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
               <Field label="Expected delivery"><Input type="date" value={form.expected_delivery} onChange={(e) => setForm({ ...form, expected_delivery: e.target.value })} data-testid="life-po-delivery" /></Field>
             </div>
             {prefill?.source && <div className={`text-[12px] ${prefill.source === 'lowest' ? 'text-amber' : 'text-ink/55'}`} data-testid="life-po-prefill-hint" data-source={prefill.source}>{PREFILL_HINT[prefill.source](prefill)}</div>}
+            {unquoted && (
+              <label className="flex items-start gap-2 text-[12.5px] mt-1" data-testid="life-po-add-quote-label">
+                <input type="checkbox" className="mt-0.5" checked={!!form.add_quote} onChange={(e) => setForm((f) => ({ ...f, add_quote: e.target.checked, quote_prices: f.quote_prices || Object.fromEntries(pr.lines.filter((l) => Number(l.est_unit_price) > 0).map((l) => [l.line_id, String(l.est_unit_price)])) }))} data-testid="life-po-add-quote" />
+                <span><b>{form.supplier_name}</b> has not quoted on this request — <b>also record its quotation</b> so the comparison and audit trail are complete{form.supplier_id ? '' : ' (the supplier is added to the master too)'}.</span>
+              </label>
+            )}
+            {unquoted && form.add_quote && <QuickQuote pr={pr} form={form} setForm={setForm} vatPct={vatPct} />}
           </>}
           {action === 'goods_received' && <>
             <Notice tone="info">Confirms the goods / service arrived at <b>{pr.branch}</b>. Attach the delivery note or GRN if you have it — Accounts uses it for the three-way check.</Notice>

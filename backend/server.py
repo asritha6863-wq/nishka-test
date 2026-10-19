@@ -173,6 +173,8 @@ from routes import procurement_setup  # pt.316 — IT setup tickets from approve
 app.include_router(procurement_setup.router)
 from routes import procurement_overheads  # pt.323 — Salary / Incentive / Rent overheads next to procurement spend
 app.include_router(procurement_overheads.router)
+from routes import procurement_suppliers_import  # pt.378 — supplier master import (xlsx / csv); before po_docs so /suppliers/import-template.xlsx beats /suppliers/{id}
+app.include_router(procurement_suppliers_import.router)
 from routes import procurement_po_docs  # pt.343 — PO logo, signature readiness, e-mail PO to supplier, supplier PO history
 app.include_router(procurement_po_docs.router)
 from routes import account_unlock  # pt.345 — self-unlock with a code, admin one-tap unlock links

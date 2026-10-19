@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Plus, Pencil, Search } from 'lucide-react';
+import { Plus, Pencil, Search, Upload } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { get } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Input, useToast, useAsync, Empty, GradePill } from '../ui';
 import { money } from '../format';
 import { SupplierModal, toForm } from '../components/SupplierModal';
+import { SupplierImportModal } from '../components/SupplierImportModal';
 
 export default function Suppliers() {
   const toast = useToast();
@@ -15,12 +16,13 @@ export default function Suppliers() {
   const [q, setQ] = useState('');
   const { data, loading, reload } = useAsync(() => get(`/api/procurement/suppliers?include_inactive=${showInactive}`), [showInactive]);
   const [edit, setEdit] = useState(null);
+  const [importing, setImporting] = useState(false);
   const rows = (data?.suppliers || []).filter((s) => !q || s.name.toLowerCase().includes(q.toLowerCase()) || (s.categories || []).join(' ').toLowerCase().includes(q.toLowerCase()) || (s.code || '').toLowerCase().includes(q.toLowerCase()));
 
   return (
     <>
       <PageHeader eyebrow="Master data" title="Suppliers" sub="Vendors you buy from — spend, on-time delivery and price variance roll up automatically. Click a supplier for its purchase-order history."
-        actions={caps.procurement && <button className="btn-primary" onClick={() => setEdit(toForm(null))} data-testid="new-supplier-btn"><Plus size={16} /> Add supplier</button>} />
+        actions={caps.procurement && <div className="flex gap-2"><button className="btn-ghost" onClick={() => setImporting(true)} data-testid="import-suppliers-btn"><Upload size={16} /> Import Excel / CSV</button><button className="btn-primary" onClick={() => setEdit(toForm(null))} data-testid="new-supplier-btn"><Plus size={16} /> Add supplier</button></div>} />
       <div className="flex items-center gap-3 mb-4">
         <div className="relative w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9" placeholder="Search suppliers…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="supplier-search" /></div>
         <label className="flex items-center gap-2 text-[12.5px] font-semibold text-ink/60"><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} data-testid="supplier-show-inactive" /> Show inactive</label>
@@ -43,6 +45,7 @@ export default function Suppliers() {
         )}
       </Card>
       <SupplierModal edit={edit} setEdit={setEdit} onSaved={async () => { toast('Supplier saved', 'success'); await reload(); }} />
+      <SupplierImportModal open={importing} onClose={() => setImporting(false)} onDone={reload} />
     </>
   );
 }
