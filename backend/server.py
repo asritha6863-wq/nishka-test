@@ -199,6 +199,8 @@ app.include_router(admin_test_data.router)
 from routes import procurement_joiner  # pt.329 — New Joiner Kit
 app.include_router(procurement_joiner.router)
 app.include_router(whatsapp_delivery.router)
+from routes import whatsapp_po_copy  # pt.379 — PO copy from WhatsApp (inbound message webhook → attachment)
+app.include_router(whatsapp_po_copy.router)
 app.include_router(build_status.router)
 from routes import password_reset  # pt.318 — forgot password (WhatsApp OTP)
 app.include_router(password_reset.router)

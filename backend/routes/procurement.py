@@ -1732,10 +1732,33 @@ async def submit_supplier_invoice(pr_id: str, request: Request):
     amount = _r2(form.get("amount") or 0)
     note = str(form.get("note") or "").strip()
     file = form.get("file")
-    fields = {"supplier_invoice": {"no": inv_no, "amount": amount, "invoice_date": str(form.get("invoice_date") or "") or None, "by": _who(actor), "at": _now(), "note": note}}
-    fresh = await _post_step(pr_id, pr, actor, "invoice_submitted", "invoice_submitted", fields, f"{inv_no}" + (f" · AED {amount:,.2f}" if amount else "") + (f" — {note}" if note else ""), file if hasattr(file, "filename") else None, "invoice", settings)
-    alerts.kick(alerts.notify_people(fresh, "invoice_for_accounts", await alerts.stage_approvers("pending_finance", settings, fresh), actor, settings, f"{inv_no} · AED {amount:,.2f}" if amount else inv_no))
+    # pt.379 — three-way match for ERP-recorded POs: invoice amount vs the recorded PO total (tolerance = settings.price_tolerance_pct, default 2 %)
+    match = _external_match(pr, amount, settings)
+    fields = {"supplier_invoice": {"no": inv_no, "amount": amount, "invoice_date": str(form.get("invoice_date") or "") or None, "by": _who(actor), "at": _now(), "note": note, **match}}
+    hist = f"{inv_no}" + (f" · AED {amount:,.2f}" if amount else "") + (f" · ⚠ {match['variance_pct']:+.1f}% vs PO {_money(match['po_total'])}" if match.get("match") == "mismatch" else "") + (f" — {note}" if note else "")
+    fresh = await _post_step(pr_id, pr, actor, "invoice_submitted", "invoice_submitted", fields, hist, file if hasattr(file, "filename") else None, "invoice", settings)
+    finance = await alerts.stage_approvers("pending_finance", settings, fresh)
+    if match.get("match") == "mismatch":
+        alerts.kick(alerts.notify_people(fresh, "invoice_variance", finance, actor, settings,
+                                         f"{inv_no} AED {amount:,.2f} vs PO {(pr.get('external_po') or {}).get('po_number') or ''} AED {match['po_total']:,.2f} ({match['variance_pct']:+.1f}%, tolerance {match['tolerance_pct']:g}%)"))
+    else:
+        alerts.kick(alerts.notify_people(fresh, "invoice_for_accounts", finance, actor, settings, f"{inv_no} · AED {amount:,.2f}" if amount else inv_no))
     return await get_requisition(pr_id, request)
+
+
+def _money(v) -> str:
+    return f"AED {float(v or 0):,.2f}"
+
+
+def _external_match(pr: dict, amount: float, settings: dict) -> dict:
+    """Invoice vs the PO recorded on the request (external_po.total). 'matched' within tolerance, 'mismatch' beyond it, 'unchecked' when either amount is missing."""
+    po_total = _r2((pr.get("external_po") or {}).get("total"))
+    tol = float(settings.get("price_tolerance_pct") or 0)
+    if not amount or not po_total:
+        return {"match": "unchecked", "po_total": po_total or None, "tolerance_pct": tol}
+    var_aed = _r2(amount - po_total)
+    var_pct = round(var_aed / po_total * 100, 2)
+    return {"match": "mismatch" if abs(var_pct) > tol else "matched", "po_total": po_total, "variance_aed": var_aed, "variance_pct": var_pct, "tolerance_pct": tol}
 
 
 @router.post("/requisitions/{pr_id}/bill-cleared")

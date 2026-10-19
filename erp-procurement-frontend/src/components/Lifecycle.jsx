@@ -5,6 +5,19 @@ import { useAuth } from '../auth';
 import { Card, Modal, Field, Input, Textarea, Notice, useToast } from '../ui';
 import { money, fmtDate, fmtDateTime, todayISO, DOC_KIND, qty as fmtQty } from '../format';
 import { SupplierPicker } from './SupplierPicker';
+import { SupplierModal, toForm } from './SupplierModal';
+
+/* pt.379 — three-way match banner for ERP-recorded POs (invoice vs recorded PO total, tolerance from settings) */
+function MatchBanner({ pr }) {
+  const inv = pr.supplier_invoice || {};
+  if (!inv.match || inv.match === 'unchecked') return null;
+  if (inv.match === 'matched') return <div className="text-[12px] text-moss inline-flex items-center gap-1" data-testid="life-invoice-match" data-match="matched"><Check size={12} /> Invoice {money(inv.amount)} matches the PO {money(inv.po_total)} (within {inv.tolerance_pct}%)</div>;
+  return (
+    <Notice tone="warn" testId="life-invoice-match">
+      <span data-match="mismatch"><b>Invoice differs from the PO by {inv.variance_pct > 0 ? '+' : ''}{inv.variance_pct}%</b> — invoice {money(inv.amount)} vs recorded PO {money(inv.po_total)} ({inv.variance_aed > 0 ? '+' : ''}{money(inv.variance_aed)}; tolerance {inv.tolerance_pct}%). Check quantities / prices with the supplier before clearing the bill.</span>
+    </Notice>
+  );
+}
 
 /* pt.378 — quick quote capture: unit prices for a supplier who never quoted; pre-filled from the estimates, or spread from the PO total */
 function QuickQuote({ pr, form, setForm, vatPct }) {
@@ -102,11 +115,13 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
   const [busy, setBusy] = useState(false);
   const [suppliers, setSuppliers] = useState([]);
   const [prefill, setPrefill] = useState(null);
+  const [editSup, setEditSup] = useState(null);
+  const loadSuppliers = () => get('/api/procurement/suppliers').then((d) => setSuppliers(d.suppliers || [])).catch(() => {});
   const fileRef = useRef(null);
   const can = pr.post_approval || {};
   const closed = pr.status === 'closed';
   const hasStep = STEPS.some((s) => s.action && can[s.action]);
-  useEffect(() => { if (action === 'external_po' && !suppliers.length) get('/api/procurement/suppliers').then((d) => setSuppliers(d.suppliers || [])).catch(() => {}); }, [action]);
+  useEffect(() => { if (action === 'external_po' && !suppliers.length) loadSuppliers(); }, [action]);
   const start = (a) => {
     const p = a === 'external_po' ? poPrefill(pr, vatPct) : null;
     setPrefill(p);
@@ -150,13 +165,14 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
               {info?.head && <div className="text-[13px] num mt-0.5" data-testid={`pr-life-head-${s.key}`}>{info.head}</div>}
               {info?.line && <div className="text-[11.5px] text-ink/50">{info.line}</div>}
               {info?.note && <div className="text-[12px] text-ink/65 mt-0.5">“{info.note}”</div>}
+              {s.key === 'invoice_submitted' && info && <div className="mt-1"><MatchBanner pr={pr} /></div>}
               {s.kind && <Docs pr={pr} kind={s.kind} />}
             </div>
           </li>);
       })}</ol>
       {!closed && !hasStep && <div className="mt-3 text-[12px] text-ink/45" data-testid="pr-life-waiting">Waiting for the next person in the chain — you will see a button here when it is your step.</div>}
 
-      <Modal open={!!action} onClose={() => setAction(null)} width="max-w-lg" title={TITLES[action] || ''} testId="pr-life-modal">
+      <Modal open={!!action} onClose={() => { if (!editSup) setAction(null); }} width="max-w-lg" title={TITLES[action] || ''} testId="pr-life-modal">
         {action && <div className="space-y-3">
           {action === 'external_po' && <>
             <Notice tone="info">The PO was raised in the accounting / ERP system — record its number and attach the copy. The requester is told the PO is issued.</Notice>
@@ -165,6 +181,7 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
               <Field label="Supplier">
                 <SupplierPicker value={form.supplier_name} suppliers={suppliers} quoted={pr.quotations || []} testId="life-po-supplier"
                   onChange={(v) => setForm((f) => ({ ...f, supplier_name: v }))}
+                  onEdit={(s) => setEditSup(toForm(s))}
                   onPick={(x) => setForm((f) => x?.quote ? { ...f, supplier_name: x.quote.supplier_name, supplier_id: x.quote.supplier_id || '', quote_id: x.quote.quote_id, total: x.quote.total || f.total } : x?.supplier ? { ...f, supplier_id: x.supplier.supplier_id, quote_id: '' } : { ...f, supplier_id: '', quote_id: '' })} />
               </Field>
               <Field label="PO total (AED, incl. VAT)"><Input type="number" step="any" min="0" value={form.total} onChange={(e) => setForm({ ...form, total: e.target.value })} data-testid="life-po-total" /></Field>
@@ -211,6 +228,7 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
           </div>
         </div>}
       </Modal>
+      <SupplierModal edit={editSup} setEdit={setEditSup} onSaved={async (saved) => { toast(`${saved?.name || 'Supplier'} updated`, 'success'); await loadSuppliers(); if (saved?.name) setForm((f) => ({ ...f, supplier_name: saved.name, supplier_id: saved.supplier_id })); }} />
     </Card>
   );
 }

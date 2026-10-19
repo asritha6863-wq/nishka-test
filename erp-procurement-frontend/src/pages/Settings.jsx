@@ -3,7 +3,7 @@ import { Save, UserPlus, X, Clock, Send, BellRing, Boxes, Plus, Pencil, ImageUp,
 import { get, put, post, upload, blobUrl } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice, useAsync, Modal } from '../ui';
-import { TYPES, fmtDate } from '../format';
+import { TYPES, fmtDate, fmtDateTime } from '../format';
 import { Dh } from '../components/Money.jsx';
 import { BudgetsCard } from '../BudgetsCard';
 import { SetupChecklistsCard } from '../SetupChecklistsCard';
@@ -158,6 +158,8 @@ export default function Settings() {
   const [poCopy, setPoCopy] = useState(null);
   const [copyBusy, setCopyBusy] = useState(false);
   const runPoCopy = async (dry) => { setCopyBusy(true); try { const r = await post('/api/procurement/deliveries/po-copy-nudges/run-now', { dry_run: dry }); setPoCopy({ ...r, dry }); if (!dry) toast(r.nudged ? `Reminded ${r.nudged} recorder(s)` : 'Nothing to remind', 'success'); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setCopyBusy(false); } };
+  const [inbox, setInbox] = useState(null);
+  const loadInbox = async () => { try { setInbox(await get('/api/procurement/deliveries/po-copy-inbox')); } catch (e) { toast(e.detail || 'Failed', 'error'); } };
   if (error) {
     const denied = error.status === 403;
     return (
@@ -326,11 +328,20 @@ export default function Settings() {
             )}
           </Card>
           <Card title="PO copy reminders" className="rise rise-4" testId="settings-po-copy">
-            <p className="text-[12.5px] text-ink/60 mb-3">When a purchase order is recorded on a request (raised in the ERP) without the PO copy attached, the person who recorded it gets a WhatsApp + in-app nudge the next day from 09:00 UAE — daily, at most three times; the third one copies the HOD Supply Chain. Attaching the PO copy stops it.</p>
+            <p className="text-[12.5px] text-ink/60 mb-3">When a purchase order is recorded on a request (raised in the ERP) without the PO copy attached, the person who recorded it gets a WhatsApp + in-app nudge the next day from 09:00 UAE — daily, at most three times; the third one copies the HOD Supply Chain. Attaching the PO copy stops it — <b>replying to the WhatsApp reminder with a photo / PDF of the PO attaches it automatically</b>.</p>
             {(caps.admin || caps.procurement || caps.finance) && (
               <div className="flex flex-wrap gap-2">
                 <button className="btn-ghost" disabled={copyBusy} onClick={() => runPoCopy(true)} data-testid="settings-po-copy-preview"><Clock size={15} /> Preview missing PO copies</button>
                 <button className="btn-dark" disabled={copyBusy} onClick={() => { if (window.confirm('Remind every recorder now whose PO copy is still missing (ignores the once-a-day rule)?')) runPoCopy(false); }} data-testid="settings-po-copy-run"><Send size={15} /> Send reminders now</button>
+                <button className="btn-ghost" onClick={loadInbox} data-testid="settings-po-copy-inbox-btn">WhatsApp replies</button>
+              </div>
+            )}
+            {inbox && (
+              <div className="mt-3 rounded-xl bg-paper p-3 text-[12.5px]" data-testid="settings-po-copy-inbox">
+                <div className="font-bold mb-1">PO copies received on WhatsApp · {inbox.attached_30d} attached so far</div>
+                {inbox.webhook_url ? <div className="text-ink/60 break-all">IT: paste this URL into ConnectPanels → WhatsApp → <b>Incoming message webhook</b>: <code className="num text-[11px]" data-testid="settings-po-copy-webhook-url">{inbox.webhook_url}</code></div> : <div className="text-amber">PUBLIC_BASE_URL is not set on the server — the webhook URL cannot be built yet.</div>}
+                {!inbox.recent?.length && <div className="text-ink/50 mt-1">No WhatsApp replies received yet.</div>}
+                <ul className="mt-1 space-y-0.5">{(inbox.recent || []).map((r, i) => <li key={i} data-testid={`po-copy-inbox-row-${i}`}><span className="num text-ink/50">{fmtDateTime(r.received_at)}</span> · {r.phone || 'no phone'} · {r.media ? 'photo/PDF' : 'text'}{r.text ? ` “${r.text.slice(0, 40)}”` : ''} → <b>{r.result?.outcome}</b>{r.result?.pr ? ` · ${r.result.pr}` : ''}</li>)}</ul>
               </div>
             )}
             {poCopy && (

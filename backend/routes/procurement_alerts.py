@@ -548,10 +548,12 @@ async def notify_people(pr: dict, kind: str, people: list, actor: Optional[dict]
     q = f" — {note.strip()}" if (note or "").strip() else ""
     heads = {"goods_received_finance": (f"📦 Goods received · {num}", f"{who} confirmed receipt{q}. The supplier invoice can now be matched and cleared."),
              "invoice_for_accounts": (f"🧾 Invoice submitted · {num}", f"{who} submitted the supplier invoice{q}. Please do the three-way check (request · PO · delivery) and clear the bill."),
+             "invoice_variance": (f"⚠ Invoice differs from PO · {num}", f"{who} submitted a supplier invoice that does not match the recorded PO{q}. Check the quantities / prices with the supplier before clearing the bill."),
              "bill_cleared_procurement": (f"✅ Bill cleared · {num}", f"Accounts ({who}) cleared the bill{q}. The request is closed.")}
     head, lead = heads.get(kind, (f"{num} updated", kind.replace("_", " ") + q))
+    tone = "#C1121F" if kind == "invoice_variance" else "#0F766E"
     wa = f"{head} · {pr.get('branch')} · {_money(pr.get('est_total'))} | {lead} | Open: {link}"
-    return await _dispatch(kind=kind, pr=pr, people=people, wa_text=wa, subject=f"[Nishka One] {head}", html=_html(head, lead, _pr_rows(pr), "Open requisition", link, "#0F766E"), settings=settings,
+    return await _dispatch(kind=kind, pr=pr, people=people, wa_text=wa, subject=f"[Nishka One] {head}", html=_html(head, lead, _pr_rows(pr), "Open requisition", link, tone), settings=settings,
                            notif_title=head[:80], notif_type=f"proc_{kind}", exclude_id=str((actor or {}).get("employee_id") or "") or None)
 
 
@@ -802,9 +804,9 @@ async def run_po_copy_reminders(force: bool = False, dry_run: bool = False, requ
             continue
         n = prior + 1
         head = f"📎 PO copy missing · {pr.get('number')} · {ext.get('po_number')}" + (f" · {ext.get('supplier_name')}" if ext.get("supplier_name") else "")
-        lead = (f"You recorded PO {ext.get('po_number')} on {_ddmmyyyy(ext.get('at'))} without attaching the PO copy. Please open the request and attach it (Attach → PO copy) "
-                f"so Accounts can do the three-way match before paying." + (f" Reminder #{n} — copied to the HOD Supply Chain; no further reminders after this." if final else f" Reminder #{n} of {PO_COPY_MAX_NUDGES}." if n > 1 else ""))
-        wa = f"{head} | {lead} | Attach it here: {pr_link(pr['pr_id'])}"
+        lead = (f"You recorded PO {ext.get('po_number')} on {_ddmmyyyy(ext.get('at'))} without attaching the PO copy. Reply to this message with a photo or PDF of the PO and it is attached automatically, "
+                f"or open the request and attach it (Attach → PO copy) — Accounts need it for the three-way match before paying." + (f" Reminder #{n} — copied to the HOD Supply Chain; no further reminders after this." if final else f" Reminder #{n} of {PO_COPY_MAX_NUDGES}." if n > 1 else ""))
+        wa = f"{head} | {lead} | Or attach it here: {pr_link(pr['pr_id'])}"
         rows = await _dispatch(kind="po_copy_nudge", pr=pr, people=people, wa_text=wa, subject=f"[Nishka One] {pr.get('number')} — PO copy for {ext.get('po_number')} not attached",
                                html=_html(head, lead, _pr_rows(pr) + [("PO", f"{ext.get('po_number')} · {ext.get('supplier_name') or '—'} · {_money(ext.get('total'))}")], "Attach the PO copy", pr_link(pr["pr_id"]), "#B45309" if not final else "#C1121F"),
                                settings=settings, notif_title=f"📎 Attach the PO copy · {pr.get('number')}", notif_type="proc_po_copy_nudge", stage=pr.get("status"))
