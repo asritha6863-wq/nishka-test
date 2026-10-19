@@ -65,7 +65,7 @@ interface BranchSummary {
 // pt.380 — one row of GET /scheme-targets/month
 interface SchemeRow {
   name: string; employee_id: string; branch: string;
-  target: number; actual: number; count: number; pending_count: number; withdrawn_count: number;
+  target: number; actual: number; count: number; pending_count: number; withdrawn_count: number; closed_count?: number;
   by_type: Record<string, { count: number; amount: number }>;
   pct: number | null; status: string; suggested: number;
 }
@@ -1213,6 +1213,7 @@ export default function EmployeeSalesTargets() {
                   Schemes: AED {fmt(schemeMeta.totals?.actual || 0)} · {schemeMeta.totals?.count || 0} joined
                   {schemeMeta.totals?.pending_count ? ` · ${schemeMeta.totals.pending_count} pending` : ''}
                   {schemeMeta.totals?.withdrawn_count ? ` · ${schemeMeta.totals.withdrawn_count} withdrawn` : ''}
+                  {schemeMeta.totals?.closed_count ? ` · ${schemeMeta.totals.closed_count} closed (fund transfer)` : ''}
                   {' '}· report {schemeMeta.last_upload.report_as_of ? formatDateDDMMYYYY(schemeMeta.last_upload.report_as_of) : ''}
                 </Text>
               </View>
@@ -1372,7 +1373,7 @@ export default function EmployeeSalesTargets() {
                             <Text style={styles.schemeLabel}>SCHEMES</Text>
                             <Text style={styles.schemeActual} testID={`est-scheme-actual-${sp.sales_person}`} data-testid={`est-scheme-actual-${sp.sales_person}`}>
                               AED {fmt(scActual)}
-                              <Text style={styles.schemeSub}> · {sr?.count ?? 0} joined{sr?.pending_count ? ` · ${sr.pending_count} pending` : ''}{sr?.withdrawn_count ? ` · ${sr.withdrawn_count} withdrawn` : ''}</Text>
+                              <Text style={styles.schemeSub}> · {sr?.count ?? 0} joined{sr?.pending_count ? ` · ${sr.pending_count} pending` : ''}{sr?.withdrawn_count ? ` · ${sr.withdrawn_count} withdrawn` : ''}{sr?.closed_count ? ` · ${sr.closed_count} closed` : ''}</Text>
                             </Text>
                             {scTarget > 0 && (
                               <View style={styles.schemeProgRow}>

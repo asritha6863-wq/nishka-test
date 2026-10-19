@@ -998,6 +998,7 @@ export default function SalesTab() {
                     {myScheme.row.count} scheme{myScheme.row.count === 1 ? '' : 's'} joined
                     {myScheme.row.pending_count ? ` · ${myScheme.row.pending_count} pending` : ''}
                     {myScheme.row.withdrawn_count ? ` · ${myScheme.row.withdrawn_count} withdrawn` : ''}
+                    {myScheme.row.closed_count ? ` · ${myScheme.row.closed_count} closed (fund transfer)` : ''}
                     {Object.entries(myScheme.row.by_type || {}).map(([t, v]: any) => ` · ${t}: ${v.count}`).join('')}
                     {(myScheme.overdue || []).length > 0 ? ` · ${myScheme.overdue.length} customer${myScheme.overdue.length === 1 ? '' : 's'} overdue` : ''}
                   </Text>

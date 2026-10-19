@@ -19,6 +19,7 @@ from typing import Dict, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from pymongo import UpdateOne
 
 from database import db
 from helpers.branch_scope import get_user_allowed_branches, normalize_branch
@@ -36,8 +37,15 @@ PAYMENTS = "scheme_incentive_payments"
 NUDGE_LOG = "scheme_customer_nudge_log"
 POLICY_KEY = "scheme_incentive_policy"
 HO_ROLES = {"superadmin", "hr", "coo", "chairman", "md", "admin", "ceo", "accounts", "finance"}
-ENDED = {"FUND WITHDRAW", "WITHDRAWN", "CLOSED", "CANCELLED", "CANCELED", "REJECTED"}
+# POS statuses: Pending = enrolled, nothing paid · Active = paying · Overdue = instalment missed · Fund Transfer = closed, money
+# used for a purchase · Fund Withdraw = closed, money refunded · Completed = all instalments paid
+ENDED = {"FUND WITHDRAW", "FUND TRANSFER", "WITHDRAWN", "CLOSED", "CANCELLED", "CANCELED", "REJECTED"}
 COMPLETED = {"MATURED", "REDEEMED", "COMPLETED", "SETTLED"}
+PAYING = {"ACTIVE", "RUNNING", "LIVE", "OVERDUE"}
+# projection for payout / CRM reads — the full POS row is ~1.2 KB and 4,000+ rows otherwise take ~1 min on a slow DB link
+LEAN = {"_id": 0, "invoice_number": 1, "customer_name": 1, "mobile": 1, "scheme_type": 1, "redemption_on": 1, "first_installment_amount": 1, "installments_paid": 1,
+        "installments_total": 1, "paid_amount": 1, "balance_amount": 1, "invoice_date": 1, "maturity_date": 1, "next_payment_date": 1, "last_installment_date": 1,
+        "pos_status": 1, "scheme_status": 1, "store_branch": 1, "employee_name": 1, "employee_id": 1, "sales_person_raw": 1, "incentive": 1}
 
 POLICY_DEFAULT = {
     "rate_pct": 5.0,
@@ -48,6 +56,7 @@ POLICY_DEFAULT = {
     "half_clawback_pct": 50.0,
     "lapse_months": 3,
     "incentive_start_date": "2026-10-19",  # schemes joined before this were paid outside the system (clawbacks still apply)
+    "historic_clawbacks": False,  # False = schemes that had ALREADY stopped/closed before the system started are not deducted
     "auto_generate": True,
     "notify_sellers_on_pay": True,
     "customer_nudge_enabled": False,
@@ -133,13 +142,13 @@ def evaluate(doc: dict, pol: dict, today: Optional[date] = None) -> dict:
     days_overdue = (today - nxt).days if nxt and nxt < today else 0
     lapsed = days_overdue >= int(pol["lapse_months"]) * 30
     amount = round(first * float(pol["rate_pct"]) / 100, 2) if first >= float(pol["min_installment"]) else 0.0
-    eligible = status in ("ACTIVE", "RUNNING", "LIVE") or completed
+    eligible = status in PAYING or completed
     eligible = eligible and paid_n >= 1 and amount > 0
     full_below, half_below = int(pol["full_clawback_below_installments"]), int(pol["half_clawback_below_installments"])
     if paid_n >= half_below:
         pct, reason, stage = 0.0, "", "locked"
     elif ended or lapsed or (completed and paid_n < half_below):
-        why = "withdrawn / closed" if ended else "settled early" if completed else f"no payment for {int(pol['lapse_months'])} months"
+        why = ("fund transferred" if status == "FUND TRANSFER" else "withdrawn / closed") if ended else "settled early" if completed else f"no payment for {int(pol['lapse_months'])} months"
         if paid_n < full_below:
             pct, reason, stage = 100.0, f"{why} with {paid_n} instalment{'s' if paid_n != 1 else ''} paid (< {full_below})", "clawback_full"
         else:
@@ -150,14 +159,18 @@ def evaluate(doc: dict, pol: dict, today: Optional[date] = None) -> dict:
             "days_overdue": days_overdue, "lapsed": lapsed, "ended": ended, "completed": completed}
 
 
-def _paid_so_far(doc: dict) -> dict:
+def _paid_so_far(doc: dict, pol: Optional[dict] = None) -> dict:
     inc = doc.get("incentive") or {}
+    cbs = inc.get("clawbacks") or []
+    if (pol or {}).get("historic_clawbacks"):
+        cbs = [c for c in cbs if not c.get("baseline")]
     return {"paid": bool(inc.get("paid_run_id") or inc.get("paid_externally")), "amount": float(inc.get("amount") or 0),
-            "clawback_pct": float(sum(float(c.get("pct") or 0) for c in inc.get("clawbacks") or [])), "inc": inc}
+            "clawback_pct": float(sum(float(c.get("pct") or 0) for c in cbs)), "inc": inc}
 
 
 # ───────────────────────────── weekly run ─────────────────────────────
 async def _revert_run(run: dict):
+    """Undo an unpaid sheet so it can be regenerated. 'Paid before system' marks + their baselines are kept — they are not sheet-specific."""
     rid = run["run_id"]
     await db[COL].update_many({"incentive.paid_run_id": rid}, {"$unset": {"incentive.paid_run_id": "", "incentive.paid_week": ""}})
     await db[COL].update_many({"incentive.clawbacks.run_id": rid}, {"$pull": {"incentive.clawbacks": {"run_id": rid}}})
@@ -176,7 +189,14 @@ async def generate_run(week_start: date, by: str) -> dict:
     start_cut = _d(pol["incentive_start_date"]) or week_start
     today = _today_uae()
     run_id = str(uuid.uuid4())
-    docs = await db[COL].find({"source": "pos_report"}, {"_id": 0}).to_list(None)
+    half_below = int(pol["half_clawback_below_installments"])
+    # only schemes that can still matter: payable/markable now, paid by a sheet, or marked paid-before-system and not yet locked
+    q = {"source": "pos_report", "$or": [
+        {"pos_status": {"$regex": "^(" + "|".join(s.lower() for s in PAYING | COMPLETED) + ")$", "$options": "i"}, "incentive.paid_externally": {"$ne": True}, "incentive.paid_run_id": {"$exists": False}},
+        {"incentive.paid_run_id": {"$exists": True}},
+        {"incentive.paid_externally": True, "installments_paid": {"$lt": half_below}},
+    ]}
+    docs = await db[COL].find(q, LEAN).to_list(None)
     lines: Dict[str, dict] = {}
 
     def line_for(doc: dict) -> dict:
@@ -188,25 +208,29 @@ async def generate_run(week_start: date, by: str) -> dict:
                                "gross": 0.0, "deductions": 0.0, "carry_in": 0.0, "net": 0.0, "payable": 0.0, "carry_out": 0.0, "paid": False}
         return ln
 
-    ext_marked = 0
+    ext_marked = baselined = 0
+    ops: list = []
+    ext_groups: dict = {}  # (amount, baseline pct) → invoices: thousands of historic schemes are marked with a handful of update_many calls
     for doc in docs:
         ev = evaluate(doc, pol, today)
         inv = doc["invoice_number"]
         joined = _d(doc.get("invoice_date"))
-        state = _paid_so_far(doc)
+        state = _paid_so_far(doc, pol)
         # 1) new incentives — eligible, not yet paid, joined on/before the week end
         if ev["eligible"] and not state["paid"] and joined and joined <= week_end:
             if joined < start_cut:
-                await db[COL].update_one({"invoice_number": inv}, {"$set": {"incentive.amount": ev["amount"], "incentive.rate_pct": pol["rate_pct"], "incentive.paid_externally": True,
-                                                                           "incentive.paid_externally_marked_at": _now(), "incentive.paid_externally_run_id": run_id}})
+                # already stopped / closed before the system started → settled outside the system, nothing deducted now
+                base_pct = ev["clawback_pct"] if (ev["clawback_pct"] > 0 and not pol.get("historic_clawbacks")) else 0.0
+                ext_groups.setdefault((ev["amount"], base_pct), []).append(inv)
                 ext_marked += 1
-                state = {"paid": True, "amount": ev["amount"], "clawback_pct": 0.0, "inc": {}}
+                baselined += 1 if base_pct else 0
+                state = {"paid": True, "amount": ev["amount"], "clawback_pct": base_pct, "inc": {}}
             else:
                 ln = line_for(doc)
                 ln["new"].append({"invoice_number": inv, "customer": doc.get("customer_name"), "scheme_type": doc.get("scheme_type"), "inst_amount": float(doc.get("first_installment_amount") or 0),
                                   "amount": ev["amount"], "joined": doc.get("invoice_date"), "late": joined < week_start})
                 ln["gross"] = round(ln["gross"] + ev["amount"], 2)
-                await db[COL].update_one({"invoice_number": inv}, {"$set": {"incentive.amount": ev["amount"], "incentive.rate_pct": pol["rate_pct"], "incentive.paid_run_id": run_id, "incentive.paid_week": _iso(week_start)}})
+                ops.append(UpdateOne({"invoice_number": inv}, {"$set": {"incentive.amount": ev["amount"], "incentive.rate_pct": pol["rate_pct"], "incentive.paid_run_id": run_id, "incentive.paid_week": _iso(week_start)}}))
                 continue
         # 2) clawbacks on already-paid incentives (only the delta vs what was already deducted)
         if state["paid"] and ev["clawback_pct"] > state["clawback_pct"]:
@@ -219,7 +243,16 @@ async def generate_run(week_start: date, by: str) -> dict:
                          "amount": amt, "reason": ev["reason"], "paid_n": ev["paid_n"], "status": doc.get("pos_status"), "run_id": run_id, "at": _now().isoformat()}
                 ln["clawbacks"].append(entry)
                 ln["deductions"] = round(ln["deductions"] + amt, 2)
-                await db[COL].update_one({"invoice_number": inv}, {"$push": {"incentive.clawbacks": entry}})
+                ops.append(UpdateOne({"invoice_number": inv}, {"$push": {"incentive.clawbacks": entry}}))
+    for i in range(0, len(ops), 500):
+        await db[COL].bulk_write(ops[i:i + 500], ordered=False)
+    for (amount, base_pct), invs in ext_groups.items():
+        upd: dict = {"$set": {"incentive.amount": amount, "incentive.rate_pct": pol["rate_pct"], "incentive.paid_externally": True,
+                              "incentive.paid_externally_marked_at": _now(), "incentive.paid_externally_run_id": run_id}}
+        if base_pct:
+            upd["$push"] = {"incentive.clawbacks": {"pct": base_pct, "total_pct": base_pct, "amount": 0.0, "baseline": True, "run_id": None, "marked_by_run_id": run_id, "at": _now().isoformat(),
+                                                    "reason": "stopped / closed before the system started — settled outside the system"}}
+        await db[COL].update_many({"invoice_number": {"$in": invs}}, upd)
     # carry-forward from the most recent earlier run
     prev = await db[RUNS].find_one({"week_start": {"$lt": _iso(week_start)}}, {"_id": 0, "lines": 1}, sort=[("week_start", -1)])
     carry = {ln.get("employee_id") or ln.get("name"): float(ln.get("carry_out") or 0) for ln in (prev or {}).get("lines", []) if float(ln.get("carry_out") or 0) < 0}
@@ -240,7 +273,7 @@ async def generate_run(week_start: date, by: str) -> dict:
     totals = {"gross": round(sum(x["gross"] for x in out_lines), 2), "deductions": round(sum(x["deductions"] for x in out_lines), 2),
               "payable": round(sum(x["payable"] for x in out_lines), 2), "carry_out": round(sum(x["carry_out"] for x in out_lines), 2),
               "sellers": len(out_lines), "new_schemes": sum(len(x["new"]) for x in out_lines), "clawbacks": sum(len(x["clawbacks"]) for x in out_lines),
-              "marked_paid_externally": ext_marked}
+              "marked_paid_externally": ext_marked, "baselined_before_system": baselined}
     run = {"run_id": run_id, "week_start": _iso(week_start), "week_end": _iso(week_end), "payout_date": _iso(payout_date), "status": "ready",
            "generated_at": _now().isoformat(), "generated_by": by, "policy": {k: pol[k] for k in ("rate_pct", "min_installment", "full_clawback_below_installments", "half_clawback_below_installments", "half_clawback_pct", "lapse_months")},
            "report_as_of": (last or {}).get("report_as_of"), "report_uploaded_at": (last or {}).get("uploaded_at").isoformat() if last and isinstance(last.get("uploaded_at"), datetime) else None,
@@ -518,7 +551,7 @@ def _state(doc: dict, ev: dict, today: date) -> str:
     if st == "PENDING":
         return "pending"
     if ev["ended"]:
-        return "withdrawn"
+        return "transferred" if st == "FUND TRANSFER" else "withdrawn"
     if ev["completed"]:
         return "completed"
     if ev["lapsed"]:
@@ -557,16 +590,30 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     if q:
         rx = {"$regex": re.escape(q.strip()), "$options": "i"}
         query["$or"] = [{"customer_name": rx}, {"mobile": rx}, {"invoice_number": rx}, {"employee_name": rx}]
-    docs = await db[COL].find(query, {"_id": 0}).to_list(None)
-    rows = []
+    # pass 1: a tiny projection of every scheme in scope → state + counts (4,000 rows ≈ 400 KB); pass 2: full rows for the requested page only
+    mini = await db[COL].find(query, {"_id": 0, "invoice_number": 1, "pos_status": 1, "scheme_status": 1, "next_payment_date": 1, "installments_paid": 1}).to_list(None)
+    order = {"lapsed": 0, "overdue": 1, "due_soon": 2, "pending": 3, "active": 4, "transferred": 5, "withdrawn": 6, "completed": 7}
     counts: Dict[str, int] = {}
-    for d in docs:
+    keep = []
+    for m in mini:
+        ev = evaluate(m, pol, today)
+        s = _state(m, ev, today)
+        counts[s] = counts.get(s, 0) + 1
+        if not state or s == state:
+            keep.append((order.get(s, 9), -ev["days_overdue"], m.get("next_payment_date") or "9999", m["invoice_number"]))
+    keep.sort()
+    total = len(keep)
+    page_ids = [k[3] for k in keep[offset: offset + limit]]
+    docs = await db[COL].find({"invoice_number": {"$in": page_ids}}, LEAN).to_list(None) if page_ids else []
+    by_inv = {d["invoice_number"]: d for d in docs}
+    rows = []
+    for inv in page_ids:
+        d = by_inv.get(inv)
+        if not d:
+            continue
         ev = evaluate(d, pol, today)
         s = _state(d, ev, today)
-        counts[s] = counts.get(s, 0) + 1
-        if state and s != state:
-            continue
-        paid = _paid_so_far(d)
+        paid = _paid_so_far(d, pol)
         rows.append({"invoice_number": d["invoice_number"], "customer": d.get("customer_name"), "mobile": d.get("mobile"), "scheme_type": d.get("scheme_type"), "redemption_on": d.get("redemption_on"),
                      "inst_amount": float(d.get("first_installment_amount") or 0), "paid_n": int(d.get("installments_paid") or 0), "total_n": d.get("installments_total"),
                      "paid_amount": float(d.get("paid_amount") or 0), "balance": float(d.get("balance_amount") or 0), "joined": d.get("invoice_date"), "maturity": d.get("maturity_date"),
@@ -575,16 +622,13 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
                      "seller": d.get("employee_name"), "seller_id": d.get("employee_id"),
                      "incentive": {"amount": paid["amount"] or ev["amount"], "paid": paid["paid"], "externally": bool(paid["inc"].get("paid_externally")), "clawback_pct": paid["clawback_pct"],
                                    "stage": ev["stage"], "due_pct": ev["clawback_pct"]}})
-    order = {"lapsed": 0, "overdue": 1, "due_soon": 2, "pending": 3, "active": 4, "withdrawn": 5, "completed": 6}
-    rows.sort(key=lambda r: (order.get(r["state"], 9), -r["days_overdue"], r["next_payment_date"] or "9999"))
-    total = len(rows)
-    rows = rows[offset: offset + limit]
     last = await db[BATCHES].find_one({}, {"_id": 0, "uploaded_at": 1, "report_as_of": 1}, sort=[("uploaded_at", -1)])
     if last and isinstance(last.get("uploaded_at"), datetime):
         last["uploaded_at"] = last["uploaded_at"].isoformat()
-    sellers = sorted({(d.get("employee_id") or "", d.get("employee_name") or "") for d in docs if d.get("employee_id")}, key=lambda x: x[1])
-    return {"rows": rows, "total": total, "counts": counts, "all": len(docs), "today": _iso(today), "report": last, "scope": "mine" if not _is_management(me) else ("branches" if allowed else "all"),
-            "branches": sorted({d.get("store_branch") or "—" for d in docs}), "sellers": [{"employee_id": a, "name": b} for a, b in sellers], "policy": {k: pol[k] for k in ("rate_pct", "full_clawback_below_installments", "half_clawback_below_installments", "lapse_months")}}
+    sellers = sorted({(s["_id"]["id"], s["_id"]["name"] or "") async for s in db[COL].aggregate([{"$match": {**query, "employee_id": {"$nin": [None, ""]}}}, {"$group": {"_id": {"id": "$employee_id", "name": "$employee_name"}}}])}, key=lambda x: x[1])
+    branches = sorted(b or "—" for b in await db[COL].distinct("store_branch", query))
+    return {"rows": rows, "total": total, "counts": counts, "all": len(mini), "today": _iso(today), "report": last, "scope": "mine" if not _is_management(me) else ("branches" if allowed else "all"),
+            "branches": branches, "sellers": [{"employee_id": a, "name": b} for a, b in sellers], "policy": {k: pol[k] for k in ("rate_pct", "full_clawback_below_installments", "half_clawback_below_installments", "lapse_months")}}
 
 
 # ───────────────────────────── customer nudges ─────────────────────────────
@@ -595,7 +639,7 @@ async def run_customer_nudges(dry_run: bool = False, by: str = "scheduler") -> d
     from routes.whatsapp_service import send_whatsapp_text
     today = _today_uae()
     due = today + timedelta(days=int(pol["customer_nudge_days_before"]))
-    docs = await db[COL].find({"source": "pos_report", "pos_status": {"$regex": "^active$", "$options": "i"}, "next_payment_date": _iso(due), "mobile": {"$nin": [None, ""]}}, {"_id": 0}).to_list(None)
+    docs = await db[COL].find({"source": "pos_report", "pos_status": {"$regex": "^(active|overdue)$", "$options": "i"}, "next_payment_date": _iso(due), "mobile": {"$nin": [None, ""]}}, LEAN).to_list(None)
     done = {(r["invoice_number"], r["due"]) async for r in db[NUDGE_LOG].find({"due": _iso(due)}, {"_id": 0, "invoice_number": 1, "due": 1})}
     sent, skipped, failed = [], 0, 0
     for d in docs:

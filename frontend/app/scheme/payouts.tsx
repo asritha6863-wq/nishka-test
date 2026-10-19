@@ -219,7 +219,7 @@ export default function SchemePayoutsPage() {
                 <TextInput style={styles.input} value={String(pEdit?.[k] ?? '')} onChangeText={v => setPEdit((p: any) => ({ ...p, [k]: v }))} editable={canGenerate} keyboardType={k === 'incentive_start_date' ? 'default' : 'numeric'} testID={`sp-policy-${k}`} />
               </View>
             ))}
-            {[['auto_generate', 'Generate the sheet automatically every Monday 08:00'], ['notify_sellers_on_pay', 'WhatsApp sellers when marked paid'], ['customer_nudge_enabled', 'Send customers a WhatsApp reminder before each instalment']].map(([k, label]) => (
+            {[['auto_generate', 'Generate the sheet automatically every Monday 08:00'], ['notify_sellers_on_pay', 'WhatsApp sellers when marked paid'], ['historic_clawbacks', 'Also deduct for schemes that had already stopped / closed before the system started'], ['customer_nudge_enabled', 'Send customers a WhatsApp reminder before each instalment']].map(([k, label]) => (
               <View key={k} style={[styles.field, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
                 <Text style={[styles.fieldLabel, { flex: 1 }]}>{label}</Text>
                 <Switch value={!!pEdit?.[k]} onValueChange={v => setPEdit((p: any) => ({ ...p, [k]: v }))} disabled={!canGenerate} testID={`sp-policy-${k}`} />

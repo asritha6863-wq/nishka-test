@@ -1515,10 +1515,12 @@ async function uploadSchemeReport() {
     const d = await res.json();
     if (res.ok && d.success) {
       const fmtD = (s) => (s ? s.split('-').reverse().join('/') : '');
-      let txt = 'Success: ' + d.rows + ' rows · added ' + d.added + ' · updated ' + d.updated + ' · pending ' + d.pending + ' · withdrawn ' + d.withdrawn
+      let txt = 'Success: ' + d.rows + ' rows · added ' + d.added + ' · updated ' + d.updated + ' · pending ' + d.pending + ' · fund withdraw ' + d.withdrawn
+        + (d.closed ? ' · fund transfer (closed) ' + d.closed : '') + (d.completed ? ' · completed ' + d.completed : '') + (d.overdue_pos ? ' · overdue (POS) ' + d.overdue_pos : '')
         + (d.joining_from ? ' · joined ' + fmtD(d.joining_from) + ' → ' + fmtD(d.joining_to) : '')
         + ' · overdue now ' + (d.overdue || 0) + (d.overdue_three_months_plus ? ' (' + d.overdue_three_months_plus + ' unpaid 3+ months)' : '');
       if (d.unmatched && d.unmatched.length) txt += ' · ⚠ ' + d.unmatched.length + ' seller name(s) not linked: ' + d.unmatched.slice(0, 5).map(u => u.name).join(', ') + (d.unmatched.length > 5 ? '…' : '') + ' — fix in Salesperson Linking and re-upload';
+      if (d.queued) txt += ' · ⏳ large report: ' + (d.changed + d.added) + ' changed rows are still being written in the background (about ' + (d.eta_seconds || 60) + ' s) — the "Last upload" line below updates when done';
       result.className = 'result show success'; result.textContent = txt;
       loadSchemeLastUpload();
     } else {

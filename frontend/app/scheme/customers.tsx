@@ -19,7 +19,8 @@ const STATES: { key: string; label: string; color: string }[] = [
   { key: 'due_soon', label: 'Due in 7 days', color: '#D97706' },
   { key: 'pending', label: 'Pending', color: '#6B7280' },
   { key: 'active', label: 'Active', color: '#16A34A' },
-  { key: 'withdrawn', label: 'Withdrawn', color: '#9CA3AF' },
+  { key: 'transferred', label: 'Fund transfer (bought)', color: '#6366F1' },
+  { key: 'withdrawn', label: 'Fund withdraw', color: '#9CA3AF' },
   { key: 'completed', label: 'Completed', color: '#2563EB' },
 ];
 const fmt = (n: number) => Math.round(n || 0).toLocaleString();
@@ -36,7 +37,7 @@ export default function SchemeCustomersPage() {
 
   const load = useCallback(async () => {
     try {
-      const r = await api.get('/scheme-customers', { params: { state: state || undefined, branch: branch || undefined, q: q || undefined, limit: 300 } });
+      const r = await api.get('/scheme-customers', { params: { state: state || undefined, branch: branch || undefined, q: q || undefined, limit: 150 } });
       setData(r.data);
     } catch (e) { console.error('scheme customers', e); }
     finally { setLoading(false); setRefreshing(false); }

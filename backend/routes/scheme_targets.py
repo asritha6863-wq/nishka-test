@@ -6,8 +6,10 @@ Scheme Incentives module), scheme_upload_batches, scheme_overdue_reminder_log,
 employee_sales_targets.scheme_target_amount."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import io
+import json
 import logging
 import os
 import re
@@ -18,6 +20,7 @@ from typing import Dict, List, Optional
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from openpyxl import load_workbook
+from pymongo import UpdateOne
 
 from database import db
 from helpers.branch_scope import get_user_allowed_branches, normalize_branch
@@ -99,11 +102,11 @@ def _installments(v) -> tuple:
 
 def _legacy_status(pos: str) -> str:
     p = (pos or "").strip().upper()
-    if p in ("", "ACTIVE", "RUNNING", "LIVE"):
+    if p in ("", "ACTIVE", "RUNNING", "LIVE", "OVERDUE"):
         return "Active"
     if p == "PENDING":
         return "Pending"
-    if p in ("FUND WITHDRAW", "WITHDRAWN", "CLOSED", "CANCELLED", "CANCELED", "REJECTED"):
+    if p in ("FUND WITHDRAW", "FUND TRANSFER", "WITHDRAWN", "CLOSED", "CANCELLED", "CANCELED", "REJECTED"):
         return "Closed"
     if p in ("MATURED", "REDEEMED", "COMPLETED", "SETTLED"):
         return "Completed"
@@ -141,16 +144,32 @@ def _is_pos_report(headers: List[str]) -> bool:
     return {"sale person", "inst amt", "invoice no"}.issubset(h)
 
 
+def _locate_header(rows_iter) -> tuple:
+    """The POS export may start with a title block (company / branch / 'Report From … To …') — find the real header row."""
+    titles: List[str] = []
+    for _ in range(30):
+        try:
+            row = next(rows_iter)
+        except StopIteration:
+            break
+        headers = [_hdr(c) for c in row]
+        if _is_pos_report(headers):
+            return headers, " ".join(titles)
+        titles.extend(str(c) for c in row if c not in (None, ""))
+    return None, " ".join(titles)
+
+
+def _report_to_date(title: str) -> Optional[str]:
+    m = re.search(r"\bto\s*:?\s*-?\s*(\d{1,2}/\d{1,2}/\d{4})", title or "", re.I)
+    return _date(m.group(1)) if m else None
+
+
 async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) -> dict:
     wb = load_workbook(io.BytesIO(contents), data_only=True, read_only=True)
     ws = wb.worksheets[0]
     rows_iter = ws.iter_rows(values_only=True)
-    try:
-        raw_hdr = next(rows_iter)
-    except StopIteration:
-        raise HTTPException(status_code=400, detail="The file is empty")
-    headers = [_hdr(c) for c in raw_hdr]
-    if not _is_pos_report(headers):
+    headers, title = _locate_header(rows_iter)
+    if not headers:
         raise HTTPException(status_code=400, detail="This is not the POS Installment Report (expected columns: Customer, Scheme Name, Sale Person, Inst. Amt., Invoice No., Status, Branch Name…)")
     keys = [POS_COLS.get(h) for h in headers]
     parsed: List[dict] = []
@@ -197,12 +216,19 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
     resolved = await resolve_salesperson_codes(db, sorted({p["sales_person_raw"] for p in parsed if p["sales_person_raw"]}))
     batch_id = str(uuid.uuid4())
     now = _now()
-    added = updated = 0
     unmatched: Dict[str, int] = {}
     by_branch: Dict[str, dict] = {}
+    by_status: Dict[str, int] = {}
+    by_type: Dict[str, int] = {}
     pending = withdrawn = 0
     dates = [p["invoice_date"] for p in parsed if p["invoice_date"]]
-    as_of = max([d for d in (dates + [p["last_installment_date"] for p in parsed if p["last_installment_date"]])] or [now.strftime("%Y-%m-%d")])
+    as_of = _report_to_date(title) or max([d for d in (dates + [p["last_installment_date"] for p in parsed if p["last_installment_date"]])] or [now.strftime("%Y-%m-%d")])
+    await _ensure_index()
+    # only rows whose POS data (or seller link) changed are rewritten — a 4,000-row full export otherwise takes > 60 s
+    existing = {d["invoice_number"]: d.get("row_hash") async for d in db[COL].find({"invoice_number": {"$in": [p["invoice_number"] for p in parsed]}}, {"_id": 0, "invoice_number": 1, "row_hash": 1})}
+    ops: List[UpdateOne] = []
+    unchanged: List[str] = []
+    added = changed = 0
     for p in parsed:
         hit = resolved.get(p["sales_person_raw"]) or {}
         emp_id = str(hit.get("code") or "")
@@ -214,16 +240,22 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
         if inv_dt:
             d = datetime.strptime(inv_dt, "%Y-%m-%d")
             week, year = d.isocalendar()[1], d.year
-        doc = {**p, "employee_id": emp_id, "employee_name": emp_name, "scheme_id": f"SCH-{p['invoice_number']}",
-               "week_number": week, "year": year, "source": "pos_report", "uploaded_by": uploaded_by,
-               "updated_at": now, "last_seen_batch_id": batch_id, "last_seen_at": now}
-        r = await db[COL].update_one({"invoice_number": p["invoice_number"]},
-                                     {"$set": doc, "$setOnInsert": {"uploaded_at": now, "first_batch_id": batch_id}}, upsert=True)
-        if r.upserted_id:
-            added += 1
+        row_hash = hashlib.md5(json.dumps({**p, "employee_id": emp_id, "employee_name": emp_name}, sort_keys=True, default=str).encode()).hexdigest()
+        inv = p["invoice_number"]
+        if inv in existing and existing[inv] == row_hash:
+            unchanged.append(inv)
         else:
-            updated += 1
+            doc = {**p, "employee_id": emp_id, "employee_name": emp_name, "scheme_id": f"SCH-{inv}", "row_hash": row_hash,
+                   "week_number": week, "year": year, "source": "pos_report", "uploaded_by": uploaded_by,
+                   "updated_at": now, "last_seen_batch_id": batch_id, "last_seen_at": now}
+            ops.append(UpdateOne({"invoice_number": inv}, {"$set": doc, "$setOnInsert": {"uploaded_at": now, "first_batch_id": batch_id}}, upsert=True))
+            if inv in existing:
+                changed += 1
+            else:
+                added += 1
         st = p["pos_status"].upper()
+        by_status[p["pos_status"].title()] = by_status.get(p["pos_status"].title(), 0) + 1
+        by_type[p["scheme_type"] or "OTHER"] = by_type.get(p["scheme_type"] or "OTHER", 0) + 1
         if st == "PENDING":
             pending += 1
         elif st in NOT_COUNTED:
@@ -233,17 +265,60 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
         if st not in NOT_COUNTED:
             b["counted"] += 1
             b["inst_amount"] = round(b["inst_amount"] + p["first_installment_amount"], 2)
+    updated = len(parsed) - added
+    today = _today_uae()
+    cut_grace, cut_3m = (today - timedelta(days=OVERDUE_GRACE_DAYS)).isoformat(), (today - timedelta(days=60)).isoformat()
+    live = [p["next_payment_date"] for p in parsed if p["pos_status"].upper() in ("ACTIVE", "OVERDUE") and p["next_payment_date"]]
     batch = {"batch_id": batch_id, "filename": filename, "uploaded_by": uploaded_by, "uploaded_at": now, "rows": len(parsed), "skipped": skipped,
-             "added": added, "updated": updated, "pending": pending, "withdrawn": withdrawn,
+             "added": added, "updated": updated, "changed": changed, "unchanged": len(unchanged), "pending": pending, "withdrawn": withdrawn, "closed": by_status.get("Fund Transfer", 0),
+             "completed": by_status.get("Completed", 0), "overdue_pos": by_status.get("Overdue", 0), "by_status": by_status, "by_type": by_type,
              "unmatched": [{"name": k, "rows": v} for k, v in sorted(unmatched.items(), key=lambda kv: -kv[1])],
-             "by_branch": by_branch, "joining_from": min(dates) if dates else None, "joining_to": max(dates) if dates else None, "report_as_of": as_of}
-    overdue = await overdue_rows()
-    batch["overdue"] = len(overdue)
-    batch["overdue_three_months_plus"] = sum(1 for o in overdue if o["months_missed"] >= 3)
-    await db[BATCHES].insert_one(dict(batch))
-    batch.pop("_id", None)
+             "by_branch": by_branch, "joining_from": min(dates) if dates else None, "joining_to": max(dates) if dates else None, "report_as_of": as_of,
+             "overdue": sum(1 for d in live if d < cut_grace), "overdue_three_months_plus": sum(1 for d in live if d <= cut_3m)}
+
+    stored = {**batch, "queued": False}
+
+    async def write():
+        for i in range(0, len(ops), 1000):
+            await db[COL].bulk_write(ops[i:i + 1000], ordered=False)
+        if unchanged:
+            await db[COL].update_many({"invoice_number": {"$in": unchanged}}, {"$set": {"last_seen_batch_id": batch_id, "last_seen_at": now}})
+        await db[BATCHES].insert_one(stored)
+
+    # a first-time full export (thousands of changed rows) takes > 60 s on the DB — finish it in the background so the proxy does not time out
+    if len(ops) > 600:
+        import asyncio
+
+        async def bg():
+            try:
+                await write()
+                logger.info("[scheme-import] %s: %s rows written in background", batch_id, len(ops))
+            except Exception as e:  # noqa: BLE001
+                logger.error("[scheme-import] %s background write failed: %s", batch_id, e)
+        task = asyncio.create_task(bg())
+        _BG_TASKS.add(task)
+        task.add_done_callback(_BG_TASKS.discard)
+        batch["queued"] = True
+        batch["eta_seconds"] = int(len(ops) * 0.02) + 5
+    else:
+        await write()
+        batch["queued"] = False
     batch["uploaded_at"] = now.isoformat()
     return {"success": True, **batch}
+
+
+_INDEXED = False
+_BG_TASKS: set = set()
+
+
+async def _ensure_index():
+    global _INDEXED
+    if not _INDEXED:
+        try:
+            await db[COL].create_index("invoice_number", name="scheme_invoice_number")
+        except Exception as e:  # noqa: BLE001
+            logger.warning("scheme_incentives index: %s", e)
+        _INDEXED = True
 
 
 @router.post("/scheme-enrolments/upload")
@@ -268,12 +343,13 @@ async def upload_scheme_file(file: UploadFile = File(...), uploaded_by: str = Qu
     contents = await file.read()
     try:
         ws = load_workbook(io.BytesIO(contents), read_only=True).worksheets[0]
-        headers = [_hdr(c) for c in next(ws.iter_rows(values_only=True))]
+        first = [_hdr(c) for c in next(ws.iter_rows(values_only=True))]
+        pos_headers, _ = _locate_header(ws.iter_rows(values_only=True))
     except Exception:  # noqa: BLE001
         raise HTTPException(status_code=400, detail="Could not read the Excel file")
-    if _is_pos_report(headers):
+    if pos_headers:
         return await import_pos_report(contents, file.filename or "report.xlsx", uploaded_by)
-    if not {"employee id", "invoice number"}.issubset(set(headers)):
+    if not {"employee id", "invoice number"}.issubset(set(first)):
         raise HTTPException(status_code=400, detail="This is not the POS Installment Report (expected columns: Customer, Scheme Name, Sale Person, Inst. Amt., Invoice No., Status, Branch Name…) nor the legacy template (employee_id, invoice_number…)")
     from routes.schemes import upload_scheme_incentives
     file.file.seek(0)
@@ -335,14 +411,14 @@ async def _home_branches(names: List[str], eids: List[str]) -> Dict[str, str]:
     return out
 
 
-async def build_month(year: int, month: int, caller: Optional[str]) -> dict:
+async def build_month(year: int, month: int, caller: Optional[str], with_suggestions: bool = True) -> dict:
     start, end = _month_bounds(year, month)
     allowed = await get_user_allowed_branches(db, caller) if caller else None
     allowed_norm = None if allowed is None else {normalize_branch(b) for b in allowed}
     targets = await _scheme_targets_for(year, month)
     enrol = await _enrolments(start, end)
     py, pm = (year - 1, 10) if month <= 3 else (year, month - 3)
-    hist = await _enrolments(_month_bounds(py, pm)[0], start)
+    hist = await _enrolments(_month_bounds(py, pm)[0], start) if with_suggestions else []
 
     rows: Dict[str, dict] = {}
 
@@ -351,7 +427,7 @@ async def build_month(year: int, month: int, caller: Optional[str]) -> dict:
         r = rows.get(key)
         if not r:
             r = rows[key] = {"name": key, "employee_id": eid or "", "branch": "", "target": 0.0, "actual": 0.0, "count": 0, "pending_count": 0,
-                             "withdrawn_count": 0, "by_type": {}, "enrolments": [], "suggested": 0.0}
+                             "withdrawn_count": 0, "closed_count": 0, "by_type": {}, "enrolments": [], "suggested": 0.0}
         if eid and not r["employee_id"]:
             r["employee_id"] = eid
         return r
@@ -379,6 +455,8 @@ async def build_month(year: int, month: int, caller: Optional[str]) -> dict:
         amt = float(e.get("first_installment_amount") or 0)
         r["actual"] = round(r["actual"] + amt, 2)
         r["count"] += 1
+        if st == "FUND TRANSFER":
+            r["closed_count"] += 1
         bt = r["by_type"].setdefault(e.get("scheme_type") or "OTHER", {"count": 0, "amount": 0.0})
         bt["count"] += 1
         bt["amount"] = round(bt["amount"] + amt, 2)
@@ -426,12 +504,13 @@ async def build_month(year: int, month: int, caller: Optional[str]) -> dict:
 
     branches: Dict[str, dict] = {}
     for r in out_rows:
-        b = branches.setdefault(r["branch"] or "—", {"branch": r["branch"] or "—", "target": 0.0, "actual": 0.0, "count": 0, "pending_count": 0, "withdrawn_count": 0, "people": 0, "with_target": 0})
+        b = branches.setdefault(r["branch"] or "—", {"branch": r["branch"] or "—", "target": 0.0, "actual": 0.0, "count": 0, "pending_count": 0, "withdrawn_count": 0, "closed_count": 0, "people": 0, "with_target": 0})
         b["target"] = round(b["target"] + r["target"], 2)
         b["actual"] = round(b["actual"] + r["actual"], 2)
         b["count"] += r["count"]
         b["pending_count"] += r["pending_count"]
         b["withdrawn_count"] += r["withdrawn_count"]
+        b["closed_count"] += r["closed_count"]
         b["people"] += 1
         if r["target"] > 0:
             b["with_target"] += 1
@@ -441,7 +520,7 @@ async def build_month(year: int, month: int, caller: Optional[str]) -> dict:
         b["pct"] = round(b.get("actual_with_target", 0.0) / b["target"] * 100, 1) if b["target"] > 0 else None
     tot = {"target": round(sum(r["target"] for r in out_rows), 2), "actual": round(sum(r["actual"] for r in out_rows), 2),
            "count": sum(r["count"] for r in out_rows), "pending_count": sum(r["pending_count"] for r in out_rows),
-           "withdrawn_count": sum(r["withdrawn_count"] for r in out_rows), "people": len(out_rows),
+           "withdrawn_count": sum(r["withdrawn_count"] for r in out_rows), "closed_count": sum(r["closed_count"] for r in out_rows), "people": len(out_rows),
            "hit": sum(1 for r in out_rows if r["status"] == "hit"), "nearly": sum(1 for r in out_rows if r["status"] == "nearly"),
            "missed": sum(1 for r in out_rows if r["status"] == "missed"), "no_target": sum(1 for r in out_rows if r["status"] == "no_target")}
     tot["with_target"] = sum(1 for r in out_rows if r["target"] > 0)
@@ -458,7 +537,7 @@ async def build_month(year: int, month: int, caller: Optional[str]) -> dict:
         last["uploaded_at"] = last["uploaded_at"].isoformat()
     unlinked = sorted({r["name"] for r in out_rows if r["unlinked"] and (r["count"] or r["pending_count"])})
     return {"year": year, "month": month, "rows": out_rows, "branches": sorted(branches.values(), key=lambda b: -b["actual"]), "totals": tot,
-            "by_type": by_type, "last_upload": last, "unlinked_sellers": unlinked, "basis": "Sum of Inst. Amt. of schemes joined in the month (Pending / Fund Withdraw not counted)"}
+            "by_type": by_type, "last_upload": last, "unlinked_sellers": unlinked, "basis": "Sum of Inst. Amt. of schemes joined in the month (Pending / Fund Withdraw not counted; Fund Transfer counts as an enrolment and is shown as closed)"}
 
 
 MANAGEMENT_ROLES = {"superadmin", "hr", "coo", "chairman", "md", "director", "zonal_director", "cluster_director", "manager", "admin", "ceo"}
@@ -477,9 +556,9 @@ async def scheme_month(request: Request, year: int = Query(...), month: int = Qu
         data = await build_month(year, month, None)
         data["rows"] = [r for r in data["rows"] if r["employee_id"] == my_id]
         data["branches"], data["unlinked_sellers"] = [], []
-        data["totals"] = {k: (v if k in ("target", "actual", "count", "pending_count", "withdrawn_count") else None) for k, v in data["totals"].items()}
+        data["totals"] = {k: (v if k in ("target", "actual", "count", "pending_count", "withdrawn_count", "closed_count") else None) for k, v in data["totals"].items()}
         for k in data["totals"]:
-            if k in ("target", "actual", "count", "pending_count", "withdrawn_count"):
+            if k in ("target", "actual", "count", "pending_count", "withdrawn_count", "closed_count"):
                 data["totals"][k] = round(sum(r[k] for r in data["rows"]), 2) if data["rows"] else 0
     else:
         data = await build_month(year, month, employee_id or my_id)
@@ -494,18 +573,23 @@ async def scheme_my(employee_id: str = Query(...), year: int = Query(...), month
     u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "employee_id": 1})
     if not u:
         raise HTTPException(status_code=404, detail="Unknown employee")
-    data = await build_month(year, month, None)
+    data = await build_month(year, month, None, with_suggestions=False)
     me = next((r for r in data["rows"] if r["employee_id"] == employee_id), None) or next((r for r in data["rows"] if r["name"] == (u.get("name") or "").strip().upper()), None)
-    overdue = [o for o in await overdue_rows() if o["employee_id"] == employee_id]
+    overdue = await overdue_rows(employee_id=employee_id)
     return {"year": year, "month": month, "name": u.get("name"), "row": me, "overdue": overdue, "last_upload": data["last_upload"], "basis": data["basis"]}
 
 
 # ───────────────────────────── overdue instalments ─────────────────────────────
-async def overdue_rows(grace_days: int = OVERDUE_GRACE_DAYS) -> List[dict]:
+async def overdue_rows(grace_days: int = OVERDUE_GRACE_DAYS, employee_id: Optional[str] = None, branches: Optional[set] = None) -> List[dict]:
     today = _today_uae()
     cutoff = (today - timedelta(days=grace_days)).isoformat()
     out = []
-    async for e in db[COL].find({"source": "pos_report", "pos_status": {"$regex": "^active$", "$options": "i"}, "next_payment_date": {"$ne": None, "$lt": cutoff}},
+    q: dict = {"source": "pos_report", "pos_status": {"$regex": "^(active|overdue)$", "$options": "i"}, "next_payment_date": {"$ne": None, "$lt": cutoff}}
+    if employee_id is not None:
+        q["employee_id"] = employee_id
+    if branches is not None:
+        q["store_branch"] = {"$in": sorted(branches)}
+    async for e in db[COL].find(q,
                                 {"_id": 0, "invoice_number": 1, "employee_id": 1, "employee_name": 1, "store_branch": 1, "customer_name": 1, "mobile": 1,
                                  "scheme_type": 1, "first_installment_amount": 1, "next_payment_date": 1, "last_installment_date": 1,
                                  "installments_paid": 1, "installments_total": 1, "last_seen_at": 1, "balance_amount": 1}):
@@ -523,14 +607,11 @@ async def overdue_rows(grace_days: int = OVERDUE_GRACE_DAYS) -> List[dict]:
 @router.get("/scheme-enrolments/overdue")
 async def list_overdue(employee_id: str = Query(...), mine: bool = Query(False)):
     u = await _actor(employee_id)
-    rows = await overdue_rows()
     if mine or not (u and ((u.get("role") or "").lower() in UPLOAD_ROLES or u.get("is_admin"))):
-        rows = [r for r in rows if r.get("employee_id") == employee_id]
+        rows = await overdue_rows(employee_id=employee_id)
     else:
         allowed = await get_user_allowed_branches(db, employee_id)
-        if allowed is not None:
-            al = {normalize_branch(b) for b in allowed}
-            rows = [r for r in rows if normalize_branch(r.get("store_branch") or "") in al]
+        rows = await overdue_rows(branches=None if allowed is None else {normalize_branch(b) for b in allowed})
     by_seller: Dict[str, dict] = {}
     for r in rows:
         s = by_seller.setdefault(r.get("employee_name") or "—", {"name": r.get("employee_name") or "—", "employee_id": r.get("employee_id") or "", "branch": r.get("store_branch"), "customers": 0, "amount_due": 0.0, "max_months": 0})

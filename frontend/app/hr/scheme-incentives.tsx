@@ -690,8 +690,16 @@ export default function SchemeIncentives() {
                           <Text style={styles.uploadResultText} testID="scheme-upload-summary">
                             {uploadResult.rows != null ? `${uploadResult.rows} rows · ` : ''}Added: {uploadResult.records_added ?? uploadResult.added ?? 0} • Updated: {uploadResult.records_updated ?? uploadResult.updated ?? 0}
                             {uploadResult.pending != null ? ` • Pending: ${uploadResult.pending}` : ''}
-                            {uploadResult.withdrawn != null ? ` • Withdrawn: ${uploadResult.withdrawn}` : ''}
+                            {uploadResult.withdrawn != null ? ` • Fund withdraw: ${uploadResult.withdrawn}` : ''}
+                            {uploadResult.closed ? ` • Fund transfer (closed): ${uploadResult.closed}` : ''}
+                            {uploadResult.completed ? ` • Completed: ${uploadResult.completed}` : ''}
+                            {uploadResult.overdue_pos ? ` • Overdue (POS): ${uploadResult.overdue_pos}` : ''}
                           </Text>
+                          {uploadResult.queued ? (
+                            <Text style={[styles.uploadResultText, { color: Colors.warning }]} testID="scheme-upload-queued">
+                              Large report — {uploadResult.changed + uploadResult.added} changed rows are still being written in the background (about {uploadResult.eta_seconds || 60} s). Figures below are from the file; refresh the targets / customers screens in a minute.
+                            </Text>
+                          ) : null}
                           {uploadResult.joining_from ? (
                             <Text style={styles.uploadResultText}>Joining dates {uploadResult.joining_from.split('-').reverse().join('/')} → {uploadResult.joining_to?.split('-').reverse().join('/')}</Text>
                           ) : null}
