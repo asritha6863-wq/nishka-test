@@ -61,7 +61,15 @@ export default function RequisitionDetail() {
   const fileRef = useRef(null);
 
   useEffect(() => { if (modal === 'quote' || modal === 'convert') get('/api/procurement/suppliers').then((d) => setSuppliers(d.suppliers)); }, [modal]);
-  useEffect(() => { if (pr?.quotations?.length) get(`/api/procurement/requisitions/${id}/quotations/compare`).then(setCompare).catch(() => {}); else setCompare(null); }, [pr, id]);
+  // pt.378 — compare is keyed on the quotation set (ids + selection) so a quick quote captured while recording the PO shows up without a page reload
+  const quoteSig = (pr?.quotations || []).map((q) => `${q.quote_id}:${q.is_selected ? 1 : 0}:${q.total}`).join('|');
+  useEffect(() => {
+    let live = true;
+    if (!quoteSig) { setCompare(null); return undefined; }
+    get(`/api/procurement/requisitions/${id}/quotations/compare`).then((d) => { if (live) setCompare({ ...d, sig: quoteSig }); }).catch(() => {});
+    return () => { live = false; };
+  }, [quoteSig, id]);
+  const compareReady = compare && compare.sig === quoteSig;
 
   const act = async (path, body = {}, ok) => {
     setBusy(true);
@@ -182,7 +190,7 @@ export default function RequisitionDetail() {
           </Card>
 
           {!isBill && !isIssue && <Card title={`Quotations · ${pr.quotations.length}`} className="rise rise-1" testId="pr-quotations">
-            {!pr.quotations.length ? <Empty title="No quotations recorded" hint={caps.procurement ? 'Record at least two supplier quotes to compare before approving.' : 'Procurement will attach supplier quotations here.'} /> : (
+            {!pr.quotations.length ? <Empty title="No quotations recorded" hint={caps.procurement ? 'Record at least two supplier quotes to compare before approving.' : 'Procurement will attach supplier quotations here.'} /> : !compareReady ? <div className="text-[12.5px] text-ink/50 py-3" data-testid="quote-compare-loading">Loading comparison…</div> : (
               <>
                 <div className="overflow-x-auto">
                   <table className="w-full text-[13px]" data-testid="quote-compare">

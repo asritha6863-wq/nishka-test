@@ -28,6 +28,7 @@ export function SupplierImportModal({ open, onClose, onDone }) {
   };
   const template = async () => {
     const res = await fetch(`${API_BASE}/api/procurement/suppliers/import-template.xlsx`, { headers: { Authorization: `Bearer ${tokenStore.get()}` } });
+    if (!res.ok) { toast('Could not download the template', 'error'); return; }
     const blob = await res.blob();
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'supplier-import-template.xlsx'; a.click(); URL.revokeObjectURL(a.href);
   };
@@ -36,7 +37,7 @@ export function SupplierImportModal({ open, onClose, onDone }) {
     <Modal open={open} onClose={() => { reset(); onClose(); }} width="max-w-3xl" title="Import suppliers from Excel / CSV" testId="supplier-import-modal">
       <Notice tone="info">One row per supplier. Recognised columns: <b>Supplier name</b> (required), TRN, Contact person, Phone, Email, Address, City / Emirate, Website, Payment terms, Lead time (days), Categories, Notes — any order, extra columns are ignored. Rows that match an existing supplier by TRN or name only fill in blanks; nothing is overwritten.</Notice>
       <div className="flex flex-wrap items-center gap-2 mt-3">
-        <input ref={fileRef} type="file" className="hidden" accept=".xlsx,.xlsm,.csv,.txt" onChange={(e) => e.target.files?.[0] && preview(e.target.files[0])} data-testid="supplier-import-file" />
+        <input ref={fileRef} type="file" className="hidden" accept=".xlsx,.xlsm,.csv,.txt" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) preview(f); }} data-testid="supplier-import-file" />
         <button className="btn-primary" disabled={busy} onClick={() => fileRef.current?.click()} data-testid="supplier-import-pick"><Upload size={15} /> {file ? 'Choose another file' : 'Choose file'}</button>
         <button className="btn-ghost" onClick={template} data-testid="supplier-import-template"><Download size={15} /> Download template</button>
         {file && <span className="text-[12.5px] text-ink/65 inline-flex items-center gap-1" data-testid="supplier-import-filename"><FileSpreadsheet size={14} /> {file.name}</span>}

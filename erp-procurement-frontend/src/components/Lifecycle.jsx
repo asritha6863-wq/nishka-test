@@ -38,11 +38,14 @@ function QuickQuote({ pr, form, setForm, vatPct }) {
 }
 
 /* pt.377 — where the Record-PO supplier / total come from: the selected quote, else the only quote, else the lowest of several, else estimates */
-function poPrefill(pr) {
+function poPrefill(pr, vatPct = 0) {
   const quotes = pr.quotations || [];
   const sel = quotes.find((x) => x.is_selected);
   const q = sel || quotes[0];
-  if (!q) return { supplier_name: pr.selected_supplier_name || '', total: pr.est_total || '', source: pr.est_total ? 'estimate' : null };
+  if (!q) {
+    const est = Number(pr.est_total || 0);
+    return { supplier_name: pr.selected_supplier_name || '', total: est ? (est * (1 + (Number(vatPct) || 0) / 100)).toFixed(2) : '', source: est ? 'estimate' : null, vatPct };
+  }
   const source = sel ? 'selected' : quotes.length === 1 ? 'only' : 'lowest';
   return { supplier_name: q.supplier_name, supplier_id: q.supplier_id, quote_id: q.quote_id, total: q.total || pr.est_total || '', source, quote: q, count: quotes.length };
 }
@@ -50,7 +53,7 @@ const PREFILL_HINT = {
   selected: (p) => <>From the selected quotation — <b>{p.quote.supplier_name}</b> · {money(p.quote.total)}</>,
   only: (p) => <>From the only quotation on file (not yet marked Selected) — <b>{p.quote.supplier_name}</b> · {money(p.quote.total)}. Recording the PO marks it as the winning quote.</>,
   lowest: (p) => <>⚠ {p.count} quotations, none selected — pre-filled from the <b>lowest</b> ({p.quote.supplier_name} · {money(p.quote.total)}). Pick another from the list if the PO went elsewhere.</>,
-  estimate: () => <>From the requisition's estimates — no quotation on file.</>,
+  estimate: (p) => <>From the requisition's estimates + {p.vatPct || 0}% VAT — no quotation on file.</>,
 };
 
 /* pt.314 — post-approval lifecycle inside the SAME request:
@@ -105,7 +108,7 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
   const hasStep = STEPS.some((s) => s.action && can[s.action]);
   useEffect(() => { if (action === 'external_po' && !suppliers.length) get('/api/procurement/suppliers').then((d) => setSuppliers(d.suppliers || [])).catch(() => {}); }, [action]);
   const start = (a) => {
-    const p = a === 'external_po' ? poPrefill(pr) : null;
+    const p = a === 'external_po' ? poPrefill(pr, vatPct) : null;
     setPrefill(p);
     const defaults = { external_po: { po_number: '', supplier_name: p.supplier_name, supplier_id: p.supplier_id || '', quote_id: p.quote_id || '', total: p.total, expected_delivery: '', note: '' },
       goods_received: { received_on: todayISO(), note: '' }, invoice_submitted: { invoice_no: '', amount: pr.external_po?.total || pr.po?.total || pr.est_total || '', invoice_date: todayISO(), note: '' },
@@ -123,7 +126,7 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
     const { quote_prices, add_quote, ...fields } = form;
     if (quoteLines.length) fields.new_quote = JSON.stringify({ supplier_id: form.supplier_id || '', supplier_name: form.supplier_name, quote_ref: form.po_number, lines: quoteLines });
     setBusy(true);
-    try { await uploadForm(`/api/procurement/requisitions/${pr.pr_id}/${step.path}`, fields, file); toast(`${step.label} recorded on ${pr.number}${quoteLines.length ? ' · quotation captured' : ''}`, 'success'); await onDone?.(); setAction(null); }
+    try { await uploadForm(`/api/procurement/requisitions/${pr.pr_id}/${step.path}`, fields, file); toast(`${step.label} · ${pr.number}${quoteLines.length ? ' · quotation captured' : ''}`, 'success'); await onDone?.(); setAction(null); }
     catch (e) { toast(e.detail || 'Could not save', 'error'); } finally { setBusy(false); }
   };
   return (

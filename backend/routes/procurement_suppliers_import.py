@@ -108,18 +108,20 @@ async def plan_import(rows: list) -> dict:
     existing = await db.proc_suppliers.find({}, {"_id": 0, "supplier_id": 1, "name": 1, "name_lc": 1, "trn": 1, "contact_person": 1, "phone": 1, "email": 1, "address": 1, "address2": 1, "website": 1, "payment_terms": 1, "lead_time_days": 1, "categories": 1, "notes": 1}).to_list(5000)
     by_name = {(s.get("name_lc") or (s.get("name") or "").lower()): s for s in existing}
     by_trn = {_digits(s.get("trn")): s for s in existing if _digits(s.get("trn"))}
-    plan, seen = [], set()
+    plan, seen, seen_trn = [], set(), set()
     for n, row in enumerate(rows[1:], start=2):
         rec = _record(headers_map, row)
         name = (rec.get("name") or "").strip()
         if not name:
             plan.append({"row": n, "name": "", "action": "skipped", "reason": "no supplier name"})
             continue
-        key = name.lower()
-        if key in seen:
-            plan.append({"row": n, "name": name, "action": "skipped", "reason": "duplicate row in the file"})
+        key, trn = name.lower(), _digits(rec.get("trn"))
+        if key in seen or (trn and trn in seen_trn):
+            plan.append({"row": n, "name": name, "action": "skipped", "reason": "duplicate row in the file" + (" (same TRN)" if trn and trn in seen_trn and key not in seen else "")})
             continue
         seen.add(key)
+        if trn:
+            seen_trn.add(trn)
         hit = by_trn.get(_digits(rec.get("trn"))) if _digits(rec.get("trn")) else None
         hit = hit or by_name.get(key)
         if hit:

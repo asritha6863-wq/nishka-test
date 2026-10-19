@@ -276,6 +276,19 @@ def _ext(name: str) -> str:
     return (name.rsplit(".", 1)[-1].lower() if "." in name else "")
 
 
+async def precheck(file: UploadFile) -> None:
+    """pt.378 — validate type / size / emptiness BEFORE side effects (quick quote + supplier creation), without storing; rewinds the stream."""
+    ext = _ext(file.filename or "")
+    if ext not in ALLOWED_EXT:
+        raise HTTPException(status_code=400, detail=f"'{ext or 'no extension'}' files are not allowed — upload a PDF or a photo (jpg, png, webp, heic)")
+    data = await file.read()
+    await file.seek(0)
+    if len(data) > MAX_FILE_MB * 1024 * 1024:
+        raise HTTPException(status_code=413, detail=f"File is larger than {MAX_FILE_MB} MB")
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+
+
 async def _store(file: UploadFile, actor: dict, pr_id: Optional[str]) -> dict:
     ext = _ext(file.filename or "")
     if ext not in ALLOWED_EXT:

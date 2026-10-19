@@ -338,7 +338,7 @@ export default function Settings() {
                 <div className="font-bold mb-1">{poCopy.dry ? 'Preview' : 'Sent'} · {poCopy.checked} PO(s) without a copy{poCopy.dry ? '' : ` · ${poCopy.nudged} reminded`}</div>
                 {!poCopy.results?.length && <div className="text-ink/55">Every recorded PO has its copy attached (or was recorded today).</div>}
                 <ul className="space-y-1">{(poCopy.results || []).map((r) => (
-                  <li key={r.pr_id} data-testid={`po-copy-result-${r.number}`}><span className="num font-bold">{r.number}</span> · {r.po_number}{r.supplier ? ` · ${r.supplier}` : ''} · recorded by {r.recorded_by || '—'} {Math.round(r.hours / 24)} d ago — {r.skipped ? <span className="text-ink/50">{r.skipped}</span> : r.would_notify ? `would remind ${r.would_notify.map((p) => p.name.split(' ')[0]).join(', ') || 'nobody'}${r.final ? ' (final, HOD copied)' : ''}` : `reminded ${(r.nudged || []).map((p) => p.name.split(' ')[0]).join(', ') || 'nobody'} (#${r.n})`}</li>))}</ul>
+                  <li key={r.pr_id} data-testid={`po-copy-result-${r.number}`}><span className="num font-bold">{r.number}</span> · {r.po_number}{r.supplier ? ` · ${r.supplier}` : ''} · recorded by {r.recorded_by || '—'} {r.hours < 48 ? `${Math.round(r.hours)} h` : `${Math.round(r.hours / 24)} d`} ago — {r.skipped ? <span className="text-ink/50">{r.skipped}</span> : r.would_notify ? `would remind ${r.would_notify.map((p) => p.name.split(' ')[0]).join(', ') || 'nobody'}${r.final ? ' (final, HOD copied)' : ''}` : `reminded ${(r.nudged || []).map((p) => p.name.split(' ')[0]).join(', ') || 'nobody'} (#${r.n}${r.final ? ', final — HOD copied' : ''})`}</li>))}</ul>
               </div>
             )}
           </Card>

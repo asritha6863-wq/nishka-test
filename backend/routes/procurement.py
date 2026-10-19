@@ -1652,6 +1652,9 @@ async def record_external_po(pr_id: str, request: Request):
     supplier_name = str(form.get("supplier_name") or "").strip()
     supplier_id = str(form.get("supplier_id") or "").strip() or None
     quote_id = str(form.get("quote_id") or "").strip() or None
+    file = form.get("file")
+    if hasattr(file, "filename") and file.filename:
+        await catalog.precheck(file)   # fail on a bad PO copy before any supplier / quotation is written
     # pt.378 — quick quote capture: the PO went to a supplier who never quoted → create the quotation here (new supplier allowed), then select it
     raw_nq = str(form.get("new_quote") or "").strip()
     if raw_nq and not pr.get("po_id"):
@@ -1675,8 +1678,8 @@ async def record_external_po(pr_id: str, request: Request):
         q = await _create_quotation(pr, sup, QuotationIn(supplier_id=sup["supplier_id"], quote_ref=str(nq.get("quote_ref") or po_number), payment_terms=str(nq.get("payment_terms") or ""), notes=f"Captured while recording PO {po_number}", lines=lines), actor, settings)
         pr = await _get_pr(pr_id, actor, caps)
         quote_id, supplier_id, supplier_name = q["quote_id"], sup["supplier_id"], sup["name"]
-    # pt.377 — PO recorded against a quotation nobody had marked as the winner yet → mark it selected (audit trail + re-priced lines)
-    if quote_id and not pr.get("selected_quotation_id"):
+    # pt.377 — the PO went to this quotation's supplier → make it the winner (also switches a previously selected quote; re-prices the lines)
+    if quote_id and pr.get("selected_quotation_id") != quote_id:
         q = await db.proc_quotations.find_one({"quote_id": quote_id, "pr_id": pr_id}, {"_id": 0})
         if q and not pr.get("po_id"):
             pr = await _apply_quote_selection(pr, q, actor, f"on recording PO {po_number}")
@@ -1687,7 +1690,6 @@ async def record_external_po(pr_id: str, request: Request):
             supplier_id, supplier_name = sup["supplier_id"], supplier_name or sup["name"]
     total = _r2(form.get("total") or pr.get("est_total"))
     note = str(form.get("note") or "").strip()
-    file = form.get("file")
     ext = {"po_number": po_number, "supplier_name": supplier_name, "supplier_id": supplier_id, "quote_id": quote_id if quote_id and pr.get("selected_quotation_id") == quote_id else None,
            "total": total, "expected_delivery": str(form.get("expected_delivery") or "") or None, "by": _who(actor), "at": _now(), "source": "external"}
     fresh = await _post_step(pr_id, pr, actor, "po_created", "po_created", {"po_number": po_number, "external_po": ext, "po_created_at": _now()}, f"{po_number}" + (f" · {supplier_name}" if supplier_name else "") + (f" · AED {total:,.2f}" if total else "") + (f" — {note}" if note else ""), file if hasattr(file, "filename") else None, "po", settings)
