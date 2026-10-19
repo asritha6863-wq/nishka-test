@@ -27,3 +27,17 @@ crons:
     method: POST
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
+  - name: scheme-weekly-payout
+    description: "Monday 08:00 UAE — generate the scheme incentive payout sheet for the previous Mon–Sun week (new enrolments at policy rate minus staged clawbacks) and tell HR + store managers it is ready to mark paid by 12:00"
+    cron: "0 4 * * 1"
+    endpoint: "{{BASE_URL}}/api/cron/scheme-weekly-payout"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true
+  - name: scheme-customer-nudges
+    description: "Daily 10:00 UAE — WhatsApp the scheme customer a polite reminder the day before an instalment falls due (only when customer_nudge_enabled is on in the scheme policy)"
+    cron: "0 6 * * *"
+    endpoint: "{{BASE_URL}}/api/cron/scheme-customer-nudges"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true

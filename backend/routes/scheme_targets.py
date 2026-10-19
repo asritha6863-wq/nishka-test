@@ -382,19 +382,33 @@ async def build_month(year: int, month: int, caller: Optional[str]) -> dict:
         bt = r["by_type"].setdefault(e.get("scheme_type") or "OTHER", {"count": 0, "amount": 0.0})
         bt["count"] += 1
         bt["amount"] = round(bt["amount"] + amt, 2)
-    # 3-month trailing average → suggestion (rounded to 100)
-    hist_sum: Dict[str, float] = {}
-    hist_months: Dict[str, set] = {}
+    # pt.381 — suggestion = trailing average of the previous 3 months; a partial latest month is projected to a full month
+    hist_by_month: Dict[str, Dict[str, float]] = {}
+    last_join: Dict[str, str] = {}
     for e in hist:
         if not _counted(e):
             continue
         k = normalize_person_name(e.get("employee_name") or e.get("sales_person_raw"))
-        hist_sum[k] = hist_sum.get(k, 0) + float(e.get("first_installment_amount") or 0)
-        hist_months.setdefault(k, set()).add((e.get("invoice_date") or "")[:7])
-    for k, s in hist_sum.items():
-        if k in rows or s > 0:
-            n = max(1, len(hist_months.get(k) or []))
-            rows.setdefault(k, row_for(k, ""))["suggested"] = round(s / n / 100) * 100
+        ym = (e.get("invoice_date") or "")[:7]
+        hist_by_month.setdefault(k, {})[ym] = hist_by_month.setdefault(k, {}).get(ym, 0) + float(e.get("first_installment_amount") or 0)
+        if (e.get("invoice_date") or "") > last_join.get(ym, ""):
+            last_join[ym] = e.get("invoice_date") or ""
+    import calendar
+    for k, months in hist_by_month.items():
+        vals = []
+        for ym, amt in months.items():
+            try:
+                y_, m_ = int(ym[:4]), int(ym[5:7])
+                dim = calendar.monthrange(y_, m_)[1]
+                lj = last_join.get(ym) or ""
+                elapsed = int(lj[8:10]) if lj else dim
+                if ym == max(months) and elapsed < dim - 2:
+                    amt = amt * dim / max(elapsed, 1)
+            except ValueError:
+                pass
+            vals.append(amt)
+        if vals:
+            rows.setdefault(k, row_for(k, ""))["suggested"] = round(sum(vals) / len(vals) / 100) * 100
 
     homes = await _home_branches([r["name"] for r in rows.values()], [r["employee_id"] for r in rows.values()])
     out_rows = []

@@ -104,6 +104,7 @@ function MyIncentiveForecast({my, avgBill}:{my:any;avgBill:number}) {
 
 function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPeers, onTogglePeers, poolPayout, monthClosed, myScheme}:{my:any;month:number;specialDuty?:any;history?:any[];peerHistory?:any[];showPeers?:boolean;onTogglePeers?:()=>void;poolPayout?:any;monthClosed?:boolean;myScheme?:any}) {
   const avgBill = (my.total_sales && my.total_bills) ? (my.total_sales / my.total_bills) : 0;
+  const router = useRouter();  // pt.381 — link to My scheme customers
   const showForecast = my.next_slab && (() => {
     const nr = my.next_slab.gold_per_gm ?? my.next_slab.gold_fills_per_gm ?? 0;
     const cr = my.incentive?.slab_applied?.gold_per_gm ?? my.incentive?.slab_applied?.gold_fills_per_gm ?? 0;
@@ -250,6 +251,10 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
             {myScheme.row.withdrawn_count ? ` · ${myScheme.row.withdrawn_count} withdrawn` : ''}
             {Object.entries(myScheme.row.by_type || {}).map(([t, v]: any) => ` · ${t}: ${v.count}`).join('')}
           </Text>
+          <TouchableOpacity onPress={() => router.push('/scheme/customers' as any)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 }} testID="my-scheme-customers-link">
+            <Ionicons name="people-circle-outline" size={14} color="#9D174D" />
+            <Text style={{ fontSize: 12, fontWeight: '700', color: '#9D174D' }}>My scheme customers · who is due or overdue →</Text>
+          </TouchableOpacity>
           {(myScheme.overdue || []).length > 0 && (
             <View style={personalStyles.schemeOverdue} testID="my-scheme-overdue">
               <Text style={personalStyles.schemeOverdueTitle}>⏰ {myScheme.overdue.length} customer{myScheme.overdue.length === 1 ? '' : 's'} with an overdue instalment — please follow up</Text>

@@ -1,0 +1,157 @@
+/**
+ * pt.381 — Scheme Customers (CRM): every scheme customer with payments made, next due, overdue /
+ * lapsed / withdrawn state and the incentive stage. Salesperson → own customers; store manager /
+ * director → their stores; HR / head office → everyone.
+ */
+import React, { useCallback, useEffect, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, TextInput, Linking, Platform } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import Colors from '../../constants/Colors';
+import { api } from '../../services/api';
+import { BackButton } from '../../components/BackButton';
+import { isoToDisplayDate } from '../../utils/dateFormat';
+
+const STATES: { key: string; label: string; color: string }[] = [
+  { key: '', label: 'All', color: '#374151' },
+  { key: 'overdue', label: 'Overdue', color: '#DC2626' },
+  { key: 'lapsed', label: 'Stopped 3+ mo', color: '#7F1D1D' },
+  { key: 'due_soon', label: 'Due in 7 days', color: '#D97706' },
+  { key: 'pending', label: 'Pending', color: '#6B7280' },
+  { key: 'active', label: 'Active', color: '#16A34A' },
+  { key: 'withdrawn', label: 'Withdrawn', color: '#9CA3AF' },
+  { key: 'completed', label: 'Completed', color: '#2563EB' },
+];
+const fmt = (n: number) => Math.round(n || 0).toLocaleString();
+const stateOf = (k: string) => STATES.find(s => s.key === k) || STATES[0];
+
+export default function SchemeCustomersPage() {
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [data, setData] = useState<any>(null);
+  const [state, setState] = useState('');
+  const [branch, setBranch] = useState('');
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const r = await api.get('/scheme-customers', { params: { state: state || undefined, branch: branch || undefined, q: q || undefined, limit: 300 } });
+      setData(r.data);
+    } catch (e) { console.error('scheme customers', e); }
+    finally { setLoading(false); setRefreshing(false); }
+  }, [state, branch, q]);
+  useEffect(() => { const t = setTimeout(load, q ? 350 : 0); return () => clearTimeout(t); }, [load, q]);
+
+  const rows: any[] = data?.rows || [];
+  const counts = data?.counts || {};
+  const wa = (mobile?: string) => { if (!mobile) return; const n = String(mobile).replace(/\D/g, ''); Linking.openURL(`https://wa.me/${n.startsWith('971') ? n : '971' + n.replace(/^0/, '')}`); };
+
+  return (
+    <SafeAreaView style={styles.container} testID="scheme-customers-page">
+      <View style={styles.header}>
+        <BackButton />
+        <Text style={styles.title}>Scheme Customers</Text>
+        <View style={{ width: 40 }} />
+      </View>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, paddingBottom: 80 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
+        {data && (
+          <View style={styles.summary} testID="sc-summary">
+            <Text style={styles.summaryText}>
+              {data.all} customers{data.scope === 'mine' ? ' (yours)' : data.scope === 'branches' ? ' in your stores' : ''}
+              {counts.overdue ? ` · ${counts.overdue} overdue` : ''}{counts.lapsed ? ` · ${counts.lapsed} stopped 3+ months` : ''}{counts.due_soon ? ` · ${counts.due_soon} due this week` : ''}
+              {data.report?.report_as_of ? ` · report ${isoToDisplayDate(data.report.report_as_of)}` : ''}
+            </Text>
+          </View>
+        )}
+        <View style={styles.searchRow}>
+          <Ionicons name="search" size={15} color="#9CA3AF" />
+          <TextInput style={styles.search} placeholder="Customer, mobile, invoice or seller" placeholderTextColor="#9CA3AF" value={q} onChangeText={setQ} testID="sc-search" />
+          {!!q && <TouchableOpacity onPress={() => setQ('')}><Ionicons name="close-circle" size={16} color="#9CA3AF" /></TouchableOpacity>}
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            {STATES.map(s => {
+              const n = s.key ? counts[s.key] || 0 : data?.all || 0;
+              return (
+                <TouchableOpacity key={s.key || 'all'} onPress={() => setState(s.key)} style={[styles.chip, state === s.key && { backgroundColor: s.color }]} testID={`sc-state-${s.key || 'all'}`}>
+                  <Text style={[styles.chipText, state === s.key && { color: '#FFF' }]}>{s.label} · {n}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </ScrollView>
+        {data?.scope !== 'mine' && (data?.branches || []).length > 1 && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <TouchableOpacity onPress={() => setBranch('')} style={[styles.chip, !branch && styles.chipActive]} testID="sc-branch-all"><Text style={[styles.chipText, !branch && { color: '#FFF' }]}>All stores</Text></TouchableOpacity>
+              {(data?.branches || []).map((b: string) => (
+                <TouchableOpacity key={b} onPress={() => setBranch(b)} style={[styles.chip, branch === b && styles.chipActive]} testID={`sc-branch-${b}`}><Text style={[styles.chipText, branch === b && { color: '#FFF' }]}>{b}</Text></TouchableOpacity>
+              ))}
+            </View>
+          </ScrollView>
+        )}
+        {loading ? <ActivityIndicator size="large" color={Colors.primary} style={{ marginTop: 40 }} /> : rows.length === 0 ? (
+          <Text style={styles.empty}>No scheme customers match.</Text>
+        ) : rows.map(r => {
+          const st = stateOf(r.state);
+          const exp = open === r.invoice_number;
+          return (
+            <TouchableOpacity key={r.invoice_number} onPress={() => setOpen(exp ? null : r.invoice_number)} style={styles.row} testID={`sc-row-${r.invoice_number}`}>
+              <View style={[styles.stateBar, { backgroundColor: st.color }]} />
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={styles.name} numberOfLines={1}>{r.customer}</Text>
+                  <View style={[styles.statePill, { backgroundColor: st.color + '22' }]}><Text style={[styles.statePillText, { color: st.color }]}>{r.state === 'overdue' ? `${r.days_overdue}d overdue` : st.label}</Text></View>
+                </View>
+                <Text style={styles.meta}>{r.scheme_type} · AED {fmt(r.inst_amount)}/mo · paid {r.paid_n}/{r.total_n || '—'} (AED {fmt(r.paid_amount)}) · next {isoToDisplayDate(r.next_payment_date) || '—'}</Text>
+                <Text style={styles.meta2}>{r.seller}{data?.scope !== 'mine' ? ` · ${r.branch}` : ''} · joined {isoToDisplayDate(r.joined)} · {r.invoice_number}</Text>
+                {exp && (
+                  <View style={styles.detailBox}>
+                    <Text style={styles.detail}>Last payment {isoToDisplayDate(r.last_payment_date) || '—'} · balance AED {fmt(r.balance)} · maturity {isoToDisplayDate(r.maturity) || '—'} · redemption {r.redemption_on || '—'}</Text>
+                    <Text style={styles.detail}>
+                      Incentive AED {(r.incentive?.amount || 0).toFixed(2)} · {r.incentive?.paid ? (r.incentive.externally ? 'paid (before system)' : 'paid') : 'not yet paid'}
+                      {r.incentive?.clawback_pct ? ` · ${r.incentive.clawback_pct}% deducted` : ''}
+                      {r.incentive?.stage === 'locked' ? ' · locked (6+ paid)' : r.incentive?.due_pct > (r.incentive?.clawback_pct || 0) ? ` · ${r.incentive.due_pct}% deduction due next Monday` : ''}
+                    </Text>
+                    {!!r.mobile && (
+                      <TouchableOpacity onPress={() => wa(r.mobile)} style={styles.waBtn} testID={`sc-wa-${r.invoice_number}`}>
+                        <Ionicons name="logo-whatsapp" size={14} color="#FFF" /><Text style={styles.waText}>WhatsApp {r.mobile}</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                )}
+              </View>
+            </TouchableOpacity>
+          );
+        })}
+        {data && data.total > rows.length && <Text style={styles.empty}>Showing {rows.length} of {data.total} — narrow the search to see the rest.</Text>}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.background },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, backgroundColor: '#FFF', borderBottomWidth: 1, borderBottomColor: Colors.border },
+  title: { flex: 1, fontSize: 17, fontWeight: '800', color: Colors.textPrimary, textAlign: 'center' },
+  summary: { padding: 10, borderRadius: 10, backgroundColor: '#FDF2F8', borderWidth: 1, borderColor: '#FBCFE8', marginBottom: 8 },
+  summaryText: { fontSize: 12, fontWeight: '600', color: '#831843' },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FFF', borderRadius: 10, paddingHorizontal: 10, paddingVertical: Platform.OS === 'web' ? 6 : 2, borderWidth: 1, borderColor: Colors.border, marginBottom: 8 },
+  search: { flex: 1, fontSize: 13, color: Colors.textPrimary, paddingVertical: 6 },
+  chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, backgroundColor: '#F3F4F6' },
+  chipActive: { backgroundColor: Colors.primary },
+  chipText: { fontSize: 11, fontWeight: '700', color: Colors.textPrimary },
+  empty: { textAlign: 'center', color: '#6B7280', padding: 20, fontSize: 12 },
+  row: { flexDirection: 'row', gap: 10, backgroundColor: '#FFF', padding: 10, borderRadius: 10, marginBottom: 6 },
+  stateBar: { width: 4, borderRadius: 2 },
+  name: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary, flexShrink: 1 },
+  statePill: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
+  statePillText: { fontSize: 9, fontWeight: '800' },
+  meta: { fontSize: 11, color: '#374151', marginTop: 2 },
+  meta2: { fontSize: 10.5, color: '#9CA3AF', marginTop: 1 },
+  detailBox: { marginTop: 6, padding: 8, borderRadius: 8, backgroundColor: '#F9FAFB', gap: 3 },
+  detail: { fontSize: 11, color: '#374151' },
+  waBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: '#25D366', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, marginTop: 4 },
+  waText: { color: '#FFF', fontSize: 11, fontWeight: '800' },
+});

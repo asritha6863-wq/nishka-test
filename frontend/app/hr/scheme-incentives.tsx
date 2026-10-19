@@ -365,6 +365,9 @@ export default function SchemeIncentives() {
       <View style={styles.header}>
         <BackButton />
         <Text style={styles.headerTitle}>Scheme Incentives</Text>
+        <TouchableOpacity onPress={() => router.push('/scheme/payouts' as any)} style={[styles.addPaymentBtn, { marginRight: 6, backgroundColor: '#9D174D' }]} testID="si-payouts-link">
+          <Ionicons name="calendar-outline" size={20} color={Colors.white} />
+        </TouchableOpacity>
         <TouchableOpacity 
           onPress={() => {
             setPaymentData({ employee_id: '', amount: '', notes: '', incentive_type: 'manual' });

@@ -27,7 +27,7 @@ const MONTHS = [
   { label: 'Sep', value: 9 }, { label: 'Oct', value: 10 }, { label: 'Nov', value: 11 }, { label: 'Dec', value: 12 },
 ];
 
-type SortKey = 'sales' | 'gp' | 'pieces' | 'bills';
+type SortKey = 'sales' | 'gp' | 'pieces' | 'bills' | 'schemes';
 
 type Row = {
   rank: number;
@@ -55,6 +55,7 @@ export default function TopSalespeoplePage() {
   const [refreshing, setRefreshing] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
   const [window, setWindow] = useState<{ from: string; to: string } | null>(null);
+  const [scheme, setScheme] = useState<Record<string, any>>({});  // pt.381
   const user = useAuthStore(s => s.user);
   const eid = user?.employee_id;
 
@@ -70,10 +71,20 @@ export default function TopSalespeoplePage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await api.get('/sales-dashboard/top-salespeople', {
-        params: { ...buildDateParams(), sort_by: sortBy, limit, employee_id: eid },
-      });
-      setRows(r.data?.results || []);
+      const [r, sch] = await Promise.all([
+        api.get('/sales-dashboard/top-salespeople', { params: { ...buildDateParams(), sort_by: sortBy === 'schemes' ? 'gp' : sortBy, limit: sortBy === 'schemes' ? 50 : limit, employee_id: eid } }),
+        // pt.381 — scheme AED vs target for the month view (year view: current month)
+        api.get('/scheme-targets/month', { params: { year, month: month > 0 ? month : (now.getMonth() + 1), employee_id: eid } }).catch(() => ({ data: { rows: [] } })),
+      ]);
+      const sm: Record<string, any> = {};
+      (sch.data?.rows || []).forEach((x: any) => { if (x.employee_id) sm[x.employee_id] = x; sm['N:' + (x.name || '').toUpperCase()] = x; });
+      setScheme(sm);
+      let results: Row[] = r.data?.results || [];
+      if (sortBy === 'schemes') {
+        const val = (x: Row) => (sm[x.employee_id] || sm['N:' + (x.name || '').toUpperCase()])?.actual || 0;
+        results = [...results].sort((a, b) => val(b) - val(a)).slice(0, limit).map((x, i) => ({ ...x, rank: i + 1 }));
+      }
+      setRows(results);
       setWindow({ from: r.data?.date_from || '', to: r.data?.date_to || '' });
     } catch (e) {
       console.error('leaderboard load', e);
@@ -86,7 +97,7 @@ export default function TopSalespeoplePage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const sortLabel = (k: SortKey) => ({ sales: 'Sales', gp: 'GP', pieces: 'Pieces', bills: 'Bills' }[k]);
+  const sortLabel = (k: SortKey) => ({ sales: 'Sales', gp: 'GP', pieces: 'Pieces', bills: 'Bills', schemes: 'Schemes' }[k]);
 
   return (
     <SafeAreaView style={styles.container} testID="top-salespeople-page">
@@ -145,7 +156,7 @@ export default function TopSalespeoplePage() {
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Rank by</Text>
           <View style={{ flexDirection: 'row', gap: 6, marginTop: 4 }}>
-            {(['sales', 'gp', 'pieces', 'bills'] as SortKey[]).map(k => (
+            {(['sales', 'gp', 'pieces', 'bills', 'schemes'] as SortKey[]).map(k => (
               <TouchableOpacity
                 key={k} onPress={() => setSortBy(k)}
                 style={[styles.chip, sortBy === k && styles.chipActive]}
@@ -227,6 +238,20 @@ export default function TopSalespeoplePage() {
                       <Text style={styles.metricVal}>{r.total_pieces}</Text>
                       <Text style={styles.metricLabel}>Pieces</Text>
                     </View>
+                    {(() => {
+                      const sr = scheme[r.employee_id] || scheme['N:' + (r.name || '').toUpperCase()];
+                      if (!sr || (!sr.actual && !sr.target)) return null;
+                      const pct = sr.target > 0 ? Math.round((sr.actual / sr.target) * 100) : null;
+                      return (
+                        <View style={styles.metric} testID={`top-scheme-${r.employee_id || r.rank}`}>
+                          <View style={styles.amountRow}>
+                            <DirhamSymbol size={11} color="#BE185D" />
+                            <Text style={[styles.metricVal, { color: '#BE185D' }]}>{Math.round(sr.actual).toLocaleString()}</Text>
+                          </View>
+                          <Text style={styles.metricLabel}>Schemes · {sr.count}{pct !== null ? ` · ${pct}% of target` : ''}</Text>
+                        </View>
+                      );
+                    })()}
                   </View>
                 </View>
               </View>

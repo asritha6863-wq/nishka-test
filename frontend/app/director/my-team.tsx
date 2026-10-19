@@ -82,13 +82,21 @@ export default function MyTeamPage() {
 
   const activePeriod = periodMode === 'this' ? thisP : lastP;
 
+  const [scheme, setScheme] = useState<Record<string, any>>({});  // pt.381
   const load = useCallback(async () => {
     if (!eid || !viewingId) { setLoading(false); return; }
     setLoading(true);
     try {
       const params: any = { employee_id: eid, year: activePeriod.year, month: activePeriod.month };
       if (viewingId !== eid) params.of = viewingId;
-      const r = await api.get('/sales-dashboard/targets/my-team', { params });
+      const [r, sch] = await Promise.all([
+        api.get('/sales-dashboard/targets/my-team', { params }),
+        // pt.381 — scheme AED vs scheme target per member (director-scoped)
+        api.get('/scheme-targets/month', { params: { year: activePeriod.year, month: activePeriod.month, employee_id: eid } }).catch(() => ({ data: { rows: [] } })),
+      ]);
+      const sm: Record<string, any> = {};
+      (sch.data?.rows || []).forEach((x: any) => { if (x.employee_id) sm[x.employee_id] = x; sm['N:' + (x.name || '').toUpperCase()] = x; });
+      setScheme(sm);
       setMembers(r.data?.members || []);
       setDirName(r.data?.director_name || '');
       setPeriod(r.data?.period || null);
@@ -200,6 +208,19 @@ export default function MyTeamPage() {
         {m.has_target && m.achievement_pct != null ? (
           <View style={styles.barTrack}><View style={[styles.barFill, { width: `${Math.min(100, m.achievement_pct)}%`, backgroundColor: a.fg }]} /></View>
         ) : null}
+        {(() => {
+          const sr = scheme[m.employee_id] || scheme['N:' + (m.name || '').toUpperCase()];
+          if (!sr || (!sr.actual && !sr.target)) return null;
+          const pct = sr.target > 0 ? Math.round((sr.actual / sr.target) * 100) : null;
+          const tone = pct === null ? '#9D174D' : pct >= 95 ? '#16A34A' : pct >= 70 ? '#D97706' : '#DC2626';
+          return (
+            <View style={styles.schemeRow} testID={`my-team-scheme-${m.employee_id}`}>
+              <Ionicons name="wallet-outline" size={11} color="#9D174D" />
+              <Text style={styles.schemeText} numberOfLines={1}>Schemes AED {fmtAED(sr.actual)}{sr.target > 0 ? ` / ${fmtAED(sr.target)}` : ''} · {sr.count} joined{sr.pending_count ? ` · ${sr.pending_count} pending` : ''}</Text>
+              <Text style={[styles.schemePct, { color: tone }]}>{pct !== null ? `${pct}%` : 'no target'}</Text>
+            </View>
+          );
+        })()}
 
         <View style={styles.actionRow}>
           <TouchableOpacity style={styles.actionBtn} onPress={() => router.push({ pathname: '/director/performance-review', params: { focus_sp: m.name } })} testID={`my-team-perf-${m.employee_id}`}>
@@ -403,6 +424,9 @@ const styles = StyleSheet.create({
   snapVal: { fontSize: 13, fontWeight: '800', color: Colors.textPrimary, marginTop: 2 },
   barTrack: { height: 5, borderRadius: 3, backgroundColor: '#EEF2F6', marginTop: 8, overflow: 'hidden' },
   barFill: { height: 5, borderRadius: 3 },
+  schemeRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: '#FDF2F8' },
+  schemeText: { flex: 1, fontSize: 10.5, fontWeight: '600', color: '#831843' },
+  schemePct: { fontSize: 11, fontWeight: '800' },
   actionRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
   actionBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, backgroundColor: '#F8FAFC', borderRadius: 8, paddingVertical: 8, borderWidth: 1, borderColor: Colors.border },
   actionText: { fontSize: 12, fontWeight: '700', color: Colors.primary },

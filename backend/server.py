@@ -204,6 +204,9 @@ app.include_router(whatsapp_po_copy.router)
 from routes import scheme_targets  # noqa: E402  — pt.380 scheme targets · POS instalment report importer · overdue reminders
 app.include_router(scheme_targets.router)
 app.include_router(scheme_targets.cron_router)
+from routes import scheme_payouts  # noqa: E402  — pt.381 scheme policy · Monday payout runs · customer CRM · customer nudges
+app.include_router(scheme_payouts.router)
+app.include_router(scheme_payouts.cron_router)
 app.include_router(build_status.router)
 from routes import password_reset  # pt.318 — forgot password (WhatsApp OTP)
 app.include_router(password_reset.router)

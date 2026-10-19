@@ -124,6 +124,20 @@ const PLATFORM_MODULES = [
     color: '#C04365', route: '/director/employee-sales-targets', 
     roles: ['director', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.6
   },
+  {
+    // pt.381 — Monday scheme payout sheets (new enrolments at policy rate − staged clawbacks) + editable policy
+    key: 'scheme-payouts', icon: 'cash-outline', title: 'Scheme Payouts',
+    description: 'Monday incentive sheets · mark paid · policy',
+    color: '#9D174D', route: '/scheme/payouts',
+    roles: ['manager', 'director', 'cluster_director', 'zonal_director', 'hr', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.62
+  },
+  {
+    // pt.381 — scheme customer CRM: payments made, due / overdue / stopped, incentive stage
+    key: 'scheme-customers', icon: 'people-circle-outline', title: 'Scheme Customers',
+    description: 'Who paid, who is overdue, who stopped',
+    color: '#BE185D', route: '/scheme/customers',
+    roles: ['all'], priority: 6.63
+  },
   { 
     key: 'target-audit', icon: 'receipt-outline', title: 'Target Audit Log', 
     description: 'History of Sales/GP target changes',

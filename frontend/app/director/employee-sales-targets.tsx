@@ -1498,6 +1498,32 @@ export default function EmployeeSalesTargets() {
             })}
           </ScrollView>
 
+          {/* pt.381 — one-tap scheme target fill from each seller's trailing average (like GP Smart Suggest). */}
+          {(() => {
+            const schemeSuggestable = filtered.filter(sp => {
+              if (!canEditBranch(sp.branch)) return false;
+              const sr = schemeRows[sp.sales_person.toUpperCase()];
+              if (!sr || !(sr.suggested > 0)) return false;
+              const pending = schemeEdits[sp.sales_person];
+              const current = pending !== undefined ? (parseFloat(pending) || 0) : (sr.target || 0);
+              return current <= 0;
+            });
+            if (schemeSuggestable.length === 0) return null;
+            const fill = () => {
+              const next: Record<string, string> = { ...schemeEdits };
+              schemeSuggestable.forEach(sp => { next[sp.sales_person] = String(Math.round(schemeRows[sp.sales_person.toUpperCase()].suggested)); });
+              setSchemeEdits(next);
+              notify('Scheme targets suggested', `Filled ${schemeSuggestable.length} scheme target${schemeSuggestable.length > 1 ? 's' : ''} from each seller's trailing monthly average (a part-month is projected to a full month).\n\nReview, then tap Save Targets.`);
+            };
+            return (
+              <TouchableOpacity style={styles.schemeSuggestFab} activeOpacity={0.85} onPress={fill} testID="scheme-bulk-suggest-fab" data-testid="scheme-bulk-suggest-fab">
+                <Ionicons name="wallet" size={16} color="#fff" />
+                <Text style={styles.bulkSuggestFabText}>Schemes {schemeSuggestable.length}</Text>
+                <Text style={styles.bulkSuggestFabHint}>Auto-fill from average</Text>
+              </TouchableOpacity>
+            );
+          })()}
+
           {/* Floating FABs — jump-to-next + bulk auto-fill.
               Visible only when at least 1 editable row needs a target. */}
           {(() => {
@@ -2266,6 +2292,11 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 8,
     zIndex: 1000,
+  },
+  schemeSuggestFab: {
+    position: 'absolute', bottom: 198, right: 16, flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: '#9D174D', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 24,
+    shadowColor: '#000', shadowOpacity: 0.25, shadowOffset: { width: 0, height: 4 }, shadowRadius: 8, elevation: 8, zIndex: 1000,
   },
   bulkSuggestFabText: { color: '#fff', fontWeight: '800', fontSize: 13 },
   bulkSuggestFabHint: { color: '#DDD6FE', fontWeight: '600', fontSize: 10 },

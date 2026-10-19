@@ -294,6 +294,8 @@ function RootLayoutInner() {
         <Stack.Screen name="director/employee-sales-targets" />
         <Stack.Screen name="director/target-audit-log" />
         <Stack.Screen name="director/performance-review" />
+        <Stack.Screen name="scheme/payouts" />
+        <Stack.Screen name="scheme/customers" />
         <Stack.Screen name="director/incentive-audit" />
         <Stack.Screen name="admin" />
         <Stack.Screen name="leadership" />
