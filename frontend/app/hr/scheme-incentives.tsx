@@ -280,12 +280,17 @@ export default function SchemeIncentives() {
       formData.append('file', file);
       
       const baseUrl = process.env.EXPO_PUBLIC_BACKEND_URL || '';
+      // pt.380 — accepts the POS "INSTALLMENT REPORT" export as-is (auto-detected) or the legacy template.
       const response = await fetch(`${baseUrl}/api/scheme-incentives/upload?uploaded_by=${user?.employee_id}`, {
         method: 'POST',
         body: formData,
       });
       
       const result = await response.json();
+      if (!response.ok) {
+        setUploadResult({ success: false, error: result?.detail || `Upload failed (${response.status})` });
+        return;
+      }
       setUploadResult(result);
       
       if (result.success) {
@@ -295,6 +300,7 @@ export default function SchemeIncentives() {
       setUploadResult({ success: false, error: 'Upload failed' });
     } finally {
       setUploading(false);
+      if (event?.target) event.target.value = '';
     }
   };
 
@@ -629,7 +635,7 @@ export default function SchemeIncentives() {
                 <Ionicons name="cloud-upload-outline" size={48} color={Colors.primary} />
                 <Text style={styles.uploadTitle}>Upload Scheme Data</Text>
                 <Text style={styles.uploadSubtitle}>
-                  Upload Excel file with scheme enrollment data
+                  Upload the POS "INSTALLMENT REPORT" export as-is (Customer · Scheme Name · Sale Person · Inst. Amt. · Invoice No. · Status · Branch Name). Re-upload any time — existing enrolments are refreshed by Invoice No. The old template still works.
                 </Text>
                 
                 <TouchableOpacity style={styles.templateBtn} onPress={handleDownloadTemplate}>
@@ -677,9 +683,28 @@ export default function SchemeIncentives() {
                         {uploadResult.success ? 'Upload Successful!' : 'Upload Failed'}
                       </Text>
                       {uploadResult.success ? (
-                        <Text style={styles.uploadResultText}>
-                          Added: {uploadResult.records_added} • Updated: {uploadResult.records_updated}
-                        </Text>
+                        <>
+                          <Text style={styles.uploadResultText} testID="scheme-upload-summary">
+                            {uploadResult.rows != null ? `${uploadResult.rows} rows · ` : ''}Added: {uploadResult.records_added ?? uploadResult.added ?? 0} • Updated: {uploadResult.records_updated ?? uploadResult.updated ?? 0}
+                            {uploadResult.pending != null ? ` • Pending: ${uploadResult.pending}` : ''}
+                            {uploadResult.withdrawn != null ? ` • Withdrawn: ${uploadResult.withdrawn}` : ''}
+                          </Text>
+                          {uploadResult.joining_from ? (
+                            <Text style={styles.uploadResultText}>Joining dates {uploadResult.joining_from.split('-').reverse().join('/')} → {uploadResult.joining_to?.split('-').reverse().join('/')}</Text>
+                          ) : null}
+                          {uploadResult.overdue != null ? (
+                            <Text style={[styles.uploadResultText, { color: uploadResult.overdue > 0 ? Colors.error : Colors.success }]} testID="scheme-upload-overdue">
+                              {uploadResult.overdue > 0
+                                ? `${uploadResult.overdue} customer${uploadResult.overdue > 1 ? 's' : ''} with an overdue instalment${uploadResult.overdue_three_months_plus ? ` (${uploadResult.overdue_three_months_plus} unpaid 3+ months)` : ''} — salespeople are nudged daily on WhatsApp.`
+                                : 'No overdue instalments as of this report.'}
+                            </Text>
+                          ) : null}
+                          {(uploadResult.unmatched || []).length > 0 ? (
+                            <Text style={[styles.uploadResultText, { color: Colors.warning }]} testID="scheme-upload-unmatched">
+                              {uploadResult.unmatched.length} seller name{uploadResult.unmatched.length > 1 ? 's' : ''} not linked to an employee ({uploadResult.unmatched.slice(0, 4).map((u: any) => u.name).join(', ')}{uploadResult.unmatched.length > 4 ? '…' : ''}) — link them in Salesperson Linking and re-upload.
+                            </Text>
+                          ) : null}
+                        </>
                       ) : (
                         <Text style={styles.uploadResultText}>{uploadResult.error || 'Unknown error'}</Text>
                       )}

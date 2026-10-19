@@ -13,6 +13,13 @@ crons:
     method: POST
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
+  - name: scheme-overdue-reminders
+    description: "Daily 09:30 UAE — WhatsApp + in-app nudge to each salesperson listing their scheme customers whose instalment is overdue (from the latest POS Installment Report; once per enrolment per 7 days)"
+    cron: "30 5 * * *"
+    endpoint: "{{BASE_URL}}/api/cron/scheme-overdue-reminders"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true
   - name: travel-approver-digest
     description: "Daily 09:00 UAE — one WhatsApp per approver listing every travel line waiting on them (replaces per-trip reminders)"
     cron: "0 5 * * *"

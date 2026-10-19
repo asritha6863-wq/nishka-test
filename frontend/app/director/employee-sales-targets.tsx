@@ -62,6 +62,14 @@ interface BranchSummary {
          gp: { actual: number; target: number; achievement_pct: number } };
 }
 
+// pt.380 — one row of GET /scheme-targets/month
+interface SchemeRow {
+  name: string; employee_id: string; branch: string;
+  target: number; actual: number; count: number; pending_count: number; withdrawn_count: number;
+  by_type: Record<string, { count: number; amount: number }>;
+  pct: number | null; status: string; suggested: number;
+}
+
 const MONTHS_FULL = [
   'January','February','March','April','May','June',
   'July','August','September','October','November','December'
@@ -172,6 +180,10 @@ export default function EmployeeSalesTargets() {
   // pt.279 — people on this roster ONLY because of the HR "Always include in Sales Targets" override
   const [rosterWarnings, setRosterWarnings] = useState<{ sales_person: string; branch: string; employee_id: string; reason: string; designation?: string; department?: string }[]>([]);
   const [lastEdited, setLastEdited] = useState<Record<string, { by_name?: string; by_role?: string; at?: string }>>({});
+  // pt.380 — scheme targets (AED of new monthly instalment value) + actuals from the POS Installment Report, keyed by UPPER name.
+  const [schemeRows, setSchemeRows] = useState<Record<string, SchemeRow>>({});
+  const [schemeMeta, setSchemeMeta] = useState<{ last_upload?: any; totals?: any; basis?: string }>({});
+  const [schemeEdits, setSchemeEdits] = useState<Record<string, string>>({});
   // 2026-06 — canonical branch keys the current user may EDIT (their roster's
   // branches). Editing is branch-based: any branch the director/manager heads,
   // not just their stationed primary branch.
@@ -217,7 +229,7 @@ export default function EmployeeSalesTargets() {
 
   const load = useCallback(async () => {
     try {
-      const [perfRes, targetsRes, sugRes, compRes, unassignedRes, lastEditedRes, coverageRes, unlinkedRes] = await Promise.all([
+      const [perfRes, targetsRes, sugRes, compRes, unassignedRes, lastEditedRes, coverageRes, unlinkedRes, schemeRes] = await Promise.all([
         api.get(`/sales-dashboard/performance?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`),
         api.get(`/sales-dashboard/v2/targets?employee_id=${user?.employee_id || 'superadmin'}&year=${year}&month=${month}`),
         api.get(`/sales-dashboard/targets/suggestions?year=${year}&month=${month}&growth_pct=${growthPct}&employee_id=${user?.employee_id || ''}`),
@@ -226,9 +238,14 @@ export default function EmployeeSalesTargets() {
         api.get(`/sales-dashboard/targets/last-edited?year=${year}&month=${month}`).catch(() => ({ data: { rows: {} } })),
         api.get(`/sales-dashboard/targets/coverage-summary?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`).catch(() => ({ data: {} })),
         api.get(`/sales-dashboard/targets/unlinked-salespeople?employee_id=${user?.employee_id || ''}`).catch(() => ({ data: { count: 0, unlinked: [] } })),
+        api.get(`/scheme-targets/month?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`).catch(() => ({ data: { rows: [] } })),
       ]);
       setSalespeople(perfRes.data?.salespeople || []);
       setRosterWarnings(perfRes.data?.roster_warnings || []);
+      const schemeMap: Record<string, SchemeRow> = {};
+      (schemeRes.data?.rows || []).forEach((r: SchemeRow) => { schemeMap[(r.name || '').toUpperCase()] = r; });
+      setSchemeRows(schemeMap);
+      setSchemeMeta({ last_upload: schemeRes.data?.last_upload, totals: schemeRes.data?.totals, basis: schemeRes.data?.basis });
       const targetMap: Record<string, number> = {};
       const gpTargetMap: Record<string, number> = {};
       (targetsRes.data?.items || [])
@@ -292,6 +309,7 @@ export default function EmployeeSalesTargets() {
   useEffect(() => {
     setEdits({});
     setGpEdits({});
+    setSchemeEdits({});
     // v213.163 — drop the "pending only" snapshot when the period changes.
     setPendingOnly(false);
     setPendingSnapshot(new Set());
@@ -301,15 +319,23 @@ export default function EmployeeSalesTargets() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const handleSave = async () => {
-    // Only GP target is editable now — Sales target input was removed.
-    const dirty: Array<{ name: string; gp: number; branch: string }> = [];
+    // GP target + (pt.380) scheme target are editable — Sales target input was removed.
+    const dirtyMap: Record<string, { name: string; gp?: number; scheme?: number; branch: string }> = {};
     Object.entries(gpEdits).forEach(([name, raw]) => {
       const gp = parseFloat(raw);
       if (!isNaN(gp) && gp >= 0) {
         const sp = salespeople.find(s => s.sales_person === name);
-        dirty.push({ name, gp, branch: sp?.branch || '' });
+        dirtyMap[name] = { name, gp, branch: sp?.branch || '' };
       }
     });
+    Object.entries(schemeEdits).forEach(([name, raw]) => {
+      const sc = raw === '' ? 0 : parseFloat(raw);
+      if (!isNaN(sc) && sc >= 0) {
+        const sp = salespeople.find(s => s.sales_person === name);
+        dirtyMap[name] = { ...(dirtyMap[name] || { name, branch: sp?.branch || '' }), scheme: sc };
+      }
+    });
+    const dirty = Object.values(dirtyMap);
 
     // Strip rows the user isn't allowed to edit (defense in depth — the UI hides
     // these inputs but a stale state could still slip through).
@@ -319,7 +345,7 @@ export default function EmployeeSalesTargets() {
     if (editableDirty.length === 0) {
       notify('Nothing to save', blocked.length > 0
         ? `All ${blocked.length} edited row(s) are in a branch you don't own. Open the app as the director of that store to edit.`
-        : 'Edit at least one GP target before saving.');
+        : 'Edit at least one GP or Scheme target before saving.');
       return;
     }
 
@@ -328,7 +354,8 @@ export default function EmployeeSalesTargets() {
       branch: x.branch,
       month, year,
       target_amount: existingTargets[x.name] || 0,  // keep existing sales (no UI to edit it)
-      gp_target_amount: x.gp,
+      ...(x.gp !== undefined ? { gp_target_amount: x.gp } : {}),
+      ...(x.scheme !== undefined ? { scheme_target_amount: x.scheme } : {}),
     }));
 
     setSaving(true);
@@ -340,8 +367,11 @@ export default function EmployeeSalesTargets() {
       );
       const auditCount = res.data?.audit_entries || 0;
       const serverSkipped = res.data?.skipped_count || 0;
+      const nGp = editableDirty.filter(d => d.gp !== undefined).length;
+      const nSc = editableDirty.filter(d => d.scheme !== undefined).length;
+      const what = [nGp ? `${nGp} GP target${nGp > 1 ? 's' : ''}` : '', nSc ? `${nSc} scheme target${nSc > 1 ? 's' : ''}` : ''].filter(Boolean).join(' + ');
       const successMsg =
-        `${payload.length} GP target${payload.length > 1 ? 's' : ''} updated for ${MONTHS_FULL[month-1]} ${year}.\n${auditCount} change(s) logged.` +
+        `${what} updated for ${MONTHS_FULL[month-1]} ${year}.\n${auditCount} change(s) logged.` +
         (blocked.length > 0
           ? `\n\n${blocked.length} row(s) skipped client-side (other branch).`
           : '') +
@@ -353,6 +383,11 @@ export default function EmployeeSalesTargets() {
       // values flow back from existingGpTargets on reload — gives the user
       // clear confirmation the save persisted (load() keeps other staged edits).
       setGpEdits(prev => {
+        const next = { ...prev };
+        editableDirty.forEach(d => { delete next[d.name]; });
+        return next;
+      });
+      setSchemeEdits(prev => {
         const next = { ...prev };
         editableDirty.forEach(d => { delete next[d.name]; });
         return next;
@@ -1171,6 +1206,17 @@ export default function EmployeeSalesTargets() {
               <Text style={[styles.thMetric]}>GP</Text>
               <Text style={[styles.thMetric, { textAlign: 'right' }]}>GP Target</Text>
             </View>
+            {schemeMeta.last_upload ? (
+              <View style={styles.schemeMetaRow} testID="est-scheme-meta" data-testid="est-scheme-meta">
+                <Ionicons name="wallet-outline" size={11} color="#9D174D" />
+                <Text style={styles.schemeMetaText} numberOfLines={2}>
+                  Schemes: AED {fmt(schemeMeta.totals?.actual || 0)} · {schemeMeta.totals?.count || 0} joined
+                  {schemeMeta.totals?.pending_count ? ` · ${schemeMeta.totals.pending_count} pending` : ''}
+                  {schemeMeta.totals?.withdrawn_count ? ` · ${schemeMeta.totals.withdrawn_count} withdrawn` : ''}
+                  {' '}· report {schemeMeta.last_upload.report_as_of ? formatDateDDMMYYYY(schemeMeta.last_upload.report_as_of) : ''}
+                </Text>
+              </View>
+            ) : null}
 
             {filtered.length === 0 && (
               <View style={styles.emptyBox}>
@@ -1309,8 +1355,69 @@ export default function EmployeeSalesTargets() {
                         )}
                       </View>
                     </View>
+                    {/* pt.380 — Scheme line: actual instalment value joined this month vs the scheme target (AED). */}
+                    {(() => {
+                      const sr = schemeRows[sp.sales_person.toUpperCase()];
+                      const existingSc = sr?.target ?? 0;
+                      const editScVal = schemeEdits[sp.sales_person];
+                      const scTarget = editScVal !== undefined ? (parseFloat(editScVal) || 0) : existingSc;
+                      const scActual = sr?.actual ?? 0;
+                      const scPct = scTarget > 0 ? Math.round((scActual / scTarget) * 100) : 0;
+                      const scTone = scPct >= 95 ? '#16A34A' : scPct >= 70 ? '#F59E0B' : '#DC2626';
+                      const isScDirty = editScVal !== undefined && editScVal !== String(existingSc > 0 ? Math.round(existingSc) : '');
+                      if (!editable && !sr && existingSc <= 0) return null;
+                      return (
+                        <View style={[styles.schemeRow, isScDirty && styles.schemeRowDirty]} testID={`est-scheme-row-${sp.sales_person}`} data-testid={`est-scheme-row-${sp.sales_person}`}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.schemeLabel}>SCHEMES</Text>
+                            <Text style={styles.schemeActual} testID={`est-scheme-actual-${sp.sales_person}`} data-testid={`est-scheme-actual-${sp.sales_person}`}>
+                              AED {fmt(scActual)}
+                              <Text style={styles.schemeSub}> · {sr?.count ?? 0} joined{sr?.pending_count ? ` · ${sr.pending_count} pending` : ''}{sr?.withdrawn_count ? ` · ${sr.withdrawn_count} withdrawn` : ''}</Text>
+                            </Text>
+                            {scTarget > 0 && (
+                              <View style={styles.schemeProgRow}>
+                                <View style={styles.progBarBg}>
+                                  <View style={[styles.progBarFill, { width: `${Math.min(scPct, 100)}%`, backgroundColor: scTone }]} />
+                                </View>
+                                <Text style={[styles.progBarPct, { color: scTone }]} testID={`est-scheme-pct-${sp.sales_person}`} data-testid={`est-scheme-pct-${sp.sales_person}`}>{scPct}%</Text>
+                              </View>
+                            )}
+                          </View>
+                          <View style={styles.gpInputCol}>
+                            {editable ? (
+                              <TextInput
+                                style={[styles.targetInputSm, styles.schemeInputBg, isScDirty && styles.targetInputDirty]}
+                                keyboardType="numeric"
+                                inputMode="numeric"
+                                placeholder="Scheme Tgt"
+                                placeholderTextColor={Colors.textDisabled}
+                                value={editScVal !== undefined ? editScVal : (existingSc > 0 ? String(Math.round(existingSc)) : '')}
+                                onChangeText={(v) => {
+                                  const clean = String(v).replace(/[^0-9]/g, '');
+                                  setSchemeEdits(prev => ({ ...prev, [sp.sales_person]: clean }));
+                                }}
+                                testID={`est-scheme-input-${sp.sales_person}`} data-testid={`est-scheme-input-${sp.sales_person}`}
+                              />
+                            ) : (
+                              <View style={styles.targetReadOnly} testID={`est-scheme-readonly-${sp.sales_person}`} data-testid={`est-scheme-readonly-${sp.sales_person}`}>
+                                <Text style={styles.targetReadOnlyText}>{existingSc > 0 ? fmt(Math.round(existingSc)) : '—'}</Text>
+                              </View>
+                            )}
+                            {editable && (sr?.suggested || 0) > 0 && existingSc <= 0 && editScVal === undefined && (
+                              <TouchableOpacity
+                                onPress={() => setSchemeEdits(prev => ({ ...prev, [sp.sales_person]: String(Math.round(sr!.suggested)) }))}
+                                style={styles.suggestBtn}
+                                testID={`est-scheme-suggest-${sp.sales_person}`} data-testid={`est-scheme-suggest-${sp.sales_person}`}
+                              >
+                                <Ionicons name="sparkles" size={10} color="#9D174D" />
+                                <Text style={[styles.suggestBtnText, { color: '#9D174D' }]}>{fmt(Math.round(sr!.suggested))}</Text>
+                              </TouchableOpacity>
+                            )}
+                          </View>
+                        </View>
+                      );
+                    })()}
                   </View>
-                  {/* Trend sparkline + current achievement */}
                   {(sug?.history && sug.history.length > 0) || gpTarget > 0 ? (
                     <View style={styles.trendRow}>
                       {sug?.history && sug.history.length > 0 && (
@@ -1540,13 +1647,14 @@ export default function EmployeeSalesTargets() {
           {/* Sticky save bar */}
           <View style={styles.saveBar}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.saveBarLabel}>{Object.keys(gpEdits).length} edited</Text>
+              <Text style={styles.saveBarLabel}>{new Set([...Object.keys(gpEdits), ...Object.keys(schemeEdits)]).size} edited</Text>
               <Text style={styles.saveBarSub}>{MONTHS_FULL[month-1]} {year}</Text>
             </View>
             <TouchableOpacity
-              style={[styles.saveBtn, (saving || Object.keys(gpEdits).length === 0) && styles.saveBtnDisabled]}
+              style={[styles.saveBtn, (saving || (Object.keys(gpEdits).length + Object.keys(schemeEdits).length) === 0) && styles.saveBtnDisabled]}
               onPress={handleSave}
-              disabled={saving || Object.keys(gpEdits).length === 0}
+              disabled={saving || (Object.keys(gpEdits).length + Object.keys(schemeEdits).length) === 0}
+              testID="est-save-btn"
               data-testid="est-save-btn"
             >
               {saving ? (
@@ -1585,7 +1693,7 @@ export default function EmployeeSalesTargets() {
                     <View key={i} style={styles.auditEntry}>
                       <View style={styles.auditHead}>
                         <Text style={styles.auditField}>
-                          {e.field === 'gp_target_amount' ? 'GP Target' : 'Sales Target'} · {MONTHS[e.month-1]} {e.year}
+                          {e.field === 'gp_target_amount' ? 'GP Target' : e.field === 'scheme_target_amount' ? 'Scheme Target' : 'Sales Target'} · {MONTHS[e.month-1]} {e.year}
                         </Text>
                         <Text style={styles.auditDate}>
                           {formatDateDDMMYYYY(e.changed_at)}
@@ -2175,6 +2283,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
   },
   gpInputBg: { backgroundColor: '#F0FDF4' },
+  schemeInputBg: { backgroundColor: '#FDF2F8' },
+  schemeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#F3E8EE' },
+  schemeRowDirty: { backgroundColor: '#FFF7FB', borderRadius: 8 },
+  schemeLabel: { fontSize: 9, fontWeight: '800', color: '#9D174D', letterSpacing: 0.6 },
+  schemeActual: { fontSize: 13, fontWeight: '800', color: '#831843', marginTop: 1 },
+  schemeSub: { fontSize: 11, fontWeight: '600', color: '#9F7A8C' },
+  schemeProgRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4, paddingRight: 8 },
+  schemeMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: '#FDF2F8', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#F3E8EE' },
+  schemeMetaText: { flex: 1, fontSize: 11, fontWeight: '600', color: '#9D174D' },
 
   modalBackdrop: {
     position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,

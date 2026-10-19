@@ -283,6 +283,8 @@ async def set_employee_targets_bulk(
         year = item["year"]
         new_sales = float(item.get("target_amount") or 0)
         new_gp = float(item.get("gp_target_amount") or 0) if item.get("gp_target_amount") is not None else None
+        # pt.380 — scheme target (AED of new monthly instalment value); optional, same row as GP
+        new_scheme = float(item.get("scheme_target_amount") or 0) if item.get("scheme_target_amount") is not None else None
 
         # v213.152 — resolve to a stable employee_id (do NOT rename the row:
         # dashboards still join target<->sales by name, and the sales-invoice
@@ -303,15 +305,16 @@ async def set_employee_targets_bulk(
         if resolved_id:
             existing = await db[EMP_TARGETS_COL].find_one(
                 {"employee_id": resolved_id, "month": month, "year": year},
-                {"_id": 0, "target_amount": 1, "gp_target_amount": 1}, sort=[("updated_at", -1)]
+                {"_id": 0, "target_amount": 1, "gp_target_amount": 1, "scheme_target_amount": 1}, sort=[("updated_at", -1)]
             )
         if not existing:
             existing = await db[EMP_TARGETS_COL].find_one(
                 {"employee_name": emp_name, "branch": branch, "month": month, "year": year},
-                {"_id": 0, "target_amount": 1, "gp_target_amount": 1}
+                {"_id": 0, "target_amount": 1, "gp_target_amount": 1, "scheme_target_amount": 1}
             ) or {}
         old_sales = float(existing.get("target_amount") or 0)
         old_gp = float(existing.get("gp_target_amount") or 0)
+        old_scheme = float(existing.get("scheme_target_amount") or 0)
 
         set_doc: Dict = {
             "employee_name": emp_name,
@@ -324,6 +327,8 @@ async def set_employee_targets_bulk(
         }
         if new_gp is not None:
             set_doc["gp_target_amount"] = new_gp
+        if new_scheme is not None:
+            set_doc["scheme_target_amount"] = new_scheme
         if resolved_id:
             set_doc["employee_id"] = resolved_id
 
@@ -369,6 +374,13 @@ async def set_employee_targets_bulk(
             audit_inserts.append({
                 "employee_name": emp_name, "branch": branch, "month": month, "year": year,
                 "field": "gp_target_amount", "old_value": old_gp, "new_value": new_gp,
+                "changed_by": assigned_by, "changed_by_name": actor_name, "changed_by_role": actor_role,
+                "changed_at": now_iso,
+            })
+        if new_scheme is not None and abs(old_scheme - new_scheme) > 0.01:
+            audit_inserts.append({
+                "employee_name": emp_name, "branch": branch, "month": month, "year": year,
+                "field": "scheme_target_amount", "old_value": old_scheme, "new_value": new_scheme,
                 "changed_by": assigned_by, "changed_by_name": actor_name, "changed_by_role": actor_role,
                 "changed_at": now_iso,
             })
@@ -1495,7 +1507,7 @@ async def copy_previous_month_targets(
     dest_rows = await db[EMP_TARGETS_COL].find({"year": year, "month": month}, {"_id": 0}).to_list(None)
     dest_have = set()
     for d in dest_rows:
-        if float(d.get("gp_target_amount") or 0) > 0 or float(d.get("target_amount") or 0) > 0:
+        if float(d.get("gp_target_amount") or 0) > 0 or float(d.get("target_amount") or 0) > 0 or float(d.get("scheme_target_amount") or 0) > 0:
             dest_have.add((d.get("employee_name") or "").upper())
 
     factor = 1.0 + (growth_pct / 100.0)
@@ -1504,7 +1516,8 @@ async def copy_previous_month_targets(
     for r in prev_rows:
         gp = float(r.get("gp_target_amount") or 0)
         st = float(r.get("target_amount") or 0)
-        if gp <= 0 and st <= 0:
+        sc = float(r.get("scheme_target_amount") or 0)
+        if gp <= 0 and st <= 0 and sc <= 0:
             continue
         br = r.get("branch") or ""
         if allowed_norm is not None and normalize_branch(br) not in allowed_norm:
@@ -1518,6 +1531,7 @@ async def copy_previous_month_targets(
         data.append({
             "employee_name": name, "branch": br, "year": year, "month": month,
             "target_amount": round(st * factor), "gp_target_amount": round(gp * factor),
+            "scheme_target_amount": round(sc * factor),
         })
 
     if not data:

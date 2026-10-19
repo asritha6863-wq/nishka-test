@@ -102,7 +102,7 @@ function MyIncentiveForecast({my, avgBill}:{my:any;avgBill:number}) {
   );
 }
 
-function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPeers, onTogglePeers, poolPayout, monthClosed}:{my:any;month:number;specialDuty?:any;history?:any[];peerHistory?:any[];showPeers?:boolean;onTogglePeers?:()=>void;poolPayout?:any;monthClosed?:boolean}) {
+function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPeers, onTogglePeers, poolPayout, monthClosed, myScheme}:{my:any;month:number;specialDuty?:any;history?:any[];peerHistory?:any[];showPeers?:boolean;onTogglePeers?:()=>void;poolPayout?:any;monthClosed?:boolean;myScheme?:any}) {
   const avgBill = (my.total_sales && my.total_bills) ? (my.total_sales / my.total_bills) : 0;
   const showForecast = my.next_slab && (() => {
     const nr = my.next_slab.gold_per_gm ?? my.next_slab.gold_fills_per_gm ?? 0;
@@ -228,6 +228,38 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
           <Text style={personalStyles.targetEmptyText}>
             No target set for {MONTH_NAMES[my.target_month || month]} yet. Ask your director to set your GP target.
           </Text>
+        </View>
+      )}
+
+      {/* pt.380 — Schemes: new monthly instalment value I enrolled this month vs my scheme target */}
+      {myScheme?.row && ((myScheme.row.actual || 0) > 0 || (myScheme.row.target || 0) > 0) && (
+        <View style={personalStyles.targetBlock} testID="my-scheme-block" data-testid="my-scheme-block">
+          <Text style={personalStyles.targetBlockTitle}>{MONTH_NAMES[month]} Schemes</Text>
+          {(myScheme.row.target || 0) > 0 ? (
+            <MyTargetProgressRow label="Schemes" actual={myScheme.row.actual||0} target={myScheme.row.target||0} pct={myScheme.row.pct||0} />
+          ) : (
+            <View style={{flexDirection:'row', alignItems:'center'}}>
+              <DirhamSymbol size={13} color={'#9D174D'} />
+              <Text style={[personalStyles.miniVal,{color:'#9D174D', marginLeft:3}]}> {formatNum(myScheme.row.actual||0)}</Text>
+              <Text style={[personalStyles.miniSub, {marginLeft:6}]}>scheme value enrolled · no scheme target yet</Text>
+            </View>
+          )}
+          <Text style={personalStyles.targetEmptyText} testID="my-scheme-sub">
+            {myScheme.row.count} scheme{myScheme.row.count === 1 ? '' : 's'} joined
+            {myScheme.row.pending_count ? ` · ${myScheme.row.pending_count} pending` : ''}
+            {myScheme.row.withdrawn_count ? ` · ${myScheme.row.withdrawn_count} withdrawn` : ''}
+            {Object.entries(myScheme.row.by_type || {}).map(([t, v]: any) => ` · ${t}: ${v.count}`).join('')}
+          </Text>
+          {(myScheme.overdue || []).length > 0 && (
+            <View style={personalStyles.schemeOverdue} testID="my-scheme-overdue">
+              <Text style={personalStyles.schemeOverdueTitle}>⏰ {myScheme.overdue.length} customer{myScheme.overdue.length === 1 ? '' : 's'} with an overdue instalment — please follow up</Text>
+              {myScheme.overdue.slice(0, 5).map((o: any) => (
+                <Text key={o.invoice_number} style={personalStyles.schemeOverdueRow}>
+                  {o.customer_name} · AED {formatNum(o.first_installment_amount || 0)} · due {o.next_payment_date ? o.next_payment_date.split('-').reverse().join('/') : '—'} · {o.months_missed} mo
+                </Text>
+              ))}
+            </View>
+          )}
         </View>
       )}
 
@@ -846,6 +878,9 @@ const personalStyles = StyleSheet.create({
   miniSubTag: { fontWeight: '800', fontSize: 8, letterSpacing: 0.3 },
   targetBlock: { marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: Colors.border, gap: 8 },
   targetBlockTitle: { fontSize: 10, fontWeight: '800', color: Colors.textSecondary, letterSpacing: 1, textTransform: 'uppercase' },
+  schemeOverdue: { marginTop: 6, padding: 8, borderRadius: 8, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', gap: 2 },
+  schemeOverdueTitle: { fontSize: 11, fontWeight: '800', color: '#B91C1C' },
+  schemeOverdueRow: { fontSize: 11, color: '#7F1D1D' },
   targetEmpty: { marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: Colors.border },
   targetEmptyText: { fontSize: 11, color: Colors.textSecondary, fontStyle: 'italic' },
   incentiveBlock: {
@@ -1064,6 +1099,7 @@ export default function IncentivesTab() {
   const today = React.useMemo(() => new Date(), []);
   const MAX_MONTHS_BACK = 3;
   const [monthOffset, setMonthOffset] = useState(0);  // 0 = current, -1 = last month, ...
+  const [myScheme, setMyScheme] = useState<any>(null);  // pt.380
   const viewDate = React.useMemo(() => {
     const d = new Date(today.getFullYear(), today.getMonth() + monthOffset, 1);
     return d;
@@ -1082,15 +1118,18 @@ export default function IncentivesTab() {
     // so navigating months stays fast (heavy month-independent trends live in
     // loadStatic below and DON'T refetch per month).
     try {
-      const [dashboardRes, billsRes, specialDutyRes, poolPayoutRes, leaderboardRes] = await Promise.all([
+      const [dashboardRes, billsRes, specialDutyRes, poolPayoutRes, leaderboardRes, mySchemeRes] = await Promise.all([
         api.get(`/sales-dashboard/v2/dashboard?employee_id=${user.employee_id}&period=month&year=${year}&month=${month}`).catch(() => ({ data: null })),
         api.get(`/sales-dashboard/my-bills/${user.employee_id}?year=${year}&month=${month}&limit=30`).catch(() => ({ data: null })),
         api.get(`/special-duty/monthly-total/${user.employee_id}?year=${year}&month=${month}`).catch(() => ({ data: null })),
         api.get(`/incentive-pool/my-pool-payout/${user.employee_id}?year=${year}&month=${month}&requester_id=${user.employee_id}`).catch(() => ({ data: null })),
         api.get(`/incentive-pool/leaderboard/${user.employee_id}?year=${year}&month=${month}&requester_id=${user.employee_id}`).catch(() => ({ data: null })),
+        // pt.380 — my scheme enrolments (new monthly instalment value) vs my scheme target + overdue customers
+        api.get(`/scheme-targets/my?employee_id=${user.employee_id}&year=${year}&month=${month}`).catch(() => ({ data: null })),
       ]);
       if (seq !== loadSeq.current) return;
       setMyPerf(dashboardRes.data?.my_data || null);
+      setMyScheme(mySchemeRes.data || null);
       setMyBills(billsRes.data || null);
       setSpecialDuty(specialDutyRes.data || null);
       setPoolPayout(poolPayoutRes.data || null);
@@ -1231,6 +1270,7 @@ export default function IncentivesTab() {
             tab so regular employees only ever see their OWN numbers. */}
         {myPerf && (
           <MyPerformanceCard
+            myScheme={myScheme}
             my={myPerf}
             month={month}
             specialDuty={specialDuty}

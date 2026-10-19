@@ -54,6 +54,8 @@ export default function SalesTab() {
   const [targets, setTargets] = useState<any>(null);
   const [trendData, setTrendData] = useState<any>(null);
   const [promoExp, setPromoExp] = useState<any>(null);
+  // pt.380 — my scheme enrolments vs scheme target (from /scheme-targets/my)
+  const [myScheme, setMyScheme] = useState<any>(null);
   const [showPromoModal, setShowPromoModal] = useState(false);
   // v213.60 — Data-coverage banner state. Loaded once on mount; user can dismiss per session.
   const [coverageWarning, setCoverageWarning] = useState<any>(null);
@@ -528,6 +530,13 @@ export default function SalesTab() {
         const pRes = await api.get(pUrl);
         setPromoExp(pRes.data);
       } catch { setPromoExp(null); }
+      // pt.380 — my scheme enrolments vs scheme target (month view only)
+      try {
+        if (period === 'month' && user?.employee_id) {
+          const sRes = await api.get(`/scheme-targets/my?employee_id=${user.employee_id}&year=${year}&month=${month}`);
+          setMyScheme(sRes.data);
+        } else setMyScheme(null);
+      } catch { setMyScheme(null); }
     } catch (e: any) {
       setError(e?.message || 'Failed to load data');
     } finally {
@@ -967,6 +976,30 @@ export default function SalesTab() {
                 <View style={s.targetEmpty} testID="my-target-empty">
                   <Text style={s.targetEmptyText}>
                     No target set for {MONTH_NAMES[data.my_data.target_month || month]} yet. Ask your director to set your GP target.
+                  </Text>
+                </View>
+              )}
+
+              {/* pt.380 — Schemes: new monthly instalment value I enrolled vs my scheme target */}
+              {myScheme?.row && ((myScheme.row.actual || 0) > 0 || (myScheme.row.target || 0) > 0) && (
+                <View style={s.targetBlock} testID="my-scheme-block">
+                  <Text style={s.targetBlockTitle}>{MONTH_NAMES[month]} Schemes</Text>
+                  {(myScheme.row.target || 0) > 0 ? (
+                    <TargetProgressRow
+                      label="Schemes"
+                      actual={myScheme.row.actual || 0}
+                      target={myScheme.row.target || 0}
+                      pct={myScheme.row.pct || 0}
+                    />
+                  ) : (
+                    <MiniMetric label="Scheme value" value={`AED ${formatNum(myScheme.row.actual || 0)}`} color="#9D174D"/>
+                  )}
+                  <Text style={s.targetEmptyText} testID="my-scheme-sub">
+                    {myScheme.row.count} scheme{myScheme.row.count === 1 ? '' : 's'} joined
+                    {myScheme.row.pending_count ? ` · ${myScheme.row.pending_count} pending` : ''}
+                    {myScheme.row.withdrawn_count ? ` · ${myScheme.row.withdrawn_count} withdrawn` : ''}
+                    {Object.entries(myScheme.row.by_type || {}).map(([t, v]: any) => ` · ${t}: ${v.count}`).join('')}
+                    {(myScheme.overdue || []).length > 0 ? ` · ${myScheme.overdue.length} customer${myScheme.overdue.length === 1 ? '' : 's'} overdue` : ''}
                   </Text>
                 </View>
               )}

@@ -183,6 +183,9 @@ export default function PerformanceReview() {
   const [storeCards, setStoreCards] = useState<Record<string, { gp: number; sales: number; bills: number }>>({});
   const [whyKey, setWhyKey] = useState<string | null>(null);
   const [promoByBranch, setPromoByBranch] = useState<{ branch: string; promo: number; count: number }[]>([]);
+  // pt.380 — scheme actual / target per salesperson (UPPER name key) from /scheme-targets/month
+  const [schemeRows, setSchemeRows] = useState<Record<string, any>>({});
+  const [schemeTotals, setSchemeTotals] = useState<any>(null);
   const [returnsModal, setReturnsModal] = useState<{ sp: string; branch: string } | null>(null);
   const [returnsData, setReturnsData] = useState<any>(null);
   const [returnsLoading, setReturnsLoading] = useState(false);
@@ -272,12 +275,19 @@ export default function PerformanceReview() {
   const load = useCallback(async () => {
     try {
       const eid = user?.employee_id || '';
-      const res = await api.get(`/sales-dashboard/targets/performance-review?year=${year}&month=${month}&employee_id=${eid}`);
+      const [res, schemeRes] = await Promise.all([
+        api.get(`/sales-dashboard/targets/performance-review?year=${year}&month=${month}&employee_id=${eid}`),
+        api.get(`/scheme-targets/month?year=${year}&month=${month}&employee_id=${eid}`).catch(() => ({ data: { rows: [] } })),
+      ]);
       setRows(res.data?.rows || []);
       setSummary(res.data?.summary || null);
       setStoreCards(res.data?.store_cards || {});
       setUnmatchedTargets(res.data?.unmatched_targets || []);
       setPromoByBranch(res.data?.promo_by_branch || []);
+      const sm: Record<string, any> = {};
+      (schemeRes.data?.rows || []).forEach((r: any) => { sm[(r.name || '').toUpperCase()] = r; });
+      setSchemeRows(sm);
+      setSchemeTotals(schemeRes.data?.totals || null);
     } catch (e) {
       console.log('performance-review error', e);
     } finally {
@@ -511,6 +521,31 @@ export default function PerformanceReview() {
               </View>
             </View>
           )}
+
+          {/* pt.380 — Scheme totals (AED of new monthly instalment value vs scheme targets) for the visible rows */}
+          {schemeTotals && (() => {
+            const vis = filtered.map(r => schemeRows[(r.salesperson || '').toUpperCase()]).filter(Boolean);
+            const act = vis.reduce((s, x) => s + (x.actual || 0), 0);
+            const tgt = vis.reduce((s, x) => s + (x.target || 0), 0);
+            const actWithTgt = vis.reduce((s, x) => s + ((x.target || 0) > 0 ? (x.actual || 0) : 0), 0);
+            const cnt = vis.reduce((s, x) => s + (x.count || 0), 0);
+            const pend = vis.reduce((s, x) => s + (x.pending_count || 0), 0);
+            const pct = tgt > 0 ? Math.round((actWithTgt / tgt) * 1000) / 10 : null;
+            if (!act && !tgt) return null;
+            return (
+              <View style={styles.schemeBar} testID="pr-scheme-totals" data-testid="pr-scheme-totals">
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.schemeBarLabel}>SCHEMES vs SCHEME TARGET{isFiltered ? ' (filtered)' : ''}</Text>
+                  <Text style={styles.schemeBarVal}>AED {fmt(act)}{tgt > 0 ? ` / ${fmt(tgt)}` : ''} <Text style={styles.schemeBarSub}>· {cnt} joined{pend ? ` · ${pend} pending` : ''}</Text></Text>
+                </View>
+                {pct !== null && (
+                  <View style={[styles.achievementChip, { backgroundColor: pct >= 95 ? '#DCFCE7' : pct >= 70 ? '#FEF3C7' : '#FEE2E2' }]}>
+                    <Text style={[styles.achievementChipText, { color: pct >= 95 ? '#16A34A' : pct >= 70 ? '#92400E' : '#DC2626' }]}>{pct}%</Text>
+                  </View>
+                )}
+              </View>
+            );
+          })()}
 
           {/* Incentive totals — directors see only Take-home (75%); global
               roles (HR/COO/MD/Chairman/SuperAdmin) also see the 20/5 pools. */}
@@ -793,6 +828,21 @@ export default function PerformanceReview() {
                         <View style={[styles.progFill, { width: `${Math.min(ach, 100)}%`, backgroundColor: tone }]} />
                       </View>
                     )}
+                    {(() => {
+                      const sr = schemeRows[(r.salesperson || '').toUpperCase()];
+                      if (!sr || (!sr.actual && !sr.target)) return null;
+                      const sp = sr.target > 0 ? Math.round((sr.actual / sr.target) * 100) : null;
+                      const stone = sp === null ? '#9D174D' : sp >= 95 ? '#16A34A' : sp >= 70 ? '#B45309' : '#DC2626';
+                      return (
+                        <View style={styles.schemePill} testID={`pr-scheme-${r.salesperson}-${r.branch}`} data-testid={`pr-scheme-${r.salesperson}-${r.branch}`}>
+                          <Ionicons name="wallet-outline" size={10} color="#9D174D" />
+                          <Text style={styles.schemePillText} numberOfLines={1}>
+                            Schemes AED {fmt(sr.actual)}{sr.target > 0 ? ` / ${fmt(sr.target)}` : ''} · {sr.count} joined{sr.pending_count ? ` · ${sr.pending_count} pending` : ''}
+                          </Text>
+                          {sp !== null ? <Text style={[styles.schemePillPct, { color: stone }]}>{sp}%</Text> : <Text style={[styles.schemePillPct, { color: '#9F7A8C' }]}>no target</Text>}
+                        </View>
+                      );
+                    })()}
                   </TouchableOpacity>
 
                   {isOpen && (
@@ -1112,6 +1162,13 @@ const styles = StyleSheet.create({
   gpChip: { backgroundColor: '#fff', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, alignItems: 'center', borderWidth: 1, borderColor: '#F0D4DB' },
   gpChipLabel: { fontSize: 8, fontWeight: '700', color: Colors.textSecondary },
   gpChipVal: { fontSize: 11, fontWeight: '800', color: Colors.textPrimary },
+  schemeBar: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 12, marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: '#FDF2F8', borderWidth: 1, borderColor: '#FBCFE8' },
+  schemeBarLabel: { fontSize: 9, fontWeight: '800', color: '#9D174D', letterSpacing: 0.6 },
+  schemeBarVal: { fontSize: 14, fontWeight: '800', color: '#831843', marginTop: 2 },
+  schemeBarSub: { fontSize: 11, fontWeight: '600', color: '#9F7A8C' },
+  schemePill: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: '#FDF2F8', alignSelf: 'stretch' },
+  schemePillText: { flex: 1, fontSize: 10.5, fontWeight: '600', color: '#831843' },
+  schemePillPct: { fontSize: 11, fontWeight: '800' },
 
   unmatchedBox: { backgroundColor: '#FFFBEB', borderRadius: 8, borderWidth: 1, borderColor: '#FDE68A', marginBottom: 10, overflow: 'hidden' },
   unmatchedHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 8 },
