@@ -1500,6 +1500,54 @@ async function uploadGoldSales() {
   btn.disabled=false; btn.textContent='Upload Gold Sales';
 }
 
+// pt.382 — Scheme Installment Report (POS export) → /scheme-enrolments/upload (same importer as the app)
+async function uploadSchemeReport() {
+  const input = document.getElementById('sch-file');
+  const result = document.getElementById('sch-result');
+  const btn = document.getElementById('sch-btn');
+  if (!input.files.length) return;
+  btn.disabled = true; btn.innerHTML = '<span class="loading"></span> Uploading...';
+  const fd = new FormData();
+  fd.append('file', input.files[0]);
+  try {
+    const eid = (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '';
+    const res = await fetch(API + '/scheme-enrolments/upload?uploaded_by=' + encodeURIComponent(eid), { method: 'POST', body: fd });
+    const d = await res.json();
+    if (res.ok && d.success) {
+      const fmtD = (s) => (s ? s.split('-').reverse().join('/') : '');
+      let txt = 'Success: ' + d.rows + ' rows · added ' + d.added + ' · updated ' + d.updated + ' · pending ' + d.pending + ' · withdrawn ' + d.withdrawn
+        + (d.joining_from ? ' · joined ' + fmtD(d.joining_from) + ' → ' + fmtD(d.joining_to) : '')
+        + ' · overdue now ' + (d.overdue || 0) + (d.overdue_three_months_plus ? ' (' + d.overdue_three_months_plus + ' unpaid 3+ months)' : '');
+      if (d.unmatched && d.unmatched.length) txt += ' · ⚠ ' + d.unmatched.length + ' seller name(s) not linked: ' + d.unmatched.slice(0, 5).map(u => u.name).join(', ') + (d.unmatched.length > 5 ? '…' : '') + ' — fix in Salesperson Linking and re-upload';
+      result.className = 'result show success'; result.textContent = txt;
+      loadSchemeLastUpload();
+    } else {
+      result.className = 'result show error'; result.textContent = 'Error: ' + (d.detail || d.message || 'Upload failed');
+    }
+  } catch (e) { result.className = 'result show error'; result.textContent = 'Error: ' + e.message; }
+  btn.disabled = false; btn.textContent = 'Upload Installment Report';
+  input.value = ''; const drop = document.getElementById('sch-drop'); if (drop) { drop.textContent = 'Click to select the Installment Report Excel'; drop.classList.remove('has-file'); }
+}
+
+async function loadSchemeLastUpload() {
+  const el = document.getElementById('sch-last-upload');
+  if (!el) return;
+  try {
+    const eid = (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '';
+    const res = await fetch(API + '/scheme-enrolments/batches?employee_id=' + encodeURIComponent(eid) + '&limit=3');
+    if (!res.ok) return;
+    const d = await res.json();
+    const b = (d.batches || [])[0];
+    if (!b) { el.textContent = 'No report uploaded yet.'; return; }
+    const when = b.uploaded_at ? new Date(b.uploaded_at) : null;
+    const fmtD = (s) => (s ? s.split('-').reverse().join('/') : '');
+    el.innerHTML = '<b>Last upload:</b> ' + (b.filename || '') + ' · ' + (when ? when.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '')
+      + ' by ' + (b.uploaded_by || '') + ' · ' + b.rows + ' rows (' + b.added + ' new, ' + b.updated + ' refreshed) · report as of ' + fmtD(b.report_as_of)
+      + ((b.unmatched || []).length ? ' · <span style="color:#B45309">' + b.unmatched.length + ' seller(s) not linked</span>' : '');
+  } catch (e) { /* ignore */ }
+}
+
+
 async function uploadEmployees() {
   const input = document.getElementById('emp-file');
   const pwd = document.getElementById('emp-password').value;

@@ -1774,7 +1774,7 @@ async function renderPage(page) {
     switch(page) {
       case 'manual': if (await _ensure('renderManual', 'manual.js')) await _safeCall('Manual / Help', () => renderManual(c)); break;
       case 'dashboard': { const _html = await dashboardPage(); if (_myToken !== _renderToken) break; c.innerHTML = _html; break; }
-      case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); loadTargetsLastUpload(); break;
+      case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); loadTargetsLastUpload(); loadSchemeLastUpload(); break;
       case 'reports': c.innerHTML = reportsPage(); loadTrackForms(); break;
       case 'users':
         if (await _ensure('renderUsers', 'employees.js')) await _safeCall('Employee Management', () => renderUsers(c));
@@ -2268,6 +2268,15 @@ function uploadPage() {
       <input type="file" id="gs-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('gs')">
       <button class="btn btn-primary" id="gs-btn" onclick="uploadGoldSales()" disabled style="background:#D4A017" data-testid="gs-upload-btn">Upload Gold Sales</button>
       <div class="result" id="gs-result"></div>
+    </div>
+    <div class="card" style="border:2px solid #9D174D;background:linear-gradient(135deg,#FDF2F8,#fff)" data-testid="scheme-upload-card">
+      <h3 style="color:#9D174D">Upload Scheme Installment Report (POS export)</h3>
+      <p style="color:#666;font-size:13px;margin-bottom:12px">Upload the POS <b>INSTALLMENT REPORT</b> exactly as exported — for <b>all running schemes</b> (every status, not filtered by joining month) — every week before the Monday payout. Rows are matched by Invoice No., so re-uploads simply refresh instalments paid, next due date and status. Feeds scheme targets, the Monday incentive sheet (3 / 6-month clawback checks), Scheme Customers and overdue reminders.</p>
+      <div class="file-drop" id="sch-drop" onclick="document.getElementById('sch-file').click()" data-testid="sch-drop">Click to select the Installment Report Excel</div>
+      <input type="file" id="sch-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('sch')">
+      <button class="btn btn-primary" id="sch-btn" onclick="uploadSchemeReport()" disabled style="background:#9D174D" data-testid="sch-upload-btn">Upload Installment Report</button>
+      <div class="result" id="sch-result" data-testid="sch-result"></div>
+      <div id="sch-last-upload" style="margin-top:10px;font-size:12px;color:#475569" data-testid="sch-last-upload"></div>
     </div>
     <div class="card" style="border:2px solid #7C3AED;background:linear-gradient(135deg,#F3E8FF,#fff)">
       <h3 style="color:#7C3AED">Import Employee Profiles</h3>

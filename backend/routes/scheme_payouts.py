@@ -303,6 +303,112 @@ async def get_run(request: Request, run_id: str):
     return _scope_lines(run, await _allowed_for(me))
 
 
+def _build_run_pdf(run: dict, branch: Optional[str], generated_by: str) -> bytes:
+    """pt.382 — printable Monday payout sheet (one section per store) for Accounts."""
+    from io import BytesIO
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    BRAND, BRAND_LIGHT, GRID, RED = colors.HexColor("#9D174D"), colors.HexColor("#FDF2F8"), colors.HexColor("#E5E7EB"), colors.HexColor("#B91C1C")
+    base = getSampleStyleSheet()
+    title_st = ParagraphStyle("t", parent=base["Title"], fontSize=17, textColor=BRAND, alignment=0, spaceAfter=2)
+    sub_st = ParagraphStyle("st", parent=base["Normal"], fontSize=9, textColor=colors.HexColor("#6B7280"), spaceAfter=6)
+    sec_st = ParagraphStyle("se", parent=base["Heading2"], fontSize=12, textColor=colors.HexColor("#111827"), spaceBefore=8, spaceAfter=3)
+    cell = ParagraphStyle("c", parent=base["Normal"], fontSize=7.5, leading=9)
+    cell_red = ParagraphStyle("cr", parent=cell, textColor=RED)
+    pol = run.get("policy") or {}
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=12 * mm, rightMargin=12 * mm, topMargin=12 * mm, bottomMargin=12 * mm,
+                            title="Scheme Incentive Payout Sheet", author="Nishka One")
+    lines = [ln for ln in run.get("lines", []) if not branch or normalize_branch(ln.get("branch") or "") == branch]
+    stores: Dict[str, list] = {}
+    for ln in lines:
+        stores.setdefault(ln.get("branch") or "—", []).append(ln)
+
+    def money(v: float) -> str:
+        return f"{v:,.2f}"
+
+    def tbl(body, widths, header_bg=BRAND, total=False):
+        t = Table(body, colWidths=[w * mm for w in widths], repeatRows=1, hAlign="LEFT")
+        st = [("BACKGROUND", (0, 0), (-1, 0), header_bg), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+              ("FONTSIZE", (0, 0), (-1, -1), 8), ("GRID", (0, 0), (-1, -1), 0.25, GRID), ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, BRAND_LIGHT]),
+              ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
+              ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4)]
+        if total:
+            st += [("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"), ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#FCE7F3"))]
+        t.setStyle(TableStyle(st))
+        return t
+
+    story: list = []
+    first = True
+    for store, sl in sorted(stores.items()):
+        if not first:
+            story.append(PageBreak())
+        first = False
+        story.append(Paragraph("Scheme Incentive Payout Sheet", title_st))
+        story.append(Paragraph(f"Store <b>{store}</b> · Week {_ddmm(run['week_start'])} – {_ddmm(run['week_end'])} · Pay Monday {_ddmm(run['payout_date'])} · "
+                               f"{pol.get('rate_pct', 5)}% of first instalment · 100% back below {pol.get('full_clawback_below_installments', 3)} paid · {pol.get('half_clawback_pct', 50)}% back below {pol.get('half_clawback_below_installments', 6)} paid"
+                               f"{' · report as of ' + _ddmm(run['report_as_of']) if run.get('report_as_of') else ''} · Sheet {run['run_id'][:8]} · Printed {datetime.now().strftime('%d/%m/%Y %H:%M')} by {generated_by}", sub_st))
+        # summary per seller
+        story.append(Paragraph("Seller summary", sec_st))
+        body = [["#", "Seller", "ID", "New schemes", "Gross (AED)", "Deductions (AED)", "Carried (AED)", "Net payable (AED)", "Status", "Signature"]]
+        for i, ln in enumerate(sorted(sl, key=lambda x: -x["payable"]), 1):
+            body.append([str(i), Paragraph(ln["name"] + (" (not linked)" if ln.get("unlinked") else ""), cell), ln.get("employee_id") or "—", str(len(ln["new"])), money(ln["gross"]),
+                         money(-ln["deductions"]) if ln["deductions"] else "—", money(ln["carry_in"]) if ln["carry_in"] else "—", money(ln["payable"]),
+                         ("PAID " + _ddmm((ln.get("paid_at") or "")[:10])) if ln.get("paid") else "due", ""])
+        body.append(["", "Store total", "", str(sum(len(x["new"]) for x in sl)), money(sum(x["gross"] for x in sl)), money(-sum(x["deductions"] for x in sl)) if any(x["deductions"] for x in sl) else "—",
+                     money(sum(x["carry_in"] for x in sl)) if any(x["carry_in"] for x in sl) else "—", money(sum(x["payable"] for x in sl)), "", ""])
+        story.append(tbl(body, [7, 58, 14, 20, 24, 28, 24, 30, 24, 40], total=True))
+        # detail: new schemes
+        news = [(ln, n) for ln in sl for n in ln["new"]]
+        if news:
+            story.append(Paragraph(f"New schemes ({len(news)})", sec_st))
+            body = [["Seller", "Customer", "Scheme", "Invoice", "Joined", "Inst. (AED)", "Incentive (AED)", "Note"]]
+            for ln, n in sorted(news, key=lambda x: (x[0]["name"], x[1].get("joined") or "")):
+                body.append([Paragraph(ln["name"], cell), Paragraph(n.get("customer") or "", cell), Paragraph(n.get("scheme_type") or "", cell), n["invoice_number"], _ddmm(n.get("joined")),
+                             money(n["inst_amount"]), money(n["amount"]), "late (was pending)" if n.get("late") else ""])
+            story.append(tbl(body, [48, 62, 34, 32, 20, 22, 24, 30]))
+        # detail: deductions
+        cbs = [(ln, c) for ln in sl for c in ln["clawbacks"]]
+        if cbs:
+            story.append(Paragraph(f"Deductions ({len(cbs)})", sec_st))
+            body = [["Seller", "Customer", "Scheme", "Invoice", "Paid", "Status", "%", "Deduct (AED)", "Reason"]]
+            for ln, c in sorted(cbs, key=lambda x: (x[0]["name"], -x[1]["amount"])):
+                body.append([Paragraph(ln["name"], cell), Paragraph(c.get("customer") or "", cell), Paragraph(c.get("scheme_type") or "", cell), c["invoice_number"], f"{c.get('paid_n', 0)}",
+                             Paragraph(str(c.get("status") or ""), cell), f"{c['pct']:.0f}%", Paragraph(money(c["amount"]), cell_red), Paragraph(c.get("reason") or "", cell)])
+            story.append(tbl(body, [40, 52, 30, 30, 12, 24, 12, 24, 48], header_bg=RED))
+        story.append(Spacer(1, 8))
+        story.append(Paragraph("Prepared by: ______________________    Checked by (Accounts): ______________________    Approved by (Store Director): ______________________", sub_st))
+    if not stores:
+        story.append(Paragraph("Scheme Incentive Payout Sheet", title_st))
+        story.append(Paragraph(f"Week {_ddmm(run['week_start'])} – {_ddmm(run['week_end'])}: nothing payable{' for ' + branch if branch else ''}.", sub_st))
+    doc.build(story)
+    return buf.getvalue()
+
+
+@router.get("/scheme-payouts/runs/{run_id}/pdf")
+async def run_pdf(request: Request, run_id: str, branch: Optional[str] = Query(None)):
+    import asyncio
+    from fastapi.responses import Response
+    me = current_actor(request)
+    if not _is_management(me):
+        raise HTTPException(status_code=403, detail="Not permitted")
+    run = await db[RUNS].find_one({"run_id": run_id}, {"_id": 0})
+    if not run:
+        raise HTTPException(status_code=404, detail="Payout sheet not found")
+    allowed = await _allowed_for(me)
+    b = normalize_branch(branch) if branch else None
+    if allowed is not None and b and b not in allowed:
+        raise HTTPException(status_code=403, detail="That store is outside your scope")
+    scoped = _scope_lines(run, allowed)
+    content = await asyncio.to_thread(_build_run_pdf, scoped, b, str(me.get("name") or me.get("employee_id") or ""))
+    fname = f"scheme_payout_{run['week_start']}_{(b or 'all').replace(' ', '_')}.pdf"
+    return Response(content=content, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{fname}"'})
+
+
 @router.post("/scheme-payouts/generate")
 async def generate(request: Request, week_start: Optional[str] = Query(None)):
     me = current_actor(request)

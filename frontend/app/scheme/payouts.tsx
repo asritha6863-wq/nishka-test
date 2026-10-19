@@ -9,7 +9,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
-import { api } from '../../services/api';
+import { api, openAuthedUrl } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { isoToDisplayDate } from '../../utils/dateFormat';
@@ -150,6 +150,9 @@ export default function SchemePayoutsPage() {
                   </TouchableOpacity>
                   {isOpen && open?.lines && (
                     <View style={{ marginTop: 10 }}>
+                      <TouchableOpacity onPress={() => openAuthedUrl(`${api.defaults.baseURL}/scheme-payouts/runs/${open.run_id}/pdf`)} style={styles.pdfBtn} testID="sp-pdf-all">
+                        <Ionicons name="print-outline" size={15} color="#9D174D" /><Text style={styles.pdfBtnText}>Print payout sheet (all stores, one page per store)</Text>
+                      </TouchableOpacity>
                       {canPay && open.lines.some(l => !l.paid) && (
                         <TouchableOpacity onPress={() => pay()} disabled={busy} style={[styles.payAllBtn, busy && { opacity: 0.6 }]} testID="sp-pay-all-btn">
                           <Ionicons name="checkmark-done-outline" size={15} color="#FFF" /><Text style={styles.primaryBtnText}>Mark everything in my scope paid · AED {fmt2(open.lines.filter(l => !l.paid).reduce((s, l) => s + l.payable, 0))}</Text>
@@ -160,6 +163,9 @@ export default function SchemePayoutsPage() {
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                             <Text style={styles.branchTitle}>{br}</Text>
                             <Text style={styles.branchSum}>AED {fmt2(lines.reduce((s, l) => s + l.payable, 0))} · {lines.length} seller{lines.length !== 1 ? 's' : ''}{lines.every(l => l.paid) ? ' · PAID' : ''}</Text>
+                            <TouchableOpacity onPress={() => openAuthedUrl(`${api.defaults.baseURL}/scheme-payouts/runs/${open.run_id}/pdf?branch=${encodeURIComponent(br)}`)} style={styles.pdfIcon} testID={`sp-pdf-${br}`}>
+                              <Ionicons name="print-outline" size={15} color="#9D174D" />
+                            </TouchableOpacity>
                             {canPay && lines.some(l => !l.paid) && (
                               <TouchableOpacity onPress={() => pay(br)} disabled={busy} style={styles.payBranchBtn} testID={`sp-pay-branch-${br}`}>
                                 <Text style={styles.payBranchText}>Mark {br} paid</Text>
@@ -260,6 +266,9 @@ const styles = StyleSheet.create({
   primaryBtnText: { color: '#FFF', fontWeight: '800', fontSize: 13 },
   secondaryBtn: { alignItems: 'center', justifyContent: 'center', paddingVertical: 11, borderRadius: 10, borderWidth: 1, borderColor: Colors.primary },
   secondaryBtnText: { color: Colors.primary, fontWeight: '800', fontSize: 12, textAlign: 'center' },
+  pdfBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderColor: '#FBCFE8', backgroundColor: '#FDF2F8', paddingVertical: 9, borderRadius: 10, marginBottom: 8 },
+  pdfBtnText: { color: '#9D174D', fontWeight: '800', fontSize: 12 },
+  pdfIcon: { padding: 5, borderRadius: 8, backgroundColor: '#FDF2F8' },
   payAllBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#16A34A', paddingVertical: 10, borderRadius: 10, marginBottom: 8 },
   empty: { textAlign: 'center', color: '#6B7280', padding: 24, fontSize: 13 },
   card: { backgroundColor: '#FFF', borderRadius: 12, padding: 12, marginBottom: 10 },
