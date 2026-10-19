@@ -1649,10 +1649,23 @@ async def record_external_po(pr_id: str, request: Request):
     if not po_number:
         raise HTTPException(status_code=400, detail="PO number is required")
     supplier_name = str(form.get("supplier_name") or "").strip()
+    supplier_id = str(form.get("supplier_id") or "").strip() or None
+    quote_id = str(form.get("quote_id") or "").strip() or None
+    # pt.377 — PO recorded against a quotation nobody had marked as the winner yet → mark it selected (audit trail + re-priced lines)
+    if quote_id and not pr.get("selected_quotation_id"):
+        q = await db.proc_quotations.find_one({"quote_id": quote_id, "pr_id": pr_id}, {"_id": 0})
+        if q and not pr.get("po_id"):
+            pr = await _apply_quote_selection(pr, q, actor, f"on recording PO {po_number}")
+            supplier_id, supplier_name = supplier_id or q["supplier_id"], supplier_name or q["supplier_name"]
+    if supplier_id or supplier_name:
+        sup = await db.proc_suppliers.find_one({"supplier_id": supplier_id} if supplier_id else {"name": {"$regex": f"^{re.escape(supplier_name)}$", "$options": "i"}}, {"_id": 0, "supplier_id": 1, "name": 1})
+        if sup:
+            supplier_id, supplier_name = sup["supplier_id"], supplier_name or sup["name"]
     total = _r2(form.get("total") or pr.get("est_total"))
     note = str(form.get("note") or "").strip()
     file = form.get("file")
-    ext = {"po_number": po_number, "supplier_name": supplier_name, "total": total, "expected_delivery": str(form.get("expected_delivery") or "") or None, "by": _who(actor), "at": _now(), "source": "external"}
+    ext = {"po_number": po_number, "supplier_name": supplier_name, "supplier_id": supplier_id, "quote_id": quote_id if quote_id and pr.get("selected_quotation_id") == quote_id else None,
+           "total": total, "expected_delivery": str(form.get("expected_delivery") or "") or None, "by": _who(actor), "at": _now(), "source": "external"}
     fresh = await _post_step(pr_id, pr, actor, "po_created", "po_created", {"po_number": po_number, "external_po": ext, "po_created_at": _now()}, f"{po_number}" + (f" · {supplier_name}" if supplier_name else "") + (f" · AED {total:,.2f}" if total else "") + (f" — {note}" if note else ""), file if hasattr(file, "filename") else None, "po", settings)
     alerts.kick(alerts.notify_requester(fresh, "po_issued", actor, settings, supplier_name or po_number))
     return await get_requisition(pr_id, request)
@@ -1792,6 +1805,24 @@ async def compare_quotations(pr_id: str, request: Request):
     return {"pr_number": pr["number"], "quotes": quotes, "matrix": matrix, "totals": totals, "selected_quotation_id": pr.get("selected_quotation_id")}
 
 
+async def _apply_quote_selection(pr: dict, q: dict, actor: dict, note: str = "") -> dict:
+    """Mark q as the winning quotation and re-price the requisition from it (shared by Select and pt.377 Record-PO-from-quote)."""
+    await db.proc_quotations.update_many({"pr_id": q["pr_id"]}, {"$set": {"is_selected": False}})
+    await db.proc_quotations.update_one({"quote_id": q["quote_id"]}, {"$set": {"is_selected": True, "selected_at": _now(), "selected_by": _who(actor)}})
+    price = {ln["line_id"]: ln["unit_price"] for ln in q["lines"]}
+    lines = []
+    for ln in pr["lines"]:
+        if ln["line_id"] in price:
+            ln["est_unit_price"] = price[ln["line_id"]]
+            ln["est_total"] = _r2(ln["qty"] * ln["est_unit_price"])
+        lines.append(ln)
+    total = _r2(sum(ln["est_total"] for ln in lines))
+    upd = {"selected_quotation_id": q["quote_id"], "selected_supplier_id": q["supplier_id"], "selected_supplier_name": q["supplier_name"], "lines": lines, "est_total": total, "updated_at": _now()}
+    await db.proc_requisitions.update_one({"pr_id": q["pr_id"]}, {"$set": upd, "$push": {"history": _hist(actor, "quotation_selected", f"{q['supplier_name']} · AED {q['total']:,.2f}" + (f" — {note}" if note else ""))}})
+    await _audit(actor, "quotation_selected", "quotation", q["quote_id"], pr["number"], q["supplier_name"], pr["branch"])
+    return {**pr, **upd}
+
+
 @router.post("/quotations/{quote_id}/select")
 async def select_quotation(quote_id: str, body: ActionIn, request: Request):
     actor, settings, caps = await _ctx(request)
@@ -1805,19 +1836,7 @@ async def select_quotation(quote_id: str, body: ActionIn, request: Request):
         raise HTTPException(status_code=400, detail="The requisition is no longer open")
     if pr.get("po_id"):
         raise HTTPException(status_code=400, detail="A purchase order already exists for this requisition")
-    await db.proc_quotations.update_many({"pr_id": q["pr_id"]}, {"$set": {"is_selected": False}})
-    await db.proc_quotations.update_one({"quote_id": quote_id}, {"$set": {"is_selected": True, "selected_at": _now(), "selected_by": _who(actor)}})
-    # re-price the PR from the winning quote so Finance/COO approve the real number
-    price = {ln["line_id"]: ln["unit_price"] for ln in q["lines"]}
-    lines = []
-    for ln in pr["lines"]:
-        if ln["line_id"] in price:
-            ln["est_unit_price"] = price[ln["line_id"]]
-            ln["est_total"] = _r2(ln["qty"] * ln["est_unit_price"])
-        lines.append(ln)
-    total = _r2(sum(ln["est_total"] for ln in lines))
-    await db.proc_requisitions.update_one({"pr_id": q["pr_id"]}, {"$set": {"selected_quotation_id": quote_id, "selected_supplier_id": q["supplier_id"], "selected_supplier_name": q["supplier_name"], "lines": lines, "est_total": total, "updated_at": _now()}, "$push": {"history": _hist(actor, "quotation_selected", f"{q['supplier_name']} · AED {q['total']:,.2f}" + (f" — {body.note}" if body.note else ""))}})
-    await _audit(actor, "quotation_selected", "quotation", quote_id, pr["number"], q["supplier_name"], pr["branch"])
+    await _apply_quote_selection(pr, q, actor, body.note or "")
     return await get_requisition(q["pr_id"], request)
 
 

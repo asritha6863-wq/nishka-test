@@ -1,8 +1,25 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, FileText, PackageCheck, Receipt, BadgeCheck, Paperclip, ExternalLink, Lock } from 'lucide-react';
-import { uploadForm, openFile } from '../api';
+import { uploadForm, openFile, get } from '../api';
 import { Card, Modal, Field, Input, Textarea, Notice, useToast } from '../ui';
 import { money, fmtDate, fmtDateTime, todayISO, DOC_KIND } from '../format';
+import { SupplierPicker } from './SupplierPicker';
+
+/* pt.377 — where the Record-PO supplier / total come from: the selected quote, else the only quote, else the lowest of several, else estimates */
+function poPrefill(pr) {
+  const quotes = pr.quotations || [];
+  const sel = quotes.find((x) => x.is_selected);
+  const q = sel || quotes[0];
+  if (!q) return { supplier_name: pr.selected_supplier_name || '', total: pr.est_total || '', source: pr.est_total ? 'estimate' : null };
+  const source = sel ? 'selected' : quotes.length === 1 ? 'only' : 'lowest';
+  return { supplier_name: q.supplier_name, supplier_id: q.supplier_id, quote_id: q.quote_id, total: q.total || pr.est_total || '', source, quote: q, count: quotes.length };
+}
+const PREFILL_HINT = {
+  selected: (p) => <>From the selected quotation — <b>{p.quote.supplier_name}</b> · {money(p.quote.total)}</>,
+  only: (p) => <>From the only quotation on file (not yet marked Selected) — <b>{p.quote.supplier_name}</b> · {money(p.quote.total)}. Recording the PO marks it as the winning quote.</>,
+  lowest: (p) => <>⚠ {p.count} quotations, none selected — pre-filled from the <b>lowest</b> ({p.quote.supplier_name} · {money(p.quote.total)}). Pick another from the list if the PO went elsewhere.</>,
+  estimate: () => <>From the requisition's estimates — no quotation on file.</>,
+};
 
 /* pt.314 — post-approval lifecycle inside the SAME request:
    Approved → PO created → Goods received → Invoice submitted → Bill cleared (closed). */
@@ -46,12 +63,17 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
   const [form, setForm] = useState({});
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [suppliers, setSuppliers] = useState([]);
+  const [prefill, setPrefill] = useState(null);
   const fileRef = useRef(null);
   const can = pr.post_approval || {};
   const closed = pr.status === 'closed';
   const hasStep = STEPS.some((s) => s.action && can[s.action]);
+  useEffect(() => { if (action === 'external_po' && !suppliers.length) get('/api/procurement/suppliers').then((d) => setSuppliers(d.suppliers || [])).catch(() => {}); }, [action]);
   const start = (a) => {
-    const defaults = { external_po: { po_number: '', supplier_name: pr.selected_supplier_name || '', total: pr.est_total || '', expected_delivery: '', note: '' },
+    const p = a === 'external_po' ? poPrefill(pr) : null;
+    setPrefill(p);
+    const defaults = { external_po: { po_number: '', supplier_name: p.supplier_name, supplier_id: p.supplier_id || '', quote_id: p.quote_id || '', total: p.total, expected_delivery: '', note: '' },
       goods_received: { received_on: todayISO(), note: '' }, invoice_submitted: { invoice_no: '', amount: pr.external_po?.total || pr.po?.total || pr.est_total || '', invoice_date: todayISO(), note: '' },
       bill_cleared: { payment_ref: '', amount: pr.supplier_invoice?.amount || '', paid_on: todayISO(), note: '' } }[a];
     setForm(defaults); setFile(null); setAction(a);
@@ -96,10 +118,15 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
             <Notice tone="info">The PO was raised in the accounting / ERP system — record its number and attach the copy. The requester is told the PO is issued.</Notice>
             <div className="grid sm:grid-cols-2 gap-3">
               <Field label="PO number (required)"><Input value={form.po_number} onChange={(e) => setForm({ ...form, po_number: e.target.value.toUpperCase() })} data-testid="life-po-number" autoFocus placeholder="e.g. PO-ERP-10234" /></Field>
-              <Field label="Supplier"><Input value={form.supplier_name} onChange={(e) => setForm({ ...form, supplier_name: e.target.value })} data-testid="life-po-supplier" /></Field>
+              <Field label="Supplier">
+                <SupplierPicker value={form.supplier_name} suppliers={suppliers} quoted={pr.quotations || []} testId="life-po-supplier"
+                  onChange={(v) => setForm((f) => ({ ...f, supplier_name: v }))}
+                  onPick={(x) => setForm((f) => x?.quote ? { ...f, supplier_name: x.quote.supplier_name, supplier_id: x.quote.supplier_id || '', quote_id: x.quote.quote_id, total: x.quote.total || f.total } : x?.supplier ? { ...f, supplier_id: x.supplier.supplier_id, quote_id: '' } : { ...f, supplier_id: '', quote_id: '' })} />
+              </Field>
               <Field label="PO total (AED, incl. VAT)"><Input type="number" step="any" min="0" value={form.total} onChange={(e) => setForm({ ...form, total: e.target.value })} data-testid="life-po-total" /></Field>
               <Field label="Expected delivery"><Input type="date" value={form.expected_delivery} onChange={(e) => setForm({ ...form, expected_delivery: e.target.value })} data-testid="life-po-delivery" /></Field>
             </div>
+            {prefill?.source && <div className={`text-[12px] ${prefill.source === 'lowest' ? 'text-amber' : 'text-ink/55'}`} data-testid="life-po-prefill-hint" data-source={prefill.source}>{PREFILL_HINT[prefill.source](prefill)}</div>}
           </>}
           {action === 'goods_received' && <>
             <Notice tone="info">Confirms the goods / service arrived at <b>{pr.branch}</b>. Attach the delivery note or GRN if you have it — Accounts uses it for the three-way check.</Notice>
