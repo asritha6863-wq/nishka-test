@@ -125,7 +125,7 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
   const start = (a) => {
     const p = a === 'external_po' ? poPrefill(pr, vatPct) : null;
     setPrefill(p);
-    const defaults = { external_po: { po_number: '', supplier_name: p.supplier_name, supplier_id: p.supplier_id || '', quote_id: p.quote_id || '', total: p.total, expected_delivery: '', note: '' },
+    const defaults = { external_po: { po_number: '', supplier_name: p?.supplier_name || '', supplier_id: p?.supplier_id || '', quote_id: p?.quote_id || '', total: p?.total || '', expected_delivery: '', note: '' },
       goods_received: { received_on: todayISO(), note: '' }, invoice_submitted: { invoice_no: '', amount: pr.external_po?.total || pr.po?.total || pr.est_total || '', invoice_date: todayISO(), note: '' },
       bill_cleared: { payment_ref: '', amount: pr.supplier_invoice?.amount || '', paid_on: todayISO(), note: '' } }[a];
     setForm(defaults); setFile(null); setAction(a);
