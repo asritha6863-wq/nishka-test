@@ -24,6 +24,7 @@ from helpers.branch_scope import get_user_allowed_branches, normalize_branch
 from helpers.email_settings import normalize_phone_intl
 from helpers.notifications import create_bulk_notifications
 from helpers.salesperson_match import normalize_person_name, resolve_salesperson_codes
+from helpers.session_auth import current_actor
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Scheme Targets"])
@@ -272,13 +273,20 @@ async def upload_scheme_file(file: UploadFile = File(...), uploaded_by: str = Qu
         raise HTTPException(status_code=400, detail="Could not read the Excel file")
     if _is_pos_report(headers):
         return await import_pos_report(contents, file.filename or "report.xlsx", uploaded_by)
+    if not {"employee id", "invoice number"}.issubset(set(headers)):
+        raise HTTPException(status_code=400, detail="This is not the POS Installment Report (expected columns: Customer, Scheme Name, Sale Person, Inst. Amt., Invoice No., Status, Branch Name…) nor the legacy template (employee_id, invoice_number…)")
     from routes.schemes import upload_scheme_incentives
     file.file.seek(0)
-    return await upload_scheme_incentives(file, uploaded_by)
+    res = await upload_scheme_incentives(file, uploaded_by)
+    if not (res.get("total_processed") or 0):
+        raise HTTPException(status_code=400, detail="No rows imported — every row needs employee_id and invoice_number" + (f" ({res['errors'][0]})" if res.get("errors") else ""))
+    return res
 
 
 @router.get("/scheme-enrolments/batches")
-async def list_batches(employee_id: str = Query(...), limit: int = Query(12, ge=1, le=100)):
+async def list_batches(request: Request, employee_id: str = Query(...), limit: int = Query(12, ge=1, le=100)):
+    if not _is_management(current_actor(request)):
+        raise HTTPException(status_code=403, detail="Not permitted")
     rows = await db[BATCHES].find({}, {"_id": 0}).sort("uploaded_at", -1).to_list(limit)
     for r in rows:
         if isinstance(r.get("uploaded_at"), datetime):
@@ -439,9 +447,28 @@ async def build_month(year: int, month: int, caller: Optional[str]) -> dict:
             "by_type": by_type, "last_upload": last, "unlinked_sellers": unlinked, "basis": "Sum of Inst. Amt. of schemes joined in the month (Pending / Fund Withdraw not counted)"}
 
 
+MANAGEMENT_ROLES = {"superadmin", "hr", "coo", "chairman", "md", "director", "zonal_director", "cluster_director", "manager", "admin", "ceo"}
+
+
+def _is_management(u: dict) -> bool:
+    return bool(u) and ((u.get("role") or "").lower() in MANAGEMENT_ROLES or u.get("is_admin") is True)
+
+
 @router.get("/scheme-targets/month")
-async def scheme_month(year: int = Query(...), month: int = Query(..., ge=1, le=12), employee_id: Optional[str] = Query(None), with_enrolments: bool = Query(False)):
-    data = await build_month(year, month, employee_id)
+async def scheme_month(request: Request, year: int = Query(...), month: int = Query(..., ge=1, le=12), employee_id: Optional[str] = Query(None), with_enrolments: bool = Query(False)):
+    """Scoped to the TOKEN user: management sees their allowed branches; a salesperson sees only their own row."""
+    me = current_actor(request)
+    my_id = str(me.get("employee_id") or "")
+    if not _is_management(me):
+        data = await build_month(year, month, None)
+        data["rows"] = [r for r in data["rows"] if r["employee_id"] == my_id]
+        data["branches"], data["unlinked_sellers"] = [], []
+        data["totals"] = {k: (v if k in ("target", "actual", "count", "pending_count", "withdrawn_count") else None) for k, v in data["totals"].items()}
+        for k in data["totals"]:
+            if k in ("target", "actual", "count", "pending_count", "withdrawn_count"):
+                data["totals"][k] = round(sum(r[k] for r in data["rows"]), 2) if data["rows"] else 0
+    else:
+        data = await build_month(year, month, employee_id or my_id)
     if not with_enrolments:
         for r in data["rows"]:
             r.pop("enrolments", None)

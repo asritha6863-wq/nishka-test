@@ -502,7 +502,7 @@ async def get_target_audit_log(
         }
         field_changes = []
         if "field" in r:
-            fl = {"target_amount": "Sales Target", "gp_target_amount": "GP Target"}.get(r.get("field"), r.get("field"))
+            fl = {"target_amount": "Sales Target", "gp_target_amount": "GP Target", "scheme_target_amount": "Scheme Target"}.get(r.get("field"), r.get("field"))
             field_changes.append((fl, r.get("old_value") or 0, r.get("new_value") or 0))
         else:
             if "field_sales_prev" in r or "field_sales_new" in r:

@@ -57,7 +57,7 @@ const normalizeEntry = (e: any, idx: number): NormalizedEntry => {
   const changes: Change[] = [];
   if (e.field !== undefined && e.field !== null) {
     changes.push({
-      label: e.field === 'gp_target_amount' ? 'GP Target' : 'Sales Target',
+      label: e.field === 'gp_target_amount' ? 'GP Target' : e.field === 'scheme_target_amount' ? 'Scheme Target' : 'Sales Target',
       oldValue: Number(e.old_value || 0),
       newValue: Number(e.new_value || 0),
     });
@@ -101,7 +101,7 @@ export default function TargetAuditLog() {
   const [month, setMonth] = useState<number | null>(null); // null = all months
   const [branch, setBranch] = useState<string>('ALL');
   const [search, setSearch] = useState<string>('');
-  const [fieldFilter, setFieldFilter] = useState<'all' | 'gp' | 'sales'>('all');
+  const [fieldFilter, setFieldFilter] = useState<'all' | 'gp' | 'scheme' | 'sales'>('all');
 
   const [rawEntries, setRawEntries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -152,7 +152,7 @@ export default function TargetAuditLog() {
       if (branch !== 'ALL' && e.branch !== branch) return false;
       if (q && !e.employeeName.toUpperCase().includes(q)) return false;
       if (fieldFilter !== 'all') {
-        const wanted = fieldFilter === 'gp' ? 'GP Target' : 'Sales Target';
+        const wanted = fieldFilter === 'gp' ? 'GP Target' : fieldFilter === 'scheme' ? 'Scheme Target' : 'Sales Target';
         if (!e.changes.some((c) => c.label === wanted)) return false;
       }
       // Hide entries that ended up with no displayable change rows.
@@ -308,7 +308,7 @@ export default function TargetAuditLog() {
 
         {/* Field-type segmented control */}
         <View style={styles.segment}>
-          {(['all', 'gp', 'sales'] as const).map((f) => (
+          {(['all', 'gp', 'scheme', 'sales'] as const).map((f) => (
             <TouchableOpacity
               key={f}
               style={[styles.segmentBtn, fieldFilter === f && styles.segmentBtnActive]}
@@ -317,7 +317,7 @@ export default function TargetAuditLog() {
               data-testid={`audit-field-${f}`}
             >
               <Text style={[styles.segmentText, fieldFilter === f && styles.segmentTextActive]}>
-                {f === 'all' ? 'All fields' : f === 'gp' ? 'GP only' : 'Sales only'}
+                {f === 'all' ? 'All fields' : f === 'gp' ? 'GP only' : f === 'scheme' ? 'Schemes only' : 'Sales only'}
               </Text>
             </TouchableOpacity>
           ))}
