@@ -26,7 +26,7 @@ from helpers.branch_scope import get_user_allowed_branches, normalize_branch
 from helpers.email_settings import normalize_phone_intl, official_email
 from helpers.notifications import create_bulk_notifications
 from helpers.session_auth import current_actor
-from routes.scheme_targets import BATCHES, COL, UPLOAD_ROLES, _ddmm, _is_management, _today_uae, overdue_rows
+from routes.scheme_targets import BATCHES, COL, UPLOAD_ROLES, _ddmm, _is_management, _today_uae, my_payout_line, overdue_rows
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Scheme Payouts"])
@@ -119,7 +119,7 @@ async def put_policy(request: Request, body: dict = Body(...)):
         if isinstance(default, bool):
             upd[k] = bool(v)
         elif isinstance(default, dict):
-            upd[k] = {normalize_branch(str(b)): str(e or "").strip() for b, e in (v or {}).items() if str(b).strip()} if isinstance(v, dict) else {}
+            upd[k] = {normalize_branch(str(b)): str(e or "").strip() for b, e in (v or {}).items() if str(b).strip() and str(e or "").strip()} if isinstance(v, dict) else {}
         elif isinstance(default, (int, float)) and not isinstance(default, bool):
             try:
                 upd[k] = int(v) if isinstance(default, int) else float(v)
@@ -134,7 +134,7 @@ async def put_policy(request: Request, body: dict = Body(...)):
     pol = {**{k: cur[k] for k in POLICY_DEFAULT}, **upd}
     await db.settings.update_one({"setting_type": POLICY_KEY}, {"$set": {"setting_type": POLICY_KEY, "policy": pol, "updated_at": _now().isoformat(), "updated_by": me.get("employee_id")}}, upsert=True)
     await db.scheme_policy_audit.insert_one({"at": _now(), "by": me.get("employee_id"), "changes": {k: {"from": cur.get(k), "to": v} for k, v in upd.items() if cur.get(k) != v}})
-    return await load_policy()
+    return await get_policy(request)
 
 
 # ───────────────────────────── evaluation ─────────────────────────────
@@ -641,7 +641,9 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
         last["uploaded_at"] = last["uploaded_at"].isoformat()
     sellers = sorted({(s["_id"]["id"], s["_id"]["name"] or "") async for s in db[COL].aggregate([{"$match": {**query, "employee_id": {"$nin": [None, ""]}}}, {"$group": {"_id": {"id": "$employee_id", "name": "$employee_name"}}}])}, key=lambda x: x[1])
     branches = sorted(b or "—" for b in await db[COL].distinct("store_branch", query))
-    return {"rows": rows, "total": total, "counts": counts, "all": len(mini), "today": _iso(today), "report": last, "scope": "mine" if not _is_management(me) else ("branches" if allowed else "all"),
+    scope = "mine" if not _is_management(me) else ("branches" if allowed else "all")
+    return {"rows": rows, "total": total, "counts": counts, "all": len(mini), "today": _iso(today), "report": last, "scope": scope,
+            "my_payout": await my_payout_line(str(me.get("employee_id") or "")) if scope == "mine" else None,
             "branches": branches, "sellers": [{"employee_id": a, "name": b} for a, b in sellers], "policy": {k: pol[k] for k in ("rate_pct", "full_clawback_below_installments", "half_clawback_below_installments", "lapse_months")}}
 
 

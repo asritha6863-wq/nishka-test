@@ -574,15 +574,18 @@ async def scheme_my(employee_id: str = Query(...), year: int = Query(...), month
     data = await build_month(year, month, None, with_suggestions=False)
     me = next((r for r in data["rows"] if r["employee_id"] == employee_id), None) or next((r for r in data["rows"] if r["name"] == (u.get("name") or "").strip().upper()), None)
     overdue = await overdue_rows(employee_id=employee_id)
-    # my latest Monday sheet line — a negative carry means a deduction is still being recovered from coming weeks
+    return {"year": year, "month": month, "name": u.get("name"), "row": me, "overdue": overdue, "payout": await my_payout_line(employee_id), "last_upload": data["last_upload"], "basis": data["basis"]}
+
+
+async def my_payout_line(employee_id: str) -> Optional[dict]:
+    """The seller's latest Monday-sheet line — a negative carry means a deduction is still being recovered from coming weeks."""
     run = await db.scheme_payout_runs.find_one({"lines.employee_id": employee_id}, {"_id": 0, "week_start": 1, "week_end": 1, "status": 1, "lines.$": 1}, sort=[("week_start", -1)])
-    payout = None
-    if run and run.get("lines"):
-        ln = run["lines"][0]
-        payout = {"week_start": run["week_start"], "week_end": run["week_end"], "sheet_status": run.get("status"), "gross": ln.get("gross", 0), "deductions": ln.get("deductions", 0),
-                  "carry_in": ln.get("carry_in", 0), "payable": ln.get("payable", 0), "carry_out": ln.get("carry_out", 0), "paid": bool(ln.get("paid")),
-                  "new_schemes": len(ln.get("new") or []), "clawbacks": len(ln.get("clawbacks") or [])}
-    return {"year": year, "month": month, "name": u.get("name"), "row": me, "overdue": overdue, "payout": payout, "last_upload": data["last_upload"], "basis": data["basis"]}
+    if not run or not run.get("lines"):
+        return None
+    ln = run["lines"][0]
+    return {"week_start": run["week_start"], "week_end": run["week_end"], "sheet_status": run.get("status"), "gross": ln.get("gross", 0), "deductions": ln.get("deductions", 0),
+            "carry_in": ln.get("carry_in", 0), "payable": ln.get("payable", 0), "carry_out": ln.get("carry_out", 0), "paid": bool(ln.get("paid")),
+            "new_schemes": len(ln.get("new") or []), "clawbacks": len(ln.get("clawbacks") or [])}
 
 
 # ───────────────────────────── overdue instalments ─────────────────────────────

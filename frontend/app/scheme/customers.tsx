@@ -65,6 +65,14 @@ export default function SchemeCustomersPage() {
               {counts.streak_6 ? ` · ${counts.streak_6} locked (6+ paid)` : ''}{counts.streak_3 ? ` · ${counts.streak_3} at 3+ paid` : ''}
               {data.report?.report_as_of ? ` · report ${isoToDisplayDate(data.report.report_as_of)}` : ''}
             </Text>
+            {data.my_payout && (
+              <Text style={[styles.summaryText, { marginTop: 4, color: (data.my_payout.carry_out || 0) < 0 ? '#B91C1C' : '#065F46' }]} testID="sc-my-payout">
+                My scheme incentive sheet {isoToDisplayDate(data.my_payout.week_start)}–{isoToDisplayDate(data.my_payout.week_end)}: AED {fmt(data.my_payout.gross)} earned
+                {data.my_payout.deductions ? ` − AED ${fmt(data.my_payout.deductions)} deducted (${data.my_payout.clawbacks} closed / stopped early)` : ''}
+                {data.my_payout.carry_in ? ` − AED ${fmt(Math.abs(data.my_payout.carry_in))} carried from earlier` : ''}
+                {(data.my_payout.carry_out || 0) < 0 ? ` → balance −AED ${fmt(Math.abs(data.my_payout.carry_out))} will be deducted from your coming weeks` : ` → AED ${fmt(data.my_payout.payable)} ${data.my_payout.paid ? 'paid' : 'payable'}`}
+              </Text>
+            )}
           </View>
         )}
         <View style={styles.searchRow}>
