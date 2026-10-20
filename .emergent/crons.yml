@@ -41,3 +41,10 @@ crons:
     method: POST
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
+  - name: scheme-overdue-sheet
+    description: "Monday 08:15 UAE — e-mail each store (manager + director + policy addresses) its overdue scheme customers grouped by seller with months missed and amount due, PDF attached (only when overdue_sheet_enabled is on in the scheme policy)"
+    cron: "15 4 * * 1"
+    endpoint: "{{BASE_URL}}/api/cron/scheme-overdue-sheet"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true

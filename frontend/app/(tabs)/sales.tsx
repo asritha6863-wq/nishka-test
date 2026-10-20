@@ -11,7 +11,7 @@ import { useModulesStore } from '../../store/modulesStore';
 import { api, authedUrl } from '../../services/api';
 import { NishkaHeatmap } from '../../components/NishkaHeatmap';
 import { BranchYearTargets } from '../../components/BranchYearTargets';
-import { formatDateDDMMYYYY } from '../../utils/dateFormat';
+import { formatDateDDMMYYYY, isoToDisplayDate } from '../../utils/dateFormat';
 
 import { s } from '../../components/sales/sales.styles';
 import { formatNum, DhValue, SummaryCard, MiniSparkline } from '../../components/sales/salesShared';
@@ -981,27 +981,35 @@ export default function SalesTab() {
               )}
 
               {/* pt.380 — Schemes: new monthly instalment value I enrolled vs my scheme target */}
-              {myScheme?.row && ((myScheme.row.actual || 0) > 0 || (myScheme.row.target || 0) > 0) && (
+              {myScheme && ((myScheme.row && ((myScheme.row.actual || 0) > 0 || (myScheme.row.target || 0) > 0)) || (myScheme.payout && ((myScheme.payout.carry_out || 0) < 0 || (myScheme.payout.deductions || 0) > 0))) && (
                 <View style={s.targetBlock} testID="my-scheme-block">
                   <Text style={s.targetBlockTitle}>{MONTH_NAMES[month]} Schemes</Text>
-                  {(myScheme.row.target || 0) > 0 ? (
+                  {(myScheme.row?.target || 0) > 0 ? (
                     <TargetProgressRow
                       label="Schemes"
-                      actual={myScheme.row.actual || 0}
-                      target={myScheme.row.target || 0}
-                      pct={myScheme.row.pct || 0}
+                      actual={myScheme.row?.actual || 0}
+                      target={myScheme.row?.target || 0}
+                      pct={myScheme.row?.pct || 0}
                     />
                   ) : (
-                    <MiniMetric label="Scheme value" value={`AED ${formatNum(myScheme.row.actual || 0)}`} color="#9D174D"/>
+                    <MiniMetric label="Scheme value" value={`AED ${formatNum(myScheme.row?.actual || 0)}`} color="#9D174D"/>
                   )}
                   <Text style={s.targetEmptyText} testID="my-scheme-sub">
-                    {myScheme.row.count} scheme{myScheme.row.count === 1 ? '' : 's'} joined
-                    {myScheme.row.pending_count ? ` · ${myScheme.row.pending_count} pending` : ''}
-                    {myScheme.row.withdrawn_count ? ` · ${myScheme.row.withdrawn_count} withdrawn` : ''}
-                    {myScheme.row.closed_count ? ` · ${myScheme.row.closed_count} closed (fund transfer)` : ''}
-                    {Object.entries(myScheme.row.by_type || {}).map(([t, v]: any) => ` · ${t}: ${v.count}`).join('')}
+                    {myScheme.row?.count || 0} scheme{myScheme.row?.count === 1 ? '' : 's'} joined
+                    {myScheme.row?.pending_count ? ` · ${myScheme.row.pending_count} pending` : ''}
+                    {myScheme.row?.withdrawn_count ? ` · ${myScheme.row.withdrawn_count} withdrawn` : ''}
+                    {myScheme.row?.closed_count ? ` · ${myScheme.row.closed_count} closed (fund transfer)` : ''}
+                    {Object.entries(myScheme.row?.by_type || {}).map(([t, v]: any) => ` · ${t}: ${v.count}`).join('')}
                     {(myScheme.overdue || []).length > 0 ? ` · ${myScheme.overdue.length} customer${myScheme.overdue.length === 1 ? '' : 's'} overdue` : ''}
                   </Text>
+                  {myScheme.payout && (
+                    <Text style={[s.targetEmptyText, { marginTop: 4, color: (myScheme.payout.carry_out || 0) < 0 ? '#B91C1C' : '#065F46', fontWeight: '700' }]} testID="my-scheme-payout">
+                      Scheme incentive sheet {isoToDisplayDate(myScheme.payout.week_start)}–{isoToDisplayDate(myScheme.payout.week_end)}: AED {formatNum(myScheme.payout.gross || 0)} earned
+                      {myScheme.payout.deductions ? ` − AED ${formatNum(myScheme.payout.deductions)} deducted (${myScheme.payout.clawbacks} scheme${myScheme.payout.clawbacks === 1 ? '' : 's'} closed / stopped early)` : ''}
+                      {myScheme.payout.carry_in ? ` − AED ${formatNum(Math.abs(myScheme.payout.carry_in))} carried from earlier` : ''}
+                      {(myScheme.payout.carry_out || 0) < 0 ? ` → balance −AED ${formatNum(Math.abs(myScheme.payout.carry_out))} will be deducted from your coming weeks` : ` → AED ${formatNum(myScheme.payout.payable || 0)} ${myScheme.payout.paid ? 'paid' : 'payable'}`}
+                    </Text>
+                  )}
                 </View>
               )}
 

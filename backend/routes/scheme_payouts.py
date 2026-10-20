@@ -23,10 +23,10 @@ from pymongo import UpdateOne
 
 from database import db
 from helpers.branch_scope import get_user_allowed_branches, normalize_branch
-from helpers.email_settings import normalize_phone_intl
+from helpers.email_settings import normalize_phone_intl, official_email
 from helpers.notifications import create_bulk_notifications
 from helpers.session_auth import current_actor
-from routes.scheme_targets import BATCHES, COL, UPLOAD_ROLES, _ddmm, _is_management, _today_uae
+from routes.scheme_targets import BATCHES, COL, UPLOAD_ROLES, _ddmm, _is_management, _today_uae, overdue_rows
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Scheme Payouts"])
@@ -62,6 +62,8 @@ POLICY_DEFAULT = {
     "customer_nudge_enabled": False,
     "customer_nudge_days_before": 1,
     "customer_nudge_template": "Dear {customer}, a gentle reminder from Nishka Jewellery: your {scheme} instalment of AED {amount} is due on {due}. Please visit our {branch} showroom or contact your advisor {seller}. Thank you for saving with us!",
+    "overdue_sheet_enabled": True,  # Monday 08:15 — e-mail each store its overdue scheme customers by seller
+    "overdue_sheet_emails": {},  # {branch: "a@nishka…, b@nishka…"} on top of the store's manager / director official e-mails
 }
 
 
@@ -96,7 +98,11 @@ async def load_policy() -> dict:
 
 @router.get("/scheme-policy")
 async def get_policy(request: Request):
-    return await load_policy()
+    pol = await load_policy()
+    pol["known_branches"] = sorted(b for b in await db[COL].distinct("store_branch", {"source": "pos_report"}) if b)
+    last = await db.settings.find_one({"setting_type": "scheme_overdue_sheet_last_run"}, {"_id": 0, "run": 1})
+    pol["overdue_sheet_last_run"] = (last or {}).get("run")
+    return pol
 
 
 @router.put("/scheme-policy")
@@ -112,6 +118,8 @@ async def put_policy(request: Request, body: dict = Body(...)):
         v = body[k]
         if isinstance(default, bool):
             upd[k] = bool(v)
+        elif isinstance(default, dict):
+            upd[k] = {normalize_branch(str(b)): str(e or "").strip() for b, e in (v or {}).items() if str(b).strip()} if isinstance(v, dict) else {}
         elif isinstance(default, (int, float)) and not isinstance(default, bool):
             try:
                 upd[k] = int(v) if isinstance(default, int) else float(v)
@@ -566,7 +574,7 @@ def _state(doc: dict, ev: dict, today: date) -> str:
 
 @router.get("/scheme-customers")
 async def scheme_customers(request: Request, branch: Optional[str] = Query(None), state: Optional[str] = Query(None), q: Optional[str] = Query(None),
-                           seller: Optional[str] = Query(None), limit: int = Query(200, ge=1, le=1000), offset: int = Query(0, ge=0)):
+                           seller: Optional[str] = Query(None), streak: int = Query(0, ge=0, le=6), limit: int = Query(200, ge=1, le=1000), offset: int = Query(0, ge=0)):
     """Role-scoped scheme customer list: salesperson → own customers; manager/director → their stores; HR/HO → all."""
     me = current_actor(request)
     my_id = str(me.get("employee_id") or "")
@@ -593,13 +601,18 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     # pass 1: a tiny projection of every scheme in scope → state + counts (4,000 rows ≈ 400 KB); pass 2: full rows for the requested page only
     mini = await db[COL].find(query, {"_id": 0, "invoice_number": 1, "pos_status": 1, "scheme_status": 1, "next_payment_date": 1, "installments_paid": 1}).to_list(None)
     order = {"lapsed": 0, "overdue": 1, "due_soon": 2, "pending": 3, "active": 4, "transferred": 5, "withdrawn": 6, "completed": 7}
+    full_below, half_below = int(pol["full_clawback_below_installments"]), int(pol["half_clawback_below_installments"])
     counts: Dict[str, int] = {}
     keep = []
     for m in mini:
         ev = evaluate(m, pol, today)
         s = _state(m, ev, today)
         counts[s] = counts.get(s, 0) + 1
-        if not state or s == state:
+        # payment streak: 3+ paid on a live scheme = half the incentive is safe · 6+ = locked, can never be deducted
+        sk = 0 if s in ("pending", "withdrawn", "transferred") else 6 if ev["paid_n"] >= half_below else 3 if ev["paid_n"] >= full_below else 0
+        if sk:
+            counts[f"streak_{sk}"] = counts.get(f"streak_{sk}", 0) + 1
+        if (not state or s == state) and (not streak or sk == streak):
             keep.append((order.get(s, 9), -ev["days_overdue"], m.get("next_payment_date") or "9999", m["invoice_number"]))
     keep.sort()
     total = len(keep)
@@ -620,6 +633,7 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
                      "next_payment_date": d.get("next_payment_date"), "last_payment_date": d.get("last_installment_date"), "status": d.get("pos_status"), "state": s,
                      "days_overdue": ev["days_overdue"], "months_missed": (ev["days_overdue"] // 30 + 1) if ev["days_overdue"] else 0, "branch": d.get("store_branch"),
                      "seller": d.get("employee_name"), "seller_id": d.get("employee_id"),
+                     "streak": 0 if s in ("pending", "withdrawn", "transferred") else 6 if ev["paid_n"] >= half_below else 3 if ev["paid_n"] >= full_below else 0,
                      "incentive": {"amount": paid["amount"] or ev["amount"], "paid": paid["paid"], "externally": bool(paid["inc"].get("paid_externally")), "clawback_pct": paid["clawback_pct"],
                                    "stage": ev["stage"], "due_pct": ev["clawback_pct"]}})
     last = await db[BATCHES].find_one({}, {"_id": 0, "uploaded_at": 1, "report_as_of": 1}, sort=[("uploaded_at", -1)])
@@ -746,6 +760,158 @@ async def cron_customer_nudges(request: Request, background: BackgroundTasks):
             logger.info("[scheme-nudge] %s → %s", run_id, res.get("sent", res.get("reason")))
         except Exception as e:  # noqa: BLE001
             logger.error("[scheme-nudge] %s failed: %s", run_id, e)
+
+    background.add_task(work)
+    return JSONResponse({"accepted": True, "run_id": run_id}, status_code=202)
+
+
+# ───────────────────────────── Monday overdue follow-up sheet (e-mail per store) ─────────────────────────────
+SHEET_LOG = "scheme_overdue_sheet_log"
+SHEET_COLS = ["Customer", "Mobile", "Scheme", "Paid", "Inst. AED", "Due date", "Days", "Months", "Amount due"]
+
+
+def _due_amount(r: dict) -> float:
+    inst = float(r.get("first_installment_amount") or 0)
+    due = inst * max(int(r.get("months_missed") or 1), 1)
+    bal = r.get("balance_amount")
+    return round(min(due, float(bal)) if bal not in (None, "", 0) else due, 2)
+
+
+def _overdue_sections(rows: list) -> list:
+    by_seller: Dict[str, list] = {}
+    for r in rows:
+        by_seller.setdefault(r.get("employee_name") or r.get("sales_person_raw") or "— no seller —", []).append(r)
+    out = []
+    for seller, items in sorted(by_seller.items(), key=lambda kv: -sum(_due_amount(i) for i in kv[1])):
+        items.sort(key=lambda x: -x["days_overdue"])
+        amt = sum(_due_amount(i) for i in items)
+        out.append({"seller": seller, "customers": len(items), "amount_due": round(amt, 2), "three_months_plus": sum(1 for i in items if i["months_missed"] >= 3),
+                    "heading": f"{seller} — {len(items)} customer{'s' if len(items) != 1 else ''} · AED {amt:,.0f} due", "columns": SHEET_COLS,
+                    "rows": [[i.get("customer_name") or "—", i.get("mobile") or "—", i.get("scheme_type") or "—", f"{i.get('installments_paid') or 0}/{i.get('installments_total') or '—'}",
+                              f"{float(i.get('first_installment_amount') or 0):,.0f}", _ddmm(i["next_payment_date"]), str(i["days_overdue"]), str(i["months_missed"]), f"{_due_amount(i):,.0f}"] for i in items]})
+    return out
+
+
+async def build_overdue_sheet(branch: str) -> dict:
+    rows = await overdue_rows(branches={branch})
+    last = await db[BATCHES].find_one({}, {"_id": 0, "report_as_of": 1}, sort=[("uploaded_at", -1)]) or {}
+    sections = _overdue_sections(rows)
+    return {"branch": branch, "as_of": last.get("report_as_of"), "customers": len(rows), "sellers": len(sections), "amount_due": round(sum(s["amount_due"] for s in sections), 2),
+            "three_months_plus": sum(1 for r in rows if r["months_missed"] >= 3), "sections": sections}
+
+
+def _overdue_pdf(sheet: dict) -> bytes:
+    from helpers.pdf_table import generate_sections_pdf
+    kpis = [("Customers overdue", str(sheet["customers"])), ("Sellers", str(sheet["sellers"])), ("Amount due", f"AED {sheet['amount_due']:,.0f}"), ("3+ months unpaid", str(sheet["three_months_plus"]))]
+    period = f"Latest instalment report {_ddmm(sheet['as_of']) if sheet.get('as_of') else '—'} · follow-up week of {_ddmm(_iso(_week_start(_today_uae())))}"
+    secs = [{k: s[k] for k in ("heading", "columns", "rows")} for s in sheet["sections"]]
+    return generate_sections_pdf(f"Scheme instalments overdue — {sheet['branch']}", secs, period_label=period, summary_kpis=kpis,
+                                 note="Amount due = missed months × instalment (capped at the remaining balance). Customers unpaid for 3+ months put the seller's scheme incentive at risk (100 % / 50 % deduction as per policy).")
+
+
+def _overdue_html(sheet: dict) -> str:
+    head = (f"<div style='font-family:Arial,sans-serif;color:#222'><h2 style='color:#C04365;margin:0 0 6px'>Scheme instalments overdue — {sheet['branch']}</h2>"
+            f"<p style='margin:0 0 10px;color:#555'>Monday follow-up list from the latest instalment report ({_ddmm(sheet['as_of']) if sheet.get('as_of') else '—'}). "
+            f"<b>{sheet['customers']}</b> customer(s) · <b>{sheet['sellers']}</b> seller(s) · <b>AED {sheet['amount_due']:,.0f}</b> due · <b>{sheet['three_months_plus']}</b> unpaid 3+ months.</p>")
+    body = ""
+    for s in sheet["sections"]:
+        trs = "".join("<tr>" + "".join(f"<td style='padding:3px 8px;border-bottom:1px solid #eee;font-size:12px'>{c}</td>" for c in row) + "</tr>" for row in s["rows"][:40])
+        more = f"<p style='margin:2px 0 0;color:#777;font-size:11px'>+{len(s['rows']) - 40} more in the attached PDF</p>" if len(s["rows"]) > 40 else ""
+        body += (f"<h3 style='margin:14px 0 4px;font-size:14px'>{s['heading']}</h3><table style='border-collapse:collapse'><tr>"
+                 + "".join(f"<th style='text-align:left;padding:3px 8px;font-size:11px;color:#777;border-bottom:2px solid #ddd'>{c}</th>" for c in SHEET_COLS) + f"</tr>{trs}</table>{more}")
+    return head + body + "<p style='margin:14px 0 0;color:#777;font-size:12px'>Printable PDF attached. Unpaid 3+ months affects the seller's scheme incentive. Automated message — please do not reply.</p></div>"
+
+
+async def _store_recipients(branch: str, pol: dict) -> list:
+    extra = (pol.get("overdue_sheet_emails") or {}).get(branch) or ""
+    out = {e.strip().lower() for e in re.split(r"[,;\s]+", extra) if "@" in e}
+    br = await db.branches.find_one({"$or": [{"branch_id": branch}, {"name": branch}, {"branch_name": branch}]}, {"_id": 0, "manager_id": 1, "director_id": 1}) or {}
+    ids = [x for x in (br.get("manager_id"), br.get("director_id")) if x]
+    async for u in db.users.find({"is_active": {"$ne": False}, "$or": [{"employee_id": {"$in": ids}}, {"role": {"$in": ["manager", "director"]}}]}, {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "work_email": 1, "email": 1}):
+        if u.get("employee_id") in ids or normalize_branch(u.get("branch_id") or "") == branch:
+            e = official_email(u)
+            if e:
+                out.add(e)
+    return sorted(out)
+
+
+async def send_overdue_sheets(dry_run: bool = False, branches: Optional[set] = None, requested_by: str = "scheduler") -> dict:
+    """One e-mail per store (manager + director official e-mails + any extra addresses in the policy) with its overdue scheme customers grouped by seller."""
+    import asyncio
+    from routes.email_service import send_email_with_attachments
+    pol = await load_policy()
+    stores = sorted(b for b in await db[COL].distinct("store_branch", {"source": "pos_report"}) if b and (branches is None or b in branches))
+    out = []
+    for b in stores:
+        sheet = await build_overdue_sheet(b)
+        if not sheet["customers"]:
+            continue
+        rcpts = await _store_recipients(b, pol)
+        row = {"branch": b, "customers": sheet["customers"], "sellers": sheet["sellers"], "amount_due": sheet["amount_due"], "three_months_plus": sheet["three_months_plus"], "recipients": rcpts,
+               "status": "preview" if dry_run else "no recipients" if not rcpts else "pending", "top_sellers": [{"seller": s["seller"], "customers": s["customers"], "amount_due": s["amount_due"]} for s in sheet["sections"][:5]]}
+        if not dry_run and rcpts:
+            pdf = await asyncio.to_thread(_overdue_pdf, sheet)
+            try:
+                r = await send_email_with_attachments(to_emails=rcpts, subject=f"Scheme instalments overdue — {b} — {sheet['customers']} customers · AED {sheet['amount_due']:,.0f} (week of {_ddmm(_iso(_week_start(_today_uae())))})",
+                                                      html_body=_overdue_html(sheet), attachments=[(f"scheme_overdue_{b.replace(' ', '_')}_{_iso(_today_uae())}.pdf", pdf, "application/pdf")])
+            except Exception as e:  # noqa: BLE001
+                r = {"success": False, "error": str(e)}
+            row["status"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or 'unknown'}"
+        out.append(row)
+    res = {"at": _now().isoformat(), "dry_run": dry_run, "by": requested_by, "stores": out, "customers": sum(x["customers"] for x in out), "amount_due": round(sum(x["amount_due"] for x in out), 2)}
+    if not dry_run:
+        await db[SHEET_LOG].insert_one({**res, "log_id": str(uuid.uuid4())})
+        res.pop("_id", None)
+        await db.settings.update_one({"setting_type": "scheme_overdue_sheet_last_run"}, {"$set": {"setting_type": "scheme_overdue_sheet_last_run", "run": res}}, upsert=True)
+    return res
+
+
+@router.get("/scheme-overdue-sheet/pdf")
+async def overdue_sheet_pdf(request: Request, branch: str = Query(...)):
+    import asyncio
+    from fastapi.responses import Response
+    me = current_actor(request)
+    if not _is_management(me):
+        raise HTTPException(status_code=403, detail="Not permitted")
+    b = normalize_branch(branch)
+    allowed = await _allowed_for(me)
+    if allowed is not None and b not in allowed:
+        raise HTTPException(status_code=403, detail="That store is outside your scope")
+    sheet = await build_overdue_sheet(b)
+    content = await asyncio.to_thread(_overdue_pdf, sheet)
+    return Response(content=content, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="scheme_overdue_{b.replace(" ", "_")}_{_iso(_today_uae())}.pdf"'})
+
+
+@router.post("/scheme-overdue-sheet/send")
+async def overdue_sheet_send(request: Request, dry_run: bool = Query(True), branch: Optional[str] = Query(None)):
+    me = current_actor(request)
+    if not _is_management(me):
+        raise HTTPException(status_code=403, detail="Not permitted")
+    allowed = await _allowed_for(me)
+    want = {normalize_branch(branch)} if branch else None
+    if allowed is not None:
+        want = (want & allowed) if want else allowed
+        if not want:
+            raise HTTPException(status_code=403, detail="That store is outside your scope")
+    return await send_overdue_sheets(dry_run=dry_run, branches=want, requested_by=str(me.get("employee_id") or ""))
+
+
+@cron_router.post("/scheme-overdue-sheet")
+async def cron_overdue_sheet(request: Request, background: BackgroundTasks):
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    run_id, dup = _gate(request, "scheme-overdue-sheet:")
+    if dup:
+        return JSONResponse({"accepted": True, "duplicate": True, "run_id": run_id}, status_code=202)
+
+    async def work():
+        try:
+            pol = await load_policy()
+            if not pol.get("overdue_sheet_enabled"):
+                return
+            res = await send_overdue_sheets()
+            logger.info("[scheme-overdue-sheet] %s → %s store(s), %s customers", run_id, len(res["stores"]), res["customers"])
+        except Exception as e:  # noqa: BLE001
+            logger.error("[scheme-overdue-sheet] %s failed: %s", run_id, e)
 
     background.add_task(work)
     return JSONResponse({"accepted": True, "run_id": run_id}, status_code=202)

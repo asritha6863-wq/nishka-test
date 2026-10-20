@@ -37,7 +37,7 @@ COL = "scheme_incentives"
 BATCHES = "scheme_upload_batches"
 REMIND_LOG = "scheme_overdue_reminder_log"
 EMP_TARGETS_COL = "employee_sales_targets"
-NOT_COUNTED = {"PENDING", "FUND WITHDRAW", "WITHDRAWN", "CANCELLED", "CANCELED", "REJECTED"}
+NOT_COUNTED = {"PENDING", "FUND WITHDRAW", "FUND TRANSFER", "WITHDRAWN", "CANCELLED", "CANCELED", "REJECTED"}
 UPLOAD_ROLES = {"superadmin", "hr", "coo", "chairman", "md", "director", "manager", "admin"}
 OVERDUE_GRACE_DAYS = 3
 REMIND_EVERY_DAYS = 7
@@ -258,7 +258,7 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
         by_type[p["scheme_type"] or "OTHER"] = by_type.get(p["scheme_type"] or "OTHER", 0) + 1
         if st == "PENDING":
             pending += 1
-        elif st in NOT_COUNTED:
+        elif st in NOT_COUNTED and st != "FUND TRANSFER":
             withdrawn += 1
         b = by_branch.setdefault(p["store_branch"] or "—", {"rows": 0, "inst_amount": 0.0, "counted": 0})
         b["rows"] += 1
@@ -450,13 +450,11 @@ async def build_month(year: int, month: int, caller: Optional[str], with_suggest
             r["pending_count"] += 1
             continue
         if st in NOT_COUNTED:
-            r["withdrawn_count"] += 1
+            r["closed_count" if st == "FUND TRANSFER" else "withdrawn_count"] += 1
             continue
         amt = float(e.get("first_installment_amount") or 0)
         r["actual"] = round(r["actual"] + amt, 2)
         r["count"] += 1
-        if st == "FUND TRANSFER":
-            r["closed_count"] += 1
         bt = r["by_type"].setdefault(e.get("scheme_type") or "OTHER", {"count": 0, "amount": 0.0})
         bt["count"] += 1
         bt["amount"] = round(bt["amount"] + amt, 2)
@@ -537,7 +535,7 @@ async def build_month(year: int, month: int, caller: Optional[str], with_suggest
         last["uploaded_at"] = last["uploaded_at"].isoformat()
     unlinked = sorted({r["name"] for r in out_rows if r["unlinked"] and (r["count"] or r["pending_count"])})
     return {"year": year, "month": month, "rows": out_rows, "branches": sorted(branches.values(), key=lambda b: -b["actual"]), "totals": tot,
-            "by_type": by_type, "last_upload": last, "unlinked_sellers": unlinked, "basis": "Sum of Inst. Amt. of schemes joined in the month (Pending / Fund Withdraw not counted; Fund Transfer counts as an enrolment and is shown as closed)"}
+            "by_type": by_type, "last_upload": last, "unlinked_sellers": unlinked, "basis": "Sum of Inst. Amt. of schemes joined in the month (Pending / Fund Withdraw / Fund Transfer not counted — a scheme closed before 3 or 6 months is deducted from the seller's incentive instead)"}
 
 
 MANAGEMENT_ROLES = {"superadmin", "hr", "coo", "chairman", "md", "director", "zonal_director", "cluster_director", "manager", "admin", "ceo"}
@@ -576,7 +574,15 @@ async def scheme_my(employee_id: str = Query(...), year: int = Query(...), month
     data = await build_month(year, month, None, with_suggestions=False)
     me = next((r for r in data["rows"] if r["employee_id"] == employee_id), None) or next((r for r in data["rows"] if r["name"] == (u.get("name") or "").strip().upper()), None)
     overdue = await overdue_rows(employee_id=employee_id)
-    return {"year": year, "month": month, "name": u.get("name"), "row": me, "overdue": overdue, "last_upload": data["last_upload"], "basis": data["basis"]}
+    # my latest Monday sheet line — a negative carry means a deduction is still being recovered from coming weeks
+    run = await db.scheme_payout_runs.find_one({"lines.employee_id": employee_id}, {"_id": 0, "week_start": 1, "week_end": 1, "status": 1, "lines.$": 1}, sort=[("week_start", -1)])
+    payout = None
+    if run and run.get("lines"):
+        ln = run["lines"][0]
+        payout = {"week_start": run["week_start"], "week_end": run["week_end"], "sheet_status": run.get("status"), "gross": ln.get("gross", 0), "deductions": ln.get("deductions", 0),
+                  "carry_in": ln.get("carry_in", 0), "payable": ln.get("payable", 0), "carry_out": ln.get("carry_out", 0), "paid": bool(ln.get("paid")),
+                  "new_schemes": len(ln.get("new") or []), "clawbacks": len(ln.get("clawbacks") or [])}
+    return {"year": year, "month": month, "name": u.get("name"), "row": me, "overdue": overdue, "payout": payout, "last_upload": data["last_upload"], "basis": data["basis"]}
 
 
 # ───────────────────────────── overdue instalments ─────────────────────────────

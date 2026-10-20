@@ -32,16 +32,17 @@ export default function SchemeCustomersPage() {
   const [data, setData] = useState<any>(null);
   const [state, setState] = useState('');
   const [branch, setBranch] = useState('');
+  const [streak, setStreak] = useState(0);
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const r = await api.get('/scheme-customers', { params: { state: state || undefined, branch: branch || undefined, q: q || undefined, limit: 150 } });
+      const r = await api.get('/scheme-customers', { params: { state: state || undefined, branch: branch || undefined, q: q || undefined, streak: streak || undefined, limit: 150 } });
       setData(r.data);
     } catch (e) { console.error('scheme customers', e); }
     finally { setLoading(false); setRefreshing(false); }
-  }, [state, branch, q]);
+  }, [state, branch, q, streak]);
   useEffect(() => { const t = setTimeout(load, q ? 350 : 0); return () => clearTimeout(t); }, [load, q]);
 
   const rows: any[] = data?.rows || [];
@@ -61,6 +62,7 @@ export default function SchemeCustomersPage() {
             <Text style={styles.summaryText}>
               {data.all} customers{data.scope === 'mine' ? ' (yours)' : data.scope === 'branches' ? ' in your stores' : ''}
               {counts.overdue ? ` · ${counts.overdue} overdue` : ''}{counts.lapsed ? ` · ${counts.lapsed} stopped 3+ months` : ''}{counts.due_soon ? ` · ${counts.due_soon} due this week` : ''}
+              {counts.streak_6 ? ` · ${counts.streak_6} locked (6+ paid)` : ''}{counts.streak_3 ? ` · ${counts.streak_3} at 3+ paid` : ''}
               {data.report?.report_as_of ? ` · report ${isoToDisplayDate(data.report.report_as_of)}` : ''}
             </Text>
           </View>
@@ -82,6 +84,15 @@ export default function SchemeCustomersPage() {
             })}
           </View>
         </ScrollView>
+        <View style={{ flexDirection: 'row', gap: 6, marginBottom: 8, alignItems: 'center' }} testID="sc-streak-row">
+          <Text style={styles.streakLabel}>Payment streak</Text>
+          {[[3, '3+ paid · half safe', '#D97706'], [6, '6+ paid · locked', '#047857']].map(([k, label, color]: any) => (
+            <TouchableOpacity key={k} onPress={() => setStreak(streak === k ? 0 : k)} style={[styles.chip, streak === k && { backgroundColor: color }]} testID={`sc-streak-${k}`}>
+              <Ionicons name={k === 6 ? 'lock-closed' : 'shield-half'} size={11} color={streak === k ? '#FFF' : color} />
+              <Text style={[styles.chipText, { marginLeft: 4 }, streak === k && { color: '#FFF' }]}>{label} · {counts[`streak_${k}`] || 0}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
         {data?.scope !== 'mine' && (data?.branches || []).length > 1 && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
             <View style={{ flexDirection: 'row', gap: 6 }}>
@@ -104,6 +115,15 @@ export default function SchemeCustomersPage() {
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Text style={styles.name} numberOfLines={1}>{r.customer}</Text>
                   <View style={[styles.statePill, { backgroundColor: st.color + '22' }]}><Text style={[styles.statePillText, { color: st.color }]}>{r.state === 'overdue' ? `${r.days_overdue}d overdue` : st.label}</Text></View>
+                  {r.streak === 6 ? (
+                    <View style={[styles.statePill, { backgroundColor: '#D1FAE5', flexDirection: 'row', alignItems: 'center', gap: 3 }]} testID={`sc-streak-badge-${r.invoice_number}`}>
+                      <Ionicons name="lock-closed" size={10} color="#047857" /><Text style={[styles.statePillText, { color: '#047857' }]}>6+ paid · locked</Text>
+                    </View>
+                  ) : r.streak === 3 ? (
+                    <View style={[styles.statePill, { backgroundColor: '#FEF3C7', flexDirection: 'row', alignItems: 'center', gap: 3 }]} testID={`sc-streak-badge-${r.invoice_number}`}>
+                      <Ionicons name="shield-half" size={10} color="#B45309" /><Text style={[styles.statePillText, { color: '#B45309' }]}>3+ paid</Text>
+                    </View>
+                  ) : null}
                 </View>
                 <Text style={styles.meta}>{r.scheme_type} · AED {fmt(r.inst_amount)}/mo · paid {r.paid_n}/{r.total_n || '—'} (AED {fmt(r.paid_amount)}) · next {isoToDisplayDate(r.next_payment_date) || '—'}</Text>
                 <Text style={styles.meta2}>{r.seller}{data?.scope !== 'mine' ? ` · ${r.branch}` : ''} · joined {isoToDisplayDate(r.joined)} · {r.invoice_number}</Text>
@@ -140,9 +160,10 @@ const styles = StyleSheet.create({
   summaryText: { fontSize: 12, fontWeight: '600', color: '#831843' },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FFF', borderRadius: 10, paddingHorizontal: 10, paddingVertical: Platform.OS === 'web' ? 6 : 2, borderWidth: 1, borderColor: Colors.border, marginBottom: 8 },
   search: { flex: 1, fontSize: 13, color: Colors.textPrimary, paddingVertical: 6 },
-  chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, backgroundColor: '#F3F4F6' },
+  chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, backgroundColor: '#F3F4F6', flexDirection: 'row', alignItems: 'center' },
   chipActive: { backgroundColor: Colors.primary },
   chipText: { fontSize: 11, fontWeight: '700', color: Colors.textPrimary },
+  streakLabel: { fontSize: 11, fontWeight: '700', color: '#6B7280', marginRight: 2 },
   empty: { textAlign: 'center', color: '#6B7280', padding: 20, fontSize: 12 },
   row: { flexDirection: 'row', gap: 10, backgroundColor: '#FFF', padding: 10, borderRadius: 10, marginBottom: 6 },
   stateBar: { width: 4, borderRadius: 2 },

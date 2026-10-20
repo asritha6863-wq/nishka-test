@@ -39,6 +39,7 @@ export default function SchemePayoutsPage() {
   const [policy, setPolicy] = useState<any>(null);
   const [pEdit, setPEdit] = useState<any>({});
   const [nudgePreview, setNudgePreview] = useState<any>(null);
+  const [sheetPreview, setSheetPreview] = useState<any>(null);
 
   const load = useCallback(async () => {
     try {
@@ -87,6 +88,16 @@ export default function SchemePayoutsPage() {
     setBusy(true);
     try { const r = await api.post('/scheme-customer-nudges/run?dry_run=true'); setNudgePreview(r.data); }
     catch (e: any) { notify('Could not preview', e?.response?.data?.detail || 'Failed'); }
+    finally { setBusy(false); }
+  };
+
+  const overdueSheet = async (dryRun: boolean) => {
+    setBusy(true);
+    try {
+      const r = await api.post(`/scheme-overdue-sheet/send?dry_run=${dryRun}`, {}, { timeout: 120000 });
+      setSheetPreview(r.data);
+      if (!dryRun) { notify('Sent', `${(r.data.stores || []).filter((s: any) => s.status === 'sent').length} store list(s) e-mailed · ${(r.data.stores || []).filter((s: any) => String(s.status).startsWith('no recipients')).length} without an address`); load(); }
+    } catch (e: any) { notify('Could not build the list', e?.response?.data?.detail || 'Failed'); }
     finally { setBusy(false); }
   };
 
@@ -219,7 +230,7 @@ export default function SchemePayoutsPage() {
                 <TextInput style={styles.input} value={String(pEdit?.[k] ?? '')} onChangeText={v => setPEdit((p: any) => ({ ...p, [k]: v }))} editable={canGenerate} keyboardType={k === 'incentive_start_date' ? 'default' : 'numeric'} testID={`sp-policy-${k}`} />
               </View>
             ))}
-            {[['auto_generate', 'Generate the sheet automatically every Monday 08:00'], ['notify_sellers_on_pay', 'WhatsApp sellers when marked paid'], ['historic_clawbacks', 'Also deduct for schemes that had already stopped / closed before the system started'], ['customer_nudge_enabled', 'Send customers a WhatsApp reminder before each instalment']].map(([k, label]) => (
+            {[['auto_generate', 'Generate the sheet automatically every Monday 08:00'], ['notify_sellers_on_pay', 'WhatsApp sellers when marked paid'], ['historic_clawbacks', 'Also deduct for schemes that had already stopped / closed before the system started'], ['customer_nudge_enabled', 'Send customers a WhatsApp reminder before each instalment'], ['overdue_sheet_enabled', 'E-mail each store its overdue follow-up list every Monday 08:15 (manager + director + addresses below)']].map(([k, label]) => (
               <View key={k} style={[styles.field, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
                 <Text style={[styles.fieldLabel, { flex: 1 }]}>{label}</Text>
                 <Switch value={!!pEdit?.[k]} onValueChange={v => setPEdit((p: any) => ({ ...p, [k]: v }))} disabled={!canGenerate} testID={`sp-policy-${k}`} />
@@ -228,6 +239,37 @@ export default function SchemePayoutsPage() {
             <View style={styles.field}>
               <Text style={styles.fieldLabel}>Customer reminder text ({'{customer} {scheme} {amount} {due} {branch} {seller}'})</Text>
               <TextInput style={[styles.input, { minHeight: 70 }]} multiline value={String(pEdit?.customer_nudge_template ?? '')} onChangeText={v => setPEdit((p: any) => ({ ...p, customer_nudge_template: v }))} editable={canGenerate} testID="sp-policy-template" />
+            </View>
+            <View style={styles.subCard} testID="sp-overdue-sheet-card">
+              <Text style={styles.subTitle}>Monday overdue follow-up e-mail — extra addresses per store</Text>
+              <Text style={styles.hint}>Each store's manager and director (official e-mail) always receive it. Add store mailboxes or accounts here, comma-separated.</Text>
+              {(policy?.known_branches || []).map((b: string) => (
+                <View key={b} style={styles.field}>
+                  <Text style={styles.fieldLabel}>{b}</Text>
+                  <TextInput style={styles.input} placeholder="store@nishkajewellery.com, manager@…" placeholderTextColor="#9CA3AF" value={String(pEdit?.overdue_sheet_emails?.[b] ?? '')} autoCapitalize="none" keyboardType="email-address"
+                    onChangeText={v => setPEdit((p: any) => ({ ...p, overdue_sheet_emails: { ...(p?.overdue_sheet_emails || {}), [b]: v } }))} editable={canGenerate} testID={`sp-overdue-email-${b}`} />
+                </View>
+              ))}
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                <TouchableOpacity onPress={() => overdueSheet(true)} disabled={busy} style={[styles.secondaryBtn, { flex: 1 }]} testID="sp-overdue-preview"><Text style={styles.secondaryBtnText}>Preview Monday list</Text></TouchableOpacity>
+                <TouchableOpacity onPress={() => confirm('Send overdue lists now', 'E-mail every store in your scope its overdue scheme customers (with PDF) right now?', () => overdueSheet(false))} disabled={busy} style={[styles.primaryBtn, { flex: 1, marginBottom: 0 }]} testID="sp-overdue-send"><Text style={styles.primaryBtnText}>Send now</Text></TouchableOpacity>
+              </View>
+              {policy?.overdue_sheet_last_run && <Text style={styles.hint}>Last sent {isoToDisplayDate(String(policy.overdue_sheet_last_run.at).slice(0, 10))} · {policy.overdue_sheet_last_run.stores?.length || 0} store(s) · {policy.overdue_sheet_last_run.customers} customers</Text>}
+              {sheetPreview && (
+                <View style={styles.previewBox} testID="sp-overdue-preview-box">
+                  <Text style={styles.fieldLabel}>{sheetPreview.dry_run ? 'Preview' : 'Sent'} · {sheetPreview.stores?.length || 0} store(s) · {sheetPreview.customers} customers · AED {fmt(sheetPreview.amount_due)} due</Text>
+                  {(sheetPreview.stores || []).map((s: any) => (
+                    <View key={s.branch} style={{ marginTop: 6 }} testID={`sp-overdue-store-${s.branch}`}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={[styles.detail, { fontWeight: '800', flex: 1 }]}>{s.branch} · {s.customers} customers · {s.sellers} sellers · AED {fmt(s.amount_due)} · {s.three_months_plus} at 3+ months · {s.status}</Text>
+                        <TouchableOpacity onPress={() => openAuthedUrl(`${api.defaults.baseURL}/scheme-overdue-sheet/pdf?branch=${encodeURIComponent(s.branch)}`)} style={styles.pdfIcon} testID={`sp-overdue-pdf-${s.branch}`}><Ionicons name="print-outline" size={15} color={Colors.primary} /></TouchableOpacity>
+                      </View>
+                      <Text style={styles.detail}>To: {(s.recipients || []).join(', ') || '— no manager / director e-mail on file — add one above'}</Text>
+                      <Text style={styles.detail}>{(s.top_sellers || []).map((t: any) => `${t.seller} ${t.customers} (AED ${fmt(t.amount_due)})`).join(' · ')}</Text>
+                    </View>
+                  ))}
+                </View>
+              )}
             </View>
             {canGenerate && (
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
@@ -294,4 +336,6 @@ const styles = StyleSheet.create({
   input: { borderWidth: 1, borderColor: Colors.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, color: Colors.textPrimary, backgroundColor: '#FFF' },
   hint: { fontSize: 11, color: '#9CA3AF', marginTop: 8, fontStyle: 'italic' },
   previewBox: { marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: '#F9FAFB', gap: 3 },
+  subCard: { marginTop: 12, padding: 10, borderRadius: 10, backgroundColor: '#FFF7ED', borderWidth: 1, borderColor: '#FED7AA' },
+  subTitle: { fontSize: 13, fontWeight: '800', color: '#9A3412' },
 });
