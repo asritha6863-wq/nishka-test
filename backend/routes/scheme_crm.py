@@ -255,6 +255,11 @@ async def followup_history(request: Request, invoice: str):
     scope = await followup_scope(me)
     if not scope["ok"]:
         raise HTTPException(status_code=403, detail="Not permitted")
+    d = await db[COL].find_one({"invoice_number": invoice, "source": "pos_report"}, {"_id": 0, "store_branch": 1})
+    if not d:
+        raise HTTPException(status_code=404, detail="Scheme not found")
+    if scope["allowed"] is not None and (d.get("store_branch") or "") not in scope["allowed"]:
+        raise HTTPException(status_code=403, detail="That customer is outside your store")
     rows = await db[FOLLOWUPS].find({"invoice_number": invoice}, {"_id": 0}).sort("at", -1).limit(50).to_list(None)
     for r in rows:
         if isinstance(r.get("at"), datetime):

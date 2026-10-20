@@ -4,7 +4,7 @@
  * Store management see their stores; an employee granted `scheme_followup` in the Permission Center sees
  * their store (or all stores with `view_all`). Every call / WhatsApp is logged so "reminders pending" is clear.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, TextInput, Linking, Platform, Alert, Modal } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -41,12 +41,15 @@ export default function SchemeFollowup() {
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  const reqSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++reqSeq.current;
     try {
       const r = await api.get('/scheme-followup', { params: { bucket, branch: branch || undefined, q: q || undefined, limit: 150 } });
+      if (seq !== reqSeq.current) return; // a newer filter change already fired — ignore this stale answer
       setData(r.data); setErr(null);
-    } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not load the follow-up list'); }
-    finally { setLoading(false); setRefreshing(false); }
+    } catch (e: any) { if (seq === reqSeq.current) setErr(e?.response?.data?.detail || 'Could not load the follow-up list'); }
+    finally { if (seq === reqSeq.current) { setLoading(false); setRefreshing(false); } }
   }, [bucket, branch, q]);
   useEffect(() => { const t = setTimeout(load, q ? 350 : 0); return () => clearTimeout(t); }, [load, q]);
 
