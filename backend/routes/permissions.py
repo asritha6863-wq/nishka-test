@@ -524,6 +524,8 @@ async def get_my_modules(employee_id: str):
         # nothing). Defaults mirror prior visibility so nothing changes until an
         # admin edits it in the Permission Center.
         "sales_reports":      "reports",
+        # pt.385 — scheme follow-up desk (granted per employee in the Permission Center)
+        "scheme_followup":    "scheme_followup",
     }
     
     # Layer 1: Role RBAC defaults from code
@@ -579,6 +581,10 @@ async def get_my_modules(employee_id: str):
 
     for rbac_key, mod_key in rbac_to_mod.items():
         modules[mod_key] = _granted(rbac_key)
+
+    # pt.385 — store / HO management always have the scheme follow-up desk (scoped to their stores); others need the per-user grant
+    if role_key in {"hr", "coo", "chairman", "md", "director", "zonal_director", "cluster_director", "manager", "admin", "ceo"} or user.get("is_admin"):
+        modules["scheme_followup"] = True
 
     # v213.141 — Child→parent rollup. A granted sub-tile is useless if its
     # parent module card/tab is hidden, because the user can never reach it.

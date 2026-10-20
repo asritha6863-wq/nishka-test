@@ -225,7 +225,7 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
     as_of = _report_to_date(title) or max([d for d in (dates + [p["last_installment_date"] for p in parsed if p["last_installment_date"]])] or [now.strftime("%Y-%m-%d")])
     await _ensure_index()
     # only rows whose POS data (or seller link) changed are rewritten — a 4,000-row full export otherwise takes > 60 s
-    existing = {d["invoice_number"]: d.get("row_hash") async for d in db[COL].find({"invoice_number": {"$in": [p["invoice_number"] for p in parsed]}}, {"_id": 0, "invoice_number": 1, "row_hash": 1})}
+    existing = {d["invoice_number"]: d async for d in db[COL].find({"invoice_number": {"$in": [p["invoice_number"] for p in parsed]}}, {"_id": 0, "invoice_number": 1, "row_hash": 1, "installments_paid": 1})}
     ops: List[UpdateOne] = []
     unchanged: List[str] = []
     added = changed = 0
@@ -242,14 +242,20 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
             week, year = d.isocalendar()[1], d.year
         row_hash = hashlib.md5(json.dumps({**p, "employee_id": emp_id, "employee_name": emp_name}, sort_keys=True, default=str).encode()).hexdigest()
         inv = p["invoice_number"]
-        if inv in existing and existing[inv] == row_hash:
+        prev = existing.get(inv)
+        if prev and prev.get("row_hash") == row_hash:
             unchanged.append(inv)
         else:
             doc = {**p, "employee_id": emp_id, "employee_name": emp_name, "scheme_id": f"SCH-{inv}", "row_hash": row_hash,
                    "week_number": week, "year": year, "source": "pos_report", "uploaded_by": uploaded_by,
                    "updated_at": now, "last_seen_batch_id": batch_id, "last_seen_at": now}
-            ops.append(UpdateOne({"invoice_number": inv}, {"$set": doc, "$setOnInsert": {"uploaded_at": now, "first_batch_id": batch_id}}, upsert=True))
-            if inv in existing:
+            upd: dict = {"$set": doc, "$setOnInsert": {"uploaded_at": now, "first_batch_id": batch_id}}
+            old_paid = int((prev or {}).get("installments_paid") or 0)
+            if prev and p["installments_paid"] > old_paid:
+                # payment progress between reports — the Monday sheet uses it to spot customers crossing the 6-payment streak
+                upd["$push"] = {"paid_history": {"from": old_paid, "to": p["installments_paid"], "at": now, "report_as_of": as_of}}
+            ops.append(UpdateOne({"invoice_number": inv}, upd, upsert=True))
+            if prev:
                 changed += 1
             else:
                 added += 1
@@ -284,6 +290,9 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
         if unchanged:
             await db[COL].update_many({"invoice_number": {"$in": unchanged}}, {"$set": {"last_seen_batch_id": batch_id, "last_seen_at": now}})
         await db[BATCHES].insert_one(stored)
+        from routes.scheme_crm import refresh_crm, snapshot_trend  # pt.385 — materialised CRM states + weekly store trend
+        await refresh_crm()
+        await snapshot_trend(as_of)
 
     # a first-time full export (thousands of changed rows) takes > 60 s on the DB — finish it in the background so the proxy does not time out
     if len(ops) > 600:

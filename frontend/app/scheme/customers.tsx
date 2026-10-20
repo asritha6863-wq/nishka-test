@@ -133,7 +133,7 @@ export default function SchemeCustomersPage() {
                     </View>
                   ) : null}
                 </View>
-                <Text style={styles.meta}>{r.scheme_type} · AED {fmt(r.inst_amount)}/mo · paid {r.paid_n}/{r.total_n || '—'} (AED {fmt(r.paid_amount)}) · next {isoToDisplayDate(r.next_payment_date) || '—'}</Text>
+                <Text style={styles.meta}>{r.scheme_type} · AED {fmt(r.inst_amount)}/mo · paid {r.paid_n}/{r.total_n || '—'} (AED {fmt(r.paid_amount)}) · next {isoToDisplayDate(r.next_payment_date) || '—'}{r.amount_due && (r.state === 'overdue' || r.state === 'lapsed') ? ` · AED ${fmt(r.amount_due)} to collect` : ''}</Text>
                 <Text style={styles.meta2}>{r.seller}{data?.scope !== 'mine' ? ` · ${r.branch}` : ''} · joined {isoToDisplayDate(r.joined)} · {r.invoice_number}</Text>
                 {exp && (
                   <View style={styles.detailBox}>

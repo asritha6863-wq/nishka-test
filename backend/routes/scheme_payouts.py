@@ -45,7 +45,7 @@ PAYING = {"ACTIVE", "RUNNING", "LIVE", "OVERDUE"}
 # projection for payout / CRM reads — the full POS row is ~1.2 KB and 4,000+ rows otherwise take ~1 min on a slow DB link
 LEAN = {"_id": 0, "invoice_number": 1, "customer_name": 1, "mobile": 1, "scheme_type": 1, "redemption_on": 1, "first_installment_amount": 1, "installments_paid": 1,
         "installments_total": 1, "paid_amount": 1, "balance_amount": 1, "invoice_date": 1, "maturity_date": 1, "next_payment_date": 1, "last_installment_date": 1,
-        "pos_status": 1, "scheme_status": 1, "store_branch": 1, "employee_name": 1, "employee_id": 1, "sales_person_raw": 1, "incentive": 1}
+        "pos_status": 1, "scheme_status": 1, "store_branch": 1, "employee_name": 1, "employee_id": 1, "sales_person_raw": 1, "incentive": 1, "paid_history": 1, "crm": 1}
 
 POLICY_DEFAULT = {
     "rate_pct": 5.0,
@@ -64,6 +64,15 @@ POLICY_DEFAULT = {
     "customer_nudge_template": "Dear {customer}, a gentle reminder from Nishka Jewellery: your {scheme} instalment of AED {amount} is due on {due}. Please visit our {branch} showroom or contact your advisor {seller}. Thank you for saving with us!",
     "overdue_sheet_enabled": True,  # Monday 08:15 — e-mail each store its overdue scheme customers by seller
     "overdue_sheet_emails": {},  # {branch: "a@nishka…, b@nishka…"} on top of the store's manager / director official e-mails
+    # pt.385 — automated WhatsApp to customers 1–2 months overdue (OFF until switched on), store contacts, streak bonus
+    "overdue_nudge_enabled": False,
+    "overdue_nudge_from_days": 3,
+    "overdue_nudge_max_months": 2,
+    "overdue_nudge_every_days": 14,
+    "overdue_nudge_daily_cap": 150,  # oldest overdue first; the rest go out on the following days
+    "overdue_nudge_template": "Dear {customer}, a gentle reminder from Nishka Jewellery {branch}: your {scheme} instalment of AED {amount} due on {due} is still pending ({months} month(s), AED {amount_due} in total). Please visit the showroom or call {store_phone} to continue your scheme and keep your benefits. Thank you!",
+    "store_contacts": {},  # {branch: "+971 4 …"} used as {store_phone} in customer messages
+    "streak_bonus_aed": 10.0,  # bonus on the Monday sheet for every customer who reaches 6 on-time payments after the system start (0 = off)
 }
 
 
@@ -134,6 +143,9 @@ async def put_policy(request: Request, body: dict = Body(...)):
     pol = {**{k: cur[k] for k in POLICY_DEFAULT}, **upd}
     await db.settings.update_one({"setting_type": POLICY_KEY}, {"$set": {"setting_type": POLICY_KEY, "policy": pol, "updated_at": _now().isoformat(), "updated_by": me.get("employee_id")}}, upsert=True)
     await db.scheme_policy_audit.insert_one({"at": _now(), "by": me.get("employee_id"), "changes": {k: {"from": cur.get(k), "to": v} for k, v in upd.items() if cur.get(k) != v}})
+    if any(cur.get(k) != pol.get(k) for k in ("lapse_months", "full_clawback_below_installments", "half_clawback_below_installments")):
+        from routes.scheme_crm import refresh_crm
+        await refresh_crm(pol)
     return await get_policy(request)
 
 
@@ -181,6 +193,7 @@ async def _revert_run(run: dict):
     """Undo an unpaid sheet so it can be regenerated. 'Paid before system' marks + their baselines are kept — they are not sheet-specific."""
     rid = run["run_id"]
     await db[COL].update_many({"incentive.paid_run_id": rid}, {"$unset": {"incentive.paid_run_id": "", "incentive.paid_week": ""}})
+    await db[COL].update_many({"incentive.streak_bonus_run_id": rid}, {"$unset": {"incentive.streak_bonus_run_id": "", "incentive.streak_bonus": ""}})
     await db[COL].update_many({"incentive.clawbacks.run_id": rid}, {"$pull": {"incentive.clawbacks": {"run_id": rid}}})
     await db[RUNS].delete_one({"run_id": rid})
 
@@ -198,11 +211,13 @@ async def generate_run(week_start: date, by: str) -> dict:
     today = _today_uae()
     run_id = str(uuid.uuid4())
     half_below = int(pol["half_clawback_below_installments"])
-    # only schemes that can still matter: payable/markable now, paid by a sheet, or marked paid-before-system and not yet locked
+    bonus_aed = float(pol.get("streak_bonus_aed") or 0)
+    # only schemes that can still matter: payable/markable now, paid by a sheet, marked paid-before-system and not yet locked, or a fresh 6-payment streak
     q = {"source": "pos_report", "$or": [
         {"pos_status": {"$regex": "^(" + "|".join(s.lower() for s in PAYING | COMPLETED) + ")$", "$options": "i"}, "incentive.paid_externally": {"$ne": True}, "incentive.paid_run_id": {"$exists": False}},
         {"incentive.paid_run_id": {"$exists": True}},
         {"incentive.paid_externally": True, "installments_paid": {"$lt": half_below}},
+        {"paid_history.0": {"$exists": True}, "installments_paid": {"$gte": half_below}, "incentive.streak_bonus_run_id": {"$exists": False}},
     ]}
     docs = await db[COL].find(q, LEAN).to_list(None)
     lines: Dict[str, dict] = {}
@@ -212,8 +227,8 @@ async def generate_run(week_start: date, by: str) -> dict:
         ln = lines.get(key)
         if not ln:
             ln = lines[key] = {"employee_id": doc.get("employee_id") or "", "name": doc.get("employee_name") or doc.get("sales_person_raw") or "—",
-                               "branch": doc.get("store_branch") or "—", "unlinked": not doc.get("employee_id"), "new": [], "clawbacks": [],
-                               "gross": 0.0, "deductions": 0.0, "carry_in": 0.0, "net": 0.0, "payable": 0.0, "carry_out": 0.0, "paid": False}
+                               "branch": doc.get("store_branch") or "—", "unlinked": not doc.get("employee_id"), "new": [], "clawbacks": [], "bonuses": [],
+                               "gross": 0.0, "bonus": 0.0, "deductions": 0.0, "carry_in": 0.0, "net": 0.0, "payable": 0.0, "carry_out": 0.0, "paid": False}
         return ln
 
     ext_marked = baselined = 0
@@ -224,6 +239,14 @@ async def generate_run(week_start: date, by: str) -> dict:
         inv = doc["invoice_number"]
         joined = _d(doc.get("invoice_date"))
         state = _paid_so_far(doc, pol)
+        # 0) streak bonus — the customer crossed `half_below` on-time payments AFTER the system started (recorded by the importer), scheme still paying
+        st_now = (doc.get("pos_status") or "").strip().upper()
+        if (bonus_aed > 0 and ev["paid_n"] >= half_below and (st_now in PAYING - {"OVERDUE"} or ev["completed"]) and not state["inc"].get("streak_bonus_run_id")
+                and any(int(h.get("from") or 0) < half_below <= int(h.get("to") or 0) for h in doc.get("paid_history") or [])):
+            ln = line_for(doc)
+            ln["bonuses"].append({"invoice_number": inv, "customer": doc.get("customer_name"), "scheme_type": doc.get("scheme_type"), "paid_n": ev["paid_n"], "amount": bonus_aed})
+            ln["bonus"] = round(ln["bonus"] + bonus_aed, 2)
+            ops.append(UpdateOne({"invoice_number": inv}, {"$set": {"incentive.streak_bonus_run_id": run_id, "incentive.streak_bonus": bonus_aed}}))
         # 1) new incentives — eligible, not yet paid, joined on/before the week end
         if ev["eligible"] and not state["paid"] and joined and joined <= week_end:
             if joined < start_cut:
@@ -269,21 +292,21 @@ async def generate_run(week_start: date, by: str) -> dict:
         if not ln:
             u = await db.users.find_one({"employee_id": key}, {"_id": 0, "name": 1, "branch_id": 1})
             ln = lines[key] = {"employee_id": key if u else "", "name": (u or {}).get("name") or key, "branch": normalize_branch((u or {}).get("branch_id") or "") or "—", "unlinked": not u,
-                               "new": [], "clawbacks": [], "gross": 0.0, "deductions": 0.0, "carry_in": 0.0, "net": 0.0, "payable": 0.0, "carry_out": 0.0, "paid": False}
+                               "new": [], "clawbacks": [], "bonuses": [], "gross": 0.0, "bonus": 0.0, "deductions": 0.0, "carry_in": 0.0, "net": 0.0, "payable": 0.0, "carry_out": 0.0, "paid": False}
         ln["carry_in"] = round(c, 2)
     for ln in lines.values():
-        ln["net"] = round(ln["gross"] - ln["deductions"] + ln["carry_in"], 2)
+        ln["net"] = round(ln["gross"] + ln["bonus"] - ln["deductions"] + ln["carry_in"], 2)
         ln["payable"] = ln["net"] if ln["net"] > 0 else 0.0
         ln["carry_out"] = ln["net"] if ln["net"] < 0 else 0.0
         ln["new"].sort(key=lambda x: x["joined"] or "")
     out_lines = sorted(lines.values(), key=lambda x: (x["branch"], -x["payable"], x["name"]))
     last = await db[BATCHES].find_one({}, {"_id": 0, "uploaded_at": 1, "report_as_of": 1}, sort=[("uploaded_at", -1)])
-    totals = {"gross": round(sum(x["gross"] for x in out_lines), 2), "deductions": round(sum(x["deductions"] for x in out_lines), 2),
+    totals = {"gross": round(sum(x["gross"] for x in out_lines), 2), "bonus": round(sum(x["bonus"] for x in out_lines), 2), "deductions": round(sum(x["deductions"] for x in out_lines), 2),
               "payable": round(sum(x["payable"] for x in out_lines), 2), "carry_out": round(sum(x["carry_out"] for x in out_lines), 2),
-              "sellers": len(out_lines), "new_schemes": sum(len(x["new"]) for x in out_lines), "clawbacks": sum(len(x["clawbacks"]) for x in out_lines),
+              "sellers": len(out_lines), "new_schemes": sum(len(x["new"]) for x in out_lines), "clawbacks": sum(len(x["clawbacks"]) for x in out_lines), "bonuses": sum(len(x["bonuses"]) for x in out_lines),
               "marked_paid_externally": ext_marked, "baselined_before_system": baselined}
     run = {"run_id": run_id, "week_start": _iso(week_start), "week_end": _iso(week_end), "payout_date": _iso(payout_date), "status": "ready",
-           "generated_at": _now().isoformat(), "generated_by": by, "policy": {k: pol[k] for k in ("rate_pct", "min_installment", "full_clawback_below_installments", "half_clawback_below_installments", "half_clawback_pct", "lapse_months")},
+           "generated_at": _now().isoformat(), "generated_by": by, "policy": {k: pol[k] for k in ("rate_pct", "min_installment", "full_clawback_below_installments", "half_clawback_below_installments", "half_clawback_pct", "lapse_months", "streak_bonus_aed")},
            "report_as_of": (last or {}).get("report_as_of"), "report_uploaded_at": (last or {}).get("uploaded_at").isoformat() if last and isinstance(last.get("uploaded_at"), datetime) else None,
            "lines": out_lines, "totals": totals, "paid_branches": []}
     await db[RUNS].insert_one(dict(run))
@@ -295,9 +318,9 @@ def _scope_lines(run: dict, allowed: Optional[set]) -> dict:
         return run
     r = dict(run)
     r["lines"] = [ln for ln in run.get("lines", []) if normalize_branch(ln.get("branch") or "") in allowed]
-    r["totals"] = {**run["totals"], "gross": round(sum(x["gross"] for x in r["lines"]), 2), "deductions": round(sum(x["deductions"] for x in r["lines"]), 2),
+    r["totals"] = {**run["totals"], "gross": round(sum(x["gross"] for x in r["lines"]), 2), "bonus": round(sum(x.get("bonus", 0) for x in r["lines"]), 2), "deductions": round(sum(x["deductions"] for x in r["lines"]), 2),
                    "payable": round(sum(x["payable"] for x in r["lines"]), 2), "sellers": len(r["lines"]), "new_schemes": sum(len(x["new"]) for x in r["lines"]),
-                   "clawbacks": sum(len(x["clawbacks"]) for x in r["lines"]), "scoped": True}
+                   "clawbacks": sum(len(x["clawbacks"]) for x in r["lines"]), "bonuses": sum(len(x.get("bonuses") or []) for x in r["lines"]), "scoped": True}
     return r
 
 
@@ -395,14 +418,16 @@ def _build_run_pdf(run: dict, branch: Optional[str], generated_by: str) -> bytes
                                f"{' · report as of ' + _ddmm(run['report_as_of']) if run.get('report_as_of') else ''} · Sheet {run['run_id'][:8]} · Printed {datetime.now().strftime('%d/%m/%Y %H:%M')} by {generated_by}", sub_st))
         # summary per seller
         story.append(Paragraph("Seller summary", sec_st))
-        body = [["#", "Seller", "ID", "New schemes", "Gross (AED)", "Deductions (AED)", "Carried (AED)", "Net payable (AED)", "Status", "Signature"]]
+        body = [["#", "Seller", "ID", "New schemes", "Gross (AED)", "Streak bonus", "Deductions (AED)", "Carried (AED)", "Net payable (AED)", "Status", "Signature"]]
         for i, ln in enumerate(sorted(sl, key=lambda x: -x["payable"]), 1):
             body.append([str(i), Paragraph(ln["name"] + (" (not linked)" if ln.get("unlinked") else ""), cell), ln.get("employee_id") or "—", str(len(ln["new"])), money(ln["gross"]),
+                         money(ln.get("bonus", 0)) if ln.get("bonus") else "—",
                          money(-ln["deductions"]) if ln["deductions"] else "—", money(ln["carry_in"]) if ln["carry_in"] else "—", money(ln["payable"]),
                          ("PAID " + _ddmm((ln.get("paid_at") or "")[:10])) if ln.get("paid") else "due", ""])
-        body.append(["", "Store total", "", str(sum(len(x["new"]) for x in sl)), money(sum(x["gross"] for x in sl)), money(-sum(x["deductions"] for x in sl)) if any(x["deductions"] for x in sl) else "—",
+        body.append(["", "Store total", "", str(sum(len(x["new"]) for x in sl)), money(sum(x["gross"] for x in sl)), money(sum(x.get("bonus", 0) for x in sl)) if any(x.get("bonus") for x in sl) else "—",
+                     money(-sum(x["deductions"] for x in sl)) if any(x["deductions"] for x in sl) else "—",
                      money(sum(x["carry_in"] for x in sl)) if any(x["carry_in"] for x in sl) else "—", money(sum(x["payable"] for x in sl)), "", ""])
-        story.append(tbl(body, [7, 58, 14, 20, 24, 28, 24, 30, 24, 40], total=True))
+        story.append(tbl(body, [7, 52, 14, 18, 22, 20, 26, 22, 28, 22, 36], total=True))
         # detail: new schemes
         news = [(ln, n) for ln in sl for n in ln["new"]]
         if news:
@@ -421,6 +446,14 @@ def _build_run_pdf(run: dict, branch: Optional[str], generated_by: str) -> bytes
                 body.append([Paragraph(ln["name"], cell), Paragraph(c.get("customer") or "", cell), Paragraph(c.get("scheme_type") or "", cell), c["invoice_number"], f"{c.get('paid_n', 0)}",
                              Paragraph(str(c.get("status") or ""), cell), f"{c['pct']:.0f}%", Paragraph(money(c["amount"]), cell_red), Paragraph(c.get("reason") or "", cell)])
             story.append(tbl(body, [40, 52, 30, 30, 12, 24, 12, 24, 48], header_bg=RED))
+        # detail: streak bonuses
+        bns = [(ln, b) for ln in sl for b in ln.get("bonuses") or []]
+        if bns:
+            story.append(Paragraph(f"Payment-streak bonuses ({len(bns)}) — customer reached {pol.get('half_clawback_below_installments', 6)} on-time payments", sec_st))
+            body = [["Seller", "Customer", "Scheme", "Invoice", "Paid", "Bonus (AED)"]]
+            for ln, b in sorted(bns, key=lambda x: x[0]["name"]):
+                body.append([Paragraph(ln["name"], cell), Paragraph(b.get("customer") or "", cell), Paragraph(b.get("scheme_type") or "", cell), b["invoice_number"], str(b.get("paid_n", "")), money(b["amount"])])
+            story.append(tbl(body, [60, 80, 40, 36, 16, 26], header_bg=colors.HexColor("#047857")))
         story.append(Spacer(1, 8))
         story.append(Paragraph("Prepared by: ______________________    Checked by (Accounts): ______________________    Approved by (Store Director): ______________________", sub_st))
     if not stores:
@@ -598,42 +631,35 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     if q:
         rx = {"$regex": re.escape(q.strip()), "$options": "i"}
         query["$or"] = [{"customer_name": rx}, {"mobile": rx}, {"invoice_number": rx}, {"employee_name": rx}]
-    # pass 1: a tiny projection of every scheme in scope → state + counts (4,000 rows ≈ 400 KB); pass 2: full rows for the requested page only
-    mini = await db[COL].find(query, {"_id": 0, "invoice_number": 1, "pos_status": 1, "scheme_status": 1, "next_payment_date": 1, "installments_paid": 1}).to_list(None)
-    order = {"lapsed": 0, "overdue": 1, "due_soon": 2, "pending": 3, "active": 4, "transferred": 5, "withdrawn": 6, "completed": 7}
-    full_below, half_below = int(pol["full_clawback_below_installments"]), int(pol["half_clawback_below_installments"])
+    # pt.385 — crm.* is materialised on every row (refreshed per day / per import / per policy change) → indexed counts + one page fetch
+    from routes.scheme_crm import ensure_crm_fresh
+    pol = await ensure_crm_fresh(pol)
     counts: Dict[str, int] = {}
-    keep = []
-    for m in mini:
-        ev = evaluate(m, pol, today)
-        s = _state(m, ev, today)
-        counts[s] = counts.get(s, 0) + 1
-        # payment streak: 3+ paid on a live scheme = half the incentive is safe · 6+ = locked, can never be deducted
-        sk = 0 if s in ("pending", "withdrawn", "transferred") else 6 if ev["paid_n"] >= half_below else 3 if ev["paid_n"] >= full_below else 0
-        if sk:
-            counts[f"streak_{sk}"] = counts.get(f"streak_{sk}", 0) + 1
-        if (not state or s == state) and (not streak or sk == streak):
-            keep.append((order.get(s, 9), -ev["days_overdue"], m.get("next_payment_date") or "9999", m["invoice_number"]))
-    keep.sort()
-    total = len(keep)
-    page_ids = [k[3] for k in keep[offset: offset + limit]]
-    docs = await db[COL].find({"invoice_number": {"$in": page_ids}}, LEAN).to_list(None) if page_ids else []
-    by_inv = {d["invoice_number"]: d for d in docs}
+    total_all = 0
+    async for g in db[COL].aggregate([{"$match": query}, {"$group": {"_id": "$crm.state", "n": {"$sum": 1}, "s3": {"$sum": {"$cond": [{"$eq": ["$crm.streak", 3]}, 1, 0]}}, "s6": {"$sum": {"$cond": [{"$eq": ["$crm.streak", 6]}, 1, 0]}}}}]):
+        counts[g["_id"] or "active"] = g["n"]
+        counts["streak_3"] = counts.get("streak_3", 0) + g["s3"]
+        counts["streak_6"] = counts.get("streak_6", 0) + g["s6"]
+        total_all += g["n"]
+    f = dict(query)
+    if state:
+        f["crm.state"] = state
+    if streak:
+        f["crm.streak"] = streak
+    total = await db[COL].count_documents(f)
+    docs = await db[COL].find(f, LEAN).sort([("crm.rank", 1), ("crm.days_overdue", -1), ("next_payment_date", 1)]).skip(offset).limit(limit).to_list(None)
     rows = []
-    for inv in page_ids:
-        d = by_inv.get(inv)
-        if not d:
-            continue
+    for d in docs:
         ev = evaluate(d, pol, today)
-        s = _state(d, ev, today)
+        crm = d.get("crm") or {}
+        s = crm.get("state") or _state(d, ev, today)
         paid = _paid_so_far(d, pol)
         rows.append({"invoice_number": d["invoice_number"], "customer": d.get("customer_name"), "mobile": d.get("mobile"), "scheme_type": d.get("scheme_type"), "redemption_on": d.get("redemption_on"),
                      "inst_amount": float(d.get("first_installment_amount") or 0), "paid_n": int(d.get("installments_paid") or 0), "total_n": d.get("installments_total"),
                      "paid_amount": float(d.get("paid_amount") or 0), "balance": float(d.get("balance_amount") or 0), "joined": d.get("invoice_date"), "maturity": d.get("maturity_date"),
                      "next_payment_date": d.get("next_payment_date"), "last_payment_date": d.get("last_installment_date"), "status": d.get("pos_status"), "state": s,
-                     "days_overdue": ev["days_overdue"], "months_missed": (ev["days_overdue"] // 30 + 1) if ev["days_overdue"] else 0, "branch": d.get("store_branch"),
-                     "seller": d.get("employee_name"), "seller_id": d.get("employee_id"),
-                     "streak": 0 if s in ("pending", "withdrawn", "transferred") else 6 if ev["paid_n"] >= half_below else 3 if ev["paid_n"] >= full_below else 0,
+                     "days_overdue": ev["days_overdue"], "months_missed": (ev["days_overdue"] // 30 + 1) if ev["days_overdue"] else 0, "amount_due": round(float(crm.get("amount_due") or 0), 2), "branch": d.get("store_branch"),
+                     "seller": d.get("employee_name"), "seller_id": d.get("employee_id"), "streak": int(crm.get("streak") or 0),
                      "incentive": {"amount": paid["amount"] or ev["amount"], "paid": paid["paid"], "externally": bool(paid["inc"].get("paid_externally")), "clawback_pct": paid["clawback_pct"],
                                    "stage": ev["stage"], "due_pct": ev["clawback_pct"]}})
     last = await db[BATCHES].find_one({}, {"_id": 0, "uploaded_at": 1, "report_as_of": 1}, sort=[("uploaded_at", -1)])
@@ -642,7 +668,7 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     sellers = sorted({(s["_id"]["id"], s["_id"]["name"] or "") async for s in db[COL].aggregate([{"$match": {**query, "employee_id": {"$nin": [None, ""]}}}, {"$group": {"_id": {"id": "$employee_id", "name": "$employee_name"}}}])}, key=lambda x: x[1])
     branches = sorted(b or "—" for b in await db[COL].distinct("store_branch", query))
     scope = "mine" if not _is_management(me) else ("branches" if allowed else "all")
-    return {"rows": rows, "total": total, "counts": counts, "all": len(mini), "today": _iso(today), "report": last, "scope": scope,
+    return {"rows": rows, "total": total, "counts": counts, "all": total_all, "today": _iso(today), "report": last, "scope": scope,
             "my_payout": await my_payout_line(str(me.get("employee_id") or "")) if scope == "mine" else None,
             "branches": branches, "sellers": [{"employee_id": a, "name": b} for a, b in sellers], "policy": {k: pol[k] for k in ("rate_pct", "full_clawback_below_installments", "half_clawback_below_installments", "lapse_months")}}
 
@@ -762,6 +788,12 @@ async def cron_customer_nudges(request: Request, background: BackgroundTasks):
             logger.info("[scheme-nudge] %s → %s", run_id, res.get("sent", res.get("reason")))
         except Exception as e:  # noqa: BLE001
             logger.error("[scheme-nudge] %s failed: %s", run_id, e)
+        try:
+            from routes.scheme_crm import run_overdue_nudges
+            res = await run_overdue_nudges()
+            logger.info("[scheme-overdue-nudge] %s → %s", run_id, res.get("sent", res.get("reason")))
+        except Exception as e:  # noqa: BLE001
+            logger.error("[scheme-overdue-nudge] %s failed: %s", run_id, e)
 
     background.add_task(work)
     return JSONResponse({"accepted": True, "run_id": run_id}, status_code=202)
@@ -906,6 +938,11 @@ async def cron_overdue_sheet(request: Request, background: BackgroundTasks):
         return JSONResponse({"accepted": True, "duplicate": True, "run_id": run_id}, status_code=202)
 
     async def work():
+        try:
+            from routes.scheme_crm import snapshot_trend
+            await snapshot_trend()
+        except Exception as e:  # noqa: BLE001
+            logger.error("[scheme-trend] %s snapshot failed: %s", run_id, e)
         try:
             pol = await load_policy()
             if not pol.get("overdue_sheet_enabled"):

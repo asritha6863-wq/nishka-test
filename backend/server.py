@@ -207,6 +207,8 @@ app.include_router(scheme_targets.cron_router)
 from routes import scheme_payouts  # noqa: E402  — pt.381 scheme policy · Monday payout runs · customer CRM · customer nudges
 app.include_router(scheme_payouts.router)
 app.include_router(scheme_payouts.cron_router)
+from routes import scheme_crm  # noqa: E402  — pt.385 materialised CRM states · follow-up desk · overdue nudges · store trend
+app.include_router(scheme_crm.router)
 app.include_router(build_status.router)
 from routes import password_reset  # pt.318 — forgot password (WhatsApp OTP)
 app.include_router(password_reset.router)

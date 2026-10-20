@@ -138,6 +138,13 @@ const PLATFORM_MODULES = [
     color: '#BE185D', route: '/scheme/customers',
     roles: ['all'], priority: 6.63
   },
+  {
+    // pt.385 — follow-up desk: only due / overdue / stopped customers to call or WhatsApp; granted per employee in the Permission Center
+    key: 'scheme-followup', icon: 'call-outline', title: 'Scheme Follow-up',
+    description: 'Customers to call · WhatsApp · log reminders',
+    color: '#9D174D', route: '/scheme/followup',
+    roles: ['manager', 'director', 'cluster_director', 'zonal_director', 'hr', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.64
+  },
   { 
     key: 'target-audit', icon: 'receipt-outline', title: 'Target Audit Log', 
     description: 'History of Sales/GP target changes',
@@ -401,6 +408,7 @@ export default function Home() {
       'procurement':        'procurement',
       'assets':             'assets',
       'travel':             'travel',
+      'scheme-followup':    'scheme_followup',
     };
     // Wait until permissions are loaded to avoid flashing all modules
     if (!permissionsLoaded) return [];

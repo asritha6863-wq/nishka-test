@@ -22,13 +22,13 @@ const confirm = (title: string, msg: string, onYes: () => void) => {
   else Alert.alert(title, msg, [{ text: 'Cancel', style: 'cancel' }, { text: 'Yes', onPress: onYes }]);
 };
 
-type Line = { employee_id: string; name: string; branch: string; unlinked: boolean; new: any[]; clawbacks: any[]; gross: number; deductions: number; carry_in: number; net: number; payable: number; carry_out: number; paid: boolean; paid_at?: string; paid_by?: string };
+type Line = { employee_id: string; name: string; branch: string; unlinked: boolean; new: any[]; clawbacks: any[]; bonuses?: any[]; gross: number; bonus?: number; deductions: number; carry_in: number; net: number; payable: number; carry_out: number; paid: boolean; paid_at?: string; paid_by?: string };
 type Run = { run_id: string; week_start: string; week_end: string; payout_date: string; status: string; generated_at: string; report_as_of?: string; totals: any; lines?: Line[]; lines_paid?: number };
 
 export default function SchemePayoutsPage() {
   const user = useAuthStore(s => s.user);
   const router = useRouter();
-  const [tab, setTab] = useState<'runs' | 'policy'>('runs');
+  const [tab, setTab] = useState<'runs' | 'policy' | 'trend'>('runs');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [runs, setRuns] = useState<Run[]>([]);
@@ -40,6 +40,8 @@ export default function SchemePayoutsPage() {
   const [pEdit, setPEdit] = useState<any>({});
   const [nudgePreview, setNudgePreview] = useState<any>(null);
   const [sheetPreview, setSheetPreview] = useState<any>(null);
+  const [overdueNudgePreview, setOverdueNudgePreview] = useState<any>(null);
+  const [trend, setTrend] = useState<any>(null);
 
   const load = useCallback(async () => {
     try {
@@ -91,6 +93,18 @@ export default function SchemePayoutsPage() {
     finally { setBusy(false); }
   };
 
+  const previewOverdueNudges = async () => {
+    setBusy(true);
+    try { const r = await api.post('/scheme-overdue-nudges/run?dry_run=true', {}, { timeout: 120000 }); setOverdueNudgePreview(r.data); }
+    catch (e: any) { notify('Could not preview', e?.response?.data?.detail || 'Failed'); }
+    finally { setBusy(false); }
+  };
+
+  const loadTrend = async () => {
+    try { const r = await api.get('/scheme-trend?weeks=12', { timeout: 120000 }); setTrend(r.data); }
+    catch (e: any) { notify('Could not load the trend', e?.response?.data?.detail || 'Failed'); }
+  };
+
   const overdueSheet = async (dryRun: boolean) => {
     setBusy(true);
     try {
@@ -119,9 +133,9 @@ export default function SchemePayoutsPage() {
         </TouchableOpacity>
       </View>
       <View style={styles.tabs}>
-        {(['runs', 'policy'] as const).map(t => (
-          <TouchableOpacity key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabActive]} testID={`sp-tab-${t}`}>
-            <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>{t === 'runs' ? 'Monday sheets' : 'Policy'}</Text>
+        {(['runs', 'policy', 'trend'] as const).map(t => (
+          <TouchableOpacity key={t} onPress={() => { setTab(t); if (t === 'trend' && !trend) loadTrend(); }} style={[styles.tab, tab === t && styles.tabActive]} testID={`sp-tab-${t}`}>
+            <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>{t === 'runs' ? 'Monday sheets' : t === 'policy' ? 'Policy' : 'Overdue trend'}</Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -192,7 +206,7 @@ export default function SchemePayoutsPage() {
                                   <View style={{ flex: 1 }}>
                                     <Text style={styles.lineName}>{l.name}{l.unlinked ? '  ⚠ not linked' : ''}</Text>
                                     <Text style={styles.lineMeta}>
-                                      {l.new.length} new · AED {fmt2(l.gross)}{l.deductions ? `  −AED ${fmt2(l.deductions)} (${l.clawbacks.length})` : ''}{l.carry_in ? `  carried ${fmt2(l.carry_in)}` : ''}{l.carry_out ? `  → next week ${fmt2(l.carry_out)}` : ''}
+                                      {l.new.length} new · AED {fmt2(l.gross)}{l.bonus ? `  +AED ${fmt2(l.bonus)} streak bonus (${(l.bonuses || []).length})` : ''}{l.deductions ? `  −AED ${fmt2(l.deductions)} (${l.clawbacks.length})` : ''}{l.carry_in ? `  carried ${fmt2(l.carry_in)}` : ''}{l.carry_out ? `  → next week ${fmt2(l.carry_out)}` : ''}
                                     </Text>
                                   </View>
                                   <Text style={[styles.lineAmt, l.payable <= 0 && { color: '#9CA3AF' }]}>AED {fmt2(l.payable)}</Text>
@@ -201,6 +215,7 @@ export default function SchemePayoutsPage() {
                                 {exp && (
                                   <View style={{ marginTop: 6, gap: 3 }}>
                                     {l.new.map(n => <Text key={n.invoice_number} style={styles.detail}>+ {n.customer} · {n.scheme_type} · inst AED {fmt(n.inst_amount)} → AED {fmt2(n.amount)}{n.late ? ' · late' : ''} · joined {isoToDisplayDate(n.joined)}</Text>)}
+                                    {(l.bonuses || []).map((b: any) => <Text key={'b' + b.invoice_number} style={[styles.detail, { color: '#047857' }]}>★ {b.customer} · {b.scheme_type} · reached {b.paid_n} on-time payments → +AED {fmt2(b.amount)}</Text>)}
                                     {l.clawbacks.map(c => <Text key={c.invoice_number + c.pct} style={[styles.detail, { color: '#B91C1C' }]}>− {c.customer} · {c.pct}% (AED {fmt2(c.amount)}) · {c.reason}</Text>)}
                                     {l.paid && <Text style={styles.detail}>Paid {l.paid_at ? isoToDisplayDate(l.paid_at.slice(0, 10)) : ''} by {l.paid_by}</Text>}
                                   </View>
@@ -216,6 +231,53 @@ export default function SchemePayoutsPage() {
               );
             })}
           </>
+        ) : tab === 'trend' ? (
+          <View testID="sp-trend">
+            {!trend ? <ActivityIndicator size="large" color={Colors.primary} style={{ marginTop: 40 }} /> : (
+              <>
+                <View style={styles.policyStrip} testID="sp-trend-totals">
+                  <Ionicons name="trending-down-outline" size={14} color="#9D174D" />
+                  <Text style={styles.policyStripText}>
+                    Now: {trend.totals.overdue} customers overdue · AED {fmt(trend.totals.overdue_amount)} outstanding · recovered since the previous snapshot: {trend.totals.recovered} customers · AED {fmt(trend.totals.recovered_amount)}. A point is taken with every report upload and every Monday.
+                  </Text>
+                </View>
+                {(trend.series || []).map((s: any) => {
+                  const pts = s.points || [];
+                  const max = Math.max(1, ...pts.map((p: any) => p.overdue));
+                  const last = pts[pts.length - 1] || {};
+                  const first = pts[0] || {};
+                  const delta = (last.overdue || 0) - (first.overdue || 0);
+                  return (
+                    <View key={s.branch} style={styles.card} testID={`sp-trend-${s.branch}`}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Text style={styles.branchTitle}>{s.branch}</Text>
+                        <Text style={styles.branchSum}>{last.overdue} overdue ({last.lapsed} stopped 3+ mo) · AED {fmt(last.overdue_amount)}</Text>
+                        {pts.length > 1 && <Text style={[styles.branchSum, { color: delta > 0 ? '#B91C1C' : '#047857', fontWeight: '800' }]}>{delta > 0 ? `▲ ${delta}` : delta < 0 ? `▼ ${-delta}` : '—'} vs {isoToDisplayDate(first.as_of)}</Text>}
+                      </View>
+                      <View style={styles.chart}>
+                        {pts.map((p: any) => (
+                          <View key={p.as_of} style={styles.barCol}>
+                            <Text style={styles.barVal}>{p.overdue}</Text>
+                            <View style={{ height: 70, justifyContent: 'flex-end', width: '100%' }}>
+                              <View style={[styles.bar, { height: Math.max(3, Math.round((p.overdue / max) * 70)) }]}>
+                                <View style={[styles.barLapsed, { height: `${max && p.overdue ? Math.round((p.lapsed / p.overdue) * 100) : 0}%` }]} />
+                              </View>
+                            </View>
+                            <Text style={styles.barLbl}>{isoToDisplayDate(p.as_of).slice(0, 5)}</Text>
+                            {p.recovered ? <Text style={styles.barRec}>+{p.recovered}</Text> : <Text style={styles.barRec}> </Text>}
+                          </View>
+                        ))}
+                      </View>
+                      <Text style={styles.detail}>Bars = customers overdue (dark part = stopped 3+ months) · green +N = customers who paid again since the previous point · recovered AED {fmt(last.recovered_amount)} at the latest point · {last.due_soon} due this week · {last.active} paying.</Text>
+                    </View>
+                  );
+                })}
+                <TouchableOpacity onPress={async () => { setBusy(true); try { await api.post('/scheme-trend/snapshot', {}, { timeout: 120000 }); await loadTrend(); } catch (e: any) { notify('Could not snapshot', e?.response?.data?.detail || 'Failed'); } finally { setBusy(false); } }} disabled={busy} style={styles.secondaryBtn} testID="sp-trend-snapshot">
+                  <Text style={styles.secondaryBtnText}>Take a snapshot now</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
         ) : (
           <View style={styles.card} testID="sp-policy-card">
             <Text style={styles.cardTitle}>Scheme incentive policy</Text>
@@ -224,13 +286,14 @@ export default function SchemePayoutsPage() {
               ['full_clawback_below_installments', '100% deduction if fewer than N instalments paid'], ['half_clawback_below_installments', 'Partial deduction if fewer than N paid (locked at N)'],
               ['half_clawback_pct', 'Partial deduction %'], ['lapse_months', 'Treat as stopped after N unpaid months'],
               ['incentive_start_date', 'System pays schemes joined from (YYYY-MM-DD)'], ['customer_nudge_days_before', 'Customer reminder: days before due date'],
+              ['streak_bonus_aed', 'Streak bonus (AED) per customer reaching the locked payment count on time — 0 = off'],
             ].map(([k, label]) => (
               <View key={k} style={styles.field}>
                 <Text style={styles.fieldLabel}>{label}</Text>
                 <TextInput style={styles.input} value={String(pEdit?.[k] ?? '')} onChangeText={v => setPEdit((p: any) => ({ ...p, [k]: v }))} editable={canGenerate} keyboardType={k === 'incentive_start_date' ? 'default' : 'numeric'} testID={`sp-policy-${k}`} />
               </View>
             ))}
-            {[['auto_generate', 'Generate the sheet automatically every Monday 08:00'], ['notify_sellers_on_pay', 'WhatsApp sellers when marked paid'], ['historic_clawbacks', 'Also deduct for schemes that had already stopped / closed before the system started'], ['customer_nudge_enabled', 'Send customers a WhatsApp reminder before each instalment'], ['overdue_sheet_enabled', 'E-mail each store its overdue follow-up list every Monday 08:15 (manager + director + addresses below)']].map(([k, label]) => (
+            {[['auto_generate', 'Generate the sheet automatically every Monday 08:00'], ['notify_sellers_on_pay', 'WhatsApp sellers when marked paid'], ['historic_clawbacks', 'Also deduct for schemes that had already stopped / closed before the system started'], ['customer_nudge_enabled', 'Send customers a WhatsApp reminder before each instalment'], ['overdue_sheet_enabled', 'E-mail each store its overdue follow-up list every Monday 08:15 (manager + director + addresses below)'], ['overdue_nudge_enabled', 'WhatsApp customers who are 1–2 months overdue (amount due + store contact, daily 10:00, oldest first)']].map(([k, label]) => (
               <View key={k} style={[styles.field, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
                 <Text style={[styles.fieldLabel, { flex: 1 }]}>{label}</Text>
                 <Switch value={!!pEdit?.[k]} onValueChange={v => setPEdit((p: any) => ({ ...p, [k]: v }))} disabled={!canGenerate} testID={`sp-policy-${k}`} />
@@ -239,6 +302,36 @@ export default function SchemePayoutsPage() {
             <View style={styles.field}>
               <Text style={styles.fieldLabel}>Customer reminder text ({'{customer} {scheme} {amount} {due} {branch} {seller}'})</Text>
               <TextInput style={[styles.input, { minHeight: 70 }]} multiline value={String(pEdit?.customer_nudge_template ?? '')} onChangeText={v => setPEdit((p: any) => ({ ...p, customer_nudge_template: v }))} editable={canGenerate} testID="sp-policy-template" />
+            </View>
+            <View style={[styles.subCard, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]} testID="sp-overdue-nudge-card">
+              <Text style={[styles.subTitle, { color: '#065F46' }]}>Overdue customer WhatsApp (1–2 months)</Text>
+              <Text style={styles.hint}>Polite nudge with the amount due and the store contact. Customers already reminded by a call / WhatsApp from the Follow-up desk in the last cycle are skipped.</Text>
+              {[['overdue_nudge_from_days', 'Start after N days overdue'], ['overdue_nudge_max_months', 'Up to N months missed (stopped customers beyond this are not messaged)'], ['overdue_nudge_every_days', 'Repeat every N days'], ['overdue_nudge_daily_cap', 'Max messages per day (oldest first)']].map(([k, label]) => (
+                <View key={k} style={styles.field}>
+                  <Text style={styles.fieldLabel}>{label}</Text>
+                  <TextInput style={styles.input} value={String(pEdit?.[k] ?? '')} onChangeText={v => setPEdit((p: any) => ({ ...p, [k]: v }))} editable={canGenerate} keyboardType="numeric" testID={`sp-policy-${k}`} />
+                </View>
+              ))}
+              <View style={styles.field}>
+                <Text style={styles.fieldLabel}>Message ({'{customer} {scheme} {amount} {due} {months} {amount_due} {branch} {seller} {store_phone}'})</Text>
+                <TextInput style={[styles.input, { minHeight: 80 }]} multiline value={String(pEdit?.overdue_nudge_template ?? '')} onChangeText={v => setPEdit((p: any) => ({ ...p, overdue_nudge_template: v }))} editable={canGenerate} testID="sp-policy-overdue_nudge_template" />
+              </View>
+              <Text style={styles.fieldLabel}>Store contact numbers ({'{store_phone}'})</Text>
+              {(policy?.known_branches || []).map((b: string) => (
+                <View key={b} style={styles.field}>
+                  <Text style={styles.fieldLabel}>{b}</Text>
+                  <TextInput style={styles.input} placeholder="+971 4 000 0000" placeholderTextColor="#9CA3AF" value={String(pEdit?.store_contacts?.[b] ?? '')} keyboardType="phone-pad"
+                    onChangeText={v => setPEdit((p: any) => ({ ...p, store_contacts: { ...(p?.store_contacts || {}), [b]: v } }))} editable={canGenerate} testID={`sp-store-phone-${b}`} />
+                </View>
+              ))}
+              <TouchableOpacity onPress={previewOverdueNudges} disabled={busy} style={styles.secondaryBtn} testID="sp-overdue-nudge-preview"><Text style={styles.secondaryBtnText}>Preview who would be messaged today</Text></TouchableOpacity>
+              {overdueNudgePreview && (
+                <View style={styles.previewBox} testID="sp-overdue-nudge-preview-box">
+                  <Text style={styles.fieldLabel}>{overdueNudgePreview.candidates} customer(s) 1–2 months overdue · {overdueNudgePreview.sent} would be messaged{overdueNudgePreview.left_for_next_days ? ` today (${overdueNudgePreview.left_for_next_days} on the following days)` : ''} · {overdueNudgePreview.skipped} skipped (recently reminded / no mobile) · AED {fmt(overdueNudgePreview.amount_due)} due</Text>
+                  {overdueNudgePreview.sample_text ? <Text style={[styles.detail, { fontStyle: 'italic' }]}>"{overdueNudgePreview.sample_text}"</Text> : null}
+                  {(overdueNudgePreview.rows || []).slice(0, 8).map((r: any) => <Text key={r.invoice_number} style={styles.detail}>{r.customer} · {r.branch} · {r.months_missed} mo · AED {fmt(r.amount_due)} · {r.mobile}</Text>)}
+                </View>
+              )}
             </View>
             <View style={styles.subCard} testID="sp-overdue-sheet-card">
               <Text style={styles.subTitle}>Monday overdue follow-up e-mail — extra addresses per store</Text>
@@ -338,4 +431,11 @@ const styles = StyleSheet.create({
   previewBox: { marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: '#F9FAFB', gap: 3 },
   subCard: { marginTop: 12, padding: 10, borderRadius: 10, backgroundColor: '#FFF7ED', borderWidth: 1, borderColor: '#FED7AA' },
   subTitle: { fontSize: 13, fontWeight: '800', color: '#9A3412' },
+  chart: { flexDirection: 'row', alignItems: 'flex-end', gap: 4, marginTop: 10, paddingVertical: 4 },
+  barCol: { flex: 1, alignItems: 'center', minWidth: 28 },
+  bar: { width: '100%', backgroundColor: '#F9A8D4', borderRadius: 3, overflow: 'hidden', justifyContent: 'flex-end' },
+  barLapsed: { width: '100%', backgroundColor: '#9D174D' },
+  barVal: { fontSize: 9, fontWeight: '800', color: '#374151' },
+  barLbl: { fontSize: 8, color: '#6B7280', marginTop: 2 },
+  barRec: { fontSize: 8, color: '#047857', fontWeight: '800' },
 });

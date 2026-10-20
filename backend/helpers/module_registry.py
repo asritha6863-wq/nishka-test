@@ -55,6 +55,8 @@ BASE_MODULES: List[Dict] = [
     {"key": "walk_ins", "rbac": "walk_ins", "label": "Walk-Ins", "actions": DEFAULT_ACTIONS, "icon": "walking", "route": "/walk-ins", "category": "Operations"},
     {"key": "stock_turn", "rbac": "stock_turn", "label": "Stock Turn", "actions": ["view", "add", "export", "view_all", "set_targets"], "icon": "boxes-stacked", "route": "/director/stock-turn", "category": "Operations"},
     {"key": "travel", "rbac": "travel", "label": "Travel Requests", "actions": ["view"], "icon": "plane", "route": "/travel", "category": "Operations"},
+    # pt.385 — scheme follow-up desk: only due / overdue / stopped customers to call or WhatsApp (no incentive, no closed / paid lists)
+    {"key": "scheme_followup", "rbac": "scheme_followup", "label": "Scheme Follow-up (calls & WhatsApp — due / overdue customers only)", "actions": ["view", "edit", "view_all"], "icon": "phone", "route": "/scheme/followup", "category": "Operations"},
     {"key": "workflows", "rbac": "workflows", "label": "Workflow Builder", "actions": DEFAULT_ACTIONS, "icon": "project-diagram", "route": "(coming soon)", "category": "Operations"},
     {"key": "incidents", "rbac": "incidents", "label": "Incident Reports", "actions": DEFAULT_ACTIONS, "icon": "exclamation-triangle", "route": "(coming soon)", "category": "Operations"},
     {"key": "user_management", "rbac": "user_management", "label": "User Management", "actions": DEFAULT_ACTIONS, "icon": "user-cog", "route": "portal: Users", "category": "Administration"},
