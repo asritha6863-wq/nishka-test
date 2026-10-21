@@ -25,7 +25,7 @@ router = APIRouter(prefix="/api/sales/zero-cost", tags=["Zero-Cost Sales"])
 logger = logging.getLogger(__name__)
 SALES = "sales_invoices"
 GOLD = ["GJW", "GCGB"]
-STONE_WT_MIN = 0.005  # grams — below this gross == net (rounding)
+STONE_WT_MIN = 0.001  # grams — weights are keyed to 3 decimals, so any 0.001 g (gross − net) is real stone weight
 _PROJ = {"_id": 1, "invoice_no": 1, "date": 1, "branch": 1, "product": 1, "barcode": 1, "article_type": 1, "purity": 1,
          "net_amount": 1, "gross_wt": 1, "net_wt": 1, "stone_wt": 1, "collected_making": 1, "making_cost": 1,
          "stone_collected": 1, "stone_cost": 1,
@@ -42,12 +42,13 @@ _MATCH = {
 
 
 def _stone_wt(r: dict) -> float:
-    """Explicit Stone Wt when the file had it, else gross − net (never negative)."""
+    """Explicit Stone Wt when the file had it, else gross − net (never negative). Rounded to 3 dp FIRST so
+    1.434 − 1.429 (= 0.00499… in floating point) counts as the 0.005 g it really is."""
     sw = r.get("stone_wt")
-    if isinstance(sw, (int, float)) and sw > STONE_WT_MIN:
+    if isinstance(sw, (int, float)) and round(float(sw), 3) >= STONE_WT_MIN:
         return round(float(sw), 3)
-    diff = float(r.get("gross_wt") or 0) - float(r.get("net_wt") or 0)
-    return round(diff, 3) if diff > STONE_WT_MIN else 0.0
+    diff = round(float(r.get("gross_wt") or 0) - float(r.get("net_wt") or 0), 3)
+    return diff if diff >= STONE_WT_MIN else 0.0
 
 
 def _has_stone(r: dict) -> bool:

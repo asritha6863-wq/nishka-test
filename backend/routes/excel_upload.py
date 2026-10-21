@@ -117,15 +117,8 @@ async def _notify_stone_anomalies(batch_id: str, file_name: str, created_by: str
         from helpers.org import get_department_head
         from helpers.security_alerts import login_alert_email
         from routes.email_service import send_email
-        bad = []
-        for r in new_rows:
-            if (r.get("stone_collected") or 0) <= 0:
-                continue
-            sw = r.get("stone_wt") or 0
-            if not (isinstance(sw, (int, float)) and sw > 0.005):
-                sw = float(r.get("gross_wt") or 0) - float(r.get("net_wt") or 0)
-            if sw <= 0.005:
-                bad.append(r)
+        from routes.zero_cost_sales import _has_stone
+        bad = [r for r in new_rows if (r.get("stone_collected") or 0) > 0 and not _has_stone(r)]
         if not bad:
             return
         charge = round(sum(float(r.get("stone_collected") or 0) for r in bad), 2)
@@ -1793,9 +1786,9 @@ def _detect_row_issues(row, col_map, file_type, warn_ratio: float = 0.60):
         _zc_st_coll = f.get("stone_collected") or 0
         _zc_st_cost = f.get("stone_cost") or 0
         # pt.262 — a stone cost only applies when the item HAS stone weight
-        # (explicit Stone Wt column, else gross − net > 0); gross == net → no stone.
-        _zc_st_wt = (f.get("stone_wt") or 0) or ((f.get("gross_wt") or 0) - (f.get("net_wt") or 0))
-        if (_zc_mk_coll > 0 and _zc_mk_cost == 0) or (_zc_st_coll > 0 and _zc_st_cost == 0 and _zc_st_wt > 0.005):
+        # (explicit Stone Wt column, else gross − net ≥ 0.001 g after 3-dp rounding); gross == net → no stone.
+        from routes.zero_cost_sales import _has_stone as _zc_has_stone
+        if (_zc_mk_coll > 0 and _zc_mk_cost == 0) or (_zc_st_coll > 0 and _zc_st_cost == 0 and _zc_has_stone(f)):
             issue_keys.append("zero_cost")
 
     info = {
