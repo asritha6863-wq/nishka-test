@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Query, Form, Req
 from pydantic import BaseModel
 from helpers.audit import log_audit
 from typing import Optional, List
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta, date
 import uuid
 import asyncio
 import json
@@ -2878,13 +2878,45 @@ async def get_monthly_trends(
 
 
 
+def _upload_kind(doc: dict) -> str:
+    """gold | diamond | silver — silver files come through the gold template but only carry SILVER - … branches."""
+    if (doc.get("file_type") or "") == "diamond_stone":
+        return "diamond"
+    branches = [str(b or "").upper() for b in (doc.get("branches") or [])]
+    if branches and all(b.startswith("SILVER") for b in branches):
+        return "silver"
+    if not branches and "SILVER" in (doc.get("file_name") or "").upper():
+        return "silver"
+    return "gold"
+
+
 @router.get("/history")
-async def get_upload_history(limit: int = 10):
-    """Get recent Excel upload history with resolved uploader name."""
-    uploads = []
-    async for doc in db[UPLOAD_HISTORY].find({}).sort("created_at", -1).limit(limit):
+async def get_upload_history(limit: int = 10, offset: int = 0, kind: str = "", q: str = ""):
+    """Get recent Excel upload history with resolved uploader name.
+    pt.387 — `kind` filter (gold | diamond | silver), `q` (file name / dd/mm date), `offset` + `total` for "Show more"."""
+    kind = (kind or "").strip().lower()
+    needle = (q or "").strip().lower()
+    all_docs = []
+    async for doc in db[UPLOAD_HISTORY].find({}, {"column_health": 0, "column_mapping": 0, "warnings": 0}).sort("created_at", -1):
         doc["id"] = str(doc.pop("_id"))
-        uploads.append(doc)
+        doc["kind"] = _upload_kind(doc)
+        if kind and kind != "all" and doc["kind"] != kind:
+            continue
+        if needle:
+            dr = doc.get("date_range") or {}
+            hay = " ".join([str(doc.get("file_name") or ""), str(dr.get("from") or ""), str(dr.get("to") or ""), str(doc.get("created_at") or "")[:10],
+                            " ".join(doc.get("branches") or [])]).lower()
+            # allow dd/mm or dd/mm/yyyy searches against the ISO dates
+            m = re.match(r"^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?$", needle)
+            if m:
+                iso = f"-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
+                if iso not in hay:
+                    continue
+            elif needle not in hay:
+                continue
+        all_docs.append(doc)
+    total = len(all_docs)
+    uploads = all_docs[max(0, offset):max(0, offset) + max(1, min(limit, 200))]
 
     # v212.5 (18/05/2026): resolve `created_by` (employee_id) to the friendly
     # display "Name (id)" — historical records that stored "SUPERADMIN" still
@@ -2940,7 +2972,62 @@ async def get_upload_history(limit: int = 10):
                         "date_range": 1, "total_rows": 1, "new_rows_inserted": 1},
         )
         d["diff_vs_last"] = _compute_upload_diff(d, prev)
-    return {"uploads": uploads}
+    return {"uploads": uploads, "total": total, "offset": max(0, offset), "kind": kind or "all"}
+
+
+_KIND_EXPR = {"$switch": {"branches": [
+    {"case": {"$eq": ["$file_type", "diamond_stone"]}, "then": "diamond"},
+    {"case": {"$in": ["$article_type", list(SILVER_TYPES)]}, "then": "silver"},
+    {"case": {"$regexMatch": {"input": {"$ifNull": ["$branch", ""]}, "regex": "^SILVER"}}, "then": "silver"},
+], "default": "gold"}}
+
+
+@router.get("/coverage")
+async def get_upload_coverage(days: int = 21):
+    """pt.387 — which sale dates have Gold / Diamond / Silver rows in the system. A past date with no rows of a
+    kind is a PENDING upload (yesterday = due today, older = overdue); today is only due tomorrow."""
+    from zoneinfo import ZoneInfo
+    days = max(7, min(days, 92))
+    today = datetime.now(ZoneInfo("Asia/Dubai")).date()
+    start = today - timedelta(days=days - 1)
+    counts: dict = {}
+    async for g in db[SALES_COLLECTION].aggregate([
+        {"$match": {"date": {"$gte": start.isoformat(), "$lte": today.isoformat()}, "is_return": {"$ne": True}}},
+        {"$group": {"_id": {"d": "$date", "k": _KIND_EXPR}, "n": {"$sum": 1}}},
+    ]):
+        counts.setdefault(g["_id"]["d"], {})[g["_id"]["k"]] = g["n"]
+    # when was each (date, kind) last uploaded — from the upload history ranges
+    uploaded: dict = {}
+    async for u in db[UPLOAD_HISTORY].find({"date_range.to": {"$gte": start.isoformat()}}, {"_id": 0, "file_type": 1, "branches": 1, "file_name": 1, "date_range": 1, "created_at": 1}):
+        k = _upload_kind(u)
+        dr = u.get("date_range") or {}
+        try:
+            d0, d1 = date.fromisoformat(str(dr.get("from"))[:10]), date.fromisoformat(str(dr.get("to"))[:10])
+        except (TypeError, ValueError):
+            continue
+        d = max(d0, start)
+        while d <= min(d1, today):
+            cur = uploaded.get((d.isoformat(), k))
+            if not cur or str(u.get("created_at") or "") > str(cur.get("at") or ""):
+                uploaded[(d.isoformat(), k)] = {"at": u.get("created_at"), "file": u.get("file_name")}
+            d += timedelta(days=1)
+    kinds = ["gold", "diamond", "silver"]
+    out, pending = [], {k: [] for k in kinds}
+    d = start
+    while d <= today:
+        iso = d.isoformat()
+        row = {"date": iso, "weekday": d.strftime("%a"), "is_today": d == today, "kinds": {}}
+        for k in kinds:
+            n = int((counts.get(iso) or {}).get(k) or 0)
+            up = uploaded.get((iso, k)) or {}
+            status = "ok" if n else ("today" if d == today else ("due" if d == today - timedelta(days=1) else "missing"))
+            row["kinds"][k] = {"rows": n, "status": status, "uploaded_at": up.get("at"), "file": up.get("file")}
+            if status in ("due", "missing"):
+                pending[k].append(iso)
+        out.append(row)
+        d += timedelta(days=1)
+    return {"days": out, "pending": pending, "from": start.isoformat(), "to": today.isoformat(), "today": today.isoformat(),
+            "pending_total": sum(len(v) for v in pending.values())}
 
 
 @router.get("/data-quality-history")

@@ -1801,18 +1801,86 @@ function renderSpTable(people, showBranch) {
 }
 
 
+// pt.387 — Upload History state: kind filter (gold | diamond | silver), search, page size ("Show more").
+var _uhState = { kind: 'all', q: '', limit: 10, days: 21 };
+function _uhSetKind(k) { _uhState.kind = k; _uhState.limit = 10; loadSalesUploadHistory(); }
+function _uhSearch(v) { _uhState.q = (v || '').trim(); _uhState.limit = 10; _uhState._focusSearch = true; clearTimeout(_uhState._t); _uhState._t = setTimeout(loadSalesUploadHistory, 350); }
+function _uhMore(n) { _uhState.limit += (n || 20); loadSalesUploadHistory(); }
+function _uhDays(d) { _uhState.days = d; renderUploadCoverage(); }
+const _UH_KINDS = { gold: { label: 'Gold', color: '#B7791F', bg: '#FFF8E1' }, diamond: { label: 'Diamond', color: '#1565C0', bg: '#E3F2FD' }, silver: { label: 'Silver', color: '#475569', bg: '#F1F5F9' } };
+
+// pt.387 — "Daily upload check": one cell per sale date × kind. Red = a past date with no rows of that kind
+// (the upload is pending), amber = yesterday (due today), grey = today (due tomorrow), green = rows present.
+async function renderUploadCoverage() {
+  const host = document.getElementById('sa-upload-coverage');
+  if (!host) return;
+  try {
+    const res = await fetch(API + '/excel-upload/coverage?days=' + _uhState.days);
+    if (!res.ok) { host.innerHTML = ''; return; }
+    const d = await res.json();
+    const days = d.days || [];
+    const kinds = ['gold', 'diamond', 'silver'];
+    const pend = d.pending || {};
+    const pendTxt = kinds.map(k => {
+      const list = (pend[k] || []).map(x => fmtDate(x));
+      return `<span data-testid="uh-pending-${k}" style="color:${list.length ? '#B42318' : '#166534'};font-weight:600">${_UH_KINDS[k].label}: ${list.length ? list.join(', ') : 'all uploaded'}</span>`;
+    }).join(' &bull; ');
+    let h = `<div data-testid="uh-coverage" style="margin:0 0 14px;padding:10px 12px;border:1px solid ${d.pending_total ? '#FECACA' : '#BBF7D0'};border-left:4px solid ${d.pending_total ? '#B42318' : '#166534'};border-radius:8px;background:#fff">`;
+    h += `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px"><div style="font-size:13px;font-weight:700;color:#1a1a2e"><i class="fa fa-calendar-check" style="margin-right:6px;color:${d.pending_total ? '#B42318' : '#166534'}"></i>Daily upload check — last ${days.length} days` +
+      `<span data-testid="uh-pending-total" style="margin-left:8px;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:${d.pending_total ? '#FEE2E2' : '#DCFCE7'};color:${d.pending_total ? '#B42318' : '#166534'}">${d.pending_total ? d.pending_total + ' pending' : 'nothing pending'}</span></div>`;
+    h += '<div style="display:flex;gap:4px">' + [14, 21, 30, 60].map(n => `<button onclick="_uhDays(${n})" data-testid="uh-days-${n}" style="border-radius:999px;padding:2px 9px;font-size:10px;font-weight:700;border:1.5px solid ${_uhState.days === n ? '#4361ee;background:#4361ee;color:#fff' : '#e2e8f0;background:#fff;color:#475569'};cursor:pointer">${n} d</button>`).join('') + '</div></div>';
+    h += `<div data-testid="uh-pending-summary" style="font-size:11px;color:#475569;margin-bottom:8px">Pending uploads → ${pendTxt}</div>`;
+    h += '<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:10px"><thead><tr><th style="text-align:left;padding:2px 6px;color:#64748b;font-weight:600">Sale date</th>';
+    days.forEach(x => { const dd = x.date.slice(8, 10) + '/' + x.date.slice(5, 7); h += `<th style="padding:2px 3px;color:${x.is_today ? '#4361ee' : '#64748b'};font-weight:${x.is_today ? 700 : 500};white-space:nowrap" title="${x.weekday} ${fmtDate(x.date)}">${dd}<div style="font-size:8px;color:#94a3b8">${x.weekday.slice(0, 2)}</div></th>`; });
+    h += '</tr></thead><tbody>';
+    kinds.forEach(k => {
+      h += `<tr><td style="padding:3px 6px;font-weight:700;color:${_UH_KINDS[k].color};white-space:nowrap">${_UH_KINDS[k].label}</td>`;
+      days.forEach(x => {
+        const c = (x.kinds || {})[k] || {};
+        const st = c.status;
+        const bg = st === 'ok' ? '#DCFCE7' : st === 'missing' ? '#FEE2E2' : st === 'due' ? '#FEF3C7' : '#F1F5F9';
+        const fg = st === 'ok' ? '#166534' : st === 'missing' ? '#B42318' : st === 'due' ? '#92400E' : '#94A3B8';
+        const icon = st === 'ok' ? '&#10003;' : st === 'missing' ? '!' : st === 'due' ? '&#8230;' : '&middot;';
+        const tip = st === 'ok' ? `${c.rows} ${_UH_KINDS[k].label} rows for ${fmtDate(x.date)}` + (c.file ? ` — ${c.file}` + (c.uploaded_at ? ` (uploaded ${fmtDateTime(c.uploaded_at)})` : '') : '')
+          : st === 'missing' ? `${_UH_KINDS[k].label} upload for ${fmtDate(x.date)} is PENDING — no rows in the system`
+          : st === 'due' ? `${_UH_KINDS[k].label} for ${fmtDate(x.date)} (yesterday) — due today` : `Today — upload tomorrow`;
+        h += `<td data-testid="uh-cov-${k}-${x.date}" data-status="${st}" title="${tip.replace(/"/g, '&quot;')}" style="padding:0 2px"><div style="width:22px;height:20px;line-height:20px;text-align:center;border-radius:4px;background:${bg};color:${fg};font-weight:800;font-size:11px;cursor:default">${icon}</div></td>`;
+      });
+      h += '</tr>';
+    });
+    h += '</tbody></table></div>';
+    h += '<div style="font-size:10px;color:#94a3b8;margin-top:6px">&#10003; rows present &nbsp; <span style="color:#92400E">&#8230; yesterday, due today</span> &nbsp; <span style="color:#B42318">! pending — no upload for that date</span> &nbsp; &middot; today. Hover a cell for the file and upload time.</div>';
+    h += '</div>';
+    host.innerHTML = h;
+  } catch (e) { host.innerHTML = ''; }
+}
+
 async function loadSalesUploadHistory() {
   const div = document.getElementById('sa-upload-history');
   if (!div) return;
   try {
-    const res = await fetch(API + '/excel-upload/history?limit=10');
+    const qs = `limit=${_uhState.limit}&kind=${encodeURIComponent(_uhState.kind)}` + (_uhState.q ? `&q=${encodeURIComponent(_uhState.q)}` : '');
+    const res = await fetch(API + '/excel-upload/history?' + qs);
     if (!res.ok) return;
     const data = await res.json();
-    if (!data.uploads || data.uploads.length === 0) {
+    if ((!data.uploads || data.uploads.length === 0) && _uhState.kind === 'all' && !_uhState.q) {
       div.innerHTML = '<p style="color:#888;font-size:12px">No upload history yet. Upload your first Excel file above.</p>';
       return;
     }
-    let html = '<h4 style="margin:0 0 8px;font-size:14px;font-weight:600;color:#1a1a2e">Upload History</h4>';
+    const total = data.total != null ? data.total : (data.uploads || []).length;
+    let html = '<div id="sa-upload-coverage"></div>';
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 8px">';
+    html += '<h4 style="margin:0;font-size:14px;font-weight:600;color:#1a1a2e">Upload History <span data-testid="uh-count" style="font-size:11px;font-weight:500;color:#64748b">— showing ' + Math.min(data.uploads.length, total) + ' of ' + total + '</span></h4>';
+    html += '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">';
+    [['all', 'All'], ['gold', 'Gold'], ['diamond', 'Diamond'], ['silver', 'Silver']].forEach(([k, lbl]) => {
+      const on = _uhState.kind === k; const col = k === 'all' ? '#1a1a2e' : _UH_KINDS[k].color;
+      html += `<button onclick="_uhSetKind('${k}')" data-testid="uh-kind-${k}" style="border-radius:999px;padding:3px 11px;font-size:11px;font-weight:700;border:1.5px solid ${on ? col + ';background:' + col + ';color:#fff' : '#e2e8f0;background:#fff;color:' + col};cursor:pointer">${lbl}</button>`;
+    });
+    html += `<input data-testid="uh-search" value="${_saEsc(_uhState.q)}" oninput="_uhSearch(this.value)" placeholder="Find a file or date (e.g. 17/10)" style="padding:4px 9px;border:1px solid #e2e8f0;border-radius:999px;font-size:11px;width:200px">`;
+    html += '</div></div>';
+    if (!data.uploads.length) {
+      html += '<p data-testid="uh-empty" style="color:#888;font-size:12px;padding:10px;border:1px dashed #e2e8f0;border-radius:8px">No uploads match this filter.</p>';
+    }
     html += '<table style="width:100%;border-collapse:collapse;font-size:12px" data-testid="upload-history-table">';
     html += '<thead><tr style="background:#f0f2f5">';
     html += '<th style="padding:6px 8px;border:1px solid #e0e0e0;text-align:left">File</th>';
@@ -1825,7 +1893,9 @@ async function loadSalesUploadHistory() {
     html += '<th style="padding:6px 8px;border:1px solid #e0e0e0">Action</th>';
     html += '</tr></thead><tbody>';
     data.uploads.forEach(u => {
-      const typeLabel = u.file_type === 'gold' ? 'Gold' : 'Diamond/Stone';
+      const kind = u.kind || (u.file_type === 'gold' ? 'gold' : 'diamond');
+      const kc = _UH_KINDS[kind] || _UH_KINDS.gold;
+      const typeLabel = `<span data-testid="uh-type-${u.upload_id || u.id || ''}" style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:10px;font-weight:700;background:${kc.bg};color:${kc.color};border:1px solid ${kc.color}33">${kc.label}${kind === 'diamond' ? '/Stone' : ''}</span>`;
       const dateRange = u.date_range ? `${fmtDate(u.date_range.from) || '?'} to ${fmtDate(u.date_range.to) || '?'}` : '-';
       const branches = (u.branches || []).join(', ') || '-';
       const date = u.created_at ? fmtDateTime(u.created_at) : '';
@@ -1866,6 +1936,11 @@ async function loadSalesUploadHistory() {
       html += '</tr>';
     });
     html += '</tbody></table>';
+    if (total > data.uploads.length) {
+      const left = total - data.uploads.length;
+      html += `<div style="text-align:center;margin-top:8px"><button onclick="_uhMore(20)" data-testid="uh-show-more" style="background:#fff;color:#4361ee;border:1.5px solid #4361ee;padding:5px 16px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700"><i class="fa fa-chevron-down"></i> Show ${Math.min(20, left)} more (${left} older upload${left === 1 ? '' : 's'})</button>` +
+        (left > 20 ? ` <button onclick="_uhMore(${left})" data-testid="uh-show-all" style="background:#fff;color:#64748b;border:1.5px solid #e2e8f0;padding:5px 12px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:600;margin-left:6px">Show all ${total}</button>` : '') + '</div>';
+    }
     html += '<div style="margin-top:10px;text-align:right">';
     if (canSendReport()) {
       html += '<button onclick="promptDailySalesReport()" style="background:#0d7d4d;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="send-daily-report-btn"><i class="fa fa-paper-plane"></i> Send Daily Sales Report</button>';
@@ -1874,6 +1949,8 @@ async function loadSalesUploadHistory() {
     html += '<div id="sa-report-status" data-testid="report-status-panel" style="margin-top:10px"></div>';
     html += '<div id="sa-data-quality"></div>';
     div.innerHTML = html;
+    if (_uhState._focusSearch) { const inp = div.querySelector('[data-testid="uh-search"]'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } _uhState._focusSearch = false; }
+    renderUploadCoverage();
     renderDataQualityTrend();
     loadReportStatus();
   } catch(e) { /* ignore */ }

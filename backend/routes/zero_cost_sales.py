@@ -128,6 +128,41 @@ async def list_zero_cost(request: Request, branch: str = Query(""), month: str =
             "allowed_branches": allowed}
 
 
+@router.post("/rescan-stone-alerts")
+async def rescan_stone_alerts(request: Request):
+    """pt.387 — re-check every past 'stone charge without stone weight' alert with the 3-dp rule: alerts whose rows
+    all turn out to have real stone weight (e.g. gross 1.434 / net 1.429) are cleared — their unread in-app
+    notifications are marked read and the alert event is stamped `cleared_at`; alerts with rows that still have
+    gross == net stay (count corrected)."""
+    actor, allowed = await _scope(request)
+    if allowed is not None:
+        raise HTTPException(status_code=403, detail="Finance / HO only")
+    checked = cleared = still = rows_cleared = 0
+    details = []
+    async for ev in db["security_events"].find({"type": "stone_anomaly_alert"}, {"_id": 1, "batch_id": 1, "file_name": 1, "count": 1, "cleared_at": 1}):
+        checked += 1
+        in_system = await db[SALES].count_documents({"upload_batch_id": ev.get("batch_id")}, limit=1)
+        bad = [r async for r in db[SALES].find({"upload_batch_id": ev.get("batch_id"), "stone_collected": {"$gt": 0}}, _PROJ) if _stone_anomaly(r)]
+        was = int(ev.get("count") or 0)
+        if bad:
+            still += 1
+            rows_cleared += max(0, was - len(bad))
+            if len(bad) != was:
+                await db["security_events"].update_one({"_id": ev["_id"]}, {"$set": {"count": len(bad), "recounted_at": datetime.now(timezone.utc).isoformat()}})
+            details.append({"file_name": ev.get("file_name"), "batch_id": ev.get("batch_id"), "was": was, "now": len(bad), "status": "still_no_stone_wt"})
+            continue
+        cleared += 1
+        rows_cleared += was if in_system else 0
+        now = datetime.now(timezone.utc).isoformat()
+        reason = "3-dp stone weight present" if in_system else "rows no longer in the system (batch deleted / re-uploaded)"
+        await db["security_events"].update_one({"_id": ev["_id"]}, {"$set": {"cleared_at": now, "cleared_by": actor.get("employee_id"), "cleared_reason": reason}})
+        await db.notifications.update_many({"notification_type": "sales_stone_anomaly", "reference_id": ev.get("batch_id")},
+                                           {"$set": {"is_read": True, "resolved_at": now, "resolved_note": "Cleared — " + reason}})
+        details.append({"file_name": ev.get("file_name"), "batch_id": ev.get("batch_id"), "was": was, "now": 0, "status": "cleared" if in_system else "batch_removed"})
+    await log_audit(actor.get("employee_id") or "", "zero_cost_stone_rescan", f"checked {checked} alerts · cleared {cleared} · still {still} · rows cleared {rows_cleared}")
+    return {"checked": checked, "cleared": cleared, "still_anomalies": still, "rows_cleared": rows_cleared, "details": details}
+
+
 @router.get("/export.csv")
 async def export_zero_cost(request: Request, branch: str = Query(""), month: str = Query("")):
     actor, allowed = await _scope(request)

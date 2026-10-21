@@ -5,6 +5,23 @@ function _zcEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, funct
 function _zcDmy(iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? (m[3] + '/' + m[2] + '/' + m[1]) : (iso || '—'); }
 function _zcMon(ym) { var m = String(ym || '').match(/^(\d{4})-(\d{2})$/); if (!m) return ym || '—'; return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+m[2] - 1] + ' ' + m[1]; }
 function _zcNum(n) { return Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+// pt.387 — weights are keyed to 3 decimals in Jewelsteps; a 0.005 g stone must read 0.005, never 0.01 / 0.00
+function _zcWt(n) { return Number(n || 0).toFixed(3); }
+
+// pt.387 — re-check every past "stone charge without stone weight" alert with the 3-dp rule
+async function _zcRescanStoneAlerts() {
+  var box = document.getElementById('zc-rescan-result'); if (box) box.innerHTML = '<span style="color:#64748B">Re-checking past alerts…</span>';
+  var r, d;
+  try { r = await fetch(API + '/sales/zero-cost/rescan-stone-alerts', { method: 'POST' }); d = await r.json().catch(function () { return {}; }); } catch (e) { d = {}; }
+  if (!box) return;
+  if (!r || !r.ok) { box.innerHTML = '<span style="color:#B42318">' + _zcEsc((d && d.detail) || 'Could not re-check') + '</span>'; return; }
+  var lines = (d.details || []).map(function (x) {
+    var tag = x.status === 'cleared' ? '<span style="color:#166534;font-weight:700">cleared</span>' : x.status === 'batch_removed' ? '<span style="color:#64748B">rows no longer in system</span>' : '<span style="color:#B45309;font-weight:700">' + x.now + ' still without stone wt</span>';
+    return '<div>' + _zcEsc(x.file_name || x.batch_id) + ' — was ' + x.was + ' → ' + tag + '</div>';
+  }).join('');
+  _zcState.rescanHtml = '<div data-testid="zc-rescan-summary" style="font-weight:700;color:#1F2937">' + d.checked + ' past alert' + (d.checked === 1 ? '' : 's') + ' re-checked · ' + d.cleared + ' cleared · ' + d.still_anomalies + ' still open · ' + d.rows_cleared + ' row' + (d.rows_cleared === 1 ? '' : 's') + ' had real 3rd-decimal stone weight</div>' + lines;
+  _zcLoad();  // re-renders the list (greyed rows that now have stone weight move to the editable list)
+}
 
 var _zcState = { branch: '', month: '', data: null, host: null };
 
@@ -39,7 +56,9 @@ function _zcHTML(d) {
   h += '<div style="display:flex;gap:6px">';
   if (d.ingot_missing) h += '<button class="btn" onclick="_zcBulkIngots()" data-testid="zc-bulk-ingots" title="Apply one per-gram making cost to every cost-missing 24K INGOT row in the selected month" style="padding:4px 10px;font-size:11px;background:#B45309;color:#fff"><i class="fas fa-coins" style="margin-right:4px"></i>Bulk fill 24K ingots (' + d.ingot_missing + ')</button>';
   h += '<button class="btn" onclick="_zcExport()" data-testid="zc-export" style="padding:4px 10px;font-size:11px;background:#1F2937;color:#fff"><i class="fas fa-file-csv" style="margin-right:4px"></i>Export CSV' + ((_zcState.branch || _zcState.month) ? ' (filtered)' : '') + '</button>';
+  h += '<button class="btn" onclick="_zcRescanStoneAlerts()" data-testid="zc-rescan-stone" title="Re-check every past \'stone charge without stone weight\' alert — rows whose Gross − Net is a real 3rd-decimal stone weight (e.g. 1.434 − 1.429 = 0.005 g) are cleared" style="padding:4px 10px;font-size:11px;background:#FFF7ED;color:#7C2D12;border:1px solid #FDBA74"><i class="fas fa-redo" style="margin-right:4px"></i>Re-check past alerts</button>';
   h += '<button class="btn" onclick="_zcLoad()" data-testid="zc-refresh" style="padding:4px 10px;font-size:11px;background:#E5E7EB;color:#111"><i class="fas fa-sync-alt" style="margin-right:4px"></i>Refresh</button></div></div>';
+  h += '<div id="zc-rescan-result" data-testid="zc-rescan-result" style="font-size:11px;margin:0 0 8px">' + (_zcState.rescanHtml || '') + '</div>';
   if (!all && !anom) { h += '<div data-testid="zc-empty" style="padding:14px;text-align:center;color:#166534;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;font-size:13px"><i class="fas fa-check-circle" style="margin-right:6px"></i>Every gold sale row has its purchase cost recorded.</div>'; return h; }
   h += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" data-testid="zc-groups">';
   h += '<button onclick="_zcFilter(\'\',\'\')" data-testid="zc-group-all" style="border-radius:999px;padding:3px 10px;font-size:11px;font-weight:700;border:1.5px solid ' + (!_zcState.branch && !_zcState.month ? '#7C2D12;background:#7C2D12;color:#fff' : '#E5E7EB;background:#fff;color:#475569') + ';cursor:pointer">All · ' + all + (anom ? ' <span style="opacity:.7">(+' + anom + ')</span>' : '') + '</button>';
@@ -67,7 +86,7 @@ function _zcHTML(d) {
       + '<td style="padding:6px 8px;text-align:right;font-weight:600">' + _zcNum(r.net_amount) + '</td>'
       + '<td style="padding:6px 8px;text-align:right">' + _zcNum(r.collected_making) + '</td>'
       + '<td style="padding:6px 8px">' + inp('mk', mkMissing, r.making_cost, 'zc-making-' + i) + '</td>'
-      + '<td style="padding:6px 8px;text-align:right;color:' + (r.has_stone ? '#475569' : '#94A3B8') + '" data-testid="zc-stone-wt-' + i + '">' + (r.has_stone ? _zcNum(r.stone_wt) + ' g' : '—') + '</td>'
+      + '<td style="padding:6px 8px;text-align:right;color:' + (r.has_stone ? '#475569' : '#94A3B8') + '" data-testid="zc-stone-wt-' + i + '" title="Gross ' + _zcWt(r.gross_wt) + ' g − Net ' + _zcWt(r.net_wt) + ' g = ' + _zcWt(r.stone_wt) + ' g stone' + (r.has_stone ? '' : ' (no stone weight)') + '"><b>' + _zcWt(r.stone_wt) + '</b> g<div style="font-size:9px;color:#94A3B8;font-weight:400">G ' + _zcWt(r.gross_wt) + ' · N ' + _zcWt(r.net_wt) + '</div></td>'
       + '<td style="padding:6px 8px;text-align:right">' + _zcNum(r.stone_collected) + '</td>'
       + '<td style="padding:6px 8px">' + (r.stone_anomaly
           ? '<span data-testid="zc-stone-nowt-' + i + '" title="Stone charge collected but gross = net — no stone weight, so no stone cost can be entered. Check the item in Jewelsteps." style="display:inline-block;padding:3px 8px;border-radius:999px;font-size:10px;font-weight:700;background:#F1F5F9;color:#64748B;border:1px dashed #CBD5E1;white-space:nowrap">no stone wt</span>'
