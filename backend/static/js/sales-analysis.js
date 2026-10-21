@@ -1876,7 +1876,11 @@ async function renderPendingAlertLine() {
     const lr = d.last_run && !d.last_run.dry_run ? d.last_run : null;
     const lrTxt = lr ? `last sent ${fmtDateTime(lr.at)} — ${lr.skipped ? _saEsc(lr.skipped) : 'to ' + (lr.recipients || []).length + ' · missing ' + ((lr.missing || []).join(', ') || 'none')}` : 'no real send yet';
     const miss = (d.missing_now || []);
-    const now = miss.length ? `<span style="color:#B42318;font-weight:700">tonight's alert would list: ${miss.map(k => _UH_KINDS[k].label).join(', ')} for ${fmtDate(d.yesterday)}</span>` : `<span style="color:#166534;font-weight:700">yesterday (${fmtDate(d.yesterday)}) is complete — no alert tonight</span>`;
+    const crm = d.crm || {};
+    const crmTxt = crm.stale
+      ? ` <span style="color:#B42318;font-weight:700" data-testid="uh-alert-crm">· CRM customer data ${crm.last_at ? crm.days + ' days old (last ' + fmtDate(String(crm.last_at).slice(0, 10)) + ')' : 'never uploaded'} — included in tonight's reminder</span>`
+      : (crm.last_at ? ` <span style="color:#64748b" data-testid="uh-alert-crm">· CRM data ${crm.days === 0 ? 'uploaded today' : crm.days + ' day' + (crm.days === 1 ? '' : 's') + ' old'} (flagged after ${crm.stale_after_days} days)</span>` : '');
+    const now = (miss.length ? `<span style="color:#B42318;font-weight:700">tonight's alert would list: ${miss.map(k => _UH_KINDS[k].label).join(', ')} for ${fmtDate(d.yesterday)}</span>` : `<span style="color:#166534;font-weight:700">yesterday (${fmtDate(d.yesterday)}) is complete${crm.stale ? '' : ' — no alert tonight'}</span>`) + crmTxt;
     const incl = !!(d.settings && d.settings.include_uploaders);
     const editRow = canEdit
       ? `<div style="margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><input id="uh-alert-add-id" data-testid="uh-alert-add-id" placeholder="Employee ID e.g. 007" maxlength="12" style="width:140px;border:1px solid #e2e8f0;border-radius:6px;padding:2px 8px;font-size:11px" onkeydown="if(event.key==='Enter'){_uhAlertAdd();}">` +
@@ -1884,12 +1888,14 @@ async function renderPendingAlertLine() {
         `<label style="font-size:10.5px;color:#475569;display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" data-testid="uh-alert-include-uploaders" ${incl ? 'checked' : ''} onchange="_uhAlertSave({include_uploaders:this.checked})"> also notify whoever uploaded a sales file in the last ${d.settings && d.settings.uploader_window_days || 30} days</label>` +
         `<span id="uh-alert-edit-msg" data-testid="uh-alert-edit-msg" style="font-size:10.5px;color:#B42318"></span></div>`
       : '';
-    el.innerHTML = `<i class="fab fa-whatsapp" style="color:#25D366;margin-right:4px"></i><b>21:00 reminder</b> ${d.settings && d.settings.enabled ? '' : '<span style="color:#B42318;font-weight:700">(OFF)</span> '}— if yesterday's Gold / Diamond / Silver file is still missing, the people listed here get a WhatsApp + in-app alert. ` +
+    const sw = d.scheme_weekly || {};
+    const swTxt = `<div style="margin-top:3px;color:#64748b" data-testid="uh-alert-scheme-weekly"><i class="fas fa-calendar-week" style="margin-right:4px"></i>The same people also get the <b>Monday 14:00</b> nudge when the week's Scheme Installment Report is not uploaded${sw.enabled === false ? ' <span style="color:#B42318;font-weight:700">(OFF)</span>' : ''} — ${sw.check && sw.check.uploaded_this_week ? '<span style="color:#166534">this week\'s report is in</span>' : '<span style="color:#B42318">not uploaded yet this week</span>'} · manage it on <a href="#" onclick="navigate('scheme-customers');return false;" style="color:#9D174D;font-weight:700">Scheme Customers</a>.</div>`;
+    el.innerHTML = `<i class="fab fa-whatsapp" style="color:#25D366;margin-right:4px"></i><b>21:00 reminder</b> ${d.settings && d.settings.enabled ? '' : '<span style="color:#B42318;font-weight:700">(OFF)</span> '}— if yesterday's Gold / Diamond / Silver file is still missing <b>or CRM customer data is ${crm.stale_after_days || 10}+ days old</b>, the people listed here get a WhatsApp + in-app alert. ` +
       `${now}${d.already_sent_for_yesterday ? ' <span style="color:#64748b">(already sent)</span>' : ''}<br>` +
       `<span style="color:#64748b">Goes to:</span> <span data-testid="uh-alert-recipients">${names}</span> &middot; <span style="color:#64748b" data-testid="uh-alert-last">${lrTxt}</span> ` +
       `<button onclick="_uhAlertPreview()" data-testid="uh-alert-preview" style="margin-left:6px;background:#fff;color:#166534;border:1.5px solid #86efac;padding:2px 10px;border-radius:999px;cursor:pointer;font-size:10px;font-weight:700">Preview message</button>` +
       (canEdit ? `<button onclick="_uhAlertToggle(${d.settings && d.settings.enabled ? 'false' : 'true'})" data-testid="uh-alert-toggle" style="margin-left:4px;background:#fff;color:#475569;border:1.5px solid #e2e8f0;padding:2px 10px;border-radius:999px;cursor:pointer;font-size:10px;font-weight:700">${d.settings && d.settings.enabled ? 'Turn off' : 'Turn on'}</button>` : '') +
-      editRow +
+      editRow + swTxt +
       `<div id="uh-alert-preview-box" data-testid="uh-alert-preview-box"></div>`;
     el._alertRecipients = (d.settings && d.settings.recipients) || [];
   } catch (e) { el.innerHTML = ''; }

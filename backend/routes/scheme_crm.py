@@ -21,7 +21,7 @@ from helpers.branch_scope import normalize_branch
 from helpers.email_settings import normalize_phone_intl
 from helpers.permissions import verify_permission
 from helpers.session_auth import current_actor
-from routes.scheme_payouts import COMPLETED, ENDED, NUDGE_LOG, _allowed_for, _iso, _now, load_policy, scheme_upload_recency
+from routes.scheme_payouts import COMPLETED, ENDED, NUDGE_LOG, OPEN_STATES, _allowed_for, _iso, _now, load_policy, scheme_upload_recency
 from routes.scheme_targets import BATCHES, COL, OVERDUE_GRACE_DAYS, _ddmm, _is_management, _today_uae
 
 logger = logging.getLogger(__name__)
@@ -222,6 +222,49 @@ async def scheme_customers_upload_history(request: Request, limit: int = Query(1
     if not scope["ok"]:
         raise HTTPException(status_code=403, detail="Scheme Customers is not enabled for you")
     return await scheme_upload_recency(limit)
+
+
+@router.get("/scheme-customers/sellers")
+async def scheme_seller_leaderboard(request: Request, branch: Optional[str] = Query(None)):
+    """pt.391 — per-seller leaderboard: running schemes, on-time ratio (up-to-date ÷ (up-to-date + overdue/stopped)), amount due, paid.
+    Ranked by on-time ratio, then running count. Store-scoped like the customer list."""
+    scope = await followup_scope(current_actor(request))
+    if not scope["ok"]:
+        raise HTTPException(status_code=403, detail="Scheme Customers is not enabled for you")
+    await ensure_crm_fresh()
+    match = {"source": "pos_report", **_branch_filter(scope["allowed"], branch)}
+    st = {"$ifNull": ["$crm.state", "active"]}
+    pipeline = [{"$match": match}, {"$group": {
+        "_id": {"id": {"$ifNull": ["$employee_id", ""]}, "name": {"$ifNull": ["$employee_name", "$sales_person_raw"]}},
+        "branches": {"$addToSet": "$store_branch"}, "total": {"$sum": 1},
+        "running": {"$sum": {"$cond": [{"$in": [st, OPEN_STATES]}, 1, 0]}},
+        "on_time": {"$sum": {"$cond": [{"$in": [st, ["active", "due_soon"]]}, 1, 0]}},
+        "overdue": {"$sum": {"$cond": [{"$in": [st, ["overdue", "lapsed"]]}, 1, 0]}},
+        "pending": {"$sum": {"$cond": [{"$eq": [st, "pending"]}, 1, 0]}},
+        "completed": {"$sum": {"$cond": [{"$eq": [st, "completed"]}, 1, 0]}},
+        "closed": {"$sum": {"$cond": [{"$in": [st, ["withdrawn", "transferred"]]}, 1, 0]}},
+        "amount_due": {"$sum": {"$cond": [{"$in": [st, OPEN_STATES]}, {"$ifNull": ["$crm.amount_due", 0]}, 0]}},
+        "paid_amount": {"$sum": {"$ifNull": ["$paid_amount", 0]}},
+        "last_joined": {"$max": "$invoice_date"},
+    }}]
+    rows = []
+    async for g in db[COL].aggregate(pipeline):
+        denom = g["on_time"] + g["overdue"]
+        ratio = round(g["on_time"] / denom * 100, 1) if denom else None
+        rows.append({"seller_id": g["_id"]["id"] or "", "seller": g["_id"]["name"] or "—", "branch": " / ".join(sorted(b for b in g["branches"] if b)), "total": g["total"],
+                     "running": g["running"], "on_time": g["on_time"], "overdue": g["overdue"], "pending": g["pending"], "completed": g["completed"], "closed": g["closed"],
+                     "on_time_pct": ratio, "amount_due": round(float(g["amount_due"] or 0), 2), "paid_amount": round(float(g["paid_amount"] or 0), 2), "last_joined": g["last_joined"]})
+    # sellers with fewer than MIN_RATED rated schemes (up-to-date + overdue) rank below the rest — a 1-for-1 record is not a 100% seller
+    MIN_RATED = 5
+    rows.sort(key=lambda r: (0 if (r["on_time"] + r["overdue"]) >= MIN_RATED else 1, -(r["on_time_pct"] if r["on_time_pct"] is not None else -1), -r["running"], r["seller"]))
+    for r in rows:
+        r["rated"] = r["on_time"] + r["overdue"]
+        r["small_sample"] = r["rated"] < MIN_RATED
+    for i, r in enumerate(rows, 1):
+        r["rank"] = i
+    tot_on, tot_over = sum(r["on_time"] for r in rows), sum(r["overdue"] for r in rows)
+    return {"rows": rows, "total_sellers": len(rows), "min_rated": MIN_RATED, "totals": {"running": sum(r["running"] for r in rows), "on_time": tot_on, "overdue": tot_over,
+            "on_time_pct": round(tot_on / (tot_on + tot_over) * 100, 1) if (tot_on + tot_over) else None, "amount_due": round(sum(r["amount_due"] for r in rows), 2)}}
 
 
 @router.post("/scheme-followup/{invoice}/log")

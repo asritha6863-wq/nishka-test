@@ -55,3 +55,10 @@ crons:
     method: POST
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
+  - name: scheme-upload-reminder
+    description: "Monday 14:00 UAE — WhatsApp + in-app to the upload-reminder recipients (007, 107 by default) when this week's POS Scheme Installment Report has not been uploaded yet"
+    cron: "0 10 * * 1"
+    endpoint: "{{BASE_URL}}/api/cron/scheme-upload-reminder"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true

@@ -24,6 +24,7 @@ from pymongo import UpdateOne
 from database import db
 from helpers.branch_scope import get_user_allowed_branches, normalize_branch
 from helpers.email_settings import normalize_phone_intl, official_email
+from helpers.permissions import verify_permission
 from helpers.notifications import create_bulk_notifications
 from helpers.session_auth import current_actor
 from routes.scheme_targets import BATCHES, COL, UPLOAD_ROLES, _ddmm, _is_management, _today_uae, my_payout_line, overdue_rows
@@ -45,7 +46,7 @@ PAYING = {"ACTIVE", "RUNNING", "LIVE", "OVERDUE"}
 # projection for payout / CRM reads — the full POS row is ~1.2 KB and 4,000+ rows otherwise take ~1 min on a slow DB link
 LEAN = {"_id": 0, "invoice_number": 1, "customer_name": 1, "mobile": 1, "scheme_type": 1, "redemption_on": 1, "first_installment_amount": 1, "installments_paid": 1,
         "installments_total": 1, "paid_amount": 1, "balance_amount": 1, "invoice_date": 1, "maturity_date": 1, "next_payment_date": 1, "last_installment_date": 1,
-        "pos_status": 1, "scheme_status": 1, "store_branch": 1, "employee_name": 1, "employee_id": 1, "sales_person_raw": 1, "incentive": 1, "paid_history": 1, "crm": 1}
+        "pos_status": 1, "scheme_status": 1, "store_branch": 1, "employee_name": 1, "employee_id": 1, "sales_person_raw": 1, "incentive": 1, "paid_history": 1, "crm": 1, "followup": 1}
 
 POLICY_DEFAULT = {
     "rate_pct": 5.0,
@@ -695,13 +696,34 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
         f["crm.streak"] = streak
     total = await db[COL].count_documents(f)
     docs = await db[COL].find(f, LEAN).sort((SORTS.get(sort) or SORTS["due"]) + [("invoice_number", 1)]).skip(offset).limit(limit).to_list(None)  # stable pages on ties
+    from routes.scheme_crm import _wa_text  # pt.391 — same WhatsApp text as the follow-up desk
+    from urllib.parse import quote as _q
+    contacts = pol.get("store_contacts") or {}
     rows = []
     for d in docs:
         ev = evaluate(d, pol, today)
         crm = d.get("crm") or {}
         s = crm.get("state") or _state(d, ev, today)
         paid = _paid_so_far(d, pol)
-        rows.append({"invoice_number": d["invoice_number"], "customer": d.get("customer_name"), "mobile": d.get("mobile"), "scheme_type": d.get("scheme_type"), "redemption_on": d.get("redemption_on"),
+        mobile_intl = normalize_phone_intl(d.get("mobile")) or ""
+        fu = d.get("followup") or {}
+        fu_last = fu.get("last_at")
+        if isinstance(fu_last, datetime):
+            fu_last = (fu_last if fu_last.tzinfo else fu_last.replace(tzinfo=timezone.utc)).isoformat()
+        if s in ("overdue", "lapsed"):
+            wa_text = _wa_text(d, pol, (contacts.get(d.get("store_branch") or "") or ""))
+        elif s in OPEN_STATES:  # up to date / due soon / pending → the polite "due" wording, not the overdue one
+            try:
+                wa_text = pol["customer_nudge_template"].format(customer=(d.get("customer_name") or "Customer").title(), scheme=(d.get("scheme_type") or "scheme").title(),
+                                                                amount=f"{float(d.get('first_installment_amount') or 0):,.0f}", due=_ddmm(d.get("next_payment_date")) if d.get("next_payment_date") else "your next due date",
+                                                                branch=(d.get("store_branch") or "").title(), seller=(d.get("employee_name") or "your advisor").title())
+            except (KeyError, IndexError, ValueError):
+                wa_text = pol["customer_nudge_template"]
+        else:
+            wa_text = ""
+        rows.append({"tel": f"tel:{mobile_intl}" if mobile_intl else None, "wa_link": f"https://wa.me/{mobile_intl.lstrip('+')}?text={_q(wa_text)}" if (mobile_intl and wa_text) else None,
+                     "followup": {"count": int(fu.get("count") or 0), "last_at": fu_last, "channel": fu.get("channel"), "outcome": fu.get("outcome"), "by_name": fu.get("by_name"), "promised_date": fu.get("promised_date")},
+                     "invoice_number": d["invoice_number"], "customer": d.get("customer_name"), "mobile": d.get("mobile"), "scheme_type": d.get("scheme_type"), "redemption_on": d.get("redemption_on"),
                      "inst_amount": float(d.get("first_installment_amount") or 0), "paid_n": int(d.get("installments_paid") or 0), "total_n": d.get("installments_total"),
                      "paid_amount": float(d.get("paid_amount") or 0), "balance": float(d.get("balance_amount") or 0), "joined": d.get("invoice_date"), "maturity": d.get("maturity_date"),
                      "next_payment_date": d.get("next_payment_date"), "last_payment_date": d.get("last_installment_date"), "status": d.get("pos_status"), "state": s,
@@ -715,8 +737,11 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     sellers = sorted({(s["_id"]["id"], s["_id"]["name"] or "") async for s in db[COL].aggregate([{"$match": {**query, "employee_id": {"$nin": [None, ""]}}}, {"$group": {"_id": {"id": "$employee_id", "name": "$employee_name"}}}])}, key=lambda x: x[1])
     branches = sorted(b or "—" for b in await db[COL].distinct("store_branch", query))
     scope = "mine" if not _is_management(me) else ("branches" if allowed else "all")
+    from routes.scheme_crm import followup_scope as _fscope
+    _fs = await _fscope(me)
+    can_log = bool(_fs.get("ok")) and (_fs.get("mode") == "management" or await verify_permission(my_id, "scheme_followup", "edit"))
     return {"rows": rows, "total": total, "counts": counts, "all": total_all, "today": _iso(today), "report": last, "scope": scope, "totals": totals, "sort": sort if sort in SORTS else "due",
-            "state_labels": STATE_LABEL, "upload": (await scheme_upload_recency(5)) if with_upload else None,
+            "state_labels": STATE_LABEL, "upload": (await scheme_upload_recency(5)) if with_upload else None, "can_log_followup": can_log,
             "can_upload": (str(me.get("role") or "").lower() in {"superadmin", "hr", "coo", "chairman", "md", "director", "manager", "admin"}) or me.get("is_admin") is True,
             "my_payout": await my_payout_line(str(me.get("employee_id") or "")) if scope == "mine" else None,
             "branches": branches, "sellers": [{"employee_id": a, "name": b} for a, b in sellers], "policy": {k: pol[k] for k in ("rate_pct", "full_clawback_below_installments", "half_clawback_below_installments", "lapse_months")}}
