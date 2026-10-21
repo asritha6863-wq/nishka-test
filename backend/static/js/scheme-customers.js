@@ -198,7 +198,7 @@ async function _scuRenderWeekly() {
     el.innerHTML = '<i class="fab fa-whatsapp" style="color:#25D366;margin-right:4px"></i><b>Monday 14:00 reminder</b>' + (w.enabled ? '' : ' <span style="color:#B42318;font-weight:700">(OFF)</span>') +
       ' — if this week\'s report is still not uploaded, ' + who + ' get a WhatsApp + in-app nudge (recipients are managed on Sales Analysis). ' +
       (w.check && w.check.uploaded_this_week ? '<span style="color:#166534;font-weight:700">This week\'s report is in — no reminder needed.</span>' : '<span style="color:#B42318;font-weight:700">Not uploaded yet this week — the reminder would go out Monday 14:00.</span>') +
-      (lr ? ' <span style="color:#64748b">· last sent ' + _scuDT(lr.at) + '</span>' : '') +
+      (lr ? ' <span style="color:#64748b" data-testid="scu-weekly-last">· last run ' + _scuDT(lr.at) + (lr.skipped ? ' — ' + _scuEsc(lr.skipped) : ' — sent to ' + (lr.recipients || []).length) + '</span>' : '') +
       ' <button onclick="_scuWeeklyPreview()" data-testid="scu-weekly-preview" style="margin-left:6px;background:#fff;color:#166534;border:1.5px solid #86efac;padding:2px 10px;border-radius:999px;cursor:pointer;font-size:10px;font-weight:700">Preview message</button>' +
       '<div id="scu-weekly-box" data-testid="scu-weekly-box"></div>';
   } catch (e) { el.innerHTML = ''; }

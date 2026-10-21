@@ -315,11 +315,11 @@ async def followup_history(request: Request, invoice: str):
     rows = await db[FOLLOWUPS].find({"invoice_number": invoice}, {"_id": 0}).sort("at", -1).limit(50).to_list(None)
     for r in rows:
         if isinstance(r.get("at"), datetime):
-            r["at"] = r["at"].isoformat()
+            r["at"] = _aware(r["at"]).isoformat()  # pt.391 — always timezone-aware so clients don't read UTC as local time
     nudges = await db[NUDGE_LOG].find({"invoice_number": invoice}, {"_id": 0, "at": 1, "ok": 1, "kind": 1, "due": 1, "result": 1}).sort("at", -1).limit(20).to_list(None)
     for n in nudges:
         if isinstance(n.get("at"), datetime):
-            n["at"] = n["at"].isoformat()
+            n["at"] = _aware(n["at"]).isoformat()
     return {"followups": rows, "auto_nudges": nudges}
 
 

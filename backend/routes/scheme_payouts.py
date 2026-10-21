@@ -723,7 +723,7 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
             wa_text = ""
         rows.append({"tel": f"tel:{mobile_intl}" if mobile_intl else None, "wa_link": f"https://wa.me/{mobile_intl.lstrip('+')}?text={_q(wa_text)}" if (mobile_intl and wa_text) else None,
                      "followup": {"count": int(fu.get("count") or 0), "last_at": fu_last, "channel": fu.get("channel"), "outcome": fu.get("outcome"), "by_name": fu.get("by_name"), "promised_date": fu.get("promised_date")},
-                     "invoice_number": d["invoice_number"], "customer": d.get("customer_name"), "mobile": d.get("mobile"), "scheme_type": d.get("scheme_type"), "redemption_on": d.get("redemption_on"),
+                     "invoice_number": d["invoice_number"], "customer": d.get("customer_name"), "mobile": mobile_intl or d.get("mobile"), "scheme_type": d.get("scheme_type"), "redemption_on": d.get("redemption_on"),
                      "inst_amount": float(d.get("first_installment_amount") or 0), "paid_n": int(d.get("installments_paid") or 0), "total_n": d.get("installments_total"),
                      "paid_amount": float(d.get("paid_amount") or 0), "balance": float(d.get("balance_amount") or 0), "joined": d.get("invoice_date"), "maturity": d.get("maturity_date"),
                      "next_payment_date": d.get("next_payment_date"), "last_payment_date": d.get("last_installment_date"), "status": d.get("pos_status"), "state": s,

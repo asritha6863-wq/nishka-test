@@ -145,15 +145,17 @@ async def run_alert(dry_run: bool = False, sale_date: Optional[str] = None, forc
     msg = build_message(sale_date, status, crm)
     res = {"at": _now().isoformat(), "sale_date": sale_date, "status": status, "dry_run": dry_run, "enabled": cfg["enabled"], "crm": crm,
            "missing": [k for k in KINDS if not status.get(k)], "message": msg, "recipients": [], "sent": 0, "skipped": None}
+    async def _skip(reason: str) -> dict:
+        res["skipped"] = reason
+        if not dry_run:  # a real cron run that skipped is still "the last run" for the Sales Analysis line
+            await db.settings.update_one({"setting_type": SETTING + "_last_run"}, {"$set": {"setting_type": SETTING + "_last_run", "run": res}}, upsert=True)
+        return res
     if not msg:
-        res["skipped"] = "all files uploaded · CRM data fresh"
-        return res
+        return await _skip("all files uploaded · CRM data fresh")
     if not cfg["enabled"] and not dry_run:
-        res["skipped"] = "alert disabled in settings"
-        return res
+        return await _skip("alert disabled in settings")
     if not dry_run and not force and await db[LOG].find_one({"sale_date": sale_date, "dry_run": False}, {"_id": 1}):
-        res["skipped"] = "already sent for this sale date"
-        return res
+        return await _skip("already sent for this sale date")
     people = await recipients(cfg)
     if not dry_run:
         from routes.whatsapp_service import send_whatsapp_text
@@ -227,15 +229,17 @@ async def run_scheme_weekly(dry_run: bool = False, force: bool = False, requeste
     chk = await scheme_weekly_check()
     msg = build_scheme_message(chk)
     res = {"at": _now().isoformat(), "week_start": chk["week_start"], "dry_run": dry_run, "enabled": cfg["scheme_weekly_enabled"], "check": chk, "message": msg, "recipients": [], "sent": 0, "skipped": None}
+    async def _skip(reason: str) -> dict:
+        res["skipped"] = reason
+        if not dry_run:
+            await db.settings.update_one({"setting_type": SETTING + "_scheme_last_run"}, {"$set": {"setting_type": SETTING + "_scheme_last_run", "run": res}}, upsert=True)
+        return res
     if not msg:
-        res["skipped"] = f"report uploaded this week ({_ddmm(str(chk['last']['uploaded_at'])[:10])})"
-        return res
+        return await _skip(f"report uploaded this week ({_ddmm(str(chk['last']['uploaded_at'])[:10])})")
     if not cfg["scheme_weekly_enabled"] and not dry_run:
-        res["skipped"] = "weekly scheme reminder disabled in settings"
-        return res
+        return await _skip("weekly scheme reminder disabled in settings")
     if not dry_run and not force and await db[SCHEME_LOG].find_one({"week_start": chk["week_start"], "dry_run": False}, {"_id": 1}):
-        res["skipped"] = "already sent this week"
-        return res
+        return await _skip("already sent this week")
     people = await recipients(cfg)
     if not dry_run:
         from routes.whatsapp_service import send_whatsapp_text

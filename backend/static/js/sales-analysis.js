@@ -1874,7 +1874,7 @@ async function renderPendingAlertLine() {
     const canEdit = _saIsHO();
     const names = (d.recipients || []).map(r => `<span data-testid="uh-alert-recipient-${_saEsc(r.employee_id)}" style="display:inline-flex;align-items:center;gap:4px;background:${r.source === 'listed' ? '#F0FDF4' : '#F8FAFC'};border:1px solid ${r.source === 'listed' ? '#BBF7D0' : '#E2E8F0'};border-radius:999px;padding:1px 8px;margin:1px 2px;font-size:10.5px">${_saEsc(r.name || r.employee_id)} (${_saEsc(r.employee_id)})${r.source === 'uploader' ? ' <span style="color:#64748b" title="recent uploader">uploader</span>' : ''}${r.mobile ? '' : ' <span style="color:#B42318" title="no mobile on file">no mobile</span>'}${canEdit && r.source === 'listed' ? `<button onclick="_uhAlertRemove('${_saEsc(r.employee_id)}')" data-testid="uh-alert-remove-${_saEsc(r.employee_id)}" title="Remove" style="border:0;background:transparent;color:#B42318;cursor:pointer;font-size:11px;padding:0 2px;line-height:1">&times;</button>` : ''}</span>`).join('') || '<span style="color:#B42318">nobody — add an employee ID below</span>';
     const lr = d.last_run && !d.last_run.dry_run ? d.last_run : null;
-    const lrTxt = lr ? `last sent ${fmtDateTime(lr.at)} — ${lr.skipped ? _saEsc(lr.skipped) : 'to ' + (lr.recipients || []).length + ' · missing ' + ((lr.missing || []).join(', ') || 'none')}` : 'no real send yet';
+    const lrTxt = lr ? `last run ${fmtDateTime(lr.at)} — ${lr.skipped ? _saEsc(lr.skipped) : 'sent to ' + (lr.recipients || []).length + ' · missing ' + ((lr.missing || []).join(', ') || 'none')}` : 'no real run yet';
     const miss = (d.missing_now || []);
     const crm = d.crm || {};
     const crmTxt = crm.stale
