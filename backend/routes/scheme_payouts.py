@@ -599,8 +599,11 @@ SORTS = {"due": [("crm.rank", 1), ("crm.days_overdue", -1), ("next_payment_date"
 SCHEME_STALE_DAYS = 8
 
 
-def _fu_filter(kind: str, today_iso: str) -> dict:
-    """pt.392 — follow-up buckets: promised (promise still ahead) · missed (promise date passed, still not paying) · no_answer · uncontacted (overdue/stopped, never called)."""
+def _fu_filter(kind: str, today_iso: str, since: Optional[datetime] = None) -> dict:
+    """pt.392 — follow-up buckets: promised (promise still ahead) · missed (promise date passed, still not paying) · no_answer · uncontacted (overdue/stopped, never called).
+    pt.393 — paid_recent: customers whose instalments / paid amount went UP in the latest report upload (merge of the new file over the old)."""
+    if kind == "paid_recent":
+        return {"paid_history": {"$elemMatch": {"at": {"$gte": since}}}} if since else {"_id": None}
     if kind == "promised":
         return {"followup.promised_date": {"$gte": today_iso}, "crm.state": {"$in": OPEN_STATES}}
     if kind == "missed":
@@ -708,12 +711,18 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     if streak:
         f["crm.streak"] = streak
     t_iso = _iso(today)
+    latest_batch = await db[BATCHES].find_one({}, {"_id": 0, "uploaded_at": 1, "report_as_of": 1, "batch_id": 1, "paid_progress": 1, "paid_progress_amount": 1, "recovered_from_overdue": 1}, sort=[("uploaded_at", -1)]) or {}
+    since = latest_batch.get("uploaded_at")
+    if isinstance(since, datetime) and since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    # paid_history.at is stored as the batch's own `now`; allow a few seconds of skew
+    since_q = (since - timedelta(seconds=5)) if isinstance(since, datetime) else None
     if fu:
-        ff = _fu_filter(fu, t_iso)
+        ff = _fu_filter(fu, t_iso, since_q)
         if not ff:
-            raise HTTPException(status_code=400, detail="fu must be promised, missed, no_answer or uncontacted")
+            raise HTTPException(status_code=400, detail="fu must be promised, missed, no_answer, uncontacted or paid_recent")
         f = {"$and": [f, ff]}
-    fu_counts = {k: await db[COL].count_documents({"$and": [query, _fu_filter(k, t_iso)]}) for k in ("missed", "promised", "no_answer", "uncontacted")}
+    fu_counts = {k: await db[COL].count_documents({"$and": [query, _fu_filter(k, t_iso, since_q)]}) for k in ("missed", "promised", "no_answer", "uncontacted", "paid_recent")}
     total = await db[COL].count_documents(f)
     docs = await db[COL].find(f, LEAN).sort((SORTS.get(sort) or SORTS["due"]) + [("invoice_number", 1)]).skip(offset).limit(limit).to_list(None)  # stable pages on ties
     from routes.scheme_crm import _wa_text  # pt.391 — same WhatsApp text as the follow-up desk
@@ -742,7 +751,17 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
         else:
             wa_text = ""
         promised = fu.get("promised_date")
-        rows.append({"tel": f"tel:{mobile_intl}" if mobile_intl else None, "wa_link": f"https://wa.me/{mobile_intl.lstrip('+')}?text={_q(wa_text)}" if (mobile_intl and wa_text) else None,
+        paid_recent = None
+        ph = d.get("paid_history") or []
+        if ph and since_q is not None:
+            lastp = ph[-1]
+            pat = lastp.get("at")
+            if isinstance(pat, datetime):
+                pat = pat if pat.tzinfo else pat.replace(tzinfo=timezone.utc)
+                if pat >= since_q:
+                    paid_recent = {"from": lastp.get("from"), "to": lastp.get("to"), "amount": round(float(lastp.get("amount_to") or 0) - float(lastp.get("amount_from") or 0), 2) if lastp.get("amount_to") is not None else None,
+                                   "report_as_of": lastp.get("report_as_of"), "was_overdue": bool(lastp.get("was_overdue"))}
+        rows.append({"paid_recent": paid_recent, "tel": f"tel:{mobile_intl}" if mobile_intl else None, "wa_link": f"https://wa.me/{mobile_intl.lstrip('+')}?text={_q(wa_text)}" if (mobile_intl and wa_text) else None,
                      "followup": {"count": int(fu.get("count") or 0), "last_at": fu_last, "channel": fu.get("channel"), "outcome": fu.get("outcome"), "by_name": fu.get("by_name"), "promised_date": promised,
                                   "promise_missed": bool(promised and promised < t_iso and s in ("overdue", "lapsed", "due_soon")), "note": fu.get("note")},
                      "invoice_number": d["invoice_number"], "customer": d.get("customer_name"), "mobile": mobile_intl or d.get("mobile"), "scheme_type": d.get("scheme_type"), "redemption_on": d.get("redemption_on"),
@@ -764,6 +783,8 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     can_log = bool(_fs.get("ok")) and (_fs.get("mode") == "management" or await verify_permission(my_id, "scheme_followup", "edit"))
     return {"rows": rows, "total": total, "counts": counts, "all": total_all, "today": _iso(today), "report": last, "scope": scope, "totals": totals, "sort": sort if sort in SORTS else "due",
             "state_labels": STATE_LABEL, "upload": (await scheme_upload_recency(5)) if with_upload else None, "can_log_followup": can_log, "fu": fu, "fu_counts": fu_counts,
+            "latest_report": {"as_of": latest_batch.get("report_as_of"), "uploaded_at": since.isoformat() if isinstance(since, datetime) else None, "paid_progress": latest_batch.get("paid_progress"),
+                              "paid_progress_amount": latest_batch.get("paid_progress_amount"), "recovered_from_overdue": latest_batch.get("recovered_from_overdue")},
             "can_upload": (str(me.get("role") or "").lower() in {"superadmin", "hr", "coo", "chairman", "md", "director", "manager", "admin"}) or me.get("is_admin") is True,
             "my_payout": await my_payout_line(str(me.get("employee_id") or "")) if scope == "mine" else None,
             "branches": branches, "sellers": [{"employee_id": a, "name": b} for a, b in sellers], "policy": {k: pol[k] for k in ("rate_pct", "full_clawback_below_installments", "half_clawback_below_installments", "lapse_months")}}

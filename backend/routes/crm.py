@@ -7,6 +7,7 @@ import re
 import io
 import uuid
 import logging
+from pymongo import UpdateOne
 
 router = APIRouter(prefix="/api/crm", tags=["CRM"])
 
@@ -2651,16 +2652,19 @@ async def vip_leaderboard(employee_id: str = Query(None), month: str = Query(Non
 @router.post("/import/contacts")
 async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Query(""),
                                branch: str = Query(""), source_month: str = Query(""),
-                               replace: bool = Query(True)):
+                               replace: bool = Query(False)):
     """Import customers from Excel/CSV (branch-wise monthly uploads).
     Understands the Safari master layout (Name, Contact, Email ID, Identity No.,
     National ID, Trade No., Special Day, DOB, Customer Type, City, Country,
     Nationality, Billing Address, State, Nominee). Phones are auto-cleaned and
-    a Special Day that merely duplicates the DOB is ignored. When `replace` is
-    true (default) and a branch is given, that store's existing customers are
-    wiped first so a corrected file can be re-uploaded. REPEATED customers (same
-    phone OR Identity/National ID — still in the directory or duplicated in the
-    file) are skipped and reported as 'existing'."""
+    a Special Day that merely duplicates the DOB is ignored.
+    pt.393 — MERGE by default: every upload is matched to the directory by phone OR
+    Identity/National ID; new customers are added, REPEATED customers are kept and
+    only refreshed where the file has newer / missing details (email, DOB, IDs,
+    address, type …) — reported as 'updated' or 'unchanged'. Nothing is removed,
+    so the file can cover any date range (daily, weekly, 10-daily, one-off).
+    Only when `replace=true` AND a branch is given is that store's list wiped first
+    (for a corrected master file)."""
     import openpyxl
     import csv
 
@@ -2730,16 +2734,19 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
         rdel = await db[CONTACTS_COL].delete_many({"branch": br})
         replaced_count = rdel.deleted_count
 
-    # Preload existing dedupe keys once (customer is unique across the directory).
-    existing_phones, existing_ids = set(), set()
-    async for c in db[CONTACTS_COL].find({}, {"_id": 0, "phone_norm": 1, "identity_no": 1, "national_id": 1}):
+    # Preload existing dedupe keys once (customer is unique across the directory) — with the fields we may refresh.
+    MERGE_FIELDS = ("email", "dob", "dob_md", "special_day", "special_day_md", "identity_no", "national_id", "trade_no", "nominee",
+                    "address", "city", "state", "country", "nationality", "customer_type", "first_name", "last_name")
+    existing_phones, existing_ids = {}, {}
+    async for c in db[CONTACTS_COL].find({}, {"_id": 0, "contact_id": 1, "phone_norm": 1, "branch": 1, "name": 1, "category": 1, **{k: 1 for k in MERGE_FIELDS}}):
         if c.get("phone_norm"):
-            existing_phones.add(c["phone_norm"])
+            existing_phones[c["phone_norm"]] = c
         for k in ("identity_no", "national_id"):
             if c.get(k):
-                existing_ids.add(str(c[k]).strip())
+                existing_ids[str(c[k]).strip()] = c
 
     to_insert, existing_hits, invalid = [], [], 0
+    merge_ops, updated_names, unchanged_count = [], [], 0
     seen_phones, seen_ids = set(), set()
     phone_missing = 0
     report = []  # per-row outcomes for the downloadable duplicate/skip report
@@ -2777,18 +2784,42 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
         report_row = {"row": i + 1, "name": name, "phone": mapped.get("phone", ""),
                       "cleaned_phone": extra["phone"], "identity_no": idn, "national_id": nid}
 
-        dupe_reason = ""
+        dupe_reason, match = "", None
         if pn and pn in existing_phones:
-            dupe_reason = "Already in directory (phone)"
+            dupe_reason, match = "Already in directory (phone)", existing_phones[pn]
         elif pn and pn in seen_phones:
             dupe_reason = "Duplicate phone within this file"
         elif any(k in existing_ids for k in id_keys):
             dupe_reason = "Already in directory (Identity/National ID)"
+            match = next(existing_ids[k] for k in id_keys if k in existing_ids)
         elif any(k in seen_ids for k in id_keys):
             dupe_reason = "Duplicate Identity/National ID within this file"
         if dupe_reason:
             existing_hits.append(name)
-            report.append({**report_row, "status": "Skipped", "reason": dupe_reason})
+            if match:
+                # MERGE: fill blanks / refresh changed details on the existing customer — never drop them
+                patch = {}
+                for k in MERGE_FIELDS:
+                    nv = extra.get(k) if k in extra else mapped.get(k)
+                    if nv and str(nv).strip() and str(nv).strip() != str(match.get(k) or "").strip():
+                        patch[k] = str(nv).strip() if not isinstance(nv, str) else nv
+                if mapped.get("customer_type") and (match.get("category") or "") != mapped["customer_type"]:
+                    patch["category"] = mapped["customer_type"]
+                if br and not match.get("branch"):
+                    patch["branch"] = br
+                if patch:
+                    patch["updated_at"] = now
+                    patch["last_import_at"] = now
+                    patch["last_import_by"] = created_by
+                    merge_ops.append(UpdateOne({"contact_id": match["contact_id"]}, {"$set": patch}))
+                    updated_names.append(name)
+                    report.append({**report_row, "status": "Updated", "reason": dupe_reason + " — refreshed: " + ", ".join(k for k in patch if k not in ("updated_at", "last_import_at", "last_import_by"))})
+                else:
+                    unchanged_count += 1
+                    merge_ops.append(UpdateOne({"contact_id": match["contact_id"]}, {"$set": {"last_import_at": now}}))
+                    report.append({**report_row, "status": "Unchanged", "reason": dupe_reason})
+            else:
+                report.append({**report_row, "status": "Skipped", "reason": dupe_reason})
             continue
 
         if not extra["phone"]:
@@ -2822,6 +2853,14 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
             created += len(chunk)
         except Exception as e:
             errors.append(str(e)[:200])
+    updated = 0
+    for start in range(0, len(merge_ops), 500):
+        try:
+            res = await db[CONTACTS_COL].bulk_write(merge_ops[start:start + 500], ordered=False)
+            updated += res.modified_count
+        except Exception as e:
+            errors.append("merge: " + str(e)[:200])
+    updated = min(len(updated_names), updated) if updated_names else 0
 
     # Link newly-imported customers to their sales history (purchase totals).
     purchases = {}
@@ -2837,6 +2876,7 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
             "at": datetime.now(timezone.utc).isoformat(), "by": created_by or "", "by_name": (_by or {}).get("name") or "",
             "branch": br, "source_month": source_month or "", "file_name": file.filename or "", "kind": "contacts",
             "total_rows": len(rows), "created": created, "replaced": replaced_count, "existing": len(existing_hits),
+            "updated": updated, "unchanged": unchanged_count, "mode": "replace" if (replace and br) else "merge",
             "invalid": invalid, "phone_missing": phone_missing, "errors": len(errors),
         })
     except Exception as e:  # noqa: BLE001
@@ -2844,6 +2884,10 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
 
     return {
         "created": created,
+        "updated": updated,
+        "unchanged": unchanged_count,
+        "updated_sample": updated_names[:25],
+        "mode": "replace" if (replace and br) else "merge",
         "skipped": len(existing_hits) + invalid,
         "existing": len(existing_hits),
         "existing_sample": existing_hits[:25],

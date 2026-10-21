@@ -335,7 +335,7 @@ function _scuRenderUpload(up, canUpload) {
   el.innerHTML = '<div class="card" id="scu-upload-card" data-testid="scu-upload-card" style="border:2px solid #9D174D;background:linear-gradient(135deg,#FDF2F8,#fff)">' +
     '<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start">' +
       '<div style="flex:1;min-width:300px"><h3 style="color:#9D174D;margin:0 0 6px">Upload Scheme Installment Report (POS export)</h3>' +
-        '<p style="color:#666;font-size:13px;margin:0 0 10px">Upload the POS <b>INSTALLMENT REPORT</b> exactly as exported — for <b>all running schemes</b> (every status) — every week before the Monday payout. Rows are matched by Invoice No., so re-uploads simply refresh instalments paid, next due date and status.</p>' +
+        '<p style="color:#666;font-size:13px;margin:0 0 10px" data-testid="scu-upload-merge-note">Upload the POS <b>INSTALLMENT REPORT</b> exactly as exported — for <b>all running schemes</b> (every status) — every week before the Monday payout. <b>Every upload is merged</b>: rows are matched by Invoice No., so new scheme customers are added and existing ones get their instalments paid, paid amount, next due date and status refreshed — a customer who was 3 months overdue and pays today moves back to <i>Active</i> on the next upload. Nothing is ever removed, and every payment step is kept (see <b>Paid since last report</b>).</p>' +
         '<div class="file-drop" id="scu-drop" data-testid="scu-drop" onclick="document.getElementById(\'scu-file\').click()">Click to select the Installment Report Excel</div>' +
         '<input type="file" id="scu-file" data-testid="scu-file" accept=".xlsx,.xls,.xlsm" style="display:none" onchange="_scuPick(this)">' +
         '<button class="btn btn-primary" id="scu-upload-btn" data-testid="scu-upload-btn" onclick="_scuUpload()" disabled style="background:#9D174D">Upload Installment Report</button>' +
@@ -376,7 +376,7 @@ async function _scuUpload() {
     var res = await fetch(API + '/scheme-enrolments/upload?uploaded_by=' + encodeURIComponent(_scuEid()), { method: 'POST', body: fd });
     var d = await res.json();
     if (res.ok && d.success) {
-      var txt = 'Success: ' + d.rows + ' rows · added ' + d.added + ' · updated ' + d.updated + ' · pending ' + d.pending + ' · fund withdraw ' + d.withdrawn +
+      var txt = 'Merged ' + d.rows + ' rows: ' + d.added + ' new scheme customer' + (d.added === 1 ? '' : 's') + ' · ' + (d.changed || 0) + ' existing refreshed (' + (d.paid_progress || 0) + ' paid since the last report' + (d.paid_progress_amount ? ', AED ' + _scuNum(d.paid_progress_amount) : '') + (d.recovered_from_overdue ? ', ' + d.recovered_from_overdue + ' were overdue' : '') + ') · ' + (d.unchanged || 0) + ' unchanged' + (d.not_in_file ? ' · ' + d.not_in_file + ' customers not in this file were kept' : '') + ' · pending ' + d.pending + ' · fund withdraw ' + d.withdrawn +
         (d.closed ? ' · fund transfer (closed) ' + d.closed : '') + (d.completed ? ' · completed ' + d.completed : '') +
         (d.joining_from ? ' · joined ' + _scuDate(d.joining_from) + ' → ' + _scuDate(d.joining_to) : '') + ' · overdue now ' + (d.overdue || 0) + (d.overdue_three_months_plus ? ' (' + d.overdue_three_months_plus + ' unpaid 3+ months)' : '');
       if (d.unmatched && d.unmatched.length) txt += ' · ⚠ ' + d.unmatched.length + ' seller name(s) not linked: ' + d.unmatched.slice(0, 5).map(function (u) { return u.name; }).join(', ') + (d.unmatched.length > 5 ? '…' : '') + ' — fix in Salesperson Linking and re-upload';
@@ -402,13 +402,14 @@ function _scuRenderSummary(d) {
       kpi('Overdue · stopped', _scuNum((c.overdue || 0) + (c.lapsed || 0)) + ' <span style="font-size:11px;color:#B42318;font-weight:600">AED ' + _scuNum(t.overdue_amount) + ' due</span>', '#B42318', 'scu-kpi-overdue') +
       kpi('Amount due (all running)', 'AED ' + _scuNum(t.amount_due), '#B45309', 'scu-kpi-due') +
       kpi('Paid so far', 'AED ' + _scuNum(t.paid_amount), '#166534', 'scu-kpi-paid') +
+      kpi('Paid since last report' + (d.latest_report && d.latest_report.as_of ? ' <span style="font-weight:600;text-transform:none;letter-spacing:0">(' + _scuDate(d.latest_report.as_of) + ')</span>' : ''), _scuNum((d.fu_counts || {}).paid_recent || 0) + ' <span style="font-size:11px;color:#6B7280;font-weight:600">customer' + (((d.fu_counts || {}).paid_recent || 0) === 1 ? '' : 's') + (d.latest_report && d.latest_report.paid_progress_amount ? ' · AED ' + _scuNum(d.latest_report.paid_progress_amount) : '') + (d.latest_report && d.latest_report.recovered_from_overdue ? ' · ' + d.latest_report.recovered_from_overdue + ' back from overdue' : '') + '</span>', '#0F766E', 'scu-kpi-paid-recent') +
       kpi('Balance to collect', 'AED ' + _scuNum(t.balance), '#0369A1', 'scu-kpi-balance') + '</div>';
   }
   var fuEl = document.getElementById('scu-fu-chips');
   if (fuEl) {
     var fc = d.fu_counts || {};
-    var defs = [['missed', 'Promise missed', '#B42318'], ['promised', 'Promised to pay', '#B45309'], ['no_answer', 'No answer', '#6B7280'], ['uncontacted', 'Overdue · not contacted', '#7F1D1D']];
-    fuEl.innerHTML = '<span style="font-size:11px;color:#64748b;font-weight:700;margin-right:2px">Follow-up:</span>' + defs.map(function (x) {
+    var defs = [['paid_recent', 'Paid since last report', '#0F766E'], ['missed', 'Promise missed', '#B42318'], ['promised', 'Promised to pay', '#B45309'], ['no_answer', 'No answer', '#6B7280'], ['uncontacted', 'Overdue · not contacted', '#7F1D1D']];
+    fuEl.innerHTML = '<span style="font-size:11px;color:#64748b;font-weight:700;margin-right:2px">Payments &amp; follow-up:</span>' + defs.map(function (x) {
       var on = _scu.fu === x[0];
       return '<button onclick="_scuSet(\'fu\', _scu.fu === \'' + x[0] + '\' ? \'\' : \'' + x[0] + '\')" data-testid="scu-fu-chip-' + x[0] + '" style="border:1.5px dashed ' + (on ? x[2] : '#e2e8f0') + ';background:' + (on ? x[2] : '#fff') + ';color:' + (on ? '#fff' : '#1A1A2E') + ';padding:3px 10px;border-radius:999px;cursor:pointer;font-size:11.5px;font-weight:700">' + x[1] + ' <span style="opacity:.8;font-weight:600">' + _scuNum(fc[x[0]] || 0) + '</span></button>';
     }).join('') + (_scu.fu ? '<button onclick="_scuSet(\'fu\', \'\')" data-testid="scu-fu-clear" style="background:transparent;border:0;color:#B42318;cursor:pointer;font-size:11px;font-weight:700">× clear</button>' : '');
@@ -449,7 +450,8 @@ function _scuRenderTable(d) {
       '<td style="padding:7px 8px;white-space:nowrap">' + _scuEsc(r.branch || '—') + '</td>' +
       '<td style="padding:7px 8px">' + _scuEsc(r.seller || '—') + (r.seller_id ? ' <span style="color:#94A3B8;font-size:11px">(' + _scuEsc(r.seller_id) + ')</span>' : '') + '</td>' +
       '<td style="padding:7px 8px;white-space:nowrap">' + _scuDate(r.joined) + '</td>' +
-      '<td style="padding:7px 8px;text-align:right;white-space:nowrap"><b>' + r.paid_n + '</b>' + (r.total_n ? ' / ' + r.total_n : '') + '<div style="background:#F1F5F9;border-radius:3px;height:4px;margin-top:3px;overflow:hidden"><div style="width:' + paidPct + '%;height:100%;background:#166534"></div></div></td>' +
+      '<td style="padding:7px 8px;text-align:right;white-space:nowrap"><b>' + r.paid_n + '</b>' + (r.total_n ? ' / ' + r.total_n : '') + '<div style="background:#F1F5F9;border-radius:3px;height:4px;margin-top:3px;overflow:hidden"><div style="width:' + paidPct + '%;height:100%;background:#166534"></div></div>' +
+        (r.paid_recent ? '<div data-testid="scu-paid-recent-' + _scuEsc(r.invoice_number) + '" title="Instalments ' + r.paid_recent.from + ' → ' + r.paid_recent.to + ' in the report of ' + _scuDate(r.paid_recent.report_as_of) + '" style="display:inline-block;margin-top:3px;background:#CCFBF1;color:#0F766E;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:800">+' + Math.max(1, (r.paid_recent.to || 0) - (r.paid_recent.from || 0)) + ' paid' + (r.paid_recent.amount ? ' · AED ' + _scuNum(r.paid_recent.amount) : '') + (r.paid_recent.was_overdue ? ' · was overdue' : '') + '</div>' : '') + '</td>' +
       '<td style="padding:7px 8px;text-align:right;white-space:nowrap">' + _scuNum(r.paid_amount) + '</td>' +
       '<td style="padding:7px 8px;text-align:right;white-space:nowrap">' + _scuNum(r.balance) + '</td>' +
       '<td style="padding:7px 8px;white-space:nowrap">' + _scuDate(r.next_payment_date) + (r.days_overdue > 0 ? '<div style="font-size:11px;color:#B42318">' + r.days_overdue + ' d overdue</div>' : '') + '</td>' +
@@ -492,9 +494,11 @@ async function _scuExport() {
   if (!all.length) all = _scu.rows;
   if (btn) { btn.disabled = false; btn.textContent = 'Export CSV'; }
   var L = (_scu.data && _scu.data.state_labels) || {};
-  var head = ['Customer', 'Mobile', 'Invoice', 'Scheme', 'Store', 'Seller', 'Seller ID', 'Joined', 'Instalments paid', 'Total instalments', 'Paid AED', 'Balance', 'Next due', 'Days overdue', 'Months missed', 'Amount due', 'Status'];
+  var head = ['Customer', 'Mobile', 'Invoice', 'Scheme', 'Store', 'Seller', 'Seller ID', 'Joined', 'Instalments paid', 'Total instalments', 'Paid AED', 'Balance', 'Next due', 'Days overdue', 'Months missed', 'Amount due', 'Status', 'Paid since last report', 'Last contact', 'Outcome', 'Promised date'];
   var lines = [head.join(',')].concat(all.map(function (r) {
-    return [r.customer, r.mobile, r.invoice_number, r.scheme_type, r.branch, r.seller, r.seller_id, r.joined, r.paid_n, r.total_n, r.paid_amount, r.balance, r.next_payment_date, r.days_overdue, r.months_missed, r.amount_due, L[r.state] || r.state]
+    var pr = r.paid_recent ? '+' + Math.max(1, (r.paid_recent.to || 0) - (r.paid_recent.from || 0)) + (r.paid_recent.amount ? ' (AED ' + r.paid_recent.amount + ')' : '') : '';
+    var fu = r.followup || {};
+    return [r.customer, r.mobile, r.invoice_number, r.scheme_type, r.branch, r.seller, r.seller_id, r.joined, r.paid_n, r.total_n, r.paid_amount, r.balance, r.next_payment_date, r.days_overdue, r.months_missed, r.amount_due, L[r.state] || r.state, pr, fu.last_at ? String(fu.last_at).slice(0, 10) : '', fu.outcome || '', fu.promised_date || '']
       .map(function (v) { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',');
   }));
   var blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });

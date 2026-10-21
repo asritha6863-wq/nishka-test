@@ -1810,7 +1810,7 @@ function crmShowImportModal() {
   var h = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)crmCloseModal()" id="crm-modal">';
   h += '<div style="background:#fff;border-radius:14px;width:460px;max-width:95vw;max-height:90vh;overflow-y:auto;padding:28px" data-testid="crm-import-modal">';
   h += '<h3 style="margin-bottom:6px;color:#C04365">Import Customers</h3>';
-  h += '<div style="font-size:12px;color:#888;margin-bottom:18px">Upload a store\'s customer Excel/CSV. <b>Re-importing REPLACES all existing customers for the selected store</b> — so fix your sheet and upload again anytime. Repeat customers (same phone <b>or</b> Identity / National ID) are skipped; phone numbers are auto-cleaned; a Special Day that equals the DOB is ignored.</div>';
+  h += '<div style="font-size:12px;color:#888;margin-bottom:12px" data-testid="crm-import-merge-note">Upload a store\'s customer Excel/CSV as often as you like — daily, weekly, every 10 days or once. <b>Every upload is MERGED</b>: new customers are added, repeat customers (same phone <b>or</b> Identity / National ID) are kept and only refreshed where the file has newer details (email, DOB, IDs, address, type). Nothing is removed. Their bills are linked from the sales uploads automatically (Sync purchases). Phone numbers are auto-cleaned; a Special Day that equals the DOB is ignored.</div>';
   h += crmImportModalHistoryHtml();
   h += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Store / Branch *</label>';
   h += '<select id="crm-import-branch" data-testid="crm-import-branch" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">— Select a store —</option>';
@@ -1820,6 +1820,7 @@ function crmShowImportModal() {
   h += '<input type="month" id="crm-import-month" data-testid="crm-import-month" value="'+monthDefault+'" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
   h += '<div style="margin-bottom:16px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">File (.xlsx or .csv) *</label>';
   h += '<input type="file" id="crm-import-file" data-testid="crm-import-file" accept=".xlsx,.xls,.csv" style="width:100%;font-size:13px"></div>';
+  h += '<label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:#991B1B;background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:8px 10px;margin-bottom:14px;cursor:pointer"><input type="checkbox" id="crm-import-replace" data-testid="crm-import-replace" style="margin-top:2px"><span><b>Replace this store\'s entire customer list</b> — wipes the selected store\'s existing customers first (only for a corrected master file). Leave OFF for normal uploads.</span></label>';
   h += '<div id="crm-import-result" style="font-size:12px;margin-bottom:12px"></div>';
   h += '<div style="display:flex;justify-content:flex-end;gap:8px">';
   h += '<button class="btn btn-outline" onclick="crmCloseModal()">Close</button>';
@@ -1835,16 +1836,20 @@ async function crmDoImportContacts() {
   var resEl = document.getElementById('crm-import-result');
   if (!branch) { resEl.innerHTML = '<span style="color:#DC2626">Please select a store.</span>'; return; }
   if (!fileEl.files || !fileEl.files[0]) { resEl.innerHTML = '<span style="color:#DC2626">Please choose a file.</span>'; return; }
+  var replaceEl = document.getElementById('crm-import-replace');
+  var doReplace = !!(replaceEl && replaceEl.checked);
+  if (doReplace && !confirm('This will DELETE every existing customer of the selected store and load the file as the new list. Continue?')) return;
   var fd = new FormData(); fd.append('file', fileEl.files[0]);
   var btn = document.querySelector('[data-testid="crm-import-submit"]');
   if (btn) { btn.disabled = true; btn.textContent = 'Importing…'; }
   resEl.innerHTML = '<span style="color:#888">Uploading &amp; processing…</span>';
   try {
-    var url = API + '/crm/import/contacts?created_by=' + encodeURIComponent(_crmEid()) + '&branch=' + encodeURIComponent(branch) + '&source_month=' + encodeURIComponent(month) + '&replace=true';
+    var url = API + '/crm/import/contacts?created_by=' + encodeURIComponent(_crmEid()) + '&branch=' + encodeURIComponent(branch) + '&source_month=' + encodeURIComponent(month) + '&replace=' + (doReplace ? 'true' : 'false');
     var res = await fetch(url, { method: 'POST', body: fd });
     var d = await res.json();
     if (!res.ok) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + (d.detail || 'Import failed') + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Import'; } return; }
-    resEl.innerHTML = '<span style="color:#059669;font-weight:700">Imported ' + d.created + ' customer' + (d.created === 1 ? '' : 's') + '.</span> <span style="color:#888">' + (d.replaced ? d.replaced + ' replaced · ' : '') + (d.existing || 0) + ' duplicate' + ((d.existing||0)===1?'':'s') + ' skipped · ' + (d.phone_missing || 0) + ' without a valid phone (of ' + (d.total_rows || 0) + ' rows).</span>';
+    var dupInFile = Math.max(0, (d.existing || 0) - (d.updated || 0) - (d.unchanged || 0));
+    resEl.innerHTML = '<span data-testid="crm-import-summary" style="color:#059669;font-weight:700">' + (d.mode === 'replace' ? 'Replaced the store list: ' : 'Merged: ') + d.created + ' new customer' + (d.created === 1 ? '' : 's') + (d.mode === 'replace' ? '' : ' added') + '</span> <span style="color:#555">· ' + (d.updated || 0) + ' existing refreshed · ' + (d.unchanged || 0) + ' already up to date' + (dupInFile ? ' · ' + dupInFile + ' duplicate' + (dupInFile === 1 ? '' : 's') + ' within the file' : '') + (d.replaced ? ' · ' + d.replaced + ' old records removed' : '') + ' · ' + (d.phone_missing || 0) + ' without a valid phone (of ' + (d.total_rows || 0) + ' rows). ' + (d.mode === 'replace' ? '' : '<b>Nothing was removed.</b>') + '</span>';
     _crmImportReport = d.report || [];
     if (_crmImportReport.length) resEl.innerHTML += '<div style="margin-top:8px"><button data-testid="crm-import-report-dl" onclick="crmDownloadImportReport()" style="padding:5px 12px;font-size:12px;font-weight:700;background:#EEF2FF;color:#4361EE;border:none;border-radius:7px;cursor:pointer"><i class="fas fa-download" style="margin-right:5px"></i>Download report (' + _crmImportReport.length + ' rows)</button></div>';
     if (btn) { btn.textContent = 'Done'; btn.disabled = false; btn.classList.remove('btn-primary'); btn.classList.add('btn-outline'); btn.onclick = crmCloseModal; }
@@ -1882,7 +1887,7 @@ async function crmRenderImportRecency() {
   } else { el.style.background = '#F8FAFC'; el.style.borderColor = '#E2E8F0'; var nudge = ''; }
   var stores = Object.keys(h.per_branch || {}).sort().map(function(b){ var p = h.per_branch[b]; return '<span data-testid="crm-import-last-' + b + '" style="display:inline-block;background:#fff;border:1px solid #E2E8F0;border-radius:999px;padding:1px 9px;margin:2px 2px;font-size:11px"><b>' + _crmBranchName(b) + '</b> ' + fmtDate(p.at.slice(0,10)) + ' <span style="color:#64748b">(' + _crmAgo(p.at) + ', ' + (p.created||0) + ' new)</span></span>'; }).join('');
   el.innerHTML = nudge + '<i class="fas fa-cloud-arrow-up" style="color:' + col + ';margin-right:5px"></i><b>Customer data last uploaded:</b> <span data-testid="crm-import-last-at" style="color:' + col + ';font-weight:700">' + fmtDateTime(h.last.at) + ' (' + _crmAgo(h.last.at) + ')</span>' +
-    ' — ' + _crmBranchName(h.last.branch) + (h.last.by_name || h.last.by ? ' by ' + (h.last.by_name || h.last.by) : '') + ' · ' + (h.last.created||0) + ' new customer' + ((h.last.created||0)===1?'':'s') + (h.last.file_name ? ' · <span style="color:#64748b">' + h.last.file_name.replace(/</g,'&lt;') + '</span>' : '') +
+    ' — ' + _crmBranchName(h.last.branch) + (h.last.by_name || h.last.by ? ' by ' + (h.last.by_name || h.last.by) : '') + ' · ' + (h.last.created||0) + ' new customer' + ((h.last.created||0)===1?'':'s') + (h.last.updated ? ' · ' + h.last.updated + ' refreshed' : '') + (h.last.mode === 'replace' ? ' · <span style="color:#B42318">store list replaced</span>' : '') + (h.last.file_name ? ' · <span style="color:#64748b">' + h.last.file_name.replace(/</g,'&lt;') + '</span>' : '') +
     (stores ? '<div style="margin-top:5px"><span style="color:#64748b">Per store:</span> ' + stores + '</div>' : '');
 }
 function crmImportModalHistoryHtml() {

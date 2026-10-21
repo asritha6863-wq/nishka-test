@@ -225,10 +225,12 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
     as_of = _report_to_date(title) or max([d for d in (dates + [p["last_installment_date"] for p in parsed if p["last_installment_date"]])] or [now.strftime("%Y-%m-%d")])
     await _ensure_index()
     # only rows whose POS data (or seller link) changed are rewritten — a 4,000-row full export otherwise takes > 60 s
-    existing = {d["invoice_number"]: d async for d in db[COL].find({"invoice_number": {"$in": [p["invoice_number"] for p in parsed]}}, {"_id": 0, "invoice_number": 1, "row_hash": 1, "installments_paid": 1})}
+    existing = {d["invoice_number"]: d async for d in db[COL].find({"invoice_number": {"$in": [p["invoice_number"] for p in parsed]}}, {"_id": 0, "invoice_number": 1, "row_hash": 1, "installments_paid": 1, "paid_amount": 1, "crm.state": 1})}
     ops: List[UpdateOne] = []
     unchanged: List[str] = []
     added = changed = 0
+    paid_progress = recovered_from_overdue = 0  # pt.393 — customers who paid since the previous report (merge, never replace)
+    paid_progress_amount = 0.0
     for p in parsed:
         hit = resolved.get(p["sales_person_raw"]) or {}
         emp_id = str(hit.get("code") or "")
@@ -251,9 +253,18 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
                    "updated_at": now, "last_seen_batch_id": batch_id, "last_seen_at": now}
             upd: dict = {"$set": doc, "$setOnInsert": {"uploaded_at": now, "first_batch_id": batch_id}}
             old_paid = int((prev or {}).get("installments_paid") or 0)
-            if prev and p["installments_paid"] > old_paid:
-                # payment progress between reports — the Monday sheet uses it to spot customers crossing the 6-payment streak
-                upd["$push"] = {"paid_history": {"from": old_paid, "to": p["installments_paid"], "at": now, "report_as_of": as_of}}
+            old_amt = float((prev or {}).get("paid_amount") or 0)
+            if prev and (p["installments_paid"] > old_paid or (p["paid_amount"] or 0) > old_amt + 0.5):
+                # payment progress between reports — the Monday sheet uses it to spot customers crossing the 6-payment streak;
+                # Scheme Customers shows "+n paid since last report" and the Paid-since-last-report filter
+                was_overdue = ((prev.get("crm") or {}).get("state") or "") in ("overdue", "lapsed")
+                prog = {"from": old_paid, "to": p["installments_paid"], "amount_from": old_amt, "amount_to": p["paid_amount"] or 0, "at": now, "report_as_of": as_of, "batch_id": batch_id, "was_overdue": was_overdue}
+                upd["$push"] = {"paid_history": prog}
+                doc["last_paid_progress"] = prog
+                paid_progress += 1
+                paid_progress_amount += max(0.0, (p["paid_amount"] or 0) - old_amt)
+                if was_overdue:
+                    recovered_from_overdue += 1
             ops.append(UpdateOne({"invoice_number": inv}, upd, upsert=True))
             if prev:
                 changed += 1
@@ -277,6 +288,8 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
     live = [p["next_payment_date"] for p in parsed if p["pos_status"].upper() in ("ACTIVE", "OVERDUE") and p["next_payment_date"]]
     batch = {"batch_id": batch_id, "filename": filename, "uploaded_by": uploaded_by, "uploaded_at": now, "rows": len(parsed), "skipped": skipped,
              "added": added, "updated": updated, "changed": changed, "unchanged": len(unchanged), "pending": pending, "withdrawn": withdrawn, "closed": by_status.get("Fund Transfer", 0),
+             "paid_progress": paid_progress, "paid_progress_amount": round(paid_progress_amount, 2), "recovered_from_overdue": recovered_from_overdue,
+             "not_in_file": await db[COL].count_documents({"source": "pos_report", "invoice_number": {"$nin": [p["invoice_number"] for p in parsed]}}),
              "completed": by_status.get("Completed", 0), "overdue_pos": by_status.get("Overdue", 0), "by_status": by_status, "by_type": by_type,
              "unmatched": [{"name": k, "rows": v} for k, v in sorted(unmatched.items(), key=lambda kv: -kv[1])],
              "by_branch": by_branch, "joining_from": min(dates) if dates else None, "joining_to": max(dates) if dates else None, "report_as_of": as_of,
