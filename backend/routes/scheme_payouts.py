@@ -694,7 +694,7 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     if streak:
         f["crm.streak"] = streak
     total = await db[COL].count_documents(f)
-    docs = await db[COL].find(f, LEAN).sort(SORTS.get(sort) or SORTS["due"]).skip(offset).limit(limit).to_list(None)
+    docs = await db[COL].find(f, LEAN).sort((SORTS.get(sort) or SORTS["due"]) + [("invoice_number", 1)]).skip(offset).limit(limit).to_list(None)  # stable pages on ties
     rows = []
     for d in docs:
         ev = evaluate(d, pol, today)

@@ -1819,7 +1819,7 @@ async function renderPage(page) {
     case 'sop-management': await renderSOPManagement(c); break;
     case 'task-compliance': await renderTaskCompliance(c); break;
     case 'task-management': await renderTaskManagement(c); break;
-    case 'crm-admin': await renderCRMAdmin(c); break;
+    case 'crm-admin': if (await _ensure('renderCRMAdmin', 'crm-admin.js')) await _safeCall('CRM', () => renderCRMAdmin(c)); break;
     case 'scheme-customers': if (await _ensure('renderSchemeCustomers', 'scheme-customers.js')) await _safeCall('Scheme Customers', () => renderSchemeCustomers(c)); break;
     case 'rbac': await renderPermissionCenter(c); break;
     case 'module-perms': await renderPermissionCenter(c); break;
@@ -2408,6 +2408,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/incentive-exemptions.js"></script>
 <script src="/api/portal-assets/task-management.js"></script>
 <script src="/api/portal-assets/crm-admin.js"></script>
+<script src="/api/portal-assets/scheme-customers.js"></script>
 <script src="/api/portal-assets/attendance-settings.js"></script>
 <script src="/api/portal-assets/payroll.js"></script>
 <script src="/api/portal-assets/incentive-calculator.js"></script>

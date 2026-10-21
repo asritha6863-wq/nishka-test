@@ -42,7 +42,7 @@ async function renderSchemeCustomers(c) {
         '<input id="scu-q" data-testid="scu-search" placeholder="Search customer / mobile / invoice / scheme" value="' + _scuEsc(_scu.q) + '" onkeydown="if(event.key===\'Enter\')_scuSet(\'q\', this.value)" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;flex:1;min-width:220px">' +
         '<label style="font-size:12px;color:#475569">Sort <select id="scu-sort" data-testid="scu-sort" onchange="_scuSet(\'sort\', this.value)" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px">' +
           _SCU_SORTS.map(function (s) { return '<option value="' + s[0] + '"' + (s[0] === _scu.sort ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select></label>' +
-        '<button onclick="_scuExport()" data-testid="scu-export" style="background:#fff;color:#1A1A2E;border:1.5px solid #e2e8f0;padding:7px 14px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700">Export CSV</button>' +
+        '<button onclick="_scuExport()" data-testid="scu-export" title="Exports every customer matching the current filters" style="background:#fff;color:#1A1A2E;border:1.5px solid #e2e8f0;padding:7px 14px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700">Export CSV</button>' +
       '</div>' +
       '<div id="scu-table" style="margin-top:12px"></div>' +
     '</div>';
@@ -59,15 +59,25 @@ async function _scuFetch() {
     var res = await fetch(API + '/scheme-customers?' + p.toString());
     if (!res.ok) {
       var e = await res.json().catch(function () { return {}; });
-      var c = document.getElementById('content') || document.body;
-      c.innerHTML = '<div class="card"><h3 style="color:#B42318">Scheme Customers</h3><p style="color:#475569">' + _scuEsc(e.detail || ('HTTP ' + res.status)) + '</p></div>';
+      _scuError(e.detail || ('HTTP ' + res.status), res.status === 403);
       return null;
     }
     var d = await res.json();
     _scu.data = d;
     _scu.rows = _scu.offset ? _scu.rows.concat(d.rows || []) : (d.rows || []);
     return d;
-  } catch (err) { return null; }
+  } catch (err) { _scuError('Could not reach the server — check your connection and retry.', false); return null; }
+}
+
+function _scuError(msg, fatal) {
+  var t = document.getElementById('scu-table');
+  if (t && !fatal) {
+    t.style.opacity = '1';
+    t.innerHTML = '<div data-testid="scu-error" style="background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:10px 14px;color:#991B1B;font-size:13px">' + _scuEsc(msg) + ' <button onclick="_scuReload()" style="margin-left:8px;background:#fff;color:#991B1B;border:1px solid #FECACA;padding:3px 10px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700">Retry</button></div>';
+    return;
+  }
+  var c = document.getElementById('content') || document.body;
+  c.innerHTML = '<div class="card" data-testid="scu-error"><h3 style="color:#B42318">Scheme Customers</h3><p style="color:#475569">' + _scuEsc(msg) + '</p>' + (fatal ? '' : '<button onclick="renderSchemeCustomers(document.getElementById(\'content\'))" style="background:#9D174D;color:#fff;border:0;padding:7px 16px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700">Retry</button>') + '</div>';
 }
 
 function _scuSet(k, v) {
@@ -82,12 +92,14 @@ async function _scuReload() {
 }
 
 async function _scuMore() {
+  var prev = _scu.offset;
   _scu.offset += _scu.limit;
   var d = await _scuFetch();
-  if (d) _scuRenderTable(d);
+  if (d) _scuRenderTable(d); else _scu.offset = prev;
 }
 
 function _scuRender(d) {
+  var ss = document.getElementById('scu-sort'); if (ss && ss.value !== _scu.sort) ss.value = _scu.sort;
   _scuRenderFresh(d.upload, d.can_upload);
   _scuRenderUpload(d.upload, d.can_upload);
   _scuRenderSummary(d);
@@ -245,10 +257,30 @@ function _scuRenderTable(d) {
   el.innerHTML = h;
 }
 
-function _scuExport() {
+async function _scuExport() {
+  var btn = document.querySelector('[data-testid="scu-export"]');
+  if (btn) { btn.disabled = true; btn.textContent = 'Preparing…'; }
+  var all = [], off = 0, total = (_scu.data && _scu.data.total) || 0;
+  try {
+    while (off < total && off < 20000) {
+      var p = new URLSearchParams({ limit: 500, offset: off, sort: _scu.sort });
+      if (_scu.state && _scu.state !== 'all') p.set('state', _scu.state);
+      if (_scu.branch) p.set('branch', _scu.branch);
+      if (_scu.seller) p.set('seller', _scu.seller);
+      if (_scu.q) p.set('q', _scu.q);
+      var res = await fetch(API + '/scheme-customers?' + p.toString());
+      if (!res.ok) break;
+      var d = await res.json();
+      all = all.concat(d.rows || []); total = d.total || total;
+      if (!(d.rows || []).length) break;
+      off += 500;
+    }
+  } catch (e) { /* export what we have */ }
+  if (!all.length) all = _scu.rows;
+  if (btn) { btn.disabled = false; btn.textContent = 'Export CSV'; }
   var L = (_scu.data && _scu.data.state_labels) || {};
   var head = ['Customer', 'Mobile', 'Invoice', 'Scheme', 'Store', 'Seller', 'Seller ID', 'Joined', 'Instalments paid', 'Total instalments', 'Paid AED', 'Balance', 'Next due', 'Days overdue', 'Months missed', 'Amount due', 'Status'];
-  var lines = [head.join(',')].concat(_scu.rows.map(function (r) {
+  var lines = [head.join(',')].concat(all.map(function (r) {
     return [r.customer, r.mobile, r.invoice_number, r.scheme_type, r.branch, r.seller, r.seller_id, r.joined, r.paid_n, r.total_n, r.paid_amount, r.balance, r.next_payment_date, r.days_overdue, r.months_missed, r.amount_due, L[r.state] || r.state]
       .map(function (v) { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',');
   }));
