@@ -1813,23 +1813,60 @@ function crmShowImportModal() {
   h += '<div style="font-size:12px;color:#888;margin-bottom:12px" data-testid="crm-import-merge-note">Upload a store\'s customer Excel/CSV as often as you like — daily, weekly, every 10 days or once. <b>Every upload is MERGED</b>: new customers are added, repeat customers (same phone <b>or</b> Identity / National ID) are kept and only refreshed where the file has newer details (email, DOB, IDs, address, type). Nothing is removed. Their bills are linked from the sales uploads automatically (Sync purchases). Phone numbers are auto-cleaned; a Special Day that equals the DOB is ignored.</div>';
   h += crmImportModalHistoryHtml();
   h += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Store / Branch *</label>';
-  h += '<select id="crm-import-branch" data-testid="crm-import-branch" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">— Select a store —</option>';
+  h += '<select id="crm-import-branch" data-testid="crm-import-branch" onchange="crmImportResetPreview()" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">— Select a store —</option>';
   _crmBranches.filter(function(b){ return b.is_active !== false; }).forEach(function(b){ h += '<option value="'+b.branch_id+'">'+b.name+'</option>'; });
   h += '</select></div>';
   h += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Source month</label>';
-  h += '<input type="month" id="crm-import-month" data-testid="crm-import-month" value="'+monthDefault+'" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
+  h += '<input type="month" id="crm-import-month" data-testid="crm-import-month" onchange="crmImportResetPreview()" value="'+monthDefault+'" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
   h += '<div style="margin-bottom:16px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">File (.xlsx or .csv) *</label>';
-  h += '<input type="file" id="crm-import-file" data-testid="crm-import-file" accept=".xlsx,.xls,.csv" style="width:100%;font-size:13px"></div>';
-  h += '<label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:#991B1B;background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:8px 10px;margin-bottom:14px;cursor:pointer"><input type="checkbox" id="crm-import-replace" data-testid="crm-import-replace" style="margin-top:2px"><span><b>Replace this store\'s entire customer list</b> — wipes the selected store\'s existing customers first (only for a corrected master file). Leave OFF for normal uploads.</span></label>';
+  h += '<input type="file" id="crm-import-file" data-testid="crm-import-file" onchange="crmImportResetPreview()" oninput="crmImportResetPreview()" accept=".xlsx,.xls,.csv" style="width:100%;font-size:13px"></div>';
+  h += '<label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:#991B1B;background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:8px 10px;margin-bottom:14px;cursor:pointer"><input type="checkbox" id="crm-import-replace" data-testid="crm-import-replace" onchange="crmImportResetPreview()" style="margin-top:2px"><span><b>Replace this store\'s entire customer list</b> — wipes the selected store\'s existing customers first (only for a corrected master file). Leave OFF for normal uploads.</span></label>';
   h += '<div id="crm-import-result" style="font-size:12px;margin-bottom:12px"></div>';
-  h += '<div style="display:flex;justify-content:flex-end;gap:8px">';
-  h += '<button class="btn btn-outline" onclick="crmCloseModal()">Close</button>';
-  h += '<button class="btn btn-primary" data-testid="crm-import-submit" onclick="crmDoImportContacts()">Import</button>';
+  h += '<div style="display:flex;justify-content:flex-end;gap:8px;align-items:center">';
+  h += '<span data-testid="crm-import-step-hint" style="font-size:11px;color:#64748b;margin-right:auto"><i class="fas fa-eye" style="margin-right:4px"></i>Step 1: preview — nothing is saved until you confirm</span>';
+  h += '<button class="btn btn-outline" data-testid="crm-import-close" onclick="crmCloseModal()">Close</button>';
+  h += '<button class="btn btn-primary" data-testid="crm-import-submit" onclick="crmDoImportContacts(true)">Preview changes</button>';
   h += '</div></div></div>';
   document.body.insertAdjacentHTML('beforeend', h);
+  _crmImportPreview = null;
 }
 
-async function crmDoImportContacts() {
+// pt.394 — two-step import: a dry run shows new / refreshed / unchanged first; only "Confirm import" writes.
+var _crmImportPreview = null;
+function crmImportResetPreview() {
+  _crmImportPreview = null;
+  var btn = document.querySelector('[data-testid="crm-import-submit"]');
+  if (btn) { btn.textContent = 'Preview changes'; btn.disabled = false; btn.classList.add('btn-primary'); btn.classList.remove('btn-outline'); btn.onclick = function(){ crmDoImportContacts(true); }; }
+  var hint = document.querySelector('[data-testid="crm-import-step-hint"]');
+  if (hint) hint.innerHTML = '<i class="fas fa-eye" style="margin-right:4px"></i>Step 1: preview — nothing is saved until you confirm';
+  var resEl = document.getElementById('crm-import-result'); if (resEl) resEl.innerHTML = '';
+}
+function _crmImportTile(testid, label, value, color, bg) {
+  return '<div data-testid="' + testid + '" style="flex:1;min-width:90px;background:' + bg + ';border-radius:10px;padding:10px 12px;text-align:center"><div style="font-size:22px;font-weight:800;color:' + color + ';line-height:1">' + (value || 0) + '</div><div style="font-size:10.5px;font-weight:700;color:' + color + ';text-transform:uppercase;letter-spacing:.04em;margin-top:4px">' + label + '</div></div>';
+}
+var _CRM_FIELD_LABELS = {email:'Email', dob:'DOB', special_day:'Special day', identity_no:'Identity No.', national_id:'National ID', trade_no:'Trade No.', nominee:'Nominee', address:'Address', city:'City', state:'State', country:'Country', nationality:'Nationality', customer_type:'Customer type', category:'Customer type', first_name:'First name', last_name:'Last name', branch:'Store'};
+function crmImportPreviewHtml(d) {
+  var dupInFile = Math.max(0, (d.existing || 0) - (d.updated || 0) - (d.unchanged || 0));
+  var h = '<div data-testid="crm-import-preview" style="border:1px solid #E2E8F0;border-radius:12px;padding:12px;background:#F8FAFC">';
+  h += '<div style="font-weight:800;color:#1A1A2E;margin-bottom:8px"><i class="fas fa-eye" style="color:#4361EE;margin-right:6px"></i>Preview — nothing has been saved yet <span style="font-weight:500;color:#64748b">(' + (d.total_rows || 0) + ' rows in file)</span></div>';
+  h += '<div style="display:flex;gap:8px;margin-bottom:10px">' + _crmImportTile('crm-import-preview-new', 'New', d.created, '#047857', '#ECFDF5') + _crmImportTile('crm-import-preview-updated', 'Refreshed', d.updated, '#1D4ED8', '#EFF6FF') + _crmImportTile('crm-import-preview-unchanged', 'Unchanged', d.unchanged, '#475569', '#F1F5F9') + '</div>';
+  var notes = [];
+  if (dupInFile) notes.push(dupInFile + ' duplicate' + (dupInFile === 1 ? '' : 's') + ' within the file (skipped)');
+  if (d.invalid) notes.push(d.invalid + ' row' + (d.invalid === 1 ? '' : 's') + ' without a name (skipped)');
+  if (d.phone_missing) notes.push(d.phone_missing + ' new customer' + (d.phone_missing === 1 ? '' : 's') + ' without a valid phone');
+  if (notes.length) h += '<div data-testid="crm-import-preview-notes" style="color:#64748b;margin-bottom:6px">' + notes.join(' · ') + '</div>';
+  if (d.mode === 'replace') h += '<div data-testid="crm-import-preview-replace-warn" style="color:#991B1B;background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:6px 10px;margin-bottom:6px;font-weight:700"><i class="fas fa-triangle-exclamation" style="margin-right:5px"></i>REPLACE mode: ' + (d.replaced || 0) + ' existing customer' + (d.replaced === 1 ? '' : 's') + ' of this store will be REMOVED and the file loaded as the new list.</div>';
+  else h += '<div style="color:#047857;margin-bottom:6px"><i class="fas fa-shield-halved" style="margin-right:5px"></i>Merge mode — no existing customer will be removed.</div>';
+  var fc = Object.keys(d.field_changes || {}).sort(function(a,b){ return d.field_changes[b] - d.field_changes[a]; });
+  if (fc.length) h += '<div data-testid="crm-import-preview-fields" style="margin-bottom:6px"><span style="color:#64748b">Details that will be refreshed:</span> ' + fc.map(function(k){ return '<span style="display:inline-block;background:#EFF6FF;color:#1D4ED8;border-radius:999px;padding:1px 8px;margin:1px 2px;font-size:11px;font-weight:700">' + (_CRM_FIELD_LABELS[k] || k) + ' ×' + d.field_changes[k] + '</span>'; }).join('') + '</div>';
+  var sample = function(label, arr, testid) { if (!arr || !arr.length) return ''; return '<div data-testid="' + testid + '" style="color:#475569;margin-bottom:3px"><b>' + label + ':</b> ' + arr.slice(0, 8).join(', ') + (arr.length > 8 ? ' … +' + (arr.length - 8) + ' more' : '') + '</div>'; };
+  h += sample('New', d.new_sample, 'crm-import-preview-new-sample') + sample('Refreshed', d.updated_sample, 'crm-import-preview-updated-sample');
+  if (!d.created && !d.updated) h += '<div data-testid="crm-import-preview-nochange" style="color:#B45309;font-weight:700;margin-top:4px">This file would change nothing — every customer is already up to date.</div>';
+  h += '</div>';
+  return h;
+}
+
+async function crmDoImportContacts(dryRun) {
   var branch = document.getElementById('crm-import-branch').value;
   var month = document.getElementById('crm-import-month').value || '';
   var fileEl = document.getElementById('crm-import-file');
@@ -1838,23 +1875,32 @@ async function crmDoImportContacts() {
   if (!fileEl.files || !fileEl.files[0]) { resEl.innerHTML = '<span style="color:#DC2626">Please choose a file.</span>'; return; }
   var replaceEl = document.getElementById('crm-import-replace');
   var doReplace = !!(replaceEl && replaceEl.checked);
-  if (doReplace && !confirm('This will DELETE every existing customer of the selected store and load the file as the new list. Continue?')) return;
+  if (!dryRun && doReplace && !confirm('This will DELETE every existing customer of the selected store and load the file as the new list. Continue?')) return;
   var fd = new FormData(); fd.append('file', fileEl.files[0]);
   var btn = document.querySelector('[data-testid="crm-import-submit"]');
-  if (btn) { btn.disabled = true; btn.textContent = 'Importing…'; }
-  resEl.innerHTML = '<span style="color:#888">Uploading &amp; processing…</span>';
+  var hint = document.querySelector('[data-testid="crm-import-step-hint"]');
+  if (btn) { btn.disabled = true; btn.textContent = dryRun ? 'Checking file…' : 'Importing…'; }
+  resEl.innerHTML = '<span style="color:#888">' + (dryRun ? 'Checking the file against the directory…' : 'Uploading &amp; processing…') + '</span>';
   try {
-    var url = API + '/crm/import/contacts?created_by=' + encodeURIComponent(_crmEid()) + '&branch=' + encodeURIComponent(branch) + '&source_month=' + encodeURIComponent(month) + '&replace=' + (doReplace ? 'true' : 'false');
+    var url = API + '/crm/import/contacts?created_by=' + encodeURIComponent(_crmEid()) + '&branch=' + encodeURIComponent(branch) + '&source_month=' + encodeURIComponent(month) + '&replace=' + (doReplace ? 'true' : 'false') + '&dry_run=' + (dryRun ? 'true' : 'false');
     var res = await fetch(url, { method: 'POST', body: fd });
     var d = await res.json();
-    if (!res.ok) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + (d.detail || 'Import failed') + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Import'; } return; }
-    var dupInFile = Math.max(0, (d.existing || 0) - (d.updated || 0) - (d.unchanged || 0));
-    resEl.innerHTML = '<span data-testid="crm-import-summary" style="color:#059669;font-weight:700">' + (d.mode === 'replace' ? 'Replaced the store list: ' : 'Merged: ') + d.created + ' new customer' + (d.created === 1 ? '' : 's') + (d.mode === 'replace' ? '' : ' added') + '</span> <span style="color:#555">· ' + (d.updated || 0) + ' existing refreshed · ' + (d.unchanged || 0) + ' already up to date' + (dupInFile ? ' · ' + dupInFile + ' duplicate' + (dupInFile === 1 ? '' : 's') + ' within the file' : '') + (d.replaced ? ' · ' + d.replaced + ' old records removed' : '') + ' · ' + (d.phone_missing || 0) + ' without a valid phone (of ' + (d.total_rows || 0) + ' rows). ' + (d.mode === 'replace' ? '' : '<b>Nothing was removed.</b>') + '</span>';
+    if (!res.ok) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + (d.detail || 'Import failed') + '</span>'; if (btn) { btn.disabled = false; btn.textContent = dryRun ? 'Preview changes' : 'Confirm import'; } return; }
     _crmImportReport = d.report || [];
-    if (_crmImportReport.length) resEl.innerHTML += '<div style="margin-top:8px"><button data-testid="crm-import-report-dl" onclick="crmDownloadImportReport()" style="padding:5px 12px;font-size:12px;font-weight:700;background:#EEF2FF;color:#4361EE;border:none;border-radius:7px;cursor:pointer"><i class="fas fa-download" style="margin-right:5px"></i>Download report (' + _crmImportReport.length + ' rows)</button></div>';
-    if (btn) { btn.textContent = 'Done'; btn.disabled = false; btn.classList.remove('btn-primary'); btn.classList.add('btn-outline'); btn.onclick = crmCloseModal; }
+    var dlBtn = _crmImportReport.length ? '<div style="margin-top:8px"><button data-testid="crm-import-report-dl" onclick="crmDownloadImportReport()" style="padding:5px 12px;font-size:12px;font-weight:700;background:#EEF2FF;color:#4361EE;border:none;border-radius:7px;cursor:pointer"><i class="fas fa-download" style="margin-right:5px"></i>Download ' + (dryRun ? 'preview' : 'report') + ' (' + _crmImportReport.length + ' rows)</button></div>' : '';
+    if (dryRun) {
+      _crmImportPreview = d;
+      resEl.innerHTML = crmImportPreviewHtml(d) + dlBtn;
+      if (hint) hint.innerHTML = '<i class="fas fa-check-double" style="margin-right:4px;color:#047857"></i>Step 2: confirm to save these changes';
+      if (btn) { btn.disabled = false; btn.textContent = d.mode === 'replace' ? 'Confirm REPLACE' : 'Confirm import' + ((d.created || d.updated) ? ' (' + d.created + ' new · ' + d.updated + ' refreshed)' : ''); btn.onclick = function(){ crmDoImportContacts(false); }; if (d.mode === 'replace') { btn.style.background = '#DC2626'; btn.style.borderColor = '#DC2626'; } }
+      return;
+    }
+    var dupInFile = Math.max(0, (d.existing || 0) - (d.updated || 0) - (d.unchanged || 0));
+    resEl.innerHTML = '<span data-testid="crm-import-summary" style="color:#059669;font-weight:700">' + (d.mode === 'replace' ? 'Replaced the store list: ' : 'Merged: ') + d.created + ' new customer' + (d.created === 1 ? '' : 's') + (d.mode === 'replace' ? '' : ' added') + '</span> <span style="color:#555">· ' + (d.updated || 0) + ' existing refreshed · ' + (d.unchanged || 0) + ' already up to date' + (dupInFile ? ' · ' + dupInFile + ' duplicate' + (dupInFile === 1 ? '' : 's') + ' within the file' : '') + (d.replaced ? ' · ' + d.replaced + ' old records removed' : '') + ' · ' + (d.phone_missing || 0) + ' without a valid phone (of ' + (d.total_rows || 0) + ' rows). ' + (d.mode === 'replace' ? '' : '<b>Nothing was removed.</b>') + '</span>' + dlBtn;
+    if (hint) hint.innerHTML = '<i class="fas fa-circle-check" style="margin-right:4px;color:#047857"></i>Saved';
+    if (btn) { btn.textContent = 'Done'; btn.disabled = false; btn.style.background = ''; btn.style.borderColor = ''; btn.classList.remove('btn-primary'); btn.classList.add('btn-outline'); btn.onclick = crmCloseModal; }
     await crmReload();
-  } catch (e) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + e.message + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Import'; } }
+  } catch (e) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + e.message + '</span>'; if (btn) { btn.disabled = false; btn.textContent = dryRun ? 'Preview changes' : 'Confirm import'; } }
 }
 
 // pt.389 — "when was the customer data last uploaded?" strip + per-store table in the import modal.

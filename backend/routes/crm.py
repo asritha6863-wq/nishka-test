@@ -2652,8 +2652,10 @@ async def vip_leaderboard(employee_id: str = Query(None), month: str = Query(Non
 @router.post("/import/contacts")
 async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Query(""),
                                branch: str = Query(""), source_month: str = Query(""),
-                               replace: bool = Query(False)):
+                               replace: bool = Query(False), dry_run: bool = Query(False)):
     """Import customers from Excel/CSV (branch-wise monthly uploads).
+    `dry_run=true` (pt.394) runs the full matching but writes NOTHING — returns the
+    new / refreshed / unchanged counts and samples so the uploader can confirm first.
     Understands the Safari master layout (Name, Contact, Email ID, Identity No.,
     National ID, Trade No., Special Day, DOB, Customer Type, City, Country,
     Nationality, Billing Address, State, Nominee). Phones are auto-cleaned and
@@ -2731,14 +2733,19 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
     br = (branch or "").upper().strip()
     replaced_count = 0
     if replace and br:
-        rdel = await db[CONTACTS_COL].delete_many({"branch": br})
-        replaced_count = rdel.deleted_count
+        if dry_run:
+            replaced_count = await db[CONTACTS_COL].count_documents({"branch": br})
+        else:
+            rdel = await db[CONTACTS_COL].delete_many({"branch": br})
+            replaced_count = rdel.deleted_count
 
     # Preload existing dedupe keys once (customer is unique across the directory) — with the fields we may refresh.
     MERGE_FIELDS = ("email", "dob", "dob_md", "special_day", "special_day_md", "identity_no", "national_id", "trade_no", "nominee",
                     "address", "city", "state", "country", "nationality", "customer_type", "first_name", "last_name")
     existing_phones, existing_ids = {}, {}
-    async for c in db[CONTACTS_COL].find({}, {"_id": 0, "contact_id": 1, "phone_norm": 1, "branch": 1, "name": 1, "category": 1, **{k: 1 for k in MERGE_FIELDS}}):
+    _exist_q = {"branch": {"$ne": br}} if (dry_run and replace and br) else {}  # preview of replace: that store's list would be gone
+    field_changes: dict = {}
+    async for c in db[CONTACTS_COL].find(_exist_q, {"_id": 0, "contact_id": 1, "phone_norm": 1, "branch": 1, "name": 1, "category": 1, **{k: 1 for k in MERGE_FIELDS}}):
         if c.get("phone_norm"):
             existing_phones[c["phone_norm"]] = c
         for k in ("identity_no", "national_id"):
@@ -2808,6 +2815,9 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
                 if br and not match.get("branch"):
                     patch["branch"] = br
                 if patch:
+                    for k in patch:
+                        if k not in ("dob_md", "special_day_md", "category"):
+                            field_changes[k] = field_changes.get(k, 0) + 1
                     patch["updated_at"] = now
                     patch["last_import_at"] = now
                     patch["last_import_by"] = created_by
@@ -2846,6 +2856,19 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
 
     created = 0
     errors = []
+    updated = 0
+    purchases = {}
+    if dry_run:
+        created, updated = len(to_insert), len(updated_names)
+        return {
+            "dry_run": True, "created": created, "updated": updated, "unchanged": unchanged_count,
+            "new_sample": [c["name"] for c in to_insert[:25]], "updated_sample": updated_names[:25],
+            "field_changes": field_changes,
+            "mode": "replace" if (replace and br) else "merge",
+            "skipped": len(existing_hits) + invalid, "existing": len(existing_hits), "existing_sample": existing_hits[:25],
+            "invalid": invalid, "phone_missing": phone_missing, "replaced": replaced_count,
+            "report": report[:5000], "errors": [], "total_rows": len(rows), "branch": br,
+        }
     for start in range(0, len(to_insert), 500):
         chunk = to_insert[start:start + 500]
         try:
@@ -2853,7 +2876,6 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
             created += len(chunk)
         except Exception as e:
             errors.append(str(e)[:200])
-    updated = 0
     for start in range(0, len(merge_ops), 500):
         try:
             res = await db[CONTACTS_COL].bulk_write(merge_ops[start:start + 500], ordered=False)
@@ -2863,7 +2885,6 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
     updated = min(len(updated_names), updated) if updated_names else 0
 
     # Link newly-imported customers to their sales history (purchase totals).
-    purchases = {}
     try:
         purchases = await recompute_contact_purchases()
     except Exception as e:
@@ -2883,9 +2904,11 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
         logging.getLogger(__name__).warning("crm import log failed: %s", e)
 
     return {
+        "dry_run": False,
         "created": created,
         "updated": updated,
         "unchanged": unchanged_count,
+        "field_changes": field_changes,
         "updated_sample": updated_names[:25],
         "mode": "replace" if (replace and br) else "merge",
         "skipped": len(existing_hits) + invalid,
