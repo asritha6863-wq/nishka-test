@@ -228,9 +228,19 @@ async def scheme_customers_upload_history(request: Request, limit: int = Query(1
 async def scheme_seller_leaderboard(request: Request, branch: Optional[str] = Query(None)):
     """pt.391 — per-seller leaderboard: running schemes, on-time ratio (up-to-date ÷ (up-to-date + overdue/stopped)), amount due, paid.
     Ranked by on-time ratio, then running count. Store-scoped like the customer list."""
-    scope = await followup_scope(current_actor(request))
+    me = current_actor(request)
+    my_id = str(me.get("employee_id") or "")
+    scope = await followup_scope(me)
     if not scope["ok"]:
-        raise HTTPException(status_code=403, detail="Scheme Customers is not enabled for you")
+        # pt.392 — a salesperson sees the leaderboard of their OWN store (their rank on the shop floor)
+        u = await db.users.find_one({"employee_id": my_id}, {"_id": 0, "branch_id": 1, "branch": 1}) or {}
+        mine = {normalize_branch(b) for b in await db[COL].distinct("store_branch", {"source": "pos_report", "employee_id": my_id}) if b}
+        home = normalize_branch(str(u.get("branch_id") or u.get("branch") or ""))
+        allowed = mine | ({home} if home else set())
+        if not allowed:
+            raise HTTPException(status_code=403, detail="No scheme store found for you")
+        scope = {"ok": True, "allowed": allowed, "mode": "seller"}
+        branch = None
     await ensure_crm_fresh()
     match = {"source": "pos_report", **_branch_filter(scope["allowed"], branch)}
     st = {"$ifNull": ["$crm.state", "active"]}
@@ -260,11 +270,17 @@ async def scheme_seller_leaderboard(request: Request, branch: Optional[str] = Qu
     for r in rows:
         r["rated"] = r["on_time"] + r["overdue"]
         r["small_sample"] = r["rated"] < MIN_RATED
+    my_rank = None
     for i, r in enumerate(rows, 1):
         r["rank"] = i
+        r["is_me"] = bool(my_id) and r["seller_id"] == my_id
+        if r["is_me"]:
+            my_rank = i
     tot_on, tot_over = sum(r["on_time"] for r in rows), sum(r["overdue"] for r in rows)
-    return {"rows": rows, "total_sellers": len(rows), "min_rated": MIN_RATED, "totals": {"running": sum(r["running"] for r in rows), "on_time": tot_on, "overdue": tot_over,
-            "on_time_pct": round(tot_on / (tot_on + tot_over) * 100, 1) if (tot_on + tot_over) else None, "amount_due": round(sum(r["amount_due"] for r in rows), 2)}}
+    return {"rows": rows, "total_sellers": len(rows), "min_rated": MIN_RATED, "mode": scope["mode"], "me": my_id, "my_rank": my_rank,
+            "stores": sorted(scope["allowed"]) if scope["allowed"] is not None else None,
+            "totals": {"running": sum(r["running"] for r in rows), "on_time": tot_on, "overdue": tot_over,
+                       "on_time_pct": round(tot_on / (tot_on + tot_over) * 100, 1) if (tot_on + tot_over) else None, "amount_due": round(sum(r["amount_due"] for r in rows), 2)}}
 
 
 @router.post("/scheme-followup/{invoice}/log")
@@ -436,9 +452,10 @@ async def snapshot_trend(as_of: Optional[str] = None) -> List[dict]:
 @router.get("/scheme-trend")
 async def scheme_trend(request: Request, weeks: int = Query(12, ge=1, le=52)):
     me = current_actor(request)
-    if not _is_management(me):
+    scope = await followup_scope(me)  # pt.392 — same scope as Scheme Customers (management or follow-up permission)
+    if not scope["ok"]:
         raise HTTPException(status_code=403, detail="Not permitted")
-    allowed = await _allowed_for(me)
+    allowed = scope["allowed"]
     if not await db[TREND].count_documents({}, limit=1):
         await snapshot_trend()
     q: dict = {"as_of": {"$gte": _iso(_today_uae() - timedelta(weeks=weeks))}}

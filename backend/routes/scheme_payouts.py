@@ -595,8 +595,21 @@ OPEN_STATES = ["overdue", "due_soon", "pending", "lapsed", "active"]
 SORTS = {"due": [("crm.rank", 1), ("crm.days_overdue", -1), ("next_payment_date", 1)], "months_missed": [("crm.months_missed", -1), ("crm.amount_due", -1)],
          "amount_due": [("crm.amount_due", -1), ("crm.days_overdue", -1)], "paid_desc": [("installments_paid", -1), ("paid_amount", -1)], "paid_asc": [("installments_paid", 1), ("paid_amount", 1)],
          "paid_amount": [("paid_amount", -1)], "balance": [("balance_amount", -1)], "next_due": [("next_payment_date", 1)], "customer": [("customer_name", 1)], "joined": [("invoice_date", -1)],
-         "seller": [("employee_name", 1), ("customer_name", 1)]}
-SCHEME_STALE_DAYS = 8  # the POS Installment Report is uploaded weekly before the Monday payout
+         "seller": [("employee_name", 1), ("customer_name", 1)], "promise": [("followup.promised_date", 1), ("crm.days_overdue", -1)]}
+SCHEME_STALE_DAYS = 8
+
+
+def _fu_filter(kind: str, today_iso: str) -> dict:
+    """pt.392 — follow-up buckets: promised (promise still ahead) · missed (promise date passed, still not paying) · no_answer · uncontacted (overdue/stopped, never called)."""
+    if kind == "promised":
+        return {"followup.promised_date": {"$gte": today_iso}, "crm.state": {"$in": OPEN_STATES}}
+    if kind == "missed":
+        return {"followup.promised_date": {"$lt": today_iso, "$ne": None}, "crm.state": {"$in": ["overdue", "lapsed", "due_soon"]}}
+    if kind == "no_answer":
+        return {"followup.outcome": "no_answer", "crm.state": {"$in": OPEN_STATES}}
+    if kind == "uncontacted":
+        return {"$or": [{"followup.count": {"$exists": False}}, {"followup.count": 0}], "crm.state": {"$in": ["overdue", "lapsed"]}}
+    return {}  # the POS Installment Report is uploaded weekly before the Monday payout
 
 
 async def scheme_upload_recency(limit: int = 10) -> dict:
@@ -639,7 +652,7 @@ def _state(doc: dict, ev: dict, today: date) -> str:
 @router.get("/scheme-customers")
 async def scheme_customers(request: Request, branch: Optional[str] = Query(None), state: Optional[str] = Query(None), q: Optional[str] = Query(None),
                            seller: Optional[str] = Query(None), streak: int = Query(0, ge=0, le=6), limit: int = Query(200, ge=1, le=1000), offset: int = Query(0, ge=0),
-                           sort: str = Query("due"), with_upload: bool = Query(False)):
+                           sort: str = Query("due"), with_upload: bool = Query(False), fu: Optional[str] = Query(None)):
     """Role-scoped scheme customer list: salesperson → own customers; manager/director → their stores; HR/HO → all.
     pt.390 — `sort` (due | months_missed | amount_due | paid_desc | paid_asc | paid_amount | balance | next_due | customer | joined | seller),
     `state=open` (every running state), `totals` and `with_upload` (last upload + staleness) for the portal Scheme Customers module."""
@@ -694,6 +707,13 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
         f["crm.state"] = state
     if streak:
         f["crm.streak"] = streak
+    t_iso = _iso(today)
+    if fu:
+        ff = _fu_filter(fu, t_iso)
+        if not ff:
+            raise HTTPException(status_code=400, detail="fu must be promised, missed, no_answer or uncontacted")
+        f = {"$and": [f, ff]}
+    fu_counts = {k: await db[COL].count_documents({"$and": [query, _fu_filter(k, t_iso)]}) for k in ("missed", "promised", "no_answer", "uncontacted")}
     total = await db[COL].count_documents(f)
     docs = await db[COL].find(f, LEAN).sort((SORTS.get(sort) or SORTS["due"]) + [("invoice_number", 1)]).skip(offset).limit(limit).to_list(None)  # stable pages on ties
     from routes.scheme_crm import _wa_text  # pt.391 — same WhatsApp text as the follow-up desk
@@ -721,8 +741,10 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
                 wa_text = pol["customer_nudge_template"]
         else:
             wa_text = ""
+        promised = fu.get("promised_date")
         rows.append({"tel": f"tel:{mobile_intl}" if mobile_intl else None, "wa_link": f"https://wa.me/{mobile_intl.lstrip('+')}?text={_q(wa_text)}" if (mobile_intl and wa_text) else None,
-                     "followup": {"count": int(fu.get("count") or 0), "last_at": fu_last, "channel": fu.get("channel"), "outcome": fu.get("outcome"), "by_name": fu.get("by_name"), "promised_date": fu.get("promised_date")},
+                     "followup": {"count": int(fu.get("count") or 0), "last_at": fu_last, "channel": fu.get("channel"), "outcome": fu.get("outcome"), "by_name": fu.get("by_name"), "promised_date": promised,
+                                  "promise_missed": bool(promised and promised < t_iso and s in ("overdue", "lapsed", "due_soon")), "note": fu.get("note")},
                      "invoice_number": d["invoice_number"], "customer": d.get("customer_name"), "mobile": mobile_intl or d.get("mobile"), "scheme_type": d.get("scheme_type"), "redemption_on": d.get("redemption_on"),
                      "inst_amount": float(d.get("first_installment_amount") or 0), "paid_n": int(d.get("installments_paid") or 0), "total_n": d.get("installments_total"),
                      "paid_amount": float(d.get("paid_amount") or 0), "balance": float(d.get("balance_amount") or 0), "joined": d.get("invoice_date"), "maturity": d.get("maturity_date"),
@@ -741,7 +763,7 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     _fs = await _fscope(me)
     can_log = bool(_fs.get("ok")) and (_fs.get("mode") == "management" or await verify_permission(my_id, "scheme_followup", "edit"))
     return {"rows": rows, "total": total, "counts": counts, "all": total_all, "today": _iso(today), "report": last, "scope": scope, "totals": totals, "sort": sort if sort in SORTS else "due",
-            "state_labels": STATE_LABEL, "upload": (await scheme_upload_recency(5)) if with_upload else None, "can_log_followup": can_log,
+            "state_labels": STATE_LABEL, "upload": (await scheme_upload_recency(5)) if with_upload else None, "can_log_followup": can_log, "fu": fu, "fu_counts": fu_counts,
             "can_upload": (str(me.get("role") or "").lower() in {"superadmin", "hr", "coo", "chairman", "md", "director", "manager", "admin"}) or me.get("is_admin") is True,
             "my_payout": await my_payout_line(str(me.get("employee_id") or "")) if scope == "mine" else None,
             "branches": branches, "sellers": [{"employee_id": a, "name": b} for a, b in sellers], "policy": {k: pol[k] for k in ("rate_pct", "full_clawback_below_installments", "half_clawback_below_installments", "lapse_months")}}

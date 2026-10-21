@@ -6,11 +6,11 @@
    upload history, and the full customer list sortable by paid / due.
    =================================================================== */
 
-var _scu = { state: 'open', branch: '', seller: '', q: '', sort: 'due', limit: 100, offset: 0, rows: [], data: null, histOpen: false, boardOpen: true, board: null };
+var _scu = { state: 'open', branch: '', seller: '', q: '', sort: 'due', fu: '', limit: 100, offset: 0, rows: [], data: null, histOpen: false, boardOpen: true, board: null, trend: null, trendChart: null };
 var _SCU_SORTS = [
   ['due', 'Most overdue first'], ['months_missed', 'Months missed (high → low)'], ['amount_due', 'Amount due (high → low)'],
   ['paid_desc', 'Instalments paid (high → low)'], ['paid_asc', 'Instalments paid (low → high)'], ['paid_amount', 'Paid amount (high → low)'],
-  ['balance', 'Balance (high → low)'], ['next_due', 'Next due date (soonest)'], ['customer', 'Customer A → Z'], ['joined', 'Joined (newest)'], ['seller', 'Seller A → Z']
+  ['balance', 'Balance (high → low)'], ['next_due', 'Next due date (soonest)'], ['customer', 'Customer A → Z'], ['joined', 'Joined (newest)'], ['seller', 'Seller A → Z'], ['promise', 'Promise date (soonest)']
 ];
 var _SCU_STATE_COLORS = { overdue: '#B42318', due_soon: '#B45309', pending: '#6D28D9', lapsed: '#7F1D1D', active: '#166534', completed: '#0369A1', transferred: '#475569', withdrawn: '#6B7280' };
 var _SCU_STATE_ORDER = ['open', 'overdue', 'due_soon', 'pending', 'lapsed', 'active', 'completed', 'transferred', 'withdrawn', 'all'];
@@ -34,7 +34,12 @@ async function renderSchemeCustomers(c) {
   c.innerHTML =
     '<div id="scu-fresh" data-testid="scu-fresh"></div>' +
     '<div id="scu-upload-wrap"></div>' +
-    '<div class="card" style="padding:16px 18px" data-testid="scu-summary"><div id="scu-totals"></div><div id="scu-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px"></div></div>' +
+    '<div class="card" style="padding:16px 18px" data-testid="scu-summary"><div id="scu-totals"></div><div id="scu-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px"></div>' +
+      '<div id="scu-fu-chips" data-testid="scu-fu-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center"></div></div>' +
+    '<div class="card" style="padding:14px 18px" data-testid="scu-trend-card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
+      '<div><div style="font-size:11px;color:#475569;letter-spacing:1px;font-weight:700;text-transform:uppercase"><i class="fas fa-chart-column" style="color:#9D174D;margin-right:5px"></i>Collections trend</div>' +
+      '<div style="font-size:12px;color:#64748b">Overdue amount recovered per store, report by report (a customer counts as recovered when they were overdue in the previous report and are paying again now). A point is added with every weekly upload.</div></div></div>' +
+      '<div id="scu-trend" style="margin-top:10px"></div></div>' +
     '<div class="card" style="padding:14px 18px" data-testid="scu-leaderboard-card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
       '<div><div style="font-size:11px;color:#475569;letter-spacing:1px;font-weight:700;text-transform:uppercase"><i class="fas fa-ranking-star" style="color:#9D174D;margin-right:5px"></i>Seller leaderboard</div>' +
       '<div style="font-size:12px;color:#64748b">On-time = running schemes paid up to date ÷ (up to date + overdue / stopped); sellers with fewer than 5 rated schemes are listed after the rest. Click a seller to see only their customers.</div></div>' +
@@ -60,6 +65,7 @@ async function _scuFetch() {
   if (_scu.branch) p.set('branch', _scu.branch);
   if (_scu.seller) p.set('seller', _scu.seller);
   if (_scu.q) p.set('q', _scu.q);
+  if (_scu.fu) p.set('fu', _scu.fu);
   try {
     var res = await fetch(API + '/scheme-customers?' + p.toString());
     if (!res.ok) {
@@ -106,6 +112,7 @@ async function _scuMore() {
 function _scuRender(d) {
   var ss = document.getElementById('scu-sort'); if (ss && ss.value !== _scu.sort) ss.value = _scu.sort;
   _scuLoadBoard();
+  _scuLoadTrend();
   _scuRenderFresh(d.upload, d.can_upload);
   _scuRenderUpload(d.upload, d.can_upload);
   _scuRenderSummary(d);
@@ -164,27 +171,108 @@ function _scuPickSeller(id) {
   _scuReload();
 }
 
-// pt.391 — Call / WhatsApp straight from the row; each tap is logged as a follow-up (same desk as the mobile app).
-async function _scuContact(inv, channel, href) {
+// pt.391/392 — Call / WhatsApp straight from the row, then pick what happened (reached · no answer · promised to pay on <date> · will close · paid).
+var _SCU_OUTCOMES = [['reached', 'Reached', '#166534'], ['no_answer', 'No answer', '#6B7280'], ['promised', 'Promised to pay on…', '#B45309'], ['will_close', 'Will close', '#7F1D1D'], ['paid', 'Paid', '#0369A1']];
+function _scuContact(inv, channel, href) {
   if (href) window.open(href, '_blank', 'noopener');
   var d = _scu.data || {};
   if (!d.can_log_followup) return;
+  var cell = document.getElementById('scu-fu-' + inv); if (!cell) return;
+  var tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  cell.innerHTML = '<div data-testid="scu-outcome-' + _scuEsc(inv) + '" style="margin-top:4px;padding:6px;border:1px solid #E2E8F0;border-radius:8px;background:#F8FAFC;min-width:200px">' +
+    '<div style="font-size:10.5px;color:#475569;font-weight:700;margin-bottom:4px">' + (channel === 'whatsapp' ? 'WhatsApp sent — ' : 'Call — ') + 'what happened?</div>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:4px">' + _SCU_OUTCOMES.filter(function (o) { return o[0] !== 'promised'; }).map(function (o) {
+      return '<button onclick="_scuLogOutcome(\'' + _scuEsc(inv) + '\',\'' + channel + '\',\'' + o[0] + '\',null)" data-testid="scu-outcome-' + o[0] + '-' + _scuEsc(inv) + '" style="background:#fff;color:' + o[2] + ';border:1px solid ' + o[2] + '55;padding:2px 8px;border-radius:999px;cursor:pointer;font-size:10.5px;font-weight:700">' + o[1] + '</button>';
+    }).join('') + '</div>' +
+    '<div style="display:flex;gap:4px;align-items:center;margin-top:5px"><span style="font-size:10.5px;color:#B45309;font-weight:700">Promised to pay on</span>' +
+      '<input type="date" id="scu-promise-' + _scuEsc(inv) + '" data-testid="scu-promise-date-' + _scuEsc(inv) + '" value="' + tomorrow + '" min="' + new Date().toISOString().slice(0, 10) + '" style="font-size:10.5px;border:1px solid #E2E8F0;border-radius:6px;padding:2px 4px">' +
+      '<button onclick="_scuLogOutcome(\'' + _scuEsc(inv) + '\',\'' + channel + '\',\'promised\',document.getElementById(\'scu-promise-' + _scuEsc(inv) + '\').value)" data-testid="scu-outcome-promised-' + _scuEsc(inv) + '" style="background:#B45309;color:#fff;border:0;padding:2px 9px;border-radius:999px;cursor:pointer;font-size:10.5px;font-weight:700">Save</button></div>' +
+    '<button onclick="_scuCancelOutcome(\'' + _scuEsc(inv) + '\')" data-testid="scu-outcome-skip-' + _scuEsc(inv) + '" style="margin-top:4px;background:transparent;border:0;color:#94A3B8;cursor:pointer;font-size:10px">skip</button></div>';
+}
+
+function _scuCancelOutcome(inv) {
+  var r = _scu.rows.find(function (x) { return x.invoice_number === inv; });
+  var cell = document.getElementById('scu-fu-' + inv);
+  if (cell && r) cell.innerHTML = _scuFuText(r);
+}
+
+async function _scuLogOutcome(inv, channel, outcome, promised) {
+  if (outcome === 'promised' && !promised) return;
+  var cell = document.getElementById('scu-fu-' + inv);
+  if (cell) cell.innerHTML = '<span style="color:#94A3B8">saving…</span>';
   try {
-    var res = await fetch(API + '/scheme-followup/' + encodeURIComponent(inv) + '/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: channel, outcome: 'reached', note: 'from Scheme Customers (portal)' }) });
-    if (res.ok) {
-      var r = _scu.rows.find(function (x) { return x.invoice_number === inv; });
-      if (r) { r.followup = r.followup || {}; r.followup.count = (r.followup.count || 0) + 1; r.followup.last_at = new Date().toISOString(); r.followup.channel = channel; r.followup.by_name = (typeof currentUser !== 'undefined' && currentUser && currentUser.name) || 'you'; }
-      var cell = document.getElementById('scu-fu-' + inv);
-      if (cell && r) cell.innerHTML = _scuFuText(r);
+    var body = { channel: channel, outcome: outcome, note: 'from Scheme Customers (portal)' };
+    if (promised) body.promised_date = promised;
+    var res = await fetch(API + '/scheme-followup/' + encodeURIComponent(inv) + '/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    var d = await res.json().catch(function () { return {}; });
+    var r = _scu.rows.find(function (x) { return x.invoice_number === inv; });
+    if (res.ok && r) {
+      r.followup = r.followup || {};
+      r.followup.count = (r.followup.count || 0) + 1; r.followup.last_at = new Date().toISOString(); r.followup.channel = channel; r.followup.outcome = outcome;
+      r.followup.promised_date = promised || null; r.followup.promise_missed = false;
+      r.followup.by_name = (typeof currentUser !== 'undefined' && currentUser && currentUser.name) || 'you';
+      if (cell) cell.innerHTML = _scuFuText(r);
+      var row = document.querySelector('[data-testid="scu-row-' + inv + '"]'); if (row) row.style.background = '';
+    } else if (cell) {
+      cell.innerHTML = '<span style="color:#B42318">' + _scuEsc(d.detail || 'Could not save') + '</span>';
     }
-  } catch (e) { /* ignore */ }
+  } catch (e) { if (cell) cell.innerHTML = '<span style="color:#B42318">Could not save</span>'; }
 }
 
 function _scuFuText(r) {
   var fu = r.followup || {};
   if (!fu.count) return '<span style="color:#94A3B8">not contacted</span>';
   var days = fu.last_at ? Math.floor((Date.now() - new Date(fu.last_at).getTime()) / 86400000) : null;
-  return '<span style="color:' + (days != null && days < 7 ? '#166534' : '#475569') + '">' + (fu.channel === 'whatsapp' ? 'WhatsApp' : fu.channel === 'visit' ? 'Visit' : 'Call') + ' ' + (days == null ? '' : days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' d ago') + (fu.by_name ? ' · ' + _scuEsc(fu.by_name) : '') + ' · ' + fu.count + '×</span>' + (fu.promised_date ? '<div style="color:#B45309">promised ' + _scuDate(fu.promised_date) + '</div>' : '');
+  var oc = { reached: 'reached', no_answer: 'no answer', promised: 'promised', will_close: 'will close', paid: 'paid', wrong_number: 'wrong number' }[fu.outcome] || '';
+  var ocCol = fu.outcome === 'no_answer' ? '#6B7280' : fu.outcome === 'will_close' ? '#7F1D1D' : fu.outcome === 'paid' ? '#0369A1' : '#166534';
+  var line = '<span style="color:' + (days != null && days < 7 ? '#166534' : '#475569') + '">' + (fu.channel === 'whatsapp' ? 'WhatsApp' : fu.channel === 'visit' ? 'Visit' : 'Call') + ' ' + (days == null ? '' : days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' d ago') + (fu.by_name ? ' · ' + _scuEsc(fu.by_name) : '') + ' · ' + fu.count + '×</span>' +
+    (oc && fu.outcome !== 'promised' ? ' <span style="color:' + ocCol + ';font-weight:700">· ' + oc + '</span>' : '');
+  if (fu.promised_date) {
+    line += fu.promise_missed
+      ? '<div data-testid="scu-promise-missed-' + _scuEsc(r.invoice_number) + '" style="color:#B42318;font-weight:800"><i class="fas fa-triangle-exclamation"></i> promise missed — was due ' + _scuDate(fu.promised_date) + '</div>'
+      : '<div data-testid="scu-promise-' + _scuEsc(r.invoice_number) + '" style="color:#B45309;font-weight:700">promised to pay ' + _scuDate(fu.promised_date) + '</div>';
+  }
+  return line;
+}
+
+// pt.392 — Collections trend: recovered overdue AED per store, point per report upload
+async function _scuLoadTrend() {
+  var el = document.getElementById('scu-trend'); if (!el) return;
+  if (!_scu.trend) {
+    try {
+      var res = await fetch(API + '/scheme-trend?weeks=26');
+      if (!res.ok) { el.innerHTML = '<p style="color:#94A3B8;font-size:12px">Trend not available for your role.</p>'; return; }
+      _scu.trend = await res.json();
+    } catch (e) { el.innerHTML = ''; return; }
+  }
+  var t = _scu.trend, series = t.series || [];
+  if (!series.length) { el.innerHTML = '<p style="color:#94A3B8;font-size:12px">No trend points yet — the first point is taken with the next report upload.</p>'; return; }
+  var dates = []; series.forEach(function (sr) { sr.points.forEach(function (p) { if (dates.indexOf(p.as_of) < 0) dates.push(p.as_of); }); }); dates.sort();
+  var palette = ['#9D174D', '#1D4ED8', '#047857', '#B45309', '#6D28D9', '#0E7490', '#BE123C'];
+  var html = '<div style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start">' +
+    '<div style="flex:2;min-width:360px;height:220px;position:relative"><canvas id="scu-trend-canvas" data-testid="scu-trend-canvas"></canvas></div>' +
+    '<div style="flex:1;min-width:300px"><table data-testid="scu-trend-table" style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:#64748b;text-align:left"><th style="padding:4px 6px">Store</th><th style="padding:4px 6px;text-align:right">Overdue now</th><th style="padding:4px 6px;text-align:right">Recovered (last report)</th><th style="padding:4px 6px;text-align:right">Overdue AED vs previous</th></tr></thead><tbody>';
+  series.forEach(function (sr) {
+    var pts = sr.points, l = pts[pts.length - 1], prev = pts.length > 1 ? pts[pts.length - 2] : null;
+    var delta = prev ? l.overdue_amount - prev.overdue_amount : null;
+    html += '<tr style="border-top:1px solid #F1F5F9"><td style="padding:4px 6px;font-weight:700">' + _scuEsc(sr.branch) + '</td><td style="padding:4px 6px;text-align:right">' + _scuNum(l.overdue) + ' · AED ' + _scuNum(l.overdue_amount) + '</td>' +
+      '<td style="padding:4px 6px;text-align:right;color:#166534;font-weight:700">' + (l.recovered ? _scuNum(l.recovered) + ' · AED ' + _scuNum(l.recovered_amount) : '—') + '</td>' +
+      '<td style="padding:4px 6px;text-align:right;color:' + (delta == null ? '#94A3B8' : delta > 0 ? '#B42318' : '#166534') + ';font-weight:700">' + (delta == null ? 'first point' : (delta > 0 ? '+' : '−') + 'AED ' + _scuNum(Math.abs(delta))) + '</td></tr>';
+  });
+  html += '</tbody></table>' + (dates.length < 2 ? '<div style="font-size:11px;color:#64748b;margin-top:6px" data-testid="scu-trend-note">Only one point so far (' + _scuDate(dates[0]) + ') — recovery shows from the next weekly upload onwards.</div>' : '') + '</div></div>';
+  el.innerHTML = html;
+  if (typeof Chart === 'undefined') return;
+  var ctx = document.getElementById('scu-trend-canvas'); if (!ctx) return;
+  if (_scu.trendChart) { try { _scu.trendChart.destroy(); } catch (e) { /* ignore */ } }
+  var totals = dates.map(function (dt) { var sum = 0; series.forEach(function (sr) { sr.points.forEach(function (p) { if (p.as_of === dt) sum += p.overdue_amount || 0; }); }); return Math.round(sum); });
+  var ds = series.map(function (sr, i) {
+    return { type: 'bar', label: sr.branch + ' recovered', backgroundColor: palette[i % palette.length], data: dates.map(function (dt) { var p = sr.points.find(function (x) { return x.as_of === dt; }); return p ? Math.round(p.recovered_amount || 0) : 0; }), yAxisID: 'y', borderRadius: 3 };
+  });
+  ds.push({ type: 'line', label: 'Total overdue AED', data: totals, borderColor: '#1A1A2E', backgroundColor: '#1A1A2E', borderWidth: 2, pointRadius: 3, tension: 0.25, yAxisID: 'y1' });
+  _scu.trendChart = new Chart(ctx, { data: { labels: dates.map(function (d) { return _scuDate(d); }), datasets: ds },
+    options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } }, tooltip: { callbacks: { label: function (c) { return c.dataset.label + ': AED ' + Number(c.raw).toLocaleString(); } } } },
+      scales: { y: { beginAtZero: true, suggestedMax: 1000, title: { display: true, text: 'Recovered AED', font: { size: 10 } }, ticks: { font: { size: 10 }, precision: 0 } }, y1: { position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, title: { display: true, text: 'Overdue AED', font: { size: 10 } }, ticks: { font: { size: 10 } } }, x: { ticks: { font: { size: 10 } } } } } });
 }
 
 async function _scuRenderWeekly() {
@@ -316,6 +404,15 @@ function _scuRenderSummary(d) {
       kpi('Paid so far', 'AED ' + _scuNum(t.paid_amount), '#166534', 'scu-kpi-paid') +
       kpi('Balance to collect', 'AED ' + _scuNum(t.balance), '#0369A1', 'scu-kpi-balance') + '</div>';
   }
+  var fuEl = document.getElementById('scu-fu-chips');
+  if (fuEl) {
+    var fc = d.fu_counts || {};
+    var defs = [['missed', 'Promise missed', '#B42318'], ['promised', 'Promised to pay', '#B45309'], ['no_answer', 'No answer', '#6B7280'], ['uncontacted', 'Overdue · not contacted', '#7F1D1D']];
+    fuEl.innerHTML = '<span style="font-size:11px;color:#64748b;font-weight:700;margin-right:2px">Follow-up:</span>' + defs.map(function (x) {
+      var on = _scu.fu === x[0];
+      return '<button onclick="_scuSet(\'fu\', _scu.fu === \'' + x[0] + '\' ? \'\' : \'' + x[0] + '\')" data-testid="scu-fu-chip-' + x[0] + '" style="border:1.5px dashed ' + (on ? x[2] : '#e2e8f0') + ';background:' + (on ? x[2] : '#fff') + ';color:' + (on ? '#fff' : '#1A1A2E') + ';padding:3px 10px;border-radius:999px;cursor:pointer;font-size:11.5px;font-weight:700">' + x[1] + ' <span style="opacity:.8;font-weight:600">' + _scuNum(fc[x[0]] || 0) + '</span></button>';
+    }).join('') + (_scu.fu ? '<button onclick="_scuSet(\'fu\', \'\')" data-testid="scu-fu-clear" style="background:transparent;border:0;color:#B42318;cursor:pointer;font-size:11px;font-weight:700">× clear</button>' : '');
+  }
   var chips = document.getElementById('scu-chips');
   if (chips) {
     chips.innerHTML = _SCU_STATE_ORDER.map(function (k) {
@@ -345,7 +442,8 @@ function _scuRenderTable(d) {
   rows.forEach(function (r) {
     var col = _SCU_STATE_COLORS[r.state] || '#475569';
     var paidPct = r.total_n ? Math.min(100, Math.round((r.paid_n / r.total_n) * 100)) : 0;
-    h += '<tr data-testid="scu-row-' + _scuEsc(r.invoice_number) + '" style="border-bottom:1px solid #F1F5F9">' +
+    var missed = r.followup && r.followup.promise_missed;
+    h += '<tr data-testid="scu-row-' + _scuEsc(r.invoice_number) + '" style="border-bottom:1px solid #F1F5F9;' + (missed ? 'background:#FEF2F2' : '') + '">' +
       '<td style="padding:7px 8px"><div style="font-weight:700;color:#1A1A2E">' + _scuEsc(r.customer || '') + '</div><div style="font-size:11px;color:#64748b">' + _scuEsc(r.mobile || '—') + ' · ' + _scuEsc(r.invoice_number) + '</div></td>' +
       '<td style="padding:7px 8px;white-space:nowrap">' + _scuEsc(r.scheme_type || '') + '<div style="font-size:11px;color:#64748b">AED ' + _scuNum(r.inst_amount) + ' / month</div></td>' +
       '<td style="padding:7px 8px;white-space:nowrap">' + _scuEsc(r.branch || '—') + '</td>' +

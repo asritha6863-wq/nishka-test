@@ -11,6 +11,7 @@ import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { isoToDisplayDate } from '../../utils/dateFormat';
+import { SellerLeaderboard } from '../../components/scheme/SellerLeaderboard';
 
 const STATES: { key: string; label: string; color: string }[] = [
   { key: '', label: 'All', color: '#374151' },
@@ -75,6 +76,7 @@ export default function SchemeCustomersPage() {
             )}
           </View>
         )}
+        {data && <SellerLeaderboard branch={branch || undefined} onPickSeller={data.scope === 'mine' ? undefined : (_id: string, name: string) => setQ(name)} />}
         <View style={styles.searchRow}>
           <Ionicons name="search" size={15} color="#9CA3AF" />
           <TextInput style={styles.search} placeholder="Customer, mobile, invoice or seller" placeholderTextColor="#9CA3AF" value={q} onChangeText={setQ} testID="sc-search" />
