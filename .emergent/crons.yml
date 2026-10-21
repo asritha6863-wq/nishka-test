@@ -48,3 +48,10 @@ crons:
     method: POST
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
+  - name: pending-upload-alert
+    description: "Daily 21:00 UAE — WhatsApp + in-app to the sales-file uploaders when yesterday's Gold / Diamond / Silver file is still not uploaded (one alert per sale date)"
+    cron: "0 17 * * *"
+    endpoint: "{{BASE_URL}}/api/cron/pending-upload-alert"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true

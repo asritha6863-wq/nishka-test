@@ -112,7 +112,9 @@ async function renderSalesAnalysis(c) {
     {val:'DJW', label:'DJW - Diamond', color:'#1565C0'},
     {val:'PRJW', label:'PRJW - Precious', color:'#880E4F'},
     {val:'UDJW', label:'UDJW - Uncut Diamond', color:'#6A1B9A'},
-    {val:'PTJW', label:'PTJW - Platinum', color:'#546E7A'}
+    {val:'PTJW', label:'PTJW - Platinum', color:'#546E7A'},
+    {val:'SJW', label:'SJW - Silver Jewellery', color:'#475569'},
+    {val:'SCSB', label:'SCSB - Silver Coins/Bullion', color:'#334155'}
   ];
   articleOpts.forEach(a => {
     if (a.val === '') {
@@ -1679,7 +1681,7 @@ function renderSpTable(people, showBranch) {
   people.forEach(p => {
     Object.keys(p.categories).forEach(c => catSet.add(c));
   });
-  const catOrder = ['GJW','GCGB','DJW','UDJW','PRJW','PTJW','OTHER'];
+  const catOrder = ['GJW','GCGB','DJW','UDJW','PRJW','PTJW','SJW','SCSB','OTHER'];  // pt.388 — silver gets its own columns
   const activeCats = catOrder.filter(c => catSet.has(c));
 
   const catColors = {
@@ -1689,6 +1691,8 @@ function renderSpTable(people, showBranch) {
     'UDJW': {bg:'#F3E5F5',color:'#6A1B9A',label:'Uncut (UDJW)'},
     'PRJW': {bg:'#FCE4EC',color:'#880E4F',label:'Precious (PRJW)'},
     'PTJW': {bg:'#ECEFF1',color:'#546E7A',label:'Platinum (PTJW)'},
+    'SJW': {bg:'#F1F5F9',color:'#475569',label:'Silver Jewellery (SJW)'},
+    'SCSB': {bg:'#E2E8F0',color:'#334155',label:'Silver Coins/Bullion (SCSB)'},
     'OTHER': {bg:'#f0f0f0',color:'#555',label:'Other'}
   };
 
@@ -1795,6 +1799,8 @@ function renderSpTable(people, showBranch) {
   html += '<span><span style="display:inline-block;width:10px;height:10px;background:#E3F2FD;border:1px solid #1565C0;border-radius:2px;margin-right:4px"></span>DJW = Diamond</span>';
   html += '<span><span style="display:inline-block;width:10px;height:10px;background:#F3E5F5;border:1px solid #6A1B9A;border-radius:2px;margin-right:4px"></span>UDJW = Uncut</span>';
   html += '<span><span style="display:inline-block;width:10px;height:10px;background:#FCE4EC;border:1px solid #880E4F;border-radius:2px;margin-right:4px"></span>PRJW = Precious</span>';
+  html += '<span><span style="display:inline-block;width:10px;height:10px;background:#F1F5F9;border:1px solid #475569;border-radius:2px;margin-right:4px"></span>SJW = Silver Jewellery</span>';
+  html += '<span><span style="display:inline-block;width:10px;height:10px;background:#E2E8F0;border:1px solid #334155;border-radius:2px;margin-right:4px"></span>SCSB = Silver Coins/Bullion</span>';
   html += '</div>';
 
   return html;
@@ -1850,9 +1856,54 @@ async function renderUploadCoverage() {
     });
     h += '</tbody></table></div>';
     h += '<div style="font-size:10px;color:#94a3b8;margin-top:6px">&#10003; rows present &nbsp; <span style="color:#92400E">&#8230; yesterday, due today</span> &nbsp; <span style="color:#B42318">! pending — no upload for that date</span> &nbsp; &middot; today. Hover a cell for the file and upload time.</div>';
+    h += '<div id="uh-alert-line" data-testid="uh-alert-line" style="font-size:11px;color:#475569;margin-top:8px;padding-top:8px;border-top:1px dashed #e2e8f0"></div>';
     h += '</div>';
     host.innerHTML = h;
+    renderPendingAlertLine();
   } catch (e) { host.innerHTML = ''; }
+}
+
+// pt.388 — the 21:00 pending-upload WhatsApp: who gets it, last run, dry-run preview.
+async function renderPendingAlertLine() {
+  const el = document.getElementById('uh-alert-line');
+  if (!el) return;
+  try {
+    const res = await fetch(API + '/excel-upload/pending-alert/status');
+    if (!res.ok) { el.innerHTML = ''; return; }
+    const d = await res.json();
+    const names = (d.recipients || []).map(r => `${_saEsc(r.name || r.employee_id)} (${_saEsc(r.employee_id)})${r.mobile ? '' : ' <span style="color:#B42318" title="no mobile on file">no mobile</span>'}`).join(', ') || '<span style="color:#B42318">nobody yet — anyone who uploads a sales file joins automatically</span>';
+    const lr = d.last_run;
+    const lrTxt = lr ? `last run ${fmtDateTime(lr.at)} — ${lr.skipped ? _saEsc(lr.skipped) : (lr.dry_run ? 'preview' : 'sent to ' + (lr.recipients || []).length) + ' · missing ' + ((lr.missing || []).join(', ') || 'none')}` : 'not run yet';
+    const miss = (d.missing_now || []);
+    const now = miss.length ? `<span style="color:#B42318;font-weight:700">tonight's alert would list: ${miss.map(k => _UH_KINDS[k].label).join(', ')} for ${fmtDate(d.yesterday)}</span>` : `<span style="color:#166534;font-weight:700">yesterday (${fmtDate(d.yesterday)}) is complete — no alert tonight</span>`;
+    el.innerHTML = `<i class="fab fa-whatsapp" style="color:#25D366;margin-right:4px"></i><b>21:00 reminder</b> ${d.settings && d.settings.enabled ? '' : '<span style="color:#B42318;font-weight:700">(OFF)</span> '}— if yesterday's Gold / Diamond / Silver file is still missing, the uploaders get a WhatsApp + in-app alert. ` +
+      `${now}${d.already_sent_for_yesterday ? ' <span style="color:#64748b">(already sent)</span>' : ''}<br>` +
+      `<span style="color:#64748b">Goes to:</span> <span data-testid="uh-alert-recipients">${names}</span> &middot; <span style="color:#64748b" data-testid="uh-alert-last">${lrTxt}</span> ` +
+      `<button onclick="_uhAlertPreview()" data-testid="uh-alert-preview" style="margin-left:6px;background:#fff;color:#166534;border:1.5px solid #86efac;padding:2px 10px;border-radius:999px;cursor:pointer;font-size:10px;font-weight:700">Preview message</button>` +
+      `<button onclick="_uhAlertToggle(${d.settings && d.settings.enabled ? 'false' : 'true'})" data-testid="uh-alert-toggle" style="margin-left:4px;background:#fff;color:#475569;border:1.5px solid #e2e8f0;padding:2px 10px;border-radius:999px;cursor:pointer;font-size:10px;font-weight:700">${d.settings && d.settings.enabled ? 'Turn off' : 'Turn on'}</button>` +
+      `<div id="uh-alert-preview-box" data-testid="uh-alert-preview-box"></div>`;
+  } catch (e) { el.innerHTML = ''; }
+}
+
+async function _uhAlertPreview() {
+  const box = document.getElementById('uh-alert-preview-box'); if (!box) return;
+  box.innerHTML = '<span style="color:#64748b">Building preview…</span>';
+  try {
+    const res = await fetch(API + '/excel-upload/pending-alert/run?dry_run=true', { method: 'POST' });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) { box.innerHTML = `<span style="color:#B42318">${_saEsc(d.detail || 'Could not preview')}</span>`; return; }
+    box.innerHTML = d.message
+      ? `<pre data-testid="uh-alert-message" style="white-space:pre-wrap;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:8px 10px;font-size:11px;color:#14532D;margin:6px 0 0;font-family:inherit">${_saEsc(d.message)}</pre><div style="font-size:10px;color:#64748b;margin-top:3px">Dry run — nothing was sent. Would go to ${(d.recipients || []).length} recipient${(d.recipients || []).length === 1 ? '' : 's'}.</div>`
+      : `<div data-testid="uh-alert-message" style="color:#166534;font-size:11px;margin-top:6px">All three files for ${fmtDate(d.sale_date)} are in — the 21:00 run would send nothing.</div>`;
+  } catch (e) { box.innerHTML = '<span style="color:#B42318">Could not preview</span>'; }
+}
+
+async function _uhAlertToggle(on) {
+  try {
+    const res = await fetch(API + '/excel-upload/pending-alert/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: on }) });
+    if (!res.ok) { const d = await res.json().catch(() => ({})); alert(d.detail || 'Could not update'); return; }
+    renderPendingAlertLine();
+  } catch (e) { alert('Could not update'); }
 }
 
 async function loadSalesUploadHistory() {

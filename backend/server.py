@@ -209,6 +209,9 @@ app.include_router(scheme_payouts.router)
 app.include_router(scheme_payouts.cron_router)
 from routes import scheme_crm  # noqa: E402  — pt.385 materialised CRM states · follow-up desk · overdue nudges · store trend
 app.include_router(scheme_crm.router)
+from routes import upload_alerts  # noqa: E402  — pt.388 21:00 pending sales-upload WhatsApp to uploaders
+app.include_router(upload_alerts.router)
+app.include_router(upload_alerts.cron_router)
 app.include_router(build_status.router)
 from routes import password_reset  # pt.318 — forgot password (WhatsApp OTP)
 app.include_router(password_reset.router)
@@ -356,6 +359,8 @@ _SAFETY_ALLOW_LIST_SUBSTRINGS = [
     "/api/excel-upload/rejected-rows-csv",
     # pt.319 — single-row "Count full profit" flag (not a bulk write) must work in preview too.
     "/api/excel-upload/rows/gp-trust",
+    # pt.388 — pending-upload alert status / dry-run preview / on-off switch (not a bulk write)
+    "/api/excel-upload/pending-alert",
 ]
 
 # Specific destructive POST endpoints (bulk Excel uploads) that we also block
