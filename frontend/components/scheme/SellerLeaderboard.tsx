@@ -45,7 +45,7 @@ export function SellerLeaderboard({ branch, onPickSeller }: { branch?: string; o
           <View>
             <Text style={s.hint}>On-time = running schemes paid up to date ÷ (up to date + overdue / stopped). Fewer than {data.min_rated} rated schemes ranks last.</Text>
             {[...visible, ...(showMine ? [myRow] : [])].map((r: any) => (
-              <TouchableOpacity key={r.seller_id || r.seller} onPress={() => onPickSeller && onPickSeller(r.seller_id, r.seller)} style={[s.row, r.is_me && s.rowMe]} testID={`sc-lb-row-${r.seller_id || r.seller}`}>
+              <TouchableOpacity key={r.seller_id || r.seller} disabled={!onPickSeller} activeOpacity={onPickSeller ? 0.6 : 1} onPress={() => onPickSeller && onPickSeller(r.seller_id, r.seller)} style={[s.row, r.is_me && s.rowMe]} testID={`sc-lb-row-${r.seller_id || r.seller}`}>
                 <Text style={[s.rank, r.rank <= 3 && { color: '#B45309' }]}>{r.rank <= 3 ? ['🥇', '🥈', '🥉'][r.rank - 1] : `#${r.rank}`}</Text>
                 <View style={{ flex: 1 }}>
                   <Text style={s.name} numberOfLines={1}>{r.seller}{r.is_me ? ' (you)' : ''}</Text>
