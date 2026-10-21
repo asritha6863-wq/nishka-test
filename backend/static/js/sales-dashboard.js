@@ -816,8 +816,77 @@ function _ntcRender(data, month, year) {
     }
   });
 
-  html += '</tbody></table></div></div>';
+  html += '</tbody></table></div>';
+  html += _ntcSilverCard(data, month, year, monthLabel);
+  html += '</div>';
   return html;
+}
+
+// pt.389 — Silver counter gets its own monthly Sales + GP target card (manual entry, management).
+function _ntcSilverCard(data, month, year, monthLabel) {
+  const sb = (data.branches || []).find(b => /silver/i.test(b.branch || ''));
+  // Silver sold at other counters (SJW / SCSB category rows) is added so the card measures ALL silver.
+  let sAct = sb ? sb.mtd.sales.actual : 0, gAct = sb ? sb.mtd.gp.actual : 0, sTgt = sb ? sb.mtd.sales.target : 0, gTgt = sb ? sb.mtd.gp.target : 0;
+  (data.branches || []).forEach(b => { if (b === sb) return; (b.categories || []).forEach(c => { if (c.category === 'Silver') { sAct += c.sales.actual; gAct += c.gp.actual; sTgt += c.sales.target; gTgt += c.gp.target; } }); });
+  const sp = sTgt > 0 ? Math.round(sAct / sTgt * 100) : 0, gpp = gTgt > 0 ? Math.round(gAct / gTgt * 100) : 0;
+  const sc = sTgt > 0 ? _ntcTierColor(null, sp) : '#9CA3AF', gc = gTgt > 0 ? _ntcTierColor(null, gpp) : '#9CA3AF';
+  const bar = (pct, col, has) => `<div style="flex:1;background:#F3F4F6;border-radius:3px;height:6px;overflow:hidden"><div style="width:${has ? Math.min(pct, 100) : 0}%;height:100%;background:${col}"></div></div>`;
+  const canEdit = typeof currentUser !== 'undefined' && currentUser && (currentUser.is_admin || ['manager', 'director', 'cluster_director', 'zonal_director', 'coo', 'chairman', 'md', 'admin', 'ceo', 'hr'].indexOf(String(currentUser.role || '').toLowerCase()) >= 0 || String(currentUser.employee_id).toLowerCase() === 'superadmin');
+  const fullTgt = sb ? sb.mtd.sales.target : 0; // prorated when a range is active — show monthly in the input via /silver GET
+  return `
+    <div class="card" style="margin-top:14px;padding:14px 16px;border:1px solid #CBD5E1;border-left:4px solid #475569;background:linear-gradient(180deg,#F8FAFC,#fff)" data-testid="ntc-silver-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+        <div><div style="font-size:11px;color:#475569;letter-spacing:1px;font-weight:700;text-transform:uppercase"><i class="fa fa-ring" style="margin-right:4px"></i>Silver Counter · own monthly target</div>
+        <div style="font-size:12px;color:#64748b">${monthLabel} · SJW (Silver Jewellery) + SCSB (Silver Coins / Bullion)${sb ? ' · counter ' + sb.branch.toUpperCase() : ''}</div></div>
+        ${canEdit ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap" data-testid="ntc-silver-form">
+          <label style="font-size:11px;color:#475569">Sales target <input id="ntc-silver-sales" data-testid="ntc-silver-sales" type="number" min="0" step="1000" placeholder="AED" style="width:110px;border:1px solid #CBD5E1;border-radius:6px;padding:4px 8px;font-size:12px"></label>
+          <label style="font-size:11px;color:#475569">GP target <input id="ntc-silver-gp" data-testid="ntc-silver-gp" type="number" min="0" step="500" placeholder="AED" style="width:100px;border:1px solid #CBD5E1;border-radius:6px;padding:4px 8px;font-size:12px"></label>
+          <label style="font-size:10.5px;color:#64748b;display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="ntc-silver-rest" data-testid="ntc-silver-rest"> rest of ${year}</label>
+          <button onclick="_ntcSaveSilver(${year},${month})" data-testid="ntc-silver-save" style="background:#1A1A2E;color:#fff;border:0;padding:5px 12px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700">Save</button>
+          ${(sTgt > 0 || gTgt > 0) ? `<button onclick="_ntcRemoveSilver(${year},${month})" data-testid="ntc-silver-remove" title="Remove this month's silver target" style="background:#fff;color:#B42318;border:1px solid #FECACA;padding:4px 10px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700">Remove</button>` : ''}
+          <span id="ntc-silver-msg" data-testid="ntc-silver-msg" style="font-size:11px;color:#64748b"></span></div>` : ''}
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:10px">
+        <div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:12px;border-left:4px solid ${sc}" data-testid="ntc-silver-sales-kpi">
+          <div style="font-size:10px;color:#6B7280;text-transform:uppercase;letter-spacing:1px;font-weight:700">Silver Sales · MTD</div>
+          <div style="font-size:16px;font-weight:800;color:#1a1a2e;margin-top:4px">AED ${_ntcFmt(sAct)}</div>
+          <div style="font-size:11px;color:#6B7280">${sTgt > 0 ? 'of AED ' + _ntcFmt(sTgt) : 'no silver sales target set for ' + monthLabel}</div>
+          <div style="margin-top:6px;display:flex;align-items:center;gap:6px">${bar(sp, sc, sTgt > 0)}<span style="font-size:12px;font-weight:800;color:${sc};min-width:40px;text-align:right">${sTgt > 0 ? sp + '%' : '—'}</span></div>
+        </div>
+        <div style="background:#fff;border:1px solid #E5E7EB;border-radius:10px;padding:12px;border-left:4px solid ${gc}" data-testid="ntc-silver-gp-kpi">
+          <div style="font-size:10px;color:#6B7280;text-transform:uppercase;letter-spacing:1px;font-weight:700">Silver Gross Profit · MTD</div>
+          <div style="font-size:16px;font-weight:800;color:#1a1a2e;margin-top:4px">AED ${_ntcFmt(gAct)}</div>
+          <div style="font-size:11px;color:#6B7280">${gTgt > 0 ? 'of AED ' + _ntcFmt(gTgt) : 'no silver GP target set for ' + monthLabel}</div>
+          <div style="margin-top:6px;display:flex;align-items:center;gap:6px">${bar(gpp, gc, gTgt > 0)}<span style="font-size:12px;font-weight:800;color:${gc};min-width:40px;text-align:right">${gTgt > 0 ? gpp + '%' : '—'}</span></div>
+        </div>
+      </div>
+    </div>`;
+}
+
+async function _ntcRemoveSilver(year, month) {
+  if (!confirm('Remove the Silver counter target for this month?')) return;
+  const msg = document.getElementById('ntc-silver-msg');
+  try {
+    const res = await fetch(API + `/branch-targets/silver?year=${year}&month=${month}`, { method: 'DELETE' });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) { if (msg) { msg.style.color = '#B42318'; msg.textContent = d.detail || 'Could not remove'; } return; }
+    renderTargetsComprehensive(month, year);
+  } catch (e) { if (msg) { msg.style.color = '#B42318'; msg.textContent = 'Could not remove'; } }
+}
+
+async function _ntcSaveSilver(year, month) {
+  const msg = document.getElementById('ntc-silver-msg');
+  const sales = parseFloat(document.getElementById('ntc-silver-sales').value || '0'), gp = parseFloat(document.getElementById('ntc-silver-gp').value || '0');
+  if (!(sales > 0) && !(gp > 0)) { if (msg) { msg.style.color = '#B42318'; msg.textContent = 'Enter a sales and/or GP target'; } return; }
+  if (msg) { msg.style.color = '#64748b'; msg.textContent = 'Saving…'; }
+  try {
+    const res = await fetch(API + '/branch-targets/silver', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ year, month, sales, gp, apply_to_rest_of_year: !!document.getElementById('ntc-silver-rest').checked }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) { if (msg) { msg.style.color = '#B42318'; msg.textContent = d.detail || 'Could not save'; } return; }
+    if (msg) { msg.style.color = '#166534'; msg.textContent = `Saved for ${(d.months || []).length} month${(d.months || []).length === 1 ? '' : 's'}`; }
+    renderTargetsComprehensive(month, year);
+  } catch (e) { if (msg) { msg.style.color = '#B42318'; msg.textContent = 'Could not save'; } }
 }
 
 function toggleNtcCats(idx) {

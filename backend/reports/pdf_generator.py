@@ -208,7 +208,7 @@ def _karat_trend_section(kt: dict, section_style, styles) -> list:
     return [KeepTogether([Paragraph(f"Gold GP % Trend by Karat — last {n} months", section_style), t, cap])]
 
 
-def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None, slow_pace_bottom5: list = None, promo_expense: dict = None, walkin_summary: dict = None, karat_trend: dict = None):
+def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeople: list = None, branch_gold_purity: dict = None, branch_studded_articles: dict = None, name_to_code: dict = None, monthly_trend: list = None, targets_data: dict = None, target_history: list = None, lite: bool = False, monthly_trend_group: list = None, salesperson_periodicity: list = None, category_periodicity: list = None, slow_pace_bottom5: list = None, promo_expense: dict = None, walkin_summary: dict = None, karat_trend: dict = None, staff_targets: dict = None):
     # v213.76 — Smart Variance Spotlight helper. Surfaces 1–3 short
     # sentences highlighting the most interesting movers across the
     # already-aggregated DTD/MTD/YTD data so leadership doesn't have to
@@ -1272,6 +1272,57 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     elements.append(Spacer(1, 8))
         except Exception as _tgte:
             logger.warning(f"export-report: target section failed: {_tgte}")
+
+        # pt.389 — Staff Targets & Schemes by Store (targets given to the sellers, summed per store, + scheme AED done)
+        try:
+            _st = staff_targets or {}
+            if _st.get("stores"):
+                _sh = ParagraphStyle("StHead", parent=styles["Normal"], fontSize=7.5, fontName="Helvetica-Bold", textColor=colors.white, alignment=1, leading=9)
+                _sl = ParagraphStyle("StLbl", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"), alignment=0)
+                _sv = ParagraphStyle("StVal", parent=styles["Normal"], fontSize=7.5, textColor=colors.HexColor("#1A1A2E"), alignment=2, leading=9)
+                _sp = ParagraphStyle("StPct", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold", alignment=1, leading=10)
+
+                def _pc(v):
+                    if v is None:
+                        return Paragraph("—", _sp), colors.white, colors.HexColor("#6B7280")
+                    bg = colors.HexColor("#DCFCE7") if v >= 100 else colors.HexColor("#FEF3C7") if v >= 70 else colors.HexColor("#FEE2E2")
+                    fg = colors.HexColor("#166534") if v >= 100 else colors.HexColor("#92400E") if v >= 70 else colors.HexColor("#991B1B")
+                    return Paragraph(f"{v:.0f}%", _sp), bg, fg
+
+                st_rows = [[Paragraph(h, _sh) for h in ("Store", "Staff (with target)", "Sales Target", "Sales Actual", "%",
+                                                           "GP Target", "GP Actual", "%", "Scheme Target", "Schemes Done", "New", "%")]]
+                st_cmds = [("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#8B1A3A")), ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#8B1A3A")),
+                           ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E5E7EB")), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                           ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]
+                for r in list(_st["stores"]) + [_st["total"]]:
+                    is_tot = r["branch"] == "ALL STORES"
+                    p1, b1, f1 = _pc(r.get("pct"))
+                    p2, b2, f2 = _pc(r.get("gp_pct"))
+                    p3, b3, f3 = _pc(r.get("scheme_pct"))
+                    st_rows.append([Paragraph("<b>TOTAL</b>" if is_tot else r["branch"].title(), _sl),
+                                    Paragraph(f"{r['staff_with_target']} / {r['staff']}", _sv),
+                                    Paragraph(_fmt(r["target"]) if r["target"] else "—", _sv), Paragraph(_fmt(r["actual"]), _sv), p1,
+                                    Paragraph(_fmt(r["gp_target"]) if r["gp_target"] else "—", _sv), Paragraph(_fmt(r["gp_actual"]), _sv), p2,
+                                    Paragraph(_fmt(r["scheme_target"]) if r["scheme_target"] else "—", _sv), Paragraph(_fmt(r["scheme_actual"]), _sv),
+                                    Paragraph(str(r["scheme_count"]), _sv), p3])
+                    ri = len(st_rows) - 1
+                    for ci, (bg, fg) in ((4, (b1, f1)), (7, (b2, f2)), (11, (b3, f3))):
+                        st_cmds += [("BACKGROUND", (ci, ri), (ci, ri), bg), ("TEXTCOLOR", (ci, ri), (ci, ri), fg)]
+                    if is_tot:
+                        st_cmds += [("BACKGROUND", (0, ri), (3, ri), colors.HexColor("#F3F4F6")), ("BACKGROUND", (5, ri), (6, ri), colors.HexColor("#F3F4F6")),
+                                    ("BACKGROUND", (8, ri), (10, ri), colors.HexColor("#F3F4F6")), ("LINEABOVE", (0, ri), (-1, ri), 1, colors.HexColor("#8B1A3A"))]
+                st_table = Table(st_rows, colWidths=[56, 38, 54, 54, 30, 50, 50, 30, 50, 50, 28, 30], repeatRows=1)
+                st_table.setStyle(TableStyle(st_cmds))
+                _pr = _st.get("proration")
+                _note = ("Targets are the figures given to each seller in Set Targets, summed per store" +
+                         (f" and pro-rated to the selected dates (× {float(_pr):.3f} of the month)" if _pr and abs(float(_pr) - 1.0) > 0.001 else "") +
+                         ". All figures in AED. Schemes Done = sum of the monthly instalment (Inst. Amt.) of schemes joined in the period; Pending / Fund Withdraw / Fund Transfer are not counted.")
+                elements.append(KeepTogether([
+                    Paragraph("Staff Targets &amp; Schemes by Store", section_style),
+                    Paragraph(_note, ParagraphStyle("StNote", parent=styles["Normal"], fontSize=7.5, textColor=colors.HexColor("#6B7280"), spaceAfter=4)),
+                    st_table, Spacer(1, 10)]))
+        except Exception as _ste:
+            logger.warning(f"export-report: staff-target/scheme section failed: {_ste}")
 
         # 6-Month Turnover Trend sparkline
         # v213.39 (20/05/2026): when a branch / article filter is active and

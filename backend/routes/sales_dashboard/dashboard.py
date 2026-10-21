@@ -2358,6 +2358,17 @@ async def get_targets_vs_actuals(
     branch_targets_full = dict(branch_targets)
     if target_proration != 1.0:
         branch_targets = {k: v * target_proration for k, v in branch_targets.items()}
+    # pt.389 — store GP targets too (Nishka Target Card "gp" metric) so the Silver counter
+    # (and every store) card can show Sales AND GP target on the mobile dashboard.
+    branch_gp_targets: Dict[str, float] = {}
+    async for t in db["branch_monthly_targets"].find({**target_query_new, "metric": "gp"}, {"_id": 0}):
+        br = (t.get("branch") or "").upper()
+        if allowed_branches is not None and br not in [b.upper() for b in allowed_branches]:
+            continue
+        branch_gp_targets[br] = branch_gp_targets.get(br, 0) + float(t.get("amount") or 0)
+    branch_gp_targets_full = dict(branch_gp_targets)
+    if target_proration != 1.0:
+        branch_gp_targets = {k: v * target_proration for k, v in branch_gp_targets.items()}
 
     # Get actuals per branch
     match_filter = {
@@ -2417,32 +2428,6 @@ async def get_targets_vs_actuals(
         if nm and not _is_sales_target_eligible(u):
             exclude_names.add(nm)
 
-    branch_rows = []
-    all_branches = set(list(branch_targets.keys()) + list(branch_actuals.keys()))
-    for br in all_branches:
-        target = round(branch_targets.get(br, 0), 2)
-        actual = branch_actuals.get(br, 0)
-        gp_actual = branch_gp_actuals.get(br, 0)
-        # Branch achievement: sales-based when target > 0; GP-based otherwise
-        # (matches the frontend TargetCard logic).
-        pct = (actual / target * 100) if target > 0 else 0
-        branch_rows.append({
-            "type": "branch",
-            "name": br,
-            "target": target,
-            # v212.8 (18/05/2026): full-month un-prorated target so mobile
-            # can display both values for clarity.
-            "target_full": round(branch_targets_full.get(br, 0), 2),
-            "actual": actual,
-            "gp_actual": gp_actual,
-            "_pct": round(pct, 2),
-        })
-    # Branch rows ranked by achievement % desc.
-    branch_rows.sort(key=lambda r: r.get("_pct", 0), reverse=True)
-    for r in branch_rows:
-        r.pop("_pct", None)
-        items.append(r)
-
     # --- Salesperson Targets ---
     emp_target_query = {"year": year}
     if target_month_for_lookup and target_month_for_lookup > 0:
@@ -2477,6 +2462,8 @@ async def get_targets_vs_actuals(
     # per salesperson so the UI can show "uploaded 12/05/2026 by superadmin".
     emp_latest_assigned_by: Dict[str, str] = {}
     emp_latest_updated_at: Dict[str, str] = {}
+    emp_scheme_targets: Dict[str, float] = {}  # pt.389
+    emp_eid: Dict[str, str] = {}
     # v213.147 — Collapse duplicate target rows per (salesperson, month).
     # A salesperson has exactly ONE target per month; `branch` is only an
     # attribute of that row (the store they were in). When a salesperson
@@ -2501,6 +2488,11 @@ async def get_targets_vs_actuals(
             emp_branch.setdefault(sp, str(t["branch"]).upper())
         st_amt = (t.get("target_amount") or 0)
         gp_amt = (t.get("gp_target_amount") or 0)
+        sc_amt = (t.get("scheme_target_amount") or 0)  # pt.389 — Scheme AED target (pt.380) rides along, pro-rated the same way
+        if sc_amt:
+            emp_scheme_targets[sp] = emp_scheme_targets.get(sp, 0) + float(sc_amt)
+            if t.get("employee_id"):
+                emp_eid.setdefault(sp, str(t["employee_id"]))
         if st_amt:
             emp_targets[sp] = emp_targets.get(sp, 0) + st_amt
         if gp_amt:
@@ -2533,9 +2525,21 @@ async def get_targets_vs_actuals(
     # with no indication it had been scaled.
     emp_targets_full = dict(emp_targets)
     emp_gp_targets_full = dict(emp_gp_targets)
+    emp_scheme_targets_full = dict(emp_scheme_targets)
     if target_proration != 1.0:
         emp_targets = {k: v * target_proration for k, v in emp_targets.items()}
         emp_gp_targets = {k: v * target_proration for k, v in emp_gp_targets.items()}
+        emp_scheme_targets = {k: v * target_proration for k, v in emp_scheme_targets.items()}
+
+    # pt.389 — new-scheme AED actually done in the same date window (Σ Inst. Amt. of counted enrolments; Pending /
+    # Fund Withdraw / Fund Transfer excluded exactly like the Scheme Targets module).
+    from helpers.salesperson_match import normalize_person_name as _normalize_person_name
+    try:
+        from routes.scheme_targets import scheme_actuals_between
+        _scheme = await scheme_actuals_between(date_from, date_to)
+    except Exception as _se:  # noqa: BLE001
+        logger.warning(f"targets: scheme actuals unavailable: {_se}")
+        _scheme = {"by_eid": {}, "by_name": {}, "by_branch": {}, "total": {"actual": 0.0, "count": 0}}
 
     # In year mode for the current year, scope actuals per-person to the
     # months that person has a target. This makes the year view honest:
@@ -2601,7 +2605,7 @@ async def get_targets_vs_actuals(
         sp_actuals = {r["_id"]: round(r["actual"], 2) for r in sp_actual_rows if r["_id"]}
         sp_gp_actuals = {r["_id"]: round(r.get("gp_actual", 0) or 0, 2) for r in sp_actual_rows if r["_id"]}
 
-    all_sps = set(list(emp_targets.keys()) + list(emp_gp_targets.keys())
+    all_sps = set(list(emp_targets.keys()) + list(emp_gp_targets.keys()) + list(emp_scheme_targets.keys())
                   + list(sp_actuals.keys()) + list(sp_gp_actuals.keys()))
 
     # Look up employee_id for every salesperson row in a single batch query
@@ -2689,6 +2693,9 @@ async def get_targets_vs_actuals(
             # target row or the store where they billed within scope).
             _inscope = _nb(emp_branch.get(sp) or sp_invoice_branch.get(sp) or "")
             _branch_label = _inscope if _inscope in _allowed_norm else (sorted(_allowed_norm)[0] if _allowed_norm else _branch_label)
+        # pt.389 — scheme done by this seller in the window: by employee code first, canonical name as fallback
+        _sc_key = name_to_code.get(sp) or emp_eid.get(sp) or ""
+        _sc = _scheme["by_eid"].get(_sc_key) or _scheme["by_name"].get(_normalize_person_name(sp)) or {"actual": 0.0, "count": 0}
         sp_rows.append({
             "type": "salesperson",
             "name": sp,
@@ -2703,6 +2710,10 @@ async def get_targets_vs_actuals(
             "gp_target_full": gp_target_full,
             "actual": actual,
             "gp_actual": gp_actual,
+            "scheme_target": round(emp_scheme_targets.get(sp, 0), 2),
+            "scheme_target_full": round(emp_scheme_targets_full.get(sp, 0), 2),
+            "scheme_actual": round(float(_sc.get("actual") or 0), 2),
+            "scheme_count": int(_sc.get("count") or 0),
             "sales_target_months": sales_months_list,
             "gp_target_months": gp_months_list,
             "last_updated_at": emp_latest_updated_at.get(sp, ""),
@@ -2711,6 +2722,64 @@ async def get_targets_vs_actuals(
         })
     # Salesperson rows ranked by achievement % desc — highest first, no-target
     # rows last.
+    # pt.389 — the same seller can appear under two sales names (e.g. "AJNAS" / "AJNAS AJNAS" → code 045); credit the
+    # scheme figures to ONE of them (the row with the larger sales actual) so sums don't double-count.
+    _seen_codes: Dict[str, dict] = {}
+    for r in sorted(sp_rows, key=lambda x: -(x.get("actual") or 0)):
+        code = r.get("employee_code") or ""
+        if not code or not (r.get("scheme_actual") or r.get("scheme_target")):
+            continue
+        if code in _seen_codes:
+            r["scheme_actual"], r["scheme_count"], r["scheme_target"], r["scheme_target_full"] = 0.0, 0, 0.0, 0.0
+        else:
+            _seen_codes[code] = r
+    # pt.389 — branch rows are built AFTER the salesperson loop so store scheme targets (Σ sellers) are known.
+    branch_rows = []
+    all_branches = set(list(branch_targets.keys()) + list(branch_actuals.keys()))
+    # pt.389 — store scheme target = Σ of its sellers' scheme targets (already pro-rated); actual by store_branch
+    _br_scheme_t: Dict[str, float] = {}
+    for _sp, _amt in emp_scheme_targets.items():
+        _b = _nb(emp_branch.get(_sp) or "")
+        if _b:
+            _br_scheme_t[_b] = _br_scheme_t.get(_b, 0) + _amt
+    _br_scheme_t_full: Dict[str, float] = {}
+    for _sp, _amt in emp_scheme_targets_full.items():
+        _b = _nb(emp_branch.get(_sp) or "")
+        if _b:
+            _br_scheme_t_full[_b] = _br_scheme_t_full.get(_b, 0) + _amt
+    for br in all_branches:
+        target = round(branch_targets.get(br, 0), 2)
+        actual = branch_actuals.get(br, 0)
+        gp_actual = branch_gp_actuals.get(br, 0)
+        # Branch achievement: sales-based when target > 0; GP-based otherwise
+        # (matches the frontend TargetCard logic).
+        _bgt = branch_gp_targets.get(br, 0)
+        pct = (actual / target * 100) if target > 0 else (gp_actual / _bgt * 100) if _bgt > 0 else 0
+        _bsc = _scheme["by_branch"].get(_nb(br)) or {"actual": 0.0, "count": 0}
+        branch_rows.append({
+            "type": "branch",
+            "name": br,
+            "target": target,
+            # v212.8 (18/05/2026): full-month un-prorated target so mobile
+            # can display both values for clarity.
+            "target_full": round(branch_targets_full.get(br, 0), 2),
+            "actual": actual,
+            "gp_actual": gp_actual,
+            "gp_target": round(branch_gp_targets.get(br, 0), 2),
+            "gp_target_full": round(branch_gp_targets_full.get(br, 0), 2),
+            "is_silver": "SILVER" in br.upper(),
+            "scheme_target": round(_br_scheme_t.get(_nb(br), 0), 2),
+            "scheme_target_full": round(_br_scheme_t_full.get(_nb(br), 0), 2),
+            "scheme_actual": round(float(_bsc.get("actual") or 0), 2),
+            "scheme_count": int(_bsc.get("count") or 0),
+            "_pct": round(pct, 2),
+        })
+    # Branch rows ranked by achievement % desc.
+    branch_rows.sort(key=lambda r: r.get("_pct", 0), reverse=True)
+    for r in branch_rows:
+        r.pop("_pct", None)
+        items.append(r)
+
     sp_rows.sort(key=lambda r: r.get("_pct", 0), reverse=True)
     for r in sp_rows:
         r.pop("_pct", None)

@@ -1871,18 +1871,59 @@ async function renderPendingAlertLine() {
     const res = await fetch(API + '/excel-upload/pending-alert/status');
     if (!res.ok) { el.innerHTML = ''; return; }
     const d = await res.json();
-    const names = (d.recipients || []).map(r => `${_saEsc(r.name || r.employee_id)} (${_saEsc(r.employee_id)})${r.mobile ? '' : ' <span style="color:#B42318" title="no mobile on file">no mobile</span>'}`).join(', ') || '<span style="color:#B42318">nobody yet — anyone who uploads a sales file joins automatically</span>';
+    const canEdit = _saIsHO();
+    const names = (d.recipients || []).map(r => `<span data-testid="uh-alert-recipient-${_saEsc(r.employee_id)}" style="display:inline-flex;align-items:center;gap:4px;background:${r.source === 'listed' ? '#F0FDF4' : '#F8FAFC'};border:1px solid ${r.source === 'listed' ? '#BBF7D0' : '#E2E8F0'};border-radius:999px;padding:1px 8px;margin:1px 2px;font-size:10.5px">${_saEsc(r.name || r.employee_id)} (${_saEsc(r.employee_id)})${r.source === 'uploader' ? ' <span style="color:#64748b" title="recent uploader">uploader</span>' : ''}${r.mobile ? '' : ' <span style="color:#B42318" title="no mobile on file">no mobile</span>'}${canEdit && r.source === 'listed' ? `<button onclick="_uhAlertRemove('${_saEsc(r.employee_id)}')" data-testid="uh-alert-remove-${_saEsc(r.employee_id)}" title="Remove" style="border:0;background:transparent;color:#B42318;cursor:pointer;font-size:11px;padding:0 2px;line-height:1">&times;</button>` : ''}</span>`).join('') || '<span style="color:#B42318">nobody — add an employee ID below</span>';
     const lr = d.last_run;
     const lrTxt = lr ? `last run ${fmtDateTime(lr.at)} — ${lr.skipped ? _saEsc(lr.skipped) : (lr.dry_run ? 'preview' : 'sent to ' + (lr.recipients || []).length) + ' · missing ' + ((lr.missing || []).join(', ') || 'none')}` : 'not run yet';
     const miss = (d.missing_now || []);
     const now = miss.length ? `<span style="color:#B42318;font-weight:700">tonight's alert would list: ${miss.map(k => _UH_KINDS[k].label).join(', ')} for ${fmtDate(d.yesterday)}</span>` : `<span style="color:#166534;font-weight:700">yesterday (${fmtDate(d.yesterday)}) is complete — no alert tonight</span>`;
-    el.innerHTML = `<i class="fab fa-whatsapp" style="color:#25D366;margin-right:4px"></i><b>21:00 reminder</b> ${d.settings && d.settings.enabled ? '' : '<span style="color:#B42318;font-weight:700">(OFF)</span> '}— if yesterday's Gold / Diamond / Silver file is still missing, the uploaders get a WhatsApp + in-app alert. ` +
+    const incl = !!(d.settings && d.settings.include_uploaders);
+    const editRow = canEdit
+      ? `<div style="margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><input id="uh-alert-add-id" data-testid="uh-alert-add-id" placeholder="Employee ID e.g. 007" maxlength="12" style="width:140px;border:1px solid #e2e8f0;border-radius:6px;padding:2px 8px;font-size:11px" onkeydown="if(event.key==='Enter'){_uhAlertAdd();}">` +
+        `<button onclick="_uhAlertAdd()" data-testid="uh-alert-add" style="background:#1A1A2E;color:#fff;border:0;padding:3px 10px;border-radius:999px;cursor:pointer;font-size:10px;font-weight:700">Add recipient</button>` +
+        `<label style="font-size:10.5px;color:#475569;display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" data-testid="uh-alert-include-uploaders" ${incl ? 'checked' : ''} onchange="_uhAlertSave({include_uploaders:this.checked})"> also notify whoever uploaded a sales file in the last ${d.settings && d.settings.uploader_window_days || 30} days</label>` +
+        `<span id="uh-alert-edit-msg" data-testid="uh-alert-edit-msg" style="font-size:10.5px;color:#B42318"></span></div>`
+      : '';
+    el.innerHTML = `<i class="fab fa-whatsapp" style="color:#25D366;margin-right:4px"></i><b>21:00 reminder</b> ${d.settings && d.settings.enabled ? '' : '<span style="color:#B42318;font-weight:700">(OFF)</span> '}— if yesterday's Gold / Diamond / Silver file is still missing, the people listed here get a WhatsApp + in-app alert. ` +
       `${now}${d.already_sent_for_yesterday ? ' <span style="color:#64748b">(already sent)</span>' : ''}<br>` +
       `<span style="color:#64748b">Goes to:</span> <span data-testid="uh-alert-recipients">${names}</span> &middot; <span style="color:#64748b" data-testid="uh-alert-last">${lrTxt}</span> ` +
       `<button onclick="_uhAlertPreview()" data-testid="uh-alert-preview" style="margin-left:6px;background:#fff;color:#166534;border:1.5px solid #86efac;padding:2px 10px;border-radius:999px;cursor:pointer;font-size:10px;font-weight:700">Preview message</button>` +
-      `<button onclick="_uhAlertToggle(${d.settings && d.settings.enabled ? 'false' : 'true'})" data-testid="uh-alert-toggle" style="margin-left:4px;background:#fff;color:#475569;border:1.5px solid #e2e8f0;padding:2px 10px;border-radius:999px;cursor:pointer;font-size:10px;font-weight:700">${d.settings && d.settings.enabled ? 'Turn off' : 'Turn on'}</button>` +
+      (canEdit ? `<button onclick="_uhAlertToggle(${d.settings && d.settings.enabled ? 'false' : 'true'})" data-testid="uh-alert-toggle" style="margin-left:4px;background:#fff;color:#475569;border:1.5px solid #e2e8f0;padding:2px 10px;border-radius:999px;cursor:pointer;font-size:10px;font-weight:700">${d.settings && d.settings.enabled ? 'Turn off' : 'Turn on'}</button>` : '') +
+      editRow +
       `<div id="uh-alert-preview-box" data-testid="uh-alert-preview-box"></div>`;
+    el._alertRecipients = (d.settings && d.settings.recipients) || [];
   } catch (e) { el.innerHTML = ''; }
+}
+
+function _saIsHO() {
+  if (typeof currentUser === 'undefined' || !currentUser) return false;
+  const role = String(currentUser.role || '').toLowerCase();
+  return !!currentUser.is_admin || ['hr', 'admin', 'ceo', 'md', 'chairman', 'coo'].indexOf(role) >= 0 || String(currentUser.employee_id).toLowerCase() === 'superadmin';
+}
+
+async function _uhAlertSave(body) {
+  const msg = document.getElementById('uh-alert-edit-msg');
+  try {
+    const res = await fetch(API + '/excel-upload/pending-alert/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) { if (msg) msg.textContent = d.detail || 'Could not update'; return false; }
+    renderPendingAlertLine();
+    return true;
+  } catch (e) { if (msg) msg.textContent = 'Could not update'; return false; }
+}
+
+function _uhAlertAdd() {
+  const inp = document.getElementById('uh-alert-add-id'); const el = document.getElementById('uh-alert-line');
+  if (!inp || !el) return;
+  const id = String(inp.value || '').trim(); if (!id) return;
+  const cur = (el._alertRecipients || []).slice();
+  if (cur.indexOf(id) < 0) cur.push(id);
+  _uhAlertSave({ recipients: cur });
+}
+
+function _uhAlertRemove(id) {
+  const el = document.getElementById('uh-alert-line'); if (!el) return;
+  _uhAlertSave({ recipients: (el._alertRecipients || []).filter(x => x !== id) });
 }
 
 async function _uhAlertPreview() {

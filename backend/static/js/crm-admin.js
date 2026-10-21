@@ -545,6 +545,8 @@ function crmContactsView() {
   html += '</select>';
   html += '<span data-testid="crm-contact-count" id="crm-contact-count" style="font-size:12px;color:#888;margin-left:auto">'+_crmContactsTotal+' contacts</span>';
   html += '</div>';
+  html += '<div id="crm-import-recency" data-testid="crm-import-recency" style="font-size:12px;color:#475569;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:8px 12px;margin-bottom:12px">Checking when customer data was last uploaded…</div>';
+  setTimeout(crmRenderImportRecency, 0);
 
   html += '<div class="card" style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="crm-contacts-table">';
   html += '<thead><tr style="background:#FDF2F4"><th style="padding:10px 8px;text-align:left">Name</th><th style="padding:10px 8px;text-align:left">Phone</th><th style="padding:10px 8px;text-align:left">Email</th><th style="padding:10px 8px;text-align:left">Category</th><th style="padding:10px 8px;text-align:left">Branch</th><th style="padding:10px 8px;text-align:left">Purchases</th><th style="padding:10px 8px;text-align:left">Total Value</th><th style="padding:10px 8px;text-align:left">Actions</th></tr></thead>';
@@ -1809,6 +1811,7 @@ function crmShowImportModal() {
   h += '<div style="background:#fff;border-radius:14px;width:460px;max-width:95vw;max-height:90vh;overflow-y:auto;padding:28px" data-testid="crm-import-modal">';
   h += '<h3 style="margin-bottom:6px;color:#C04365">Import Customers</h3>';
   h += '<div style="font-size:12px;color:#888;margin-bottom:18px">Upload a store\'s customer Excel/CSV. <b>Re-importing REPLACES all existing customers for the selected store</b> — so fix your sheet and upload again anytime. Repeat customers (same phone <b>or</b> Identity / National ID) are skipped; phone numbers are auto-cleaned; a Special Day that equals the DOB is ignored.</div>';
+  h += crmImportModalHistoryHtml();
   h += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Store / Branch *</label>';
   h += '<select id="crm-import-branch" data-testid="crm-import-branch" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">— Select a store —</option>';
   _crmBranches.filter(function(b){ return b.is_active !== false; }).forEach(function(b){ h += '<option value="'+b.branch_id+'">'+b.name+'</option>'; });
@@ -1847,6 +1850,38 @@ async function crmDoImportContacts() {
     if (btn) { btn.textContent = 'Done'; btn.disabled = false; btn.classList.remove('btn-primary'); btn.classList.add('btn-outline'); btn.onclick = crmCloseModal; }
     await crmReload();
   } catch (e) { resEl.innerHTML = '<span style="color:#DC2626">Error: ' + e.message + '</span>'; if (btn) { btn.disabled = false; btn.textContent = 'Import'; } }
+}
+
+// pt.389 — "when was the customer data last uploaded?" strip + per-store table in the import modal.
+var _crmImportHist = null;
+function _crmAgo(iso) {
+  if (!iso) return '';
+  var d = (Date.now() - new Date(iso).getTime()) / 86400000;
+  if (d < 1) return 'today'; if (d < 2) return 'yesterday'; return Math.floor(d) + ' days ago';
+}
+function _crmBranchName(id) { var b = _crmBranches.find(function(x){ return x.branch_id === id; }); return b ? b.name : id; }
+async function crmLoadImportHistory() {
+  try { var r = await fetch(API + '/crm/import/history?limit=10'); if (r.ok) _crmImportHist = await r.json(); } catch (e) { _crmImportHist = null; }
+  return _crmImportHist;
+}
+async function crmRenderImportRecency() {
+  var el = document.getElementById('crm-import-recency'); if (!el) return;
+  var h = await crmLoadImportHistory();
+  if (!h) { el.innerHTML = ''; return; }
+  if (!h.last) {
+    el.innerHTML = '<i class="fas fa-circle-info" style="color:#B45309;margin-right:5px"></i><b>No customer upload recorded yet.</b> Uploads made from today onwards are tracked here — use <b>Import</b> after every billing day, week or whenever you have new customers.';
+    return;
+  }
+  var days = h.days_since_last, col = days >= 10 ? '#B42318' : days >= 3 ? '#B45309' : '#166534';
+  var stores = Object.keys(h.per_branch || {}).sort().map(function(b){ var p = h.per_branch[b]; return '<span data-testid="crm-import-last-' + b + '" style="display:inline-block;background:#fff;border:1px solid #E2E8F0;border-radius:999px;padding:1px 9px;margin:2px 2px;font-size:11px"><b>' + _crmBranchName(b) + '</b> ' + fmtDate(p.at.slice(0,10)) + ' <span style="color:#64748b">(' + _crmAgo(p.at) + ', ' + (p.created||0) + ' new)</span></span>'; }).join('');
+  el.innerHTML = '<i class="fas fa-cloud-arrow-up" style="color:' + col + ';margin-right:5px"></i><b>Customer data last uploaded:</b> <span data-testid="crm-import-last-at" style="color:' + col + ';font-weight:700">' + fmtDateTime(h.last.at) + ' (' + _crmAgo(h.last.at) + ')</span>' +
+    ' — ' + _crmBranchName(h.last.branch) + (h.last.by_name || h.last.by ? ' by ' + (h.last.by_name || h.last.by) : '') + ' · ' + (h.last.created||0) + ' new customer' + ((h.last.created||0)===1?'':'s') + (h.last.file_name ? ' · <span style="color:#64748b">' + h.last.file_name.replace(/</g,'&lt;') + '</span>' : '') +
+    (stores ? '<div style="margin-top:5px"><span style="color:#64748b">Per store:</span> ' + stores + '</div>' : '');
+}
+function crmImportModalHistoryHtml() {
+  var h = _crmImportHist; if (!h || !h.last) return '<div data-testid="crm-import-modal-history" style="font-size:11px;color:#B45309;background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:8px 10px;margin-bottom:14px">No previous customer upload is on record yet.</div>';
+  var rows = Object.keys(h.per_branch || {}).sort().map(function(b){ var p = h.per_branch[b]; return '<tr><td style="padding:3px 6px;font-weight:600">' + _crmBranchName(b) + '</td><td style="padding:3px 6px">' + fmtDateTime(p.at) + '</td><td style="padding:3px 6px;color:#64748b">' + _crmAgo(p.at) + '</td><td style="padding:3px 6px;color:#64748b">' + (p.by_name || p.by || '') + '</td><td style="padding:3px 6px;text-align:right">' + (p.created||0) + '</td></tr>'; }).join('');
+  return '<div data-testid="crm-import-modal-history" style="font-size:11px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;margin-bottom:14px"><div style="font-weight:700;color:#475569;margin-bottom:4px">Last upload per store</div><table style="width:100%;border-collapse:collapse"><thead><tr style="color:#64748b"><th style="text-align:left;padding:3px 6px">Store</th><th style="text-align:left;padding:3px 6px">Uploaded</th><th style="text-align:left;padding:3px 6px"></th><th style="text-align:left;padding:3px 6px">By</th><th style="text-align:right;padding:3px 6px">New</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
 }
 
 // ==================== CLEAR CUSTOMERS (bulk delete — all or one store) ====================

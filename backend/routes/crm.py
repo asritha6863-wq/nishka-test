@@ -6,6 +6,7 @@ from database import db
 import re
 import io
 import uuid
+import logging
 
 router = APIRouter(prefix="/api/crm", tags=["CRM"])
 
@@ -2829,6 +2830,18 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
     except Exception as e:
         errors.append("purchase-sync: " + str(e)[:150])
 
+    # pt.389 — remember every customer upload so the CRM page can answer "when was the data last uploaded?"
+    try:
+        _by = await db.users.find_one({"employee_id": created_by}, {"_id": 0, "name": 1}) if created_by else None
+        await db["crm_import_log"].insert_one({
+            "at": datetime.now(timezone.utc).isoformat(), "by": created_by or "", "by_name": (_by or {}).get("name") or "",
+            "branch": br, "source_month": source_month or "", "file_name": file.filename or "", "kind": "contacts",
+            "total_rows": len(rows), "created": created, "replaced": replaced_count, "existing": len(existing_hits),
+            "invalid": invalid, "phone_missing": phone_missing, "errors": len(errors),
+        })
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).warning("crm import log failed: %s", e)
+
     return {
         "created": created,
         "skipped": len(existing_hits) + invalid,
@@ -2843,6 +2856,27 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
         "branch": br,
         "purchases_matched": purchases.get("matched", 0),
     }
+
+
+@router.get("/import/history")
+async def crm_import_history(limit: int = Query(10, ge=1, le=100)):
+    """pt.389 — last customer uploads overall + per store, so uploaders know how fresh the CRM data is."""
+    recent = [r async for r in db["crm_import_log"].find({"kind": "contacts"}, {"_id": 0}).sort("at", -1).limit(limit)]
+    per_branch = {}
+    async for r in db["crm_import_log"].aggregate([{"$match": {"kind": "contacts", "branch": {"$ne": ""}}}, {"$sort": {"at": -1}},
+                                                     {"$group": {"_id": "$branch", "at": {"$first": "$at"}, "by": {"$first": "$by"}, "by_name": {"$first": "$by_name"},
+                                                                 "created": {"$first": "$created"}, "source_month": {"$first": "$source_month"}, "uploads": {"$sum": 1}}}]):
+        per_branch[r["_id"]] = {k: v for k, v in r.items() if k != "_id"}
+    now = datetime.now(timezone.utc)
+    last = recent[0] if recent else None
+    days = None
+    if last:
+        try:
+            days = max(0, (now - datetime.fromisoformat(last["at"])).days)
+        except Exception:  # noqa: BLE001
+            days = None
+    return {"last": last, "days_since_last": days, "recent": recent, "per_branch": per_branch,
+            "contacts_total": await db[CONTACTS_COL].count_documents({})}
 
 
 @router.post("/import/leads")

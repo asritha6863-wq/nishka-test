@@ -39,9 +39,14 @@ def _ddmm(iso: str) -> str:
     return f"{iso[8:10]}/{iso[5:7]}/{iso[0:4]}"
 
 
+DEFAULT_RECIPIENTS = ["007", "107"]  # pt.389 (user decision) — ONLY these two get the 21:00 reminder unless changed in Sales Analysis
+
+
 async def load_settings() -> dict:
     doc = await db.settings.find_one({"setting_type": SETTING}, {"_id": 0}) or {}
-    return {"enabled": doc.get("enabled", True), "extra_recipients": list(doc.get("extra_recipients") or []),
+    rec = doc.get("recipients")
+    return {"enabled": doc.get("enabled", True), "recipients": list(rec) if isinstance(rec, list) else list(DEFAULT_RECIPIENTS),
+            "include_uploaders": bool(doc.get("include_uploaders", False)),
             "uploader_window_days": int(doc.get("uploader_window_days") or 30), "updated_at": doc.get("updated_at"), "updated_by": doc.get("updated_by")}
 
 
@@ -56,12 +61,13 @@ async def kinds_status(sale_date: str) -> dict:
 
 
 async def recipients(cfg: Optional[dict] = None) -> list:
-    """Active uploaders of the last N days + extra recipients, with their WhatsApp number."""
+    """Explicit recipient list (default 007 + 107); recent uploaders only when `include_uploaders` is on."""
     from routes.excel_upload import UPLOAD_HISTORY
     cfg = cfg or await load_settings()
-    since = (_now() - timedelta(days=cfg["uploader_window_days"])).isoformat()
-    ids = {str(x) for x in await db[UPLOAD_HISTORY].distinct("created_by", {"created_at": {"$gte": since}}) if x and str(x).upper() not in ("SUPERADMIN", "SYSTEM")}
-    ids |= {str(x) for x in cfg["extra_recipients"] if x}
+    ids = {str(x) for x in cfg["recipients"] if x}
+    if cfg.get("include_uploaders"):
+        since = (_now() - timedelta(days=cfg["uploader_window_days"])).isoformat()
+        ids |= {str(x) for x in await db[UPLOAD_HISTORY].distinct("created_by", {"created_at": {"$gte": since}}) if x and str(x).upper() not in ("SUPERADMIN", "SYSTEM")}
     if not ids:
         return []
     rows = []
@@ -69,7 +75,7 @@ async def recipients(cfg: Optional[dict] = None) -> list:
                                  {"_id": 0, "employee_id": 1, "name": 1, "official_mobile": 1, "mobile_number": 1, "personal_mobile": 1, "branch_id": 1}):
         rows.append({"employee_id": u["employee_id"], "name": u.get("name"), "branch": u.get("branch_id"),
                      "mobile": normalize_phone_intl(u.get("official_mobile") or u.get("mobile_number") or u.get("personal_mobile")) or "",
-                     "source": "extra" if u["employee_id"] in cfg["extra_recipients"] else "uploader"})
+                     "source": "listed" if u["employee_id"] in cfg["recipients"] else "uploader"})
     return sorted(rows, key=lambda r: (r["source"], r["employee_id"]))
 
 
@@ -163,8 +169,21 @@ async def put_settings(request: Request, body: dict):
     upd = {"setting_type": SETTING, "updated_at": _now().isoformat(), "updated_by": me.get("employee_id")}
     if "enabled" in body:
         upd["enabled"] = bool(body["enabled"])
-    if "extra_recipients" in body:
-        upd["extra_recipients"] = [str(x).strip() for x in (body.get("extra_recipients") or []) if str(x).strip()]
+    if "recipients" in body:
+        ids = []
+        for x in (body.get("recipients") or []):
+            x = str(x).strip()
+            if x.isdigit():
+                x = x.zfill(3)
+            if x and x not in ids:
+                ids.append(x)
+        known = {u["employee_id"] async for u in db.users.find({"employee_id": {"$in": ids}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1})}
+        unknown = [x for x in ids if x not in known]
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Unknown / inactive employee ID: {', '.join(unknown)}")
+        upd["recipients"] = ids
+    if "include_uploaders" in body:
+        upd["include_uploaders"] = bool(body["include_uploaders"])
     if "uploader_window_days" in body:
         upd["uploader_window_days"] = max(7, min(int(body["uploader_window_days"] or 30), 120))
     await db.settings.update_one({"setting_type": SETTING}, {"$set": upd}, upsert=True)

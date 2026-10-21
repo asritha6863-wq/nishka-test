@@ -3,7 +3,7 @@
 routes/sales_dashboard.py (package split, v213.117). Logic unchanged;
 shared names (router, constants, helpers, imports) come from `.core`."""
 from .core import *  # noqa: F401,F403
-from .dashboard import get_dashboard_v2  # noqa: F401
+from .dashboard import get_dashboard_v2, get_targets_vs_actuals  # noqa: F401
 from .periodicity import (  # noqa: F401
     _salesperson_periodicity_breakdown,
     _salesperson_slow_pace_bottom5,
@@ -471,6 +471,53 @@ async def export_sales_report(
         targets_data = {}
         target_history = []
 
+    # pt.389 — Staff targets & schemes by store: the Sales/GP targets GIVEN TO THE SELLERS (Set Targets), summed per
+    # store, with their achievement for the selected window, plus the Scheme AED done vs scheme target (pro-rated the
+    # same way the app's Target-vs-Actual does). Answers "bring the store total of the staff targets and the schemes
+    # done into the PDF".
+    staff_targets: dict = {}
+    if format == "pdf":
+        try:
+            _df, _dt = period_info.get("date_from") or "", period_info.get("date_to") or ""
+            if len(_df) >= 10 and len(_dt) >= 10:
+                _tva = await get_targets_vs_actuals(employee_id=employee_id, year=int(_df[:4]), month=0, branch=None,
+                                                    period="custom", from_date=_df, to_date=_dt)
+                _sel = {(b or "").upper() for b in (period_info.get("branches_selected") or []) if b}
+                _stores: dict = {}
+                for it in (_tva.get("items") or []):
+                    if it.get("type") != "salesperson":
+                        continue
+                    br = (it.get("branch") or "Unassigned").upper()
+                    if _sel and br not in _sel:
+                        continue
+                    row = _stores.setdefault(br, {"branch": br, "staff": 0, "staff_with_target": 0, "target": 0.0, "target_full": 0.0, "actual": 0.0,
+                                                  "gp_target": 0.0, "gp_target_full": 0.0, "gp_actual": 0.0,
+                                                  "scheme_target": 0.0, "scheme_target_full": 0.0, "scheme_actual": 0.0, "scheme_count": 0})
+                    row["staff"] += 1
+                    if (it.get("target") or 0) > 0 or (it.get("gp_target") or 0) > 0 or (it.get("scheme_target") or 0) > 0:
+                        row["staff_with_target"] += 1
+                    for k in ("target", "target_full", "actual", "gp_target", "gp_target_full", "gp_actual", "scheme_target", "scheme_target_full", "scheme_actual"):
+                        row[k] += float(it.get(k) or 0)
+                    row["scheme_count"] += int(it.get("scheme_count") or 0)
+                stores = sorted(_stores.values(), key=lambda r: r["branch"])
+                tot = {"branch": "ALL STORES", "staff": 0, "staff_with_target": 0, "target": 0.0, "target_full": 0.0, "actual": 0.0, "gp_target": 0.0, "gp_target_full": 0.0,
+                       "gp_actual": 0.0, "scheme_target": 0.0, "scheme_target_full": 0.0, "scheme_actual": 0.0, "scheme_count": 0}
+                for r in stores:
+                    for k in tot:
+                        if k != "branch":
+                            tot[k] += r[k]
+                for r in stores + [tot]:
+                    for k in ("target", "target_full", "actual", "gp_target", "gp_target_full", "gp_actual", "scheme_target", "scheme_target_full", "scheme_actual"):
+                        r[k] = round(r[k], 2)
+                    r["pct"] = round(r["actual"] / r["target"] * 100, 1) if r["target"] else None
+                    r["gp_pct"] = round(r["gp_actual"] / r["gp_target"] * 100, 1) if r["gp_target"] else None
+                    r["scheme_pct"] = round(r["scheme_actual"] / r["scheme_target"] * 100, 1) if r["scheme_target"] else None
+                if stores and (tot["staff_with_target"] or tot["scheme_actual"]):
+                    staff_targets = {"stores": stores, "total": tot, "proration": _tva.get("target_proration"), "date_from": _df, "date_to": _dt}
+        except Exception as _ste:  # noqa: BLE001
+            logger.warning(f"export-report: staff-target/scheme section failed (non-fatal): {_ste}")
+            staff_targets = {}
+
     # v213.74 — Run the per-salesperson DTD/MTD/YTD aggregation for the
     # PDF only (must live OUTSIDE the targets_data try/except so a target-
     # fetch failure doesn't accidentally skip the salesperson section).
@@ -646,6 +693,7 @@ async def export_sales_report(
                 promo_expense=promo_summary,  # pt.31: zero-making promo expense + gross wt
                 walkin_summary=walkin_summary,  # pt.295: store-wise Walk-ins vs Bills (export parity)
                 karat_trend=karat_trend,  # pt.304: Gold GP % trend by karat
+                staff_targets=staff_targets,  # pt.389: staff targets & schemes by store
             )
         except Exception as _pe:
             # PDF generation errors are otherwise opaque to the frontend

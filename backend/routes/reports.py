@@ -1760,6 +1760,75 @@ async def upload_nishka_targets_excel(file: UploadFile = File(...)):
     return summary
 
 
+SILVER_BRANCH = "silver - musaffah"  # pt.389 — the silver counter is measured as its own store
+SILVER_CATEGORY = "silver_jewellery"
+
+
+@router.get("/branch-targets/silver")
+async def get_silver_target(year: int, month: int, branch: str = SILVER_BRANCH):
+    """pt.389 — the Silver counter's own monthly Sales / GP target (manual, Sales Dashboard portal)."""
+    out = {"year": year, "month": month, "branch": branch.lower(), "sales": 0.0, "gp": 0.0, "updated_at": None, "updated_by": None}
+    async for r in db.branch_monthly_targets.find({"year": year, "month": month, "branch": branch.lower(), "product": "silver", "category": {"$ne": "__rollup__"}}, {"_id": 0}):
+        out[r["metric"]] = round(out.get(r["metric"], 0.0) + float(r.get("amount") or 0), 2)
+        out["updated_at"] = max(out["updated_at"] or "", r.get("updated_at") or "") or None
+        out["updated_by"] = r.get("updated_by") or out["updated_by"]
+    return out
+
+
+@router.put("/branch-targets/silver")
+async def put_silver_target(request: Request, body: dict):
+    """pt.389 — set the Silver counter's monthly Sales + GP target (management only).
+
+    Stored in `branch_monthly_targets` (branch 'silver - musaffah', product 'silver',
+    category 'silver_jewellery') so the Target Card table, the mobile Target vs Actual
+    branch card and the PDF all pick it up with no extra wiring.
+    """
+    from helpers.session_auth import current_actor, actor_rank
+    me = current_actor(request)
+    if actor_rank(me) < 50 and (me.get("role") or "").lower() not in {"manager", "director", "cluster_director", "zonal_director", "coo", "chairman", "md", "admin", "ceo", "hr"} and not me.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Management only")
+    try:
+        year = int(body.get("year")); month = int(body.get("month"))
+        sales = float(body.get("sales") or 0); gp = float(body.get("gp") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="year, month, sales and gp are required numbers")
+    if not (1 <= month <= 12) or year < 2020 or sales < 0 or gp < 0:
+        raise HTTPException(status_code=400, detail="Invalid month / year / amounts")
+    branch = str(body.get("branch") or SILVER_BRANCH).strip().lower()
+    months = [month] + ([m for m in range(month + 1, 13)] if body.get("apply_to_rest_of_year") else [])
+    now_iso = datetime.utcnow().isoformat()
+    from pymongo import UpdateOne
+    ops = []
+    for m in months:
+        for metric, amt in (("sales", sales), ("gp", gp)):
+            key = {"year": year, "month": m, "branch": branch, "product": "silver", "metric": metric, "category": SILVER_CATEGORY}
+            ops.append(UpdateOne(key, {"$set": {**key, "amount": round(amt, 2), "source_sheet": "manual (Sales Dashboard)",
+                                               "updated_at": now_iso, "updated_by": str(me.get("employee_id") or "")}}, upsert=True))
+    await db.branch_monthly_targets.bulk_write(ops, ordered=False)
+    try:
+        from routes.sales_dashboard.dashboard import _TVA_CACHE
+        _TVA_CACHE.clear()
+    except Exception:  # noqa: BLE001
+        pass
+    return {"success": True, "months": months, "target": await get_silver_target(year, month, branch)}
+
+
+@router.delete("/branch-targets/silver")
+async def delete_silver_target(request: Request, year: int, month: int, branch: str = SILVER_BRANCH):
+    """pt.389 — remove the Silver counter's manual target for one month."""
+    from helpers.session_auth import current_actor, actor_rank
+    me = current_actor(request)
+    if actor_rank(me) < 50 and (me.get("role") or "").lower() not in {"manager", "director", "cluster_director", "zonal_director", "coo", "chairman", "md", "admin", "ceo", "hr"} and not me.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Management only")
+    r = await db.branch_monthly_targets.delete_many({"year": year, "month": month, "branch": branch.lower(), "product": "silver"})
+    try:
+        from routes.sales_dashboard.dashboard import _TVA_CACHE
+        _TVA_CACHE.clear()
+    except Exception:  # noqa: BLE001
+        pass
+    return {"success": True, "deleted": r.deleted_count}
+
+
 @router.get("/branch-targets/annual")
 async def get_branch_annual_targets(year: int, product: Optional[str] = None, metric: Optional[str] = None):
     q: dict = {"year": year}
@@ -2132,6 +2201,7 @@ _CATEGORY_BUCKETS = [
     ("Precious",    {"precious_stone_ornaments"}),
     ("Uncut",       {"uncut_diamond_jewellery"}),
     ("Platinum",    {"platinum_jewellery"}),
+    ("Silver",      {"silver_jewellery", "silver_coins_bars", "silver"}),  # pt.389 — SJW + SCSB, own card
 ]
 # Reverse lookup: category → bucket label
 _CAT_TO_BUCKET = {cat: label for label, cats in _CATEGORY_BUCKETS for cat in cats}
@@ -2147,6 +2217,7 @@ _BUCKET_TO_ARTICLE = {
     "Precious":     {"PRJW"},
     "Uncut":        {"UDJW"},
     "Platinum":     {"PTJW"},
+    "Silver":       {"SJW", "SCSB"},
 }
 
 
@@ -2325,6 +2396,7 @@ async def branch_targets_comprehensive(
             elif at == "PRJW": bucket = "Precious"
             elif at == "UDJW": bucket = "Uncut"
             elif at == "PTJW": bucket = "Platinum"
+            elif at in ("SJW", "SCSB"): bucket = "Silver"  # pt.389
             if bucket:
                 by_branch_category[(b, bucket)] = by_branch_category.get((b, bucket), 0.0) + amt
         return by_branch, by_branch_category

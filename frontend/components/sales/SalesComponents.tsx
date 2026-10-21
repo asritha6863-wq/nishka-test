@@ -329,6 +329,11 @@ function TargetCard({data, onTap}:{data:any; onTap?: () => void}) {
     >
       <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
         <Text style={[s.targetName, {flex:1, marginRight:8}]} numberOfLines={1} ellipsizeMode="tail">{displayName}{labelSuffix}</Text>
+        {!!data.is_silver && (
+          <View style={{backgroundColor:'#E2E8F0',borderRadius:999,paddingHorizontal:7,paddingVertical:2,marginRight:6}} testID="target-silver-tag">
+            <Text style={{fontSize:9,fontWeight:'800',color:'#334155',letterSpacing:0.5}}>SILVER COUNTER</Text>
+          </View>
+        )}
         <View style={{flexDirection:'row',alignItems:'center'}}>
           <Text style={[s.targetPct,{color:barColor}]}>{pct}%</Text>
           {onTap && (
@@ -346,6 +351,27 @@ function TargetCard({data, onTap}:{data:any; onTap?: () => void}) {
           {gap > 0 ? `Gap: ${formatNum(gap)}` : `Over: ${formatNum(Math.abs(gap))}`}
         </Text>
       </View>
+      {hasSalesTarget && hasGpTarget && (() => {
+        // pt.389 — when a store (e.g. the Silver counter) has BOTH a sales and a GP target, show the GP line too
+        const gt = data.gp_target || 0; const ga = data.gp_actual || 0; const gpct = Math.round((ga / gt) * 100);
+        const gcol = gpct >= 100 ? '#22c55e' : gpct >= 70 ? '#f59e0b' : '#ef4444';
+        const gFull = data.gp_target_full ?? gt; const gPro = gFull > 0 && Math.abs(gFull - gt) > 0.5;
+        return (
+          <View style={{marginTop:5}} testID={`target-gp-line-${code || data.name}`}>
+            <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+              <Text style={{fontSize:10,color:'#475569',fontWeight:'800'}}>GROSS PROFIT</Text>
+              <Text style={{fontSize:11,fontWeight:'800',color:gcol}}>{gpct}%</Text>
+            </View>
+            <View style={[s.targetBarBg,{height:4,marginTop:3}]}>
+              <View style={[s.targetBarFill,{height:4,width:`${Math.min(Math.max(gpct,0),100)}%`,backgroundColor:gcol}]}/>
+            </View>
+            <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:3,flexWrap:'wrap'}}>
+              <Text style={{fontSize:10,color:'#475569'}}>Target: <Text style={{fontWeight:'700',color:'#1A1A2E'}}>AED {formatNum(gt)}</Text>{gPro ? `  (monthly AED ${formatNum(gFull)})` : ''}</Text>
+              <Text style={{fontSize:10,color:'#475569'}}>Actual: <Text style={{fontWeight:'700',color:'#1A1A2E'}}>AED {formatNum(ga)}</Text></Text>
+            </View>
+          </View>
+        );
+      })()}
       {!!sourceLabel && (
         <Text style={{fontSize:10,color:'#94A3B8',marginTop:4,fontStyle:'italic'}}>{sourceLabel}</Text>
       )}
@@ -356,6 +382,30 @@ function TargetCard({data, onTap}:{data:any; onTap?: () => void}) {
           <DhValue value={`AED ${formatNum(targetFull)}`} style={{fontSize:10,color:'#1A1A2E',fontWeight:'700'}} />
         </View>
       )}
+      {((data.scheme_target_full || 0) > 0 || (data.scheme_actual || 0) > 0) && (() => {
+        // pt.389 — Scheme AED (new monthly instalment value) vs the uploaded scheme target, pro-rated like the GP target
+        const st = data.scheme_target || 0; const sa = data.scheme_actual || 0; const stFull = data.scheme_target_full || 0;
+        const spct = st > 0 ? Math.round((sa / st) * 100) : 0;
+        const scol = st <= 0 ? '#9E185D' : spct >= 100 ? '#22c55e' : spct >= 70 ? '#f59e0b' : '#ef4444';
+        const sProrated = stFull > 0 && Math.abs(stFull - st) > 0.5;
+        return (
+          <View style={{marginTop:5,paddingTop:5,borderTopWidth:1,borderTopColor:'#F1F5F9'}} testID={`target-scheme-${code || data.name}`}>
+            <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
+              <Text style={{fontSize:10,color:'#9E185D',fontWeight:'800'}}>SCHEMES · {data.scheme_count || 0} new</Text>
+              {st > 0 && <Text style={{fontSize:11,fontWeight:'800',color:scol}}>{spct}%</Text>}
+            </View>
+            {st > 0 && (
+              <View style={[s.targetBarBg,{height:4,marginTop:3}]}>
+                <View style={[s.targetBarFill,{height:4,width:`${Math.min(Math.max(spct,0),100)}%`,backgroundColor:scol}]}/>
+              </View>
+            )}
+            <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:3,flexWrap:'wrap'}}>
+              <Text style={{fontSize:10,color:'#475569'}}>Target: <Text style={{fontWeight:'700',color:'#1A1A2E'}}>{st > 0 ? `AED ${formatNum(st)}` : 'not set'}</Text>{sProrated ? `  (monthly AED ${formatNum(stFull)})` : ''}</Text>
+              <Text style={{fontSize:10,color:'#475569'}}>Done: <Text style={{fontWeight:'700',color:'#9E185D'}}>AED {formatNum(sa)}</Text>{st > 0 ? <Text style={{color: st - sa > 0 ? '#ef4444' : '#22c55e', fontWeight:'600'}}>{st - sa > 0 ? `  Gap ${formatNum(st - sa)}` : `  Over ${formatNum(sa - st)}`}</Text> : null}</Text>
+            </View>
+          </View>
+        );
+      })()}
     </TouchableOpacity>
   );
 }

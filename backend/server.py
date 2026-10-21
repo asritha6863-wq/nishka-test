@@ -361,6 +361,8 @@ _SAFETY_ALLOW_LIST_SUBSTRINGS = [
     "/api/excel-upload/rows/gp-trust",
     # pt.388 — pending-upload alert status / dry-run preview / on-off switch (not a bulk write)
     "/api/excel-upload/pending-alert",
+    # pt.389 — Silver counter manual target (one month, management only) — set / remove from the portal
+    "/api/branch-targets/silver",
 ]
 
 # Specific destructive POST endpoints (bulk Excel uploads) that we also block

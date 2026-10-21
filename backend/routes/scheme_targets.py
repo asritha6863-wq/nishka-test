@@ -409,6 +409,31 @@ def _counted(e: dict) -> bool:
     return (e.get("pos_status") or e.get("scheme_status") or "").strip().upper() not in NOT_COUNTED
 
 
+async def scheme_actuals_between(start_iso: str, end_iso: str) -> dict:
+    """pt.389 — new-scheme AED (Σ Inst. Amt. of counted enrolments joined start..end inclusive) keyed three ways so the
+    Sales-dashboard Target-vs-Actual and the PDF can attach it to a seller (employee_id / canonical name) or a store."""
+    out = {"by_eid": {}, "by_name": {}, "by_branch": {}, "total": {"actual": 0.0, "count": 0}}
+
+    def add(bucket: dict, key: str, amt: float):
+        if not key:
+            return
+        r = bucket.setdefault(key, {"actual": 0.0, "count": 0})
+        r["actual"] = round(r["actual"] + amt, 2)
+        r["count"] += 1
+
+    async for e in db[COL].find({"source": "pos_report", "invoice_date": {"$gte": start_iso, "$lte": end_iso}},
+                                {"_id": 0, "employee_id": 1, "employee_name": 1, "sales_person_raw": 1, "store_branch": 1, "first_installment_amount": 1, "pos_status": 1, "scheme_status": 1}):
+        if not _counted(e):
+            continue
+        amt = float(e.get("first_installment_amount") or 0)
+        add(out["by_eid"], str(e.get("employee_id") or ""), amt)
+        add(out["by_name"], normalize_person_name(e.get("employee_name") or e.get("sales_person_raw") or ""), amt)
+        add(out["by_branch"], normalize_branch(e.get("store_branch") or ""), amt)
+        out["total"]["actual"] = round(out["total"]["actual"] + amt, 2)
+        out["total"]["count"] += 1
+    return out
+
+
 async def _home_branches(names: List[str], eids: List[str]) -> Dict[str, str]:
     q = {"$or": [{"employee_id": {"$in": [e for e in eids if e]}}, {"name": {"$in": names}}]} if (names or eids) else {"employee_id": {"$in": []}}
     out: Dict[str, str] = {}
