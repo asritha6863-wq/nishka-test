@@ -499,6 +499,14 @@ async def export_sales_report(
                     for k in ("target", "target_full", "actual", "gp_target", "gp_target_full", "gp_actual", "scheme_target", "scheme_target_full", "scheme_actual"):
                         row[k] += float(it.get(k) or 0)
                     row["scheme_count"] += int(it.get("scheme_count") or 0)
+                # Scheme Done / count per store = by the scheme's STORE (same as the app's branch cards), not the seller's home branch
+                for it in (_tva.get("items") or []):
+                    if it.get("type") != "branch":
+                        continue
+                    br = (it.get("name") or "").upper()
+                    if br in _stores:
+                        _stores[br]["scheme_actual"] = float(it.get("scheme_actual") or 0)
+                        _stores[br]["scheme_count"] = int(it.get("scheme_count") or 0)
                 stores = sorted(_stores.values(), key=lambda r: r["branch"])
                 tot = {"branch": "ALL STORES", "staff": 0, "staff_with_target": 0, "target": 0.0, "target_full": 0.0, "actual": 0.0, "gp_target": 0.0, "gp_target_full": 0.0,
                        "gp_actual": 0.0, "scheme_target": 0.0, "scheme_target_full": 0.0, "scheme_actual": 0.0, "scheme_count": 0}

@@ -1,5 +1,5 @@
 """CRM (Customer Relationship Management) Module for Nishka One"""
-from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Form
+from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Form, Request
 from fastapi.responses import Response
 from datetime import datetime, timezone, timedelta
 from database import db
@@ -2859,11 +2859,22 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
 
 
 @router.get("/import/history")
-async def crm_import_history(limit: int = Query(10, ge=1, le=100)):
-    """pt.389 — last customer uploads overall + per store, so uploaders know how fresh the CRM data is."""
-    recent = [r async for r in db["crm_import_log"].find({"kind": "contacts"}, {"_id": 0}).sort("at", -1).limit(limit)]
+async def crm_import_history(request: Request, limit: int = Query(10, ge=1, le=100)):
+    """pt.389 — last customer uploads overall + per store, so uploaders know how fresh the CRM data is.
+    Scoped like the rest of CRM: all-access roles see everything, store-scoped users their stores, others 403."""
+    from helpers.session_auth import current_actor
+    me = current_actor(request)
+    scope, branches = await resolve_module_scope(db, str(me.get("employee_id") or ""), "crm")
+    if scope == "own":
+        raise HTTPException(status_code=403, detail="CRM access required")
+    q: dict = {"kind": "contacts"}
+    cq: dict = {}
+    if scope == "branch":
+        q["branch"] = {"$in": [b.upper() for b in (branches or [])]}
+        cq["branch"] = q["branch"]
+    recent = [r async for r in db["crm_import_log"].find(q, {"_id": 0}).sort("at", -1).limit(limit)]
     per_branch = {}
-    async for r in db["crm_import_log"].aggregate([{"$match": {"kind": "contacts", "branch": {"$ne": ""}}}, {"$sort": {"at": -1}},
+    async for r in db["crm_import_log"].aggregate([{"$match": {**q, "branch": {**({"$ne": ""} if scope != "branch" else q["branch"])}}}, {"$sort": {"at": -1}},
                                                      {"$group": {"_id": "$branch", "at": {"$first": "$at"}, "by": {"$first": "$by"}, "by_name": {"$first": "$by_name"},
                                                                  "created": {"$first": "$created"}, "source_month": {"$first": "$source_month"}, "uploads": {"$sum": 1}}}]):
         per_branch[r["_id"]] = {k: v for k, v in r.items() if k != "_id"}
@@ -2875,8 +2886,8 @@ async def crm_import_history(limit: int = Query(10, ge=1, le=100)):
             days = max(0, (now - datetime.fromisoformat(last["at"])).days)
         except Exception:  # noqa: BLE001
             days = None
-    return {"last": last, "days_since_last": days, "recent": recent, "per_branch": per_branch,
-            "contacts_total": await db[CONTACTS_COL].count_documents({})}
+    return {"last": last, "days_since_last": days, "recent": recent, "per_branch": per_branch, "scope": scope,
+            "contacts_total": await db[CONTACTS_COL].count_documents(cq)}
 
 
 @router.post("/import/leads")

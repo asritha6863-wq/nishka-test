@@ -1282,6 +1282,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 _sv = ParagraphStyle("StVal", parent=styles["Normal"], fontSize=7.5, textColor=colors.HexColor("#1A1A2E"), alignment=2, leading=9)
                 _sp = ParagraphStyle("StPct", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold", alignment=1, leading=10)
 
+                def _fmt0(v):
+                    return f"{float(v or 0):,.0f}"
+
                 def _pc(v):
                     if v is None:
                         return Paragraph("—", _sp), colors.white, colors.HexColor("#6B7280")
@@ -1301,9 +1304,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     p3, b3, f3 = _pc(r.get("scheme_pct"))
                     st_rows.append([Paragraph("<b>TOTAL</b>" if is_tot else r["branch"].title(), _sl),
                                     Paragraph(f"{r['staff_with_target']} / {r['staff']}", _sv),
-                                    Paragraph(_fmt(r["target"]) if r["target"] else "—", _sv), Paragraph(_fmt(r["actual"]), _sv), p1,
-                                    Paragraph(_fmt(r["gp_target"]) if r["gp_target"] else "—", _sv), Paragraph(_fmt(r["gp_actual"]), _sv), p2,
-                                    Paragraph(_fmt(r["scheme_target"]) if r["scheme_target"] else "—", _sv), Paragraph(_fmt(r["scheme_actual"]), _sv),
+                                    Paragraph(_fmt0(r["target"]) if r["target"] else "—", _sv), Paragraph(_fmt0(r["actual"]), _sv), p1,
+                                    Paragraph(_fmt0(r["gp_target"]) if r["gp_target"] else "—", _sv), Paragraph(_fmt0(r["gp_actual"]), _sv), p2,
+                                    Paragraph(_fmt0(r["scheme_target"]) if r["scheme_target"] else "—", _sv), Paragraph(_fmt0(r["scheme_actual"]), _sv),
                                     Paragraph(str(r["scheme_count"]), _sv), p3])
                     ri = len(st_rows) - 1
                     for ci, (bg, fg) in ((4, (b1, f1)), (7, (b2, f2)), (11, (b3, f3))):
@@ -1316,7 +1319,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 _pr = _st.get("proration")
                 _note = ("Targets are the figures given to each seller in Set Targets, summed per store" +
                          (f" and pro-rated to the selected dates (× {float(_pr):.3f} of the month)" if _pr and abs(float(_pr) - 1.0) > 0.001 else "") +
-                         ". All figures in AED. Schemes Done = sum of the monthly instalment (Inst. Amt.) of schemes joined in the period; Pending / Fund Withdraw / Fund Transfer are not counted.")
+                         ". All figures in whole AED. Schemes Done = sum of the monthly instalment (Inst. Amt.) of schemes joined in the period; Pending / Fund Withdraw / Fund Transfer are not counted.")
                 elements.append(KeepTogether([
                     Paragraph("Staff Targets &amp; Schemes by Store", section_style),
                     Paragraph(_note, ParagraphStyle("StNote", parent=styles["Normal"], fontSize=7.5, textColor=colors.HexColor("#6B7280"), spaceAfter=4)),

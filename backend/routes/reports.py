@@ -1794,7 +1794,7 @@ async def put_silver_target(request: Request, body: dict):
         raise HTTPException(status_code=400, detail="year, month, sales and gp are required numbers")
     if not (1 <= month <= 12) or year < 2020 or sales < 0 or gp < 0:
         raise HTTPException(status_code=400, detail="Invalid month / year / amounts")
-    branch = str(body.get("branch") or SILVER_BRANCH).strip().lower()
+    branch = SILVER_BRANCH  # fixed: this endpoint only ever writes the Silver counter's own target
     months = [month] + ([m for m in range(month + 1, 13)] if body.get("apply_to_rest_of_year") else [])
     now_iso = datetime.utcnow().isoformat()
     from pymongo import UpdateOne
@@ -1814,13 +1814,14 @@ async def put_silver_target(request: Request, body: dict):
 
 
 @router.delete("/branch-targets/silver")
-async def delete_silver_target(request: Request, year: int, month: int, branch: str = SILVER_BRANCH):
-    """pt.389 — remove the Silver counter's manual target for one month."""
+async def delete_silver_target(request: Request, year: int, month: int, rest_of_year: bool = False):
+    """pt.389 — remove the Silver counter's manual target for one month (or this month + the rest of the year)."""
+    branch = SILVER_BRANCH
     from helpers.session_auth import current_actor, actor_rank
     me = current_actor(request)
     if actor_rank(me) < 50 and (me.get("role") or "").lower() not in {"manager", "director", "cluster_director", "zonal_director", "coo", "chairman", "md", "admin", "ceo", "hr"} and not me.get("is_admin"):
         raise HTTPException(status_code=403, detail="Management only")
-    r = await db.branch_monthly_targets.delete_many({"year": year, "month": month, "branch": branch.lower(), "product": "silver"})
+    r = await db.branch_monthly_targets.delete_many({"year": year, "month": {"$gte": month} if rest_of_year else month, "branch": branch.lower(), "product": "silver"})
     try:
         from routes.sales_dashboard.dashboard import _TVA_CACHE
         _TVA_CACHE.clear()
@@ -2340,10 +2341,13 @@ async def branch_targets_comprehensive(
             cat = t.get("category") or ""
             amt = float(t.get("amount") or 0)
             by_branch[b] = by_branch.get(b, 0.0) + amt
+            if amt:
+                _target_months.setdefault((metric, b), set()).add(int(t.get("month") or 0))
             bucket = _CAT_TO_BUCKET.get(cat)
             if bucket:
                 by_branch_category[(b, bucket)] = by_branch_category.get((b, bucket), 0.0) + amt
         return by_branch, by_branch_category
+    _target_months: Dict[tuple, set] = {}  # pt.389 — (metric, branch) → months that actually carry a target
 
     async def _aggregate_actuals(metric: str, date_from: str, date_to: str):
         """Sum sales_invoices for the given metric ('sales'→net_amount, 'gp'→safe expr).
@@ -2371,7 +2375,7 @@ async def branch_targets_comprehensive(
             allowed_dow = [6, 7, 1] if day_filter == "weekends" else [2, 3, 4, 5]
             pipeline.append({"$match": {"_dow": {"$in": allowed_dow}}})
         pipeline.append({"$group": {
-            "_id": {"branch": "$branch", "article_type": "$article_type", "purity": "$purity"},
+            "_id": {"branch": "$branch", "article_type": "$article_type", "purity": "$purity", "month": {"$substr": ["$date", 5, 2]}},
             "amount": {"$sum": amount_expr},
         }})
         by_branch: Dict[str, float] = {}
@@ -2384,6 +2388,11 @@ async def branch_targets_comprehensive(
             if not b:
                 continue
             by_branch[b] = by_branch.get(b, 0.0) + amt
+            try:
+                _bm = (metric, b, int(row["_id"].get("month") or 0))
+                _actual_by_month[_bm] = _actual_by_month.get(_bm, 0.0) + amt
+            except (TypeError, ValueError):
+                pass
             # Resolve bucket from article_type + purity (gold articles need purity split)
             bucket = None
             if at == "GJW":
@@ -2400,6 +2409,8 @@ async def branch_targets_comprehensive(
             if bucket:
                 by_branch_category[(b, bucket)] = by_branch_category.get((b, bucket), 0.0) + amt
         return by_branch, by_branch_category
+
+    _actual_by_month: Dict[tuple, float] = {}  # pt.389 — (metric, branch, month) → actual (last call wins; used for YTD)
 
     # v213.168 — home-branch override stages (Employee-Management is master) so
     # store actuals attribute a salesperson's sales to their current branch.
@@ -2428,8 +2439,17 @@ async def branch_targets_comprehensive(
     # YTD targets (sum Jan..month) + actuals (Jan 1 .. mtd_to)
     sales_t_ytd, _ = await _aggregate_targets("sales", None)
     gp_t_ytd,    _ = await _aggregate_targets("gp", None)
+    _actual_by_month.clear()
     sales_a_ytd, _ = await _aggregate_actuals("sales", ytd_from, ytd_to)
     gp_a_ytd,    _ = await _aggregate_actuals("gp", ytd_from, ytd_to)
+    # pt.389 — a store whose target starts mid-year (Silver counter) is measured YTD only on the months that have a target
+    ytd_months_note: Dict[str, str] = {}
+    for _metric, _a_ytd in (("sales", sales_a_ytd), ("gp", gp_a_ytd)):
+        for _b in list(_a_ytd.keys()):
+            _tm = sorted(m for m in _target_months.get((_metric, _b), set()) if 1 <= m <= month)
+            if _tm and len(_tm) < month:
+                _a_ytd[_b] = sum(_actual_by_month.get((_metric, _b, m), 0.0) for m in _tm)
+                ytd_months_note[_b] = f"target months only ({', '.join(calendar.month_abbr[m] for m in _tm)})"
 
     # Previous month full-month actuals → drives MoM trend arrows on each category
     if month == 1:
@@ -2483,6 +2503,7 @@ async def branch_targets_comprehensive(
             "ytd": {
                 "sales": _row(sales_a_ytd.get(b, 0.0), sales_t_ytd.get(b, 0.0)),
                 "gp":    _row(gp_a_ytd.get(b, 0.0),    gp_t_ytd.get(b, 0.0)),
+                **({"note": ytd_months_note[b]} if b in ytd_months_note else {}),
             },
             "categories": cat_rows,
         })

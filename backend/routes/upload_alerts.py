@@ -134,7 +134,9 @@ async def run_alert(dry_run: bool = False, sale_date: Optional[str] = None, forc
     res["recipients"] = people
     await db[LOG].insert_one({**res, "requested_by": requested_by})
     res.pop("_id", None)
-    await db.settings.update_one({"setting_type": SETTING + "_last_run"}, {"$set": {"setting_type": SETTING + "_last_run", "run": res}}, upsert=True)
+    # pt.389 — a dry-run preview must not hide the last REAL 21:00 send on the Sales Analysis line
+    await db.settings.update_one({"setting_type": SETTING + ("_last_preview" if dry_run else "_last_run")},
+                                 {"$set": {"setting_type": SETTING + ("_last_preview" if dry_run else "_last_run"), "run": res}}, upsert=True)
     return res
 
 
@@ -156,8 +158,9 @@ async def status(request: Request):
     y = (today - timedelta(days=1)).isoformat()
     st = await kinds_status(y)
     last = (await db.settings.find_one({"setting_type": SETTING + "_last_run"}, {"_id": 0}) or {}).get("run")
+    last_preview = (await db.settings.find_one({"setting_type": SETTING + "_last_preview"}, {"_id": 0}) or {}).get("run")
     return {"settings": cfg, "yesterday": y, "yesterday_status": st, "missing_now": [k for k in KINDS if not st.get(k)],
-            "would_send": build_message(y, st), "recipients": await recipients(cfg), "last_run": last, "schedule": "21:00 UAE daily",
+            "would_send": build_message(y, st), "recipients": await recipients(cfg), "last_run": last, "last_preview": last_preview, "schedule": "21:00 UAE daily",
             "already_sent_for_yesterday": bool(await db[LOG].find_one({"sale_date": y, "dry_run": False}, {"_id": 1}))}
 
 
@@ -185,7 +188,13 @@ async def put_settings(request: Request, body: dict):
     if "include_uploaders" in body:
         upd["include_uploaders"] = bool(body["include_uploaders"])
     if "uploader_window_days" in body:
-        upd["uploader_window_days"] = max(7, min(int(body["uploader_window_days"] or 30), 120))
+        try:
+            upd["uploader_window_days"] = max(7, min(int(body["uploader_window_days"] or 30), 120))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="uploader_window_days must be a number")
+    cur = await load_settings()
+    if not ({**cur, **upd}.get("recipients")) and not {**cur, **upd}.get("include_uploaders"):
+        raise HTTPException(status_code=400, detail="Keep at least one recipient (or turn on 'also notify recent uploaders') — otherwise nobody gets the 21:00 reminder")
     await db.settings.update_one({"setting_type": SETTING}, {"$set": upd}, upsert=True)
     return {"success": True, "settings": await load_settings()}
 
