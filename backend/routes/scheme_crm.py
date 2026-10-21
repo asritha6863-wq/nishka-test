@@ -21,7 +21,7 @@ from helpers.branch_scope import normalize_branch
 from helpers.email_settings import normalize_phone_intl
 from helpers.permissions import verify_permission
 from helpers.session_auth import current_actor
-from routes.scheme_payouts import COMPLETED, ENDED, NUDGE_LOG, _allowed_for, _iso, _now, load_policy
+from routes.scheme_payouts import COMPLETED, ENDED, NUDGE_LOG, _allowed_for, _iso, _now, load_policy, scheme_upload_recency
 from routes.scheme_targets import BATCHES, COL, OVERDUE_GRACE_DAYS, _ddmm, _is_management, _today_uae
 
 logger = logging.getLogger(__name__)
@@ -213,6 +213,15 @@ async def followup_list(request: Request, bucket: str = Query("to_call"), branch
     return {"rows": [_row(d, pol, contacts) for d in docs], "total": total, "counts": counts, "bucket": bucket, "mode": scope["mode"], "branches": branches, "report": last,
             "today": _iso(_today_uae()), "can_edit": scope["mode"] == "management" or await verify_permission(str(me.get("employee_id") or ""), "scheme_followup", "edit"),
             "auto_nudge": {"enabled": bool(pol.get("overdue_nudge_enabled")), "max_months": pol.get("overdue_nudge_max_months"), "every_days": pol.get("overdue_nudge_every_days")}}
+
+
+# ───────────────────────── pt.390 — Scheme Customers module (portal): upload recency ─────────────────────────
+@router.get("/scheme-customers/upload-history")
+async def scheme_customers_upload_history(request: Request, limit: int = Query(10, ge=1, le=100)):
+    scope = await followup_scope(current_actor(request))
+    if not scope["ok"]:
+        raise HTTPException(status_code=403, detail="Scheme Customers is not enabled for you")
+    return await scheme_upload_recency(limit)
 
 
 @router.post("/scheme-followup/{invoice}/log")

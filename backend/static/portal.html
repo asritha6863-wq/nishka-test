@@ -835,6 +835,7 @@ function renderSidebar() {
     _add('sop-management', 'SOP Management');
     _add('task-compliance', 'Task Compliance');
     _add('task-management', 'Task Management');
+    _add('scheme-customers', 'Scheme Customers', {style: 'font-weight:600;color:#9D174D'});
     _add('crm-admin', 'CRM');
     _add('permission-center', 'Permission Center', {style: 'font-weight:600;color:#C04365'});
     _add('password-mgmt', 'Password Management');
@@ -1031,6 +1032,7 @@ const CMD_MODULES = [
   {key:'task-compliance',label:'Task Compliance',cat:'Operations',icon:'T'},
   {key:'task-management',label:'Task Management',cat:'Operations',icon:'T'},
   {key:'crm-admin',label:'CRM Management',cat:'Sales',icon:'C'},
+  {key:'scheme-customers',label:'Scheme Customers',cat:'Sales',icon:'S'},
   {key:'incentive-settings',label:'Incentive Settings',cat:'Incentives',icon:'I'},
   {key:'incentive-pool',label:'Pool Distribution',cat:'Incentives',icon:'P'},
   {key:'incentive-calculator',label:'Incentive Calculator',cat:'Incentives',icon:'I'},
@@ -1696,7 +1698,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',manual:'Manual / Help',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-pool':'Pool Distribution','incentive-calculator':'Incentive Calculator','incentive-exemptions':'Zero-Making Exemptions','sales-analysis':'Sales Analysis','target-audit':'Target Audit Log','stock-turn':'Stock Turn','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','escalation-board':'Escalation Board','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','bulk-branch-assign':'Bulk Branch Assignment','branches-admin':'Branches','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration','trusted-devices-admin':'Trusted Devices','category-remap':'Category Re-map','security-log':'Security Log','procurement':'Procurement','it-assets':'IT Assets',travel:'Travel'};
+  const titles = {dashboard:'Dashboard',manual:'Manual / Help',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-pool':'Pool Distribution','incentive-calculator':'Incentive Calculator','incentive-exemptions':'Zero-Making Exemptions','sales-analysis':'Sales Analysis','target-audit':'Target Audit Log','stock-turn':'Stock Turn','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','escalation-board':'Escalation Board','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','bulk-branch-assign':'Bulk Branch Assignment','branches-admin':'Branches','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','scheme-customers':'Scheme Customers','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration','trusted-devices-admin':'Trusted Devices','category-remap':'Category Re-map','security-log':'Security Log','procurement':'Procurement','it-assets':'IT Assets',travel:'Travel'};
   return titles[page] || page;
 }
 
@@ -1774,7 +1776,7 @@ async function renderPage(page) {
     switch(page) {
       case 'manual': if (await _ensure('renderManual', 'manual.js')) await _safeCall('Manual / Help', () => renderManual(c)); break;
       case 'dashboard': { const _html = await dashboardPage(); if (_myToken !== _renderToken) break; c.innerHTML = _html; break; }
-      case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); loadTargetsLastUpload(); loadSchemeLastUpload(); break;
+      case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); loadTargetsLastUpload(); break;
       case 'reports': c.innerHTML = reportsPage(); loadTrackForms(); break;
       case 'users':
         if (await _ensure('renderUsers', 'employees.js')) await _safeCall('Employee Management', () => renderUsers(c));
@@ -1818,6 +1820,7 @@ async function renderPage(page) {
     case 'task-compliance': await renderTaskCompliance(c); break;
     case 'task-management': await renderTaskManagement(c); break;
     case 'crm-admin': await renderCRMAdmin(c); break;
+    case 'scheme-customers': if (await _ensure('renderSchemeCustomers', 'scheme-customers.js')) await _safeCall('Scheme Customers', () => renderSchemeCustomers(c)); break;
     case 'rbac': await renderPermissionCenter(c); break;
     case 'module-perms': await renderPermissionCenter(c); break;
     case 'user-perms': await renderPermissionCenter(c); break;
@@ -2269,14 +2272,9 @@ function uploadPage() {
       <button class="btn btn-primary" id="gs-btn" onclick="uploadGoldSales()" disabled style="background:#D4A017" data-testid="gs-upload-btn">Upload Gold Sales</button>
       <div class="result" id="gs-result"></div>
     </div>
-    <div class="card" style="border:2px solid #9D174D;background:linear-gradient(135deg,#FDF2F8,#fff)" data-testid="scheme-upload-card">
-      <h3 style="color:#9D174D">Upload Scheme Installment Report (POS export)</h3>
-      <p style="color:#666;font-size:13px;margin-bottom:12px">Upload the POS <b>INSTALLMENT REPORT</b> exactly as exported — for <b>all running schemes</b> (every status, not filtered by joining month) — every week before the Monday payout. Rows are matched by Invoice No., so re-uploads simply refresh instalments paid, next due date and status. Feeds scheme targets, the Monday incentive sheet (3 / 6-month clawback checks), Scheme Customers and overdue reminders.</p>
-      <div class="file-drop" id="sch-drop" onclick="document.getElementById('sch-file').click()" data-testid="sch-drop">Click to select the Installment Report Excel</div>
-      <input type="file" id="sch-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('sch')">
-      <button class="btn btn-primary" id="sch-btn" onclick="uploadSchemeReport()" disabled style="background:#9D174D" data-testid="sch-upload-btn">Upload Installment Report</button>
-      <div class="result" id="sch-result" data-testid="sch-result"></div>
-      <div id="sch-last-upload" style="margin-top:10px;font-size:12px;color:#475569" data-testid="sch-last-upload"></div>
+    <div class="card" style="border:1.5px dashed #9D174D;background:#FDF2F8;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap" data-testid="scheme-upload-moved">
+      <div><b style="color:#9D174D">Scheme Installment Report</b> <span style="color:#666;font-size:13px">has its own module now — upload it, see when it was last uploaded and sort customers by paid / due in <b>Scheme Customers</b>.</span></div>
+      <button class="btn btn-primary" style="background:#9D174D" onclick="navigate('scheme-customers')" data-testid="scheme-upload-goto">Open Scheme Customers</button>
     </div>
     <div class="card" style="border:2px solid #7C3AED;background:linear-gradient(135deg,#F3E8FF,#fff)">
       <h3 style="color:#7C3AED">Import Employee Profiles</h3>

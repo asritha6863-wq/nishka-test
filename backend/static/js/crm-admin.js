@@ -1868,13 +1868,20 @@ async function crmRenderImportRecency() {
   var el = document.getElementById('crm-import-recency'); if (!el) return;
   var h = await crmLoadImportHistory();
   if (!h) { el.innerHTML = ''; return; }
+  var importBtn = '<button onclick="crmShowImportModal()" data-testid="crm-import-now" style="margin-left:10px;background:#1A1A2E;color:#fff;border:0;padding:5px 14px;border-radius:999px;cursor:pointer;font-size:11.5px;font-weight:700"><i class="fas fa-file-import" style="margin-right:4px"></i>Import now</button>';
   if (!h.last) {
-    el.innerHTML = '<i class="fas fa-circle-info" style="color:#B45309;margin-right:5px"></i><b>No customer upload recorded yet.</b> Uploads made from today onwards are tracked here — use <b>Import</b> after every billing day, week or whenever you have new customers.';
+    el.style.background = '#FFFBEB'; el.style.borderColor = '#FDE68A';
+    el.innerHTML = '<i class="fas fa-circle-info" style="color:#B45309;margin-right:5px"></i><b>No customer upload recorded yet.</b> Uploads made from today onwards are tracked here — use <b>Import</b> after every billing day, week or whenever you have new customers.' + importBtn;
     return;
   }
   var days = h.days_since_last, col = days >= 10 ? '#B42318' : days >= 3 ? '#B45309' : '#166534';
+  // pt.390 — gentle stale-data nudge: 10+ days without a customer upload
+  if (days >= 10) {
+    el.style.background = '#FEF2F2'; el.style.borderColor = '#FECACA';
+    var nudge = '<div data-testid="crm-stale-nudge" style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;color:#991B1B;font-weight:700"><i class="fas fa-triangle-exclamation"></i> Customer data is ' + days + ' days old — new customers billed since ' + fmtDate(h.last.at.slice(0,10)) + ' are not in CRM yet.' + importBtn + '</div>';
+  } else { el.style.background = '#F8FAFC'; el.style.borderColor = '#E2E8F0'; var nudge = ''; }
   var stores = Object.keys(h.per_branch || {}).sort().map(function(b){ var p = h.per_branch[b]; return '<span data-testid="crm-import-last-' + b + '" style="display:inline-block;background:#fff;border:1px solid #E2E8F0;border-radius:999px;padding:1px 9px;margin:2px 2px;font-size:11px"><b>' + _crmBranchName(b) + '</b> ' + fmtDate(p.at.slice(0,10)) + ' <span style="color:#64748b">(' + _crmAgo(p.at) + ', ' + (p.created||0) + ' new)</span></span>'; }).join('');
-  el.innerHTML = '<i class="fas fa-cloud-arrow-up" style="color:' + col + ';margin-right:5px"></i><b>Customer data last uploaded:</b> <span data-testid="crm-import-last-at" style="color:' + col + ';font-weight:700">' + fmtDateTime(h.last.at) + ' (' + _crmAgo(h.last.at) + ')</span>' +
+  el.innerHTML = nudge + '<i class="fas fa-cloud-arrow-up" style="color:' + col + ';margin-right:5px"></i><b>Customer data last uploaded:</b> <span data-testid="crm-import-last-at" style="color:' + col + ';font-weight:700">' + fmtDateTime(h.last.at) + ' (' + _crmAgo(h.last.at) + ')</span>' +
     ' — ' + _crmBranchName(h.last.branch) + (h.last.by_name || h.last.by ? ' by ' + (h.last.by_name || h.last.by) : '') + ' · ' + (h.last.created||0) + ' new customer' + ((h.last.created||0)===1?'':'s') + (h.last.file_name ? ' · <span style="color:#64748b">' + h.last.file_name.replace(/</g,'&lt;') + '</span>' : '') +
     (stores ? '<div style="margin-top:5px"><span style="color:#64748b">Per store:</span> ' + stores + '</div>' : '');
 }

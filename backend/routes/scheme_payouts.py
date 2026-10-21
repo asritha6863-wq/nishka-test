@@ -587,6 +587,36 @@ async def _notify_sheet_ready(run: dict):
 
 
 # ───────────────────────────── CRM: scheme customers ─────────────────────────────
+# pt.390 — portal "Scheme Customers" module: sort options, state labels, upload recency
+STATE_LABEL = {"overdue": "Overdue", "due_soon": "Due this week", "pending": "Pending 1st payment", "lapsed": "Stopped (lapsed)", "active": "Active · up to date",
+               "completed": "Completed", "transferred": "Fund Transfer", "withdrawn": "Fund Withdraw / Closed"}
+OPEN_STATES = ["overdue", "due_soon", "pending", "lapsed", "active"]
+SORTS = {"due": [("crm.rank", 1), ("crm.days_overdue", -1), ("next_payment_date", 1)], "months_missed": [("crm.months_missed", -1), ("crm.amount_due", -1)],
+         "amount_due": [("crm.amount_due", -1), ("crm.days_overdue", -1)], "paid_desc": [("installments_paid", -1), ("paid_amount", -1)], "paid_asc": [("installments_paid", 1), ("paid_amount", 1)],
+         "paid_amount": [("paid_amount", -1)], "balance": [("balance_amount", -1)], "next_due": [("next_payment_date", 1)], "customer": [("customer_name", 1)], "joined": [("invoice_date", -1)],
+         "seller": [("employee_name", 1), ("customer_name", 1)]}
+SCHEME_STALE_DAYS = 8  # the POS Installment Report is uploaded weekly before the Monday payout
+
+
+async def scheme_upload_recency(limit: int = 10) -> dict:
+    """Last POS Installment Report uploads + how stale the scheme data is (shown on the Scheme Customers page)."""
+    rows = await db[BATCHES].find({}, {"_id": 0}).sort("uploaded_at", -1).to_list(limit)
+    for r in rows:
+        ua = r.get("uploaded_at")
+        if isinstance(ua, datetime):
+            r["uploaded_at"] = (ua if ua.tzinfo else ua.replace(tzinfo=timezone.utc)).isoformat()
+        r["unmatched_count"] = len(r.get("unmatched") or [])
+        r.pop("unmatched", None)
+    last = rows[0] if rows else None
+    days = None
+    if last and last.get("uploaded_at"):
+        try:
+            days = max(0, (_now() - datetime.fromisoformat(last["uploaded_at"])).days)
+        except ValueError:
+            days = None
+    return {"last": last, "days_since_last": days, "stale_after_days": SCHEME_STALE_DAYS, "stale": days is not None and days >= SCHEME_STALE_DAYS, "recent": rows}
+
+
 def _state(doc: dict, ev: dict, today: date) -> str:
     st = (doc.get("pos_status") or "").strip().upper()
     if st == "PENDING":
@@ -607,8 +637,11 @@ def _state(doc: dict, ev: dict, today: date) -> str:
 
 @router.get("/scheme-customers")
 async def scheme_customers(request: Request, branch: Optional[str] = Query(None), state: Optional[str] = Query(None), q: Optional[str] = Query(None),
-                           seller: Optional[str] = Query(None), streak: int = Query(0, ge=0, le=6), limit: int = Query(200, ge=1, le=1000), offset: int = Query(0, ge=0)):
-    """Role-scoped scheme customer list: salesperson → own customers; manager/director → their stores; HR/HO → all."""
+                           seller: Optional[str] = Query(None), streak: int = Query(0, ge=0, le=6), limit: int = Query(200, ge=1, le=1000), offset: int = Query(0, ge=0),
+                           sort: str = Query("due"), with_upload: bool = Query(False)):
+    """Role-scoped scheme customer list: salesperson → own customers; manager/director → their stores; HR/HO → all.
+    pt.390 — `sort` (due | months_missed | amount_due | paid_desc | paid_asc | paid_amount | balance | next_due | customer | joined | seller),
+    `state=open` (every running state), `totals` and `with_upload` (last upload + staleness) for the portal Scheme Customers module."""
     me = current_actor(request)
     my_id = str(me.get("employee_id") or "")
     pol = await load_policy()
@@ -636,18 +669,32 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     pol = await ensure_crm_fresh(pol)
     counts: Dict[str, int] = {}
     total_all = 0
-    async for g in db[COL].aggregate([{"$match": query}, {"$group": {"_id": "$crm.state", "n": {"$sum": 1}, "s3": {"$sum": {"$cond": [{"$eq": ["$crm.streak", 3]}, 1, 0]}}, "s6": {"$sum": {"$cond": [{"$eq": ["$crm.streak", 6]}, 1, 0]}}}}]):
-        counts[g["_id"] or "active"] = g["n"]
+    totals = {"open": 0, "amount_due": 0.0, "overdue_amount": 0.0, "paid_amount": 0.0, "balance": 0.0}
+    async for g in db[COL].aggregate([{"$match": query}, {"$group": {"_id": "$crm.state", "n": {"$sum": 1}, "s3": {"$sum": {"$cond": [{"$eq": ["$crm.streak", 3]}, 1, 0]}}, "s6": {"$sum": {"$cond": [{"$eq": ["$crm.streak", 6]}, 1, 0]}},
+                                                                   "due": {"$sum": {"$ifNull": ["$crm.amount_due", 0]}}, "paid": {"$sum": {"$ifNull": ["$paid_amount", 0]}}, "bal": {"$sum": {"$ifNull": ["$balance_amount", 0]}}}}]):
+        st = g["_id"] or "active"
+        counts[st] = g["n"]
         counts["streak_3"] = counts.get("streak_3", 0) + g["s3"]
         counts["streak_6"] = counts.get("streak_6", 0) + g["s6"]
         total_all += g["n"]
+        totals["paid_amount"] += float(g["paid"] or 0)
+        if st in OPEN_STATES:
+            totals["open"] += g["n"]
+            totals["amount_due"] += float(g["due"] or 0)
+            totals["balance"] += float(g["bal"] or 0)
+        if st in ("overdue", "lapsed"):
+            totals["overdue_amount"] += float(g["due"] or 0)
+    for k in ("amount_due", "overdue_amount", "paid_amount", "balance"):
+        totals[k] = round(totals[k], 2)
     f = dict(query)
-    if state:
+    if state == "open":
+        f["crm.state"] = {"$in": OPEN_STATES}
+    elif state:
         f["crm.state"] = state
     if streak:
         f["crm.streak"] = streak
     total = await db[COL].count_documents(f)
-    docs = await db[COL].find(f, LEAN).sort([("crm.rank", 1), ("crm.days_overdue", -1), ("next_payment_date", 1)]).skip(offset).limit(limit).to_list(None)
+    docs = await db[COL].find(f, LEAN).sort(SORTS.get(sort) or SORTS["due"]).skip(offset).limit(limit).to_list(None)
     rows = []
     for d in docs:
         ev = evaluate(d, pol, today)
@@ -668,7 +715,9 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     sellers = sorted({(s["_id"]["id"], s["_id"]["name"] or "") async for s in db[COL].aggregate([{"$match": {**query, "employee_id": {"$nin": [None, ""]}}}, {"$group": {"_id": {"id": "$employee_id", "name": "$employee_name"}}}])}, key=lambda x: x[1])
     branches = sorted(b or "—" for b in await db[COL].distinct("store_branch", query))
     scope = "mine" if not _is_management(me) else ("branches" if allowed else "all")
-    return {"rows": rows, "total": total, "counts": counts, "all": total_all, "today": _iso(today), "report": last, "scope": scope,
+    return {"rows": rows, "total": total, "counts": counts, "all": total_all, "today": _iso(today), "report": last, "scope": scope, "totals": totals, "sort": sort if sort in SORTS else "due",
+            "state_labels": STATE_LABEL, "upload": (await scheme_upload_recency(5)) if with_upload else None,
+            "can_upload": (str(me.get("role") or "").lower() in {"superadmin", "hr", "coo", "chairman", "md", "director", "manager", "admin"}) or me.get("is_admin") is True,
             "my_payout": await my_payout_line(str(me.get("employee_id") or "")) if scope == "mine" else None,
             "branches": branches, "sellers": [{"employee_id": a, "name": b} for a, b in sellers], "policy": {k: pol[k] for k in ("rate_pct", "full_clawback_below_installments", "half_clawback_below_installments", "lapse_months")}}
 
