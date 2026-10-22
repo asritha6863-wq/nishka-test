@@ -6,7 +6,7 @@ let UPC_MODULES = [
   {key:'forms',label:'Forms & Approvals',rbac:'forms',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'file-alt',route:'/(tabs)/assessments'},
   {key:'form_assignments',label:'Form Assignments',rbac:'form_assignments',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'file-signature',route:'/forms-management'},
   {key:'responses',label:'Responses',rbac:'responses',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'reply-all',route:'/forms-management/responses'},
-  {key:'hr_team',label:'Employee Management (HR & Team)',rbac:'employees',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'users',route:'/(tabs)/hr'},
+  {key:'hr_team',label:'Employees (HR & Team)',rbac:'employees',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'users',route:'/(tabs)/hr'},
   {key:'departments',label:'Departments',rbac:'departments',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'sitemap',route:'/hr/departments'},
   {key:'branches',label:'Branches',rbac:'branches',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'code-branch',route:'/branches'},
   {key:'sop',label:'SOP',rbac:'sop',actions:['view','add','update','delete','export','approve','publish','assign'],icon:'clipboard-list',route:'/(tabs)/sops'},
@@ -845,7 +845,12 @@ async function _upcSaveEmpPerms(eid, lock) {
 async function _upcResetEmpPerms(eid) {
   if (!confirm('Reset ' + eid + ' to role defaults? All custom overrides will be removed.')) return;
   try {
-    await fetch(API+'/user-rbac/'+eid, {method:'DELETE'});
+    const res = await fetch(API+'/user-rbac/'+eid, {method:'DELETE'});
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({}));
+      alert('Could not reset ' + eid + ': ' + (e.detail || ('HTTP ' + res.status)) + (res.status === 403 && /safety/i.test(e.detail||'') ? '\n\nTip: in the preview (Read-only Safety Mode) deletes are blocked — use Unlock + untick instead, or reset in production.' : ''));
+      return;
+    }
     alert('Reset to defaults for ' + eid);
     _upcLoadEmpPerms(eid);
   } catch(e) { alert('Error: ' + e.message); }
@@ -1703,6 +1708,7 @@ let _upcModuleAuditStore = '';
 async function _upcLoadModuleAudit(refresh) {
   const box = document.getElementById('upc-module-audit');
   if (!box) return;
+  if (refresh) box.innerHTML = '<div data-testid="module-audit-loading" style="color:#6B7280;font-size:13px"><i class="fas fa-spinner fa-spin" style="margin-right:6px"></i>Recomputing who can see which module (same rules as the app)…</div>';
   try {
     const res = await fetch(API+'/rbac/module-audit' + (refresh ? '?refresh=true' : ''));
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -1735,7 +1741,7 @@ function _upcRenderModuleAudit() {
   h += '<div style="font-weight:700;color:#374151;font-size:13px;margin-bottom:6px">Per store — how many employees can open each module <span style="font-weight:400;color:#9CA3AF">(click a store for its employees)</span></div>';
   h += '<div style="overflow-x:auto;margin-bottom:18px"><table data-testid="module-audit-summary" style="border-collapse:separate;border-spacing:0;font-size:11px;min-width:100%">';
   h += '<thead><tr><th style="position:sticky;left:0;background:#F9FAFB;text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;min-width:120px">Store</th><th style="padding:6px;background:#F9FAFB;border-bottom:2px solid #E5E7EB">Staff</th>';
-  mods.forEach(m => { h += '<th title="'+esc(m.category)+'" style="padding:6px 3px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;writing-mode:vertical-rl;transform:rotate(180deg);height:110px;font-weight:600;color:#374151;white-space:nowrap">'+esc(m.label)+'</th>'; });
+  mods.forEach(m => { h += '<th title="'+esc(m.category)+'" style="padding:6px 3px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;writing-mode:vertical-rl;transform:rotate(180deg);height:150px;font-weight:600;color:#374151;white-space:nowrap;line-height:1.1">'+esc(m.label)+'</th>'; });
   h += '</tr></thead><tbody>';
   stores.forEach(st => {
     const sel = _upcModuleAuditStore === st.store;
@@ -1751,7 +1757,7 @@ function _upcRenderModuleAudit() {
     h += '<button data-testid="module-audit-clear-store" onclick="_upcModuleAuditStore=\'\';_upcRenderModuleAudit()" style="padding:3px 10px;border:1px solid #D1D5DB;border-radius:999px;background:#fff;font-size:11px;cursor:pointer">All stores</button></div>';
     h += '<div style="overflow-x:auto"><table data-testid="module-audit-detail" style="border-collapse:separate;border-spacing:0;font-size:11px;min-width:100%">';
     h += '<thead><tr><th style="position:sticky;left:0;background:#F9FAFB;text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;min-width:200px">Employee</th><th style="padding:6px;background:#F9FAFB;border-bottom:2px solid #E5E7EB">Access</th>';
-    mods.forEach(m => { h += '<th style="padding:6px 3px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;writing-mode:vertical-rl;transform:rotate(180deg);height:110px;font-weight:600;color:#374151;white-space:nowrap">'+esc(m.label)+'</th>'; });
+    mods.forEach(m => { h += '<th style="padding:6px 3px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;writing-mode:vertical-rl;transform:rotate(180deg);height:150px;font-weight:600;color:#374151;white-space:nowrap;line-height:1.1">'+esc(m.label)+'</th>'; });
     h += '</tr></thead><tbody>';
     rows.forEach(r => {
       const acc = r.locked ? '<span style="font-size:9px;font-weight:700;padding:1px 6px;border-radius:6px;background:#1E293B;color:#fff">LOCKED'+(r.preset?' · '+esc(r.preset):'')+'</span>' : r.has_override ? '<span style="font-size:9px;font-weight:700;padding:1px 6px;border-radius:6px;background:#FEF3C7;color:#92400E">CUSTOM</span>' : '<span style="font-size:9px;color:#9CA3AF">role</span>';

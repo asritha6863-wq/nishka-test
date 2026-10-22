@@ -59,3 +59,8 @@
   `backend/helpers/app_build.py` SERVER_APP_BUILD to the same new value (date-based `YYYY.MM.DD.n`). Older builds then see
   the banner; `legacy` = pre-pt.401 builds (no banner possible) → see Login Audit → App Builds.
 - Policy editable in portal (Login Audit → App Builds & Update Nudge); store links optional.
+
+## pt.402 — Module Audit + presets
+- Bulk RBAC computations: set `helpers.rbac_prefetch.PREFETCH` ({users, roles, overrides}) around `get_my_modules` calls.
+- Presets live in `helpers/rbac_presets.py`; keys must be Permission Center RBAC keys (registry rbac + sub-rows).
+- ALL permission-mutating endpoints call `_require_admin(request)` — keep that when adding new ones.

@@ -52,7 +52,7 @@ BASE_MODULES: List[Dict] = [
     {"key": "form_scores", "rbac": "form_scores", "label": "Form Scores", "actions": ["view", "export"], "icon": "chart-bar", "route": "/hr/score-dashboard", "category": "Assessment & Forms", "mobile_key": "form-scores", "default_roles": ["hr", "superadmin", "coo", "chairman", "director", "cluster_director", "zonal_director"]},
     {"key": "appraisals", "rbac": "appraisals", "label": "Appraisals", "actions": DEFAULT_ACTIONS, "icon": "star", "route": "/(tabs)/assessments", "category": "Assessment & Forms", "mobile_key": "appraisals"},
     {"key": "quarterly", "rbac": "quarterly", "label": "Quarterly Reviews", "actions": DEFAULT_ACTIONS, "icon": "calendar-alt", "route": "/quarterly-reviews", "category": "Assessment & Forms", "mobile_key": "quarterly"},
-    {"key": "hr_team", "rbac": "employees", "label": "Employee Management (HR & Team)", "actions": DEFAULT_ACTIONS, "icon": "users", "route": "/(tabs)/hr", "category": "HR Management", "mobile_key": "hrms"},
+    {"key": "hr_team", "rbac": "employees", "label": "Employees (HR & Team)", "actions": DEFAULT_ACTIONS, "icon": "users", "route": "/(tabs)/hr", "category": "HR Management", "mobile_key": "hrms"},
     {"key": "departments", "rbac": "departments", "label": "Departments", "actions": DEFAULT_ACTIONS, "icon": "sitemap", "route": "/hr/departments", "category": "HR Management"},
     {"key": "branches", "rbac": "branches", "label": "Branches", "actions": DEFAULT_ACTIONS, "icon": "code-branch", "route": "/branches", "category": "HR Management", "mobile_key": "branches"},
     {"key": "attendance", "rbac": "attendance", "label": "Attendance", "actions": DEFAULT_ACTIONS, "icon": "clock", "route": "/attendance", "category": "HR Management", "mobile_key": "attendance"},

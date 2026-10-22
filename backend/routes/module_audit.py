@@ -171,7 +171,7 @@ async def module_audit_print(request: Request, branch: Optional[str] = Query(Non
     h1 { font-size: 16px; margin: 0 0 2px; color: #C04365; } h2 { font-size: 13px; margin: 0 0 6px; color: #C04365; }
     .meta { color: #6B7280; font-size: 10px; margin-bottom: 8px; }
     table { border-collapse: collapse; width: 100%; } th, td { border: 1px solid #E5E7EB; padding: 2px 3px; }
-    th { background: #F9FAFB; font-weight: 700; } th.v { writing-mode: vertical-rl; transform: rotate(180deg); height: 92px; font-size: 8.5px; white-space: nowrap; }
+    th { background: #F9FAFB; font-weight: 700; } th.v { writing-mode: vertical-rl; transform: rotate(180deg); height: 124px; font-size: 8.5px; white-space: nowrap; }
     td.c { text-align: center; } td.n { text-align: center; font-weight: 700; } td.z { color: #D1D5DB; text-align: center; }
     .page { page-break-after: always; } .page:last-child { page-break-after: auto; }
     .tag { font-size: 8px; font-weight: 700; padding: 0 4px; border-radius: 6px; } .lock { background: #1E293B; color: #fff; } .cust { background: #FEF3C7; color: #92400E; }
