@@ -773,7 +773,8 @@ async def verify_permission(employee_id: str, module: str, action: str) -> bool:
         return True
     user_override = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0})
     if user_override and "permissions" in user_override:
-        module_perms = user_override["permissions"].get(module, None)
+        from helpers.module_registry import override_permissions as _ovr_perms
+        module_perms = (await _ovr_perms(user_override)).get(module, None)
         if module_perms is not None:
             return action in module_perms
     if user.get("is_admin"):
@@ -797,7 +798,8 @@ async def get_user_permissions(employee_id: str, module: str) -> list:
         return list(ALL_ACTIONS)
     user_override = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0})
     if user_override and "permissions" in user_override:
-        module_perms = user_override["permissions"].get(module, None)
+        from helpers.module_registry import override_permissions as _ovr_perms
+        module_perms = (await _ovr_perms(user_override)).get(module, None)
         if module_perms is not None:
             return module_perms
     if user.get("is_admin"):

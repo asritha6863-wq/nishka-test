@@ -264,6 +264,35 @@ async def role_defaults_with_registry(role: str) -> Dict[str, List[str]]:
     return base
 
 
+# Permission Center sub-rows (mirror of UPC_SUB_MODULE_MAP in static/js/unified-permissions.js) — part of a locked snapshot.
+SUB_MODULE_KEYS = set(SUB_FEATURE_KEYS) | {
+    "sop_library", "sop_daily", "sop_generate",
+    "helpdesk_my_tickets", "helpdesk_pending", "helpdesk_it_queue", "helpdesk_all",
+    "task_my_tasks", "task_assign", "task_all",
+    "hr_employee_directory", "hr_departments", "hr_create_employee", "hr_forms",
+    "reports_store_ranking", "reports_consolidated", "reports_hr_completed", "reports_task_compliance",
+    "appraisals_self", "appraisals_manager", "appraisals_director",
+}
+
+
+async def lockable_keys() -> set:
+    """Every RBAC key an admin can tick in the Permission Center: registry modules + their sub-rows."""
+    keys = {m["rbac"] for m in await get_module_registry()}
+    return keys | {k for k in SUB_MODULE_KEYS if "-" not in k}
+
+
+async def override_permissions(override: Optional[Dict]) -> Dict[str, List[str]]:
+    """pt.399 — the per-user override as it must be applied. A LOCKED override ("Lock to ticked only") is a complete
+    snapshot: every lockable key it does not list — including modules registered later — counts as explicitly revoked."""
+    if not override or not isinstance(override.get("permissions"), dict):
+        return {}
+    perms = {k: list(v) for k, v in override["permissions"].items()}
+    if override.get("locked"):
+        for k in await lockable_keys():
+            perms.setdefault(k, [])
+    return perms
+
+
 def all_module_keys(modules: List[Dict]) -> List[str]:
     """Every key the mobile Home / tabs may look up: registry key, rbac key and mobile tile key."""
     keys: List[str] = []

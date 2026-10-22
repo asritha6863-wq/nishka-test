@@ -683,6 +683,7 @@ async function _upcLoadEmpPerms(eid) {
     html += data.has_override
       ? '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:#F59E0B;color:#fff;font-weight:600">CUSTOM PERMS</span>'
       : '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:#6B7280;color:#fff;font-weight:600">ROLE DEFAULTS</span>';
+    if (data.locked) html += '<span data-testid="emp-perm-locked-badge" title="Only the ticked modules are allowed — anything unticked (including modules added later) stays hidden" style="font-size:10px;padding:2px 8px;border-radius:4px;background:#1E293B;color:#fff;font-weight:600"><i class="fas fa-lock" style="margin-right:4px;font-size:9px"></i>LOCKED · TICKED ONLY</span>';
     html += '</div></div></div>';
     html += '<button data-testid="reset-emp-perms" onclick="_upcResetEmpPerms(\''+eid+'\')" style="padding:6px 14px;border:1px solid #EF4444;border-radius:6px;background:#FEF2F2;color:#EF4444;font-size:11px;font-weight:600;cursor:pointer">Reset to Defaults</button>';
     html += '</div>';
@@ -690,9 +691,13 @@ async function _upcLoadEmpPerms(eid) {
     // pt.398 — modules registered AFTER this employee's override was saved are not in the override yet, so they still
     // follow the role default. Flag them so the admin knows a Save is needed to lock them down.
     const ovr = data.override_permissions || {};
-    const viaRole = data.has_override
+    const viaRole = (data.has_override && !data.locked)
       ? allModules.filter(m => !Object.prototype.hasOwnProperty.call(ovr, m) && (data.effective_permissions[m] || []).length)
       : [];
+    if (data.locked) {
+      html += '<div data-testid="emp-perm-locked-note" style="margin-bottom:10px;padding:9px 12px;border-radius:8px;background:#F1F5F9;border:1px solid #CBD5E1;color:#1E293B;font-size:11.5px;line-height:1.5">';
+      html += '<i class="fas fa-lock" style="margin-right:6px"></i><b>Locked to ticked only.</b> This employee gets exactly what is ticked below — modules added to the app later stay hidden until you tick them. Saving keeps the lock; use <b>Unlock</b> to let unticked modules follow the role again.</div>';
+    }
     if (viaRole.length) {
       html += '<div data-testid="emp-perm-via-role-note" style="margin-bottom:10px;padding:9px 12px;border-radius:8px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;font-size:11.5px;line-height:1.5">';
       html += '<i class="fas fa-exclamation-triangle" style="margin-right:6px"></i><b>'+viaRole.length+' module(s) still follow the <u>role default</u></b> for this employee (not in the saved override yet): ';
@@ -715,7 +720,7 @@ async function _upcLoadEmpPerms(eid) {
       const hoNote = (mod === 'walk_ins' && data.walk_ins_ho_disabled)
         ? '<div data-testid="emp-perm-walkins-ho-note" style="font-size:10.5px;color:#9A3412;font-weight:500;margin-top:3px"><i class="fas fa-ban" style="margin-right:4px"></i>Head Office staff: Walk-In Tracker is switched off (only SuperAdmin keeps it) — ticks here have no effect.</div>'
         : '';
-      const viaRoleTag = (data.has_override && !Object.prototype.hasOwnProperty.call(ovr, mod) && effective.length)
+      const viaRoleTag = (data.has_override && !data.locked && !Object.prototype.hasOwnProperty.call(ovr, mod) && effective.length)
         ? ' <span data-testid="emp-perm-via-role-'+mod+'" title="Not in this employee\'s override yet — inherited from the role default" style="font-size:9px;padding:1px 6px;border-radius:8px;background:#FEF3C7;color:#92400E;font-weight:700;vertical-align:middle">VIA ROLE</span>'
         : '';
       html += '<tr style="background:'+bg+'"><td style="font-weight:600;color:#C04365;padding:8px 10px;border-bottom:1px solid #F0F0F0">'+(moduleLabels[mod]||mod)+viaRoleTag+hoNote+'</td>';
@@ -744,7 +749,11 @@ async function _upcLoadEmpPerms(eid) {
 
     // Action buttons
     html += '<div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">';
-    html += '<button data-testid="save-emp-perms" onclick="_upcSaveEmpPerms(\''+eid+'\')" style="padding:10px 24px;background:#C04365;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;transition:opacity 0.2s" onmouseenter="this.style.opacity=0.9" onmouseleave="this.style.opacity=1">Save Permissions</button>';
+    html += '<button data-testid="save-emp-perms" onclick="_upcSaveEmpPerms(\''+eid+'\')" style="padding:10px 24px;background:#C04365;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;transition:opacity 0.2s" onmouseenter="this.style.opacity=0.9" onmouseleave="this.style.opacity=1">'+(data.locked ? 'Save (keep lock)' : 'Save Permissions')+'</button>';
+    // pt.399 — Lock to ticked only: saves EVERY module explicitly so new modules stay hidden for restricted users
+    html += data.locked
+      ? '<button data-testid="emp-unlock" onclick="_upcSaveEmpPerms(\''+eid+'\', false)" title="Unticked modules follow the role default again" style="padding:10px 20px;background:#fff;color:#1E293B;border:1.5px solid #1E293B;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer"><i class="fas fa-lock-open" style="margin-right:6px"></i>Unlock</button>'
+      : '<button data-testid="emp-lock-ticked" onclick="_upcSaveEmpPerms(\''+eid+'\', true)" title="Save the ticked modules as the complete list — anything unticked, including modules added later, stays hidden" style="padding:10px 20px;background:#1E293B;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer"><i class="fas fa-lock" style="margin-right:6px"></i>Lock to ticked only</button>';
     html += '<button data-testid="emp-clear-all" onclick="_upcEmpClearAll()" style="padding:10px 20px;background:#EF4444;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">Clear All</button>';
     html += '<button data-testid="emp-full-access" onclick="_upcEmpFullAccess()" style="padding:10px 20px;background:#10B981;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">Grant Full Access</button>';
     html += '<button data-testid="emp-view-only" onclick="_upcEmpViewOnly()" style="padding:10px 20px;background:#F59E0B;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">Set View Only</button>';
@@ -762,15 +771,21 @@ function _upcToggleEmpPerm(mod, act, checked) {
   if (!checked) window._upcEmpPermState[mod] = window._upcEmpPermState[mod].filter(a => a !== act);
 }
 
-async function _upcSaveEmpPerms(eid) {
+async function _upcSaveEmpPerms(eid, lock) {
+  if (lock === true) {
+    const ticked = Object.keys(window._upcEmpPermState || {}).filter(k => (window._upcEmpPermState[k] || []).length).length;
+    if (!confirm('Lock ' + eid + ' to the ' + ticked + ' ticked module(s) only?\n\nEverything unticked — including modules added to the app later — stays hidden until you tick it here.')) return;
+  }
   try {
+    const body = {permissions: window._upcEmpPermState};
+    if (lock === true || lock === false) body.lock = lock;
     const res = await fetch(API+'/user-rbac/'+eid+'?updated_by='+(currentUser?.employee_id||'superadmin'), {
       method:'PUT',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({permissions: window._upcEmpPermState})
+      body:JSON.stringify(body)
     });
     if (res.ok) {
-      alert('Permissions saved for ' + eid);
+      alert(lock === true ? 'Locked: ' + eid + ' now gets only the ticked modules' : (lock === false ? 'Unlocked: unticked modules follow the role default for ' + eid : 'Permissions saved for ' + eid));
       _upcLoadEmpPerms(eid);
     } else {
       const d = await res.json();
@@ -1203,7 +1218,7 @@ function _renderDiffBody() {
   const enriched = rows.map(r => {
     const roleActs = roleDefaults[r.key] || [];
     const effActs = effective[r.key] || [];
-    const hasOverrideKey = Object.prototype.hasOwnProperty.call(overrides, r.key);
+    const hasOverrideKey = !!data.locked || Object.prototype.hasOwnProperty.call(overrides, r.key);
     const status = _diffClassify(roleActs, effActs, hasOverrideKey);
     return {...r, roleActs, effActs, status, hasOverrideKey};
   });
@@ -1226,6 +1241,7 @@ function _renderDiffBody() {
   html += data.has_override
     ? '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:#F59E0B;color:#fff;font-weight:600">HAS OVERRIDES</span>'
     : '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:#10B981;color:#fff;font-weight:600">ROLE DEFAULTS ONLY</span>';
+  if (data.locked) html += '<span data-testid="diff-locked-badge" style="font-size:10px;padding:2px 8px;border-radius:4px;background:#1E293B;color:#fff;font-weight:600"><i class="fas fa-lock" style="margin-right:4px;font-size:9px"></i>LOCKED · TICKED ONLY</span>';
   html += '</div></div></div>';
   html += '<div style="display:flex;gap:12px;flex-wrap:wrap">';
   html += '<div style="text-align:center"><div style="font-size:18px;font-weight:800;color:#10B981">'+inheritedCount+'</div><div style="font-size:10px;color:#6B7280;font-weight:600">FROM ROLE</div></div>';
@@ -1311,7 +1327,7 @@ function _diffBuildRows() {
   return rows.map(r => {
     const roleActs = roleDefaults[r.key] || [];
     const effActs = effective[r.key] || [];
-    const hasOverrideKey = Object.prototype.hasOwnProperty.call(overrides, r.key);
+    const hasOverrideKey = !!data.locked || Object.prototype.hasOwnProperty.call(overrides, r.key);
     const status = _diffClassify(roleActs, effActs, hasOverrideKey);
     return {...r, roleActs, effActs, status};
   });

@@ -40,3 +40,8 @@
 - Mobile: MyRequisitionsCard needs `procurement`, LeadershipAlertsCard needs `profit-warnings`.
 - Preview Safety Mode blocks DELETE /user-rbac → "Reset to Defaults" only works in production; restore in tests via PUT.
 - Tests: tests/test_pt398_rbac_registry_api.py (live, RUN_LIVE_DATA=1) + tests/test_pt398_module_registry_coverage.py → 14 pass.
+
+## pt.399 — Lock to ticked only
+- `user_rbac_overrides.locked=True` → `override_permissions()` fills `[]` for every `lockable_keys()` entry not listed
+  (registry rbac keys + SUB_MODULE_KEYS). Applied everywhere the override is read. PUT with `lock` omitted keeps the flag;
+  `lock:false` prunes back to deltas. 132 is locked. Keep `SUB_MODULE_KEYS` in sync with UPC_SUB_MODULE_MAP (JS).

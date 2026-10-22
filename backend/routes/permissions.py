@@ -133,6 +133,7 @@ async def delete_employee_permissions(employee_id: str):
 
 class UserRbacOverride(BaseModel):
     permissions: Dict[str, List[str]]
+    lock: Optional[bool] = None  # pt.399 — True: save as a complete "ticked only" snapshot; False: unlock; None: keep
 
 @router.get("/user-rbac/{employee_id}")
 async def get_user_rbac(employee_id: str):
@@ -180,12 +181,14 @@ async def get_user_rbac(employee_id: str):
             else:
                 role_defaults[mod] = []
     
-    # Merge: user override takes priority over role defaults
+    # Merge: user override takes priority over role defaults (pt.399: a LOCKED override revokes every unlisted key)
+    from helpers.module_registry import override_permissions as _ovr_perms
+    applied_override = await _ovr_perms(override)
     effective = {}
     all_modules = set(list(role_defaults.keys()) + list((await role_defaults_with_registry("superadmin")).keys()))
     for mod in all_modules:
-        if override and "permissions" in override and mod in override["permissions"]:
-            effective[mod] = override["permissions"][mod]
+        if mod in applied_override:
+            effective[mod] = applied_override[mod]
         else:
             effective[mod] = role_defaults.get(mod, [])
 
@@ -204,6 +207,7 @@ async def get_user_rbac(employee_id: str):
         "role_defaults": role_defaults,
         "effective_permissions": effective,
         "override_permissions": override.get("permissions", {}) if override else {},
+        "locked": bool(override and override.get("locked")),
         "walk_ins_ho_disabled": walk_ins_ho_disabled,
     }
 
@@ -234,6 +238,33 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
             else:
                 role_defaults[mod] = []
 
+    # pt.399 — "Lock to ticked only": the override becomes a complete snapshot (nothing pruned, every lockable key
+    # written explicitly, `locked: True`) so modules registered later stay hidden until an admin ticks them.
+    existing = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0, "locked": 1})
+    locked = update.lock if update.lock is not None else bool(existing and existing.get("locked"))
+    if locked:
+        from helpers.module_registry import lockable_keys
+        snapshot = {mod: list(acts) for mod, acts in (update.permissions or {}).items()}
+        for k in await lockable_keys():
+            snapshot.setdefault(k, [])
+        await db.user_rbac_overrides.update_one(
+            {"employee_id": employee_id},
+            {"$set": {
+                "employee_id": employee_id,
+                "permissions": snapshot,
+                "locked": True,
+                "locked_by": updated_by,
+                "locked_at": datetime.utcnow().isoformat(),
+                "updated_by": updated_by,
+                "updated_at": datetime.utcnow().isoformat()
+            }},
+            upsert=True
+        )
+        await db.employee_module_overrides.delete_one({"employee_id": employee_id})
+        await log_permission_change("rbac_override_locked", "employee", employee_id, updated_by,
+            {"action": "Locked per-user RBAC to ticked modules only"}, after=update.permissions)
+        return {"message": f"RBAC locked to ticked modules for {employee_id}", "employee_id": employee_id, "locked": True}
+
     # Prune modules that match role defaults (no need to persist redundant state)
     pruned_perms = {}
     for mod, acts in (update.permissions or {}).items():
@@ -247,6 +278,7 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
             {"$set": {
                 "employee_id": employee_id,
                 "permissions": pruned_perms,
+                "locked": False,
                 "updated_by": updated_by,
                 "updated_at": datetime.utcnow().isoformat()
             }},
@@ -536,6 +568,9 @@ async def get_my_modules(employee_id: str):
     # Layer 3: Per-user RBAC overrides (highest priority)
     user_rbac = await db.user_rbac_overrides.find_one({"employee_id": employee_id})
     if user_rbac and user_rbac.get("permissions"):
+        # pt.399 — a LOCKED override is a complete snapshot (unlisted keys → revoked)
+        from helpers.module_registry import override_permissions as _ovr_perms
+        user_rbac = {**user_rbac, "permissions": await _ovr_perms(user_rbac)}
         effective_rbac.update(user_rbac["permissions"])
 
     # v213.105 — Cascade Sales-Dashboard access to its sub-tiles. When an admin
@@ -656,6 +691,7 @@ async def get_my_modules(employee_id: str):
         "modules": modules,
         "privacy": _privacy_flags(user),
         "has_overrides": bool(user_rbac and user_rbac.get("permissions")),
+        "locked": bool(user_rbac and user_rbac.get("locked")),
     }
 
 
