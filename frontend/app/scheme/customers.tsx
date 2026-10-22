@@ -24,6 +24,14 @@ const STATES: { key: string; label: string; color: string }[] = [
   { key: 'withdrawn', label: 'Fund withdraw', color: '#9CA3AF' },
   { key: 'completed', label: 'Completed', color: '#2563EB' },
 ];
+// pt.396 — due-date / payment buckets (same `fu` filters as the portal); store heads only ever see a filtered list
+const FU_CHIPS: { key: string; label: string; color: string }[] = [
+  { key: 'due_today', label: 'Due today', color: '#B45309' },
+  { key: 'due_24h', label: 'Due in 24 h', color: '#B45309' },
+  { key: 'due_7d', label: 'Due in 7 days', color: '#B45309' },
+  { key: 'paid_recent', label: 'Paid since last report', color: '#0F766E' },
+  { key: 'missed', label: 'Promise missed', color: '#B42318' },
+];
 const fmt = (n: number) => Math.round(n || 0).toLocaleString();
 const stateOf = (k: string) => STATES.find(s => s.key === k) || STATES[0];
 
@@ -35,15 +43,18 @@ export default function SchemeCustomersPage() {
   const [branch, setBranch] = useState('');
   const [streak, setStreak] = useState(0);
   const [q, setQ] = useState('');
+  const [fu, setFu] = useState('');
   const [open, setOpen] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const r = await api.get('/scheme-customers', { params: { state: state || undefined, branch: branch || undefined, q: q || undefined, streak: streak || undefined, limit: 150 } });
+      const r = await api.get('/scheme-customers', { params: { state: state || undefined, branch: branch || undefined, q: q || undefined, streak: streak || undefined, fu: fu || undefined, limit: 150 } });
       setData(r.data);
     } catch (e) { console.error('scheme customers', e); }
     finally { setLoading(false); setRefreshing(false); }
-  }, [state, branch, q, streak]);
+  }, [state, branch, q, streak, fu]);
+  const storeHead = !!data?.store_head;
+  const fuCounts = data?.fu_counts || {};
   useEffect(() => { const t = setTimeout(load, q ? 350 : 0); return () => clearTimeout(t); }, [load, q]);
 
   const rows: any[] = data?.rows || [];
@@ -58,10 +69,16 @@ export default function SchemeCustomersPage() {
         <View style={{ width: 40 }} />
       </View>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, paddingBottom: 80 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
+        {storeHead && (
+          <View style={styles.storeHeadBanner} testID="sc-store-head-banner">
+            <Ionicons name="storefront" size={14} color="#F59E0B" />
+            <Text style={styles.storeHeadText}>Store head view — {(data?.store_branches || []).join(', ')}. Pick a filter below to see your customers; only the filtered list is shown.</Text>
+          </View>
+        )}
         {data && (
           <View style={styles.summary} testID="sc-summary">
             <Text style={styles.summaryText}>
-              {data.all} customers{data.scope === 'mine' ? ' (yours)' : data.scope === 'branches' ? ' in your stores' : ''}
+              {data.all} customers{data.scope === 'mine' ? ' (yours)' : data.scope === 'branches' ? ' in your stores' : data.scope === 'store_head' ? ' in your store' : ''}
               {counts.overdue ? ` · ${counts.overdue} overdue` : ''}{counts.lapsed ? ` · ${counts.lapsed} stopped 3+ months` : ''}{counts.due_soon ? ` · ${counts.due_soon} due this week` : ''}
               {counts.streak_6 ? ` · ${counts.streak_6} locked (6+ paid)` : ''}{counts.streak_3 ? ` · ${counts.streak_3} at 3+ paid` : ''}
               {data.report?.report_as_of ? ` · report ${isoToDisplayDate(data.report.report_as_of)}` : ''}
@@ -84,7 +101,7 @@ export default function SchemeCustomersPage() {
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
           <View style={{ flexDirection: 'row', gap: 6 }}>
-            {STATES.map(s => {
+            {STATES.filter(s => !(storeHead && s.key === '')).map(s => {
               const n = s.key ? counts[s.key] || 0 : data?.all || 0;
               return (
                 <TouchableOpacity key={s.key || 'all'} onPress={() => setState(s.key)} style={[styles.chip, state === s.key && { backgroundColor: s.color }]} testID={`sc-state-${s.key || 'all'}`}>
@@ -92,6 +109,16 @@ export default function SchemeCustomersPage() {
                 </TouchableOpacity>
               );
             })}
+          </View>
+        </ScrollView>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }} testID="sc-fu-row">
+          <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+            <Text style={styles.streakLabel}>Due / payments</Text>
+            {FU_CHIPS.map(f => (
+              <TouchableOpacity key={f.key} onPress={() => setFu(fu === f.key ? '' : f.key)} style={[styles.chip, { borderWidth: 1, borderStyle: 'dashed', borderColor: fu === f.key ? f.color : '#E5E7EB', backgroundColor: fu === f.key ? f.color : '#FFF' }]} testID={`sc-fu-${f.key}`}>
+                <Text style={[styles.chipText, fu === f.key && { color: '#FFF' }]}>{f.label} · {fuCounts[f.key] || 0}</Text>
+              </TouchableOpacity>
+            ))}
           </View>
         </ScrollView>
         <View style={{ flexDirection: 'row', gap: 6, marginBottom: 8, alignItems: 'center' }} testID="sc-streak-row">
@@ -114,7 +141,7 @@ export default function SchemeCustomersPage() {
           </ScrollView>
         )}
         {loading ? <ActivityIndicator size="large" color={Colors.primary} style={{ marginTop: 40 }} /> : rows.length === 0 ? (
-          <Text style={styles.empty} testID={data?.filter_required ? 'sc-filter-required' : 'sc-empty'}>{data?.filter_required ? "Store head view — pick a filter (Overdue, Due in 7 days, Stopped …) or search to see your store's customers." : 'No scheme customers match.'}</Text>
+          <Text style={styles.empty} testID={data?.filter_required ? 'sc-filter-required' : 'sc-empty'}>{data?.filter_required ? "Pick a filter — Overdue, Due today, Due in 7 days, Stopped, Paid since last report, Promise missed — or search to see your store's customers." : 'No scheme customers match.'}</Text>
         ) : rows.map(r => {
           const st = stateOf(r.state);
           const exp = open === r.invoice_number;
@@ -168,6 +195,8 @@ const styles = StyleSheet.create({
   title: { flex: 1, fontSize: 17, fontWeight: '800', color: Colors.textPrimary, textAlign: 'center' },
   summary: { padding: 10, borderRadius: 10, backgroundColor: '#FDF2F8', borderWidth: 1, borderColor: '#FBCFE8', marginBottom: 8 },
   summaryText: { fontSize: 12, fontWeight: '600', color: '#831843' },
+  storeHeadBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#1A1A2E', borderRadius: 10, padding: 10, marginBottom: 8 },
+  storeHeadText: { flex: 1, fontSize: 11.5, color: '#FFF', fontWeight: '600' },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FFF', borderRadius: 10, paddingHorizontal: 10, paddingVertical: Platform.OS === 'web' ? 6 : 2, borderWidth: 1, borderColor: Colors.border, marginBottom: 8 },
   search: { flex: 1, fontSize: 13, color: Colors.textPrimary, paddingVertical: 6 },
   chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, backgroundColor: '#F3F4F6', flexDirection: 'row', alignItems: 'center' },

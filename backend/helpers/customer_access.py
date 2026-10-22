@@ -72,3 +72,21 @@ async def uploader_names() -> list:
     ids = await get_uploaders()
     users = {u["employee_id"]: u.get("name") or "" async for u in db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1})}
     return [{"employee_id": i, "name": users.get(i, "")} for i in ids]
+
+
+ACCESS_LOG = "customer_access_log"
+
+
+def log_customer_access(me: dict, module: str, action: str, stores, filters: dict, rows: int, total: int, store_head: bool) -> None:
+    """pt.396 — audit trail: who viewed / exported which FILTERED customer list (store heads + store-scoped staff).
+    Fire-and-forget so the list endpoints never wait on the log write."""
+    import asyncio
+    from datetime import datetime, timezone
+    doc = {"at": datetime.now(timezone.utc).isoformat(), "employee_id": str(me.get("employee_id") or ""), "name": me.get("name") or "",
+           "role": str(me.get("role") or ""), "module": module, "action": action, "stores": sorted(stores or []),
+           "filters": {k: v for k, v in (filters or {}).items() if v not in (None, "", False)}, "rows": int(rows or 0), "total": int(total or 0),
+           "store_head": bool(store_head)}
+    try:
+        asyncio.ensure_future(db[ACCESS_LOG].insert_one(doc))  # motor returns a Future — ensure_future accepts both
+    except RuntimeError:
+        pass

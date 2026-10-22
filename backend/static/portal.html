@@ -563,6 +563,8 @@ function _consumeDeepLink() {
     var page = qs.get('page'); var batch = qs.get('fix_batch'); var lock = qs.get('lock'); var fix = qs.get('fix'); var route = qs.get('route');
     var gpBatch = qs.get('gp_batch'); var trustRow = qs.get('trust_row');   // pt.359 — profit-warning one-tap links
     var edit = qs.get('edit');                                               // pt.364 — "Ask HR to fix" travel chain link → employee record
+    var fu = qs.get('fu'), state = qs.get('state');                          // pt.396 — store-head digest one-tap links → filtered Scheme Customers list
+    if (fu || state) window._scuDeepLink = { fu: fu || '', state: state || '' };
     if (!page && !batch && !lock && !fix && !gpBatch && !edit) return null;
     try { window.history.replaceState({}, '', window.location.pathname); } catch (e) {}
     return { page: page || (lock ? 'security-log' : edit ? 'users' : 'sales-analysis'), batch: batch || '', lock: lock || '', fix: fix || '', route: route || '', gpBatch: gpBatch || '', trustRow: trustRow || '', edit: edit || '' };

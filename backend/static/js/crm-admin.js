@@ -2124,7 +2124,7 @@ async function crmSyncPurchases(btn) {
 async function crmExportContactsCSV() {
   // Export ALL customers matching the current search + store + occasion filters (across all pages).
   if (_crmFilterRequired) return alert('Pick a filter first (Has birthday / Has anniversary / Occasion in 7 days / VIP / Buyers) or type a search — only the filtered customers are exported.');
-  var p = new URLSearchParams({ employee_id: _crmEid(), limit: 100000, skip: 0 });
+  var p = new URLSearchParams({ employee_id: _crmEid(), limit: 100000, skip: 0, export: 'true' });  // pt.396 — audit trail
   if (_crmContactSearch) p.set('search', _crmContactSearch);
   if (_crmContactBranchFilter) p.set('branch', _crmContactBranchFilter);
   if (_crmContactOccasion) p.set('occasion', _crmContactOccasion);

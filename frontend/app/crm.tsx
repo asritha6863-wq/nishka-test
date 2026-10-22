@@ -440,6 +440,10 @@ export default function CRMPage() {
   const user = useAuthStore((s) => s.user);
   const [tab, setTab] = useState<TabKey>('dashboard');
   const [crmAccess, setCrmAccess] = useState<'full' | 'wishing'>('full');
+  // pt.396 — store head: view-only, FILTERED Contacts + Occasions only (mirrors the portal)
+  const [storeHead, setStoreHead] = useState(false);
+  const [storeBranches, setStoreBranches] = useState<string[]>([]);
+  const [contactsFilterRequired, setContactsFilterRequired] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [dashboard, setDashboard] = useState<any>(null);
@@ -545,12 +549,17 @@ export default function CRMPage() {
     try {
       // pt.149 — resolve CRM access level first (full vs wishing-only) to gate tabs.
       let accessLevel: 'full' | 'wishing' = 'full';
+      let isStoreHead = false;
       try {
         const accRes = await api.get(`/crm/access${q ? '?' + q : ''}`);
         accessLevel = accRes.data?.wishing_only ? 'wishing' : 'full';
+        isStoreHead = !!accRes.data?.store_head;
+        setStoreBranches(accRes.data?.store_branches || []);
       } catch { accessLevel = 'full'; }
       setCrmAccess(accessLevel);
+      setStoreHead(isStoreHead);
       if (accessLevel === 'wishing') setTab('occasions');
+      else if (isStoreHead) setTab(t => (t === 'occasions' ? t : 'contacts'));
 
       const [configRes, occRes] = await Promise.all([
         api.get('/crm/config'),
@@ -567,6 +576,21 @@ export default function CRMPage() {
       // dashboard / leads / contacts directory fetches entirely (also avoids the
       // 403 the directory endpoint now returns for them).
       if (accessLevel !== 'full') { setLoading(false); setRefreshing(false); return; }
+
+      if (isStoreHead) {
+        // store heads: Contacts (filter-first) + Occasions only — no dashboard / leads fetches
+        const [contactsRes, brRes] = await Promise.all([
+          api.get(`/crm/contacts?limit=${CONTACT_PAGE}&skip=0${q ? '&' + q : ''}`),
+          api.get('/branches'),
+        ]);
+        setContacts(contactsRes.data.contacts || []);
+        setContactsTotal(contactsRes.data.total || 0);
+        setContactsFilterRequired(!!contactsRes.data.filter_required);
+        setContactSkip(0);
+        setBranches(Array.isArray(brRes.data) ? brRes.data : []);
+        setLoading(false); setRefreshing(false);
+        return;
+      }
 
       const [dashRes, fuRes, staleRes] = await Promise.all([
         api.get(`/crm/dashboard${q ? '?' + q : ''}`),
@@ -936,6 +960,7 @@ export default function CRMPage() {
       const res = await api.get(`/crm/contacts?${params.toString()}`);
       setContacts(res.data.contacts || []);
       setContactsTotal(res.data.total || 0);
+      setContactsFilterRequired(!!res.data.filter_required);
       setContactSkip(skip);
     } catch { /* silent */ }
   };
@@ -1180,7 +1205,7 @@ export default function CRMPage() {
       </View>
 
       <View style={styles.tabBar}>
-        {TABS.filter(t => crmAccess === 'full' || t.key === 'occasions').map(t => (
+        {TABS.filter(t => (crmAccess === 'full' || t.key === 'occasions') && (!storeHead || t.key === 'contacts' || t.key === 'occasions')).map(t => (
           <TouchableOpacity key={t.key} onPress={() => setTab(t.key)} style={[styles.tabItem, tab === t.key && styles.tabItemActive]} testID={`crm-tab-${t.key}`}>
             <View style={{ position: 'relative' }}>
               <Ionicons name={t.icon as any} size={18} color={tab === t.key ? Colors.primary : Colors.textSecondary} />
@@ -1272,6 +1297,12 @@ export default function CRMPage() {
 
         {tab === 'contacts' && (
           <View style={styles.section}>
+            {storeHead && (
+              <View style={styles.storeHeadBanner} testID="crm-store-head-banner">
+                <Ionicons name="storefront" size={14} color="#F59E0B" />
+                <Text style={styles.storeHeadText}>Store head view — {storeBranches.join(', ')}. View-only: pick Birthday / Anniversary / Next 7 days / VIP / Buyers or search to see customers.</Text>
+              </View>
+            )}
             <View style={styles.contactSearchRow}>
               <Ionicons name="search" size={16} color={Colors.textSecondary} />
               <TextInput
@@ -1317,7 +1348,7 @@ export default function CRMPage() {
                 );
               })}
             </ScrollView>
-            <View style={styles.crmActionRow}>
+            {!storeHead && <View style={styles.crmActionRow}>
               <TouchableOpacity onPress={openVipOffer} style={styles.vipOfferBtn} testID="crm-vip-offer-btn">
                 <Ionicons name="gift" size={14} color="#B45309" />
                 <Text style={styles.vipOfferBtnTxt}>VIP Offer</Text>
@@ -1326,8 +1357,8 @@ export default function CRMPage() {
                 <Ionicons name="git-network" size={14} color="#4361EE" />
                 <Text style={styles.fixMatchBtnTxt}>Fix matches</Text>
               </TouchableOpacity>
-            </View>
-            {canManage && (
+            </View>}
+            {canManage && !storeHead && (
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                 <Text style={styles.contactTotalText} testID="crm-contact-count">{contactsTotal} customers</Text>
                 <TouchableOpacity onPress={openClearModal} style={styles.clearBtn} testID="crm-clear-contacts">
@@ -1336,7 +1367,14 @@ export default function CRMPage() {
                 </TouchableOpacity>
               </View>
             )}
-            {!canManage && <Text style={styles.contactTotalText} testID="crm-contact-count">{contactsTotal} customers</Text>}
+            {(!canManage || storeHead) && <Text style={styles.contactTotalText} testID="crm-contact-count">{contactsTotal} customers{contactsFilterRequired ? ' on record' : ''}</Text>}
+            {contactsFilterRequired && (
+              <View style={styles.filterRequiredBox} testID="crm-filter-required">
+                <Ionicons name="funnel-outline" size={18} color="#9D174D" />
+                <Text style={styles.filterRequiredTitle}>Choose a filter to see your store's customers</Text>
+                <Text style={styles.filterRequiredText}>Birthday · Anniversary · Next 7 days · VIP · Buyers — or type a name / phone. Only the filtered list is shown.</Text>
+              </View>
+            )}
             {contacts.map(c => (
               <TouchableOpacity key={c.contact_id} style={styles.contactCard} onPress={() => openContactDetail(c.contact_id)} testID={`contact-${c.contact_id}`}>
                 <View style={styles.contactAvatar}><Ionicons name="person" size={20} color={Colors.primary} /></View>
@@ -1356,8 +1394,8 @@ export default function CRMPage() {
                 <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
               </TouchableOpacity>
             ))}
-            {contacts.length === 0 && <Text style={styles.emptyText}>No customers found</Text>}
-            {contactsTotal > CONTACT_PAGE && (
+            {contacts.length === 0 && !contactsFilterRequired && <Text style={styles.emptyText}>No customers found</Text>}
+            {contactsTotal > CONTACT_PAGE && !contactsFilterRequired && (
               <View style={styles.pagerRow}>
                 <TouchableOpacity disabled={contactSkip <= 0} onPress={() => loadContactsPage(Math.max(0, contactSkip - CONTACT_PAGE))} style={[styles.pagerBtn, contactSkip <= 0 && styles.pagerBtnOff]} testID="crm-contact-prev">
                   <Text style={[styles.pagerBtnText, contactSkip <= 0 && { color: '#B0B0C0' }]}>‹ Prev</Text>
@@ -1368,9 +1406,9 @@ export default function CRMPage() {
                 </TouchableOpacity>
               </View>
             )}
-            <TouchableOpacity style={styles.fab} onPress={() => setShowContactModal(true)} testID="crm-add-contact">
+            {!storeHead && <TouchableOpacity style={styles.fab} onPress={() => setShowContactModal(true)} testID="crm-add-contact">
               <Ionicons name="add" size={28} color="#fff" />
-            </TouchableOpacity>
+            </TouchableOpacity>}
           </View>
         )}
 
@@ -2957,6 +2995,11 @@ function LeadCard({ lead, onStageChange, stages, onSetFollowUp, showFollowUpDate
 
 // ===== STYLES =====
 const styles = StyleSheet.create({
+  storeHeadBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#1A1A2E', borderRadius: 10, padding: 10, marginBottom: 10 },
+  storeHeadText: { flex: 1, fontSize: 11.5, color: '#FFF', fontWeight: '600' },
+  filterRequiredBox: { alignItems: 'center', gap: 4, padding: 18, borderRadius: 10, borderWidth: 1, borderStyle: 'dashed', borderColor: '#CBD5E1', backgroundColor: '#F8FAFC', marginBottom: 10 },
+  filterRequiredTitle: { fontSize: 13, fontWeight: '800', color: '#1E293B', textAlign: 'center' },
+  filterRequiredText: { fontSize: 11.5, color: '#64748B', textAlign: 'center' },
   container: { flex: 1, backgroundColor: Colors.background },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   header: { backgroundColor: Colors.cardBackground, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: Colors.border },

@@ -404,6 +404,7 @@ async def list_contacts(
     segment: str = Query(None),
     sort: str = Query("recent"),
     employee_id: str = Query(None),
+    export: bool = Query(False),
     skip: int = 0,
     limit: int = 50
 ):
@@ -457,6 +458,11 @@ async def list_contacts(
     # Stable tie-breaker on contact_id so skip-based paging never overlaps when
     # many rows share the same sort value (e.g. bulk imports set one updated_at).
     contacts = await db[CONTACTS_COL].find(query, {"_id": 0}).sort([(sk, sd), ("contact_id", 1)]).skip(skip).limit(limit).to_list(limit)
+    if skip == 0 and scope == "branch":  # pt.396 — audit trail for store-level viewers (store heads + store-scoped CRM staff)
+        from helpers.customer_access import is_store_head as _ish, log_customer_access
+        _me = await db["users"].find_one({"employee_id": str(employee_id or "")}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}) or {"employee_id": employee_id}
+        log_customer_access(_me, "crm", "export" if export else "view", [branch.upper()] if branch else list(branches or []),
+                            {"search": (search or "").strip(), "occasion": occasion, "segment": segment, "country": country, "sort": sort}, total if export else len(contacts), total, await _ish(employee_id or ""))
     return {"contacts": contacts, "total": total, "filter_required": False}
 
 

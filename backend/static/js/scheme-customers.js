@@ -31,6 +31,12 @@ function _scuDT(s) { return s ? (typeof fmtDateTime === 'function' ? fmtDateTime
 function _scuEid() { return (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || ''; }
 
 async function renderSchemeCustomers(c) {
+  if (window._scuDeepLink) {  // pt.396 — one-tap link from the store-head digest (?page=scheme-customers&fu=due_today / &state=overdue)
+    var dl = window._scuDeepLink; window._scuDeepLink = null;
+    if (dl.fu) { _scu.fu = dl.fu; _scu.state = 'open'; }
+    if (dl.state) { _scu.state = dl.state; }
+    _scu.offset = 0;
+  }
   c.innerHTML = '<div class="card"><h3>Loading Scheme Customers…</h3></div>';
   _scu.offset = 0; _scu.rows = [];
   var d = await _scuFetch();
@@ -50,6 +56,7 @@ async function renderSchemeCustomers(c) {
       '<div style="font-size:12px;color:#64748b">On-time = running schemes paid up to date ÷ (up to date + overdue / stopped); sellers with fewer than 5 rated schemes are listed after the rest. Click a seller to see only their customers.</div></div>' +
       '<button onclick="_scuToggleBoard()" data-testid="scu-board-toggle" style="background:#fff;color:#475569;border:1.5px solid #e2e8f0;padding:4px 12px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700">' + (_scu.boardOpen ? 'Hide' : 'Show') + '</button></div>' +
       '<div id="scu-board" style="margin-top:10px;' + (_scu.boardOpen ? '' : 'display:none') + '"></div></div>' +
+    '<div id="scu-ho"></div>' +
     '<div class="card" style="padding:16px 18px">' +
       '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center" data-testid="scu-filters">' +
         '<select id="scu-branch" data-testid="scu-branch" onchange="_scuSet(\'branch\', this.value)" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px"></select>' +
@@ -337,10 +344,72 @@ async function _scuRenderUploaders() {
   try {
     var r = await fetch(API + '/customer-data/uploaders'); if (!r.ok) return;
     var d = await r.json(); _scu.uploaders = d;
+    if (d.can_review) _scuRenderHO();
     var names = (d.uploaders || []).map(function (u) { return _scuEsc(_scuFirst(u.name) || u.employee_id) + ' (' + _scuEsc(u.employee_id) + ')'; }).join(', ');
     el.innerHTML = '<span data-testid="scu-uploaders"><i class="fas fa-user-lock" style="margin-right:4px;color:#9D174D"></i>Customer-data uploads (this report + CRM import) are done by <b>' + (names || 'admins only') + '</b>' +
       (d.can_manage ? ' · <button onclick="_scuManageUploaders()" data-testid="scu-uploaders-manage" style="background:#fff;color:#9D174D;border:1px solid #9D174D;padding:1px 9px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700">Manage</button>' : '') + '</span>';
   } catch (e) { /* optional strip */ }
+}
+// pt.396 — HO review: store-level access trail + the two automatic nudges (store-head digest 10:30, uploader reminder)
+var _scuHoOpen = false;
+function _scuToggleHO() { _scuHoOpen = !_scuHoOpen; var b = document.getElementById('scu-ho-body'); if (b) b.style.display = _scuHoOpen ? '' : 'none'; var t = document.querySelector('[data-testid="scu-ho-toggle"]'); if (t) t.textContent = _scuHoOpen ? 'Hide' : 'Show'; if (_scuHoOpen && !_scu.hoLoaded) _scuLoadHO(); }
+function _scuRenderHO() {
+  var el = document.getElementById('scu-ho'); if (!el || el.innerHTML) return;
+  el.innerHTML = '<div class="card" style="padding:14px 18px" data-testid="scu-ho-card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
+    '<div><div style="font-weight:800;color:#1A1A2E"><i class="fas fa-user-shield" style="color:#9D174D;margin-right:6px"></i>Store-level access &amp; automatic nudges <span style="font-size:11px;color:#94A3B8;font-weight:600">(head office)</span></div>' +
+    '<div style="font-size:12px;color:#64748b">Who viewed or exported which filtered customer list (store heads &amp; store-scoped staff, last 30 days) · 10:30 store-head digest · CRM uploader reminder.</div></div>' +
+    '<button onclick="_scuToggleHO()" data-testid="scu-ho-toggle" style="background:#fff;color:#475569;border:1.5px solid #e2e8f0;padding:4px 12px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700">Show</button></div>' +
+    '<div id="scu-ho-body" style="margin-top:10px;display:none"></div></div>';
+}
+function _scuWhen(iso) { if (!iso) return '—'; var d = new Date(iso); return isNaN(d) ? String(iso).slice(0, 16) : d.toLocaleString('en-GB', { timeZone: 'Asia/Dubai', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); }
+async function _scuLoadHO() {
+  var b = document.getElementById('scu-ho-body'); if (!b) return;
+  b.innerHTML = '<div style="color:#94A3B8;font-size:12px">Loading…</div>';
+  try {
+    var rs = await Promise.all([fetch(API + '/customer-data/access-log?days=30&limit=60'), fetch(API + '/customer-data/store-head-digest/status'), fetch(API + '/customer-data/uploader-reminder/status')]);
+    var log = rs[0].ok ? await rs[0].json() : { rows: [], summary: [] }, dg = rs[1].ok ? await rs[1].json() : null, ur = rs[2].ok ? await rs[2].json() : null;
+    _scu.hoLoaded = true;
+    var h = '';
+    h += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">';
+    // digest
+    h += '<div data-testid="scu-ho-digest" style="border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;font-size:12px"><div style="font-weight:800;color:#1A1A2E;margin-bottom:4px"><i class="fab fa-whatsapp" style="color:#25D366;margin-right:5px"></i>Store-head digest · 10:30 UAE daily</div>';
+    if (dg) {
+      var recs = (dg.preview && dg.preview.recipients) || [];
+      h += '<div style="color:#475569">' + recs.length + ' store head' + (recs.length === 1 ? '' : 's') + ' · sent today: ' + ((dg.sent_today || []).length ? dg.sent_today.join(', ') : 'none yet') + '</div>';
+      h += recs.map(function (r) { var c = r.counts || {}; return '<div style="margin-top:4px;color:#334155">• <b>' + _scuEsc(_scuFirst(r.name)) + '</b> (' + _scuEsc(r.employee_id) + ') ' + _scuEsc((r.stores || []).join(' + ')) + ' — due today ' + ((c.due_today || {}).n || 0) + ' · overdue ' + ((c.overdue || {}).n || 0) + ' (AED ' + _scuNum((c.overdue || {}).amount) + ') · missed ' + ((c.missed || {}).n || 0) + (r.whatsapp && r.whatsapp !== 'dry run' ? ' <span style="color:#94A3B8">· ' + _scuEsc(r.whatsapp) + '</span>' : '') + (r.mobile ? '' : ' <span style="color:#B42318">· no mobile</span>') + '</div>'; }).join('');
+      h += '<button onclick="_scuDigestNow()" data-testid="scu-ho-digest-now" style="margin-top:8px;background:#1A1A2E;color:#fff;border:0;padding:5px 12px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700">Send now (today\'s digest)</button>';
+    } else h += '<div style="color:#94A3B8">Not available</div>';
+    h += '</div>';
+    // uploader reminder
+    h += '<div data-testid="scu-ho-uploader" style="border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;font-size:12px"><div style="font-weight:800;color:#1A1A2E;margin-bottom:4px"><i class="fas fa-file-import" style="color:#9D174D;margin-right:5px"></i>CRM customer-file reminder · daily check, one nudge per 7 days</div>';
+    if (ur) {
+      var stale = (ur.status && ur.status.stale) || [];
+      h += '<div style="color:#475569">To: ' + ((ur.recipients || []).map(function (p) { return _scuEsc(_scuFirst(p.name)) + ' (' + _scuEsc(p.employee_id) + ')'; }).join(', ') || 'nobody configured') + (ur.nudged_recently ? ' · nudged in the last 7 days' : '') + '</div>';
+      h += ((ur.status && ur.status.stores) || []).map(function (x) { return '<div style="margin-top:3px;color:' + (x.stale ? '#B42318' : '#334155') + '">• ' + _scuEsc(x.store) + ': ' + (x.last_file ? 'last file ' + _scuWhen(x.last_file).slice(0, 5) + ' (' + x.days + 'd ago)' : 'no file yet') + ' · ' + _scuNum(x.customers) + ' customers' + (x.stale ? ' · <b>stale</b>' : '') + '</div>'; }).join('');
+      h += '<div style="margin-top:6px;color:#64748b">' + (ur.would_send ? stale.length + ' store' + (stale.length === 1 ? '' : 's') + ' would be nudged' : 'Nothing to send — every store has a file within 7 days') + '</div>';
+    } else h += '<div style="color:#94A3B8">Not available</div>';
+    h += '</div></div>';
+    // access trail
+    h += '<div style="font-weight:800;color:#1A1A2E;margin-bottom:6px;font-size:13px">Access trail — last 30 days <span style="font-weight:600;color:#94A3B8;font-size:11px">(' + _scuNum(log.total) + ' entries)</span></div>';
+    if (!(log.summary || []).length) h += '<div data-testid="scu-ho-log-empty" style="color:#94A3B8;font-size:12px">No store-level views or exports recorded yet.</div>';
+    else {
+      h += '<div style="overflow-x:auto"><table data-testid="scu-ho-log-summary" style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:#64748b;text-align:left"><th style="padding:5px 8px">Person</th><th style="padding:5px 8px">Stores</th><th style="padding:5px 8px;text-align:right">Views</th><th style="padding:5px 8px;text-align:right">Exports</th><th style="padding:5px 8px;text-align:right">Rows exported</th><th style="padding:5px 8px">Last</th></tr></thead><tbody>' +
+        log.summary.map(function (r) { return '<tr style="border-top:1px solid #F1F5F9"><td style="padding:5px 8px"><b>' + _scuEsc(r.name || r.employee_id) + '</b> <span style="color:#94A3B8">' + _scuEsc(r.employee_id) + (r.store_head ? ' · store head' : '') + '</span></td><td style="padding:5px 8px">' + _scuEsc((r.stores || []).join(', ')) + '</td><td style="padding:5px 8px;text-align:right">' + _scuNum(r.views) + '</td><td style="padding:5px 8px;text-align:right;color:' + (r.exports ? '#B45309' : '#334155') + ';font-weight:' + (r.exports ? '800' : '500') + '">' + _scuNum(r.exports) + '</td><td style="padding:5px 8px;text-align:right">' + _scuNum(r.rows_exported) + '</td><td style="padding:5px 8px;color:#64748b">' + _scuWhen(r.last) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+      h += '<details style="margin-top:8px"><summary data-testid="scu-ho-log-recent-toggle" style="cursor:pointer;font-size:12px;color:#475569;font-weight:700">Recent entries (' + (log.rows || []).length + ')</summary><div style="overflow-x:auto;margin-top:6px"><table data-testid="scu-ho-log-recent" style="width:100%;border-collapse:collapse;font-size:11.5px"><thead><tr style="color:#64748b;text-align:left"><th style="padding:4px 8px">When (UAE)</th><th style="padding:4px 8px">Who</th><th style="padding:4px 8px">Module</th><th style="padding:4px 8px">Action</th><th style="padding:4px 8px">Store</th><th style="padding:4px 8px">Filter</th><th style="padding:4px 8px;text-align:right">Rows</th></tr></thead><tbody>' +
+        (log.rows || []).map(function (r) { var f = Object.keys(r.filters || {}).map(function (k) { return k + '=' + r.filters[k]; }).join(' · '); return '<tr style="border-top:1px solid #F1F5F9"><td style="padding:4px 8px;color:#64748b">' + _scuWhen(r.at) + '</td><td style="padding:4px 8px">' + _scuEsc(r.name || r.employee_id) + '</td><td style="padding:4px 8px">' + (r.module === 'crm' ? 'CRM' : 'Scheme') + '</td><td style="padding:4px 8px;font-weight:800;color:' + (r.action === 'export' ? '#B45309' : '#334155') + '">' + _scuEsc(r.action) + '</td><td style="padding:4px 8px">' + _scuEsc((r.stores || []).join(', ')) + '</td><td style="padding:4px 8px;color:#475569">' + _scuEsc(f || '—') + '</td><td style="padding:4px 8px;text-align:right">' + _scuNum(r.rows) + (r.total && r.total !== r.rows ? ' <span style="color:#94A3B8">/ ' + _scuNum(r.total) + '</span>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div></details>';
+    }
+    b.innerHTML = h;
+  } catch (e) { b.innerHTML = '<div style="color:#B42318;font-size:12px">Could not load: ' + _scuEsc(e.message) + '</div>'; }
+}
+async function _scuDigestNow() {
+  if (!confirm('Send today\'s scheme digest to every store head now (WhatsApp + in-app)? Heads who already received it today are skipped.')) return;
+  try {
+    var r = await fetch(API + '/customer-data/store-head-digest/run-now?dry_run=false', { method: 'POST' });
+    var d = await r.json();
+    if (!r.ok) { alert('Error: ' + (d.detail || 'failed')); return; }
+    alert('Digest: ' + (d.recipients || []).map(function (x) { return _scuFirst(x.name) + ' — ' + x.whatsapp; }).join('\n'));
+    _scu.hoLoaded = false; _scuLoadHO();
+  } catch (e) { alert('Error: ' + e.message); }
 }
 async function _scuManageUploaders() {
   var cur = ((_scu.uploaders || {}).uploaders || []).map(function (u) { return u.employee_id; }).join(', ');
@@ -521,6 +590,7 @@ async function _scuExport() {
       if (_scu.seller) p.set('seller', _scu.seller);
       if (_scu.q) p.set('q', _scu.q);
       if (_scu.fu) p.set('fu', _scu.fu);
+      if (off === 0) p.set('export', 'true');  // pt.396 — audit trail: one "export" entry per download
       var res = await fetch(API + '/scheme-customers?' + p.toString());
       if (!res.ok) break;
       var d = await res.json();

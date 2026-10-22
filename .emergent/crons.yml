@@ -62,3 +62,17 @@ crons:
     method: POST
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
+  - name: store-head-digest
+    description: "Daily 10:30 UAE — WhatsApp + in-app to each store head: their store's scheme instalments due today and overdue (counts + AED) with one-tap links to the filtered Scheme Customers list (once per head per day; skipped when nothing is due)"
+    cron: "30 6 * * *"
+    endpoint: "{{BASE_URL}}/api/cron/store-head-digest"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true
+  - name: crm-uploader-reminder
+    description: "Daily 10:00 UAE check — WhatsApp + in-app the customer-data loading staff (uploaders who are not admins / HO, e.g. Bimal 081 and Akhil 192) when any store has had no CRM customer file for 7+ days (at most one nudge per 7 days)"
+    cron: "0 6 * * *"
+    endpoint: "{{BASE_URL}}/api/cron/crm-uploader-reminder"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true

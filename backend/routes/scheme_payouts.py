@@ -661,7 +661,7 @@ def _state(doc: dict, ev: dict, today: date) -> str:
 @router.get("/scheme-customers")
 async def scheme_customers(request: Request, branch: Optional[str] = Query(None), state: Optional[str] = Query(None), q: Optional[str] = Query(None),
                            seller: Optional[str] = Query(None), streak: int = Query(0, ge=0, le=6), limit: int = Query(200, ge=1, le=1000), offset: int = Query(0, ge=0),
-                           sort: str = Query("due"), with_upload: bool = Query(False), fu: Optional[str] = Query(None)):
+                           sort: str = Query("due"), with_upload: bool = Query(False), fu: Optional[str] = Query(None), export: bool = Query(False)):
     """Role-scoped scheme customer list: salesperson → own customers; manager/director → their stores; HR/HO → all.
     pt.390 — `sort` (due | months_missed | amount_due | paid_desc | paid_asc | paid_amount | balance | next_due | customer | joined | seller),
     `state=open` (every running state), `totals` and `with_upload` (last upload + staleness) for the portal Scheme Customers module."""
@@ -753,8 +753,8 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
         s = crm.get("state") or _state(d, ev, today)
         paid = _paid_so_far(d, pol)
         mobile_intl = normalize_phone_intl(d.get("mobile")) or ""
-        fu = d.get("followup") or {}
-        fu_last = fu.get("last_at")
+        fup = d.get("followup") or {}
+        fu_last = fup.get("last_at")
         if isinstance(fu_last, datetime):
             fu_last = (fu_last if fu_last.tzinfo else fu_last.replace(tzinfo=timezone.utc)).isoformat()
         if s in ("overdue", "lapsed"):
@@ -768,7 +768,7 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
                 wa_text = pol["customer_nudge_template"]
         else:
             wa_text = ""
-        promised = fu.get("promised_date")
+        promised = fup.get("promised_date")
         paid_recent = None
         ph = d.get("paid_history") or []
         if ph and since_q is not None:
@@ -780,8 +780,8 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
                     paid_recent = {"from": lastp.get("from"), "to": lastp.get("to"), "amount": round(float(lastp.get("amount_to") or 0) - float(lastp.get("amount_from") or 0), 2) if lastp.get("amount_to") is not None else None,
                                    "report_as_of": lastp.get("report_as_of"), "was_overdue": bool(lastp.get("was_overdue"))}
         rows.append({"paid_recent": paid_recent, "tel": f"tel:{mobile_intl}" if mobile_intl else None, "wa_link": f"https://wa.me/{mobile_intl.lstrip('+')}?text={_q(wa_text)}" if (mobile_intl and wa_text) else None,
-                     "followup": {"count": int(fu.get("count") or 0), "last_at": fu_last, "channel": fu.get("channel"), "outcome": fu.get("outcome"), "by_name": fu.get("by_name"), "promised_date": promised,
-                                  "promise_missed": bool(promised and promised < t_iso and s in ("overdue", "lapsed", "due_soon")), "note": fu.get("note")},
+                     "followup": {"count": int(fup.get("count") or 0), "last_at": fu_last, "channel": fup.get("channel"), "outcome": fup.get("outcome"), "by_name": fup.get("by_name"), "promised_date": promised,
+                                  "promise_missed": bool(promised and promised < t_iso and s in ("overdue", "lapsed", "due_soon")), "note": fup.get("note")},
                      "invoice_number": d["invoice_number"], "customer": d.get("customer_name"), "mobile": mobile_intl or d.get("mobile"), "scheme_type": d.get("scheme_type"), "redemption_on": d.get("redemption_on"),
                      "inst_amount": float(d.get("first_installment_amount") or 0), "paid_n": int(d.get("installments_paid") or 0), "total_n": d.get("installments_total"),
                      "paid_amount": float(d.get("paid_amount") or 0), "balance": float(d.get("balance_amount") or 0), "joined": d.get("invoice_date"), "maturity": d.get("maturity_date"),
@@ -796,6 +796,10 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     sellers = sorted({(s["_id"]["id"], s["_id"]["name"] or "") async for s in db[COL].aggregate([{"$match": {**query, "employee_id": {"$nin": [None, ""]}}}, {"$group": {"_id": {"id": "$employee_id", "name": "$employee_name"}}}])}, key=lambda x: x[1])
     branches = sorted(b or "—" for b in await db[COL].distinct("store_branch", query))
     scope = "store_head" if store_head else ("mine" if not _is_management(me) else ("branches" if allowed else "all"))
+    if (store_head or scope == "branches") and not filter_required and offset == 0:  # pt.396 — audit trail for store-level viewers
+        from helpers.customer_access import log_customer_access
+        log_customer_access(me, "scheme", "export" if export else "view", [query["store_branch"]] if isinstance(query.get("store_branch"), str) else (allowed or []),
+                            {"state": state, "fu": fu, "q": (q or "").strip(), "seller": seller, "streak": streak or None, "sort": sort}, total if export else len(docs), total, store_head)
     from routes.scheme_crm import followup_scope as _fscope
     _fs = await _fscope(me)
     can_log = bool(_fs.get("ok")) and (_fs.get("mode") in ("management", "store_head") or await verify_permission(my_id, "scheme_followup", "edit"))
