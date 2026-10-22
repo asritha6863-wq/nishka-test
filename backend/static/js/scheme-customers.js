@@ -82,10 +82,15 @@ async function _scuFetch() {
     var res = await fetch(API + '/scheme-customers?' + p.toString());
     if (!res.ok) {
       var e = await res.json().catch(function () { return {}; });
+      if (res.status === 403 && (_scu.branch || _scu.seller) && !_scu._scopeRetried) {  // pt.397 — a stale store/seller filter outside the user's scope: clear it and retry once
+        _scu._scopeRetried = true; _scu.branch = ''; _scu.seller = ''; _scu.offset = 0;
+        return _scuFetch();
+      }
       _scuError(e.detail || ('HTTP ' + res.status), res.status === 403);
       return null;
     }
     var d = await res.json();
+    _scu._scopeRetried = false;
     _scu.data = d;
     _scu.rows = _scu.offset ? _scu.rows.concat(d.rows || []) : (d.rows || []);
     return d;
@@ -100,7 +105,7 @@ function _scuError(msg, fatal) {
     return;
   }
   var c = document.getElementById('content') || document.body;
-  c.innerHTML = '<div class="card" data-testid="scu-error"><h3 style="color:#B42318">Scheme Customers</h3><p style="color:#475569">' + _scuEsc(msg) + '</p>' + (fatal ? '' : '<button onclick="renderSchemeCustomers(document.getElementById(\'content\'))" style="background:#9D174D;color:#fff;border:0;padding:7px 16px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700">Retry</button>') + '</div>';
+  c.innerHTML = '<div class="card" data-testid="scu-error"><h3 style="color:#B42318">Scheme Customers</h3><p style="color:#475569">' + _scuEsc(msg) + (fatal ? ' <span style="color:#94A3B8">— if this just started after an update, retry once or log out and back in.</span>' : '') + '</p><button onclick="_scu.branch=\'\';_scu.seller=\'\';_scu.offset=0;renderSchemeCustomers(document.getElementById(\'content\'))" data-testid="scu-error-retry" style="background:#9D174D;color:#fff;border:0;padding:7px 16px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700">Retry</button></div>';
 }
 
 function _scuSet(k, v) {
