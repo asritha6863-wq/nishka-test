@@ -2470,6 +2470,61 @@ async def get_targets_vs_actuals(
     emp_latest_updated_at: Dict[str, str] = {}
     emp_scheme_targets: Dict[str, float] = {}  # pt.389
     emp_eid: Dict[str, str] = {}
+    # pt.405 — ONE row per seller. The uploaded target row carries the HR spelling ("VASIL K", "BIPIN BABU",
+    # "ABDELGALIL NEMR ABDELNAEIM ABDELGALIL") while invoices carry the sales spelling ("VASIL", "BIBIN BABU",
+    # "ABDELGALIL NEMR"); keyed by raw name they produced a target-only row AND an actual-only row for the same code.
+    # Resolve every name to its employee code up-front and fold aliases into one canonical name (the invoice spelling
+    # with the most sales, else the target name) BEFORE targets / actuals are summed.
+    _raw_targets = [t async for t in db[EMP_TARGETS_COL].find(emp_target_query, {"_id": 0})]
+    _inv_branch_rows = await db[SALES_COL].aggregate([
+        {"$match": match_filter},
+        {"$group": {"_id": {"sp": "$sales_person", "br": "$branch"}, "amt": {"$sum": "$sales_amount"}}},
+    ]).to_list(None)
+    _sp_branch_amts: Dict[str, Dict[str, float]] = {}
+    for _r in _inv_branch_rows:
+        _spn = _r["_id"].get("sp")
+        _brn = (_r["_id"].get("br") or "").upper()
+        if not _spn or not _brn:
+            continue
+        _bucket = _sp_branch_amts.setdefault(_spn, {})
+        _bucket[_brn] = _bucket.get(_brn, 0) + (_r.get("amt") or 0)
+    _inv_total = {n: sum(m.values()) for n, m in _sp_branch_amts.items()}
+    _target_names = {t["employee_name"] for t in _raw_targets if t.get("employee_name")}
+    _all_names = _target_names | set(_inv_total.keys())
+    name_to_code: Dict[str, str] = {}
+    name_to_branch: Dict[str, str] = {}
+    if _all_names:
+        from helpers.salesperson_match import resolve_salesperson_codes
+        _resolved = await resolve_salesperson_codes(db, list(_all_names))
+        for _sp, _info in _resolved.items():
+            if _info.get("code"):
+                name_to_code[_sp] = _info["code"]
+            if _info.get("branch_id"):
+                name_to_branch[_sp] = str(_info["branch_id"]).upper()
+    _by_code: Dict[str, list] = {}
+    for _n in _all_names:
+        if name_to_code.get(_n):
+            _by_code.setdefault(name_to_code[_n], []).append(_n)
+    _canon: Dict[str, str] = {}
+    for _names in _by_code.values():
+        if len(_names) > 1:
+            _primary = max(_names, key=lambda n: (_inv_total.get(n, 0), n in _target_names, n))
+            for _n in _names:
+                _canon[_n] = _primary
+    _cn = lambda n: _canon.get(n, n)  # noqa: E731
+    _alias_names: Dict[str, list] = {}
+    for _n, _p in _canon.items():
+        _alias_names.setdefault(_p, []).append(_n)
+    # Option (b) — credit a salesperson to the PHYSICAL STORE where they billed (dominant invoice branch by value);
+    # falls back to target/home branch only when they have no sales in the period.
+    sp_invoice_branch: Dict[str, str] = {}
+    _canon_branch_amts: Dict[str, Dict[str, float]] = {}
+    for _spn, _brmap in _sp_branch_amts.items():
+        _b = _canon_branch_amts.setdefault(_cn(_spn), {})
+        for _brn, _amt in _brmap.items():
+            _b[_brn] = _b.get(_brn, 0) + _amt
+    for _spn, _brmap in _canon_branch_amts.items():
+        sp_invoice_branch[_spn] = max(_brmap.items(), key=lambda kv: kv[1])[0]
     # v213.147 — Collapse duplicate target rows per (salesperson, month).
     # A salesperson has exactly ONE target per month; `branch` is only an
     # attribute of that row (the store they were in). When a salesperson
@@ -2480,8 +2535,8 @@ async def get_targets_vs_actuals(
     # most-recently-updated row for each (name, month), then sum across months
     # (year mode) — never across duplicate branch rows of the same month.
     _best_row: Dict[tuple, dict] = {}
-    async for t in db[EMP_TARGETS_COL].find(emp_target_query, {"_id": 0}):
-        sp = t["employee_name"]
+    for t in _raw_targets:
+        sp = _cn(t["employee_name"])
         m = t.get("month")
         k = (sp, int(m) if m else 0)
         ua_cmp = str(t.get("updated_at") or "").replace(" ", "T")[:26]
@@ -2578,6 +2633,7 @@ async def get_targets_vs_actuals(
             mth = r["_id"].get("month")
             if not sp_name or not mth:
                 continue
+            sp_name = _cn(sp_name)
             # Apples-to-apples: count sales actuals only for months that
             # had a SALES target, and GP actuals only for months that had
             # a GP target. Falls back to "count everything" when person
@@ -2608,52 +2664,20 @@ async def get_targets_vs_actuals(
             }}
         ]
         sp_actual_rows = await db[SALES_COL].aggregate(sp_actuals_pipeline).to_list(None)
-        sp_actuals = {r["_id"]: round(r["actual"], 2) for r in sp_actual_rows if r["_id"]}
-        sp_gp_actuals = {r["_id"]: round(r.get("gp_actual", 0) or 0, 2) for r in sp_actual_rows if r["_id"]}
+        sp_actuals, sp_gp_actuals = {}, {}
+        for r in sp_actual_rows:
+            if not r["_id"]:
+                continue
+            _k = _cn(r["_id"])
+            sp_actuals[_k] = sp_actuals.get(_k, 0) + (r["actual"] or 0)
+            sp_gp_actuals[_k] = sp_gp_actuals.get(_k, 0) + (r.get("gp_actual", 0) or 0)
+        sp_actuals = {k: round(v, 2) for k, v in sp_actuals.items()}
+        sp_gp_actuals = {k: round(v, 2) for k, v in sp_gp_actuals.items()}
 
     all_sps = set(list(emp_targets.keys()) + list(emp_gp_targets.keys()) + list(emp_scheme_targets.keys())
                   + list(sp_actuals.keys()) + list(sp_gp_actuals.keys()))
 
-    # Look up employee_id for every salesperson row in a single batch query
-    # so we can render "046 — SAMBASIVA PAILA" instead of just the name. The
-    # user explicitly asked: "we can make it emp code not by name."
-    # v213.104 (01/06/2026): resolve sales names → employee code using
-    # exact + admin alias + safe unique auto-match (handles long/mismatched
-    # names like "NITHYALAKSHMI M" → "NITHYALAKSHMI MUPPIDATHI", "ABDELGALIL
-    # NEMR" → the full 4-part name). Falls back to "" when no confident match.
-    name_to_code: Dict[str, str] = {}
-    name_to_branch: Dict[str, str] = {}
-    if all_sps:
-        from helpers.salesperson_match import resolve_salesperson_codes
-        _resolved = await resolve_salesperson_codes(db, list(all_sps))
-        for _sp, _info in _resolved.items():
-            if _info.get("code"):
-                name_to_code[_sp] = _info["code"]
-            if _info.get("branch_id"):
-                name_to_branch[_sp] = str(_info["branch_id"]).upper()
-
-    # Option (b) — credit a salesperson to the PHYSICAL STORE where they billed.
-    # Some staff (e.g. Meena Bazar) are assigned to one branch but make their
-    # bills at other stores. Group them under the branch where they actually
-    # sold (their dominant invoice branch by sales value), so their sales show
-    # against them instead of appearing as 0 under their home branch. Falls
-    # back to target/home branch only when they have no sales in the period.
-    sp_invoice_branch: Dict[str, str] = {}
-    _sp_branch_amts: Dict[str, Dict[str, float]] = {}
-    _inv_branch_rows = await db[SALES_COL].aggregate([
-        {"$match": match_filter},
-        {"$group": {"_id": {"sp": "$sales_person", "br": "$branch"}, "amt": {"$sum": "$sales_amount"}}},
-    ]).to_list(None)
-    for _r in _inv_branch_rows:
-        _spn = _r["_id"].get("sp")
-        _brn = (_r["_id"].get("br") or "").upper()
-        if not _spn or not _brn:
-            continue
-        _bucket = _sp_branch_amts.setdefault(_spn, {})
-        _bucket[_brn] = _bucket.get(_brn, 0) + (_r.get("amt") or 0)
-    for _spn, _brmap in _sp_branch_amts.items():
-        sp_invoice_branch[_spn] = max(_brmap.items(), key=lambda kv: kv[1])[0]
-
+    # (employee codes — "046 — SAMBASIVA PAILA" — and the dominant invoice branch were resolved above, pt.405)
     sp_rows = []
     # v-2026-08-04 — Scoped callers (director/manager) must NEVER see a person
     # surfaced under a branch OUTSIDE their scope. A staffer who held an in-scope
@@ -2668,7 +2692,7 @@ async def get_targets_vs_actuals(
         # Hide directors / managers / management / HO / accounts from the
         # leaderboard — the user asked specifically: "I don't want to show
         # directors or HO employees in the list."
-        if sp.strip().upper() in exclude_names:
+        if any(a.strip().upper() in exclude_names for a in _alias_names.get(sp, [sp])):
             continue
         target = round(emp_targets.get(sp, 0), 2)
         gp_target = round(emp_gp_targets.get(sp, 0), 2)
