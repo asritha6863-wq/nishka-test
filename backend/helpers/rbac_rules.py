@@ -1,0 +1,58 @@
+"""pt.400 — Per-user built-in access rules as ONE RBAC layer.
+
+Order everywhere (Permission Center `/user-rbac`, `/my-modules`, `verify_permission`, module APIs):
+    role defaults (code + registry) → saved role matrix → THESE data-driven rules → explicit per-user override.
+So what the Permission Center shows for a person is exactly what the app and the APIs apply, and an admin's explicit tick /
+untick (or a locked override) always wins over a built-in rule.
+"""
+from typing import Dict, List, Optional
+
+from helpers.privacy import can_compare_branches
+
+MGMT_FOLLOWUP_ROLES = {"hr", "coo", "chairman", "md", "director", "zonal_director", "cluster_director", "manager", "admin", "ceo"}
+
+
+def _keep_or_view(base: Dict[str, List[str]], key: str) -> List[str]:
+    cur = base.get(key) or []
+    return list(cur) if cur else ["view"]
+
+
+async def data_driven_rbac(user: dict, base: Dict[str, List[str]]) -> Dict[str, List[str]]:
+    """Returns {rbac_key: actions} to overlay on `base` (role defaults + saved role matrix) for this user."""
+    out: Dict[str, List[str]] = {}
+    role = (user.get("role") or "employee").lower()
+    eid = str(user.get("employee_id") or "")
+    dept = str(user.get("department") or "").upper()
+
+    # Procurement: management, procurement / finance / budget / operations / issue teams, Category Heads, Store Heads
+    try:
+        from routes.procurement import has_module_access as _proc_access
+        out["procurement"] = _keep_or_view(base, "procurement") if await _proc_access(user) else []
+    except Exception:  # noqa: BLE001
+        pass
+    # IT Assets register: IT team, admins, management (everyone still sees "My Assets" on Home)
+    try:
+        from routes.assets import _caps as _asset_caps
+        out["assets"] = _keep_or_view(base, "assets") if _asset_caps(user)["view_all"] else []
+    except Exception:  # noqa: BLE001
+        pass
+    # WhatsApp delivery board: IT department + 007 / 107 + SuperAdmin
+    out["whatsapp_delivery"] = _keep_or_view(base, "whatsapp_delivery") if (
+        role == "superadmin" or eid in ("007", "107") or dept.startswith("IT")) else []
+    # Compare Branches is an allow-list (007, 107, Chairman, SuperAdmin) — can only take away
+    if not can_compare_branches(user):
+        out["branch_compare"] = []
+    # Scheme follow-up desk: store / HO management always (scoped to their stores)
+    if role in MGMT_FOLLOWUP_ROLES or user.get("is_admin"):
+        out["scheme_followup"] = _keep_or_view(base, "scheme_followup")
+    return out
+
+
+async def apply_data_driven(user: dict, base: Dict[str, List[str]], explicit: Optional[set] = None) -> Dict[str, List[str]]:
+    """base + data-driven rules, skipping keys the per-user override sets explicitly."""
+    merged = dict(base)
+    for k, v in (await data_driven_rbac(user, base)).items():
+        if explicit and k in explicit:
+            continue
+        merged[k] = v
+    return merged

@@ -181,6 +181,11 @@ async def get_user_rbac(employee_id: str):
             else:
                 role_defaults[mod] = []
     
+    # pt.400 — per-user built-in rules (procurement team access, IT-asset caps, WhatsApp / Compare-Branches allow-lists,
+    # scheme follow-up for management) are part of the baseline the matrix shows, so ticks == reality
+    from helpers.rbac_rules import apply_data_driven
+    role_defaults = await apply_data_driven(user, role_defaults)
+
     # Merge: user override takes priority over role defaults (pt.399: a LOCKED override revokes every unlisted key)
     from helpers.module_registry import override_permissions as _ovr_perms
     applied_override = await _ovr_perms(override)
@@ -237,6 +242,9 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
                 role_defaults[mod] = perms
             else:
                 role_defaults[mod] = []
+
+    from helpers.rbac_rules import apply_data_driven
+    role_defaults = await apply_data_driven(user, role_defaults)
 
     # pt.399 — "Lock to ticked only": the override becomes a complete snapshot (nothing pruned, every lockable key
     # written explicitly, `locked: True`) so modules registered later stay hidden until an admin ticks them.
@@ -571,6 +579,10 @@ async def get_my_modules(employee_id: str):
         # pt.399 — a LOCKED override is a complete snapshot (unlisted keys → revoked)
         from helpers.module_registry import override_permissions as _ovr_perms
         user_rbac = {**user_rbac, "permissions": await _ovr_perms(user_rbac)}
+    # pt.400 — per-user built-in rules sit between the role matrix and the explicit override (same layer as /user-rbac)
+    from helpers.rbac_rules import apply_data_driven
+    effective_rbac = await apply_data_driven(user, effective_rbac, set((user_rbac or {}).get("permissions", {}).keys()))
+    if user_rbac and user_rbac.get("permissions"):
         effective_rbac.update(user_rbac["permissions"])
 
     # v213.105 — Cascade Sales-Dashboard access to its sub-tiles. When an admin
@@ -614,17 +626,11 @@ async def get_my_modules(employee_id: str):
     # emitted under its registry key AND its mobile tile key, so the Permission Center matrix / per-user Override and the
     # Home grid can never disagree. A per-user override on a key is final (`_user_explicit`); otherwise the module's own
     # built-in rule (data-driven procurement / IT-asset caps / WhatsApp allow-list / Compare-Branches allow-list) decides.
-    _user_explicit = set((user_rbac or {}).get("permissions", {}).keys())
     for _m in registry:
         _g = _granted(_m["rbac"])
         modules[_m["key"]] = _g
         if _m.get("mobile_key"):
             modules[_m["mobile_key"]] = _g
-
-    # pt.385 — store / HO management always have the scheme follow-up desk (scoped to their stores); others need the per-user grant
-    if "scheme_followup" not in _user_explicit and (role_key in {"hr", "coo", "chairman", "md", "director", "zonal_director", "cluster_director", "manager", "admin", "ceo"} or user.get("is_admin")):
-        modules["scheme_followup"] = True
-        modules["scheme-followup"] = True
 
     # v213.141 — Child→parent rollup. A granted sub-tile is useless if its
     # parent module card/tab is hidden, because the user can never reach it.
@@ -657,29 +663,8 @@ async def get_my_modules(employee_id: str):
     if walkin_disabled_for_user(user):
         modules["walk_ins"] = False
 
-    # pt.288 — Compare Branches is an allow-list (007, Tharique 107, Chairman, SuperAdmin) unless explicitly overridden per user.
-    if "branch_compare" not in _user_explicit and not can_compare_branches(user):
-        modules["branch-compare"] = False
-        modules["branch_compare"] = False
-
-    # pt.306 — Procurement tile is data-driven: management, procurement/finance/budget/operations teams, Category & Store Heads.
-    if "procurement" not in _user_explicit:
-        try:
-            from routes.procurement import has_module_access as _proc_access
-            modules["procurement"] = await _proc_access(user)
-        except Exception:  # noqa: BLE001
-            modules["procurement"] = False
-    # pt.308 — Assets tile: IT team, admins, management (every employee still sees "My Assets" on Home).
-    if "assets" not in _user_explicit:
-        try:
-            from routes.assets import _caps as _asset_caps
-            modules["assets"] = bool(_asset_caps(user)["view_all"])
-        except Exception:  # noqa: BLE001
-            modules["assets"] = False
-    # pt.317 — WhatsApp delivery board: IT department + 007 / 107 + SuperAdmin (was a frontend-only special case before pt.398)
-    if "whatsapp_delivery" not in _user_explicit:
-        modules["whatsapp_delivery"] = modules["whatsapp-delivery"] = bool(
-            role_key == "superadmin" or employee_id in ("007", "107") or str(user.get("department") or "").upper().startswith("IT"))
+    # pt.400 — Compare Branches allow-list / procurement team access / IT-asset caps / WhatsApp allow-list / scheme follow-up
+    # for management are applied through helpers.rbac_rules (same layer the Permission Center shows) — see above.
 
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") is False:

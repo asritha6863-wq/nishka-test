@@ -785,6 +785,8 @@ async def verify_permission(employee_id: str, module: str, action: str) -> bool:
     saved = await db.rbac_permissions.find_one({"role": role}, {"_id": 0})
     if saved and "permissions" in saved:
         merged.update(saved["permissions"])
+    from helpers.rbac_rules import apply_data_driven
+    merged = await apply_data_driven(user, merged)
     return action in merged.get(module, [])
 
 
@@ -804,9 +806,12 @@ async def get_user_permissions(employee_id: str, module: str) -> list:
             return module_perms
     if user.get("is_admin"):
         return ["view", "add", "update", "delete", "export", "approve", "publish", "assign"]
-    # Merge: start with defaults, overlay saved so missing modules keep defaults
-    merged = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
+    # Merge: start with defaults (+ registry), overlay saved so missing modules keep defaults, then built-in rules
+    from helpers.module_registry import role_defaults_with_registry
+    from helpers.rbac_rules import apply_data_driven
+    merged = await role_defaults_with_registry(role)
     saved = await db.rbac_permissions.find_one({"role": role}, {"_id": 0})
     if saved and "permissions" in saved:
         merged.update(saved["permissions"])
+    merged = await apply_data_driven(user, merged)
     return merged.get(module, [])

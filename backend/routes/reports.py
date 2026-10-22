@@ -3684,6 +3684,7 @@ async def api_evaluate_gp_alerts():
 
 @router.get("/gp-alerts")
 async def list_gp_alerts(
+    request: Request,
     resolved: bool = False,
     limit: int = 100,
     employee_id: Optional[str] = None,
@@ -3698,6 +3699,13 @@ async def list_gp_alerts(
     accidentally stored as branches, etc.) — controlled by `_KNOWN_BRANCHES`.
     """
     from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+
+    # pt.400 — Permission Center decides: Profit Warnings / GP alerts need the `profit_warnings` module
+    from helpers.session_auth import current_actor as _cur
+    from helpers.permissions import verify_permission as _rbac_ok
+    _eid = str(((_cur(request) or {}).get("employee_id")) or employee_id or "")
+    if _eid and not await _rbac_ok(_eid, "profit_warnings", "view"):
+        raise HTTPException(status_code=403, detail="Profit Warnings is not enabled for you (Permission Center)")
 
     # Real Nishka branches — anything else is considered stale / test data and hidden.
     # Update this set if a new physical branch is added.

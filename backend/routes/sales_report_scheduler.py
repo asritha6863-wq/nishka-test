@@ -1125,6 +1125,10 @@ async def tick_board(request: Request):
     # pt.294 — WhatsApp send status is for 007, 107 (Tariq) and the SuperAdmin account ONLY.
     if not _can_see_delivery(actor):
         raise HTTPException(403, "Only 007, Tariq (107) or Super Admin can view the delivery board.")
+    # pt.400 — Permission Center decides: WhatsApp Delivery module revoked → no board
+    from helpers.permissions import verify_permission as _rbac_ok
+    if not await _rbac_ok(str((actor or {}).get("employee_id") or ""), "whatsapp_delivery", "view"):
+        raise HTTPException(403, "WhatsApp Delivery is not enabled for you (Permission Center)")
     from routes.whatsapp_engati import real_receipts_count
     cfg = await get_scheduler("sales_report")
     do_whatsapp, rows, since = await _recipient_delivery_rows(cfg)

@@ -206,6 +206,11 @@ async def _ctx(request: Request) -> tuple:
     actor = dict(current_actor(request) or {})
     if not actor:
         raise HTTPException(status_code=401, detail="Please sign in to continue")
+    # pt.400 — the Permission Center decides who has Procurement (role matrix → built-in team rules → per-user override /
+    # lock). A revoked user gets 403 here, so even an older app build hides the "My requisitions" card and every screen.
+    from helpers.permissions import verify_permission as _rbac_ok
+    if not await _rbac_ok(str(actor.get("employee_id") or ""), "procurement", "view"):
+        raise HTTPException(status_code=403, detail="Procurement is not enabled for you — ask your admin (Permission Center → Employee Overrides)")
     # the session cache keeps a slim user projection — pull the org fields this module scopes on
     extra = await db.users.find_one({"employee_id": actor.get("employee_id")}, {"_id": 0, "branch_id": 1, "assigned_branches": 1, "department": 1, "display_name": 1}) or {}
     actor.update({k: v for k, v in extra.items() if v is not None})

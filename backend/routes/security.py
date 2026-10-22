@@ -541,6 +541,10 @@ async def security_today(request: Request):
     actor = (getattr(request.state, "auth_user", None) or {})
     if not can_view_security_today(actor):
         raise HTTPException(status_code=403, detail="Not allowed")
+    # pt.400 — Permission Center decides: Security Log module revoked → no card
+    from helpers.permissions import verify_permission as _rbac_ok
+    if not await _rbac_ok(str(actor.get("employee_id") or ""), "security_log", "view"):
+        raise HTTPException(status_code=403, detail="Security Log is not enabled for you (Permission Center)")
     now = datetime.now(timezone.utc)
     day_ago = (now - timedelta(days=1)).isoformat()
     q24 = {"at": {"$gte": day_ago}}

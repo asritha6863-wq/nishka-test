@@ -45,3 +45,11 @@
 - `user_rbac_overrides.locked=True` → `override_permissions()` fills `[]` for every `lockable_keys()` entry not listed
   (registry rbac keys + SUB_MODULE_KEYS). Applied everywhere the override is read. PUT with `lock` omitted keeps the flag;
   `lock:false` prunes back to deltas. 132 is locked. Keep `SUB_MODULE_KEYS` in sync with UPC_SUB_MODULE_MAP (JS).
+
+## pt.400 — data-driven rules as a layer + API gates
+- `helpers/rbac_rules.data_driven_rbac(user, base)` / `apply_data_driven(user, base, explicit)`; keep in sync when adding a
+  module with its own access rule — register the module AND express the rule here, never only in /my-modules.
+- Order: role defaults → saved role matrix → data-driven → explicit override (locked = snapshot). `/user-rbac` PUT prunes
+  against role+data-driven baseline.
+- Module APIs gate on `verify_permission(eid, <rbac>, "view")`: procurement `_ctx`, escalation board, security today,
+  gp-alerts, tick-board. Old app builds hide Home cards on 403.

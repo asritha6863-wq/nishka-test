@@ -374,6 +374,10 @@ async def escalation_board(request: Request):
         raise HTTPException(status_code=401, detail="Please sign in to continue")
     if not await board_access(actor):
         raise HTTPException(status_code=403, detail="The escalation board is for IT, directors and management")
+    # pt.400 — Permission Center decides: no Helpdesk module → no board (the Home card hides itself on 403)
+    from helpers.permissions import verify_permission as _rbac_ok
+    if not await _rbac_ok(str(actor.get("employee_id") or ""), "helpdesk", "view"):
+        raise HTTPException(status_code=403, detail="Helpdesk is not enabled for you (Permission Center)")
     now = _now()
     s = await engine_settings()
     routings = {r["category"]: r async for r in db.ticket_routing_settings.find({}, {"_id": 0})}
