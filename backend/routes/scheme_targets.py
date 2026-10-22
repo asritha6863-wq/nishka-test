@@ -344,9 +344,9 @@ async def _ensure_index():
 
 
 @router.post("/scheme-enrolments/upload")
-async def upload_pos_report(file: UploadFile = File(...), uploaded_by: str = Query(...)):
-    u = await _actor(uploaded_by)
-    from helpers.customer_access import can_upload_customer_data  # pt.395 — only the configured customer-data uploaders (+ admins)
+async def upload_pos_report(request: Request, file: UploadFile = File(...), uploaded_by: str = Query(...)):
+    from helpers.customer_access import can_upload_customer_data  # pt.395 — only the configured customer-data uploaders (+ admins), gated on the TOKEN user
+    u = await _actor(str(current_actor(request).get("employee_id") or uploaded_by))
     if not await can_upload_customer_data(u):
         raise HTTPException(status_code=403, detail="Only the customer-data uploaders (head office) can load the scheme report — ask an admin to add you")
     if not (file.filename or "").lower().endswith((".xlsx", ".xlsm", ".xls")):
@@ -358,10 +358,10 @@ async def upload_pos_report(file: UploadFile = File(...), uploaded_by: str = Que
 
 
 @router.post("/scheme-incentives/upload")
-async def upload_scheme_file(file: UploadFile = File(...), uploaded_by: str = Query("system")):
+async def upload_scheme_file(request: Request, file: UploadFile = File(...), uploaded_by: str = Query("system")):
     """Legacy entry point used by the HR Scheme Incentives screen — accepts the POS report OR the old template."""
-    u = await _actor(uploaded_by)
-    from helpers.customer_access import can_upload_customer_data  # pt.395
+    from helpers.customer_access import can_upload_customer_data  # pt.395 — gated on the TOKEN user
+    u = await _actor(str(current_actor(request).get("employee_id") or uploaded_by))
     if not await can_upload_customer_data(u):
         raise HTTPException(status_code=403, detail="Only the customer-data uploaders (head office) can load scheme data — ask an admin to add you")
     contents = await file.read()

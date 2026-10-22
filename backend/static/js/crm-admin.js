@@ -533,6 +533,7 @@ function crmContactRowsHtml() {
 }
 
 function crmContactPagerHtml() {
+  if (_crmFilterRequired) return '<span data-testid="crm-pager-filter-hint" style="font-size:12px;color:#94A3B8">Pick a filter to list customers</span>';
   var from = _crmContactsTotal ? _crmContactSkip + 1 : 0;
   var to = Math.min(_crmContactSkip + _CRM_CONTACT_PAGE, _crmContactsTotal);
   var prevOff = _crmContactSkip <= 0;
@@ -547,7 +548,7 @@ function crmContactsView() {
   var html = '';
   html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center">';
   html += '<input type="text" id="crm-contact-search" data-testid="crm-contact-search" value="'+(_crmContactSearch||'').replace(/"/g,'&quot;')+'" placeholder="Search name, phone, email, ID…" oninput="crmContactsSearchInput(this.value)" style="padding:7px 12px;border:1px solid #ddd;border-radius:6px;font-size:13px;width:230px">';
-  html += '<select id="crm-contact-branch" data-testid="crm-contact-branch-filter" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px"><option value="">All Stores</option>';
+  html += '<select id="crm-contact-branch" data-testid="crm-contact-branch-filter" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">' + (_crmStoreHead() && _crmBranches.length === 1 ? '' : '<option value="">All Stores</option>');
   _crmBranches.forEach(function(b){ html += '<option value="'+b.branch_id+'" '+(_crmContactBranchFilter===b.branch_id?'selected':'')+'>'+b.name+'</option>'; });
   html += '</select>';
   html += '<select id="crm-contact-occasion" data-testid="crm-contact-occasion" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
@@ -559,7 +560,7 @@ function crmContactsView() {
   html += '<select id="crm-contact-sort" data-testid="crm-contact-sort" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
   [['recent','Recently updated'],['value','Highest value'],['visits','Most visits'],['name','Name A–Z'],['country','Country']].forEach(function(o){ html += '<option value="'+o[0]+'" '+(_crmContactSort===o[0]?'selected':'')+'>Sort: '+o[1]+'</option>'; });
   html += '</select>';
-  html += '<span data-testid="crm-contact-count" id="crm-contact-count" style="font-size:12px;color:#888;margin-left:auto">'+_crmContactsTotal+' contacts</span>';
+  html += '<span data-testid="crm-contact-count" id="crm-contact-count" style="font-size:12px;color:#888;margin-left:auto">'+_crmContactsTotal+(_crmFilterRequired ? ' customers on record' : ' contacts')+'</span>';
   html += '</div>';
   html += '<div id="crm-import-recency" data-testid="crm-import-recency" style="font-size:12px;color:#475569;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:8px 12px;margin-bottom:12px">Checking when customer data was last uploaded…</div>';
   setTimeout(crmRenderImportRecency, 0);
@@ -587,7 +588,7 @@ async function crmLoadContactsPage() {
   } catch(e) { _crmContacts = []; _crmContactsTotal = 0; }
   var tb = document.getElementById('crm-contacts-tbody'); if (tb) tb.innerHTML = crmContactRowsHtml();
   var pg = document.getElementById('crm-contact-pager'); if (pg) pg.innerHTML = crmContactPagerHtml();
-  var cc = document.getElementById('crm-contact-count'); if (cc) cc.textContent = _crmContactsTotal + ' contacts';
+  var cc = document.getElementById('crm-contact-count'); if (cc) cc.textContent = _crmContactsTotal + (_crmFilterRequired ? ' customers on record' : ' contacts');
 }
 
 function crmContactsSearchInput(v) {

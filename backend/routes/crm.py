@@ -2,6 +2,7 @@
 from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Form, Request
 from fastapi.responses import Response
 from datetime import datetime, timezone, timedelta
+from typing import Optional
 from database import db
 import re
 import io
@@ -208,6 +209,12 @@ async def crm_access(employee_id: str = Query(None)):
             "store_head": store_head, "store_branches": sorted(sh) if sh else [],
             "filter_required": store_head, "can_manage_contacts": full and not store_head,
             "can_upload": await can_upload_customer_data(u)}
+
+
+def _token_eid(request: Optional[Request], fallback: str = "") -> str:
+    """pt.395 — the signed-in user from the session token; query/body identity params are NOT trusted for gates."""
+    from helpers.session_auth import current_actor as _ca
+    return str((_ca(request) if request is not None else {}).get("employee_id") or fallback or "")
 
 
 async def _deny_store_head(employee_id: str, what: str = "change customer data"):
@@ -440,7 +447,7 @@ async def list_contacts(
         query["$and"] = and_parts
     # pt.395 — a store head only ever sees a FILTERED list (search / occasion / segment / country)
     from helpers.customer_access import is_store_head
-    filter_required = await is_store_head(employee_id or "") and not (search or occasion or segment or country)
+    filter_required = await is_store_head(employee_id or "") and not ((search or "").strip() or occasion or segment or country)
     total = await db[CONTACTS_COL].count_documents(query)
     if filter_required:
         return {"contacts": [], "total": total, "filter_required": True}
@@ -464,8 +471,7 @@ async def contacts_countries(employee_id: str = Query(None)):
 
 @router.post("/contacts")
 async def create_contact(request: Request, data: dict):
-    from helpers.session_auth import current_actor as _ca
-    await _deny_store_head(str(_ca(request).get("employee_id") or data.get("created_by") or ""), "add customers")
+    await _deny_store_head(_token_eid(request, str(data.get("created_by") or "")), "add customers")
     name = validate_name(data.get("name", ""), "Name")
     phone = validate_phone(data.get("phone", "")) if data.get("phone") else ""
 
@@ -499,8 +505,7 @@ async def create_contact(request: Request, data: dict):
 
 @router.put("/contacts/{contact_id}")
 async def update_contact(request: Request, contact_id: str, data: dict):
-    from helpers.session_auth import current_actor as _ca
-    await _deny_store_head(str(_ca(request).get("employee_id") or ""), "edit customers")
+    await _deny_store_head(_token_eid(request), "edit customers")
     data["updated_at"] = datetime.now(timezone.utc).isoformat()
     data.pop("_id", None)
     data.pop("contact_id", None)
@@ -524,8 +529,7 @@ async def update_contact(request: Request, contact_id: str, data: dict):
 
 @router.delete("/contacts/{contact_id}")
 async def delete_contact(request: Request, contact_id: str):
-    from helpers.session_auth import current_actor as _ca
-    await _deny_store_head(str(_ca(request).get("employee_id") or ""), "delete customers")
+    await _deny_store_head(_token_eid(request), "delete customers")
     result = await db[CONTACTS_COL].delete_one({"contact_id": contact_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Contact not found")
@@ -533,13 +537,13 @@ async def delete_contact(request: Request, contact_id: str):
 
 
 @router.post("/contacts/clear")
-async def clear_contacts(data: dict):
+async def clear_contacts(request: Request, data: dict):
     """Bulk-clear the customer directory. Scoped to CRM managers/admins
     (all-access). Pass `branch` to wipe one store, or omit it + confirm
     'YES-CLEAR-ALL' to wipe everything. Uses POST (not DELETE) so it also works
     in the read-only preview. Returns the number deleted."""
     employee_id = str(data.get("employee_id") or data.get("created_by") or "")
-    await _require_uploader(employee_id, "clear customers")  # pt.395
+    await _require_uploader(_token_eid(request, employee_id), "clear customers")  # pt.395 — gate on the token user
     scope, branches = await resolve_module_scope(db, employee_id, "crm")
     branch = str(data.get("branch") or "").strip().upper()
     if scope == "branch":
@@ -2143,10 +2147,10 @@ async def _recompute_contact_purchases_inner(branch_filter=None, names=None):
 
 
 @router.post("/contacts/recompute-purchases")
-async def recompute_purchases(data: dict):
+async def recompute_purchases(request: Request, data: dict):
     """Admin/CRM manager: re-link customers to sales and refresh purchase totals.
     Store-scoped CRM users refresh only their assigned store(s)."""
-    await _deny_store_head(str(data.get("employee_id") or ""), "sync purchases")  # pt.395
+    await _deny_store_head(_token_eid(request, str(data.get("employee_id") or "")), "sync purchases")  # pt.395
     scope, branches = await resolve_module_scope(db, str(data.get("employee_id") or ""), "crm")
     if scope == "all":
         return await recompute_contact_purchases()
@@ -2289,12 +2293,12 @@ async def unmatched_contacts(employee_id: str = Query(None), skip: int = 0, limi
 
 
 @router.post("/contacts/{contact_id}/link-sales")
-async def link_contact_sales(contact_id: str, data: dict):
+async def link_contact_sales(request: Request, contact_id: str, data: dict):
     """Link an unmatched customer to a sales-record name. mode='alias' keeps the
     real name and adds a hidden sales alias; mode='rename' renames the customer to
     the sales record. Then refreshes that customer's purchase totals + VIP tier."""
     employee_id = str(data.get("employee_id") or "")
-    await _deny_store_head(employee_id, "link customers to sales")  # pt.395
+    await _deny_store_head(_token_eid(request, employee_id), "link customers to sales")  # pt.395
     sales_name = str(data.get("sales_name") or "").strip()
     mode = str(data.get("mode") or "alias").lower()
     if not sales_name:
@@ -2315,10 +2319,10 @@ async def link_contact_sales(contact_id: str, data: dict):
 
 
 @router.post("/contacts/{contact_id}/dismiss-unmatched")
-async def dismiss_unmatched(contact_id: str, data: dict):
+async def dismiss_unmatched(request: Request, contact_id: str, data: dict):
     """Hide a customer from the unmatched-cleanup list (no likely sales match)."""
     employee_id = str(data.get("employee_id") or "")
-    await _deny_store_head(employee_id, "change customer matches")  # pt.395
+    await _deny_store_head(_token_eid(request, employee_id), "change customer matches")  # pt.395
     ignored = bool(data.get("ignored", True))
     ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0})
     if not ct:
@@ -2329,11 +2333,11 @@ async def dismiss_unmatched(contact_id: str, data: dict):
 
 
 @router.post("/contacts/offer-sent")
-async def mark_offer_sent(data: dict):
+async def mark_offer_sent(request: Request, data: dict):
     """Mark that a VIP offer was sent to a customer this month (VIP outreach queue)."""
     contact_id = str(data.get("contact_id") or "")
     employee_id = str(data.get("employee_id") or "")
-    await _deny_store_head(employee_id, "run VIP offers")  # pt.395
+    await _deny_store_head(_token_eid(request, employee_id), "run VIP offers")  # pt.395
     sent = data.get("sent", True)
     if not contact_id:
         raise HTTPException(status_code=400, detail="contact_id is required")
@@ -2707,7 +2711,7 @@ async def vip_leaderboard(employee_id: str = Query(None), month: str = Query(Non
 
 
 @router.post("/import/contacts")
-async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Query(""),
+async def bulk_import_contacts(request: Request, file: UploadFile = File(...), created_by: str = Query(""),
                                branch: str = Query(""), source_month: str = Query(""),
                                replace: bool = Query(False), dry_run: bool = Query(False)):
     """Import customers from Excel/CSV (branch-wise monthly uploads).
@@ -2727,7 +2731,7 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
     import openpyxl
     import csv
 
-    await _require_uploader(created_by, "import customers")  # pt.395 — 007 / 107 / Bimal / Akhil (+ admins) only
+    await _require_uploader(_token_eid(request, created_by), "import customers")  # pt.395 — 007 / 107 / Bimal / Akhil (+ admins) only, by TOKEN
     # pt.142 — store-scoped CRM users may import only into their own store.
     _scope, _branches = await resolve_module_scope(db, created_by, "crm")
     if _scope == "branch":

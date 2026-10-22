@@ -737,7 +737,7 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
         f = {"$and": [f, ff]}
     fu_counts = {k: await db[COL].count_documents({"$and": [query, _fu_filter(k, t_iso, since_q)]}) for k in FU_KINDS}
     # pt.395 — a store head only ever sees a FILTERED list (state / due bucket / follow-up bucket / search / seller)
-    filter_required = store_head and not (fu or q or seller or (state and state not in ("open", "all")))
+    filter_required = store_head and not (fu or (q or "").strip() or (seller or "").strip() or (state and state not in ("open", "all")))
     if filter_required:
         total, docs = 0, []
     else:

@@ -1824,7 +1824,7 @@ async function renderPage(page) {
     case 'rbac': await renderPermissionCenter(c); break;
     case 'module-perms': await renderPermissionCenter(c); break;
     case 'user-perms': await renderPermissionCenter(c); break;
-    case 'permission-center': await renderPermissionCenter(c); break;
+    case 'permission-center': if (await _ensure('renderPermissionCenter', 'unified-permissions.js')) await _safeCall('Permission Center', () => renderPermissionCenter(c)); break;
     case 'password-mgmt': await renderPasswordManagement(c); break;
     case 'audit-log': await renderAuditLog(c); break;
     case 'employee-feedback': await renderEmployeeFeedback(c); break;
