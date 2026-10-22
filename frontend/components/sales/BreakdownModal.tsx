@@ -16,7 +16,7 @@ function BreakdownModal({activeType, kpi, onClose, filterParams, periodInfo, das
   const config = getBreakdownConfig(activeType||'', kpi, dashboardData?.branch_gold_purity, dashboardData?.branch_breakdown);
   const user = useAuthStore((s) => s.user);
   const hasPermission = useAuthStore((s) => s.hasPermission);
-  const canExport = hasPermission('sales_dashboard', 'export');
+  const canExport = hasPermission('sales_dashboard', 'export') || hasPermission('sales_turnover', 'export');
   // v213.41 (20/05/2026): user feedback — the secondary breakdown modals
   // (Bills, Studded, Gold Weight, AVG x/Day, etc.) used to all carry
   // Download PDF / Download Excel / Email PDF / Email Excel controls,

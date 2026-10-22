@@ -218,7 +218,10 @@ export default function TabsLayout() {
       const isSuper = (user?.role || '').toLowerCase() === 'superadmin';
       return isSuper || adminTabIds.some((id) => String(id).toLowerCase() === eid);
     }
-    if (!config.tabs.includes(tabName)) return false;
+    if (!config.tabs.includes(tabName)) {
+      // pt.404 — a Sales grant in the Permission Center beats the role's static tab list (e.g. an Employee given all-store sales)
+      return tabName === 'sales' && modulePerms.sales === true;
+    }
     // index, profile are always shown if in role config
     if (['index', 'profile'].includes(tabName)) return true;
     // pt.398 — until the server's module answer is in, show only Home / Profile (no role-based guessing)
@@ -229,7 +232,7 @@ export default function TabsLayout() {
   };
   
   // Get label for a tab
-  const getTabLabel = (tabName: string) => config.labels[tabName] || tabName;
+  const getTabLabel = (tabName: string) => config.labels[tabName] || (tabName === 'sales' ? 'Sales' : tabName);
 
   return (
     <Tabs

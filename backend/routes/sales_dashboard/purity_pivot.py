@@ -364,8 +364,8 @@ async def export_dashboard_pivot(
     if format.lower() not in ("xlsx", "pdf"):
         raise HTTPException(status_code=400, detail="format must be 'xlsx' or 'pdf'")
     # RBAC: downloads must respect the Permission Center 'export' toggle.
-    from helpers.permissions import verify_permission
-    if not await verify_permission(employee_id, "sales_dashboard", "export"):
+    from helpers.permissions import verify_sales_export
+    if not await verify_sales_export(employee_id):
         raise HTTPException(status_code=403, detail="You don't have export permission for Sales Dashboard.")
 
     data = await dashboard_pivot(
@@ -582,8 +582,8 @@ async def export_purity_products(
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="format must be 'xlsx' or 'pdf'")
     # RBAC: downloads must respect the Permission Center 'export' toggle.
-    from helpers.permissions import verify_permission
-    if not await verify_permission(employee_id, "sales_dashboard", "export"):
+    from helpers.permissions import verify_sales_export
+    if not await verify_sales_export(employee_id):
         from fastapi import HTTPException
         raise HTTPException(status_code=403, detail="You don't have export permission for Sales Dashboard.")
 

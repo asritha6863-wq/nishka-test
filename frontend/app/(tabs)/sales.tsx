@@ -34,7 +34,8 @@ export default function SalesTab() {
   // RBAC: Sales download (PDF/Excel) buttons respect the Permission Center
   // 'export' toggle. Directors with export turned off see no download buttons.
   const hasPermission = useAuthStore((s) => s.hasPermission);
-  const canExport = hasPermission('sales_dashboard', 'export');
+  // pt.404 — Export on the parent Sales Dashboard row OR the Sales & Turnover sub-row unlocks downloads
+  const canExport = hasPermission('sales_dashboard', 'export') || hasPermission('sales_turnover', 'export');
   const router = useRouter();
   const [salesAllowed, setSalesAllowed] = useState<boolean | null>(null);
   const [period, setPeriod] = useState<PeriodType>('custom');

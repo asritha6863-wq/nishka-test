@@ -25,8 +25,8 @@ async def export_sales_report(
     Generate a PDF or Excel report of the Sales KPI summary + purity breakdown.
     Requires 'export' permission for sales_dashboard module.
     """
-    from helpers.permissions import verify_permission
-    has_perm = await verify_permission(employee_id, "sales_dashboard", "export")
+    from helpers.permissions import verify_sales_export
+    has_perm = await verify_sales_export(employee_id)
     if not has_perm:
         raise HTTPException(status_code=403, detail="Export permission required for Sales Dashboard")
     
@@ -1666,8 +1666,8 @@ async def export_sales_report_async(
     import io as _io
 
     # ---- 1. AuthZ — same permission as the sync export endpoint ----------
-    from helpers.permissions import verify_permission
-    if not await verify_permission(employee_id, "sales_dashboard", "export"):
+    from helpers.permissions import verify_sales_export
+    if not await verify_sales_export(employee_id):
         raise HTTPException(status_code=403, detail="Export permission required for Sales Dashboard")
 
     # ---- 2. Resolve recipient email --------------------------------------
@@ -1890,8 +1890,8 @@ async def export_sales_report_direct(
     to_date: Optional[str] = Query(None, description="YYYY-MM-DD — paired with from_date"),
     refresh: bool = Query(False, description="Set true to skip the 5-min server cache and force a fresh build"),
 ):
-    from helpers.permissions import verify_permission
-    if not await verify_permission(employee_id, "sales_dashboard", "export"):
+    from helpers.permissions import verify_sales_export
+    if not await verify_sales_export(employee_id):
         raise HTTPException(status_code=403, detail="Export permission required for Sales Dashboard")
 
     # ---- 5-minute server-side cache --------------------------------------

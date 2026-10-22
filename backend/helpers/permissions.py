@@ -790,6 +790,14 @@ async def verify_permission(employee_id: str, module: str, action: str) -> bool:
     return action in merged.get(module, [])
 
 
+async def verify_sales_export(employee_id: str) -> bool:
+    """pt.404 — the Sales tab IS the 'Sales & Turnover' tile, so its PDF / Excel downloads
+    are allowed by Export on EITHER the parent Sales Dashboard row or the Sales & Turnover sub-row."""
+    if await verify_permission(employee_id, "sales_dashboard", "export"):
+        return True
+    return await verify_permission(employee_id, "sales_turnover", "export")
+
+
 async def get_user_permissions(employee_id: str, module: str) -> list:
     """Get list of allowed actions for a user on a module."""
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
