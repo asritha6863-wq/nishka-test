@@ -147,7 +147,8 @@ async def get_user_rbac(employee_id: str):
     # Hard-locked owner allowlist → full SuperAdmin-equivalent effective perms,
     # regardless of role/override state (mirrors backend SUPERADMIN_EQUIVALENT_IDS).
     if is_full_access(employee_id, role):
-        sa_perms = {mod: list(acts) for mod, acts in DEFAULT_RBAC_PERMISSIONS.get("superadmin", {}).items()}
+        from helpers.module_registry import role_defaults_with_registry as _rd
+        sa_perms = await _rd("superadmin")
         return {
             "employee_id": employee_id,
             "name": user.get("name"),
@@ -255,27 +256,10 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
         # User's permissions exactly match role defaults — drop override entirely
         await db.user_rbac_overrides.delete_one({"employee_id": employee_id})
     
-    # ---- Sync per-user RBAC → employee_module_overrides ----
-    rbac_to_mod = {
-        "forms": "forms", "employees": "hr_team", "attendance": "attendance",
-        "sales_dashboard": "sales", "incentives": "incentives", "sop": "sop",
-        "helpdesk": "tickets", "appraisals": "appraisals", "task_management": "tasks",
-        "branches": "branches", "crm": "crm", "walk_ins": "walk_ins", "stock_turn": "stock-turn", "travel": "travel",
-    }
-    sync_modules = {}
-    for rbac_key, mod_key in rbac_to_mod.items():
-        if rbac_key in update.permissions:
-            sync_modules[mod_key] = len(update.permissions[rbac_key]) > 0
-    if sync_modules:
-        existing = await db.employee_module_overrides.find_one({"employee_id": employee_id})
-        current = existing.get("modules", {}) if existing else {}
-        current.update(sync_modules)
-        await db.employee_module_overrides.update_one(
-            {"employee_id": employee_id},
-            {"$set": {"employee_id": employee_id, "modules": current, "updated_by": updated_by, "updated_at": datetime.utcnow().isoformat()}},
-            upsert=True
-        )
-    
+    # pt.398 — the legacy employee_module_overrides mirror is gone: RBAC (role defaults → Permission Center → per-user
+    # override) is the single source of truth for /my-modules, and the stale mirror kept has_overrides true after a reset.
+    await db.employee_module_overrides.delete_one({"employee_id": employee_id})
+
     await db.audit_log.insert_one({
         "employee_id": updated_by,
         "action": "rbac_override_updated",
@@ -292,6 +276,7 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
 async def delete_user_rbac(employee_id: str):
     """Remove per-user RBAC overrides, revert to role defaults"""
     await db.user_rbac_overrides.delete_one({"employee_id": employee_id})
+    await db.employee_module_overrides.delete_one({"employee_id": employee_id})
     await log_permission_change("rbac_override_reset", "employee", employee_id, "system",
         {"action": "Reverted RBAC to role defaults"})
     return {"message": f"RBAC overrides removed for {employee_id}, reverted to role defaults"}
@@ -491,6 +476,7 @@ async def get_my_modules(employee_id: str):
             "role": role,
             "modules": sa_modules,
             "privacy": _privacy_flags(user),
+            "has_overrides": False,
         }
     
     # v213.145 — db.module_permissions is now FULLY RETIRED as a source of
@@ -662,16 +648,14 @@ async def get_my_modules(employee_id: str):
 
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") is False:
-        modules["form-scores"] = False
-    
-    emp_override = await db.employee_module_overrides.find_one({"employee_id": employee_id})
+        modules["form-scores"] = modules["form_scores"] = False
     
     return {
         "employee_id": employee_id,
         "role": role,
         "modules": modules,
         "privacy": _privacy_flags(user),
-        "has_overrides": bool(user_rbac and user_rbac.get("permissions")) or bool(emp_override and emp_override.get("modules"))
+        "has_overrides": bool(user_rbac and user_rbac.get("permissions")),
     }
 
 
@@ -897,10 +881,11 @@ async def get_all_permissions():
     custom_roles = await db.custom_roles.find({"role_id": {"$nin": SYSTEM_ROLES}}).to_list(100)
     all_role_ids.extend([r.get("role_id") for r in custom_roles if r.get("role_id")])
     
+    from helpers.module_registry import role_defaults_with_registry
     for role_id in all_role_ids:
         saved = next((p for p in saved_perms if p.get("role") == role_id), None)
-        # Start with defaults, overlay saved permissions so new/missing modules keep defaults
-        merged = dict(DEFAULT_RBAC_PERMISSIONS.get(role_id, {}))
+        # Start with defaults (+ pt.398 registry-derived), overlay saved permissions so new/missing modules keep defaults
+        merged = await role_defaults_with_registry(role_id)
         if saved and saved.get("permissions"):
             merged.update(saved.get("permissions"))
         result[role_id] = merged
@@ -916,8 +901,9 @@ async def get_role_permissions(role: str):
         if not custom:
             raise HTTPException(status_code=404, detail=f"Role not found: {role}")
     
-    # Start with defaults, overlay saved permissions
-    merged = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
+    # Start with defaults (+ pt.398 registry-derived), overlay saved permissions
+    from helpers.module_registry import role_defaults_with_registry
+    merged = await role_defaults_with_registry(role)
     saved = await db.rbac_permissions.find_one({"role": role})
     if saved and saved.get("permissions"):
         merged.update(saved.get("permissions"))

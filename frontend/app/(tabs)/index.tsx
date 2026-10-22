@@ -503,8 +503,8 @@ export default function Home() {
         {/* pt.108 — My Conversion (own attended → billed → conversion%, any staff) */}
         {deferReady && <MyConversionCard />}
 
-        {/* pt.275 — My Requisitions (store managers / requesters / approvers; hides itself when nothing in Procurement) */}
-        {deferReady && (
+        {/* pt.275 — My Requisitions (store managers / requesters / approvers; hides itself when nothing in Procurement). pt.398: needs the Procurement module */}
+        {deferReady && hasModule('procurement') && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <MyRequisitionsCard />
           </View>
@@ -560,7 +560,7 @@ export default function Home() {
         )}
 
         {/* Leadership Alerts — Gold GP anomalies (leadership roles only). pt.264: mounts after the tiles */}
-        {deferReady && hasModule('sales') && ['superadmin', 'chairman', 'coo', 'md', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '') && (
+        {deferReady && hasModule('profit-warnings') && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <LeadershipAlertsCard />
           </View>

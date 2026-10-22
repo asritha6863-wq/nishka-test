@@ -31,3 +31,12 @@
 - Override docs are DELTAS (keys equal to the role default are pruned on save). Absent key = role default. Never treat an
   absent key as "revoked".
 - Portal Access list = `get_portal_module_keys(VALID_PORTAL_MODULES)` ∪ portal.html CMD_MODULES scan (84 keys).
+
+## Follow-up fixes after testing agent (iteration_539)
+- `/user-rbac` full-access branch + `GET /permissions` + `/permissions/{role}` now use `role_defaults_with_registry` (Role
+  Permissions matrix shows real per-role defaults for the new modules; 007/superadmin rows ticked).
+- PUT /user-rbac no longer mirrors into legacy `employee_module_overrides` (and deletes it); DELETE clears it too;
+  `has_overrides` derives from `user_rbac_overrides` only and is present in the full-access response.
+- Mobile: MyRequisitionsCard needs `procurement`, LeadershipAlertsCard needs `profit-warnings`.
+- Preview Safety Mode blocks DELETE /user-rbac → "Reset to Defaults" only works in production; restore in tests via PUT.
+- Tests: tests/test_pt398_rbac_registry_api.py (live, RUN_LIVE_DATA=1) + tests/test_pt398_module_registry_coverage.py → 14 pass.
