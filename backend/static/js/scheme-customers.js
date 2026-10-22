@@ -6,7 +6,11 @@
    upload history, and the full customer list sortable by paid / due.
    =================================================================== */
 
-var _scu = { state: 'open', branch: '', seller: '', q: '', sort: 'due', fu: '', limit: 100, offset: 0, rows: [], data: null, histOpen: false, boardOpen: true, board: null, trend: null, trendChart: null };
+var _scu = { state: 'open', branch: '', seller: '', q: '', sort: 'due', fu: '', limit: 100, offset: 0, rows: [], data: null, histOpen: false, boardOpen: true, board: null, trend: null, trendChart: null, uploaders: null };
+// pt.395 — store heads (view-only) only ever see a FILTERED list: the "Running" / "All" chips are hidden for them
+var _SCU_DUE_CHIPS = [['due_today', 'Due today', '#B45309'], ['due_24h', 'Due in 24 h', '#B45309'], ['due_7d', 'Due in 7 days', '#B45309']];
+function _scuStoreHead() { return !!(_scu.data && _scu.data.store_head); }
+function _scuFirst(n) { n = String(n || '').trim().split(/\s+/)[0] || ''; return n.charAt(0).toUpperCase() + n.slice(1).toLowerCase(); }
 var _SCU_SORTS = [
   ['due', 'Most overdue first'], ['months_missed', 'Months missed (high → low)'], ['amount_due', 'Amount due (high → low)'],
   ['paid_desc', 'Instalments paid (high → low)'], ['paid_asc', 'Instalments paid (low → high)'], ['paid_amount', 'Paid amount (high → low)'],
@@ -32,6 +36,7 @@ async function renderSchemeCustomers(c) {
   var d = await _scuFetch();
   if (!d) return;
   c.innerHTML =
+    (d.store_head ? '<div data-testid="scu-store-head-banner" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;background:#1A1A2E;color:#fff;border-radius:10px;padding:9px 14px;margin-bottom:12px;font-size:12.5px"><i class="fas fa-store" style="color:#F59E0B"></i><b>Store head view — ' + _scuEsc((d.store_branches || []).join(', ') || 'your store') + '</b><span style="opacity:.85">View-only: pick a filter below (Overdue · Due today · Due in 7 days · Paid since last report · Promise missed …) or search to list your customers. Export downloads only the filtered rows. Report uploads are done by head office.</span></div>' : '') +
     '<div id="scu-fresh" data-testid="scu-fresh"></div>' +
     '<div id="scu-upload-wrap"></div>' +
     '<div class="card" style="padding:16px 18px" data-testid="scu-summary"><div id="scu-totals"></div><div id="scu-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px"></div>' +
@@ -306,7 +311,8 @@ async function _scuWeeklyPreview() {
 function _scuRenderFresh(up, canUpload) {
   var el = document.getElementById('scu-fresh'); if (!el) return;
   if (!up || !up.last) {
-    el.innerHTML = '<div class="card" style="border-left:4px solid #B45309;background:#FFFBEB;padding:12px 16px;font-size:13px;color:#7C2D12" data-testid="scu-fresh-none"><b>No scheme report uploaded yet.</b> Upload the POS Installment Report below — it feeds scheme targets, the Monday payout sheet and this list.</div>';
+    el.innerHTML = '<div class="card" style="border-left:4px solid #B45309;background:#FFFBEB;padding:12px 16px;font-size:13px;color:#7C2D12" data-testid="scu-fresh-none"><b>No scheme report uploaded yet.</b> ' + (canUpload ? 'Upload the POS Installment Report below — it feeds scheme targets, the Monday payout sheet and this list.' : 'Head office uploads the POS Installment Report weekly.') + '<div id="scu-uploaders" style="font-size:11.5px;color:#64748b;margin-top:4px"></div></div>';
+    _scuRenderUploaders();
     return;
   }
   var days = up.days_since_last, stale = up.stale;
@@ -318,9 +324,35 @@ function _scuRenderFresh(up, canUpload) {
       (stale ? '<div style="margin-top:4px;color:#B42318;font-weight:700" data-testid="scu-stale-msg">Stale — ' + days + ' days since the last upload (expected weekly, before the Monday payout). Overdue days and amounts below are only as good as the last report.</div>' : '') +
     '</div>' +
     (stale && canUpload ? '<button onclick="document.getElementById(\'scu-upload-card\').scrollIntoView({behavior:\'smooth\',block:\'center\'});document.getElementById(\'scu-file\').click()" data-testid="scu-upload-now" style="background:#9D174D;color:#fff;border:0;padding:8px 16px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700">Upload this week\'s report</button>' : '') +
+    '<div id="scu-uploaders" style="flex-basis:100%;font-size:11.5px;color:#64748b"></div>' +
     (canUpload ? '<div id="scu-weekly" data-testid="scu-weekly" style="flex-basis:100%;font-size:11.5px;color:#475569;border-top:1px dashed #E2E8F0;padding-top:6px;margin-top:2px"></div>' : '') +
     '</div>';
   if (canUpload) _scuRenderWeekly();
+  _scuRenderUploaders();
+}
+
+// pt.395 — who may load customer data (this report + the CRM customer import); admins can change the list
+async function _scuRenderUploaders() {
+  var el = document.getElementById('scu-uploaders'); if (!el) return;
+  try {
+    var r = await fetch(API + '/customer-data/uploaders'); if (!r.ok) return;
+    var d = await r.json(); _scu.uploaders = d;
+    var names = (d.uploaders || []).map(function (u) { return _scuEsc(_scuFirst(u.name) || u.employee_id) + ' (' + _scuEsc(u.employee_id) + ')'; }).join(', ');
+    el.innerHTML = '<span data-testid="scu-uploaders"><i class="fas fa-user-lock" style="margin-right:4px;color:#9D174D"></i>Customer-data uploads (this report + CRM import) are done by <b>' + (names || 'admins only') + '</b>' +
+      (d.can_manage ? ' · <button onclick="_scuManageUploaders()" data-testid="scu-uploaders-manage" style="background:#fff;color:#9D174D;border:1px solid #9D174D;padding:1px 9px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700">Manage</button>' : '') + '</span>';
+  } catch (e) { /* optional strip */ }
+}
+async function _scuManageUploaders() {
+  var cur = ((_scu.uploaders || {}).uploaders || []).map(function (u) { return u.employee_id; }).join(', ');
+  var v = prompt('Employee IDs allowed to upload customer data (CRM import + scheme report), comma-separated.\nAdmins can always upload; store heads (view-only) cannot be added.', cur);
+  if (v == null) return;
+  var ids = v.split(/[,\s]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+  try {
+    var r = await fetch(API + '/customer-data/uploaders', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: ids }) });
+    var d = await r.json();
+    if (!r.ok) { alert('Error: ' + (d.detail || 'Could not save')); return; }
+    _scuRenderUploaders();
+  } catch (e) { alert('Error: ' + e.message); }
 }
 
 function _scuRenderUpload(up, canUpload) {
@@ -409,14 +441,17 @@ function _scuRenderSummary(d) {
   if (fuEl) {
     var fc = d.fu_counts || {};
     var defs = [['paid_recent', 'Paid since last report', '#0F766E'], ['missed', 'Promise missed', '#B42318'], ['promised', 'Promised to pay', '#B45309'], ['no_answer', 'No answer', '#6B7280'], ['uncontacted', 'Overdue · not contacted', '#7F1D1D']];
-    fuEl.innerHTML = '<span style="font-size:11px;color:#64748b;font-weight:700;margin-right:2px">Payments &amp; follow-up:</span>' + defs.map(function (x) {
+    var chip = function (x) {
       var on = _scu.fu === x[0];
       return '<button onclick="_scuSet(\'fu\', _scu.fu === \'' + x[0] + '\' ? \'\' : \'' + x[0] + '\')" data-testid="scu-fu-chip-' + x[0] + '" style="border:1.5px dashed ' + (on ? x[2] : '#e2e8f0') + ';background:' + (on ? x[2] : '#fff') + ';color:' + (on ? '#fff' : '#1A1A2E') + ';padding:3px 10px;border-radius:999px;cursor:pointer;font-size:11.5px;font-weight:700">' + x[1] + ' <span style="opacity:.8;font-weight:600">' + _scuNum(fc[x[0]] || 0) + '</span></button>';
-    }).join('') + (_scu.fu ? '<button onclick="_scuSet(\'fu\', \'\')" data-testid="scu-fu-clear" style="background:transparent;border:0;color:#B42318;cursor:pointer;font-size:11px;font-weight:700">× clear</button>' : '');
+    };
+    fuEl.innerHTML = '<span style="font-size:11px;color:#64748b;font-weight:700;margin-right:2px">Due dates:</span>' + _SCU_DUE_CHIPS.map(chip).join('') +
+      '<span style="font-size:11px;color:#64748b;font-weight:700;margin:0 2px 0 10px">Payments &amp; follow-up:</span>' + defs.map(chip).join('') +
+      (_scu.fu ? '<button onclick="_scuSet(\'fu\', \'\')" data-testid="scu-fu-clear" style="background:transparent;border:0;color:#B42318;cursor:pointer;font-size:11px;font-weight:700">× clear</button>' : '');
   }
   var chips = document.getElementById('scu-chips');
   if (chips) {
-    chips.innerHTML = _SCU_STATE_ORDER.map(function (k) {
+    chips.innerHTML = _SCU_STATE_ORDER.filter(function (k) { return !(d.store_head && (k === 'open' || k === 'all')); }).map(function (k) {
       var n = k === 'all' ? d.all : k === 'open' ? t.open : (c[k] || 0);
       var label = k === 'all' ? 'All' : k === 'open' ? 'Running' : (L[k] || k);
       var on = _scu.state === k, col = _SCU_STATE_COLORS[k] || '#1A1A2E';
@@ -435,6 +470,7 @@ function _scuRenderTable(d) {
   el.style.opacity = '1';
   var L = d.state_labels || {};
   var rows = _scu.rows;
+  if (d.filter_required) { el.innerHTML = '<div data-testid="scu-filter-required" style="text-align:center;padding:26px 16px;background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:10px;color:#475569"><i class="fas fa-filter" style="color:#9D174D;margin-right:6px"></i><b>Choose a filter to see your store\'s scheme customers</b><div style="font-size:12px;color:#64748b;margin-top:4px">Overdue · Due today · Due in 24 h · Due in 7 days · Stopped · Paid since last report · Promise missed · No answer — or search a customer / mobile / seller. Only the filtered list is shown and exported (' + _scuNum(d.all) + ' customers on record).</div></div>'; return; }
   if (!rows.length) { el.innerHTML = '<p style="color:#94A3B8;text-align:center;padding:24px" data-testid="scu-empty">No scheme customers match these filters.</p>'; return; }
   var h = '<div style="overflow:auto"><table data-testid="scu-table" style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr>' +
     _scuTh('Customer', 'customer') + _scuTh('Scheme', null) + _scuTh('Store', null) + _scuTh('Seller', 'seller') + _scuTh('Joined', 'joined') +
@@ -473,6 +509,7 @@ function _scuRenderTable(d) {
 }
 
 async function _scuExport() {
+  if (_scu.data && _scu.data.filter_required) { alert('Pick a filter first (Overdue, Due today, Due in 7 days, Paid since last report …) or search — only the filtered customers are exported.'); return; }
   var btn = document.querySelector('[data-testid="scu-export"]');
   if (btn) { btn.disabled = true; btn.textContent = 'Preparing…'; }
   var all = [], off = 0, total = (_scu.data && _scu.data.total) || 0;
@@ -483,6 +520,7 @@ async function _scuExport() {
       if (_scu.branch) p.set('branch', _scu.branch);
       if (_scu.seller) p.set('seller', _scu.seller);
       if (_scu.q) p.set('q', _scu.q);
+      if (_scu.fu) p.set('fu', _scu.fu);
       var res = await fetch(API + '/scheme-customers?' + p.toString());
       if (!res.ok) break;
       var d = await res.json();
@@ -502,7 +540,7 @@ async function _scuExport() {
       .map(function (v) { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',');
   }));
   var blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
-  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'scheme-customers-' + (_scu.state || 'all') + '-' + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
+  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'scheme-customers-' + (_scu.state || 'all') + (_scu.fu ? '-' + _scu.fu : '') + '-' + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
   setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
 }
 

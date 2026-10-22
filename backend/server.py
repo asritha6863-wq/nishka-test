@@ -209,6 +209,8 @@ app.include_router(scheme_payouts.router)
 app.include_router(scheme_payouts.cron_router)
 from routes import scheme_crm  # noqa: E402  — pt.385 materialised CRM states · follow-up desk · overdue nudges · store trend
 app.include_router(scheme_crm.router)
+from routes import customer_access  # noqa: E402  — pt.395 store-head view-only customer access · customer-data uploaders
+app.include_router(customer_access.router)
 from routes import upload_alerts  # noqa: E402  — pt.388 21:00 pending sales-upload WhatsApp to uploaders
 app.include_router(upload_alerts.router)
 app.include_router(upload_alerts.cron_router)

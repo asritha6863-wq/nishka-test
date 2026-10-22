@@ -120,8 +120,13 @@ async def ensure_crm_fresh(pol: Optional[dict] = None) -> dict:
 
 # ───────────────────────────── scope ─────────────────────────────
 async def followup_scope(me: dict) -> dict:
-    """Management → their stores. Follow-up employee (Permission Center `scheme_followup`) → own store, or all with `view_all`."""
+    """Management → their stores. Follow-up employee (Permission Center `scheme_followup`) → own store, or all with `view_all`.
+    pt.395 — a STORE HEAD (view-only customer access) is pinned to their customer store(s), whatever their director scope."""
     eid = str(me.get("employee_id") or "")
+    from helpers.customer_access import store_head_branches
+    sh = await store_head_branches(eid)
+    if sh is not None:
+        return {"ok": True, "allowed": sh, "mode": "store_head"}
     if _is_management(me):
         return {"ok": True, "allowed": await _allowed_for(me), "mode": "management"}
     if not await verify_permission(eid, "scheme_followup", "view"):
@@ -211,16 +216,19 @@ async def followup_list(request: Request, bucket: str = Query("to_call"), branch
         last["uploaded_at"] = last["uploaded_at"].isoformat()
     branches = sorted(b for b in await db[COL].distinct("store_branch", {"source": "pos_report", **_branch_filter(scope["allowed"], None)}) if b)
     return {"rows": [_row(d, pol, contacts) for d in docs], "total": total, "counts": counts, "bucket": bucket, "mode": scope["mode"], "branches": branches, "report": last,
-            "today": _iso(_today_uae()), "can_edit": scope["mode"] == "management" or await verify_permission(str(me.get("employee_id") or ""), "scheme_followup", "edit"),
+            "today": _iso(_today_uae()), "can_edit": scope["mode"] in ("management", "store_head") or await verify_permission(str(me.get("employee_id") or ""), "scheme_followup", "edit"),
             "auto_nudge": {"enabled": bool(pol.get("overdue_nudge_enabled")), "max_months": pol.get("overdue_nudge_max_months"), "every_days": pol.get("overdue_nudge_every_days")}}
 
 
 # ───────────────────────── pt.390 — Scheme Customers module (portal): upload recency ─────────────────────────
 @router.get("/scheme-customers/upload-history")
 async def scheme_customers_upload_history(request: Request, limit: int = Query(10, ge=1, le=100)):
-    scope = await followup_scope(current_actor(request))
+    me = current_actor(request)
+    scope = await followup_scope(me)
     if not scope["ok"]:
-        raise HTTPException(status_code=403, detail="Scheme Customers is not enabled for you")
+        from helpers.customer_access import can_upload_customer_data
+        if not await can_upload_customer_data(me):
+            raise HTTPException(status_code=403, detail="Scheme Customers is not enabled for you")
     return await scheme_upload_recency(limit)
 
 
@@ -287,7 +295,7 @@ async def scheme_seller_leaderboard(request: Request, branch: Optional[str] = Qu
 async def followup_log(request: Request, invoice: str, body: dict = Body(...)):
     me = current_actor(request)
     scope = await followup_scope(me)
-    if not scope["ok"] or not (scope["mode"] == "management" or await verify_permission(str(me.get("employee_id") or ""), "scheme_followup", "edit")):
+    if not scope["ok"] or not (scope["mode"] in ("management", "store_head") or await verify_permission(str(me.get("employee_id") or ""), "scheme_followup", "edit")):
         raise HTTPException(status_code=403, detail="Not permitted to log follow-ups")
     doc = await db[COL].find_one({"invoice_number": invoice, "source": "pos_report"}, {"_id": 0, "customer_name": 1, "store_branch": 1, "employee_name": 1, "followup": 1})
     if not doc:

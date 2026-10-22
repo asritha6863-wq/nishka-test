@@ -114,7 +114,7 @@ export default function SchemeCustomersPage() {
           </ScrollView>
         )}
         {loading ? <ActivityIndicator size="large" color={Colors.primary} style={{ marginTop: 40 }} /> : rows.length === 0 ? (
-          <Text style={styles.empty}>No scheme customers match.</Text>
+          <Text style={styles.empty} testID={data?.filter_required ? 'sc-filter-required' : 'sc-empty'}>{data?.filter_required ? "Store head view — pick a filter (Overdue, Due in 7 days, Stopped …) or search to see your store's customers." : 'No scheme customers match.'}</Text>
         ) : rows.map(r => {
           const st = stateOf(r.state);
           const exp = open === r.invoice_number;

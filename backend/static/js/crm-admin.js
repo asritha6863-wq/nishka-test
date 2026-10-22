@@ -2,6 +2,12 @@
 let _crmView = 'dashboard'; // dashboard | leads | contacts
 let _crmAccess = 'full';    // pt.149 — 'full' | 'wishing' (wishing-only = Occasions tab only)
 function _crmWishingOnly() { return _crmAccess === 'wishing'; }
+// pt.395 — store head: view-only, FILTERED window into their own store's customers (Contacts + Occasions only)
+let _crmAccessInfo = null;
+let _crmFilterRequired = false;
+function _crmStoreHead() { return !!(_crmAccessInfo && _crmAccessInfo.store_head); }
+function _crmCanUpload() { return !!((_crmMyScope && _crmMyScope.can_upload) || (_crmAccessInfo && _crmAccessInfo.can_upload)); }
+function _crmCanManage() { return !_crmStoreHead() && !!(_crmMyScope ? _crmMyScope.can_manage : true); }
 let _crmDash = {};
 let _crmLeads = [];
 let _crmContacts = [];
@@ -157,8 +163,9 @@ async function renderCRMAdmin(c) {
       fetch(API+'/crm/my-scope?employee_id='+encodeURIComponent(_crmEid())),
       fetch(API+'/crm/access?employee_id='+encodeURIComponent(_crmEid()))
     ]);
-    try { const acc = await accRes.json(); _crmAccess = acc && acc.wishing_only ? 'wishing' : 'full'; } catch(e) { _crmAccess = 'full'; }
+    try { const acc = await accRes.json(); _crmAccessInfo = acc || null; _crmAccess = acc && acc.wishing_only ? 'wishing' : 'full'; } catch(e) { _crmAccess = 'full'; _crmAccessInfo = null; }
     if (_crmWishingOnly()) _crmView = 'occasions';
+    if (_crmStoreHead() && _crmView !== 'occasions') _crmView = 'contacts';
     _crmDash = await dashRes.json();
     const ld = await leadsRes.json();
     _crmLeads = ld.leads || [];
@@ -166,6 +173,7 @@ async function renderCRMAdmin(c) {
     const ct = await contactsRes.json();
     _crmContacts = ct.contacts || [];
     _crmContactsTotal = ct.total || 0;
+    _crmFilterRequired = !!ct.filter_required;
     try { _crmBranches = await brRes.json(); } catch(e) { _crmBranches = []; }
     if (!Array.isArray(_crmBranches)) _crmBranches = [];
     try { _crmConfig = await cfgRes.json(); } catch(e) { _crmConfig = null; }
@@ -203,28 +211,32 @@ function crmRenderPage(c) {
     return;
   }
 
+  // pt.395 — store head: Contacts (filtered, view-only) + Occasions only
+  var sh = _crmStoreHead();
+  if (sh && _crmView !== 'occasions') _crmView = 'contacts';
   // Tab bar
   html += '<div style="display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap;align-items:center">';
-  html += '<button class="btn '+(_crmView==='dashboard'?'btn-primary':'btn-outline')+'" data-testid="crm-tab-dash" onclick="_crmView=\'dashboard\';crmRenderPage(document.getElementById(\'content\'))" style="padding:7px 16px;font-size:13px">Dashboard</button>';
-  html += '<button class="btn '+(_crmView==='leads'?'btn-primary':'btn-outline')+'" data-testid="crm-tab-leads" onclick="_crmView=\'leads\';crmRenderPage(document.getElementById(\'content\'))" style="padding:7px 16px;font-size:13px">Leads ('+_crmLeadsTotal+')</button>';
+  if (!sh) html += '<button class="btn '+(_crmView==='dashboard'?'btn-primary':'btn-outline')+'" data-testid="crm-tab-dash" onclick="_crmView=\'dashboard\';crmRenderPage(document.getElementById(\'content\'))" style="padding:7px 16px;font-size:13px">Dashboard</button>';
+  if (!sh) html += '<button class="btn '+(_crmView==='leads'?'btn-primary':'btn-outline')+'" data-testid="crm-tab-leads" onclick="_crmView=\'leads\';crmRenderPage(document.getElementById(\'content\'))" style="padding:7px 16px;font-size:13px">Leads ('+_crmLeadsTotal+')</button>';
   html += '<button class="btn '+(_crmView==='contacts'?'btn-primary':'btn-outline')+'" data-testid="crm-tab-contacts" onclick="_crmView=\'contacts\';crmRenderPage(document.getElementById(\'content\'))" style="padding:7px 16px;font-size:13px">Contacts ('+_crmContactsTotal+')</button>';
   var _occToday = (_crmOccasions && _crmOccasions.total_today) || 0;
   html += '<button class="btn '+(_crmView==='occasions'?'btn-primary':'btn-outline')+'" data-testid="crm-tab-occasions" onclick="_crmView=\'occasions\';crmRenderPage(document.getElementById(\'content\'))" style="padding:7px 16px;font-size:13px">Occasions'+(_occToday>0?' <span style="background:#DC2626;color:#fff;border-radius:999px;padding:1px 7px;font-size:11px;margin-left:4px">'+_occToday+'</span>':'')+'</button>';
   html += '<div style="margin-left:auto;display:flex;gap:6px">';
-  html += '<button class="btn btn-primary" data-testid="crm-add-lead" onclick="crmShowLeadModal()" style="padding:7px 16px;font-size:13px">+ New Lead</button>';
-  html += '<button class="btn" data-testid="crm-wa-quickadd" onclick="crmShowWhatsApp()" style="padding:7px 14px;font-size:13px;background:#25D366;color:#fff;border:none"><i class="fab fa-whatsapp" style="margin-right:5px"></i>From WhatsApp</button>';
-  html += '<button class="btn btn-outline" data-testid="crm-add-contact" onclick="crmShowContactModal()" style="padding:7px 16px;font-size:13px">+ New Contact</button>';
+  if (!sh) html += '<button class="btn btn-primary" data-testid="crm-add-lead" onclick="crmShowLeadModal()" style="padding:7px 16px;font-size:13px">+ New Lead</button>';
+  if (!sh) html += '<button class="btn" data-testid="crm-wa-quickadd" onclick="crmShowWhatsApp()" style="padding:7px 14px;font-size:13px;background:#25D366;color:#fff;border:none"><i class="fab fa-whatsapp" style="margin-right:5px"></i>From WhatsApp</button>';
+  if (!sh) html += '<button class="btn btn-outline" data-testid="crm-add-contact" onclick="crmShowContactModal()" style="padding:7px 16px;font-size:13px">+ New Contact</button>';
   if (_crmView === 'leads') {
     html += '<button class="btn btn-outline" data-testid="crm-export-leads" onclick="crmExportLeadsCSV()" style="padding:7px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="Export leads as CSV">Export Leads</button>';
   } else if (_crmView === 'contacts') {
-    html += '<button class="btn btn-outline" data-testid="crm-import-contacts" onclick="crmShowImportModal()" style="padding:7px 14px;font-size:13px;border-color:#8B5CF6;color:#8B5CF6" title="Import customers from Excel/CSV"><i class="fas fa-file-import" style="margin-right:5px"></i>Import</button>';
-    html += '<button class="btn btn-outline" data-testid="crm-sync-purchases" onclick="crmSyncPurchases(this)" style="padding:7px 14px;font-size:13px;border-color:#059669;color:#059669" title="Recalculate purchase totals from the sales upload"><i class="fas fa-rotate" style="margin-right:5px"></i>Sync purchases</button>';
-    html += '<button class="btn btn-outline" data-testid="crm-vip-offer-btn" onclick="crmShowVipOffer()" style="padding:7px 14px;font-size:13px;border-color:#D4AF37;color:#B45309" title="Send a WhatsApp offer to VIP customers"><i class="fas fa-crown" style="margin-right:5px"></i>VIP Offer</button>';
-    html += '<button class="btn btn-outline" data-testid="crm-fix-matches-btn" onclick="crmShowUnmatched()" style="padding:7px 14px;font-size:13px;border-color:#4361EE;color:#4361EE" title="Review &amp; link unmatched customers to sales records"><i class="fas fa-link" style="margin-right:5px"></i>Fix matches</button>';
-    html += '<button class="btn btn-outline" data-testid="crm-export-contacts" onclick="crmExportContactsCSV()" style="padding:7px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="Export contacts as CSV">Export Contacts</button>';
-    html += '<button class="btn btn-outline" data-testid="crm-clear-contacts" onclick="crmShowClearModal()" style="padding:7px 14px;font-size:13px;border-color:#EF4444;color:#EF4444" title="Delete customers"><i class="fas fa-trash" style="margin-right:5px"></i>Clear</button>';
+    if (_crmCanUpload()) html += '<button class="btn btn-outline" data-testid="crm-import-contacts" onclick="crmShowImportModal()" style="padding:7px 14px;font-size:13px;border-color:#8B5CF6;color:#8B5CF6" title="Import customers from Excel/CSV"><i class="fas fa-file-import" style="margin-right:5px"></i>Import</button>';
+    if (_crmCanManage()) html += '<button class="btn btn-outline" data-testid="crm-sync-purchases" onclick="crmSyncPurchases(this)" style="padding:7px 14px;font-size:13px;border-color:#059669;color:#059669" title="Recalculate purchase totals from the sales upload"><i class="fas fa-rotate" style="margin-right:5px"></i>Sync purchases</button>';
+    if (!sh) html += '<button class="btn btn-outline" data-testid="crm-vip-offer-btn" onclick="crmShowVipOffer()" style="padding:7px 14px;font-size:13px;border-color:#D4AF37;color:#B45309" title="Send a WhatsApp offer to VIP customers"><i class="fas fa-crown" style="margin-right:5px"></i>VIP Offer</button>';
+    if (!sh) html += '<button class="btn btn-outline" data-testid="crm-fix-matches-btn" onclick="crmShowUnmatched()" style="padding:7px 14px;font-size:13px;border-color:#4361EE;color:#4361EE" title="Review &amp; link unmatched customers to sales records"><i class="fas fa-link" style="margin-right:5px"></i>Fix matches</button>';
+    html += '<button class="btn btn-outline" data-testid="crm-export-contacts" onclick="crmExportContactsCSV()" style="padding:7px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="' + (sh ? 'Export the filtered customers as CSV' : 'Export contacts as CSV') + '">Export ' + (sh ? 'filtered' : 'Contacts') + '</button>';
+    if (_crmCanUpload()) html += '<button class="btn btn-outline" data-testid="crm-clear-contacts" onclick="crmShowClearModal()" style="padding:7px 14px;font-size:13px;border-color:#EF4444;color:#EF4444" title="Delete customers"><i class="fas fa-trash" style="margin-right:5px"></i>Clear</button>';
   }
   html += '</div></div>';
+  if (sh) html += '<div data-testid="crm-store-head-banner" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;background:#1A1A2E;color:#fff;border-radius:10px;padding:9px 14px;margin-bottom:14px;font-size:12.5px"><i class="fas fa-store" style="color:#F59E0B"></i><b>Store head view — ' + ((_crmAccessInfo.store_branches || []).join(', ') || 'your store') + '</b><span style="opacity:.85">View-only: pick a filter (birthday · anniversary · occasion in 7 days · VIP · buyers) or search to list customers. Export downloads only the filtered rows. Uploads are done by head office.</span></div>';
 
   if (_crmView === 'dashboard') html += crmDashboardView();
   else if (_crmView === 'leads') html += crmLeadsView();
@@ -495,6 +507,7 @@ function crmFilterLeads() {
 
 // ==================== CONTACTS VIEW (server-side search + paging) ====================
 function crmContactRowsHtml() {
+  if (_crmFilterRequired) return '<tr><td colspan="8" data-testid="crm-filter-required" style="padding:28px;text-align:center;color:#475569;background:#F8FAFC"><i class="fas fa-filter" style="color:#9D174D;margin-right:6px"></i><b>Choose a filter to see your store\'s customers</b><div style="font-size:12px;color:#64748b;margin-top:4px">Has birthday · Has anniversary · Occasion in 7 days · VIP · Buyers · or type a name / phone. Only the filtered list is shown and exported (' + _crmContactsTotal.toLocaleString() + ' customers on record).</div></td></tr>';
   if (!_crmContacts.length) return '<tr><td colspan="8" style="padding:30px;text-align:center;color:#999">No contacts found</td></tr>';
   var catColors = {regular:'#6B7280',vip:'#D4AF37',wholesale:'#8B5CF6',corporate:'#3B82F6',other:'#999'};
   var h = '';
@@ -509,8 +522,11 @@ function crmContactRowsHtml() {
     h += '<td style="padding:8px;text-align:center;font-weight:600">'+(ct.total_purchases||0)+'</td>';
     h += '<td style="padding:8px;font-weight:600">'+(ct.total_value?ct.total_value.toLocaleString()+' AED':'0 AED')+'</td>';
     h += '<td style="padding:8px"><div style="display:flex;gap:4px">';
-    h += '<button class="btn btn-info" onclick="crmShowContactModal(\''+ct.contact_id+'\')" style="padding:3px 8px;font-size:11px">Edit</button>';
-    h += '<button onclick="crmDeleteContact(\''+ct.contact_id+'\')" style="padding:3px 8px;font-size:11px;background:#FEE2E2;color:#EF4444;border:none;border-radius:4px;cursor:pointer">Del</button>';
+    if (_crmStoreHead()) h += '<span data-testid="crm-view-only-'+ct.contact_id+'" style="font-size:11px;color:#94A3B8">view only</span>';
+    else {
+      h += '<button class="btn btn-info" onclick="crmShowContactModal(\''+ct.contact_id+'\')" style="padding:3px 8px;font-size:11px">Edit</button>';
+      h += '<button onclick="crmDeleteContact(\''+ct.contact_id+'\')" style="padding:3px 8px;font-size:11px;background:#FEE2E2;color:#EF4444;border:none;border-radius:4px;cursor:pointer">Del</button>';
+    }
     h += '</div></td></tr>';
   });
   return h;
@@ -535,7 +551,7 @@ function crmContactsView() {
   _crmBranches.forEach(function(b){ html += '<option value="'+b.branch_id+'" '+(_crmContactBranchFilter===b.branch_id?'selected':'')+'>'+b.name+'</option>'; });
   html += '</select>';
   html += '<select id="crm-contact-occasion" data-testid="crm-contact-occasion" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
-  [['','All customers'],['birthday','Has birthday'],['anniversary','Has anniversary'],['upcoming','Occasion in 7 days']].forEach(function(o){ html += '<option value="'+o[0]+'" '+(_crmContactOccasion===o[0]?'selected':'')+'>'+o[1]+'</option>'; });
+  [['',_crmStoreHead() ? '— Choose a filter —' : 'All customers'],['birthday','Has birthday'],['anniversary','Has anniversary'],['upcoming','Occasion in 7 days']].forEach(function(o){ html += '<option value="'+o[0]+'" '+(_crmContactOccasion===o[0]?'selected':'')+'>'+o[1]+'</option>'; });
   html += '</select>';
   html += '<select id="crm-contact-segment" data-testid="crm-contact-segment" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
   [['','All segments'],['vip','⭐ VIP customers'],['buyers','Buyers (have purchases)'],['unmatched','Unmatched (no sales yet)']].forEach(function(o){ html += '<option value="'+o[0]+'" '+(_crmContactSegment===o[0]?'selected':'')+'>'+o[1]+'</option>'; });
@@ -567,6 +583,7 @@ async function crmLoadContactsPage() {
     var d = await r.json();
     _crmContacts = d.contacts || [];
     _crmContactsTotal = d.total || 0;
+    _crmFilterRequired = !!d.filter_required;
   } catch(e) { _crmContacts = []; _crmContactsTotal = 0; }
   var tb = document.getElementById('crm-contacts-tbody'); if (tb) tb.innerHTML = crmContactRowsHtml();
   var pg = document.getElementById('crm-contact-pager'); if (pg) pg.innerHTML = crmContactPagerHtml();
@@ -1919,10 +1936,10 @@ async function crmRenderImportRecency() {
   var el = document.getElementById('crm-import-recency'); if (!el) return;
   var h = await crmLoadImportHistory();
   if (!h) { el.innerHTML = ''; return; }
-  var importBtn = '<button onclick="crmShowImportModal()" data-testid="crm-import-now" style="margin-left:10px;background:#1A1A2E;color:#fff;border:0;padding:5px 14px;border-radius:999px;cursor:pointer;font-size:11.5px;font-weight:700"><i class="fas fa-file-import" style="margin-right:4px"></i>Import now</button>';
+  var importBtn = _crmCanUpload() ? '<button onclick="crmShowImportModal()" data-testid="crm-import-now" style="margin-left:10px;background:#1A1A2E;color:#fff;border:0;padding:5px 14px;border-radius:999px;cursor:pointer;font-size:11.5px;font-weight:700"><i class="fas fa-file-import" style="margin-right:4px"></i>Import now</button>' : ' <span data-testid="crm-import-ho-note" style="color:#64748b;font-weight:500">(uploads are done by head office)</span>';
   if (!h.last) {
     el.style.background = '#FFFBEB'; el.style.borderColor = '#FDE68A';
-    el.innerHTML = '<i class="fas fa-circle-info" style="color:#B45309;margin-right:5px"></i><b>No customer upload recorded yet.</b> Uploads made from today onwards are tracked here — use <b>Import</b> after every billing day, week or whenever you have new customers.' + importBtn;
+    el.innerHTML = '<i class="fas fa-circle-info" style="color:#B45309;margin-right:5px"></i><b>No customer upload recorded yet.</b> ' + (_crmCanUpload() ? 'Uploads made from today onwards are tracked here — use <b>Import</b> after every billing day, week or whenever you have new customers.' : 'Uploads made from today onwards are tracked here.') + importBtn;
     return;
   }
   var days = h.days_since_last, col = days >= 10 ? '#B42318' : days >= 3 ? '#B45309' : '#166534';
@@ -2022,6 +2039,7 @@ async function crmReload() {
     const ct = await contactsRes.json();
     _crmContacts = ct.contacts || [];
     _crmContactsTotal = ct.total || 0;
+    _crmFilterRequired = !!ct.filter_required;
     await _crmLoadExtras();
   } catch(e) {}
   crmRenderPage(document.getElementById('content'));
@@ -2104,6 +2122,7 @@ async function crmSyncPurchases(btn) {
 
 async function crmExportContactsCSV() {
   // Export ALL customers matching the current search + store + occasion filters (across all pages).
+  if (_crmFilterRequired) return alert('Pick a filter first (Has birthday / Has anniversary / Occasion in 7 days / VIP / Buyers) or type a search — only the filtered customers are exported.');
   var p = new URLSearchParams({ employee_id: _crmEid(), limit: 100000, skip: 0 });
   if (_crmContactSearch) p.set('search', _crmContactSearch);
   if (_crmContactBranchFilter) p.set('branch', _crmContactBranchFilter);

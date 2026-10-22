@@ -955,10 +955,11 @@ async function _svSelectEmployee(eid) {
     const crmBranches = ((crmScope && crmScope.crm_branches) || []).map(x => x.toUpperCase());
     const crmAccessOv = ((crmScope && crmScope.crm_access_override) || 'auto');
     const crmAccessEff = ((crmScope && crmScope.crm_access_effective) || 'full');
+    const crmStoreHead = !!(crmScope && crmScope.store_head);
     _svCrmAccessSel = crmAccessOv;
     html += '<div style="margin-top:20px;border-top:1px solid #E5E7EB;padding-top:14px">';
-    html += '<div style="font-size:12px;font-weight:700;color:#9D174D;margin-bottom:4px"><i class="fas fa-address-book" style="margin-right:5px"></i>CRM Store Access — Customer Master, Occasions &amp; Wishes</div>';
-    html += '<div style="font-size:11px;color:#6B7280;margin-bottom:8px">Controls which store\'s customers and birthday/anniversary wishes this person sees and manages in the CRM. Store-scoped users can only import/sync/clear their own store.</div>';
+    html += '<div style="font-size:12px;font-weight:700;color:#9D174D;margin-bottom:4px"><i class="fas fa-address-book" style="margin-right:5px"></i>Customer Data Access — CRM Customers, Occasions &amp; Scheme Customers</div>';
+    html += '<div style="font-size:11px;color:#6B7280;margin-bottom:8px">Controls which store\'s customers (CRM contacts, birthday/anniversary wishes and scheme customers) this person sees in the portal. Customer uploads (CRM import + scheme report) are limited to the uploader list managed on the Scheme Customers page.</div>';
     html += '<label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;cursor:pointer"><input type="checkbox" id="sv-crm-viewall" data-testid="sv-crm-viewall" '+(crmViewAll?'checked':'')+' onchange="_svToggleCrmAll(this.checked)" style="width:16px;height:16px;accent-color:#9D174D"><span style="font-size:12px;font-weight:600;color:#1E293B">See ALL stores in CRM (head office / CRM incharge)</span></label>';
     html += '<div id="sv-crm-branches" style="display:'+(crmViewAll?'none':'grid')+';grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px">';
     branches.forEach(b => {
@@ -980,6 +981,10 @@ async function _svSelectEmployee(eid) {
     html += '</div>';
     html += '<div style="font-size:10.5px;color:#94A3B8;margin-top:5px;max-width:520px">Full = Dashboard, Leads, Contact directory &amp; Occasions. Wishing only = birthday/anniversary wishes for their store (no contact directory; lifetime spend hidden). Auto follows their role (directors/CRM heads = Full; managers/executives = Wishing).</div>';
     html += '</div>';
+    // pt.395 — store head: view-only + filter-only window into the ticked store's CRM + Scheme customers
+    html += '<label data-testid="sv-store-head-label" style="display:flex;align-items:flex-start;gap:8px;margin-top:14px;padding:10px 12px;border-radius:8px;border:1.5px solid '+(crmStoreHead?'#1A1A2E':'#E5E7EB')+';background:'+(crmStoreHead?'#F8FAFC':'#fff')+';cursor:pointer;max-width:620px">';
+    html += '<input type="checkbox" id="sv-store-head" data-testid="sv-store-head" '+(crmStoreHead?'checked':'')+' style="width:16px;height:16px;accent-color:#1A1A2E;margin-top:2px">';
+    html += '<span style="font-size:12px;color:#1E293B"><b>Store head — view-only, filtered customer access</b><div style="font-size:10.5px;color:#64748b;margin-top:2px">Gets the portal CRM (Contacts + Occasions) and Scheme Customers for the ticked store only. Rows appear only after picking a filter (overdue, due today / in 7 days, birthday, VIP, search …) and exports carry the filtered rows. No upload, import, clear, add, edit or delete — overrides any wider director / zonal scope. Needs exactly the store(s) ticked above (not "See ALL").</div></span></label>';
     html += '<button data-testid="sv-crm-save-btn" onclick="_svSaveCrmScope(\''+eid+'\')" style="margin-top:12px;padding:10px 24px;background:#9D174D;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer">Save CRM Access</button>';
     html += '</div>';
 
@@ -1009,15 +1014,17 @@ function _svSetCrmAccess(lvl) {
 
 async function _svSaveCrmScope(eid) {
   const viewAll = !!(document.getElementById('sv-crm-viewall') || {}).checked;
+  const storeHead = !!(document.getElementById('sv-store-head') || {}).checked;
   const cb = [];
   document.querySelectorAll('#sv-emp-detail input[data-crmbranch]').forEach(x => { if (x.checked) cb.push(x.getAttribute('data-crmbranch')); });
+  if (storeHead && (viewAll || !cb.length)) return alert('A store head needs exactly their store(s) ticked (and not "See ALL stores").');
   try {
     const res = await fetch(API+'/crm/user-scope', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ employee_id: (currentUser?.employee_id || 'superadmin'), target_employee_id: eid, crm_view_all: viewAll, crm_branches: cb, crm_access: _svCrmAccessSel })
+      body: JSON.stringify({ employee_id: (currentUser?.employee_id || 'superadmin'), target_employee_id: eid, crm_view_all: viewAll, crm_branches: cb, crm_access: _svCrmAccessSel, store_head: storeHead })
     });
     const d = await res.json();
-    if (res.ok) alert('CRM access saved for ' + eid + ': ' + (viewAll ? 'ALL stores' : (cb.length ? cb.join(', ') : 'none — no CRM access')) + ' · view = ' + (d.crm_access_effective || _svCrmAccessSel));
+    if (res.ok) alert('Customer access saved for ' + eid + ': ' + (viewAll ? 'ALL stores' : (cb.length ? cb.join(', ') : 'none — no CRM / Scheme customer access')) + (d.store_head ? ' · STORE HEAD (view-only, filtered; CRM + Scheme Customers portal modules granted)' : ' · view = ' + (d.crm_access_effective || _svCrmAccessSel)));
     else alert('Error: ' + (d.detail || 'Failed to save'));
   } catch (e) { alert('Error: ' + e.message); }
 }

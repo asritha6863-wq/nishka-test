@@ -194,12 +194,33 @@ async def resolve_crm_access(employee_id: str) -> str:
 
 @router.get("/access")
 async def crm_access(employee_id: str = Query(None)):
-    """Which CRM areas the caller may see — drives tab gating on both frontends."""
+    """Which CRM areas the caller may see — drives tab gating on both frontends.
+    pt.395 — a STORE HEAD gets Contacts (filtered, view-only) + Occasions only."""
     lvl = await resolve_crm_access(employee_id)
     full = lvl == "full"
+    from helpers.customer_access import can_upload_customer_data, store_head_branches
+    sh = await store_head_branches(employee_id or "")
+    store_head = sh is not None
+    u = await db["users"].find_one({"employee_id": str(employee_id or "")}, {"_id": 0, "employee_id": 1, "role": 1, "is_admin": 1}) or {}
     return {"access_level": lvl, "wishing_only": not full,
-            "can_see_dashboard": full, "can_see_leads": full,
-            "can_see_contacts": full, "can_see_occasions": True}
+            "can_see_dashboard": full and not store_head, "can_see_leads": full and not store_head,
+            "can_see_contacts": full, "can_see_occasions": True,
+            "store_head": store_head, "store_branches": sorted(sh) if sh else [],
+            "filter_required": store_head, "can_manage_contacts": full and not store_head,
+            "can_upload": await can_upload_customer_data(u)}
+
+
+async def _deny_store_head(employee_id: str, what: str = "change customer data"):
+    from helpers.customer_access import is_store_head
+    if employee_id and await is_store_head(employee_id):
+        raise HTTPException(status_code=403, detail=f"Store heads have view-only customer access — you cannot {what}")
+
+
+async def _require_uploader(employee_id: str, what: str):
+    from helpers.customer_access import can_upload_customer_data
+    u = await db["users"].find_one({"employee_id": str(employee_id or "")}, {"_id": 0, "employee_id": 1, "role": 1, "is_admin": 1}) or {}
+    if not await can_upload_customer_data(u):
+        raise HTTPException(status_code=403, detail=f"Only the customer-data uploaders (head office) can {what} — ask an admin to add you")
 
 
 # ========== CUSTOMER DIRECTORY helpers (import dedupe + occasion reminders) ==========
@@ -417,14 +438,19 @@ async def list_contacts(
         and_parts.append(sf)
     if and_parts:
         query["$and"] = and_parts
+    # pt.395 — a store head only ever sees a FILTERED list (search / occasion / segment / country)
+    from helpers.customer_access import is_store_head
+    filter_required = await is_store_head(employee_id or "") and not (search or occasion or segment or country)
+    total = await db[CONTACTS_COL].count_documents(query)
+    if filter_required:
+        return {"contacts": [], "total": total, "filter_required": True}
     sort_map = {"recent": ("updated_at", -1), "name": ("name", 1), "country": ("country", 1),
                 "value": ("total_value", -1), "visits": ("total_purchases", -1)}
     sk, sd = sort_map.get(sort, ("updated_at", -1))
-    total = await db[CONTACTS_COL].count_documents(query)
     # Stable tie-breaker on contact_id so skip-based paging never overlaps when
     # many rows share the same sort value (e.g. bulk imports set one updated_at).
     contacts = await db[CONTACTS_COL].find(query, {"_id": 0}).sort([(sk, sd), ("contact_id", 1)]).skip(skip).limit(limit).to_list(limit)
-    return {"contacts": contacts, "total": total}
+    return {"contacts": contacts, "total": total, "filter_required": False}
 
 
 @router.get("/contacts-countries")
@@ -437,7 +463,9 @@ async def contacts_countries(employee_id: str = Query(None)):
 
 
 @router.post("/contacts")
-async def create_contact(data: dict):
+async def create_contact(request: Request, data: dict):
+    from helpers.session_auth import current_actor as _ca
+    await _deny_store_head(str(_ca(request).get("employee_id") or data.get("created_by") or ""), "add customers")
     name = validate_name(data.get("name", ""), "Name")
     phone = validate_phone(data.get("phone", "")) if data.get("phone") else ""
 
@@ -470,7 +498,9 @@ async def create_contact(data: dict):
 
 
 @router.put("/contacts/{contact_id}")
-async def update_contact(contact_id: str, data: dict):
+async def update_contact(request: Request, contact_id: str, data: dict):
+    from helpers.session_auth import current_actor as _ca
+    await _deny_store_head(str(_ca(request).get("employee_id") or ""), "edit customers")
     data["updated_at"] = datetime.now(timezone.utc).isoformat()
     data.pop("_id", None)
     data.pop("contact_id", None)
@@ -493,7 +523,9 @@ async def update_contact(contact_id: str, data: dict):
 
 
 @router.delete("/contacts/{contact_id}")
-async def delete_contact(contact_id: str):
+async def delete_contact(request: Request, contact_id: str):
+    from helpers.session_auth import current_actor as _ca
+    await _deny_store_head(str(_ca(request).get("employee_id") or ""), "delete customers")
     result = await db[CONTACTS_COL].delete_one({"contact_id": contact_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Contact not found")
@@ -507,6 +539,7 @@ async def clear_contacts(data: dict):
     'YES-CLEAR-ALL' to wipe everything. Uses POST (not DELETE) so it also works
     in the read-only preview. Returns the number deleted."""
     employee_id = str(data.get("employee_id") or data.get("created_by") or "")
+    await _require_uploader(employee_id, "clear customers")  # pt.395
     scope, branches = await resolve_module_scope(db, employee_id, "crm")
     branch = str(data.get("branch") or "").strip().upper()
     if scope == "branch":
@@ -533,13 +566,19 @@ async def clear_contacts(data: dict):
 @router.get("/my-scope")
 async def crm_my_scope(employee_id: str = Query(None)):
     """The current user's CRM scope — drives portal UI gating (store-locked
-    import/clear, hide clear-all for store users)."""
+    import/clear, hide clear-all for store users). pt.395 — store heads are view-only; import/clear need the uploader list."""
     scope, branches = await resolve_module_scope(db, employee_id, "crm")
+    from helpers.customer_access import can_upload_customer_data, is_store_head
+    sh = await is_store_head(employee_id or "")
+    u = await db["users"].find_one({"employee_id": str(employee_id or "")}, {"_id": 0, "employee_id": 1, "role": 1, "is_admin": 1}) or {}
+    can_upload = await can_upload_customer_data(u)
     return {"scope": scope,
             "branches": list(branches or []) if scope == "branch" else [],
             "is_all": scope == "all",
-            "can_clear_all": scope == "all",
-            "can_manage": scope in ("all", "branch")}
+            "store_head": sh,
+            "can_upload": can_upload,
+            "can_clear_all": scope == "all" and can_upload,
+            "can_manage": scope in ("all", "branch") and not sh}
 
 
 @router.get("/user-scope/{target_id}")
@@ -551,11 +590,13 @@ async def crm_get_user_scope(target_id: str, employee_id: str = Query(None)):
     u = await db["users"].find_one({"employee_id": target_id},
                                    {"_id": 0, "employee_id": 1, "name": 1, "role": 1,
                                     "crm_view_all": 1, "crm_branches": 1, "portal_access": 1,
-                                    "crm_access_override": 1})
+                                    "crm_access_override": 1, "customer_store_head": 1})
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
     return {"employee_id": target_id, "name": u.get("name"), "role": u.get("role"),
             "crm_view_all": bool(u.get("crm_view_all")),
+            "store_head": bool(u.get("customer_store_head")),
+            "has_portal_scheme": "scheme-customers" in (u.get("portal_access") or []),
             "crm_branches": u.get("crm_branches") or [],
             "crm_access_override": (str(u.get("crm_access_override") or "").lower() or "auto"),
             "crm_access_effective": await resolve_crm_access(target_id),
@@ -580,7 +621,14 @@ async def crm_set_user_scope(data: dict):
     view_all = bool(data.get("crm_view_all"))
     from helpers.branch_scope import normalize_branch
     cb = sorted({normalize_branch(b) for b in (data.get("crm_branches") or []) if b and normalize_branch(b)})
-    upd = {"crm_view_all": view_all, "crm_branches": ([] if view_all else cb)}
+    # pt.395 — store head = view-only, filter-only window into their store's CRM + Scheme customers
+    store_head = bool(data.get("store_head")) and not view_all and bool(cb)
+    upd = {"crm_view_all": view_all, "crm_branches": ([] if view_all else cb), "customer_store_head": store_head}
+    if store_head:
+        from helpers.customer_access import get_uploaders, set_uploaders
+        ups = await get_uploaders()
+        if target in ups:  # a store head can never be an uploader
+            await set_uploaders([i for i in ups if i != target], caller)
     # pt.149 — optional CRM access-level override: 'full' | 'wishing' | 'auto'
     unset = {}
     if "crm_access" in data:
@@ -594,11 +642,16 @@ async def crm_set_user_scope(data: dict):
     if has_crm_access and "crm-admin" not in pa:
         pa.append("crm-admin")
         upd["portal_access"] = pa
+    if store_head and "scheme-customers" not in pa:
+        pa.append("scheme-customers")
+        upd["portal_access"] = pa
+    if not has_crm_access and ("crm-admin" in pa or "scheme-customers" in pa):  # access withdrawn → drop the two customer modules
+        upd["portal_access"] = [m for m in pa if m not in ("crm-admin", "scheme-customers")]
     mongo_op = {"$set": upd}
     if unset:
         mongo_op["$unset"] = unset
     await db["users"].update_one({"employee_id": target}, mongo_op)
-    return {"success": True, "crm_view_all": view_all,
+    return {"success": True, "crm_view_all": view_all, "store_head": store_head,
             "crm_branches": upd["crm_branches"], "portal_crm": has_crm_access,
             "crm_access_effective": await resolve_crm_access(target)}
 
@@ -2093,6 +2146,7 @@ async def _recompute_contact_purchases_inner(branch_filter=None, names=None):
 async def recompute_purchases(data: dict):
     """Admin/CRM manager: re-link customers to sales and refresh purchase totals.
     Store-scoped CRM users refresh only their assigned store(s)."""
+    await _deny_store_head(str(data.get("employee_id") or ""), "sync purchases")  # pt.395
     scope, branches = await resolve_module_scope(db, str(data.get("employee_id") or ""), "crm")
     if scope == "all":
         return await recompute_contact_purchases()
@@ -2240,6 +2294,7 @@ async def link_contact_sales(contact_id: str, data: dict):
     real name and adds a hidden sales alias; mode='rename' renames the customer to
     the sales record. Then refreshes that customer's purchase totals + VIP tier."""
     employee_id = str(data.get("employee_id") or "")
+    await _deny_store_head(employee_id, "link customers to sales")  # pt.395
     sales_name = str(data.get("sales_name") or "").strip()
     mode = str(data.get("mode") or "alias").lower()
     if not sales_name:
@@ -2263,6 +2318,7 @@ async def link_contact_sales(contact_id: str, data: dict):
 async def dismiss_unmatched(contact_id: str, data: dict):
     """Hide a customer from the unmatched-cleanup list (no likely sales match)."""
     employee_id = str(data.get("employee_id") or "")
+    await _deny_store_head(employee_id, "change customer matches")  # pt.395
     ignored = bool(data.get("ignored", True))
     ct = await db[CONTACTS_COL].find_one({"contact_id": contact_id}, {"_id": 0})
     if not ct:
@@ -2277,6 +2333,7 @@ async def mark_offer_sent(data: dict):
     """Mark that a VIP offer was sent to a customer this month (VIP outreach queue)."""
     contact_id = str(data.get("contact_id") or "")
     employee_id = str(data.get("employee_id") or "")
+    await _deny_store_head(employee_id, "run VIP offers")  # pt.395
     sent = data.get("sent", True)
     if not contact_id:
         raise HTTPException(status_code=400, detail="contact_id is required")
@@ -2670,6 +2727,7 @@ async def bulk_import_contacts(file: UploadFile = File(...), created_by: str = Q
     import openpyxl
     import csv
 
+    await _require_uploader(created_by, "import customers")  # pt.395 — 007 / 107 / Bimal / Akhil (+ admins) only
     # pt.142 — store-scoped CRM users may import only into their own store.
     _scope, _branches = await resolve_module_scope(db, created_by, "crm")
     if _scope == "branch":

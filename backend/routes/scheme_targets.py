@@ -346,8 +346,9 @@ async def _ensure_index():
 @router.post("/scheme-enrolments/upload")
 async def upload_pos_report(file: UploadFile = File(...), uploaded_by: str = Query(...)):
     u = await _actor(uploaded_by)
-    if not _can_upload(u):
-        raise HTTPException(status_code=403, detail="Only HR / directors / managers / head office can upload scheme reports")
+    from helpers.customer_access import can_upload_customer_data  # pt.395 — only the configured customer-data uploaders (+ admins)
+    if not await can_upload_customer_data(u):
+        raise HTTPException(status_code=403, detail="Only the customer-data uploaders (head office) can load the scheme report — ask an admin to add you")
     if not (file.filename or "").lower().endswith((".xlsx", ".xlsm", ".xls")):
         raise HTTPException(status_code=400, detail="Please upload the Excel export (.xlsx)")
     contents = await file.read()
@@ -360,8 +361,9 @@ async def upload_pos_report(file: UploadFile = File(...), uploaded_by: str = Que
 async def upload_scheme_file(file: UploadFile = File(...), uploaded_by: str = Query("system")):
     """Legacy entry point used by the HR Scheme Incentives screen — accepts the POS report OR the old template."""
     u = await _actor(uploaded_by)
-    if not _can_upload(u):
-        raise HTTPException(status_code=403, detail="Only HR / directors / managers / head office can upload scheme data")
+    from helpers.customer_access import can_upload_customer_data  # pt.395
+    if not await can_upload_customer_data(u):
+        raise HTTPException(status_code=403, detail="Only the customer-data uploaders (head office) can load scheme data — ask an admin to add you")
     contents = await file.read()
     try:
         ws = load_workbook(io.BytesIO(contents), read_only=True).worksheets[0]

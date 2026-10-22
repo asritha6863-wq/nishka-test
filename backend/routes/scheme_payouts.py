@@ -592,6 +592,8 @@ async def _notify_sheet_ready(run: dict):
 STATE_LABEL = {"overdue": "Overdue", "due_soon": "Due this week", "pending": "Pending 1st payment", "lapsed": "Stopped (lapsed)", "active": "Active · up to date",
                "completed": "Completed", "transferred": "Fund Transfer", "withdrawn": "Fund Withdraw / Closed"}
 OPEN_STATES = ["overdue", "due_soon", "pending", "lapsed", "active"]
+DUE_KINDS = {"due_today": 0, "due_24h": 1, "due_7d": 7}  # pt.395 — days ahead from today (UAE)
+FU_KINDS = ("missed", "promised", "no_answer", "uncontacted", "paid_recent") + tuple(DUE_KINDS)
 SORTS = {"due": [("crm.rank", 1), ("crm.days_overdue", -1), ("next_payment_date", 1)], "months_missed": [("crm.months_missed", -1), ("crm.amount_due", -1)],
          "amount_due": [("crm.amount_due", -1), ("crm.days_overdue", -1)], "paid_desc": [("installments_paid", -1), ("paid_amount", -1)], "paid_asc": [("installments_paid", 1), ("paid_amount", 1)],
          "paid_amount": [("paid_amount", -1)], "balance": [("balance_amount", -1)], "next_due": [("next_payment_date", 1)], "customer": [("customer_name", 1)], "joined": [("invoice_date", -1)],
@@ -601,7 +603,11 @@ SCHEME_STALE_DAYS = 8
 
 def _fu_filter(kind: str, today_iso: str, since: Optional[datetime] = None) -> dict:
     """pt.392 — follow-up buckets: promised (promise still ahead) · missed (promise date passed, still not paying) · no_answer · uncontacted (overdue/stopped, never called).
-    pt.393 — paid_recent: customers whose instalments / paid amount went UP in the latest report upload (merge of the new file over the old)."""
+    pt.393 — paid_recent: customers whose instalments / paid amount went UP in the latest report upload (merge of the new file over the old).
+    pt.395 — due_today / due_24h / due_7d: running schemes whose next instalment falls today / by tomorrow / within 7 days."""
+    if kind in DUE_KINDS:
+        end = (date.fromisoformat(today_iso) + timedelta(days=DUE_KINDS[kind])).isoformat()
+        return {"next_payment_date": {"$gte": today_iso, "$lte": end}, "crm.state": {"$in": OPEN_STATES}}
     if kind == "paid_recent":
         return {"paid_history": {"$elemMatch": {"at": {"$gte": since}}}} if since else {"_id": None}
     if kind == "promised":
@@ -665,7 +671,14 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     today = _today_uae()
     query: dict = {"source": "pos_report"}
     allowed = None
-    if not _is_management(me):
+    # pt.395 — store heads: pinned to their customer store(s), list only through a filter, never upload
+    from helpers.customer_access import can_upload_customer_data, store_head_branches
+    sh = await store_head_branches(my_id)
+    store_head = sh is not None
+    if store_head:
+        allowed = sh
+        query["store_branch"] = {"$in": sorted(allowed)}
+    elif not _is_management(me):
         query["employee_id"] = my_id
     else:
         allowed = await _allowed_for(me)
@@ -676,7 +689,7 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
         if allowed is not None and b not in allowed:
             raise HTTPException(status_code=403, detail="That store is outside your scope")
         query["store_branch"] = b
-    if seller and _is_management(me):
+    if seller and (store_head or _is_management(me)):
         query["employee_id"] = seller
     if q:
         rx = {"$regex": re.escape(q.strip()), "$options": "i"}
@@ -720,11 +733,16 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     if fu:
         ff = _fu_filter(fu, t_iso, since_q)
         if not ff:
-            raise HTTPException(status_code=400, detail="fu must be promised, missed, no_answer, uncontacted or paid_recent")
+            raise HTTPException(status_code=400, detail="fu must be one of " + ", ".join(FU_KINDS))
         f = {"$and": [f, ff]}
-    fu_counts = {k: await db[COL].count_documents({"$and": [query, _fu_filter(k, t_iso, since_q)]}) for k in ("missed", "promised", "no_answer", "uncontacted", "paid_recent")}
-    total = await db[COL].count_documents(f)
-    docs = await db[COL].find(f, LEAN).sort((SORTS.get(sort) or SORTS["due"]) + [("invoice_number", 1)]).skip(offset).limit(limit).to_list(None)  # stable pages on ties
+    fu_counts = {k: await db[COL].count_documents({"$and": [query, _fu_filter(k, t_iso, since_q)]}) for k in FU_KINDS}
+    # pt.395 — a store head only ever sees a FILTERED list (state / due bucket / follow-up bucket / search / seller)
+    filter_required = store_head and not (fu or q or seller or (state and state not in ("open", "all")))
+    if filter_required:
+        total, docs = 0, []
+    else:
+        total = await db[COL].count_documents(f)
+        docs = await db[COL].find(f, LEAN).sort((SORTS.get(sort) or SORTS["due"]) + [("invoice_number", 1)]).skip(offset).limit(limit).to_list(None)  # stable pages on ties
     from routes.scheme_crm import _wa_text  # pt.391 — same WhatsApp text as the follow-up desk
     from urllib.parse import quote as _q
     contacts = pol.get("store_contacts") or {}
@@ -777,15 +795,16 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
         last["uploaded_at"] = last["uploaded_at"].isoformat()
     sellers = sorted({(s["_id"]["id"], s["_id"]["name"] or "") async for s in db[COL].aggregate([{"$match": {**query, "employee_id": {"$nin": [None, ""]}}}, {"$group": {"_id": {"id": "$employee_id", "name": "$employee_name"}}}])}, key=lambda x: x[1])
     branches = sorted(b or "—" for b in await db[COL].distinct("store_branch", query))
-    scope = "mine" if not _is_management(me) else ("branches" if allowed else "all")
+    scope = "store_head" if store_head else ("mine" if not _is_management(me) else ("branches" if allowed else "all"))
     from routes.scheme_crm import followup_scope as _fscope
     _fs = await _fscope(me)
-    can_log = bool(_fs.get("ok")) and (_fs.get("mode") == "management" or await verify_permission(my_id, "scheme_followup", "edit"))
+    can_log = bool(_fs.get("ok")) and (_fs.get("mode") in ("management", "store_head") or await verify_permission(my_id, "scheme_followup", "edit"))
     return {"rows": rows, "total": total, "counts": counts, "all": total_all, "today": _iso(today), "report": last, "scope": scope, "totals": totals, "sort": sort if sort in SORTS else "due",
+            "store_head": store_head, "filter_required": filter_required, "store_branches": sorted(allowed) if (store_head and allowed) else None,
             "state_labels": STATE_LABEL, "upload": (await scheme_upload_recency(5)) if with_upload else None, "can_log_followup": can_log, "fu": fu, "fu_counts": fu_counts,
             "latest_report": {"as_of": latest_batch.get("report_as_of"), "uploaded_at": since.isoformat() if isinstance(since, datetime) else None, "paid_progress": latest_batch.get("paid_progress"),
                               "paid_progress_amount": latest_batch.get("paid_progress_amount"), "recovered_from_overdue": latest_batch.get("recovered_from_overdue")},
-            "can_upload": (str(me.get("role") or "").lower() in {"superadmin", "hr", "coo", "chairman", "md", "director", "manager", "admin"}) or me.get("is_admin") is True,
+            "can_upload": await can_upload_customer_data(me),
             "my_payout": await my_payout_line(str(me.get("employee_id") or "")) if scope == "mine" else None,
             "branches": branches, "sellers": [{"employee_id": a, "name": b} for a, b in sellers], "policy": {k: pol[k] for k in ("rate_pct", "full_clawback_below_installments", "half_clawback_below_installments", "lapse_months")}}
 
