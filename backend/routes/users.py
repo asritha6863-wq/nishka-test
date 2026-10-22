@@ -3859,10 +3859,12 @@ VALID_PORTAL_MODULES: set[str] = {
     "biotime-dashboard", "mobile-checkin-config",
     # Masters / Branches
     "master-settings", "categories", "branches-admin", "bulk-branch-assign", "category-remap",
-    # CRM / Walk-in / Tickets / Tasks
-    "crm-customers", "crm-admin", "walkins-admin",
-    "helpdesk-settings", "ticket-visibility", "ticket-categories-mgmt", "ticket-dashboard", "ticket-routing",
+    # CRM / Scheme Customers / Walk-in / Tickets / Tasks
+    "crm-customers", "crm-admin", "scheme-customers", "walkins-admin",
+    "helpdesk-settings", "ticket-visibility", "ticket-categories-mgmt", "ticket-dashboard", "ticket-routing", "escalation-board",
     "task-management", "task-compliance",
+    # Travel / Security (pt.397 — curated so a save from the Portal Access picker can never strip them)
+    "travel", "security-log",
     # Procurement ERP (pt.274 — embedded React app, one key gates the whole group)
     "procurement",
     # IT Assets (pt.310 — register, valuation, digest, settings, management)

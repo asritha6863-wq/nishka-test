@@ -1890,7 +1890,8 @@ const PORTAL_MODULE_LABELS = {
     'salesperson-linking': 'Salesperson Linking',
     'branches-admin': 'Branches',
     'bulk-branch-assign': 'Bulk Branch Assignment',
-    'crm-admin': 'CRM',
+    'crm-admin': 'CRM (Customers, Occasions, Leads)',
+    'scheme-customers': 'Scheme Customers',
     'email-settings': 'Email Settings',
     'task-management': 'Task Management',
     'task-compliance': 'Task Compliance',
@@ -1980,7 +1981,8 @@ async function showPortalAccessModal(eid, name) {
     {title: 'HR & People', keys: ['dashboard', 'users', 'scores', 'store-ranking', 'employee-positions', 'hr-completed', 'employee-feedback', 'profile-approvals']},
     {title: 'Attendance', keys: ['shift-master', 'weekly-off-rules', 'leave-accrual-rules', 'holiday-master', 'roster-management', 'leave-accrual-run', 'branch-locations', 'face-approvals', 'biotime-dashboard', 'mobile-checkin-config']},
     {title: 'Masters & Branches', keys: ['master-settings', 'categories', 'branches-admin', 'bulk-branch-assign', 'category-remap']},
-    {title: 'CRM / Tickets / Tasks', keys: ['crm-customers', 'crm-admin', 'walkins-admin', 'helpdesk-settings', 'ticket-visibility', 'ticket-categories-mgmt', 'ticket-dashboard', 'ticket-routing', 'escalation-board', 'task-management', 'task-compliance']},
+    {title: 'Customers — CRM & Scheme', keys: ['crm-admin', 'scheme-customers', 'crm-customers', 'walkins-admin']},
+    {title: 'Tickets / Tasks', keys: ['helpdesk-settings', 'ticket-visibility', 'ticket-categories-mgmt', 'ticket-dashboard', 'ticket-routing', 'escalation-board', 'task-management', 'task-compliance']},
     {title: 'Procurement & IT Assets', keys: ['procurement', 'it-assets']},
     {title: 'Travel', keys: ['travel']},
     {title: 'Admin & Integrations', keys: ['settings', 'admin-management', 'team-assignment', 'permission-center', 'password-mgmt', 'login-audit', 'audit-log', 'trusted-devices-admin', 'notification-center', 'notification-report', 'email-settings', 'hr-scheduler', 'performance-reports', 'analytics-dashboard', 'alert-config', 'sop-management', 'api-config', 'api-docs', 'erp-integration', 'db-backup', 'data-migration', 'security-log']},
@@ -1993,7 +1995,7 @@ async function showPortalAccessModal(eid, name) {
     'Sales': 'Sales & Incentives', 'Incentives': 'Sales & Incentives', 'Payroll': 'Payroll',
     'People': 'HR & People', 'Performance': 'HR & People', 'Home': 'HR & People',
     'Attendance': 'Attendance', 'Leave': 'Attendance', 'Data': 'Data',
-    'Helpdesk': 'CRM / Tickets / Tasks', 'Operations': 'CRM / Tickets / Tasks', 'Travel': 'Travel',
+    'Helpdesk': 'Tickets / Tasks', 'Operations': 'Tickets / Tasks', 'Travel': 'Travel',
     'Procurement': 'Procurement & IT Assets', 'Admin': 'Admin & Integrations', 'Permissions': 'Admin & Integrations', 'Reports': 'Admin & Integrations',
   };
   const _grouped = new Set();

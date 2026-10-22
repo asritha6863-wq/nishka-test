@@ -263,7 +263,10 @@ def group_by_category(modules: List[Dict]) -> List[Dict]:
 # The vanilla-JS admin portal keeps its own nav registry (CMD_MODULES in
 # portal.html). We scan it so the "Portal Access" screen auto-surfaces any
 # nav module added to the portal, with no manual backend whitelist edit.
-PORTAL_HTML_PATH = os.environ.get("PORTAL_HTML_PATH", "/app/backend/static/portal.html")
+# pt.397 — resolve relative to this package (same way routes/portal.py serves it) so the scan also works when the
+# deployment does not live at /app/backend; the hard-coded path silently returned [] in production and the
+# Portal Access picker then showed only the curated whitelist (no Scheme Customers, "Crm Admin" with no category).
+PORTAL_HTML_PATH = os.environ.get("PORTAL_HTML_PATH") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "portal.html")
 _portal_cache: Dict = {"ts": 0.0, "data": None}
 
 
