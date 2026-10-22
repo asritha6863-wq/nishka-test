@@ -546,6 +546,11 @@ async def session_auth_middleware(request: Request, call_next):
 
     request.state.auth_user = user
     request.state.auth_claims = claims
+    try:  # pt.401 — remember which app build this employee is on (hourly, fire-and-forget)
+        from helpers.app_build import remember_app_build
+        remember_app_build(eid, request.headers)
+    except Exception:  # noqa: BLE001
+        pass
     response = await call_next(request)
     if is_download:
         return response

@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAuthStore } from '../../store/authStore';
 import { PasswordGoLiveBanner } from '../../components/home/PasswordGoLiveBanner';
+import { AppUpdateBanner } from '../../components/home/AppUpdateBanner';
 import { useNotificationStore } from '../../store/notificationStore';
 import { useTaskBadgeStore } from '../../store/taskBadgeStore';
 import { useModulesStore } from '../../store/modulesStore';
@@ -473,6 +474,9 @@ export default function Home() {
             </View>
           </View>
         </View>
+
+        {/* pt.401 — gentle "update your app" nudge for older app builds */}
+        <AppUpdateBanner employeeId={user?.employee_id} />
 
         {/* pt.322 — password go-live nudge for DOB-default users */}
         <PasswordGoLiveBanner employeeId={user?.employee_id} />

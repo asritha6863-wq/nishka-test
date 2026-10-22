@@ -64,8 +64,67 @@ async function renderLoginAudit(c) {
     html += '</table>';
     
     html += '</div>';
+    html += '<div id="app-builds-card"></div>';
     c.innerHTML = html;
+    _renderAppBuildsCard();
   } catch(e) { c.innerHTML = '<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
+// pt.401 — App builds: who is still on an old Nishka One build (they cannot see the in-app banner) + the banner policy
+async function _renderAppBuildsCard() {
+  const box = document.getElementById('app-builds-card');
+  if (!box) return;
+  try {
+    const [fRes, pRes] = await Promise.all([fetch(API+'/app-update/fleet'), fetch(API+'/app-update/policy')]);
+    if (!fRes.ok || !pRes.ok) throw new Error('App builds: HTTP ' + (fRes.ok ? pRes.status : fRes.status));
+    const fleet = await fRes.json(), pol = await pRes.json();
+    const esc = (v) => String(v ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+    let h = '<div class="card" data-testid="app-builds-card" style="border-left:4px solid #1D4ED8;margin-top:20px"><h3 style="color:#1D4ED8;margin:0 0 4px"><i class="fas fa-mobile-alt" style="margin-right:8px"></i>App Builds &amp; Update Nudge</h3>';
+    h += '<p style="color:#666;font-size:13px;margin-bottom:16px">Employees on a build older than <b>'+esc(fleet.min_build)+'</b> see a gentle "update your app" banner on Home. Builds from before the nudge existed show as <b>legacy</b> — they cannot see the banner, so nudge them directly.</p>';
+    h += '<div style="display:flex;gap:16px;margin-bottom:18px;flex-wrap:wrap">';
+    h += '<div style="background:#EFF6FF;padding:14px 22px;border-radius:10px;text-align:center"><div data-testid="app-builds-latest" style="font-size:20px;font-weight:700;color:#1E40AF">'+esc(fleet.latest_build)+'</div><div style="font-size:11px;color:#1E40AF">Latest build (this server)</div></div>';
+    h += '<div style="background:#FEE2E2;padding:14px 22px;border-radius:10px;text-align:center"><div data-testid="app-builds-outdated-count" style="font-size:28px;font-weight:700;color:#991B1B">'+fleet.outdated.length+'</div><div style="font-size:11px;color:#991B1B">On an old build</div></div>';
+    h += '<div style="background:#DCFCE7;padding:14px 22px;border-radius:10px;text-align:center"><div data-testid="app-builds-current-count" style="font-size:28px;font-weight:700;color:#166534">'+fleet.current.length+'</div><div style="font-size:11px;color:#166534">Up to date</div></div>';
+    h += '</div>';
+    // policy editor
+    h += '<div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:14px;margin-bottom:18px">';
+    h += '<div style="font-weight:700;color:#334155;font-size:13px;margin-bottom:10px">Banner settings</div>';
+    h += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12.5px">';
+    h += '<label style="display:flex;flex-direction:column;gap:4px;grid-column:1/-1">Message<textarea id="aub-message" data-testid="app-update-message-input" rows="2" style="padding:8px;border:1px solid #CBD5E1;border-radius:6px;font:inherit">'+esc(pol.message)+'</textarea></label>';
+    h += '<label style="display:flex;flex-direction:column;gap:4px">Minimum build (blank = latest '+esc(fleet.latest_build)+')<input id="aub-min" data-testid="app-update-min-build-input" value="'+esc(pol.min_build)+'" placeholder="'+esc(fleet.latest_build)+'" style="padding:8px;border:1px solid #CBD5E1;border-radius:6px"></label>';
+    h += '<label style="display:flex;align-items:center;gap:8px;margin-top:18px"><input type="checkbox" id="aub-enabled" data-testid="app-update-enabled-input" '+(pol.enabled ? 'checked' : '')+'> Show the banner to old builds</label>';
+    h += '<label style="display:flex;flex-direction:column;gap:4px">Android download link<input id="aub-android" data-testid="app-update-android-input" value="'+esc(pol.android_url)+'" placeholder="https://… (APK / Play Store)" style="padding:8px;border:1px solid #CBD5E1;border-radius:6px"></label>';
+    h += '<label style="display:flex;flex-direction:column;gap:4px">iOS download link<input id="aub-ios" data-testid="app-update-ios-input" value="'+esc(pol.ios_url)+'" placeholder="https://… (TestFlight / App Store)" style="padding:8px;border:1px solid #CBD5E1;border-radius:6px"></label>';
+    h += '</div>';
+    h += '<div style="margin-top:10px"><button data-testid="app-update-policy-save" onclick="_saveAppUpdatePolicy()" style="padding:8px 18px;background:#1D4ED8;color:#fff;border:none;border-radius:8px;font-weight:600;cursor:pointer;font-size:12.5px">Save banner settings</button></div>';
+    h += '</div>';
+    // fleet table
+    const rows = fleet.outdated.concat(fleet.current);
+    h += '<table data-testid="app-builds-table" style="width:100%;font-size:12.5px"><tr style="background:#f8f8f8"><th style="padding:8px;text-align:left">Employee</th><th style="padding:8px;text-align:left">Role</th><th style="padding:8px;text-align:left">Store</th><th style="padding:8px;text-align:left">Build</th><th style="padding:8px;text-align:left">Platform</th><th style="padding:8px;text-align:left">Last seen</th></tr>';
+    if (!rows.length) h += '<tr><td colspan="6" style="padding:12px;color:#888">No app sign-ins recorded yet — the fleet fills in as employees open the app.</td></tr>';
+    rows.forEach(r => {
+      const badge = r.outdated
+        ? '<span style="background:#FEE2E2;color:#991B1B;padding:2px 8px;border-radius:12px;font-weight:700">'+esc(r.app_build || 'legacy')+'</span>'
+        : '<span style="background:#DCFCE7;color:#166534;padding:2px 8px;border-radius:12px;font-weight:700">'+esc(r.app_build)+'</span>';
+      h += '<tr data-testid="app-build-row-'+esc(r.employee_id)+'"><td style="padding:8px;font-weight:600">'+esc(r.employee_id)+' · '+esc(r.name || '')+'</td><td style="padding:8px;color:#666">'+esc(r.role || '')+'</td><td style="padding:8px;color:#666">'+esc(r.branch_id || '')+'</td><td style="padding:8px">'+badge+'</td><td style="padding:8px;color:#666">'+esc(r.app_platform || '')+(r.app_version ? ' · v'+esc(r.app_version) : '')+'</td><td style="padding:8px;color:#666">'+(r.app_seen_at ? fmtDateTime(r.app_seen_at) : '-')+'</td></tr>';
+    });
+    h += '</table></div>';
+    box.innerHTML = h;
+  } catch (e) { box.innerHTML = '<div class="card" style="margin-top:20px"><h3>App builds</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
+async function _saveAppUpdatePolicy() {
+  const body = {
+    message: (document.getElementById('aub-message').value || '').trim(),
+    min_build: (document.getElementById('aub-min').value || '').trim(),
+    enabled: document.getElementById('aub-enabled').checked,
+    android_url: (document.getElementById('aub-android').value || '').trim(),
+    ios_url: (document.getElementById('aub-ios').value || '').trim(),
+  };
+  const res = await fetch(API+'/app-update/policy', { method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
+  if (!res.ok) { const e = await res.json().catch(() => ({})); alert('Could not save: ' + (e.detail || res.status)); return; }
+  alert('Banner settings saved');
+  _renderAppBuildsCard();
 }
 
 

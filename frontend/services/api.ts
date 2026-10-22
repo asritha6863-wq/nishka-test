@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { getToken, getTokenSync, setToken, clearToken } from './authToken';
 import { emitUnauthorized } from './authEvents';
+import { APP_BUILD, APP_VERSION } from '../constants/appBuild';
 
 // Get backend URL from multiple sources for compatibility
 const getBackendUrl = () => {
@@ -170,6 +171,9 @@ api.defaults.headers.common['X-Device-Label'] = deviceLabel;
 // this account has never used (New Device Alert). Set by setDeviceIdHeader().
 export const setDeviceIdHeader = (id: string) => { if (id) api.defaults.headers.common['X-Device-Id'] = id; };
 api.defaults.headers.common['X-Device-Platform'] = Platform.OS;
+// pt.401 — tell the server which client build this is (App Update Nudge + fleet view)
+api.defaults.headers.common['X-App-Build'] = APP_BUILD;
+api.defaults.headers.common['X-App-Version'] = APP_VERSION;
 
 // ── Short-lived download links ──────────────────────────────────────────
 // Browser/OS-opened downloads (window.open / Linking.openURL) can't carry a

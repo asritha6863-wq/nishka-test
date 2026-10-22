@@ -53,3 +53,9 @@
   against role+data-driven baseline.
 - Module APIs gate on `verify_permission(eid, <rbac>, "view")`: procurement `_ctx`, escalation board, security today,
   gp-alerts, tick-board. Old app builds hide Home cards on 403.
+
+## pt.401 — App Update Nudge (release checklist)
+- When shipping client logic employees must have: bump `frontend/constants/appBuild.ts` APP_BUILD AND
+  `backend/helpers/app_build.py` SERVER_APP_BUILD to the same new value (date-based `YYYY.MM.DD.n`). Older builds then see
+  the banner; `legacy` = pre-pt.401 builds (no banner possible) → see Login Audit → App Builds.
+- Policy editable in portal (Login Audit → App Builds & Update Nudge); store links optional.
