@@ -910,9 +910,9 @@ function _renderStoreVisibilityTab() {
     {role:'coo',icon:'fa-sitemap',color:'#0891B2',rule:'All Stores',desc:'Full access to all branches and stores'},
     {role:'director',icon:'fa-store',color:'#059669',rule:'Assigned Stores',desc:'Can see only their assigned branches (set in Employee Management)'},
     {role:'hod',icon:'fa-store-alt',color:'#D97706',rule:'Assigned Stores',desc:'Can see only their assigned branches (set in Employee Management)'},
-    {role:'manager',icon:'fa-user-tie',color:'#DC2626',rule:'Own Branch',desc:'Can see only their own branch data'},
+    {role:'manager',icon:'fa-user-tie',color:'#DC2626',rule:'Own Branch',desc:'Own branch — or exactly the stores assigned below (Employee Branch Assignments)'},
     {role:'hr',icon:'fa-user-shield',color:'#C04365',rule:'All Stores',desc:'Head-office function — sees performance/attendance/payroll for every branch'},
-    {role:'employee',icon:'fa-user',color:'#6B7280',rule:'Own Branch',desc:'Can see only their own branch data'},
+    {role:'employee',icon:'fa-user',color:'#6B7280',rule:'Own Branch',desc:'Own branch — or exactly the stores assigned below (Employee Branch Assignments)'},
   ];
 
   roleRules.forEach(r => {
@@ -930,7 +930,7 @@ function _renderStoreVisibilityTab() {
   // Employee branch assignment section
   html += '<div style="margin-top:16px">';
   html += '<div style="font-size:13px;font-weight:700;color:#374151;margin-bottom:10px">Employee Branch Assignments</div>';
-  html += '<p style="color:#6B7280;font-size:12px;margin-bottom:10px">Assign multiple branches to Directors, Zonal/Cluster Heads so they can see sales data for those stores</p>';
+  html += '<p style="color:#6B7280;font-size:12px;margin-bottom:10px">Assign stores to ANY employee — directors, zonal / cluster heads, HO staff or managers — so their Sales Dashboard shows exactly those stores (multi-store view). Needs the Sales Dashboard module ticked for them in Employee Overrides.</p>';
 
   // Employee search
   html += '<div style="margin-bottom:12px;max-width:450px">';

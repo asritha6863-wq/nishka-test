@@ -487,6 +487,10 @@ class UserUpdate(BaseModel):
     emirates_id_issue_date: Optional[str] = None
     emirates_id_expiry: Optional[str] = None
     date_of_joining: Optional[str] = None
+    # pt.403 — sales-visibility scope (Permission Center → Employee Branch Assignments). These were silently DROPPED by
+    # `extra="ignore"` before, so "Save Assignments" answered 200 but never saved.
+    assigned_branches: Optional[List[str]] = None
+    can_view_all_branches: Optional[bool] = None
 
 # List of valid designations
 DESIGNATIONS = [
@@ -3370,6 +3374,16 @@ async def bulk_assign_by_branch(req: BulkAssignByBranchRequest, request: Request
 async def update_user(employee_id: str, update_data: UserUpdate, request: Request, requested_by: Optional[str] = None):
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
     await _gate_employee_write(request, employee_id, update_dict)
+
+    # pt.403 — normalise branch codes (alias map) and de-duplicate, same as /employees/{id}/full
+    if isinstance(update_dict.get("assigned_branches"), list):
+        _normed, _seen = [], set()
+        for b in update_dict["assigned_branches"]:
+            n = normalize_branch(b) if b else None
+            if n and n not in _seen:
+                _seen.add(n)
+                _normed.append(n)
+        update_dict["assigned_branches"] = _normed
 
     # pt.190 — Photo Size Guard: downscale inline base64 avatar; reject oversized.
     if update_dict.get("profile_picture"):

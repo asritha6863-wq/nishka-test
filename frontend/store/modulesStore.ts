@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api } from '../services/api';
+import { useAuthStore } from './authStore';
 
 type Mods = Record<string, boolean>;
 
@@ -55,6 +56,11 @@ export const useModulesStore = create<ModulesState>((set, get) => ({
           const mods: Mods = r.data?.modules || {};
           set({ modules: mods, loaded: true, fromCache: false, error: false, attempt: 0, lastSyncAt: Date.now() });
           AsyncStorage.setItem(KEY(employeeId), JSON.stringify({ modules: mods, at: Date.now() })).catch(() => {});
+          // pt.403 — refresh the action-level ticks (View / Export …) too, so an admin's Permission Center change
+          // (e.g. Sales Dashboard → Export) reaches the app on the next Home load instead of the next login.
+          api.get(`/user-rbac/${employeeId}`, { timeout: TIMEOUT_MS }).then((pr) => {
+            if (pr.data?.effective_permissions) useAuthStore.getState().setPermissions(pr.data.effective_permissions);
+          }).catch(() => {});
           return;
         } catch (e: any) {
           if (noRetry(e)) break;

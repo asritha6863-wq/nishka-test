@@ -341,7 +341,7 @@ async def get_my_dashboard(
     # Lookup user
     user = await db["users"].find_one(
         {"employee_id": employee_id},
-        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "assigned_branches": 1, "can_view_all_branches": 1}
     )
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -352,7 +352,7 @@ async def get_my_dashboard(
     assigned_branches = user.get("assigned_branches") or []
 
     # HO employees (non-management, non-director) get no sales dashboard
-    if role not in MANAGEMENT_ROLES and role not in DIRECTOR_ROLES and role != "manager":
+    if role not in MANAGEMENT_ROLES and role not in DIRECTOR_ROLES and role != "manager" and not assigned_branches and not user.get("can_view_all_branches"):
         if branch_id == HO_BRANCH or branch_id == "HO":
             return {
                 "access": "none",
@@ -380,11 +380,9 @@ async def get_my_dashboard(
             branch_filter = [branch_id]
         else:
             branch_filter = None
-    elif role == "manager":
-        branch_filter = [branch_id] if branch_id else None
     else:
-        # Regular employee: their own branch
-        branch_filter = [branch_id] if branch_id else None
+        # pt.403 — managers / employees: explicit assignments (Permission Center) widen the stationed branch
+        branch_filter, _ = granted_scope(role, branch_id, assigned_branches, bool(user.get("can_view_all_branches")))
 
     # Resolve branch name mismatches (e.g. "AL KARAMA" vs "KARAMA", "Mussafah" vs "MUSAFFAH")
     if branch_filter is not None:
@@ -553,10 +551,9 @@ async def get_my_dashboard(
         access = "full"
     elif role in DIRECTOR_ROLES:
         access = "director"
-    elif role == "manager":
-        access = "manager"
     else:
-        access = "employee"
+        # pt.403 — explicit branch assignments / view-all give a non-director the multi-store ("director") view
+        _, access = granted_scope(role, branch_id, assigned_branches, bool(user.get("can_view_all_branches")))
 
     return {
         "access": access,
@@ -603,9 +600,22 @@ async def update_visibility_settings(roles: Dict[str, Dict[str, bool]]):
 
 
 
+def granted_scope(role: str, branch_id: str, assigned_branches: list, can_view_all: bool = False):
+    """pt.403 — Permission Center → Employee Branch Assignments is an explicit grant for ANY non-director role
+    (managers / employees used to be pinned to their stationed branch no matter what was assigned, so "Save
+    Assignments" looked broken). Returns (allowed_branches, access): None/"full" for view-all, assigned list/"director"
+    (multi-store view) when branches are assigned, else the stationed branch/"manager" or "employee"."""
+    if can_view_all:
+        return None, "full"
+    assigned = [str(b).upper() for b in (assigned_branches or []) if b]
+    if assigned:
+        return assigned, "director"
+    return ([branch_id] if branch_id else None), ("manager" if role == "manager" else "employee")
+
+
 async def resolve_effective_branches(role: str, employee_id: str, branch_id: str,
                                      assigned_branches: list, portal_branches: list,
-                                     branch: Optional[str]):
+                                     branch: Optional[str], can_view_all: bool = False):
     """-> (allowed_branches, effective_branches). allowed = role scope ∩ portal-branch
     override (None = every store); effective = allowed ∩ user-selected branches, expanded
     to every DB spelling ([] = no access). (pt.303 — shared by /v2/dashboard and
@@ -622,10 +632,9 @@ async def resolve_effective_branches(role: str, employee_id: str, branch_id: str
         _directed = await get_director_branch_codes(db, employee_id)
         _combined = list(dict.fromkeys([b.upper() for b in assigned_branches] + _directed))
         allowed_branches = _combined if _combined else ([branch_id] if branch_id else None)
-    elif role == "manager":
-        allowed_branches = [branch_id] if branch_id else None
     else:
-        allowed_branches = [branch_id] if branch_id else None
+        # pt.403 — managers / employees: explicit assignments (Permission Center) widen the stationed branch
+        allowed_branches, _ = granted_scope(role, branch_id, assigned_branches, can_view_all)
 
     # Portal-access branch override — when set, REPLACES whatever role-
     # based scope said. Lets us give a non-director user (e.g. Accounts)
@@ -860,7 +869,7 @@ async def get_dashboard_v2(
     # Lookup user
     user = await db["users"].find_one(
         {"employee_id": employee_id},
-        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "assigned_branches": 1, "can_view_all_branches": 1}
     )
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -897,7 +906,7 @@ async def get_dashboard_v2(
         date_to = f"{year}-12-31"
 
     allowed_branches, effective_branches = await resolve_effective_branches(
-        role, employee_id, branch_id, assigned_branches, portal_branches, branch)
+        role, employee_id, branch_id, assigned_branches, portal_branches, branch, bool(user.get("can_view_all_branches")))
 
     # Build match filter
     match_filter = {
@@ -1864,10 +1873,9 @@ async def get_dashboard_v2(
         access = "full"
     elif role in DIRECTOR_ROLES:
         access = "director"
-    elif role == "manager":
-        access = "manager"
     else:
-        access = "employee"
+        # pt.403 — explicit branch assignments / view-all give a non-director the multi-store ("director") view
+        _, access = granted_scope(role, branch_id, assigned_branches, bool(user.get("can_view_all_branches")))
 
     _v2_payload = {
         "access": access,
@@ -1934,7 +1942,7 @@ async def get_sales_trend(
 
     user = await db["users"].find_one(
         {"employee_id": employee_id},
-        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
+        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1, "can_view_all_branches": 1}
     )
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -1970,10 +1978,9 @@ async def get_sales_trend(
         _directed = await get_director_branch_codes(db, employee_id)
         _combined = list(dict.fromkeys([b.upper() for b in assigned_branches] + _directed))
         allowed_branches = _combined if _combined else ([branch_id] if branch_id else None)
-    elif role == "manager":
-        allowed_branches = [branch_id] if branch_id else None
     else:
-        allowed_branches = [branch_id] if branch_id else None
+        # pt.403 — managers / employees: explicit assignments (Permission Center) widen the stationed branch
+        allowed_branches, _ = granted_scope(role, branch_id, assigned_branches, bool(user.get("can_view_all_branches")))
 
     match_filter = {
         "date": {"$gte": date_from, "$lte": date_to}
@@ -2039,14 +2046,14 @@ async def build_karat_trend(employee_id: str, year: Optional[int] = None, month:
 
     user = await db["users"].find_one(
         {"employee_id": employee_id},
-        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1, "portal_branches": 1})
+        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1, "portal_branches": 1, "can_view_all_branches": 1})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     role = (user.get("role") or "employee").lower()
     portal_branches = [(b or "").upper() for b in (user.get("portal_branches") or []) if b]
     _allowed, effective = await resolve_effective_branches(
         role, employee_id, (user.get("branch_id") or "").upper(),
-        user.get("assigned_branches") or [], portal_branches, branch)
+        user.get("assigned_branches") or [], portal_branches, branch, bool(user.get("can_view_all_branches")))
     bm = await branch_match_clause(effective)
     if bm is None:
         return {"access": "none", "reason": "No access to selected branch", "months": [], "karats": []}
@@ -2190,7 +2197,7 @@ async def get_targets_vs_actuals(
 
     user = await db["users"].find_one(
         {"employee_id": employee_id},
-        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1}
+        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1, "can_view_all_branches": 1}
     )
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -2284,16 +2291,15 @@ async def get_targets_vs_actuals(
             allowed_branches = sorted(variants)
         else:
             allowed_branches = None
-    elif role == "manager":
-        if branch_id:
-            n = _nb(branch_id)
-            allowed_branches = sorted({branch_id, n, f"AL {n}"})
-        else:
-            allowed_branches = None
     else:
-        if branch_id:
-            n = _nb(branch_id)
-            allowed_branches = sorted({branch_id, n, f"AL {n}"})
+        # pt.403 — managers / employees: explicit assignments (Permission Center) widen the stationed branch
+        _granted, _ = granted_scope(role, branch_id, assigned_branches, bool(user.get("can_view_all_branches")))
+        if _granted:
+            variants = set()
+            for b in _granted:
+                n = _nb(b)
+                variants.update({str(b).upper(), n, f"AL {n}"})
+            allowed_branches = sorted(variants)
         else:
             allowed_branches = None
 
