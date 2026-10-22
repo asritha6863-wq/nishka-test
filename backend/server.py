@@ -138,6 +138,8 @@ app.include_router(data_hygiene.router)  # v213.173 — Admin Data Hygiene scan
 app.include_router(release_notes.router)  # v213.54 — Leadership release notes PDF
 from routes import app_update as _app_update  # noqa: E402
 app.include_router(_app_update.router)  # pt.401 — App Update Nudge (build policy + fleet)
+from routes import module_audit as _module_audit  # noqa: E402
+app.include_router(_module_audit.router)  # pt.402 — Module Audit Report (who sees which module, per store)
 app.include_router(unassigned_director_reminder.router)  # v213.63 — Stale-unassigned reminder
 app.include_router(email_settings.router)  # v213.77 — Centralized email settings hub
 app.include_router(morning_brief_scheduler.router)  # v213.77 — Morning Spotlight Brief

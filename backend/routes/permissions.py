@@ -14,6 +14,20 @@ from helpers.walkin_access import walkin_disabled_for_user
 from helpers.privacy import can_compare_branches, can_view_full_profile, can_view_security_today, has_full_security_log
 
 router = APIRouter(prefix="/api", tags=["Permissions"])
+
+
+def _require_admin(request) -> dict:
+    """pt.402 — permission changes are for admins / SuperAdmin only (the session middleware already authenticated the caller).
+    Before this, any signed-in employee could PUT their own RBAC override."""
+    from helpers.session_auth import current_actor
+    actor = current_actor(request) if request is not None else {}
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    role = (actor.get("role") or "").lower()
+    if actor.get("is_admin") or is_full_access(str(actor.get("employee_id") or ""), role):
+        return actor
+    raise HTTPException(status_code=403, detail="Only admins can change permissions")
+
 logger = logging.getLogger(__name__)
 
 
@@ -102,7 +116,8 @@ async def get_employee_permissions(employee_id: str):
     return {"employee_id": employee_id, "modules": {}, "updated_by": None, "updated_at": None}
 
 @router.put("/employee-permissions/{employee_id}")
-async def update_employee_permissions(employee_id: str, update: EmployeeModuleOverride, updated_by: str = "system"):
+async def update_employee_permissions(employee_id: str, update: EmployeeModuleOverride, updated_by: str = "system", request: Request = None):
+    _require_admin(request)
     """Set employee-specific module permission overrides (overrides role defaults)"""
     user = await db.users.find_one({"employee_id": employee_id})
     if not user:
@@ -124,7 +139,8 @@ async def update_employee_permissions(employee_id: str, update: EmployeeModuleOv
     return {"message": f"Permissions overridden for {employee_id}", "employee_id": employee_id, "modules": update.modules}
 
 @router.delete("/employee-permissions/{employee_id}")
-async def delete_employee_permissions(employee_id: str):
+async def delete_employee_permissions(employee_id: str, request: Request = None):
+    _require_admin(request)
     """Remove employee-specific overrides, revert to role defaults"""
     await db.employee_module_overrides.delete_one({"employee_id": employee_id})
     await log_permission_change("module_override_reset", "employee", employee_id, "system",
@@ -134,6 +150,7 @@ async def delete_employee_permissions(employee_id: str):
 class UserRbacOverride(BaseModel):
     permissions: Dict[str, List[str]]
     lock: Optional[bool] = None  # pt.399 — True: save as a complete "ticked only" snapshot; False: unlock; None: keep
+    preset: Optional[str] = None  # pt.402 — preset key this lock came from (sales_only / store_head / uploader)
 
 @router.get("/user-rbac/{employee_id}")
 async def get_user_rbac(employee_id: str):
@@ -213,11 +230,13 @@ async def get_user_rbac(employee_id: str):
         "effective_permissions": effective,
         "override_permissions": override.get("permissions", {}) if override else {},
         "locked": bool(override and override.get("locked")),
+        "preset": (override or {}).get("preset") if (override and override.get("locked")) else None,
         "walk_ins_ho_disabled": walk_ins_ho_disabled,
     }
 
 @router.put("/user-rbac/{employee_id}")
-async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_by: str = "superadmin"):
+async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_by: str = "superadmin", request: Request = None):
+    _require_admin(request)
     """Set per-user RBAC permission overrides (action-level control per module).
 
     Prunes modules whose permissions exactly match role defaults, so role-level
@@ -248,7 +267,7 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
 
     # pt.399 — "Lock to ticked only": the override becomes a complete snapshot (nothing pruned, every lockable key
     # written explicitly, `locked: True`) so modules registered later stay hidden until an admin ticks them.
-    existing = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0, "locked": 1})
+    existing = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0, "locked": 1, "preset": 1})
     locked = update.lock if update.lock is not None else bool(existing and existing.get("locked"))
     if locked:
         from helpers.module_registry import lockable_keys
@@ -261,6 +280,7 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
                 "employee_id": employee_id,
                 "permissions": snapshot,
                 "locked": True,
+                "preset": update.preset,  # only apply-preset sets it; any manual save clears it
                 "locked_by": updated_by,
                 "locked_at": datetime.utcnow().isoformat(),
                 "updated_by": updated_by,
@@ -270,8 +290,8 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
         )
         await db.employee_module_overrides.delete_one({"employee_id": employee_id})
         await log_permission_change("rbac_override_locked", "employee", employee_id, updated_by,
-            {"action": "Locked per-user RBAC to ticked modules only"}, after=update.permissions)
-        return {"message": f"RBAC locked to ticked modules for {employee_id}", "employee_id": employee_id, "locked": True}
+            {"action": "Locked per-user RBAC to ticked modules only", "preset": update.preset}, after=update.permissions)
+        return {"message": f"RBAC locked to ticked modules for {employee_id}", "employee_id": employee_id, "locked": True, "preset": update.preset}
 
     # Prune modules that match role defaults (no need to persist redundant state)
     pruned_perms = {}
@@ -313,13 +333,32 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
     return {"message": f"RBAC overrides saved for {employee_id}", "employee_id": employee_id}
 
 @router.delete("/user-rbac/{employee_id}")
-async def delete_user_rbac(employee_id: str):
+async def delete_user_rbac(employee_id: str, request: Request = None):
+    _require_admin(request)
     """Remove per-user RBAC overrides, revert to role defaults"""
     await db.user_rbac_overrides.delete_one({"employee_id": employee_id})
     await db.employee_module_overrides.delete_one({"employee_id": employee_id})
     await log_permission_change("rbac_override_reset", "employee", employee_id, "system",
         {"action": "Reverted RBAC to role defaults"})
     return {"message": f"RBAC overrides removed for {employee_id}, reverted to role defaults"}
+
+@router.get("/user-rbac-presets")
+async def list_lock_presets():
+    """pt.402 — one-tap lock presets for Employee Overrides"""
+    from helpers.rbac_presets import PRESETS
+    return {"presets": PRESETS}
+
+
+@router.post("/user-rbac/{employee_id}/apply-preset")
+async def apply_lock_preset(employee_id: str, request: Request, preset: str = Query(...), updated_by: str = Query("system")):
+    """pt.402 — tick exactly the preset's modules and lock (everything else revoked, incl. future modules)."""
+    from helpers.rbac_presets import PRESET_BY_KEY
+    _require_admin(request)
+    p = PRESET_BY_KEY.get(preset)
+    if not p:
+        raise HTTPException(status_code=404, detail=f"Unknown preset '{preset}'")
+    return await update_user_rbac(employee_id, UserRbacOverride(permissions={k: list(v) for k, v in p["permissions"].items()}, lock=True, preset=preset), updated_by, request)
+
 
 @router.get("/user-rbac-list")
 async def get_all_user_rbac():
@@ -385,7 +424,8 @@ async def get_role_module_permissions(role: str):
     }
 
 @router.put("/module-permissions/{role}")
-async def update_role_module_permissions(role: str, update: ModulePermissionUpdate, updated_by: str = "system"):
+async def update_role_module_permissions(role: str, update: ModulePermissionUpdate, updated_by: str = "system", request: Request = None):
+    _require_admin(request)
     """Update module permissions for a role (HR/COO/SuperAdmin only)"""
     if role not in DEFAULT_MODULE_PERMISSIONS:
         raise HTTPException(status_code=400, detail=f"Invalid role: {role}")
@@ -492,7 +532,11 @@ async def get_my_modules(employee_id: str):
     # pt.190 — exclude the heavy base64 `profile_picture`; this hot endpoint runs
     # on every Home load and never needs the avatar. (Reading the full superadmin
     # doc took ~18s and hung "Loading modules...".)
-    user = await db.users.find_one({"employee_id": employee_id}, {"profile_picture": 0})
+    from helpers.rbac_prefetch import PREFETCH
+    _pf = PREFETCH.get()  # pt.402 — bulk callers (Module Audit) hand us users / role matrix / overrides up front
+    user = (_pf or {}).get("users", {}).get(employee_id) if _pf else None
+    if user is None:
+        user = await db.users.find_one({"employee_id": employee_id}, {"profile_picture": 0})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
@@ -569,12 +613,18 @@ async def get_my_modules(employee_id: str):
     effective_rbac = await role_defaults_with_registry(role_key)
     
     # Layer 2: Saved role RBAC from DB (admin-configured role permissions override code defaults)
-    saved_role_rbac = await db.rbac_permissions.find_one({"role": {"$in": [role, role_key]}})
+    if _pf is not None:
+        saved_role_rbac = _pf.get("roles", {}).get(role) or _pf.get("roles", {}).get(role_key)
+    else:
+        saved_role_rbac = await db.rbac_permissions.find_one({"role": {"$in": [role, role_key]}})
     if saved_role_rbac and saved_role_rbac.get("permissions"):
         effective_rbac.update(saved_role_rbac["permissions"])
     
     # Layer 3: Per-user RBAC overrides (highest priority)
-    user_rbac = await db.user_rbac_overrides.find_one({"employee_id": employee_id})
+    if _pf is not None:
+        user_rbac = _pf.get("overrides", {}).get(employee_id)
+    else:
+        user_rbac = await db.user_rbac_overrides.find_one({"employee_id": employee_id})
     if user_rbac and user_rbac.get("permissions"):
         # pt.399 — a LOCKED override is a complete snapshot (unlisted keys → revoked)
         from helpers.module_registry import override_permissions as _ovr_perms
@@ -690,7 +740,8 @@ def _privacy_flags(user: dict) -> dict:
     }
 
 @router.post("/module-permissions/reset/{role}")
-async def reset_role_module_permissions(role: str, reset_by: str = "system"):
+async def reset_role_module_permissions(role: str, reset_by: str = "system", request: Request = None):
+    _require_admin(request)
     """Reset module permissions for a role to defaults (HR/COO/SuperAdmin only)"""
     if role not in DEFAULT_MODULE_PERMISSIONS:
         raise HTTPException(status_code=400, detail=f"Invalid role: {role}")
@@ -741,7 +792,8 @@ async def get_all_roles():
     return all_roles
 
 @router.post("/roles")
-async def create_custom_role(role: RoleCreate):
+async def create_custom_role(role: RoleCreate, request: Request = None):
+    _require_admin(request)
     """Create a new custom role"""
     # Check if role already exists
     existing = await db.custom_roles.find_one({"role_id": role.role_id})
@@ -779,7 +831,8 @@ async def create_custom_role(role: RoleCreate):
     return {k: v for k, v in role_doc.items() if k != "_id"}
 
 @router.post("/roles/clone")
-async def clone_role(payload: dict):
+async def clone_role(payload: dict, request: Request = None):
+    _require_admin(request)
     """Create a new role by copying an existing role's permissions (one-tap duplicate).
 
     Body: { source_role_id, role_id, name, description? }
@@ -853,7 +906,8 @@ async def clone_role(payload: dict):
 
 
 @router.put("/roles/{role_id}")
-async def update_role(role_id: str, update: RoleUpdate):
+async def update_role(role_id: str, update: RoleUpdate, request: Request = None):
+    _require_admin(request)
     """Update role metadata (name, description, active status)"""
     update_data = {k: v for k, v in update.dict().items() if v is not None}
     if not update_data:
@@ -870,7 +924,8 @@ async def update_role(role_id: str, update: RoleUpdate):
     return {"message": "Role updated successfully", "role_id": role_id}
 
 @router.delete("/roles/{role_id}")
-async def delete_role(role_id: str):
+async def delete_role(role_id: str, request: Request = None):
+    _require_admin(request)
     """Delete a custom role (system roles cannot be deleted)"""
     if role_id in SYSTEM_ROLES:
         raise HTTPException(status_code=403, detail="System roles cannot be deleted")
@@ -932,7 +987,8 @@ async def get_role_permissions(role: str):
     return {"role": role, "permissions": merged}
 
 @router.post("/permissions")
-async def save_all_permissions(data: PermissionsUpdate):
+async def save_all_permissions(data: PermissionsUpdate, request: Request = None):
+    _require_admin(request)
     """Save RBAC permissions for all roles at once"""
     saved_count = 0
     
@@ -978,7 +1034,8 @@ async def save_all_permissions(data: PermissionsUpdate):
     return {"message": f"Permissions saved for {saved_count} roles", "saved_count": saved_count}
 
 @router.put("/permissions/{role}")
-async def update_role_permissions(role: str, permissions: Dict[str, List[str]], changed_by: str = "system"):
+async def update_role_permissions(role: str, permissions: Dict[str, List[str]], changed_by: str = "system", request: Request = None):
+    _require_admin(request)
     """Update RBAC permissions for a specific role"""
     # SuperAdmin permissions cannot be modified (they always have full access)
     if role == "superadmin":
@@ -1118,7 +1175,8 @@ async def list_access_templates():
 
 
 @router.post("/access-templates")
-async def create_access_template(body: AccessTemplateCreate):
+async def create_access_template(body: AccessTemplateCreate, request: Request = None):
+    _require_admin(request)
     name = (body.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Template name is required")
@@ -1152,7 +1210,8 @@ async def create_access_template(body: AccessTemplateCreate):
 
 
 @router.delete("/access-templates/{template_id}")
-async def delete_access_template(template_id: str, deleted_by: str = "system"):
+async def delete_access_template(template_id: str, deleted_by: str = "system", request: Request = None):
+    _require_admin(request)
     t = await db.access_templates.find_one({"template_id": template_id}, {"_id": 0, "name": 1})
     if not t:
         raise HTTPException(status_code=404, detail="Template not found")
@@ -1178,7 +1237,8 @@ async def diff_access_template(template_id: str, role: str):
 
 
 @router.post("/access-templates/{template_id}/apply/{role}")
-async def apply_access_template(template_id: str, role: str, applied_by: str = "system"):
+async def apply_access_template(template_id: str, role: str, applied_by: str = "system", request: Request = None):
+    _require_admin(request)
     if role == "superadmin":
         raise HTTPException(status_code=403, detail="SuperAdmin permissions cannot be modified")
     if role not in SYSTEM_ROLES and not await db.custom_roles.find_one({"role_id": role}):
@@ -1253,6 +1313,7 @@ async def import_permissions_matrix(
     file: UploadFile = File(...),
     dry_run: bool = Query(True, description="When true (default) compute changes WITHOUT writing"),
     changed_by: str = Query("system"),
+    request: Request = None,
 ):
     """Import an edited permissions-matrix CSV (the format produced by
     /permissions/matrix/export).
@@ -1264,6 +1325,7 @@ async def import_permissions_matrix(
     is always ignored (its permissions are immutable). Unknown roles/modules are
     skipped with a warning. Partial CSVs are supported (only listed modules change).
     """
+    _require_admin(request)
     import csv
     import io as _io
 
@@ -1378,7 +1440,8 @@ async def import_permissions_matrix(
 
 
 @router.post("/permissions/reset/{role}")
-async def reset_role_permissions(role: str, reset_by: str = "system"):
+async def reset_role_permissions(role: str, reset_by: str = "system", request: Request = None):
+    _require_admin(request)
     """Reset a role's RBAC permissions to defaults"""
     if role == "superadmin":
         raise HTTPException(status_code=403, detail="SuperAdmin permissions cannot be reset")
@@ -1428,7 +1491,8 @@ async def get_role_preset(role: str):
 
 
 @router.post("/permissions/apply-preset/{role}")
-async def apply_role_preset(role: str, applied_by: str = "system"):
+async def apply_role_preset(role: str, applied_by: str = "system", request: Request = None):
+    _require_admin(request)
     """Apply the recommended 'sensible defaults' permission preset for a role.
 
     One-click setup: writes the curated recommended RBAC bundle for the role
@@ -1464,7 +1528,8 @@ async def get_modules_registry(grouped: bool = False, rescan: bool = False):
 
 
 @router.post("/modules-registry/rescan")
-async def rescan_modules_registry(requested_by: str = "system"):
+async def rescan_modules_registry(requested_by: str = "system", request: Request = None):
+    _require_admin(request)
     """Force a filesystem re-scan of the frontend app folder to discover any
     newly-added module and persist it to the shared registry (so it appears
     on production too). Admin/full-access callers only."""

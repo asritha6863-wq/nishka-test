@@ -8,6 +8,7 @@ sessions. All collections are prefixed `proc_`.
 Approval chain (Settings, editable): requester → Procurement review →
 Finance HOD approval → COO approval only when est_total > coo_threshold.
 """
+import asyncio
 from fastapi import APIRouter, HTTPException, Request, Query
 from fastapi.responses import Response, PlainTextResponse
 from pydantic import BaseModel, Field
@@ -2737,12 +2738,31 @@ async def has_module_access(user: dict) -> bool:
     dept = (user.get("department") or "").upper()
     if "PROCUREMENT" in dept or "PURCHAS" in dept:
         return True
-    s = await get_settings()
-    if eid in {str(x) for k in ("procurement_ids", "finance_ids", "budget_ids", "operations_ids", "issue_ids") for x in (s.get(k) or [])}:
-        return True
-    if await db.proc_categories.find_one({"owner_ids": eid}, {"_id": 1}):
-        return True
-    return bool(await db.branches.find_one({"$or": [{"manager_id": eid}, {"director_id": eid}], "status": {"$ne": "inactive"}}, {"_id": 1}))
+    sets = await _access_sets()
+    return eid in sets["team"] or eid in sets["owners"] or eid in sets["heads"]
+
+
+_access_cache: dict = {"t": 0.0, "sets": None}
+
+
+async def _access_sets() -> dict:
+    """pt.402 — team / category-owner / store-head id sets, cached 60 s (this runs on every Home load and in bulk audits)."""
+    import time as _time
+    now = _time.monotonic()
+    if _access_cache["sets"] is not None and now - _access_cache["t"] < 60:
+        return _access_cache["sets"]
+    s, cats, brs = await asyncio.gather(
+        get_settings(),
+        db.proc_categories.find({}, {"_id": 0, "owner_ids": 1}).to_list(500),
+        db.branches.find({"status": {"$ne": "inactive"}}, {"_id": 0, "manager_id": 1, "director_id": 1}).to_list(200),
+    )
+    sets = {
+        "team": {str(x) for k in ("procurement_ids", "finance_ids", "budget_ids", "operations_ids", "issue_ids") for x in (s.get(k) or [])},
+        "owners": {str(o) for c in cats for o in (c.get("owner_ids") or [])},
+        "heads": {str(b.get(k)) for b in brs for k in ("manager_id", "director_id") if b.get(k)},
+    }
+    _access_cache.update({"t": now, "sets": sets})
+    return sets
 
 
 # ─────────────────────────────── approvals inbox / dashboard / audit ───────────────────────────────

@@ -116,6 +116,7 @@ function _renderPermCenter(c) {
   html += _upcTab('diff', 'Role vs Override', 'fa-balance-scale');
   html += _upcTab('templates', 'Access Templates', 'fa-layer-group');
   html += _upcTab('audit', 'Audit Log', 'fa-history');
+  html += _upcTab('module-audit', 'Module Audit', 'fa-clipboard-check');
   html += '</div>';
 
   if (_upcActiveTab === 'matrix') {
@@ -130,6 +131,9 @@ function _renderPermCenter(c) {
     html += _renderTemplatesTab();
   } else if (_upcActiveTab === 'audit') {
     html += _renderAuditLogTab();
+  } else if (_upcActiveTab === 'module-audit') {
+    html += '<div id="upc-module-audit" data-testid="module-audit-card" class="card" style="padding:16px"><div style="color:#6B7280;font-size:13px"><i class="fas fa-spinner fa-spin" style="margin-right:6px"></i>Computing who can see which module (same rules as the app)…</div></div>';
+    setTimeout(() => _upcLoadModuleAudit(false), 0);
   }
 
   c.innerHTML = html;
@@ -660,6 +664,9 @@ async function _upcLoadEmpPerms(eid) {
   const container = document.getElementById('upc-emp-matrix');
   container.innerHTML = '<div style="text-align:center;padding:30px"><div class="spinner"></div></div>';
   try {
+    if (!window._upcPresets) {
+      try { const pr = await fetch(API+'/user-rbac-presets'); if (pr.ok) window._upcPresets = (await pr.json()).presets || []; } catch (e) { window._upcPresets = []; }
+    }
     const res = await fetch(API+'/user-rbac/'+eid);
     const data = await res.json();
     window._upcEmpPermState = {};
@@ -683,7 +690,10 @@ async function _upcLoadEmpPerms(eid) {
     html += data.has_override
       ? '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:#F59E0B;color:#fff;font-weight:600">CUSTOM PERMS</span>'
       : '<span style="font-size:10px;padding:2px 8px;border-radius:4px;background:#6B7280;color:#fff;font-weight:600">ROLE DEFAULTS</span>';
-    if (data.locked) html += '<span data-testid="emp-perm-locked-badge" title="Only the ticked modules are allowed — anything unticked (including modules added later) stays hidden" style="font-size:10px;padding:2px 8px;border-radius:4px;background:#1E293B;color:#fff;font-weight:600"><i class="fas fa-lock" style="margin-right:4px;font-size:9px"></i>LOCKED · TICKED ONLY</span>';
+    if (data.locked) {
+      const pl = data.preset ? ((window._upcPresets||[]).find(p => p.key === data.preset) || {}).label : '';
+      html += '<span data-testid="emp-perm-locked-badge" title="Only the ticked modules are allowed — anything unticked (including modules added later) stays hidden" style="font-size:10px;padding:2px 8px;border-radius:4px;background:#1E293B;color:#fff;font-weight:600"><i class="fas fa-lock" style="margin-right:4px;font-size:9px"></i>LOCKED · '+(pl ? ('PRESET: '+pl.toUpperCase()) : 'TICKED ONLY')+'</span>';
+    }
     html += '</div></div></div>';
     html += '<button data-testid="reset-emp-perms" onclick="_upcResetEmpPerms(\''+eid+'\')" style="padding:6px 14px;border:1px solid #EF4444;border-radius:6px;background:#FEF2F2;color:#EF4444;font-size:11px;font-weight:600;cursor:pointer">Reset to Defaults</button>';
     html += '</div>';
@@ -703,6 +713,19 @@ async function _upcLoadEmpPerms(eid) {
       html += '<i class="fas fa-exclamation-triangle" style="margin-right:6px"></i><b>'+viaRole.length+' module(s) still follow the <u>role default</u></b> for this employee (not in the saved override yet): ';
       html += viaRole.map(m => '<span style="display:inline-block;margin:2px 3px;padding:1px 7px;border-radius:10px;background:#FEF3C7;border:1px solid #FCD34D;font-weight:600">'+(moduleLabels[m]||m)+'</span>').join('');
       html += '<div style="margin-top:4px">Untick what they should not have and press <b>Save Permissions</b> — the override then covers every module.</div></div>';
+    }
+
+    // pt.402 — Lock presets: one tap ticks the right modules and locks (admin can cancel the lock and tweak first)
+    const presets = window._upcPresets || [];
+    if (presets.length) {
+      html += '<div data-testid="emp-perm-presets" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;border-radius:8px;background:#FDF2F5;border:1px solid #F3D3DC">';
+      html += '<span style="font-size:11px;font-weight:700;color:#C04365;letter-spacing:.4px">LOCK PRESETS</span>';
+      presets.forEach(p => {
+        const active = data.preset === p.key;
+        html += '<button data-testid="emp-preset-'+p.key+'" onclick="_upcApplyPreset(\''+eid+'\',\''+p.key+'\')" title="'+String(p.description||'').replace(/"/g,'&quot;')+'" style="padding:6px 12px;border-radius:999px;border:1.5px solid '+(active?'#1E293B':'#C04365')+';background:'+(active?'#1E293B':'#fff')+';color:'+(active?'#fff':'#C04365')+';font-size:11.5px;font-weight:700;cursor:pointer"><i class="fas fa-lock" style="margin-right:5px;font-size:10px"></i>'+p.label+(active?' ✓':'')+'</button>';
+      });
+      html += '<span style="font-size:11px;color:#6B7280">Tick exactly the preset\'s modules and lock — everything else (incl. future modules) stays hidden.</span>';
+      html += '</div>';
     }
 
     // Permission table - all 8 actions as columns for all modules (matching Role Permissions modules)
@@ -763,6 +786,31 @@ async function _upcLoadEmpPerms(eid) {
   } catch(e) {
     container.innerHTML = '<p style="color:#EF4444;padding:16px">Error loading permissions: '+e.message+'</p>';
   }
+}
+
+// pt.402 — apply a lock preset: tick exactly its modules in the editor, then (on confirm) lock via the server
+async function _upcApplyPreset(eid, key) {
+  const p = (window._upcPresets || []).find(x => x.key === key);
+  if (!p) return;
+  const state = window._upcEmpPermState || {};
+  Object.keys(state).forEach(mod => {
+    const acts = p.permissions[mod] || [];
+    state[mod] = [...acts];
+    document.querySelectorAll('input[id^="emp-p-'+mod+'-"]').forEach(cb => {
+      const act = cb.id.slice(('emp-p-'+mod+'-').length);
+      cb.checked = acts.includes(act);
+    });
+  });
+  Object.keys(p.permissions).forEach(mod => { if (!state[mod]) state[mod] = [...p.permissions[mod]]; });
+  window._upcEmpPermState = state;
+  const n = Object.keys(p.permissions).length;
+  if (!confirm('Apply "' + p.label + '" and LOCK ' + eid + ' to these ' + n + ' module(s)?\n\n' + (p.description || '') + '\n\nCancel keeps the ticks in the editor so you can adjust before saving.')) return;
+  try {
+    const res = await fetch(API+'/user-rbac/'+eid+'/apply-preset?preset='+encodeURIComponent(key)+'&updated_by='+(currentUser?.employee_id||'superadmin'), {method:'POST'});
+    if (!res.ok) { const e = await res.json().catch(() => ({})); alert('Could not apply preset: ' + (e.detail || res.status)); return; }
+    alert('Locked ' + eid + ' to the "' + p.label + '" preset');
+    _upcLoadEmpPerms(eid);
+  } catch (e) { alert('Error: ' + e.message); }
 }
 
 function _upcToggleEmpPerm(mod, act, checked) {
@@ -1649,6 +1697,72 @@ let _auditData = null;
 let _auditFilters = {target_type:'',target_id:'',action_type:''};
 let _auditPage = 0;
 const AUDIT_PAGE_SIZE = 30;
+
+// ==================== MODULE AUDIT TAB (pt.402) ====================
+let _upcModuleAuditStore = '';
+async function _upcLoadModuleAudit(refresh) {
+  const box = document.getElementById('upc-module-audit');
+  if (!box) return;
+  try {
+    const res = await fetch(API+'/rbac/module-audit' + (refresh ? '?refresh=true' : ''));
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    window._upcModuleAudit = await res.json();
+    _upcRenderModuleAudit();
+  } catch (e) { box.innerHTML = '<div style="color:#DC2626">Could not load the module audit: ' + e.message + '</div>'; }
+}
+
+function _upcRenderModuleAudit() {
+  const box = document.getElementById('upc-module-audit');
+  const d = window._upcModuleAudit;
+  if (!box || !d) return;
+  const esc = (v) => String(v ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+  const mods = d.modules || [];
+  const stores = d.stores || [];
+  const q = _upcModuleAuditStore ? ('?branch=' + encodeURIComponent(_upcModuleAuditStore)) : '';
+  let h = '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px">';
+  h += '<div><div style="font-size:15px;font-weight:700;color:#1E1B2E"><i class="fas fa-clipboard-check" style="color:#C04365;margin-right:6px"></i>Module Audit — who can see which module</div>';
+  h += '<div style="font-size:12px;color:#6B7280;margin-top:2px">Computed exactly as the app decides (role defaults → Permission Center → built-in rules → per-user override / lock). Generated '+fmtDateTime(d.generated_at)+'.</div></div>';
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap">';
+  h += '<button data-testid="module-audit-refresh" onclick="_upcLoadModuleAudit(true)" style="padding:8px 14px;border:1px solid #D1D5DB;border-radius:8px;background:#fff;font-size:12px;font-weight:600;cursor:pointer"><i class="fas fa-sync" style="margin-right:6px"></i>Recompute</button>';
+  h += '<button data-testid="module-audit-excel" onclick="window.open(API+\'/rbac/module-audit.xlsx'+q+'\',\'_blank\')" style="padding:8px 14px;border:none;border-radius:8px;background:#166534;color:#fff;font-size:12px;font-weight:600;cursor:pointer"><i class="fas fa-file-excel" style="margin-right:6px"></i>Download Excel</button>';
+  h += '<button data-testid="module-audit-print" onclick="window.open(API+\'/rbac/module-audit/print'+q+'\',\'_blank\')" style="padding:8px 14px;border:none;border-radius:8px;background:#C04365;color:#fff;font-size:12px;font-weight:600;cursor:pointer"><i class="fas fa-print" style="margin-right:6px"></i>One-page summary (print / PDF)</button>';
+  h += '</div></div>';
+  h += '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px">';
+  h += '<div style="background:#EFF6FF;padding:10px 18px;border-radius:10px;text-align:center"><div data-testid="module-audit-total" style="font-size:22px;font-weight:700;color:#1E40AF">'+d.totals.employees+'</div><div style="font-size:11px;color:#1E40AF">Employees</div></div>';
+  h += '<div style="background:#F1F5F9;padding:10px 18px;border-radius:10px;text-align:center"><div data-testid="module-audit-locked" style="font-size:22px;font-weight:700;color:#1E293B">'+d.totals.locked+'</div><div style="font-size:11px;color:#1E293B">Locked</div></div>';
+  h += '<div style="background:#FFFBEB;padding:10px 18px;border-radius:10px;text-align:center"><div data-testid="module-audit-custom" style="font-size:22px;font-weight:700;color:#92400E">'+d.totals.custom+'</div><div style="font-size:11px;color:#92400E">Custom overrides</div></div>';
+  h += '</div>';
+  h += '<div style="font-weight:700;color:#374151;font-size:13px;margin-bottom:6px">Per store — how many employees can open each module <span style="font-weight:400;color:#9CA3AF">(click a store for its employees)</span></div>';
+  h += '<div style="overflow-x:auto;margin-bottom:18px"><table data-testid="module-audit-summary" style="border-collapse:separate;border-spacing:0;font-size:11px;min-width:100%">';
+  h += '<thead><tr><th style="position:sticky;left:0;background:#F9FAFB;text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;min-width:120px">Store</th><th style="padding:6px;background:#F9FAFB;border-bottom:2px solid #E5E7EB">Staff</th>';
+  mods.forEach(m => { h += '<th title="'+esc(m.category)+'" style="padding:6px 3px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;writing-mode:vertical-rl;transform:rotate(180deg);height:110px;font-weight:600;color:#374151;white-space:nowrap">'+esc(m.label)+'</th>'; });
+  h += '</tr></thead><tbody>';
+  stores.forEach(st => {
+    const sel = _upcModuleAuditStore === st.store;
+    h += '<tr data-testid="module-audit-store-'+esc(st.store).replace(/\s+/g,'_')+'" onclick="_upcModuleAuditStore=(_upcModuleAuditStore===\''+esc(st.store)+'\'?\'\':\''+esc(st.store)+'\');_upcRenderModuleAudit()" style="cursor:pointer;background:'+(sel?'#FDF2F5':'#fff')+'">';
+    h += '<td style="position:sticky;left:0;background:'+(sel?'#FDF2F5':'#fff')+';padding:6px 8px;border-bottom:1px solid #F0F0F0;font-weight:700;color:#C04365">'+esc(st.store)+'</td><td style="text-align:center;padding:6px;border-bottom:1px solid #F0F0F0">'+st.employees+'</td>';
+    mods.forEach(m => { const n = st.counts[m.key] || 0; h += '<td style="text-align:center;padding:6px 3px;border-bottom:1px solid #F0F0F0;color:'+(n?'#111827':'#D1D5DB')+';font-weight:'+(n?'700':'400')+'">'+(n || '·')+'</td>'; });
+    h += '</tr>';
+  });
+  h += '</tbody></table></div>';
+  if (_upcModuleAuditStore) {
+    const rows = (d.rows || []).filter(r => r.store === _upcModuleAuditStore);
+    h += '<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><span style="font-weight:700;color:#374151;font-size:13px">'+esc(_upcModuleAuditStore)+' — who sees what ('+rows.length+')</span>';
+    h += '<button data-testid="module-audit-clear-store" onclick="_upcModuleAuditStore=\'\';_upcRenderModuleAudit()" style="padding:3px 10px;border:1px solid #D1D5DB;border-radius:999px;background:#fff;font-size:11px;cursor:pointer">All stores</button></div>';
+    h += '<div style="overflow-x:auto"><table data-testid="module-audit-detail" style="border-collapse:separate;border-spacing:0;font-size:11px;min-width:100%">';
+    h += '<thead><tr><th style="position:sticky;left:0;background:#F9FAFB;text-align:left;padding:6px 8px;border-bottom:2px solid #E5E7EB;min-width:200px">Employee</th><th style="padding:6px;background:#F9FAFB;border-bottom:2px solid #E5E7EB">Access</th>';
+    mods.forEach(m => { h += '<th style="padding:6px 3px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;writing-mode:vertical-rl;transform:rotate(180deg);height:110px;font-weight:600;color:#374151;white-space:nowrap">'+esc(m.label)+'</th>'; });
+    h += '</tr></thead><tbody>';
+    rows.forEach(r => {
+      const acc = r.locked ? '<span style="font-size:9px;font-weight:700;padding:1px 6px;border-radius:6px;background:#1E293B;color:#fff">LOCKED'+(r.preset?' · '+esc(r.preset):'')+'</span>' : r.has_override ? '<span style="font-size:9px;font-weight:700;padding:1px 6px;border-radius:6px;background:#FEF3C7;color:#92400E">CUSTOM</span>' : '<span style="font-size:9px;color:#9CA3AF">role</span>';
+      h += '<tr data-testid="module-audit-row-'+esc(r.employee_id)+'"><td style="position:sticky;left:0;background:#fff;padding:5px 8px;border-bottom:1px solid #F0F0F0"><b>'+esc(r.employee_id)+'</b> · '+esc(r.name)+' <span style="color:#9CA3AF">· '+esc(r.role)+'</span></td><td style="text-align:center;padding:5px;border-bottom:1px solid #F0F0F0">'+acc+'</td>';
+      mods.forEach(m => { const v = r.modules[m.key]; h += '<td style="text-align:center;padding:5px 3px;border-bottom:1px solid #F0F0F0;color:'+(v?'#166534':'#E5E7EB')+'">'+(v?'✓':'·')+'</td>'; });
+      h += '</tr>';
+    });
+    h += '</tbody></table></div>';
+  }
+  box.innerHTML = h;
+}
 
 function _renderAuditLogTab() {
   let html = '<div class="card" data-testid="audit-log-card" style="padding:20px">';
