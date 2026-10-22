@@ -386,6 +386,9 @@ export default function Home() {
     return 'Good Evening';
   };
 
+  // pt.398 — Home cards obey the same server answer as the tiles (role/Permission Center/Override), never a role list alone
+  const hasModule = (key: string) => !!(modulePermissions[key] ?? modulePermissions[key.replace(/-/g, '_')]);
+
   // Filter modules based on permissions
   const getFilteredModules = () => {
     const moduleKeyMap: { [key: string]: string } = {
@@ -403,7 +406,7 @@ export default function Home() {
       'sales-targets':      'sales-targets',
       'performance-review': 'performance-review',
       'incentive-audit':    'incentive-audit',
-      'profit-warnings':    'incentive-audit',
+      'profit-warnings':    'profit-warnings',
       'stock-turn':         'stock-turn',
       'procurement':        'procurement',
       'assets':             'assets',
@@ -412,18 +415,16 @@ export default function Home() {
     };
     // Wait until permissions are loaded to avoid flashing all modules
     if (!permissionsLoaded) return [];
-    // pt.317 — the WhatsApp delivery board is for the IT department + 007 / 107 + SuperAdmin, whatever the role
-    const waBoard = (m: typeof PLATFORM_MODULES[number]) => m.key === 'whatsapp-delivery'
-      ? (user?.role === 'superadmin' || ['007', '107'].includes(user?.employee_id || '') || (user?.department || '').toUpperCase().startsWith('IT')) : null;
-    if (Object.keys(modulePermissions).length === 0) {
-      return PLATFORM_MODULES.filter(m => waBoard(m) ?? (m.roles.includes('all') || m.roles.includes(user?.role || '')));
-    }
+    // pt.398 — the server's /my-modules answer (registry-driven: role defaults → Permission Center → per-user Override)
+    // is the ONLY source of truth. No role-based fallback: a tile the server did not grant is never shown, so what the
+    // admin ticks in the Permission Center / Override is exactly what the employee sees. The WhatsApp allow-list,
+    // procurement / IT-asset rules are now applied server-side on the same answer.
+    const permissionsEmpty = Object.keys(modulePermissions).length === 0;
+    if (permissionsEmpty) return [];
     return PLATFORM_MODULES.filter(m => {
-      const wb = waBoard(m);
-      if (wb !== null) return wb;
       const permKey = moduleKeyMap[m.key] || m.key;
-      if (modulePermissions.hasOwnProperty(permKey)) return modulePermissions[permKey];
-      return m.roles.includes('all') || m.roles.includes(user?.role || '');
+      if (modulePermissions.hasOwnProperty(permKey)) return !!modulePermissions[permKey];
+      return !!modulePermissions[m.key.replace(/-/g, '_')];
     });
   };
 
@@ -523,15 +524,15 @@ export default function Home() {
           </View>
         )}
 
-        {/* pt.285 — Approved spend by category (Finance / Budget / Operations approvers, procurement, admins; hides itself on 403) */}
-        {deferReady && (
+        {/* pt.285 — Approved spend by category (Finance / Budget / Operations approvers, procurement, admins; hides itself on 403). pt.398: needs the Procurement module */}
+        {deferReady && hasModule('procurement') && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <SpendCard />
           </View>
         )}
 
         {/* pt.249 — Security today (admins / HR / leadership; card hides itself on 403). pt.264: mounts after the tiles */}
-        {deferReady && (user?.is_admin || ['superadmin', 'hr', 'chairman', 'coo', 'md', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '')) && (
+        {deferReady && hasModule('security-log') && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <SecurityTodayCard />
           </View>
@@ -545,28 +546,28 @@ export default function Home() {
         )}
 
         {/* pt.268 — Daily Sales WhatsApp delivery ticks. pt.294: 007, Tariq 107 and the SuperAdmin account ONLY; hides itself on 403 */}
-        {deferReady && (user?.role === 'superadmin' || ['007', '107'].includes(user?.employee_id || '')) && (
+        {deferReady && hasModule('whatsapp-delivery') && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <DeliveryTickBoardCard />
           </View>
         )}
 
-        {/* pt.325 — Escalation board: emergency + escalated helpdesk tickets. IT team / routing contacts / leadership; hides itself on 403 */}
-        {deferReady && (
+        {/* pt.325 — Escalation board: emergency + escalated helpdesk tickets. IT team / routing contacts / leadership; hides itself on 403. pt.398: needs the Helpdesk module */}
+        {deferReady && hasModule('tickets') && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <EscalationBoardCard />
           </View>
         )}
 
         {/* Leadership Alerts — Gold GP anomalies (leadership roles only). pt.264: mounts after the tiles */}
-        {deferReady && ['superadmin', 'chairman', 'coo', 'md', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '') && (
+        {deferReady && hasModule('sales') && ['superadmin', 'chairman', 'coo', 'md', 'director', 'cluster_director', 'zonal_director'].includes(user?.role || '') && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <LeadershipAlertsCard />
           </View>
         )}
 
         {/* Quick Stats - HR/SuperAdmin only */}
-        {['hr', 'superadmin'].includes(user?.role || '') && hrDashboard && (
+        {['hr', 'superadmin'].includes(user?.role || '') && hasModule('hrms') && hrDashboard && (
           <View style={styles.quickStats}>
             <TouchableOpacity style={styles.quickStatItem} onPress={() => router.push('/hr/users')} data-testid="hr-stat-employees">
               <Text style={styles.quickStatVal}>{hrDashboard.employee_stats?.total || 0}</Text>
@@ -624,6 +625,12 @@ export default function Home() {
                     <Ionicons name="cloud-offline-outline" size={16} color="#B45309" />
                     <Text style={{ flex: 1, color: '#92400E', fontSize: 12 }}>Couldn&apos;t refresh your modules — showing the last known list. Tap to retry.</Text>
                   </TouchableOpacity>
+                )}
+                {getFilteredModules().length === 0 && (
+                  <View style={{ width: '100%', padding: 22, alignItems: 'center', backgroundColor: '#FAFAFA', borderRadius: 10, borderWidth: 1, borderColor: '#EEE' }} testID="modules-empty" data-testid="modules-empty">
+                    <Ionicons name="lock-closed-outline" size={20} color="#9CA3AF" />
+                    <Text style={{ color: '#6B7280', fontSize: 12.5, marginTop: 6, textAlign: 'center' }}>No modules are enabled for you yet. Your admin controls this in the Permission Center.</Text>
+                  </View>
                 )}
                 {getFilteredModules()
               .sort((a, b) => a.priority - b.priority)

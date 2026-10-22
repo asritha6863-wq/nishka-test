@@ -35,32 +35,48 @@ DEFAULT_ACTIONS = ["view", "add", "update", "delete", "export", "approve", "publ
 # ---- Curated base (mirrors the shipped UPC_MODULES + a category each) -------
 # Each: key (UI/module id), rbac (permission key saved to rbac_permissions),
 # label, actions, icon (FontAwesome), route, category.
+# `mobile_key` = the tile key used by the mobile Home grid (app/(tabs)/index.tsx PLATFORM_MODULES) when it differs from `key`;
+# `default_roles` = roles that get "view" by code default (mirrors the tile's `roles`, "all" = every role). pt.398 — every Home
+# tile is registered here so the Permission Center matrix + per-user Override + /my-modules all speak the same keys.
+MGMT = ["superadmin", "coo", "chairman", "md", "director", "cluster_director", "zonal_director", "hr"]
 BASE_MODULES: List[Dict] = [
-    {"key": "sales", "rbac": "sales_dashboard", "label": "Sales Dashboard", "actions": DEFAULT_ACTIONS, "icon": "chart-line", "route": "/(tabs)/sales", "category": "Sales"},
-    {"key": "reports", "rbac": "sales_reports", "label": "Reports & Analytics", "actions": DEFAULT_ACTIONS, "icon": "pie-chart", "route": "/(tabs)/analytics", "category": "Sales"},
-    {"key": "forms", "rbac": "forms", "label": "Forms & Approvals", "actions": DEFAULT_ACTIONS, "icon": "file-alt", "route": "/(tabs)/assessments", "category": "Assessment & Forms"},
+    {"key": "sales", "rbac": "sales_dashboard", "label": "Sales Dashboard", "actions": DEFAULT_ACTIONS, "icon": "chart-line", "route": "/(tabs)/sales", "category": "Sales", "mobile_key": "sales"},
+    {"key": "reports", "rbac": "sales_reports", "label": "Reports & Analytics", "actions": DEFAULT_ACTIONS, "icon": "pie-chart", "route": "/(tabs)/analytics", "category": "Sales", "mobile_key": "reports"},
+    {"key": "ai_search", "rbac": "ai_search", "label": "Ask Nishka (AI)", "actions": ["view"], "icon": "wand-magic-sparkles", "route": "/ai-search", "category": "Sales", "mobile_key": "ai-search", "default_roles": MGMT},
+    {"key": "my_team", "rbac": "my_team", "label": "My Team", "actions": ["view", "export"], "icon": "people-group", "route": "/director/my-team", "category": "Sales", "mobile_key": "my-team", "default_roles": MGMT},
+    {"key": "target_audit", "rbac": "target_audit", "label": "Target Audit Log", "actions": ["view", "export"], "icon": "receipt", "route": "/director/target-audit", "category": "Sales", "mobile_key": "target-audit", "default_roles": MGMT},
+    {"key": "profit_warnings", "rbac": "profit_warnings", "label": "Profit Warnings", "actions": ["view", "export"], "icon": "triangle-exclamation", "route": "/director/profit-warnings", "category": "Incentives", "mobile_key": "profit-warnings", "default_roles": MGMT},
+    {"key": "forms", "rbac": "forms", "label": "Forms & Approvals", "actions": DEFAULT_ACTIONS, "icon": "file-alt", "route": "/(tabs)/assessments", "category": "Assessment & Forms", "mobile_key": "forms"},
     {"key": "form_assignments", "rbac": "form_assignments", "label": "Form Assignments", "actions": DEFAULT_ACTIONS, "icon": "file-signature", "route": "/forms-management", "category": "Assessment & Forms"},
     {"key": "responses", "rbac": "responses", "label": "Responses", "actions": DEFAULT_ACTIONS, "icon": "reply-all", "route": "/forms-management/responses", "category": "Assessment & Forms"},
-    {"key": "appraisals", "rbac": "appraisals", "label": "Appraisals", "actions": DEFAULT_ACTIONS, "icon": "star", "route": "/(tabs)/assessments", "category": "Assessment & Forms"},
-    {"key": "quarterly", "rbac": "quarterly", "label": "Quarterly Reviews", "actions": DEFAULT_ACTIONS, "icon": "calendar-alt", "route": "/quarterly-reviews", "category": "Assessment & Forms"},
-    {"key": "hr_team", "rbac": "employees", "label": "Employee Management (HR & Team)", "actions": DEFAULT_ACTIONS, "icon": "users", "route": "/(tabs)/hr", "category": "HR Management"},
+    {"key": "form_scores", "rbac": "form_scores", "label": "Form Scores", "actions": ["view", "export"], "icon": "chart-bar", "route": "/hr/score-dashboard", "category": "Assessment & Forms", "mobile_key": "form-scores", "default_roles": ["hr", "superadmin", "coo", "chairman", "director", "cluster_director", "zonal_director"]},
+    {"key": "appraisals", "rbac": "appraisals", "label": "Appraisals", "actions": DEFAULT_ACTIONS, "icon": "star", "route": "/(tabs)/assessments", "category": "Assessment & Forms", "mobile_key": "appraisals"},
+    {"key": "quarterly", "rbac": "quarterly", "label": "Quarterly Reviews", "actions": DEFAULT_ACTIONS, "icon": "calendar-alt", "route": "/quarterly-reviews", "category": "Assessment & Forms", "mobile_key": "quarterly"},
+    {"key": "hr_team", "rbac": "employees", "label": "Employee Management (HR & Team)", "actions": DEFAULT_ACTIONS, "icon": "users", "route": "/(tabs)/hr", "category": "HR Management", "mobile_key": "hrms"},
     {"key": "departments", "rbac": "departments", "label": "Departments", "actions": DEFAULT_ACTIONS, "icon": "sitemap", "route": "/hr/departments", "category": "HR Management"},
-    {"key": "branches", "rbac": "branches", "label": "Branches", "actions": DEFAULT_ACTIONS, "icon": "code-branch", "route": "/branches", "category": "HR Management"},
-    {"key": "attendance", "rbac": "attendance", "label": "Attendance", "actions": DEFAULT_ACTIONS, "icon": "clock", "route": "/attendance", "category": "HR Management"},
-    {"key": "sop", "rbac": "sop", "label": "SOP", "actions": DEFAULT_ACTIONS, "icon": "clipboard-list", "route": "/(tabs)/sops", "category": "Support"},
-    {"key": "tickets", "rbac": "helpdesk", "label": "Helpdesk", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "headset", "route": "/tickets", "category": "Support"},
-    {"key": "incentives", "rbac": "incentives", "label": "My Incentives", "actions": DEFAULT_ACTIONS, "icon": "coins", "route": "/(tabs)/incentives", "category": "Incentives"},
-    {"key": "tasks", "rbac": "task_management", "label": "Task Management", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "tasks", "route": "/tasks", "category": "Operations"},
-    {"key": "crm", "rbac": "crm", "label": "CRM", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "address-book", "route": "/crm", "category": "Operations"},
-    {"key": "walk_ins", "rbac": "walk_ins", "label": "Walk-Ins", "actions": DEFAULT_ACTIONS, "icon": "walking", "route": "/walk-ins", "category": "Operations"},
-    {"key": "stock_turn", "rbac": "stock_turn", "label": "Stock Turn", "actions": ["view", "add", "export", "view_all", "set_targets"], "icon": "boxes-stacked", "route": "/director/stock-turn", "category": "Operations"},
-    {"key": "travel", "rbac": "travel", "label": "Travel Requests", "actions": ["view"], "icon": "plane", "route": "/travel", "category": "Operations"},
+    {"key": "branches", "rbac": "branches", "label": "Branches", "actions": DEFAULT_ACTIONS, "icon": "code-branch", "route": "/branches", "category": "HR Management", "mobile_key": "branches"},
+    {"key": "attendance", "rbac": "attendance", "label": "Attendance", "actions": DEFAULT_ACTIONS, "icon": "clock", "route": "/attendance", "category": "HR Management", "mobile_key": "attendance"},
+    {"key": "unassigned_staff", "rbac": "unassigned_staff", "label": "Unassigned Staff", "actions": ["view", "update"], "icon": "user-plus", "route": "/director/unassigned-staff", "category": "HR Management", "mobile_key": "unassigned-staff", "default_roles": MGMT},
+    {"key": "sop", "rbac": "sop", "label": "SOP", "actions": DEFAULT_ACTIONS, "icon": "clipboard-list", "route": "/(tabs)/sops", "category": "Support", "mobile_key": "sop"},
+    {"key": "tickets", "rbac": "helpdesk", "label": "Helpdesk", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "headset", "route": "/tickets", "category": "Support", "mobile_key": "tickets"},
+    {"key": "incentives", "rbac": "incentives", "label": "My Incentives", "actions": DEFAULT_ACTIONS, "icon": "coins", "route": "/(tabs)/incentives", "category": "Incentives", "mobile_key": "incentives"},
+    {"key": "scheme_payouts", "rbac": "scheme_payouts", "label": "Scheme Payouts", "actions": ["view", "update", "approve", "export"], "icon": "money-bill-wave", "route": "/scheme/payouts", "category": "Incentives", "mobile_key": "scheme-payouts", "default_roles": MGMT + ["manager"]},
+    {"key": "tasks", "rbac": "task_management", "label": "Task Management", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "tasks", "route": "/tasks", "category": "Operations", "mobile_key": "task-management"},
+    {"key": "crm", "rbac": "crm", "label": "CRM", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "address-book", "route": "/crm", "category": "Operations", "mobile_key": "crm"},
+    {"key": "scheme_customers", "rbac": "scheme_customers", "label": "Scheme Customers", "actions": ["view", "export", "view_all"], "icon": "people-group", "route": "/scheme/customers", "category": "Operations", "mobile_key": "scheme-customers", "default_roles": ["all"]},
+    {"key": "walk_ins", "rbac": "walk_ins", "label": "Walk-Ins", "actions": DEFAULT_ACTIONS, "icon": "walking", "route": "/walk-ins", "category": "Operations", "mobile_key": "walk-ins"},
+    {"key": "stock_turn", "rbac": "stock_turn", "label": "Stock Turn", "actions": ["view", "add", "export", "view_all", "set_targets"], "icon": "boxes-stacked", "route": "/director/stock-turn", "category": "Operations", "mobile_key": "stock-turn"},
+    {"key": "travel", "rbac": "travel", "label": "Travel Requests", "actions": ["view"], "icon": "plane", "route": "/travel", "category": "Operations", "mobile_key": "travel"},
     # pt.385 — scheme follow-up desk: only due / overdue / stopped customers to call or WhatsApp (no incentive, no closed / paid lists)
-    {"key": "scheme_followup", "rbac": "scheme_followup", "label": "Scheme Follow-up (calls & WhatsApp — due / overdue customers only)", "actions": ["view", "edit", "view_all"], "icon": "phone", "route": "/scheme/followup", "category": "Operations"},
-    {"key": "workflows", "rbac": "workflows", "label": "Workflow Builder", "actions": DEFAULT_ACTIONS, "icon": "project-diagram", "route": "(coming soon)", "category": "Operations"},
-    {"key": "incidents", "rbac": "incidents", "label": "Incident Reports", "actions": DEFAULT_ACTIONS, "icon": "exclamation-triangle", "route": "(coming soon)", "category": "Operations"},
+    {"key": "scheme_followup", "rbac": "scheme_followup", "label": "Scheme Follow-up", "actions": ["view", "edit", "view_all"], "icon": "phone", "route": "/scheme/followup", "category": "Operations", "mobile_key": "scheme-followup", "default_roles": MGMT + ["manager"]},
+    {"key": "procurement", "rbac": "procurement", "label": "Procurement", "actions": DEFAULT_ACTIONS, "icon": "cart-shopping", "route": "/procurement", "category": "Operations", "mobile_key": "procurement", "default_roles": MGMT + ["manager", "hod"]},
+    {"key": "assets", "rbac": "assets", "label": "IT Assets", "actions": DEFAULT_ACTIONS, "icon": "laptop", "route": "/it-assets", "category": "Operations", "mobile_key": "assets", "default_roles": MGMT + ["hod"]},
+    {"key": "workflows", "rbac": "workflows", "label": "Workflow Builder", "actions": DEFAULT_ACTIONS, "icon": "project-diagram", "route": "(coming soon)", "category": "Operations", "mobile_key": "workflow-hub"},
+    {"key": "incidents", "rbac": "incidents", "label": "Incident Reports", "actions": DEFAULT_ACTIONS, "icon": "exclamation-triangle", "route": "(coming soon)", "category": "Operations", "mobile_key": "incidents"},
     {"key": "user_management", "rbac": "user_management", "label": "User Management", "actions": DEFAULT_ACTIONS, "icon": "user-cog", "route": "portal: Users", "category": "Administration"},
     {"key": "roles_permissions", "rbac": "roles_permissions", "label": "Roles & Permissions", "actions": DEFAULT_ACTIONS, "icon": "shield-alt", "route": "portal: Permission Center", "category": "Administration"},
+    {"key": "security_log", "rbac": "security_log", "label": "Security Log", "actions": ["view", "export"], "icon": "shield-halved", "route": "/security-log", "category": "Administration", "mobile_key": "security-log", "default_roles": MGMT},
+    {"key": "whatsapp_delivery", "rbac": "whatsapp_delivery", "label": "WhatsApp Delivery", "actions": ["view"], "icon": "whatsapp", "route": "/whatsapp-delivery", "category": "Administration", "mobile_key": "whatsapp-delivery", "default_roles": ["superadmin"]},
 ]
 
 # Infra / utility / auth routes that are NOT user-assignable modules.
@@ -68,6 +84,7 @@ INFRA_IGNORE = {
     "_layout", "index", "login", "+not-found", "+html", "profile",
     "notifications", "change-password", "edit-profile", "faq", "fill-form",
     "review-form", "trusted-devices", "ai-search", "employee-feedback", "team",
+    "sign",  # pt.346 one-tap PO e-sign landing page (token link), not a module
 }
 
 CATEGORY_ORDER = [
@@ -124,6 +141,8 @@ def _base_known_tokens() -> set:
     for m in BASE_MODULES:
         tokens.add(m["key"].lower())
         tokens.add(m["rbac"].lower())
+        if m.get("mobile_key"):
+            tokens.add(str(m["mobile_key"]).lower().replace("-", "_"))
         rb = _route_basename(m.get("route", ""))
         if rb:
             tokens.add(rb)
@@ -183,6 +202,78 @@ def scan_frontend_modules() -> List[Dict]:
     return list(discovered.values())
 
 
+MOBILE_HOME_FILE = os.environ.get("MOBILE_HOME_FILE", os.path.join(FRONTEND_APP_DIR, "(tabs)", "index.tsx"))
+_TILE_RE = re.compile(r"key:\s*'([a-z0-9-]+)'.*?title:\s*'([^']*)'.*?route:\s*(?:'([^']*)'|null).*?roles:\s*\[([^\]]*)\]", re.S)
+
+
+# Sales-dashboard sub-tiles are sub-features of `sales_dashboard` (Permission Center sub-rows), not modules of their own.
+SUB_FEATURE_KEYS = {"sales_turnover", "branch_performance", "branch_compare", "top_salespeople", "sales_targets", "performance_review", "incentive_audit",
+                    "sales-turnover", "branch-performance", "branch-compare", "top-salespeople", "sales-targets", "performance-review", "incentive-audit"}
+
+
+def scan_mobile_tiles(known_keys: set) -> List[Dict]:
+    """pt.398 — auto-register every Home tile (PLATFORM_MODULES in app/(tabs)/index.tsx) the curated base does not know,
+    carrying its title, route and role list (→ code-default "view"). Silent no-op where the frontend isn't present."""
+    if not os.path.isfile(MOBILE_HOME_FILE):
+        return []
+    try:
+        with open(MOBILE_HOME_FILE, "r", encoding="utf-8") as f:
+            src = f.read()
+    except OSError:
+        return []
+    start = src.find("const PLATFORM_MODULES")
+    end = src.find("];", start)
+    if start < 0 or end < 0:
+        return []
+    out: List[Dict] = []
+    for key, title, route, roles in _TILE_RE.findall(src[start:end]):
+        rbac = key.replace("-", "_")
+        if key in known_keys or rbac in known_keys or key in SUB_FEATURE_KEYS:
+            continue
+        role_list = [r.strip().strip("'\"") for r in roles.split(",") if r.strip()]
+        title = (re.split(r"\s+[—(]", title)[0].strip() or title)
+        out.append({"key": rbac, "rbac": rbac, "label": title, "actions": ["view", "export"], "icon": "cube", "route": route or "",
+                    "category": infer_category(rbac, title, route or "", vocab="rbac"), "mobile_key": key, "default_roles": role_list, "discovered": True})
+    return out
+
+
+def registry_role_defaults(modules: List[Dict]) -> Dict[str, Dict[str, List[str]]]:
+    """{role: {rbac_key: [actions]}} derived from each module's `default_roles` — the code-default layer for modules that
+    DEFAULT_RBAC_PERMISSIONS never listed. "view" (+ "export" when the module offers it); superadmin gets every action."""
+    from helpers.permissions import SYSTEM_ROLES
+    out: Dict[str, Dict[str, List[str]]] = {r: {} for r in SYSTEM_ROLES}
+    for m in modules:
+        roles = m.get("default_roles") or []
+        acts = ["view"] + (["export"] if "export" in (m.get("actions") or []) else [])
+        for r in SYSTEM_ROLES:
+            if r == "superadmin":
+                out[r][m["rbac"]] = list(m.get("actions") or ["view"])
+            elif "all" in roles or r in roles:
+                out[r][m["rbac"]] = list(acts)
+    return out
+
+
+async def role_defaults_with_registry(role: str) -> Dict[str, List[str]]:
+    """DEFAULT_RBAC_PERMISSIONS[role] + registry-derived defaults for keys the hard-coded table does not know."""
+    from helpers.permissions import DEFAULT_RBAC_PERMISSIONS
+    role = (role or "employee").strip().lower()
+    base = {k: list(v) for k, v in DEFAULT_RBAC_PERMISSIONS.get(role, {}).items()}
+    derived = registry_role_defaults(await get_module_registry()).get(role, {})
+    for k, v in derived.items():
+        base.setdefault(k, v)
+    return base
+
+
+def all_module_keys(modules: List[Dict]) -> List[str]:
+    """Every key the mobile Home / tabs may look up: registry key, rbac key and mobile tile key."""
+    keys: List[str] = []
+    for m in modules:
+        for k in (m.get("key"), m.get("rbac"), m.get("mobile_key")):
+            if k and k not in keys:
+                keys.append(k)
+    return keys
+
+
 async def _load_persisted() -> List[Dict]:
     try:
         rows = await db[_COLLECTION].find({}, {"_id": 0}).to_list(500)
@@ -232,6 +323,8 @@ async def get_module_registry(force_scan: bool = False) -> List[Dict]:
     # fresh scan (dev/preview) → persist new finds so prod picks them up
     if force_scan or os.path.isdir(FRONTEND_APP_DIR):
         fresh = [m for m in scan_frontend_modules() if m["key"].lower() not in seen]
+        known_tiles = seen | {str(m.get("mobile_key") or "").lower() for m in result}
+        fresh += [m for m in scan_mobile_tiles(known_tiles) if m["key"].lower() not in seen]
         if fresh:
             await _persist(fresh)
             for m in fresh:

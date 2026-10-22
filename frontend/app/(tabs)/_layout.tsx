@@ -221,10 +221,10 @@ export default function TabsLayout() {
     if (!config.tabs.includes(tabName)) return false;
     // index, profile are always shown if in role config
     if (['index', 'profile'].includes(tabName)) return true;
-    // If permissions haven't loaded yet, fall back to role config
-    if (Object.keys(modulePerms).length === 0) return true;
+    // pt.398 — until the server's module answer is in, show only Home / Profile (no role-based guessing)
+    if (Object.keys(modulePerms).length === 0) return false;
     const permKey = TAB_PERMISSION_MAP[tabName];
-    if (permKey && modulePerms.hasOwnProperty(permKey)) return modulePerms[permKey];
+    if (permKey && modulePerms.hasOwnProperty(permKey)) return !!modulePerms[permKey];
     return true;
   };
   

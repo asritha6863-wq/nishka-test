@@ -778,8 +778,9 @@ async def verify_permission(employee_id: str, module: str, action: str) -> bool:
             return action in module_perms
     if user.get("is_admin"):
         return True
-    # Merge: start with defaults, overlay saved so missing modules keep defaults
-    merged = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
+    # Merge: start with defaults (+ pt.398 registry-derived defaults), overlay saved so missing modules keep defaults
+    from helpers.module_registry import role_defaults_with_registry
+    merged = await role_defaults_with_registry(role)
     saved = await db.rbac_permissions.find_one({"role": role}, {"_id": 0})
     if saved and "permissions" in saved:
         merged.update(saved["permissions"])

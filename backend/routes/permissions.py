@@ -160,9 +160,10 @@ async def get_user_rbac(employee_id: str):
             "override_permissions": {},
         }
 
-    # Get role defaults: START with hardcoded defaults, then overlay admin-configured
+    # Get role defaults: START with hardcoded defaults (+ pt.398 registry-derived defaults), then overlay admin-configured
     # This ensures modules not explicitly saved still have their default permissions
-    role_defaults = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
+    from helpers.module_registry import role_defaults_with_registry
+    role_defaults = await role_defaults_with_registry(role)
     
     saved_role_perms = await db.rbac_permissions.find_one({"role": role}, {"_id": 0})
     if saved_role_perms and saved_role_perms.get("permissions"):
@@ -180,7 +181,7 @@ async def get_user_rbac(employee_id: str):
     
     # Merge: user override takes priority over role defaults
     effective = {}
-    all_modules = set(list(role_defaults.keys()) + list(DEFAULT_RBAC_PERMISSIONS.get("superadmin", {}).keys()))
+    all_modules = set(list(role_defaults.keys()) + list((await role_defaults_with_registry("superadmin")).keys()))
     for mod in all_modules:
         if override and "permissions" in override and mod in override["permissions"]:
             effective[mod] = override["permissions"][mod]
@@ -219,8 +220,9 @@ async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_b
     if role == "superadmin":
         raise HTTPException(status_code=403, detail="SuperAdmin permissions cannot be overridden")
 
-    # Build role defaults (DEFAULT_RBAC + saved role perms) to compare against
-    role_defaults = dict(DEFAULT_RBAC_PERMISSIONS.get(role, {}))
+    # Build role defaults (DEFAULT_RBAC + pt.398 registry defaults + saved role perms) to compare against
+    from helpers.module_registry import role_defaults_with_registry
+    role_defaults = await role_defaults_with_registry(role)
     saved_role_perms = await db.rbac_permissions.find_one({"role": role}, {"_id": 0})
     if saved_role_perms and saved_role_perms.get("permissions"):
         for mod, perms in saved_role_perms["permissions"].items():
@@ -477,12 +479,17 @@ async def get_my_modules(employee_id: str):
     # and lose access to incidents/quarterly/reports/workflows.
     role_key = (role or "employee").strip().lower()
     
-    # SuperAdmin (or hard-locked owner allowlist) always has full access
+    from helpers.module_registry import all_module_keys, get_module_registry, role_defaults_with_registry
+    registry = await get_module_registry()
+    # SuperAdmin (or hard-locked owner allowlist) always has full access — every registered module / tile key
     if is_full_access(employee_id, role_key):
+        sa_modules = dict(DEFAULT_MODULE_PERMISSIONS["superadmin"])
+        for k in all_module_keys(registry):
+            sa_modules[k] = True
         return {
             "employee_id": employee_id,
             "role": role,
-            "modules": DEFAULT_MODULE_PERMISSIONS["superadmin"],
+            "modules": sa_modules,
             "privacy": _privacy_flags(user),
         }
     
@@ -528,12 +535,12 @@ async def get_my_modules(employee_id: str):
         "scheme_followup":    "scheme_followup",
     }
     
-    # Layer 1: Role RBAC defaults from code
+    # Layer 1: Role RBAC defaults from code (+ pt.398 registry-derived defaults for every registered tile)
     # v213.118 — use the normalized lowercase role_key. User records sometimes
     # store the role uppercase ("EMPLOYEE"/"MANAGER"/"DIRECTOR"). Looking up
     # DEFAULT_RBAC_PERMISSIONS with the raw role then returns {} and the user
     # loses EVERY module (walk_ins included). Keyed dicts are all lowercase.
-    effective_rbac = dict(DEFAULT_RBAC_PERMISSIONS.get(role_key, {}))
+    effective_rbac = await role_defaults_with_registry(role_key)
     
     # Layer 2: Saved role RBAC from DB (admin-configured role permissions override code defaults)
     saved_role_rbac = await db.rbac_permissions.find_one({"role": {"$in": [role, role_key]}})
@@ -582,9 +589,21 @@ async def get_my_modules(employee_id: str):
     for rbac_key, mod_key in rbac_to_mod.items():
         modules[mod_key] = _granted(rbac_key)
 
+    # pt.398 — REGISTRY-DRIVEN: every registered module (curated + auto-discovered Home tiles) is gated by its RBAC key,
+    # emitted under its registry key AND its mobile tile key, so the Permission Center matrix / per-user Override and the
+    # Home grid can never disagree. A per-user override on a key is final (`_user_explicit`); otherwise the module's own
+    # built-in rule (data-driven procurement / IT-asset caps / WhatsApp allow-list / Compare-Branches allow-list) decides.
+    _user_explicit = set((user_rbac or {}).get("permissions", {}).keys())
+    for _m in registry:
+        _g = _granted(_m["rbac"])
+        modules[_m["key"]] = _g
+        if _m.get("mobile_key"):
+            modules[_m["mobile_key"]] = _g
+
     # pt.385 — store / HO management always have the scheme follow-up desk (scoped to their stores); others need the per-user grant
-    if role_key in {"hr", "coo", "chairman", "md", "director", "zonal_director", "cluster_director", "manager", "admin", "ceo"} or user.get("is_admin"):
+    if "scheme_followup" not in _user_explicit and (role_key in {"hr", "coo", "chairman", "md", "director", "zonal_director", "cluster_director", "manager", "admin", "ceo"} or user.get("is_admin")):
         modules["scheme_followup"] = True
+        modules["scheme-followup"] = True
 
     # v213.141 — Child→parent rollup. A granted sub-tile is useless if its
     # parent module card/tab is hidden, because the user can never reach it.
@@ -604,7 +623,9 @@ async def get_my_modules(employee_id: str):
         "tasks": ["task_management", "task_my_tasks", "task_assign", "task_all"],
         "appraisals": ["appraisals", "appraisals_self", "appraisals_manager",
                        "appraisals_director"],
-        "branches": ["branches", "branch_view", "branch_assign"],
+        # pt.398 — `branch_view` / `branch_assign` are hidden API keys (not Permission Center rows); rolling them up leaked the
+        # Branches tile to users whose override revoked `branches`.
+        "branches": ["branches"],
         "forms": ["forms", "form_assignments", "responses"],
     }
     for _parent, _children in _PARENT_ROLLUP.items():
@@ -615,23 +636,29 @@ async def get_my_modules(employee_id: str):
     if walkin_disabled_for_user(user):
         modules["walk_ins"] = False
 
-    # pt.288 — Compare Branches is an allow-list (007, Tharique 107, Chairman, SuperAdmin).
-    if not can_compare_branches(user):
+    # pt.288 — Compare Branches is an allow-list (007, Tharique 107, Chairman, SuperAdmin) unless explicitly overridden per user.
+    if "branch_compare" not in _user_explicit and not can_compare_branches(user):
         modules["branch-compare"] = False
         modules["branch_compare"] = False
 
     # pt.306 — Procurement tile is data-driven: management, procurement/finance/budget/operations teams, Category & Store Heads.
-    try:
-        from routes.procurement import has_module_access as _proc_access
-        modules["procurement"] = await _proc_access(user)
-    except Exception:  # noqa: BLE001
-        modules["procurement"] = False
+    if "procurement" not in _user_explicit:
+        try:
+            from routes.procurement import has_module_access as _proc_access
+            modules["procurement"] = await _proc_access(user)
+        except Exception:  # noqa: BLE001
+            modules["procurement"] = False
     # pt.308 — Assets tile: IT team, admins, management (every employee still sees "My Assets" on Home).
-    try:
-        from routes.assets import _caps as _asset_caps
-        modules["assets"] = bool(_asset_caps(user)["view_all"])
-    except Exception:  # noqa: BLE001
-        modules["assets"] = False
+    if "assets" not in _user_explicit:
+        try:
+            from routes.assets import _caps as _asset_caps
+            modules["assets"] = bool(_asset_caps(user)["view_all"])
+        except Exception:  # noqa: BLE001
+            modules["assets"] = False
+    # pt.317 — WhatsApp delivery board: IT department + 007 / 107 + SuperAdmin (was a frontend-only special case before pt.398)
+    if "whatsapp_delivery" not in _user_explicit:
+        modules["whatsapp_delivery"] = modules["whatsapp-delivery"] = bool(
+            role_key == "superadmin" or employee_id in ("007", "107") or str(user.get("department") or "").upper().startswith("IT"))
 
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") is False:

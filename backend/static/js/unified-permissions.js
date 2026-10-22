@@ -687,6 +687,19 @@ async function _upcLoadEmpPerms(eid) {
     html += '<button data-testid="reset-emp-perms" onclick="_upcResetEmpPerms(\''+eid+'\')" style="padding:6px 14px;border:1px solid #EF4444;border-radius:6px;background:#FEF2F2;color:#EF4444;font-size:11px;font-weight:600;cursor:pointer">Reset to Defaults</button>';
     html += '</div>';
 
+    // pt.398 — modules registered AFTER this employee's override was saved are not in the override yet, so they still
+    // follow the role default. Flag them so the admin knows a Save is needed to lock them down.
+    const ovr = data.override_permissions || {};
+    const viaRole = data.has_override
+      ? allModules.filter(m => !Object.prototype.hasOwnProperty.call(ovr, m) && (data.effective_permissions[m] || []).length)
+      : [];
+    if (viaRole.length) {
+      html += '<div data-testid="emp-perm-via-role-note" style="margin-bottom:10px;padding:9px 12px;border-radius:8px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;font-size:11.5px;line-height:1.5">';
+      html += '<i class="fas fa-exclamation-triangle" style="margin-right:6px"></i><b>'+viaRole.length+' module(s) still follow the <u>role default</u></b> for this employee (not in the saved override yet): ';
+      html += viaRole.map(m => '<span style="display:inline-block;margin:2px 3px;padding:1px 7px;border-radius:10px;background:#FEF3C7;border:1px solid #FCD34D;font-weight:600">'+(moduleLabels[m]||m)+'</span>').join('');
+      html += '<div style="margin-top:4px">Untick what they should not have and press <b>Save Permissions</b> — the override then covers every module.</div></div>';
+    }
+
     // Permission table - all 8 actions as columns for all modules (matching Role Permissions modules)
     html += '<div style="overflow-x:auto"><table data-testid="emp-perm-table" style="width:100%;font-size:12px;border-collapse:separate;border-spacing:0">';
     html += '<thead><tr><th style="text-align:left;padding:8px 10px;background:#F9FAFB;border-bottom:2px solid #E5E7EB;min-width:200px">Module</th>';
@@ -702,7 +715,10 @@ async function _upcLoadEmpPerms(eid) {
       const hoNote = (mod === 'walk_ins' && data.walk_ins_ho_disabled)
         ? '<div data-testid="emp-perm-walkins-ho-note" style="font-size:10.5px;color:#9A3412;font-weight:500;margin-top:3px"><i class="fas fa-ban" style="margin-right:4px"></i>Head Office staff: Walk-In Tracker is switched off (only SuperAdmin keeps it) — ticks here have no effect.</div>'
         : '';
-      html += '<tr style="background:'+bg+'"><td style="font-weight:600;color:#C04365;padding:8px 10px;border-bottom:1px solid #F0F0F0">'+(moduleLabels[mod]||mod)+hoNote+'</td>';
+      const viaRoleTag = (data.has_override && !Object.prototype.hasOwnProperty.call(ovr, mod) && effective.length)
+        ? ' <span data-testid="emp-perm-via-role-'+mod+'" title="Not in this employee\'s override yet — inherited from the role default" style="font-size:9px;padding:1px 6px;border-radius:8px;background:#FEF3C7;color:#92400E;font-weight:700;vertical-align:middle">VIA ROLE</span>'
+        : '';
+      html += '<tr style="background:'+bg+'"><td style="font-weight:600;color:#C04365;padding:8px 10px;border-bottom:1px solid #F0F0F0">'+(moduleLabels[mod]||mod)+viaRoleTag+hoNote+'</td>';
       allActions.forEach(act => {
         const checked = effective.includes(act);
         html += '<td style="text-align:center;padding:6px;border-bottom:1px solid #F0F0F0"><input type="checkbox" data-testid="emp-perm-'+mod+'-'+act+'" id="emp-p-'+mod+'-'+act+'" '+(checked?'checked':'')+' onchange="_upcToggleEmpPerm(\''+mod+'\',\''+act+'\',this.checked)" style="width:16px;height:16px;cursor:pointer;accent-color:#C04365"></td>';
