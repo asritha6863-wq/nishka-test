@@ -141,13 +141,12 @@ async def store_digest_counts(stores: list) -> dict:
         g = [x async for x in db[COL].aggregate([{"$match": {**base, **extra}}, {"$group": {"_id": None, "n": {"$sum": 1}, "amount": {"$sum": {"$ifNull": [f"${amount_field}", 0]}}}}])]
         return {"n": g[0]["n"], "amount": round(float(g[0]["amount"] or 0), 2)} if g else {"n": 0, "amount": 0.0}
 
-    return {"today": today, "stores": stores,
-            "due_today": await agg(_fu_filter("due_today", today), "first_installment_amount"),
-            "due_7d": await agg(_fu_filter("due_7d", today), "first_installment_amount"),
-            "overdue": await agg({"crm.state": "overdue"}, "crm.amount_due"),
-            "lapsed": await agg({"crm.state": "lapsed"}, "crm.amount_due"),
-            "missed": await agg(_fu_filter("missed", today), "crm.amount_due"),
-            "paid_recent": (await agg(_fu_filter("paid_recent", today), "first_installment_amount"))["n"]}
+    import asyncio
+    due_today, due_7d, overdue, lapsed, missed, paid_recent = await asyncio.gather(
+        agg(_fu_filter("due_today", today), "first_installment_amount"), agg(_fu_filter("due_7d", today), "first_installment_amount"),
+        agg({"crm.state": "overdue"}, "crm.amount_due"), agg({"crm.state": "lapsed"}, "crm.amount_due"),
+        agg(_fu_filter("missed", today), "crm.amount_due"), agg(_fu_filter("paid_recent", today), "first_installment_amount"))
+    return {"today": today, "stores": stores, "due_today": due_today, "due_7d": due_7d, "overdue": overdue, "lapsed": lapsed, "missed": missed, "paid_recent": paid_recent["n"]}
 
 
 def build_digest_message(head: dict, c: dict) -> Optional[str]:
@@ -167,22 +166,24 @@ def build_digest_message(head: dict, c: dict) -> Optional[str]:
     return "\n".join(lines)
 
 
-async def run_store_head_digest(dry_run: bool = False, force: bool = False, requested_by: str = "cron", only: Optional[str] = None) -> dict:
+async def run_store_head_digest(dry_run: bool = False, force: bool = False, requested_by: str = "cron", only: Optional[str] = None, persist: bool = True) -> dict:
+    import asyncio
     today = datetime.now(UAE).date().isoformat()
     res = {"at": _now().isoformat(), "date": today, "dry_run": dry_run, "recipients": [], "sent": 0, "skipped": []}
     heads = [h for h in await _store_heads() if not only or h["employee_id"] == only]
     if not heads:
         res["skipped"].append("no store heads configured")
-    for h in heads:
-        counts = await store_digest_counts(h["stores"])
+    sent_today = {r["employee_id"] async for r in db[DIGEST_LOG].find({"date": today, "dry_run": False}, {"_id": 0, "employee_id": 1})}
+    all_counts = await asyncio.gather(*[store_digest_counts(h["stores"]) for h in heads])  # heads in parallel — the HO panel waits on this
+    for h, counts in zip(heads, all_counts):
         msg = build_digest_message(h, counts)
         entry = {**h, "counts": {k: v for k, v in counts.items() if k not in ("stores",)}, "message": msg, "whatsapp": None}
         if not msg:
             entry["whatsapp"] = "nothing due or overdue — skipped"
-        elif not dry_run and not force and await db[DIGEST_LOG].find_one({"date": today, "employee_id": h["employee_id"], "dry_run": False}, {"_id": 1}):
+        elif not dry_run and not force and h["employee_id"] in sent_today:
             entry["whatsapp"] = "already sent today"
         elif dry_run:
-            entry["whatsapp"] = "dry run"
+            entry["whatsapp"] = "dry run" + (" (already sent today)" if h["employee_id"] in sent_today else "")
         else:
             if h["mobile"]:
                 try:
@@ -199,8 +200,9 @@ async def run_store_head_digest(dry_run: bool = False, force: bool = False, requ
                                              "whatsapp": entry["whatsapp"], "counts": entry["counts"], "requested_by": requested_by})
             res["sent"] += 1
         res["recipients"].append(entry)
-    await db.settings.update_one({"setting_type": "store_head_digest_" + ("last_preview" if dry_run else "last_run")},
-                                 {"$set": {"setting_type": "store_head_digest_" + ("last_preview" if dry_run else "last_run"), "run": res}}, upsert=True)
+    if persist:
+        await db.settings.update_one({"setting_type": "store_head_digest_" + ("last_preview" if dry_run else "last_run")},
+                                     {"$set": {"setting_type": "store_head_digest_" + ("last_preview" if dry_run else "last_run"), "run": res}}, upsert=True)
     return res
 
 
@@ -211,7 +213,7 @@ async def store_head_digest_status(request: Request):
         raise HTTPException(status_code=403, detail="Head office only")
     today = datetime.now(UAE).date().isoformat()
     last = (await db.settings.find_one({"setting_type": "store_head_digest_last_run"}, {"_id": 0}) or {}).get("run")
-    preview = await run_store_head_digest(dry_run=True, requested_by=str(me.get("employee_id") or ""))
+    preview = await run_store_head_digest(dry_run=True, requested_by=str(me.get("employee_id") or ""), persist=False)  # read-only status: no side effects
     return {"schedule": "10:30 UAE daily", "today": today, "preview": preview, "last_run": last,
             "sent_today": [r["employee_id"] async for r in db[DIGEST_LOG].find({"date": today, "dry_run": False}, {"_id": 0, "employee_id": 1})]}
 
@@ -306,8 +308,8 @@ async def run_uploader_reminder(dry_run: bool = False, force: bool = False, requ
                                             "crm_uploader_reminder", reference_type="crm_import", reference_id=today)
             await db[UPLOADER_LOG].insert_one({**res, "requested_by": requested_by})
             res.pop("_id", None)
-    await db.settings.update_one({"setting_type": "crm_uploader_reminder_" + ("last_preview" if dry_run else "last_run")},
-                                 {"$set": {"setting_type": "crm_uploader_reminder_" + ("last_preview" if dry_run else "last_run"), "run": res}}, upsert=True)
+    key = "crm_uploader_reminder_" + ("last_preview" if dry_run else ("last_run" if not res["skipped"] else "last_check"))  # a skipped run never hides the last real nudge
+    await db.settings.update_one({"setting_type": key}, {"$set": {"setting_type": key, "run": res}}, upsert=True)
     return res
 
 
@@ -320,6 +322,7 @@ async def uploader_reminder_status(request: Request):
     last = (await db.settings.find_one({"setting_type": "crm_uploader_reminder_last_run"}, {"_id": 0}) or {}).get("run")
     return {"schedule": "10:00 UAE daily check · at most one nudge per 7 days", "status": st, "would_send": build_uploader_message(st),
             "recipients": await uploader_reminder_recipients(), "last_run": last,
+            "last_check": (await db.settings.find_one({"setting_type": "crm_uploader_reminder_last_check"}, {"_id": 0}) or {}).get("run"),
             "nudged_recently": bool(await db[UPLOADER_LOG].find_one({"dry_run": False, "at": {"$gte": (_now() - timedelta(days=CRM_FILE_STALE_DAYS)).isoformat()}}, {"_id": 1}))}
 
 

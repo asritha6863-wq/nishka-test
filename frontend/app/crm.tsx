@@ -1194,8 +1194,8 @@ export default function CRMPage() {
             <Text style={styles.headerTitle}>CRM</Text>
             <Text style={styles.headerSub}>Customer Relationship Management</Text>
           </View>
-          {/* Import buttons — full-access CRM only (directors / CRM heads) */}
-          {crmAccess === 'full' && (
+          {/* Import buttons — full-access CRM only (directors / CRM heads); never for view-only store heads (pt.396) */}
+          {crmAccess === 'full' && !storeHead && (
             <TouchableOpacity style={styles.importBtn} onPress={openContactsImport} testID="import-contacts-btn">
               <Ionicons name="cloud-upload-outline" size={16} color={Colors.primary} />
               <Text style={styles.importBtnText}>Import</Text>

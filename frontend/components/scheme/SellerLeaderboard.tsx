@@ -59,7 +59,7 @@ export function SellerLeaderboard({ branch, onPickSeller }: { branch?: string; o
                 <Text style={s.moreText}>{showAll ? 'Show top 5' : `Show all ${rows.length} sellers`}</Text>
               </TouchableOpacity>
             )}
-            {!!me && !myRow && <Text style={s.hint}>You have no scheme customers in this report yet.</Text>}
+            {!!me && !myRow && data?.mode !== 'management' && data?.mode !== 'store_head' && <Text style={s.hint}>You have no scheme customers in this report yet.</Text>}
           </View>
         )
       )}
