@@ -52,6 +52,12 @@ const UPC_SUB_MODULE_MAP = {
   ],
 };
 
+// pt.404/406 — the Sales tab IS the Sales & Turnover tile: its PDF / Excel downloads unlock with Export on either row.
+const UPC_SALES_EXPORT_HINT = '<i class="fas fa-file-download" style="margin-right:5px;color:#C04365"></i>Download PDF / Excel on the Sales tab unlocks with <b>Export</b> ticked on <b>Sales Dashboard</b> <i>or</i> on <b>Sales &amp; Turnover</b> (either row is enough).';
+function _upcSalesExportHintRow(colspan, testid) {
+  return '<tr data-testid="'+testid+'"><td colspan="'+colspan+'" style="padding:4px 12px 7px 46px;border-bottom:1px solid #F8F0F2;background:#FFF7F9;color:#7F1D1D;font-size:10.5px;line-height:1.4">'+UPC_SALES_EXPORT_HINT+'</td></tr>';
+}
+
 let _upcModMap = {};
 let _upcRbacMap = {};
 let _upcExpanded = {};
@@ -294,6 +300,7 @@ function _renderRoleMatrix() {
           html += '</td>';
         });
         html += '</tr>';
+        if (sub.key === 'sales_turnover') html += _upcSalesExportHintRow(1 + UPC_ROLES.length, 'upc-sales-export-hint');
       });
     }
   });
@@ -764,6 +771,7 @@ async function _upcLoadEmpPerms(eid) {
             html += '<td style="text-align:center;padding:4px;border-bottom:1px solid #F8F0F2"><input type="checkbox" data-testid="emp-perm-'+sub.key+'-'+act+'" id="emp-p-'+sub.key+'-'+act+'" '+(checked?'checked':'')+' onchange="_upcToggleEmpPerm(\''+sub.key+'\',\''+act+'\',this.checked)" style="width:14px;height:14px;cursor:pointer;accent-color:#C04365"></td>';
           });
           html += '</tr>';
+          if (sub.key === 'sales_turnover') html += _upcSalesExportHintRow(1 + allActions.length, 'emp-perm-sales-export-hint');
         });
       }
     });

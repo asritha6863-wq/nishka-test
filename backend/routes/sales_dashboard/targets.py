@@ -251,6 +251,10 @@ async def set_employee_targets_bulk(
     from helpers.salesperson_match import resolve_salesperson_codes
     _id_map = await resolve_salesperson_codes(
         db, [str(it.get("employee_name") or "") for it in data])
+    # pt.406 — tell the saver which names differ from the bill spelling (auto-mapped by code) / could not be linked
+    from helpers.target_name_check import check_target_names
+    _name_check = await check_target_names(
+        db, [(str(it.get("employee_name") or "").upper(), None) for it in data if str(it.get("employee_name") or "").strip().upper() not in JUNK_TARGET_NAMES], _id_map)
 
     # v213.235 (2026-06-22) — Auto-stamp the canonical HOME branch
     # (Employee-Management `users.branch_id`) on every saved target. The
@@ -395,6 +399,8 @@ async def set_employee_targets_bulk(
         "audit_entries": len(audit_inserts),
         "skipped_locked": skipped_locked,
         "skipped_count": len(skipped_locked),
+        "warnings": _name_check["warnings"],
+        "name_check": {k: _name_check[k] for k in ("mapped", "pos_mismatch", "unmatched")},
     }
 
 
@@ -756,7 +762,11 @@ async def download_employee_target_template(
     ws = wb.active
     ws.title = "Salesperson Targets"
 
-    headers = ["employee_name", "branch", "year", "month", "target_amount", "gp_target_amount"]
+    # pt.406 — `employee_id` rides along so the upload links each row by code even when the HR spelling differs
+    # from the POS spelling on bills ("VASIL K" vs "VASIL").
+    from helpers.salesperson_match import resolve_salesperson_codes as _rsc
+    _codes = await _rsc(db, list(existing.keys()))
+    headers = ["employee_id", "employee_name", "branch", "year", "month", "target_amount", "gp_target_amount"]
     ws.append(headers)
     # Header style
     hf = Font(bold=True, color="FFFFFF", size=11)
@@ -768,6 +778,7 @@ async def download_employee_target_template(
 
     for emp_key, r in sorted(existing.items()):
         ws.append([
+            str(r.get("employee_id") or (_codes.get(emp_key) or {}).get("code") or ""),
             r.get("employee_name", emp_key),
             r.get("branch", ""),
             int(year),
@@ -778,7 +789,7 @@ async def download_employee_target_template(
 
     # Freeze header, set column widths
     ws.freeze_panes = "A2"
-    widths = {"A": 32, "B": 14, "C": 8, "D": 8, "E": 18, "F": 18}
+    widths = {"A": 12, "B": 32, "C": 14, "D": 8, "E": 8, "F": 18, "G": 18}
     for col, w in widths.items():
         ws.column_dimensions[col].width = w
 
@@ -793,6 +804,7 @@ async def download_employee_target_template(
         [""],
         ["2. Do NOT rename column headers (row 1)."],
         ["3. employee_name + branch + year + month form the unique key — re-uploading overwrites existing rows."],
+        ["   employee_id links the row to the employee even when bills spell the name differently (e.g. 'VASIL K' vs 'VASIL') — leave it as is."],
         ["4. Leaving a row's amount as 0 will store 0 (i.e., 'no target')."],
         ["5. After editing, save as .xlsx and re-upload via 'Upload Salesperson Targets'."],
     ]
@@ -814,7 +826,7 @@ async def download_employee_target_template(
             subtitle += f"  ·  Seeded from {copy_summary['source_month']:02d}-{copy_summary['source_year']}"
         brand_workbook(wb, title="Salesperson Targets Template",
                        subtitle=subtitle,
-                       span_cols=6)
+                       span_cols=7)
     except Exception:
         pass
 
@@ -879,12 +891,35 @@ async def upload_employee_targets_excel(
     from helpers.salesperson_match import resolve_salesperson_codes
     all_rows = list(ws.iter_rows(min_row=header_row_idx + 1, values_only=True))
     _names = []
-    for _r in all_rows:
+    _named_rows: List[tuple] = []
+    for _i, _r in enumerate(all_rows, start=header_row_idx + 1):
         try:
-            _names.append(str(_r[col_idx["employee_name"]] or "").strip().upper())
+            _nm = str(_r[col_idx["employee_name"]] or "").strip().upper()
+            _names.append(_nm)
+            if _nm:
+                _named_rows.append((_nm, _i))
         except Exception:
             pass
     _id_map = await resolve_salesperson_codes(db, _names)
+    # pt.406 — optional `employee_id` column (written by the template) is authoritative: the code links the row even
+    # when HR's spelling differs from the bills, and it rescues names the matcher cannot resolve on its own.
+    _eid_col = col_idx.get("employee_id")
+    if _eid_col is not None:
+        _valid_ids = {u["employee_id"] async for u in db.users.find({"employee_id": {"$ne": None}}, {"_id": 0, "employee_id": 1})}
+        for _r in all_rows:
+            try:
+                _nm = str(_r[col_idx["employee_name"]] or "").strip().upper()
+                _eid = str(_r[_eid_col] or "").strip()
+                if _eid.endswith(".0"):
+                    _eid = _eid[:-2]
+                if _eid.isdigit() and len(_eid) < 3:
+                    _eid = _eid.zfill(3)
+            except Exception:
+                continue
+            if _nm and _eid in _valid_ids:
+                _id_map[_nm] = {**(_id_map.get(_nm) or {}), "code": _eid, "rule": "sheet_employee_id"}
+    from helpers.target_name_check import check_target_names
+    _name_check = await check_target_names(db, _named_rows, _id_map)
 
     for row_idx, row in enumerate(all_rows, start=header_row_idx + 1):
         try:
@@ -966,6 +1001,8 @@ async def upload_employee_targets_excel(
         "updated": updated,
         "audit_entries": len(audit_inserts),
         "errors": errors,
+        "warnings": _name_check["warnings"],
+        "name_check": {k: _name_check[k] for k in ("mapped", "pos_mismatch", "unmatched")},
     }
 
 

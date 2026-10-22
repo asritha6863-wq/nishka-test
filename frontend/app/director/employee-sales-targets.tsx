@@ -367,6 +367,19 @@ export default function EmployeeSalesTargets() {
       );
       const auditCount = res.data?.audit_entries || 0;
       const serverSkipped = res.data?.skipped_count || 0;
+      // pt.406 — name check from the server: bill spelling differs (auto-mapped by code) / not linked to anyone
+      const warns: Array<{ kind: string; name: string; pos_name?: string; code?: string }> = res.data?.warnings || [];
+      const unmatched = warns.filter(w => w.kind === 'unmatched');
+      const mism = warns.filter(w => w.kind === 'pos_mismatch');
+      const nameNote =
+        (mism.length
+          ? `\n\n⚠ ${mism.length} name(s) are spelled differently on bills — linked by employee code automatically: ` +
+            mism.slice(0, 4).map(w => `${w.name} → ${w.pos_name}`).join(', ') + (mism.length > 4 ? ', …' : '')
+          : '') +
+        (unmatched.length
+          ? `\n\n✗ ${unmatched.length} name(s) not found in Employee Management (saved by name only, will not link to bills): ` +
+            unmatched.slice(0, 4).map(w => w.name).join(', ') + (unmatched.length > 4 ? ', …' : '')
+          : '');
       const nGp = editableDirty.filter(d => d.gp !== undefined).length;
       const nSc = editableDirty.filter(d => d.scheme !== undefined).length;
       const what = [nGp ? `${nGp} GP target${nGp > 1 ? 's' : ''}` : '', nSc ? `${nSc} scheme target${nSc > 1 ? 's' : ''}` : ''].filter(Boolean).join(' + ');
@@ -377,7 +390,7 @@ export default function EmployeeSalesTargets() {
           : '') +
         (serverSkipped > 0
           ? `\n${serverSkipped} row(s) blocked by server (outside your branch scope).`
-          : '');
+          : '') + nameNote;
       notify('Saved', successMsg);
       // Clear the just-saved rows so the "edited" badge resets and the saved
       // values flow back from existingGpTargets on reload — gives the user

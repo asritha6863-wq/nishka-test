@@ -1434,6 +1434,25 @@ async function uploadSalespersonTargets() {
       if(data.errors && data.errors.length) msg += ' | Errors: '+data.errors.slice(0,5).join('; ');
       result.className='result show success';
       result.textContent='Success: '+msg;
+      // pt.406 — name check: rows spelled differently on bills (auto-mapped by employee code) / rows linked to nobody
+      const warns = data.warnings || [];
+      const nc = data.name_check || {};
+      if (warns.length) {
+        const _e = (v) => String(v ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+        const unmatched = warns.filter(w => w.kind === 'unmatched');
+        const mism = warns.filter(w => w.kind === 'pos_mismatch');
+        let h = '<div data-testid="sgt-name-warnings" style="margin-top:10px;text-align:left;font-size:12px;line-height:1.5">';
+        h += '<div style="font-weight:700;color:#1E293B;margin-bottom:4px">Name check · '+(nc.mapped||0)+' row(s) linked to an employee code';
+        if (mism.length) h += ' · <span style="color:#B45309">'+mism.length+' spelled differently on bills (auto-mapped)</span>';
+        if (unmatched.length) h += ' · <span style="color:#B91C1C">'+unmatched.length+' not linked to any employee</span>';
+        h += '</div>';
+        unmatched.slice(0, 10).forEach(w => { h += '<div data-testid="sgt-name-warn-unmatched" style="color:#B91C1C">✗ '+_e(w.message)+'</div>'; });
+        mism.slice(0, 10).forEach(w => { h += '<div data-testid="sgt-name-warn-pos" style="color:#92400E">⚠ '+_e(w.message)+'</div>'; });
+        const more = warns.length - Math.min(unmatched.length, 10) - Math.min(mism.length, 10);
+        if (more > 0) h += '<div style="color:#64748B">… '+more+' more</div>';
+        h += '</div>';
+        result.innerHTML = '<div>'+_e('Success: '+msg)+'</div>' + h;
+      }
     } else {
       result.className='result show error';
       result.textContent='Error: '+(data.detail||data.message||'Upload failed');
