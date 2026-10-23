@@ -49,6 +49,16 @@ def can_view_full_profile(actor: Optional[dict], target_id: Optional[str] = None
     return _is_super(actor) or _eid(actor) in FULL_PROFILE_VIEWER_IDS
 
 
+async def can_view_full_profile_async(actor: Optional[dict], target_id: Optional[str] = None) -> bool:
+    """pt.412 — the allow-list OR Permission Center 'Employees (HR & Team) → Edit' (editing needs the full form)."""
+    if can_view_full_profile(actor, target_id):
+        return True
+    if not actor:
+        return False
+    from helpers.permissions import verify_permission
+    return await verify_permission(_eid(actor), "employees", "update")
+
+
 def can_view_security_today(actor: Optional[dict]) -> bool:
     return bool(actor) and (_is_super(actor) or _eid(actor) in SECURITY_TODAY_VIEWER_IDS)
 

@@ -1,6 +1,7 @@
 # Test Credentials
 
 > **pt.408 (23/10/2026) — USE THE QA ADMIN FOR ALL AUTOMATED TESTS:** `employee_id 9001` / password `Qa!79dDfLqiSLYGav` (name "QA-ADMIN (TEST)", role superadmin, is_admin, HO/IT, `is_test_account: true`, NO phone / e-mail → no WhatsApp, no login-alert mail, no OTP; skipped by HR alerts, admin lock-links, `/employees/next-id` and the Module Audit). Also in `/app/backend/.env` as `QA_ADMIN_ID` / `QA_ADMIN_PASSWORD`; tests import `tests/_qa.py` (`login()`). Re-seed / rotate with `python3 scripts/seed_qa_admin.py` after changing the .env value. Never sign in as superadmin or 007 in tests.
+> **pt.412 (23/10/2026):** Amina **187 / 15101998** now has Portal Access `users` (Employee Management) + Permission Center Employees view/update/add → full records, Edit / Reset Pwd / Disable / + Add Employee in the portal. `tests/test_pt412_portal_access_actions.py` creates and REMOVES a temp low-rank user `9002 / QaHr!2026#tmp` (is_test_account) — if a run aborts, delete `users` + `user_rbac_overrides` docs for 9002. Local portal UI smoke (preview routing asleep): `python3 backend/tests/ui_pt412_portal_smoke.py` (Playwright + /usr/bin/chromium against localhost:8001/api/portal).
 
 > **pt.407 (23/10/2026): the owner CHANGED the superadmin password — `superadmin / 25101986` is NO LONGER VALID (any superadmin login below is stale). Do not retry it (lockout after 5 failures). Use 007 only with the owner's go-ahead; a dedicated QA admin account is pending the owner's decision.**
 

@@ -1388,11 +1388,13 @@ async function refreshCurrentUserAccess(notifyOnChange) {
     const changed =
       JSON.stringify(currentUser.portal_access || []) !== JSON.stringify(d.portal_access || []) ||
       JSON.stringify(currentUser.portal_branches || []) !== JSON.stringify(d.portal_branches || []) ||
+      JSON.stringify(currentUser.employees_actions || []) !== JSON.stringify(d.employees_actions || []) ||
       !!currentUser.is_admin !== !!d.is_admin ||
       currentUser.role !== d.role;
     if (!changed) return;
     currentUser.portal_access = d.portal_access;
     currentUser.portal_branches = d.portal_branches;
+    currentUser.employees_actions = d.employees_actions || [];   // pt.412 — Employee Management Edit / Add ticks
     currentUser.is_admin = d.is_admin;
     currentUser.role = d.role;
     localStorage.setItem('portal_user', JSON.stringify(currentUser));
@@ -1404,6 +1406,7 @@ async function refreshCurrentUserAccess(notifyOnChange) {
     }
     document.getElementById('user-role').textContent = (currentUser.role || '').toUpperCase();
     renderSidebar();
+    if (typeof currentPage !== 'undefined' && currentPage === 'users' && !document.querySelector('#portal-access-modal, #emp-modal, .modal-overlay')) navigate(currentPage);   // pt.412 — re-paint Edit / Add buttons
     if (notifyOnChange) showAccessToast();
   } catch (e) { /* offline / transient — keep the cached sidebar */ }
 }

@@ -50,20 +50,20 @@ async def _gate_employee_pii_view(request: Request, target_id: str) -> None:
     actor = current_actor(request)
     if not actor:
         raise HTTPException(status_code=401, detail="Please sign in to continue")
-    if not can_view_full_profile(actor, target_id):
+    if not await can_view_full_profile_async(actor, target_id):
         raise HTTPException(status_code=403, detail="You do not have permission to view this employee's full record")
 
 
-def _directory_view(request: Request, users: list) -> list:
+async def _directory_view(request: Request, users: list) -> list:
     """Strip private fields for callers outside the profile allow-list (own record stays intact)."""
     actor = current_actor(request)
-    if can_view_full_profile(actor):
+    if await can_view_full_profile_async(actor):
         return users
     me = str(actor.get("employee_id") or "")
     return [u if u.get("employee_id") == me else scrub_profile(u) for u in users]
 from helpers.notifications import create_notification
 from helpers.branch_scope import normalize_branch
-from helpers.privacy import can_view_full_profile, scrub_profile
+from helpers.privacy import can_view_full_profile, can_view_full_profile_async, scrub_profile
 
 router = APIRouter(prefix="/api", tags=["Users"])
 
@@ -2989,7 +2989,7 @@ async def get_all_users(request: Request, role: Optional[str] = None, branch_id:
     _now = _time.time()
     _hit = _USERS_CACHE.get(_ck)
     if _hit and (_now - _hit[0]) < _USERS_TTL:
-        return _directory_view(request, _hit[1])
+        return await _directory_view(request, _hit[1])
     query = {}
     if not include_inactive:
         # Resigned / inactive employees are hidden everywhere by default.
@@ -3025,7 +3025,7 @@ async def get_all_users(request: Request, role: Optional[str] = None, branch_id:
         if u.get("is_active") is None:
             u["is_active"] = True
     _USERS_CACHE[_ck] = (_now, users)
-    return _directory_view(request, users)
+    return await _directory_view(request, users)
 
 @router.get("/users/count")
 async def get_users_count():
@@ -3092,7 +3092,7 @@ async def get_user(employee_id: str, request: Request):
     user["name"] = user.get("name") or user.get("first_name") or "Unknown"
     user["role"] = user.get("role") or "employee"
     user["employee_id"] = user.get("employee_id") or employee_id
-    if not can_view_full_profile(current_actor(request), employee_id):
+    if not await can_view_full_profile_async(current_actor(request), employee_id):
         return scrub_profile(user)
     return user
 
@@ -4008,7 +4008,7 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
     # without editing VALID_PORTAL_MODULES.
     from helpers.module_registry import get_portal_module_keys
     _allowed_portal = set(get_portal_module_keys(VALID_PORTAL_MODULES))
-    clean_modules = [m for m in modules if m in _allowed_portal]
+    clean_modules = list(dict.fromkeys(m for m in modules if m in _allowed_portal))
     # Normalise branch names via the canonical alias map ("MUSSAFAH"
     # auto-corrects to "MUSAFFAH" etc.), then validate against the
     # actual sales_invoices `branch` distinct list so a typo never
@@ -4033,6 +4033,23 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
         raise HTTPException(status_code=404, detail="User not found")
     _bump_users_cache()
 
+    # pt.412 — self-serve action grants from the Portal Access card: {"employees": ["update","add"]} is written into the
+    # user's Permission Center override (merge, lock state untouched) so the portal's Edit / Add / Reset / Disable
+    # buttons AND the API gates (employees.update / employees.add) follow the same tick.
+    actions_saved = None
+    actions = body.get("actions")
+    if isinstance(actions, dict):
+        actions_saved = {}
+        for mod, acts in actions.items():
+            if mod not in _PORTAL_ACTION_MODULES or not isinstance(acts, list):
+                continue
+            clean = [a for a in _PORTAL_ACTION_MODULES[mod]["actions"] if a in acts]
+            if "view" not in clean and (clean or _PORTAL_ACTION_MODULES[mod]["portal_key"] in clean_modules):
+                clean.insert(0, "view")
+            actions_saved[mod] = clean
+        if actions_saved:
+            await _write_override_actions(employee_id, actions_saved, performed_by)
+
     from helpers.audit import log_audit
     ip = request.client.host if request and request.client else ""
     target_user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1})
@@ -4046,6 +4063,7 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
             + (f" via bundle={bundle}" if bundle else "")
             + (" | branches: (unchanged)" if not branches_provided
                else (f" | branches: {', '.join(clean_branches)}" if clean_branches else " | branches: ALL"))
+            + (" | actions: " + "; ".join(f"{m}={','.join(a) or 'none'}" for m, a in actions_saved.items()) if actions_saved else "")
         ),
         ip_address=ip,
     )
@@ -4058,7 +4076,38 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
         "portal_access": clean_modules,
         "portal_branches": saved_branches,
         "bundle": bundle,
+        "employees_actions": await _held_actions(employee_id, "employees"),
     }
+
+
+# pt.412 — portal modules whose Portal Access card offers action ticks (label → RBAC action).
+_PORTAL_ACTION_MODULES = {
+    "employees": {"portal_key": "users", "actions": ["view", "update", "add"],
+                  "labels": {"update": "Edit details & branch (also Reset password, Disable / Enable)", "add": "Add new employees"}},
+}
+
+
+async def _held_actions(employee_id: str, module: str) -> list:
+    acts = _PORTAL_ACTION_MODULES.get(module, {}).get("actions", [])
+    return [a for a in acts if await verify_permission(employee_id, module, a)]
+
+
+async def _write_override_actions(employee_id: str, actions: dict, performed_by: str) -> None:
+    """Replace only the actions the Portal Access card manages; anything else ticked in Permission Center survives."""
+    now = datetime.utcnow().isoformat()
+    existing = await db.user_rbac_overrides.find_one({"employee_id": employee_id}, {"_id": 0, "permissions": 1}) or {}
+    sets = {}
+    for m, acts in actions.items():
+        managed = set(_PORTAL_ACTION_MODULES[m]["actions"])
+        keep = [a for a in ((existing.get("permissions") or {}).get(m) or []) if a not in managed]
+        sets[f"permissions.{m}"] = keep + [a for a in acts if a not in keep]
+    sets.update({"employee_id": employee_id, "updated_by": performed_by, "updated_at": now})
+    await db.user_rbac_overrides.update_one({"employee_id": employee_id}, {"$set": sets, "$setOnInsert": {"locked": False}}, upsert=True)
+    try:
+        from helpers.session_auth import invalidate_user_cache as _inv
+        _inv(employee_id)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # Senior roles with an EMPTY portal_access whitelist already see every module
@@ -4222,6 +4271,8 @@ async def get_portal_access(employee_id: str, requester_id: Optional[str] = None
         "portal_branches": u.get("portal_branches") or [],
         "is_admin": bool(u.get("is_admin")),
         "role": u.get("role"),
+        "employees_actions": await _held_actions(employee_id, "employees"),
+        "action_modules": {m: {"portal_key": v["portal_key"], "actions": [a for a in v["actions"] if a != "view"], "labels": v["labels"]} for m, v in _PORTAL_ACTION_MODULES.items()},
     }
 
 

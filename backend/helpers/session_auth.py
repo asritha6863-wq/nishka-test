@@ -460,13 +460,21 @@ async def _collect_identity(request: Request) -> list:
 async def _identity_problem(actor: dict, pairs: list) -> Optional[tuple]:
     """Returns (message, (key, claimed_value)) on a violation, else None."""
     me = str(actor.get("employee_id"))
+    hr_admin = None
     for key, val in pairs:
         if val == me:
             continue
-        if key in STRICT_IDENTITY_PARAMS or actor_rank(actor) < MANAGEMENT_MIN_RANK:
+        if key in STRICT_IDENTITY_PARAMS:
             return f"'{key}' does not match the signed-in user", (key, val)
         if actor_rank(actor) >= 1000:
             continue
+        if hr_admin is None:  # pt.412 — Employees → Edit holders act on any staff record (reset password, add joiner)
+            from helpers.permissions import verify_permission as _vp
+            hr_admin = await _vp(me, "employees", "update")
+        if hr_admin:
+            continue
+        if actor_rank(actor) < MANAGEMENT_MIN_RANK:
+            return f"'{key}' does not match the signed-in user", (key, val)
         subject = await get_user_cached(val)
         if not actor_outranks(actor, subject):
             return f"You are not allowed to act as '{val}'", (key, val)

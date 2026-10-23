@@ -747,13 +747,21 @@ class AdminPasswordReset(BaseModel):
     new_password: str
     requested_by: str
 
+async def _can_reset_passwords(requested_by: str) -> bool:
+    """Admins / senior roles, or anyone holding Employees → Edit (pt.412 Portal Access 'Edit' tick)."""
+    requester = await db.users.find_one({"employee_id": requested_by}, {"_id": 0, "is_admin": 1, "role": 1})
+    if not requester:
+        return False
+    if requester.get("is_admin") or (requester.get("role") or "").strip().lower() in {"superadmin", "coo", "hr", "chairman", "md", "director"}:
+        return True
+    from helpers.permissions import verify_permission
+    return await verify_permission(requested_by, "employees", "update")
+
+
 @router.post("/admin-reset-password")
 async def admin_reset_password(req: AdminPasswordReset, request: Request):
     """Admin endpoint to reset any user's password."""
-    # Verify requester is privileged (admin flag OR a senior role)
-    requester = await db.users.find_one({"employee_id": req.requested_by})
-    _req_role = (requester or {}).get("role", "").strip().lower()
-    if not requester or not (requester.get("is_admin") or _req_role in {"superadmin", "coo", "hr", "chairman", "md", "director"}):
+    if not await _can_reset_passwords(req.requested_by):
         raise HTTPException(status_code=403, detail="Only admins can reset passwords")
     
     user = await db.users.find_one({"employee_id": req.employee_id})
@@ -802,9 +810,7 @@ async def admin_reset_to_default(req: AdminResetToDefault, request: Request):
     e.g. DOB 1986-10-25 -> '25101986'), or the fallback '1' when they have no
     Date of Birth on record. Clears lockout and does NOT force a password
     change — the default stays valid until the user changes it themselves."""
-    requester = await db.users.find_one({"employee_id": req.requested_by})
-    _req_role = (requester or {}).get("role", "").strip().lower()
-    if not requester or not (requester.get("is_admin") or _req_role in {"superadmin", "coo", "hr", "chairman", "md", "director"}):
+    if not await _can_reset_passwords(req.requested_by):
         raise HTTPException(status_code=403, detail="Only admins can reset passwords")
 
     user = await db.users.find_one({"employee_id": req.employee_id})

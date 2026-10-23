@@ -247,6 +247,7 @@ function _expBadgePill(d, label, icon, eid) {
 async function renderUsers(c) {
   c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading employees...</p>';
   try {
+    await _empHydrateActions();   // pt.412 — Edit / Add buttons follow the Permission Center actions
     const [usersRes, branchRes, deptRes, mastersRes, expRes] = await Promise.all([fetch(API+'/users?light=true&_t='+Date.now(), {cache:'no-store'}), fetch(API+'/branches'), fetch(API+'/departments'), fetch(API+'/masters'), fetch(API+'/documents/expiring').catch(()=>null)]);
     if (!usersRes.ok) throw new Error('Failed to load employees (Server returned ' + usersRes.status + ')');
     const usersRaw = await usersRes.json();
@@ -288,7 +289,7 @@ async function renderUsers(c) {
     html += '<div style="display:flex;gap:8px"><input id="user-search" placeholder="Search by name or ID..." style="padding:8px 12px;border:1px solid #F0D4DB;border-radius:6px;width:250px" oninput="filterUsers()">';
     const _full = _empCanViewFull();
     if(currentUser.is_admin && _full) html += '<button class="btn" style="font-size:12px;background:#8B5CF6;color:#fff" onclick="showImportEmployeeModal()">Import Excel</button>';
-    if(_full) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()" data-testid="emp-add-btn">+ Add Employee</button>';  // pt.340 — HR (110) adds joiners too (backend: employees.add permission)
+    if(_empCanAdd()) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()" data-testid="emp-add-btn">+ Add Employee</button>';  // pt.340 — HR (110) adds joiners too (backend: employees.add permission)
     if(window.JoinerKits && (_full || ['hr','superadmin'].includes(String(currentUser.role||'').toLowerCase()) || currentUser.is_admin)) html += '<button class="btn" style="font-size:12px;background:#0F6E9E;color:#fff" onclick="JoinerKits.open()" data-testid="emp-joiner-kits-btn">🧰 New-joiner kits</button>';  // pt.338
     html += '</div></div>';
     html += '<div id="emp-visa-missing-slot"></div>';
@@ -344,18 +345,18 @@ async function renderUsers(c) {
       html += '<td style="font-size:12px">'+(u.designation||'-')+'</td><td>'+(u.department||'-')+'</td><td>'+brName+'</td>';
       html += '<td style="white-space:nowrap">'+(isActive?'<span style="color:#10B981;font-weight:600">Active</span>':'<span style="color:#EF4444;font-weight:600">Disabled</span>')+_empStatusBadge(u)+'</td>';
       html += '<td style="white-space:nowrap"><button class="btn btn-info" style="padding:4px 8px;font-size:11px" data-testid="emp-view-btn-'+u.employee_id+'" onclick="viewEmployee(\''+u.employee_id+'\')">View</button> ';
-      if(currentUser.is_admin && _full) {
+      if(_empCanEdit()) {
         html += '<button class="btn btn-primary" style="padding:4px 8px;font-size:11px" data-testid="emp-edit-btn-'+u.employee_id+'" onclick="editEmployee(\''+u.employee_id+'\')">Edit</button> ';
-        html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#8B5CF6;color:#fff" onclick="resetPasswordPrompt(\''+u.employee_id+'\')">Reset Pwd</button> ';
+        html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#8B5CF6;color:#fff" data-testid="emp-reset-pwd-btn-'+u.employee_id+'" onclick="resetPasswordPrompt(\''+u.employee_id+'\')">Reset Pwd</button> ';
       }
       if(_empCanManageSessions()) {
         html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#0F766E;color:#fff" onclick="showEmployeeSessions(\''+u.employee_id+'\',\''+String(u.name||'').replace(/'/g,'')+'\')" title="Active sign-ins on phones / browsers" data-testid="emp-sessions-btn-'+u.employee_id+'"><i class="fas fa-mobile-screen" style="margin-right:4px"></i>Sessions</button> ';
       }
-      if(currentUser.is_admin) {
+      if(currentUser.is_admin || _empHas('update')) {
         if(isActive) {
-          html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#F97316;color:#fff" onclick="toggleEmployee(\''+u.employee_id+'\',false)">Disable</button>';
+          html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#F97316;color:#fff" data-testid="emp-disable-btn-'+u.employee_id+'" onclick="toggleEmployee(\''+u.employee_id+'\',false)">Disable</button>';
         } else {
-          html += '<button class="btn btn-success" style="padding:4px 8px;font-size:11px" onclick="toggleEmployee(\''+u.employee_id+'\',true)">Enable</button>';
+          html += '<button class="btn btn-success" style="padding:4px 8px;font-size:11px" data-testid="emp-enable-btn-'+u.employee_id+'" onclick="toggleEmployee(\''+u.employee_id+'\',true)">Enable</button>';
         }
       }
       if(currentUser.employee_id === 'superadmin') {
@@ -630,12 +631,24 @@ async function _confirmSendReminder(gap) {
 
 // pt.289 — full employee records (contacts, DOB, documents, salary, edit/reset) open only for
 // the profile allow-list: 007, JIJI (110) and SuperAdmin. Everyone else gets the directory view.
+function _empActs(){ return Array.isArray((currentUser||{}).employees_actions) ? currentUser.employees_actions : []; }
+function _empHas(a){ return _empActs().includes(a); }   // pt.412 — Permission Center "Employees (HR & Team)" actions held by the viewer
 function _empCanViewFull(){
   try {
     const id = String((currentUser||{}).employee_id||'');
     const r = String((currentUser||{}).role||'').toLowerCase();
-    return !!(currentUser && (r === 'superadmin' || id === 'superadmin' || id === '007' || id === '110'));
+    return !!(currentUser && (r === 'superadmin' || id === 'superadmin' || id === '007' || id === '110' || _empHas('update')));
   } catch(e){ return false; }
+}
+function _empCanEdit(){ return !!(currentUser && ((currentUser.is_admin && _empCanViewFull()) || _empHas('update'))); }
+function _empCanAdd(){ return !!(currentUser && (_empCanViewFull() || _empHas('add'))); }
+async function _empHydrateActions(){
+  // The portal's cached login payload has no RBAC actions; pull them once per load (refreshCurrentUserAccess keeps them fresh).
+  if (!currentUser || Array.isArray(currentUser.employees_actions)) return;
+  try {
+    const r = await fetch(API+'/users/'+encodeURIComponent(currentUser.employee_id)+'/portal-access?requester_id='+encodeURIComponent(currentUser.employee_id));
+    if (r.ok) { const d = await r.json(); currentUser.employees_actions = d.employees_actions || []; localStorage.setItem('portal_user', JSON.stringify(currentUser)); }
+  } catch(e) {}
 }
 
 async function viewEmployeeQuick(eid) {
@@ -1347,7 +1360,7 @@ async function submitCreateEmployee() {
 }
 
 async function editEmployee(eid) {
-  if(!_empCanViewFull()){ alert('Full employee records can be opened only by HR (JIJI), 007 or SuperAdmin.'); return; }
+  if(!_empCanViewFull()){ alert('Full employee records can be opened by HR (JIJI), 007, SuperAdmin — or anyone given "Edit" on Employee Management in Portal Access.'); return; }
   const res = await fetch(API+'/employees/'+eid+'/full');
   const u = await res.json().catch(function () { return null; });
   // pt.266 — a 403/404 used to open a blank "Edit: undefined" form; say why instead.
@@ -1966,6 +1979,8 @@ async function showPortalAccessModal(eid, name) {
     current = currentRes.portal_access || [];
     currentBranches = (currentRes.portal_branches || []).map(b => b.toUpperCase());
     allBranches = (branchesRes.branches || []).map(b => b.toUpperCase());
+    window._paActionModules = currentRes.action_modules || {};
+    window._paHeldActions = { employees: currentRes.employees_actions || [] };
   } catch(e) {
     alert('Failed to load portal access info: '+e.message);
     return;
@@ -2028,18 +2043,21 @@ async function showPortalAccessModal(eid, name) {
   modalHtml += '<div style="overflow-y:auto;padding:14px 20px;flex:1">';
 
   // Branch scope picker — limits the user's data view to the selected
-  // branches (Sales Dashboard, branch targets, etc.). Empty = unrestricted.
-  modalHtml += '<div style="margin-bottom:16px;padding:10px 12px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px">';
-  modalHtml += '<div style="font-size:11px;font-weight:800;color:#0C4A6E;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px">Branch Scope <span style="font-weight:500;color:#075985;text-transform:none;letter-spacing:0">— leave empty to allow ALL branches</span></div>';
+  // branches (Sales Dashboard, branch targets, etc.). pt.412 — the choice is
+  // explicit: "All branches" OR specific stores (saving with neither is blocked).
+  const allTicked = currentBranchSet.size === 0 ? 'checked' : '';
+  modalHtml += '<div style="margin-bottom:16px;padding:10px 12px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px" data-testid="pa-branch-scope">';
+  modalHtml += '<div style="font-size:11px;font-weight:800;color:#0C4A6E;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px">Branch Scope <span style="font-weight:500;color:#075985;text-transform:none;letter-spacing:0">— tick "All branches" or pick the stores this user may see</span></div>';
   modalHtml += '<div style="display:flex;flex-wrap:wrap;gap:6px">';
+  modalHtml += '<label style="display:flex;align-items:center;gap:5px;padding:5px 10px;background:#0C4A6E;color:#fff;border:1px solid #0C4A6E;border-radius:999px;font-size:11px;font-weight:700;cursor:pointer"><input type="checkbox" id="pa-br-all" data-testid="pa-branch-all" '+allTicked+' onchange="_paBranchAllToggled(this)">All branches</label>';
   allBranches.forEach(b => {
     const checked = currentBranchSet.has(b) ? 'checked' : '';
-    modalHtml += '<label style="display:flex;align-items:center;gap:5px;padding:5px 10px;background:#fff;border:1px solid #BAE6FD;border-radius:999px;font-size:11px;font-weight:600;cursor:pointer"><input type="checkbox" class="pa-br" data-branch="'+b+'" '+checked+'>'+b+'</label>';
+    modalHtml += '<label style="display:flex;align-items:center;gap:5px;padding:5px 10px;background:#fff;border:1px solid #BAE6FD;border-radius:999px;font-size:11px;font-weight:600;cursor:pointer"><input type="checkbox" class="pa-br" data-branch="'+b+'" '+checked+' onchange="_paBranchToggled()">'+b+'</label>';
   });
   if (allBranches.length === 0) {
     modalHtml += '<span style="font-size:11px;color:#6B7280;font-style:italic">No branches discovered yet — upload sales data first.</span>';
   }
-  modalHtml += '</div></div>';
+  modalHtml += '</div><div id="pa-branch-hint" data-testid="pa-branch-hint" style="font-size:11px;color:#075985;margin-top:6px">'+_paBranchHintText(currentBranchSet.size === 0, currentBranches)+'</div></div>';
 
   // Live module search — quickly find any module in the long list.
   modalHtml += '<div style="position:sticky;top:-14px;background:#fff;padding:8px 0 10px;margin:-2px 0 8px;z-index:3;border-bottom:1px solid #F1F5F9"><input id="pa-module-search" data-testid="portal-access-search" type="text" placeholder="🔍  Search modules…" oninput="filterPortalModules(this.value)" autocomplete="off" style="width:100%;padding:9px 12px;border:1px solid #E0C4CB;border-radius:8px;font-size:13px;box-sizing:border-box;outline:none"><div id="pa-search-empty" style="display:none;font-size:12px;color:#9CA3AF;margin-top:8px;text-align:center">No module matches your search.</div></div>';
@@ -2051,7 +2069,9 @@ async function showPortalAccessModal(eid, name) {
     g.keys.forEach(k => {
       const checked = currentSet.has(k) ? 'checked' : '';
       const tag = _autoFiled.has(k) ? ' <span data-testid="pa-autofiled-'+k+'" title="Newly discovered module — filed here automatically" style="font-size:9px;font-weight:800;color:#B45309;background:#FEF3C7;border-radius:999px;padding:1px 6px;letter-spacing:.3px">NEW</span>' : '';
-      modalHtml += '<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer"><input type="checkbox" class="pa-cb" data-key="'+k+'" '+checked+'><span>'+labelOf(k)+tag+'</span></label>';
+      const am = _paActionModuleFor(k);
+      modalHtml += '<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer"><input type="checkbox" class="pa-cb" data-key="'+k+'" '+checked+(am ? ' onchange="_paModuleToggled(\''+k+'\')"' : '')+'><span>'+labelOf(k)+tag+'</span></label>';
+      if (am) modalHtml += _paActionBlock(k, am, !!checked);
     });
     modalHtml += '</div></div>';
   });
@@ -2106,6 +2126,50 @@ function closePortalAccessModal() {
   if (el) el.remove();
 }
 
+// pt.412 — self-serve action ticks ("What can they DO here?") under portal modules that have an RBAC twin
+// (today: Employee Management → Edit / Add). Saved into the user's Permission Center override by the backend.
+function _paActionModuleFor(portalKey) {
+  const mods = window._paActionModules || {};
+  for (const rbac in mods) if (mods[rbac].portal_key === portalKey) return Object.assign({ rbac: rbac }, mods[rbac]);
+  return null;
+}
+function _paActionBlock(portalKey, am, shown) {
+  const held = new Set(((window._paHeldActions || {})[am.rbac]) || []);
+  let h = '<div id="pa-actions-'+portalKey+'" data-testid="pa-actions-'+portalKey+'" style="grid-column:1/-1;margin:-2px 0 6px 22px;padding:8px 10px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;display:'+(shown ? 'block' : 'none')+'">';
+  h += '<div style="font-size:10.5px;font-weight:800;color:#92400E;text-transform:uppercase;letter-spacing:.4px;margin-bottom:5px">What can they do here? <span style="font-weight:500;text-transform:none;letter-spacing:0">— View is always included</span></div>';
+  (am.actions || []).forEach(a => {
+    h += '<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;margin:3px 0"><input type="checkbox" class="pa-act" data-rbac="'+am.rbac+'" data-action="'+a+'" data-testid="pa-action-'+am.rbac+'-'+a+'" '+(held.has(a) ? 'checked' : '')+'><span>'+((am.labels || {})[a] || a)+'</span></label>';
+  });
+  h += '</div>';
+  return h;
+}
+function _paModuleToggled(portalKey) {
+  const cb = document.querySelector('.pa-cb[data-key="'+portalKey+'"]');
+  const blk = document.getElementById('pa-actions-'+portalKey);
+  if (!blk) return;
+  blk.style.display = cb && cb.checked ? 'block' : 'none';
+  if (!(cb && cb.checked)) blk.querySelectorAll('.pa-act').forEach(a => { a.checked = false; });
+}
+function _paBranchHintText(all, branches) {
+  return all ? 'Will see: ALL branches (no restriction).' : ('Will see: ' + (branches.length ? branches.join(', ') : '— pick at least one store or tick All branches'));
+}
+function _paBranchAllToggled(cb) {
+  if (cb.checked) document.querySelectorAll('.pa-br').forEach(b => { b.checked = false; });
+  _paBranchHint();
+}
+function _paBranchToggled() {
+  const any = Array.from(document.querySelectorAll('.pa-br')).some(b => b.checked);
+  const all = document.getElementById('pa-br-all');
+  if (all) all.checked = !any;
+  _paBranchHint();
+}
+function _paBranchHint() {
+  const all = document.getElementById('pa-br-all');
+  const picked = Array.from(document.querySelectorAll('.pa-br')).filter(b => b.checked).map(b => b.dataset.branch);
+  const el = document.getElementById('pa-branch-hint');
+  if (el) el.textContent = _paBranchHintText(!!(all && all.checked), picked);
+}
+
 function applyPortalBundle(bundleName) {
   // Re-fetch the bundle and tick exactly its keys.
   fetch(API+'/portal-access/bundles?requester_id='+encodeURIComponent(currentUser.employee_id)).then(r => r.json()).then(data => {
@@ -2129,16 +2193,31 @@ async function savePortalAccess(eid) {
   document.querySelectorAll('.pa-br').forEach(cb => {
     if (cb.checked) branches.push(cb.dataset.branch);
   });
+  const allBr = document.getElementById('pa-br-all');
+  if (allBr && !allBr.checked && branches.length === 0) { alert('Branch scope: tick "All branches" or pick at least one store.'); return; }
+  // pt.412 — action ticks per RBAC module (only for modules that are ticked; unticked module → actions cleared to view-only)
+  const actions = {};
+  document.querySelectorAll('.pa-act').forEach(a => {
+    const m = a.dataset.rbac; if (!actions[m]) actions[m] = [];
+    if (a.checked) actions[m].push(a.dataset.action);
+  });
+  Object.keys(actions).forEach(m => {
+    const am = (window._paActionModules || {})[m];
+    const moduleTicked = am && keys.includes(am.portal_key);
+    actions[m] = moduleTicked ? ['view'].concat(actions[m]) : ['view'];
+  });
   try {
     const res = await fetch(API+'/users/'+eid+'/portal-access', {
       method: 'PUT',
       headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({modules: keys, branches: branches, performed_by: currentUser.employee_id}),
+      body: JSON.stringify({modules: keys, branches: branches, actions: actions, performed_by: currentUser.employee_id}),
     });
     if (res.ok) {
       const d = await res.json();
       const brTxt = (d.portal_branches && d.portal_branches.length) ? (' · branches: ' + d.portal_branches.join(', ')) : ' · branches: ALL';
-      alert('Portal access saved: '+(d.portal_access.length||0)+' modules' + brTxt);
+      const ea = (d.employees_actions || []).filter(a => a !== 'view');
+      const actTxt = keys.includes('users') ? (' · Employee Management: ' + (ea.length ? ea.map(a => a === 'update' ? 'Edit' : a === 'add' ? 'Add' : a).join(' + ') : 'view only')) : '';
+      alert('Portal access saved: '+(d.portal_access.length||0)+' modules' + brTxt + actTxt);
       closePortalAccessModal();
       navigate(currentPage);
     } else {
