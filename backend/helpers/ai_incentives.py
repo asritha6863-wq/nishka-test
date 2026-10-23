@@ -2,6 +2,7 @@
 a named person ("what is my incentive", "Sunand's incentive") or a whole store ("Hamdan store incentive")
 for a month — achievement %, slab, eligibility, gross, take-home share, store/HO pool, special duty,
 components (gold / diamond / bills / pieces) and the store-pool distribution when configured."""
+import calendar
 import re
 from datetime import datetime
 from typing import Optional
@@ -106,3 +107,61 @@ async def incentive(spec: dict, now: datetime, allowed: Optional[list], requeste
     except Exception:  # noqa: BLE001
         pass
     return out
+
+
+async def incentive_alerts(spec: dict, now: datetime, allowed: Optional[list], requester: dict) -> dict:
+    """Staff just below the next slab / eligibility line — what they still need before month-end."""
+    from routes.incentive_pool import _compute_slips
+    from routes.sales_dashboard.core import get_incentive_setting
+    year = spec.get("year") if isinstance(spec.get("year"), int) else now.year
+    month = spec.get("month") if isinstance(spec.get("month"), int) and 1 <= spec.get("month") <= 12 else now.month
+    period = f"{MONTHS[month]} {year}"
+    aset = set(allowed) if allowed is not None else None
+    branch = normalize_branch(spec.get("branch") or "") or None
+    if branch and aset is not None and branch not in aset:
+        return {"intent": "incentive_alerts", "error": f"{branch} is outside your branch scope."}
+    within = float(spec.get("within_pct") or 10)
+    setting = await get_incentive_setting()
+    slabs = sorted((setting.get("target_slabs") or []), key=lambda s: float(s.get("min_achievement") or 0))
+    thresholds = sorted({float(s.get("min_achievement") or 0) for s in slabs} | ({float(setting["min_eligibility_pct"])} if setting.get("min_eligibility_pct") is not None else set()))
+    thresholds = [t for t in thresholds if t > 0]
+    slips, _split = await _compute_slips(year, month, branch=branch)
+    if aset is not None:
+        slips = [s for s in slips if normalize_branch(s.get("branch") or "") in aset]
+    last_day = calendar.monthrange(year, month)[1]
+    today = now.date()
+    days_left = max(0, last_day - today.day + 1) if (year, month) == (today.year, today.month) else 0
+    near, top_tier, far = [], 0, 0
+    for s in slips:
+        target = float(s.get("target_amount") or 0)
+        if target <= 0:
+            continue
+        ach = float(s.get("achievement_pct") or 0)
+        nxt = next((t for t in thresholds if t > ach), None)
+        if nxt is None:
+            top_tier += 1
+            continue
+        gap = round(nxt - ach, 1)
+        if gap > within:
+            far += 1
+            continue
+        actual = float(s.get("total_sales") if s.get("target_metric") == "sales" else s.get("total_gp") or 0)
+        need = round(max(0.0, target * nxt / 100.0 - actual), 2)
+        nslab = next((x for x in slabs if float(x.get("min_achievement") or 0) == nxt), None)
+        min_elig = setting.get("min_eligibility_pct")
+        near.append({
+            "name": s.get("name"), "employee_id": s.get("employee_id"), "branch": s.get("branch"), "designation": s.get("designation") or "",
+            "target_metric": s.get("target_metric"), "target_amount": round(target, 2), "actual": round(actual, 2),
+            "achievement_pct": round(ach, 1), "current_slab": s.get("slab_desc") or ("Not eligible" if not s.get("eligible") else ""), "eligible": bool(s.get("eligible")),
+            "next_threshold_pct": nxt, "next_slab": (nslab or {}).get("description") or ("Eligible" if min_elig is not None and nxt == float(min_elig) else f"{nxt:g}%"),
+            "becomes_eligible": bool(min_elig is not None and nxt == float(min_elig) and not s.get("eligible")),
+            "gap_pct": gap, "needed_amount": need, "needed_per_day": round(need / days_left, 2) if days_left else None,
+            "current_gross_incentive": s.get("gross"), "current_take_home": s.get("direct"),
+        })
+    near.sort(key=lambda r: r["gap_pct"])
+    return {"intent": "incentive_alerts", "period": period, "branch": branch or "all stores (in your scope)", "within_pct": within, "days_left_in_month": days_left,
+            "summary": {"staff_with_target": len(near) + top_tier + far, "near_next_slab": len(near), "about_to_become_eligible": sum(1 for r in near if r["becomes_eligible"]), "at_top_tier": top_tier, "further_away": far},
+            "slabs": [{"min_pct": float(x.get("min_achievement") or 0), "description": x.get("description")} for x in slabs], "min_eligibility_pct": setting.get("min_eligibility_pct"),
+            "near": near[:20],
+            "definitions": {"gap_pct": "achievement points still missing to the next slab / eligibility line", "needed_amount": "AED of the person's target metric (sales or GP) still needed to cross it",
+                            "needed_per_day": "needed_amount spread over the remaining days of the month (incl. today)"}}

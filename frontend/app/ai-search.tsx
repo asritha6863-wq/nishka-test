@@ -9,20 +9,21 @@ import { BackButton } from '../components/BackButton';
 import { isoToDisplayDate } from '../utils/dateFormat';
 
 type Msg = { role: 'user' | 'assistant'; text: string; error?: boolean; data?: any; intent?: string };
-type Bar = { label: string; sub?: string; value: number };
+type Bar = { label: string; sub?: string; value: number; value2?: number; valueText?: string };
 
 const SUGGESTIONS = [
   'Who are the top 5 GP performers this month?',
   'Category-wise sales for KARAMA this month',
   'How many bills and what average bill value did HAMDAN do last month?',
   '22K gold turnover and weight by branch this year',
-  'Show walk-ins for all stores yesterday',
+  'Walk-ins and conversion % by branch this month vs last month',
+  'Who is just below their next incentive slab this month?',
   'Which salespeople are below target in HAMDAN?',
 ];
 
 // Intents whose live data can be rendered as a bar chart. Non-chartable
 // answers (e.g. a single person's incentive, employee lookup) get no button.
-const CHARTABLE = new Set(['top_performers', 'branch_performance', 'daily_sales', 'walk_ins', 'sales_turnover']);
+const CHARTABLE = new Set(['top_performers', 'branch_performance', 'daily_sales', 'walk_ins', 'sales_turnover', 'incentive_alerts']);
 
 const money = (n: number) => Math.round(Number(n) || 0).toLocaleString('en-US');
 
@@ -35,6 +36,10 @@ function buildSeries(intent?: string, data?: any): { bars: Bar[]; caption: strin
     if (!Array.isArray(data.breakdown) || !data.breakdown.length) return null;
     caption = `Turnover (AED)${data.period ? ` · ${data.period}` : ''}`;
     bars = data.breakdown.filter((r: any) => !String(r.key || '').startsWith('OTHERS')).map((r: any) => ({ label: r.key, value: Number(r.turnover_net) || 0 }));
+  } else if (intent === 'incentive_alerts') {
+    // pt.411 — how close each person is to the next slab (gap in achievement points; smaller = closer)
+    caption = `Gap to next slab (achievement %)${data.period ? ` · ${data.period}` : ''}`;
+    bars = (data.near || []).map((r: any) => ({ label: r.name, sub: r.branch, value: Number(r.gap_pct) || 0, valueText: `${r.achievement_pct}% → ${r.next_threshold_pct}%` }));
   } else if (intent === 'top_performers') {
     const metric = data.metric === 'sales' ? 'sales' : 'gp';
     caption = metric === 'sales' ? 'Sales (AED)' : 'Gross Profit (AED)';
@@ -46,22 +51,34 @@ function buildSeries(intent?: string, data?: any): { bars: Bar[]; caption: strin
     caption = `Gross Profit (AED)${data.date ? ` · ${isoToDisplayDate(data.date)}` : ''}`;
     bars = (data.results || []).map((r: any) => ({ label: r.branch, value: Number(r.gp) || 0 }));
   } else if (intent === 'walk_ins') {
-    caption = `Walk-ins${data.date ? ` · ${isoToDisplayDate(data.date)}` : ''}`;
-    bars = (data.results || []).map((r: any) => ({ label: r.branch, value: Number(r.walk_ins) || 0 }));
+    // pt.411 — walk-ins vs converted (purchase) groups per branch / day / month; single total → one grouped bar
+    const rows: any[] = Array.isArray(data.breakdown) && data.breakdown.length ? data.breakdown : (data.totals ? [{ key: data.branch || 'All stores', ...data.totals }] : []);
+    caption = `Walk-ins vs converted${data.period ? ` · ${data.period}` : ''}`;
+    bars = rows.map((r: any) => {
+      const w = Number(r.walk_ins) || 0; const c = Number(r.conversions) || 0;
+      return { label: r.key, value: w, value2: c, valueText: `${w.toLocaleString('en-US')} · ${c.toLocaleString('en-US')} (${w ? Math.round((c / w) * 100) : 0}%)` };
+    });
   }
   bars = bars.filter((b) => b.label);
-  if (bars.length < 1 || !bars.some((b) => b.value > 0)) return null;
-  return { bars: bars.slice(0, 8), caption };
+  if (bars.length < 1 || !bars.some((b) => b.value > 0 || (b.value2 || 0) > 0)) return null;
+  return { bars: bars.slice(0, intent === 'walk_ins' ? 12 : 8), caption };
 }
 
 const isMoney = (caption: string) => caption.includes('AED');
 
 const BarChartInline = ({ bars, caption }: { bars: Bar[]; caption: string }) => {
   const max = Math.max(...bars.map((b) => b.value), 1);
+  const dual = bars.some((b) => typeof b.value2 === 'number');
   const fmt = (n: number) => (isMoney(caption) ? money(n) : (Number(n) || 0).toLocaleString('en-US'));
   return (
     <View style={styles.chartWrap} testID="ai-chart">
       <Text style={styles.chartCaption}>{caption}</Text>
+      {dual && (
+        <View style={styles.chartLegend} testID="ai-chart-legend">
+          <View style={[styles.legendDot, { backgroundColor: '#C4B5FD' }]} /><Text style={styles.legendText}>Walk-ins</Text>
+          <View style={[styles.legendDot, { backgroundColor: '#7C3AED', marginLeft: 12 }]} /><Text style={styles.legendText}>Converted (purchase)</Text>
+        </View>
+      )}
       {bars.map((b, i) => (
         <View key={i} style={styles.chartRow} testID={`ai-chart-bar-${i}`}>
           <View style={styles.chartLabelWrap}>
@@ -69,9 +86,10 @@ const BarChartInline = ({ bars, caption }: { bars: Bar[]; caption: string }) => 
             {b.sub ? <Text style={styles.chartSub} numberOfLines={1}>{b.sub}</Text> : null}
           </View>
           <View style={styles.chartBarTrack}>
-            <View style={[styles.chartBarFill, { width: (`${Math.max((b.value / max) * 100, 2)}%` as any) }]} />
+            <View style={[styles.chartBarFill, dual && styles.chartBarFillLight, { width: (`${Math.max((b.value / max) * 100, 2)}%` as any) }]} />
+            {dual && <View style={[styles.chartBarFill, styles.chartBarFillOverlay, { width: (`${Math.max(((b.value2 || 0) / max) * 100, 1)}%` as any) }]} />}
           </View>
-          <Text style={styles.chartValue}>{fmt(b.value)}</Text>
+          <Text style={[styles.chartValue, dual && styles.chartValueWide]} numberOfLines={1}>{b.valueText ?? fmt(b.value)}</Text>
         </View>
       ))}
     </View>
@@ -323,6 +341,12 @@ const styles = StyleSheet.create({
   chartSub: { fontSize: 9.5, color: Colors.textSecondary },
   chartBarTrack: { flex: 1, height: 16, backgroundColor: '#F1EDFA', borderRadius: 8, overflow: 'hidden' },
   chartBarFill: { height: 16, backgroundColor: '#7C3AED', borderRadius: 8 },
+  chartBarFillLight: { backgroundColor: '#C4B5FD' },
+  chartBarFillOverlay: { position: 'absolute', left: 0, top: 0 },
+  chartLegend: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
+  legendDot: { width: 10, height: 10, borderRadius: 5, marginRight: 5 },
+  legendText: { fontSize: 11, color: Colors.textSecondary, fontWeight: '600' },
+  chartValueWide: { width: 118 },
   chartValue: { width: 78, textAlign: 'right', fontSize: 11.5, fontWeight: '700', color: Colors.text },
   inputBar: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#EEE' },
   input: { flex: 1, backgroundColor: '#F2F2F7', borderRadius: 22, paddingHorizontal: 16, paddingVertical: Platform.OS === 'ios' ? 12 : 8, fontSize: 14, color: Colors.text },

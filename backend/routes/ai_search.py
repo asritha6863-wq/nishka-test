@@ -272,6 +272,9 @@ async def _run_intent(intent, spec, year, month, now, allowed, requester: Option
         if intent == "employee_incentive":
             from helpers.ai_incentives import incentive
             return await incentive(spec, now, allowed, requester or {})
+        if intent == "incentive_alerts":
+            from helpers.ai_incentives import incentive_alerts
+            return await incentive_alerts(spec, now, allowed, requester or {})
         if intent == "top_performers":
             return await _top_performers(spec, year, month, allowed)
         if intent == "branch_performance":
@@ -292,7 +295,7 @@ async def _run_intent(intent, spec, year, month, now, allowed, requester: Option
 _CLASSIFY_SYS = """You are the query router for Nishka Jewellery's internal analytics assistant.
 Convert the user's question into a STRICT JSON object (no prose, no markdown fences) with EXACTLY these keys:
 {
-  "intent": one of ["sales_turnover","top_performers","branch_performance","daily_sales","walk_ins","employee_incentive","employee_lookup","unknown"],
+  "intent": one of ["sales_turnover","top_performers","branch_performance","daily_sales","walk_ins","employee_incentive","incentive_alerts","employee_lookup","unknown"],
   "branch": string or null,        // a canonical branch name if the user names one, else null
   "metric": "gp" or "sales",       // default "gp"
   "direction": "top" or "bottom",  // default "top"
@@ -305,6 +308,7 @@ Convert the user's question into a STRICT JSON object (no prose, no markdown fen
   "date_ref": "today" or "yesterday" or "YYYY-MM-DD" or null,  // for walk_ins and daily_sales
   "employee": string or null,      // a person's name or id for employee_* intents; "me" when the asker means themselves
   "compare": one of ["last_month","last_year","previous","last_week"] or null,  // sales_turnover / walk_ins: growth vs an earlier period ("vs last month", "YoY", "increase %", "growth", "till-date vs last month")
+  "within_pct": number or null,     // incentive_alerts only: how many achievement points count as "close" (default 10)
   "segment": one of ["gold","gold_jewellery","coins","studded","diamond","precious","uncut","platinum","silver","silver_jewellery","silver_coins"] or null,  // sales_turnover product segment filter
   "purity": string or null,        // sales_turnover: "22K", "18K", "24K", "14K", "PT950", "925" when the user names a karat/purity
   "group_by": one of ["category","purity","article_type","branch","salesperson","supplier","collection","gender","metal_color","sub_category","product","sub_brand","day","month"] or null,  // sales_turnover breakdown dimension
@@ -317,6 +321,7 @@ Guidance:
 - "daily_sales": a quick per-branch sales/GP figure for ONE day when nothing else is asked (sales_turnover with date_ref also works).
 - "walk_ins": store footfall — walk-in groups, customers, conversions and conversion %, bill-link (bills and bills/walk-ins %), walk-outs — for a day (date_ref), a month (month/year), a whole year (period "year") or a range (date_from/date_to); one branch or all; group_by "branch" (default for many stores), "day" (date-wise) or "month" (month-wise); compare for "% increase" / "growth" / "till-date vs last month". If no period is mentioned at all use date_ref "today".
 - "employee_incentive": incentive of a NAMED person ("what is my incentive" → employee "me"; "Sunand's incentive", "incentive of 152") OR of a whole STORE ("Hamdan store incentive", "store pool for Karama", "how many staff in Barsha are eligible") → set branch and leave employee null. Month/year default to the current month.
+- "incentive_alerts": who is JUST BELOW / close to the next incentive slab or the eligibility line, who to push before month-end, "near slab", "almost eligible", "who can still climb a slab" → optional branch; month/year default to the current month; "within_pct": number of achievement points that counts as close (default 10) when the user says e.g. "within 5%".
 - "employee_lookup": find a person's branch/designation.
 - Growth / comparison words ("vs last month", "compared to last year", "YoY", "MoM", "increase", "growth", "till date") → fill compare: "last_month" | "last_year" | "previous" | "last_week".
 - GP = gross profit. "achievement"/"target" => that metric's achievement %.
@@ -331,6 +336,7 @@ Answer the user's question in clear, concise British English using ONLY the DATA
 - If DATA has a "comparison": state the earlier period's figure and the growth_pct as "▲ +12.3% vs <comparison.label>" or "▼ −4.0% vs …" (null growth = earlier period had nothing — say so). In breakdowns add the growth per line when present.
 - For walk_ins DATA: walk_ins are customer GROUPS; give conversions and conversion_rate (bought / walked in), bills and bill_conversion_rate when asked about bills; list breakdown rows as "KEY — walk-ins N · conv N (x%) · bills N" with growth when present.
 - For employee_incentive DATA: "slip" = one person (achievement_pct of target_amount, slab, eligible, gross_incentive, take_home (take_home_share_pct of gross), store/HO pool, special duty, total_payout, components); "store" = whole-branch totals (eligible_count/staff_count, gross_incentive, take_home_total, store_pool, avg_achievement_pct) plus top "staff" lines and "store_pool_distribution" if present. Say clearly when someone is not eligible and why (achievement below the first slab).
+- For incentive_alerts DATA: open with the summary (near_next_slab of staff_with_target, about_to_become_eligible, days_left_in_month) then one line per "near" row, closest first: "NAME — BRANCH — at ACH% (CURRENT_SLAB) → NEXT_SLAB at NEXT% · needs AED NEEDED more <sales|GP> (≈ AED PER_DAY/day)". Flag becomes_eligible rows ("not earning yet — crosses the eligibility line"). End with one motivating push for managers. If "near" is empty, say nobody is within the window and mention at_top_tier / further_away counts.
 - For ranked lists, give a short readable list: "1. NAME — BRANCH — <key metric>".
 - Percentages are achievement of target where shown (gp_ach / sales_ach); gp_pct is gross profit as % of net turnover.
 - If DATA has an "error" or "note", explain it politely and, if useful, suggest how to rephrase.
