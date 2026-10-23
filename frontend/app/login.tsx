@@ -603,6 +603,8 @@ export default function Login() {
                       setErrorMessage('');
                     }}
                     secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     editable={!loading}
                     onSubmitEditing={handleLogin}
                   />
@@ -790,6 +792,8 @@ export default function Login() {
                   value={newPassword}
                   onChangeText={setNewPassword}
                   secureTextEntry={!showNewPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   editable={!changingPassword}
                 />
                 <TouchableOpacity onPress={() => setShowNewPassword(!showNewPassword)} data-testid="toggle-new-password" style={{ padding: 4 }}>
@@ -811,6 +815,8 @@ export default function Login() {
                   value={confirmPassword}
                   onChangeText={setConfirmPassword}
                   secureTextEntry={!showConfirmPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   editable={!changingPassword}
                 />
                 <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)} data-testid="toggle-confirm-password" style={{ padding: 4 }}>

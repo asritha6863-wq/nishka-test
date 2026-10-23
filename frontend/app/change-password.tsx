@@ -1,8 +1,9 @@
 import React, { useState, useMemo } from 'react';
-import { View, Text, TextInput, TouchableOpacity, Alert, StyleSheet, SafeAreaView, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, Alert, StyleSheet, SafeAreaView, ScrollView } from 'react-native';
 import { router } from 'expo-router';
 import { Colors } from '../constants/Colors';
 import { BackButton } from '../components/BackButton';
+import { PasswordInput } from '../components/PasswordInput';
 import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
 
@@ -70,28 +71,22 @@ export default function ChangePassword() {
 
         <View style={styles.card}>
           <Text style={styles.label}>Current Password</Text>
-          <TextInput
-            style={styles.input}
+          <PasswordInput
             value={currentPassword}
             onChangeText={setCurrentPassword}
             placeholder="Current password"
-            placeholderTextColor={Colors.textDisabled}
-            secureTextEntry
-            data-testid="current-password-input"
+            testID="current-password-input"
           />
           {currentPassword.length === 0 && (
             <Text style={styles.hintText}>Enter the password you use to log in</Text>
           )}
 
           <Text style={[styles.label, { marginTop: 20 }]}>New Password</Text>
-          <TextInput
-            style={styles.input}
+          <PasswordInput
             value={newPassword}
             onChangeText={setNewPassword}
             placeholder="Create a new password"
-            placeholderTextColor={Colors.textDisabled}
-            secureTextEntry
-            data-testid="new-password-input"
+            testID="new-password-input"
           />
 
           {newPassword.length > 0 && (
@@ -108,14 +103,11 @@ export default function ChangePassword() {
           )}
 
           <Text style={[styles.label, { marginTop: 20 }]}>Confirm New Password</Text>
-          <TextInput
-            style={styles.input}
+          <PasswordInput
             value={confirmPassword}
             onChangeText={setConfirmPassword}
             placeholder="Re-enter new password"
-            placeholderTextColor={Colors.textDisabled}
-            secureTextEntry
-            data-testid="confirm-password-input"
+            testID="confirm-password-input"
           />
           {confirmPassword.length > 0 && (
             <Text style={[styles.matchText, passwordsMatch ? styles.matchGood : styles.matchBad]}>
@@ -145,7 +137,6 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 14, color: Colors.textSecondary },
   card: { backgroundColor: Colors.cardBackground, margin: 16, padding: 20, borderRadius: 16, borderWidth: 1, borderColor: Colors.border },
   label: { fontSize: 14, fontWeight: '600', color: Colors.textPrimary, marginBottom: 8, marginTop: 16 },
-  input: { backgroundColor: Colors.background, borderWidth: 1, borderColor: Colors.border, borderRadius: 12, padding: 14, fontSize: 16, color: Colors.textPrimary },
   hintText: { fontSize: 12, color: Colors.textSecondary, marginTop: 6, fontStyle: 'italic' },
   checkList: { marginTop: 10, gap: 6 },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },

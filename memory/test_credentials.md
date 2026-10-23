@@ -1,5 +1,7 @@
 # Test Credentials
 
+> **pt.407 (23/10/2026): the owner CHANGED the superadmin password — `superadmin / 25101986` is NO LONGER VALID (any superadmin login below is stale). Do not retry it (lockout after 5 failures). Use 007 only with the owner's go-ahead; a dedicated QA admin account is pending the owner's decision.**
+
 > **pt.246 SESSIONS (2026-09):** every `/api/*` call now needs `Authorization: Bearer <access_token>` (from `POST /api/login` → `access_token`), or `?_tk=<token>` on GET downloads. Identity params (`requested_by`, `employee_id`, …) must match the token user (management may pass a subordinate's `employee_id`). For curl: `TOKEN=$(curl -s -X POST $API/api/login -H 'Content-Type: application/json' -d '{"employee_id":"superadmin","password":"25101986"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['access_token'])")`. Passwords below are unchanged. Preview `.env` `EMERGENCY_RESET_SECRET` was rotated to a random value (old default no longer works). NEVER call /api/emergency-reset with the real secret — it resets superadmin/007/110 passwords in the LIVE DB.
 
 > **pt.177 OTP login (Model B):** the 'WhatsApp OTP' login tab now takes an **Employee ID** (not a phone number). In the SAFETY_MODE preview the backend returns `dev_otp` and the login screen auto-fills it — so testers can log in via OTP with e.g. ID `149` (ZEBA NAFEESA) + auto-filled code. OTP is sent to official_mobile→personal_mobile→legacy mobile_number.

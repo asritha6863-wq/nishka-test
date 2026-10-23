@@ -165,6 +165,10 @@ input[type="text"], input:not([type]) {
 input[type="email"], input[id*="email"], input[id*="Email"] {
   text-transform: none !important;
 }
+/* pt.407 — password fields keep their case even while the eye toggle shows them as type="text" */
+#login-pwd, input[id*="pwd"], input[id*="password"], input[data-keep-case] {
+  text-transform: none !important;
+}
 textarea:not([id*="email"]) {
   text-transform: uppercase;
 }
@@ -186,7 +190,7 @@ textarea:not([id*="email"]) {
     <div class="form-group">
       <label style="font-size:12px;color:#666;margin-bottom:4px;display:block">Password</label>
       <div style="position:relative">
-        <input type="password" id="login-pwd" placeholder="Enter your password" style="padding-right:44px" onkeypress="if(event.key==='Enter')portalLogin()">
+        <input type="password" id="login-pwd" data-keep-case="1" autocomplete="current-password" placeholder="Enter your password" style="padding-right:44px" onkeypress="if(event.key==='Enter')portalLogin()">
         <button type="button" id="login-pwd-toggle" data-testid="login-pwd-toggle" onclick="togglePortalPw()" aria-label="Show password" title="Show password" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#8A8F98;padding:4px;line-height:0">
           <svg id="login-pwd-eye" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
           <svg id="login-pwd-eye-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
@@ -446,7 +450,9 @@ document.addEventListener('input', function(e) {
   const type = (el.type||'').toLowerCase();
   if(['password','email','date','number','file','hidden','checkbox','radio'].includes(type)) return;
   const id = (el.id||'').toLowerCase();
-  if(id.includes('email') || id.includes('password') || id.includes('search') || id.includes('sidebar-search') || id.includes('comment') || id.includes('cmd-')) return;
+  if(id.includes('email') || id.includes('password') || id.includes('pwd') || id.includes('search') || id.includes('sidebar-search') || id.includes('comment') || id.includes('cmd-')) return;
+  // pt.407 — never touch a password that is being shown via an eye toggle (type flips to "text")
+  if(el.hasAttribute('data-keep-case') || ((el.getAttribute('autocomplete')||'').includes('password'))) return;
   // Don't uppercase the login emp id field
   if(id === 'login-emp-id') return;
   const start = el.selectionStart;
