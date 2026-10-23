@@ -7,19 +7,17 @@ pieces, gold / silver weight, discount, data days and per-day averages, average 
 (gold / studded / silver / coins / a purity / a category…) and optionally broken down by one dimension
 (category, purity, article type, branch, salesperson, supplier, collection, gender, metal colour, day, month…).
 """
-import calendar
 import re
-from datetime import date, datetime, timedelta
-from typing import Dict, List, Optional, Tuple
+from datetime import datetime
+from typing import Dict, List, Optional
 
 from database import db
+from helpers.ai_periods import MONTHS, compare_window, growth, resolve_period as _resolve_period
 from helpers.branch_attribution import home_branch_stages_from_match
 from helpers.branch_scope import normalize_branch
 from helpers.gp_expr import SAFE_GP_EXPR
 
 SALES_COL = "sales_invoices"
-MONTHS = ["", "January", "February", "March", "April", "May", "June", "July",
-          "August", "September", "October", "November", "December"]
 
 GOLD = ["GJW", "GCGB"]
 STUDDED = ["DJW", "PRJW", "UDJW", "PTJW"]
@@ -49,27 +47,9 @@ def _purity(v) -> Optional[str]:
     return s or None
 
 
-def resolve_period(spec: dict, now: datetime) -> Tuple[str, str, str]:
-    """-> (date_from, date_to, label). Honours explicit from/to, a single day, a month or a whole year."""
-    df, dt = spec.get("date_from"), spec.get("date_to")
-    if isinstance(df, str) and re.match(r"^\d{4}-\d{2}-\d{2}$", df):
-        dt = dt if isinstance(dt, str) and re.match(r"^\d{4}-\d{2}-\d{2}$", dt) else df
-        if dt < df:
-            df, dt = dt, df
-        lab = datetime.strptime(df, "%Y-%m-%d").strftime("%d/%m/%Y")
-        if dt != df:
-            lab += " – " + datetime.strptime(dt, "%Y-%m-%d").strftime("%d/%m/%Y")
-        return df, dt, lab
-    ref = (spec.get("date_ref") or "").strip().lower()
-    if ref in ("today", "yesterday"):
-        d = now.date() - timedelta(days=1 if ref == "yesterday" else 0)
-        return d.isoformat(), d.isoformat(), d.strftime("%d/%m/%Y")
-    year = spec.get("year") if isinstance(spec.get("year"), int) and 2000 < spec.get("year") < 2100 else now.year
-    if (spec.get("period") or "").lower() == "year" and not spec.get("month"):
-        return f"{year}-01-01", f"{year}-12-31", f"year {year}"
-    month = spec.get("month") if isinstance(spec.get("month"), int) and 1 <= spec.get("month") <= 12 else now.month
-    last = calendar.monthrange(year, month)[1]
-    return f"{year}-{month:02d}-01", f"{year}-{month:02d}-{last:02d}", f"{MONTHS[month]} {year}"
+def resolve_period(spec: dict, now: datetime):
+    df, dt, label, _kind = _resolve_period(spec, now)
+    return df, dt, label
 
 
 def _group_label(key: str, raw) -> str:
@@ -135,8 +115,28 @@ def _group_stage(key_expr) -> dict:
     }}
 
 
+GROWTH_KEYS = ("turnover_net", "turnover_gross", "gross_profit", "bills", "pieces", "gold_weight_g", "silver_weight_g", "avg_bill_value", "discount")
+
+
+def _match_for(date_from: str, date_to: str, base_match: dict) -> dict:
+    m = dict(base_match)
+    m["date"] = {"$gte": date_from, "$lte": date_to}
+    return m
+
+
+async def _totals_and_groups(match: dict, group_by: Optional[str]):
+    home = await home_branch_stages_from_match(db, dict(match))
+    base = [{"$match": match}, *home]
+    total_rows = await db[SALES_COL].aggregate([*base, _group_stage(None)]).to_list(1)
+    total_raw = total_rows[0] if total_rows else {}
+    rows = []
+    if group_by:
+        rows = await db[SALES_COL].aggregate([*base, _group_stage(GROUPS[group_by]), {"$sort": {"net_amount": -1}}]).to_list(500)
+    return total_raw, rows
+
+
 async def sales_turnover(spec: dict, now: datetime, allowed: Optional[list]) -> dict:
-    date_from, date_to, period_label = resolve_period(spec, now)
+    date_from, date_to, period_label, kind = _resolve_period(spec, now)
     match: dict = {"date": {"$gte": date_from, "$lte": date_to}}
 
     # --- branch scope: requested branch ∩ asker's allowed set (None = all stores) ---------------------------
@@ -181,10 +181,7 @@ async def sales_turnover(spec: dict, now: datetime, allowed: Optional[list]) -> 
     if group_by and group_by not in GROUPS:
         group_by = None
 
-    home = await home_branch_stages_from_match(db, match)
-    base = [{"$match": match}, *home]
-    total_rows = await db[SALES_COL].aggregate([*base, _group_stage(None)]).to_list(1)
-    total_raw = total_rows[0] if total_rows else {}
+    total_raw, rows = await _totals_and_groups(match, group_by)
     data_days = len([d for d in (total_raw.get("dates") or []) if d])
     totals = _finish(total_raw, data_days)
     totals["data_days"] = data_days
@@ -195,14 +192,26 @@ async def sales_turnover(spec: dict, now: datetime, allowed: Optional[list]) -> 
         "filters": filters_applied or None, "totals": totals,
         "definitions": {"turnover_net": "net sales after discount (AED)", "turnover_gross": "sales before discount (AED)",
                         "gross_profit": "same formula as the Sales Dashboard (gold = making + stone margin; studded/silver = profit column; implausible rows guarded)",
-                        "bills": "distinct invoices excluding returns", "weights": "grams", "avg_bill_value": "turnover_net / bills"},
+                        "bills": "distinct invoices excluding returns", "weights": "grams", "avg_bill_value": "turnover_net / bills",
+                        "growth_pct": "change vs the comparison period, % (null when the earlier period had nothing)"},
     }
     if not total_raw or (totals["turnover_net"] == 0 and totals["bills"] == 0):
         out["note"] = f"No sales rows found for {period_label}" + (f" in {want}" if want else "") + (" with those filters." if filters_applied else ".")
         return out
 
+    prev_rows_by_key: Dict[str, dict] = {}
+    cw = compare_window(date_from, date_to, kind, spec.get("compare"))
+    if cw:
+        p_from, p_to, p_label, p_mode = cw
+        p_raw, p_rows = await _totals_and_groups(_match_for(p_from, p_to, match), group_by)
+        p_days = len([d for d in (p_raw.get("dates") or []) if d])
+        p_tot = _finish(p_raw, p_days)
+        p_tot["data_days"] = p_days
+        out["comparison"] = {"mode": p_mode, "label": p_label, "date_from": p_from, "date_to": p_to, "totals": p_tot,
+                             "growth_pct": growth(totals, p_tot, GROWTH_KEYS)}
+        prev_rows_by_key = {_group_label(group_by, r.get("_id")): r for r in p_rows} if group_by else {}
+
     if group_by:
-        rows = await db[SALES_COL].aggregate([*base, _group_stage(GROUPS[group_by]), {"$sort": {"net_amount": -1}}]).to_list(500)
         net_total = sum(float(r.get("net_amount") or 0) for r in rows) or 0
         try:
             limit = max(1, min(int(spec.get("limit") or 15), 60))
@@ -217,6 +226,12 @@ async def sales_turnover(spec: dict, now: datetime, allowed: Optional[list]) -> 
             f.pop("per_day", None)
             f["key"] = _group_label(group_by, r.get("_id"))
             f["share_pct"] = round(float(r.get("net_amount") or 0) / net_total * 100, 2) if net_total else 0
+            if cw:
+                pr = prev_rows_by_key.get(f["key"])
+                pf = _finish(pr, 0) if pr else {}
+                f["previous_turnover_net"] = pf.get("turnover_net", 0)
+                f["previous_bills"] = pf.get("bills", 0)
+                f["growth_pct"] = growth(f, pf, ("turnover_net", "gross_profit", "bills", "gold_weight_g"))
             breakdown.append(f)
         if len(rows) > limit:
             rest = rows[limit:]

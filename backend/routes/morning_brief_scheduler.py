@@ -323,8 +323,16 @@ async def fire_morning_brief(force: bool = False) -> dict:
     success = (sent > 0 or wa_sent > 0) and not failures and not wa_failures
     await _record_fire(fire_date, recipients + [f"WA {p}" for p in phones], success,
                         "; ".join(f["error"] for f in (failures + wa_failures) if f.get("error")))
+    # pt.410 — leaders' pinned Ask Nishka questions ride along with the brief (one WhatsApp each, once per day)
+    pinned = {}
+    try:
+        from routes.ai_search import send_pinned_briefs
+        pinned = await send_pinned_briefs(fire_date)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"[morning-brief] pinned Ask Nishka briefs failed: {e}")
     return {"sent": sent, "failures": failures,
              "whatsapp_sent": wa_sent, "whatsapp_failures": wa_failures,
+             "pinned_briefs": pinned,
              "subject": subject, "fire_date": fire_date, "force": force}
 
 

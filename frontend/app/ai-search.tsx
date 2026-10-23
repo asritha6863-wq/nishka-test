@@ -1,5 +1,5 @@
 import React, { useRef, useState, useCallback, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, KeyboardAvoidingView, Platform, Linking } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, KeyboardAvoidingView, Platform, Linking, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../constants/Colors';
@@ -84,11 +84,38 @@ export default function AiSearchScreen() {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [loading, setLoading] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
+  const [pins, setPins] = useState<{ id: string; query: string; last_sent_at?: string | null }[]>([]);
   const [chartOpen, setChartOpen] = useState<Record<number, boolean>>({});
   const sessionId = useRef<string | undefined>(undefined);
   const scrollRef = useRef<ScrollView>(null);
 
   const toggleChart = useCallback((i: number) => setChartOpen((o) => ({ ...o, [i]: !o[i] })), []);
+
+  // pt.410 — pin a question so its answer arrives with the 9 am WhatsApp brief
+  const loadPins = useCallback(async () => {
+    if (!user?.employee_id) return;
+    try {
+      const r = await api.get('/ai-search/pins', { params: { employee_id: user.employee_id } });
+      setPins(r.data?.pins || []);
+    } catch { /* silent */ }
+  }, [user?.employee_id]);
+
+  const pinOf = useCallback((q: string) => pins.find((p) => p.query.trim().toLowerCase() === q.trim().toLowerCase()), [pins]);
+
+  const togglePin = useCallback(async (q: string) => {
+    if (!user?.employee_id) return;
+    const existing = pinOf(q);
+    try {
+      if (existing) {
+        await api.post(`/ai-search/pins/${existing.id}/remove`, { employee_id: user.employee_id, query: q });
+      } else {
+        await api.post('/ai-search/pins', { employee_id: user.employee_id, query: q });
+      }
+      await loadPins();
+    } catch (e: any) {
+      Alert.alert('Pin', e?.response?.data?.detail || 'Could not update the pin.');
+    }
+  }, [user?.employee_id, pinOf, loadPins]);
 
   const shareToWhatsApp = useCallback((text: string) => {
     const header = `*Nishka One*\n${new Date().toLocaleDateString('en-GB')}\n\n`;
@@ -104,7 +131,7 @@ export default function AiSearchScreen() {
     } catch { /* silent */ }
   }, [user?.employee_id]);
 
-  useEffect(() => { loadRecent(); }, [loadRecent]);
+  useEffect(() => { loadRecent(); loadPins(); }, [loadRecent, loadPins]);
 
   const ask = useCallback(async (q: string) => {
     const question = (q || '').trim();
@@ -157,6 +184,22 @@ export default function AiSearchScreen() {
                   <Text style={styles.chipText}>{s}</Text>
                 </TouchableOpacity>
               ))}
+              {pins.length > 0 && (
+                <View style={styles.recentWrap} testID="ai-pins-section">
+                  <Text style={styles.recentHeading}>PINNED · ARRIVES WITH YOUR 9 AM WHATSAPP BRIEF</Text>
+                  {pins.map((p, i) => (
+                    <View key={`p-${p.id}`} style={[styles.chip, styles.pinChip]} testID={`ai-pin-${i}`}>
+                      <Ionicons name="pin" size={16} color="#B45309" />
+                      <TouchableOpacity style={{ flex: 1 }} onPress={() => ask(p.query)} testID={`ai-pin-ask-${i}`}>
+                        <Text style={styles.chipText} numberOfLines={2}>{p.query}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={() => togglePin(p.query)} hitSlop={8} testID={`ai-pin-remove-${i}`} accessibilityLabel="Unpin">
+                        <Ionicons name="close-circle" size={18} color="#9CA3AF" />
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                </View>
+              )}
               {recent.length > 0 && (
                 <View style={styles.recentWrap} testID="ai-recent-section">
                   <Text style={styles.recentHeading}>RECENT</Text>
@@ -172,6 +215,8 @@ export default function AiSearchScreen() {
           ) : (
             messages.map((m, i) => {
               const series = (m.role === 'assistant' && !m.error) ? buildSeries(m.intent, m.data) : null;
+              const askedQ = m.role === 'assistant' ? (messages[i - 1]?.role === 'user' ? messages[i - 1].text : '') : '';
+              const pinned = askedQ ? !!pinOf(askedQ) : false;
               return (
                 <View key={i} style={[styles.bubbleRow, m.role === 'user' ? styles.rowRight : styles.rowLeft]}>
                   <View style={styles.msgCol}>
@@ -190,6 +235,12 @@ export default function AiSearchScreen() {
                           <Ionicons name="logo-whatsapp" size={15} color="#25D366" />
                           <Text style={styles.actionText}>Share to WhatsApp</Text>
                         </TouchableOpacity>
+                        {!!askedQ && (
+                          <TouchableOpacity style={[styles.actionBtn, pinned && styles.actionBtnOn]} onPress={() => togglePin(askedQ)} testID={`ai-pin-btn-${i}`}>
+                            <Ionicons name={pinned ? 'pin' : 'pin-outline'} size={15} color="#B45309" />
+                            <Text style={styles.actionText}>{pinned ? 'Pinned to 9 am brief ✓' : 'Pin to 9 am brief'}</Text>
+                          </TouchableOpacity>
+                        )}
                       </View>
                     )}
                     {series && chartOpen[i] && <BarChartInline bars={series.bars} caption={series.caption} />}
@@ -262,6 +313,8 @@ const styles = StyleSheet.create({
   actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6, marginLeft: 2 },
   actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#fff', borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 20, paddingVertical: 6, paddingHorizontal: 11 },
   actionText: { fontSize: 12.5, fontWeight: '700', color: Colors.text },
+  actionBtnOn: { backgroundColor: '#FFFBEB', borderColor: '#FCD34D' },
+  pinChip: { borderColor: '#FCD34D', backgroundColor: '#FFFBEB' },
   chartWrap: { marginTop: 8, marginLeft: 2, backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECECF2', borderRadius: 12, padding: 12 },
   chartCaption: { fontSize: 11, fontWeight: '800', color: '#7C3AED', letterSpacing: 0.5, marginBottom: 10, textTransform: 'uppercase' },
   chartRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 9 },

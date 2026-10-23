@@ -187,36 +187,6 @@ def _resolve_date(spec, now) -> str:
     return now.strftime("%Y-%m-%d")
 
 
-async def _walk_ins(spec, now, allowed) -> dict:
-    from routes.walk_in_summary import _all_entries_today, _bills_by_branch, _branch_day_stats
-    date_str = _resolve_date(spec, now)
-    entries = await _all_entries_today(date_str)
-    bills = await _bills_by_branch(date_str)
-    aset = _allowed_set(allowed)
-    want = normalize_branch(spec["branch"]) if spec.get("branch") else None
-    per: dict = {}
-    for e in entries:
-        br = normalize_branch(e.get("branch"))
-        if not br or br == "HO":
-            continue
-        if aset is not None and br not in aset:
-            continue
-        if want and br != want:
-            continue
-        per.setdefault(br, []).append(e)
-    out = []
-    for br, rws in per.items():
-        st = _branch_day_stats(rws, bills.get(br))
-        out.append({"branch": br, "walk_ins": st["walk_ins"], "bills": st["bills"],
-                    "conversion_pct": st["bill_conv_rate"]})
-    out.sort(key=lambda x: -x["walk_ins"])
-    from helpers.uae_date import UAE_TZ  # noqa: F401
-    dd = datetime.strptime(date_str, "%Y-%m-%d").strftime("%d/%m/%Y")
-    return {"intent": "walk_ins", "date": dd, "branch": spec.get("branch"), "results": out,
-            "total_walk_ins": sum(x["walk_ins"] for x in out),
-            "note": None if out else "No walk-in entries found for that date/branch."}
-
-
 async def _daily_sales(spec, now, allowed) -> dict:
     """Sales + GP (+ net bills) per branch for a SINGLE day. Sales files are often
     uploaded a day late, so if the requested day has no rows we fall back to the
@@ -271,34 +241,6 @@ async def _daily_sales(spec, now, allowed) -> dict:
             "total_gp": round(sum(x["gp"] for x in out), 2), "note": note}
 
 
-async def _employee_incentive(spec, year, month, allowed) -> dict:
-    who = (spec.get("employee") or "").strip()
-    if not who:
-        return {"intent": "employee_incentive", "error": "No employee name given."}
-    u = None
-    if who.isdigit():
-        u = await db.users.find_one({"employee_id": who})
-    if not u:
-        u = await db.users.find_one({"name": {"$regex": re.escape(who), "$options": "i"}})
-    if not u:
-        return {"intent": "employee_incentive", "error": f"No employee matching '{who}'."}
-    aset = _allowed_set(allowed)
-    br = normalize_branch(u.get("branch_id") or u.get("branch") or "")
-    if aset is not None and br and br not in aset:
-        return {"intent": "employee_incentive", "error": "That employee is outside your branch scope."}
-    from routes.incentive_pool import _compute_slips
-    slips, _split = await _compute_slips(year, month, only_employee_id=u.get("employee_id"))
-    if not slips:
-        return {"intent": "employee_incentive", "employee": u.get("name"),
-                "note": f"No incentive record for {MONTHS[month]} {year}."}
-    s = slips[0]
-    return {"intent": "employee_incentive", "employee": s["name"], "branch": s["branch"],
-            "month": MONTHS[month], "year": year, "gp_achievement_pct": s["gp_achievement_pct"],
-            "gross_incentive": s["gross"], "take_home_75pct": s["direct"],
-            "special_duty_aed": s["special_duty_aed"], "total_payout": s["total_payout"],
-            "eligible": s["eligible"]}
-
-
 async def _employee_lookup(spec, allowed) -> dict:
     who = (spec.get("employee") or spec.get("branch") or "").strip()
     if not who:
@@ -319,21 +261,23 @@ async def _employee_lookup(spec, allowed) -> dict:
             "note": None if res else f"No employees matching '{who}' in your scope."}
 
 
-async def _run_intent(intent, spec, year, month, now, allowed) -> dict:
+async def _run_intent(intent, spec, year, month, now, allowed, requester: Optional[dict] = None) -> dict:
     try:
         if intent == "sales_turnover":
             from helpers.ai_sales_turnover import sales_turnover
             return await sales_turnover(spec, now, allowed)
+        if intent == "walk_ins":
+            from helpers.ai_walk_ins import walk_ins
+            return await walk_ins(spec, now, allowed)
+        if intent == "employee_incentive":
+            from helpers.ai_incentives import incentive
+            return await incentive(spec, now, allowed, requester or {})
         if intent == "top_performers":
             return await _top_performers(spec, year, month, allowed)
         if intent == "branch_performance":
             return await _branch_performance(spec, year, month, allowed)
         if intent == "daily_sales":
             return await _daily_sales(spec, now, allowed)
-        if intent == "walk_ins":
-            return await _walk_ins(spec, now, allowed)
-        if intent == "employee_incentive":
-            return await _employee_incentive(spec, year, month, allowed)
         if intent == "employee_lookup":
             return await _employee_lookup(spec, allowed)
     except Exception as e:
@@ -359,7 +303,8 @@ Convert the user's question into a STRICT JSON object (no prose, no markdown fen
   "date_from": "YYYY-MM-DD" or null,  // sales_turnover: explicit range or single day (e.g. "last week", "1 to 15 October", "Q1")
   "date_to": "YYYY-MM-DD" or null,
   "date_ref": "today" or "yesterday" or "YYYY-MM-DD" or null,  // for walk_ins and daily_sales
-  "employee": string or null,      // a person's name or id for employee_* intents
+  "employee": string or null,      // a person's name or id for employee_* intents; "me" when the asker means themselves
+  "compare": one of ["last_month","last_year","previous","last_week"] or null,  // sales_turnover / walk_ins: growth vs an earlier period ("vs last month", "YoY", "increase %", "growth", "till-date vs last month")
   "segment": one of ["gold","gold_jewellery","coins","studded","diamond","precious","uncut","platinum","silver","silver_jewellery","silver_coins"] or null,  // sales_turnover product segment filter
   "purity": string or null,        // sales_turnover: "22K", "18K", "24K", "14K", "PT950", "925" when the user names a karat/purity
   "group_by": one of ["category","purity","article_type","branch","salesperson","supplier","collection","gender","metal_color","sub_category","product","sub_brand","day","month"] or null,  // sales_turnover breakdown dimension
@@ -370,9 +315,10 @@ Guidance:
 - "top_performers": ranking salespeople by TARGET ACHIEVEMENT (best/worst vs target), optionally within a branch.
 - "branch_performance": how branches are doing vs TARGET this month (achievement %). Use sales_turnover (group_by branch) when no target/achievement is asked.
 - "daily_sales": a quick per-branch sales/GP figure for ONE day when nothing else is asked (sales_turnover with date_ref also works).
-- "walk_ins": store footfall / walk-in counts / conversion for a day.
-- "employee_incentive": how much incentive a named person earns/took home.
+- "walk_ins": store footfall — walk-in groups, customers, conversions and conversion %, bill-link (bills and bills/walk-ins %), walk-outs — for a day (date_ref), a month (month/year), a whole year (period "year") or a range (date_from/date_to); one branch or all; group_by "branch" (default for many stores), "day" (date-wise) or "month" (month-wise); compare for "% increase" / "growth" / "till-date vs last month". If no period is mentioned at all use date_ref "today".
+- "employee_incentive": incentive of a NAMED person ("what is my incentive" → employee "me"; "Sunand's incentive", "incentive of 152") OR of a whole STORE ("Hamdan store incentive", "store pool for Karama", "how many staff in Barsha are eligible") → set branch and leave employee null. Month/year default to the current month.
 - "employee_lookup": find a person's branch/designation.
+- Growth / comparison words ("vs last month", "compared to last year", "YoY", "MoM", "increase", "growth", "till date") → fill compare: "last_month" | "last_year" | "previous" | "last_week".
 - GP = gross profit. "achievement"/"target" => that metric's achievement %.
 - If month/year not stated, leave null (the current month is assumed). Map relative dates ("last month", "Q1", "last week", "YTD") with the current date given — for ranges fill date_from/date_to; for "this year"/"YTD" set period "year".
 - Match the branch to the closest name in the provided active-branch list.
@@ -382,6 +328,9 @@ _ANSWER_SYS = """You are Nishka Jewellery's analytics assistant for company lead
 Answer the user's question in clear, concise British English using ONLY the DATA provided — NEVER invent or estimate numbers.
 - Currency is AED; format large numbers with thousands separators. Weights are in grams (g). "bills" = number of invoices net of returns.
 - For sales_turnover DATA: answer EXACTLY the figures asked (e.g. only bills and profit if that is what was asked); mention the period and branch once. If a "breakdown" is present, list it as "KEY — turnover AED X (share %) · bills N · GP AED Y" lines, biggest first, max 15 lines. If the user asked for an average bill value use avg_bill_value; for "per day" figures use per_day.
+- If DATA has a "comparison": state the earlier period's figure and the growth_pct as "▲ +12.3% vs <comparison.label>" or "▼ −4.0% vs …" (null growth = earlier period had nothing — say so). In breakdowns add the growth per line when present.
+- For walk_ins DATA: walk_ins are customer GROUPS; give conversions and conversion_rate (bought / walked in), bills and bill_conversion_rate when asked about bills; list breakdown rows as "KEY — walk-ins N · conv N (x%) · bills N" with growth when present.
+- For employee_incentive DATA: "slip" = one person (achievement_pct of target_amount, slab, eligible, gross_incentive, take_home (take_home_share_pct of gross), store/HO pool, special duty, total_payout, components); "store" = whole-branch totals (eligible_count/staff_count, gross_incentive, take_home_total, store_pool, avg_achievement_pct) plus top "staff" lines and "store_pool_distribution" if present. Say clearly when someone is not eligible and why (achievement below the first slab).
 - For ranked lists, give a short readable list: "1. NAME — BRANCH — <key metric>".
 - Percentages are achievement of target where shown (gp_ach / sales_ach); gp_pct is gross profit as % of net turnover.
 - If DATA has an "error" or "note", explain it politely and, if useful, suggest how to rephrase.
@@ -409,21 +358,16 @@ def _parse_json(raw: str) -> dict:
         return {"intent": "unknown"}
 
 
-@router.post("/ask")
-async def ask(body: AskBody):
-    if not (EMERGENT_AVAILABLE and EMERGENT_LLM_KEY):
-        raise HTTPException(503, "AI assistant is not configured.")
-    _user, allowed = await _scope(body.employee_id)  # role gate + branch scope
-    _check_rate(body.employee_id)                    # protect the LLM budget
-    q = (body.query or "").strip()
-    if not q:
-        raise HTTPException(400, "Please type a question.")
+async def answer_question(employee_id: str, q: str, session_id: Optional[str] = None, *, user: Optional[dict] = None,
+                          allowed=None, log: bool = True) -> dict:
+    """Classify → aggregate → summarise. Shared by /ask and the 9 am pinned-question brief (pt.410)."""
+    if user is None:
+        user, allowed = await _scope(employee_id)
     now = uae_now()
-    sid = body.session_id or f"ai-{body.employee_id}-{uuid.uuid4().hex[:8]}"
+    sid = session_id or f"ai-{employee_id}-{uuid.uuid4().hex[:8]}"
     branches = await _active_branches()
-
     ctx = (f"Current date: {now.strftime('%d/%m/%Y')} (UAE). Current month={now.month}, "
-           f"year={now.year}. Active branches: {', '.join(branches)}.")
+           f"year={now.year}. Active branches: {', '.join(branches)}. The asker is employee {employee_id} ({(user or {}).get('name') or ''}).")
     try:
         spec = _parse_json(await _llm(_CLASSIFY_SYS, f"{ctx}\n\nQuestion: {q}", sid + "-classify"))
     except Exception as e:
@@ -433,7 +377,7 @@ async def ask(body: AskBody):
     intent = spec.get("intent") or "unknown"
     month = spec.get("month") if isinstance(spec.get("month"), int) and 1 <= spec.get("month") <= 12 else now.month
     year = spec.get("year") if isinstance(spec.get("year"), int) and 2000 < spec.get("year") < 2100 else now.year
-    result = await _run_intent(intent, spec, year, month, now, allowed)
+    result = await _run_intent(intent, spec, year, month, now, allowed, requester=user)
 
     try:
         answer = await _llm(_ANSWER_SYS, f"Question: {q}\n\nDATA (JSON):\n{json.dumps(result, default=str)}",
@@ -442,15 +386,150 @@ async def ask(body: AskBody):
         logger.error(f"[ai-search] answer failed: {e}")
         raise HTTPException(502, "AI assistant is busy, please try again.")
 
-    try:
-        await db.ai_search_log.insert_one({
-            "employee_id": body.employee_id, "session_id": sid, "query": q,
-            "intent": intent, "spec": spec, "created_at": datetime.now(timezone.utc).isoformat()})
-    except Exception:
-        pass
+    if log:
+        try:
+            await db.ai_search_log.insert_one({
+                "employee_id": employee_id, "session_id": sid, "query": q,
+                "intent": intent, "spec": spec, "created_at": datetime.now(timezone.utc).isoformat()})
+        except Exception:
+            pass
 
     return {"answer": (answer or "").strip(), "intent": intent, "data": result,
             "session_id": sid, "period": {"month": month, "year": year, "month_name": MONTHS[month]}}
+
+
+@router.post("/ask")
+async def ask(body: AskBody):
+    if not (EMERGENT_AVAILABLE and EMERGENT_LLM_KEY):
+        raise HTTPException(503, "AI assistant is not configured.")
+    user, allowed = await _scope(body.employee_id)  # role gate + branch scope
+    _check_rate(body.employee_id)                    # protect the LLM budget
+    q = (body.query or "").strip()
+    if not q:
+        raise HTTPException(400, "Please type a question.")
+    return await answer_question(body.employee_id, q, body.session_id, user=user, allowed=allowed)
+
+
+# --------------------------------------------------------------------------
+# pt.410 — Pinned questions → delivered with the 9 am WhatsApp brief
+# --------------------------------------------------------------------------
+PINS_COL = "ai_search_pins"
+MAX_PINS = 5
+
+
+class PinBody(BaseModel):
+    employee_id: str
+    query: str
+
+
+def _pin_view(p: dict) -> dict:
+    return {"id": p["id"], "query": p["query"], "created_at": p.get("created_at"), "last_sent_at": p.get("last_sent_at"),
+            "last_answer": p.get("last_answer")}
+
+
+@router.get("/pins")
+async def list_pins(employee_id: str):
+    await _scope(employee_id)
+    pins = await db[PINS_COL].find({"employee_id": str(employee_id), "active": True}, {"_id": 0}).sort("created_at", 1).to_list(MAX_PINS)
+    return {"pins": [_pin_view(p) for p in pins], "max": MAX_PINS}
+
+
+@router.post("/pins")
+async def add_pin(body: PinBody):
+    await _scope(body.employee_id)
+    q = (body.query or "").strip()
+    if not q:
+        raise HTTPException(400, "Nothing to pin.")
+    existing = await db[PINS_COL].find({"employee_id": str(body.employee_id), "active": True}, {"_id": 0}).to_list(MAX_PINS + 1)
+    dup = next((p for p in existing if p["query"].strip().lower() == q.lower()), None)
+    if dup:
+        return {"pinned": True, "pin": _pin_view(dup), "already": True}
+    if len(existing) >= MAX_PINS:
+        raise HTTPException(409, f"You can pin up to {MAX_PINS} questions — unpin one first.")
+    pin = {"id": uuid.uuid4().hex[:12], "employee_id": str(body.employee_id), "query": q, "active": True,
+           "created_at": datetime.now(timezone.utc).isoformat(), "last_sent_at": None, "last_sent_date": None, "last_answer": None}
+    await db[PINS_COL].insert_one(dict(pin))
+    return {"pinned": True, "pin": _pin_view(pin)}
+
+
+@router.post("/pins/{pin_id}/remove")
+async def remove_pin(pin_id: str, body: AskBody):
+    await _scope(body.employee_id)
+    r = await db[PINS_COL].update_one({"id": pin_id, "employee_id": str(body.employee_id), "active": True}, {"$set": {"active": False, "removed_at": datetime.now(timezone.utc).isoformat()}})
+    if not r.matched_count:
+        raise HTTPException(404, "Pin not found.")
+    return {"removed": True}
+
+
+def _one_line(s: str, limit: int = 420) -> str:
+    s = re.sub(r"\s*\n+\s*", " · ", (s or "").strip()).replace("*", "")
+    s = re.sub(r"\s{2,}", " ", s)
+    return s if len(s) <= limit else s[:limit - 1].rstrip() + "…"
+
+
+async def build_pinned_brief(employee_id: str, fire_date: Optional[str] = None) -> Optional[dict]:
+    """Answer every active pin of one leader → {text, pins:[...]}; None when nothing is pinned."""
+    pins = await db[PINS_COL].find({"employee_id": str(employee_id), "active": True}, {"_id": 0}).sort("created_at", 1).to_list(MAX_PINS)
+    if not pins:
+        return None
+    user, allowed = await _scope(employee_id)
+    now = uae_now()
+    parts, answered = [], []
+    for p in pins:
+        try:
+            res = await answer_question(employee_id, p["query"], f"pin-{p['id']}-{now.strftime('%Y%m%d')}", user=user, allowed=allowed, log=False)
+            ans = res.get("answer") or "No answer."
+        except Exception as e:  # noqa: BLE001
+            ans = f"Could not answer just now ({e.__class__.__name__})."
+        answered.append({"id": p["id"], "query": p["query"], "answer": ans})
+        parts.append(f"❓ {_one_line(p['query'], 120)} → {_one_line(ans)}")
+        await db[PINS_COL].update_one({"id": p["id"]}, {"$set": {"last_answer": ans[:1500], "last_sent_at": datetime.now(timezone.utc).isoformat(), "last_sent_date": fire_date}})
+    first = ((user or {}).get("name") or "").split(" ")[0].title()
+    text = f"📌 *Ask Nishka — your pinned questions* ({now.strftime('%d/%m/%Y')}) | Hi {first}: " + " | ".join(parts)
+    return {"text": text, "pins": answered}
+
+
+async def send_pinned_briefs(fire_date: str) -> dict:
+    """Called by the morning-brief scheduler right after the 9 am brief: one WhatsApp per leader with pins (once per fire_date)."""
+    from helpers.email_settings import normalize_phone_intl
+    from routes.otp_auth import _choose_otp_mobile
+    from routes.whatsapp_service import send_whatsapp_text
+    leaders = await db[PINS_COL].distinct("employee_id", {"active": True})
+    sent, skipped, failed = [], [], []
+    for eid in leaders:
+        if await db[PINS_COL].count_documents({"employee_id": eid, "active": True, "last_sent_date": fire_date}) > 0:
+            skipped.append({"employee_id": eid, "reason": "already sent today"})
+            continue
+        u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1, "official_mobile": 1, "personal_mobile": 1, "mobile_number": 1, "is_active": 1, "is_test_account": 1})
+        if not u or u.get("is_active") is False or u.get("is_test_account"):
+            skipped.append({"employee_id": eid, "reason": "inactive or test account"})
+            continue
+        raw_mobile, _k = _choose_otp_mobile(u)
+        mobile = normalize_phone_intl(raw_mobile) if raw_mobile else ""
+        if not mobile:
+            skipped.append({"employee_id": eid, "reason": "no mobile on file"})
+            continue
+        try:
+            brief = await build_pinned_brief(eid, fire_date)
+            if not brief:
+                continue
+            res = await send_whatsapp_text(mobile, brief["text"], context={"module": "routes.ai_search", "kind": "pinned_brief", "employee_id": eid})
+            (sent if res.get("success") else failed).append({"employee_id": eid, "pins": len(brief["pins"]), "error": None if res.get("success") else str(res.get("error"))})
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[ai-search] pinned brief for %s failed: %s", eid, e)
+            failed.append({"employee_id": eid, "error": str(e)})
+    return {"sent": sent, "skipped": skipped, "failed": failed}
+
+
+@router.post("/pins/preview")
+async def preview_pins(body: AskBody):
+    """Run the leader's pins now and return the exact WhatsApp text (nothing is sent)."""
+    await _scope(body.employee_id)
+    _check_rate(body.employee_id)
+    brief = await build_pinned_brief(body.employee_id, None)
+    if not brief:
+        raise HTTPException(404, "You have no pinned questions yet.")
+    return brief
 
 
 @router.get("/recent")
