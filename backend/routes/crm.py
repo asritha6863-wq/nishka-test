@@ -240,21 +240,46 @@ def _norm_phone(p) -> str:
 
 def _clean_phone(raw) -> str:
     """Normalize a messy source phone (e.g. 'United Arab Emirates561658652',
-    '0501234567', '971...') into '+<digits>'. Strips any text, drops a UAE trunk
-    0, prepends 971 for bare 9-digit UAE mobiles, and returns '' when no usable
-    number (9-15 digits) can be recovered."""
+    '0501234567', '971...', '9710 56…', Indian '9876543210') into '+<digits>'.
+    Strips any text, drops a UAE trunk 0 (also the stray 0 after 971), prepends
+    971 for bare 9-digit UAE mobiles and 91 for bare 10-digit Indian mobiles
+    (6–9 start), and returns '' when no usable number (9-15 digits) remains."""
     d = re.sub(r"\D", "", str(raw or ""))
     if not d:
         return ""
     if d.startswith("00"):
         d = d[2:]
+    if len(d) == 13 and d.startswith("9710"):
+        d = "971" + d[4:]                # '+971 0 5x xxx xxxx' → drop the trunk 0
+    if len(d) == 11 and d.startswith("0") and d[1] in "6789":
+        d = d[1:]                        # Indian mobile written with trunk 0 → 10 digits
     if len(d) == 10 and d.startswith("0"):
-        d = d[1:]                       # drop UAE trunk 0 → 9 digits
+        d = d[1:]                        # drop UAE trunk 0 → 9 digits
     if len(d) == 9 and d.startswith("5"):
-        d = "971" + d                   # bare UAE mobile → add country code
+        d = "971" + d                    # bare UAE mobile → add country code
+    elif len(d) == 10 and d[0] in "6789":
+        d = "91" + d                     # bare Indian mobile → add country code
     if len(d) < 9 or len(d) > 15:
-        return ""                       # unrecoverable / junk
+        return ""                        # unrecoverable / junk
     return "+" + d
+
+
+def _name_key(name) -> str:
+    """Loose name key for the no-phone fallback match: upper-case, titles and punctuation removed, single spaces."""
+    s = re.sub(r"[^A-Z0-9 ]+", " ", str(name or "").upper())
+    parts = [p for p in s.split() if p not in {"MR", "MRS", "MS", "MISS", "DR", "SHRI", "SMT", "M/S"}]
+    return " ".join(parts)
+
+
+_BRANCH_FOLD = (("MUSSAFAH", "MUSAFFAH"), ("MEENABAZAAR", "MEENABAZAR"), ("ALQUOZ", "QUOZ"), ("HAMDANSTREET", "HAMDAN"), ("SAFARIMALL", "SAFARI"))
+
+
+def _branch_compact(s) -> str:
+    """Letters/digits only + common spelling folds, so 'Silver - Musaffah' == 'SILVER-MUSSAFAH'."""
+    c = re.sub(r"[^A-Z0-9]", "", str(s or "").upper())
+    for a, b in _BRANCH_FOLD:
+        c = c.replace(a, b)
+    return c
 
 
 _DATE_FORMATS = ["%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y",
@@ -2662,12 +2687,16 @@ async def spend_milestones(employee_id: str = Query(None), limit: int = 200):
     scope, branches = await resolve_module_scope(db, employee_id, "crm")
     sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
     q = {"total_value": {"$gt": 0}}
+    # pt.413 — only rows that can possibly be within `gap` of a tier (was a full scan incl. every followups array → 30 s)
+    _mins = [t.get("min_value") or 0 for t in tiers if (t.get("min_value") or 0) > 0]
+    if _mins:
+        q = {"$and": [q, {"$or": [{"total_value": {"$gte": m - gap, "$lt": m}} for m in _mins]}]}
     if sf:
         q = {"$and": [q, sf]}
     items = []
     async for ct in db[CONTACTS_COL].find(q, {"_id": 0, "contact_id": 1, "name": 1, "phone": 1,
                                               "branch": 1, "total_value": 1, "vip_tier": 1, "nationality": 1,
-                                              "next_followup": 1, "followups": 1}):
+                                              "next_followup": 1, "followups": {"$slice": 1}}):
         tv = ct.get("total_value") or 0
         nxt = next((t for t in tiers if (t.get("min_value") or 0) > tv), None)
         if not nxt:
@@ -2719,7 +2748,8 @@ async def vip_leaderboard(employee_id: str = Query(None), month: str = Query(Non
 @router.post("/import/contacts")
 async def bulk_import_contacts(request: Request, file: UploadFile = File(...), created_by: str = Query(""),
                                branch: str = Query(""), source_month: str = Query(""),
-                               replace: bool = Query(False), dry_run: bool = Query(False)):
+                               replace: bool = Query(False), dry_run: bool = Query(False),
+                               branch_from_file: bool = Query(False)):
     """Import customers from Excel/CSV (branch-wise monthly uploads).
     `dry_run=true` (pt.394) runs the full matching but writes NOTHING — returns the
     new / refreshed / unchanged counts and samples so the uploader can confirm first.
@@ -2732,6 +2762,11 @@ async def bulk_import_contacts(request: Request, file: UploadFile = File(...), c
     only refreshed where the file has newer / missing details (email, DOB, IDs,
     address, type …) — reported as 'updated' or 'unchanged'. Nothing is removed,
     so the file can cover any date range (daily, weekly, 10-daily, one-off).
+    pt.413 — a combined all-stores file is segregated by its Branch / Store column
+    (`branch_from_file=true`, or any row whose branch column names a known store);
+    repeated customers are also recognised by name + DOB, and — when a row has no
+    phone / ID at all — by the same name in the same store, so re-uploads never
+    duplicate them. Phones: 971… → +971…, bare 10-digit Indian mobiles → +91….
     Only when `replace=true` AND a branch is given is that store's list wiped first
     (for a corrected master file)."""
     import openpyxl
@@ -2739,14 +2774,44 @@ async def bulk_import_contacts(request: Request, file: UploadFile = File(...), c
 
     await _require_uploader(_token_eid(request, created_by), "import customers")  # pt.395 — 007 / 107 / Bimal / Akhil (+ admins) only, by TOKEN
     # pt.142 — store-scoped CRM users may import only into their own store.
+    from helpers.branch_scope import normalize_branch
     _scope, _branches = await resolve_module_scope(db, created_by, "crm")
+    _allowed = None
     if _scope == "branch":
-        from helpers.branch_scope import normalize_branch
         _allowed = {normalize_branch(b) for b in (_branches or [])}
-        if not branch:
+        if not branch and not branch_from_file:
             raise HTTPException(status_code=400, detail="Select your store before importing")
-        if normalize_branch(branch) not in _allowed:
+        if branch and normalize_branch(branch) not in _allowed:
             raise HTTPException(status_code=403, detail="You can only import into your own store")
+    if not branch and not branch_from_file:
+        raise HTTPException(status_code=400, detail="Select a store, or choose 'All stores — use the Branch column in the file'")
+    # pt.413 — known stores for the per-row Branch / Store column
+    _known_branches = {normalize_branch(b) for b in await db["sales_invoices"].distinct("branch") if b}
+    _known_branches |= {normalize_branch(b.get("branch_id") or "") for b in await db["branches"].find({}, {"_id": 0, "branch_id": 1}).to_list(100) if b.get("branch_id")}
+    _known_branches.discard("")
+    _known_branches.discard("HO")
+    # pt.413 — prefer the spelling the sales upload uses (e.g. MEENA BAZAR over MEENABAZAR, SILVER - MUSAFFAH over SILVER-MUSSAFAH)
+    _sales_branches = {normalize_branch(b) for b in await db["sales_invoices"].distinct("branch") if b}
+    _contact_branches = {normalize_branch(b) for b in await db[CONTACTS_COL].distinct("branch") if b}
+    _known_sorted = sorted(_known_branches, key=lambda k: (k not in _sales_branches, k not in _contact_branches, k))
+
+    def _store_from_cell(raw: str) -> str:
+        """'Meenabazar' / 'Silver Musaffah' / 'Al Quoz' → the known store id (compact, spelling-folded compare;
+        the spelling already used by sales / existing customers wins over duplicate master entries)."""
+        c = _branch_compact(raw)
+        if not c:
+            return ""
+        for k in _known_sorted:
+            if _branch_compact(k) == c:
+                return k
+        nb = normalize_branch(raw)
+        if nb in _known_branches:
+            return nb
+        for k in _known_sorted:
+            kc = _branch_compact(k)
+            if kc and len(c) >= 4 and (kc in c or c in kc):
+                return k
+        return ""
 
     content = await file.read()
     now = datetime.now(timezone.utc).isoformat()
@@ -2758,7 +2823,7 @@ async def bulk_import_contacts(request: Request, file: UploadFile = File(...), c
         low = {str(c or "").strip().lower() for c in cells}
         known = {"contact", "email id", "email", "identity no.", "identity no",
                  "national id", "dob", "date of birth", "customer type",
-                 "phone", "mobile", "special day", "nationality"}
+                 "phone", "mobile", "special day", "nationality", "branch", "store", "showroom"}
         return "name" in low and bool(low & known)
 
     filename = (file.filename or "").lower()
@@ -2798,33 +2863,45 @@ async def bulk_import_contacts(request: Request, file: UploadFile = File(...), c
 
     # Replace mode: wipe this store's existing customers first so a corrected
     # file can be re-uploaded cleanly (avoids the "rows already exist" wall).
-    br = (branch or "").upper().strip()
+    br = normalize_branch(branch) if branch else ""
     replaced_count = 0
-    if replace and br:
+    if replace and br and not branch_from_file:
         if dry_run:
             replaced_count = await db[CONTACTS_COL].count_documents({"branch": br})
         else:
             rdel = await db[CONTACTS_COL].delete_many({"branch": br})
             replaced_count = rdel.deleted_count
+    else:
+        replace = False
 
     # Preload existing dedupe keys once (customer is unique across the directory) — with the fields we may refresh.
     MERGE_FIELDS = ("email", "dob", "dob_md", "special_day", "special_day_md", "identity_no", "national_id", "trade_no", "nominee",
                     "address", "city", "state", "country", "nationality", "customer_type", "first_name", "last_name")
-    existing_phones, existing_ids = {}, {}
+    existing_phones, existing_ids, existing_name_dob, existing_name_branch = {}, {}, {}, {}
     _exist_q = {"branch": {"$ne": br}} if (dry_run and replace and br) else {}  # preview of replace: that store's list would be gone
     field_changes: dict = {}
-    async for c in db[CONTACTS_COL].find(_exist_q, {"_id": 0, "contact_id": 1, "phone_norm": 1, "branch": 1, "name": 1, "category": 1, **{k: 1 for k in MERGE_FIELDS}}):
+    async for c in db[CONTACTS_COL].find(_exist_q, {"_id": 0, "contact_id": 1, "phone": 1, "phone_norm": 1, "branch": 1, "name": 1, "category": 1, **{k: 1 for k in MERGE_FIELDS}}):
         if c.get("phone_norm"):
             existing_phones[c["phone_norm"]] = c
         for k in ("identity_no", "national_id"):
             if c.get(k):
                 existing_ids[str(c[k]).strip()] = c
+        nk = _name_key(c.get("name"))
+        if nk:
+            if c.get("dob"):
+                existing_name_dob.setdefault((nk, str(c["dob"])[:10]), c)
+            existing_name_branch.setdefault((nk, normalize_branch(c.get("branch") or "")), c)
 
     to_insert, existing_hits, invalid = [], [], 0
     merge_ops, updated_names, unchanged_count = [], [], 0
-    seen_phones, seen_ids = set(), set()
+    seen_phones, seen_ids, seen_name_dob, seen_name_branch = set(), set(), set(), set()
     phone_missing = 0
+    unknown_store, unknown_stores = 0, {}   # pt.413 — rows whose Branch / Store cell names no known store
+    by_branch: dict = {}
     report = []  # per-row outcomes for the downloadable duplicate/skip report
+
+    def _tally(b, k):
+        by_branch.setdefault(b or "—", {"new": 0, "updated": 0, "unchanged": 0, "skipped": 0})[k] += 1
 
     for i, row in enumerate(rows):
         name = pick(row, "name", "customer name", "full name").upper().strip()
@@ -2835,6 +2912,22 @@ async def bulk_import_contacts(request: Request, file: UploadFile = File(...), c
         if not name:
             invalid += 1
             report.append({"row": i + 1, "name": "", "phone": "", "identity_no": "", "national_id": "", "status": "Skipped", "reason": "Missing customer name"})
+            continue
+        # pt.413 — segregate by the row's Branch / Store column when it names a known store; else the selected store
+        row_br_raw = pick(row, "branch", "store", "store name", "branch name", "showroom", "outlet", "location", "shop")
+        row_br = _store_from_cell(row_br_raw) if row_br_raw else ""
+        row_branch = row_br or br
+        if not row_branch:
+            unknown_store += 1
+            unknown_stores[row_br_raw or "(blank)"] = unknown_stores.get(row_br_raw or "(blank)", 0) + 1
+            report.append({"row": i + 1, "name": name, "phone": "", "identity_no": "", "national_id": "", "status": "Skipped",
+                           "reason": ("Unknown store '%s' in the Branch column" % row_br_raw) if row_br_raw else "No store in the Branch column"})
+            _tally("—", "skipped")
+            continue
+        if _allowed is not None and row_branch not in _allowed:
+            invalid += 1
+            report.append({"row": i + 1, "name": name, "phone": "", "identity_no": "", "national_id": "", "status": "Skipped", "reason": f"{row_branch} is outside your store scope"})
+            _tally(row_branch, "skipped")
             continue
         mapped = {
             "name": name, "first_name": first, "last_name": last,
@@ -2856,7 +2949,10 @@ async def bulk_import_contacts(request: Request, file: UploadFile = File(...), c
         extra = _contact_fields_from(mapped)
         pn, idn, nid = extra["phone_norm"], extra["identity_no"], extra["national_id"]
         id_keys = [x for x in (idn, nid) if x]
-        report_row = {"row": i + 1, "name": name, "phone": mapped.get("phone", ""),
+        nk = _name_key(name)
+        dob_key = (nk, str(extra.get("dob") or "")[:10]) if nk and extra.get("dob") else None
+        nb_key = (nk, row_branch) if nk else None
+        report_row = {"row": i + 1, "name": name, "branch": row_branch, "phone": mapped.get("phone", ""),
                       "cleaned_phone": extra["phone"], "identity_no": idn, "national_id": nid}
 
         dupe_reason, match = "", None
@@ -2869,6 +2965,14 @@ async def bulk_import_contacts(request: Request, file: UploadFile = File(...), c
             match = next(existing_ids[k] for k in id_keys if k in existing_ids)
         elif any(k in seen_ids for k in id_keys):
             dupe_reason = "Duplicate Identity/National ID within this file"
+        elif dob_key and dob_key in existing_name_dob:
+            dupe_reason, match = "Already in directory (same name + date of birth)", existing_name_dob[dob_key]
+        elif dob_key and dob_key in seen_name_dob:
+            dupe_reason = "Duplicate name + date of birth within this file"
+        elif not pn and not id_keys and nb_key and nb_key in existing_name_branch:
+            dupe_reason, match = "Already in directory (same name in this store, no phone/ID to compare)", existing_name_branch[nb_key]
+        elif not pn and not id_keys and nb_key and nb_key in seen_name_branch:
+            dupe_reason = "Duplicate name within this file (no phone/ID)"
         if dupe_reason:
             existing_hits.append(name)
             if match:
@@ -2880,40 +2984,56 @@ async def bulk_import_contacts(request: Request, file: UploadFile = File(...), c
                         patch[k] = str(nv).strip() if not isinstance(nv, str) else nv
                 if mapped.get("customer_type") and (match.get("category") or "") != mapped["customer_type"]:
                     patch["category"] = mapped["customer_type"]
-                if br and not match.get("branch"):
-                    patch["branch"] = br
+                if row_branch and not match.get("branch"):
+                    patch["branch"] = row_branch
+                if extra["phone"] and pn and pn != (match.get("phone_norm") or ""):
+                    # matched by ID / name+DOB with a NEW number → take it, keep the old one on record
+                    patch["phone"], patch["phone_norm"] = extra["phone"], pn
+                    if match.get("phone"):
+                        patch["previous_phone"] = match["phone"]
+                    existing_phones[pn] = match
                 if patch:
                     for k in patch:
-                        if k not in ("dob_md", "special_day_md", "category"):
+                        if k not in ("dob_md", "special_day_md", "category", "phone_norm", "previous_phone"):
                             field_changes[k] = field_changes.get(k, 0) + 1
                     patch["updated_at"] = now
                     patch["last_import_at"] = now
                     patch["last_import_by"] = created_by
                     merge_ops.append(UpdateOne({"contact_id": match["contact_id"]}, {"$set": patch}))
                     updated_names.append(name)
-                    report.append({**report_row, "status": "Updated", "reason": dupe_reason + " — refreshed: " + ", ".join(k for k in patch if k not in ("updated_at", "last_import_at", "last_import_by"))})
+                    _tally(normalize_branch(match.get("branch") or row_branch), "updated")
+                    report.append({**report_row, "status": "Updated", "reason": dupe_reason + " — refreshed: " + ", ".join(k for k in patch if k not in ("updated_at", "last_import_at", "last_import_by", "phone_norm"))})
                 else:
                     unchanged_count += 1
                     merge_ops.append(UpdateOne({"contact_id": match["contact_id"]}, {"$set": {"last_import_at": now}}))
+                    _tally(normalize_branch(match.get("branch") or row_branch), "unchanged")
                     report.append({**report_row, "status": "Unchanged", "reason": dupe_reason})
             else:
+                _tally(row_branch, "skipped")
                 report.append({**report_row, "status": "Skipped", "reason": dupe_reason})
             continue
 
         if not extra["phone"]:
             phone_missing += 1
             report.append({**report_row, "status": "Imported", "reason": "No valid phone number"})
+        else:
+            report.append({**report_row, "status": "New", "reason": "New customer" + (" (DOB " + extra["dob"] + ")" if extra.get("dob") else "")})
 
         if pn:
             seen_phones.add(pn)
         for k in id_keys:
             seen_ids.add(k)
+        if dob_key:
+            seen_name_dob.add(dob_key)
+        if nb_key:
+            seen_name_branch.add(nb_key)
+        _tally(row_branch, "new")
 
         contact = {
             "contact_id": f"C-{int(datetime.now(timezone.utc).timestamp()*1000)}-{i}",
             "name": name,
             "category": mapped.get("customer_type") or "Individual",
-            "branch": br,
+            "branch": row_branch,
             "source_month": source_month or "",
             "notes": "", "tags": [],
             "total_purchases": 0, "total_value": 0, "last_purchase_date": None,
@@ -2933,9 +3053,10 @@ async def bulk_import_contacts(request: Request, file: UploadFile = File(...), c
             "new_sample": [c["name"] for c in to_insert[:25]], "updated_sample": updated_names[:25],
             "field_changes": field_changes,
             "mode": "replace" if (replace and br) else "merge",
-            "skipped": len(existing_hits) + invalid, "existing": len(existing_hits), "existing_sample": existing_hits[:25],
+            "skipped": len(existing_hits) + invalid + unknown_store, "existing": len(existing_hits), "existing_sample": existing_hits[:25],
             "invalid": invalid, "phone_missing": phone_missing, "replaced": replaced_count,
             "report": report[:5000], "errors": [], "total_rows": len(rows), "branch": br,
+            "branch_from_file": branch_from_file, "by_branch": by_branch, "known_branches": sorted(_known_branches), "unknown_store": unknown_store, "unknown_stores": unknown_stores,
         }
     for start in range(0, len(to_insert), 500):
         chunk = to_insert[start:start + 500]
@@ -2963,10 +3084,11 @@ async def bulk_import_contacts(request: Request, file: UploadFile = File(...), c
         _by = await db.users.find_one({"employee_id": created_by}, {"_id": 0, "name": 1}) if created_by else None
         await db["crm_import_log"].insert_one({
             "at": datetime.now(timezone.utc).isoformat(), "by": created_by or "", "by_name": (_by or {}).get("name") or "",
-            "branch": br, "source_month": source_month or "", "file_name": file.filename or "", "kind": "contacts",
+            "branch": br or ("ALL" if branch_from_file else ""), "source_month": source_month or "", "file_name": file.filename or "", "kind": "contacts",
             "total_rows": len(rows), "created": created, "replaced": replaced_count, "existing": len(existing_hits),
             "updated": updated, "unchanged": unchanged_count, "mode": "replace" if (replace and br) else "merge",
             "invalid": invalid, "phone_missing": phone_missing, "errors": len(errors),
+            "by_branch": by_branch, "branch_from_file": branch_from_file, "unknown_store": unknown_store,
         })
     except Exception as e:  # noqa: BLE001
         logging.getLogger(__name__).warning("crm import log failed: %s", e)
@@ -2979,7 +3101,7 @@ async def bulk_import_contacts(request: Request, file: UploadFile = File(...), c
         "field_changes": field_changes,
         "updated_sample": updated_names[:25],
         "mode": "replace" if (replace and br) else "merge",
-        "skipped": len(existing_hits) + invalid,
+        "skipped": len(existing_hits) + invalid + unknown_store,
         "existing": len(existing_hits),
         "existing_sample": existing_hits[:25],
         "invalid": invalid,
@@ -2989,8 +3111,29 @@ async def bulk_import_contacts(request: Request, file: UploadFile = File(...), c
         "errors": errors,
         "total_rows": len(rows),
         "branch": br,
+        "branch_from_file": branch_from_file, "by_branch": by_branch, "unknown_store": unknown_store, "unknown_stores": unknown_stores,
         "purchases_matched": purchases.get("matched", 0),
     }
+
+
+@router.post("/maintenance/reclean-phones")
+async def crm_reclean_phones(request: Request, created_by: str = Query(""), dry_run: bool = Query(True)):
+    """pt.413 — re-run the phone cleaner over the directory (e.g. '+9710 5x…' trunk zeros, bare Indian 10-digit
+    numbers → +91). Matching keys (last 9 digits) are unaffected. dry_run=true only reports."""
+    await _require_uploader(_token_eid(request, created_by), "re-clean customer phones")
+    changes, sample = [], []
+    async for c in db[CONTACTS_COL].find({"phone": {"$nin": ["", None]}}, {"_id": 0, "contact_id": 1, "phone": 1, "phone_norm": 1}):
+        new = _clean_phone(c.get("phone"))
+        if new and new != c.get("phone"):
+            changes.append(UpdateOne({"contact_id": c["contact_id"]}, {"$set": {"phone": new, "phone_norm": _norm_phone(new), "updated_at": datetime.now(timezone.utc).isoformat()}}))
+            if len(sample) < 30:
+                sample.append({"from": c.get("phone"), "to": new})
+    modified = 0
+    if changes and not dry_run:
+        for start in range(0, len(changes), 500):
+            res = await db[CONTACTS_COL].bulk_write(changes[start:start + 500], ordered=False)
+            modified += res.modified_count
+    return {"dry_run": dry_run, "would_change": len(changes), "modified": modified, "sample": sample}
 
 
 @router.get("/import/history")
