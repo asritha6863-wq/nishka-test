@@ -157,9 +157,10 @@ async def _branch_performance(spec, year, month, allowed) -> dict:
     agg: dict = {}
     for r in rows:
         b = agg.setdefault(r["branch"], {"branch": r["branch"], "sales": 0.0, "gp": 0.0,
-                                         "sales_target": 0.0, "gp_target": 0.0, "people": 0})
+                                         "sales_target": 0.0, "gp_target": 0.0, "people": 0, "bills": 0})
         b["sales"] += r["sales"]
         b["gp"] += r["gp"]
+        b["bills"] += int(r.get("bills") or 0)
         b["sales_target"] += r["sales_target"]
         b["gp_target"] += r["gp_target"]
         b["people"] += 1
@@ -320,6 +321,9 @@ async def _employee_lookup(spec, allowed) -> dict:
 
 async def _run_intent(intent, spec, year, month, now, allowed) -> dict:
     try:
+        if intent == "sales_turnover":
+            from helpers.ai_sales_turnover import sales_turnover
+            return await sales_turnover(spec, now, allowed)
         if intent == "top_performers":
             return await _top_performers(spec, year, month, allowed)
         if intent == "branch_performance":
@@ -344,33 +348,42 @@ async def _run_intent(intent, spec, year, month, now, allowed) -> dict:
 _CLASSIFY_SYS = """You are the query router for Nishka Jewellery's internal analytics assistant.
 Convert the user's question into a STRICT JSON object (no prose, no markdown fences) with EXACTLY these keys:
 {
-  "intent": one of ["top_performers","branch_performance","daily_sales","walk_ins","employee_incentive","employee_lookup","unknown"],
+  "intent": one of ["sales_turnover","top_performers","branch_performance","daily_sales","walk_ins","employee_incentive","employee_lookup","unknown"],
   "branch": string or null,        // a canonical branch name if the user names one, else null
   "metric": "gp" or "sales",       // default "gp"
   "direction": "top" or "bottom",  // default "top"
-  "limit": integer,                // default 5
+  "limit": integer,                // default 5 (for sales_turnover breakdowns default 15)
   "month": integer 1-12 or null,
   "year": integer or null,
+  "period": "month" or "year" or "range" or "day" or null,   // sales_turnover: "year" when the question is about a whole year / YTD
+  "date_from": "YYYY-MM-DD" or null,  // sales_turnover: explicit range or single day (e.g. "last week", "1 to 15 October", "Q1")
+  "date_to": "YYYY-MM-DD" or null,
   "date_ref": "today" or "yesterday" or "YYYY-MM-DD" or null,  // for walk_ins and daily_sales
-  "employee": string or null       // a person's name or id for employee_* intents
+  "employee": string or null,      // a person's name or id for employee_* intents
+  "segment": one of ["gold","gold_jewellery","coins","studded","diamond","precious","uncut","platinum","silver","silver_jewellery","silver_coins"] or null,  // sales_turnover product segment filter
+  "purity": string or null,        // sales_turnover: "22K", "18K", "24K", "14K", "PT950", "925" when the user names a karat/purity
+  "group_by": one of ["category","purity","article_type","branch","salesperson","supplier","collection","gender","metal_color","sub_category","product","sub_brand","day","month"] or null,  // sales_turnover breakdown dimension
+  "filters": object or null        // sales_turnover extra text filters, e.g. {"category":"GOLD JEWELLERY"} / {"supplier":"SCM"} / {"collection":"..."} / {"salesperson":"..."}
 }
 Guidance:
-- "top_performers": ranking salespeople (best/worst by GP or sales, optionally within a branch).
-- "branch_performance": how branches/stores are doing this MONTH (monthly sales, GP, achievement).
-- "daily_sales": sales or GP (gross profit) for a SPECIFIC DAY/date (e.g. "yesterday", "on 10 July", "today"), optionally for one branch. Set date_ref. Choose this (NOT branch_performance) whenever the question is about a single day/date rather than the whole month.
+- "sales_turnover" (DEFAULT for any sales question): turnover / sales / revenue, gross profit (GP) and GP %, number of bills / invoices, returns, pieces, gold or silver weight (grams), discount, average bill value, per-day averages, data days — for a month, a whole year, a date range or one day; for one branch or all stores; optionally FILTERED to gold / studded / diamond / silver / coins / a purity (22K…) / a category or supplier; optionally BROKEN DOWN by category, purity, article type, branch, salesperson, supplier, collection, gender, metal colour, day or month. Examples: "gold sale in Hamdan in January" → segment gold; "22K turnover this month" → purity 22K; "category wise sales for Karama" → group_by category; "purity wise sales" → group_by purity; "how many bills / avg bill value / profit and bills" → no group_by; "daily sales trend for October" → group_by day; "which salesperson sold most silver" → segment silver, group_by salesperson.
+- "top_performers": ranking salespeople by TARGET ACHIEVEMENT (best/worst vs target), optionally within a branch.
+- "branch_performance": how branches are doing vs TARGET this month (achievement %). Use sales_turnover (group_by branch) when no target/achievement is asked.
+- "daily_sales": a quick per-branch sales/GP figure for ONE day when nothing else is asked (sales_turnover with date_ref also works).
 - "walk_ins": store footfall / walk-in counts / conversion for a day.
 - "employee_incentive": how much incentive a named person earns/took home.
 - "employee_lookup": find a person's branch/designation.
 - GP = gross profit. "achievement"/"target" => that metric's achievement %.
-- If month/year not stated, leave null. Map relative dates with the current date given.
+- If month/year not stated, leave null (the current month is assumed). Map relative dates ("last month", "Q1", "last week", "YTD") with the current date given — for ranges fill date_from/date_to; for "this year"/"YTD" set period "year".
 - Match the branch to the closest name in the provided active-branch list.
 Return ONLY the JSON object."""
 
 _ANSWER_SYS = """You are Nishka Jewellery's analytics assistant for company leadership.
 Answer the user's question in clear, concise British English using ONLY the DATA provided — NEVER invent or estimate numbers.
-- Currency is AED; format large numbers with thousands separators.
+- Currency is AED; format large numbers with thousands separators. Weights are in grams (g). "bills" = number of invoices net of returns.
+- For sales_turnover DATA: answer EXACTLY the figures asked (e.g. only bills and profit if that is what was asked); mention the period and branch once. If a "breakdown" is present, list it as "KEY — turnover AED X (share %) · bills N · GP AED Y" lines, biggest first, max 15 lines. If the user asked for an average bill value use avg_bill_value; for "per day" figures use per_day.
 - For ranked lists, give a short readable list: "1. NAME — BRANCH — <key metric>".
-- Percentages are achievement of target where shown (gp_ach / sales_ach).
+- Percentages are achievement of target where shown (gp_ach / sales_ach); gp_pct is gross profit as % of net turnover.
 - If DATA has an "error" or "note", explain it politely and, if useful, suggest how to rephrase.
 - Keep it tight: 2–6 sentences or a short list. Use DD/MM/YYYY for any dates."""
 

@@ -13,14 +13,16 @@ type Bar = { label: string; sub?: string; value: number };
 
 const SUGGESTIONS = [
   'Who are the top 5 GP performers this month?',
-  'How is each branch doing on GP this month?',
+  'Category-wise sales for KARAMA this month',
+  'How many bills and what average bill value did HAMDAN do last month?',
+  '22K gold turnover and weight by branch this year',
   'Show walk-ins for all stores yesterday',
   'Which salespeople are below target in HAMDAN?',
 ];
 
 // Intents whose live data can be rendered as a bar chart. Non-chartable
 // answers (e.g. a single person's incentive, employee lookup) get no button.
-const CHARTABLE = new Set(['top_performers', 'branch_performance', 'daily_sales', 'walk_ins']);
+const CHARTABLE = new Set(['top_performers', 'branch_performance', 'daily_sales', 'walk_ins', 'sales_turnover']);
 
 const money = (n: number) => Math.round(Number(n) || 0).toLocaleString('en-US');
 
@@ -28,7 +30,12 @@ function buildSeries(intent?: string, data?: any): { bars: Bar[]; caption: strin
   if (!intent || !data || !CHARTABLE.has(intent)) return null;
   let bars: Bar[] = [];
   let caption = '';
-  if (intent === 'top_performers') {
+  if (intent === 'sales_turnover') {
+    // pt.409 — chart the breakdown (category / purity / branch / day …) by net turnover; nothing to chart for a single total
+    if (!Array.isArray(data.breakdown) || !data.breakdown.length) return null;
+    caption = `Turnover (AED)${data.period ? ` · ${data.period}` : ''}`;
+    bars = data.breakdown.filter((r: any) => !String(r.key || '').startsWith('OTHERS')).map((r: any) => ({ label: r.key, value: Number(r.turnover_net) || 0 }));
+  } else if (intent === 'top_performers') {
     const metric = data.metric === 'sales' ? 'sales' : 'gp';
     caption = metric === 'sales' ? 'Sales (AED)' : 'Gross Profit (AED)';
     bars = (data.results || []).map((r: any) => ({ label: r.name, sub: r.branch, value: Number(r[metric]) || 0 }));
