@@ -958,6 +958,7 @@ function _renderStoreVisibilityTab() {
     html += '<span style="color:#6B7280;flex:1">'+u.name+'</span>';
     html += '<span style="font-size:10px;padding:1px 6px;border-radius:3px;background:'+color+'15;color:'+color+';font-weight:600">'+u.role.toUpperCase()+'</span>';
     if (u.branch_id) html += '<span style="font-size:10px;color:#9CA3AF;margin-left:2px">'+u.branch_id+'</span>';
+    html += '<span data-testid="sv-sees-'+u.employee_id+'" title="Sales Dashboard stores (saved)" style="font-size:10px;color:#6B7280;background:#F3F4F6;border-radius:3px;padding:1px 6px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">sees: '+_svScopeLabel(u, null)+'</span>';
     html += '</div>';
   });
   html += '</div></div></div>';
@@ -977,6 +978,51 @@ function _svFilterEmployees(query) {
     const s = el.getAttribute('data-search') || '';
     el.style.display = s.includes(q) ? 'flex' : 'none';
   });
+}
+
+// pt.408 — Scope preview. Mirrors backend sales_dashboard MANAGEMENT_ROLES / granted_scope(): leadership + HR/HOD see every
+// store; directors see the stores they direct (Branches master) ∪ assignments; everyone else sees home ∪ assignments.
+const SV_ALL_STORE_ROLES = ['superadmin', 'coo', 'chairman', 'md', 'hr', 'hod'];
+const SV_DIRECTOR_ROLES = ['director', 'cluster_director', 'zonal_director'];
+function _svScopeStores(u, ticked) {
+  const role = String(u.role || '').toLowerCase();
+  if (SV_ALL_STORE_ROLES.includes(role) || u.can_view_all_branches) return null;  // null = ALL stores
+  const isHO = b => ['HO', 'HEAD OFFICE', 'HEADOFFICE'].includes(b);
+  const home = String(u.branch_id || '').toUpperCase();
+  const list = (ticked ? ticked.slice() : (u.assigned_branches || []).map(b => String(b).toUpperCase())).filter(b => b && !isHO(b));
+  if (home && !isHO(home) && !list.includes(home)) list.unshift(home);
+  return Array.from(new Set(list));
+}
+function _svScopeLabel(u, ticked) {
+  const s = _svScopeStores(u, ticked);
+  if (s === null) return 'ALL stores (' + String(u.role || '').toUpperCase() + ')';
+  if (!s.length) return SV_DIRECTOR_ROLES.includes(String(u.role || '').toLowerCase()) ? 'stores they direct only' : 'own branch only (' + (u.branch_id || 'none') + ')';
+  return s.join(', ');
+}
+function _svRenderScopePreview(eid) {
+  const box = document.getElementById('sv-scope-preview');
+  const u = (_upcUsers.find(x => x.employee_id === eid) || {});
+  if (!box) return;
+  const ticked = [];
+  document.querySelectorAll('#sv-emp-detail input[data-branch]').forEach(cb => { if (cb.checked) ticked.push(cb.getAttribute('data-branch')); });
+  const saved = _svScopeStores(u, null), now = _svScopeStores(u, ticked);
+  if (now === null) {
+    box.innerHTML = '<i class="fas fa-eye" style="margin-right:6px"></i><b>Will see:</b> ALL stores — ' + String(u.role || '').toUpperCase() + ' always sees every store; assignments are not needed.';
+    box.style.background = '#F0FDF4'; box.style.borderColor = '#86EFAC'; box.style.color = '#166534';
+    return;
+  }
+  const added = now.filter(b => !(saved || []).includes(b)), removed = (saved || []).filter(b => !now.includes(b));
+  const dirty = added.length || removed.length;
+  let h = '<i class="fas fa-eye" style="margin-right:6px"></i><b>Will see' + (dirty ? ' after Save' : '') + ':</b> ' + (now.length ? now.join(', ') + ' <span style="opacity:.7">(' + now.length + ' store' + (now.length === 1 ? '' : 's') + ')</span>' : 'no store data');
+  if (SV_DIRECTOR_ROLES.includes(String(u.role || '').toLowerCase())) h += ' <span style="opacity:.7">+ stores they direct (Branches master)</span>';
+  if (dirty) {
+    h += '<div style="margin-top:4px;font-size:11px">';
+    if (added.length) h += '<span data-testid="sv-scope-added" style="color:#15803D;font-weight:700;margin-right:10px">+ ' + added.join(', ') + '</span>';
+    if (removed.length) h += '<span data-testid="sv-scope-removed" style="color:#B91C1C;font-weight:700;margin-right:10px">− ' + removed.join(', ') + '</span>';
+    h += '<span style="color:#92400E">unsaved — press Save Assignments</span></div>';
+  } else h += '<div style="margin-top:4px;font-size:11px;color:#6B7280">matches what is saved</div>';
+  box.innerHTML = h;
+  box.style.background = dirty ? '#FFFBEB' : '#F8FAFC'; box.style.borderColor = dirty ? '#FCD34D' : '#E2E8F0'; box.style.color = dirty ? '#92400E' : '#334155';
 }
 
 async function _svSelectEmployee(eid) {
@@ -1035,6 +1081,9 @@ async function _svSelectEmployee(eid) {
     });
     html += '</div>';
     
+    // pt.408 — live scope preview ("will see: …") that follows the ticks before Save
+    html += '<div id="sv-scope-preview" data-testid="sv-scope-preview" style="margin-top:12px;padding:10px 12px;border:1.5px solid #E2E8F0;border-radius:8px;font-size:12px;line-height:1.5;background:#F8FAFC;color:#334155"></div>';
+
     // Save button
     html += '<div style="margin-top:14px;display:flex;gap:8px">';
     html += '<button data-testid="sv-save-btn" onclick="_svSaveBranches(\''+eid+'\',\''+ownBranch+'\')" style="padding:10px 24px;background:#C04365;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer">Save Assignments</button>';
@@ -1081,6 +1130,11 @@ async function _svSelectEmployee(eid) {
     html += '</div>';
 
     container.innerHTML = html;
+    // pt.408 — keep the client-side copy in sync (list = /users, detail = /users/{id}) and wire the live scope preview
+    const _ui = _upcUsers.findIndex(x => x.employee_id === eid);
+    if (_ui >= 0) { _upcUsers[_ui].assigned_branches = assignedBranches; _upcUsers[_ui].can_view_all_branches = !!userData.can_view_all_branches; _upcUsers[_ui].branch_id = ownBranch; _upcUsers[_ui].role = userData.role || _upcUsers[_ui].role; }
+    container.querySelectorAll('input[data-branch]').forEach(cb => cb.addEventListener('change', () => _svRenderScopePreview(eid)));
+    _svRenderScopePreview(eid);
   } catch(e) {
     container.innerHTML = '<p style="color:#EF4444;padding:16px">Error: '+e.message+'</p>';
   }
@@ -1088,6 +1142,8 @@ async function _svSelectEmployee(eid) {
 
 function _svSelectAll(checked) {
   document.querySelectorAll('#sv-emp-detail input[data-branch]:not(:disabled)').forEach(cb => cb.checked = checked);
+  const eid = (document.getElementById('sv-emp-search') || {}).value;
+  if (eid) _svRenderScopePreview(String(eid).split(' - ')[0].trim());
 }
 
 function _svToggleCrmAll(checked) {
@@ -1141,6 +1197,9 @@ async function _svSaveBranches(eid, ownBranch) {
       // Update local user data
       const idx = _upcUsers.findIndex(u => u.employee_id === eid);
       if (idx >= 0) _upcUsers[idx].assigned_branches = branches;
+      _svRenderScopePreview(eid);
+      const chip = document.querySelector('[data-testid="sv-sees-'+eid+'"]');
+      if (chip && idx >= 0) chip.textContent = 'sees: ' + _svScopeLabel(_upcUsers[idx], null);
     } else {
       const d = await res.json();
       alert('Error: '+(d.detail || 'Failed to save'));

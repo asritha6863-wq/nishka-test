@@ -106,6 +106,7 @@ async def failed_login_lock_state(eid: str) -> dict:
 async def _clear_lock(eid: str, details: str, ip: str) -> None:
     from helpers.session_auth import invalidate_user_cache
     await log_audit(employee_id=eid, action="account_unlocked", details=details, ip_address=ip)
+    await db.users.update_one({"employee_id": eid}, {"$unset": {"not_me_hold": ""}})  # pt.408 — the owner proved the channel
     invalidate_user_cache(eid)
 
 
@@ -138,13 +139,13 @@ async def request_unlock_code(body: UnlockRequest, request: Request = None):
     if ip and await db[OTP_COLL].count_documents({"purpose": PURPOSE, "ip": ip, "created_at": {"$gte": since}}) >= 15:
         raise HTTPException(429, "Too many requests from this device. Please try again later.")
     user = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1, "official_mobile": 1, "personal_mobile": 1, "mobile_number": 1,
-                                                          "work_email": 1, "email": 1, "personal_email": 1, "is_active": 1, "locked_until": 1, "lock_reason": 1})
+                                                          "work_email": 1, "email": 1, "personal_email": 1, "is_active": 1, "locked_until": 1, "lock_reason": 1, "not_me_hold": 1})
     if not user or user.get("is_active") is False:
         raise HTTPException(404, "No active Nishka account was found for that Employee ID.")
     if lock_remaining(user):
         raise HTTPException(423, "This lock was placed for a security review — only HR or an admin can lift it. Please contact them.")
     state = await failed_login_lock_state(eid)
-    if not state["locked"]:
+    if not state["locked"] and not user.get("not_me_hold"):  # pt.408 — a "This wasn't me" hold is self-serviceable too
         raise HTTPException(400, "Your account is not locked. Sign in with your password — or use “Forgot password” if you can't remember it.")
     last = await db[OTP_COLL].find_one({"employee_id": eid, "purpose": PURPOSE, "used": False}, sort=[("created_at", -1)])
     if last and last.get("created_at"):
@@ -230,7 +231,7 @@ async def verify_unlock_code(body: UnlockVerify, request: Request = None):
 # ─────────────────────────────── admin alert + one-tap unlock link ───────────────────────────────
 async def _admin_targets(exclude: str) -> list:
     out = []
-    async for u in db.users.find({"$or": [{"employee_id": {"$in": list(ADMIN_FIXED)}}, {"role": {"$in": list(ADMIN_ROLES)}}], "is_active": {"$ne": False}},
+    async for u in db.users.find({"$or": [{"employee_id": {"$in": list(ADMIN_FIXED)}}, {"role": {"$in": list(ADMIN_ROLES)}}], "is_active": {"$ne": False}, "is_test_account": {"$ne": True}},
                                  {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "official_mobile": 1, "personal_mobile": 1, "mobile_number": 1}):
         if u["employee_id"] != exclude:
             out.append(u)

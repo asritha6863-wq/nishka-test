@@ -48,7 +48,7 @@ async def _build_report(branch: Optional[str] = None) -> Dict:
     from routes.permissions import get_my_modules  # same answer as the app
     registry = await get_module_registry()
     modules = [{"key": m["key"], "label": m["label"], "category": m["category"], "rbac": m["rbac"]} for m in registry]
-    q: Dict = {"is_active": {"$ne": False}}
+    q: Dict = {"is_active": {"$ne": False}, "is_test_account": {"$ne": True}}
     if branch:
         q["branch_id"] = branch
     users = await db.users.find(q, {"_id": 0, "profile_picture": 0}).to_list(3000)  # full docs: the rules read dept / is_admin / …

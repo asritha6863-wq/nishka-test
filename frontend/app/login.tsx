@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { CapsLockHint } from '../components/CapsLockHint';
+import { useCapsLock } from '../hooks/useCapsLock';
 import {
   View,
   Text,
@@ -47,6 +49,7 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const caps = useCapsLock();  // pt.408 — Caps Lock is a keyboard-wide state: one hook serves every password box here
   const [serverStatus, setServerStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [errorMessage, setErrorMessage] = useState('');
   const [lockedOut, setLockedOut] = useState(false);
@@ -605,6 +608,8 @@ export default function Login() {
                     secureTextEntry={!showPassword}
                     autoCapitalize="none"
                     autoCorrect={false}
+                    onKeyPress={caps.onKeyPress}
+                    onBlur={caps.onBlur}
                     editable={!loading}
                     onSubmitEditing={handleLogin}
                   />
@@ -612,6 +617,7 @@ export default function Login() {
                     <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={22} color={Colors.textPrimary} />
                   </TouchableOpacity>
                 </View>
+                <CapsLockHint on={caps.capsOn} testID="login-capslock-hint" />
 
                 <TouchableOpacity
                   style={styles.rememberBtn}
@@ -794,6 +800,8 @@ export default function Login() {
                   secureTextEntry={!showNewPassword}
                   autoCapitalize="none"
                   autoCorrect={false}
+                  onKeyPress={caps.onKeyPress}
+                  onBlur={caps.onBlur}
                   editable={!changingPassword}
                 />
                 <TouchableOpacity onPress={() => setShowNewPassword(!showNewPassword)} data-testid="toggle-new-password" style={{ padding: 4 }}>
@@ -804,6 +812,7 @@ export default function Login() {
               {newPassword.length > 0 && (
                 <PasswordStrengthIndicator password={newPassword} />
               )}
+              <CapsLockHint on={caps.capsOn} testID="change-password-capslock-hint" />
 
               <Text style={[styles.inputLabel, { marginTop: 16 }]}>Confirm Password</Text>
               <View style={styles.inputContainer}>
@@ -817,6 +826,8 @@ export default function Login() {
                   secureTextEntry={!showConfirmPassword}
                   autoCapitalize="none"
                   autoCorrect={false}
+                  onKeyPress={caps.onKeyPress}
+                  onBlur={caps.onBlur}
                   editable={!changingPassword}
                 />
                 <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)} data-testid="toggle-confirm-password" style={{ padding: 4 }}>

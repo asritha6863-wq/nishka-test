@@ -609,6 +609,11 @@ def granted_scope(role: str, branch_id: str, assigned_branches: list, can_view_a
         return None, "full"
     assigned = [str(b).upper() for b in (assigned_branches or []) if b]
     if assigned:
+        # pt.408 — the stationed store stays visible alongside the assigned ones (the Permission Center shows it as a
+        # locked tick); HO / head office is not a selling store so it adds nothing
+        home = (branch_id or "").upper()
+        if home and home not in ("HO", "HEAD OFFICE", "HEADOFFICE"):
+            assigned = list(dict.fromkeys([home] + assigned))
         return assigned, "director"
     return ([branch_id] if branch_id else None), ("manager" if role == "manager" else "employee")
 

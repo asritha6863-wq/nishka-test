@@ -67,7 +67,7 @@ async def _hr_targets() -> tuple:
     """HR + admins: (employee_ids, phones, emails)."""
     from helpers.email_settings import normalize_phone_intl, official_email
     ids, phones, emails = [], [], []
-    async for u in db.users.find({"$or": [{"role": {"$in": ["hr", "superadmin"]}}, {"is_admin": True}], "is_active": {"$ne": False}},
+    async for u in db.users.find({"$or": [{"role": {"$in": ["hr", "superadmin"]}}, {"is_admin": True}], "is_active": {"$ne": False}, "is_test_account": {"$ne": True}},
                                  {"_id": 0, "employee_id": 1, "mobile_number": 1, "work_email": 1, "email": 1}):
         ids.append(u["employee_id"])
         ph = normalize_phone_intl(u.get("mobile_number"))
@@ -210,12 +210,15 @@ _FLAG_LABEL = {"new_device": ("New device", "#B45309", "#FEF3C7"), "outside_uae"
                "new_city": ("New location", "#075985", "#E0F2FE"), "recent_travel": ("Recently travelling", "#0F766E", "#F0FDFA")}
 
 
-def _login_email_html(kind: str, first: str, employee_id: str, rows: list, flags: list, note: str) -> str:
+def _login_email_html(kind: str, first: str, employee_id: str, rows: list, flags: list, note: str, not_me_url: str = "") -> str:
     badge = "".join(f"<span style='display:inline-block;background:{bg};color:{fg};border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;margin:0 6px 6px 0'>{lbl}</span>"
                     for f in flags for lbl, fg, bg in [_FLAG_LABEL.get(f, (f, "#374151", "#F3F4F6"))])
     head_col = "#B91C1C" if kind == "failed" else ("#B45309" if flags else "#0F766E")
     heading = "Failed sign-in attempt on your account" if kind == "failed" else ("Sign-in to your account — please review" if flags else "You signed in to Nishka One")
     trs = "".join(f"<tr><td style='padding:6px 10px;color:#6B7280;font-size:13px;white-space:nowrap'>{k}</td><td style='padding:6px 10px;color:#111827;font-size:13px;font-weight:600'>{v}</td></tr>" for k, v in rows)
+    # pt.408 — one-tap "This wasn't me": signs out every device, requires an unlock code + a new password
+    not_me = (f"<div style='margin:16px 0 4px'><a href='{not_me_url}' style='display:inline-block;background:#B91C1C;color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:11px 18px;border-radius:999px'>This wasn't me — sign out all devices</a>"
+              f"<div style='color:#6B7280;font-size:11.5px;margin-top:6px'>One tap · every device is signed out · you then unlock with a code sent to your own WhatsApp / e-mail and set a new password · HR / IT are told. Link valid 72 hours.</div></div>") if not_me_url else ""
     return (f"<div style='font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden'>"
             f"<div style='background:#C04365;color:#fff;padding:14px 18px;font-size:13px;letter-spacing:1px;font-weight:700'>NISHKA ONE · SECURITY</div>"
             f"<div style='padding:18px'>"
@@ -224,7 +227,8 @@ def _login_email_html(kind: str, first: str, employee_id: str, rows: list, flags
             f"{('<div style=' + chr(39) + 'margin-bottom:10px' + chr(39) + '>' + badge + '</div>') if badge else ''}"
             f"<table style='border-collapse:collapse;width:100%;background:#F9FAFB;border-radius:8px'>{trs}</table>"
             f"<p style='margin:14px 0 0;color:#374151;font-size:13px'><b>Was this you?</b> No action needed.<br>"
-            f"<b>Not you?</b> Open the app → Profile → <b>Active Sessions</b> → Sign out that device, change your password, and tell HR immediately.</p>"
+            f"<b>Not you?</b> {'Tap the red button below — or open' if not_me_url else 'Open'} the app → Profile → <b>Active Sessions</b> → Sign out that device, change your password, and tell HR immediately.</p>"
+            f"{not_me}"
             f"<p style='margin:14px 0 0;color:#9CA3AF;font-size:11px'>Account {employee_id} · Times are UAE (GST). Sent automatically by Nishka One — replies are not monitored.</p>"
             f"</div></div>")
 
@@ -274,7 +278,14 @@ async def send_login_email(employee_id: str, session: dict, flags: list, kind: s
             else:
                 status = {"status": "no email", "to": "", "kind": ""}
         else:
-            html = _login_email_html(kind, first, employee_id, rows, flags if kind != "failed" else [], note)
+            not_me_url = ""
+            if kind == "success" and session.get("sid"):
+                try:
+                    from routes.not_me import create_not_me_link
+                    not_me_url = await create_not_me_link(employee_id, session)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(f"[security-alert] not-me link failed: {e}")
+            html = _login_email_html(kind, first, employee_id, rows, flags if kind != "failed" else [], note, not_me_url)
             res = await send_email([to], subject, html)
             status = {"status": "sent" if res.get("success") else ("suppressed" if res.get("suppressed") else f"failed: {res.get('error', '')}"[:120]),
                       "to": to, "kind": addr_kind}

@@ -230,6 +230,10 @@ async def verify_otp(body: OtpVerify, request: Request = None):
         await log_audit(employee_id=eid, action="login_blocked",
                         details="Account is disabled (OTP login)", ip_address=_client_ip(request))
         raise HTTPException(403, "Your account has been disabled. Please contact your administrator.")
+    if user.get("not_me_hold"):  # pt.408 — the code reached the owner's own phone: the "This wasn't me" hold is lifted
+        await db.users.update_one({"employee_id": eid}, {"$unset": {"not_me_hold": ""}})
+        await log_audit(employee_id=eid, action="account_unlocked", details="'This wasn't me' hold lifted by WhatsApp OTP sign-in", ip_address=_client_ip(request))
+        user.pop("not_me_hold", None)
 
     from routes.auth import build_session_payload
     return await build_session_payload(user, _client_ip(request), "Login successful via mobile OTP", request, "otp")

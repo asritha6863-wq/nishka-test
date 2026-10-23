@@ -155,6 +155,12 @@ async def login(credentials: UserLogin, request: Request = None):
             ip_address=real_ip,
         )
         raise HTTPException(status_code=403, detail="Your account has been disabled. Please contact your administrator.")
+
+    # pt.408 — "This wasn't me" hold: the password alone is not enough until the owner proves the channel (unlock code / OTP)
+    if user.get("not_me_hold"):
+        from routes.not_me import not_me_hold_message
+        await log_audit(employee_id=credentials.employee_id, action="login_blocked", details="Account held after 'This wasn't me' report", ip_address=real_ip)
+        raise HTTPException(status_code=423, detail=not_me_hold_message(user.get("not_me_hold")))
     
     return await build_session_payload(user, real_ip, "Login successful", request, "password")
 
@@ -245,6 +251,10 @@ async def device_login(req: DeviceLoginRequest, request: Request):
     if user.get("is_active") is False:
         await log_audit(employee_id=eid, action="login_blocked", details="Account is disabled (device login)", ip_address=real_ip)
         raise HTTPException(status_code=403, detail="Your account has been disabled. Please contact your administrator.")
+    if user.get("not_me_hold"):  # pt.408 — a remembered device is not proof of the owner either
+        from routes.not_me import not_me_hold_message
+        await log_audit(employee_id=eid, action="login_blocked", details="Account held after 'This wasn't me' report (device login)", ip_address=real_ip)
+        raise HTTPException(status_code=423, detail=not_me_hold_message(user.get("not_me_hold")))
     await db.trusted_devices.update_one({"_id": rec["_id"]}, {"$set": {"last_used_at": datetime.now(timezone.utc).isoformat()}})
     return await build_session_payload(user, real_ip, "Login successful via trusted device", request, "biometric")
 
@@ -755,7 +765,7 @@ async def admin_reset_password(req: AdminPasswordReset, request: Request):
     hashed = hash_password(req.new_password)
     await db.users.update_one(
         {"employee_id": req.employee_id},
-        {"$set": {"password": hashed, "is_locked": False, "failed_login_attempts": 0}}
+        {"$set": {"password": hashed, "is_locked": False, "failed_login_attempts": 0}, "$unset": {"not_me_hold": ""}}
     )
     await bump_session_epoch(req.employee_id)
     

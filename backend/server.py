@@ -183,6 +183,8 @@ from routes import procurement_po_docs  # pt.343 — PO logo, signature readines
 app.include_router(procurement_po_docs.router)
 from routes import account_unlock  # pt.345 — self-unlock with a code, admin one-tap unlock links
 app.include_router(account_unlock.router)
+from routes import not_me  # pt.408 — "This wasn't me — sign out all devices" link in the sign-in e-mail
+app.include_router(not_me.router)
 from routes import ticket_setup, whatsapp_delivery  # pt.317 — setup checklist + sealed hand-over · WhatsApp delivery board
 from routes import build_status  # pt.367 — live-build vs saved-code banner
 app.include_router(ticket_setup.router)

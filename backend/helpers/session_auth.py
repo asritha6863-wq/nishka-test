@@ -94,6 +94,7 @@ _PUBLIC_PREFIXES = (
     "/api/procurement-portal",
     "/api/procurement/go/",  # pt.280 — WhatsApp short links (302 → portal, which still needs login)
     "/api/auth/unlock-link/",  # pt.345 — admin one-tap unlock page (token in URL, single-use)
+    "/api/auth/not-me/",  # pt.408 — "This wasn't me" page from the sign-in e-mail (token in URL, single-use)
     "/api/procurement/po-ack/",  # pt.345 — supplier PO acknowledgement page (token in URL)
     "/api/travel/confirm/",  # pt.376 — requester one-tap confirm page for a single-quote recommendation (hashed token in URL, single-use)
     "/api/sales-report/file/",

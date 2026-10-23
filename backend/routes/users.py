@@ -940,7 +940,7 @@ async def create_employee_full(employee_data: EmployeeCreateFull, request: Reque
 @router.get("/employees/next-id")
 async def get_next_numeric_employee_id():
     """Get next sequential numeric employee ID (e.g., if max is 164, returns 165)"""
-    all_users = await db.users.find({}, {"employee_id": 1, "_id": 0}).to_list(None)
+    all_users = await db.users.find({"is_test_account": {"$ne": True}}, {"employee_id": 1, "_id": 0}).to_list(None)
     max_num = 0
     for emp in all_users:
         try:
