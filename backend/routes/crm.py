@@ -867,7 +867,8 @@ def _occasion_entry(c, md, otype, days_until, when_label, year, templates):
     the VIP-aware wish message, wished status, and call-attempt (no-answer) state."""
     base = {k: c.get(k) for k in ("contact_id", "name", "phone", "email", "country", "city", "branch", "nationality", "dob", "special_day", "vip_tier", "total_value", "total_purchases")}
     nm = (c.get("name") or "").strip()
-    first = nm.split()[0].title() if nm else "there"
+    nm_words = [w for w in nm.split() if w.strip(".").upper() not in ("MR", "MRS", "MS", "MISS", "DR", "SHRI", "SMT")] or nm.split()
+    first = nm_words[0].title() if nm_words else "there"
     # pt.416 — gender touch: "Dear Mr Rajesh" / "Dear Ms Priya" when the gender is known
     g = (c.get("gender") or "").strip().lower()
     salutation = "Mr" if g.startswith("m") else ("Ms" if g.startswith("f") else "")

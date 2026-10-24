@@ -303,7 +303,7 @@ async def _pending_count(r: dict) -> dict:
             q_c = {"status": "pending_director", "branch": {"$in": r["approver_stores"]}}
     return {"rosters": await db[ROSTERS].count_documents(q_r) if (r["is_owner"] or r["approver_stores"]) else 0,
             "changes": await db[CHANGES].count_documents(q_c) if (r["is_owner"] or r["is_hr"] or r["approver_stores"]) else 0,
-            "swaps": await db[SWAPS].count_documents({"status": "pending_manager", **({} if r["is_owner"] else {"branch": {"$in": r["maker_stores"]}})}) if (r["is_owner"] or r["maker_stores"]) else 0}
+            "swaps": await db[SWAPS].count_documents({"status": "pending_manager", **({} if r["is_owner"] else {"branch": {"$in": sorted(set(r["maker_stores"]) | set(r["approver_stores"]))}})}) if (r["is_owner"] or r["maker_stores"] or r["approver_stores"]) else 0}
 
 
 @router.get("/settings")
@@ -863,7 +863,15 @@ async def create_swap(body: SwapIn):
     return doc
 
 
-def _swap_can(sw: dict, eid: str, is_manager: bool) -> dict:
+def _swap_decider(r: dict, sw: dict) -> bool:
+    """Store manager (maker) or Store Director / owner of the store — never a party to the swap (unless owner)."""
+    if r["employee_id"] in (sw["requester"], sw["colleague"]) and not r["is_owner"]:
+        return False
+    return _can_plan(r, sw["branch"]) or _can_approve(r, sw["branch"])
+
+
+def _swap_can(sw: dict, r: dict) -> dict:
+    eid, is_manager = r["employee_id"], _swap_decider(r, sw)
     return {"accept": sw["status"] == "pending_colleague" and eid == sw["colleague"], "decline": sw["status"] == "pending_colleague" and eid == sw["colleague"],
             "cancel": sw["status"] in ("pending_colleague", "pending_manager") and eid == sw["requester"],
             "approve": sw["status"] == "pending_manager" and is_manager, "reject": sw["status"] == "pending_manager" and is_manager}
@@ -876,11 +884,11 @@ async def list_swaps(employee_id: str = Query(...), scope: str = "mine", status:
     if scope == "manage":
         if branch:
             bb = normalize_branch(branch)
-            if not (_can_plan(r, bb) or r["view_all"]):
+            if not (_can_plan(r, bb) or _can_approve(r, bb) or r["view_all"]):
                 raise HTTPException(403, "Not your store")
             q["branch"] = bb
         elif not r["view_all"]:
-            q["branch"] = {"$in": r["maker_stores"]}
+            q["branch"] = {"$in": sorted(set(r["maker_stores"]) | set(r["approver_stores"]))}
     else:
         q["$or"] = [{"requester": employee_id}, {"colleague": employee_id}]
     if status == "pending":
@@ -890,7 +898,7 @@ async def list_swaps(employee_id: str = Query(...), scope: str = "mine", status:
     rows = await db[SWAPS].find(q, {"_id": 0}).sort("requested_at", -1).limit(limit).to_list(limit)
     shifts = {x["shift_id"]: x for x in await _shifts()}
     for sw in rows:
-        sw["can"] = _swap_can(sw, employee_id, r["is_owner"] or sw["branch"] in r["maker_stores"])
+        sw["can"] = _swap_can(sw, r)
         sw["role"] = "requester" if sw["requester"] == employee_id else ("colleague" if sw["colleague"] == employee_id else "manager")
         sw["labels"] = {k: {who: _code_label(c, shifts) if c else "—" for who, c in v.items()} for k, v in sw["after"].items()}
         sw["labels_before"] = {k: {who: _code_label(c, shifts) if c else "—" for who, c in v.items()} for k, v in sw["before"].items()}
@@ -913,7 +921,9 @@ async def accept_swap(swap_id: str, body: ActIn):
         raise HTTPException(400, "Swap is already " + sw["status"].replace("_", " "))
     s = await get_settings()
     await db[SWAPS].update_one({"swap_id": swap_id}, {"$set": {"status": "pending_manager", "accepted_at": _now()}, "$push": {"trail": {"step": "accepted", "by": body.employee_id, "name": sw["colleague_name"], "at": _now()}}})
-    managers = await _store_makers(sw["branch"], s)
+    managers = [m for m in await _store_makers(sw["branch"], s) if m not in (sw["requester"], sw["colleague"])]
+    if not managers:  # the manager is a party to the swap → the Store Director decides
+        managers = [m for m in ((s.get("store_roles") or {}).get(sw["branch"], {}).get("approvers") or []) if m not in (sw["requester"], sw["colleague"])] or sorted(OWNER_IDS - {"superadmin"})
     for m in managers:
         await _notify(m, "Shift swap needs your approval", f"{sw['branch']}: {sw['requester_name']} ↔ {sw['colleague_name']} on {_nice(sw['my_date'])}" + (f" / {_nice(sw['their_date'])}" if sw["their_date"] != sw["my_date"] else "") + (f" — {sw['reason']}" if sw.get("reason") else "") + ". Approve in the portal → Duty Roster → Shift swaps.", "duty_swap_approval")
     await _notify(sw["requester"], "Swap accepted by colleague", f"{sw['colleague_name']} agreed — waiting for the store manager's approval.", "duty_swap", wa=False)
@@ -948,8 +958,8 @@ async def cancel_swap(swap_id: str, body: ActIn):
 async def approve_swap(swap_id: str, body: ActIn):
     r = await role_of(body.employee_id)
     sw = await _swap_or_404(swap_id)
-    if not _can_plan(r, sw["branch"]):
-        raise HTTPException(403, "Only the store manager approves shift swaps")
+    if not _swap_decider(r, sw):
+        raise HTTPException(403, "You are a party to this swap" if body.employee_id in (sw["requester"], sw["colleague"]) else "Only the store manager (or Store Director) approves shift swaps")
     if sw["status"] != "pending_manager":
         raise HTTPException(400, "Swap is " + sw["status"].replace("_", " "))
     a, b, my_date, their_date = sw["requester"], sw["colleague"], sw["my_date"], sw["their_date"]
@@ -985,8 +995,8 @@ async def approve_swap(swap_id: str, body: ActIn):
 async def reject_swap(swap_id: str, body: ActIn):
     r = await role_of(body.employee_id)
     sw = await _swap_or_404(swap_id)
-    if not _can_plan(r, sw["branch"]):
-        raise HTTPException(403, "Only the store manager decides on shift swaps")
+    if not _swap_decider(r, sw):
+        raise HTTPException(403, "You are a party to this swap" if body.employee_id in (sw["requester"], sw["colleague"]) else "Only the store manager (or Store Director) decides on shift swaps")
     if sw["status"] != "pending_manager":
         raise HTTPException(400, "Swap is " + sw["status"].replace("_", " "))
     if not (body.reason or "").strip():
