@@ -178,7 +178,40 @@ async def validate(branch: str, days: List[str], entries: Dict[str, Dict[str, st
     for d, n in off_per_day.items():
         if names and n / len(names) > share and n >= 2:
             warnings.append({"date": d, "msg": f"{n} of {len(names)} staff are off on {_nice(d)}"})
-    return {"errors": errors, "warnings": warnings, "leave_days": {k: sorted(v) for k, v in leave.items()}}
+    cov = coverage(days, entries, list(names), int((settings.get("min_headcount") or {}).get(branch) or 0))
+    for d in days:
+        c = cov["days"][d]
+        if c["thin"]:
+            warnings.append({"date": d, "kind": "thin", "msg": f"Thin coverage on {_nice(d)}: {c['on_duty']} on duty — {c['why']}"})
+    return {"errors": errors, "warnings": warnings, "leave_days": {k: sorted(v) for k, v in leave.items()}, "coverage": cov}
+
+
+THIN_SHARE = 0.6  # pt.419 — a day is "thin" under 60 % of the roster's busiest day (or under the store's minimum headcount)
+
+
+def coverage(days: List[str], entries: Dict[str, Dict[str, str]], staff_ids: List[str], min_headcount: int = 0) -> dict:
+    per: Dict[str, dict] = {}
+    for d in days:
+        by_shift: Dict[str, int] = {}
+        off = leave = 0
+        for eid in staff_ids:
+            c = (entries.get(eid) or {}).get(d)
+            if not c:
+                continue
+            if c == OFF:
+                off += 1
+            elif c == LEAVE:
+                leave += 1
+            else:
+                by_shift[c] = by_shift.get(c, 0) + 1
+        per[d] = {"on_duty": sum(by_shift.values()), "off": off, "leave": leave, "by_shift": by_shift, "thin": False, "why": ""}
+    busiest = max((c["on_duty"] for c in per.values()), default=0)
+    for d, c in per.items():
+        if busiest and c["on_duty"] < busiest * THIN_SHARE:
+            c["thin"], c["why"] = True, f"under {int(THIN_SHARE * 100)}% of the busiest day ({busiest})"
+        if min_headcount and c["on_duty"] < min_headcount:
+            c["thin"], c["why"] = True, (c["why"] + " and " if c["why"] else "") + f"below the store minimum of {min_headcount}"
+    return {"days": per, "busiest": busiest, "min_headcount": min_headcount, "thin_share": THIN_SHARE}
 
 
 # ───────────────────────── notifications ─────────────────────────
@@ -288,6 +321,7 @@ class SettingsIn(BaseModel):
     attendance_alert_live: Optional[str] = None
     late_repeat_threshold: Optional[int] = None
     swap_nudge_hours: Optional[int] = None
+    min_headcount: Optional[Dict[str, int]] = None
 
 
 # ───────────────────────── endpoints ─────────────────────────
@@ -343,6 +377,8 @@ async def write_settings(body: SettingsIn):
         patch["store_roles"] = {normalize_branch(b): {"makers": [str(x) for x in (v.get("makers") or [])], "approvers": [str(x) for x in (v.get("approvers") or [])]} for b, v in patch["store_roles"].items() if b}
     if "off_blocked_days" in patch:
         patch["off_blocked_days"] = [d for d in patch["off_blocked_days"] if d in DOW]
+    if "min_headcount" in patch:
+        patch["min_headcount"] = {normalize_branch(b): int(n) for b, n in patch["min_headcount"].items() if b and n and int(n) > 0}
     patch["updated_at"], patch["updated_by"] = _now(), body.employee_id
     await db[SETTINGS].update_one({"_id": "settings"}, {"$set": patch}, upsert=True)
     return await db[SETTINGS].find_one({"_id": "settings"}, {"_id": 0})
@@ -400,7 +436,45 @@ async def get_roster(roster_id: str, employee_id: str = Query(...)):
                   "approve": _can_approve(r, doc["branch"]) and doc["status"] == "pending_director",
                   "request_change": (_can_plan(r, doc["branch"]) or _can_approve(r, doc["branch"])) and doc["status"] == "published",
                   "approve_change_director": _can_approve(r, doc["branch"]), "approve_change_hr": r["can_hr_approve"]}
+    doc["min_headcount"] = int((s.get("min_headcount") or {}).get(doc["branch"]) or 0)
+    doc["thin_share"] = THIN_SHARE
     return doc
+
+
+@router.get("/inbox")
+async def inbox(employee_id: str = Query(...)):
+    """pt.419 — everything waiting for THIS person's decision: rosters (Store Director), change requests (Director / HR), swaps (store manager)."""
+    r = await role_of(employee_id)
+    if not (r["is_owner"] or r["is_hr"] or r["maker_stores"] or r["approver_stores"]):
+        raise HTTPException(403, "Nothing to approve — you have no roster authority")
+    shifts = {x["shift_id"]: x for x in await _shifts()}
+    rosters: List[dict] = []
+    if r["is_owner"] or r["approver_stores"]:
+        q_r: dict = {"status": "pending_director"} if r["is_owner"] else {"status": "pending_director", "branch": {"$in": r["approver_stores"]}}
+        rosters = [_summary(x) for x in await db[ROSTERS].find(q_r, {"_id": 0}).sort("date_from", 1).to_list(50)]
+    changes: List[dict] = []
+    if r["is_owner"] or r["is_hr"] or r["approver_stores"]:
+        if r["is_owner"]:
+            q_c: dict = {"status": {"$in": ["pending_director", "pending_hr"]}}
+        elif r["is_hr"]:
+            q_c = {"$or": [{"status": "pending_hr"}, {"status": "pending_director", "branch": {"$in": r["approver_stores"]}}]}
+        else:
+            q_c = {"status": "pending_director", "branch": {"$in": r["approver_stores"]}}
+        for ch in await db[CHANGES].find(q_c, {"_id": 0}).sort("requested_at", 1).to_list(100):
+            for it in ch.get("items") or []:
+                it["from_label"], it["to_label"] = _code_label(it.get("from_code") or "", shifts), _code_label(it.get("to_code") or "", shifts)
+            ch["can"] = {"decide": (ch["status"] == "pending_director" and _can_approve(r, ch["branch"])) or (ch["status"] == "pending_hr" and r["can_hr_approve"])}
+            changes.append(ch)
+    swaps: List[dict] = []
+    if r["is_owner"] or r["maker_stores"] or r["approver_stores"]:
+        q_s: dict = {"status": "pending_manager"}
+        if not r["is_owner"]:
+            q_s["branch"] = {"$in": sorted(set(r["maker_stores"]) | set(r["approver_stores"]))}
+        swaps = [sw for sw in _decorate_swaps(await db[SWAPS].find(q_s, {"_id": 0}).sort("requested_at", 1).to_list(100), r, shifts) if sw["can"]["approve"]]
+    counts = {"rosters": len(rosters), "changes": len(changes), "swaps": len(swaps)}
+    counts["total"] = sum(counts.values())
+    return {"rosters": rosters, "changes": changes, "swaps": swaps, "counts": counts, "shifts": list(shifts.values()),
+            "role": {k: r[k] for k in ("is_owner", "is_hr", "maker_stores", "approver_stores", "can_hr_approve")}}
 
 
 @router.post("/rosters")
@@ -912,13 +986,17 @@ async def list_swaps(employee_id: str = Query(...), scope: str = "mine", status:
     elif status:
         q["status"] = status
     rows = await db[SWAPS].find(q, {"_id": 0}).sort("requested_at", -1).limit(limit).to_list(limit)
-    shifts = {x["shift_id"]: x for x in await _shifts()}
+    return {"swaps": _decorate_swaps(rows, r, {x["shift_id"]: x for x in await _shifts()})}
+
+
+def _decorate_swaps(rows: List[dict], r: dict, shifts: Dict[str, dict]) -> List[dict]:
+    eid = r["employee_id"]
     for sw in rows:
         sw["can"] = _swap_can(sw, r)
-        sw["role"] = "requester" if sw["requester"] == employee_id else ("colleague" if sw["colleague"] == employee_id else "manager")
+        sw["role"] = "requester" if sw["requester"] == eid else ("colleague" if sw["colleague"] == eid else "manager")
         sw["labels"] = {k: {who: _code_label(c, shifts) if c else "—" for who, c in v.items()} for k, v in sw["after"].items()}
         sw["labels_before"] = {k: {who: _code_label(c, shifts) if c else "—" for who, c in v.items()} for k, v in sw["before"].items()}
-    return {"swaps": rows}
+    return rows
 
 
 async def _swap_or_404(swap_id: str) -> dict:

@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Modal } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Modal } from 'react-native';
+import { confirmDialog, showAlert } from '../../utils/dialog';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, router } from 'expo-router';
@@ -8,10 +9,11 @@ import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { CodePicker, Shift, codeStyle, slotText } from '../../components/duty/CodePicker';
+import { CoverageBar, computeCoverage } from '../../components/duty/CoverageBar';
 
 // pt.418 — the planner: one day at a time, tap a staff member to set the duty; save / submit / approve / request changes
 type Staff = { employee_id: string; name: string; designation?: string };
-type Roster = { roster_id: string; branch: string; date_from: string; date_to: string; days: string[]; status: string; version?: number; entries: Record<string, Record<string, string>>; staff: Staff[]; shifts: Shift[];
+type Roster = { roster_id: string; branch: string; date_from: string; date_to: string; days: string[]; status: string; version?: number; entries: Record<string, Record<string, string>>; staff: Staff[]; shifts: Shift[]; min_headcount?: number;
   validation: { errors: { msg: string }[]; warnings: { msg: string }[]; leave_days?: Record<string, string[]> }; changes: any[]; can: Record<string, boolean>; rejected_reason?: string; notes?: string };
 type Pending = { employee_id: string; date: string; to_code: string; reason: string; from_code: string };
 
@@ -41,11 +43,12 @@ export default function RosterPlanner() {
   const load = useCallback(async () => {
     if (!eid || !id) return;
     try { const d = (await api.get(`/duty-roster/rosters/${id}`, { params: { employee_id: eid } })).data as Roster; setR(d); setEntries(d.entries || {}); setDay((cur) => cur && d.days.includes(cur) ? cur : (d.days.find((x) => x >= new Date().toISOString().slice(0, 10)) || d.days[0])); setDirty(false); }
-    catch (e: any) { Alert.alert('Roster', e?.response?.data?.detail || 'Could not load'); router.back(); }
+    catch (e: any) { showAlert('Roster', e?.response?.data?.detail || 'Could not load'); router.back(); }
   }, [eid, id]);
   useEffect(() => { load(); }, [load]);
 
   const shiftIdx = useMemo(() => Object.fromEntries((r?.shifts || []).map((s) => [s.shift_id, s])), [r]);
+  const coverage = useMemo(() => computeCoverage(r?.days || [], entries, (r?.staff || []).map((s) => s.employee_id), r?.min_headcount || 0), [r, entries]);
   const blockedOff = (iso: string) => ['Fri', 'Sat', 'Sun'].includes(dow(iso));
   const offCount = (sid: string) => Object.values(entries[sid] || {}).filter((c) => c === 'OFF').length;
 
@@ -68,21 +71,22 @@ export default function RosterPlanner() {
     setBusy(what);
     try {
       if (what === 'save') await api.put(`/duty-roster/rosters/${id}`, { employee_id: eid, entries });
-      else if (what === 'submit') { if (dirty) await api.put(`/duty-roster/rosters/${id}`, { employee_id: eid, entries }); await api.post(`/duty-roster/rosters/${id}/submit`, { employee_id: eid }); Alert.alert('Sent for approval', 'The Store Director has been notified.'); }
-      else if (what === 'approve') { await api.post(`/duty-roster/rosters/${id}/approve`, { employee_id: eid }); Alert.alert('Published', 'Every staff member on the roster gets a WhatsApp + app notification.'); }
+      else if (what === 'submit') { if (dirty) await api.put(`/duty-roster/rosters/${id}`, { employee_id: eid, entries }); await api.post(`/duty-roster/rosters/${id}/submit`, { employee_id: eid }); showAlert('Sent for approval', 'The Store Director has been notified.'); }
+      else if (what === 'approve') { await api.post(`/duty-roster/rosters/${id}/approve`, { employee_id: eid }); showAlert('Published', 'Every staff member on the roster gets a WhatsApp + app notification.'); }
       else if (what === 'reject') { await api.post(`/duty-roster/rosters/${id}/reject`, { employee_id: eid, reason: body.reason }); setShowReject(null); setRejectText(''); }
-      else if (what === 'changes') { await api.post(`/duty-roster/rosters/${id}/changes`, { employee_id: eid, items: pending.map((p) => ({ employee_id: p.employee_id, date: p.date, to_code: p.to_code, reason: p.reason })) }); setPending([]); setChangeMode(false); Alert.alert('Change requested', 'The Store Director, then HR / owner, must approve before staff see it.'); }
+      else if (what === 'changes') { await api.post(`/duty-roster/rosters/${id}/changes`, { employee_id: eid, items: pending.map((p) => ({ employee_id: p.employee_id, date: p.date, to_code: p.to_code, reason: p.reason })) }); setPending([]); setChangeMode(false); showAlert('Change requested', 'The Store Director, then HR / owner, must approve before staff see it.'); }
       else if (what.startsWith('ch-approve:')) await api.post(`/duty-roster/changes/${what.split(':')[1]}/approve`, { employee_id: eid });
       else if (what.startsWith('ch-reject:')) { await api.post(`/duty-roster/changes/${what.split(':')[1]}/reject`, { employee_id: eid, reason: body.reason }); setShowReject(null); setRejectText(''); }
       await load();
     } catch (e: any) {
       const d = e?.response?.data?.detail; const msg = typeof d === 'string' ? d : (d?.validation?.errors?.map((x: any) => x.msg).join('\n') || d?.detail || 'Please try again');
-      Alert.alert('Not saved', msg);
+      showAlert('Not saved', msg);
     } finally { setBusy(''); }
   };
 
   if (!r) return <SafeAreaView style={styles.container}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>;
   const st = STATUS[r.status] || ['#F1F5F9', '#475569', r.status];
+  const warns = r.validation.warnings.filter((w: any) => w.kind !== 'thin'); // thin days are drawn live in the coverage bars
   const editable = r.can.plan && !changeMode;
   const openChanges = (r.changes || []).filter((c) => c.status === 'pending_director' || c.status === 'pending_hr');
   const pendingCell = (sid: string) => pending.find((p) => p.employee_id === sid && p.date === day);
@@ -100,7 +104,7 @@ export default function RosterPlanner() {
         {r.days.map((d) => {
           const planned = r.staff.filter((s) => (entries[s.employee_id] || {})[d]).length;
           return (
-            <TouchableOpacity key={d} onPress={() => setDay(d)} style={[styles.dayChip, day === d && styles.dayChipOn, blockedOff(d) && day !== d && { borderColor: '#FCA5A5' }]} testID={`dr-day-${d}`}>
+            <TouchableOpacity key={d} onPress={() => setDay(d)} style={[styles.dayChip, day === d && styles.dayChipOn, blockedOff(d) && day !== d && { borderColor: '#FCA5A5' }, coverage.days[d]?.thin && day !== d && { backgroundColor: '#FFFBEB', borderColor: '#F59E0B' }]} testID={`dr-day-${d}`}>
               <Text style={[styles.dayDow, day === d && { color: '#EDE9FE' }]}>{dow(d)}</Text>
               <Text style={[styles.dayNum, day === d && { color: '#fff' }]}>{dnum(d)}</Text>
               <Text style={[styles.dayCount, day === d && { color: '#DDD6FE' }]}>{planned}/{r.staff.length}</Text>
@@ -110,8 +114,9 @@ export default function RosterPlanner() {
       </ScrollView>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 120 }}>
         {blockedOff(day) && <Text style={styles.blockedNote} testID="dr-plan-blocked">No weekly off on {dow(day) === 'Fri' ? 'Fridays' : dow(day) === 'Sat' ? 'Saturdays' : 'Sundays'}.</Text>}
+        <CoverageBar days={r.days} coverage={coverage} shifts={r.shifts} staffCount={r.staff.length} selected={day} onSelect={setDay} />
         {r.validation.errors.length > 0 && <View style={styles.errBox} testID="dr-plan-errors">{r.validation.errors.map((e, i) => <Text key={i} style={styles.errText}>• {e.msg}</Text>)}</View>}
-        {r.validation.warnings.length > 0 && <View style={styles.warnBox} testID="dr-plan-warnings">{r.validation.warnings.slice(0, 6).map((w, i) => <Text key={i} style={styles.warnText}>• {w.msg}</Text>)}{r.validation.warnings.length > 6 && <Text style={styles.warnText}>… {r.validation.warnings.length - 6} more</Text>}</View>}
+        {warns.length > 0 && <View style={styles.warnBox} testID="dr-plan-warnings">{warns.slice(0, 6).map((w, i) => <Text key={i} style={styles.warnText}>• {w.msg}</Text>)}{warns.length > 6 && <Text style={styles.warnText}>… {warns.length - 6} more</Text>}</View>}
         {changeMode && <View style={styles.changeBar} testID="dr-plan-changemode"><Text style={styles.changeText}>Change mode — tap a staff member, pick the new duty and give the reason (purchase duty, health, prayer, staffing…). {pending.length} change(s) ready.</Text></View>}
         {r.staff.map((s) => {
           const code = (entries[s.employee_id] || {})[day];
@@ -154,8 +159,8 @@ export default function RosterPlanner() {
       </ScrollView>
       <View style={styles.footer}>
         {r.can.plan && !changeMode && <TouchableOpacity disabled={!dirty || !!busy} onPress={() => act('save')} style={[styles.fbtn, styles.fbtnOutline, (!dirty || !!busy) && { opacity: 0.5 }]} testID="dr-plan-save"><Text style={[styles.fbtnText, { color: Colors.primary }]}>{busy === 'save' ? 'Saving…' : 'Save draft'}</Text></TouchableOpacity>}
-        {r.can.submit && !changeMode && <TouchableOpacity disabled={!!busy} onPress={() => Alert.alert('Send for approval?', 'The Store Director will be asked to approve this roster.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Send', onPress: () => act('submit') }])} style={[styles.fbtn, !!busy && { opacity: 0.5 }]} testID="dr-plan-submit"><Text style={styles.fbtnText}>{busy === 'submit' ? 'Sending…' : 'Submit for approval'}</Text></TouchableOpacity>}
-        {r.can.approve && <TouchableOpacity disabled={!!busy} onPress={() => Alert.alert('Approve & publish?', 'Staff will see it in My Duty and get a WhatsApp.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Approve', onPress: () => act('approve') }])} style={[styles.fbtn, { backgroundColor: '#047857' }, !!busy && { opacity: 0.5 }]} testID="dr-plan-approve"><Text style={styles.fbtnText}>Approve & publish</Text></TouchableOpacity>}
+        {r.can.submit && !changeMode && <TouchableOpacity disabled={!!busy} onPress={async () => { if (await confirmDialog('Send for approval?', 'The Store Director will be asked to approve this roster.', 'Send')) act('submit'); }} style={[styles.fbtn, !!busy && { opacity: 0.5 }]} testID="dr-plan-submit"><Text style={styles.fbtnText}>{busy === 'submit' ? 'Sending…' : 'Submit for approval'}</Text></TouchableOpacity>}
+        {r.can.approve && <TouchableOpacity disabled={!!busy} onPress={async () => { if (await confirmDialog('Approve & publish?', 'Staff will see it in My Duty and get a WhatsApp.', 'Approve')) act('approve'); }} style={[styles.fbtn, { backgroundColor: '#047857' }, !!busy && { opacity: 0.5 }]} testID="dr-plan-approve"><Text style={styles.fbtnText}>Approve & publish</Text></TouchableOpacity>}
         {r.can.approve && <TouchableOpacity disabled={!!busy} onPress={() => { setShowReject('roster'); setRejectText(''); }} style={[styles.fbtn, styles.fbtnOutline, { borderColor: '#FCA5A5' }]} testID="dr-plan-reject"><Text style={[styles.fbtnText, { color: '#B91C1C' }]}>Reject</Text></TouchableOpacity>}
         {r.can.request_change && !changeMode && <TouchableOpacity onPress={() => setChangeMode(true)} style={[styles.fbtn, { backgroundColor: '#6D28D9' }]} testID="dr-plan-change-mode"><Text style={styles.fbtnText}>Request a change</Text></TouchableOpacity>}
         {changeMode && <TouchableOpacity disabled={!pending.length || !!busy} onPress={() => act('changes')} style={[styles.fbtn, { backgroundColor: '#6D28D9' }, (!pending.length || !!busy) && { opacity: 0.5 }]} testID="dr-plan-change-send"><Text style={styles.fbtnText}>Send {pending.length} change(s)</Text></TouchableOpacity>}

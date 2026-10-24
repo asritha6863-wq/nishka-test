@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, TextInput } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, TextInput } from 'react-native';
+import { confirmDialog, showAlert } from '../../utils/dialog';
 import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 
@@ -15,12 +16,12 @@ export function SwapList({ swaps, employeeId, onChanged, manage }: { swaps: Swap
   if (!swaps.length) return null;
   const go = async (sw: Swap, action: string, r = '') => {
     try { await api.post(`/duty-roster/swaps/${sw.swap_id}/${action}`, { employee_id: employeeId, reason: r }); setRejecting(null); setReason(''); onChanged(); }
-    catch (e: any) { const d = e?.response?.data?.detail; Alert.alert('Not possible', typeof d === 'string' ? d : 'Please try again'); }
+    catch (e: any) { const d = e?.response?.data?.detail; showAlert('Not possible', typeof d === 'string' ? d : 'Please try again'); }
   };
-  const act = (sw: Swap, action: string) => {
-    if (action === 'accept') Alert.alert('Accept swap?', 'Your store manager still has to approve it.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Accept', onPress: () => go(sw, 'accept') }]);
-    else if (action === 'decline') Alert.alert('Decline swap?', '', [{ text: 'Back', style: 'cancel' }, { text: 'Decline', style: 'destructive', onPress: () => go(sw, 'decline') }]);
-    else if (action === 'approve') Alert.alert('Approve swap?', 'Both staff get the updated duty on WhatsApp and in the app.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Approve', onPress: () => go(sw, 'approve') }]);
+  const act = async (sw: Swap, action: string) => {
+    if (action === 'accept') { if (await confirmDialog('Accept swap?', 'Your store manager still has to approve it.', 'Accept')) go(sw, 'accept'); }
+    else if (action === 'decline') { if (await confirmDialog('Decline swap?', '', 'Decline')) go(sw, 'decline'); }
+    else if (action === 'approve') { if (await confirmDialog('Approve swap?', 'Both staff get the updated duty on WhatsApp and in the app.', 'Approve')) go(sw, 'approve'); }
     else go(sw, action);
   };
   return (

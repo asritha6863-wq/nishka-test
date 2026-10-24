@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Modal, ScrollView, TouchableOpacity, TextInput, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, StyleSheet, Modal, ScrollView, TouchableOpacity, TextInput, ActivityIndicator } from 'react-native';
+import { showAlert } from '../../utils/dialog';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
@@ -38,11 +39,11 @@ export function SwapModal({ visible, onClose, employeeId, myDate, myDuty, myCode
     setSending(true); setErr('');
     try {
       await api.post('/duty-roster/swaps', { employee_id: employeeId, my_date: myDate, colleague_id: who.employee_id, their_date: theirDate, reason });
-      Alert.alert('Swap requested', `${who.name} has been asked to accept. Your store manager approves after that.`);
+      showAlert('Swap requested', `${who.name} has been asked to accept. Your store manager approves after that.`);
       onDone(); onClose();
     } catch (e: any) {
       const d = e?.response?.data?.detail; const msg = typeof d === 'string' ? d : (d?.detail || 'Please try again');
-      setErr(msg); Alert.alert('Cannot swap', msg);
+      setErr(msg); showAlert('Cannot swap', msg);
     } finally { setSending(false); }
   };
 

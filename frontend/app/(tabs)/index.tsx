@@ -312,6 +312,15 @@ export default function Home() {
     try { await fetchTasksUnread(user.employee_id); } catch { /* silent */ }
   }, [user?.employee_id, fetchGlobalUnreadCount, fetchTasksUnread]);
 
+  // pt.419 — Duty Roster tile badge = rosters + change requests + swaps waiting for this person's decision
+  const [dutyPending, setDutyPending] = useState(0);
+  useEffect(() => {
+    if (!deferReady || !user?.employee_id || !modulePermissions?.duty_roster) return;
+    api.get('/duty-roster/me', { params: { employee_id: user.employee_id } })
+      .then((res) => { const p = res.data?.pending || {}; setDutyPending((p.rosters || 0) + (p.changes || 0) + (p.swaps || 0)); })
+      .catch(() => setDutyPending(0));
+  }, [deferReady, user?.employee_id, modulePermissions?.duty_roster]);
+
   // Fetch RBAC permissions (after the first paint — pt.264)
   useEffect(() => {
     if (user?.employee_id && deferReady) {
@@ -654,7 +663,7 @@ export default function Home() {
                   description={mod.description}
                   color={mod.color}
                   comingSoon={mod.comingSoon}
-                  badgeCount={mod.key === 'task-management' ? tasksUnread : 0}
+                  badgeCount={mod.key === 'task-management' ? tasksUnread : mod.key === 'duty-roster' ? dutyPending : 0}
                   onPress={() => { if (mod.route) router.push(mod.route as any); }}
                 />
               ))}

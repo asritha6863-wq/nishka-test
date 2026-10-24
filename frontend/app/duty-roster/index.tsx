@@ -1,8 +1,9 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, Alert, Switch } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, Switch } from 'react-native';
+import { showAlert } from '../../utils/dialog';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
@@ -31,8 +32,11 @@ export default function DutyRosterHome() {
   const [newFrom, setNewFrom] = useState(mondays()[1]);
   const [newDays, setNewDays] = useState(7);
   const [copyLast, setCopyLast] = useState(true);
+  const [copyFrom, setCopyFrom] = useState<RosterSum | null>(null); // pt.419 — "Repeat last week" pre-fills the sheet from this roster
   const [creating, setCreating] = useState(false);
   const [denied, setDenied] = useState(false);
+  const pendingTotal = me ? (me.pending?.rosters || 0) + (me.pending?.changes || 0) + (me.pending?.swaps || 0) : 0;
+  const hasInbox = !!me && (me.is_owner || me.can_hr_approve || me.maker_stores.length > 0 || me.approver_stores.length > 0);
 
   const load = useCallback(async (st?: string) => {
     if (!eid) return;
@@ -50,19 +54,23 @@ export default function DutyRosterHome() {
       setSwaps((s.data.swaps || []).filter((x: Swap) => x.status === 'pending_manager' || x.can?.approve));
     } catch (e: any) { if (e?.response?.status === 403) setDenied(true); } finally { setLoading(false); }
   }, [eid, store]);
-  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useFocusEffect(useCallback(() => { load(); }, [eid])); // eslint-disable-line react-hooks/exhaustive-deps
   const onRefresh = useCallback(async () => { setRefreshing(true); await load(); setRefreshing(false); }, [load]);
 
   const canPlan = !!me && (me.is_owner || me.maker_stores.includes(store));
+  const dayAfter = (iso: string) => { const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + 1); return isoOf(d); };
+  const lengthOf = (r: RosterSum) => Math.round((new Date(r.date_to + 'T00:00:00').getTime() - new Date(r.date_from + 'T00:00:00').getTime()) / 864e5) + 1;
+  const openNew = (from?: RosterSum) => { setCopyFrom(from || null); setNewFrom(from ? dayAfter(from.date_to) : mondays()[1]); setNewDays(from ? lengthOf(from) : 7); setCopyLast(true); setShowNew(true); };
+  const canRepeat = (r: RosterSum) => canPlan && r.status === 'published' && !rosters.some((x) => x.status !== 'rejected' && x.date_from === dayAfter(r.date_to));
   const create = async () => {
     setCreating(true);
     try {
-      const last = rosters.find((r) => r.status === 'published' || r.status === 'pending_director');
+      const last = copyFrom || rosters.find((r) => r.status === 'published' || r.status === 'pending_director');
       const r = await api.post('/duty-roster/rosters', { employee_id: eid, branch: store, date_from: newFrom, days: newDays, copy_from: copyLast && last ? last.roster_id : undefined });
       setShowNew(false);
       router.push(`/duty-roster/${r.data.roster_id}` as any);
     } catch (e: any) {
-      const d = e?.response?.data?.detail; Alert.alert('Cannot create', typeof d === 'string' ? d : (d?.detail || 'Please try again'));
+      const d = e?.response?.data?.detail; showAlert('Cannot create', typeof d === 'string' ? d : (d?.detail || 'Please try again'));
     } finally { setCreating(false); }
   };
 
@@ -86,8 +94,16 @@ export default function DutyRosterHome() {
           <View style={styles.roleRow} testID="dr-role">
             <Text style={styles.roleText}>{store} · {me.is_owner ? 'Owner' : me.maker_stores.includes(store) ? 'Store manager — you plan' : me.approver_stores.includes(store) ? 'Store Director — you approve' : me.view_all ? 'HR — final approval of changes' : 'Viewer'}</Text>
           </View>
+          {hasInbox && (
+            <TouchableOpacity style={styles.inboxBtn} onPress={() => router.push('/duty-roster/inbox' as any)} testID="dr-inbox">
+              <Ionicons name="checkmark-done-circle-outline" size={20} color="#92400E" />
+              <Text style={styles.inboxText}>Approvals inbox</Text>
+              <View style={[styles.countPill, pendingTotal === 0 && { backgroundColor: '#DCFCE7' }]}><Text style={[styles.countText, pendingTotal === 0 && { color: '#047857' }]} testID="dr-inbox-badge">{pendingTotal}</Text></View>
+              <Ionicons name="chevron-forward" size={16} color="#92400E" />
+            </TouchableOpacity>
+          )}
           {canPlan && (
-            <TouchableOpacity style={styles.newBtn} onPress={() => setShowNew(true)} testID="dr-new">
+            <TouchableOpacity style={styles.newBtn} onPress={() => openNew()} testID="dr-new">
               <Ionicons name="add-circle" size={20} color="#fff" /><Text style={styles.newText}>New roster</Text>
             </TouchableOpacity>
           )}
@@ -96,15 +112,22 @@ export default function DutyRosterHome() {
           {rosters.map((r) => {
             const st = STATUS[r.status] || ['#F1F5F9', '#475569', r.status];
             return (
-              <TouchableOpacity key={r.roster_id} style={styles.card} onPress={() => router.push(`/duty-roster/${r.roster_id}` as any)} testID={`dr-roster-${r.roster_id}`}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.cardTitle}>{nice(r.date_from)} → {nice(r.date_to)}</Text>
-                  <Text style={styles.cardSub}>{r.staff_count} staff{r.version ? ` · v${r.version}` : ''}{r.change_count ? ` · ${r.change_count} change(s)` : ''}{r.created_by_name ? ` · by ${r.created_by_name}` : ''}</Text>
-                  {!!r.rejected_reason && <Text style={[styles.cardSub, { color: '#B91C1C' }]}>Rejected: {r.rejected_reason}</Text>}
-                </View>
-                <View style={[styles.badge, { backgroundColor: st[0] }]}><Text style={[styles.badgeText, { color: st[1] }]}>{st[2]}</Text></View>
-                <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
-              </TouchableOpacity>
+              <View key={r.roster_id} style={styles.card}>
+                <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }} onPress={() => router.push(`/duty-roster/${r.roster_id}` as any)} testID={`dr-roster-${r.roster_id}`}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.cardTitle}>{nice(r.date_from)} → {nice(r.date_to)}</Text>
+                    <Text style={styles.cardSub}>{r.staff_count} staff{r.version ? ` · v${r.version}` : ''}{r.change_count ? ` · ${r.change_count} change(s)` : ''}{r.created_by_name ? ` · by ${r.created_by_name}` : ''}</Text>
+                    {!!r.rejected_reason && <Text style={[styles.cardSub, { color: '#B91C1C' }]}>Rejected: {r.rejected_reason}</Text>}
+                  </View>
+                  <View style={[styles.badge, { backgroundColor: st[0] }]}><Text style={[styles.badgeText, { color: st[1] }]}>{st[2]}</Text></View>
+                  <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+                </TouchableOpacity>
+                {canRepeat(r) && (
+                  <TouchableOpacity style={styles.repeatBtn} onPress={() => openNew(r)} testID={`dr-repeat-${r.roster_id}`}>
+                    <Ionicons name="repeat" size={16} color={Colors.primary} /><Text style={styles.repeatText}>Repeat for the week of {nice(dayAfter(r.date_to))}</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
             );
           })}
           {swaps.length > 0 && <View style={{ marginTop: 16 }}><Text style={styles.section}>Shift swaps to decide</Text><SwapList swaps={swaps} employeeId={eid} onChanged={load} manage /></View>}
@@ -113,17 +136,18 @@ export default function DutyRosterHome() {
       <Modal visible={showNew} transparent animationType="slide" onRequestClose={() => setShowNew(false)}>
         <View style={styles.backdrop}>
           <View style={styles.sheet} testID="dr-new-sheet">
-            <View style={styles.sheetHead}><Text style={styles.sheetTitle}>New roster · {store}</Text><TouchableOpacity onPress={() => setShowNew(false)}><Ionicons name="close" size={22} color="#64748B" /></TouchableOpacity></View>
+            <View style={styles.sheetHead}><Text style={styles.sheetTitle}>{copyFrom ? 'Repeat roster' : 'New roster'} · {store}</Text><TouchableOpacity onPress={() => setShowNew(false)}><Ionicons name="close" size={22} color="#64748B" /></TouchableOpacity></View>
+            {!!copyFrom && <Text style={styles.repeatHint} testID="dr-new-repeat-hint">Same pattern as {nice(copyFrom.date_from)} → {nice(copyFrom.date_to)}, shifted forward. Weekly offs that would land on a blocked day are dropped — adjust, then submit.</Text>}
             <Text style={styles.label}>Week starting (Monday)</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              {mondays().map((m) => <TouchableOpacity key={m} onPress={() => setNewFrom(m)} style={[styles.chip, newFrom === m && styles.chipOn]} testID={`dr-new-from-${m}`}><Text style={[styles.chipText, newFrom === m && { color: '#fff' }]}>{nice(m)}</Text></TouchableOpacity>)}
+              {(copyFrom && !mondays().includes(newFrom) ? [newFrom, ...mondays()] : mondays()).map((m) => <TouchableOpacity key={m} onPress={() => setNewFrom(m)} style={[styles.chip, newFrom === m && styles.chipOn]} testID={`dr-new-from-${m}`}><Text style={[styles.chipText, newFrom === m && { color: '#fff' }]}>{nice(m)}</Text></TouchableOpacity>)}
             </ScrollView>
             <Text style={styles.label}>Length</Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              {[3, 7, 14].map((n) => <TouchableOpacity key={n} onPress={() => setNewDays(n)} style={[styles.chip, newDays === n && styles.chipOn]} testID={`dr-new-days-${n}`}><Text style={[styles.chipText, newDays === n && { color: '#fff' }]}>{n === 7 ? '1 week' : n === 14 ? '2 weeks' : '3 days'}</Text></TouchableOpacity>)}
+              {([3, 7, 14].includes(newDays) ? [3, 7, 14] : [3, 7, 14, newDays]).map((n) => <TouchableOpacity key={n} onPress={() => setNewDays(n)} style={[styles.chip, newDays === n && styles.chipOn]} testID={`dr-new-days-${n}`}><Text style={[styles.chipText, newDays === n && { color: '#fff' }]}>{n === 7 ? '1 week' : n === 14 ? '2 weeks' : `${n} days`}</Text></TouchableOpacity>)}
             </View>
-            <View style={styles.switchRow}><Text style={styles.switchText}>Start from the last roster's pattern</Text><Switch value={copyLast} onValueChange={setCopyLast} testID="dr-new-copy" /></View>
-            <TouchableOpacity onPress={create} disabled={creating} style={[styles.newBtn, { marginTop: 14 }, creating && { opacity: 0.6 }]} testID="dr-new-create"><Text style={styles.newText}>{creating ? 'Creating…' : 'Create draft'}</Text></TouchableOpacity>
+            <View style={styles.switchRow}><Text style={styles.switchText}>{copyFrom ? `Start from that roster's pattern` : `Start from the last roster's pattern`}</Text><Switch value={copyLast} onValueChange={setCopyLast} testID="dr-new-copy" /></View>
+            <TouchableOpacity onPress={create} disabled={creating} style={[styles.newBtn, { marginTop: 14 }, creating && { opacity: 0.6 }]} testID="dr-new-create"><Text style={styles.newText}>{creating ? 'Creating…' : copyFrom ? 'Create & open' : 'Create draft'}</Text></TouchableOpacity>
             <Text style={styles.hint}>Approved leave is filled in as LEAVE automatically. Weekly off is not allowed on Friday, Saturday or Sunday.</Text>
           </View>
         </View>
@@ -145,7 +169,14 @@ const styles = StyleSheet.create({
   newBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: Colors.primary, borderRadius: 12, paddingVertical: 13, marginBottom: 16 },
   newText: { color: '#fff', fontWeight: '800', fontSize: 15 },
   section: { fontSize: 12, fontWeight: '800', color: '#64748B', letterSpacing: 0.6, marginBottom: 8, textTransform: 'uppercase' },
-  card: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 14, marginBottom: 10 },
+  card: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 14, marginBottom: 10 },
+  repeatBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  repeatText: { fontSize: 12.5, fontWeight: '800', color: Colors.primary },
+  repeatHint: { fontSize: 12, color: '#5B21B6', backgroundColor: '#F5F3FF', borderRadius: 8, padding: 8, marginTop: 6, lineHeight: 17 },
+  inboxBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 12, paddingVertical: 11, paddingHorizontal: 12, marginBottom: 12 },
+  inboxText: { flex: 1, fontSize: 14, fontWeight: '800', color: '#92400E' },
+  countPill: { minWidth: 26, height: 26, borderRadius: 13, backgroundColor: '#FEF3C7', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 7 },
+  countText: { fontSize: 12.5, fontWeight: '800', color: '#92400E' },
   cardTitle: { fontSize: 15, fontWeight: '800', color: '#1E293B' },
   cardSub: { fontSize: 12, color: '#64748B', marginTop: 2 },
   badge: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
