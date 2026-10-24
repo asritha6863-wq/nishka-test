@@ -405,17 +405,20 @@ async def create_roster(body: RosterIn):
     if body.copy_from:
         src = await db[ROSTERS].find_one({"roster_id": body.copy_from, "branch": b}, {"_id": 0, "days": 1, "entries": 1})
         if src and src.get("days"):
+            blocked = set(r["settings"].get("off_blocked_days") or [])
             for eid, row in (src.get("entries") or {}).items():
                 entries[eid] = {}
                 for i, d in enumerate(days):
                     sd = src["days"][i % len(src["days"])]
-                    if row.get(sd):
+                    if row.get(sd) and not (row[sd] == OFF and DOW[_d(d).weekday()] in blocked):
                         entries[eid][d] = row[sd]
     for eid, row in (body.entries or {}).items():
         entries[eid] = {d: c for d, c in row.items() if d in days and c}
     staff_ids = {s["employee_id"] for s in await _staff(b)}
     entries = {eid: row for eid, row in entries.items() if eid in staff_ids}
     v = await validate(b, days, entries, r["settings"])
+    if v.get("errors"):
+        raise HTTPException(422, {"detail": "Fix the blocked items before saving", "validation": v})
     doc = {"roster_id": f"DR-{b.replace(' ', '')[:6]}-{days[0].replace('-', '')}-{uuid.uuid4().hex[:4].upper()}", "branch": b, "date_from": days[0], "date_to": days[-1], "days": days,
            "status": "draft", "version": 0, "entries": entries, "notes": body.notes or "", "created_by": body.employee_id, "created_by_name": r["name"],
            "created_at": _now(), "updated_at": _now(), "change_count": 0}

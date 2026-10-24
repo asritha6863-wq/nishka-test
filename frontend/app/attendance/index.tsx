@@ -568,7 +568,7 @@ export default function AttendanceHub() {
             <TouchableOpacity
               style={styles.quickActionCard}
               onPress={() => router.push('/attendance/my-roster' as any)}
-              data-testid="my-roster-btn"
+              testID="my-roster-btn"
             >
               <View style={[styles.quickActionIcon, { backgroundColor: '#E0E7FF' }]}>
                 <Ionicons name="calendar-number-outline" size={24} color="#4F46E5" />
