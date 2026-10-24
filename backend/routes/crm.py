@@ -868,6 +868,10 @@ def _occasion_entry(c, md, otype, days_until, when_label, year, templates):
     base = {k: c.get(k) for k in ("contact_id", "name", "phone", "email", "country", "city", "branch", "nationality", "dob", "special_day", "vip_tier", "total_value", "total_purchases")}
     nm = (c.get("name") or "").strip()
     first = nm.split()[0].title() if nm else "there"
+    # pt.416 — gender touch: "Dear Mr Rajesh" / "Dear Ms Priya" when the gender is known
+    g = (c.get("gender") or "").strip().lower()
+    salutation = "Mr" if g.startswith("m") else ("Ms" if g.startswith("f") else "")
+    greet = f"{salutation} {first}" if salutation and first != "there" else first
     wrec = ((c.get("wished") or {}).get(otype) or {}).get(year) or {}
     arec = ((c.get("call_attempts") or {}).get(otype) or {}).get(year) or {}
     is_priority = bool((c.get("vip_tier") or "").strip())
@@ -875,7 +879,8 @@ def _occasion_entry(c, md, otype, days_until, when_label, year, templates):
     base.update({
         "occasion_type": otype, "occasion_md": md, "days_until": days_until,
         "when": when_label,
-        "wish_message": (templates.get(tkey) or "").replace("{name}", first),
+        "wish_message": (templates.get(tkey) or "").replace("{name}", greet),
+        "salutation": salutation, "gender": c.get("gender") or "",
         "is_priority_wish": is_priority,
         "wished": bool(wrec),
         "wished_by_name": wrec.get("by_name", ""),

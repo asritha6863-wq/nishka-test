@@ -6,6 +6,8 @@ import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
+import { SwapModal } from '../../components/duty/SwapModal';
+import { SwapList, Swap } from '../../components/duty/SwapList';
 
 // pt.414 — My Duty: the published day-by-day duty roster (this week + next). Falls back to a clear "not published yet".
 type Day = { date: string; dow: string; is_today: boolean; code: string | null; label: string | null; slots: { start: string; end: string }[] | null; shift_name: string | null; branch: string | null; change_pending: boolean };
@@ -21,6 +23,13 @@ export default function MyDuty() {
   const [refreshing, setRefreshing] = useState(false);
   const [start, setStart] = useState<Date>(mondayOf(new Date()));
   const [data, setData] = useState<{ days: Day[]; has_roster: boolean; branch?: string } | null>(null);
+  const [swaps, setSwaps] = useState<Swap[]>([]);
+  const [swapDay, setSwapDay] = useState<Day | null>(null);
+
+  const loadSwaps = useCallback(async () => {
+    if (!user?.employee_id) return;
+    try { const r = await api.get('/duty-roster/swaps', { params: { employee_id: user.employee_id, limit: 20 } }); setSwaps(r.data.swaps || []); } catch { setSwaps([]); }
+  }, [user?.employee_id]);
 
   const load = useCallback(async () => {
     if (!user?.employee_id) return;
@@ -28,7 +37,8 @@ export default function MyDuty() {
       const r = await api.get('/duty-roster/my-duty', { params: { employee_id: user.employee_id, date_from: iso(start), days: 14 } });
       setData(r.data);
     } catch { setData(null); } finally { setLoading(false); }
-  }, [user?.employee_id, start]);
+    loadSwaps();
+  }, [user?.employee_id, start, loadSwaps]);
   useEffect(() => { load(); }, [load]);
   const onRefresh = useCallback(async () => { setRefreshing(true); await load(); setRefreshing(false); }, [load]);
   const shift = (days: number) => { const d = new Date(start); d.setDate(d.getDate() + days); setStart(d); setLoading(true); };
@@ -36,6 +46,8 @@ export default function MyDuty() {
   const weeks = data ? [data.days.slice(0, 7), data.days.slice(7, 14)] : [];
   const todayIdx = data ? data.days.findIndex((d) => d.is_today) : -1;
   const today = todayIdx >= 0 ? data!.days[todayIdx] : null;
+  const todayIso = iso(new Date());
+  const dutyName = (d: Day) => d.code === 'OFF' ? 'Weekly off' : d.code === 'LEAVE' ? 'Leave' : (d.shift_name || d.code || '');
 
   return (
     <SafeAreaView style={styles.container}>
@@ -67,7 +79,9 @@ export default function MyDuty() {
               <Text style={styles.emptySub}>Your store manager has not published a duty roster for these two weeks yet. You will get a WhatsApp as soon as it is approved.</Text>
             </View>
           ) : (
-            weeks.map((w, wi) => (
+            <>
+            <SwapList swaps={swaps} employeeId={user?.employee_id || ''} onChanged={load} />
+            {weeks.map((w, wi) => (
               <View key={wi} style={styles.weekCard} testID={`duty-week-${wi}`}>
                 <Text style={styles.weekTitle}>{wi === 0 ? 'This week' : 'Next week'} · {dateNum(w[0].date)} – {dateNum(w[w.length - 1].date)}</Text>
                 {w.map((d) => {
@@ -84,13 +98,22 @@ export default function MyDuty() {
                         )}
                       </View>
                       {d.change_pending && <View style={styles.pendingPill} testID={`duty-pending-${d.date}`}><Text style={styles.pendingText}>change pending</Text></View>}
+                      {!!d.code && d.code !== 'LEAVE' && d.date >= todayIso && !d.change_pending && (
+                        <TouchableOpacity onPress={() => setSwapDay(d)} style={styles.swapBtn} testID={`duty-swap-${d.date}`}>
+                          <Ionicons name="swap-horizontal" size={14} color={Colors.primary} /><Text style={styles.swapText}>Swap</Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
                   );
                 })}
               </View>
-            ))
+            ))}
+            </>
           )}
         </ScrollView>
+      )}
+      {swapDay && user?.employee_id && (
+        <SwapModal visible={!!swapDay} onClose={() => setSwapDay(null)} employeeId={user.employee_id} myDate={swapDay.date} myDuty={dutyName(swapDay)} myCodes={Object.fromEntries((data?.days || []).filter((d) => d.code).map((d) => [d.date, d.code as string]))} rangeFrom={iso(start)} onDone={load} />
       )}
     </SafeAreaView>
   );
@@ -123,4 +146,6 @@ const styles = StyleSheet.create({
   notPlanned: { fontSize: 13, color: '#CBD5E1', fontStyle: 'italic' },
   pendingPill: { backgroundColor: '#FEF3C7', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
   pendingText: { fontSize: 10, fontWeight: '700', color: '#92400E' },
+  swapBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, borderWidth: 1, borderColor: '#DDD6FE', backgroundColor: '#F5F3FF', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 },
+  swapText: { fontSize: 11, fontWeight: '800', color: Colors.primary },
 });

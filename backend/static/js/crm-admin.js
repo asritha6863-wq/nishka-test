@@ -2305,7 +2305,7 @@ async function crmShowSettingsModal() {
   var wt = s.wish_templates || {};
   html += '<div style="border:1px solid #EEF2F7;border-radius:10px;padding:12px;margin-bottom:16px">';
   html += '<div style="font-weight:800;font-size:13px;color:#334155;margin-bottom:8px">Occasion Auto-Wish messages</div>';
-  html += '<div style="font-size:11px;color:#94A3B8;margin-bottom:8px">Pre-filled WhatsApp greeting for the one-tap "Wish" button. Use <code>{name}</code> for the customer\'s first name.</div>';
+  html += '<div style="font-size:11px;color:#94A3B8;margin-bottom:8px">Pre-filled WhatsApp greeting for the one-tap "Wish" button. Use <code>{name}</code> for the customer\'s first name — it becomes <b>Mr</b> / <b>Ms</b> + first name when the customer\'s gender is known.</div>';
   html += '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Birthday</label>';
   html += '<textarea id="set-wish-birthday" data-testid="set-wish-birthday" rows="3" style="width:100%;padding:9px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical;margin-bottom:10px">'+((wt.birthday||'').replace(/</g,'&lt;'))+'</textarea>';
   html += '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Anniversary</label>';

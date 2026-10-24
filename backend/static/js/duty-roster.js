@@ -21,7 +21,7 @@ async function renderDutyRoster(c) {
   var h = '<div data-testid="duty-roster-page">';
   h += '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px"><div><h3 style="margin:0">Duty Roster</h3><div style="font-size:12px;color:#64748b">' + (_drMe.can_plan ? 'You plan: ' + (_drMe.is_owner ? 'any store' : _drMe.maker_stores.join(', ')) + '. ' : '') + (_drMe.approver_stores.length ? 'You approve: ' + _drMe.approver_stores.join(', ') + '. ' : '') + (_drMe.is_hr ? 'HR final approval for changes. ' : '') + (!_drMe.can_plan && !_drMe.can_approve && !_drMe.view_all ? 'View only.' : '') + '</div></div>';
   h += '<div style="display:flex;gap:6px;flex-wrap:wrap">';
-  [['plan', 'Plan & approve'], ['changes', 'Pending changes' + ((pend.changes || 0) ? ' <b style="background:#B42318;color:#fff;border-radius:999px;padding:0 7px;font-size:11px">' + pend.changes + '</b>' : '')], ['history', 'Change history']].concat(_drMe.view_all ? [['settings', 'Settings']] : []).forEach(function (t) {
+  [['plan', 'Plan & approve'], ['changes', 'Pending changes' + ((pend.changes || 0) ? ' <b style="background:#B42318;color:#fff;border-radius:999px;padding:0 7px;font-size:11px">' + pend.changes + '</b>' : '')], ['swaps', 'Shift swaps' + ((pend.swaps || 0) ? ' <b style="background:#B42318;color:#fff;border-radius:999px;padding:0 7px;font-size:11px">' + pend.swaps + '</b>' : '')], ['attendance', 'Attendance match'], ['history', 'Change history']].concat(_drMe.view_all ? [['settings', 'Settings']] : []).forEach(function (t) {
     h += '<button class="btn ' + (_drTab === t[0] ? 'btn-primary' : 'btn-outline') + '" data-testid="dr-tab-' + t[0] + '" onclick="_drTab=\'' + t[0] + '\';renderDutyRoster(document.getElementById(\'content\'))" style="padding:7px 14px;font-size:13px">' + t[1] + '</button>';
   });
   h += '</div></div>';
@@ -30,6 +30,8 @@ async function renderDutyRoster(c) {
   var body = document.getElementById('dr-body');
   if (_drTab === 'plan') await _drRenderPlan(body);
   else if (_drTab === 'changes') await _drRenderChanges(body);
+  else if (_drTab === 'swaps') await _drRenderSwaps(body);
+  else if (_drTab === 'attendance') await _drRenderAttendance(body);
   else if (_drTab === 'history') await _drRenderHistory(body);
   else await _drRenderSettings(body);
 }
@@ -93,6 +95,9 @@ function _drPaintGrid() {
   if (r.can.approve) { h += '<button class="btn btn-primary" data-testid="dr-approve" onclick="_drApprove()" style="padding:7px 12px;font-size:12.5px;background:#047857;border-color:#047857">Approve &amp; publish</button><button class="btn btn-outline" data-testid="dr-reject" onclick="_drReject()" style="padding:7px 12px;font-size:12.5px;color:#B42318;border-color:#B42318">Send back</button>'; }
   if (r.can.request_change && !_drChangeMode) { h += '<button class="btn btn-outline" data-testid="dr-change-mode" onclick="_drChangeMode=true;_drDirty={};_drPaintGrid()" style="padding:7px 12px;font-size:12.5px;border-color:#7C3AED;color:#7C3AED">Request change…</button>'; }
   if (_drChangeMode) { h += '<button class="btn btn-primary" data-testid="dr-change-submit" onclick="_drSubmitChanges()" style="padding:7px 12px;font-size:12.5px;background:#7C3AED;border-color:#7C3AED">Send ' + Object.keys(_drDirty).length + ' change(s) for approval</button><button class="btn btn-outline" data-testid="dr-change-cancel" onclick="_drChangeMode=false;_drDirty={};_drPaintGrid()" style="padding:7px 12px;font-size:12.5px">Cancel</button>'; }
+  var exq = '/duty-roster/rosters/' + r.roster_id + '/export?employee_id=' + encodeURIComponent(_drEid());
+  h += '<a class="btn btn-outline" data-testid="dr-export-xlsx" href="' + API + exq + '&format=xlsx" download style="padding:7px 12px;font-size:12.5px;text-decoration:none"><i class="fas fa-file-excel" style="margin-right:4px;color:#047857"></i>Excel</a>';
+  h += '<a class="btn btn-outline" data-testid="dr-export-pdf" href="' + API + exq + '&format=pdf" target="_blank" rel="noopener" style="padding:7px 12px;font-size:12.5px;text-decoration:none"><i class="fas fa-print" style="margin-right:4px;color:#B42318"></i>Print PDF</a>';
   h += '</div></div>';
   if (_drChangeMode) h += '<div style="font-size:12px;background:#F5F3FF;border:1px solid #DDD6FE;border-radius:8px;padding:8px 10px;margin-bottom:8px;color:#5B21B6"><b>Change mode:</b> adjust the cells that must change. You will be asked for a <b>reason per staff member</b> (no staff, purchase trip, health, prayer duty…). The change goes to the Store Director, then HR, before staff see it.</div>';
   // legend
@@ -220,7 +225,8 @@ async function _drRenderSettings(body) {
   h += '</tbody></table>';
   h += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px"><div><label style="font-size:12px;font-weight:700;color:#555">HR / owner final approval for changes</label>' + pick('dr-hr', s.hr_approvers || [], '') + '</div>';
   h += '<div><label style="font-size:12px;font-weight:700;color:#555">Weekly off NOT allowed on</label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">' + ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map(function (d) { return '<label style="font-size:12px;display:flex;gap:4px;align-items:center"><input type="checkbox" class="dr-blk" value="' + d + '" data-testid="dr-blk-' + d + '"' + ((s.off_blocked_days || []).indexOf(d) >= 0 ? ' checked' : '') + '>' + d.toUpperCase() + '</label>'; }).join('') + '</div>';
-  h += '<div style="margin-top:10px;display:flex;gap:12px;flex-wrap:wrap;font-size:12px"><label>Min weekly offs / week <input type="number" id="dr-minoff" data-testid="dr-minoff" min="0" max="3" value="' + (s.min_weekly_off || 1) + '" style="width:50px;padding:4px"></label><label>Reminder time (UAE) <input type="time" id="dr-remtime" data-testid="dr-remtime" value="' + (s.reminder_time_uae || '20:00') + '" style="padding:4px"></label><label><input type="checkbox" id="dr-remon" data-testid="dr-remon"' + (s.reminder_enabled !== false ? ' checked' : '') + '> Daily reminder of tomorrow\'s duty</label><label><input type="checkbox" id="dr-waon" data-testid="dr-waon"' + (s.notify_whatsapp !== false ? ' checked' : '') + '> WhatsApp on publish / change</label></div></div></div>';
+  h += '<div style="margin-top:10px;display:flex;gap:12px;flex-wrap:wrap;font-size:12px"><label>Min weekly offs / week <input type="number" id="dr-minoff" data-testid="dr-minoff" min="0" max="3" value="' + (s.min_weekly_off || 1) + '" style="width:50px;padding:4px"></label><label>Reminder time (UAE) <input type="time" id="dr-remtime" data-testid="dr-remtime" value="' + (s.reminder_time_uae || '20:00') + '" style="padding:4px"></label><label><input type="checkbox" id="dr-remon" data-testid="dr-remon"' + (s.reminder_enabled !== false ? ' checked' : '') + '> Daily reminder of tomorrow\'s duty</label><label><input type="checkbox" id="dr-waon" data-testid="dr-waon"' + (s.notify_whatsapp !== false ? ' checked' : '') + '> WhatsApp on publish / change</label></div>';
+  h += '<div style="margin-top:10px;display:flex;gap:12px;flex-wrap:wrap;font-size:12px;align-items:center"><b style="color:#334155">Attendance match alerts</b><label><input type="checkbox" id="dr-atton" data-testid="dr-atton"' + (s.attendance_alerts_enabled !== false ? ' checked' : '') + '> WhatsApp store manager + director</label><label>Yesterday\'s summary at <input type="time" id="dr-attam" data-testid="dr-attam" value="' + (s.attendance_alert_morning || '09:00') + '" style="padding:4px"></label><label>Today\'s live check at <input type="time" id="dr-attlive" data-testid="dr-attlive" value="' + (s.attendance_alert_live || '11:00') + '" style="padding:4px"></label><span style="color:#64748b">Late = any minute after the shift start. Sent only when someone is late / missing.</span></div></div></div>';
   h += '<div style="display:flex;gap:8px;margin-top:14px;align-items:center"><button class="btn btn-primary" data-testid="dr-settings-save" onclick="_drSaveSettings()" style="padding:8px 16px">Save settings</button><button class="btn btn-outline" data-testid="dr-remind-now" onclick="_drRemindNow()" style="padding:8px 12px;font-size:12.5px">Send tomorrow\'s reminders now</button><span id="dr-settings-msg" style="font-size:12px;color:#047857"></span></div></div>';
   body.innerHTML = h;
 }
@@ -229,7 +235,58 @@ async function _drSaveSettings() {
   var stores = _drMe.stores.slice(); Object.keys(s.store_roles || {}).forEach(function (b) { if (stores.indexOf(b) < 0) stores.push(b); });
   function vals(id) { var el = document.getElementById(id); return el ? Array.from(el.selectedOptions).map(function (o) { return o.value; }) : []; }
   stores.forEach(function (b) { roles[b] = { makers: vals('dr-mk-' + b), approvers: vals('dr-ap-' + b) }; });
-  var body = { store_roles: roles, hr_approvers: vals('dr-hr'), off_blocked_days: Array.from(document.querySelectorAll('.dr-blk:checked')).map(function (c) { return c.value; }), min_weekly_off: parseInt(document.getElementById('dr-minoff').value, 10) || 0, reminder_time_uae: document.getElementById('dr-remtime').value || '20:00', reminder_enabled: document.getElementById('dr-remon').checked, notify_whatsapp: document.getElementById('dr-waon').checked };
+  var body = { store_roles: roles, hr_approvers: vals('dr-hr'), off_blocked_days: Array.from(document.querySelectorAll('.dr-blk:checked')).map(function (c) { return c.value; }), min_weekly_off: parseInt(document.getElementById('dr-minoff').value, 10) || 0, reminder_time_uae: document.getElementById('dr-remtime').value || '20:00', reminder_enabled: document.getElementById('dr-remon').checked, notify_whatsapp: document.getElementById('dr-waon').checked,
+    attendance_alerts_enabled: document.getElementById('dr-atton').checked, attendance_alert_morning: document.getElementById('dr-attam').value || '09:00', attendance_alert_live: document.getElementById('dr-attlive').value || '11:00' };
   try { await _drSend('PUT', '/settings', body); document.getElementById('dr-settings-msg').textContent = 'Saved.'; _drMe = await _drGet('/me' + _drQ()); } catch (e) { alert(e.message); }
 }
 async function _drRemindNow() { if (!confirm('Send every rostered staff member a WhatsApp with tomorrow\'s duty now?')) return; try { var d = await _drSend('POST', '/reminders/send-now', {}); alert('Sent ' + d.sent + ' reminder(s) for ' + _drNice(d.date)); } catch (e) { alert(e.message); } }
+
+// ───────── pt.416 · shift swaps tab (store manager approves) ─────────
+function _drSwapCard(sw) {
+  var same = sw.my_date === sw.their_date, lb = sw.labels || {}, lbb = sw.labels_before || {};
+  var line = function (key, day) { return '<li>' + _drNice(day) + ': <b>' + sw.requester_name + '</b> ' + ((lbb[key] || {})[sw.requester] || '—') + ' → <b>' + ((lb[key] || {})[sw.requester] || '—') + '</b> · <b>' + sw.colleague_name + '</b> ' + ((lbb[key] || {})[sw.colleague] || '—') + ' → <b>' + ((lb[key] || {})[sw.colleague] || '—') + '</b></li>'; };
+  var act = '';
+  if (sw.can && sw.can.approve) act = '<button class="btn btn-primary" data-testid="dr-swap-approve-' + sw.swap_id + '" onclick="_drSwapAct(\'' + sw.swap_id + '\',\'approve\')" style="padding:5px 10px;font-size:12px;background:#047857;border-color:#047857">Approve swap</button> <button class="btn btn-outline" data-testid="dr-swap-reject-' + sw.swap_id + '" onclick="_drSwapAct(\'' + sw.swap_id + '\',\'reject\')" style="padding:5px 10px;font-size:12px;color:#B42318;border-color:#B42318">Reject</button>';
+  var st = { pending_colleague: ['#B45309', 'Waiting for colleague'], pending_manager: ['#B45309', 'Awaiting store manager'], approved: ['#047857', 'Approved — roster updated'], rejected: ['#B42318', 'Rejected'], declined: ['#64748b', 'Declined by colleague'], cancelled: ['#64748b', 'Withdrawn'] }[sw.status] || ['#64748b', sw.status];
+  return '<div data-testid="dr-swap-' + sw.swap_id + '" style="margin-top:8px;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;font-size:12.5px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center"><div><b>' + sw.branch + '</b> · ' + sw.requester_name + ' ↔ ' + sw.colleague_name + ' · ' + new Date(sw.requested_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' <span style="color:' + st[0] + ';font-weight:700">' + st[1] + '</span>' + (sw.reject_reason ? ' <span style="color:#B42318">' + sw.reject_reason + '</span>' : '') + (sw.reason ? '<div style="color:#475569">Reason: <i>' + sw.reason + '</i></div>' : '') + '</div><div>' + act + '</div></div><ul style="margin:6px 0 0 16px;padding:0">' + line('my_date', sw.my_date) + (same ? '' : line('their_date', sw.their_date)) + '</ul></div>';
+}
+async function _drSwapAct(id, act) {
+  var reason = '';
+  if (act === 'reject') { reason = prompt('Reason for rejecting the swap'); if (!reason) return; }
+  else if (!confirm('Approve this swap? Both staff get the updated duty on WhatsApp and in the app.')) return;
+  try { await _drSend('POST', '/swaps/' + id + '/' + act, { reason: reason }); renderDutyRoster(document.getElementById('content')); } catch (e) { alert(e.message); }
+}
+async function _drRenderSwaps(body) {
+  var d; try { d = await _drGet('/swaps' + _drQ('&scope=manage&limit=60')); } catch (e) { body.innerHTML = '<div style="color:#B42318">' + e.message + '</div>'; return; }
+  var pend = d.swaps.filter(function (s) { return s.status === 'pending_manager'; }), rest = d.swaps.filter(function (s) { return s.status !== 'pending_manager'; });
+  var h = '<div data-testid="dr-swaps-list"><div style="font-size:12px;color:#64748b;margin-bottom:8px">Staff propose swaps in the app (My Duty → Swap). Once the colleague accepts, the <b>store manager</b> approves here and the roster updates at once.</div>';
+  h += '<b style="font-size:13px">Waiting for your approval (' + pend.length + ')</b>' + (pend.length ? pend.map(_drSwapCard).join('') : '<div style="padding:14px;background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:10px;color:#64748b;font-size:13px;margin-top:6px">No swaps waiting.</div>');
+  if (rest.length) h += '<div style="margin-top:16px"><b style="font-size:13px">Recent</b>' + rest.slice(0, 20).map(_drSwapCard).join('') + '</div>';
+  body.innerHTML = h + '</div>';
+}
+
+// ───────── pt.416 · attendance match tab ─────────
+async function _drRenderAttendance(body) {
+  var yd = new Date(); yd.setDate(yd.getDate() - 1);
+  var day = window._drAttDate || yd.toISOString().slice(0, 10);
+  var h = '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><label style="font-size:12px;font-weight:700;color:#555">Store</label><select id="dr-att-store" data-testid="dr-att-store" onchange="_drStore=this.value;_drRenderAttendance(document.getElementById(\'dr-body\'))" style="padding:8px;border:1px solid #ddd;border-radius:8px">' + _drMe.stores.map(function (s) { return '<option value="' + s + '"' + (s === _drStore ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>';
+  h += '<label style="font-size:12px;font-weight:700;color:#555">Day</label><input type="date" id="dr-att-date" data-testid="dr-att-date" value="' + day + '" onchange="window._drAttDate=this.value;_drRenderAttendance(document.getElementById(\'dr-body\'))" style="padding:7px;border:1px solid #ddd;border-radius:8px">';
+  if (_drMe.view_all) h += '<span style="margin-left:auto"></span><button class="btn btn-outline" data-testid="dr-att-send" onclick="_drAttSend()" style="padding:7px 12px;font-size:12.5px">Send alert now…</button>';
+  h += '</div><div id="dr-att-body"><p style="color:#999">Loading…</p></div>';
+  body.innerHTML = h;
+  var el = document.getElementById('dr-att-body'), d;
+  try { d = await _drGet('/attendance-match' + _drQ('&branch=' + encodeURIComponent(_drStore) + '&date=' + day)); } catch (e) { el.innerHTML = '<div style="color:#B42318">' + e.message + '</div>'; return; }
+  if (d.no_roster) { el.innerHTML = '<div data-testid="dr-att-empty" style="padding:18px;background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:10px;color:#64748b;font-size:13px">No published duty roster covers ' + _drNice(day) + ' for ' + _drStore + '.</div>'; return; }
+  var s = d.summary || {};
+  var pill = function (n, label, bg, fg) { return '<span style="background:' + bg + ';color:' + fg + ';border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700">' + n + ' ' + label + '</span>'; };
+  var hh = '<div data-testid="dr-att-summary" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">' + pill(s.missed || 0, 'missed', '#FEE2E2', '#B42318') + pill(s.not_arrived || 0, 'not arrived', '#FEE2E2', '#B42318') + pill(s.late || 0, 'late', '#FEF3C7', '#92400E') + pill(s.on_time || 0, 'on time', '#DCFCE7', '#047857') + pill(s.not_due || 0, 'not due yet', '#F1F5F9', '#475569') + pill(s.present_on_off || 0, 'worked on OFF day', '#EDE9FE', '#5B21B6') + '<span style="font-size:11px;color:#94A3B8;align-self:center">as of ' + d.as_of + ' UAE</span></div>';
+  if (s.sync_warning) hh += '<div data-testid="dr-att-sync" style="background:#FFF7ED;border:1px solid #FDBA74;border-radius:8px;padding:8px 10px;font-size:12px;color:#9A3412;margin-bottom:10px"><b>No punches at all</b> for this store on this day — BioTime sync may be down. Check Attendance → BioTime before chasing staff.</div>';
+  var badge = { missed: ['#FEE2E2', '#B42318', 'Missed'], not_arrived: ['#FEE2E2', '#B42318', 'Not arrived'], late: ['#FEF3C7', '#92400E', 'Late'], on_time: ['#DCFCE7', '#047857', 'On time'], not_due: ['#F1F5F9', '#475569', 'Not due'], present_on_off: ['#EDE9FE', '#5B21B6', 'Worked on OFF'] };
+  hh += '<table data-testid="dr-att-table" style="width:100%;border-collapse:collapse;font-size:12.5px;background:#fff;border:1px solid #E2E8F0;border-radius:10px"><thead><tr style="color:#64748b"><th style="text-align:left;padding:8px">Staff</th><th style="text-align:left;padding:8px">Rostered</th><th style="text-align:left;padding:8px">Shift start</th><th style="text-align:left;padding:8px">Check-in</th><th style="text-align:left;padding:8px">Status</th></tr></thead><tbody>';
+  (d.rows || []).forEach(function (x) { var b = badge[x.status] || ['#F1F5F9', '#475569', x.status]; hh += '<tr data-testid="dr-att-row-' + x.employee_id + '" style="border-top:1px solid #F1F5F9"><td style="padding:8px"><b>' + x.name + '</b><div style="font-size:10.5px;color:#64748b">' + (x.designation || '') + '</div></td><td style="padding:8px">' + x.duty + '</td><td style="padding:8px">' + (x.shift_start || '—') + '</td><td style="padding:8px">' + (x.check_in || '—') + (x.source ? ' <span style="font-size:10px;color:#94A3B8">' + x.source + '</span>' : '') + '</td><td style="padding:8px"><span style="background:' + b[0] + ';color:' + b[1] + ';border-radius:6px;padding:2px 8px;font-weight:700;font-size:11.5px">' + b[2] + (x.status === 'late' ? ' +' + x.late_min + ' min' : '') + '</span></td></tr>'; });
+  el.innerHTML = hh + '</tbody></table>';
+}
+async function _drAttSend() {
+  var which = confirm('OK = send YESTERDAY\'s summary to every store manager + director now.\nCancel = send TODAY\'s live check instead.') ? 'yesterday' : 'today';
+  try { var d = await _drSend('POST', '/attendance-alerts/send-now', { which: which }); alert((d.stores || []).map(function (s) { return s.branch + ': ' + (s.text ? 'sent to ' + s.sent : (s.note || '')); }).join('\n') || 'No published roster covers that day.'); } catch (e) { alert(e.message); }
+}
