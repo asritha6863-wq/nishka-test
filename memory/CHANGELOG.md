@@ -4308,3 +4308,11 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - The `expo-version-upgrade` skill is not available in this agent's skill packs — upgrade done via Expo's official install --fix + doctor path.
 - Smoke `backend/tests/ui_pt418_app_planner_smoke.py`: manager planner (new draft → code picker → save → blocked-day note) passes on the SDK 58 bundle; draft cleaned up.
 - Needs: Save-to-GitHub → Render redeploy + a NEW Expo native build (SDK 58 runtime).
+
+## 2026-10-25 — pt.419 — Duty Roster app: QA personas · Approvals inbox · Repeat last week · Coverage bars
+- QA accounts 9011 manager / 9012 director / 9013 staff for HAMDAN (`scripts/seed_qa_roster_accounts.py`, permanent, is_test_account).
+- `GET /api/duty-roster/inbox` + app `/duty-roster/inbox` (rosters, change requests, swaps waiting for the caller) with badge on the Duty Roster home button and the Home tile.
+- "Repeat for the week of …" on published roster cards → pre-filled sheet → one tap "Create & open" (copy_from).
+- Coverage: `validate()` → `validation.coverage` + `kind: thin` warnings (under 60% of busiest day or below per-store `min_headcount`); portal settings column + grid footer row; app `CoverageBar` stacked by shift.
+- Fix: duty screens used RN `Alert.alert` confirms, a no-op on web → switched to `utils/dialog` confirmDialog/showAlert (also SwapList / SwapModal).
+- Verified: testing-agent iteration_544 — backend 23/23, Expo-web 27/27, portal 9/9; DB cleaned.
