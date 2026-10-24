@@ -45,6 +45,13 @@ async def data_driven_rbac(user: dict, base: Dict[str, List[str]]) -> Dict[str, 
     # Scheme follow-up desk: store / HO management always (scoped to their stores)
     if role in MGMT_FOLLOWUP_ROLES or user.get("is_admin"):
         out["scheme_followup"] = _keep_or_view(base, "scheme_followup")
+    # pt.418 — Duty Roster tile: whoever may plan (Settings / Portal Access → Duty Roster), approve (Store Director) or oversee (HR / owner)
+    try:
+        from routes.duty_roster import role_of as _dr_role
+        dr = await _dr_role(eid)
+        out["duty_roster"] = (list(base.get("duty_roster") or []) or ["view", "add", "update", "approve"]) if (dr["can_plan"] or dr["approver_stores"] or dr["view_all"]) else []
+    except Exception:  # noqa: BLE001
+        pass
     return out
 
 

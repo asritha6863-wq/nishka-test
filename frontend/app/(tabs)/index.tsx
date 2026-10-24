@@ -78,6 +78,13 @@ const PLATFORM_MODULES = [
     description: 'Attendance, leave management & payslips',
     color: '#0288D1', route: '/attendance', roles: ['all'], priority: 6.2
   },
+  {
+    // pt.418 — Duty Roster planning for store managers / Store Directors / HR (shown only to people with roster authority — server rule)
+    key: 'duty-roster', icon: 'calendar-outline', title: 'Duty Roster',
+    description: 'Plan shifts, approve, swaps & attendance match',
+    color: '#5B21B6', route: '/duty-roster',
+    roles: ['manager', 'director', 'cluster_director', 'zonal_director', 'hr', 'coo', 'chairman', 'md', 'superadmin'], priority: 6.25
+  },
   { 
     key: 'crm', icon: 'people-circle-outline', title: 'CRM', 
     description: 'Customer relationships & lead tracking',
@@ -413,6 +420,7 @@ export default function Home() {
       'assets':             'assets',
       'travel':             'travel',
       'scheme-followup':    'scheme_followup',
+      'duty-roster':        'duty_roster',
     };
     // Wait until permissions are loaded to avoid flashing all modules
     if (!permissionsLoaded) return [];

@@ -1,0 +1,227 @@
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Modal } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams, router } from 'expo-router';
+import { useAuthStore } from '../../store/authStore';
+import { api } from '../../services/api';
+import Colors from '../../constants/Colors';
+import { BackButton } from '../../components/BackButton';
+import { CodePicker, Shift, codeStyle, slotText } from '../../components/duty/CodePicker';
+
+// pt.418 — the planner: one day at a time, tap a staff member to set the duty; save / submit / approve / request changes
+type Staff = { employee_id: string; name: string; designation?: string };
+type Roster = { roster_id: string; branch: string; date_from: string; date_to: string; days: string[]; status: string; version?: number; entries: Record<string, Record<string, string>>; staff: Staff[]; shifts: Shift[];
+  validation: { errors: { msg: string }[]; warnings: { msg: string }[]; leave_days?: Record<string, string[]> }; changes: any[]; can: Record<string, boolean>; rejected_reason?: string; notes?: string };
+type Pending = { employee_id: string; date: string; to_code: string; reason: string; from_code: string };
+
+const STATUS: Record<string, [string, string, string]> = { draft: ['#F1F5F9', '#475569', 'Draft'], pending_director: ['#FEF3C7', '#92400E', 'Awaiting Store Director'], published: ['#DCFCE7', '#047857', 'Published'], rejected: ['#FEE2E2', '#B91C1C', 'Rejected'] };
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const dow = (iso: string) => DOW[new Date(iso + 'T00:00:00').getDay()];
+const dnum = (iso: string) => { const d = new Date(iso + 'T00:00:00'); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const CH_STATUS: Record<string, [string, string]> = { pending_director: ['#92400E', 'Awaiting Store Director'], pending_hr: ['#6D28D9', 'Awaiting HR / owner'], approved: ['#047857', 'Applied'], rejected: ['#B91C1C', 'Rejected'] };
+
+export default function RosterPlanner() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const user = useAuthStore((s) => s.user);
+  const eid = user?.employee_id || '';
+  const [r, setR] = useState<Roster | null>(null);
+  const [entries, setEntries] = useState<Record<string, Record<string, string>>>({});
+  const [day, setDay] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [pick, setPick] = useState<Staff | null>(null);
+  const [changeMode, setChangeMode] = useState(false);
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [reasonFor, setReasonFor] = useState<Pending | null>(null);
+  const [reasonText, setReasonText] = useState('');
+  const [rejectText, setRejectText] = useState('');
+  const [showReject, setShowReject] = useState<'roster' | string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!eid || !id) return;
+    try { const d = (await api.get(`/duty-roster/rosters/${id}`, { params: { employee_id: eid } })).data as Roster; setR(d); setEntries(d.entries || {}); setDay((cur) => cur && d.days.includes(cur) ? cur : (d.days.find((x) => x >= new Date().toISOString().slice(0, 10)) || d.days[0])); setDirty(false); }
+    catch (e: any) { Alert.alert('Roster', e?.response?.data?.detail || 'Could not load'); router.back(); }
+  }, [eid, id]);
+  useEffect(() => { load(); }, [load]);
+
+  const shiftIdx = useMemo(() => Object.fromEntries((r?.shifts || []).map((s) => [s.shift_id, s])), [r]);
+  const blockedOff = (iso: string) => ['Fri', 'Sat', 'Sun'].includes(dow(iso));
+  const offCount = (sid: string) => Object.values(entries[sid] || {}).filter((c) => c === 'OFF').length;
+
+  const setCode = (sid: string, code: string) => {
+    if (changeMode) {
+      const from = (r?.entries[sid] || {})[day] || '';
+      if (from === code) return;
+      setReasonFor({ employee_id: sid, date: day, to_code: code, from_code: from, reason: '' }); setReasonText('');
+      return;
+    }
+    setEntries((e) => { const row = { ...(e[sid] || {}) }; if (code) row[day] = code; else delete row[day]; return { ...e, [sid]: row }; });
+    setDirty(true);
+  };
+  const confirmReason = () => {
+    if (!reasonFor || !reasonText.trim()) return;
+    setPending((p) => [...p.filter((x) => !(x.employee_id === reasonFor.employee_id && x.date === reasonFor.date)), { ...reasonFor, reason: reasonText.trim() }]);
+    setReasonFor(null);
+  };
+  const act = async (what: string, body: any = {}) => {
+    setBusy(what);
+    try {
+      if (what === 'save') await api.put(`/duty-roster/rosters/${id}`, { employee_id: eid, entries });
+      else if (what === 'submit') { if (dirty) await api.put(`/duty-roster/rosters/${id}`, { employee_id: eid, entries }); await api.post(`/duty-roster/rosters/${id}/submit`, { employee_id: eid }); Alert.alert('Sent for approval', 'The Store Director has been notified.'); }
+      else if (what === 'approve') { await api.post(`/duty-roster/rosters/${id}/approve`, { employee_id: eid }); Alert.alert('Published', 'Every staff member on the roster gets a WhatsApp + app notification.'); }
+      else if (what === 'reject') { await api.post(`/duty-roster/rosters/${id}/reject`, { employee_id: eid, reason: body.reason }); setShowReject(null); setRejectText(''); }
+      else if (what === 'changes') { await api.post(`/duty-roster/rosters/${id}/changes`, { employee_id: eid, items: pending.map((p) => ({ employee_id: p.employee_id, date: p.date, to_code: p.to_code, reason: p.reason })) }); setPending([]); setChangeMode(false); Alert.alert('Change requested', 'The Store Director, then HR / owner, must approve before staff see it.'); }
+      else if (what.startsWith('ch-approve:')) await api.post(`/duty-roster/changes/${what.split(':')[1]}/approve`, { employee_id: eid });
+      else if (what.startsWith('ch-reject:')) { await api.post(`/duty-roster/changes/${what.split(':')[1]}/reject`, { employee_id: eid, reason: body.reason }); setShowReject(null); setRejectText(''); }
+      await load();
+    } catch (e: any) {
+      const d = e?.response?.data?.detail; const msg = typeof d === 'string' ? d : (d?.validation?.errors?.map((x: any) => x.msg).join('\n') || d?.detail || 'Please try again');
+      Alert.alert('Not saved', msg);
+    } finally { setBusy(''); }
+  };
+
+  if (!r) return <SafeAreaView style={styles.container}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>;
+  const st = STATUS[r.status] || ['#F1F5F9', '#475569', r.status];
+  const editable = r.can.plan && !changeMode;
+  const openChanges = (r.changes || []).filter((c) => c.status === 'pending_director' || c.status === 'pending_hr');
+  const pendingCell = (sid: string) => pending.find((p) => p.employee_id === sid && p.date === day);
+  const changeWaiting = (sid: string) => openChanges.some((c) => (c.items || []).some((it: any) => it.employee_id === sid && it.date === day));
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <View style={styles.header}>
+        <BackButton testID="dr-plan-back" />
+        <View style={{ flex: 1, alignItems: 'center' }}><Text style={styles.headerTitle}>{r.branch}</Text><Text style={styles.headerSub}>{dow(r.date_from)} {dnum(r.date_from)} → {dow(r.date_to)} {dnum(r.date_to)}{r.version ? ` · v${r.version}` : ''}</Text></View>
+        <View style={[styles.badge, { backgroundColor: st[0] }]}><Text style={[styles.badgeText, { color: st[1] }]} testID="dr-plan-status">{st[2]}</Text></View>
+      </View>
+      {!!r.rejected_reason && r.status === 'rejected' && <View style={styles.rejectedBar} testID="dr-plan-rejected"><Text style={styles.rejectedText}>Rejected: {r.rejected_reason}</Text></View>}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.dayBar} contentContainerStyle={{ paddingHorizontal: 12 }}>
+        {r.days.map((d) => {
+          const planned = r.staff.filter((s) => (entries[s.employee_id] || {})[d]).length;
+          return (
+            <TouchableOpacity key={d} onPress={() => setDay(d)} style={[styles.dayChip, day === d && styles.dayChipOn, blockedOff(d) && day !== d && { borderColor: '#FCA5A5' }]} testID={`dr-day-${d}`}>
+              <Text style={[styles.dayDow, day === d && { color: '#EDE9FE' }]}>{dow(d)}</Text>
+              <Text style={[styles.dayNum, day === d && { color: '#fff' }]}>{dnum(d)}</Text>
+              <Text style={[styles.dayCount, day === d && { color: '#DDD6FE' }]}>{planned}/{r.staff.length}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 120 }}>
+        {blockedOff(day) && <Text style={styles.blockedNote} testID="dr-plan-blocked">No weekly off on {dow(day) === 'Fri' ? 'Fridays' : dow(day) === 'Sat' ? 'Saturdays' : 'Sundays'}.</Text>}
+        {r.validation.errors.length > 0 && <View style={styles.errBox} testID="dr-plan-errors">{r.validation.errors.map((e, i) => <Text key={i} style={styles.errText}>• {e.msg}</Text>)}</View>}
+        {r.validation.warnings.length > 0 && <View style={styles.warnBox} testID="dr-plan-warnings">{r.validation.warnings.slice(0, 6).map((w, i) => <Text key={i} style={styles.warnText}>• {w.msg}</Text>)}{r.validation.warnings.length > 6 && <Text style={styles.warnText}>… {r.validation.warnings.length - 6} more</Text>}</View>}
+        {changeMode && <View style={styles.changeBar} testID="dr-plan-changemode"><Text style={styles.changeText}>Change mode — tap a staff member, pick the new duty and give the reason (purchase duty, health, prayer, staffing…). {pending.length} change(s) ready.</Text></View>}
+        {r.staff.map((s) => {
+          const code = (entries[s.employee_id] || {})[day];
+          const pc = pendingCell(s.employee_id);
+          const cs = codeStyle(pc ? pc.to_code : code, r.shifts);
+          const sh = shiftIdx[code || ''];
+          const canTap = editable || (changeMode && r.can.request_change);
+          return (
+            <TouchableOpacity key={s.employee_id} disabled={!canTap} onPress={() => setPick(s)} style={[styles.row, pc && { borderColor: '#7C3AED' }]} testID={`dr-cell-${s.employee_id}`}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.name}>{s.name}</Text>
+                <Text style={styles.desig}>{s.designation || ''}{offCount(s.employee_id) ? ` · ${offCount(s.employee_id)} off` : ' · no weekly off yet'}{changeWaiting(s.employee_id) ? ' · change pending' : ''}</Text>
+              </View>
+              <View style={[styles.codePill, { backgroundColor: cs.bg }]}><Text style={[styles.codeText, { color: cs.fg }]}>{cs.label}</Text>{!!sh && !pc && <Text style={styles.codeSub}>{slotText(sh)}</Text>}{!!pc && <Text style={[styles.codeSub, { color: '#6D28D9' }]}>was {codeStyle(pc.from_code, r.shifts).label}</Text>}</View>
+              {canTap && <Ionicons name="chevron-forward" size={16} color="#94A3B8" />}
+            </TouchableOpacity>
+          );
+        })}
+        {openChanges.length > 0 && (
+          <View style={{ marginTop: 18 }} testID="dr-plan-changes">
+            <Text style={styles.section}>Pending changes</Text>
+            {openChanges.map((c) => {
+              const cst = CH_STATUS[c.status] || ['#64748B', c.status];
+              const canAct = (c.status === 'pending_director' && r.can.approve_change_director) || (c.status === 'pending_hr' && r.can.approve_change_hr);
+              return (
+                <View key={c.change_id} style={styles.changeCard} testID={`dr-change-${c.change_id}`}>
+                  <Text style={styles.name}>{c.requested_by_name} · <Text style={{ color: cst[0] }}>{cst[1]}</Text></Text>
+                  {(c.items || []).map((it: any, i: number) => <Text key={i} style={styles.desig}>{it.name} · {dow(it.date)} {dnum(it.date)}: {codeStyle(it.from_code, r.shifts).label} → <Text style={{ fontWeight: '800', color: '#1E293B' }}>{codeStyle(it.to_code, r.shifts).label}</Text> — {it.reason}</Text>)}
+                  {canAct && (
+                    <View style={styles.actions}>
+                      <TouchableOpacity style={[styles.btn, { backgroundColor: c.status === 'pending_hr' ? '#6D28D9' : '#047857' }]} onPress={() => act(`ch-approve:${c.change_id}`)} testID={`dr-ch-approve-${c.change_id}`}><Text style={styles.btnText}>{c.status === 'pending_hr' ? 'Final approve' : 'Approve'}</Text></TouchableOpacity>
+                      <TouchableOpacity style={[styles.btn, styles.btnOutline]} onPress={() => { setShowReject(c.change_id); setRejectText(''); }} testID={`dr-ch-reject-${c.change_id}`}><Text style={[styles.btnText, { color: '#B91C1C' }]}>Reject</Text></TouchableOpacity>
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        )}
+      </ScrollView>
+      <View style={styles.footer}>
+        {r.can.plan && !changeMode && <TouchableOpacity disabled={!dirty || !!busy} onPress={() => act('save')} style={[styles.fbtn, styles.fbtnOutline, (!dirty || !!busy) && { opacity: 0.5 }]} testID="dr-plan-save"><Text style={[styles.fbtnText, { color: Colors.primary }]}>{busy === 'save' ? 'Saving…' : 'Save draft'}</Text></TouchableOpacity>}
+        {r.can.submit && !changeMode && <TouchableOpacity disabled={!!busy} onPress={() => Alert.alert('Send for approval?', 'The Store Director will be asked to approve this roster.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Send', onPress: () => act('submit') }])} style={[styles.fbtn, !!busy && { opacity: 0.5 }]} testID="dr-plan-submit"><Text style={styles.fbtnText}>{busy === 'submit' ? 'Sending…' : 'Submit for approval'}</Text></TouchableOpacity>}
+        {r.can.approve && <TouchableOpacity disabled={!!busy} onPress={() => Alert.alert('Approve & publish?', 'Staff will see it in My Duty and get a WhatsApp.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Approve', onPress: () => act('approve') }])} style={[styles.fbtn, { backgroundColor: '#047857' }, !!busy && { opacity: 0.5 }]} testID="dr-plan-approve"><Text style={styles.fbtnText}>Approve & publish</Text></TouchableOpacity>}
+        {r.can.approve && <TouchableOpacity disabled={!!busy} onPress={() => { setShowReject('roster'); setRejectText(''); }} style={[styles.fbtn, styles.fbtnOutline, { borderColor: '#FCA5A5' }]} testID="dr-plan-reject"><Text style={[styles.fbtnText, { color: '#B91C1C' }]}>Reject</Text></TouchableOpacity>}
+        {r.can.request_change && !changeMode && <TouchableOpacity onPress={() => setChangeMode(true)} style={[styles.fbtn, { backgroundColor: '#6D28D9' }]} testID="dr-plan-change-mode"><Text style={styles.fbtnText}>Request a change</Text></TouchableOpacity>}
+        {changeMode && <TouchableOpacity disabled={!pending.length || !!busy} onPress={() => act('changes')} style={[styles.fbtn, { backgroundColor: '#6D28D9' }, (!pending.length || !!busy) && { opacity: 0.5 }]} testID="dr-plan-change-send"><Text style={styles.fbtnText}>Send {pending.length} change(s)</Text></TouchableOpacity>}
+        {changeMode && <TouchableOpacity onPress={() => { setChangeMode(false); setPending([]); }} style={[styles.fbtn, styles.fbtnOutline]} testID="dr-plan-change-cancel"><Text style={[styles.fbtnText, { color: '#64748B' }]}>Cancel</Text></TouchableOpacity>}
+      </View>
+      <CodePicker visible={!!pick} title={pick?.name || ''} subtitle={`${dow(day)} ${dnum(day)}${pick && (r.validation.leave_days || {})[pick.employee_id]?.includes(day) ? ' · approved leave' : ''}`} current={pick ? (entries[pick.employee_id] || {})[day] : undefined} shifts={r.shifts} blockedOff={blockedOff(day)} onPick={(code) => { if (pick) setCode(pick.employee_id, code); setPick(null); }} onClose={() => setPick(null)} />
+      <Modal visible={!!reasonFor} transparent animationType="fade" onRequestClose={() => setReasonFor(null)}>
+        <View style={styles.centerModal}><View style={styles.dialog} testID="dr-plan-reason">
+          <Text style={styles.dialogTitle}>Reason for this change</Text>
+          <Text style={styles.desig}>{reasonFor && r.staff.find((s) => s.employee_id === reasonFor.employee_id)?.name} · {reasonFor && `${dow(reasonFor.date)} ${dnum(reasonFor.date)}`}: {reasonFor && codeStyle(reasonFor.from_code, r.shifts).label} → {reasonFor && codeStyle(reasonFor.to_code, r.shifts).label}</Text>
+          <TextInput value={reasonText} onChangeText={setReasonText} autoFocus placeholder="e.g. purchase duty, health issue, prayer / morning duty, staffing shortage" style={styles.input} testID="dr-plan-reason-input" multiline />
+          <View style={styles.actions}><TouchableOpacity onPress={() => setReasonFor(null)} style={[styles.btn, styles.btnOutline]}><Text style={[styles.btnText, { color: '#64748B' }]}>Back</Text></TouchableOpacity><TouchableOpacity disabled={!reasonText.trim()} onPress={confirmReason} style={[styles.btn, { backgroundColor: '#6D28D9', opacity: reasonText.trim() ? 1 : 0.5 }]} testID="dr-plan-reason-ok"><Text style={styles.btnText}>Add change</Text></TouchableOpacity></View>
+        </View></View>
+      </Modal>
+      <Modal visible={!!showReject} transparent animationType="fade" onRequestClose={() => setShowReject(null)}>
+        <View style={styles.centerModal}><View style={styles.dialog} testID="dr-plan-reject-dialog">
+          <Text style={styles.dialogTitle}>{showReject === 'roster' ? 'Reject this roster' : 'Reject this change'}</Text>
+          <TextInput value={rejectText} onChangeText={setRejectText} autoFocus placeholder="Tell the planner what to fix (required)" style={styles.input} testID="dr-plan-reject-input" multiline />
+          <View style={styles.actions}><TouchableOpacity onPress={() => setShowReject(null)} style={[styles.btn, styles.btnOutline]}><Text style={[styles.btnText, { color: '#64748B' }]}>Back</Text></TouchableOpacity><TouchableOpacity disabled={!rejectText.trim() || !!busy} onPress={() => act(showReject === 'roster' ? 'reject' : `ch-reject:${showReject}`, { reason: rejectText.trim() })} style={[styles.btn, { backgroundColor: '#B91C1C', opacity: rejectText.trim() ? 1 : 0.5 }]} testID="dr-plan-reject-send"><Text style={styles.btnText}>Reject</Text></TouchableOpacity></View>
+        </View></View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.background },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: Colors.white, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  headerTitle: { fontSize: 16, fontWeight: '800', color: Colors.textPrimary },
+  headerSub: { fontSize: 11.5, color: '#64748B', marginTop: 1 },
+  badge: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, maxWidth: 110 },
+  badgeText: { fontSize: 10.5, fontWeight: '800', textAlign: 'center' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  rejectedBar: { backgroundColor: '#FEE2E2', padding: 8 },
+  rejectedText: { color: '#B91C1C', fontSize: 12.5, fontWeight: '700', textAlign: 'center' },
+  dayBar: { backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#E2E8F0', paddingVertical: 10, maxHeight: 84 },
+  dayChip: { width: 64, alignItems: 'center', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, paddingVertical: 7, marginRight: 8, backgroundColor: '#fff' },
+  dayChipOn: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  dayDow: { fontSize: 11, fontWeight: '800', color: '#64748B' },
+  dayNum: { fontSize: 13, fontWeight: '800', color: '#1E293B', marginTop: 1 },
+  dayCount: { fontSize: 10, color: '#94A3B8', marginTop: 2 },
+  blockedNote: { fontSize: 12, color: '#B91C1C', fontWeight: '700', marginBottom: 8 },
+  errBox: { backgroundColor: '#FEE2E2', borderRadius: 10, padding: 10, marginBottom: 10 },
+  errText: { color: '#B91C1C', fontSize: 12.5, lineHeight: 18 },
+  warnBox: { backgroundColor: '#FEF3C7', borderRadius: 10, padding: 10, marginBottom: 10 },
+  warnText: { color: '#92400E', fontSize: 12, lineHeight: 17 },
+  changeBar: { backgroundColor: '#EDE9FE', borderRadius: 10, padding: 10, marginBottom: 10 },
+  changeText: { color: '#5B21B6', fontSize: 12.5, lineHeight: 18, fontWeight: '600' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', padding: 12, marginBottom: 8 },
+  name: { fontSize: 14, fontWeight: '700', color: '#1E293B' },
+  desig: { fontSize: 11.5, color: '#64748B', marginTop: 2 },
+  codePill: { borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, minWidth: 92, alignItems: 'center' },
+  codeText: { fontSize: 12.5, fontWeight: '800' },
+  codeSub: { fontSize: 10, color: '#475569', marginTop: 1 },
+  section: { fontSize: 12, fontWeight: '800', color: '#64748B', letterSpacing: 0.6, marginBottom: 8, textTransform: 'uppercase' },
+  changeCard: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#DDD6FE', padding: 12, marginBottom: 8 },
+  actions: { flexDirection: 'row', gap: 8, marginTop: 10, justifyContent: 'flex-end' },
+  btn: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: Colors.primary },
+  btnOutline: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#E2E8F0' },
+  btnText: { color: '#fff', fontWeight: '800', fontSize: 12.5 },
+  footer: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 12, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#E2E8F0' },
+  fbtn: { flexGrow: 1, flexBasis: '45%', backgroundColor: Colors.primary, borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
+  fbtnOutline: { backgroundColor: '#fff', borderWidth: 1, borderColor: Colors.primary },
+  fbtnText: { color: '#fff', fontWeight: '800', fontSize: 13.5 },
+  centerModal: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', alignItems: 'center', justifyContent: 'center', padding: 20 },
+  dialog: { backgroundColor: '#fff', borderRadius: 16, padding: 18, width: '100%', maxWidth: 420 },
+  dialogTitle: { fontSize: 16, fontWeight: '800', color: '#1E293B', marginBottom: 6 },
+  input: { borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 10, padding: 10, fontSize: 14, color: '#1E293B', marginTop: 10, minHeight: 60 },
+});
