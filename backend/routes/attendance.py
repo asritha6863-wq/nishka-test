@@ -1074,6 +1074,12 @@ async def process_leave_action(
                 upsert=True
             )
             current += timedelta(days=1)
+        # pt.417 — approved leave lands as LEAVE on any planned / published duty roster
+        try:
+            from routes.duty_roster import apply_leave_to_rosters
+            await apply_leave_to_rosters(leave["employee_id"], leave["start_date"], leave["end_date"], leave.get("leave_type") or "", leave_id)
+        except Exception as _e:  # noqa: BLE001
+            logger.warning("[leave] duty roster sync failed: %s", _e)
     
     # Notify the employee of the decision (email + WhatsApp + push) — non-blocking
     event = "leave_approved" if request.action == "approve" else "leave_rejected"

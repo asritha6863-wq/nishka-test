@@ -239,6 +239,7 @@ function crmRenderPage(c) {
   } else if (_crmView === 'contacts') {
     if (_crmCanUpload()) html += '<button class="btn btn-outline" data-testid="crm-import-contacts" onclick="crmShowImportModal()" style="padding:7px 14px;font-size:13px;border-color:#8B5CF6;color:#8B5CF6" title="Import customers from Excel/CSV"><i class="fas fa-file-import" style="margin-right:5px"></i>Import</button>';
     if (_crmCanUpload()) html += '<button class="btn btn-outline" data-testid="crm-merge-review" onclick="crmShowMergeReview()" style="padding:7px 14px;font-size:13px;border-color:#F59E0B;color:#B45309" title="Possible same customer entered twice (same name, different phone)"><i class="fas fa-people-arrows" style="margin-right:5px"></i>Merge review</button>';
+    if (_crmCanUpload() || (currentUser && String(currentUser.role || '').toLowerCase() === 'hr')) html += '<button class="btn btn-outline" data-testid="crm-gender-sheet" onclick="crmShowGenderModal()" style="padding:7px 14px;font-size:13px;border-color:#BE185D;color:#BE185D" title="Upload a Name + Gender sheet so wishes greet Mr / Ms"><i class="fas fa-venus-mars" style="margin-right:5px"></i>Gender sheet</button>';
     if (_crmCanManage()) html += '<button class="btn btn-outline" data-testid="crm-sync-purchases" onclick="crmSyncPurchases(this)" style="padding:7px 14px;font-size:13px;border-color:#059669;color:#059669" title="Recalculate purchase totals from the sales upload"><i class="fas fa-rotate" style="margin-right:5px"></i>Sync purchases</button>';
     if (!sh) html += '<button class="btn btn-outline" data-testid="crm-vip-offer-btn" onclick="crmShowVipOffer()" style="padding:7px 14px;font-size:13px;border-color:#D4AF37;color:#B45309" title="Send a WhatsApp offer to VIP customers"><i class="fas fa-crown" style="margin-right:5px"></i>VIP Offer</button>';
     if (!sh) html += '<button class="btn btn-outline" data-testid="crm-fix-matches-btn" onclick="crmShowUnmatched()" style="padding:7px 14px;font-size:13px;border-color:#4361EE;color:#4361EE" title="Review &amp; link unmatched customers to sales records"><i class="fas fa-link" style="margin-right:5px"></i>Fix matches</button>';
@@ -1843,6 +1844,39 @@ async function crmSetWishedQuiet(contactId, otype, channel) {
 }
 
 // ==================== CUSTOMER IMPORT (branch-wise, dedup by phone / ID) ====================
+// ───────── pt.417 — Gender sheet (Name + Gender backfill) ─────────
+function crmShowGenderModal() {
+  var h = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)crmCloseModal()" id="crm-modal">';
+  h += '<div style="background:#fff;border-radius:14px;width:520px;max-width:95vw;max-height:90vh;overflow-y:auto;padding:26px" data-testid="crm-gender-modal">';
+  h += '<h3 style="margin-bottom:6px;color:#BE185D">Gender sheet</h3>';
+  h += '<div style="font-size:12px;color:#64748b;margin-bottom:12px">Upload a simple sheet with <b>Name</b> + <b>Gender</b> (Male / Female). Only the gender is written on the matching customers — nothing else changes — so birthday &amp; anniversary wishes start with <b>Mr</b> / <b>Ms</b>. Optional columns: <b>Contact</b> (picks the exact customer) and <b>Branch</b>. <a href="' + API + '/crm/import/gender-template" data-testid="crm-gender-template" download style="color:#BE185D;font-weight:700">Download the template</a></div>';
+  h += '<input type="file" id="crm-gender-file" data-testid="crm-gender-file" accept=".xlsx,.xls,.csv" onchange="document.getElementById(\'crm-gender-result\').innerHTML=\'\';var b=document.querySelector(\'[data-testid=crm-gender-apply]\');if(b)b.style.display=\'none\'" style="width:100%;font-size:13px;margin-bottom:12px">';
+  h += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;color:#334155;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:8px 10px;margin-bottom:12px;cursor:pointer"><input type="checkbox" id="crm-gender-shared" data-testid="crm-gender-shared" checked style="margin-top:2px"><span><b>Apply to every customer with the same name</b> (when the row has no Contact). Untick to list shared names for review instead.</span></label>';
+  h += '<div id="crm-gender-result" style="font-size:12px;margin-bottom:12px"></div>';
+  h += '<div style="display:flex;justify-content:flex-end;gap:8px;align-items:center"><span style="font-size:11px;color:#64748b;margin-right:auto">Step 1: preview — nothing is saved until you confirm</span>';
+  h += '<button class="btn btn-outline" onclick="crmCloseModal()">Close</button><button class="btn btn-outline" data-testid="crm-gender-preview" onclick="crmDoGenderImport(true)">Preview</button><button class="btn btn-primary" data-testid="crm-gender-apply" onclick="crmDoGenderImport(false)" style="display:none;background:#BE185D;border-color:#BE185D">Apply</button></div></div></div>';
+  document.body.insertAdjacentHTML('beforeend', h);
+}
+async function crmDoGenderImport(dryRun) {
+  var f = document.getElementById('crm-gender-file'), res = document.getElementById('crm-gender-result');
+  if (!f.files.length) { res.innerHTML = '<span style="color:#DC2626">Choose the sheet first.</span>'; return; }
+  var fd = new FormData(); fd.append('file', f.files[0]);
+  res.innerHTML = '<span style="color:#888">' + (dryRun ? 'Matching names…' : 'Writing genders…') + '</span>';
+  try {
+    var r = await fetch(API + '/crm/import/gender?employee_id=' + encodeURIComponent(_crmEid()) + '&dry_run=' + (dryRun ? 'true' : 'false') + '&apply_shared=' + (document.getElementById('crm-gender-shared').checked ? 'true' : 'false'), { method: 'POST', body: fd });
+    var d = await r.json();
+    if (!r.ok) { res.innerHTML = '<span style="color:#DC2626">' + (d.detail || 'Upload failed') + '</span>'; return; }
+    var tile = function (n, l, c) { return '<div style="flex:1;min-width:90px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:8px;text-align:center"><div style="font-size:18px;font-weight:800;color:' + c + '">' + n + '</div><div style="font-size:10.5px;color:#64748b">' + l + '</div></div>'; };
+    var h = '<div data-testid="crm-gender-summary" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">' + tile(d.rows, 'rows', '#334155') + tile(d.updated, dryRun ? 'will update' : 'updated', '#047857') + tile(d.unchanged, 'already set', '#64748b') + tile(d.not_found, 'not found', '#B45309') + tile(d.ambiguous.length, 'shared names', '#7C3AED') + tile(d.invalid, 'invalid', '#B42318') + '</div>';
+    if (d.ambiguous.length) h += '<div data-testid="crm-gender-ambiguous" style="background:#F5F3FF;border:1px solid #DDD6FE;border-radius:8px;padding:8px 10px;margin-bottom:8px;max-height:140px;overflow:auto"><b>Shared names not applied</b> (tick the box above to apply to all): ' + d.ambiguous.slice(0, 40).map(function (a) { return a.name + ' → ' + a.gender + ' (' + a.count + ' customers: ' + a.stores.join(', ') + ')'; }).join('; ') + '</div>';
+    h += '<div style="max-height:200px;overflow:auto;border:1px solid #E2E8F0;border-radius:8px"><table style="width:100%;border-collapse:collapse;font-size:11.5px"><thead><tr style="background:#F8FAFC;color:#64748b"><th style="text-align:left;padding:5px 8px">Name</th><th style="text-align:left;padding:5px 8px">Gender</th><th style="text-align:left;padding:5px 8px">Result</th></tr></thead><tbody>' + (d.report || []).slice(0, 200).map(function (x) { return '<tr style="border-top:1px solid #F1F5F9"><td style="padding:4px 8px">' + (x.name || '') + '</td><td style="padding:4px 8px">' + (x.gender || '') + '</td><td style="padding:4px 8px;color:' + (/updated/.test(x.status) ? '#047857' : /not found|invalid/.test(x.status) ? '#B42318' : '#64748b') + '">' + x.status + (x.stores && x.stores.length ? ' · ' + x.stores.join(', ') : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    if (!dryRun) h += '<div data-testid="crm-gender-done" style="margin-top:8px;color:#047857;font-weight:700">Done — ' + d.updated + ' customer(s) now have a gender.</div>';
+    res.innerHTML = h;
+    var b = document.querySelector('[data-testid=crm-gender-apply]'); if (b) b.style.display = (dryRun && d.updated) ? '' : 'none';
+    if (!dryRun) crmLoadCountries();
+  } catch (e) { res.innerHTML = '<span style="color:#DC2626">' + e.message + '</span>'; }
+}
+
 function crmShowImportModal() {
   var now = new Date();
   var monthDefault = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');

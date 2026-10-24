@@ -7,7 +7,7 @@ import Colors from '../../constants/Colors';
 export type Swap = { swap_id: string; requester: string; requester_name: string; colleague: string; colleague_name: string; my_date: string; their_date: string; status: string; reason?: string; reject_reason?: string; decline_reason?: string; role: string; can: Record<string, boolean>; labels: Record<string, Record<string, string>> };
 
 const dd = (iso: string) => { const d = new Date(iso + 'T00:00:00'); return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ' + String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0'); };
-const STATUS: Record<string, [string, string]> = { pending_colleague: ['#92400E', 'waiting for colleague'], pending_manager: ['#92400E', 'awaiting store manager'], approved: ['#047857', 'approved · roster updated'], rejected: ['#B91C1C', 'rejected by manager'], declined: ['#64748B', 'declined'], cancelled: ['#64748B', 'withdrawn'] };
+const STATUS: Record<string, [string, string]> = { pending_colleague: ['#92400E', 'waiting for colleague'], pending_manager: ['#92400E', 'awaiting store manager'], approved: ['#047857', 'approved · roster updated'], rejected: ['#B91C1C', 'rejected by manager'], declined: ['#64748B', 'declined'], cancelled: ['#64748B', 'withdrawn'], expired: ['#64748B', 'expired — day passed'] };
 
 export function SwapList({ swaps, employeeId, onChanged }: { swaps: Swap[]; employeeId: string; onChanged: () => void }) {
   if (!swaps.length) return null;

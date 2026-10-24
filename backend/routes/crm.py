@@ -568,6 +568,128 @@ async def crm_import_template():
                              headers={"Content-Disposition": 'attachment; filename="nishka_customer_upload_template.xlsx"'})
 
 
+# ───────── pt.417 — Gender backfill: Name + Gender sheet (no full re-import) ─────────
+def _simple_sheet_rows(content: bytes, filename: str, must_have: str = "name") -> List[dict]:
+    """Rows as {lower-header: str}; the header is the first row that contains `must_have`."""
+    import csv
+    import openpyxl
+    fn = (filename or "").lower()
+    rows: List[dict] = []
+    if fn.endswith(".xlsx") or fn.endswith(".xls"):
+        wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        headers: List[str] = []
+        for row in wb.active.iter_rows(values_only=True):
+            cells = [str(c or "").strip() for c in row]
+            if not headers:
+                if any(c.lower() == must_have or c.lower().startswith(must_have + " ") or c.lower().endswith(" " + must_have) for c in cells):
+                    headers = [c.lower() for c in cells]
+                continue
+            if any(cells):
+                rows.append({headers[j]: cells[j] for j in range(min(len(headers), len(cells))) if headers[j]})
+        wb.close()
+    elif fn.endswith(".csv"):
+        for row in csv.DictReader(io.StringIO(content.decode("utf-8-sig"))):
+            rows.append({(k or "").strip().lower(): (v or "").strip() for k, v in row.items()})
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported file format. Use .xlsx or .csv")
+    return rows
+
+
+async def _require_uploader_or_hr(employee_id: str, what: str):
+    u = await db["users"].find_one({"employee_id": str(employee_id or "")}, {"_id": 0, "role": 1}) or {}
+    if (u.get("role") or "").lower() == "hr":
+        return
+    await _require_uploader(employee_id, what)
+
+
+@router.get("/import/gender-template")
+async def crm_gender_template():
+    from io import BytesIO
+    from fastapi.responses import StreamingResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Gender"
+    ws.append(["Name", "Gender", "Contact (optional)", "Branch (optional)"])
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="C04365")
+    ws.append(["AHMED AL MANSOORI", "Male", "+971501234567", ""])
+    ws.append(["PRIYA NAIR", "Female", "", "HAMDAN"])
+    ws.append(["FATIMA KHAN", "F", "", ""])
+    for col, w in zip("ABCD", (30, 10, 20, 16)):
+        ws.column_dimensions[col].width = w
+    notes = wb.create_sheet("How to fill")
+    for line in ["Name + Gender are enough. Gender: Male / Female (or M / F / Mr / Mrs / Ms).",
+                 "Contact picks the exact customer when several share a name; Branch limits the match to one store.",
+                 "Nothing else is changed — only the gender is written, so Mr / Ms greetings start working.", "Delete the sample rows before uploading."]:
+        notes.append([line])
+    notes.column_dimensions["A"].width = 110
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": 'attachment; filename="nishka_gender_sheet_template.xlsx"'})
+
+
+@router.post("/import/gender")
+async def crm_import_gender(request: Request, file: UploadFile = File(...), employee_id: str = Query(""), dry_run: bool = Query(True), apply_shared: bool = Query(True)):
+    """Set `gender` on existing customers from a Name + Gender sheet. Match: Contact (phone) when given, else the
+    exact name (optionally within Branch). Names shared by several customers are applied to all (`apply_shared`)
+    or listed as ambiguous. Dry run by default — nothing else on the customer is touched."""
+    actor = _token_eid(request, employee_id)
+    await _require_uploader_or_hr(actor, "upload a gender sheet")
+    content = await file.read()
+    rows = _simple_sheet_rows(content, file.filename or "")
+    if not rows:
+        raise HTTPException(status_code=400, detail="No rows found — the sheet needs a header row with Name and Gender")
+
+    def pick(row, *aliases):
+        for a in aliases:
+            for k, v in row.items():
+                if (k == a or k.startswith(a + " ") or k.startswith(a + "(")) and str(v).strip():
+                    return str(v).strip()
+        return ""
+
+    out = {"dry_run": dry_run, "apply_shared": apply_shared, "rows": len(rows), "updated": 0, "unchanged": 0, "not_found": 0, "invalid": 0, "ambiguous": [], "report": []}
+    seen_amb = set()
+    for row in rows:
+        name = pick(row, "name", "customer name", "customer")
+        gender = _gender_of(pick(row, "gender", "sex", "title", "salutation"), name)
+        if not gender or not name:
+            out["invalid"] += 1
+            out["report"].append({"name": name, "gender": pick(row, "gender", "sex"), "status": "invalid"})
+            continue
+        phone = pick(row, "contact", "phone", "mobile")
+        branch = pick(row, "branch", "store")
+        q: dict = {"phone_norm": _norm_phone(_clean_phone(phone))} if phone else {"name": {"$regex": f"^{re.escape(name)}$", "$options": "i"}}
+        if branch:
+            q["branch"] = normalize_branch(branch)
+        matches = await db[CONTACTS_COL].find(q, {"_id": 0, "contact_id": 1, "name": 1, "gender": 1, "branch": 1}).to_list(50)
+        if not matches:
+            out["not_found"] += 1
+            out["report"].append({"name": name, "gender": gender, "status": "not found"})
+            continue
+        if len(matches) > 1 and not phone and not apply_shared:
+            key = name.upper()
+            if key not in seen_amb:
+                seen_amb.add(key)
+                out["ambiguous"].append({"name": name, "gender": gender, "count": len(matches), "stores": sorted({m.get("branch") or "" for m in matches})})
+            out["report"].append({"name": name, "gender": gender, "status": f"ambiguous ({len(matches)} customers)"})
+            continue
+        ids = [m["contact_id"] for m in matches if (m.get("gender") or "") != gender]
+        out["unchanged"] += len(matches) - len(ids)
+        out["updated"] += len(ids)
+        if ids and not dry_run:
+            await db[CONTACTS_COL].update_many({"contact_id": {"$in": ids}}, {"$set": {"gender": gender, "gender_updated_at": datetime.now(timezone.utc).isoformat(), "gender_updated_by": actor}})
+        out["report"].append({"name": name, "gender": gender, "status": ("updated" if ids else "unchanged") + (f" ×{len(matches)}" if len(matches) > 1 else ""), "stores": sorted({m.get("branch") or "" for m in matches})})
+    out["report"] = out["report"][:400]
+    if not dry_run:
+        await db["crm_import_log"].insert_one({"kind": "gender_backfill", "by": actor, "at": datetime.now(timezone.utc).isoformat(), "rows": out["rows"], "updated": out["updated"], "not_found": out["not_found"], "ambiguous": len(out["ambiguous"]), "file": file.filename})
+    return out
+
+
 # ───────── pt.415 — Merge review: possible same customer (same name, different phone) ─────────
 @router.get("/duplicates")
 async def crm_duplicates(request: Request, employee_id: str = Query(""), branch: str = Query(None), limit: int = Query(150)):

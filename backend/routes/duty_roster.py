@@ -62,7 +62,7 @@ async def get_settings() -> dict:
             r["approvers"].append(u["employee_id"])
     doc = {"store_roles": roles, "hr_approvers": DEFAULT_HR, "off_blocked_days": ["fri", "sat", "sun"], "min_weekly_off": 1,
            "max_off_share": 0.34, "reminder_time_uae": "20:00", "reminder_enabled": True, "notify_whatsapp": True,
-           "attendance_alerts_enabled": True, "attendance_alert_morning": "09:00", "attendance_alert_live": "11:00", "updated_at": _now()}
+           "attendance_alerts_enabled": True, "attendance_alert_morning": "09:00", "attendance_alert_live": "11:00", "late_repeat_threshold": 3, "swap_nudge_hours": 24, "updated_at": _now()}
     await db[SETTINGS].update_one({"_id": "settings"}, {"$setOnInsert": doc}, upsert=True)
     return doc
 
@@ -138,6 +138,17 @@ async def _leave_days(eids: List[str], days: List[str]) -> Dict[str, set]:
             if a <= _d(dsi) <= b:
                 out.setdefault(lr["employee_id"], set()).add(dsi)
     return out
+
+
+async def _force_leave(entries: Dict[str, Dict[str, str]], staff_ids: List[str], days: List[str]) -> Dict[str, set]:
+    """pt.417 — approved leave always lands as LEAVE on the roster (never a shift on a holiday)."""
+    leave = await _leave_days(staff_ids, days)
+    for eid, dates in leave.items():
+        row = entries.setdefault(eid, {})
+        for d in dates:
+            row[d] = LEAVE
+    return leave
+
 
 
 async def validate(branch: str, days: List[str], entries: Dict[str, Dict[str, str]], settings: dict) -> dict:
@@ -275,6 +286,8 @@ class SettingsIn(BaseModel):
     attendance_alerts_enabled: Optional[bool] = None
     attendance_alert_morning: Optional[str] = None
     attendance_alert_live: Optional[str] = None
+    late_repeat_threshold: Optional[int] = None
+    swap_nudge_hours: Optional[int] = None
 
 
 # ───────────────────────── endpoints ─────────────────────────
@@ -421,6 +434,7 @@ async def create_roster(body: RosterIn):
         entries[eid] = {d: c for d, c in row.items() if d in days and c}
     staff_ids = {s["employee_id"] for s in await _staff(b)}
     entries = {eid: row for eid, row in entries.items() if eid in staff_ids}
+    await _force_leave(entries, list(staff_ids), days)
     v = await validate(b, days, entries, r["settings"])
     if v.get("errors"):
         raise HTTPException(422, {"detail": "Fix the blocked items before saving", "validation": v})
@@ -444,6 +458,7 @@ async def save_roster(roster_id: str, body: EntriesIn, force: bool = Query(False
         raise HTTPException(400, "This roster is " + doc["status"].replace("_", " ") + " — use Request change instead")
     staff_ids = {s["employee_id"] for s in await _staff(doc["branch"])}
     entries = {eid: {d: c for d, c in row.items() if d in doc["days"] and c} for eid, row in body.entries.items() if eid in staff_ids}
+    await _force_leave(entries, list(staff_ids), doc["days"])
     v = await validate(doc["branch"], doc["days"], entries, r["settings"])
     if v["errors"]:
         raise HTTPException(422, {"detail": "Fix the blocked items before saving", "validation": v})
@@ -731,6 +746,7 @@ async def _reminder_loop():
                     await send_attendance_alerts("yesterday")
                 if _past(now, s.get("attendance_alert_live") or "11:00", 11, 0):
                     await send_attendance_alerts("today")
+            await swap_housekeeping(s)
         except Exception as e:  # noqa: BLE001
             logger.error("[duty-roster] reminder loop error: %s", e)
         await asyncio.sleep(60)
@@ -1162,6 +1178,9 @@ async def attendance_match(branch: str, day: str) -> dict:
         ci = _ci_uae(att) if att else None
         base = {"employee_id": eid, "name": st.get("name") or eid, "designation": st.get("designation") or "", "code": code, "duty": _code_label(code, shifts), "check_in": ci.strftime("%H:%M") if ci else None,
                 "source": (att or {}).get("source") or ("mobile" if att else None)}
+        if att and (att.get("status") == "on_leave") and not ci:  # HR-approved leave recorded in attendance
+            rows.append({**base, "status": "on_leave", "late_min": 0})
+            continue
         if code in (OFF, LEAVE):
             if ci:
                 rows.append({**base, "status": "present_on_off", "late_min": 0})
@@ -1178,7 +1197,7 @@ async def attendance_match(branch: str, day: str) -> dict:
             rows.append({**base, "status": "not_due", "late_min": 0})
         else:
             rows.append({**base, "status": "missed" if day < now.date().isoformat() else "not_arrived", "late_min": int((now - sched).total_seconds() // 60)})
-    order = {"missed": 0, "not_arrived": 1, "late": 2, "present_on_off": 3, "on_time": 4, "not_due": 5}
+    order = {"missed": 0, "not_arrived": 1, "late": 2, "present_on_off": 3, "on_time": 4, "not_due": 5, "on_leave": 6}
     rows.sort(key=lambda x: (order.get(x["status"], 9), -x.get("late_min", 0), x["name"]))
     summary = {k: sum(1 for x in rows if x["status"] == k) for k in order}
     due = [x for x in rows if x["status"] in ("missed", "not_arrived", "late", "on_time")]
@@ -1251,3 +1270,141 @@ async def attendance_alerts_send_now(body: AlertNowIn):
     if not r["view_all"]:
         raise HTTPException(403, "Only HR / owner")
     return await send_attendance_alerts("today" if body.which == "today" else "yesterday", force=True)
+
+
+# ───────────────────────── pt.417 · approved leave → roster (also after publication) ─────────────────────────
+async def apply_leave_to_rosters(employee_id: str, start_date: str, end_date: str, leave_type: str = "", leave_id: str = "") -> dict:
+    """Called when HR approves a leave: every roster covering those days gets LEAVE for the person. Published rosters
+    are patched at once (version +1, history, staff + store manager informed); drafts are patched silently."""
+    out = {"rosters": 0, "days": 0}
+    try:
+        a, b = _d(str(start_date)[:10]), _d(str(end_date)[:10])
+    except Exception:  # noqa: BLE001
+        return out
+    s = await get_settings()
+    shifts = {x["shift_id"]: x for x in await _shifts()}
+    u = await _user(employee_id)
+    async for doc in db[ROSTERS].find({"status": {"$ne": "rejected"}, "date_from": {"$lte": b.isoformat()}, "date_to": {"$gte": a.isoformat()}, "branch": normalize_branch(u.get("branch_id") or "")}, {"_id": 0}):
+        entries = doc.get("entries") or {}
+        row = entries.setdefault(employee_id, {})
+        changed = []
+        for d in doc["days"]:
+            if a <= _d(d) <= b and row.get(d) != LEAVE:
+                changed.append((d, row.get(d) or ""))
+                row[d] = LEAVE
+        if not changed:
+            continue
+        out["rosters"] += 1
+        out["days"] += len(changed)
+        patch = {"entries": entries, "updated_at": _now()}
+        if doc["status"] == "published":
+            reason = f"Approved leave{(' (' + leave_type + ')') if leave_type else ''}"
+            for d, frm in changed:
+                await db[HISTORY].insert_one({"branch": doc["branch"], "roster_id": doc["roster_id"], "change_id": leave_id or "leave", "employee_id": employee_id, "name": u.get("name"), "date": d,
+                                              "from_code": frm, "to_code": LEAVE, "reason": reason, "kind": "leave", "requested_by": "system", "requested_by_name": "Leave approval",
+                                              "approved_by": "system", "approved_by_name": "HR leave approval", "at": _now()})
+            await db[ROSTERS].update_one({"roster_id": doc["roster_id"]}, {"$set": patch, "$inc": {"version": 1, "change_count": len(changed)}})
+            days_txt = ", ".join(_nice(d) for d, _ in changed)
+            await _notify(employee_id, "Duty roster updated — leave", f"{doc['branch']}: your approved leave is now on the roster ({days_txt}).", "duty_roster")
+            for m in sorted(set(await _store_makers(doc["branch"], s)) | set((s.get("store_roles") or {}).get(doc["branch"], {}).get("approvers") or [])):
+                await _notify(m, "Roster changed — approved leave", f"{doc['branch']}: {u.get('name')} is on leave {days_txt} — previous duty: " + ", ".join(_code_label(frm, shifts) if frm else "—" for _, frm in changed) + ". Please cover the shift.", "duty_roster")
+        else:
+            await db[ROSTERS].update_one({"roster_id": doc["roster_id"]}, {"$set": patch})
+            await _notify(doc["created_by"], "Draft roster updated — leave", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])}: {u.get('name')} now shows LEAVE on {', '.join(_nice(d) for d, _ in changed)}.", "duty_roster", wa=False)
+    return out
+
+
+# ───────────────────────── pt.417 · repeat late-comers (month pattern) ─────────────────────────
+@router.get("/late-pattern")
+async def late_pattern(employee_id: str = Query(...), branch: str = Query(...), month: Optional[str] = None, threshold: Optional[int] = None):
+    r = await role_of(employee_id)
+    b = normalize_branch(branch)
+    if not _can_view(r, b):
+        raise HTTPException(403, "Not your store")
+    today = _uae_today()
+    try:
+        y, m = [int(x) for x in (month or today.strftime("%Y-%m")).split("-")]
+        first = date(y, m, 1)
+    except Exception:
+        raise HTTPException(400, "month must be YYYY-MM")
+    last = (date(y + (m // 12), (m % 12) + 1, 1) - timedelta(days=1))
+    end = min(last, today)
+    thr = int(threshold or r["settings"].get("late_repeat_threshold") or 3)
+    per: Dict[str, dict] = {}
+    checked, skipped = 0, 0
+    d = first
+    while d <= end:
+        day = d.isoformat()
+        mt = await attendance_match(b, day)
+        d += timedelta(days=1)
+        if mt.get("no_roster"):
+            continue
+        if (mt.get("summary") or {}).get("sync_warning"):
+            skipped += 1
+            continue
+        checked += 1
+        for x in mt["rows"]:
+            p = per.setdefault(x["employee_id"], {"employee_id": x["employee_id"], "name": x["name"], "designation": x.get("designation") or "", "lates": 0, "late_minutes": 0, "worst_late": 0,
+                                                   "missed": 0, "on_time": 0, "worked_on_off": 0, "late_dates": [], "missed_dates": []})
+            if x["status"] == "late":
+                p["lates"] += 1
+                p["late_minutes"] += x["late_min"]
+                p["worst_late"] = max(p["worst_late"], x["late_min"])
+                p["late_dates"].append({"date": day, "late_min": x["late_min"], "check_in": x["check_in"], "shift_start": x.get("shift_start")})
+            elif x["status"] == "missed":
+                p["missed"] += 1
+                p["missed_dates"].append(day)
+            elif x["status"] == "on_time":
+                p["on_time"] += 1
+            elif x["status"] == "present_on_off":
+                p["worked_on_off"] += 1
+    rows = sorted(per.values(), key=lambda p: (-p["lates"], -p["late_minutes"], -p["missed"], p["name"]))
+    for p in rows:
+        p["repeat"] = p["lates"] >= thr
+        p["avg_late"] = round(p["late_minutes"] / p["lates"]) if p["lates"] else 0
+    return {"branch": b, "month": first.strftime("%Y-%m"), "from": first.isoformat(), "to": end.isoformat(), "threshold": thr, "days_checked": checked, "days_skipped_no_punches": skipped,
+            "repeat_count": sum(1 for p in rows if p["repeat"]), "total_lates": sum(p["lates"] for p in rows), "total_missed": sum(p["missed"] for p in rows), "staff": rows}
+
+
+# ───────────────────────── pt.417 · swap housekeeping: 24 h nudges + expiry ─────────────────────────
+async def swap_housekeeping(settings: Optional[dict] = None, now: Optional[datetime] = None) -> dict:
+    s = settings or await get_settings()
+    now = now or datetime.now(timezone.utc)
+    hours = int(s.get("swap_nudge_hours") or 24)
+    today = (now + timedelta(hours=4)).date().isoformat()
+    out = {"expired": 0, "nudged": 0}
+    async for sw in db[SWAPS].find({"status": {"$in": ["pending_colleague", "pending_manager"]}}, {"_id": 0}):
+        if sw["my_date"] < today or sw["their_date"] < today:
+            await db[SWAPS].update_one({"swap_id": sw["swap_id"]}, {"$set": {"status": "expired", "expired_at": _now()}, "$push": {"trail": {"step": "expired", "by": "system", "at": _now()}}})
+            await _notify(sw["requester"], "Swap request expired", f"Nobody answered before {_nice(min(sw['my_date'], sw['their_date']))} — the swap with {sw['colleague_name']} is closed.", "duty_swap")
+            out["expired"] += 1
+            continue
+        base = sw.get("last_nudged_at") or (sw.get("accepted_at") if sw["status"] == "pending_manager" else sw.get("requested_at"))
+        try:
+            base_dt = datetime.fromisoformat(base)
+        except Exception:  # noqa: BLE001
+            continue
+        if base_dt.tzinfo is None:
+            base_dt = base_dt.replace(tzinfo=timezone.utc)
+        if now - base_dt < timedelta(hours=hours):
+            continue
+        when = f"{_nice(sw['my_date'])}" + (f" / {_nice(sw['their_date'])}" if sw["their_date"] != sw["my_date"] else "")
+        if sw["status"] == "pending_colleague":
+            await _notify(sw["colleague"], "Reminder — shift swap waiting for you", f"{sw['requester_name']} is still waiting for your answer on the swap for {when}. Accept or decline in the app → My Duty.", "duty_swap")
+        else:
+            managers = [m for m in await _store_makers(sw["branch"], s) if m not in (sw["requester"], sw["colleague"])]
+            if not managers:
+                managers = [m for m in ((s.get("store_roles") or {}).get(sw["branch"], {}).get("approvers") or []) if m not in (sw["requester"], sw["colleague"])] or sorted(OWNER_IDS - {"superadmin"})
+            for m in managers:
+                await _notify(m, "Reminder — shift swap awaiting approval", f"{sw['branch']}: {sw['requester_name']} ↔ {sw['colleague_name']} for {when} has been waiting {int((now - base_dt).total_seconds() // 3600)} h. Portal → Duty Roster → Shift swaps.", "duty_swap_approval")
+        await db[SWAPS].update_one({"swap_id": sw["swap_id"]}, {"$set": {"last_nudged_at": _now()}, "$inc": {"nudges": 1}})
+        out["nudged"] += 1
+    return out
+
+
+@router.post("/swaps/housekeeping/run-now")
+async def swaps_housekeeping_now(body: ActIn):
+    r = await role_of(body.employee_id)
+    if not r["view_all"]:
+        raise HTTPException(403, "Only HR / owner")
+    return await swap_housekeeping()
