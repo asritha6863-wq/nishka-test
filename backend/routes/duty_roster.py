@@ -1329,7 +1329,10 @@ async def late_pattern(employee_id: str = Query(...), branch: str = Query(...), 
         raise HTTPException(400, "month must be YYYY-MM")
     last = (date(y + (m // 12), (m % 12) + 1, 1) - timedelta(days=1))
     end = min(last, today)
-    thr = int(threshold or r["settings"].get("late_repeat_threshold") or 3)
+    if end < first:
+        return {"branch": b, "month": first.strftime("%Y-%m"), "from": first.isoformat(), "to": first.isoformat(), "threshold": int(threshold if threshold is not None else (r["settings"].get("late_repeat_threshold") or 3)),
+                "days_checked": 0, "days_skipped_no_punches": 0, "repeat_count": 0, "total_lates": 0, "total_missed": 0, "staff": [], "future": True}
+    thr = max(1, int(threshold if threshold is not None else (r["settings"].get("late_repeat_threshold") or 3)))
     per: Dict[str, dict] = {}
     checked, skipped = 0, 0
     d = first

@@ -575,23 +575,38 @@ def _simple_sheet_rows(content: bytes, filename: str, must_have: str = "name") -
     import openpyxl
     fn = (filename or "").lower()
     rows: List[dict] = []
-    if fn.endswith(".xlsx") or fn.endswith(".xls"):
+    if fn.endswith(".xls"):
+        raise HTTPException(status_code=400, detail="Old .xls files cannot be read — please save the sheet as .xlsx (or .csv)")
+
+    def _is_header(cells: List[str]) -> bool:
+        return any(c.lower() == must_have or c.lower().startswith(must_have + " ") or c.lower().endswith(" " + must_have) for c in cells)
+
+    if fn.endswith(".xlsx"):
         wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
         headers: List[str] = []
         for row in wb.active.iter_rows(values_only=True):
             cells = [str(c or "").strip() for c in row]
             if not headers:
-                if any(c.lower() == must_have or c.lower().startswith(must_have + " ") or c.lower().endswith(" " + must_have) for c in cells):
+                if _is_header(cells):
                     headers = [c.lower() for c in cells]
                 continue
             if any(cells):
                 rows.append({headers[j]: cells[j] for j in range(min(len(headers), len(cells))) if headers[j]})
         wb.close()
     elif fn.endswith(".csv"):
-        for row in csv.DictReader(io.StringIO(content.decode("utf-8-sig"))):
-            rows.append({(k or "").strip().lower(): (v or "").strip() for k, v in row.items()})
+        headers = []
+        for raw in csv.reader(io.StringIO(content.decode("utf-8-sig"))):
+            cells = [str(c or "").strip() for c in raw]
+            if not headers:
+                if _is_header(cells):
+                    headers = [c.lower() for c in cells]
+                continue
+            if any(cells):
+                rows.append({headers[j]: cells[j] for j in range(min(len(headers), len(cells))) if headers[j]})
     else:
         raise HTTPException(status_code=400, detail="Unsupported file format. Use .xlsx or .csv")
+    if not headers:
+        raise HTTPException(status_code=400, detail=f"No header row with '{must_have.title()}' found in the sheet")
     return rows
 
 
@@ -663,7 +678,11 @@ async def crm_import_gender(request: Request, file: UploadFile = File(...), empl
             continue
         phone = pick(row, "contact", "phone", "mobile")
         branch = pick(row, "branch", "store")
-        q: dict = {"phone_norm": _norm_phone(_clean_phone(phone))} if phone else {"name": {"$regex": f"^{re.escape(name)}$", "$options": "i"}}
+        pn = _norm_phone(_clean_phone(phone)) if phone else ""
+        if phone and len(pn) < 7:  # junk like 'N/A', '-', '050' must never match the no-phone customers
+            pn = ""
+        q: dict = {"phone_norm": pn} if pn else {"name": {"$regex": f"^{re.escape(name)}$", "$options": "i"}}
+        phone = pn
         if branch:
             q["branch"] = normalize_branch(branch)
         matches = await db[CONTACTS_COL].find(q, {"_id": 0, "contact_id": 1, "name": 1, "gender": 1, "branch": 1}).to_list(50)
