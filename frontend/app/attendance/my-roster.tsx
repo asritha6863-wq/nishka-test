@@ -1,224 +1,126 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  ActivityIndicator,
-  RefreshControl,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
-import { rosterAPI, shiftAPI } from '../../services/api';
+import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
-
 import { BackButton } from '../../components/BackButton';
 
-const DAY_LABELS: Record<string, string> = {
-  sunday: 'Sunday',
-  monday: 'Monday',
-  tuesday: 'Tuesday',
-  wednesday: 'Wednesday',
-  thursday: 'Thursday',
-  friday: 'Friday',
-  saturday: 'Saturday',
-};
+// pt.414 — My Duty: the published day-by-day duty roster (this week + next). Falls back to a clear "not published yet".
+type Day = { date: string; dow: string; is_today: boolean; code: string | null; label: string | null; slots: { start: string; end: string }[] | null; shift_name: string | null; branch: string | null; change_pending: boolean };
 
-export default function MyRoster() {
-  const router = useRouter();
-  const user = useAuthStore((state) => state.user);
+const fmt = (t: string) => { const [h, m] = t.split(':').map(Number); const p = h >= 12 ? 'PM' : 'AM'; const hh = h % 12 === 0 ? 12 : h % 12; return `${hh}:${String(m).padStart(2, '0')} ${p}`; };
+const dateNum = (iso: string) => { const d = new Date(iso + 'T00:00:00'); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const mondayOf = (d: Date) => { const x = new Date(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+
+export default function MyDuty() {
+  const user = useAuthStore((s) => s.user);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [roster, setRoster] = useState<any>(null);
-  const [shift, setShift] = useState<any>(null);
-  const [month, setMonth] = useState(new Date().getMonth() + 1);
-  const [year, setYear] = useState(new Date().getFullYear());
+  const [start, setStart] = useState<Date>(mondayOf(new Date()));
+  const [data, setData] = useState<{ days: Day[]; has_roster: boolean; branch?: string } | null>(null);
 
-  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-  const loadData = useCallback(async () => {
+  const load = useCallback(async () => {
     if (!user?.employee_id) return;
     try {
-      const res = await rosterAPI.getMyRoster(user.employee_id, year, month);
-      const data = res.data;
-      if (data && data.length > 0) {
-        setRoster(data[0]);
-        // Load shift details
-        try {
-          const shiftRes = await shiftAPI.getShift(data[0].shift_id);
-          setShift(shiftRes.data);
-        } catch {}
-      } else {
-        setRoster(null);
-        setShift(null);
-      }
-    } catch {
-      setRoster(null);
-      setShift(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [user?.employee_id, month, year]);
+      const r = await api.get('/duty-roster/my-duty', { params: { employee_id: user.employee_id, date_from: iso(start), days: 14 } });
+      setData(r.data);
+    } catch { setData(null); } finally { setLoading(false); }
+  }, [user?.employee_id, start]);
+  useEffect(() => { load(); }, [load]);
+  const onRefresh = useCallback(async () => { setRefreshing(true); await load(); setRefreshing(false); }, [load]);
+  const shift = (days: number) => { const d = new Date(start); d.setDate(d.getDate() + days); setStart(d); setLoading(true); };
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true);
-    await loadData();
-    setRefreshing(false);
-  }, [loadData]);
-
-  const changeMonth = (delta: number) => {
-    let m = month + delta;
-    let y = year;
-    if (m > 12) { m = 1; y++; }
-    if (m < 1) { m = 12; y--; }
-    setMonth(m);
-    setYear(y);
-    setLoading(true);
-  };
-
-  const formatSlot = (slot: { start: string; end: string }) => {
-    const fmt = (t: string) => {
-      const [h, min] = t.split(':').map(Number);
-      const period = h >= 12 ? 'PM' : 'AM';
-      const hour = h > 12 ? h - 12 : h === 0 ? 12 : h;
-      return `${hour}:${min.toString().padStart(2, '0')} ${period}`;
-    };
-    return `${fmt(slot.start)} - ${fmt(slot.end)}`;
-  };
-
-  if (loading) {
-    return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={Colors.primary} />
-        </View>
-      </SafeAreaView>
-    );
-  }
+  const weeks = data ? [data.days.slice(0, 7), data.days.slice(7, 14)] : [];
+  const todayIdx = data ? data.days.findIndex((d) => d.is_today) : -1;
+  const today = todayIdx >= 0 ? data!.days[todayIdx] : null;
 
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <BackButton testID="roster-back-btn" />
-        <Text style={styles.headerTitle}>My Roster</Text>
+        <Text style={styles.headerTitle}>My Duty</Text>
         <View style={{ width: 24 }} />
       </View>
-
-      {/* Month Navigation */}
-      <View style={styles.monthNav}>
-        <TouchableOpacity onPress={() => changeMonth(-1)} data-testid="roster-prev-month">
-          <Ionicons name="chevron-back" size={24} color={Colors.primary} />
-        </TouchableOpacity>
-        <Text style={styles.monthLabel}>{MONTHS[month - 1]} {year}</Text>
-        <TouchableOpacity onPress={() => changeMonth(1)} data-testid="roster-next-month">
-          <Ionicons name="chevron-forward" size={24} color={Colors.primary} />
-        </TouchableOpacity>
+      <View style={styles.nav}>
+        <TouchableOpacity onPress={() => shift(-7)} testID="duty-prev-week" style={styles.navBtn}><Ionicons name="chevron-back" size={22} color={Colors.primary} /></TouchableOpacity>
+        <Text style={styles.navLabel}>{dateNum(iso(start))} – {dateNum(iso(new Date(start.getTime() + 13 * 86400000)))}</Text>
+        <TouchableOpacity onPress={() => shift(7)} testID="duty-next-week" style={styles.navBtn}><Ionicons name="chevron-forward" size={22} color={Colors.primary} /></TouchableOpacity>
       </View>
-
-      <ScrollView
-        style={styles.scrollView}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
-      >
-        {!roster ? (
-          <View style={styles.emptyState} data-testid="no-roster">
-            <Ionicons name="calendar-outline" size={48} color="#CBD5E1" />
-            <Text style={styles.emptyTitle}>No Roster Assigned</Text>
-            <Text style={styles.emptySubtitle}>Your roster for {MONTHS[month - 1]} {year} has not been assigned yet.</Text>
-          </View>
-        ) : (
-          <>
-            {/* Shift Card */}
-            <View style={styles.shiftCard} data-testid="shift-card">
-              <View style={styles.shiftHeader}>
-                <Ionicons name="time" size={24} color={Colors.primary} />
-                <Text style={styles.shiftTitle}>{shift?.name || roster.shift_id}</Text>
-              </View>
-              {shift && (
-                <>
-                  <View style={styles.shiftTypeBadge}>
-                    <Text style={styles.shiftTypeText}>{shift.shift_type?.toUpperCase()}</Text>
-                  </View>
-                  {shift.slots?.map((slot: any, i: number) => (
-                    <View key={i} style={styles.slotRow}>
-                      <Ionicons name="time-outline" size={18} color="#64748B" />
-                      <Text style={styles.slotText}>Slot {i + 1}: {formatSlot(slot)}</Text>
+      {loading ? (
+        <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>
+      ) : (
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
+          {today && today.code && (
+            <View style={[styles.todayCard, today.code === 'OFF' && { backgroundColor: '#FEE2E2', borderColor: '#FCA5A5' }]} testID="duty-today">
+              <Text style={styles.todayLabel}>TODAY · {today.dow} {dateNum(today.date)}{today.branch ? ` · ${today.branch}` : ''}</Text>
+              <Text style={styles.todayShift}>{today.code === 'OFF' ? 'Weekly off' : today.code === 'LEAVE' ? 'Leave' : today.shift_name}</Text>
+              {today.slots && <Text style={styles.todaySlots}>{today.slots.map((s) => `${fmt(s.start)} – ${fmt(s.end)}`).join('  &  ')}</Text>}
+            </View>
+          )}
+          {!data || !data.has_roster ? (
+            <View style={styles.empty} testID="no-roster">
+              <Ionicons name="calendar-outline" size={48} color="#CBD5E1" />
+              <Text style={styles.emptyTitle}>No duty roster published</Text>
+              <Text style={styles.emptySub}>Your store manager has not published a duty roster for these two weeks yet. You will get a WhatsApp as soon as it is approved.</Text>
+            </View>
+          ) : (
+            weeks.map((w, wi) => (
+              <View key={wi} style={styles.weekCard} testID={`duty-week-${wi}`}>
+                <Text style={styles.weekTitle}>{wi === 0 ? 'This week' : 'Next week'} · {dateNum(w[0].date)} – {dateNum(w[w.length - 1].date)}</Text>
+                {w.map((d) => {
+                  const off = d.code === 'OFF'; const leave = d.code === 'LEAVE';
+                  return (
+                    <View key={d.date} style={[styles.dayRow, d.is_today && styles.dayRowToday]} testID={`duty-day-${d.date}`}>
+                      <View style={styles.dayCol}><Text style={[styles.dayDow, d.is_today && { color: Colors.primary }]}>{d.dow}</Text><Text style={styles.dayNum}>{dateNum(d.date)}</Text></View>
+                      <View style={{ flex: 1 }}>
+                        {!d.code ? <Text style={styles.notPlanned}>Not planned</Text> : (
+                          <>
+                            <Text style={[styles.shiftName, off && { color: '#B91C1C' }, leave && { color: '#B45309' }]}>{off ? 'Weekly off' : leave ? 'Leave' : d.shift_name}</Text>
+                            {d.slots && <Text style={styles.slots}>{d.slots.map((s) => `${fmt(s.start)} – ${fmt(s.end)}`).join('  &  ')}</Text>}
+                          </>
+                        )}
+                      </View>
+                      {d.change_pending && <View style={styles.pendingPill} testID={`duty-pending-${d.date}`}><Text style={styles.pendingText}>change pending</Text></View>}
                     </View>
-                  ))}
-                  {shift.break_minutes > 0 && (
-                    <View style={styles.slotRow}>
-                      <Ionicons name="cafe-outline" size={18} color="#64748B" />
-                      <Text style={styles.slotText}>Break: {shift.break_minutes} minutes</Text>
-                    </View>
-                  )}
-                  {shift.description && (
-                    <Text style={styles.shiftDesc}>{shift.description}</Text>
-                  )}
-                </>
-              )}
-            </View>
-
-            {/* Weekly Off */}
-            <View style={styles.weeklyOffCard} data-testid="weekly-off-card">
-              <View style={styles.weeklyOffHeader}>
-                <Ionicons name="sunny-outline" size={24} color="#F59E0B" />
-                <Text style={styles.weeklyOffTitle}>Weekly Off</Text>
+                  );
+                })}
               </View>
-              <Text style={styles.weeklyOffDay}>
-                {roster.weekly_off_day ? DAY_LABELS[roster.weekly_off_day] || roster.weekly_off_day : 'Not Assigned'}
-              </Text>
-              <Text style={styles.weeklyOffNote}>Your weekly day off for this month</Text>
-            </View>
-
-            {/* Assignment Info */}
-            <View style={styles.infoCard}>
-              <Text style={styles.infoLabel}>Assigned By</Text>
-              <Text style={styles.infoValue}>{roster.assigned_by || '-'}</Text>
-              {roster.notes && (
-                <>
-                  <Text style={[styles.infoLabel, { marginTop: 8 }]}>Notes</Text>
-                  <Text style={styles.infoValue}>{roster.notes}</Text>
-                </>
-              )}
-            </View>
-          </>
-        )}
-      </ScrollView>
+            ))
+          )}
+        </ScrollView>
+      )}
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAFC' },
-  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#E2E8F0', backgroundColor: '#fff' },
   headerTitle: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
-  monthNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, gap: 20 },
-  monthLabel: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary },
-  scrollView: { flex: 1, padding: 16 },
-  emptyState: { alignItems: 'center', justifyContent: 'center', padding: 40 },
-  emptyTitle: { fontSize: 16, fontWeight: '600', color: '#64748B', marginTop: 12 },
-  emptySubtitle: { fontSize: 13, color: '#94A3B8', marginTop: 4, textAlign: 'center' },
-  shiftCard: { backgroundColor: '#FFF', borderRadius: 12, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: '#E2E8F0' },
-  shiftHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
-  shiftTitle: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
-  shiftTypeBadge: { alignSelf: 'flex-start', backgroundColor: '#EEF2FF', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 12, marginBottom: 10 },
-  shiftTypeText: { fontSize: 11, fontWeight: '700', color: '#4F46E5' },
-  slotRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
-  slotText: { fontSize: 14, color: '#334155' },
-  shiftDesc: { fontSize: 12, color: '#94A3B8', marginTop: 8, fontStyle: 'italic' },
-  weeklyOffCard: { backgroundColor: '#FFF', borderRadius: 12, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: '#E2E8F0' },
-  weeklyOffHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
-  weeklyOffTitle: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
-  weeklyOffDay: { fontSize: 22, fontWeight: '800', color: '#F59E0B', marginBottom: 4 },
-  weeklyOffNote: { fontSize: 12, color: '#94A3B8' },
-  infoCard: { backgroundColor: '#FFF', borderRadius: 12, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: '#E2E8F0' },
-  infoLabel: { fontSize: 12, color: '#94A3B8', fontWeight: '600' },
-  infoValue: { fontSize: 14, color: '#334155', marginTop: 2 },
+  nav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10, gap: 16 },
+  navBtn: { padding: 6 },
+  navLabel: { fontSize: 15, fontWeight: '700', color: Colors.textPrimary },
+  todayCard: { backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0', borderRadius: 14, padding: 16, marginBottom: 14 },
+  todayLabel: { fontSize: 11, fontWeight: '800', color: '#047857', letterSpacing: 0.6 },
+  todayShift: { fontSize: 22, fontWeight: '800', color: '#064E3B', marginTop: 4 },
+  todaySlots: { fontSize: 14, color: '#065F46', marginTop: 2, fontWeight: '600' },
+  empty: { alignItems: 'center', padding: 40 },
+  emptyTitle: { fontSize: 16, fontWeight: '700', color: '#64748B', marginTop: 12 },
+  emptySub: { fontSize: 13, color: '#94A3B8', marginTop: 6, textAlign: 'center', lineHeight: 19 },
+  weekCard: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', padding: 12, marginBottom: 14 },
+  weekTitle: { fontSize: 13, fontWeight: '800', color: '#334155', marginBottom: 6 },
+  dayRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 9, borderTopWidth: 1, borderTopColor: '#F1F5F9', gap: 12 },
+  dayRowToday: { backgroundColor: '#F5F3FF', marginHorizontal: -12, paddingHorizontal: 12, borderRadius: 8 },
+  dayCol: { width: 56 },
+  dayDow: { fontSize: 13, fontWeight: '800', color: '#334155' },
+  dayNum: { fontSize: 11, color: '#94A3B8' },
+  shiftName: { fontSize: 14, fontWeight: '700', color: '#1E293B' },
+  slots: { fontSize: 12, color: '#475569', marginTop: 1 },
+  notPlanned: { fontSize: 13, color: '#CBD5E1', fontStyle: 'italic' },
+  pendingPill: { backgroundColor: '#FEF3C7', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
+  pendingText: { fontSize: 10, fontWeight: '700', color: '#92400E' },
 });

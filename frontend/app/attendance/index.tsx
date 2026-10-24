@@ -573,7 +573,7 @@ export default function AttendanceHub() {
               <View style={[styles.quickActionIcon, { backgroundColor: '#E0E7FF' }]}>
                 <Ionicons name="calendar-number-outline" size={24} color="#4F46E5" />
               </View>
-              <Text style={styles.quickActionTitle}>My Roster</Text>
+              <Text style={styles.quickActionTitle}>My Duty</Text>
             </TouchableOpacity>
 
             <TouchableOpacity

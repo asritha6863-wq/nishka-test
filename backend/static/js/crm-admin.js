@@ -68,6 +68,15 @@ const _CRM_CONTACT_PAGE = 50;
 let _crmContactSearchTimer = null;
 let _crmContactSort = 'recent';
 let _crmContactSegment = '';
+let _crmContactCountry = '', _crmContactGender = '', _crmCountries = null, _crmGenderCounts = null;   // pt.415
+async function crmLoadCountries() {
+  try { var r = await fetch(API+'/crm/contacts-countries?employee_id='+encodeURIComponent(_crmEid())); var d = await r.json(); _crmCountries = d.countries || []; _crmGenderCounts = d.genders || {}; }
+  catch(e) { _crmCountries = []; _crmGenderCounts = {}; }
+  var sel = document.getElementById('crm-contact-country');
+  if (sel) { sel.innerHTML = '<option value="">All countries</option>' + _crmCountries.map(function(c){ return '<option value="'+c.replace(/"/g,'&quot;')+'" '+(_crmContactCountry===c?'selected':'')+'>'+c+'</option>'; }).join(''); }
+  var g = document.getElementById('crm-contact-gender');
+  if (g) { Array.from(g.options).forEach(function(o){ var n = _crmGenderCounts[o.value || 'Unknown']; if (o.value && n) o.textContent = o.textContent.replace(/ \(\d+\)$/, '') + ' ('+n+')'; }); }
+}
 let _crmImportReport = [];
 function _crmEid() { return (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : ''; }
 function _crmIsAdmin() { return (typeof currentUser !== 'undefined' && currentUser) ? !!(currentUser.is_admin || ['superadmin','admin'].indexOf(String(currentUser.role||'').toLowerCase())>=0) : false; }
@@ -229,6 +238,7 @@ function crmRenderPage(c) {
     html += '<button class="btn btn-outline" data-testid="crm-export-leads" onclick="crmExportLeadsCSV()" style="padding:7px 14px;font-size:13px;border-color:#10B981;color:#10B981" title="Export leads as CSV">Export Leads</button>';
   } else if (_crmView === 'contacts') {
     if (_crmCanUpload()) html += '<button class="btn btn-outline" data-testid="crm-import-contacts" onclick="crmShowImportModal()" style="padding:7px 14px;font-size:13px;border-color:#8B5CF6;color:#8B5CF6" title="Import customers from Excel/CSV"><i class="fas fa-file-import" style="margin-right:5px"></i>Import</button>';
+    if (_crmCanUpload()) html += '<button class="btn btn-outline" data-testid="crm-merge-review" onclick="crmShowMergeReview()" style="padding:7px 14px;font-size:13px;border-color:#F59E0B;color:#B45309" title="Possible same customer entered twice (same name, different phone)"><i class="fas fa-people-arrows" style="margin-right:5px"></i>Merge review</button>';
     if (_crmCanManage()) html += '<button class="btn btn-outline" data-testid="crm-sync-purchases" onclick="crmSyncPurchases(this)" style="padding:7px 14px;font-size:13px;border-color:#059669;color:#059669" title="Recalculate purchase totals from the sales upload"><i class="fas fa-rotate" style="margin-right:5px"></i>Sync purchases</button>';
     if (!sh) html += '<button class="btn btn-outline" data-testid="crm-vip-offer-btn" onclick="crmShowVipOffer()" style="padding:7px 14px;font-size:13px;border-color:#D4AF37;color:#B45309" title="Send a WhatsApp offer to VIP customers"><i class="fas fa-crown" style="margin-right:5px"></i>VIP Offer</button>';
     if (!sh) html += '<button class="btn btn-outline" data-testid="crm-fix-matches-btn" onclick="crmShowUnmatched()" style="padding:7px 14px;font-size:13px;border-color:#4361EE;color:#4361EE" title="Review &amp; link unmatched customers to sales records"><i class="fas fa-link" style="margin-right:5px"></i>Fix matches</button>';
@@ -557,6 +567,12 @@ function crmContactsView() {
   html += '<select id="crm-contact-segment" data-testid="crm-contact-segment" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
   [['','All segments'],['vip','⭐ VIP customers'],['buyers','Buyers (have purchases)'],['unmatched','Unmatched (no sales yet)']].forEach(function(o){ html += '<option value="'+o[0]+'" '+(_crmContactSegment===o[0]?'selected':'')+'>'+o[1]+'</option>'; });
   html += '</select>';
+  // pt.415 — country-wise + gender filters (export follows them)
+  html += '<select id="crm-contact-country" data-testid="crm-contact-country" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px;max-width:190px"><option value="">All countries</option>' + (_crmCountries || []).map(function(c){ return '<option value="'+c.replace(/"/g,'&quot;')+'" '+(_crmContactCountry===c?'selected':'')+'>'+c+'</option>'; }).join('') + '</select>';
+  html += '<select id="crm-contact-gender" data-testid="crm-contact-gender" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
+  [['','All genders'],['Male','Male'],['Female','Female'],['Unknown','Gender not known']].forEach(function(o){ var n = _crmGenderCounts && _crmGenderCounts[o[0]||'x']; html += '<option value="'+o[0]+'" '+(_crmContactGender===o[0]?'selected':'')+'>'+o[1]+(n ? ' ('+n+')' : '')+'</option>'; });
+  html += '</select>';
+  if (!_crmCountries) setTimeout(crmLoadCountries, 0);
   html += '<select id="crm-contact-sort" data-testid="crm-contact-sort" onchange="crmContactsFilter()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">';
   [['recent','Recently updated'],['value','Highest value'],['visits','Most visits'],['name','Name A–Z'],['country','Country']].forEach(function(o){ html += '<option value="'+o[0]+'" '+(_crmContactSort===o[0]?'selected':'')+'>Sort: '+o[1]+'</option>'; });
   html += '</select>';
@@ -578,6 +594,8 @@ async function crmLoadContactsPage() {
   if (_crmContactBranchFilter) p.set('branch', _crmContactBranchFilter);
   if (_crmContactOccasion) p.set('occasion', _crmContactOccasion);
   if (_crmContactSegment) p.set('segment', _crmContactSegment);
+  if (_crmContactCountry) p.set('country', _crmContactCountry);
+  if (_crmContactGender) p.set('gender', _crmContactGender);
   if (_crmContactSort) p.set('sort', _crmContactSort);
   try {
     var r = await fetch(API+'/crm/contacts?'+p.toString());
@@ -599,9 +617,12 @@ function crmContactsSearchInput(v) {
 function crmContactsFilter() {
   var occ = document.getElementById('crm-contact-occasion'); var br = document.getElementById('crm-contact-branch');
   var seg = document.getElementById('crm-contact-segment'); var srt = document.getElementById('crm-contact-sort');
+  var ctry = document.getElementById('crm-contact-country'); var gen = document.getElementById('crm-contact-gender');
   _crmContactOccasion = occ ? occ.value : '';
   _crmContactBranchFilter = br ? br.value : '';
   _crmContactSegment = seg ? seg.value : '';
+  _crmContactCountry = ctry ? ctry.value : '';
+  _crmContactGender = gen ? gen.value : '';
   _crmContactSort = srt ? srt.value : 'recent';
   _crmContactSkip = 0;
   crmLoadContactsPage();
@@ -1838,7 +1859,7 @@ function crmShowImportModal() {
   h += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Source month</label>';
   h += '<input type="month" id="crm-import-month" data-testid="crm-import-month" onchange="crmImportResetPreview()" value="'+monthDefault+'" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box"></div>';
   h += '<div style="margin-bottom:16px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">File (.xlsx or .csv) *</label>';
-  h += '<input type="file" id="crm-import-file" data-testid="crm-import-file" onchange="crmImportResetPreview()" oninput="crmImportResetPreview()" accept=".xlsx,.xls,.csv" style="width:100%;font-size:13px"></div>';
+  h += '<input type="file" id="crm-import-file" data-testid="crm-import-file" onchange="crmImportResetPreview()" oninput="crmImportResetPreview()" accept=".xlsx,.xls,.csv" style="width:100%;font-size:13px"><div style="margin-top:6px;font-size:12px"><a href="'+API+'/crm/import/template" data-testid="crm-import-template" download style="color:#7C3AED;font-weight:700"><i class="fas fa-file-excel" style="margin-right:4px"></i>Download the Excel template</a> <span style="color:#888">— exact columns (Name, Contact, Email, DOB, Gender, Nationality, IDs, Address, City, Country, Special Day, Branch) with sample rows</span></div></div>';
   h += '<label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:#991B1B;background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:8px 10px;margin-bottom:14px;cursor:pointer"><input type="checkbox" id="crm-import-replace" data-testid="crm-import-replace" onchange="crmImportResetPreview()" style="margin-top:2px"><span><b>Replace this store\'s entire customer list</b> — wipes the selected store\'s existing customers first (only for a corrected master file). Leave OFF for normal uploads.</span></label>';
   h += '<div id="crm-import-result" style="font-size:12px;margin-bottom:12px"></div>';
   h += '<div style="display:flex;justify-content:flex-end;gap:8px;align-items:center">';
@@ -1902,6 +1923,47 @@ function crmImportBranchChanged() {
   var hint = document.getElementById('crm-import-branch-hint'); if (hint) hint.style.display = fromFile ? 'block' : 'none';
   var rep = document.getElementById('crm-import-replace'); if (rep) { if (fromFile) rep.checked = false; rep.disabled = fromFile; }
   crmImportResetPreview();
+}
+
+// ───────── pt.415 — Merge review: "possible same customer" (same name, different phone) ─────────
+var _crmMergeGroups = [];
+async function crmShowMergeReview() {
+  var old = document.getElementById('crm-merge-modal'); if (old) old.remove();
+  var h = '<div id="crm-merge-modal" data-testid="crm-merge-modal" style="position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:9999"><div style="background:#fff;border-radius:14px;padding:18px;width:900px;max-width:96vw;max-height:92vh;overflow:auto">';
+  h += '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h3 style="margin:0">Merge review — possible same customer</h3><button class="btn btn-outline" onclick="document.getElementById(\'crm-merge-modal\').remove()" style="padding:5px 10px">Close</button></div>';
+  h += '<div style="font-size:12px;color:#64748b;margin:6px 0 12px">Same name entered more than once with a different phone / record. <b>Merge</b> keeps the suggested record (highest value), fills its blanks from the others, adds up purchases and keeps the old numbers as previous phones. <b>Keep both</b> marks them as different people so the pair stops appearing.</div>';
+  h += '<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><select id="crm-merge-branch" data-testid="crm-merge-branch" onchange="crmLoadMergeGroups()" style="padding:6px 10px;border:1px solid #ddd;border-radius:6px;font-size:12.5px"><option value="">All stores</option>' + _crmBranches.map(function(b){ return '<option value="'+b.branch_id+'">'+b.name+'</option>'; }).join('') + '</select><span id="crm-merge-count" data-testid="crm-merge-count" style="font-size:12px;color:#64748b"></span></div>';
+  h += '<div id="crm-merge-list" data-testid="crm-merge-list"><p style="color:#888">Looking for repeated names…</p></div></div></div>';
+  document.body.insertAdjacentHTML('beforeend', h);
+  await crmLoadMergeGroups();
+}
+async function crmLoadMergeGroups() {
+  var br = (document.getElementById('crm-merge-branch') || {}).value || '';
+  var el = document.getElementById('crm-merge-list'); if (!el) return;
+  try { var r = await fetch(API+'/crm/duplicates?employee_id='+encodeURIComponent(_crmEid())+(br ? '&branch='+encodeURIComponent(br) : '')); var d = await r.json(); if (!r.ok) throw new Error(d.detail || r.status); _crmMergeGroups = d.groups || []; var c = document.getElementById('crm-merge-count'); if (c) c.textContent = d.total_groups + ' possible duplicate' + (d.total_groups === 1 ? '' : 's'); }
+  catch(e) { el.innerHTML = '<div style="color:#B42318">'+e.message+'</div>'; return; }
+  if (!_crmMergeGroups.length) { el.innerHTML = '<div data-testid="crm-merge-empty" style="padding:18px;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;color:#166534;font-size:13px">No repeated names found — the directory is clean.</div>'; return; }
+  el.innerHTML = _crmMergeGroups.map(crmMergeGroupHtml).join('');
+}
+function crmMergeGroupHtml(g, gi) {
+  var h = '<div data-testid="crm-merge-group-'+gi+'" style="border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;margin-bottom:10px;background:'+(g.same_dob ? '#FFFBEB' : '#fff')+'">';
+  h += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div><b style="font-size:13.5px">'+g.name+'</b> <span style="font-size:11px;color:#64748b">· '+g.contacts.length+' records'+(g.same_dob ? ' · <b style="color:#B45309">same DOB</b>' : '')+(g.different_phones ? ' · different phones' : '')+'</span></div>';
+  h += '<div style="display:flex;gap:6px"><button class="btn btn-primary" data-testid="crm-merge-btn-'+gi+'" onclick="crmMergeGroup('+gi+')" style="padding:5px 12px;font-size:12px;background:#B45309;border-color:#B45309">Merge into ★</button><button class="btn btn-outline" data-testid="crm-keep-btn-'+gi+'" onclick="crmKeepBoth('+gi+')" style="padding:5px 12px;font-size:12px">Keep both</button></div></div>';
+  h += '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px"><thead><tr style="color:#64748b"><th style="text-align:left;padding:4px">Keep</th><th style="text-align:left;padding:4px">Phone</th><th style="text-align:left;padding:4px">Store</th><th style="text-align:left;padding:4px">DOB</th><th style="text-align:left;padding:4px">Email</th><th style="text-align:right;padding:4px">Purchases</th><th style="text-align:right;padding:4px">Value</th></tr></thead><tbody>';
+  g.contacts.forEach(function(c){ h += '<tr style="border-top:1px solid #F1F5F9"><td style="padding:4px"><label style="display:flex;gap:4px;align-items:center;cursor:pointer"><input type="radio" name="crm-keep-'+gi+'" value="'+c.contact_id+'" '+(c.contact_id===g.suggested_keep?'checked':'')+'>'+(c.contact_id===g.suggested_keep?'★':'')+'</label></td><td style="padding:4px">'+(c.phone||'<span style="color:#CBD5E1">—</span>')+'</td><td style="padding:4px">'+(c.branch||'')+'</td><td style="padding:4px">'+(c.dob||'')+'</td><td style="padding:4px">'+(c.email||'')+'</td><td style="padding:4px;text-align:right">'+(c.total_purchases||0)+'</td><td style="padding:4px;text-align:right">'+crmMoney(c.total_value||0)+'</td></tr>'; });
+  return h + '</tbody></table></div>';
+}
+async function crmMergeGroup(gi) {
+  var g = _crmMergeGroups[gi]; var keep = (document.querySelector('input[name="crm-keep-'+gi+'"]:checked') || {}).value || g.suggested_keep;
+  var ids = g.contacts.map(function(c){ return c.contact_id; }).filter(function(id){ return id !== keep; });
+  if (!confirm('Merge '+ids.length+' record(s) of "'+g.name+'" into the selected one? Purchases are added up and the other phone numbers are kept as previous numbers.')) return;
+  try { var r = await fetch(API+'/crm/duplicates/merge', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ employee_id: _crmEid(), keep_id: keep, merge_ids: ids }) }); var d = await r.json(); if (!r.ok) throw new Error(d.detail || r.status); await crmLoadMergeGroups(); crmLoadContactsPage(); }
+  catch(e) { alert('Merge failed: '+e.message); }
+}
+async function crmKeepBoth(gi) {
+  var g = _crmMergeGroups[gi];
+  try { var r = await fetch(API+'/crm/duplicates/dismiss', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ employee_id: _crmEid(), contact_ids: g.contacts.map(function(c){ return c.contact_id; }) }) }); var d = await r.json(); if (!r.ok) throw new Error(d.detail || r.status); await crmLoadMergeGroups(); }
+  catch(e) { alert(e.message); }
 }
 
 async function crmDoImportContacts(dryRun) {
@@ -2151,16 +2213,19 @@ async function crmExportContactsCSV() {
   if (_crmContactBranchFilter) p.set('branch', _crmContactBranchFilter);
   if (_crmContactOccasion) p.set('occasion', _crmContactOccasion);
   if (_crmContactSegment) p.set('segment', _crmContactSegment);
+  if (_crmContactCountry) p.set('country', _crmContactCountry);
+  if (_crmContactGender) p.set('gender', _crmContactGender);
   if (_crmContactSort) p.set('sort', _crmContactSort);
   var list = [];
   try { var r = await fetch(API+'/crm/contacts?'+p.toString()); var d = await r.json(); list = d.contacts || []; } catch(e) { return alert('Export failed: '+e.message); }
   if (list.length === 0) return alert('No contacts match the current filters');
-  const headers = ['Contact ID','Name','Phone','Email','Nationality','Category','Branch','Identity No','DOB','Special Day','City','Country','Total Purchases','Total Value (AED)','Created At'];
+  const headers = ['Contact ID','Name','Phone','Email','Gender','Nationality','Category','Branch','Identity No','DOB','Special Day','City','Country','Total Purchases','Total Value (AED)','Created At'];
   const rows = list.map(ct => [
     ct.contact_id,
     '"'+(ct.name||'').replace(/"/g,'""')+'"',
     ct.phone||'',
     ct.email||'',
+    ct.gender||'',
     '"'+(ct.nationality||'').replace(/"/g,'""')+'"',
     ct.category||'regular',
     ct.branch||'',

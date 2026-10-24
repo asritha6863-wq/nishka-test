@@ -812,6 +812,7 @@ function renderSidebar() {
       {key: 'leave-accrual-rules', label: 'Leave Accrual Rules'},
       {key: 'holiday-master', label: 'Holiday Master'},
       {key: 'roster-management', label: 'Roster Management'},
+      {key: 'duty-roster', label: 'Duty Roster'},
       {key: 'leave-accrual-run', label: 'Leave Accrual Run'},
       {key: 'branch-locations', label: 'Branch GPS Locations'},
       {key: 'face-approvals', label: 'Face Registration Approvals'},
@@ -1092,6 +1093,7 @@ const CMD_MODULES = [
   {key:'weekly-off-rules',label:'Weekly Off Rules',cat:'Attendance',icon:'W'},
   {key:'holiday-master',label:'Holiday Master',cat:'Attendance',icon:'H'},
   {key:'roster-management',label:'Roster Management',cat:'Attendance',icon:'R'},
+  {key:'duty-roster',label:'Duty Roster',cat:'Attendance',icon:'D'},
   {key:'branch-locations',label:'Branch GPS Locations',cat:'Attendance',icon:'G'},
   {key:'face-approvals',label:'Face Approvals',cat:'Attendance',icon:'F'},
   {key:'leave-accrual-rules',label:'Leave Accrual Rules',cat:'Leave',icon:'L'},
@@ -1877,6 +1879,7 @@ async function renderPage(page) {
     case 'leave-accrual-rules': await renderLeaveAccrualRules(c); break;
     case 'holiday-master': await renderHolidayMaster(c); break;
     case 'roster-management': await renderRosterManagement(c); break;
+    case 'duty-roster': if (await _ensure('renderDutyRoster', 'duty-roster.js')) await _safeCall('Duty Roster', () => renderDutyRoster(c)); break;
     case 'branch-locations': await renderBranchLocations(c); break;
     case 'face-approvals': await renderFaceApprovals(c); break;
     case 'biotime-dashboard': await renderBiotimeDashboard(c); break;
@@ -2448,6 +2451,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/crm-admin.js"></script>
 <script src="/api/portal-assets/scheme-customers.js"></script>
 <script src="/api/portal-assets/attendance-settings.js"></script>
+<script src="/api/portal-assets/duty-roster.js"></script>
 <script src="/api/portal-assets/payroll.js"></script>
 <script src="/api/portal-assets/incentive-calculator.js"></script>
 <script src="/api/portal-assets/sales-analysis.js"></script>

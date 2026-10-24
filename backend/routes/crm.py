@@ -2,7 +2,9 @@
 from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Form, Request
 from fastapi.responses import Response
 from datetime import datetime, timezone, timedelta
-from typing import Optional
+from typing import Optional, List
+from pydantic import BaseModel
+from helpers.branch_scope import normalize_branch
 from database import db
 import re
 import io
@@ -338,7 +340,21 @@ def _contact_fields_from(data: dict) -> dict:
         "trade_no": str(data.get("trade_no") or "").strip(),
         "nominee": str(data.get("nominee") or "").strip(),
         "address": str(data.get("address") or data.get("billing_address") or "").strip(),
+        "gender": _gender_of(data.get("gender") or data.get("sex") or data.get("title"), data.get("name")),
     }
+
+
+def _gender_of(raw, name=None) -> str:
+    """'M' / 'Male' / 'F' / 'Mrs' … → 'Male' | 'Female' | '' — also reads a MR / MRS / MS / MISS prefix in the name."""
+    t = re.sub(r"[^A-Z]", "", str(raw or "").upper())
+    if t in ("M", "MALE", "MR", "MAN", "BOY", "GENT", "GENTS", "HE"):
+        return "Male"
+    if t in ("F", "FEMALE", "MRS", "MS", "MISS", "WOMAN", "LADY", "LADIES", "SHE", "MADAM"):
+        return "Female"
+    m = re.match(r"^\s*(MR|MRS|MS|MISS|MADAM)\b\.?", str(name or "").upper())
+    if m:
+        return "Male" if m.group(1) == "MR" else "Female"
+    return ""
 
 
 async def _find_duplicate_contact(phone_norm: str, identity_no: str, national_id: str):
@@ -424,6 +440,7 @@ def validate_numeric(value, field: str = "Value"):
 async def list_contacts(
     branch: str = Query(None),
     country: str = Query(None),
+    gender: str = Query(None),
     search: str = Query(None),
     occasion: str = Query(None),
     segment: str = Query(None),
@@ -442,7 +459,11 @@ async def list_contacts(
         query["branch"] = branch.upper()
     and_parts = []
     if country:
-        and_parts.append({"country": {"$regex": f"^{re.escape(country)}$", "$options": "i"}})
+        # pt.415 — "country-wise": the Country column, or the Nationality when the country is blank
+        and_parts.append({"$or": [{"country": {"$regex": f"^{re.escape(country)}$", "$options": "i"}},
+                                  {"country": {"$in": ["", None]}, "nationality": {"$regex": f"^{re.escape(country)}$", "$options": "i"}}]})
+    if gender:
+        and_parts.append({"gender": {"$in": ["", None]}} if gender.lower() == "unknown" else {"gender": {"$regex": f"^{re.escape(gender)}$", "$options": "i"}})
     if search:
         and_parts.append({"$or": [
             {"name": {"$regex": search, "$options": "i"}},
@@ -497,7 +518,157 @@ async def contacts_countries(employee_id: str = Query(None)):
     scope, branches = await resolve_module_scope(db, employee_id, "crm")
     sf = build_scope_filter(scope, branches, employee_id, ["created_by"]) or {}
     countries = await db[CONTACTS_COL].distinct("country", sf)
-    return {"countries": sorted([c for c in countries if c])}
+    nats = await db[CONTACTS_COL].distinct("nationality", {**sf, "country": {"$in": ["", None]}})
+    genders = await db[CONTACTS_COL].aggregate([{"$match": sf}, {"$group": {"_id": {"$ifNull": ["$gender", ""]}, "n": {"$sum": 1}}}]).to_list(10)
+    return {"countries": sorted({c for c in countries + nats if c}), "genders": {(g["_id"] or "Unknown"): g["n"] for g in genders}}
+
+
+@router.get("/import/template")
+async def crm_import_template():
+    """pt.415 — downloadable Excel template with the exact columns + sample rows (one combined all-stores sheet)."""
+    from io import BytesIO
+    from fastapi.responses import StreamingResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Customers"
+    cols = ["Name", "Contact", "Email", "DOB", "Gender", "Nationality", "Identity No", "National ID", "Customer Type", "Address", "City", "Country", "Special Day", "Branch"]
+    ws.append(cols)
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="C04365")
+        c.alignment = Alignment(horizontal="center")
+    ws.append(["AHMED AL MANSOORI", "+971501234567", "ahmed@example.com", "15/08/1985", "Male", "United Arab Emirates", "784-1985-1234567-1", "", "Individual", "Villa 12, Al Barsha", "Dubai", "United Arab Emirates", "", "BARSHA"])
+    ws.append(["PRIYA NAIR", "9876543210", "priya@example.com", "02/01/1990", "Female", "India", "", "", "Individual", "", "Abu Dhabi", "United Arab Emirates", "20/11/2015", "HAMDAN"])
+    ws.append(["FATIMA KHAN", "0559876543", "", "1992-05-30", "F", "Pakistan", "", "", "Individual", "", "Dubai", "", "", "KARAMA"])
+    widths = [26, 16, 24, 12, 9, 22, 20, 14, 14, 24, 12, 22, 12, 14]
+    for i, w in enumerate(widths, 1):
+        ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = w
+    notes = wb.create_sheet("How to fill")
+    for line in [
+        "Nishka One — Customer upload template",
+        "",
+        "• One row per customer. Name and Contact are the key columns; the rest are optional.",
+        "• Contact: 971… / 05x… / +971 are all fine → saved as +971…; a 10-digit Indian mobile (98765 43210) → +91…",
+        "• DOB / Special Day: DD/MM/YYYY (or YYYY-MM-DD). Special Day = anniversary; leave blank if same as DOB.",
+        "• Gender: Male / Female (or M / F). A MR / MRS / MS prefix in the Name also works.",
+        "• Branch: KARAMA, BARSHA, HAMDAN, MUSAFFAH, SAFARI MALL, MEENA BAZAR, QUOZ … — needed only when you upload ONE file for all stores",
+        "  (choose \"All stores — use the Branch column\" in the import). For a single-store upload the column may stay empty.",
+        "• Repeat customers (same phone, ID, or same name + DOB) are merged — only new names are added. Nothing is removed.",
+        "• Delete the sample rows before uploading.",
+    ]:
+        notes.append([line])
+    notes.column_dimensions["A"].width = 120
+    notes["A1"].font = Font(bold=True, size=13)
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": 'attachment; filename="nishka_customer_upload_template.xlsx"'})
+
+
+# ───────── pt.415 — Merge review: possible same customer (same name, different phone) ─────────
+@router.get("/duplicates")
+async def crm_duplicates(request: Request, employee_id: str = Query(""), branch: str = Query(None), limit: int = Query(150)):
+    await _require_uploader(_token_eid(request, employee_id), "review possible duplicate customers")
+    q: dict = {"name": {"$nin": ["", None]}}
+    if branch:
+        q["branch"] = normalize_branch(branch)
+    # group server-side on the trimmed upper-case name (full Python scan of 15k docs took ~60 s)
+    pipeline = [{"$match": q}, {"$group": {"_id": {"$toUpper": {"$trim": {"input": "$name"}}}, "n": {"$sum": 1}, "ids": {"$push": "$contact_id"}}},
+                {"$match": {"n": {"$gt": 1}, "_id": {"$ne": ""}}}, {"$limit": 600}]
+    dup_ids: list = []
+    for g in await db[CONTACTS_COL].aggregate(pipeline).to_list(600):
+        if len(g["_id"]) >= 6:
+            dup_ids.extend(g["ids"])
+    groups: dict = {}
+    async for c in db[CONTACTS_COL].find({"contact_id": {"$in": dup_ids}}, {"_id": 0, "contact_id": 1, "name": 1, "phone": 1, "phone_norm": 1, "branch": 1, "dob": 1, "email": 1, "nationality": 1, "identity_no": 1,
+                                                                                "total_value": 1, "total_purchases": 1, "last_purchase_date": 1, "created_at": 1, "not_same_as": 1, "gender": 1}):
+        k = _name_key(c.get("name"))
+        if len(k) >= 6:
+            groups.setdefault(k, []).append(c)
+    out = []
+    for k, rows in groups.items():
+        if len(rows) < 2:
+            continue
+        rows.sort(key=lambda r: (-(float(r.get("total_value") or 0)), r.get("created_at") or ""))
+        keep = rows[0]
+        others = [r for r in rows[1:] if r["contact_id"] not in set(keep.get("not_same_as") or []) and keep["contact_id"] not in set(r.get("not_same_as") or [])]
+        if not others:
+            continue
+        phones = {r.get("phone_norm") for r in rows if r.get("phone_norm")}
+        out.append({"key": k, "name": keep.get("name"), "different_phones": len(phones) > 1, "same_dob": bool(keep.get("dob")) and any(r.get("dob") == keep.get("dob") for r in others),
+                    "suggested_keep": keep["contact_id"], "contacts": [keep] + others})
+    out.sort(key=lambda g: (not g["same_dob"], -len(g["contacts"])))
+    return {"groups": out[:limit], "total_groups": len(out)}
+
+
+class MergeBody(BaseModel):
+    employee_id: str
+    keep_id: str
+    merge_ids: List[str]
+
+
+class DismissBody(BaseModel):
+    employee_id: str
+    contact_ids: List[str]
+
+
+@router.post("/duplicates/merge")
+async def crm_merge_contacts(request: Request, body: MergeBody):
+    """Fold the other records into `keep_id`: blanks filled, purchases / totals combined, old phones kept as previous_phones;
+    merged records are moved to `crm_contacts_merged` (recoverable), never silently deleted."""
+    await _require_uploader(_token_eid(request, body.employee_id), "merge customers")
+    keep = await db[CONTACTS_COL].find_one({"contact_id": body.keep_id}, {"_id": 0})
+    if not keep:
+        raise HTTPException(status_code=404, detail="Customer to keep not found")
+    ids = [i for i in body.merge_ids if i != body.keep_id]
+    others = await db[CONTACTS_COL].find({"contact_id": {"$in": ids}}, {"_id": 0}).to_list(50)
+    if not others:
+        raise HTTPException(status_code=404, detail="Nothing to merge")
+    patch: dict = {}
+    prev = list(keep.get("previous_phones") or [])
+    for o in others:
+        for k, v in o.items():
+            if k in ("contact_id", "created_at", "_id", "previous_phones", "not_same_as"):
+                continue
+            if v not in ("", None, [], 0) and (keep.get(k) in ("", None, [], 0)) and k not in patch:
+                patch[k] = v
+        if o.get("phone") and o.get("phone_norm") != keep.get("phone_norm") and o["phone"] not in prev:
+            prev.append(o["phone"])
+    patch["total_value"] = round(sum(float(x.get("total_value") or 0) for x in [keep] + others), 2)
+    patch["total_purchases"] = int(sum(int(x.get("total_purchases") or 0) for x in [keep] + others))
+    lpd = [x.get("last_purchase_date") for x in [keep] + others if x.get("last_purchase_date")]
+    if lpd:
+        patch["last_purchase_date"] = max(lpd)
+    patch["previous_phones"] = prev
+    patch["merged_from"] = list(keep.get("merged_from") or []) + ids
+    patch["updated_at"] = datetime.now(timezone.utc).isoformat()
+    patch["merged_by"] = body.employee_id
+    await db[CONTACTS_COL].update_one({"contact_id": body.keep_id}, {"$set": patch})
+    now = datetime.now(timezone.utc).isoformat()
+    for o in others:
+        await db["crm_contacts_merged"].insert_one({**o, "merged_into": body.keep_id, "merged_at": now, "merged_by": body.employee_id})
+    await db[CONTACTS_COL].delete_many({"contact_id": {"$in": ids}})
+    for col in ("crm_followups", "crm_leads", "crm_purchases"):
+        try:
+            await db[col].update_many({"contact_id": {"$in": ids}}, {"$set": {"contact_id": body.keep_id}})
+        except Exception:  # noqa: BLE001
+            pass
+    return {"merged": len(others), "keep_id": body.keep_id, "previous_phones": prev, "total_value": patch["total_value"]}
+
+
+@router.post("/duplicates/dismiss")
+async def crm_dismiss_duplicates(request: Request, body: DismissBody):
+    """'Keep both' — remember these records are different people so the pair stops appearing."""
+    await _require_uploader(_token_eid(request, body.employee_id), "review possible duplicate customers")
+    ids = list(dict.fromkeys(body.contact_ids))
+    if len(ids) < 2:
+        raise HTTPException(status_code=400, detail="Pick at least two customers")
+    for cid in ids:
+        await db[CONTACTS_COL].update_one({"contact_id": cid}, {"$addToSet": {"not_same_as": {"$each": [x for x in ids if x != cid]}}})
+    return {"dismissed": len(ids)}
 
 
 @router.post("/contacts")
@@ -2876,7 +3047,7 @@ async def bulk_import_contacts(request: Request, file: UploadFile = File(...), c
 
     # Preload existing dedupe keys once (customer is unique across the directory) — with the fields we may refresh.
     MERGE_FIELDS = ("email", "dob", "dob_md", "special_day", "special_day_md", "identity_no", "national_id", "trade_no", "nominee",
-                    "address", "city", "state", "country", "nationality", "customer_type", "first_name", "last_name")
+                    "address", "city", "state", "country", "nationality", "customer_type", "first_name", "last_name", "gender")
     existing_phones, existing_ids, existing_name_dob, existing_name_branch = {}, {}, {}, {}
     _exist_q = {"branch": {"$ne": br}} if (dry_run and replace and br) else {}  # preview of replace: that store's list would be gone
     field_changes: dict = {}
@@ -2942,6 +3113,7 @@ async def bulk_import_contacts(request: Request, file: UploadFile = File(...), c
             "city": pick(row, "city", "town"),
             "country": pick(row, "country"),
             "nationality": pick(row, "nationality"),
+            "gender": pick(row, "gender", "sex", "title", "salutation"),
             "billing_address": pick(row, "billing address", "address", "billing_address"),
             "state": pick(row, "state", "emirate", "region"),
             "nominee": pick(row, "nominee"),

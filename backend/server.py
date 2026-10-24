@@ -102,6 +102,8 @@ app.include_router(profile_requests.router)
 app.include_router(masters.router)
 app.include_router(attendance.router)
 app.include_router(shifts.router)
+from routes import duty_roster as _duty_roster  # noqa: E402  pt.414
+app.include_router(_duty_roster.router)
 app.include_router(payroll.router)
 app.include_router(erp_integration.router)
 app.include_router(sales_entries.router)
@@ -739,6 +741,10 @@ async def _deferred_boot():
             # schedule from the portal without redeploy.
             from routes.morning_brief_scheduler import start_morning_brief_scheduler
             start_morning_brief_scheduler()
+
+            # pt.414 — Duty Roster: 8 pm UAE WhatsApp reminder of tomorrow's duty (time configurable in Duty Roster settings)
+            from routes.duty_roster import start_duty_reminder_scheduler
+            start_duty_reminder_scheduler()
 
             # v213.116 — Start Weekly Stock Radar scheduler (Mondays 09:00 UAE by
             # default). Config (enabled, fire-time, days, recipients) read from the

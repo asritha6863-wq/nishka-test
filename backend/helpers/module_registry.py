@@ -56,6 +56,8 @@ BASE_MODULES: List[Dict] = [
     {"key": "departments", "rbac": "departments", "label": "Departments", "actions": DEFAULT_ACTIONS, "icon": "sitemap", "route": "/hr/departments", "category": "HR Management"},
     {"key": "branches", "rbac": "branches", "label": "Branches", "actions": DEFAULT_ACTIONS, "icon": "code-branch", "route": "/branches", "category": "HR Management", "mobile_key": "branches"},
     {"key": "attendance", "rbac": "attendance", "label": "Attendance", "actions": DEFAULT_ACTIONS, "icon": "clock", "route": "/attendance", "category": "HR Management", "mobile_key": "attendance"},
+    # pt.414 — day-by-day store duty roster (plan → Store Director approves → published; changes need a reason + two approvals)
+    {"key": "duty_roster", "rbac": "duty_roster", "label": "Duty Roster", "actions": ["view", "add", "update", "approve"], "icon": "calendar-days", "route": "/attendance/my-roster", "category": "HR Management", "default_roles": MGMT},
     {"key": "unassigned_staff", "rbac": "unassigned_staff", "label": "Unassigned Staff", "actions": ["view", "update"], "icon": "user-plus", "route": "/director/unassigned-staff", "category": "HR Management", "mobile_key": "unassigned-staff", "default_roles": MGMT},
     {"key": "sop", "rbac": "sop", "label": "SOP", "actions": DEFAULT_ACTIONS, "icon": "clipboard-list", "route": "/(tabs)/sops", "category": "Support", "mobile_key": "sop"},
     {"key": "tickets", "rbac": "helpdesk", "label": "Helpdesk", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "headset", "route": "/tickets", "category": "Support", "mobile_key": "tickets"},
