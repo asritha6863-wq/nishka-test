@@ -9,10 +9,10 @@ import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { CodePicker, Shift, codeStyle, slotText } from '../../components/duty/CodePicker';
-import { CoverageBar, computeCoverage } from '../../components/duty/CoverageBar';
+import { CoverageBar, computeCoverage, HourLine } from '../../components/duty/CoverageBar';
 
 // pt.418 — the planner: one day at a time, tap a staff member to set the duty; save / submit / approve / request changes
-type Staff = { employee_id: string; name: string; designation?: string };
+type Staff = { employee_id: string; name: string; designation?: string; weekly_off?: string | null; weekly_off_set_by?: string | null };
 type Roster = { roster_id: string; branch: string; date_from: string; date_to: string; days: string[]; status: string; version?: number; entries: Record<string, Record<string, string>>; staff: Staff[]; shifts: Shift[]; min_headcount?: number;
   validation: { errors: { msg: string }[]; warnings: { msg: string }[]; leave_days?: Record<string, string[]> }; changes: any[]; can: Record<string, boolean>; rejected_reason?: string; notes?: string };
 type Pending = { employee_id: string; date: string; to_code: string; reason: string; from_code: string };
@@ -20,6 +20,8 @@ type Pending = { employee_id: string; date: string; to_code: string; reason: str
 const STATUS: Record<string, [string, string, string]> = { draft: ['#F1F5F9', '#475569', 'Draft'], pending_director: ['#FEF3C7', '#92400E', 'Awaiting Store Director'], published: ['#DCFCE7', '#047857', 'Published'], rejected: ['#FEE2E2', '#B91C1C', 'Rejected'] };
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const dow = (iso: string) => DOW[new Date(iso + 'T00:00:00').getDay()];
+const dowKey = (iso: string) => dow(iso).toLowerCase();
+const cap = (s?: string | null) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '');
 const dnum = (iso: string) => { const d = new Date(iso + 'T00:00:00'); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const CH_STATUS: Record<string, [string, string]> = { pending_director: ['#92400E', 'Awaiting Store Director'], pending_hr: ['#6D28D9', 'Awaiting HR / owner'], approved: ['#047857', 'Applied'], rejected: ['#B91C1C', 'Rejected'] };
 
@@ -39,10 +41,11 @@ export default function RosterPlanner() {
   const [reasonText, setReasonText] = useState('');
   const [rejectText, setRejectText] = useState('');
   const [showReject, setShowReject] = useState<'roster' | string | null>(null);
+  const [suggested, setSuggested] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     if (!eid || !id) return;
-    try { const d = (await api.get(`/duty-roster/rosters/${id}`, { params: { employee_id: eid } })).data as Roster; setR(d); setEntries(d.entries || {}); setDay((cur) => cur && d.days.includes(cur) ? cur : (d.days.find((x) => x >= new Date().toISOString().slice(0, 10)) || d.days[0])); setDirty(false); }
+    try { const d = (await api.get(`/duty-roster/rosters/${id}`, { params: { employee_id: eid } })).data as Roster; setR(d); setEntries(d.entries || {}); setDay((cur) => cur && d.days.includes(cur) ? cur : (d.days.find((x) => x >= new Date().toISOString().slice(0, 10)) || d.days[0])); setDirty(false); setSuggested(new Set()); }
     catch (e: any) { showAlert('Roster', e?.response?.data?.detail || 'Could not load'); router.back(); }
   }, [eid, id]);
   useEffect(() => { load(); }, [load]);
@@ -51,6 +54,20 @@ export default function RosterPlanner() {
   const coverage = useMemo(() => computeCoverage(r?.days || [], entries, (r?.staff || []).map((s) => s.employee_id), r?.min_headcount || 0), [r, entries]);
   const blockedOff = (iso: string) => ['Fri', 'Sat', 'Sun'].includes(dow(iso));
   const offCount = (sid: string) => Object.values(entries[sid] || {}).filter((c) => c === 'OFF').length;
+  const blanks = useMemo(() => (r ? r.staff.reduce((n, s) => n + r.days.filter((d) => !(entries[s.employee_id] || {})[d]).length, 0) : 0), [r, entries]);
+  const unsetWo = r ? r.staff.filter((s) => !s.weekly_off).length : 0;
+  const woWorked = (s: Staff, d: string) => { const c = (entries[s.employee_id] || {})[d]; return !!s.weekly_off && dowKey(d) === s.weekly_off && !!c && c !== 'OFF' && c !== 'LEAVE'; };
+
+  const suggest = async () => {
+    if (!(await confirmDialog('Suggest a plan?', `Fills the ${blanks} blank dut${blanks === 1 ? 'y' : 'ies'} — thin days first; each person gets the shift they are most under on (this week + the last 4 published weeks). Nothing is saved until you tap Save draft.`, 'Suggest'))) return;
+    setBusy('suggest');
+    try {
+      const d = (await api.post(`/duty-roster/rosters/${id}/suggest`, { employee_id: eid })).data;
+      setEntries(d.entries || {}); setSuggested(new Set((d.cells || []).map((c: any) => `${c.employee_id}|${c.date}`))); setDirty(true);
+      showAlert('Suggested', `${d.filled} duties filled (fairness over ${d.weeks_considered} earlier week${d.weeks_considered === 1 ? '' : 's'}). Review the dashed cells, then Save draft.`);
+    } catch (e: any) { const d = e?.response?.data?.detail; showAlert('Not suggested', typeof d === 'string' ? d : 'Please try again'); }
+    finally { setBusy(''); }
+  };
 
   const setCode = (sid: string, code: string) => {
     if (changeMode) {
@@ -86,7 +103,7 @@ export default function RosterPlanner() {
 
   if (!r) return <SafeAreaView style={styles.container}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>;
   const st = STATUS[r.status] || ['#F1F5F9', '#475569', r.status];
-  const warns = r.validation.warnings.filter((w: any) => w.kind !== 'thin'); // thin days are drawn live in the coverage bars
+  const warns = r.validation.warnings.filter((w: any) => w.kind !== 'thin' && w.kind !== 'wo_override'); // thin days + weekly-off overrides are drawn live in the bars / rows
   const editable = r.can.plan && !changeMode;
   const openChanges = (r.changes || []).filter((c) => c.status === 'pending_director' || c.status === 'pending_hr');
   const pendingCell = (sid: string) => pending.find((p) => p.employee_id === sid && p.date === day);
@@ -115,6 +132,20 @@ export default function RosterPlanner() {
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 120 }}>
         {blockedOff(day) && <Text style={styles.blockedNote} testID="dr-plan-blocked">No weekly off on {dow(day) === 'Fri' ? 'Fridays' : dow(day) === 'Sat' ? 'Saturdays' : 'Sundays'}.</Text>}
         <CoverageBar days={r.days} coverage={coverage} shifts={r.shifts} staffCount={r.staff.length} selected={day} onSelect={setDay} />
+        <HourLine day={day} entries={entries} staffIds={r.staff.map((s) => s.employee_id)} shifts={r.shifts} />
+        {r.can.plan && unsetWo > 0 && (
+          <TouchableOpacity style={styles.woBanner} onPress={() => router.push(`/duty-roster/weekly-off?branch=${encodeURIComponent(r.branch)}` as any)} testID="dr-plan-wo-banner">
+            <Ionicons name="calendar-clear-outline" size={18} color="#9A3412" />
+            <Text style={styles.woBannerText}>{unsetWo} staff have no fixed weekly off yet — set them once and every new roster starts with the OFF in place.</Text>
+            <Text style={[styles.woBannerText, { fontWeight: '800' }]}>Set</Text>
+          </TouchableOpacity>
+        )}
+        {editable && blanks > 0 && (
+          <TouchableOpacity disabled={!!busy} style={[styles.suggestBtn, !!busy && { opacity: 0.5 }]} onPress={suggest} testID="dr-plan-suggest">
+            <Ionicons name="sparkles-outline" size={18} color="#0E7490" />
+            <Text style={styles.suggestText}>{busy === 'suggest' ? 'Working out a fair plan…' : `Suggest a plan · ${blanks} blank dut${blanks === 1 ? 'y' : 'ies'}`}</Text>
+          </TouchableOpacity>
+        )}
         {r.validation.errors.length > 0 && <View style={styles.errBox} testID="dr-plan-errors">{r.validation.errors.map((e, i) => <Text key={i} style={styles.errText}>• {e.msg}</Text>)}</View>}
         {warns.length > 0 && <View style={styles.warnBox} testID="dr-plan-warnings">{warns.slice(0, 6).map((w, i) => <Text key={i} style={styles.warnText}>• {w.msg}</Text>)}{warns.length > 6 && <Text style={styles.warnText}>… {warns.length - 6} more</Text>}</View>}
         {changeMode && <View style={styles.changeBar} testID="dr-plan-changemode"><Text style={styles.changeText}>Change mode — tap a staff member, pick the new duty and give the reason (purchase duty, health, prayer, staffing…). {pending.length} change(s) ready.</Text></View>}
@@ -124,13 +155,16 @@ export default function RosterPlanner() {
           const cs = codeStyle(pc ? pc.to_code : code, r.shifts);
           const sh = shiftIdx[code || ''];
           const canTap = editable || (changeMode && r.can.request_change);
+          const isSug = suggested.has(`${s.employee_id}|${day}`);
+          const over = woWorked(s, day);
           return (
-            <TouchableOpacity key={s.employee_id} disabled={!canTap} onPress={() => setPick(s)} style={[styles.row, pc && { borderColor: '#7C3AED' }]} testID={`dr-cell-${s.employee_id}`}>
+            <TouchableOpacity key={s.employee_id} disabled={!canTap} onPress={() => setPick(s)} style={[styles.row, pc && { borderColor: '#7C3AED' }, isSug && styles.rowSuggested, over && { borderColor: '#F59E0B' }]} testID={`dr-cell-${s.employee_id}`}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.name}>{s.name}</Text>
-                <Text style={styles.desig}>{s.designation || ''}{offCount(s.employee_id) ? ` · ${offCount(s.employee_id)} off` : ' · no weekly off yet'}{changeWaiting(s.employee_id) ? ' · change pending' : ''}</Text>
+                <Text style={styles.desig}>{s.designation || ''}{s.weekly_off ? ` · WO ${cap(s.weekly_off)}` : ' · no fixed weekly off'}{offCount(s.employee_id) ? ` · ${offCount(s.employee_id)} off` : ''}{changeWaiting(s.employee_id) ? ' · change pending' : ''}</Text>
+                {over && <Text style={styles.overText} testID={`dr-wo-worked-${s.employee_id}`}>On duty on their weekly off — counted in HR's weekly-off report</Text>}
               </View>
-              <View style={[styles.codePill, { backgroundColor: cs.bg }]}><Text style={[styles.codeText, { color: cs.fg }]}>{cs.label}</Text>{!!sh && !pc && <Text style={styles.codeSub}>{slotText(sh)}</Text>}{!!pc && <Text style={[styles.codeSub, { color: '#6D28D9' }]}>was {codeStyle(pc.from_code, r.shifts).label}</Text>}</View>
+              <View style={[styles.codePill, { backgroundColor: cs.bg }]}><Text style={[styles.codeText, { color: cs.fg }]}>{cs.label}</Text>{!!sh && !pc && <Text style={styles.codeSub}>{slotText(sh)}</Text>}{!!pc && <Text style={[styles.codeSub, { color: '#6D28D9' }]}>was {codeStyle(pc.from_code, r.shifts).label}</Text>}{isSug && <Text style={[styles.codeSub, { color: '#0E7490', fontWeight: '800' }]}>suggested</Text>}{code === 'OFF' && s.weekly_off === dowKey(day) && <Text style={styles.codeSub}>fixed weekly off</Text>}</View>
               {canTap && <Ionicons name="chevron-forward" size={16} color="#94A3B8" />}
             </TouchableOpacity>
           );
@@ -210,6 +244,12 @@ const styles = StyleSheet.create({
   changeBar: { backgroundColor: '#EDE9FE', borderRadius: 10, padding: 10, marginBottom: 10 },
   changeText: { color: '#5B21B6', fontSize: 12.5, lineHeight: 18, fontWeight: '600' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', padding: 12, marginBottom: 8 },
+  rowSuggested: { borderStyle: 'dashed', borderColor: '#0E7490', borderWidth: 1.5 },
+  overText: { fontSize: 11, color: '#B45309', fontWeight: '700', marginTop: 3 },
+  woBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFF7ED', borderWidth: 1, borderColor: '#FDBA74', borderRadius: 12, padding: 10, marginBottom: 10 },
+  woBannerText: { flex: 1, fontSize: 12, color: '#9A3412', lineHeight: 17 },
+  suggestBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1.5, borderColor: '#0E7490', borderStyle: 'dashed', borderRadius: 12, paddingVertical: 11, marginBottom: 10, backgroundColor: '#ECFEFF' },
+  suggestText: { fontSize: 13, fontWeight: '800', color: '#0E7490' },
   name: { fontSize: 14, fontWeight: '700', color: '#1E293B' },
   desig: { fontSize: 11.5, color: '#64748B', marginTop: 2 },
   codePill: { borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, minWidth: 92, alignItems: 'center' },

@@ -18,10 +18,13 @@ async function renderDutyRoster(c) {
   try { _drMe = await _drGet('/me' + _drQ()); } catch (e) { c.innerHTML = '<div style="padding:30px;color:#B42318">' + e.message + '</div>'; return; }
   if (!_drStore || _drMe.stores.indexOf(_drStore) < 0) _drStore = _drMe.maker_stores[0] || _drMe.approver_stores[0] || _drMe.stores[0] || '';
   var pend = _drMe.pending || {};
+  var inboxTotal = (pend.rosters || 0) + (pend.changes || 0) + (pend.swaps || 0);
+  var hasInbox = _drMe.is_owner || _drMe.can_hr_approve || _drMe.maker_stores.length || _drMe.approver_stores.length;
+  var badge = function (n) { return n ? ' <b style="background:#B42318;color:#fff;border-radius:999px;padding:0 7px;font-size:11px">' + n + '</b>' : ''; };
   var h = '<div data-testid="duty-roster-page">';
   h += '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px"><div><h3 style="margin:0">Duty Roster</h3><div style="font-size:12px;color:#64748b">' + (_drMe.can_plan ? 'You plan: ' + (_drMe.is_owner ? 'any store' : _drMe.maker_stores.join(', ')) + '. ' : '') + (_drMe.approver_stores.length ? 'You approve: ' + _drMe.approver_stores.join(', ') + '. ' : '') + (_drMe.is_hr ? 'HR final approval for changes. ' : '') + (!_drMe.can_plan && !_drMe.can_approve && !_drMe.view_all ? 'View only.' : '') + '</div></div>';
   h += '<div style="display:flex;gap:6px;flex-wrap:wrap">';
-  [['plan', 'Plan & approve'], ['changes', 'Pending changes' + ((pend.changes || 0) ? ' <b style="background:#B42318;color:#fff;border-radius:999px;padding:0 7px;font-size:11px">' + pend.changes + '</b>' : '')], ['swaps', 'Shift swaps' + ((pend.swaps || 0) ? ' <b style="background:#B42318;color:#fff;border-radius:999px;padding:0 7px;font-size:11px">' + pend.swaps + '</b>' : '')], ['attendance', 'Attendance match'], ['history', 'Change history']].concat(_drMe.view_all ? [['settings', 'Settings']] : []).forEach(function (t) {
+  (hasInbox ? [['approvals', 'Approvals' + badge(inboxTotal)]] : []).concat([['plan', 'Plan & approve'], ['changes', 'Pending changes' + badge(pend.changes || 0)], ['swaps', 'Shift swaps' + badge(pend.swaps || 0)]]).concat(hasInbox ? [['weeklyoff', 'Weekly offs']] : []).concat([['attendance', 'Attendance match'], ['history', 'Change history']]).concat(_drMe.view_all ? [['settings', 'Settings']] : []).forEach(function (t) {
     h += '<button class="btn ' + (_drTab === t[0] ? 'btn-primary' : 'btn-outline') + '" data-testid="dr-tab-' + t[0] + '" onclick="_drTab=\'' + t[0] + '\';renderDutyRoster(document.getElementById(\'content\'))" style="padding:7px 14px;font-size:13px">' + t[1] + '</button>';
   });
   h += '</div></div>';
@@ -29,6 +32,8 @@ async function renderDutyRoster(c) {
   c.innerHTML = h;
   var body = document.getElementById('dr-body');
   if (_drTab === 'plan') await _drRenderPlan(body);
+  else if (_drTab === 'approvals') await _drRenderApprovals(body);
+  else if (_drTab === 'weeklyoff') await _drRenderWeeklyOff(body);
   else if (_drTab === 'changes') await _drRenderChanges(body);
   else if (_drTab === 'swaps') await _drRenderSwaps(body);
   else if (_drTab === 'attendance') await _drRenderAttendance(body);
@@ -91,7 +96,7 @@ function _drPaintGrid() {
   var h = '<div style="background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:14px" data-testid="dr-grid-card">';
   h += '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px"><div><b style="font-size:14px">' + r.branch + ' · ' + _drNice(r.date_from) + ' → ' + _drNice(r.date_to) + '</b> ' + _drStatus(r.status) + (r.version > 1 ? ' <span style="font-size:11px;color:#64748b">v' + r.version + '</span>' : '') + '<div style="font-size:11.5px;color:#64748b;margin-top:3px">Planned by ' + (r.created_by_name || r.created_by) + (r.approved_by_name ? ' · approved by ' + r.approved_by_name : '') + (r.rejected_reason ? ' · <span style="color:#B42318">sent back: ' + r.rejected_reason + '</span>' : '') + '</div></div>';
   h += '<div style="display:flex;gap:6px;flex-wrap:wrap">';
-  if (r.can.plan && !_drChangeMode) { h += '<button class="btn btn-outline" data-testid="dr-save" onclick="_drSave()" style="padding:7px 12px;font-size:12.5px">Save draft</button><button class="btn btn-primary" data-testid="dr-submit" onclick="_drSubmit()" style="padding:7px 12px;font-size:12.5px">Submit for approval</button>'; }
+  if (r.can.plan && !_drChangeMode) { h += '<button class="btn btn-outline" data-testid="dr-save" onclick="_drSave()" style="padding:7px 12px;font-size:12.5px">Save draft</button><button class="btn btn-outline" data-testid="dr-suggest" onclick="_drSuggest()" title="Fill the blank duties: thin days first, each person gets the shift they are most under on (this week + last 4 published weeks)" style="padding:7px 12px;font-size:12.5px;border-color:#0E7490;color:#0E7490"><i class="fas fa-magic" style="margin-right:4px"></i>Suggest a plan</button><button class="btn btn-primary" data-testid="dr-submit" onclick="_drSubmit()" style="padding:7px 12px;font-size:12.5px">Submit for approval</button>'; }
   if (r.can.approve) { h += '<button class="btn btn-primary" data-testid="dr-approve" onclick="_drApprove()" style="padding:7px 12px;font-size:12.5px;background:#047857;border-color:#047857">Approve &amp; publish</button><button class="btn btn-outline" data-testid="dr-reject" onclick="_drReject()" style="padding:7px 12px;font-size:12.5px;color:#B42318;border-color:#B42318">Send back</button>'; }
   if (r.can.request_change && !_drChangeMode) { h += '<button class="btn btn-outline" data-testid="dr-change-mode" onclick="_drChangeMode=true;_drDirty={};_drPaintGrid()" style="padding:7px 12px;font-size:12.5px;border-color:#7C3AED;color:#7C3AED">Request change…</button>'; }
   if (_drChangeMode) { h += '<button class="btn btn-primary" data-testid="dr-change-submit" onclick="_drSubmitChanges()" style="padding:7px 12px;font-size:12.5px;background:#7C3AED;border-color:#7C3AED">Send ' + Object.keys(_drDirty).length + ' change(s) for approval</button><button class="btn btn-outline" data-testid="dr-change-cancel" onclick="_drChangeMode=false;_drDirty={};_drPaintGrid()" style="padding:7px 12px;font-size:12.5px">Cancel</button>'; }
@@ -107,23 +112,26 @@ function _drPaintGrid() {
   r.days.forEach(function (d) { var dow = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date(d + 'T00:00:00').getDay()]; h += '<th style="padding:6px;border-bottom:2px solid #E2E8F0;text-align:center;' + (blocked.indexOf(dow) >= 0 ? 'color:#B42318' : '') + '" title="' + (blocked.indexOf(dow) >= 0 ? 'Weekly off not allowed' : '') + '">' + _drNice(d) + (blocked.indexOf(dow) >= 0 ? '<div style="font-size:9px;font-weight:600">no OFF</div>' : '') + '</th>'; });
   h += '<th style="padding:6px;border-bottom:2px solid #E2E8F0">Offs</th></tr></thead><tbody>';
   var leave = (r.validation && r.validation.leave_days) || {};
+  var DOWS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
   (r.staff || []).forEach(function (s) {
     var row = (r.entries || {})[s.employee_id] || {};
     var offs = r.days.filter(function (d) { return (_drVal(s.employee_id, d, row[d])) === 'OFF'; }).length;
-    h += '<tr data-testid="dr-row-' + s.employee_id + '"><td style="padding:5px 6px;border-bottom:1px solid #F1F5F9;white-space:nowrap;position:sticky;left:0;background:#fff"><b>' + (s.name || s.employee_id) + '</b><div style="font-size:10.5px;color:#64748b">' + (s.designation || '') + '</div></td>';
+    h += '<tr data-testid="dr-row-' + s.employee_id + '"><td style="padding:5px 6px;border-bottom:1px solid #F1F5F9;white-space:nowrap;position:sticky;left:0;background:#fff"><b>' + (s.name || s.employee_id) + '</b><div style="font-size:10.5px;color:#64748b">' + (s.designation || '') + (s.weekly_off ? ' · <span data-testid="dr-wo-' + s.employee_id + '" title="Fixed weekly off (set by ' + (s.weekly_off_set_by || 'store') + ')" style="color:#B42318;font-weight:700">WO ' + s.weekly_off.charAt(0).toUpperCase() + s.weekly_off.slice(1) + '</span>' : ' · <span style="color:#94A3B8">no fixed WO</span>') + '</div></td>';
     r.days.forEach(function (d) {
       var code = _drVal(s.employee_id, d, row[d]);
       var changed = _drDirty[s.employee_id + '|' + d] !== undefined;
       var onLeave = (leave[s.employee_id] || []).indexOf(d) >= 0;
+      var isWo = s.weekly_off && DOWS[new Date(d + 'T00:00:00').getDay()] === s.weekly_off;
+      var woWorked = isWo && code && code !== 'OFF' && code !== 'LEAVE';
       var bg = _drCellColor(code || '', shiftIdx[code] || 0);
-      h += '<td style="padding:3px;border-bottom:1px solid #F1F5F9;text-align:center;background:' + bg + (changed ? ';outline:2px solid #7C3AED' : '') + '" title="' + (onLeave ? 'Approved leave on this day' : '') + '">';
+      h += '<td style="padding:3px;border-bottom:1px solid #F1F5F9;text-align:center;background:' + bg + (changed ? ';outline:2px solid #7C3AED' : '') + (woWorked ? ';box-shadow:inset 0 0 0 2px #F59E0B' : '') + '" title="' + (onLeave ? 'Approved leave on this day' : woWorked ? 'On duty on their fixed weekly off' : isWo ? 'Fixed weekly off' : '') + '">';
       if (editable) {
         h += '<select data-testid="dr-cell-' + s.employee_id + '-' + d + '" onchange="_drSet(\'' + s.employee_id + '\',\'' + d + '\',this.value)" style="border:none;background:transparent;font-size:11.5px;width:100%;text-align:center;cursor:pointer"><option value=""' + (!code ? ' selected' : '') + '>—</option><option value="OFF"' + (code === 'OFF' ? ' selected' : '') + '>OFF</option>' + shifts.map(function (sh) { return '<option value="' + sh.shift_id + '"' + (code === sh.shift_id ? ' selected' : '') + '>' + sh.name.replace(/ SHIFT/i, '') + '</option>'; }).join('') + '<option value="LEAVE"' + (code === 'LEAVE' ? ' selected' : '') + '>LEAVE</option></select>';
       } else {
         var sh = shifts[shiftIdx[code]];
         h += '<span style="font-size:11.5px;font-weight:' + (code ? '700' : '400') + '">' + (code === 'OFF' ? 'OFF' : code === 'LEAVE' ? 'LEAVE' : sh ? sh.name : (code || '—')) + '</span>' + (sh ? '<div style="font-size:9.5px;color:#475569">' + _drShiftShort(sh) + '</div>' : '');
       }
-      h += (onLeave ? '<div style="font-size:9px;color:#B45309">leave</div>' : '') + '</td>';
+      h += (onLeave ? '<div style="font-size:9px;color:#B45309">leave</div>' : woWorked ? '<div data-testid="dr-wo-worked-' + s.employee_id + '-' + d + '" style="font-size:9px;color:#B45309;font-weight:700">wk off worked</div>' : '') + '</td>';
     });
     h += '<td style="text-align:center;border-bottom:1px solid #F1F5F9;font-weight:700;color:' + (offs ? '#047857' : '#B42318') + '">' + offs + '</td></tr>';
   });
@@ -171,6 +179,16 @@ async function _drSubmit() {
   catch (e) { if (e.data && e.data.detail && e.data.detail.validation) { _drRoster.validation = e.data.detail.validation; _drPaintGrid(); } alert(e.message); }
 }
 async function _drApprove() { if (!confirm('Approve and publish this roster? Every staff member gets their week on WhatsApp and in the app.')) return; try { var d = await _drSend('POST', '/rosters/' + _drRoster.roster_id + '/approve', {}); alert('Published — ' + d.staff_notified + ' staff informed.'); await _drRenderList(); await _drOpen(_drRoster.roster_id); } catch (e) { alert(e.message); } }
+// pt.420 — suggest a plan: fills the blank cells (nothing saved until "Save draft")
+async function _drSuggest() {
+  try {
+    var d = await _drSend('POST', '/rosters/' + _drRoster.roster_id + '/suggest', {});
+    if (!d.filled) { alert('Nothing to fill — every staff member already has a duty on every day.'); return; }
+    d.cells.forEach(function (c) { _drDirty[c.employee_id + '|' + c.date] = c.code; });
+    _drRoster.validation = d.validation; _drPaintGrid();
+    var v = document.getElementById('dr-validation'); if (v) v.insertAdjacentHTML('afterbegin', '<div data-testid="dr-suggested" style="margin-top:8px;color:#0E7490;font-weight:700;font-size:12px">' + d.filled + ' duties suggested (fairness over ' + d.weeks_considered + ' earlier week' + (d.weeks_considered === 1 ? '' : 's') + ' + this one). Review the highlighted cells, then Save draft.</div>');
+  } catch (e) { alert(e.message); }
+}
 async function _drReject() { var reason = prompt('What should the store manager change?'); if (!reason) return; try { await _drSend('POST', '/rosters/' + _drRoster.roster_id + '/reject', { reason: reason }); await _drRenderList(); await _drOpen(_drRoster.roster_id); } catch (e) { alert(e.message); } }
 async function _drSubmitChanges() {
   var keys = Object.keys(_drDirty); if (!keys.length) { alert('Change at least one cell first.'); return; }
@@ -205,6 +223,59 @@ async function _drChangeAct(id, act) {
 async function _drRenderChanges(body) {
   var d; try { d = await _drGet('/changes' + _drQ('&status=pending')); } catch (e) { body.innerHTML = '<div style="color:#B42318">' + e.message + '</div>'; return; }
   body.innerHTML = '<div data-testid="dr-changes-list">' + (d.changes.length ? d.changes.map(_drChangeCard).join('') : '<div style="padding:18px;background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:10px;color:#64748b;font-size:13px">No change requests waiting.</div>') + '</div>';
+}
+
+// ───────── pt.420 · approvals inbox (same list as the app) ─────────
+async function _drRenderApprovals(body) {
+  var d; try { d = await _drGet('/inbox' + _drQ()); } catch (e) { body.innerHTML = '<div style="color:#B42318">' + e.message + '</div>'; return; }
+  var sec = function (title, n) { return '<div style="font-size:12px;font-weight:800;color:#64748b;letter-spacing:.5px;text-transform:uppercase;margin:16px 0 4px">' + title + ' · ' + n + '</div>'; };
+  var h = '<div data-testid="dr-inbox"><div style="font-size:12px;color:#64748b">Everything waiting for <b>your</b> decision — rosters (Store Director), change requests (Director → HR / owner) and shift swaps (store manager). <span data-testid="dr-inbox-total" style="font-weight:800;color:' + (d.counts.total ? '#B45309' : '#047857') + '">' + d.counts.total + ' open</span></div>';
+  if (!d.counts.total) h += '<div data-testid="dr-inbox-empty" style="margin-top:10px;padding:18px;background:#F0FDF4;border:1px dashed #86EFAC;border-radius:10px;color:#047857;font-size:13px"><i class="fas fa-check-double"></i> All caught up — nothing is waiting for you.</div>';
+  if (d.rosters.length) {
+    h += sec('Rosters awaiting your approval', d.rosters.length);
+    d.rosters.forEach(function (r) {
+      h += '<div data-testid="dr-inbox-roster-' + r.roster_id + '" style="margin-top:8px;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;font-size:12.5px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center"><div><b>' + r.branch + '</b> · ' + _drNice(r.date_from) + ' → ' + _drNice(r.date_to) + ' · ' + r.staff_count + ' staff · planned by ' + (r.created_by_name || r.created_by) + (r.submitted_at ? ' · sent ' + new Date(r.submitted_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '') + '</div><div style="display:flex;gap:6px"><button class="btn btn-outline" data-testid="dr-inbox-roster-open-' + r.roster_id + '" onclick="_drStore=\'' + r.branch + '\';_drRoster={roster_id:\'' + r.roster_id + '\'};_drTab=\'plan\';renderDutyRoster(document.getElementById(\'content\'))" style="padding:5px 10px;font-size:12px">Review</button><button class="btn btn-primary" data-testid="dr-inbox-roster-approve-' + r.roster_id + '" onclick="_drInboxRoster(\'' + r.roster_id + '\',\'approve\')" style="padding:5px 10px;font-size:12px;background:#047857;border-color:#047857">Approve &amp; publish</button><button class="btn btn-outline" data-testid="dr-inbox-roster-reject-' + r.roster_id + '" onclick="_drInboxRoster(\'' + r.roster_id + '\',\'reject\')" style="padding:5px 10px;font-size:12px;color:#B42318;border-color:#B42318">Send back</button></div></div>';
+    });
+  }
+  if (d.changes.length) h += sec('Change requests', d.changes.length) + d.changes.map(_drChangeCard).join('');
+  if (d.swaps.length) h += sec('Shift swaps to decide', d.swaps.length) + d.swaps.map(_drSwapCard).join('');
+  body.innerHTML = h + '</div>';
+}
+async function _drInboxRoster(id, act) {
+  var reason = '';
+  if (act === 'reject') { reason = prompt('What should the store manager change?'); if (!reason) return; }
+  else if (!confirm('Approve and publish this roster? Every staff member gets their week on WhatsApp and in the app.')) return;
+  try { var d = await _drSend('POST', '/rosters/' + id + '/' + act, { reason: reason }); if (act === 'approve') alert('Published — ' + d.staff_notified + ' staff informed.'); renderDutyRoster(document.getElementById('content')); } catch (e) { alert(e.message); }
+}
+
+// ───────── pt.420 · fixed weekly offs (manager / director set once, HR changes with a reason) ─────────
+async function _drRenderWeeklyOff(body) {
+  var stores = _drMe.stores; if (!_drStore || stores.indexOf(_drStore) < 0) _drStore = stores[0] || '';
+  var month = window._drWoMonth || new Date().toISOString().slice(0, 7);
+  var h = '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><label style="font-size:12px;font-weight:700;color:#555">Store</label><select data-testid="dr-wo-store" onchange="_drStore=this.value;_drRenderWeeklyOff(document.getElementById(\'dr-body\'))" style="padding:8px;border:1px solid #ddd;border-radius:8px">' + stores.map(function (s) { return '<option value="' + s + '"' + (s === _drStore ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>';
+  h += '<span style="margin-left:auto"></span><label style="font-size:12px;color:#555">Report month</label><input type="month" data-testid="dr-wo-month" value="' + month + '" onchange="window._drWoMonth=this.value;_drRenderWeeklyOff(document.getElementById(\'dr-body\'))" style="padding:7px;border:1px solid #ddd;border-radius:8px"></div>';
+  var d, rep; try { d = await _drGet('/weekly-off' + _drQ('&branch=' + encodeURIComponent(_drStore))); rep = await _drGet('/weekly-off/report' + _drQ('&branch=' + encodeURIComponent(_drStore) + '&month=' + month)); } catch (e) { body.innerHTML = h + '<div style="color:#B42318">' + e.message + '</div>'; return; }
+  var cap = function (x) { return x ? x.charAt(0).toUpperCase() + x.slice(1) : ''; };
+  h += '<div style="font-size:12px;color:#64748b;margin-bottom:8px">Each employee has <b>one fixed weekly off</b>. The store manager or Store Director sets it once; after that <b>only HR / owner can change it</b> (a reason is kept in the history). New rosters start with the OFF already placed; the manager may still put the person on duty that week — it is flagged and counted in the report below. <span data-testid="dr-wo-unset" style="font-weight:800;color:' + (d.unset ? '#B45309' : '#047857') + '">' + d.unset + ' without a weekly off</span></div>';
+  h += '<div style="background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:12px;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px" data-testid="dr-wo-table"><thead><tr style="color:#64748b"><th style="text-align:left;padding:6px">Staff</th><th style="text-align:left;padding:6px">Weekly off</th><th style="text-align:left;padding:6px">Set by</th><th style="text-align:left;padding:6px">History</th></tr></thead><tbody>';
+  d.staff.forEach(function (s) {
+    var locked = s.weekly_off && !d.can.change, canEdit = s.weekly_off ? d.can.change : d.can.set;
+    var sel = '<select data-testid="dr-wo-sel-' + s.employee_id + '" ' + (canEdit ? '' : 'disabled ') + 'onchange="_drWoSet(\'' + s.employee_id + '\',this.value,\'' + (s.weekly_off || '') + '\',this)" style="padding:5px 8px;border:1px solid #ddd;border-radius:8px;min-width:110px' + (locked ? ';background:#F8FAFC;color:#475569' : '') + '"><option value=""' + (!s.weekly_off ? ' selected' : '') + '>— not set —</option>' + d.allowed_days.map(function (x) { return '<option value="' + x + '"' + (s.weekly_off === x ? ' selected' : '') + '>' + cap(x) + '</option>'; }).join('') + '</select>' + (locked ? ' <i class="fas fa-lock" title="Only HR can change it" style="color:#94A3B8"></i>' : '');
+    var hist = (s.weekly_off_history || []).slice().reverse().map(function (x) { return (x.previous ? cap(x.previous) + ' → ' : '') + cap(x.dow || 'cleared') + ' · ' + (x.name || x.by) + ' · ' + new Date(x.at).toLocaleDateString('en-GB') + (x.reason ? ' — <i>' + x.reason + '</i>' : ''); }).join('<br>');
+    h += '<tr data-testid="dr-wo-row-' + s.employee_id + '" style="border-top:1px solid #F1F5F9"><td style="padding:6px"><b>' + (s.name || s.employee_id) + '</b><div style="font-size:10.5px;color:#64748b">' + (s.designation || '') + '</div></td><td style="padding:6px">' + sel + '</td><td style="padding:6px;color:#475569">' + (s.weekly_off_set_by || '—') + (s.weekly_off_set_at ? '<div style="font-size:10.5px;color:#94A3B8">' + new Date(s.weekly_off_set_at).toLocaleDateString('en-GB') + '</div>' : '') + '</td><td style="padding:6px;font-size:11px;color:#64748b">' + (hist || '—') + '</td></tr>';
+  });
+  h += '</tbody></table></div>';
+  // report
+  h += '<div style="margin-top:16px"><b style="font-size:13px">Weekly-off report · ' + month + '</b> <span style="font-size:12px;color:#64748b">' + rep.rosters + ' published roster(s) · <span data-testid="dr-wo-rep-total">' + rep.totals.worked_on_weekly_off + '</span> weekly off(s) worked, ' + rep.totals.missed + ' without another off that week</span>';
+  h += '<div style="background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:12px;overflow:auto;margin-top:6px"><table style="width:100%;border-collapse:collapse;font-size:12.5px" data-testid="dr-wo-report"><thead><tr style="color:#64748b"><th style="text-align:left;padding:6px">Staff</th><th style="padding:6px">Weekly off</th><th style="padding:6px">Weeks rostered</th><th style="padding:6px" title="Rostered on a shift on the fixed weekly-off day">Worked on weekly off</th><th style="padding:6px" title="Another OFF / leave was given that week">Comp. off given</th><th style="padding:6px" title="Weekly off worked and no other off that week">Missed</th><th style="padding:6px">Weeks with no off at all</th><th style="text-align:left;padding:6px">Dates</th></tr></thead><tbody>';
+  rep.rows.forEach(function (x) { h += '<tr data-testid="dr-wo-rep-' + x.employee_id + '" style="border-top:1px solid #F1F5F9;' + (x.missed ? 'background:#FFFBEB' : '') + '"><td style="padding:6px"><b>' + (x.name || x.employee_id) + '</b></td><td style="padding:6px;text-align:center">' + (cap(x.weekly_off) || '<span style="color:#B45309">not set</span>') + '</td><td style="padding:6px;text-align:center">' + x.weeks + '</td><td style="padding:6px;text-align:center;font-weight:800;color:' + (x.worked_on_weekly_off ? '#B45309' : '#047857') + '">' + x.worked_on_weekly_off + '</td><td style="padding:6px;text-align:center">' + x.comp_off_given + '</td><td style="padding:6px;text-align:center;font-weight:800;color:' + (x.missed ? '#B42318' : '#047857') + '">' + x.missed + '</td><td style="padding:6px;text-align:center">' + x.no_off_weeks + '</td><td style="padding:6px;font-size:11px;color:#64748b">' + x.dates.map(_drNice).join(', ') + '</td></tr>'; });
+  body.innerHTML = h + '</tbody></table></div></div>';
+}
+async function _drWoSet(staffId, dow, prev, sel) {
+  var reason = '';
+  if (prev) { reason = prompt('Reason for changing this weekly off (kept in the history)'); if (!reason) { sel.value = prev; return; } }
+  try { var d = await _drSend('POST', '/weekly-off', { staff_id: staffId, dow: dow || null, reason: reason }); if (d.drafts_updated) alert('Saved — ' + d.drafts_updated + ' draft roster(s) updated with the new weekly off.'); _drRenderWeeklyOff(document.getElementById('dr-body')); }
+  catch (e) { alert(e.message); sel.value = prev; }
 }
 
 // ───────── history tab ─────────

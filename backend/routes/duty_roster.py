@@ -123,7 +123,36 @@ async def _staff(branch: str) -> List[dict]:
     rows = await db.users.find({"is_active": {"$ne": False}, "branch_id": {"$regex": f"^{branch}$", "$options": "i"}},
                                {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "department": 1}).to_list(200)
     rows.sort(key=lambda x: ((x.get("designation") or ""), x.get("name") or ""))
+    wo = await _weekly_offs([x["employee_id"] for x in rows])
+    for x in rows:
+        w = wo.get(x["employee_id"])
+        x["weekly_off"] = w.get("dow") if w else None
+        x["weekly_off_set_by"] = w.get("set_by_name") if w else None
     return rows
+
+
+# pt.420 — fixed weekly off per employee: set once by the store manager / Store Director, changed only by HR (with a reason)
+WEEKLY_OFF = "duty_roster_weekly_off"
+
+
+async def _weekly_offs(eids: List[str]) -> Dict[str, dict]:
+    rows = await db[WEEKLY_OFF].find({"employee_id": {"$in": eids}, "dow": {"$ne": None}}, {"_id": 0}).to_list(500)
+    return {x["employee_id"]: x for x in rows}
+
+
+def _apply_weekly_off(entries: Dict[str, Dict[str, str]], wo: Dict[str, dict], days: List[str]) -> int:
+    """Pre-fill OFF on each employee's fixed weekly-off day (drops OFFs copied onto other days). Returns cells set."""
+    n = 0
+    for eid, w in wo.items():
+        row = entries.setdefault(eid, {})
+        for d in days:
+            if row.get(d) == OFF and DOW[_d(d).weekday()] != w["dow"]:
+                del row[d]
+        for d in days:
+            if DOW[_d(d).weekday()] == w["dow"] and row.get(d) != LEAVE:
+                row[d] = OFF
+                n += 1
+    return n
 
 
 async def _leave_days(eids: List[str], days: List[str]) -> Dict[str, set]:
@@ -156,6 +185,7 @@ async def validate(branch: str, days: List[str], entries: Dict[str, Dict[str, st
     errors, warnings = [], []
     staff = await _staff(branch)
     names = {s["employee_id"]: s.get("name") or s["employee_id"] for s in staff}
+    wo_day = {s["employee_id"]: s.get("weekly_off") for s in staff if s.get("weekly_off")}
     blocked = set(settings.get("off_blocked_days") or [])
     leave = await _leave_days(list(names), days)
     off_per_day: Dict[str, int] = {d: 0 for d in days}
@@ -168,6 +198,9 @@ async def validate(branch: str, days: List[str], entries: Dict[str, Dict[str, st
                 errors.append({"employee_id": eid, "date": d, "msg": f"{name}: weekly off on {_nice(d)} is not allowed ({_d(d).strftime('%A')}s are blocked)"})
         if len(days) >= 7 and len(offs) < int(settings.get("min_weekly_off") or 1):
             warnings.append({"employee_id": eid, "msg": f"{name}: no weekly off in this period"})
+        for d in days:
+            if wo_day.get(eid) and DOW[_d(d).weekday()] == wo_day[eid] and row.get(d) and row.get(d) not in (OFF, LEAVE):
+                warnings.append({"employee_id": eid, "date": d, "kind": "wo_override", "msg": f"{name}: on duty on their weekly off ({_d(d).strftime('%A')} {_nice(d)[4:]})" + (" — no other off this week" if not offs else "")})
         for d in sorted(leave.get(eid, set())):
             if row.get(d) and row.get(d) not in (LEAVE, OFF):
                 warnings.append({"employee_id": eid, "date": d, "msg": f"{name}: on approved leave {_nice(d)} but a shift is assigned"})
@@ -367,6 +400,185 @@ async def read_settings(employee_id: str = Query(...)):
     return {**s, "names": names, "candidates": [{**c, "branch": normalize_branch(c.get("branch_id") or "")} for c in cands]}
 
 
+# ───────────────────────── pt.420 — fixed weekly offs ─────────────────────────
+class WeeklyOffIn(BaseModel):
+    employee_id: str
+    staff_id: str
+    dow: Optional[str] = None
+    reason: Optional[str] = None
+
+
+def _wo_access(r: dict, branch: str) -> dict:
+    hr = r["is_owner"] or r["is_hr"]
+    return {"set": hr or _can_plan(r, branch) or _can_approve(r, branch), "change": hr, "view": hr or _can_plan(r, branch) or _can_approve(r, branch)}
+
+
+@router.get("/weekly-off")
+async def list_weekly_off(employee_id: str = Query(...), branch: str = Query(...)):
+    r = await role_of(employee_id)
+    b = normalize_branch(branch)
+    acc = _wo_access(r, b)
+    if not acc["view"]:
+        raise HTTPException(403, "Only the store manager, Store Director, HR or the owner can see weekly offs")
+    staff = await _staff(b)
+    wo = await _weekly_offs([s["employee_id"] for s in staff])
+    for s in staff:
+        w = wo.get(s["employee_id"]) or {}
+        s["weekly_off_set_at"], s["weekly_off_history"] = w.get("updated_at") or w.get("set_at"), (w.get("history") or [])[-5:]
+    blocked = set(r["settings"].get("off_blocked_days") or [])
+    return {"branch": b, "staff": staff, "allowed_days": [d for d in DOW if d not in blocked], "can": acc, "unset": sum(1 for s in staff if not s.get("weekly_off"))}
+
+
+@router.post("/weekly-off")
+async def set_weekly_off(body: WeeklyOffIn):
+    r = await role_of(body.employee_id)
+    u = await _user(body.staff_id)
+    if not u:
+        raise HTTPException(404, "Unknown employee")
+    b = normalize_branch(u.get("branch_id") or "")
+    acc = _wo_access(r, b)
+    dow = (body.dow or "").strip().lower()[:3] or None
+    if dow and dow not in DOW:
+        raise HTTPException(400, "dow must be mon…sun")
+    if dow and dow in set(r["settings"].get("off_blocked_days") or []):
+        raise HTTPException(422, f"Weekly off cannot be on a {dow.title()} — blocked by the owner")
+    cur = await db[WEEKLY_OFF].find_one({"employee_id": body.staff_id}, {"_id": 0})
+    if cur and cur.get("dow"):
+        if not acc["change"]:
+            raise HTTPException(403, f"{u.get('name')}'s weekly off is already set to {cur['dow'].title()} by {cur.get('set_by_name') or 'the store'} — only HR can change it")
+        if cur["dow"] == dow:
+            return {"weekly_off": cur, "drafts_updated": 0}
+        if not (body.reason or "").strip():
+            raise HTTPException(400, "A short reason is required to change a weekly off")
+    elif not acc["set"]:
+        raise HTTPException(403, "Only the store manager, Store Director or HR can set weekly offs")
+    elif not dow:
+        raise HTTPException(400, "Pick a day")
+    now = _now()
+    hist = {"dow": dow, "by": body.employee_id, "name": r["name"], "at": now, "reason": (body.reason or "").strip() or None, "previous": (cur or {}).get("dow")}
+    doc = {"employee_id": body.staff_id, "branch": b, "dow": dow, "updated_at": now, "set_by": body.employee_id, "set_by_name": r["name"]}
+    if not cur:
+        doc["set_at"] = now
+    await db[WEEKLY_OFF].update_one({"employee_id": body.staff_id}, {"$set": doc, "$push": {"history": hist}}, upsert=True)
+    # bring current drafts in line (published rosters are never touched)
+    updated = 0
+    today = _uae_today().isoformat()
+    async for ros in db[ROSTERS].find({"branch": b, "status": {"$in": ["draft", "rejected"]}, "date_to": {"$gte": today}}, {"_id": 0, "roster_id": 1, "days": 1, "entries": 1}):
+        entries = ros.get("entries") or {}
+        before = dict(entries.get(body.staff_id) or {})
+        if dow:
+            _apply_weekly_off(entries, {body.staff_id: {"dow": dow}}, ros["days"])
+        else:
+            entries[body.staff_id] = {d: c for d, c in before.items() if c != OFF}
+        if entries.get(body.staff_id) != before:
+            await db[ROSTERS].update_one({"roster_id": ros["roster_id"]}, {"$set": {"entries": entries, "updated_at": now}})
+            updated += 1
+    return {"weekly_off": {**doc, "history": ((cur or {}).get("history") or []) + [hist]}, "drafts_updated": updated}
+
+
+@router.get("/weekly-off/report")
+async def weekly_off_report(employee_id: str = Query(...), branch: str = Query(...), month: Optional[str] = Query(None)):
+    """HR view: per employee, how often the fixed weekly off was worked on published rosters this month (and whether another off was given)."""
+    r = await role_of(employee_id)
+    b = normalize_branch(branch)
+    if not _wo_access(r, b)["view"]:
+        raise HTTPException(403, "Only the store manager, Store Director, HR or the owner can see this report")
+    m = month or _uae_today().strftime("%Y-%m")
+    try:
+        first = datetime.strptime(m + "-01", "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(400, "month must be YYYY-MM")
+    last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    staff = await _staff(b)
+    rosters = await db[ROSTERS].find({"branch": b, "status": "published", "date_from": {"$lte": last.isoformat()}, "date_to": {"$gte": first.isoformat()}}, {"_id": 0, "roster_id": 1, "days": 1, "entries": 1, "date_from": 1}).sort("date_from", 1).to_list(20)
+    rows = []
+    for s in staff:
+        eid, wo = s["employee_id"], s.get("weekly_off")
+        row = {"employee_id": eid, "name": s.get("name"), "designation": s.get("designation"), "weekly_off": wo, "weeks": 0, "worked_on_weekly_off": 0, "comp_off_given": 0, "missed": 0, "no_off_weeks": 0, "dates": []}
+        for ros in rosters:
+            ent = (ros.get("entries") or {}).get(eid) or {}
+            days = [d for d in ros["days"] if first.isoformat() <= d <= last.isoformat()]
+            if not any(ent.get(d) for d in ros["days"]):
+                continue
+            row["weeks"] += 1
+            offs = [d for d in ros["days"] if ent.get(d) in (OFF, LEAVE)]
+            if not offs:
+                row["no_off_weeks"] += 1
+            if wo:
+                for d in days:
+                    if DOW[_d(d).weekday()] == wo and ent.get(d) and ent.get(d) not in (OFF, LEAVE):
+                        row["worked_on_weekly_off"] += 1
+                        row["dates"].append(d)
+                        if any(x != d for x in offs):
+                            row["comp_off_given"] += 1
+                        else:
+                            row["missed"] += 1
+        rows.append(row)
+    rows.sort(key=lambda x: (-x["missed"], -x["worked_on_weekly_off"], x["name"] or ""))
+    return {"branch": b, "month": m, "rosters": len(rosters), "rows": rows,
+            "totals": {"worked_on_weekly_off": sum(x["worked_on_weekly_off"] for x in rows), "missed": sum(x["missed"] for x in rows), "unset": sum(1 for x in rows if not x["weekly_off"])}}
+
+
+# ───────────────────────── pt.420 — suggest a plan ─────────────────────────
+FAIR_WEEKS = 4
+
+
+@router.post("/rosters/{roster_id}/suggest")
+async def suggest_plan(roster_id: str, body: ActIn):
+    """Fill the blank cells of a draft: thin days first, each blank gets the shift the employee is most 'under' (this roster + last 4 published weeks). Nothing is saved — the planner reviews, then saves."""
+    r = await role_of(body.employee_id)
+    doc = await db[ROSTERS].find_one({"roster_id": roster_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(404, "Roster not found")
+    if not _can_plan(r, doc["branch"]):
+        raise HTTPException(403, "Only the store manager can plan this roster")
+    if doc["status"] not in ("draft", "rejected"):
+        raise HTTPException(400, "Only a draft can be auto-filled")
+    staff = await _staff(doc["branch"])
+    ids = [s["employee_id"] for s in staff]
+    shifts = [s["shift_id"] for s in await _shifts()]
+    if not shifts:
+        raise HTTPException(400, "No shift types configured")
+    entries: Dict[str, Dict[str, str]] = {eid: dict((doc.get("entries") or {}).get(eid) or {}) for eid in ids}
+    await _force_leave(entries, ids, doc["days"])
+    history = await db[ROSTERS].find({"branch": doc["branch"], "status": "published", "date_from": {"$lt": doc["date_from"]}}, {"_id": 0, "entries": 1}).sort("date_from", -1).to_list(FAIR_WEEKS)
+    tally: Dict[str, Dict[str, int]] = {eid: {sh: 0 for sh in shifts} for eid in ids}
+    for src in history + [{"entries": entries}]:
+        for eid, row in (src.get("entries") or {}).items():
+            for c in row.values():
+                if eid in tally and c in tally[eid]:
+                    tally[eid][c] += 1
+    # target mix of shift types = what the store usually runs (history), else even
+    mix = {sh: 0 for sh in shifts}
+    for src in history:
+        for row in (src.get("entries") or {}).values():
+            for c in row.values():
+                if c in mix:
+                    mix[c] += 1
+    if not sum(mix.values()):
+        mix = {sh: 1 for sh in shifts}
+    tot_mix = sum(mix.values())
+    cov = coverage(doc["days"], entries, ids, int((r["settings"].get("min_headcount") or {}).get(doc["branch"]) or 0))
+    cells = []
+    for d in sorted(doc["days"], key=lambda x: cov["days"][x]["on_duty"]):  # thinnest day first
+        blanks = [eid for eid in ids if not entries[eid].get(d)]
+        if not blanks:
+            continue
+        have = dict(cov["days"][d]["by_shift"])
+        total_after = sum(have.values()) + len(blanks)
+        quota = {sh: max(0, round(total_after * mix[sh] / tot_mix) - have.get(sh, 0)) for sh in shifts}
+        for eid in blanks:
+            worked = sum(tally[eid].values()) or 1
+            # shift where this person is most under their fair share, preferring shifts the day still needs
+            best = min(shifts, key=lambda sh: (0 if quota.get(sh, 0) > 0 else 1, tally[eid][sh] / worked - mix[sh] / tot_mix, shifts.index(sh)))
+            entries[eid][d] = best
+            tally[eid][best] += 1
+            quota[best] = quota.get(best, 0) - 1
+            cells.append({"employee_id": eid, "date": d, "code": best})
+    v = await validate(doc["branch"], doc["days"], entries, r["settings"])
+    return {"entries": entries, "cells": cells, "filled": len(cells), "weeks_considered": len(history), "validation": v}
+
+
 @router.put("/settings")
 async def write_settings(body: SettingsIn):
     r = await role_of(body.employee_id)
@@ -506,8 +718,11 @@ async def create_roster(body: RosterIn):
                         entries[eid][d] = row[sd]
     for eid, row in (body.entries or {}).items():
         entries[eid] = {d: c for d, c in row.items() if d in days and c}
-    staff_ids = {s["employee_id"] for s in await _staff(b)}
+    staff = await _staff(b)
+    staff_ids = {s["employee_id"] for s in staff}
     entries = {eid: row for eid, row in entries.items() if eid in staff_ids}
+    if not body.entries:
+        _apply_weekly_off(entries, {s["employee_id"]: {"dow": s["weekly_off"]} for s in staff if s.get("weekly_off")}, days)
     await _force_leave(entries, list(staff_ids), days)
     v = await validate(b, days, entries, r["settings"])
     if v.get("errors"):
@@ -563,7 +778,7 @@ async def submit_roster(roster_id: str, body: ActIn):
     await db[ROSTERS].update_one({"roster_id": roster_id}, {"$set": {"status": "pending_director", "submitted_at": _now(), "submitted_by": body.employee_id, "rejected_reason": None}})
     approvers = (r["settings"].get("store_roles") or {}).get(doc["branch"], {}).get("approvers") or []
     for a in approvers:
-        await _notify(a, "Duty roster awaiting your approval", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])} by {r['name']} ({len(doc.get('entries') or {})} staff). Open Portal → Duty Roster.", "duty_roster_approval")
+        await _notify(a, "Duty roster awaiting your approval", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])} by {r['name']} ({len(doc.get('entries') or {})} staff). Open the app → Duty Roster → Approvals (or Portal → Duty Roster).", "duty_roster_approval")
     return {"status": "pending_director", "notified": approvers}
 
 
@@ -637,7 +852,7 @@ async def request_change(roster_id: str, body: ChangeIn):
     approvers = (s.get("store_roles") or {}).get(doc["branch"], {}).get("approvers") or []
     for a in approvers:
         if a != body.employee_id:
-            await _notify(a, "Duty roster change needs your approval", f"{doc['branch']}: {len(items)} change(s) by {r['name']} — e.g. {items[0]['name']} {_nice(items[0]['date'])}: {items[0]['reason'][:60]}", "duty_roster_approval")
+            await _notify(a, "Duty roster change needs your approval", f"{doc['branch']}: {len(items)} change(s) by {r['name']} — e.g. {items[0]['name']} {_nice(items[0]['date'])}: {items[0]['reason'][:60]}. Open the app → Duty Roster → Approvals.", "duty_roster_approval")
     return {"change_id": ch["change_id"], "status": ch["status"], "items": len(items)}
 
 
@@ -675,7 +890,7 @@ async def approve_change(change_id: str, body: ActIn):
         trail = {"step": "director_approved", "by": body.employee_id, "name": r["name"], "at": now}
         await db[CHANGES].update_one({"change_id": change_id}, {"$set": {"status": nxt, "director_by": body.employee_id, "director_at": now}, "$push": {"trail": trail}})
         for h in (r["settings"].get("hr_approvers") or []):
-            await _notify(h, "Duty roster change — HR approval", f"{ch['branch']}: {len(ch['items'])} change(s), approved by {r['name']}. e.g. {ch['items'][0]['name']} {_nice(ch['items'][0]['date'])}: {ch['items'][0]['reason'][:60]}", "duty_roster_approval")
+            await _notify(h, "Duty roster change — HR approval", f"{ch['branch']}: {len(ch['items'])} change(s), approved by {r['name']}. e.g. {ch['items'][0]['name']} {_nice(ch['items'][0]['date'])}: {ch['items'][0]['reason'][:60]}. Open the app → Duty Roster → Approvals.", "duty_roster_approval")
         if r["is_owner"]:  # owner approving as director also counts as the HR step
             affected = await _apply_change(ch, body.employee_id, r["name"])
             await db[CHANGES].update_one({"change_id": change_id}, {"$set": {"status": "approved", "hr_by": body.employee_id, "hr_at": now, "applied_at": now}, "$push": {"trail": {"step": "hr_approved", "by": body.employee_id, "name": r["name"], "at": now}}})
@@ -1019,7 +1234,7 @@ async def accept_swap(swap_id: str, body: ActIn):
     if not managers:  # the manager is a party to the swap → the Store Director decides
         managers = [m for m in ((s.get("store_roles") or {}).get(sw["branch"], {}).get("approvers") or []) if m not in (sw["requester"], sw["colleague"])] or sorted(OWNER_IDS - {"superadmin"})
     for m in managers:
-        await _notify(m, "Shift swap needs your approval", f"{sw['branch']}: {sw['requester_name']} ↔ {sw['colleague_name']} on {_nice(sw['my_date'])}" + (f" / {_nice(sw['their_date'])}" if sw["their_date"] != sw["my_date"] else "") + (f" — {sw['reason']}" if sw.get("reason") else "") + ". Approve in the portal → Duty Roster → Shift swaps.", "duty_swap_approval")
+        await _notify(m, "Shift swap needs your approval", f"{sw['branch']}: {sw['requester_name']} ↔ {sw['colleague_name']} on {_nice(sw['my_date'])}" + (f" / {_nice(sw['their_date'])}" if sw["their_date"] != sw["my_date"] else "") + (f" — {sw['reason']}" if sw.get("reason") else "") + ". Approve in the app → Duty Roster → Approvals (or Portal → Duty Roster → Approvals).", "duty_swap_approval")
     await _notify(sw["requester"], "Swap accepted by colleague", f"{sw['colleague_name']} agreed — waiting for the store manager's approval.", "duty_swap", wa=False)
     return {"status": "pending_manager", "managers_notified": len(managers)}
 

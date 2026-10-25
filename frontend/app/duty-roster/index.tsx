@@ -11,7 +11,7 @@ import { BackButton } from '../../components/BackButton';
 import { SwapList, Swap } from '../../components/duty/SwapList';
 
 // pt.418 — Duty Roster module in the app: store managers plan, Store Directors approve, swaps get decided — same APIs as the portal
-type Me = { employee_id: string; can_plan: boolean; view_all: boolean; is_owner: boolean; maker_stores: string[]; approver_stores: string[]; stores: string[]; can_hr_approve: boolean; pending: { rosters: number; changes: number; swaps: number } };
+type Me = { employee_id: string; can_plan: boolean; view_all: boolean; is_owner: boolean; is_hr: boolean; maker_stores: string[]; approver_stores: string[]; stores: string[]; can_hr_approve: boolean; pending: { rosters: number; changes: number; swaps: number } };
 type RosterSum = { roster_id: string; branch: string; date_from: string; date_to: string; status: string; version?: number; staff_count: number; created_by_name?: string; rejected_reason?: string; change_count?: number };
 
 const STATUS: Record<string, [string, string, string]> = { draft: ['#F1F5F9', '#475569', 'Draft'], pending_director: ['#FEF3C7', '#92400E', 'Awaiting Store Director'], published: ['#DCFCE7', '#047857', 'Published'], rejected: ['#FEE2E2', '#B91C1C', 'Rejected'] };
@@ -102,6 +102,13 @@ export default function DutyRosterHome() {
               <Ionicons name="chevron-forward" size={16} color="#92400E" />
             </TouchableOpacity>
           )}
+          {(canPlan || (!!me && (me.is_owner || me.is_hr || me.approver_stores.includes(store)))) && (
+            <TouchableOpacity style={styles.woBtn} onPress={() => router.push(`/duty-roster/weekly-off?branch=${encodeURIComponent(store)}` as any)} testID="dr-weekly-off">
+              <Ionicons name="calendar-clear-outline" size={18} color="#9A3412" />
+              <Text style={styles.woText}>Weekly offs · {store}</Text>
+              <Ionicons name="chevron-forward" size={16} color="#9A3412" />
+            </TouchableOpacity>
+          )}
           {canPlan && (
             <TouchableOpacity style={styles.newBtn} onPress={() => openNew()} testID="dr-new">
               <Ionicons name="add-circle" size={20} color="#fff" /><Text style={styles.newText}>New roster</Text>
@@ -174,6 +181,8 @@ const styles = StyleSheet.create({
   repeatText: { fontSize: 12.5, fontWeight: '800', color: Colors.primary },
   repeatHint: { fontSize: 12, color: '#5B21B6', backgroundColor: '#F5F3FF', borderRadius: 8, padding: 8, marginTop: 6, lineHeight: 17 },
   inboxBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 12, paddingVertical: 11, paddingHorizontal: 12, marginBottom: 12 },
+  woBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFF7ED', borderWidth: 1, borderColor: '#FDBA74', borderRadius: 12, paddingVertical: 11, paddingHorizontal: 12, marginBottom: 12 },
+  woText: { flex: 1, fontSize: 14, fontWeight: '800', color: '#9A3412' },
   inboxText: { flex: 1, fontSize: 14, fontWeight: '800', color: '#92400E' },
   countPill: { minWidth: 26, height: 26, borderRadius: 13, backgroundColor: '#FEF3C7', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 7 },
   countText: { fontSize: 12.5, fontWeight: '800', color: '#92400E' },

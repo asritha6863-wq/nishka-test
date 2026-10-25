@@ -77,4 +77,48 @@ const styles = StyleSheet.create({
   dow: { fontSize: 10.5, color: '#64748B', marginTop: 3, fontWeight: '600' },
   thinTag: { fontSize: 9, color: '#B45309', fontWeight: '800', textTransform: 'uppercase' },
   legend: { fontSize: 11.5, color: '#475569', marginTop: 8, lineHeight: 16 },
+  hourLbl: { fontSize: 9, color: '#94A3B8', marginTop: 2 },
 });
+
+// pt.420 — hour-by-hour headcount for the selected day (from the shift slots) so evening gaps stand out
+const hh = (t?: string) => { const [h, m] = (t || '0:0').split(':').map(Number); return h + (m || 0) / 60; };
+export const computeHours = (day: string, entries: Record<string, Record<string, string>>, staffIds: string[], shifts: Shift[]) => {
+  const slots = shifts.flatMap((s) => s.slots || []);
+  if (!slots.length) return { hours: [] as { h: number; n: number; thin: boolean }[], peak: 0, gaps: [] as string[] };
+  const from = Math.floor(Math.min(...slots.map((s) => hh(s.start)))); const to = Math.ceil(Math.max(...slots.map((s) => hh(s.end))));
+  const idx = Object.fromEntries(shifts.map((s) => [s.shift_id, s]));
+  const hours = [] as { h: number; n: number; thin: boolean }[];
+  for (let h = from; h < to; h++) {
+    let n = 0;
+    for (const sid of staffIds) { const sh = idx[(entries[sid] || {})[day] || '']; if (sh && (sh.slots || []).some((s) => hh(s.start) <= h && h < hh(s.end))) n++; }
+    hours.push({ h, n, thin: false });
+  }
+  const peak = Math.max(0, ...hours.map((x) => x.n));
+  for (const x of hours) x.thin = peak > 0 && x.n < peak * THIN_SHARE;
+  const gaps: string[] = []; let start: number | null = null;
+  const flush = (end: number) => { if (start !== null) { const lo = hours.find((x) => x.h >= start!)!; const mn = Math.min(...hours.filter((x) => x.h >= start! && x.h < end).map((x) => x.n)); gaps.push(`${String(lo.h).padStart(2, '0')}–${String(end).padStart(2, '0')}: ${mn} on the floor`); start = null; } };
+  for (const x of hours) { if (x.thin && start === null) start = x.h; if (!x.thin) flush(x.h); }
+  flush(to);
+  return { hours, peak, gaps };
+};
+
+export function HourLine({ day, entries, staffIds, shifts }: { day: string; entries: Record<string, Record<string, string>>; staffIds: string[]; shifts: Shift[] }) {
+  const data = computeHours(day, entries, staffIds, shifts);
+  if (!data.hours.length) return null;
+  return (
+    <View style={styles.card} testID="dr-hours">
+      <View style={styles.head}>
+        <Text style={styles.title}>{dow(day)} by hour</Text>
+        <Text style={[styles.sub, data.gaps.length > 0 && { color: '#B45309' }]} testID="dr-hours-summary">{data.peak === 0 ? 'nobody on duty yet' : data.gaps.length ? `Gap ${data.gaps.join(' · ')} (peak ${data.peak})` : `Steady · peak ${data.peak}`}</Text>
+      </View>
+      <View style={[styles.bars, { height: 64, gap: 2 }]}>
+        {data.hours.map((x) => (
+          <View key={x.h} style={styles.col} testID={`dr-hour-${x.h}`}>
+            <View style={{ width: '100%', height: data.peak ? Math.max(2, Math.round((x.n / data.peak) * 44)) : 2, borderRadius: 3, backgroundColor: x.thin ? '#F59E0B' : x.n ? '#0E7490' : '#E2E8F0' }} />
+            <Text style={[styles.hourLbl, x.thin && { color: '#B45309', fontWeight: '800' }]}>{x.h % 3 === 0 || x.thin ? `${x.h}` : ''}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
