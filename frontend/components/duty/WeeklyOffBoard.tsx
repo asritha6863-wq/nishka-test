@@ -9,23 +9,31 @@ type Rect = { x: number; y: number; w: number; h: number };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const shortName = (n: string) => { const p = n.replace(/\(TEST\)/i, '').trim().split(/\s+/); return p.length > 1 ? `${p[0]} ${p[1][0]}.` : p[0]; };
 
-function Chip({ s, col, locked, staged, selected, canDrag, onTap, onDrop, measure }: { s: BoardStaff; col: string; locked: boolean; staged: boolean; selected: boolean; canDrag: boolean; onTap: () => void; onDrop: (dow: string | null) => void; measure: () => Promise<Record<string, Rect>> }) {
+function Chip({ s, col, locked, staged, selected, canDrag, onTap, onDrop, onHover, measure }: { s: BoardStaff; col: string; locked: boolean; staged: boolean; selected: boolean; canDrag: boolean; onTap: () => void; onDrop: (dow: string | null) => void; onHover: (col: string | null) => void; measure: () => Promise<Record<string, Rect>> }) {
   const pan = useRef(new Animated.ValueXY()).current;
   const [drag, setDrag] = useState(false);
   const rects = useRef<Record<string, Rect>>({});
-  const latest = useRef({ col, canDrag, onDrop, onTap, measure }); latest.current = { col, canDrag, onDrop, onTap, measure }; // responder is created once → read live props
+  const hover = useRef<string | null>(null);
+  const latest = useRef({ col, canDrag, onDrop, onTap, onHover, measure }); latest.current = { col, canDrag, onDrop, onTap, onHover, measure }; // responder is created once → read live props
+  const hitAt = (x: number, y: number) => (Object.entries(rects.current).find(([, r]) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) || [null])[0];
   const responder = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onPanResponderGrant: () => { latest.current.measure().then((r) => { rects.current = r; }); },
-    onPanResponderMove: (_e, g) => { if (!latest.current.canDrag) return; if (Math.abs(g.dx) > 4 || Math.abs(g.dy) > 4) setDrag(true); pan.setValue({ x: g.dx, y: g.dy }); },
+    onPanResponderMove: (_e, g) => {
+      if (!latest.current.canDrag) return;
+      if (Math.abs(g.dx) > 4 || Math.abs(g.dy) > 4) setDrag(true);
+      pan.setValue({ x: g.dx, y: g.dy });
+      const h = hitAt(g.moveX, g.moveY); // pt.423 — live strip preview while hovering a column
+      if (h !== hover.current) { hover.current = h; latest.current.onHover(h); }
+    },
     onPanResponderRelease: (_e, g) => {
       const moved = Math.abs(g.dx) > 6 || Math.abs(g.dy) > 6;
-      pan.setValue({ x: 0, y: 0 }); setDrag(false);
+      pan.setValue({ x: 0, y: 0 }); setDrag(false); hover.current = null; latest.current.onHover(null);
       if (!moved) { latest.current.onTap(); return; }
-      const hit = Object.entries(rects.current).find(([, r]) => g.moveX >= r.x && g.moveX <= r.x + r.w && g.moveY >= r.y && g.moveY <= r.y + r.h);
-      if (hit && hit[0] !== latest.current.col) latest.current.onDrop(hit[0] === 'pool' ? null : hit[0]); // locked / view-only → the parent shows why
+      const hit = hitAt(g.moveX, g.moveY);
+      if (hit && hit !== latest.current.col) latest.current.onDrop(hit === 'pool' ? null : hit); // locked / view-only → the parent shows why
     },
-    onPanResponderTerminate: () => { pan.setValue({ x: 0, y: 0 }); setDrag(false); },
+    onPanResponderTerminate: () => { pan.setValue({ x: 0, y: 0 }); setDrag(false); hover.current = null; latest.current.onHover(null); },
   })).current;
   return (
     <Animated.View {...responder.panHandlers} style={[styles.chip, locked && styles.chipLocked, staged && styles.chipStaged, selected && styles.chipSelected, drag && styles.chipDrag, { transform: pan.getTranslateTransform() }]} testID={`dr-board-chip-${s.employee_id}`}>
@@ -47,10 +55,16 @@ export function WeeklyOffBoard({ staff, days, canSet, canChange, staged, instant
   const pick = (s: BoardStaff) => { selectedAt.current = Date.now(); setSelected((cur) => (cur === s.employee_id ? null : s.employee_id)); };
   const dropSelected = (dow: string | null) => { if (Date.now() - selectedAt.current < 150) return; /* the chip tap's click also bubbles to its column */ const s = staff.find((x) => x.employee_id === selected); setSelected(null); if (s && colOf(s) !== (dow || 'pool')) onAssign(s, dow); };
   const stagedCount = Object.keys(staged).length;
-  const strip = computeWeekStrip(staff.map(colOf), minHeadcount, thinShare);
+  const [preview, setPreview] = useState<{ eid: string; col: string } | null>(null); // dragged chip hovering a column
+  const colsNow = staff.map(colOf);
+  const colsPreview = preview ? staff.map((s) => (s.employee_id === preview.eid ? preview.col : colOf(s))) : colsNow;
+  const strip = computeWeekStrip(colsPreview, minHeadcount, thinShare);
+  const stripNow = preview ? computeWeekStrip(colsNow, minHeadcount, thinShare) : strip;
+  const previewName = preview ? staff.find((s) => s.employee_id === preview.eid) : undefined;
+  const projected = (dow: string) => { const sel = staff.find((x) => x.employee_id === selected); if (!sel || colOf(sel) === dow) return null; return computeWeekStrip(staff.map((s) => (s.employee_id === sel.employee_id ? dow : colOf(s))), minHeadcount, thinShare).days[dow]; };
   const chip = (s: BoardStaff) => {
     const locked = !!s.weekly_off && !canChange;
-    return <Chip key={s.employee_id} s={s} col={colOf(s)} locked={locked} staged={!!staged[s.employee_id]} selected={selected === s.employee_id} canDrag={!busy && (s.weekly_off ? canChange : canSet)} onTap={() => pick(s)} onDrop={(dow) => onAssign(s, dow)} measure={measure} />;
+    return <Chip key={s.employee_id} s={s} col={colOf(s)} locked={locked} staged={!!staged[s.employee_id]} selected={selected === s.employee_id} canDrag={!busy && (s.weekly_off ? canChange : canSet)} onTap={() => pick(s)} onDrop={(dow) => onAssign(s, dow)} onHover={(c) => setPreview(c && c !== colOf(s) ? { eid: s.employee_id, col: c } : null)} measure={measure} />;
   };
   return (
     <View testID="dr-board">
@@ -68,14 +82,14 @@ export function WeeklyOffBoard({ staff, days, canSet, canChange, staged, instant
       <View style={styles.cols}>
         {days.map((d) => (
           <TouchableOpacity key={d} activeOpacity={0.9} style={{ flex: 1 }} onPress={() => selected && dropSelected(d)} testID={`dr-board-col-${d}`}>
-            <View ref={(v) => { colRefs.current[d] = v; }} style={[styles.col, selected && styles.colTarget, strip.days[d]?.thin && styles.colThin]}>
-              <Text style={[styles.colTitle, strip.days[d]?.thin && { color: '#B45309' }]}>{cap(d)} · {staff.filter((s) => colOf(s) === d).length}</Text>
+            <View ref={(v) => { colRefs.current[d] = v; }} style={[styles.col, selected && styles.colTarget, strip.days[d]?.thin && styles.colThin, preview?.col === d && styles.colHover]} testID={preview?.col === d ? `dr-board-col-${d}-hover` : undefined}>
+              <Text style={[styles.colTitle, strip.days[d]?.thin && { color: '#B45309' }]}>{cap(d)} · {staff.filter((s) => colOf(s) === d).length}{(() => { const pj = selected ? projected(d) : null; return pj ? <Text style={{ color: pj.thin ? '#B45309' : '#64748B', fontWeight: '700' }} testID={`dr-board-col-${d}-projected`}> → {pj.on} on floor{pj.thin ? ' · thin' : ''}</Text> : null; })()}</Text>
               {staff.filter((s) => colOf(s) === d).map(chip)}
             </View>
           </TouchableOpacity>
         ))}
       </View>
-      <WeekStrip strip={strip} total={staff.length} />
+      <WeekStrip strip={strip} total={staff.length} preview={preview && previewName ? { name: shortName(previewName.name), col: preview.col, before: stripNow } : null} />
     </View>
   );
 }
@@ -99,11 +113,13 @@ export function computeWeekStrip(cols: string[], minHeadcount = 0, thinShare = 0
   return { days, max, thin, total };
 }
 
-function WeekStrip({ strip, total }: { strip: ReturnType<typeof computeWeekStrip>; total: number }) {
+function WeekStrip({ strip, total, preview }: { strip: ReturnType<typeof computeWeekStrip>; total: number; preview?: { name: string; col: string; before: ReturnType<typeof computeWeekStrip> } | null }) {
   if (!total) return null;
   const first = strip.thin[0];
+  const newlyThin = preview ? strip.thin.filter((d) => !preview.before.thin.includes(d)) : [];
   return (
-    <View style={styles.strip} testID="dr-board-strip">
+    <View style={[styles.strip, preview && styles.stripPreview]} testID="dr-board-strip">
+      {preview && <Text style={[styles.stripPreviewLbl, newlyThin.length ? { color: '#B45309' } : null]} testID="dr-board-strip-preview">If {preview.name} goes to {preview.col === 'pool' ? 'Not set' : cap(preview.col)}{newlyThin.length ? ` → ${newlyThin.map(cap).join(', ')} turns thin` : strip.thin.length ? '' : ' → still no thin day'}</Text>}
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 4, height: 44 }}>
         {WEEK.map((d) => {
           const x = strip.days[d]; const h = strip.max ? Math.max(4, Math.round((x.on / strip.max) * 36)) : 4;
@@ -133,6 +149,9 @@ const styles = StyleSheet.create({
   col: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', padding: 6, minHeight: 220, gap: 6 },
   colTarget: { borderColor: Colors.primary, borderStyle: 'dashed', borderWidth: 1.5 },
   colThin: { backgroundColor: '#FFFBEB', borderColor: '#F59E0B' },
+  colHover: { borderColor: Colors.primary, borderWidth: 2, backgroundColor: '#F5F3FF' },
+  stripPreview: { borderColor: Colors.primary, borderStyle: 'dashed' },
+  stripPreviewLbl: { fontSize: 11, fontWeight: '800', color: Colors.primary, marginBottom: 6 },
   strip: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', padding: 10, marginTop: 10 },
   stripNum: { fontSize: 10, fontWeight: '800', color: '#475569', marginBottom: 2 },
   stripBar: { width: '70%', borderRadius: 3 },
