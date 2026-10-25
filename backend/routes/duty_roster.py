@@ -563,8 +563,10 @@ async def my_owed(employee_id: str = Query(...)):
     if not me:
         return {"branch": b, "weekly_off": None, "open": 0, "given": 0, "closed": 0, "overdue": 0, "items": []}
     led = (await _comp_ledger(b, [me])).get(employee_id) or {"items": [], "open": 0, "given": 0, "closed": 0, "overdue": 0}
-    items = sorted(led["items"], key=lambda x: (0 if x["status"] == "open" else 1, x["owed_date"]), reverse=False)
-    return {"branch": b, "weekly_off": me.get("weekly_off"), "open": led["open"], "given": led["given"], "closed": led["closed"], "overdue": led.get("overdue", 0), "items": items[-12:] if len(items) > 12 else items}
+    items = sorted(led["items"], key=lambda x: x["owed_date"])
+    open_items = [x for x in items if x["status"] == "open"]
+    rest = [x for x in items if x["status"] != "open"][-10:]  # every open one + the latest settled / closed
+    return {"branch": b, "weekly_off": me.get("weekly_off"), "open": led["open"], "given": led["given"], "closed": led["closed"], "overdue": led.get("overdue", 0), "items": sorted(open_items + rest, key=lambda x: x["owed_date"])}
 
 
 async def owed_off_nudge(force: bool = False, dry_run: bool = False, today: Optional[date] = None) -> dict:
@@ -574,6 +576,9 @@ async def owed_off_nudge(force: bool = False, dry_run: bool = False, today: Opti
     key = f"owed_nudge:{today.isoformat()}"
     if not force and await db[REMINDER_LOG].find_one({"key": key}):
         return {"skipped": "already sent", "date": today.isoformat()}
+    log_key = key if not force else f"owed_nudge_manual:{_now()[:16]}"
+    if not dry_run:  # claim the slot first so a crash mid-way never re-sends to stores already notified
+        await db[REMINDER_LOG].update_one({"key": log_key}, {"$set": {"key": log_key, "date": today.isoformat(), "at": _now(), "forced": force, "started": True}}, upsert=True)
     s = await get_settings()
     branches = sorted({normalize_branch(x) for x in await db.users.distinct("branch_id", {"is_active": {"$ne": False}}) if x})
     sent: Dict[str, List[str]] = {}
@@ -609,9 +614,9 @@ async def owed_off_nudge(force: bool = False, dry_run: bool = False, today: Opti
                 sent[b].append(ap)
             stores[b]["director_text"] = esc_text
     if not dry_run:
-        log_key = key if not force else f"owed_nudge_manual:{_now()[:16]}"
-        await db[REMINDER_LOG].update_one({"key": log_key}, {"$set": {"key": log_key, "date": today.isoformat(), "at": _now(), "forced": force, "sent": sent, "stores": {b: {k: v for k, v in x.items() if k != "text"} for b, x in stores.items()}}}, upsert=True)
-    return {"date": today.isoformat(), "stores": stores, "sent": sent, "dry_run": dry_run}
+        await db[REMINDER_LOG].update_one({"key": log_key}, {"$set": {"sent": sent, "done": _now(), "stores": {b: {k: v for k, v in x.items() if k not in ("text", "director_text")} for b, x in stores.items()}}})
+    nxt = today + timedelta(days=(7 - today.weekday()) % 7 or 7)
+    return {"date": today.isoformat(), "next_monday": nxt.isoformat(), "stores": stores, "sent": sent, "dry_run": dry_run}
 
 
 class NudgeIn(BaseModel):

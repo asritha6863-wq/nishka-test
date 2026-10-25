@@ -345,7 +345,7 @@ async function _drWoNudge(dry) {
     var d = await _drSend('POST', '/weekly-off/owed-nudge', { dry_run: !!dry });
     var stores = Object.keys(d.stores || {});
     var body = stores.length ? stores.map(function (b) { var x = d.stores[b]; return '<div style="margin-top:6px"><b>' + b + '</b> · ' + x.overdue + ' overdue' + (x.escalate ? ' · ' + x.escalate + ' copied to the Store Director' : '') + ' → ' + ((d.sent || {})[b] || []).join(', ') + '<pre style="white-space:pre-wrap;font:12px/1.45 inherit;background:#F8FAFC;border-radius:8px;padding:8px;margin:4px 0 0">' + x.text.replace(/</g, '&lt;') + (x.director_text ? '\n\n— to the Store Director —\n' + x.director_text.replace(/</g, '&lt;') : '') + '</pre></div>'; }).join('') : '<div style="color:#047857;font-weight:700">Nothing overdue — no nudge would go out.</div>';
-    if (box) box.innerHTML = '<div data-testid="dr-wo-nudge-box" style="background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:12px;margin-top:8px;font-size:12.5px"><div style="font-weight:800;color:#B91C1C">Monday nudge · ' + d.date + (d.dry_run ? ' · preview (nothing sent)' : ' · sent') + '</div>' + body + '</div>';
+    if (box) box.innerHTML = '<div data-testid="dr-wo-nudge-box" style="background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:12px;margin-top:8px;font-size:12.5px"><div style="font-weight:800;color:#B91C1C">Monday nudge · ' + (d.dry_run ? 'preview as of ' + d.date + ' (nothing sent' + (d.next_monday ? ' — next real send Mon ' + d.next_monday : '') + ')' : 'sent ' + d.date) + '</div>' + body + '</div>';
   } catch (e) { if (box) box.innerHTML = '<div style="color:#B42318;font-size:12px">' + e.message + '</div>'; }
 }
 async function _drWoClose(staffId, owedDate, name) {

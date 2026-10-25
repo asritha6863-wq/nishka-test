@@ -4337,3 +4337,9 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - App: report ledger + HR close dialog; `owed.tsx` landing → planner banner + "replacement off" cell; `fairness.tsx` leaderboard (+ entry buttons); board `WeekStrip`.
 - Portal: ledger columns + Close/Reopen, Fairness tab, strip under the board.
 - Verified: testing_agent iteration_547 (backend 70/70, app + portal flows), 3 action items fixed and re-run 39/39; QA data cleaned, real drafts untouched.
+
+## 2026-10-26 — pt.423 — Fairness auto-fix · My Owed Offs · strip hover preview · Monday overdue nudge
+- Backend: `suggest_plan` keeps red-flagged people off evenings (last in line, reserve for others, real-gap fallback) and returns `red_flagged`/`steered`; `_fairness_rows` shared helper; ledger items gain `weeks_since/overdue/escalate`; `GET /my-owed`; `owed_off_nudge` (Mon 11:00 UAE, makers; approvers copied ≥4 weeks; idempotent log key) + `POST /weekly-off/owed-nudge` (HR, dry_run).
+- App: `OwedOffsCard` on My Duty; board hover preview + projected hints; report overdue badge; suggest alert names steered people.
+- Portal: strip preview on HTML5 dragover, overdue pill, "Preview Monday nudge", steered note after Suggest.
+- Verified: testing_agent iteration_548 (all green), 4 action items fixed and re-run 13/13.
