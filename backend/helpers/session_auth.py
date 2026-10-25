@@ -97,6 +97,7 @@ _PUBLIC_PREFIXES = (
     "/api/auth/not-me/",  # pt.408 — "This wasn't me" page from the sign-in e-mail (token in URL, single-use)
     "/api/procurement/po-ack/",  # pt.345 — supplier PO acknowledgement page (token in URL)
     "/api/travel/confirm/",  # pt.376 — requester one-tap confirm page for a single-quote recommendation (hashed token in URL, single-use)
+    "/api/procurement/decide/",  # pt.425 — approver one-tap decide page from the approval alert (hashed token in URL, single-use)
     "/api/sales-report/file/",
     "/api/sales-dashboard/v2/stock-velocity-radar/views/by-token/",
 )

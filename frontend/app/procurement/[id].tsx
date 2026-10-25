@@ -1,14 +1,17 @@
 /** pt.424 — Request detail inside the app: status, lines, budget, approval chain & history, attachments, PO / invoice summary, and
  *  Approve / Return / Reject (+ hand back to IT) for the person whose step it is. Replaces the "open in the portal" link. */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Platform, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, router } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
 import { DhText } from '../../components/Dirham';
+import { CommentsCard } from '../../components/procurement/CommentsCard';
 import { Chain, ACTION_META, Action, InboxRow, ActionModal, useRequisitionAction, money, ddmmyyyy, DONE_STATES, Step, forName } from '../../components/procurement/shared';
 
 type Line = { line_id: string; description: string; qty: number; unit?: string; est_unit_price?: number; est_total?: number; item_id?: string | null };
@@ -26,7 +29,8 @@ const ACTION_WORD: Record<string, string> = { approved: 'approved', rejected: 'r
 const dt = (iso?: string) => { if (!iso) return ''; const d = new Date(iso); const p = (n: number) => (n < 10 ? '0' : '') + n; return isNaN(d.getTime()) ? '' : `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
 export default function RequisitionDetail() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, act: actParam } = useLocalSearchParams<{ id: string; act?: string }>();
+  const { user, isLoading } = useAuthStore();
   const [pr, setPr] = useState<PR | null>(null);
   const [err, setErr] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -34,8 +38,19 @@ export default function RequisitionDetail() {
     try { setPr((await api.get(`/procurement/requisitions/${id}`, { timeout: 25000 })).data); setErr(''); }
     catch (e: any) { setErr(e?.response?.status === 403 ? 'This request is not in your scope.' : e?.response?.data?.detail || 'Could not load the request'); }
   }, [id]);
-  useEffect(() => { load(); }, [load]);
+  // pt.425 — alert links land here: signed out → login first, then straight back to this request
+  useEffect(() => {
+    if (isLoading) return;
+    if (!user?.employee_id) { AsyncStorage.setItem('post_login_route', `/procurement/${id}${actParam ? `?act=${actParam}` : ''}`).finally(() => router.replace('/login' as any)); return; }
+    load();
+  }, [isLoading, user?.employee_id, load, id, actParam]);
   const act = useRequisitionAction(load);
+  const autoOpened = useRef(false);
+  useEffect(() => {  // ?act=approve|return|reject pre-opens the dialog when it is this person's step
+    if (autoOpened.current || !pr || !pr.can_act || !actParam || !(actParam in ACTION_META)) return;
+    autoOpened.current = true;
+    act.startAction(asRow(pr), actParam as Action);
+  }, [pr, actParam]);  // eslint-disable-line react-hooks/exhaustive-deps
   const [submitting, setSubmitting] = useState(false);
   const [submitErr, setSubmitErr] = useState('');
   const submitDraft = useCallback(async () => {
@@ -123,6 +138,7 @@ export default function RequisitionDetail() {
               </View>
             ))}
           </View>
+          <CommentsCard prId={pr.pr_id} />
         </ScrollView>
       )}
       {!!pr && pr.status === 'draft' && !!pr.is_owner && (

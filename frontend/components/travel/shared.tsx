@@ -40,10 +40,6 @@ export const openFile = (fileId: string) => {
   const u = authedUrl(`${apiBase()}/travel/files/${fileId}`);
   if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(u, '_blank', 'noopener'); else Linking.openURL(u).catch(() => {});
 };
-export const openPortal = (route: string) => {
-  const url = `${String(api.defaults.baseURL || '').replace(/\/api\/?$/, '')}/api/portal?page=travel&route=${encodeURIComponent(route)}`;
-  if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank', 'noopener'); else Linking.openURL(url).catch(() => {});
-};
 export const ddmmyyyy = (iso?: string | null) => {
   if (!iso) return '—';
   const d = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);

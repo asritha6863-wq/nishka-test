@@ -1,5 +1,6 @@
 /** pt.372 — "Desk tools" card on the trip page (desk / Ops Head / Accounts / admins):
- *  quick search links · pre-booking checklist with "Ready to book" · passenger details to clipboard · quote request to vendors · fare memory */
+ *  quick search links · pre-booking checklist with "Ready to book" · passenger details to clipboard · quote request to vendors · fare memory
+ *  pt.425 — "Book with an agency": one agency, full booking request in the text (no documents attached). */
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, TextInput, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -66,19 +67,66 @@ function Passengers({ d, canEdit }: { d: any; canEdit: boolean }) {
       </View>
       {rfq && pax && <View style={{ gap: 8 }} testID="rfq-form">
         {vendors.length ? <>
-          <Text style={st.label}>Vendors (Travel settings → Vendors)</Text>
+          <Text style={st.label}>Vendors (Travel → Agencies)</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {vendors.map((v: any) => { const ok = v.email || v.phone; const on = pick.includes(v.name); return (
               <TouchableOpacity key={v.name} disabled={!ok} onPress={() => setPick((p) => (on ? p.filter((x) => x !== v.name) : [...p, v.name]))} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: on ? TRAVEL_BLUE : Colors.border, backgroundColor: on ? '#DBEAFE' : '#fff', opacity: ok ? 1 : 0.5 }} testID={`rfq-vendor-${v.name}`}>
                 <Text style={{ fontSize: 12, fontWeight: '700', color: on ? TRAVEL_BLUE : Colors.textPrimary }}>{v.name}{v.email ? ' ✉' : ''}{v.phone ? ' ☎' : ''}{!ok ? ' · no contact' : ''}</Text>
               </TouchableOpacity>); })}
           </View>
-        </> : <Text style={{ fontSize: 12, color: '#B45309' }}>No vendors with an e-mail / WhatsApp number in Travel settings yet.</Text>}
+        </> : <Text style={{ fontSize: 12, color: '#B45309' }}>No agencies with an e-mail / WhatsApp number yet — add them under Travel → Agencies.</Text>}
         <TextInput style={[st.input, { minHeight: 140, textAlignVertical: 'top', fontSize: 12 }]} value={text} onChangeText={setText} multiline testID="rfq-text" />
         {result && result.map((r) => <Text key={r.vendor} style={{ fontSize: 12, color: Colors.textPrimary }} testID="rfq-result"><Text style={{ fontWeight: '700' }}>{r.vendor}</Text>{r.email ? ` · e-mail ${r.email_status}` : ''}{r.phone ? ` · WhatsApp ${r.whatsapp_status}` : ''}</Text>)}
         <TouchableOpacity style={st.btn} onPress={send} disabled={busy || !pick.length} testID="rfq-send"><Ionicons name="paper-plane-outline" size={16} color="#fff" /><Text style={st.btnTxt}>{busy ? 'Sending…' : `Send RFQ to ${pick.length} vendor(s)`}</Text></TouchableOpacity>
       </View>}
       {pax?.rfq_sent?.length > 0 && <Text style={st.hint} testID="rfq-history">RFQ sent {pax.rfq_sent.map((r: any) => `${dateTime(r.at)} to ${r.vendors.join(', ')}`).join(' · ')}</Text>}
+    </View>
+  );
+}
+
+function BookWithAgency({ d }: { d: any }) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<any>(null);
+  const [vendor, setVendor] = useState('');
+  const [extra, setExtra] = useState('');
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<any | null>(null);
+  const load = async () => { const r = (await api.get(`/travel/requests/${d.trip_id}/booking-order`)).data; setData(r); setText(r.text); const first = r.vendors.find((v: any) => v.email || v.phone); if (first && !vendor) setVendor(first.name); return r; };
+  const toggle = async () => { if (open) { setOpen(false); return; } try { await load(); setResult(null); setOpen(true); } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not prepare the booking request'); } };
+  const send = async () => {
+    const who = vendor || extra.trim();
+    if (!who) { notify('Pick an agency', 'Choose one agency or type its e-mail'); return; }
+    if (!(await confirmAsk(`Send the booking request for ${d.number} to ${who}?\n\nPassenger details go in the text — no passport copies are attached.`))) return;
+    setBusy(true);
+    try { const r = (await api.post(`/travel/requests/${d.trip_id}/booking-order`, { vendor, extra_email: vendor ? '' : extra.trim(), text })).data; setResult(r.sent); notify('Booking request sent', `${r.sent.vendor} — ${r.sent.email_status ? `e-mail ${r.sent.email_status}` : ''}${r.sent.whatsapp_status ? ` · WhatsApp ${r.sent.whatsapp_status}` : ''}`); await load(); }
+    catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not send the booking request'); } finally { setBusy(false); }
+  };
+  const vendors = data?.vendors || [];
+  return (
+    <View style={{ borderWidth: 1, borderColor: Colors.border, borderRadius: 12, padding: 10, gap: 8 }} testID="desk-booking-order">
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Ionicons name="airplane-outline" size={18} color={Colors.textSecondary} />
+        <Text style={{ fontWeight: '800', fontSize: 13.5, color: Colors.textPrimary, flex: 1 }}>Book with an agency</Text>
+        <TouchableOpacity style={[st.btnGhost, { paddingVertical: 7, paddingHorizontal: 10 }]} onPress={toggle} testID="booking-order-open"><Text style={st.btnGhostTxt}>{open ? 'Hide' : 'Prepare'}</Text></TouchableOpacity>
+      </View>
+      <Text style={st.hint}>One agency gets the full booking request by e-mail / WhatsApp — route, dates, chosen flight & hotel, passenger details as per passport. Documents are never attached.</Text>
+      {open && data && <View style={{ gap: 8 }} testID="booking-order-form">
+        {!data.has_selection && <View style={st.warn}><Text style={st.warnTxt}>No option has been selected yet — the agency will be asked to book as per the requirements, not a specific quote.</Text></View>}
+        {data.missing?.length > 0 && <View style={st.warn}><Text style={st.warnTxt}>Passport details missing: {data.missing.map((m: any) => `${m.name} (${m.missing.join(', ')})`).join(' · ')}</Text></View>}
+        <Text style={st.label}>Agency (one)</Text>
+        {vendors.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          {vendors.map((v: any) => { const ok = v.email || v.phone; const on = vendor === v.name; return (
+            <TouchableOpacity key={v.name} disabled={!ok} onPress={() => { setVendor(on ? '' : v.name); if (!on) setExtra(''); }} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: on ? TRAVEL_BLUE : Colors.border, backgroundColor: on ? '#DBEAFE' : '#fff', opacity: ok ? 1 : 0.5 }} testID={`booking-order-vendor-${v.name}`}>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: on ? TRAVEL_BLUE : Colors.textPrimary }}>{on ? '● ' : ''}{v.name}{v.email ? ' ✉' : ''}{v.phone ? ' ☎' : ''}{!ok ? ' · no contact' : ''}</Text>
+            </TouchableOpacity>); })}
+        </View> : <Text style={{ fontSize: 12, color: '#B45309' }}>No agencies yet — add them under Travel → Agencies, or type an e-mail below.</Text>}
+        <TextInput style={st.input} value={extra} onChangeText={(t) => { setExtra(t); if (t) setVendor(''); }} placeholder="…or the agency's e-mail" placeholderTextColor={Colors.textDisabled} autoCapitalize="none" keyboardType="email-address" testID="booking-order-email" />
+        <TextInput style={[st.input, { minHeight: 180, textAlignVertical: 'top', fontSize: 12 }]} value={text} onChangeText={setText} multiline testID="booking-order-text" />
+        {result && <Text style={{ fontSize: 12, color: Colors.textPrimary }} testID="booking-order-result"><Text style={{ fontWeight: '700' }}>{result.vendor}</Text>{result.email ? ` · e-mail ${result.email_status}` : ''}{result.phone ? ` · WhatsApp ${result.whatsapp_status}` : ''}</Text>}
+        <TouchableOpacity style={[st.btn, (busy || (!vendor && !extra.trim())) && { opacity: 0.5 }]} onPress={send} disabled={busy || (!vendor && !extra.trim())} testID="booking-order-send"><Ionicons name="paper-plane-outline" size={16} color="#fff" /><Text style={st.btnTxt}>{busy ? 'Sending…' : `Send booking request${vendor ? ` to ${vendor}` : ''}`}</Text></TouchableOpacity>
+      </View>}
+      {data?.sent?.length > 0 && <Text style={st.hint} testID="booking-order-history">Sent {data.sent.map((r: any) => `${dateTime(r.at)} to ${r.vendor} (${r.by?.name?.split(' ')[0] || ''})`).join(' · ')}</Text>}
     </View>
   );
 }
@@ -104,6 +152,7 @@ export function DeskTools({ d, reload }: { d: any; reload: () => void }) {
       {ctx.quote_inbox?.new > 0 && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#ECFDF5', borderRadius: 10, padding: 8 }} testID="desk-quote-inbox"><Ionicons name="mail-unread-outline" size={16} color="#047857" /><Text style={{ fontSize: 12.5, color: Colors.textPrimary, flex: 1 }}><Text style={{ fontWeight: '800' }}>{ctx.quote_inbox.new} quote{ctx.quote_inbox.new > 1 ? 's' : ''} received by e-mail</Text> — open Enter options → Use these options</Text></View>}
       <Checklist d={d} chk={ctx.checklist} canEdit={!!ctx.can_edit} onChanged={() => { reloadCtx(); reload(); }} />
       {can.reveal_pii && <Passengers d={d} canEdit={!!ctx.can_edit} />}
+      {can.reveal_pii && !!ctx.can_edit && !['draft', 'pending_line_manager', 'pending_operations_head', 'sent_back', 'rejected', 'cancelled', 'paid', 'bill_submitted'].includes(d.status) && <BookWithAgency d={d} />}
       <FareMemory fm={ctx.fare_memory} cur={d.currency} />
     </View>
   );

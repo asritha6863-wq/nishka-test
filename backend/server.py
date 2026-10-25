@@ -252,6 +252,10 @@ from routes import travel_desk_tools  # pt.372 — desk booking helpers: quote r
 app.include_router(travel_desk_tools.router)
 from routes import travel_quick_confirm  # pt.376 — requester one-tap confirm link (public page, hashed single-use token)
 app.include_router(travel_quick_confirm.router)
+from routes import procurement_quick_decide  # pt.425 — approver one-tap decide link from the approval alert
+app.include_router(procurement_quick_decide.router)
+from routes import push_web  # pt.425 — browser / phone push subscriptions + storage health
+app.include_router(push_web.router)
 from routes import region_check  # pt.282 — backend ⇄ MongoDB region diagnostics
 app.include_router(region_check.router)
 

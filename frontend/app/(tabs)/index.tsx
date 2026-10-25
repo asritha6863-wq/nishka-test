@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAuthStore } from '../../store/authStore';
 import { PasswordGoLiveBanner } from '../../components/home/PasswordGoLiveBanner';
+import { PushAlertsCard } from '../../components/PushAlertsCard';
 import { AppUpdateBanner } from '../../components/home/AppUpdateBanner';
 import { useNotificationStore } from '../../store/notificationStore';
 import { useTaskBadgeStore } from '../../store/taskBadgeStore';
@@ -497,6 +498,9 @@ export default function Home() {
 
         {/* pt.322 — password go-live nudge for DOB-default users */}
         <PasswordGoLiveBanner employeeId={user?.employee_id} />
+
+        {/* pt.425 — phone alerts opt-in (hidden once on / blocked / unsupported) */}
+        <PushAlertsCard compact />
 
         {/* Celebrations Banner */}
         {celebrations && celebrations.total_celebrations > 0 && (

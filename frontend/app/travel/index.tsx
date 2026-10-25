@@ -7,7 +7,7 @@ import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
-import { st, StatusPill, Amt, Pill, ddmmyyyy, dateTime, openPortal, routeText, GROUND_MODE, TRAVEL_BLUE } from '../../components/travel/shared';
+import { st, StatusPill, Amt, Pill, ddmmyyyy, dateTime, routeText, GROUND_MODE, TRAVEL_BLUE } from '../../components/travel/shared';
 
 const CLAIM_COLOR: Record<string, string> = { submitted: '#0369A1', approved: '#7C3AED', returned: '#D97706', rejected: '#DC2626', settled: '#16A34A', withdrawn: '#6B7280' };
 const ClaimRow = ({ c, onPress }: { c: any; onPress: () => void }) => (
@@ -111,13 +111,13 @@ export default function TravelHome() {
             {showClaims && closedClaims.map((c: any) => <ClaimRow key={c.claim_id} c={c} onPress={() => router.push(`/travel/${c.trip_id}` as any)} />)}
           </>}
           {(caps.manage || caps.accounts) && (
-            <View style={[st.card, { gap: 6 }]} testID="travel-portal-links">
+            <View style={[st.card, { gap: 6 }]} testID="travel-management-links">
               <Text style={st.section}>{caps.manage ? 'Travel desk · management' : 'Accounts'}</Text>
               {caps.manage && <TouchableOpacity style={st.row} onPress={() => router.push('/travel/desk' as any)} testID="travel-link-desk-queue"><Ionicons name="briefcase-outline" size={18} color={TRAVEL_BLUE} /><Text style={{ flex: 1, marginLeft: 8, fontSize: 13.5, color: Colors.textPrimary }}>Travel desk queue{d?.counts?.desk_queue ? ` · ${d.counts.desk_queue}` : ''}</Text><Ionicons name="chevron-forward" size={16} color={Colors.textSecondary} /></TouchableOpacity>}
               <TouchableOpacity style={st.row} onPress={() => router.push('/travel/calendar' as any)} testID="travel-link-calendar"><Ionicons name="calendar-outline" size={18} color={TRAVEL_BLUE} /><Text style={{ flex: 1, marginLeft: 8, fontSize: 13.5, color: Colors.textPrimary }}>Trip calendar — who is travelling where</Text><Ionicons name="chevron-forward" size={16} color={Colors.textSecondary} /></TouchableOpacity>
               <TouchableOpacity style={st.row} onPress={() => router.push('/travel/reports' as any)} testID="travel-link-reports"><Ionicons name="bar-chart-outline" size={18} color={TRAVEL_BLUE} /><Text style={{ flex: 1, marginLeft: 8, fontSize: 13.5, color: Colors.textPrimary }}>Travel spend reports</Text><Ionicons name="chevron-forward" size={16} color={Colors.textSecondary} /></TouchableOpacity>
-              {caps.manage && <TouchableOpacity style={st.row} onPress={() => openPortal('/travel')} testID="travel-link-desk"><Ionicons name="desktop-outline" size={18} color={TRAVEL_BLUE} /><Text style={{ flex: 1, marginLeft: 8, fontSize: 13.5, color: Colors.textPrimary }}>Open the web portal</Text><Ionicons name="open-outline" size={14} color={Colors.textSecondary} /></TouchableOpacity>}
-              {(caps.accounts || caps.admin) && <TouchableOpacity style={st.row} onPress={() => openPortal('/travel/accounts')} testID="travel-link-accounts"><Ionicons name="receipt-outline" size={18} color={TRAVEL_BLUE} /><Text style={{ flex: 1, marginLeft: 8, fontSize: 13.5, color: Colors.textPrimary }}>Bills & Accounts (web){d?.counts?.accounts_queue ? ` · ${d.counts.accounts_queue} unpaid` : ''}</Text><Ionicons name="open-outline" size={14} color={Colors.textSecondary} /></TouchableOpacity>}
+              {caps.manage && <TouchableOpacity style={st.row} onPress={() => router.push('/travel/agencies' as any)} testID="travel-link-agencies"><Ionicons name="business-outline" size={18} color={TRAVEL_BLUE} /><Text style={{ flex: 1, marginLeft: 8, fontSize: 13.5, color: Colors.textPrimary }}>Agencies · quotes & bookings</Text><Ionicons name="chevron-forward" size={16} color={Colors.textSecondary} /></TouchableOpacity>}
+              {(caps.accounts || caps.admin || caps.manage) && <TouchableOpacity style={st.row} onPress={() => router.push('/travel/accounts' as any)} testID="travel-link-accounts"><Ionicons name="receipt-outline" size={18} color={TRAVEL_BLUE} /><Text style={{ flex: 1, marginLeft: 8, fontSize: 13.5, color: Colors.textPrimary }}>Bills & Accounts{d?.counts?.accounts_queue ? ` · ${d.counts.accounts_queue} unpaid` : ''}</Text><Ionicons name="chevron-forward" size={16} color={Colors.textSecondary} /></TouchableOpacity>}
             </View>
           )}
         </ScrollView>

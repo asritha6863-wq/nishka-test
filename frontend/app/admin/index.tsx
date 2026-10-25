@@ -16,6 +16,7 @@ import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
+import { StorageHealthCard } from '../../components/admin/StorageHealthCard';
 import { Ionicons } from '@expo/vector-icons';
 
 interface DashboardStats {
@@ -328,6 +329,7 @@ export default function AdminDashboard() {
         </View>
 
         {/* Quick Actions */}
+        <StorageHealthCard />
         <Text style={styles.sectionTitle}>Quick Actions</Text>
         <View style={styles.quickActions}>
           <TouchableOpacity 

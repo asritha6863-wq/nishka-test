@@ -30,6 +30,7 @@ async def create_notification(
     if recipient_employee_id:
         notification_dict["recipient_employee_id"] = recipient_employee_id
         await db.notifications.insert_one(notification_dict.copy())
+        _push([recipient_employee_id], title, message, reference_type, reference_id, notification_type)
     elif recipient_role:
         users = await db.users.find({"role": recipient_role, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1}).to_list(1000)
         for user in users:
@@ -37,8 +38,18 @@ async def create_notification(
             notif["notification_id"] = str(uuid.uuid4())
             notif["recipient_employee_id"] = user["employee_id"]
             await db.notifications.insert_one(notif)
+        _push([u["employee_id"] for u in users], title, message, reference_type, reference_id, notification_type)
     
     return notification_dict
+
+
+def _push(ids, title, message, reference_type, reference_id, notification_type):
+    """pt.425 — every in-app notification also goes to the person's phone (browser push / Expo push), fire-and-forget."""
+    try:
+        from helpers.push import kick_push
+        kick_push(ids, title, message, reference_type, reference_id, notification_type or "")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 async def create_bulk_notifications(
@@ -65,4 +76,5 @@ async def create_bulk_notifications(
         }
         await db.notifications.insert_one(notification_dict)
         count += 1
+    _push(list(employee_ids), title, message, reference_type, reference_id, notification_type)
     return count

@@ -926,3 +926,138 @@ async def checklist_ready(trip_id: str, body: ReadyIn, request: Request):
         doc["history"].append(_hist(actor, "desk_ready_cleared", body.note or ""))
     await _save(doc)
     return await _checklist(doc, s)
+
+
+# ───────────────────────── pt.425 — booking order to ONE agency (details in the text, no documents) ─────────────────────────
+def _sel_options(doc: dict) -> tuple:
+    sel = doc.get("selection") or {}
+    opts = doc.get("options") or {}
+    fo = next((o for o in opts.get("flight") or [] if o.get("option_id") == sel.get("flight_option_id")), None)
+    ho = next((o for o in opts.get("hotel") or [] if o.get("option_id") == sel.get("hotel_option_id")), None)
+    return fo, ho
+
+
+def _booking_text(doc: dict, s: dict, rows: list, vendor: str = "") -> str:
+    n = len(rows)
+    cur = doc.get("currency") or "AED"
+    fo, ho = _sel_options(doc)
+    fl, hot = doc.get("flight") or {}, doc.get("hotel") or {}
+    lines = [f"Booking request · {doc.get('number')}" + (f" · to {vendor}" if vendor else ""),
+             f"Please book and issue the tickets / vouchers below and send the e-tickets to the travel desk. Bill to Nishka Jewellery, {doc.get('number')} on the invoice.", "",
+             f"Route: {doc.get('from_city')} ({doc.get('from_airport') or '—'}) → {doc.get('to_city')} ({doc.get('to_airport') or '—'}) · {'one-way' if doc.get('trip_type') == 'one_way' else 'return' if doc.get('trip_type') == 'return' else doc.get('trip_type') or 'return'}",
+             f"Dates: depart {ddmmyyyy(doc.get('depart_date'))}" + (f" · return {ddmmyyyy(doc.get('return_date'))}" if doc.get("return_date") else "") + (f" · {doc.get('time_window')}" if doc.get("time_window") else ""),
+             f"Passengers: {n}"]
+    if doc.get("multi_city"):
+        lines.append("Legs: " + " | ".join(f"{m.get('from_city')} → {m.get('to_city')} {ddmmyyyy(m.get('date'))}" for m in doc["multi_city"]))
+    if fo:
+        lines.append(f"Flight (as quoted): {fo.get('airline')}" + (f" {fo.get('flight_numbers')}" if fo.get("flight_numbers") else "") + f" · {CABINS.get(fo.get('cabin_class'), 'Economy')}"
+                     + (f" · dep {fo.get('depart_at')}" if fo.get("depart_at") else "") + (f" · arr {fo.get('arrive_at')}" if fo.get("arrive_at") else "")
+                     + (f" · return dep {fo.get('return_depart_at')}" if fo.get("return_depart_at") else "") + (f" · {cur} {float(fo.get('fare_per_person') or 0):,.2f}/person" if fo.get("fare_per_person") else "")
+                     + (f" · baggage {fo.get('baggage')}" if fo.get("baggage") else ""))
+    elif fl.get("required", True) and doc.get("travel_mode") != "ground":
+        lines.append(f"Flight: {CABINS.get(fl.get('cabin_class') or _allowed_cabin(_active_lines(doc), s), 'Economy')}" + (f" · preferred {fl['preferred_airline']}" if fl.get("preferred_airline") else ""))
+    if ho:
+        lines.append(f"Hotel (as quoted): {ho.get('name')}" + (f" · {ho.get('room_type')}" if ho.get("room_type") else "") + f" · check-in {ddmmyyyy(hot.get('check_in'))} · check-out {ddmmyyyy(hot.get('check_out'))} · {ho.get('nights') or hot.get('nights') or '—'} night(s) · {ho.get('rooms') or 1} room(s)"
+                     + (f" · {cur} {float(ho.get('rate_per_night') or 0):,.2f}/night" if ho.get("rate_per_night") else ""))
+    elif hot.get("required"):
+        lines.append(f"Hotel: {hot.get('city') or doc.get('to_city')} · check-in {ddmmyyyy(hot.get('check_in'))} · check-out {ddmmyyyy(hot.get('check_out'))} · {hot.get('nights') or '—'} night(s)" + (f" · {hot['room_type']}" if hot.get("room_type") else ""))
+    if (doc.get("other") or {}).get("transfer_needed"):
+        lines.append("Airport transfer needed")
+    sel = doc.get("selection") or {}
+    if sel.get("total"):
+        lines.append(f"Agreed total: {cur} {float(sel['total']):,.2f}")
+    lines += ["", "Passengers (as per passport):", _pax_text(rows), "", "Please confirm the booking by reply with the PNR / e-ticket numbers.", f"— {s.get('desk_contact') or 'Nishka Jewellery travel desk'}"]
+    return "\n".join(lines)
+
+
+class BookingOrderIn(BaseModel):
+    vendor: str = ""
+    text: Optional[str] = None
+    extra_email: Optional[str] = ""
+
+
+@router.get("/requests/{trip_id}/booking-order")
+async def booking_order_preview(trip_id: str, request: Request):
+    actor, s, caps = await _ctx(request)
+    _desk(caps)
+    doc = await _get(trip_id, actor, caps, s)
+    rows = _pax_rows(doc)
+    vendors = [_vendor_contact(v) for v in (s.get("vendors") or []) if v.get("name")]
+    fo, ho = _sel_options(doc)
+    await audit(actor, "passenger_details_viewed", doc, f"booking order preview · {len(rows)} traveler(s)")
+    return {"text": _booking_text(doc, s, rows), "vendors": vendors, "sent": doc.get("booking_orders") or [], "has_selection": bool(fo or ho),
+            "missing": [{"name": r["name"], "missing": r["missing"]} for r in rows if r.get("missing")]}
+
+
+@router.post("/requests/{trip_id}/booking-order")
+async def send_booking_order(trip_id: str, body: BookingOrderIn, request: Request):
+    """Desk picks ONE agency; the e-mail (and WhatsApp when the agency has a number) carries every booking detail in the text.
+    Passport copies are never attached (owner's choice) — the desk sends documents separately if the agency asks."""
+    from routes.email_service import send_email
+    from routes.whatsapp_service import send_whatsapp_text
+    from routes import travel_notify as tn
+    actor, s, caps = await _ctx(request)
+    _desk(caps)
+    doc = await _get(trip_id, actor, caps, s)
+    if doc.get("status") in ("draft", "pending_line_manager", "pending_operations_head", "sent_back", "rejected", "cancelled"):
+        raise HTTPException(status_code=400, detail="The request must be approved and with the travel desk before an agency can be asked to book")
+    vendor = next((v for v in (s.get("vendors") or []) if v.get("name") == (body.vendor or "").strip()), None)
+    extra = (body.extra_email or "").strip()
+    if not vendor and not re.fullmatch(r"[\w.+-]+@[\w-]+\.[\w.-]+", extra):
+        raise HTTPException(status_code=400, detail="Pick one agency (Travel → Agencies) or type the agency's e-mail")
+    vc = _vendor_contact(vendor) if vendor else {"name": extra, "email": extra, "phone": None}
+    email_to = vc.get("email") or (extra if re.fullmatch(r"[\w.+-]+@[\w-]+\.[\w.-]+", extra) else None)
+    if not email_to and not vc.get("phone"):
+        raise HTTPException(status_code=400, detail=f"{vc.get('name')} has no e-mail or WhatsApp number — add it under Travel → Agencies or type an e-mail")
+    text = (body.text or _booking_text(doc, s, _pax_rows(doc), vc.get("name") or "")).strip()[:8000]
+    html = f"<pre style='font-family:Inter,Arial,sans-serif;font-size:13px;white-space:pre-wrap'>{_html.escape(text)}</pre>"
+    row = {"vendor": vc.get("name"), "email": email_to, "phone": vc.get("phone"), "email_status": None, "whatsapp_status": None}
+    if email_to:
+        try:
+            r = await send_email([email_to], f"[Nishka Jewellery] Booking request · {doc.get('number')} · {doc.get('from_city')} → {doc.get('to_city')} · {ddmmyyyy(doc.get('depart_date'))}", html)
+            row["email_status"] = "sent" if r.get("success") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
+        except Exception as e:  # noqa: BLE001
+            row["email_status"] = f"failed: {e}"
+    if vc.get("phone"):
+        try:
+            r = await send_whatsapp_text(vc["phone"], text[:3500], context={"module": "routes.travel_desk_tools", "kind": "booking_order", "employee_id": str(actor["employee_id"]), "trip_id": trip_id})
+            row["whatsapp_status"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
+        except Exception as e:  # noqa: BLE001
+            row["whatsapp_status"] = f"failed: {e}"
+    stamp = {"at": _now(), "by": _who(actor), "vendor": vc.get("name"), "result": row}
+    await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$push": {"booking_orders": stamp, "history": _hist(actor, "booking_order_sent", f"to {vc.get('name')}")}, "$set": {"updated_at": _now(), "booking_agency": vc.get("name")}})
+    await db[tn.NOTIFY_LOG].insert_one({"log_id": str(uuid.uuid4()), "trip_id": doc["trip_id"], "number": doc.get("number"), "kind": "booking_order", "at": _now(), "recipients": [row], "message": text[:500], "subject": "Booking request"})
+    await audit(actor, "booking_order_sent", doc, vc.get("name") or "")
+    return {"sent": row, "text": text}
+
+
+class VendorsIn(BaseModel):
+    vendors: List[dict]
+
+
+@router.get("/vendors")
+async def list_vendors(request: Request):
+    """Agencies / airlines / hotels the desk works with — readable by the desk, Ops Head, Accounts and admins."""
+    actor, s, caps = await _ctx(request)
+    if not (caps["desk"] or caps["admin"] or caps["ops_head"] or caps["accounts"]):
+        raise HTTPException(status_code=403, detail="Only the travel desk, Operations Head, Accounts or admins can see the agency list")
+    return {"vendors": [{**v, **{k: _vendor_contact(v)[k] for k in ("email", "phone")}} for v in (s.get("vendors") or []) if v.get("name")],
+            "can_edit": bool(caps["desk"] or caps["admin"] or caps["ops_head"])}
+
+
+@router.put("/vendors")
+async def save_vendors(body: VendorsIn, request: Request):
+    """pt.425 — the travel desk itself keeps the agency list (admins / Ops Head too)."""
+    from routes.travel import SETTINGS_COLL
+    actor, s, caps = await _ctx(request)
+    if not (caps["desk"] or caps["admin"] or caps["ops_head"]):
+        raise HTTPException(status_code=403, detail="Only the travel desk, Operations Head or admins can change the agency list")
+    vendors = [{"name": str(v.get("name") or "").strip()[:120], "type": str(v.get("type") or "agency")[:20] if str(v.get("type") or "agency") in ("agency", "airline", "hotel") else "agency",
+                "contact": str(v.get("contact") or "").strip()[:160], "country": str(v.get("country") or "")[:10] if str(v.get("country") or "") in ("", "UAE", "India") else ""}
+               for v in body.vendors if str(v.get("name") or "").strip()][:100]
+    names = [v["name"].lower() for v in vendors]
+    if len(names) != len(set(names)):
+        raise HTTPException(status_code=400, detail="Two agencies have the same name")
+    await db[SETTINGS_COLL].update_one({"key": "main"}, {"$set": {"vendors": vendors, "updated_at": _now(), "updated_by": _who(actor)}}, upsert=True)
+    await audit(actor, "vendors_updated", {"trip_id": None, "number": "settings"}, f"{len(vendors)} agencies")
+    return {"vendors": [{**v, **{k: _vendor_contact(v)[k] for k in ("email", "phone")}} for v in vendors], "can_edit": True}

@@ -20,6 +20,7 @@ import { BackButton } from '../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 import { MessageComposer } from '../components/MessageComposer';
 import { CurText } from '../components/travel/shared';  // pt.354 — travel notifications show currency logos, never codes
+import { PushAlertsCard } from '../components/PushAlertsCard';
 
 interface Notification {
   id: string;
@@ -52,6 +53,10 @@ export default function NotificationsScreen() {
       router.push('/(tabs)/profile');  // pt.343 — one tap to Profile → Signature
     } else if (n.reference_type === 'travel_request' && n.reference_id) {
       router.push(`/travel/${n.reference_id}` as any);  // pt.353 — travel approvals / options / tickets open the trip
+    } else if (n.reference_type === 'requisition' && n.reference_id) {
+      router.push(`/procurement/${n.reference_id}` as any);  // pt.425 — procurement alerts open the request in the app
+    } else if (n.reference_type === 'purchase_order') {
+      router.push('/procurement?tab=approvals' as any);
     } else if (n.reference_type === 'gp_flags') {
       router.push(`/director/profit-warnings?ref=${encodeURIComponent(n.reference_id || '')}` as any);  // pt.359 — capped-bill alerts open the review list
     }
@@ -235,6 +240,7 @@ export default function NotificationsScreen() {
           renderItem={renderNotification}
           keyExtractor={(item) => item.notification_id}
           contentContainerStyle={styles.listContainer}
+          ListHeaderComponent={<View style={{ marginBottom: 12 }}><PushAlertsCard /></View>}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}

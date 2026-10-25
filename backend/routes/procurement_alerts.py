@@ -82,12 +82,13 @@ def _base_url() -> str:
     return (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
 
 
-def pr_link(pr_id: str) -> str:
-    return f"{_base_url()}/api/portal?page=procurement&route=/requisitions/{pr_id}"
+def pr_link(pr_id: str, act: str = "") -> str:
+    """pt.425 — alerts open the request inside the app (no portal); `act` pre-opens the Approve / Return / Reject dialog."""
+    return f"{_base_url()}/procurement/{pr_id}" + (f"?act={act}" if act else "")
 
 
 def inbox_link() -> str:
-    return f"{_base_url()}/api/portal?page=procurement&route=/approvals"
+    return f"{_base_url()}/procurement?tab=approvals"
 
 
 def _first(name: str) -> str:
@@ -353,7 +354,7 @@ def _html(title: str, lead: str, rows: list, cta_label: str, cta_url: str, tone:
       <p style="margin:0 0 14px;font-size:14px;color:#374151">{lead}</p>
       <table style="border-collapse:collapse;width:100%;background:#F9FAFB;border-radius:10px">{trs}</table>
       <p style="margin:18px 0 0"><a href="{cta_url}" style="display:inline-block;background:{tone};color:#fff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:999px;font-size:14px">{cta_label}</a></p>
-      <p style="margin:14px 0 0;font-size:11px;color:#9CA3AF">One-tap link — sign in to the Nishka One portal if prompted. Automated notification, please do not reply.</p>
+      <p style="margin:14px 0 0;font-size:11px;color:#9CA3AF">Opens the request in the Nishka One app — sign in if prompted. Automated notification, please do not reply.</p>
     </div></div></body></html>"""
 
 
@@ -392,9 +393,9 @@ def approver_messages(pr: dict, stage: str, actor: Optional[dict], reason: str) 
           + (f" · {pr['category_name']}" if pr.get("category_name") else "")
           + (f" · needed by {_ddmmyyyy(pr['needed_by'])}" if pr.get("needed_by") else "")
           + (f" | ⚠ OVER BUDGET — {pr['budget']['headline']}" if (pr.get("budget") or {}).get("over") else "")
-          + f" | Items: {_lines_brief(pr)} | {via}. Waiting for your {label}. | Review & approve: {pr_link(pr['pr_id'])}")
+          + f" | Items: {_lines_brief(pr)} | {via}. Waiting for your {label}. | Review & approve: {pr_link(pr['pr_id'], 'approve')}")
     subject = f"[Nishka One] Approval needed · {pr.get('number')} · {pr.get('branch')} · {_money(pr.get('est_total'))}"
-    html = _html(f"{pr.get('number')} needs your {label}", f"{via}. Open the requisition to approve, return it for changes, or reject it.", _pr_rows(pr), "Review & approve", pr_link(pr["pr_id"]))
+    html = _html(f"{pr.get('number')} needs your {label}", f"{via}. Open the requisition to approve, return it for changes, or reject it.", _pr_rows(pr), "Review & approve", pr_link(pr["pr_id"], "approve"))
     return wa, subject, html
 
 
@@ -459,13 +460,14 @@ def aging_messages(pr: dict, info: dict, limit: float, n: int = 1, cc_names: Opt
 # ─────────────────────────────── dispatch ───────────────────────────────
 async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject: str, html: str, settings: dict,
                     notif_title: str, notif_type: str, exclude_id: Optional[str] = None, stage: str = "", po: Optional[dict] = None,
-                    ref: Optional[tuple] = None, inapp_only: bool = False, notif_message: str = "") -> list:
+                    ref: Optional[tuple] = None, inapp_only: bool = False, notif_message: str = "", personalize=None, email: bool = True) -> list:
     """ref=(reference_type, reference_id) overrides the in-app link target (holds / digests aren't PR- or PO-bound).
-    inapp_only (pt.336) — quiet hop: in-app note only, no WhatsApp / e-mail. notif_message overrides the in-app body (default = head)."""
+    inapp_only (pt.336) — quiet hop: in-app note only, no WhatsApp / e-mail. notif_message overrides the in-app body (default = head).
+    personalize(person) -> (wa_text, html) (pt.425) — per-recipient text, e.g. the approver's own one-tap decide link. email=False skips e-mail."""
     from routes.whatsapp_service import send_whatsapp_text
     from routes.email_service import send_email
     use_wa = settings.get("notify_whatsapp", True) and not inapp_only
-    use_em = settings.get("notify_email", True) and not inapp_only
+    use_em = settings.get("notify_email", True) and not inapp_only and email
     rows, seen = [], set()
     for p in people:
         eid = p.get("employee_id")
@@ -473,11 +475,17 @@ async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject:
             continue
         seen.add(eid)
         row = {"employee_id": eid, "name": p.get("name"), "whatsapp": None, "email": None}
+        p_wa, p_html = wa_text, html
+        if personalize:
+            try:
+                p_wa, p_html = await personalize(p)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("[proc-notify] personalize failed for %s: %s", eid, e)
         if use_wa:
             if p.get("mobile"):
                 try:
-                    r = await send_whatsapp_text(p["mobile"], wa_text, context={"module": "routes.procurement_alerts", "kind": kind, "employee_id": eid, "pr_id": pr.get("pr_id"),
-                                                                                  "ticket_id": ref[1] if ref and ref[0] == "ticket" else pr.get("ticket_id")})
+                    r = await send_whatsapp_text(p["mobile"], p_wa, context={"module": "routes.procurement_alerts", "kind": kind, "employee_id": eid, "pr_id": pr.get("pr_id"),
+                                                                              "ticket_id": ref[1] if ref and ref[0] == "ticket" else pr.get("ticket_id")})
                 except Exception as e:  # noqa: BLE001
                     r = {"success": False, "error": str(e)}
                 row["whatsapp"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
@@ -486,7 +494,7 @@ async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject:
         if use_em:
             if p.get("email"):
                 try:
-                    r = await send_email([p["email"]], subject, html)
+                    r = await send_email([p["email"]], subject, p_html)
                 except Exception as e:  # noqa: BLE001
                     r = {"success": False, "error": str(e)}
                 row["email"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
@@ -509,9 +517,18 @@ async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject:
 async def notify_stage(pr: dict, stage: str, actor: Optional[dict], settings: dict, reason: str = "submitted") -> list:
     people = await stage_approvers(stage, settings, pr)
     wa, subject, html = approver_messages(pr, stage, actor, reason)
+
+    async def _personal(p: dict) -> tuple:
+        # pt.425 — each approver gets their own 48-hour one-tap decide link (no sign-in) next to the app link
+        from routes.procurement_quick_decide import make_decide_link
+        link = await make_decide_link(pr, stage, str(p.get("employee_id")))
+        if not link:
+            return wa, html
+        return (wa + f" | Decide in one tap (48 h, no sign-in): {link}",
+                html.replace("</div></div></body>", f"<p style='margin:14px 0 0;font-size:13px;color:#4B5563'>In a hurry? <a href='{link}' style='color:#C04365;font-weight:700'>Decide in one tap</a> — valid 48 hours, for you only.</p></div></div></body>", 1))
     return await _dispatch(kind="approval_needed", pr=pr, people=people, wa_text=wa, subject=subject, html=html, settings=settings,
                            notif_title=f"Approval needed · {pr.get('number')}", notif_type="proc_approval_needed",
-                           exclude_id=str((actor or {}).get("employee_id") or "") or None, stage=stage)
+                           exclude_id=str((actor or {}).get("employee_id") or "") or None, stage=stage, personalize=_personal)
 
 
 QUIET_TICKET_EVENTS = ("approved_stage", "po_issued", "goods_received", "bill_cleared")  # pt.336 — in-app only on ticket-born requests

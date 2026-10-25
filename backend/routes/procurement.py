@@ -3071,3 +3071,43 @@ async def erp_guide(request: Request, download: bool = False):
         text = f.read()
     headers = {"Content-Disposition": 'attachment; filename="Nishka-One-JewelStep-Sales-API-Spec.md"'} if download else {}
     return PlainTextResponse(text, media_type="text/markdown; charset=utf-8", headers=headers)
+
+
+# ─────────────────────────────── pt.425 — comments on a request ───────────────────────────────
+class CommentIn(BaseModel):
+    text: str
+
+
+@router.get("/requisitions/{pr_id}/comments")
+async def list_comments(pr_id: str, request: Request):
+    actor, settings, caps = await _ctx(request)
+    await _get_pr(pr_id, actor, caps)
+    rows = await db.proc_comments.find({"pr_id": pr_id}, {"_id": 0}).sort("at", 1).to_list(500)
+    return {"comments": rows, "me": str(actor.get("employee_id") or "")}
+
+
+@router.post("/requisitions/{pr_id}/comments")
+async def add_comment(pr_id: str, body: CommentIn, request: Request):
+    """Anyone who can see the request may ask / answer. The requester, the person it is for, the current-step approvers and
+    earlier commenters hear about it (in-app + WhatsApp, no e-mail) — questions get answered without a Return."""
+    actor, settings, caps = await _ctx(request)
+    pr = await _get_pr(pr_id, actor, caps)
+    text = (body.text or "").strip()[:2000]
+    if len(text) < 2:
+        raise HTTPException(status_code=400, detail="Write a comment first")
+    doc = {"comment_id": str(uuid.uuid4()), "pr_id": pr_id, "number": pr.get("number"), "text": text, "by": _who(actor), "at": _now()}
+    await db.proc_comments.insert_one(dict(doc))
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"updated_at": _now(), "last_comment_at": _now()}, "$inc": {"comment_count": 1}})
+    me = str(actor.get("employee_id") or "")
+    ids = [str((pr.get("requested_by") or {}).get("employee_id") or ""), str((pr.get("for_employee") or {}).get("employee_id") or "")]
+    ids += [str((c.get("by") or {}).get("employee_id") or "") async for c in db.proc_comments.find({"pr_id": pr_id}, {"_id": 0, "by": 1})]
+    people = await alerts._contacts({"employee_id": {"$in": [i for i in dict.fromkeys(ids) if i and i != me]}}) if any(i and i != me for i in ids) else []
+    if pr.get("status") in PR_STAGES:
+        people += await alerts.stage_approvers(pr["status"], settings, pr)
+    first = (actor.get("name") or actor.get("display_name") or "Someone").split()[0].title()
+    head = f"💬 {first} commented on {pr.get('number')}"
+    wa = f"{head} · {pr.get('branch')} | “{text[:300]}” | Reply in the app: {alerts.pr_link(pr_id)}"
+    alerts.kick(alerts._dispatch(kind="comment", pr=pr, people=people, wa_text=wa, subject=f"[Nishka One] Comment on {pr.get('number')}",
+                                 html=alerts._html(head, text[:600], alerts._pr_rows(pr), "Open & reply", alerts.pr_link(pr_id), "#0F6E9E"), settings=settings,
+                                 notif_title=head[:80], notif_type="proc_comment", exclude_id=me, notif_message=text[:300], email=False))
+    return doc

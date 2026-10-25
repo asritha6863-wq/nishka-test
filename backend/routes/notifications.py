@@ -97,6 +97,11 @@ async def create_notification(notification: NotificationCreate):
     }
     await db.notifications.insert_one(doc)
     doc.pop("_id", None)
+    try:  # pt.425 — phone alert too
+        from helpers.push import kick_push
+        kick_push([notification.recipient_id], notification.title, notification.message, notification.reference_type, notification.reference_id, notification.type or "")
+    except Exception:  # noqa: BLE001
+        pass
     return doc
 
 @router.post("/notifications/run-sla-check")
