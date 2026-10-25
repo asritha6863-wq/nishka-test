@@ -17,8 +17,9 @@ type RepRow = { employee_id: string; name: string; weekly_off?: string | null; w
 type Report = { month: string; rosters: number; rows: RepRow[]; totals: { worked_on_weekly_off: number; missed: number; unset: number } };
 
 const cap = (s?: string | null) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '');
-const monthOf = (offset: number) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + offset); return d.toISOString().slice(0, 7); };
-const niceMonth = (m: string) => new Date(m + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monthOf = (offset: number) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const niceMonth = (m: string) => `${MON[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 const dd = (iso: string) => { const d = new Date(iso + 'T00:00:00'); return `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`; };
 
 export default function WeeklyOffScreen() {
@@ -75,9 +76,9 @@ export default function WeeklyOffScreen() {
     if (instant) save(s, dow); else setStaged((st) => ({ ...st, [s.employee_id]: dow }));
   };
   const saveStaged = async () => {
-    const items = Object.entries(staged); setBusy('staged');
-    try { for (const [sid, dow] of items) await api.post('/duty-roster/weekly-off', { employee_id: eid, staff_id: sid, dow }).catch(() => null); }
-    finally { setBusy(''); setStaged({}); await load(); }
+    const items = Object.entries(staged); const failed: string[] = []; setBusy('staged');
+    try { for (const [sid, dow] of items) { try { await api.post('/duty-roster/weekly-off', { employee_id: eid, staff_id: sid, dow }); } catch (e: any) { const d = e?.response?.data?.detail; failed.push(`${data?.staff.find((x) => x.employee_id === sid)?.name || sid}: ${typeof d === 'string' ? d : 'not saved'}`); } } }
+    finally { setBusy(''); setStaged({}); await load(); if (failed.length) showAlert('Some were not saved', failed.join('\n')); }
   };
 
   if (err) return <SafeAreaView style={styles.container}><View style={styles.header}><BackButton testID="dr-wo-back" /><Text style={styles.headerTitle}>Weekly offs</Text><View style={{ width: 26 }} /></View><View style={styles.center} testID="dr-wo-denied"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={styles.emptyTitle}>{err}</Text></View></SafeAreaView>;
@@ -142,7 +143,7 @@ export default function WeeklyOffScreen() {
           <Text style={styles.dialogTitle}>{change?.dow ? 'Change weekly off' : 'Clear weekly off'}</Text>
           <Text style={styles.sub}>{change?.s.name}: {cap(change?.s.weekly_off)} → {change?.dow ? cap(change?.dow) : 'not set'}</Text>
           <TextInput value={reason} onChangeText={setReason} autoFocus placeholder="Why is it changing? (required, kept in history)" style={styles.input} testID="dr-wo-reason-input" multiline />
-          <View style={styles.actions}><TouchableOpacity onPress={() => setChange(null)} style={[styles.btn, styles.btnOutline]}><Text style={[styles.btnText, { color: '#64748B' }]}>Back</Text></TouchableOpacity><TouchableOpacity disabled={!reason.trim() || !!busy} onPress={() => change && save(change.s, change.dow, reason.trim())} style={[styles.btn, { opacity: reason.trim() ? 1 : 0.5 }]} testID="dr-wo-reason-ok"><Text style={styles.btnText}>Change</Text></TouchableOpacity></View>
+          <View style={styles.actions}><TouchableOpacity onPress={() => setChange(null)} style={[styles.btn, styles.btnOutline]}><Text style={[styles.btnText, { color: '#64748B' }]}>Back</Text></TouchableOpacity><TouchableOpacity disabled={!reason.trim() || !!busy} onPress={() => change && save(change.s, change.dow, reason.trim())} style={[styles.btn, { opacity: reason.trim() ? 1 : 0.5 }]} testID="dr-wo-reason-ok"><Text style={styles.btnText}>{change?.dow ? 'Change' : 'Clear'}</Text></TouchableOpacity></View>
         </View></View>
       </Modal>
     </SafeAreaView>

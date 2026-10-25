@@ -22,9 +22,8 @@ function Chip({ s, col, locked, staged, selected, canDrag, onTap, onDrop, measur
       const moved = Math.abs(g.dx) > 6 || Math.abs(g.dy) > 6;
       pan.setValue({ x: 0, y: 0 }); setDrag(false);
       if (!moved) { latest.current.onTap(); return; }
-      if (!latest.current.canDrag) return;
       const hit = Object.entries(rects.current).find(([, r]) => g.moveX >= r.x && g.moveX <= r.x + r.w && g.moveY >= r.y && g.moveY <= r.y + r.h);
-      if (hit && hit[0] !== latest.current.col) latest.current.onDrop(hit[0] === 'pool' ? null : hit[0]);
+      if (hit && hit[0] !== latest.current.col) latest.current.onDrop(hit[0] === 'pool' ? null : hit[0]); // locked / view-only → the parent shows why
     },
     onPanResponderTerminate: () => { pan.setValue({ x: 0, y: 0 }); setDrag(false); },
   })).current;

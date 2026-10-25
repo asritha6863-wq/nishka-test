@@ -4325,3 +4325,9 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - Alert texts now point to the app Approvals inbox (WhatsApp/in-app alerts to directors / managers already existed).
 - Safety: QA test accounts scoped out of real rosters (`_TEST_SCOPE`), weekly-off draft sync touches only the one row in same-scope drafts; portal grid repaints live on cell edits.
 - Verified: iteration_545 + 546 (backend 25/25 + 7/7, app 26/26, portal 28/29 → 12/12 retest); real drafts untouched; DB cleaned.
+
+## 2026-10-26 — pt.421 — Monthly weekly-off digest · Fairness card · Comp-off prompt · Bulk weekly-off board
+- Backend: `weekly_off_digest()` on the 1st 09:00 UAE for last month → HR (all stores) + each store's makers (own store), all-clear when nothing missed; `POST /weekly-off/digest` (HR/owner, `dry_run`, manual sends logged under `wo_digest_manual:*`); `GET /my-fairness` (own month shares).
+- App: `FairnessCard` on My Duty; comp-off prompt in the planner (3 suggested replacement days); `WeeklyOffBoard` drag/tap-to-place with instant save + optional staged Save; HR reason dialog "Change"/"Clear".
+- Portal: Weekly-offs tab board (HTML5 drag, locked chips alert), digest Preview / Send now, comp-off confirm in `_drSet`.
+- Verified: testing_agent regression (6 findings fixed) + `tests/ui_pt421_board_compoff_smoke.py` + dry-run digest curl; QA data cleaned.

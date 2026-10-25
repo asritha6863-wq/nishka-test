@@ -587,8 +587,9 @@ async def weekly_off_digest(month: Optional[str] = None, force: bool = False, dr
             if not dry_run:
                 await _notify(mk, title, sections[b] + "\nDetails: app → Duty Roster → Weekly offs → Report.", "duty_weekly_off_digest")
             sent[mk] = b
-    if not dry_run:
-        await db[REMINDER_LOG].update_one({"key": key}, {"$set": {"key": key, "month": m, "at": _now(), "forced": force, "sent": sent, "text": full}}, upsert=True)
+    if not dry_run:  # manual sends keep their own key so the scheduled 1st-of-month digest is never skipped because of them
+        log_key = key if not force else f"wo_digest_manual:{m}:{_now()[:16]}"
+        await db[REMINDER_LOG].update_one({"key": log_key}, {"$set": {"key": log_key, "month": m, "at": _now(), "forced": force, "sent": sent, "text": full}}, upsert=True)
     return {"month": m, "stores": stores, "sections": sections, "sent": sent, "text": full, "dry_run": dry_run}
 
 

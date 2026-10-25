@@ -6,8 +6,9 @@ import { api } from '../../services/api';
 type Row = { shift_id: string; name: string; count: number; share: number; store_share: number; diff: number };
 type Fair = { month: string; duty_days: number; off: number; leave: number; weekly_off?: string | null; worked_on_weekly_off: number; by_shift: Row[]; has_data: boolean };
 
-const monthOf = (offset: number) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + offset); return d.toISOString().slice(0, 7); };
-const niceMonth = (m: string) => new Date(m + '-01T00:00:00').toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monthOf = (offset: number) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const niceMonth = (m: string) => `${MON[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 const FILL = ['#2563EB', '#16A34A', '#7C3AED', '#DB2777', '#0284C7', '#CA8A04'];
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const short = (n: string) => n.replace(/ SHIFT/i, '').replace(/^MORNING SPLIT$/i, 'Morning split').replace(/^DIRECT FULL DAY$/i, 'Full day').replace(/^AFTERNOON$/i, 'Afternoon');
