@@ -4,10 +4,12 @@ Store Director → HR / owner before they apply. Every applied change is kept pe
 often" view). Daily 8 pm WhatsApp reminder of tomorrow's duty."""
 import asyncio
 import logging
+import os
 import uuid
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone, date
 from typing import Dict, List, Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
@@ -137,6 +139,12 @@ async def _staff(branch: str) -> List[dict]:
         x["weekly_off"] = w.get("dow") if w else None
         x["weekly_off_set_by"] = w.get("set_by_name") if w else None
     return rows
+
+
+async def _scope_q() -> dict:
+    """pt.422 — same rule as the weekly-off draft sync: a QA test account only works with test-created rosters, real users never see QA ones."""
+    test_ids = sorted(x["employee_id"] for x in await db.users.find({"is_test_account": True}, {"_id": 0, "employee_id": 1}).to_list(50))
+    return {"created_by": {"$in": test_ids}} if _TEST_SCOPE.get() else {"created_by": {"$nin": test_ids}}
 
 
 # pt.420 — fixed weekly off per employee: set once by the store manager / Store Director, changed only by HR (with a reason)
@@ -434,7 +442,8 @@ async def list_weekly_off(employee_id: str = Query(...), branch: str = Query(...
         w = wo.get(s["employee_id"]) or {}
         s["weekly_off_set_at"], s["weekly_off_history"] = w.get("updated_at") or w.get("set_at"), (w.get("history") or [])[-5:]
     blocked = set(r["settings"].get("off_blocked_days") or [])
-    return {"branch": b, "staff": staff, "allowed_days": [d for d in DOW if d not in blocked], "can": acc, "unset": sum(1 for s in staff if not s.get("weekly_off"))}
+    return {"branch": b, "staff": staff, "allowed_days": [d for d in DOW if d not in blocked], "can": acc, "unset": sum(1 for s in staff if not s.get("weekly_off")),
+            "min_headcount": int((r["settings"].get("min_headcount") or {}).get(b) or 0), "thin_share": THIN_SHARE}
 
 
 @router.post("/weekly-off")
@@ -488,15 +497,116 @@ async def set_weekly_off(body: WeeklyOffIn):
     return {"weekly_off": {**doc, "history": ((cur or {}).get("history") or []) + [hist]}, "drafts_updated": updated}
 
 
+# ───────────────────────── pt.422 — comp-off ledger (owed vs given) ─────────────────────────
+COMP_OFF = "duty_roster_comp_off"  # HR closes an owed off by hand: {employee_id, branch, owed_date, closed_by, closed_by_name, reason, at}
+
+
+def _is_wo_day(d: str, wo: Optional[str]) -> bool:
+    return bool(wo) and DOW[_d(d).weekday()] == wo
+
+
+async def _comp_ledger(b: str, staff: List[dict], upto: Optional[date] = None) -> Dict[str, dict]:
+    """Per employee: every weekly off worked without another off that week is OWED; an extra OFF in any later published
+    week settles the oldest open one; HR may close one by hand (reason kept). Published rosters only."""
+    ids = [s["employee_id"] for s in staff]
+    q: dict = {"branch": b, "status": "published", **(await _scope_q())}
+    if upto:
+        q["date_from"] = {"$lte": upto.isoformat()}
+    rosters = await db[ROSTERS].find(q, {"_id": 0, "roster_id": 1, "days": 1, "entries": 1, "date_from": 1}).sort("date_from", 1).to_list(200)
+    closes: Dict[tuple, dict] = {}
+    async for c in db[COMP_OFF].find({"employee_id": {"$in": ids}}, {"_id": 0}):
+        closes[(c["employee_id"], c["owed_date"])] = c
+    out: Dict[str, dict] = {}
+    for s in staff:
+        eid, wo = s["employee_id"], s.get("weekly_off")
+        items: List[dict] = []
+        for ros in rosters:
+            ent = (ros.get("entries") or {}).get(eid) or {}
+            if not wo or not any(ent.values()):
+                continue
+            days = ros["days"]
+            worked = [d for d in days if _is_wo_day(d, wo) and ent.get(d) and ent.get(d) not in (OFF, LEAVE)]
+            spare = [d for d in days if not _is_wo_day(d, wo) and ent.get(d) in (OFF, LEAVE)]  # another off / leave that same week
+            for d in worked:
+                if spare:
+                    items.append({"owed_date": d, "status": "given", "given_date": spare.pop(0), "same_week": True, "roster_id": ros["roster_id"]})
+                elif (eid, d) in closes:
+                    c = closes[(eid, d)]
+                    items.append({"owed_date": d, "status": "closed", "roster_id": ros["roster_id"], "closed": {"by": c.get("closed_by"), "name": c.get("closed_by_name"), "reason": c.get("reason"), "at": c.get("at")}})
+                else:
+                    items.append({"owed_date": d, "status": "open", "roster_id": ros["roster_id"]})
+            extra = [d for d in spare if ent.get(d) == OFF]  # only a real extra OFF settles an older debt
+            for it in items:  # oldest first
+                if not extra:
+                    break
+                if it["status"] == "open" and it["owed_date"] < ros["date_from"]:
+                    it.update({"status": "given", "given_date": extra.pop(0), "same_week": False, "given_roster_id": ros["roster_id"]})
+        out[eid] = {"items": items, "open": sum(1 for x in items if x["status"] == "open"), "given": sum(1 for x in items if x["status"] == "given"),
+                    "closed": sum(1 for x in items if x["status"] == "closed"), "open_dates": [x["owed_date"] for x in items if x["status"] == "open"]}
+    return out
+
+
+class CompOffCloseIn(BaseModel):
+    employee_id: str
+    staff_id: str
+    owed_date: str
+    reason: Optional[str] = None
+
+
+@router.post("/weekly-off/comp-off/close")
+async def comp_off_close(body: CompOffCloseIn):
+    """HR / owner: close an owed replacement off by hand (paid out, waived…) — reason required."""
+    r = await role_of(body.employee_id)
+    if not r["view_all"]:
+        raise HTTPException(403, "Only HR / owner can close an owed off")
+    if not (body.reason or "").strip():
+        raise HTTPException(400, "A short reason is required")
+    u = await _user(body.staff_id)
+    if not u:
+        raise HTTPException(404, "Unknown employee")
+    b = normalize_branch(u.get("branch_id") or "")
+    staff = [s for s in await _staff(b) if s["employee_id"] == body.staff_id]
+    led = (await _comp_ledger(b, staff)).get(body.staff_id) or {"items": []}
+    if body.owed_date not in [x["owed_date"] for x in led["items"] if x["status"] == "open"]:
+        raise HTTPException(400, f"Nothing open for {u.get('name')} on {body.owed_date}")
+    doc = {"employee_id": body.staff_id, "branch": b, "owed_date": body.owed_date, "closed_by": body.employee_id, "closed_by_name": r["name"], "reason": body.reason.strip(), "at": _now()}
+    await db[COMP_OFF].update_one({"employee_id": body.staff_id, "owed_date": body.owed_date}, {"$set": doc}, upsert=True)
+    return {"closed": doc, "ledger": (await _comp_ledger(b, staff)).get(body.staff_id)}
+
+
+class CompOffReopenIn(BaseModel):
+    employee_id: str
+    staff_id: str
+    owed_date: str
+
+
+@router.post("/weekly-off/comp-off/reopen")
+async def comp_off_reopen(body: CompOffReopenIn):
+    r = await role_of(body.employee_id)
+    if not r["view_all"]:
+        raise HTTPException(403, "Only HR / owner can reopen an owed off")
+    res = await db[COMP_OFF].delete_one({"employee_id": body.staff_id, "owed_date": body.owed_date})
+    if not res.deleted_count:
+        raise HTTPException(404, "No closed entry on that date")
+    u = await _user(body.staff_id)
+    b = normalize_branch((u or {}).get("branch_id") or "")
+    staff = [s for s in await _staff(b) if s["employee_id"] == body.staff_id]
+    return {"reopened": body.owed_date, "ledger": (await _comp_ledger(b, staff)).get(body.staff_id)}
+
+
 async def _wo_report(b: str, m: str) -> dict:
     first = datetime.strptime(m + "-01", "%Y-%m-%d").date()
     last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
     staff = await _staff(b)
-    rosters = await db[ROSTERS].find({"branch": b, "status": "published", "date_from": {"$lte": last.isoformat()}, "date_to": {"$gte": first.isoformat()}}, {"_id": 0, "roster_id": 1, "days": 1, "entries": 1, "date_from": 1}).sort("date_from", 1).to_list(20)
+    rosters = await db[ROSTERS].find({"branch": b, "status": "published", "date_from": {"$lte": last.isoformat()}, "date_to": {"$gte": first.isoformat()}, **(await _scope_q())}, {"_id": 0, "roster_id": 1, "days": 1, "entries": 1, "date_from": 1}).sort("date_from", 1).to_list(20)
+    ledger = await _comp_ledger(b, staff)  # every published week — the balance carries across months
     rows = []
     for s in staff:
         eid, wo = s["employee_id"], s.get("weekly_off")
-        row = {"employee_id": eid, "name": s.get("name"), "designation": s.get("designation"), "weekly_off": wo, "weeks": 0, "worked_on_weekly_off": 0, "comp_off_given": 0, "missed": 0, "no_off_weeks": 0, "dates": []}
+        led = ledger.get(eid) or {"items": [], "open": 0, "given": 0, "closed": 0, "open_dates": []}
+        row = {"employee_id": eid, "name": s.get("name"), "designation": s.get("designation"), "weekly_off": wo, "weeks": 0, "worked_on_weekly_off": 0, "comp_off_given": 0, "missed": 0, "no_off_weeks": 0, "dates": [],
+               "owed_open": led["open"], "owed_open_dates": led["open_dates"], "given_later": sum(1 for x in led["items"] if x["status"] == "given" and not x.get("same_week")),
+               "closed_by_hr": led["closed"], "ledger": [x for x in led["items"] if x["status"] == "open" or x["owed_date"][:7] == m or (x.get("given_date") or "")[:7] == m or ((x.get("closed") or {}).get("at") or "")[:7] == m]}
         for ros in rosters:
             ent = (ros.get("entries") or {}).get(eid) or {}
             days = [d for d in ros["days"] if first.isoformat() <= d <= last.isoformat()]
@@ -516,9 +626,10 @@ async def _wo_report(b: str, m: str) -> dict:
                         else:
                             row["missed"] += 1
         rows.append(row)
-    rows.sort(key=lambda x: (-x["missed"], -x["worked_on_weekly_off"], x["name"] or ""))
+    rows.sort(key=lambda x: (-x["owed_open"], -x["missed"], -x["worked_on_weekly_off"], x["name"] or ""))
     return {"branch": b, "month": m, "rosters": len(rosters), "rows": rows,
-            "totals": {"worked_on_weekly_off": sum(x["worked_on_weekly_off"] for x in rows), "missed": sum(x["missed"] for x in rows), "unset": sum(1 for x in rows if not x["weekly_off"])}}
+            "totals": {"worked_on_weekly_off": sum(x["worked_on_weekly_off"] for x in rows), "missed": sum(x["missed"] for x in rows), "unset": sum(1 for x in rows if not x["weekly_off"]),
+                       "owed_open": sum(x["owed_open"] for x in rows), "given_later": sum(x["given_later"] for x in rows), "closed_by_hr": sum(x["closed_by_hr"] for x in rows)}}
 
 
 @router.get("/weekly-off/report")
@@ -541,13 +652,22 @@ def _prev_month(today: date) -> str:
     return (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
 
 
-def _digest_section(rep: dict) -> str:
+def _app_base() -> str:
+    return (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
+
+
+def _owed_link(staff_id: str, branch: str) -> str:
+    return f"{_app_base()}/duty-roster/owed?staff={staff_id}&branch={quote(branch)}"
+
+
+def _digest_section(rep: dict, links: bool = False) -> str:
     mon = datetime.strptime(rep["month"] + "-01", "%Y-%m-%d").strftime("%b %Y")
     missed = [x for x in rep["rows"] if x["missed"]]
     comp = [x for x in rep["rows"] if x["worked_on_weekly_off"] and not x["missed"]]
+    owed = [x for x in rep["rows"] if x["owed_open"]]
     if not rep["rosters"]:
-        return f"{rep['branch']}: no published roster in {mon}"
-    if not missed and not comp:
+        line = f"{rep['branch']}: no published roster in {mon}"
+    elif not missed and not comp:
         line = f"{rep['branch']}: no missed weekly offs in {mon}"
     else:
         line = f"{rep['branch']}: {len(missed)} missed — " + ", ".join(f"{x['name']} ({x['missed']}: {', '.join(_nice(d) for d in x['dates'][:3])})" for x in missed) if missed else f"{rep['branch']}: none missed"
@@ -555,6 +675,10 @@ def _digest_section(rep: dict) -> str:
             line += f" · {len(comp)} worked their weekly off but got another off that week"
     if rep["totals"]["unset"]:
         line += f" · {rep['totals']['unset']} staff without a fixed weekly off"
+    if owed:  # pt.422 — running balance (carries across months) + one-tap links for the manager
+        line += "\nStill owed a replacement off: " + ", ".join(f"{x['name']} ({x['owed_open']})" for x in owed)
+        if links:
+            line += "\n" + "\n".join(f"Give {x['name'].split(' ')[0]} the off → {_owed_link(x['employee_id'], rep['branch'])}" for x in owed[:6])
     return line
 
 
@@ -568,9 +692,10 @@ async def weekly_off_digest(month: Optional[str] = None, force: bool = False, dr
     first = datetime.strptime(m + "-01", "%Y-%m-%d").date()
     last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
     stores = sorted({normalize_branch(b) for b in await db[ROSTERS].distinct("branch", {"status": "published", "date_from": {"$lte": last.isoformat()}, "date_to": {"$gte": first.isoformat()}})} | set((s.get("store_roles") or {}).keys()))
-    sections = {}
+    sections, manager_sections = {}, {}
     for b in stores:
-        sections[b] = _digest_section(await _wo_report(b, m))
+        rep = await _wo_report(b, m)
+        sections[b], manager_sections[b] = _digest_section(rep), _digest_section(rep, links=True)
     mon = first.strftime("%b %Y")
     title = f"Weekly-off digest · {mon}"
     full = "\n".join(sections[b] for b in stores) or f"No stores with a published roster in {mon}."
@@ -585,12 +710,12 @@ async def weekly_off_digest(month: Optional[str] = None, force: bool = False, dr
             if mk in sent:
                 continue
             if not dry_run:
-                await _notify(mk, title, sections[b] + "\nDetails: app → Duty Roster → Weekly offs → Report.", "duty_weekly_off_digest")
+                await _notify(mk, title, manager_sections[b] + "\nDetails: app → Duty Roster → Weekly offs → Report.", "duty_weekly_off_digest")
             sent[mk] = b
     if not dry_run:  # manual sends keep their own key so the scheduled 1st-of-month digest is never skipped because of them
         log_key = key if not force else f"wo_digest_manual:{m}:{_now()[:16]}"
         await db[REMINDER_LOG].update_one({"key": log_key}, {"$set": {"key": log_key, "month": m, "at": _now(), "forced": force, "sent": sent, "text": full}}, upsert=True)
-    return {"month": m, "stores": stores, "sections": sections, "sent": sent, "text": full, "dry_run": dry_run}
+    return {"month": m, "stores": stores, "sections": sections, "manager_sections": manager_sections, "sent": sent, "text": full, "dry_run": dry_run}
 
 
 class DigestIn(BaseModel):
@@ -659,6 +784,91 @@ async def my_fairness(employee_id: str = Query(...), month: Optional[str] = Quer
         st_share = (store.get(sid, 0) / store_total) if store_total else 0.0
         out.append({"shift_id": sid, "name": sh.get("name"), "slots": sh.get("slots"), "count": mine.get(sid, 0), "share": round(my_share, 3), "store_share": round(st_share, 3), "diff": round(my_share - st_share, 3)})
     return {"month": m, "branch": b, "duty_days": my_total, "off": off, "leave": leave, "weekly_off": wo, "worked_on_weekly_off": wo_worked, "by_shift": out, "has_data": my_total > 0}
+
+
+# ───────────────────────── pt.422 — store fairness leaderboard ─────────────────────────
+FAIR_HIGH = 0.10  # flagged "high" from 10 points above the store's evening average
+
+
+def _mins(t: str) -> int:
+    h, m = (t or "0:0").split(":")[:2]
+    return int(h) * 60 + int(m)
+
+
+def _shift_kind(sh: dict) -> str:
+    slots = sh.get("slots") or []
+    if not slots:
+        return "morning"
+    first, last = min(_mins(s.get("start")) for s in slots), max(_mins(s.get("end")) for s in slots)
+    if first >= 13 * 60:
+        return "evening"
+    if len(slots) == 1 and last - first >= 11 * 60:
+        return "full"
+    return "morning"
+
+
+@router.get("/fairness")
+async def fairness_board(employee_id: str = Query(...), branch: str = Query(...), period: str = Query("4w")):
+    """Store-wide shift mix: who carries the most evenings. period = 4w (last 4 published weeks + current draft) | month | 8w."""
+    r = await role_of(employee_id)
+    b = normalize_branch(branch)
+    if not _can_view(r, b):
+        raise HTTPException(403, "Not your store")
+    if period not in ("4w", "month", "8w"):
+        raise HTTPException(400, "period must be 4w, month or 8w")
+    today = _uae_today()
+    window: Optional[tuple] = None
+    sq = await _scope_q()
+    if period == "month":
+        first = today.replace(day=1)
+        last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        window = (first.isoformat(), last.isoformat())
+        rosters = await db[ROSTERS].find({"branch": b, "status": "published", "date_from": {"$lte": window[1]}, "date_to": {"$gte": window[0]}, **sq}, {"_id": 0, "roster_id": 1, "days": 1, "entries": 1, "status": 1, "date_from": 1}).sort("date_from", 1).to_list(10)
+    else:
+        n = 4 if period == "4w" else 8
+        rosters = await db[ROSTERS].find({"branch": b, "status": "published", **sq}, {"_id": 0, "roster_id": 1, "days": 1, "entries": 1, "status": 1, "date_from": 1}).sort("date_from", -1).to_list(n)
+        rosters.reverse()
+        if period == "4w":
+            draft = await db[ROSTERS].find_one({"branch": b, "status": {"$in": ["draft", "rejected", "pending_director"]}, "date_to": {"$gte": today.isoformat()}, **sq}, {"_id": 0, "roster_id": 1, "days": 1, "entries": 1, "status": 1, "date_from": 1}, sort=[("date_from", 1)])
+            if draft:
+                rosters.append(draft)
+    shifts = await _shifts()
+    kinds = {s["shift_id"]: _shift_kind(s) for s in shifts}
+    staff = await _staff(b)
+    rows = []
+    tot = {"evening": 0, "morning": 0, "full": 0, "duty": 0}
+    for s in staff:
+        c = {"evening": 0, "morning": 0, "full": 0}
+        by: Dict[str, int] = {}
+        off = leave = 0
+        for ros in rosters:
+            ent = (ros.get("entries") or {}).get(s["employee_id"]) or {}
+            for d, code in ent.items():
+                if window and not (window[0] <= d <= window[1]):
+                    continue
+                if code == OFF:
+                    off += 1
+                elif code == LEAVE:
+                    leave += 1
+                elif code in kinds:
+                    c[kinds[code]] += 1
+                    by[code] = by.get(code, 0) + 1
+        duty = sum(c.values())
+        for k in c:
+            tot[k] += c[k]
+        tot["duty"] += duty
+        rows.append({"employee_id": s["employee_id"], "name": s.get("name"), "designation": s.get("designation"), "duty_days": duty, "off": off, "leave": leave, "by_shift": by,
+                     "evening": c["evening"], "morning": c["morning"], "full": c["full"],
+                     "evening_share": round(c["evening"] / duty, 3) if duty else 0.0, "morning_share": round(c["morning"] / duty, 3) if duty else 0.0, "full_share": round(c["full"] / duty, 3) if duty else 0.0})
+    avg = {k: (round(tot[k] / tot["duty"], 3) if tot["duty"] else 0.0) for k in ("evening", "morning", "full")}
+    for x in rows:
+        diff = x["evening_share"] - avg["evening"]
+        x["evening_diff"] = round(diff, 3)
+        x["flag"] = "high" if x["duty_days"] and diff >= FAIR_HIGH - 1e-9 else ("above" if x["duty_days"] and diff > 0.005 else None)
+    rows.sort(key=lambda x: (-x["evening_share"], -x["evening"], x["name"] or ""))
+    return {"branch": b, "period": period, "rosters": [{"roster_id": x["roster_id"], "status": x["status"], "date_from": x["date_from"]} for x in rosters],
+            "includes_draft": any(x["status"] != "published" for x in rosters), "shifts": [{"shift_id": s["shift_id"], "name": s.get("name"), "kind": kinds[s["shift_id"]]} for s in shifts],
+            "avg": avg, "rows": rows, "flagged": sum(1 for x in rows if x["flag"] == "high"), "above": sum(1 for x in rows if x["flag"] == "above"), "high_from": FAIR_HIGH}
 
 
 # ───────────────────────── pt.420 — suggest a plan ─────────────────────────
@@ -837,19 +1047,23 @@ async def create_roster(body: RosterIn):
     b = normalize_branch(body.branch)
     if not _can_plan(r, b):
         raise HTTPException(403, "Only the store manager (roster maker) of this store can plan its duty roster")
-    if not 1 <= body.days <= MAX_DAYS:
+    return await _create_roster(r, b, body.date_from, body.days, body.copy_from, body.entries, body.notes or "")
+
+
+async def _create_roster(r: dict, b: str, date_from: str, n_days: int, copy_from: Optional[str], body_entries: Optional[Dict[str, Dict[str, str]]] = None, notes: str = "") -> dict:
+    if not 1 <= n_days <= MAX_DAYS:
         raise HTTPException(400, f"Pick 1–{MAX_DAYS} days")
     try:
-        start = _d(body.date_from)
+        start = _d(date_from)
     except Exception:
         raise HTTPException(400, "date_from must be YYYY-MM-DD")
-    days = [(start + timedelta(days=i)).isoformat() for i in range(body.days)]
+    days = [(start + timedelta(days=i)).isoformat() for i in range(n_days)]
     clash = await db[ROSTERS].find_one({"branch": b, "status": {"$ne": "rejected"}, "date_from": {"$lte": days[-1]}, "date_to": {"$gte": days[0]}}, {"_id": 0, "roster_id": 1, "date_from": 1, "date_to": 1, "status": 1})
     if clash:
         raise HTTPException(409, f"{b} already has a roster {_nice(clash['date_from'])}–{_nice(clash['date_to'])} ({clash['status']}). Open it instead.")
     entries: Dict[str, Dict[str, str]] = {}
-    if body.copy_from:
-        src = await db[ROSTERS].find_one({"roster_id": body.copy_from, "branch": b}, {"_id": 0, "days": 1, "entries": 1})
+    if copy_from:
+        src = await db[ROSTERS].find_one({"roster_id": copy_from, "branch": b}, {"_id": 0, "days": 1, "entries": 1})
         if src and src.get("days"):
             blocked = set(r["settings"].get("off_blocked_days") or [])
             for eid, row in (src.get("entries") or {}).items():
@@ -858,23 +1072,76 @@ async def create_roster(body: RosterIn):
                     sd = src["days"][i % len(src["days"])]
                     if row.get(sd) and not (row[sd] == OFF and DOW[_d(d).weekday()] in blocked):
                         entries[eid][d] = row[sd]
-    for eid, row in (body.entries or {}).items():
+    for eid, row in (body_entries or {}).items():
         entries[eid] = {d: c for d, c in row.items() if d in days and c}
     staff = await _staff(b)
     staff_ids = {s["employee_id"] for s in staff}
     entries = {eid: row for eid, row in entries.items() if eid in staff_ids}
-    if not body.entries:
+    if not body_entries:
         _apply_weekly_off(entries, {s["employee_id"]: {"dow": s["weekly_off"]} for s in staff if s.get("weekly_off")}, days)
     await _force_leave(entries, list(staff_ids), days)
     v = await validate(b, days, entries, r["settings"])
     if v.get("errors"):
         raise HTTPException(422, {"detail": "Fix the blocked items before saving", "validation": v})
     doc = {"roster_id": f"DR-{b.replace(' ', '')[:6]}-{days[0].replace('-', '')}-{uuid.uuid4().hex[:4].upper()}", "branch": b, "date_from": days[0], "date_to": days[-1], "days": days,
-           "status": "draft", "version": 0, "entries": entries, "notes": body.notes or "", "created_by": body.employee_id, "created_by_name": r["name"],
+           "status": "draft", "version": 0, "entries": entries, "notes": notes, "created_by": r["employee_id"], "created_by_name": r["name"],
            "created_at": _now(), "updated_at": _now(), "change_count": 0}
     await db[ROSTERS].insert_one(dict(doc))
     doc["validation"] = v
     return doc
+
+
+# ───────────────────────── pt.422 — digest link: open the next draft with the owed off pre-filled ─────────────────────────
+class OwedOpenIn(BaseModel):
+    employee_id: str
+    staff_id: str
+    branch: Optional[str] = None
+
+
+@router.post("/owed/open")
+async def owed_open(body: OwedOpenIn):
+    """Manager taps the digest link: find (or create from the last published pattern) the next draft of the store and place a
+    replacement OFF for the staff member on the best-covered day. Returns where to go."""
+    r = await role_of(body.employee_id)
+    u = await _user(body.staff_id)
+    if not u:
+        raise HTTPException(404, "Unknown employee")
+    b = normalize_branch(body.branch or u.get("branch_id") or "")
+    if not _can_plan(r, b):
+        raise HTTPException(403, "Only the store manager of this store can place a replacement off")
+    staff = await _staff(b)
+    me = next((s for s in staff if s["employee_id"] == body.staff_id), None)
+    if not me:
+        raise HTTPException(400, f"{u.get('name')} is not on {b}'s staff list")
+    today = _uae_today().isoformat()
+    led = (await _comp_ledger(b, [me])).get(body.staff_id) or {"open": 0, "open_dates": []}
+    created = False
+    scope_q = await _scope_q()
+    draft = await db[ROSTERS].find_one({"branch": b, "status": {"$in": ["draft", "rejected"]}, "date_to": {"$gte": today}, **scope_q}, {"_id": 0}, sort=[("date_from", 1)])
+    if not draft:
+        latest = await db[ROSTERS].find_one({"branch": b, "status": {"$nin": ["rejected"]}, **scope_q}, {"_id": 0, "date_to": 1, "status": 1, "roster_id": 1}, sort=[("date_to", -1)])
+        last_pub = await db[ROSTERS].find_one({"branch": b, "status": "published", **scope_q}, {"_id": 0, "roster_id": 1}, sort=[("date_from", -1)])
+        base = max(_d(today), _d(latest["date_to"]) + timedelta(days=1)) if latest else _d(today)
+        start = base + timedelta(days=(7 - base.weekday()) % 7)  # next Monday on/after base
+        draft = await _create_roster(r, b, start.isoformat(), 7, (last_pub or {}).get("roster_id"))
+        draft.pop("validation", None)
+        created = True
+    entries = draft.get("entries") or {}
+    row = dict(entries.get(body.staff_id) or {})
+    wo = me.get("weekly_off")
+    blocked = set(r["settings"].get("off_blocked_days") or [])
+    existing = [d for d in draft["days"] if row.get(d) == OFF and not _is_wo_day(d, wo)]
+    if existing:
+        return {"roster_id": draft["roster_id"], "date": existing[0], "created": created, "already": True, "staff_name": me.get("name"), "owed_open": led["open"], "owed_dates": led["open_dates"], "branch": b}
+    cov = coverage(draft["days"], entries, [s["employee_id"] for s in staff], int((r["settings"].get("min_headcount") or {}).get(b) or 0))
+    cands = [d for d in draft["days"] if d >= today and DOW[_d(d).weekday()] not in blocked and not _is_wo_day(d, wo) and row.get(d) not in (OFF, LEAVE)]
+    if not cands:
+        raise HTTPException(400, f"No free day left for {me.get('name')} in the draft {_nice(draft['date_from'])}–{_nice(draft['date_to'])}")
+    best = max(cands, key=lambda d: (cov["days"][d]["on_duty"], -draft["days"].index(d)))
+    row[best] = OFF
+    mark = {"employee_id": body.staff_id, "date": best, "owed_dates": led["open_dates"][:3], "by": body.employee_id, "at": _now()}
+    await db[ROSTERS].update_one({"roster_id": draft["roster_id"]}, {"$set": {f"entries.{body.staff_id}": row, "updated_at": _now()}, "$push": {"comp_offs": mark}})
+    return {"roster_id": draft["roster_id"], "date": best, "created": created, "already": False, "staff_name": me.get("name"), "owed_open": led["open"], "owed_dates": led["open_dates"], "branch": b}
 
 
 @router.put("/rosters/{roster_id}")

@@ -13,7 +13,7 @@ import { CoverageBar, computeCoverage, HourLine } from '../../components/duty/Co
 
 // pt.418 — the planner: one day at a time, tap a staff member to set the duty; save / submit / approve / request changes
 type Staff = { employee_id: string; name: string; designation?: string; weekly_off?: string | null; weekly_off_set_by?: string | null };
-type Roster = { roster_id: string; branch: string; date_from: string; date_to: string; days: string[]; status: string; version?: number; entries: Record<string, Record<string, string>>; staff: Staff[]; shifts: Shift[]; min_headcount?: number;
+type Roster = { roster_id: string; branch: string; date_from: string; date_to: string; days: string[]; status: string; version?: number; entries: Record<string, Record<string, string>>; staff: Staff[]; shifts: Shift[]; min_headcount?: number; comp_offs?: { employee_id: string; date: string; owed_dates?: string[] }[];
   validation: { errors: { msg: string }[]; warnings: { msg: string }[]; leave_days?: Record<string, string[]> }; changes: any[]; can: Record<string, boolean>; rejected_reason?: string; notes?: string };
 type Pending = { employee_id: string; date: string; to_code: string; reason: string; from_code: string };
 
@@ -26,12 +26,13 @@ const dnum = (iso: string) => { const d = new Date(iso + 'T00:00:00'); return `$
 const CH_STATUS: Record<string, [string, string]> = { pending_director: ['#92400E', 'Awaiting Store Director'], pending_hr: ['#6D28D9', 'Awaiting HR / owner'], approved: ['#047857', 'Applied'], rejected: ['#B91C1C', 'Rejected'] };
 
 export default function RosterPlanner() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, focus, date: focusDate, created, already, owed } = useLocalSearchParams<{ id: string; focus?: string; date?: string; created?: string; already?: string; owed?: string }>();
   const user = useAuthStore((s) => s.user);
   const eid = user?.employee_id || '';
   const [r, setR] = useState<Roster | null>(null);
   const [entries, setEntries] = useState<Record<string, Record<string, string>>>({});
-  const [day, setDay] = useState('');
+  const [day, setDay] = useState(focusDate || '');
+  const [owedBanner, setOwedBanner] = useState(!!focus); // pt.422 — arrived from the digest link: the replacement OFF is already placed
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState('');
   const [pick, setPick] = useState<Staff | null>(null);
@@ -58,6 +59,8 @@ export default function RosterPlanner() {
   const blanks = useMemo(() => (r ? r.staff.reduce((n, s) => n + r.days.filter((d) => !(entries[s.employee_id] || {})[d]).length, 0) : 0), [r, entries]);
   const unsetWo = r ? r.staff.filter((s) => !s.weekly_off).length : 0;
   const woWorked = (s: Staff, d: string) => { const c = (entries[s.employee_id] || {})[d]; return !!s.weekly_off && dowKey(d) === s.weekly_off && !!c && c !== 'OFF' && c !== 'LEAVE'; };
+  const compOffCell = (sid: string, d: string) => (entries[sid] || {})[d] === 'OFF' && !!(r?.comp_offs || []).some((c) => c.employee_id === sid && c.date === d);
+  const focusStaff = focus ? r?.staff.find((s) => s.employee_id === focus) : undefined;
 
   const suggest = async () => {
     if (!(await confirmDialog('Suggest a plan?', `Fills the ${blanks} blank dut${blanks === 1 ? 'y' : 'ies'} — thin days first; each person gets the shift they are most under on (this week + the last 4 published weeks). Nothing is saved until you tap Save draft.`, 'Suggest'))) return;
@@ -152,6 +155,13 @@ export default function RosterPlanner() {
         {blockedOff(day) && <Text style={styles.blockedNote} testID="dr-plan-blocked">No weekly off on {dow(day) === 'Fri' ? 'Fridays' : dow(day) === 'Sat' ? 'Saturdays' : 'Sundays'}.</Text>}
         <CoverageBar days={r.days} coverage={coverage} shifts={r.shifts} staffCount={r.staff.length} selected={day} onSelect={setDay} />
         <HourLine day={day} entries={entries} staffIds={r.staff.map((s) => s.employee_id)} shifts={r.shifts} />
+        {owedBanner && !!focusStaff && (
+          <View style={styles.owedBanner} testID="dr-plan-owed-banner">
+            <Ionicons name="gift-outline" size={18} color="#065F46" />
+            <Text style={styles.owedText}>{created === '1' ? 'New draft created from the last published week. ' : ''}{already === '1' ? `${focusStaff.name.split(' ')[0]} already has an extra OFF on ${focusDate ? `${dow(focusDate)} ${dnum(focusDate)}` : 'this week'}.` : `Replacement OFF placed for ${focusStaff.name.split(' ')[0]} on ${focusDate ? `${dow(focusDate)} ${dnum(focusDate)}` : 'the best-covered day'} — move it if needed, then submit.`}{owed && owed !== '0' ? ` Still owed: ${owed}.` : ''}</Text>
+            <TouchableOpacity onPress={() => setOwedBanner(false)} testID="dr-plan-owed-close"><Ionicons name="close" size={18} color="#065F46" /></TouchableOpacity>
+          </View>
+        )}
         {r.can.plan && unsetWo > 0 && (
           <TouchableOpacity style={styles.woBanner} onPress={() => router.push(`/duty-roster/weekly-off?branch=${encodeURIComponent(r.branch)}` as any)} testID="dr-plan-wo-banner">
             <Ionicons name="calendar-clear-outline" size={18} color="#9A3412" />
@@ -165,6 +175,13 @@ export default function RosterPlanner() {
             <Text style={styles.suggestText}>{busy === 'suggest' ? 'Working out a fair plan…' : `Suggest a plan · ${blanks} blank dut${blanks === 1 ? 'y' : 'ies'}`}</Text>
           </TouchableOpacity>
         )}
+        {r.can.plan && (
+          <TouchableOpacity style={styles.fairLink} onPress={() => router.push(`/duty-roster/fairness?branch=${encodeURIComponent(r.branch)}` as any)} testID="dr-plan-fairness">
+            <Ionicons name="podium-outline" size={15} color="#1D4ED8" />
+            <Text style={styles.fairLinkText}>Who is carrying the evenings? Open the fairness board</Text>
+            <Ionicons name="chevron-forward" size={14} color="#1D4ED8" />
+          </TouchableOpacity>
+        )}
         {r.validation.errors.length > 0 && <View style={styles.errBox} testID="dr-plan-errors">{r.validation.errors.map((e, i) => <Text key={i} style={styles.errText}>• {e.msg}</Text>)}</View>}
         {warns.length > 0 && <View style={styles.warnBox} testID="dr-plan-warnings">{warns.slice(0, 6).map((w, i) => <Text key={i} style={styles.warnText}>• {w.msg}</Text>)}{warns.length > 6 && <Text style={styles.warnText}>… {warns.length - 6} more</Text>}</View>}
         {changeMode && <View style={styles.changeBar} testID="dr-plan-changemode"><Text style={styles.changeText}>Change mode — tap a staff member, pick the new duty and give the reason (purchase duty, health, prayer, staffing…). {pending.length} change(s) ready.</Text></View>}
@@ -176,14 +193,16 @@ export default function RosterPlanner() {
           const canTap = editable || (changeMode && r.can.request_change);
           const isSug = suggested.has(`${s.employee_id}|${day}`);
           const over = woWorked(s, day);
+          const isFocus = focus === s.employee_id;
+          const isComp = compOffCell(s.employee_id, day);
           return (
-            <TouchableOpacity key={s.employee_id} disabled={!canTap} onPress={() => setPick(s)} style={[styles.row, pc && { borderColor: '#7C3AED' }, isSug && styles.rowSuggested, over && { borderColor: '#F59E0B' }]} testID={`dr-cell-${s.employee_id}`}>
+            <TouchableOpacity key={s.employee_id} disabled={!canTap} onPress={() => setPick(s)} style={[styles.row, pc && { borderColor: '#7C3AED' }, isSug && styles.rowSuggested, over && { borderColor: '#F59E0B' }, isFocus && styles.rowFocus]} testID={`dr-cell-${s.employee_id}`}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.name}>{s.name}</Text>
                 <Text style={styles.desig}>{s.designation || ''}{s.weekly_off ? ` · WO ${cap(s.weekly_off)}` : ' · no fixed weekly off'}{offCount(s.employee_id) ? ` · ${offCount(s.employee_id)} off` : ''}{changeWaiting(s.employee_id) ? ' · change pending' : ''}</Text>
                 {over && <Text style={styles.overText} testID={`dr-wo-worked-${s.employee_id}`}>On duty on their weekly off — counted in HR's weekly-off report</Text>}
               </View>
-              <View style={[styles.codePill, { backgroundColor: cs.bg }]}><Text style={[styles.codeText, { color: cs.fg }]}>{cs.label}</Text>{!!sh && !pc && <Text style={styles.codeSub}>{slotText(sh)}</Text>}{!!pc && <Text style={[styles.codeSub, { color: '#6D28D9' }]}>was {codeStyle(pc.from_code, r.shifts).label}</Text>}{isSug && <Text style={[styles.codeSub, { color: '#0E7490', fontWeight: '800' }]}>suggested</Text>}{code === 'OFF' && s.weekly_off === dowKey(day) && <Text style={styles.codeSub}>fixed weekly off</Text>}</View>
+              <View style={[styles.codePill, { backgroundColor: cs.bg }]}><Text style={[styles.codeText, { color: cs.fg }]}>{cs.label}</Text>{!!sh && !pc && <Text style={styles.codeSub}>{slotText(sh)}</Text>}{!!pc && <Text style={[styles.codeSub, { color: '#6D28D9' }]}>was {codeStyle(pc.from_code, r.shifts).label}</Text>}{isSug && <Text style={[styles.codeSub, { color: '#0E7490', fontWeight: '800' }]}>suggested</Text>}{code === 'OFF' && s.weekly_off === dowKey(day) && <Text style={styles.codeSub}>fixed weekly off</Text>}{isComp && <Text style={[styles.codeSub, { color: '#065F46', fontWeight: '800' }]} testID={`dr-compoff-cell-${s.employee_id}`}>replacement off</Text>}</View>
               {canTap && <Ionicons name="chevron-forward" size={16} color="#94A3B8" />}
             </TouchableOpacity>
           );
@@ -274,6 +293,11 @@ const styles = StyleSheet.create({
   changeText: { color: '#5B21B6', fontSize: 12.5, lineHeight: 18, fontWeight: '600' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', padding: 12, marginBottom: 8 },
   rowSuggested: { borderStyle: 'dashed', borderColor: '#0E7490', borderWidth: 1.5 },
+  rowFocus: { borderColor: '#059669', borderWidth: 2, backgroundColor: '#ECFDF5' },
+  owedBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#6EE7B7', borderRadius: 12, padding: 10, marginBottom: 10 },
+  owedText: { flex: 1, fontSize: 12, color: '#065F46', lineHeight: 17, fontWeight: '600' },
+  fairLink: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6, paddingHorizontal: 4, marginBottom: 8 },
+  fairLinkText: { flex: 1, fontSize: 12, color: '#1D4ED8', fontWeight: '700' },
   overText: { fontSize: 11, color: '#B45309', fontWeight: '700', marginTop: 3 },
   woBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFF7ED', borderWidth: 1, borderColor: '#FDBA74', borderRadius: 12, padding: 10, marginBottom: 10 },
   woBannerText: { flex: 1, fontSize: 12, color: '#9A3412', lineHeight: 17 },

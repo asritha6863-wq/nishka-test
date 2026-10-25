@@ -35,7 +35,7 @@ function Chip({ s, col, locked, staged, selected, canDrag, onTap, onDrop, measur
   );
 }
 
-export function WeeklyOffBoard({ staff, days, canSet, canChange, staged, instant, onInstant, onAssign, onSaveStaged, busy }: { staff: BoardStaff[]; days: string[]; canSet: boolean; canChange: boolean; staged: Record<string, string>; instant: boolean; onInstant: (v: boolean) => void; onAssign: (s: BoardStaff, dow: string | null) => void; onSaveStaged: () => void; busy: boolean }) {
+export function WeeklyOffBoard({ staff, days, canSet, canChange, staged, instant, onInstant, onAssign, onSaveStaged, busy, minHeadcount = 0, thinShare = 0.6 }: { staff: BoardStaff[]; days: string[]; canSet: boolean; canChange: boolean; staged: Record<string, string>; instant: boolean; onInstant: (v: boolean) => void; onAssign: (s: BoardStaff, dow: string | null) => void; onSaveStaged: () => void; busy: boolean; minHeadcount?: number; thinShare?: number }) {
   const [selected, setSelected] = useState<string | null>(null);
   const selectedAt = useRef(0);
   const colRefs = useRef<Record<string, any>>({});
@@ -47,6 +47,7 @@ export function WeeklyOffBoard({ staff, days, canSet, canChange, staged, instant
   const pick = (s: BoardStaff) => { selectedAt.current = Date.now(); setSelected((cur) => (cur === s.employee_id ? null : s.employee_id)); };
   const dropSelected = (dow: string | null) => { if (Date.now() - selectedAt.current < 150) return; /* the chip tap's click also bubbles to its column */ const s = staff.find((x) => x.employee_id === selected); setSelected(null); if (s && colOf(s) !== (dow || 'pool')) onAssign(s, dow); };
   const stagedCount = Object.keys(staged).length;
+  const strip = computeWeekStrip(staff.map(colOf), minHeadcount, thinShare);
   const chip = (s: BoardStaff) => {
     const locked = !!s.weekly_off && !canChange;
     return <Chip key={s.employee_id} s={s} col={colOf(s)} locked={locked} staged={!!staged[s.employee_id]} selected={selected === s.employee_id} canDrag={!busy && (s.weekly_off ? canChange : canSet)} onTap={() => pick(s)} onDrop={(dow) => onAssign(s, dow)} measure={measure} />;
@@ -67,13 +68,55 @@ export function WeeklyOffBoard({ staff, days, canSet, canChange, staged, instant
       <View style={styles.cols}>
         {days.map((d) => (
           <TouchableOpacity key={d} activeOpacity={0.9} style={{ flex: 1 }} onPress={() => selected && dropSelected(d)} testID={`dr-board-col-${d}`}>
-            <View ref={(v) => { colRefs.current[d] = v; }} style={[styles.col, selected && styles.colTarget]}>
-              <Text style={styles.colTitle}>{cap(d)} · {staff.filter((s) => colOf(s) === d).length}</Text>
+            <View ref={(v) => { colRefs.current[d] = v; }} style={[styles.col, selected && styles.colTarget, strip.days[d]?.thin && styles.colThin]}>
+              <Text style={[styles.colTitle, strip.days[d]?.thin && { color: '#B45309' }]}>{cap(d)} · {staff.filter((s) => colOf(s) === d).length}</Text>
               {staff.filter((s) => colOf(s) === d).map(chip)}
             </View>
           </TouchableOpacity>
         ))}
       </View>
+      <WeekStrip strip={strip} total={staff.length} />
+    </View>
+  );
+}
+
+// pt.422 — tiny 7-day strip: who is left on the floor each weekday once the weekly offs are placed (thin = under the store minimum or under 60 % of the fullest day)
+export const WEEK = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+export function computeWeekStrip(cols: string[], minHeadcount = 0, thinShare = 0.6) {
+  const total = cols.length;
+  const off: Record<string, number> = {};
+  cols.forEach((c) => { if (c !== 'pool') off[c] = (off[c] || 0) + 1; });
+  const avail = Object.fromEntries(WEEK.map((d) => [d, total - (off[d] || 0)]));
+  const max = Math.max(0, ...Object.values(avail));
+  const days: Record<string, { on: number; off: number; thin: boolean; why: string }> = {};
+  WEEK.forEach((d) => {
+    const on = avail[d];
+    const underMin = minHeadcount > 0 && on < minHeadcount;
+    const underShare = max > 0 && on < Math.ceil(max * thinShare) && on < max;
+    days[d] = { on, off: off[d] || 0, thin: total > 0 && (underMin || underShare), why: underMin ? `under the store minimum of ${minHeadcount}` : underShare ? `under ${Math.round(thinShare * 100)}% of the fullest day (${max})` : '' };
+  });
+  const thin = WEEK.filter((d) => days[d].thin);
+  return { days, max, thin, total };
+}
+
+function WeekStrip({ strip, total }: { strip: ReturnType<typeof computeWeekStrip>; total: number }) {
+  if (!total) return null;
+  const first = strip.thin[0];
+  return (
+    <View style={styles.strip} testID="dr-board-strip">
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 4, height: 44 }}>
+        {WEEK.map((d) => {
+          const x = strip.days[d]; const h = strip.max ? Math.max(4, Math.round((x.on / strip.max) * 36)) : 4;
+          return (
+            <View key={d} style={{ flex: 1, alignItems: 'center' }} testID={`dr-board-strip-${d}`}>
+              <Text style={[styles.stripNum, x.thin && { color: '#B45309' }]}>{x.on}</Text>
+              <View style={[styles.stripBar, { height: h, backgroundColor: x.thin ? '#F59E0B' : x.off ? '#64748B' : '#CBD5E1' }]} />
+            </View>
+          );
+        })}
+      </View>
+      <View style={{ flexDirection: 'row', gap: 4, marginTop: 2 }}>{WEEK.map((d) => <Text key={d} style={[styles.stripLbl, strip.days[d].thin && { color: '#B45309', fontWeight: '800' }]}>{cap(d)}</Text>)}</View>
+      <Text style={styles.stripSum} testID="dr-board-strip-summary">{first ? `${cap(first)}${strip.thin.length > 1 ? ` +${strip.thin.length - 1}` : ''} thin: ${strip.days[first].on} of ${total} on the floor — ${strip.days[first].why}` : `On the floor each day: ${strip.max === Math.min(...WEEK.map((d) => strip.days[d].on)) ? strip.max : `${Math.min(...WEEK.map((d) => strip.days[d].on))}–${strip.max}`} of ${total} · no thin day`}</Text>
     </View>
   );
 }
@@ -89,6 +132,12 @@ const styles = StyleSheet.create({
   cols: { flexDirection: 'row', gap: 6 },
   col: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', padding: 6, minHeight: 220, gap: 6 },
   colTarget: { borderColor: Colors.primary, borderStyle: 'dashed', borderWidth: 1.5 },
+  colThin: { backgroundColor: '#FFFBEB', borderColor: '#F59E0B' },
+  strip: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', padding: 10, marginTop: 10 },
+  stripNum: { fontSize: 10, fontWeight: '800', color: '#475569', marginBottom: 2 },
+  stripBar: { width: '70%', borderRadius: 3 },
+  stripLbl: { flex: 1, textAlign: 'center', fontSize: 9.5, color: '#94A3B8', fontWeight: '700' },
+  stripSum: { fontSize: 11, color: '#475569', marginTop: 6, lineHeight: 15 },
   colTitle: { fontSize: 11, fontWeight: '800', color: '#64748B', textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 6 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F1F5F9', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 6, borderWidth: 1, borderColor: '#E2E8F0', maxWidth: '100%' },
   chipLocked: { backgroundColor: '#F8FAFC' },

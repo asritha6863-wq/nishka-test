@@ -12,9 +12,10 @@ import { WeeklyOffBoard } from '../../components/duty/WeeklyOffBoard';
 
 // pt.420 — fixed weekly off per employee: store manager / Store Director set it once, only HR changes it (with a reason)
 type Staff = { employee_id: string; name: string; designation?: string; weekly_off?: string | null; weekly_off_set_by?: string | null; weekly_off_set_at?: string | null; weekly_off_history?: { dow?: string; previous?: string; name?: string; at: string; reason?: string }[] };
-type Data = { branch: string; staff: Staff[]; allowed_days: string[]; can: { set: boolean; change: boolean; view: boolean }; unset: number };
-type RepRow = { employee_id: string; name: string; weekly_off?: string | null; weeks: number; worked_on_weekly_off: number; comp_off_given: number; missed: number; no_off_weeks: number; dates: string[] };
-type Report = { month: string; rosters: number; rows: RepRow[]; totals: { worked_on_weekly_off: number; missed: number; unset: number } };
+type Data = { branch: string; staff: Staff[]; allowed_days: string[]; can: { set: boolean; change: boolean; view: boolean }; unset: number; min_headcount?: number; thin_share?: number };
+type Ledger = { owed_date: string; status: 'open' | 'given' | 'closed'; given_date?: string; same_week?: boolean; closed?: { name?: string; reason?: string; at?: string } };
+type RepRow = { employee_id: string; name: string; weekly_off?: string | null; weeks: number; worked_on_weekly_off: number; comp_off_given: number; missed: number; no_off_weeks: number; dates: string[]; owed_open: number; owed_open_dates: string[]; given_later: number; closed_by_hr: number; ledger: Ledger[] };
+type Report = { month: string; rosters: number; rows: RepRow[]; totals: { worked_on_weekly_off: number; missed: number; unset: number; owed_open: number; given_later: number; closed_by_hr: number } };
 
 const cap = (s?: string | null) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '');
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -37,6 +38,26 @@ export default function WeeklyOffScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [change, setChange] = useState<{ s: Staff; dow: string } | null>(null);
   const [reason, setReason] = useState('');
+  const [closeFor, setCloseFor] = useState<{ row: RepRow; date: string } | null>(null); // pt.422 — HR closes an owed off by hand
+  const [closeReason, setCloseReason] = useState('');
+
+  const loadReport = useCallback(async () => {
+    if (!eid || !branch) return;
+    try { setReport((await api.get('/duty-roster/weekly-off/report', { params: { employee_id: eid, branch, month } })).data); } catch { setReport(null); }
+  }, [eid, branch, month]);
+  const closeOwed = async () => {
+    if (!closeFor || !closeReason.trim()) return;
+    setBusy('close');
+    try { await api.post('/duty-roster/weekly-off/comp-off/close', { employee_id: eid, staff_id: closeFor.row.employee_id, owed_date: closeFor.date, reason: closeReason.trim() }); setCloseFor(null); setCloseReason(''); await loadReport(); }
+    catch (e: any) { const d = e?.response?.data?.detail; showAlert('Not closed', typeof d === 'string' ? d : 'Please try again'); }
+    finally { setBusy(''); }
+  };
+  const reopenOwed = async (row: RepRow, date: string) => {
+    setBusy('reopen');
+    try { await api.post('/duty-roster/weekly-off/comp-off/reopen', { employee_id: eid, staff_id: row.employee_id, owed_date: date }); await loadReport(); }
+    catch (e: any) { const d = e?.response?.data?.detail; showAlert('Not reopened', typeof d === 'string' ? d : 'Please try again'); }
+    finally { setBusy(''); }
+  };
 
   const load = useCallback(async () => {
     if (!eid || !branch) return;
@@ -44,10 +65,7 @@ export default function WeeklyOffScreen() {
     catch (e: any) { setErr(e?.response?.data?.detail || 'Could not load'); }
   }, [eid, branch]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => {
-    if (tab !== 'report' || !eid || !branch) return;
-    api.get('/duty-roster/weekly-off/report', { params: { employee_id: eid, branch, month } }).then((res) => setReport(res.data)).catch(() => setReport(null));
-  }, [tab, month, eid, branch]);
+  useEffect(() => { if (tab === 'report') loadReport(); }, [tab, loadReport]);
   const onRefresh = useCallback(async () => { setRefreshing(true); await load(); setRefreshing(false); }, [load]);
 
   const save = async (s: Staff, dow: string, why?: string) => {
@@ -95,7 +113,7 @@ export default function WeeklyOffScreen() {
         {(['board', 'set', 'report'] as const).map((t) => <TouchableOpacity key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]} testID={`dr-wo-tab-${t}`}><Text style={[styles.tabText, tab === t && { color: '#fff' }]}>{t === 'board' ? 'Board' : t === 'set' ? 'By person' : 'Report'}</Text></TouchableOpacity>)}
       </View>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
-        {tab === 'board' && <WeeklyOffBoard staff={data.staff} days={data.allowed_days} canSet={data.can.set} canChange={data.can.change} staged={staged} instant={instant} onInstant={(v) => { setInstant(v); if (v && Object.keys(staged).length) saveStaged(); }} onAssign={boardAssign} onSaveStaged={saveStaged} busy={!!busy} />}
+        {tab === 'board' && <WeeklyOffBoard staff={data.staff} days={data.allowed_days} canSet={data.can.set} canChange={data.can.change} staged={staged} instant={instant} onInstant={(v) => { setInstant(v); if (v && Object.keys(staged).length) saveStaged(); }} onAssign={boardAssign} onSaveStaged={saveStaged} busy={!!busy} minHeadcount={data.min_headcount || 0} thinShare={data.thin_share || 0.6} />}
         {tab === 'set' && (
           <>
             <Text style={styles.info}>{data.can.change ? 'As HR / owner you can set or change any weekly off — a short reason is kept in the history.' : data.can.set ? 'Tap a day to set it once. After that only HR / owner can change it.' : 'View only.'} New rosters start with the OFF already placed; the manager may still roster the person that day — it is flagged and counted in the report.</Text>
@@ -124,13 +142,27 @@ export default function WeeklyOffScreen() {
             {!report ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 20 }} /> : (
               <>
                 <Text style={styles.info} testID="dr-wo-report-summary">{report.rosters} published roster(s) in {niceMonth(report.month)} · <Text style={{ fontWeight: '800', color: report.totals.worked_on_weekly_off ? '#B45309' : '#047857' }}>{report.totals.worked_on_weekly_off} weekly off(s) worked</Text>, {report.totals.missed} without another off that week.</Text>
+                <View style={[styles.card, { flexDirection: 'row', gap: 8 }]} testID="dr-wo-owed-summary">
+                  <View style={{ flex: 1, alignItems: 'center' }}><Text style={[styles.big, { color: report.totals.owed_open ? '#B91C1C' : '#047857' }]} testID="dr-wo-owed-open">{report.totals.owed_open}</Text><Text style={styles.sub}>still owed</Text></View>
+                  <View style={{ flex: 1, alignItems: 'center' }}><Text style={[styles.big, { color: '#047857' }]} testID="dr-wo-owed-given">{report.totals.given_later}</Text><Text style={styles.sub}>given in a later week</Text></View>
+                  <View style={{ flex: 1, alignItems: 'center' }}><Text style={[styles.big, { color: '#64748B' }]} testID="dr-wo-owed-closed">{report.totals.closed_by_hr}</Text><Text style={styles.sub}>closed by HR</Text></View>
+                </View>
+                <Text style={styles.sub}>An owed off is settled by any extra OFF in a later published week (oldest first). The balance carries across months.</Text>
                 {report.rows.map((x) => (
-                  <View key={x.employee_id} style={[styles.card, x.missed > 0 && { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]} testID={`dr-wo-rep-${x.employee_id}`}>
+                  <View key={x.employee_id} style={[styles.card, (x.missed > 0 || x.owed_open > 0) && { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]} testID={`dr-wo-rep-${x.employee_id}`}>
                     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                       <View style={{ flex: 1 }}><Text style={styles.name}>{x.name}</Text><Text style={styles.sub}>WO {cap(x.weekly_off) || 'not set'} · {x.weeks} week(s) rostered{x.no_off_weeks ? ` · ${x.no_off_weeks} with no off at all` : ''}</Text></View>
-                      <View style={{ alignItems: 'flex-end' }}><Text style={[styles.big, { color: x.worked_on_weekly_off ? '#B45309' : '#047857' }]}>{x.worked_on_weekly_off}</Text><Text style={styles.sub}>worked on WO</Text></View>
+                      <View style={{ alignItems: 'flex-end' }}><Text style={[styles.big, { color: x.owed_open ? '#B91C1C' : '#047857' }]} testID={`dr-wo-owed-${x.employee_id}`}>{x.owed_open}</Text><Text style={styles.sub}>owed</Text></View>
                     </View>
-                    {x.worked_on_weekly_off > 0 && <Text style={styles.sub}>{x.comp_off_given} with another off that week · <Text style={{ color: x.missed ? '#B91C1C' : '#047857', fontWeight: '800' }}>{x.missed} missed</Text> · {x.dates.map(dd).join(', ')}</Text>}
+                    {x.worked_on_weekly_off > 0 && <Text style={styles.sub}>{x.worked_on_weekly_off} worked on WO this month · {x.comp_off_given} with another off that week · <Text style={{ color: x.missed ? '#B91C1C' : '#047857', fontWeight: '800' }}>{x.missed} missed</Text> · {x.dates.map(dd).join(', ')}</Text>}
+                    {x.ledger.map((l) => (
+                      <View key={l.owed_date} style={styles.ledgerRow} testID={`dr-wo-ledger-${x.employee_id}-${l.owed_date}`}>
+                        <Ionicons name={l.status === 'open' ? 'alert-circle' : l.status === 'given' ? 'checkmark-circle' : 'remove-circle'} size={14} color={l.status === 'open' ? '#B91C1C' : l.status === 'given' ? '#047857' : '#64748B'} />
+                        <Text style={[styles.sub, { flex: 1, marginTop: 0 }]}>Worked {dd(l.owed_date)} → {l.status === 'open' ? 'replacement off still owed' : l.status === 'given' ? `off given ${dd(l.given_date || '')}${l.same_week ? ' (same week)' : ''}` : `closed by ${l.closed?.name || 'HR'}${l.closed?.reason ? ` — ${l.closed.reason}` : ''}`}</Text>
+                        {data.can.change && l.status === 'open' && <TouchableOpacity disabled={!!busy} onPress={() => { setCloseFor({ row: x, date: l.owed_date }); setCloseReason(''); }} style={styles.miniBtn} testID={`dr-wo-close-${x.employee_id}-${l.owed_date}`}><Text style={styles.miniBtnText}>Close</Text></TouchableOpacity>}
+                        {data.can.change && l.status === 'closed' && <TouchableOpacity disabled={!!busy} onPress={() => reopenOwed(x, l.owed_date)} style={[styles.miniBtn, { borderColor: '#E2E8F0' }]} testID={`dr-wo-reopen-${x.employee_id}-${l.owed_date}`}><Text style={[styles.miniBtnText, { color: '#64748B' }]}>Reopen</Text></TouchableOpacity>}
+                      </View>
+                    ))}
                   </View>
                 ))}
               </>
@@ -144,6 +176,14 @@ export default function WeeklyOffScreen() {
           <Text style={styles.sub}>{change?.s.name}: {cap(change?.s.weekly_off)} → {change?.dow ? cap(change?.dow) : 'not set'}</Text>
           <TextInput value={reason} onChangeText={setReason} autoFocus placeholder="Why is it changing? (required, kept in history)" style={styles.input} testID="dr-wo-reason-input" multiline />
           <View style={styles.actions}><TouchableOpacity onPress={() => setChange(null)} style={[styles.btn, styles.btnOutline]}><Text style={[styles.btnText, { color: '#64748B' }]}>Back</Text></TouchableOpacity><TouchableOpacity disabled={!reason.trim() || !!busy} onPress={() => change && save(change.s, change.dow, reason.trim())} style={[styles.btn, { opacity: reason.trim() ? 1 : 0.5 }]} testID="dr-wo-reason-ok"><Text style={styles.btnText}>{change?.dow ? 'Change' : 'Clear'}</Text></TouchableOpacity></View>
+        </View></View>
+      </Modal>
+      <Modal visible={!!closeFor} transparent animationType="fade" onRequestClose={() => setCloseFor(null)}>
+        <View style={styles.centerModal}><View style={styles.dialog} testID="dr-wo-close-dialog">
+          <Text style={styles.dialogTitle}>Close this owed off</Text>
+          <Text style={styles.sub}>{closeFor?.row.name} worked their weekly off on {closeFor ? dd(closeFor.date) : ''}. Closing it by hand means no replacement day will be expected (paid out, waived…).</Text>
+          <TextInput value={closeReason} onChangeText={setCloseReason} autoFocus placeholder="Reason (required, shown in the report)" style={styles.input} testID="dr-wo-close-input" multiline />
+          <View style={styles.actions}><TouchableOpacity onPress={() => setCloseFor(null)} style={[styles.btn, styles.btnOutline]}><Text style={[styles.btnText, { color: '#64748B' }]}>Back</Text></TouchableOpacity><TouchableOpacity disabled={!closeReason.trim() || !!busy} onPress={closeOwed} style={[styles.btn, { opacity: closeReason.trim() ? 1 : 0.5 }]} testID="dr-wo-close-ok"><Text style={styles.btnText}>Close owed off</Text></TouchableOpacity></View>
         </View></View>
       </Modal>
     </SafeAreaView>
@@ -171,6 +211,9 @@ const styles = StyleSheet.create({
   chipOn: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   chipText: { fontSize: 12.5, fontWeight: '700', color: '#475569' },
   hist: { fontSize: 11, color: '#64748B', marginTop: 8, lineHeight: 15 },
+  ledgerRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  miniBtn: { borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
+  miniBtnText: { fontSize: 11, fontWeight: '800', color: '#B91C1C' },
   centerModal: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', alignItems: 'center', justifyContent: 'center', padding: 20 },
   dialog: { backgroundColor: '#fff', borderRadius: 16, padding: 18, width: '100%', maxWidth: 420 },
   dialogTitle: { fontSize: 16, fontWeight: '800', color: '#1E293B', marginBottom: 4 },

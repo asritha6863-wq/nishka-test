@@ -103,11 +103,18 @@ export default function DutyRosterHome() {
             </TouchableOpacity>
           )}
           {(canPlan || (!!me && (me.is_owner || me.is_hr || me.approver_stores.includes(store)))) && (
-            <TouchableOpacity style={styles.woBtn} onPress={() => router.push(`/duty-roster/weekly-off?branch=${encodeURIComponent(store)}` as any)} testID="dr-weekly-off">
-              <Ionicons name="calendar-clear-outline" size={18} color="#9A3412" />
-              <Text style={styles.woText}>Weekly offs · {store}</Text>
-              <Ionicons name="chevron-forward" size={16} color="#9A3412" />
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TouchableOpacity style={[styles.woBtn, { flex: 1 }]} onPress={() => router.push(`/duty-roster/weekly-off?branch=${encodeURIComponent(store)}` as any)} testID="dr-weekly-off">
+                <Ionicons name="calendar-clear-outline" size={18} color="#9A3412" />
+                <Text style={styles.woText}>Weekly offs</Text>
+                <Ionicons name="chevron-forward" size={16} color="#9A3412" />
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.woBtn, { flex: 1, backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]} onPress={() => router.push(`/duty-roster/fairness?branch=${encodeURIComponent(store)}` as any)} testID="dr-fairness">
+                <Ionicons name="podium-outline" size={18} color="#1D4ED8" />
+                <Text style={[styles.woText, { color: '#1D4ED8' }]}>Fairness</Text>
+                <Ionicons name="chevron-forward" size={16} color="#1D4ED8" />
+              </TouchableOpacity>
+            </View>
           )}
           {canPlan && (
             <TouchableOpacity style={styles.newBtn} onPress={() => openNew()} testID="dr-new">
