@@ -153,11 +153,28 @@ function _drPaintGrid() {
 function _drVal(eid, d, cur) { var k = eid + '|' + d; return _drDirty[k] !== undefined ? _drDirty[k] : (cur || ''); }
 function _drSet(eid, d, v) {
   var cur = ((_drRoster.entries || {})[eid] || {})[d] || '';
+  var before = _drVal(eid, d, cur);
   if (v === cur) delete _drDirty[eid + '|' + d]; else _drDirty[eid + '|' + d] = v;
   if (_drChangeMode) { var b = document.querySelector('[data-testid=dr-change-submit]'); if (b) b.textContent = 'Send ' + Object.keys(_drDirty).length + ' change(s) for approval'; }
   var sc = document.querySelector('[data-testid=dr-grid]'); var x = sc && sc.parentElement ? sc.parentElement.scrollLeft : 0;
   _drPaintGrid(); // live coverage footer + weekly-off flags follow the edit
   var sc2 = document.querySelector('[data-testid=dr-grid]'); if (sc2 && sc2.parentElement) sc2.parentElement.scrollLeft = x;
+  if (!_drChangeMode) _drCompOffPrompt(eid, d, v, before);
+}
+// pt.421 — rostered on the fixed weekly off → offer a replacement off (best-covered days first)
+function _drCompOffPrompt(eid, d, v, before) {
+  var r = _drRoster, s = (r.staff || []).find(function (x) { return x.employee_id === eid; }); if (!s || !s.weekly_off) return;
+  var DOWS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  if (DOWS[new Date(d + 'T00:00:00').getDay()] !== s.weekly_off || !v || v === 'OFF' || v === 'LEAVE' || (before && before !== 'OFF')) return;
+  var row = (r.entries || {})[eid] || {}, blocked = _drMe.off_blocked_days || [];
+  if (r.days.some(function (x) { return x !== d && _drVal(eid, x, row[x]) === 'OFF'; })) return;
+  var opts = r.days.filter(function (x) { var c = _drVal(eid, x, row[x]); return x !== d && blocked.indexOf(DOWS[new Date(x + 'T00:00:00').getDay()]) < 0 && c !== 'OFF' && c !== 'LEAVE'; }).map(function (x) { var n = 0; (r.staff || []).forEach(function (st) { var c = _drVal(st.employee_id, x, ((r.entries || {})[st.employee_id] || {})[x]); if (c && c !== 'OFF' && c !== 'LEAVE') n++; }); return { date: x, n: n }; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 3);
+  if (!opts.length) return;
+  var old = document.getElementById('dr-comp-modal'); if (old) old.remove();
+  var h = '<div id="dr-comp-modal" data-testid="dr-compoff-dialog" style="position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:9999"><div style="background:#fff;border-radius:14px;padding:18px;width:420px;max-width:92vw;font-size:13px"><b style="font-size:15px">Replacement off for ' + (s.name || eid).split(' ')[0] + '?</b><div style="color:#475569;margin-top:6px">' + (s.name || eid) + '\'s weekly off is ' + _drNice(d).slice(0, 3) + ' and they are now on duty that day. Pick another off this week — best-covered days first:</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">';
+  opts.forEach(function (o) { h += '<button class="btn btn-primary" data-testid="dr-compoff-' + o.date + '" onclick="_drSet(\'' + eid + '\',\'' + o.date + '\',\'OFF\');document.getElementById(\'dr-comp-modal\').remove()" style="padding:6px 12px;font-size:12.5px;background:#047857;border-color:#047857">' + _drNice(o.date) + ' · ' + o.n + ' on duty</button>'; });
+  h += '</div><div style="text-align:right;margin-top:12px"><button class="btn btn-outline" data-testid="dr-compoff-skip" onclick="document.getElementById(\'dr-comp-modal\').remove()" style="padding:6px 12px;font-size:12.5px">No replacement off</button></div></div></div>';
+  document.body.insertAdjacentHTML('beforeend', h);
 }
 function _drMergedEntries() {
   var e = JSON.parse(JSON.stringify(_drRoster.entries || {}));
@@ -256,10 +273,17 @@ async function _drRenderWeeklyOff(body) {
   var stores = _drMe.stores; if (!_drStore || stores.indexOf(_drStore) < 0) _drStore = stores[0] || '';
   var month = window._drWoMonth || new Date().toISOString().slice(0, 7);
   var h = '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><label style="font-size:12px;font-weight:700;color:#555">Store</label><select data-testid="dr-wo-store" onchange="_drStore=this.value;_drRenderWeeklyOff(document.getElementById(\'dr-body\'))" style="padding:8px;border:1px solid #ddd;border-radius:8px">' + stores.map(function (s) { return '<option value="' + s + '"' + (s === _drStore ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>';
-  h += '<span style="margin-left:auto"></span><label style="font-size:12px;color:#555">Report month</label><input type="month" data-testid="dr-wo-month" value="' + month + '" onchange="window._drWoMonth=this.value;_drRenderWeeklyOff(document.getElementById(\'dr-body\'))" style="padding:7px;border:1px solid #ddd;border-radius:8px"></div>';
+  h += '<span style="margin-left:auto"></span><label style="font-size:12px;color:#555">Report month</label><input type="month" data-testid="dr-wo-month" value="' + month + '" onchange="window._drWoMonth=this.value;_drRenderWeeklyOff(document.getElementById(\'dr-body\'))" style="padding:7px;border:1px solid #ddd;border-radius:8px">';
+  if (_drMe.view_all) h += '<button class="btn btn-outline" data-testid="dr-wo-digest-preview" onclick="_drWoDigest(true)" title="Monthly digest goes to HR approvers + owner (all stores) and each store manager (own store) on the 1st at 09:00 UAE" style="padding:7px 12px;font-size:12.5px"><i class="fab fa-whatsapp" style="color:#25D366;margin-right:4px"></i>Preview digest</button><button class="btn btn-outline" data-testid="dr-wo-digest-send" onclick="_drWoDigest(false)" style="padding:7px 12px;font-size:12.5px;color:#047857;border-color:#047857">Send digest now</button>';
+  h += '</div><div id="dr-wo-digest"></div>';
   var d, rep; try { d = await _drGet('/weekly-off' + _drQ('&branch=' + encodeURIComponent(_drStore))); rep = await _drGet('/weekly-off/report' + _drQ('&branch=' + encodeURIComponent(_drStore) + '&month=' + month)); } catch (e) { body.innerHTML = h + '<div style="color:#B42318">' + e.message + '</div>'; return; }
   var cap = function (x) { return x ? x.charAt(0).toUpperCase() + x.slice(1) : ''; };
   h += '<div style="font-size:12px;color:#64748b;margin-bottom:8px">Each employee has <b>one fixed weekly off</b>. The store manager or Store Director sets it once; after that <b>only HR / owner can change it</b> (a reason is kept in the history). New rosters start with the OFF already placed; the manager may still put the person on duty that week — it is flagged and counted in the report below. <span data-testid="dr-wo-unset" style="font-weight:800;color:' + (d.unset ? '#B45309' : '#047857') + '">' + d.unset + ' without a weekly off</span></div>';
+  // pt.421 — drag board: drop a name into a day (HTML5 drag & drop; locked names only move for HR)
+  var canMove = function (s) { return s.weekly_off ? d.can.change : d.can.set; };
+  var chipHtml = function (s) { var locked = s.weekly_off && !d.can.change; return '<span draggable="' + (canMove(s) ? 'true' : 'false') + '" data-testid="dr-board-chip-' + s.employee_id + '" data-eid="' + s.employee_id + '" data-prev="' + (s.weekly_off || '') + '" ondragstart="event.dataTransfer.setData(\'text/plain\',\'' + s.employee_id + '|' + (s.weekly_off || '') + '\')" title="' + (s.name || '') + (locked ? ' · only HR can change' : '') + '" style="display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border-radius:999px;border:1px solid #E2E8F0;background:' + (locked ? '#F8FAFC' : '#F1F5F9') + ';font-size:11.5px;font-weight:700;cursor:' + (canMove(s) ? 'grab' : 'not-allowed') + ';max-width:100%"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (s.name || s.employee_id).replace(/\(TEST\)/i, '').trim().split(/\s+/).slice(0, 2).join(' ') + '</span>' + (locked ? '<i class="fas fa-lock" style="font-size:9px;color:#94A3B8"></i>' : '') + '</span>'; };
+  var colHtml = function (key, title, list) { return '<div data-testid="dr-board-col-' + key + '" ondragover="event.preventDefault();this.style.borderColor=\'#6366F1\'" ondragleave="this.style.borderColor=\'#E2E8F0\'" ondrop="event.preventDefault();this.style.borderColor=\'#E2E8F0\';_drWoDrop(event,\'' + key + '\')" style="flex:1;min-width:120px;min-height:120px;background:#fff;border:1.5px dashed #E2E8F0;border-radius:12px;padding:8px"><div style="font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px">' + title + ' · ' + list.length + '</div><div style="display:flex;flex-wrap:wrap;gap:5px">' + list.map(chipHtml).join('') + '</div></div>'; };
+  h += '<div data-testid="dr-board" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">' + colHtml('pool', 'Not set', d.staff.filter(function (s) { return !s.weekly_off; })) + d.allowed_days.map(function (x) { return colHtml(x, cap(x), d.staff.filter(function (s) { return s.weekly_off === x; })); }).join('') + '</div>';
   h += '<div style="background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:12px;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px" data-testid="dr-wo-table"><thead><tr style="color:#64748b"><th style="text-align:left;padding:6px">Staff</th><th style="text-align:left;padding:6px">Weekly off</th><th style="text-align:left;padding:6px">Set by</th><th style="text-align:left;padding:6px">History</th></tr></thead><tbody>';
   d.staff.forEach(function (s) {
     var locked = s.weekly_off && !d.can.change, canEdit = s.weekly_off ? d.can.change : d.can.set;
@@ -276,9 +300,27 @@ async function _drRenderWeeklyOff(body) {
 }
 async function _drWoSet(staffId, dow, prev, sel) {
   var reason = '';
-  if (prev) { reason = prompt('Reason for changing this weekly off (kept in the history)'); if (!reason) { sel.value = prev; return; } }
+  if (prev) { reason = prompt(dow ? 'Reason for changing this weekly off (kept in the history)' : 'Reason for clearing this weekly off (kept in the history)'); if (!reason) { if (sel) sel.value = prev; return; } }
   try { var d = await _drSend('POST', '/weekly-off', { staff_id: staffId, dow: dow || null, reason: reason }); if (d.drafts_updated) alert('Saved — ' + d.drafts_updated + ' draft roster(s) updated with the new weekly off.'); _drRenderWeeklyOff(document.getElementById('dr-body')); }
-  catch (e) { alert(e.message); sel.value = prev; }
+  catch (e) { alert(e.message); if (sel) sel.value = prev; }
+}
+function _drWoDrop(ev, key) {
+  var raw = (ev.dataTransfer && ev.dataTransfer.getData('text/plain')) || ''; if (!raw) return;
+  var parts = raw.split('|'), eid = parts[0], prev = parts[1] || '';
+  var dow = key === 'pool' ? '' : key;
+  if (dow === prev) return;
+  _drWoSet(eid, dow, prev, null);
+}
+// pt.421 — monthly weekly-off digest (WhatsApp + in-app): preview (dry run) or send now for the selected report month
+async function _drWoDigest(dry) {
+  var month = window._drWoMonth || new Date().toISOString().slice(0, 7);
+  if (!dry && !confirm('Send the weekly-off digest for ' + month + ' now to HR, the owner and every store manager?')) return;
+  var el = document.getElementById('dr-wo-digest'); if (el) el.innerHTML = '<div style="color:#999;font-size:12px">Working…</div>';
+  try {
+    var d = await _drSend('POST', '/weekly-off/digest', { month: month, dry_run: !!dry });
+    var who = Object.keys(d.sent || {}).map(function (k) { return k + ' (' + d.sent[k] + ')'; }).join(', ');
+    if (el) el.innerHTML = '<div data-testid="dr-wo-digest-text" style="background:' + (dry ? '#F8FAFC' : '#F0FDF4') + ';border:1px solid ' + (dry ? '#E2E8F0' : '#86EFAC') + ';border-radius:10px;padding:10px 12px;font-size:12px;margin-bottom:10px;white-space:pre-wrap"><b>' + (dry ? 'Preview' : 'Sent') + ' · Weekly-off digest · ' + month + '</b>\n' + d.text + '\n<span style="color:#64748b">Recipients: ' + (who || 'none') + '</span></div>';
+  } catch (e) { if (el) el.innerHTML = '<div style="color:#B42318;font-size:12px">' + e.message + '</div>'; }
 }
 
 // ───────── history tab ─────────

@@ -42,6 +42,7 @@ export default function RosterPlanner() {
   const [rejectText, setRejectText] = useState('');
   const [showReject, setShowReject] = useState<'roster' | string | null>(null);
   const [suggested, setSuggested] = useState<Set<string>>(new Set());
+  const [compOff, setCompOff] = useState<{ s: Staff; from: string; options: { date: string; on_duty: number }[] } | null>(null);
 
   const load = useCallback(async () => {
     if (!eid || !id) return;
@@ -76,8 +77,26 @@ export default function RosterPlanner() {
       setReasonFor({ employee_id: sid, date: day, to_code: code, from_code: from, reason: '' }); setReasonText('');
       return;
     }
+    const prev = (entries[sid] || {})[day] || '';
     setEntries((e) => { const row = { ...(e[sid] || {}) }; if (code) row[day] = code; else delete row[day]; return { ...e, [sid]: row }; });
+    setSuggested((p) => { if (!p.has(`${sid}|${day}`)) return p; const n = new Set(p); n.delete(`${sid}|${day}`); return n; });
     setDirty(true);
+    // pt.421 — rostered on their fixed weekly off → offer a replacement off day (strongest-covered days first)
+    const s = r?.staff.find((x) => x.employee_id === sid);
+    if (r && s?.weekly_off && dowKey(day) === s.weekly_off && code && code !== 'OFF' && code !== 'LEAVE' && (prev === 'OFF' || !prev)) {
+      const row = entries[sid] || {};
+      const hasOtherOff = r.days.some((d) => d !== day && row[d] === 'OFF');
+      if (!hasOtherOff) {
+        const options = r.days.filter((d) => d !== day && !blockedOff(d) && row[d] !== 'OFF' && row[d] !== 'LEAVE').map((d) => ({ date: d, on_duty: coverage.days[d]?.on_duty || 0 })).sort((a, b) => b.on_duty - a.on_duty).slice(0, 3);
+        if (options.length) setCompOff({ s, from: day, options });
+      }
+    }
+  };
+  const giveCompOff = (d: string) => {
+    if (!compOff) return;
+    setEntries((e) => ({ ...e, [compOff.s.employee_id]: { ...(e[compOff.s.employee_id] || {}), [d]: 'OFF' } }));
+    setSuggested((p) => { const n = new Set(p); n.delete(`${compOff.s.employee_id}|${d}`); return n; });
+    setDirty(true); setCompOff(null);
   };
   const confirmReason = () => {
     if (!reasonFor || !reasonText.trim()) return;
@@ -201,6 +220,16 @@ export default function RosterPlanner() {
         {changeMode && <TouchableOpacity onPress={() => { setChangeMode(false); setPending([]); }} style={[styles.fbtn, styles.fbtnOutline]} testID="dr-plan-change-cancel"><Text style={[styles.fbtnText, { color: '#64748B' }]}>Cancel</Text></TouchableOpacity>}
       </View>
       <CodePicker visible={!!pick} title={pick?.name || ''} subtitle={`${dow(day)} ${dnum(day)}${pick && (r.validation.leave_days || {})[pick.employee_id]?.includes(day) ? ' · approved leave' : ''}`} current={pick ? (entries[pick.employee_id] || {})[day] : undefined} shifts={r.shifts} blockedOff={blockedOff(day)} onPick={(code) => { if (pick) setCode(pick.employee_id, code); setPick(null); }} onClose={() => setPick(null)} />
+      <Modal visible={!!compOff} transparent animationType="fade" onRequestClose={() => setCompOff(null)}>
+        <View style={styles.centerModal}><View style={styles.dialog} testID="dr-compoff-dialog">
+          <Text style={styles.dialogTitle}>Replacement off for {compOff?.s.name.split(' ')[0]}?</Text>
+          <Text style={styles.desig}>{compOff?.s.name}'s weekly off is {compOff ? dow(compOff.from) : ''} and they are now on duty that day. Pick another off this week — best-covered days first:</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+            {compOff?.options.map((o) => <TouchableOpacity key={o.date} onPress={() => giveCompOff(o.date)} style={[styles.btn, { backgroundColor: '#047857' }]} testID={`dr-compoff-${o.date}`}><Text style={styles.btnText}>{dow(o.date)} {dnum(o.date)} · {o.on_duty} on duty</Text></TouchableOpacity>)}
+          </View>
+          <View style={styles.actions}><TouchableOpacity onPress={() => setCompOff(null)} style={[styles.btn, styles.btnOutline]} testID="dr-compoff-skip"><Text style={[styles.btnText, { color: '#64748B' }]}>No replacement off</Text></TouchableOpacity></View>
+        </View></View>
+      </Modal>
       <Modal visible={!!reasonFor} transparent animationType="fade" onRequestClose={() => setReasonFor(null)}>
         <View style={styles.centerModal}><View style={styles.dialog} testID="dr-plan-reason">
           <Text style={styles.dialogTitle}>Reason for this change</Text>

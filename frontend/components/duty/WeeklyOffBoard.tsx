@@ -1,0 +1,100 @@
+import React, { useRef, useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Animated, PanResponder, Switch } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import Colors from '../../constants/Colors';
+
+// pt.421 — bulk weekly-off board: drag a name into Mon–Thu (or tap a name, then tap a column). Locked names only move for HR.
+export type BoardStaff = { employee_id: string; name: string; designation?: string; weekly_off?: string | null; weekly_off_set_by?: string | null };
+type Rect = { x: number; y: number; w: number; h: number };
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const shortName = (n: string) => { const p = n.replace(/\(TEST\)/i, '').trim().split(/\s+/); return p.length > 1 ? `${p[0]} ${p[1][0]}.` : p[0]; };
+
+function Chip({ s, col, locked, staged, selected, canDrag, onTap, onDrop, measure }: { s: BoardStaff; col: string; locked: boolean; staged: boolean; selected: boolean; canDrag: boolean; onTap: () => void; onDrop: (dow: string | null) => void; measure: () => Promise<Record<string, Rect>> }) {
+  const pan = useRef(new Animated.ValueXY()).current;
+  const [drag, setDrag] = useState(false);
+  const rects = useRef<Record<string, Rect>>({});
+  const latest = useRef({ col, canDrag, onDrop, onTap, measure }); latest.current = { col, canDrag, onDrop, onTap, measure }; // responder is created once → read live props
+  const responder = useRef(PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onPanResponderGrant: () => { latest.current.measure().then((r) => { rects.current = r; }); },
+    onPanResponderMove: (_e, g) => { if (!latest.current.canDrag) return; if (Math.abs(g.dx) > 4 || Math.abs(g.dy) > 4) setDrag(true); pan.setValue({ x: g.dx, y: g.dy }); },
+    onPanResponderRelease: (_e, g) => {
+      const moved = Math.abs(g.dx) > 6 || Math.abs(g.dy) > 6;
+      pan.setValue({ x: 0, y: 0 }); setDrag(false);
+      if (!moved) { latest.current.onTap(); return; }
+      if (!latest.current.canDrag) return;
+      const hit = Object.entries(rects.current).find(([, r]) => g.moveX >= r.x && g.moveX <= r.x + r.w && g.moveY >= r.y && g.moveY <= r.y + r.h);
+      if (hit && hit[0] !== latest.current.col) latest.current.onDrop(hit[0] === 'pool' ? null : hit[0]);
+    },
+    onPanResponderTerminate: () => { pan.setValue({ x: 0, y: 0 }); setDrag(false); },
+  })).current;
+  return (
+    <Animated.View {...responder.panHandlers} style={[styles.chip, locked && styles.chipLocked, staged && styles.chipStaged, selected && styles.chipSelected, drag && styles.chipDrag, { transform: pan.getTranslateTransform() }]} testID={`dr-board-chip-${s.employee_id}`}>
+      <Text style={styles.chipText} numberOfLines={1}>{shortName(s.name)}</Text>
+      {locked && <Ionicons name="lock-closed" size={10} color="#94A3B8" />}
+    </Animated.View>
+  );
+}
+
+export function WeeklyOffBoard({ staff, days, canSet, canChange, staged, instant, onInstant, onAssign, onSaveStaged, busy }: { staff: BoardStaff[]; days: string[]; canSet: boolean; canChange: boolean; staged: Record<string, string>; instant: boolean; onInstant: (v: boolean) => void; onAssign: (s: BoardStaff, dow: string | null) => void; onSaveStaged: () => void; busy: boolean }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const selectedAt = useRef(0);
+  const colRefs = useRef<Record<string, any>>({});
+  const measure = () => new Promise<Record<string, Rect>>((resolve) => {
+    const out: Record<string, Rect> = {}; const keys = ['pool', ...days]; let left = keys.length;
+    keys.forEach((k) => { const v = colRefs.current[k]; if (!v) { if (--left === 0) resolve(out); return; } v.measureInWindow((x: number, y: number, w: number, h: number) => { out[k] = { x, y, w, h }; if (--left === 0) resolve(out); }); });
+  });
+  const colOf = (s: BoardStaff) => staged[s.employee_id] || s.weekly_off || 'pool';
+  const pick = (s: BoardStaff) => { selectedAt.current = Date.now(); setSelected((cur) => (cur === s.employee_id ? null : s.employee_id)); };
+  const dropSelected = (dow: string | null) => { if (Date.now() - selectedAt.current < 150) return; /* the chip tap's click also bubbles to its column */ const s = staff.find((x) => x.employee_id === selected); setSelected(null); if (s && colOf(s) !== (dow || 'pool')) onAssign(s, dow); };
+  const stagedCount = Object.keys(staged).length;
+  const chip = (s: BoardStaff) => {
+    const locked = !!s.weekly_off && !canChange;
+    return <Chip key={s.employee_id} s={s} col={colOf(s)} locked={locked} staged={!!staged[s.employee_id]} selected={selected === s.employee_id} canDrag={!busy && (s.weekly_off ? canChange : canSet)} onTap={() => pick(s)} onDrop={(dow) => onAssign(s, dow)} measure={measure} />;
+  };
+  return (
+    <View testID="dr-board">
+      <View style={styles.toolbar}>
+        <Text style={styles.hint}>{selected ? 'Now tap a day column to place them' : 'Drag a name into a day — or tap a name, then tap the day.'}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={styles.small}>Save each drop</Text><Switch value={instant} onValueChange={onInstant} testID="dr-board-instant" /></View>
+      </View>
+      {!instant && stagedCount > 0 && <TouchableOpacity disabled={busy} onPress={onSaveStaged} style={[styles.saveBtn, busy && { opacity: 0.5 }]} testID="dr-board-save"><Text style={styles.saveText}>{busy ? 'Saving…' : `Save ${stagedCount} weekly off${stagedCount === 1 ? '' : 's'}`}</Text></TouchableOpacity>}
+      <TouchableOpacity activeOpacity={0.9} onPress={() => selected && dropSelected(null)} testID="dr-board-pool">
+        <View ref={(v) => { colRefs.current.pool = v; }} style={[styles.pool, selected && styles.colTarget]}>
+          <Text style={styles.colTitle}>Not set · {staff.filter((s) => colOf(s) === 'pool').length}</Text>
+          <View style={styles.wrap}>{staff.filter((s) => colOf(s) === 'pool').map(chip)}{staff.every((s) => colOf(s) !== 'pool') && <Text style={styles.small}>Everyone has a weekly off.</Text>}</View>
+        </View>
+      </TouchableOpacity>
+      <View style={styles.cols}>
+        {days.map((d) => (
+          <TouchableOpacity key={d} activeOpacity={0.9} style={{ flex: 1 }} onPress={() => selected && dropSelected(d)} testID={`dr-board-col-${d}`}>
+            <View ref={(v) => { colRefs.current[d] = v; }} style={[styles.col, selected && styles.colTarget]}>
+              <Text style={styles.colTitle}>{cap(d)} · {staff.filter((s) => colOf(s) === d).length}</Text>
+              {staff.filter((s) => colOf(s) === d).map(chip)}
+            </View>
+          </TouchableOpacity>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 },
+  hint: { flex: 1, fontSize: 12, color: '#475569', lineHeight: 16 },
+  small: { fontSize: 11, color: '#64748B' },
+  saveBtn: { backgroundColor: Colors.primary, borderRadius: 12, paddingVertical: 11, alignItems: 'center', marginBottom: 10 },
+  saveText: { color: '#fff', fontWeight: '800', fontSize: 13.5 },
+  pool: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', padding: 10, marginBottom: 10, minHeight: 70 },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  cols: { flexDirection: 'row', gap: 6 },
+  col: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', padding: 6, minHeight: 220, gap: 6 },
+  colTarget: { borderColor: Colors.primary, borderStyle: 'dashed', borderWidth: 1.5 },
+  colTitle: { fontSize: 11, fontWeight: '800', color: '#64748B', textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 6 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F1F5F9', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 6, borderWidth: 1, borderColor: '#E2E8F0', maxWidth: '100%' },
+  chipLocked: { backgroundColor: '#F8FAFC' },
+  chipStaged: { borderStyle: 'dashed', borderColor: Colors.primary, backgroundColor: '#F5F3FF' },
+  chipSelected: { borderColor: Colors.primary, backgroundColor: '#EDE9FE', borderWidth: 1.5 },
+  chipDrag: { zIndex: 50, elevation: 6, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 6, opacity: 0.9 },
+  chipText: { fontSize: 11.5, fontWeight: '700', color: '#1E293B', flexShrink: 1 },
+});

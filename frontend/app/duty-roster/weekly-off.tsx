@@ -8,6 +8,7 @@ import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
+import { WeeklyOffBoard } from '../../components/duty/WeeklyOffBoard';
 
 // pt.420 — fixed weekly off per employee: store manager / Store Director set it once, only HR changes it (with a reason)
 type Staff = { employee_id: string; name: string; designation?: string; weekly_off?: string | null; weekly_off_set_by?: string | null; weekly_off_set_at?: string | null; weekly_off_history?: { dow?: string; previous?: string; name?: string; at: string; reason?: string }[] };
@@ -26,7 +27,9 @@ export default function WeeklyOffScreen() {
   const eid = user?.employee_id || '';
   const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState('');
-  const [tab, setTab] = useState<'set' | 'report'>('set');
+  const [tab, setTab] = useState<'board' | 'set' | 'report'>('board');
+  const [instant, setInstant] = useState(true);
+  const [staged, setStaged] = useState<Record<string, string>>({});
   const [month, setMonth] = useState(monthOf(0));
   const [report, setReport] = useState<Report | null>(null);
   const [busy, setBusy] = useState('');
@@ -49,9 +52,9 @@ export default function WeeklyOffScreen() {
   const save = async (s: Staff, dow: string, why?: string) => {
     setBusy(s.employee_id);
     try {
-      const d = (await api.post('/duty-roster/weekly-off', { employee_id: eid, staff_id: s.employee_id, dow, reason: why })).data;
+      const d = (await api.post('/duty-roster/weekly-off', { employee_id: eid, staff_id: s.employee_id, dow: dow || null, reason: why })).data;
       setChange(null); setReason('');
-      if (d.drafts_updated) showAlert('Saved', `${s.name}: weekly off ${cap(dow)} — ${d.drafts_updated} draft roster(s) updated.`);
+      if (d.drafts_updated) showAlert('Saved', `${s.name}: weekly off ${dow ? cap(dow) : 'cleared'} — ${d.drafts_updated} draft roster(s) updated.`);
       await load();
     } catch (e: any) { const d = e?.response?.data?.detail; showAlert('Not saved', typeof d === 'string' ? d : 'Please try again'); }
     finally { setBusy(''); }
@@ -62,6 +65,19 @@ export default function WeeklyOffScreen() {
     if (s.weekly_off) { if (!data.can.change) { showAlert('Locked', `${s.name}'s weekly off was set to ${cap(s.weekly_off)} by ${s.weekly_off_set_by || 'the store'}. Only HR / owner can change it.`); return; } setChange({ s, dow }); setReason(''); return; }
     if (!data.can.set) { showAlert('Not allowed', 'Only the store manager, Store Director or HR can set weekly offs.'); return; }
     save(s, dow);
+  };
+  // board drop: unset → set (instant or staged); set → HR change with reason; drop on "Not set" → HR clears with reason
+  const boardAssign = (s: Staff, dow: string | null) => {
+    if (!data) return;
+    if (!dow) { if (!s.weekly_off && staged[s.employee_id]) { setStaged((st) => { const n = { ...st }; delete n[s.employee_id]; return n; }); return; } if (!s.weekly_off) return; if (!data.can.change) { showAlert('Locked', 'Only HR / owner can clear a weekly off.'); return; } setChange({ s, dow: '' }); setReason(''); return; }
+    if (s.weekly_off) { tap(s, dow); return; }
+    if (!data.can.set) { showAlert('Not allowed', 'Only the store manager, Store Director or HR can set weekly offs.'); return; }
+    if (instant) save(s, dow); else setStaged((st) => ({ ...st, [s.employee_id]: dow }));
+  };
+  const saveStaged = async () => {
+    const items = Object.entries(staged); setBusy('staged');
+    try { for (const [sid, dow] of items) await api.post('/duty-roster/weekly-off', { employee_id: eid, staff_id: sid, dow }).catch(() => null); }
+    finally { setBusy(''); setStaged({}); await load(); }
   };
 
   if (err) return <SafeAreaView style={styles.container}><View style={styles.header}><BackButton testID="dr-wo-back" /><Text style={styles.headerTitle}>Weekly offs</Text><View style={{ width: 26 }} /></View><View style={styles.center} testID="dr-wo-denied"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={styles.emptyTitle}>{err}</Text></View></SafeAreaView>;
@@ -75,9 +91,10 @@ export default function WeeklyOffScreen() {
         <View style={{ width: 26 }} />
       </View>
       <View style={styles.tabs}>
-        {(['set', 'report'] as const).map((t) => <TouchableOpacity key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]} testID={`dr-wo-tab-${t}`}><Text style={[styles.tabText, tab === t && { color: '#fff' }]}>{t === 'set' ? 'Set days' : 'Report'}</Text></TouchableOpacity>)}
+        {(['board', 'set', 'report'] as const).map((t) => <TouchableOpacity key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]} testID={`dr-wo-tab-${t}`}><Text style={[styles.tabText, tab === t && { color: '#fff' }]}>{t === 'board' ? 'Board' : t === 'set' ? 'By person' : 'Report'}</Text></TouchableOpacity>)}
       </View>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
+        {tab === 'board' && <WeeklyOffBoard staff={data.staff} days={data.allowed_days} canSet={data.can.set} canChange={data.can.change} staged={staged} instant={instant} onInstant={(v) => { setInstant(v); if (v && Object.keys(staged).length) saveStaged(); }} onAssign={boardAssign} onSaveStaged={saveStaged} busy={!!busy} />}
         {tab === 'set' && (
           <>
             <Text style={styles.info}>{data.can.change ? 'As HR / owner you can set or change any weekly off — a short reason is kept in the history.' : data.can.set ? 'Tap a day to set it once. After that only HR / owner can change it.' : 'View only.'} New rosters start with the OFF already placed; the manager may still roster the person that day — it is flagged and counted in the report.</Text>
@@ -122,8 +139,8 @@ export default function WeeklyOffScreen() {
       </ScrollView>
       <Modal visible={!!change} transparent animationType="fade" onRequestClose={() => setChange(null)}>
         <View style={styles.centerModal}><View style={styles.dialog} testID="dr-wo-reason-dialog">
-          <Text style={styles.dialogTitle}>Change weekly off</Text>
-          <Text style={styles.sub}>{change?.s.name}: {cap(change?.s.weekly_off)} → {cap(change?.dow)}</Text>
+          <Text style={styles.dialogTitle}>{change?.dow ? 'Change weekly off' : 'Clear weekly off'}</Text>
+          <Text style={styles.sub}>{change?.s.name}: {cap(change?.s.weekly_off)} → {change?.dow ? cap(change?.dow) : 'not set'}</Text>
           <TextInput value={reason} onChangeText={setReason} autoFocus placeholder="Why is it changing? (required, kept in history)" style={styles.input} testID="dr-wo-reason-input" multiline />
           <View style={styles.actions}><TouchableOpacity onPress={() => setChange(null)} style={[styles.btn, styles.btnOutline]}><Text style={[styles.btnText, { color: '#64748B' }]}>Back</Text></TouchableOpacity><TouchableOpacity disabled={!reason.trim() || !!busy} onPress={() => change && save(change.s, change.dow, reason.trim())} style={[styles.btn, { opacity: reason.trim() ? 1 : 0.5 }]} testID="dr-wo-reason-ok"><Text style={styles.btnText}>Change</Text></TouchableOpacity></View>
         </View></View>

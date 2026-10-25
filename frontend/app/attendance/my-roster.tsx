@@ -8,6 +8,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { SwapModal } from '../../components/duty/SwapModal';
 import { SwapList, Swap } from '../../components/duty/SwapList';
+import { FairnessCard } from '../../components/duty/FairnessCard';
 
 // pt.414 — My Duty: the published day-by-day duty roster (this week + next). Falls back to a clear "not published yet".
 type Day = { date: string; dow: string; is_today: boolean; code: string | null; label: string | null; slots: { start: string; end: string }[] | null; shift_name: string | null; branch: string | null; change_pending: boolean };
@@ -72,6 +73,7 @@ export default function MyDuty() {
               {today.slots && <Text style={styles.todaySlots}>{today.slots.map((s) => `${fmt(s.start)} – ${fmt(s.end)}`).join('  &  ')}</Text>}
             </View>
           )}
+          {!!user?.employee_id && <FairnessCard employeeId={user.employee_id} />}
           {!data || !data.has_roster ? (
             <View style={styles.empty} testID="no-roster">
               <Ionicons name="calendar-outline" size={48} color="#CBD5E1" />
