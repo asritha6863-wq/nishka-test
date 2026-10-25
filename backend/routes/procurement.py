@@ -1112,12 +1112,18 @@ async def list_requisitions(request: Request, status: Optional[str] = None, bran
         filt["$or"] = [{"number": {"$regex": q, "$options": "i"}}, {"lines.description": {"$regex": q, "$options": "i"}}, {"requested_by.name": {"$regex": q, "$options": "i"}}]
     rows = await db.proc_requisitions.find(filt, {"_id": 0, "history": 0}).sort("created_at", -1).to_list(max(1, min(limit, 1000)))
     heads = await alerts.branch_heads()
+    me = str(actor.get("employee_id") or "")
     for r in rows:
         r["can_act"] = _can_act(r, caps, actor, heads)
         r["acting_on_behalf"] = bool(r["can_act"] and caps["admin"] and not _can_act(r, caps, actor, heads, own=True))  # pt.314
         r["stage_label"] = _stage_label(r["status"])
         r["type_label"] = TYPE_LABELS.get(r.get("request_type") or "purchase", "Purchase")
         r.update(alerts.aging_info(r, settings))
+        # pt.424 — in-app Requests list: status wording, chain dots, one-line summary, mine flag
+        r["status_label"] = _pr_status_label(r)
+        r["steps"] = _pr_steps(r, settings)
+        r["lines_brief"] = " · ".join(f"{l.get('description') or ''}{' ×' + str(int(l['qty'])) if l.get('qty') and float(l['qty']) != 1 else ''}" for l in (r.get("lines") or [])[:3]) or r.get("justification") or ""
+        r["is_mine"] = (r.get("requested_by") or {}).get("employee_id") == me
     return {"requisitions": rows}
 
 
@@ -1308,6 +1314,7 @@ async def get_requisition(pr_id: str, request: Request):
     pr["can_source"] = _can_source(pr, caps, actor)  # pt.307 — procurement team or this category's head (quotes / PO / estimate edits)
     pr["post_approval"] = _post_approval_caps(pr, caps, actor)  # pt.313 — PO / goods / invoice / bill steps in the same request
     pr["stage_label"] = _stage_label(pr["status"])
+    pr["status_label"] = _pr_status_label(pr)  # pt.424 — in-app detail
     pr["is_owner"] = pr["requested_by"]["employee_id"] == str(actor.get("employee_id"))
     pr["steps"] = _pr_steps(pr, settings)
     pr["chain"] = _pr_chain(pr, settings)

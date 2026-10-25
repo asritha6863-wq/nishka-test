@@ -255,7 +255,7 @@ async def signatures_board(request: Request):
         st = await signature_status(po)
         if st["complete"]:
             continue
-        row = {"po_id": po["po_id"], "number": po.get("number"), "branch": po.get("branch"), "supplier": (po.get("supplier") or {}).get("name"), "total": po.get("total"),
+        row = {"po_id": po["po_id"], "pr_id": po.get("pr_id"), "number": po.get("number"), "branch": po.get("branch"), "supplier": (po.get("supplier") or {}).get("name"), "total": po.get("total"),
                "created_at": po.get("created_at"), "created_by": po.get("created_by"), "signed": st["signed"], "total_boxes": st["total"], "missing": st["missing"], "last_nudge": po.get("signature_nudge")}
         if any(m.get("employee_id") == me for m in st["missing"]):
             mine.append({**row, "my_labels": [m["label"] for m in st["missing"] if m.get("employee_id") == me]})

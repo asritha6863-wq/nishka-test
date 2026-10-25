@@ -294,7 +294,7 @@ export default function NewRequisition() {
       const r = (await api.post('/procurement/requisitions', body, { timeout: 30000 })).data;
       const msg = submit
         ? `${r.number} submitted (${money(r.est_total)}) — now waiting for ${r.stage_label || 'approval'}. The approvers have been notified.`
-        : `${r.number} saved as a draft. Submit it from the card or the portal when ready.`;
+        : `${r.number} saved as a draft. Open it under Procurement → Requests and tap Submit when ready.`;
       if (Platform.OS === 'web') { window.alert(msg); router.back(); }
       else Alert.alert(submit ? 'Request submitted' : 'Draft saved', msg, [{ text: 'OK', onPress: () => router.back() }]);
     } catch (e: any) {

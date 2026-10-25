@@ -4343,3 +4343,8 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - App: `OwedOffsCard` on My Duty; board hover preview + projected hints; report overdue badge; suggest alert names steered people.
 - Portal: strip preview on HTML5 dragover, overdue pill, "Preview Monday nudge", steered note after Suggest.
 - Verified: testing_agent iteration_548 (all green), 4 action items fixed and re-run 13/13.
+
+## 2026-10-26 — pt.424 — Procurement as an in-app module (Procurement portal links removed)
+- Backend: `GET /procurement/requisitions/{id}` adds `can_act`, `acting_on_behalf`, `is_owner`, `waiting_on`, `steps`, `stage_label`, `status_label`, `type_label`.
+- App: `components/procurement/shared.tsx` (shared action hook/modal, Chain, InboxItem, openRequest); `app/procurement/index.tsx` → Overview / Requests / Approvals tabs; new `app/procurement/[id].tsx` detail with Approve / Return / Reject / hand-back and Submit for own drafts. `MyRequisitionsCard`, `SpendCard`/`spend.tsx`, `SignaturesPendingCard` now open in-app screens instead of the portal. Travel/admin portal links untouched (owner's choice).
+- Verified: Expo-web Playwright smoke (tabs, list, detail, Approvals) + QA-draft submit → reject end-to-end; QA data removed.

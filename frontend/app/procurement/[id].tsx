@@ -1,0 +1,187 @@
+/** pt.424 — Request detail inside the app: status, lines, budget, approval chain & history, attachments, PO / invoice summary, and
+ *  Approve / Return / Reject (+ hand back to IT) for the person whose step it is. Replaces the "open in the portal" link. */
+import React, { useCallback, useEffect, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Platform, Alert } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams, router } from 'expo-router';
+import Colors from '../../constants/Colors';
+import { BackButton } from '../../components/BackButton';
+import { api } from '../../services/api';
+import { DhText } from '../../components/Dirham';
+import { Chain, ACTION_META, Action, InboxRow, ActionModal, useRequisitionAction, money, ddmmyyyy, DONE_STATES, Step, forName } from '../../components/procurement/shared';
+
+type Line = { line_id: string; description: string; qty: number; unit?: string; est_unit_price?: number; est_total?: number; item_id?: string | null };
+type Approval = { stage: string; stage_label: string; action: string; by: { name: string; employee_id?: string }; at: string; note?: string; on_behalf?: boolean };
+type PR = {
+  pr_id: string; number: string; branch: string; department?: string; for_department?: string; status: string; status_label: string; stage_label: string; type_label: string; request_type?: string;
+  requested_by: { name: string; employee_id: string }; for_employee?: string | { name?: string; employee_id?: string } | null; needed_by?: string | null; priority?: string; justification?: string; lines: Line[]; est_total: number;
+  approvals: Approval[]; steps: Step[]; can_act: boolean; acting_on_behalf?: boolean; is_owner: boolean; waiting_on: { name: string }[]; category_name?: string; category_owners?: { name: string }[];
+  budget?: { headline?: string; over?: boolean } | null; attachments?: { file_id: string; name: string; size?: number }[]; quotations?: { quote_id: string; supplier_name?: string; total?: number; selected?: boolean }[];
+  po?: { number?: string; status?: string; total?: number; supplier?: { name?: string }; expected_delivery?: string } | null; external_po?: { po_number?: string; supplier_name?: string; total?: number; expected_delivery?: string } | null;
+  invoice?: { inv_number?: string; status?: string; total?: number } | null; ticket_number?: string | null; ticket_id?: string | null; setup_tickets?: { ticket_id: string; ticket_number: string; kind_label?: string }[];
+  is_aging?: boolean; aging_days?: number; over_budget?: boolean; submitted_at?: string; created_at?: string; po_issuers?: { name: string }[]; post_approval?: Record<string, boolean>;
+};
+const ACTION_WORD: Record<string, string> = { approved: 'approved', rejected: 'rejected', returned: 'returned for changes', submitted: 'submitted', 'handed-back': 'handed back to IT', issued: 'issued' };
+const dt = (iso?: string) => { if (!iso) return ''; const d = new Date(iso); const p = (n: number) => (n < 10 ? '0' : '') + n; return isNaN(d.getTime()) ? '' : `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+
+export default function RequisitionDetail() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const [pr, setPr] = useState<PR | null>(null);
+  const [err, setErr] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const load = useCallback(async () => {
+    try { setPr((await api.get(`/procurement/requisitions/${id}`, { timeout: 25000 })).data); setErr(''); }
+    catch (e: any) { setErr(e?.response?.status === 403 ? 'This request is not in your scope.' : e?.response?.data?.detail || 'Could not load the request'); }
+  }, [id]);
+  useEffect(() => { load(); }, [load]);
+  const act = useRequisitionAction(load);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitErr, setSubmitErr] = useState('');
+  const submitDraft = useCallback(async () => {
+    if (!pr) return;
+    const ok = Platform.OS === 'web' ? window.confirm(`Send ${pr.number} for approval?`) : await new Promise<boolean>((res) => Alert.alert('Submit for approval', `Send ${pr.number} for approval?`, [{ text: 'Cancel', style: 'cancel', onPress: () => res(false) }, { text: 'Submit', onPress: () => res(true) }]));
+    if (!ok) return;
+    setSubmitting(true); setSubmitErr('');
+    try { await api.post(`/procurement/requisitions/${pr.pr_id}/submit`, {}, { timeout: 30000 }); await load(); }
+    catch (e: any) { setSubmitErr(e?.response?.data?.detail || 'Could not submit. Please try again.'); }
+    finally { setSubmitting(false); }
+  }, [pr, load]);
+  const onRefresh = useCallback(async () => { setRefreshing(true); await load(); setRefreshing(false); }, [load]);
+  const asRow = (p: PR): InboxRow => ({ ...p, requested_by: p.requested_by?.name, is_mine: p.is_owner, lines_brief: p.lines.map((l) => `${l.description}${l.qty && Number(l.qty) !== 1 ? ` ×${Number(l.qty)}` : ''}`).join(' · '), justification: p.justification || '', stage_label: p.stage_label, steps: p.steps } as any);
+
+  return (
+    <SafeAreaView style={styles.container} testID="pr-detail">
+      <View style={styles.header}>
+        <BackButton testID="pr-detail-back" />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle}>{pr?.number || 'Request'}</Text>
+          {!!pr && <Text style={styles.headerSub}>{pr.type_label} · {pr.branch}{pr.category_name ? ` · ${pr.category_name}` : ''}</Text>}
+        </View>
+        <TouchableOpacity onPress={load} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} testID="pr-detail-refresh"><Ionicons name="refresh" size={18} color={Colors.textSecondary} /></TouchableOpacity>
+      </View>
+      {err ? <View style={styles.center} testID="pr-detail-error"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={styles.errTxt}>{err}</Text></View> : !pr ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} /> : (
+        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 80, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
+          <View style={styles.card}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <View style={[styles.pill, pr.status === 'draft' && styles.pillGrey, DONE_STATES.includes(pr.status) && styles.pillGreen, pr.status === 'rejected' && styles.pillRed]}>
+                <Text style={[styles.pillTxt, pr.status === 'draft' && { color: '#475569' }, DONE_STATES.includes(pr.status) && { color: '#065F46' }, pr.status === 'rejected' && { color: '#B91C1C' }]} testID="pr-detail-status">{pr.status_label}</Text>
+              </View>
+              {!!pr.is_aging && <View style={styles.agingPill} testID="pr-detail-aging"><Ionicons name="hourglass-outline" size={11} color="#92400E" /><Text style={styles.agingTxt}>{pr.aging_days} working days at this step</Text></View>}
+              {!!pr.over_budget && <Text style={styles.overTag} testID="pr-detail-over-budget">⚠ over budget</Text>}
+              {!!pr.priority && pr.priority !== 'normal' && <Text style={[styles.meta, pr.priority === 'urgent' && { color: '#DC2626', fontWeight: '800' }]}>{pr.priority}</Text>}
+            </View>
+            <Chain steps={pr.steps} id={pr.number} />
+            {pr.waiting_on.length > 0 && <Text style={styles.sub} testID="pr-detail-waiting">Waiting on {pr.waiting_on.map((w) => w.name).join(', ')}</Text>}
+            <View style={styles.kv}><Text style={styles.k}>Requested by</Text><Text style={styles.v}>{pr.requested_by?.name}{forName(pr.for_employee) ? ` · for ${forName(pr.for_employee)}` : ''}</Text></View>
+            {!!(pr.for_department || pr.department) && <View style={styles.kv}><Text style={styles.k}>Department</Text><Text style={styles.v}>{pr.for_department || pr.department}</Text></View>}
+            {!!pr.needed_by && <View style={styles.kv}><Text style={styles.k}>Needed by</Text><Text style={styles.v}>{ddmmyyyy(pr.needed_by)}</Text></View>}
+            <View style={styles.kv}><Text style={styles.k}>Raised</Text><Text style={styles.v}>{dt(pr.submitted_at || pr.created_at)}</Text></View>
+            {!!pr.ticket_number && <TouchableOpacity style={styles.kv} onPress={() => pr.ticket_id && router.push(`/tickets/${pr.ticket_id}` as any)} testID="pr-detail-ticket"><Text style={styles.k}>Helpdesk</Text><Text style={[styles.v, { color: '#0F766E', fontWeight: '800' }]}>{pr.ticket_number} ›</Text></TouchableOpacity>}
+            {!!pr.justification && <Text style={styles.just} testID="pr-detail-justification">“{pr.justification}”</Text>}
+          </View>
+
+          <View style={styles.card} testID="pr-detail-lines">
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><Text style={styles.cardTitle}>Items</Text><DhText style={styles.total} text={money(pr.est_total)} /></View>
+            {pr.lines.map((l, i) => (
+              <View key={l.line_id || i} style={styles.line} testID={`pr-detail-line-${i}`}>
+                <View style={{ flex: 1 }}><Text style={styles.lineDesc}>{l.description}</Text><Text style={styles.sub}>{Number(l.qty)} {l.unit || 'pcs'}{l.est_unit_price ? ` × ${money(l.est_unit_price)}` : ''}</Text></View>
+                <DhText style={styles.lineAmt} text={money(l.est_total || (Number(l.qty) || 0) * (l.est_unit_price || 0))} />
+              </View>
+            ))}
+            {!!pr.budget?.headline && <Text style={[styles.budget, pr.budget.over && { color: '#B42318', backgroundColor: '#FEE4E2' }]} testID="pr-detail-budget">{pr.budget.headline}</Text>}
+            {!!pr.quotations?.length && <Text style={styles.sub} testID="pr-detail-quotes">{pr.quotations.length} supplier quote{pr.quotations.length === 1 ? '' : 's'}{pr.quotations.some((q) => q.selected) ? ` · selected: ${pr.quotations.filter((q) => q.selected).map((q) => `${q.supplier_name || 'supplier'} ${money(q.total || 0)}`).join(', ')}` : ''}</Text>}
+            {!!pr.attachments?.length && <Text style={styles.sub} testID="pr-detail-attachments">{pr.attachments.length} attachment{pr.attachments.length === 1 ? '' : 's'}: {pr.attachments.map((a) => a.name).join(', ')}</Text>}
+          </View>
+
+          {(pr.po || pr.external_po || pr.invoice) && (
+            <View style={styles.card} testID="pr-detail-po">
+              <Text style={styles.cardTitle}>Order & billing</Text>
+              {!!(pr.po || pr.external_po) && <Text style={styles.v}>PO {pr.po?.number || pr.external_po?.po_number || ''} · {pr.po?.supplier?.name || pr.external_po?.supplier_name || 'supplier'} · {money(pr.po?.total || pr.external_po?.total || 0)}{(pr.po?.expected_delivery || pr.external_po?.expected_delivery) ? ` · expected ${ddmmyyyy(pr.po?.expected_delivery || pr.external_po?.expected_delivery)}` : ''}</Text>}
+              {!!pr.invoice && <Text style={styles.v}>Invoice {pr.invoice.inv_number || ''} · {pr.invoice.status} · {money(pr.invoice.total || 0)}</Text>}
+              {!!pr.po_issuers?.length && !pr.po && !pr.external_po && <Text style={styles.sub}>PO raised by {pr.po_issuers.map((p) => p.name).join(', ')}</Text>}
+            </View>
+          )}
+
+          {!!pr.setup_tickets?.length && (
+            <View style={styles.card} testID="pr-detail-setup">
+              <Text style={styles.cardTitle}>IT setup</Text>
+              {pr.setup_tickets.map((t) => <TouchableOpacity key={t.ticket_id} onPress={() => router.push(`/tickets/${t.ticket_id}` as any)} style={styles.kv} testID={`pr-detail-setup-${t.ticket_number}`}><Text style={styles.k}>{t.kind_label || 'Setup'}</Text><Text style={[styles.v, { color: '#0F766E', fontWeight: '800' }]}>{t.ticket_number} ›</Text></TouchableOpacity>)}
+            </View>
+          )}
+
+          <View style={styles.card} testID="pr-detail-history">
+            <Text style={styles.cardTitle}>Approval history</Text>
+            {pr.approvals.length === 0 && <Text style={styles.sub}>No decisions yet.</Text>}
+            {[...pr.approvals].reverse().map((a, i) => (
+              <View key={i} style={styles.hist} testID={`pr-detail-hist-${i}`}>
+                <Ionicons name={a.action === 'approved' || a.action === 'issued' ? 'checkmark-circle' : a.action === 'rejected' ? 'close-circle' : 'arrow-undo-circle'} size={16} color={a.action === 'approved' || a.action === 'issued' ? '#16A34A' : a.action === 'rejected' ? '#DC2626' : '#B45309'} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.v}><Text style={{ fontWeight: '800' }}>{a.by?.name}</Text> {ACTION_WORD[a.action] || a.action}{a.on_behalf ? ' (on behalf)' : ''} · {a.stage_label}</Text>
+                  <Text style={styles.sub}>{dt(a.at)}{a.note ? ` — “${a.note}”` : ''}</Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+      )}
+      {!!pr && pr.status === 'draft' && !!pr.is_owner && (
+        <View style={styles.actionBar} testID="pr-detail-draft-actions">
+          <Text style={styles.behalf}>{pr.approvals.some((a) => a.action === 'returned') ? 'Returned for changes — resubmit once updated.' : 'This draft has not been sent for approval yet.'}</Text>
+          <TouchableOpacity style={[styles.actBtn, { backgroundColor: Colors.primary, borderColor: Colors.primary }, submitting && { opacity: 0.5 }]} disabled={submitting} onPress={submitDraft} testID="pr-detail-submit">
+            {submitting ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="paper-plane-outline" size={15} color="#fff" />}
+            <Text style={[styles.actTxt, { color: '#fff' }]}>Submit for approval</Text>
+          </TouchableOpacity>
+          {!!submitErr && <Text style={[styles.behalf, { color: '#B91C1C', marginTop: 8, marginBottom: 0 }]} testID="pr-detail-submit-error">{submitErr}</Text>}
+        </View>
+      )}
+      {!!pr?.can_act && (
+        <View style={styles.actionBar} testID="pr-detail-actions">
+          {!!pr.acting_on_behalf && <Text style={styles.behalf} testID="pr-detail-on-behalf">Admin override — you are deciding on behalf of {pr.waiting_on.map((w) => w.name).join(', ') || 'the approver'}</Text>}
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            {(Object.keys(ACTION_META) as Action[]).filter((a) => a !== 'hand-back' || !!pr.ticket_id).map((a) => (
+              <TouchableOpacity key={a} style={[styles.actBtn, { borderColor: ACTION_META[a].color }, a === 'approve' && { backgroundColor: ACTION_META[a].color, flex: 1 }, !!act.busy && { opacity: 0.5 }]} disabled={!!act.busy} onPress={() => act.startAction(asRow(pr), a)} testID={`pr-detail-${a}`}>
+                <Ionicons name={ACTION_META[a].icon} size={15} color={a === 'approve' ? '#fff' : ACTION_META[a].color} />
+                <Text style={[styles.actTxt, { color: a === 'approve' ? '#fff' : ACTION_META[a].color }]}>{a === 'approve' && pr.status === 'pending_issue' ? 'Mark issued' : ACTION_META[a].label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+      )}
+      <ActionModal a={act} testPrefix="pr-detail" />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.background },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderBottomWidth: 1, borderBottomColor: Colors.border, backgroundColor: Colors.cardBackground },
+  headerTitle: { fontSize: 18, fontWeight: '800', color: Colors.textPrimary },
+  headerSub: { fontSize: 11.5, color: Colors.textSecondary, marginTop: 3 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 30 },
+  errTxt: { fontSize: 14, color: '#475569', textAlign: 'center', marginTop: 10 },
+  card: { backgroundColor: Colors.cardBackground, borderRadius: 14, borderWidth: 1, borderColor: Colors.border, padding: 12 },
+  cardTitle: { fontSize: 13.5, fontWeight: '800', color: Colors.textPrimary, marginBottom: 4 },
+  pill: { backgroundColor: '#FDF2F5', borderRadius: 8, paddingHorizontal: 9, paddingVertical: 4 },
+  pillGrey: { backgroundColor: '#F1F5F9' }, pillGreen: { backgroundColor: '#ECFDF5' }, pillRed: { backgroundColor: '#FEF2F2' },
+  pillTxt: { fontSize: 12.5, fontWeight: '800', color: '#C04365' },
+  agingPill: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#FEF3C7', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3 },
+  agingTxt: { fontSize: 10.5, fontWeight: '700', color: '#92400E' },
+  overTag: { fontSize: 10.5, fontWeight: '800', color: '#B42318', backgroundColor: '#FEE4E2', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2 },
+  meta: { fontSize: 11, color: Colors.textSecondary },
+  sub: { fontSize: 11.5, color: Colors.textSecondary, marginTop: 3, lineHeight: 16 },
+  kv: { flexDirection: 'row', gap: 8, marginTop: 6 },
+  k: { width: 96, fontSize: 11.5, color: Colors.textSecondary },
+  v: { flex: 1, fontSize: 12.5, color: Colors.textPrimary, lineHeight: 17 },
+  just: { fontSize: 12.5, color: '#92400E', marginTop: 10, fontStyle: 'italic', backgroundColor: '#FFFBEB', borderRadius: 8, padding: 8, lineHeight: 17 },
+  total: { fontSize: 14, fontWeight: '800', color: Colors.textPrimary, fontVariant: ['tabular-nums'] },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  lineDesc: { fontSize: 12.5, fontWeight: '600', color: Colors.textPrimary },
+  lineAmt: { fontSize: 12.5, fontWeight: '800', color: Colors.textPrimary, fontVariant: ['tabular-nums'] },
+  budget: { fontSize: 11.5, fontWeight: '700', color: '#065F46', backgroundColor: '#ECFDF5', borderRadius: 8, padding: 8, marginTop: 8 },
+  hist: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingVertical: 7, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  actionBar: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: Colors.border, padding: 12, paddingBottom: 18 },
+  behalf: { fontSize: 11, color: '#92400E', fontWeight: '700', marginBottom: 8 },
+  actBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10 },
+  actTxt: { fontSize: 13, fontWeight: '800' },
+});

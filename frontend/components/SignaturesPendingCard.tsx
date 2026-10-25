@@ -1,22 +1,19 @@
 /** pt.346 — Home card: Signature Status Board — POs waiting on signatures (procurement / admins / finance / HR) + "your signature is needed" prompt for the signer. */
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Linking, Platform, Alert } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Platform, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import Colors from '../constants/Colors';
 import { api } from '../services/api';
 import { SignaturePad, Pt } from './SignaturePad';
+import { openRequest } from './procurement/shared';
 
 type Missing = { label: string; employee_id: string; name: string; unmapped?: boolean };
-type Row = { po_id: string; number: string; branch: string; supplier?: string; total?: number; signed: number; total_boxes: number; missing: Missing[]; last_nudge?: { at: string; names: string } | null; my_labels?: string[] };
+type Row = { po_id: string; pr_id?: string | null; number: string; branch: string; supplier?: string; total?: number; signed: number; total_boxes: number; missing: Missing[]; last_nudge?: { at: string; names: string } | null; my_labels?: string[] };
 type Board = { count: number; pending: Row[]; mine: Row[]; can_remind: boolean; can_sign_for: boolean; manager: boolean; has_signature: boolean; staff_without_signature?: { employee_id: string; name: string }[] };
 
 const notify = (title: string, msg: string) => (Platform.OS === 'web' ? window.alert(`${title}\n\n${msg}`) : Alert.alert(title, msg));
 const ddmm = (iso?: string) => { if (!iso) return ''; const d = new Date(iso); const p = (n: number) => (n < 10 ? '0' : '') + n; return isNaN(d.getTime()) ? '' : `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`; };
-const openPortal = (route: string) => {
-  const url = `${String(api.defaults.baseURL || '').replace(/\/api\/?$/, '')}/api/portal?page=procurement&route=${encodeURIComponent(route)}`;
-  if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank', 'noopener'); else Linking.openURL(url).catch(() => {});
-};
 
 export function SignaturesPendingCard({ employeeId }: { employeeId: string }) {
   const [b, setB] = useState<Board | null>(null);
@@ -64,7 +61,7 @@ export function SignaturesPendingCard({ employeeId }: { employeeId: string }) {
             {b.can_remind && <TouchableOpacity style={styles.remindAll} onPress={() => remind()} disabled={!!busy} testID="signatures-remind-all">{busy === 'all' ? <ActivityIndicator size="small" color="#7C3AED" /> : <Ionicons name="notifications-outline" size={14} color="#7C3AED" />}<Text style={styles.remindAllTxt}>Remind all</Text></TouchableOpacity>}
           </View>
           {rows.map((r) => (
-            <TouchableOpacity key={r.po_id} style={styles.row} onPress={() => openPortal(`/purchase-orders/${r.po_id}`)} testID={`signatures-row-${r.number}`}>
+            <TouchableOpacity key={r.po_id} style={styles.row} disabled={!r.pr_id} onPress={() => r.pr_id && openRequest(r.pr_id)} testID={`signatures-row-${r.number}`}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.num}>{r.number} <Text style={styles.sup}>· {r.supplier || r.branch}</Text></Text>
                 <Text style={styles.missing} numberOfLines={2}>{r.signed}/{r.total_boxes} signed · waiting: {r.missing.map((m) => `${m.name || 'not mapped'} (${m.label.split(' ')[0]})`).join(', ')}</Text>
@@ -74,7 +71,7 @@ export function SignaturesPendingCard({ employeeId }: { employeeId: string }) {
             </TouchableOpacity>
           ))}
           {b.pending.length > 4 && <TouchableOpacity onPress={() => setOpen(!open)} testID="signatures-toggle"><Text style={styles.more}>{open ? 'Show less' : `Show all ${b.pending.length}`}</Text></TouchableOpacity>}
-          {!!b.staff_without_signature?.length && <Text style={styles.gap} testID="signatures-gaps">{b.staff_without_signature.length} likely signer{b.staff_without_signature.length === 1 ? '' : 's'} still ha{b.staff_without_signature.length === 1 ? 's' : 've'} no signature on file — Employee Management in the portal lists them.</Text>}
+          {!!b.staff_without_signature?.length && <Text style={styles.gap} testID="signatures-gaps">{b.staff_without_signature.length} likely signer{b.staff_without_signature.length === 1 ? '' : 's'} still ha{b.staff_without_signature.length === 1 ? 's' : 've'} no signature on file — ask HR to add them in Employee Management.</Text>}
         </>
       )}
       <SignaturePad visible={pad} onCancel={() => setPad(false)} onSave={sign} saving={busy === 'sign'} subtitle={`${b.mine.map((m) => m.number).join(', ')} · press harder or slow down for a thicker line.`} />

@@ -1,8 +1,8 @@
 /**
- * pt.285 — Approved spend drill-down: month → category → department → requests (tap a request to open it in the portal).
+ * pt.285 — Approved spend drill-down: month → category → department → requests (tap a request to open it in the app — pt.424).
  */
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Platform, Linking } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
@@ -10,14 +10,10 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { Spend, SpendCat, money, monthLabel } from '../../components/SpendCard';
 import { DhText } from '../../components/Dirham';
+import { openRequest } from '../../components/procurement/shared';
 
 const thisMonth = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`; };
 const shift = (m: string, d: number) => { const dt = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1 + d, 1); return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`; };
-const openPortal = (route: string) => {
-  const url = `${String(api.defaults.baseURL || '').replace(/\/api\/?$/, '')}${route}`;
-  if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank', 'noopener');
-  else Linking.openURL(url).catch(() => {});
-};
 interface Req { pr_id: string; number: string; branch: string; est_total: number; status: string; type_label?: string; requested_by?: { name: string }; for_department?: string; approved_at?: string; lines: { description: string }[] }
 
 function Requests({ month, category, dept }: { month: string; category: string; dept: string }) {
@@ -33,14 +29,14 @@ function Requests({ month, category, dept }: { month: string; category: string; 
   return (
     <View style={{ gap: 6 }} testID={`spend-requests-${category}-${dept.replace(/[^A-Z0-9]+/gi, '-')}`}>
       {rows.map((r) => (
-        <TouchableOpacity key={r.pr_id} style={styles.req} onPress={() => openPortal(`/api/portal?page=procurement&route=/requisitions/${r.pr_id}`)} testID={`spend-req-${r.number}`}>
+        <TouchableOpacity key={r.pr_id} style={styles.req} onPress={() => openRequest(r.pr_id)} testID={`spend-req-${r.number}`}>
           <View style={{ flex: 1 }}>
             <View style={styles.reqTop}><Text style={styles.reqNum}>{r.number}</Text><Text style={styles.reqType}>{r.type_label || 'Purchase'}</Text><Text style={styles.reqBranch}>{r.branch}</Text></View>
             <Text style={styles.reqLines} numberOfLines={1}>{(r.lines || []).map((l) => l.description).join(', ')}</Text>
             <Text style={styles.reqBy}>{r.requested_by?.name}{r.approved_at ? ` · approved ${r.approved_at.slice(8, 10)}/${r.approved_at.slice(5, 7)}/${r.approved_at.slice(0, 4)}` : ''}</Text>
           </View>
           <DhText style={styles.reqVal} text={money(r.est_total)} />
-          <Ionicons name="open-outline" size={14} color={Colors.textSecondary} />
+          <Ionicons name="chevron-forward" size={14} color={Colors.textSecondary} />
         </TouchableOpacity>
       ))}
     </View>
