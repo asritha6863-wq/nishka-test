@@ -26,7 +26,7 @@ const dnum = (iso: string) => { const d = new Date(iso + 'T00:00:00'); return `$
 const CH_STATUS: Record<string, [string, string]> = { pending_director: ['#92400E', 'Awaiting Store Director'], pending_hr: ['#6D28D9', 'Awaiting HR / owner'], approved: ['#047857', 'Applied'], rejected: ['#B91C1C', 'Rejected'] };
 
 export default function RosterPlanner() {
-  const { id, focus, date: focusDate, created, already, owed } = useLocalSearchParams<{ id: string; focus?: string; date?: string; created?: string; already?: string; owed?: string }>();
+  const { id, focus, date: focusDate, created, already, owed, none } = useLocalSearchParams<{ id: string; focus?: string; date?: string; created?: string; already?: string; owed?: string; none?: string }>();
   const user = useAuthStore((s) => s.user);
   const eid = user?.employee_id || '';
   const [r, setR] = useState<Roster | null>(null);
@@ -158,7 +158,7 @@ export default function RosterPlanner() {
         {owedBanner && !!focusStaff && (
           <View style={styles.owedBanner} testID="dr-plan-owed-banner">
             <Ionicons name="gift-outline" size={18} color="#065F46" />
-            <Text style={styles.owedText}>{created === '1' ? 'New draft created from the last published week. ' : ''}{already === '1' ? `${focusStaff.name.split(' ')[0]} already has an extra OFF on ${focusDate ? `${dow(focusDate)} ${dnum(focusDate)}` : 'this week'}.` : `Replacement OFF placed for ${focusStaff.name.split(' ')[0]} on ${focusDate ? `${dow(focusDate)} ${dnum(focusDate)}` : 'the best-covered day'} — move it if needed, then submit.`}{owed && owed !== '0' ? ` Still owed: ${owed}.` : ''}</Text>
+            <Text style={styles.owedText}>{created === '1' ? 'New draft created from the last published week. ' : ''}{none === '1' ? `${focusStaff.name.split(' ')[0]} no longer owes a replacement off — it was given or closed after the digest went out. Nothing was added.` : already === '1' ? `${focusStaff.name.split(' ')[0]} already has an extra OFF on ${focusDate ? `${dow(focusDate)} ${dnum(focusDate)}` : 'this week'}.` : `Replacement OFF placed for ${focusStaff.name.split(' ')[0]} on ${focusDate ? `${dow(focusDate)} ${dnum(focusDate)}` : 'the best-covered day'} — move it if needed, then submit.`}{owed && owed !== '0' ? ` Still owed: ${owed}.` : ''}</Text>
             <TouchableOpacity onPress={() => setOwedBanner(false)} testID="dr-plan-owed-close"><Ionicons name="close" size={18} color="#065F46" /></TouchableOpacity>
           </View>
         )}

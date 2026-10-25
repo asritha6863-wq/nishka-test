@@ -147,14 +147,14 @@ export default function WeeklyOffScreen() {
                   <View style={{ flex: 1, alignItems: 'center' }}><Text style={[styles.big, { color: '#047857' }]} testID="dr-wo-owed-given">{report.totals.given_later}</Text><Text style={styles.sub}>given in a later week</Text></View>
                   <View style={{ flex: 1, alignItems: 'center' }}><Text style={[styles.big, { color: '#64748B' }]} testID="dr-wo-owed-closed">{report.totals.closed_by_hr}</Text><Text style={styles.sub}>closed by HR</Text></View>
                 </View>
-                <Text style={styles.sub}>An owed off is settled by any extra OFF in a later published week (oldest first). The balance carries across months.</Text>
+                <Text style={styles.sub}>An owed off is settled by any extra OFF in a later published week (oldest first) — the balance carries across months. Reopening a closed item re-runs that oldest-first settlement.</Text>
                 {report.rows.map((x) => (
                   <View key={x.employee_id} style={[styles.card, (x.missed > 0 || x.owed_open > 0) && { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]} testID={`dr-wo-rep-${x.employee_id}`}>
                     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                       <View style={{ flex: 1 }}><Text style={styles.name}>{x.name}</Text><Text style={styles.sub}>WO {cap(x.weekly_off) || 'not set'} · {x.weeks} week(s) rostered{x.no_off_weeks ? ` · ${x.no_off_weeks} with no off at all` : ''}</Text></View>
                       <View style={{ alignItems: 'flex-end' }}><Text style={[styles.big, { color: x.owed_open ? '#B91C1C' : '#047857' }]} testID={`dr-wo-owed-${x.employee_id}`}>{x.owed_open}</Text><Text style={styles.sub}>owed</Text></View>
                     </View>
-                    {x.worked_on_weekly_off > 0 && <Text style={styles.sub}>{x.worked_on_weekly_off} worked on WO this month · {x.comp_off_given} with another off that week · <Text style={{ color: x.missed ? '#B91C1C' : '#047857', fontWeight: '800' }}>{x.missed} missed</Text> · {x.dates.map(dd).join(', ')}</Text>}
+                    {x.worked_on_weekly_off > 0 && <Text style={styles.sub}>{x.worked_on_weekly_off} worked on WO this month · {x.comp_off_given} with another off the same week · <Text style={{ color: x.missed ? '#B91C1C' : '#047857', fontWeight: '800' }}>{x.missed} without one that week</Text> · {x.dates.map(dd).join(', ')}</Text>}
                     {x.ledger.map((l) => (
                       <View key={l.owed_date} style={styles.ledgerRow} testID={`dr-wo-ledger-${x.employee_id}-${l.owed_date}`}>
                         <Ionicons name={l.status === 'open' ? 'alert-circle' : l.status === 'given' ? 'checkmark-circle' : 'remove-circle'} size={14} color={l.status === 'open' ? '#B91C1C' : l.status === 'given' ? '#047857' : '#64748B'} />

@@ -22,7 +22,7 @@ export default function OwedOffLanding() {
     if (ran.current) return; ran.current = true;
     if (!staff) { setErr('This link is incomplete — open Duty Roster → Weekly offs → Report instead.'); return; }
     api.post('/duty-roster/owed/open', { employee_id: user.employee_id, staff_id: staff, branch: branch || undefined })
-      .then((r) => { const d = r.data; router.replace(`/duty-roster/${d.roster_id}?focus=${d.staff_id || staff}&date=${d.date}&created=${d.created ? 1 : 0}&already=${d.already ? 1 : 0}&owed=${d.owed_open}` as any); })
+      .then((r) => { const d = r.data; router.replace(`/duty-roster/${d.roster_id}?focus=${staff}&date=${d.date || ''}&created=${d.created ? 1 : 0}&already=${d.already ? 1 : 0}&owed=${d.owed_open}&none=${d.nothing_owed ? 1 : 0}` as any); })
       .catch((e) => { const d = e?.response?.data?.detail; setErr(typeof d === 'string' ? d : (d?.detail || 'Could not open the roster')); });
   }, [isLoading, user?.employee_id, staff, branch]);
 

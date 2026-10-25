@@ -676,9 +676,9 @@ def _digest_section(rep: dict, links: bool = False) -> str:
     if rep["totals"]["unset"]:
         line += f" · {rep['totals']['unset']} staff without a fixed weekly off"
     if owed:  # pt.422 — running balance (carries across months) + one-tap links for the manager
-        line += "\nStill owed a replacement off: " + ", ".join(f"{x['name']} ({x['owed_open']})" for x in owed)
+        line += "\nStill owed a replacement off: " + ", ".join(f"{x['name'] or x['employee_id']} ({x['owed_open']})" for x in owed)
         if links:
-            line += "\n" + "\n".join(f"Give {x['name'].split(' ')[0]} the off → {_owed_link(x['employee_id'], rep['branch'])}" for x in owed[:6])
+            line += "\n" + "\n".join(f"Give {(x['name'] or x['employee_id']).split(' ')[0]} the off → {_owed_link(x['employee_id'], rep['branch'])}" for x in owed[:6])
     return line
 
 
@@ -1131,8 +1131,11 @@ async def owed_open(body: OwedOpenIn):
     wo = me.get("weekly_off")
     blocked = set(r["settings"].get("off_blocked_days") or [])
     existing = [d for d in draft["days"] if row.get(d) == OFF and not _is_wo_day(d, wo)]
+    base = {"roster_id": draft["roster_id"], "created": created, "staff_name": me.get("name"), "owed_open": led["open"], "owed_dates": led["open_dates"], "branch": b}
+    if not led["open"]:  # stale link: settled / closed since the digest went out → just open the draft, place nothing
+        return {**base, "date": existing[0] if existing else None, "already": bool(existing), "nothing_owed": True}
     if existing:
-        return {"roster_id": draft["roster_id"], "date": existing[0], "created": created, "already": True, "staff_name": me.get("name"), "owed_open": led["open"], "owed_dates": led["open_dates"], "branch": b}
+        return {**base, "date": existing[0], "already": True, "nothing_owed": False}
     cov = coverage(draft["days"], entries, [s["employee_id"] for s in staff], int((r["settings"].get("min_headcount") or {}).get(b) or 0))
     cands = [d for d in draft["days"] if d >= today and DOW[_d(d).weekday()] not in blocked and not _is_wo_day(d, wo) and row.get(d) not in (OFF, LEAVE)]
     if not cands:
@@ -1140,8 +1143,8 @@ async def owed_open(body: OwedOpenIn):
     best = max(cands, key=lambda d: (cov["days"][d]["on_duty"], -draft["days"].index(d)))
     row[best] = OFF
     mark = {"employee_id": body.staff_id, "date": best, "owed_dates": led["open_dates"][:3], "by": body.employee_id, "at": _now()}
-    await db[ROSTERS].update_one({"roster_id": draft["roster_id"]}, {"$set": {f"entries.{body.staff_id}": row, "updated_at": _now()}, "$push": {"comp_offs": mark}})
-    return {"roster_id": draft["roster_id"], "date": best, "created": created, "already": False, "staff_name": me.get("name"), "owed_open": led["open"], "owed_dates": led["open_dates"], "branch": b}
+    await db[ROSTERS].update_one({"roster_id": draft["roster_id"]}, {"$set": {f"entries.{body.staff_id}": row, "updated_at": _now(), "updated_by": body.employee_id}, "$push": {"comp_offs": mark}})
+    return {**base, "date": best, "already": False, "nothing_owed": False}
 
 
 @router.put("/rosters/{roster_id}")

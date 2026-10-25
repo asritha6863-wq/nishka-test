@@ -4331,3 +4331,9 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - App: `FairnessCard` on My Duty; comp-off prompt in the planner (3 suggested replacement days); `WeeklyOffBoard` drag/tap-to-place with instant save + optional staged Save; HR reason dialog "Change"/"Clear".
 - Portal: Weekly-offs tab board (HTML5 drag, locked chips alert), digest Preview / Send now, comp-off confirm in `_drSet`.
 - Verified: testing_agent regression (6 findings fixed) + `tests/ui_pt421_board_compoff_smoke.py` + dry-run digest curl; QA data cleaned.
+
+## 2026-10-26 — pt.422 — Comp-off ledger · digest "Give X the off" links · Fairness leaderboard · Board headcount strip
+- Backend: `_comp_ledger` (owed → given by any later extra OFF, oldest first; HR close/reopen `duty_roster_comp_off`), report rows/totals extended; digest manager sections carry per-person `/duty-roster/owed?staff=&branch=` links; `POST /owed/open` finds/creates the next draft (copy of last published) and places the replacement OFF; `GET /fairness` (4w+draft / month / 8w, flags high/above); `_scope_q()` keeps QA rosters out of real views; `GET /weekly-off` returns min_headcount/thin_share.
+- App: report ledger + HR close dialog; `owed.tsx` landing → planner banner + "replacement off" cell; `fairness.tsx` leaderboard (+ entry buttons); board `WeekStrip`.
+- Portal: ledger columns + Close/Reopen, Fairness tab, strip under the board.
+- Verified: testing_agent iteration_547 (backend 70/70, app + portal flows), 3 action items fixed and re-run 39/39; QA data cleaned, real drafts untouched.
