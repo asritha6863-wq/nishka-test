@@ -4316,3 +4316,12 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - Coverage: `validate()` → `validation.coverage` + `kind: thin` warnings (under 60% of busiest day or below per-store `min_headcount`); portal settings column + grid footer row; app `CoverageBar` stacked by shift.
 - Fix: duty screens used RN `Alert.alert` confirms, a no-op on web → switched to `utils/dialog` confirmDialog/showAlert (also SwapList / SwapModal).
 - Verified: testing-agent iteration_544 — backend 23/23, Expo-web 27/27, portal 9/9; DB cleaned.
+
+## 2026-10-25 — pt.420 — Fixed weekly offs · Suggest a plan · Portal approvals inbox · Hour line · alerts
+- Weekly off per employee (`duty_roster_weekly_off`): manager / Store Director set once, HR/owner change with reason; `GET/POST /api/duty-roster/weekly-off`, `GET /weekly-off/report`; new rosters pre-filled with OFF; override allowed + flagged (`wo_override`) + HR report. App screen `/duty-roster/weekly-off`, portal tab Weekly offs.
+- `POST /rosters/{id}/suggest` fills blank duties fairly (this roster + last 4 published weeks, thin days first) — app + portal buttons; nothing saved until Save draft.
+- Portal Approvals tab = the app inbox (rosters, change requests, swaps).
+- App planner: hour-by-hour headcount line for the selected day with gap summary.
+- Alert texts now point to the app Approvals inbox (WhatsApp/in-app alerts to directors / managers already existed).
+- Safety: QA test accounts scoped out of real rosters (`_TEST_SCOPE`), weekly-off draft sync touches only the one row in same-scope drafts; portal grid repaints live on cell edits.
+- Verified: iteration_545 + 546 (backend 25/25 + 7/7, app 26/26, portal 28/29 → 12/12 retest); real drafts untouched; DB cleaned.
