@@ -155,6 +155,9 @@ function _drSet(eid, d, v) {
   var cur = ((_drRoster.entries || {})[eid] || {})[d] || '';
   if (v === cur) delete _drDirty[eid + '|' + d]; else _drDirty[eid + '|' + d] = v;
   if (_drChangeMode) { var b = document.querySelector('[data-testid=dr-change-submit]'); if (b) b.textContent = 'Send ' + Object.keys(_drDirty).length + ' change(s) for approval'; }
+  var sc = document.querySelector('[data-testid=dr-grid]'); var x = sc && sc.parentElement ? sc.parentElement.scrollLeft : 0;
+  _drPaintGrid(); // live coverage footer + weekly-off flags follow the edit
+  var sc2 = document.querySelector('[data-testid=dr-grid]'); if (sc2 && sc2.parentElement) sc2.parentElement.scrollLeft = x;
 }
 function _drMergedEntries() {
   var e = JSON.parse(JSON.stringify(_drRoster.entries || {}));

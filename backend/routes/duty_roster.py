@@ -5,6 +5,7 @@ often" view). Daily 8 pm WhatsApp reminder of tomorrow's duty."""
 import asyncio
 import logging
 import uuid
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone, date
 from typing import Dict, List, Optional
 
@@ -71,10 +72,15 @@ async def _user(eid: str) -> dict:
     return await db.users.find_one({"employee_id": str(eid)}, {"_id": 0, "password": 0}) or {}
 
 
+# pt.420 — QA test accounts (is_test_account) only appear in roster staff lists when a test account is the one acting
+_TEST_SCOPE: ContextVar[bool] = ContextVar("duty_roster_test_scope", default=False)
+
+
 async def role_of(eid: str) -> dict:
     u = await _user(eid)
     if not u:
         raise HTTPException(404, "Unknown employee")
+    _TEST_SCOPE.set(bool(u.get("is_test_account")))
     s = await get_settings()
     role = (u.get("role") or "").lower()
     is_owner = eid in OWNER_IDS or role == "superadmin" or bool(u.get("is_admin"))
@@ -120,8 +126,10 @@ def _code_label(code: str, shifts: Dict[str, dict]) -> str:
 
 
 async def _staff(branch: str) -> List[dict]:
-    rows = await db.users.find({"is_active": {"$ne": False}, "branch_id": {"$regex": f"^{branch}$", "$options": "i"}},
-                               {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "department": 1}).to_list(200)
+    q: dict = {"is_active": {"$ne": False}, "branch_id": {"$regex": f"^{branch}$", "$options": "i"}}
+    if not _TEST_SCOPE.get():
+        q["is_test_account"] = {"$ne": True}
+    rows = await db.users.find(q, {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "department": 1}).to_list(200)
     rows.sort(key=lambda x: ((x.get("designation") or ""), x.get("name") or ""))
     wo = await _weekly_offs([x["employee_id"] for x in rows])
     for x in rows:
@@ -460,18 +468,22 @@ async def set_weekly_off(body: WeeklyOffIn):
     if not cur:
         doc["set_at"] = now
     await db[WEEKLY_OFF].update_one({"employee_id": body.staff_id}, {"$set": doc, "$push": {"history": hist}}, upsert=True)
-    # bring current drafts in line (published rosters are never touched)
+    # bring current drafts in line — only this employee's row, only drafts in the same (test / real) scope; published rosters are never touched
     updated = 0
     today = _uae_today().isoformat()
-    async for ros in db[ROSTERS].find({"branch": b, "status": {"$in": ["draft", "rejected"]}, "date_to": {"$gte": today}}, {"_id": 0, "roster_id": 1, "days": 1, "entries": 1}):
-        entries = ros.get("entries") or {}
-        before = dict(entries.get(body.staff_id) or {})
+    test_ids = {x["employee_id"] for x in await db.users.find({"is_test_account": True}, {"_id": 0, "employee_id": 1}).to_list(50)}
+    staff_is_test = body.staff_id in test_ids
+    async for ros in db[ROSTERS].find({"branch": b, "status": {"$in": ["draft", "rejected"]}, "date_to": {"$gte": today}}, {"_id": 0, "roster_id": 1, "days": 1, "entries": 1, "created_by": 1}):
+        if (ros.get("created_by") in test_ids) != staff_is_test:
+            continue
+        entries = {body.staff_id: dict((ros.get("entries") or {}).get(body.staff_id) or {})}
+        before = dict(entries[body.staff_id])
         if dow:
             _apply_weekly_off(entries, {body.staff_id: {"dow": dow}}, ros["days"])
         else:
             entries[body.staff_id] = {d: c for d, c in before.items() if c != OFF}
-        if entries.get(body.staff_id) != before:
-            await db[ROSTERS].update_one({"roster_id": ros["roster_id"]}, {"$set": {"entries": entries, "updated_at": now}})
+        if entries[body.staff_id] != before:
+            await db[ROSTERS].update_one({"roster_id": ros["roster_id"]}, {"$set": {f"entries.{body.staff_id}": entries[body.staff_id], "updated_at": now}})
             updated += 1
     return {"weekly_off": {**doc, "history": ((cur or {}).get("history") or []) + [hist]}, "drafts_updated": updated}
 
