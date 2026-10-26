@@ -860,19 +860,50 @@ def _reply_start(doc: dict, e: dict, name: str) -> Optional[str]:
     return max(ops) if ops else doc.get("created_at")
 
 
+def _vendor_key(name: str, vendors: list) -> tuple:
+    """Key for a booking-order vendor: the Settings vendor by name, an e-mail typed by hand → agency_key, else the name itself."""
+    n = (name or "").strip()
+    if any(v.get("name") == n for v in vendors):
+        return n, n
+    if "@" in n:
+        return agency_key(n, vendors)
+    return n.lower() or "agency", n or "agency"
+
+
+def _ticket_arrival(doc: dict, order_at: str) -> Optional[str]:
+    """When did the e-ticket come back for a booking order? First inbound ticket after the order, else the flight booking stamp."""
+    after = sorted(e.get("at") for e in doc.get("ticket_inbox") or [] if (e.get("at") or "") > order_at)
+    if after:
+        return after[0]
+    fl_at = ((doc.get("booking") or {}).get("flight") or {}).get("at")
+    return fl_at if fl_at and fl_at > order_at else None
+
+
+_SCORE_ROW = {"quotes": 0, "flight_quotes": 0, "hotel_quotes": 0, "races": 0, "wins": 0, "used": 0, "orders": 0, "tickets": 0, "booked": 0, "book_races": 0, "book_wins": 0}
+
+
 async def agency_scorecard(s: dict, months: int = SCORE_MONTHS) -> dict:
-    """Per agency (sender of received quotes): quotes, cheapest-in-a-race wins, median reply time, how often the desk used its quote. Ranked."""
+    """Per agency (sender of received quotes / vendor of booking orders): quotes, cheapest-in-a-race wins, median reply time, how often the
+    desk used its quote — plus (pt.431) booking orders, e-tickets returned and their turnaround, booked fare per person (AED) and how often
+    the fare it booked beat every other agency's quote on that trip. Ranked; `fastest` / `cheapest` name the highlight agencies."""
     since = (date.today() - timedelta(days=30 * max(1, min(int(months or SCORE_MONTHS), 36)))).isoformat()
     vendors = [v for v in (s.get("vendors") or []) if v.get("name")]
-    agg, trips_n, quotes_n = {}, 0, 0
-    async for doc in db[REQ].find({"quote_inbox.0": {"$exists": True}, "updated_at": {"$gte": since}}, {"_id": 0, "trip_id": 1, "number": 1, "currency": 1, "travelers": 1, "hotel": 1, "quote_inbox": 1, "rfq_sent": 1, "approvals": 1, "created_at": 1}).sort("updated_at", -1).limit(600):
+    agg, trips_n, quotes_n, orders_n = {}, 0, 0, 0
+
+    def _row(key, name):
+        return agg.setdefault(key, {**_SCORE_ROW, "key": key, "name": name, "trips": set(), "replies": [], "ticket_hours": [], "booked_fares": [], "last_at": None})
+
+    q = {"$or": [{"quote_inbox.0": {"$exists": True}}, {"booking_orders.0": {"$exists": True}}], "updated_at": {"$gte": since}}
+    proj = {"_id": 0, "trip_id": 1, "number": 1, "currency": 1, "travelers": 1, "hotel": 1, "quote_inbox": 1, "rfq_sent": 1, "approvals": 1, "created_at": 1,
+            "booking_orders": 1, "ticket_inbox": 1, "booking": 1, "booking_agency": 1}
+    async for doc in db[REQ].find(q, proj).sort("updated_at", -1).limit(600):
         trips_n += 1
         pax = max(1, len(_active_lines(doc)))
         nights = int((doc.get("hotel") or {}).get("nights") or 1)
         best = {"flight": {}, "hotel": {}}
         for e in doc.get("quote_inbox") or []:
             key, name = agency_key(e.get("sender"), vendors)
-            row = agg.setdefault(key, {"key": key, "name": name, "quotes": 0, "trips": set(), "flight_quotes": 0, "hotel_quotes": 0, "races": 0, "wins": 0, "used": 0, "replies": [], "last_at": None})
+            row = _row(key, name)
             row["quotes"] += 1
             quotes_n += 1
             row["trips"].add(doc["trip_id"])
@@ -898,15 +929,50 @@ async def agency_scorecard(s: dict, months: int = SCORE_MONTHS) -> dict:
                     agg[k]["races"] += 1
                     if v <= lo + 0.005:
                         agg[k]["wins"] += 1
+        # pt.431 — booking orders → e-ticket turnaround · booked fare · booked cheaper than every other quote?
+        booked_key = None
+        for o in doc.get("booking_orders") or []:
+            key, name = _vendor_key(o.get("vendor"), vendors)
+            row = _row(key, name)
+            row["orders"] += 1
+            orders_n += 1
+            row["trips"].add(doc["trip_id"])
+            row["last_at"] = max(row["last_at"] or "", o.get("at") or "")
+            got = _ticket_arrival(doc, o.get("at") or "")
+            h = _hours(o.get("at"), got) if got else None
+            if h is not None and 0 <= h <= 24 * 30:
+                row["tickets"] += 1
+                row["ticket_hours"].append(h)
+            if (doc.get("booking_agency") or "") == (o.get("vendor") or ""):
+                booked_key = key
+        fl_cost = _r2(((doc.get("booking") or {}).get("flight") or {}).get("cost"))
+        if booked_key and fl_cost > 0:
+            row = agg[booked_key]
+            row["booked"] += 1
+            row["booked_fares"].append(to_aed(fl_cost / pax, doc.get("currency"), s))
+            others = [v for k, v in best["flight"].items() if k != booked_key]
+            if others:
+                row["book_races"] += 1
+                if fl_cost <= min(others) + 0.005:
+                    row["book_wins"] += 1
     rows = []
     for r in agg.values():
-        rep = sorted(r.pop("replies"))
+        rep, tk, fares = sorted(r.pop("replies")), sorted(r.pop("ticket_hours")), r.pop("booked_fares")
         rows.append({**r, "trips": len(r["trips"]), "win_pct": round(100 * r["wins"] / r["races"]) if r["races"] else None,
-                     "reply_hours": rep[len(rep) // 2] if rep else None, "reply_n": len(rep)})
-    rows.sort(key=lambda r: (-(r["win_pct"] if r["win_pct"] is not None else -1), r["reply_hours"] if r["reply_hours"] is not None else 1e9, -r["quotes"]))
+                     "reply_hours": rep[len(rep) // 2] if rep else None, "reply_n": len(rep),
+                     "ticket_hours": tk[len(tk) // 2] if tk else None,
+                     "booked_fare_aed": round(sum(fares) / len(fares)) if fares else None,
+                     "book_win_pct": round(100 * r["book_wins"] / r["book_races"]) if r["book_races"] else None})
+    for r in rows:
+        r["cheap_pct"] = r["book_win_pct"] if r["book_win_pct"] is not None else r["win_pct"]
+    rows.sort(key=lambda r: (-(r["cheap_pct"] if r["cheap_pct"] is not None else -1), r["reply_hours"] if r["reply_hours"] is not None else 1e9, -(r["quotes"] + r["orders"])))
     for i, r in enumerate(rows):
         r["rank"] = i + 1
-    return {"since": since, "months": months, "trips": trips_n, "quotes": quotes_n, "rows": rows[:30]}
+    fast = [r for r in rows if r["reply_hours"] is not None]
+    cheap = [r for r in rows if r["cheap_pct"] is not None]
+    return {"since": since, "months": months, "trips": trips_n, "quotes": quotes_n, "orders": orders_n, "rows": rows[:30],
+            "fastest": min(fast, key=lambda r: (r["reply_hours"], -r["reply_n"]))["key"] if fast else None,
+            "cheapest": max(cheap, key=lambda r: (r["cheap_pct"], r["book_wins"] + r["wins"]))["key"] if cheap else None}
 
 
 @router.get("/desk/agency-scorecard")

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, TextInput, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
@@ -14,6 +15,7 @@ const TYPES = [{ key: 'agency', label: 'Agency' }, { key: 'airline', label: 'Air
 const COUNTRIES = [{ key: '', label: 'Both' }, { key: 'UAE', label: 'UAE' }, { key: 'India', label: 'India' }];
 
 export default function TravelAgencies() {
+  const router = useRouter();
   const [rows, setRows] = useState<Vendor[] | null>(null);
   const [canEdit, setCanEdit] = useState(false);
   const [err, setErr] = useState('');
@@ -37,6 +39,7 @@ export default function TravelAgencies() {
       <View style={st.header}>
         <BackButton testID="travel-agencies-back" />
         <View style={{ flex: 1 }}><Text style={st.headerTitle}>Agencies</Text><Text style={st.headerSub}>Who the desk asks for quotes and bookings</Text></View>
+        <TouchableOpacity onPress={() => router.push('/travel/scorecard' as any)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={{ padding: 6 }} testID="travel-agencies-scorecard"><Ionicons name="medal-outline" size={22} color={TRAVEL_BLUE} /></TouchableOpacity>
         {canEdit && <TouchableOpacity style={[st.btn, { paddingVertical: 8, paddingHorizontal: 14, opacity: dirty && !busy ? 1 : 0.5 }]} disabled={!dirty || busy} onPress={save} testID="travel-agencies-save">{busy ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="save-outline" size={15} color="#fff" />}<Text style={st.btnTxt}>Save</Text></TouchableOpacity>}
       </View>
       {err ? <View style={{ padding: 30, alignItems: 'center' }} testID="travel-agencies-error"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={{ color: '#475569', marginTop: 10, textAlign: 'center' }}>{err}</Text></View>

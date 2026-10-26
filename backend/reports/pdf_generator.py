@@ -52,10 +52,59 @@ def _dirham_img(size: float, color) -> str:
     return f'<img src="{_DIRHAM_LIGHT if lum > 0.6 else _DIRHAM_DARK}" width="{round(h * 1.153, 2)}" height="{h}" valign="baseline"/>'
 
 
+_DIRHAM_FLAT = []
+
+
+def _dirham_flat():
+    """Glyph flattened on white (PIL RGB) for `reportlab.graphics.shapes.Image` — Drawings use inline images, which drop the alpha channel."""
+    if not _DIRHAM_FLAT:
+        try:
+            from PIL import Image as _PIL
+            im = _PIL.open(_DIRHAM_DARK).convert("RGBA")
+            _DIRHAM_FLAT.append(_PIL.alpha_composite(_PIL.new("RGBA", im.size, (255, 255, 255, 255)), im).convert("RGB"))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[pdf] dirham glyph for charts unavailable: %s", e)
+            _DIRHAM_FLAT.append(None)
+    return _DIRHAM_FLAT[0]
+
+
 def _has_aed(val) -> bool:
     if isinstance(val, str):
         return _AED_TAG in val
-    return val.__class__.__name__ == "Paragraph" and _AED_TAG in (getattr(val, "text", None) or "")
+    return val.__class__.__name__ == "Paragraph" and bool(_AED_ANY_RX.search(getattr(val, "text", None) or ""))
+
+
+_AED_NUM_RX = _re.compile(r"\bAED\s+(?=[\d])")
+_AED_ANY_RX = _re.compile(r"\(AED\)|\bAED\s+[\d]")
+_FONT_RX = _re.compile(r"<font([^>]*)>|</font>", _re.I)
+
+
+def _aed_prose(markup: str, size: float, color) -> str:
+    """pt.431 — "… (AED 12,715)" / "DTD AED 1,234 vs …" inside notes and sentences → glyph + amount, sized and coloured
+    like the enclosing <font size= color=> run (so a 6 pt amber note gets a 6 pt amber glyph)."""
+    from reportlab.lib import colors as _colors
+    out, pos, stack = [], 0, []
+    for m in _AED_NUM_RX.finditer(markup):
+        for f in _FONT_RX.finditer(markup, pos, m.start()):
+            if f.group(0).startswith("</"):
+                if stack:
+                    stack.pop()
+            else:
+                attrs = f.group(1) or ""
+                sz = _re.search(r"size\s*=\s*[\"']?([\d.]+)", attrs, _re.I)
+                col = _re.search(r"color\s*=\s*[\"']?([#\w]+)", attrs, _re.I)
+                prev = stack[-1] if stack else (size, color)
+                try:
+                    c = _colors.toColor(col.group(1)) if col else prev[1]
+                except Exception:  # noqa: BLE001
+                    c = prev[1]
+                stack.append((float(sz.group(1)) if sz else prev[0], c))
+        sz, col = stack[-1] if stack else (size, color)
+        out.append(markup[pos:m.start()])
+        out.append(_dirham_img(sz, col) + "&nbsp;")
+        pos = m.end()
+    out.append(markup[pos:])
+    return "".join(out)
 
 
 def _aed_line(markup: str, size: float, color, font: str, avail) -> str:
@@ -89,7 +138,8 @@ def _aed_cell(val, cs, avail=None):
         markup = "<br/>".join(_aed_line(_xml_escape(ln), size, cs.color, cs.fontname, avail) for ln in val.split("\n"))
         return Paragraph(markup, st)
     st = val.style
-    return Paragraph(_aed_line(val.text, float(st.fontSize), st.textColor, st.fontName, avail), st)
+    markup = _aed_line(val.text, float(st.fontSize), st.textColor, st.fontName, avail) if _AED_TAG in val.text else val.text
+    return Paragraph(_aed_prose(markup, float(st.fontSize), st.textColor), st)
 _NUMERIC_RX = _re.compile(r"^[▲▼△▽+\-−]?\s*[\d][\d,]*(\.\d+)?\s*%?$")
 _IMG_RX = _re.compile(r'<img[^>]*width="?([\d.]+)"?[^>]*>', _re.I)
 _TAG_RX = _re.compile(r"<[^>]+>")
@@ -135,15 +185,43 @@ def _fit_wrappable(plain: str) -> bool:
 
 class Table(_RLTable):
     _fitted = False
+    _scale = 1.0
+
+    def scale_to(self, avail_w: float, max_scale: float = 1.45):
+        """pt.431 — widen the table to the (landscape) frame: column widths ×s, fonts ×min(s, 1.3). Applied once, in wrap()."""
+        total = sum(float(w) for w in (self._argW or []) if w)
+        if total > 0:
+            self._scale = max(1.0, min(max_scale, avail_w / total))
+        return self
 
     def wrap(self, availWidth, availHeight):
         if not self._fitted:
             self._fitted = True
             try:
+                if self._scale > 1.0:
+                    self._apply_scale()
                 self._autofit()
             except Exception as e:  # noqa: BLE001 — never let the fitter break a report
                 logger.warning("[pdf-fit] autofit skipped: %s", e)
         return super().wrap(availWidth, availHeight)
+
+    def _apply_scale(self):
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.platypus import Paragraph
+        s, fs = self._scale, min(self._scale, 1.3)
+        self._argW = [w * s if w else w for w in self._argW]
+        self._colWidths = list(self._argW)
+        if self._argH:
+            self._argH = [h * s if isinstance(h, (int, float)) else h for h in self._argH]
+            self._rowHeights = list(self._argH)
+        for r, row in enumerate(self._cellvalues):
+            for c, val in enumerate(row):
+                cs = self._cellStyles[r][c]
+                cs.fontsize, cs.leading = float(cs.fontsize) * fs, float(cs.leading or cs.fontsize * 1.2) * fs
+                if val.__class__.__name__ == "Paragraph" and isinstance(getattr(val, "text", None), str):
+                    st = val.style
+                    ns = ParagraphStyle(f"{st.name}_ls", parent=st, fontSize=float(st.fontSize) * fs, leading=float(st.leading) * fs)
+                    self._cellvalues[r][c] = Paragraph(_re.sub(r'(<font[^>]*\bsize\s*=\s*["\']?)([\d.]+)', lambda m: f"{m.group(1)}{float(m.group(2)) * fs:.1f}", val.text), ns)
 
     def _autofit(self):
         widths = self._colWidths or []
@@ -212,6 +290,24 @@ def _fit_ellipsis(text: str, font: str, size: float, avail: float) -> str:
     while len(t) > 2 and _sw(t + "…", font, size) > avail:
         t = t[:-1]
     return t + "…" if t != text.strip() else t
+
+
+_LANDSCAPE_MIN_COLS = 9
+_LANDSCAPE_W = 842 - 2 * 15 * 2.83465 - 12  # landscape A4 minus 15 mm margins and the frame's 6 pt paddings
+
+
+def _landscape(flowables: list, avail_w: float) -> list:
+    """pt.431 — a section with the widest tables (≥ 9 columns) goes on its own landscape page(s); every table in it is widened to the frame."""
+    from reportlab.platypus import NextPageTemplate, PageBreak
+
+    def _scale(f):
+        if isinstance(f, Table):
+            f.scale_to(avail_w)
+        for sub in getattr(f, "_content", None) or []:
+            _scale(sub)
+    for f in flowables:
+        _scale(f)
+    return [NextPageTemplate("landscape"), PageBreak(), *flowables, NextPageTemplate("portrait"), PageBreak()]
 
 
 
@@ -1529,10 +1625,10 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 _note = ("Targets are the figures given to each seller in Set Targets, summed per store" +
                          (f" and pro-rated to the selected dates (× {float(_pr):.3f} of the month)" if _pr and abs(float(_pr) - 1.0) > 0.001 else "") +
                          ". All figures in whole AED. Schemes Done = sum of the monthly instalment (Inst. Amt.) of schemes joined in the period; Pending / Fund Withdraw / Fund Transfer are not counted.")
-                elements.append(KeepTogether([
+                elements.extend(_landscape([KeepTogether([
                     Paragraph("Staff Targets &amp; Schemes by Store", section_style),
                     Paragraph(_note, ParagraphStyle("StNote", parent=styles["Normal"], fontSize=7.5, textColor=colors.HexColor("#6B7280"), spaceAfter=4)),
-                    st_table, Spacer(1, 10)]))
+                    st_table, Spacer(1, 10)])], _LANDSCAPE_W))
         except Exception as _ste:
             logger.warning(f"export-report: staff-target/scheme section failed: {_ste}")
 
@@ -1648,12 +1744,15 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 from reportlab.graphics.shapes import Drawing, String
                 from reportlab.graphics.charts.piecharts import Pie
                 # Sort by sales desc for consistent color mapping
+                # pt.431 — branch rows carry net_amount / sales_amount (never total_sales), so the chart had been silently skipped
+                def _br_sales(b):
+                    return float(b.get('total_sales') or b.get('net_amount') or b.get('sales_amount') or 0)
                 br_sorted = sorted(
-                    [b for b in branches if (b.get('total_sales') or 0) > 0],
-                    key=lambda x: -(x.get('total_sales', 0))
+                    [b for b in branches if _br_sales(b) > 0],
+                    key=lambda x: -_br_sales(x)
                 )
                 if br_sorted:
-                    total_br_sales = sum(b.get('total_sales', 0) for b in br_sorted) or 1
+                    total_br_sales = sum(_br_sales(b) for b in br_sorted) or 1
                     palette = [
                         colors.HexColor("#8B1A3A"),
                         colors.HexColor("#D4A017"),
@@ -1672,7 +1771,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     pie.y = 15
                     pie.width = 125
                     pie.height = 125
-                    pie.data = [b.get('total_sales', 0) for b in br_sorted]
+                    pie.data = [_br_sales(b) for b in br_sorted]
                     pie.labels = None  # we'll build a custom legend
                     pie.simpleLabels = 1
                     pie.sideLabels = 0
@@ -1686,15 +1785,27 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     d.add(Circle(pie.x + pie.width/2, pie.y + pie.height/2, 32, fillColor=colors.white, strokeColor=colors.white))
 
                     # Manual legend on the right: color swatch + branch name + share %
-                    from reportlab.graphics.shapes import Rect
+                    from reportlab.graphics.shapes import Rect, Image as _DImage
+                    from reportlab.pdfbase.pdfmetrics import stringWidth as _lsw
                     legend_x = 220
                     legend_y = 130
                     for i, b in enumerate(br_sorted):
-                        share = (b.get('total_sales', 0) / total_br_sales * 100) if total_br_sales else 0
+                        share = (_br_sales(b) / total_br_sales * 100) if total_br_sales else 0
                         yy = legend_y - i * 18
                         d.add(Rect(legend_x, yy, 12, 12, fillColor=palette[i % len(palette)], strokeColor=palette[i % len(palette)]))
-                        label = f"{b.get('branch','')}  —  AED {_fmt_pdf(b.get('total_sales',0))}  ({share:.1f}%)"
-                        d.add(String(legend_x + 18, yy + 2, label, fontName="Helvetica", fontSize=9, fillColor=colors.HexColor("#111827")))
+                        _lx = legend_x + 18
+                        _pre = f"{b.get('branch','')}  —  "
+                        _post = f"{_fmt_pdf(_br_sales(b))}  ({share:.1f}%)"
+                        d.add(String(_lx, yy + 2, _pre, fontName="Helvetica", fontSize=9, fillColor=colors.HexColor("#111827")))
+                        _gx = _lx + _lsw(_pre, "Helvetica", 9)
+                        _glyph = _dirham_flat()
+                        if _glyph is not None:  # pt.431 — Dirham glyph in the chart label (inline images in Drawings have no alpha → pre-flattened on white)
+                            d.add(_DImage(_gx, yy + 2, 7.3, 6.3, _glyph))
+                            _gx += 7.3 + 2
+                        else:
+                            d.add(String(_gx, yy + 2, "AED ", fontName="Helvetica", fontSize=9, fillColor=colors.HexColor("#111827")))
+                            _gx += _lsw("AED ", "Helvetica", 9)
+                        d.add(String(_gx, yy + 2, _post, fontName="Helvetica", fontSize=9, fillColor=colors.HexColor("#111827")))
                     elements.append(d)
                     elements.append(Spacer(1, 10))
             except Exception as _ce:
@@ -1707,7 +1818,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         # Gold Making Discount / Top-5 sections that follow.
         try:
             if branches:
-                elements.append(Paragraph("Branch-wise Performance", section_style))
+                _bw_block = [Paragraph("Branch-wise Performance", section_style)]
                 _bw_num_days = kpi.get("num_data_days", 1) or 1
                 # Branch name as a wrapping Paragraph so long names like
                 # "SILVER-MUSSAFAH" no longer overflow into the Sales column.
@@ -1748,8 +1859,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     ("TOPPADDING", (0, 0), (-1, -1), 3),
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
                 ]))
-                elements.append(t_bw)
-                elements.append(Spacer(1, 12))
+                _bw_block.append(t_bw)
+                elements.extend(_landscape(_bw_block, _LANDSCAPE_W))  # pt.431 — 9 columns → own landscape page
         except Exception as _bwe:
             logger.warning(f"Branch-wise Performance (moved) build failed, continuing: {_bwe}")
 
@@ -2481,7 +2592,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         # since the consolidated total is already that branch's number.
         _is_single_branch_gp = len((period_info.get("branches_selected") or [])) == 1
         if branch_gold_purity and not _is_single_branch_gp:
-            elements.append(Paragraph("Branch-wise Gold Purity Breakdown", section_style))
+            _bgp_block = [Paragraph("Branch-wise Gold Purity Breakdown", section_style)]
             for branch_name in sorted(branch_gold_purity.keys()):
                 purities = branch_gold_purity[branch_name]
                 total_br_gold = sum(v.get("net_amount", 0) for v in purities.values() if isinstance(v, dict))
@@ -2513,8 +2624,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         ("TOPPADDING", (0, 0), (-1, -1), 3),
                         ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
                     ]))
-                    elements.append(KeepTogether([branch_heading, t_bgp_top, Spacer(1, 4)]))
-            elements.append(Spacer(1, 8))
+                    _bgp_block.append(KeepTogether([branch_heading, t_bgp_top, Spacer(1, 4)]))
+            if len(_bgp_block) > 1:
+                elements.extend(_landscape(_bgp_block, _LANDSCAPE_W))  # pt.431 — 9 columns → own landscape page(s)
 
     # Studded Jewellery - Category Sales Breakdown
     ab = kpi.get("article_breakdown", [])
@@ -3163,13 +3275,14 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
 
     def _draw_watermark(canvas_, doc_):
         canvas_.saveState()
+        _pw, _ph = canvas_._pagesize  # pt.431 — per-page size (landscape pages differ from doc_.pagesize)
         # Running header (top of every page): period + branches, in brand maroon.
         try:
             canvas_.setFont("Helvetica-Bold", 8)
             canvas_.setFillColor(colors.HexColor("#8B1A3A"))
             canvas_.drawCentredString(
-                doc_.pagesize[0] / 2,
-                doc_.pagesize[1] - 26,
+                _pw / 2,
+                _ph - 26,
                 _running_header,
             )
         except Exception:
@@ -3181,13 +3294,22 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         # which is comfortably inside the printable area on Render's PDF
         # consumer apps.
         canvas_.drawCentredString(
-            doc_.pagesize[0] / 2,
+            _pw / 2,
             18,
             f"Snapshot generated {_snapshot_label}  ·  Refresh in mobile for live numbers  ·  Page {canvas_.getPageNumber()}",
         )
         canvas_.restoreState()
 
-    doc.build(elements, onFirstPage=_draw_watermark, onLaterPages=_draw_watermark)
+    # pt.431 — two page templates: portrait (default) and landscape for the widest tables (see `_landscape`).
+    from reportlab.platypus import BaseDocTemplate, PageTemplate, Frame
+    from reportlab.lib.pagesizes import landscape as _landscape_size
+    doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=15*mm, bottomMargin=15*mm)
+    _pw, _ph = A4
+    doc.addPageTemplates([
+        PageTemplate(id="portrait", frames=[Frame(15*mm, 15*mm, _pw - 30*mm, _ph - 30*mm, id="portrait_f")], onPage=_draw_watermark, pagesize=A4),
+        PageTemplate(id="landscape", frames=[Frame(15*mm, 15*mm, _ph - 30*mm, _pw - 30*mm, id="landscape_f")], onPage=_draw_watermark, pagesize=_landscape_size(A4)),
+    ])
+    doc.build(elements)
     # Release the heavy `elements` flowable list immediately — it's a big
     # chunk of ParagraphStyle/Table objects that ReportLab clones during
     # rendering. Combined with explicit gc, this knocks ~30-40 MB off peak
