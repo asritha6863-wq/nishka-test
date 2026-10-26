@@ -736,8 +736,10 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 tgt_delta_style = ParagraphStyle("TgtDelta", parent=styles["Normal"], fontSize=8, fontName="Helvetica-Bold", textColor=colors.HexColor("#1A1A2E"), alignment=1, leading=10)
 
                 def _tgt_pct_cell(metric: dict) -> str:
+                    # pt.428 — the column header already says "Sales %" / "GP %": no "%" on the value, so 3-digit
+                    # achievements like 119.9 stay on one line in the 42–46pt column instead of wrapping the sign.
                     pct = metric.get("achievement_pct") or 0
-                    return f"{pct:.1f}%"
+                    return f"{pct:.1f}"
 
                 # v211.3 (16/05/2026): "vs Pace" delta — answers the user
                 # question "who is furthest behind right now?". For MTD we
@@ -1290,7 +1292,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         return Paragraph("—", _sp), colors.white, colors.HexColor("#6B7280")
                     bg = colors.HexColor("#DCFCE7") if v >= 100 else colors.HexColor("#FEF3C7") if v >= 70 else colors.HexColor("#FEE2E2")
                     fg = colors.HexColor("#166534") if v >= 100 else colors.HexColor("#92400E") if v >= 70 else colors.HexColor("#991B1B")
-                    return Paragraph(f"{v:.0f}%", _sp), bg, fg
+                    return Paragraph(f"{v:.0f}", _sp), bg, fg  # pt.428 — header is "%", value carries no sign (159 fits, "159%" wrapped)
 
                 st_rows = [[Paragraph(h, _sh) for h in ("Store", "Staff (with target)", "Sales Target", "Sales Actual", "%",
                                                            "GP Target", "GP Actual", "%", "Scheme Target", "Schemes Done", "New", "%")]]
