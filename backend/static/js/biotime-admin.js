@@ -163,6 +163,59 @@ async function addTerminalMapping() {
 
 // ====== MOBILE CHECK-IN CONFIG ======
 
+// pt.433 — Punch review tab: the day's mobile punches as a strip of selfie cards with flags; HR approves or queries in one tap
+function mpShowTab(tab) { renderMobileCheckinConfig(document.getElementById('content'), tab); }
+
+const _PR_FLAG = { late: ['⏰ late', '#FEE2E2', '#991B1B'], away_from_store: ['📍 away from store', '#FEF3C7', '#92400E'], store_pin_missing: ['📍 store pin missing', '#FEF3C7', '#92400E'], other_store: ['📍 other store', '#E0E7FF', '#3730A3'], face_mismatch: ['🙍 face mismatch', '#FEE2E2', '#991B1B'], no_selfie: ['no selfie', '#F1F5F9', '#475569'] };
+
+async function renderPunchReview(c, date, store) {
+  const today = new Date(Date.now() + 4 * 3600 * 1000).toISOString().slice(0, 10);
+  date = date || window._prDate || today; store = store === undefined ? (window._prStore || '') : store;
+  window._prDate = date; window._prStore = store;
+  c.innerHTML = '<p>Loading punches…</p>';
+  try {
+    const r = await fetch(`/api/attendance/punch-review?employee_id=${encodeURIComponent(_mpEid())}&date=${date}${store ? `&branch=${encodeURIComponent(store)}` : ''}`);
+    const d = await r.json();
+    if (!r.ok) { c.innerHTML = `<p style="color:#B91C1C">${d.detail || 'Could not load'}</p>`; return; }
+    const sm = d.summary || {};
+    let html = `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
+      <input type="date" id="pr-date" data-testid="pr-date" value="${date}" max="${today}" onchange="renderPunchReview(document.getElementById('mobile-config-content'), this.value)" style="padding:7px 10px;border:1px solid #d1d5db;border-radius:8px">
+      <select id="pr-store" data-testid="pr-store" onchange="renderPunchReview(document.getElementById('mobile-config-content'), undefined, this.value)" style="padding:7px 10px;border:1px solid #d1d5db;border-radius:8px"><option value="">All stores</option>${(d.stores || []).map(s => `<option ${s === store ? 'selected' : ''}>${s}</option>`).join('')}</select>
+      <span data-testid="pr-summary" style="font-size:12.5px;color:#475569">${sm.punches || 0} mobile punch${sm.punches === 1 ? '' : 'es'} · <b style="color:#B45309">${sm.flagged || 0} flagged</b> · <b style="color:#991B1B">${sm.to_review || 0} to review</b> · ${sm.approved || 0} approved · ${sm.queried || 0} queried</span></div>`;
+    if (!(d.rows || []).length) {
+      html += `<div data-testid="pr-empty" style="background:#fff;border:1px dashed #d1d5db;border-radius:12px;padding:30px;text-align:center;color:#6b7280;font-size:13px">No mobile punches on ${date.split('-').reverse().join('/')}${store ? ` at ${store}` : ''}. Selfies and flags appear here as staff punch in.</div>`;
+    } else {
+      html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px">';
+      for (const x of d.rows) {
+        const rv = x.review, flagged = (x.flags || []).length > 0;
+        html += `<div data-testid="pr-card-${x.attendance_id}" style="background:#fff;border:1px solid ${rv ? '#E5E7EB' : flagged ? '#FCA5A5' : '#BBF7D0'};border-radius:14px;overflow:hidden;display:flex;flex-direction:column">
+          <div style="height:150px;background:#F1F5F9;display:flex;align-items:center;justify-content:center;overflow:hidden">${x.selfie_thumb ? `<img src="${x.selfie_thumb}" alt="selfie" style="width:100%;height:100%;object-fit:cover">` : '<span style="font-size:40px;color:#CBD5E1">👤</span>'}</div>
+          <div style="padding:10px 12px;flex:1;display:flex;flex-direction:column;gap:6px">
+            <div><div style="font-weight:700;font-size:13.5px">${x.name}</div><div style="font-size:11px;color:#6b7280">${x.designation || ''}</div></div>
+            <div style="font-size:12px;color:#334155">${x.branch || '—'} · in <b>${x.check_in || '—'}</b>${x.check_out ? ` · out <b>${x.check_out}</b>` : ''}${x.shift_start ? ` · shift ${x.shift_start}` : ''}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px">${(x.flags || []).map(f => { const m = _PR_FLAG[f] || [f, '#F1F5F9', '#475569']; const extra = f === 'late' ? ` +${x.late_min} min` : f === 'away_from_store' && x.geo_distance_m ? ` ${Math.round(x.geo_distance_m)} m` : ''; return `<span style="background:${m[1]};color:${m[2]};border-radius:6px;padding:1px 7px;font-size:11px;font-weight:700">${m[0]}${extra}</span>`; }).join('') || '<span style="background:#DCFCE7;color:#166534;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:700">✓ clean</span>'}</div>
+            ${x.alerted && x.alerted.length ? `<div style="font-size:10.5px;color:#9ca3af">manager alerted: ${x.alerted.join(', ')}</div>` : ''}
+            <div style="margin-top:auto">${rv ? `<div data-testid="pr-state-${x.attendance_id}" style="font-size:12px;color:${rv.status === 'approved' ? '#166534' : '#B45309'};font-weight:700">${rv.status === 'approved' ? '✓ Approved' : '? Queried'} by ${rv.by_name}${rv.note ? ` — ${rv.note}` : ''} <a href="#" data-testid="pr-clear-${x.attendance_id}" onclick="prAct('${x.attendance_id}','clear');return false" style="color:#6b7280;font-weight:400;margin-left:6px">undo</a></div>`
+              : `<div style="display:flex;gap:6px"><button data-testid="pr-approve-${x.attendance_id}" onclick="prAct('${x.attendance_id}','approve')" style="flex:1;background:#DCFCE7;color:#166534;border:0;padding:7px;border-radius:8px;font-weight:700;cursor:pointer;font-size:12px">✓ Approve</button><button data-testid="pr-query-${x.attendance_id}" onclick="prAct('${x.attendance_id}','query')" style="flex:1;background:#FEF3C7;color:#92400E;border:0;padding:7px;border-radius:8px;font-weight:700;cursor:pointer;font-size:12px">? Query</button></div>`}</div>
+          </div></div>`;
+      }
+      html += '</div>';
+    }
+    c.innerHTML = html;
+  } catch (e) { c.innerHTML = `<p style="color:#B91C1C">Error: ${e.message}</p>`; }
+}
+
+async function prAct(id, action) {
+  let note = '';
+  if (action === 'query') { note = prompt('What should the staff member explain? (sent to them on WhatsApp + bell)', ''); if (note === null) return; }
+  try {
+    const r = await fetch(`/api/attendance/punch-review/${encodeURIComponent(id)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: _mpEid(), action, note }) });
+    const d = await r.json();
+    if (!r.ok) { alert(d.detail || 'Failed'); return; }
+    renderPunchReview(document.getElementById('mobile-config-content'));
+  } catch (e) { alert('Error: ' + e.message); }
+}
+
 // pt.432 — rules card: all-staff switch · scope · location rule · missing-pin rule · selfie · reminders · announcement · readiness
 function _mpEid() { return (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || ''; }
 
@@ -201,6 +254,11 @@ function renderMobileRulesCard(d) {
   html += `<div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;align-items:center">
     <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="mp-rin" data-testid="mp-reminder-in" ${s.reminder_in_enabled ? 'checked' : ''} ${ro ? 'disabled' : ''}> Remind if not punched in <input type="number" id="mp-rin-min" data-testid="mp-reminder-in-min" value="${s.reminder_in_minutes}" min="0" max="180" ${ro ? 'disabled' : ''} style="width:56px;padding:3px 6px;border:1px solid #d1d5db;border-radius:6px"> min after shift start</label>
     <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="mp-rout" data-testid="mp-reminder-out" ${s.reminder_out_enabled ? 'checked' : ''} ${ro ? 'disabled' : ''}> Check-out reminder <input type="number" id="mp-rout-min" data-testid="mp-reminder-out-min" value="${s.reminder_out_minutes}" min="0" max="180" ${ro ? 'disabled' : ''} style="width:56px;padding:3px 6px;border:1px solid #d1d5db;border-radius:6px"> min after shift end</label>
+  </div>
+  <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:10px;align-items:center">
+    <span style="font-size:11px;text-transform:uppercase;font-weight:700;color:#6b7280">Store manager alerts (WhatsApp + bell, instantly)</span>
+    <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="mp-alert-late" data-testid="mp-alert-late" ${s.alert_late !== false ? 'checked' : ''} ${ro ? 'disabled' : ''}> Late punch (vs the rostered shift)</label>
+    <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="mp-alert-geo" data-testid="mp-alert-geo" ${s.alert_geo !== false ? 'checked' : ''} ${ro ? 'disabled' : ''}> Away from the store / pin missing / other store</label>
     ${ro ? '' : '<button data-testid="mp-save" onclick="mpSaveRules()" style="background:#2563eb;color:#fff;border:0;padding:8px 16px;border-radius:8px;font-weight:600;cursor:pointer">Save rules</button>'}
     <span id="mp-save-msg" data-testid="mp-save-msg" style="font-size:12px;color:#166534"></span>
   </div>`;
@@ -230,7 +288,8 @@ async function mpSaveRules() {
   const pick = (n) => { const el = document.querySelector(`input[name="mp-${n}"]:checked`); return el ? el.value : undefined; };
   await _mpPut({ scope: pick('scope'), geo_mode: pick('geo_mode'), missing_pin: pick('missing_pin'), selfie_mode: pick('selfie_mode'),
     reminder_in_enabled: document.getElementById('mp-rin').checked, reminder_in_minutes: parseInt(document.getElementById('mp-rin-min').value || '10', 10),
-    reminder_out_enabled: document.getElementById('mp-rout').checked, reminder_out_minutes: parseInt(document.getElementById('mp-rout-min').value || '15', 10) });
+    reminder_out_enabled: document.getElementById('mp-rout').checked, reminder_out_minutes: parseInt(document.getElementById('mp-rout-min').value || '15', 10),
+    alert_late: document.getElementById('mp-alert-late').checked, alert_geo: document.getElementById('mp-alert-geo').checked });
 }
 
 async function _mpPut(body) {
@@ -255,10 +314,15 @@ async function mpAnnounce(dryRun) {
   } catch (e) { box.textContent = 'Error: ' + e.message; }
 }
 
-async function renderMobileCheckinConfig(container) {
-  container.innerHTML = '<div style="padding:24px"><h2 style="margin-bottom:4px">Mobile Check-in Configuration</h2><p style="color:#666;margin-bottom:24px">Who may punch in from the phone (GPS + optional face), where, and the reminders. Per-person switches below are exceptions.</p><div id="mobile-config-content"><p>Loading...</p></div></div>';
-
+async function renderMobileCheckinConfig(container, tab) {
+  tab = tab || window._mpTab || 'rules';
+  window._mpTab = tab;
+  const tabBtn = (k, label, tid) => `<button data-testid="${tid}" onclick="mpShowTab('${k}')" style="background:${tab === k ? '#111827' : '#fff'};color:${tab === k ? '#fff' : '#374151'};border:1px solid #d1d5db;padding:7px 16px;border-radius:999px;cursor:pointer;font-weight:600;font-size:13px">${label}</button>`;
+  container.innerHTML = `<div style="padding:24px"><h2 style="margin-bottom:4px">Mobile Check-in Configuration</h2><p style="color:#666;margin-bottom:14px">Who may punch in from the phone (GPS + optional face), where, the reminders — and the daily punch review.</p>
+    <div style="display:flex;gap:8px;margin-bottom:18px">${tabBtn('rules', 'Rules & people', 'mp-tab-rules')}${tabBtn('review', 'Punch review', 'mp-tab-review')}</div>
+    <div id="mobile-config-content"><p>Loading...</p></div></div>`;
   const c = document.getElementById('mobile-config-content');
+  if (tab === 'review') { await renderPunchReview(c); return; }
   try {
     const [resp, rulesResp] = await Promise.all([fetch('/api/biotime/mobile-checkin-list'), fetch(`/api/attendance/mobile-settings?employee_id=${encodeURIComponent(_mpEid())}`)]);
     const data = await resp.json();

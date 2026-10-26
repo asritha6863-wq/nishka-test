@@ -3,7 +3,7 @@ Attendance & Leave Management Routes
 Handles employee check-in/out, leave requests, approvals,
 geo-attendance (GPS), and facial recognition
 """
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from typing import Optional, List, Literal
 from datetime import datetime, timezone, timedelta
@@ -233,6 +233,16 @@ async def check_in(request: CheckInRequest):
         })
         await db.attendance.insert_one(attendance_data)
     
+    # pt.433 — late vs rostered shift / flagged location / face mismatch → WhatsApp + bell to the store manager(s), now
+    _alert = {}
+    try:
+        from routes.mobile_punch import punch_alert
+        _alert = await punch_alert(user_doc, {**attendance_data, "employee_id": request.employee_id}, _mp)
+        await db.attendance.update_one({"attendance_id": attendance_id}, {"$set": {"late_min": _alert.get("late_min", 0), "shift_start": _alert.get("shift_start"),
+                                                                              "manager_alerted": _alert.get("alerted") or [], "alerts": _alert.get("alerts") or []}})
+    except Exception as _ae:  # noqa: BLE001 — never fail the punch because of the alert
+        logger.warning(f"[punch-alert] skipped: {_ae}")
+    
     return {
         "message": "Check-in successful",
         "attendance_id": attendance_id,
@@ -243,6 +253,9 @@ async def check_in(request: CheckInRequest):
         "geo_distance_m": geo_distance,
         "geo_branch": matched_branch["branch_name"],
         "face_match": face_match,
+        "late_min": _alert.get("late_min", 0),
+        "shift_start": _alert.get("shift_start"),
+        "manager_alerted": bool(_alert.get("alerted")),
     }
 
 
@@ -455,29 +468,40 @@ async def get_branch_locations():
     return {"locations": locations}
 
 @router.post("/admin/branch-locations")
-async def upsert_branch_location(data: BranchLocationInput):
-    """Create or update branch GPS location"""
+async def upsert_branch_location(data: BranchLocationInput, request: Request):
+    """Create or update branch GPS location. pt.433 — HR / admin / owner only; radius clamped to 20–500 m."""
+    await _require_pin_editor(request)
     now = datetime.now(UAE_TZ)
+    radius = max(20.0, min(float(data.radius_meters or 50), 500.0))
     await db.branch_locations.update_one(
         {"branch_name": data.branch_name.upper()},
         {"$set": {
             "branch_name": data.branch_name.upper(),
             "latitude": data.latitude,
             "longitude": data.longitude,
-            "radius_meters": data.radius_meters,
+            "radius_meters": radius,
             "updated_at": now.isoformat(),
+            "updated_by": (getattr(request.state, "auth_user", None) or {}).get("employee_id"),
         }},
         upsert=True
     )
-    return {"message": f"Branch location for {data.branch_name.upper()} saved", "branch_name": data.branch_name.upper()}
+    return {"message": f"Branch location for {data.branch_name.upper()} saved", "branch_name": data.branch_name.upper(), "radius_meters": radius}
 
 @router.delete("/admin/branch-locations/{branch_name}")
-async def delete_branch_location(branch_name: str):
+async def delete_branch_location(branch_name: str, request: Request):
     """Delete a branch GPS location"""
+    await _require_pin_editor(request)
     result = await db.branch_locations.delete_one({"branch_name": branch_name.upper()})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Branch location not found")
     return {"message": f"Branch location {branch_name.upper()} deleted"}
+
+
+async def _require_pin_editor(request: Request):
+    u = getattr(request.state, "auth_user", None) or {}
+    from routes.mobile_punch import can_edit
+    if not u.get("employee_id") or not await can_edit(str(u["employee_id"])):
+        raise HTTPException(status_code=403, detail="Only HR, admins or the owner can change store GPS pins")
 
 
 # ============ FACE REGISTRATION & VERIFICATION ============

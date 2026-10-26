@@ -24,6 +24,7 @@ UAE = timezone(timedelta(hours=4))
 DEFAULTS = {
     "all_staff": True, "scope": "all", "geo_mode": "strict", "missing_pin": "allow_flag", "selfie_mode": "registered_only",
     "reminder_in_enabled": True, "reminder_in_minutes": 10, "reminder_out_enabled": True, "reminder_out_minutes": 15,
+    "alert_late": True, "alert_geo": True,  # pt.433 — WhatsApp + bell to the store manager the moment a punch is late / away
     "announced_at": None, "announced_count": 0, "enabled_at": None, "enabled_by": None,
 }
 GEO_LABEL = {"within_range": "At the store", "away_from_store": "Away from the store", "store_pin_missing": "Store GPS pin missing",
@@ -159,6 +160,8 @@ class SettingsIn(BaseModel):
     reminder_in_minutes: Optional[int] = None
     reminder_out_enabled: Optional[bool] = None
     reminder_out_minutes: Optional[int] = None
+    alert_late: Optional[bool] = None
+    alert_geo: Optional[bool] = None
 
 
 _ALLOWED = {"scope": {"all", "stores"}, "geo_mode": {"strict", "flag"}, "missing_pin": {"allow_flag", "block"}, "selfie_mode": {"registered_only", "required", "none"}}
@@ -167,7 +170,8 @@ _ALLOWED = {"scope": {"all", "stores"}, "geo_mode": {"strict", "flag"}, "missing
 async def readiness(s: dict) -> dict:
     pins = {_bkey(p.get("branch_name")) async for p in db.branch_locations.find({}, {"_id": 0, "branch_name": 1})}
     stores = {}  # match key → display name (folds "Meenabazar" / "MEENA BAZAR" duplicates in the branches list)
-    async for b in db.branches.find({"is_active": {"$ne": False}}, {"_id": 0, "name": 1}):
+    from routes.branches import get_branches
+    for b in await get_branches():
         k = _bkey(b.get("name"))
         if k:
             stores.setdefault(k, normalize_branch(b.get("name")))
@@ -395,3 +399,190 @@ async def _loop():
 
 def start_punch_reminder_scheduler():
     asyncio.ensure_future(_loop())
+
+
+# ───────────────────────── pt.433 · late / away alerts to the store manager ─────────────────────────
+async def _shift_for(eid: str, branch: str, day: str) -> Optional[dict]:
+    """Published rostered shift of this person for the day → {code, start 'HH:MM', end, name} or None (OFF / LEAVE / no roster)."""
+    from routes.duty_roster import _published_covering, _shifts, OFF, LEAVE
+    for b in {branch, *(await _user_stores(eid))}:
+        doc = await _published_covering(b, day) if b else None
+        code = ((doc or {}).get("entries") or {}).get(eid, {}).get(day)
+        if code and code not in (OFF, LEAVE):
+            sh = next((s for s in await _shifts() if s.get("shift_id") == code), None)
+            if sh and sh.get("slots"):
+                starts = sorted(s.get("start") for s in sh["slots"] if s.get("start"))
+                ends = sorted(s.get("end") for s in sh["slots"] if s.get("end"))
+                return {"code": code, "start": starts[0], "end": ends[-1], "name": sh.get("name") or code}
+    return None
+
+
+async def _user_stores(eid: str) -> List[str]:
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "branch_id": 1, "branch": 1, "assigned_branches": 1}) or {}
+    return home_stores(u)
+
+
+async def store_managers(branch: str, exclude: str = "") -> List[str]:
+    """Store managers for a punch alert: Duty-Roster makers (+ Portal Access holders) of the store, else branches.manager_id."""
+    ids = set()
+    try:
+        from routes.duty_roster import get_settings as _dr_settings, _store_makers
+        ids |= set(await _store_makers(branch, await _dr_settings()))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[punch-alert] makers lookup failed: %s", e)
+    if not ids:
+        b = await db.branches.find_one({"name": {"$regex": f"^{branch}$", "$options": "i"}}, {"_id": 0, "manager_id": 1})
+        if b and b.get("manager_id"):
+            ids.add(str(b["manager_id"]))
+    return sorted(i for i in ids if i and i != exclude)
+
+
+async def punch_alert(user: dict, att: dict, s: Optional[dict] = None) -> dict:
+    """After a mobile punch: late vs the rostered shift start (any minute) and/or a flagged geofence outcome → one WhatsApp + bell
+    to the store manager(s). Returns what was stored on the attendance row: {late_min, shift_start, alerts[], alerted[]}."""
+    from routes.duty_roster import _notify
+    s = s or await get_settings()
+    eid = user.get("employee_id")
+    branch = normalize_branch(att.get("geo_branch") or att.get("location") or "")
+    ci = att.get("check_in_time")
+    ci_uae = ci.astimezone(UAE) if isinstance(ci, datetime) and ci.tzinfo else (ci.replace(tzinfo=timezone.utc).astimezone(UAE) if isinstance(ci, datetime) else datetime.now(UAE))
+    day = ci_uae.strftime("%Y-%m-%d")
+    out = {"late_min": 0, "shift_start": None, "alerts": [], "alerted": []}
+    sh = await _shift_for(eid, branch, day)
+    if sh:
+        out["shift_start"] = sh["start"]
+        hh, mm = [int(x) for x in sh["start"].split(":")]
+        late = int((ci_uae - ci_uae.replace(hour=hh, minute=mm, second=0, microsecond=0)).total_seconds() // 60)
+        out["late_min"] = max(0, late)
+    name = user.get("name") or eid
+    when = ci_uae.strftime("%H:%M")
+    lines = []
+    if s.get("alert_late", True) and out["late_min"] > 0:
+        out["alerts"].append("late")
+        lines.append(f"⏰ {name} punched in at {when} for the {out['shift_start']} shift at {branch} (+{out['late_min']} min).")
+    gs = att.get("geo_status")
+    if s.get("alert_geo", True) and gs and gs != "within_range":
+        out["alerts"].append(gs)
+        if gs == "away_from_store":
+            lines.append(f"📍 {name} punched in at {when} {int(att.get('geo_distance_m') or 0)} m away from {branch}.")
+        elif gs == "store_pin_missing":
+            lines.append(f"📍 {name} punched in at {when} — {branch} has no GPS pin yet, so the location could not be checked.")
+        elif gs == "other_store":
+            lines.append(f"📍 {name} punched in at {when} at {branch}, not at their own store.")
+    if att.get("face_match") is False:
+        out["alerts"].append("face_mismatch")
+        lines.append(f"🙍 {name}'s selfie at {when} did not match the registered face.")
+    if not lines:
+        return out
+    for mgr in await store_managers(branch, exclude=eid):
+        try:
+            await _notify(mgr, "Punch alert", " ".join(lines) + " Open Attendance → Team to review.", "attendance_punch_alert")
+            out["alerted"].append(mgr)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[punch-alert] notify %s failed: %s", mgr, e)
+    return out
+
+
+# ───────────────────────── pt.433 · HR punch review (selfie strip · approve / query) ─────────────────────────
+def _thumb(data_url: str) -> Optional[str]:
+    """Selfie data-URL → 160 px wide JPEG data-URL (the raw selfie is ~40 KB; the strip shows up to 150 of them)."""
+    try:
+        import base64
+        import io
+        from PIL import Image as _PIL
+        raw = data_url.split(",", 1)[1] if "," in data_url else data_url
+        im = _PIL.open(io.BytesIO(base64.b64decode(raw))).convert("RGB")
+        w, h = im.size
+        im = im.resize((160, max(1, int(h * 160 / w))))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=60)
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _flags(a: dict) -> List[str]:
+    f = []
+    if (a.get("late_min") or 0) > 0:
+        f.append("late")
+    gs = a.get("geo_status")
+    if gs and gs != "within_range":
+        f.append(gs)
+    if a.get("face_match") is False:
+        f.append("face_mismatch")
+    if not a.get("selfie_image") and not a.get("selfie_thumb"):
+        f.append("no_selfie")
+    return f
+
+
+def _hm_uae(v) -> Optional[str]:
+    if not isinstance(v, datetime):
+        return None
+    return (v.replace(tzinfo=timezone.utc) if not v.tzinfo else v).astimezone(UAE).strftime("%H:%M")
+
+
+@router.get("/punch-review")
+async def punch_review(employee_id: str = Query(...), date: Optional[str] = None, branch: Optional[str] = None):
+    """HR strip of the day's mobile punches: selfie thumbnail, time, store, flags, review state. Flagged + unreviewed first."""
+    if not await can_edit(employee_id):
+        raise HTTPException(403, "HR / owner only")
+    day = date or datetime.now(UAE).strftime("%Y-%m-%d")
+    q = {"date": day, "source": "mobile", "check_in_time": {"$ne": None}}
+    if branch:
+        q["$or"] = [{"geo_branch": normalize_branch(branch)}, {"location": normalize_branch(branch)}]
+    rows, pending_thumbs = [], []
+    async for a in db.attendance.find(q, {"_id": 0}):
+        thumb = a.get("selfie_thumb")
+        if not thumb and a.get("selfie_image"):
+            thumb = _thumb(a["selfie_image"])
+            if thumb:
+                pending_thumbs.append((a.get("attendance_id"), thumb))
+        rows.append({"attendance_id": a.get("attendance_id"), "employee_id": a.get("employee_id"), "branch": a.get("geo_branch") or a.get("location"),
+                     "check_in": _hm_uae(a.get("check_in_time")), "check_out": _hm_uae(a.get("check_out_time")), "geo_status": a.get("geo_status"), "geo_label": GEO_LABEL.get(a.get("geo_status") or "", a.get("geo_status")),
+                     "geo_distance_m": a.get("geo_distance_m"), "face_match": a.get("face_match"), "late_min": a.get("late_min") or 0, "shift_start": a.get("shift_start"),
+                     "selfie_thumb": thumb, "flags": _flags(a), "review": a.get("review"), "alerted": a.get("manager_alerted") or []})
+    for aid, thumb in pending_thumbs:
+        await db.attendance.update_one({"attendance_id": aid}, {"$set": {"selfie_thumb": thumb}})
+    names = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": [r["employee_id"] for r in rows]}}, {"_id": 0, "employee_id": 1, "name": 1, "designation": 1})}
+    for r in rows:
+        u = names.get(r["employee_id"]) or {}
+        r["name"], r["designation"] = u.get("name") or r["employee_id"], u.get("designation") or ""
+    rows.sort(key=lambda r: (bool(r["review"]), not r["flags"], r["check_in"] or ""))
+    stores = sorted({r["branch"] for r in rows if r["branch"]})
+    return {"date": day, "rows": rows, "stores": stores,
+            "summary": {"punches": len(rows), "flagged": sum(1 for r in rows if r["flags"]), "to_review": sum(1 for r in rows if r["flags"] and not r["review"]),
+                        "approved": sum(1 for r in rows if (r["review"] or {}).get("status") == "approved"), "queried": sum(1 for r in rows if (r["review"] or {}).get("status") == "queried")}}
+
+
+class ReviewIn(BaseModel):
+    employee_id: str
+    action: str  # approve | query | clear
+    note: Optional[str] = None
+
+
+@router.post("/punch-review/{attendance_id}")
+async def punch_review_action(attendance_id: str, body: ReviewIn):
+    if not await can_edit(body.employee_id):
+        raise HTTPException(403, "HR / owner only")
+    if body.action not in ("approve", "query", "clear"):
+        raise HTTPException(400, "action must be approve, query or clear")
+    a = await db.attendance.find_one({"attendance_id": attendance_id}, {"_id": 0, "employee_id": 1, "date": 1, "check_in_time": 1, "geo_branch": 1})
+    if not a:
+        raise HTTPException(404, "Punch not found")
+    if body.action == "clear":
+        await db.attendance.update_one({"attendance_id": attendance_id}, {"$unset": {"review": ""}})
+        return {"attendance_id": attendance_id, "review": None}
+    hr = await db.users.find_one({"employee_id": body.employee_id}, {"_id": 0, "name": 1}) or {}
+    review = {"status": "approved" if body.action == "approve" else "queried", "by": body.employee_id, "by_name": hr.get("name") or body.employee_id,
+              "at": _now_iso(), "note": (body.note or "").strip()[:300]}
+    await db.attendance.update_one({"attendance_id": attendance_id}, {"$set": {"review": review}})
+    if body.action == "query":
+        from routes.duty_roster import _notify
+        ci = a.get("check_in_time")
+        when = ((ci.replace(tzinfo=timezone.utc) if not ci.tzinfo else ci).astimezone(UAE).strftime("%H:%M")) if isinstance(ci, datetime) else ""
+        note = f" HR says: {review['note']}" if review["note"] else ""
+        try:
+            await _notify(a["employee_id"], "Question about your punch", f"HR has a question about your punch-in at {when} on {a.get('date')} ({a.get('geo_branch') or 'store'}).{note} Please reply to HR ({review['by_name']}).", "attendance_punch_query")
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[punch-review] query notify failed: %s", e)
+    return {"attendance_id": attendance_id, "review": review}
