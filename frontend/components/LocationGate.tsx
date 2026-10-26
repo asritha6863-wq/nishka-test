@@ -11,6 +11,23 @@ export function getCurrentLocation() {
   return _currentLocation;
 }
 
+/** pt.432 — fresh GPS fix at tap time (the gate is no longer mounted, and a fix cached at app start goes stale on the way to the store).
+ *  Resolves {latitude, longitude}; throws a friendly Error when location is off / denied / times out. */
+export async function getFreshLocation(timeoutMs = 15000): Promise<{ latitude: number; longitude: number }> {
+  if (Platform.OS !== 'web') {
+    const enabled = await Location.hasServicesEnabledAsync().catch(() => true);
+    if (!enabled) throw new Error('Location is switched off on this phone. Turn on Location (GPS) and try again.');
+  }
+  const { status } = await Location.requestForegroundPermissionsAsync();
+  if (status !== 'granted') throw new Error('Nishka One needs your location to punch in. Allow Location for the app and try again.');
+  const fix = await Promise.race([
+    Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Could not get a GPS fix. Step near a window or outside and try again.')), timeoutMs)),
+  ]);
+  _currentLocation = { latitude: fix.coords.latitude, longitude: fix.coords.longitude };
+  return _currentLocation;
+}
+
 export function LocationGate({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<'checking' | 'granted' | 'denied' | 'unavailable'>('checking');
   const [retrying, setRetrying] = useState(false);

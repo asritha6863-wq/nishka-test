@@ -11,7 +11,7 @@ import { useAuthStore } from '../store/authStore';
 const fmt = (iso?: string | null) => {
   if (!iso) return '';
   const d = new Date(iso);
-  return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' });
 };
 
 export const PunchCard = () => {

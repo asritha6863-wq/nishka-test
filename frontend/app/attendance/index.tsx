@@ -16,7 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { attendanceAPI, leaveAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
-import { getCurrentLocation } from '../../components/LocationGate';
+import { getCurrentLocation, getFreshLocation } from '../../components/LocationGate';
 
 import { BackButton } from '../../components/BackButton';
 
@@ -106,11 +106,15 @@ export default function AttendanceHub() {
     loadData();
   };
 
-  // Helper: get current GPS
-  const getGPS = (): { latitude?: number; longitude?: number } => {
-    const loc = getCurrentLocation();
-    if (loc) return { latitude: loc.latitude, longitude: loc.longitude };
-    return {};
+  // Helper: fresh GPS fix at tap time (pt.432); falls back to the last known fix, throws a friendly error when none
+  const getGPS = async (): Promise<{ latitude: number; longitude: number }> => {
+    try {
+      return await getFreshLocation();
+    } catch (e: any) {
+      const loc = getCurrentLocation();
+      if (loc) return { latitude: loc.latitude, longitude: loc.longitude };
+      throw new Error(e?.message || 'Location access is required to punch in. Please enable GPS.');
+    }
   };
 
   // Helper: stop selfie camera
@@ -154,7 +158,7 @@ export default function AttendanceHub() {
 
       // Now do check-in with GPS + face
       setCheckingIn(true);
-      const gps = getGPS();
+      const gps = await getGPS();
       await attendanceAPI.checkIn({
         employee_id: user!.employee_id,
         ...gps,
@@ -212,14 +216,14 @@ export default function AttendanceHub() {
     // No face registration — just GPS check-in
     setCheckingIn(true);
     try {
-      const gps = getGPS();
+      const gps = await getGPS();
       await attendanceAPI.checkIn({
         employee_id: user.employee_id,
         ...gps,
       });
       await loadData();
     } catch (error: any) {
-      const msg = error?.response?.data?.detail || 'Check-in failed';
+      const msg = error?.response?.data?.detail || error?.message || 'Check-in failed';
       setActionError(msg);
     } finally {
       setCheckingIn(false);
@@ -232,7 +236,7 @@ export default function AttendanceHub() {
     setActionError(null);
     
     try {
-      const gps = getGPS();
+      const gps = await getGPS().catch(() => ({} as any));
       await attendanceAPI.checkOut({
         employee_id: user.employee_id,
         ...gps,
@@ -268,12 +272,12 @@ export default function AttendanceHub() {
     setReturningIn(true);
     setActionError(null);
     try {
-      const gps = getGPS();
+      const gps = await getGPS();
       await attendanceAPI.returnFromOutPass({ employee_id: user.employee_id, ...gps });
       setOutPassActive(false);
       await loadData();
     } catch (error: any) {
-      setActionError(error?.response?.data?.detail || 'Failed to confirm return');
+      setActionError(error?.response?.data?.detail || error?.message || 'Failed to confirm return');
     } finally {
       setReturningIn(false);
     }
@@ -415,7 +419,7 @@ export default function AttendanceHub() {
           </View>
 
           {/* pt.432 — where / how this person may punch from the phone, and today's geofence outcome */}
-          {punchRules && (
+          {punchRules && !todayStatus?.check_in_time && (
             <View style={[styles.errorBanner, { backgroundColor: punchRules.enabled ? '#EFF6FF' : '#FFF7ED' }]} testID="punch-rules-hint">
               <Ionicons name={punchRules.enabled ? 'location-outline' : 'information-circle-outline'} size={16} color={punchRules.enabled ? '#1D4ED8' : '#C2410C'} />
               <Text style={[styles.errorText, { color: punchRules.enabled ? '#1E40AF' : '#9A3412' }]}>{punchRules.hint}</Text>

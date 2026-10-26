@@ -173,7 +173,7 @@ async def readiness(s: dict) -> dict:
             stores.setdefault(k, normalize_branch(b.get("name")))
     staff_by_store = {}
     total = enabled = blocked = 0
-    async for u in db.users.find({"is_active": {"$ne": False}, "is_test_account": {"$ne": True}}, {"_id": 0, "employee_id": 1, "branch_id": 1, "branch": 1, "assigned_branches": 1, "allow_mobile_checkin": 1, "mobile_checkin_blocked": 1}):
+    async for u in db.users.find({"is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "branch_id": 1, "branch": 1, "assigned_branches": 1, "allow_mobile_checkin": 1, "mobile_checkin_blocked": 1}):
         total += 1
         ok, _ = await may_punch(u, s)
         enabled += 1 if ok else 0
@@ -188,7 +188,8 @@ async def readiness(s: dict) -> dict:
 @router.get("/mobile-settings")
 async def mobile_settings(employee_id: str = Query(...)):
     s = await get_settings()
-    return {"settings": s, "can_edit": await can_edit(employee_id), "readiness": await readiness(s)}
+    editor = await can_edit(employee_id)
+    return {"settings": s, "can_edit": editor, "readiness": (await readiness(s)) if editor else None}
 
 
 @router.put("/mobile-settings")
@@ -246,7 +247,7 @@ async def announce(body: AnnounceIn):
     s = await get_settings()
     if not s.get("all_staff"):
         raise HTTPException(400, "Switch mobile punch-in on for all staff first")
-    text = ANNOUNCE.format(selfie=", take the selfie" if s.get("selfie_mode") in ("required", "registered_only") else "")
+    text = ANNOUNCE.format(selfie=", take the selfie" if s.get("selfie_mode") == "required" else (", take the selfie if asked" if s.get("selfie_mode") == "registered_only" else ""))
     from routes.otp_auth import _choose_otp_mobile
     from routes.whatsapp_service import send_whatsapp_text
     from helpers.notifications import create_notification
