@@ -26,12 +26,70 @@ logger = logging.getLogger(__name__)
 # percentage, a code, one word) that would wrap inside its column is shrunk (down to 6 pt) and, if it still
 # does not fit, compacted (43,578,431.35 → 43.58M) or ellipsised — instead of spilling onto a second line.
 # Multi-word text and deliberately multi-line headers keep wrapping as designed.
+import os as _os_mod
 import re as _re
+from decimal import Decimal as _Dec, ROUND_HALF_UP as _HALF_UP
+from xml.sax.saxutils import escape as _xml_escape
 from reportlab.platypus import Table as _RLTable
 from reportlab.platypus.tables import CellStyle as _CellStyle
 from reportlab.pdfbase.pdfmetrics import stringWidth as _sw
 
 _FIT_MIN = 6.0
+
+# pt.430 — "(AED)" in any table header / label is swapped for the official Dirham glyph, coloured like the
+# cell's text (white glyph on the dark header band, black on light rows). Done once, globally, in Table.wrap.
+_AED_TAG = "(AED)"
+_IMG_DIR = _os_mod.path.abspath(_os_mod.path.join(_os_mod.path.dirname(__file__), "..", "static", "img"))
+_DIRHAM_DARK = _os_mod.path.join(_IMG_DIR, "dirham_inline.png")
+_DIRHAM_LIGHT = _os_mod.path.join(_IMG_DIR, "dirham_inline_white.png")
+_HAS_AED_GLYPH = _os_mod.path.exists(_DIRHAM_DARK) and _os_mod.path.exists(_DIRHAM_LIGHT)
+_ALIGN_MAP = {"LEFT": 0, "CENTER": 1, "CENTRE": 1, "RIGHT": 2, "DECIMAL": 2}
+
+
+def _dirham_img(size: float, color) -> str:
+    lum = 0.299 * getattr(color, "red", 0) + 0.587 * getattr(color, "green", 0) + 0.114 * getattr(color, "blue", 0)
+    h = round(size * 0.70, 2)
+    return f'<img src="{_DIRHAM_LIGHT if lum > 0.6 else _DIRHAM_DARK}" width="{round(h * 1.153, 2)}" height="{h}" valign="baseline"/>'
+
+
+def _has_aed(val) -> bool:
+    if isinstance(val, str):
+        return _AED_TAG in val
+    return val.__class__.__name__ == "Paragraph" and _AED_TAG in (getattr(val, "text", None) or "")
+
+
+def _aed_line(markup: str, size: float, color, font: str, avail) -> str:
+    """"Sales Net (AED)" → "Sales Net <glyph>"; when the column is too tight the glyph rides with the last word
+    ("Making<br/>Amt. <glyph>") instead of being orphaned on its own line (ReportLab may break on either side of an image)."""
+    glyph = _dirham_img(size, color)
+    body = markup.rstrip()
+    if not body.endswith(_AED_TAG):
+        return markup.replace(_AED_TAG, glyph)
+    head = body[: -len(_AED_TAG)].rstrip()
+    line = f"{head} {glyph}"
+    if avail is None or "<" in head or _fit_text_width(line, font, size) <= avail - 1:
+        return line
+    parts = head.rsplit(" ", 1)
+    if len(parts) == 2 and _fit_text_width(f"{parts[1]} {glyph}", font, size) <= avail - 1:
+        return f"{parts[0]}<br/>{parts[1]} {glyph}"
+    return line
+
+
+def _aed_cell(val, cs, avail=None):
+    """String / Paragraph cell containing "(AED)" → Paragraph with the Dirham glyph, keeping the cell's font, size, colour and alignment."""
+    from reportlab.platypus import Paragraph
+    from reportlab.lib.styles import ParagraphStyle
+    if isinstance(val, str):
+        size = float(cs.fontsize)
+        leading = float(cs.leading or 0)
+        if leading < size * 1.1:
+            leading = size * 1.2
+        st = ParagraphStyle("aedHdr", fontName=cs.fontname, fontSize=size, leading=leading, textColor=cs.color,
+                            alignment=_ALIGN_MAP.get(str(cs.alignment).upper(), 0))
+        markup = "<br/>".join(_aed_line(_xml_escape(ln), size, cs.color, cs.fontname, avail) for ln in val.split("\n"))
+        return Paragraph(markup, st)
+    st = val.style
+    return Paragraph(_aed_line(val.text, float(st.fontSize), st.textColor, st.fontName, avail), st)
 _NUMERIC_RX = _re.compile(r"^[▲▼△▽+\-−]?\s*[\d][\d,]*(\.\d+)?\s*%?$")
 _IMG_RX = _re.compile(r'<img[^>]*width="?([\d.]+)"?[^>]*>', _re.I)
 _TAG_RX = _re.compile(r"<[^>]+>")
@@ -97,11 +155,13 @@ class Table(_RLTable):
                     spanned.add((r, c))
         for r, row in enumerate(self._cellvalues):
             for c, val in enumerate(row):
-                if c >= len(widths) or widths[c] is None or (r, c) in spanned:
-                    continue
                 cs = self._cellStyles[r][c]
-                avail = float(widths[c]) - float(getattr(cs, "leftPadding", 6)) - float(getattr(cs, "rightPadding", 6))
-                if avail <= 4:
+                fit_ok = c < len(widths) and widths[c] is not None and (r, c) not in spanned
+                avail = (float(widths[c]) - float(getattr(cs, "leftPadding", 6)) - float(getattr(cs, "rightPadding", 6))) if fit_ok else None
+                if _HAS_AED_GLYPH and _has_aed(val):
+                    val = _aed_cell(val, cs, avail)
+                    self._cellvalues[r][c] = val
+                if not fit_ok or avail <= 4:
                     continue
                 if isinstance(val, str):
                     self._fit_string(r, c, val, cs, avail)
@@ -162,6 +222,19 @@ def _fmt(n):
     if abs(n) >= 1:
         return f"{n:,.2f}"
     return f"{n:,.2f}"
+
+
+def _fmt_pdf(n):
+    """pt.430 — PDF only: whole dirhams, half-up (6,661,021.54 → 6,661,022 · 2.50 → 3). Excel keeps `_fmt` (2 dp)."""
+    if not n and n != 0:
+        return "0"
+    try:
+        q = _Dec(str(n)).quantize(_Dec("1"), rounding=_HALF_UP)
+    except Exception:  # noqa: BLE001
+        return _fmt(n)
+    if q == 0:
+        q = _Dec(0)
+    return f"{q:,}"
 
 
 def _gmd_trend_spark(values: list):
@@ -323,7 +396,7 @@ def _karat_trend_section(kt: dict, section_style, styles) -> list:
         data.append([Paragraph(f"{k['purity']}<br/><font size=6 color='#6B7280'>Gold GP %</font>", lbl)]
                     + [_pct_cell(p) for p in k["points"]] + [_delta_cell(k)])
         data.append([Paragraph("Net sales (AED)", sub)]
-                    + [Paragraph(_fmt(p["net"]) if p["net"] > 0 else "—", num if p["net"] > 0 else dash) for p in k["points"]] + [""])
+                    + [Paragraph(_fmt_pdf(p["net"]) if p["net"] > 0 else "—", num if p["net"] > 0 else dash) for p in k["points"]] + [""])
         bg = colors.white if i % 2 == 0 else colors.HexColor("#FFFBEB")
         style_cmds += [("BACKGROUND", (0, r), (-1, r + 1), bg),
                        ("LINEBELOW", (0, r), (-1, r), 0.25, colors.HexColor("#F3F4F6")),
@@ -501,7 +574,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         from every table cell — the currency is now shown ONCE in each money
         column header as "(AED)". The glyph is kept only on the headline KPI
         tiles + AVG TICKET chip on the cover page."""
-        amt = _fmt(amount_val) if not isinstance(amount_val, str) else amount_val
+        amt = _fmt_pdf(amount_val) if not isinstance(amount_val, str) else amount_val
         if size == 7:
             style = _dh_cell_style_7
         elif size == 8:
@@ -711,7 +784,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
         chips = []
         # Always-present chips
         chips.append(_chip("MARGIN", f"{_qi_margin:.1f}%", margin_style))
-        chips.append(_chip("AVG TICKET", _dh(f"{_fmt(_qi_avg_ticket)}", 9), chip_value_style_blue))
+        chips.append(_chip("AVG TICKET", _dh(f"{_fmt_pdf(_qi_avg_ticket)}", 9), chip_value_style_blue))
         chips.append(_chip("STUDDED MIX", f"{_qi_studded_mix:.1f}%", chip_value_style_purple))
         # Conditional chips (only when meaningful)
         if _qi_top_branch:
@@ -794,13 +867,13 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
             return [Paragraph(label.upper(), tile_label_style), Spacer(1, 4), Paragraph(value, tile_value_style)]
 
         tile_row1 = [
-            _tile("Turnover (Net)", _dh(f"{_fmt(total_sales_val)}", 13)),
-            _tile("Gross Profit", _dh(f"{_fmt(gross_profit_val)}", 13)),
+            _tile("Turnover (Net)", _dh(f"{_fmt_pdf(total_sales_val)}", 13)),
+            _tile("Gross Profit", _dh(f"{_fmt_pdf(gross_profit_val)}", 13)),
             _tile("GP", f"{margin_val:.1f}%"),
         ]
         tile_row2 = [
             _tile("Gold Weight", f"{gold_wt_val:,.1f} gm"),
-            _tile("Studded Value", _dh(f"{_fmt(studded_val)}", 13)),
+            _tile("Studded Value", _dh(f"{_fmt_pdf(studded_val)}", 13)),
             _tile("Total Bills", f"{total_bills_val:,}"),
         ]
         tiles_table = Table([tile_row1, tile_row2], colWidths=[180, 180, 180], rowHeights=[55, 55])
@@ -1014,11 +1087,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         # wider 80pt column. Pre-fix the .35/.44/.51 decimals were
                         # wrapping to a second line which broke vertical alignment with
                         # the % and Period cells.
-                        Paragraph(_fmt(s.get('actual') or 0), tgt_value_style_sm),
-                        Paragraph(_fmt(s.get('target') or 0), tgt_value_style_sm),
+                        Paragraph(_fmt_pdf(s.get('actual') or 0), tgt_value_style_sm),
+                        Paragraph(_fmt_pdf(s.get('target') or 0), tgt_value_style_sm),
                         Paragraph(_tgt_pct_cell(s), tgt_value_style),
-                        Paragraph(_fmt(g.get('actual') or 0), tgt_value_style_sm),
-                        Paragraph(_fmt(g.get('target') or 0), tgt_value_style_sm),
+                        Paragraph(_fmt_pdf(g.get('actual') or 0), tgt_value_style_sm),
+                        Paragraph(_fmt_pdf(g.get('target') or 0), tgt_value_style_sm),
                         Paragraph(_tgt_pct_cell(g), tgt_value_style),
                         _delta_para,
                     ])
@@ -1351,11 +1424,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             _per_delta_para, _per_delta_tier = _delta_paragraph(s, g, period_key)
                             per_rows.append([
                                 Paragraph(f"<b>{label}</b>", tgt_label_style),
-                                Paragraph(_fmt(s.get('actual') or 0), tgt_value_style_sm),
-                                Paragraph(_fmt(s.get('target') or 0), tgt_value_style_sm),
+                                Paragraph(_fmt_pdf(s.get('actual') or 0), tgt_value_style_sm),
+                                Paragraph(_fmt_pdf(s.get('target') or 0), tgt_value_style_sm),
                                 Paragraph(_tgt_pct_cell(s), tgt_value_style),
-                                Paragraph(_fmt(g.get('actual') or 0), tgt_value_style_sm),
-                                Paragraph(_fmt(g.get('target') or 0), tgt_value_style_sm),
+                                Paragraph(_fmt_pdf(g.get('actual') or 0), tgt_value_style_sm),
+                                Paragraph(_fmt_pdf(g.get('target') or 0), tgt_value_style_sm),
                                 Paragraph(_tgt_pct_cell(g), tgt_value_style),
                                 _per_delta_para,
                             ])
@@ -1620,7 +1693,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         share = (b.get('total_sales', 0) / total_br_sales * 100) if total_br_sales else 0
                         yy = legend_y - i * 18
                         d.add(Rect(legend_x, yy, 12, 12, fillColor=palette[i % len(palette)], strokeColor=palette[i % len(palette)]))
-                        label = f"{b.get('branch','')}  —  AED {_fmt(b.get('total_sales',0))}  ({share:.1f}%)"
+                        label = f"{b.get('branch','')}  —  AED {_fmt_pdf(b.get('total_sales',0))}  ({share:.1f}%)"
                         d.add(String(legend_x + 18, yy + 2, label, fontName="Helvetica", fontSize=9, fillColor=colors.HexColor("#111827")))
                     elements.append(d)
                     elements.append(Spacer(1, 10))
@@ -1847,9 +1920,9 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         return
                     roll_rows.append([
                         Paragraph(f"<b>{scope_label}</b>", label),
-                        Paragraph(_fmt(r.get('making_amount') or 0), val),
-                        Paragraph(_fmt(r.get('collected_making') or 0), val),
-                        Paragraph(_fmt(r.get('discount_aed') or 0), val),
+                        Paragraph(_fmt_pdf(r.get('making_amount') or 0), val),
+                        Paragraph(_fmt_pdf(r.get('collected_making') or 0), val),
+                        Paragraph(_fmt_pdf(r.get('discount_aed') or 0), val),
                         Paragraph(_making_pct_cell(r), pct_style),
                         _gmd_pct_para(r),
                     ])
@@ -1914,7 +1987,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             _gmd_pct_para(gcgb),
                             Paragraph(_making_pct_cell(b), pct_style),
                             spark,
-                            Paragraph(_fmt(b.get('discount_aed') or 0), val),
+                            Paragraph(_fmt_pdf(b.get('discount_aed') or 0), val),
                         ])
                         br_tier_rows.append((
                             len(br_rows) - 1,
@@ -1981,8 +2054,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 def _sd_row(scope_label, r):
                     return [
                         Paragraph(f"<b>{scope_label}</b>", sd_label),
-                        Paragraph(_fmt(r.get("net_amount") or 0), sd_val),
-                        Paragraph(_fmt(r.get("discount_aed") or 0), sd_val),
+                        Paragraph(_fmt_pdf(r.get("net_amount") or 0), sd_val),
+                        Paragraph(_fmt_pdf(r.get("discount_aed") or 0), sd_val),
                         Paragraph(_p(r.get("discount_pct")), sd_pct),
                         Paragraph(_p(r.get("diamond_disc_pct")), sd_pct),
                         Paragraph(_p(r.get("mc_disc_pct")), sd_pct),
@@ -2130,8 +2203,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         Paragraph(f"{nm}{_cross_branch_note(sp)}", name_cell_cover),
                         _lookup_code_cov(nm),
                         sp.get('branch', ''),
-                        Paragraph(_fmt(sp.get('total_profit', 0)), name_cell_cover),
-                        Paragraph(_fmt(sp.get('total_sales', 0)), name_cell_cover),
+                        Paragraph(_fmt_pdf(sp.get('total_profit', 0)), name_cell_cover),
+                        Paragraph(_fmt_pdf(sp.get('total_sales', 0)), name_cell_cover),
                         str(int(sp.get('total_bills') or sp.get('bill_count') or 0)),
                     ])
                 # v213.81 — Match dimensions to the Bottom 5 Slow-Pace
@@ -2193,8 +2266,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         Paragraph(nm, _name_cell_slow),
                         r.get("code") or _lookup_code_cov(nm),
                         r.get("branch", ""),
-                        Paragraph(_fmt(r.get('mtd_gp', 0)), _name_cell_slow),
-                        Paragraph(_fmt(r.get('gp_target', 0)), _name_cell_slow),
+                        Paragraph(_fmt_pdf(r.get('mtd_gp', 0)), _name_cell_slow),
+                        Paragraph(_fmt_pdf(r.get('gp_target', 0)), _name_cell_slow),
                         f"{g_pct:.1f}%",
                         spark,
                     ])
