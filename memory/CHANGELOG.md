@@ -4369,3 +4369,6 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 
 ## 2026-10-26 — pt.428 — sales report PDF: no stray "%" wrap
 - `reports/pdf_generator.py`: Targets tables (Sales % / GP % columns) and the Staff Targets & Schemes table ("%" columns) print the value without the "%" sign — the header already says it — so 3-digit achievements (119.9, 159) no longer wrap the sign onto a second line. Verified on a freshly generated PDF (pages 2–3).
+
+## 2026-10-26 — pt.429 — report PDF: auto-fit cells
+- `reports/pdf_generator.py`: module-level `Table` subclass (used by every table in the report) fits single-token cells at layout time — shrink to ≥ 6 pt, then compact numbers (43,578,431.35 → 43.58M) or ellipsise — instead of wrapping; headers / multi-word text wrap as before; spanned cells skipped. Verified on regenerated October-2026 all-branches PDFs (13 pages, no fitter warnings).

@@ -21,6 +21,140 @@ from fastapi.responses import StreamingResponse
 logger = logging.getLogger(__name__)
 
 
+# ─────────────────────────────── pt.429 — auto-fit table cells ───────────────────────────────
+# Every table in the report goes through `Table` below. At layout time a single-token cell (a number, a
+# percentage, a code, one word) that would wrap inside its column is shrunk (down to 6 pt) and, if it still
+# does not fit, compacted (43,578,431.35 → 43.58M) or ellipsised — instead of spilling onto a second line.
+# Multi-word text and deliberately multi-line headers keep wrapping as designed.
+import re as _re
+from reportlab.platypus import Table as _RLTable
+from reportlab.platypus.tables import CellStyle as _CellStyle
+from reportlab.pdfbase.pdfmetrics import stringWidth as _sw
+
+_FIT_MIN = 6.0
+_NUMERIC_RX = _re.compile(r"^[▲▼△▽+\-−]?\s*[\d][\d,]*(\.\d+)?\s*%?$")
+_IMG_RX = _re.compile(r'<img[^>]*width="?([\d.]+)"?[^>]*>', _re.I)
+_TAG_RX = _re.compile(r"<[^>]+>")
+
+
+def _fit_compact(plain: str) -> str:
+    """43,578,431.35 → 43.58M · 1,877,387 → 1.88M · 634,296 → 634K; sign / arrow / % preserved."""
+    m = _re.match(r"^([▲▼△▽+\-−]?\s*)([\d][\d,]*(?:\.\d+)?)(\s*%?)$", plain.strip())
+    if not m:
+        return plain
+    lead, num, tail = m.groups()
+    try:
+        v = float(num.replace(",", ""))
+    except ValueError:
+        return plain
+    if abs(v) >= 1_000_000:
+        body = f"{v / 1_000_000:.2f}M"
+    elif abs(v) >= 10_000:
+        body = f"{v / 1_000:.0f}K"
+    elif abs(v) >= 1_000:
+        body = f"{v / 1_000:.1f}K"
+    else:
+        body = f"{v:.0f}" if "." in num else num
+    return f"{lead}{body}{tail}".replace("  ", " ")
+
+
+def _fit_text_width(markup: str, font: str, size: float) -> float:
+    plain = _TAG_RX.sub("", markup).replace("&nbsp;", " ").replace("&amp;", "&").replace("&gt;", ">").replace("&lt;", "<")
+    w = _sw(plain, font, size)
+    for im in _IMG_RX.findall(markup):
+        try:
+            w += float(im)
+        except ValueError:
+            pass
+    return w
+
+
+def _fit_wrappable(plain: str) -> bool:
+    """True when the text may wrap: anything with a space that is not a signed / arrowed number (headers, names, notes)."""
+    t = plain.strip()
+    return "\n" in t or (" " in t and not _NUMERIC_RX.match(t))
+
+
+class Table(_RLTable):
+    _fitted = False
+
+    def wrap(self, availWidth, availHeight):
+        if not self._fitted:
+            self._fitted = True
+            try:
+                self._autofit()
+            except Exception as e:  # noqa: BLE001 — never let the fitter break a report
+                logger.warning("[pdf-fit] autofit skipped: %s", e)
+        return super().wrap(availWidth, availHeight)
+
+    def _autofit(self):
+        widths = self._colWidths or []
+        spanned = set()
+        for cmd in self._spanCmds:
+            (c0, r0), (c1, r1) = cmd[1], cmd[2]
+            for r in range(r0, r1 + 1):
+                for c in range(c0, c1 + 1):
+                    spanned.add((r, c))
+        for r, row in enumerate(self._cellvalues):
+            for c, val in enumerate(row):
+                if c >= len(widths) or widths[c] is None or (r, c) in spanned:
+                    continue
+                cs = self._cellStyles[r][c]
+                avail = float(widths[c]) - float(getattr(cs, "leftPadding", 6)) - float(getattr(cs, "rightPadding", 6))
+                if avail <= 4:
+                    continue
+                if isinstance(val, str):
+                    self._fit_string(r, c, val, cs, avail)
+                elif val.__class__.__name__ == "Paragraph":
+                    self._fit_paragraph(r, c, val, avail)
+
+    def _fit_string(self, r, c, text, cs, avail):
+        if _fit_wrappable(text) or not text.strip():
+            return
+        font, size = cs.fontname, float(cs.fontsize)
+        need = _sw(text, font, size)
+        if need <= avail:
+            return
+        new = max(_FIT_MIN, size * avail / need * 0.97)
+        if _sw(text, font, new) > avail:
+            text = _fit_compact(text) if _NUMERIC_RX.match(text.strip()) else _fit_ellipsis(text, font, new, avail)
+            self._cellvalues[r][c] = text
+        ncs = _CellStyle(f"fit({r},{c})", cs)
+        ncs.fontsize, ncs.leading = new, new * 1.2
+        self._cellStyles[r][c] = ncs
+
+    def _fit_paragraph(self, r, c, para, avail):
+        markup = getattr(para, "text", None)
+        if not isinstance(markup, str) or "<br" in markup.lower():
+            return
+        plain = _TAG_RX.sub("", markup).replace("&nbsp;", " ")
+        if _fit_wrappable(plain) or not plain.strip():
+            return
+        st = para.style
+        font, size = st.fontName, float(st.fontSize)
+        need = _fit_text_width(markup, font, size)
+        if need <= avail:
+            return
+        new = max(_FIT_MIN, size * avail / need * 0.97)
+        if _fit_text_width(markup, font, new) > avail:
+            if _NUMERIC_RX.match(plain.strip()):
+                markup = _re.sub(r"[▲▼△▽+\-−]?\s*[\d][\d,]*(\.\d+)?\s*%?(?=(<[^>]+>)*$)", lambda m: _fit_compact(m.group(0)), markup, count=1)
+            else:
+                markup = _fit_ellipsis(plain, font, new, avail)
+        from reportlab.lib.styles import ParagraphStyle
+        ns = ParagraphStyle(f"{st.name}_fit", parent=st, fontSize=new, leading=max(new * 1.15, new + 1))
+        from reportlab.platypus import Paragraph
+        self._cellvalues[r][c] = Paragraph(markup, ns)
+
+
+def _fit_ellipsis(text: str, font: str, size: float, avail: float) -> str:
+    t = text.strip()
+    while len(t) > 2 and _sw(t + "…", font, size) > avail:
+        t = t[:-1]
+    return t + "…" if t != text.strip() else t
+
+
+
 def _fmt(n):
     """Format number for reports - full comma-separated numbers for clarity"""
     if not n and n != 0:
@@ -147,7 +281,7 @@ def _karat_trend_section(kt: dict, section_style, styles) -> list:
     """pt.304 — 'Gold GP % Trend by Karat' table: per karat a tiered GP % row and a
     Net-sales row across the last N months, plus the change vs the previous month."""
     from reportlab.lib import colors
-    from reportlab.platypus import Paragraph, Table, TableStyle
+    from reportlab.platypus import Paragraph, TableStyle  # Table = the auto-fitting subclass at module level (pt.429)
     from reportlab.lib.styles import ParagraphStyle
     from helpers.gold_gp_tiers import tier_colors
     months = kt.get("months") or []
@@ -317,7 +451,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
-    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, KeepTogether, PageBreak
+    from reportlab.platypus import SimpleDocTemplate, TableStyle, Paragraph, Spacer, KeepTogether, PageBreak  # Table = auto-fitting subclass (pt.429)
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     import os as _os
 
