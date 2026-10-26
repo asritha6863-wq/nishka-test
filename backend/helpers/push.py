@@ -111,7 +111,10 @@ def kick_push(employee_ids: Iterable[str], title: str, message: str, reference_t
 
     async def _run():
         try:
-            await push_to(ids, title, message, url, tag=f"{reference_type or 'n'}:{reference_id or ''}")
+            from helpers.alert_prefs import filter_ids
+            wanted = await filter_ids(ids, "push", notification_type)  # pt.427 — per-person alert preferences
+            if wanted:
+                await push_to(wanted, title, message, url, tag=f"{reference_type or 'n'}:{reference_id or ''}")
         except Exception as e:  # noqa: BLE001
             logger.warning("[push] fan-out failed: %s", str(e)[:160])
     loop.create_task(_run())

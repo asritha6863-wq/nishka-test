@@ -22,7 +22,7 @@ from pydantic import BaseModel
 
 from database import db
 from helpers import object_storage
-from routes.travel import (REQ, FILES, CABINS, CABIN_RANK, PORTAL_DEFAULTS, portal_catalog, _ctx, _get, _save, _active_lines, _now, _r2, _who, _hist, _parse_date, _d, ddmmyyyy, audit,
+from routes.travel import (REQ, FILES, CABINS, CABIN_RANK, PORTAL_DEFAULTS, portal_catalog, _ctx, _get, _save, _public, _active_lines, _now, _r2, _who, _hist, _parse_date, _d, ddmmyyyy, audit,
                            to_aed, _norm_cur, _dec_profile, _passport_warning, _allowed_cabin, _missing, _people, _selection_total)
 
 logger = logging.getLogger(__name__)
@@ -364,6 +364,10 @@ async def inbound_quote(request: Request):
         await db["travel_inbound_log"].insert_one({**log, "status": "closed_trip"})
         return {"matched": True, "number": number, "stored": False, "reason": f"trip is {doc.get('status')}"}
     txt, imgs, used = _email_inputs(mail)
+    if _looks_like_ticket(mail, doc):  # pt.427 — the agency's e-ticket / confirmation reply
+        res = await _capture_ticket(doc, mail, txt, imgs, used, s, log)
+        if res is not None:
+            return res
     data = await _llm_json(_QUOTE_SYS, f"{_trip_ctx(doc)}\n\nQUOTE (forwarded e-mail):\n{txt or '(see attached image)'}", imgs, "inbound", "quote", doc["trip_id"])
     q = _quote_normalize(doc, data)
     files = [f for f in [await _store_quote_file(doc["trip_id"], a, mail["sender"]) for a in used[:5]] if f]
@@ -451,8 +455,14 @@ async def parse_ticket(trip_id: str, request: Request, file: UploadFile = File(.
     _desk(caps)
     doc = await _get(trip_id, actor, caps, s)
     txt, imgs, _meta = await _extract_inputs(file, None)
+    return await _ticket_parse(doc, txt, imgs, str(actor["employee_id"]))
+
+
+async def _ticket_parse(doc: dict, txt: str, imgs: list, actor_id: str) -> dict:
+    """pt.427 — shared by the desk's ticket reader and the inbound agency e-mail."""
+    trip_id = doc["trip_id"]
     data = await _llm_json(_TICKET_SYS, f"{_trip_ctx(doc)}\nTravelers on this trip: " + "; ".join(f"{t['name']} (passport: {_passport_name(t) or 'n/a'})" for t in _active_lines(doc)) +
-                           f"\n\nDOCUMENT:\n{txt or '(see attached image)'}", imgs, str(actor["employee_id"]), "ticket", trip_id)
+                           f"\n\nDOCUMENT:\n{txt or '(see attached image)'}", imgs, actor_id, "ticket", trip_id)
     lines = _active_lines(doc)
     matches, unmatched = [], []
     used = set()
@@ -592,7 +602,7 @@ async def send_rfq(trip_id: str, body: RfqIn, request: Request):
                 row["email_status"] = f"failed: {e}"
         if t["phone"]:
             try:
-                r = await send_whatsapp_text(t["phone"], text[:3500], context={"module": "routes.travel_desk_tools", "kind": "rfq", "employee_id": str(actor["employee_id"]), "trip_id": trip_id})
+                r = await send_whatsapp_text(t["phone"], text[:3500], context={"module": "routes.travel_desk_tools", "kind": "rfq", "sent_by": str(actor["employee_id"]), "trip_id": trip_id})
                 row["whatsapp_status"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
             except Exception as e:  # noqa: BLE001
                 row["whatsapp_status"] = f"failed: {e}"
@@ -1020,7 +1030,7 @@ async def send_booking_order(trip_id: str, body: BookingOrderIn, request: Reques
             row["email_status"] = f"failed: {e}"
     if vc.get("phone"):
         try:
-            r = await send_whatsapp_text(vc["phone"], text[:3500], context={"module": "routes.travel_desk_tools", "kind": "booking_order", "employee_id": str(actor["employee_id"]), "trip_id": trip_id})
+            r = await send_whatsapp_text(vc["phone"], text[:3500], context={"module": "routes.travel_desk_tools", "kind": "booking_order", "sent_by": str(actor["employee_id"]), "trip_id": trip_id})
             row["whatsapp_status"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
         except Exception as e:  # noqa: BLE001
             row["whatsapp_status"] = f"failed: {e}"
@@ -1061,3 +1071,147 @@ async def save_vendors(body: VendorsIn, request: Request):
     await db[SETTINGS_COLL].update_one({"key": "main"}, {"$set": {"vendors": vendors, "updated_at": _now(), "updated_by": _who(actor)}}, upsert=True)
     await audit(actor, "vendors_updated", {"trip_id": None, "number": "settings"}, f"{len(vendors)} agencies")
     return {"vendors": [{**v, **{k: _vendor_contact(v)[k] for k in ("email", "phone")}} for v in vendors], "can_edit": True}
+
+
+# ───────────────────────── pt.427 — agency e-ticket reply → attached to the trip, auto-booked or one-tap confirm ─────────────────────────
+TICKET_RX = re.compile(r"e-?ticket|ticket(s)?\s+(attached|issued|confirmed)|\bPNR\b|booking\s+(confirmation|confirmed|reference)|itinerary\s+receipt|confirmation\s+(no|number)|\bticketed\b|hotel\s+voucher", re.I)
+
+
+def _looks_like_ticket(mail: dict, doc: dict) -> bool:
+    blob = f"{mail.get('subject') or ''}\n{(mail.get('text') or '')[:4000]}\n" + " ".join(a.get("name") or "" for a in mail.get("attachments") or [])
+    if TICKET_RX.search(blob):
+        return True
+    # we asked this agency to book → treat its reply as a ticket first; the reader falls back to a quote when it is not one
+    return bool(doc.get("booking_orders")) and doc.get("status") in ("option_selected", "booked", "with_travel_desk", "options_sent")
+
+
+def _ticket_complete(doc: dict, parsed: dict) -> bool:
+    """Every active traveler has a ticket number, there is a PNR, names match, and a hotel (if required) has its confirmation."""
+    if not parsed.get("pnr") or parsed.get("kind") not in ("eticket",):
+        return False
+    if (parsed.get("confidence") or 0) < 0.75 or parsed.get("missing") or parsed.get("unmatched"):
+        return False
+    if any(m.get("match") != "exact" or not m.get("ticket_no") for m in parsed.get("matches") or []):
+        return False
+    hot = doc.get("hotel") or {}
+    if hot.get("required") and hot.get("status") != "booked" and not ((parsed.get("hotel") or {}).get("confirmation_no")):
+        return False
+    return doc.get("status") in ("option_selected", "options_sent", "with_travel_desk") and not any(t.get("missing") for t in _active_lines(doc))
+
+
+def _inbound_actor() -> dict:
+    return {"employee_id": "inbound", "name": "Agency e-mail"}
+
+
+async def _store_ticket_files(doc: dict, used: list, sender: str) -> list:
+    lines = _active_lines(doc)
+    files = []
+    for a in used[:6]:
+        name_l = (a.get("name") or "").lower()
+        owner = next((t for t in lines if any(part and part.lower() in name_l for part in (t.get("name") or "").split() if len(part) > 2)), None) if len(lines) > 1 else (lines[0] if lines else None)
+        f = await _store_quote_file(doc["trip_id"], a, sender)
+        if not f:
+            continue
+        upd = {"kind": "eticket" if owner else "attachment", "label": "E-ticket (agency e-mail)", "employee_id": owner["employee_id"] if owner else None, "pending_review": True}
+        await db[FILES].update_one({"file_id": f["file_id"]}, {"$set": upd})
+        files.append({**f, **upd})
+    return files
+
+
+async def _capture_ticket(doc: dict, mail: dict, txt: str, imgs: list, used: list, s: dict, log: dict) -> Optional[dict]:
+    from routes import travel_notify as tn
+    parsed = await _ticket_parse(doc, txt, imgs, "inbound")
+    if parsed.get("kind") not in ("eticket", "voucher") and not parsed.get("pnr") and not (parsed.get("hotel") or {}).get("confirmation_no"):
+        return None  # not a ticket after all → quote path
+    keep = [a for a in (mail.get("attachments") or []) if (a.get("content_type") or "").lower() == "application/pdf" or (a.get("name") or "").lower().endswith(".pdf")
+            or re.search(r"ticket|itinerary|voucher|confirm|booking|receipt", (a.get("name") or "").lower())
+            or ((a.get("content_type") or "").startswith("image/") and len(a.get("data") or b"") >= 15000)]  # skip signature logos
+    files = await _store_ticket_files(doc, keep or used, mail.get("sender") or "")
+    entry = {"inbox_id": str(uuid.uuid4())[:8], "at": _now(), "sender": (mail.get("sender") or "")[:160], "subject": (mail.get("subject") or "")[:200], "kind": parsed.get("kind"),
+             "airline": parsed.get("airline"), "pnr": parsed.get("pnr"), "flight_numbers": parsed.get("flight_numbers"), "flight_cost": parsed.get("flight_cost"), "currency": parsed.get("currency"),
+             "hotel": parsed.get("hotel"), "matches": parsed.get("matches") or [], "unmatched": parsed.get("unmatched") or [], "confidence": parsed.get("confidence"), "note": parsed.get("note"),
+             "files": [{"file_id": f["file_id"], "name": f["name"], "employee_id": f.get("employee_id")} for f in files], "status": "new"}
+    complete = _ticket_complete(doc, parsed)
+    await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$push": {"ticket_inbox": {"$each": [entry], "$slice": -10}, "history": _hist(_inbound_actor(), "ticket_received", f"{parsed.get('pnr') or 'no PNR'} · {len(files)} file(s) · from {(mail.get('sender') or '?')[:60]}")}, "$set": {"updated_at": _now()}})
+    await db["travel_inbound_log"].insert_one({**log, "status": "ticket_stored", "inbox_id": entry["inbox_id"], "pnr": parsed.get("pnr"), "files": len(files), "complete": complete})
+    handler = (doc.get("desk_handler") or {}).get("employee_id")
+    desk = await tn.people([handler] if handler else (s.get("travel_desk_ids") or []))
+    if complete:
+        fresh = await db[REQ].find_one({"trip_id": doc["trip_id"]}, {"_id": 0})
+        try:
+            await _book_from_entry(fresh, entry, _inbound_actor(), s, {"desk": False}, source="auto-booked from the agency e-mail")
+            await db[REQ].update_one({"trip_id": doc["trip_id"], "ticket_inbox.inbox_id": entry["inbox_id"]}, {"$set": {"ticket_inbox.$.status": "auto_booked", "ticket_inbox.$.decided_at": _now()}})
+            await db[FILES].update_many({"trip_id": doc["trip_id"], "pending_review": True}, {"$unset": {"pending_review": ""}})
+            tn.kick(tn.dispatch(kind="ticket_auto_booked", doc=fresh, people_rows=desk, head=f"🎫 Booked from the agency e-mail · {doc['number']}", lead=f"PNR {parsed.get('pnr')} · {len(files)} file(s) attached · every traveler matched — the travelers have been told.",
+                                link=tn.portal_link(doc["trip_id"]), s=s, notif_type="travel_ticket_auto_booked"))
+            return {"matched": True, "number": doc["number"], "stored": True, "ticket": True, "auto_booked": True, "inbox_id": entry["inbox_id"], "pnr": parsed.get("pnr"), "files": len(files)}
+        except Exception as e:  # noqa: BLE001 — fall back to the one-tap review
+            logger.warning("[travel-inbound] auto-book failed for %s: %s", doc["number"], e)
+    issues = (parsed.get("missing") or 0) + (parsed.get("name_issues") or 0)
+    tn.kick(tn.dispatch(kind="ticket_received", doc=doc, people_rows=desk, head=f"🎫 E-ticket received · {doc['number']}", lead=f"PNR {parsed.get('pnr') or '—'} · {len(files)} file(s) attached" + (f" · {issues} name / ticket issue(s)" if issues else "") + " — review and confirm the booking with one tap.",
+                        link=tn.portal_link(doc["trip_id"]), s=s, notif_type="travel_ticket_received"))
+    return {"matched": True, "number": doc["number"], "stored": True, "ticket": True, "auto_booked": False, "inbox_id": entry["inbox_id"], "pnr": parsed.get("pnr"), "files": len(files), "issues": issues}
+
+
+async def _book_from_entry(doc: dict, entry: dict, actor: dict, s: dict, caps: dict, source: str, override: Optional[dict] = None) -> dict:
+    from routes.travel_desk import apply_booking, BookIn, FlightBookIn, HotelBookIn, TicketIn
+    ov = override or {}
+    pnr = (ov.get("pnr") or entry.get("pnr") or "").strip()
+    tickets = ov.get("tickets") if ov.get("tickets") is not None else [{"employee_id": m["employee_id"], "ticket_no": m.get("ticket_no") or "", "cost": m.get("cost")} for m in entry.get("matches") or [] if m.get("employee_id")]
+    flight = FlightBookIn(pnr=pnr, airline=ov.get("airline") or entry.get("airline") or "", cost=ov.get("flight_cost", entry.get("flight_cost")),
+                          tickets=[TicketIn(employee_id=t["employee_id"], ticket_no=str(t.get("ticket_no") or ""), cost=t.get("cost") or 0) for t in tickets]) if pnr and (doc.get("flight") or {}).get("status") != "booked" else None
+    h = ov.get("hotel") if ov.get("hotel") is not None else (entry.get("hotel") or {})
+    hotel = HotelBookIn(confirmation_no=h.get("confirmation_no") or "", name=h.get("name") or "", cost=h.get("cost")) if (h or {}).get("confirmation_no") and (doc.get("hotel") or {}).get("required") and (doc.get("hotel") or {}).get("status") != "booked" else None
+    if not flight and not hotel:
+        raise HTTPException(status_code=400, detail="Nothing to book from this e-mail — add the PNR or hotel confirmation number")
+    return await apply_booking(doc, BookIn(flight=flight, hotel=hotel, note=f"From agency e-mail '{(entry.get('subject') or '')[:80]}'"), actor, s, caps, source=source)
+
+
+class TicketConfirmIn(BaseModel):
+    pnr: Optional[str] = None
+    airline: Optional[str] = None
+    flight_cost: Optional[float] = None
+    tickets: Optional[List[dict]] = None
+    hotel: Optional[dict] = None
+
+
+@router.get("/requests/{trip_id}/ticket-inbox")
+async def ticket_inbox(trip_id: str, request: Request):
+    actor, s, caps = await _ctx(request)
+    _desk(caps)
+    doc = await _get(trip_id, actor, caps, s)
+    return {"entries": list(reversed(doc.get("ticket_inbox") or [])), "inbound": inbound_info(reveal=False)}
+
+
+@router.post("/requests/{trip_id}/ticket-inbox/{inbox_id}/confirm")
+async def ticket_inbox_confirm(trip_id: str, inbox_id: str, body: TicketConfirmIn, request: Request):
+    """One tap: the desk accepts the parsed PNR / ticket numbers (optionally corrected) → the trip is booked, files released to the travelers."""
+    actor, s, caps = await _ctx(request)
+    _desk(caps)
+    doc = await _get(trip_id, actor, caps, s)
+    entry = next((e for e in doc.get("ticket_inbox") or [] if e.get("inbox_id") == inbox_id), None)
+    if not entry:
+        raise HTTPException(status_code=404, detail="E-mail not found on this trip")
+    if entry.get("status") in ("confirmed", "auto_booked"):
+        raise HTTPException(status_code=400, detail="This e-mail was already used to book")
+    await _book_from_entry(doc, entry, actor, s, caps, source="confirmed from the agency e-mail", override=body.model_dump(exclude_none=True))
+    await db[REQ].update_one({"trip_id": trip_id, "ticket_inbox.inbox_id": inbox_id}, {"$set": {"ticket_inbox.$.status": "confirmed", "ticket_inbox.$.decided_at": _now(), "ticket_inbox.$.decided_by": _who(actor)}})
+    await db[FILES].update_many({"trip_id": trip_id, "pending_review": True}, {"$unset": {"pending_review": ""}})
+    fresh = await db[REQ].find_one({"trip_id": trip_id}, {"_id": 0})
+    return await _public(fresh, actor, caps, s)
+
+
+@router.post("/requests/{trip_id}/ticket-inbox/{inbox_id}/dismiss")
+async def ticket_inbox_dismiss(trip_id: str, inbox_id: str, request: Request):
+    actor, s, caps = await _ctx(request)
+    _desk(caps)
+    doc = await _get(trip_id, actor, caps, s)
+    entry = next((e for e in doc.get("ticket_inbox") or [] if e.get("inbox_id") == inbox_id), None)
+    if not entry:
+        raise HTTPException(status_code=404, detail="E-mail not found on this trip")
+    await db[REQ].update_one({"trip_id": trip_id, "ticket_inbox.inbox_id": inbox_id}, {"$set": {"ticket_inbox.$.status": "dismissed", "ticket_inbox.$.decided_at": _now(), "ticket_inbox.$.decided_by": _who(actor)}})
+    for f in entry.get("files") or []:
+        await db[FILES].update_one({"file_id": f["file_id"]}, {"$set": {"kind": "attachment", "label": "Agency e-mail attachment", "employee_id": None}, "$unset": {"pending_review": ""}})
+    await audit(actor, "ticket_inbox_dismissed", doc, entry.get("pnr") or inbox_id)
+    fresh = await db[REQ].find_one({"trip_id": trip_id}, {"_id": 0})
+    return await _public(fresh, actor, caps, s)

@@ -89,7 +89,7 @@ async def check_desk_load(s: dict):
             return
         await db[ALERT_LOG].insert_one({"kind": "desk_load", "employee_id": a["employee_id"], "active": a["active"], "others_max": a["others_max"], "at_ts": now_ts, "at": _now(), "told": heads})
         head, lead = "⚖️ Travel desk load is uneven", a["note"]
-        link = f"{tn._base_url()}/api/portal?page=travel&route=/travel"
+        link = f"{tn._base_url()}/travel/desk"
         rows = [("Desk member", f"{a['name']} ({a['employee_id']})"), ("Active trips", str(a["active"])), ("Next busiest", str(a["others_max"]))] + \
                [(m["name"], f"{m['active']} active · {m['urgent']} urgent") for m in info["members"]]
         tn.kick(tn.send_plain(kind="desk_load", people_rows=await tn.people(heads), head=head, lead=lead, wa_text=f"{head} | {lead} | Desk: {link}",
@@ -493,10 +493,16 @@ class BookIn(BaseModel):
 
 @router.post("/requests/{trip_id}/book")
 async def book(trip_id: str, body: BookIn, request: Request):
-    from routes import travel_notify as tn
     actor, s, caps = await _ctx(request)
     _desk_only(caps)
     doc = await _get(trip_id, actor, caps, s)
+    await apply_booking(doc, body, actor, s, caps)
+    return await _public(doc, actor, caps, s)
+
+
+async def apply_booking(doc: dict, body: BookIn, actor: dict, s: dict, caps: dict, source: str = "") -> dict:
+    """pt.427 — shared by the desk's Book form and the agency e-ticket capture (auto-book / one-tap confirm). Mutates + saves `doc`."""
+    from routes import travel_notify as tn
     if doc["status"] not in ("option_selected", "booked", "with_travel_desk", "options_sent"):
         raise HTTPException(status_code=400, detail=f"Booking is recorded after an option is selected (now: {STATUSES[doc['status']]})")
     if doc["status"] == "pending_reapproval":
@@ -537,14 +543,14 @@ async def book(trip_id: str, body: BookIn, request: Request):
     if parts_done:
         doc["status"] = "booked"
         doc["stage_since"] = _now()
-    doc["history"].append(_hist(actor, "booked", " · ".join(x for x in [f"flight PNR {bk['flight']['pnr']}" if body.flight else "", f"hotel {bk['hotel']['confirmation_no']}" if body.hotel else ""] if x)))
+    doc["history"].append(_hist(actor, "booked", " · ".join(x for x in [f"flight PNR {bk['flight']['pnr']}" if body.flight else "", f"hotel {bk['hotel']['confirmation_no']}" if body.hotel else "", source] if x)))
     _auto_handler(doc, actor, caps)
     await _save(doc)
     await check_desk_load(s)
-    await audit(actor, "booked", doc, f"{doc['currency']} {bk['actual_total']:,.2f}")
+    await audit(actor, "booked", doc, f"{doc['currency']} {bk['actual_total']:,.2f}" + (f" · {source}" if source else ""))
     if parts_done and was != "booked":
         tn.kick(tn.on_status(doc, actor, s, "booked", body.note or ""))
-    return await _public(doc, actor, caps, s)
+    return doc
 
 
 @router.get("/requests/{trip_id}/itinerary")

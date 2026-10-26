@@ -24,7 +24,8 @@ def app_link(trip_id: str) -> str:
 
 
 def portal_link(trip_id: str) -> str:
-    return f"{_base_url()}/api/portal?page=travel&route=/travel/requests/{trip_id}"
+    """pt.427 — alerts open the trip inside the app (Travel is a full in-app module since pt.425)."""
+    return f"{_base_url()}/travel/{trip_id}"
 
 
 def _money(v, cur: str) -> str:
@@ -394,7 +395,7 @@ async def run_finance_digest(force: bool = False, dry_run: bool = False, month: 
         row = {"employee_id": p["employee_id"], "name": p.get("name"), "whatsapp": None, "email": None}
         if s.get("notify_whatsapp", True) and p.get("mobile"):
             try:
-                r = await send_whatsapp_text(p["mobile"], text + f"\nPortal: {_base_url()}/api/portal?page=travel&route=/travel/reports", context={"module": "routes.travel_notify", "kind": "finance_digest", "employee_id": p["employee_id"]})
+                r = await send_whatsapp_text(p["mobile"], text + f"\nOpen: {_base_url()}/travel/reports", context={"module": "routes.travel_notify", "kind": "finance_digest", "employee_id": p["employee_id"]})
             except Exception as e:  # noqa: BLE001
                 r = {"success": False, "error": str(e)}
             row["whatsapp"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"

@@ -37,6 +37,20 @@ async def send_whatsapp_text(
         caller = inspect.stack()[1].frame.f_globals.get("__name__", "")
     except Exception:  # noqa: BLE001
         pass
+    ctx = context or {}
+    if ctx.get("employee_id"):  # pt.427 — the person's own alert preferences (approvals / OTPs are never muted)
+        try:
+            from helpers.alert_prefs import allowed
+            if not await allowed(str(ctx["employee_id"]), "whatsapp", module=ctx.get("module") or caller, kind=str(ctx.get("kind") or "")):
+                res = {"success": False, "suppressed": True, "reason": "muted_by_preference"}
+                try:
+                    from routes.whatsapp_delivery import log_send
+                    await log_send(recipient_phone, message_text, res, caller, ctx)
+                except Exception:  # noqa: BLE001
+                    pass
+                return res
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[wa-prefs] preference check failed: %s", e)
     res = await _send_whatsapp_text(recipient_phone, message_text, config)
     try:
         from routes.whatsapp_delivery import log_send

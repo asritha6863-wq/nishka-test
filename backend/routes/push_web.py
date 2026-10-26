@@ -63,6 +63,27 @@ async def status(request: Request):
     return await push.status_for(actor["employee_id"])
 
 
+@router.get("/push/prefs")
+async def get_alert_prefs(request: Request):
+    """pt.427 — which alert families reach this person's phone / WhatsApp (the bell always gets everything)."""
+    from helpers import alert_prefs
+    actor = _me(request)
+    return {"categories": alert_prefs.CATEGORIES, "prefs": await alert_prefs.get_prefs(actor["employee_id"]), "mandatory_note": "Approval requests, OTPs and signature requests always reach you."}
+
+
+class PrefsIn(BaseModel):
+    push: dict = {}
+    whatsapp: dict = {}
+
+
+@router.put("/push/prefs")
+async def put_alert_prefs(body: PrefsIn, request: Request):
+    from helpers import alert_prefs
+    actor = _me(request)
+    prefs = await alert_prefs.save_prefs(actor["employee_id"], body.model_dump())
+    return {"categories": alert_prefs.CATEGORIES, "prefs": prefs, "mandatory_note": "Approval requests, OTPs and signature requests always reach you."}
+
+
 @router.post("/push/test")
 async def test_push(request: Request):
     actor = _me(request)

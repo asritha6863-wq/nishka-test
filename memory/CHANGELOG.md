@@ -4360,3 +4360,9 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - app.json: expo-notifications plugin (white emblem icon, brand colour, default channel); placeholder EAS project ID / updates URL removed so `eas init`/`eas build` links the project automatically.
 - services/push.ts: projectId from EAS config, foreground handler, Android channel, token registration, tap-to-open (`listenPushTaps` in `_layout.tsx`).
 - Owner still needs: EAS project linked (first build), FCM V1 key on expo.dev for Android, Apple account for iOS.
+
+## 2026-10-26 — pt.427 — @mentions · agency e-ticket capture · alert preferences
+- Procurement comments: `mentions[]` → watchers (read access, even without the module for that request), `GET /procurement/people`, picker in CommentsCard, `proc_mention` alerts.
+- Travel: inbound hook recognises e-ticket replies → files + `ticket_inbox` on the trip → auto-book when complete (shared `apply_booking`) or desk one-tap confirm/dismiss in Desk tools. Travel alert links → app.
+- Alert preferences: `helpers/alert_prefs.py`, `GET/PUT /api/push/prefs`, `/alerts` page; push + WhatsApp honour them, approvals/OTP never muted.
+- Verified by own smokes (backend 30/30 incl. live inbound runs, UI 10/10).

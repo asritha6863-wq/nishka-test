@@ -84,6 +84,67 @@ function Passengers({ d, canEdit }: { d: any; canEdit: boolean }) {
   );
 }
 
+function TicketInbox({ d, reload }: { d: any; reload: () => void }) {
+  const entries: any[] = d.ticket_inbox || [];
+  const [busy, setBusy] = useState('');
+  const [edits, setEdits] = useState<Record<string, any>>({});
+  if (!entries.length) return null;
+  const confirm = async (e: any) => {
+    const ed = edits[e.inbox_id] || {};
+    const pnr = (ed.pnr ?? e.pnr ?? '').trim();
+    if (!pnr && !(e.hotel?.confirmation_no)) { notify('PNR needed', 'Type the PNR from the e-mail before confirming'); return; }
+    if (!(await confirmAsk(`Book ${d.number} from this e-mail?\n\nPNR ${pnr || '—'} · ${(e.matches || []).filter((m: any) => m.ticket_no).length}/${(e.matches || []).length} ticket numbers. The travelers will be told.`))) return;
+    setBusy(e.inbox_id);
+    try {
+      const tickets = (e.matches || []).map((m: any) => ({ employee_id: m.employee_id, ticket_no: (ed.tickets?.[m.employee_id] ?? m.ticket_no) || '', cost: m.cost }));
+      await api.post(`/travel/requests/${d.trip_id}/ticket-inbox/${e.inbox_id}/confirm`, { pnr, tickets });
+      notify('Booked', `${d.number} booked from the agency e-mail`); reload();
+    } catch (er: any) { notify('Could not book', er?.response?.data?.detail || 'Please try again'); } finally { setBusy(''); }
+  };
+  const dismiss = async (e: any) => {
+    if (!(await confirmAsk('Not a ticket for this trip? The files stay on the trip as plain attachments.'))) return;
+    setBusy(e.inbox_id);
+    try { await api.post(`/travel/requests/${d.trip_id}/ticket-inbox/${e.inbox_id}/dismiss`, {}); reload(); } catch (er: any) { notify('Error', er?.response?.data?.detail || 'Please try again'); } finally { setBusy(''); }
+  };
+  const open = entries.filter((e) => e.status === 'new');
+  const done = entries.filter((e) => e.status !== 'new');
+  return (
+    <View style={{ borderWidth: 1, borderColor: open.length ? '#F59E0B' : Colors.border, borderRadius: 12, padding: 10, gap: 8, backgroundColor: open.length ? '#FFFBEB' : undefined }} testID="desk-ticket-inbox">
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Ionicons name="ticket-outline" size={18} color={open.length ? '#B45309' : Colors.textSecondary} />
+        <Text style={{ fontWeight: '800', fontSize: 13.5, color: Colors.textPrimary, flex: 1 }}>E-tickets from the agency{open.length ? ` · ${open.length} to confirm` : ''}</Text>
+      </View>
+      {open.map((e) => {
+        const ed = edits[e.inbox_id] || {};
+        return (
+          <View key={e.inbox_id} style={{ gap: 6, borderTopWidth: 1, borderTopColor: '#FDE68A', paddingTop: 8 }} testID={`ticket-inbox-${e.inbox_id}`}>
+            <Text style={{ fontSize: 12, color: Colors.textSecondary }}>{dateTime(e.at)} · from {e.sender || '?'}{e.subject ? ` · “${e.subject}”` : ''}</Text>
+            {!!e.note && <Text style={st.hint}>{e.note}</Text>}
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+              <Text style={st.label}>PNR</Text>
+              <TextInput style={[st.input, { flex: 1, paddingVertical: 6 }]} value={ed.pnr ?? e.pnr ?? ''} onChangeText={(t) => setEdits((x) => ({ ...x, [e.inbox_id]: { ...ed, pnr: t.toUpperCase() } }))} placeholder="PNR" placeholderTextColor={Colors.textDisabled} autoCapitalize="characters" testID={`ticket-inbox-${e.inbox_id}-pnr`} />
+              {!!e.airline && <Text style={{ fontSize: 12, color: Colors.textPrimary }}>{e.airline}</Text>}
+            </View>
+            {(e.matches || []).map((m: any) => (
+              <View key={m.employee_id} style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <Text style={{ fontSize: 12.5, color: Colors.textPrimary, flex: 1 }} numberOfLines={1}>{m.name}{m.match !== 'exact' ? ` · ${m.match === 'missing' ? 'not on document' : 'name differs'}` : ''}</Text>
+                <TextInput style={[st.input, { width: 150, paddingVertical: 6, fontSize: 12 }]} value={ed.tickets?.[m.employee_id] ?? m.ticket_no ?? ''} onChangeText={(t) => setEdits((x) => ({ ...x, [e.inbox_id]: { ...ed, tickets: { ...(ed.tickets || {}), [m.employee_id]: t } } }))} placeholder="Ticket no" placeholderTextColor={Colors.textDisabled} testID={`ticket-inbox-${e.inbox_id}-ticket-${m.employee_id}`} />
+              </View>
+            ))}
+            {!!e.hotel?.confirmation_no && <Text style={{ fontSize: 12.5, color: Colors.textPrimary }}>Hotel {e.hotel.name || ''} · confirmation {e.hotel.confirmation_no}</Text>}
+            {e.files?.length > 0 && <Text style={st.hint}>Attached: {e.files.map((f: any) => f.name).join(', ')} — released to the travelers once confirmed</Text>}
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TouchableOpacity style={[st.btn, { flex: 1 }, busy === e.inbox_id && { opacity: 0.5 }]} disabled={busy === e.inbox_id} onPress={() => confirm(e)} testID={`ticket-inbox-${e.inbox_id}-confirm`}><Ionicons name="checkmark-circle-outline" size={16} color="#fff" /><Text style={st.btnTxt}>Confirm booking</Text></TouchableOpacity>
+              <TouchableOpacity style={[st.btnGhost, busy === e.inbox_id && { opacity: 0.5 }]} disabled={busy === e.inbox_id} onPress={() => dismiss(e)} testID={`ticket-inbox-${e.inbox_id}-dismiss`}><Text style={st.btnGhostTxt}>Not a ticket</Text></TouchableOpacity>
+            </View>
+          </View>
+        );
+      })}
+      {done.length > 0 && <Text style={st.hint} testID="ticket-inbox-history">{done.map((e) => `${dateTime(e.at)} · PNR ${e.pnr || '—'} · ${e.status === 'auto_booked' ? 'booked automatically' : e.status === 'confirmed' ? `confirmed by ${e.decided_by?.name?.split(' ')[0] || 'desk'}` : 'dismissed'}`).join('\n')}</Text>}
+    </View>
+  );
+}
+
 function BookWithAgency({ d }: { d: any }) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<any>(null);
@@ -152,6 +213,7 @@ export function DeskTools({ d, reload }: { d: any; reload: () => void }) {
       {ctx.quote_inbox?.new > 0 && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#ECFDF5', borderRadius: 10, padding: 8 }} testID="desk-quote-inbox"><Ionicons name="mail-unread-outline" size={16} color="#047857" /><Text style={{ fontSize: 12.5, color: Colors.textPrimary, flex: 1 }}><Text style={{ fontWeight: '800' }}>{ctx.quote_inbox.new} quote{ctx.quote_inbox.new > 1 ? 's' : ''} received by e-mail</Text> — open Enter options → Use these options</Text></View>}
       <Checklist d={d} chk={ctx.checklist} canEdit={!!ctx.can_edit} onChanged={() => { reloadCtx(); reload(); }} />
       {can.reveal_pii && <Passengers d={d} canEdit={!!ctx.can_edit} />}
+      {!!ctx.can_edit && <TicketInbox d={d} reload={reload} />}
       {can.reveal_pii && !!ctx.can_edit && !['draft', 'pending_line_manager', 'pending_operations_head', 'sent_back', 'rejected', 'cancelled', 'paid', 'bill_submitted'].includes(d.status) && <BookWithAgency d={d} />}
       <FareMemory fm={ctx.fare_memory} cur={d.currency} />
     </View>

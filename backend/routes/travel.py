@@ -1275,6 +1275,8 @@ async def _public(doc: dict, actor: dict, caps: dict, s: dict, files: Optional[l
     out["travelers"] = []
     if not caps["view_all"]:
         out.pop("quote_inbox", None)
+        out.pop("ticket_inbox", None)  # pt.427 — agency e-ticket mails are the desk's until confirmed
+        files = [f for f in files if not f.get("pending_review")]
     for t in doc.get("travelers") or []:
         reveal = caps["pii"] or t["employee_id"] == eid
         docs = [_file_pub(f) for f in files if f.get("employee_id") == t["employee_id"] and f.get("kind") in ("eticket", "passport", "visa", "id")]

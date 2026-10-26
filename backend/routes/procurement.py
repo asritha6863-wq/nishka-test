@@ -203,15 +203,19 @@ def _caps(actor: dict, settings: dict) -> dict:
     }
 
 
-async def _ctx(request: Request) -> tuple:
+async def _ctx(request: Request, watcher_of: Optional[str] = None) -> tuple:
     actor = dict(current_actor(request) or {})
     if not actor:
         raise HTTPException(status_code=401, detail="Please sign in to continue")
     # pt.400 — the Permission Center decides who has Procurement (role matrix → built-in team rules → per-user override /
     # lock). A revoked user gets 403 here, so even an older app build hides the "My requisitions" card and every screen.
+    # pt.427 — exception: someone @mentioned on a request (a watcher) may read and comment on THAT request only.
     from helpers.permissions import verify_permission as _rbac_ok
     if not await _rbac_ok(str(actor.get("employee_id") or ""), "procurement", "view"):
-        raise HTTPException(status_code=403, detail="Procurement is not enabled for you — ask your admin (Permission Center → Employee Overrides)")
+        is_watcher = bool(watcher_of) and await db.proc_requisitions.count_documents({"pr_id": watcher_of, "watchers": str(actor.get("employee_id") or "")}) > 0
+        if not is_watcher:
+            raise HTTPException(status_code=403, detail="Procurement is not enabled for you — ask your admin (Permission Center → Employee Overrides)")
+        actor["_watcher_only"] = True
     # the session cache keeps a slim user projection — pull the org fields this module scopes on
     extra = await db.users.find_one({"employee_id": actor.get("employee_id")}, {"_id": 0, "branch_id": 1, "assigned_branches": 1, "department": 1, "display_name": 1}) or {}
     actor.update({k: v for k, v in extra.items() if v is not None})
@@ -1110,6 +1114,8 @@ async def list_requisitions(request: Request, status: Optional[str] = None, bran
         filt["approved_at"] = {"$regex": f"^{approved_month}"}
     if q:
         filt["$or"] = [{"number": {"$regex": q, "$options": "i"}}, {"lines.description": {"$regex": q, "$options": "i"}}, {"requested_by.name": {"$regex": q, "$options": "i"}}]
+    if "branch" in filt and not branch and not caps["all_branches"]:  # pt.427 — plus the requests this person was @mentioned on, whatever the store
+        filt.setdefault("$and", []).append({"$or": [{"branch": filt.pop("branch")}, {"watchers": str(actor.get("employee_id") or "")}]})
     rows = await db.proc_requisitions.find(filt, {"_id": 0, "history": 0}).sort("created_at", -1).to_list(max(1, min(limit, 1000)))
     heads = await alerts.branch_heads()
     me = str(actor.get("employee_id") or "")
@@ -1297,14 +1303,14 @@ async def _get_pr(pr_id: str, actor: dict, caps: dict) -> dict:
         allowed = {str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b}
         eid = str(actor.get("employee_id"))
         # pt.307 — Category Heads, Line Managers and (pt.320) the category's PO owners see the requests they approve / source, whatever the store
-        if pr["branch"] not in allowed and pr["requested_by"]["employee_id"] != eid and eid not in [str(x) for x in (pr.get("category_owner_ids") or []) + (pr.get("line_manager_ids") or []) + pr["po_issuer_ids"]]:
+        if pr["branch"] not in allowed and pr["requested_by"]["employee_id"] != eid and eid not in [str(x) for x in (pr.get("category_owner_ids") or []) + (pr.get("line_manager_ids") or []) + pr["po_issuer_ids"] + list(pr.get("watchers") or [])]:  # pt.427 — @mentioned people (watchers) may read
             raise HTTPException(status_code=403, detail="This requisition belongs to another store")
     return pr
 
 
 @router.get("/requisitions/{pr_id}")
 async def get_requisition(pr_id: str, request: Request):
-    actor, settings, caps = await _ctx(request)
+    actor, settings, caps = await _ctx(request, watcher_of=pr_id)
     pr = await _get_pr(pr_id, actor, caps)
     quotes = await db.proc_quotations.find({"pr_id": pr_id}, {"_id": 0}).sort("total", 1).to_list(50)
     pr["quotations"] = quotes
@@ -3076,11 +3082,26 @@ async def erp_guide(request: Request, download: bool = False):
 # ─────────────────────────────── pt.425 — comments on a request ───────────────────────────────
 class CommentIn(BaseModel):
     text: str
+    mentions: List[str] = []  # pt.427 — employee IDs picked with @
+
+
+@router.get("/people")
+async def people_search(request: Request, q: str = ""):
+    """pt.427 — @mention picker: active colleagues by name / ID (anyone signed in to Procurement)."""
+    await _ctx(request)
+    q = (q or "").strip()
+    if len(q) < 2:
+        return {"people": []}
+    rx = {"$regex": re.escape(q), "$options": "i"}
+    rows = await db.users.find({"is_active": {"$ne": False}, "$or": [{"name": rx}, {"employee_id": rx}, {"display_name": rx}]},
+                               {"_id": 0, "employee_id": 1, "name": 1, "display_name": 1, "designation": 1, "branch_id": 1, "department": 1}).sort("name", 1).to_list(8)
+    return {"people": [{"employee_id": str(u["employee_id"]), "name": u.get("display_name") or u.get("name") or str(u["employee_id"]),
+                        "sub": " · ".join(x for x in (u.get("designation"), u.get("branch_id") or u.get("department")) if x)} for u in rows]}
 
 
 @router.get("/requisitions/{pr_id}/comments")
 async def list_comments(pr_id: str, request: Request):
-    actor, settings, caps = await _ctx(request)
+    actor, settings, caps = await _ctx(request, watcher_of=pr_id)
     await _get_pr(pr_id, actor, caps)
     rows = await db.proc_comments.find({"pr_id": pr_id}, {"_id": 0}).sort("at", 1).to_list(500)
     return {"comments": rows, "me": str(actor.get("employee_id") or "")}
@@ -3090,24 +3111,37 @@ async def list_comments(pr_id: str, request: Request):
 async def add_comment(pr_id: str, body: CommentIn, request: Request):
     """Anyone who can see the request may ask / answer. The requester, the person it is for, the current-step approvers and
     earlier commenters hear about it (in-app + WhatsApp, no e-mail) — questions get answered without a Return."""
-    actor, settings, caps = await _ctx(request)
+    actor, settings, caps = await _ctx(request, watcher_of=pr_id)
     pr = await _get_pr(pr_id, actor, caps)
     text = (body.text or "").strip()[:2000]
     if len(text) < 2:
         raise HTTPException(status_code=400, detail="Write a comment first")
-    doc = {"comment_id": str(uuid.uuid4()), "pr_id": pr_id, "number": pr.get("number"), "text": text, "by": _who(actor), "at": _now()}
-    await db.proc_comments.insert_one(dict(doc))
-    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"updated_at": _now(), "last_comment_at": _now()}, "$inc": {"comment_count": 1}})
     me = str(actor.get("employee_id") or "")
-    ids = [str((pr.get("requested_by") or {}).get("employee_id") or ""), str((pr.get("for_employee") or {}).get("employee_id") or "")]
+    mention_ids = [str(m) for m in dict.fromkeys(body.mentions or []) if str(m) and str(m) != me][:10]
+    mentioned = await db.users.find({"employee_id": {"$in": mention_ids}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "display_name": 1}).to_list(10) if mention_ids else []
+    mentions = [{"employee_id": str(u["employee_id"]), "name": u.get("display_name") or u.get("name") or str(u["employee_id"])} for u in mentioned]
+    doc = {"comment_id": str(uuid.uuid4()), "pr_id": pr_id, "number": pr.get("number"), "text": text, "by": _who(actor), "at": _now(), "mentions": mentions}
+    await db.proc_comments.insert_one(dict(doc))
+    upd = {"$set": {"updated_at": _now(), "last_comment_at": _now()}, "$inc": {"comment_count": 1}}
+    if mentions:
+        upd["$addToSet"] = {"watchers": {"$each": [m["employee_id"] for m in mentions]}}  # pt.427 — mention = read access + part of the thread
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, upd)
+    ids = [str((pr.get("requested_by") or {}).get("employee_id") or ""), str((pr.get("for_employee") or {}).get("employee_id") or "")] + list(pr.get("watchers") or [])
     ids += [str((c.get("by") or {}).get("employee_id") or "") async for c in db.proc_comments.find({"pr_id": pr_id}, {"_id": 0, "by": 1})]
-    people = await alerts._contacts({"employee_id": {"$in": [i for i in dict.fromkeys(ids) if i and i != me]}}) if any(i and i != me for i in ids) else []
+    ids = [i for i in dict.fromkeys(ids) if i and i != me and i not in [m["employee_id"] for m in mentions]]
+    people = await alerts._contacts({"employee_id": {"$in": ids}}) if ids else []
     if pr.get("status") in PR_STAGES:
         people += await alerts.stage_approvers(pr["status"], settings, pr)
     first = (actor.get("name") or actor.get("display_name") or "Someone").split()[0].title()
     head = f"💬 {first} commented on {pr.get('number')}"
     wa = f"{head} · {pr.get('branch')} | “{text[:300]}” | Reply in the app: {alerts.pr_link(pr_id)}"
-    alerts.kick(alerts._dispatch(kind="comment", pr=pr, people=people, wa_text=wa, subject=f"[Nishka One] Comment on {pr.get('number')}",
+    alerts.kick(alerts._dispatch(kind="comment", pr=pr, people=[p for p in people if p.get("employee_id") not in [m["employee_id"] for m in mentions]], wa_text=wa, subject=f"[Nishka One] Comment on {pr.get('number')}",
                                  html=alerts._html(head, text[:600], alerts._pr_rows(pr), "Open & reply", alerts.pr_link(pr_id), "#0F6E9E"), settings=settings,
                                  notif_title=head[:80], notif_type="proc_comment", exclude_id=me, notif_message=text[:300], email=False))
+    if mentions:
+        m_people = await alerts._contacts({"employee_id": {"$in": [m["employee_id"] for m in mentions]}})
+        m_head = f"💬 {first} mentioned you on {pr.get('number')}"
+        alerts.kick(alerts._dispatch(kind="mention", pr=pr, people=m_people, wa_text=f"{m_head} · {pr.get('branch')} | “{text[:300]}” | You can now open and reply: {alerts.pr_link(pr_id)}",
+                                     subject=f"[Nishka One] You were mentioned on {pr.get('number')}", html=alerts._html(m_head, text[:600], alerts._pr_rows(pr), "Open & reply", alerts.pr_link(pr_id), "#0F6E9E"),
+                                     settings=settings, notif_title=m_head[:80], notif_type="proc_mention", exclude_id=me, notif_message=text[:300], email=False))
     return doc

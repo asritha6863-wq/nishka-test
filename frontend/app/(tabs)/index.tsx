@@ -500,7 +500,7 @@ export default function Home() {
         <PasswordGoLiveBanner employeeId={user?.employee_id} />
 
         {/* pt.425 — phone alerts opt-in (hidden once on / blocked / unsupported) */}
-        <PushAlertsCard compact />
+        <PushAlertsCard compact showPrefsLink={false} />
 
         {/* Celebrations Banner */}
         {celebrations && celebrations.total_celebrations > 0 && (

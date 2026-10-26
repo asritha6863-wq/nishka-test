@@ -2,12 +2,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import Colors from '../constants/Colors';
 import { api } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { enablePush, disableWebPush, pushState, PushState } from '../services/push';
 
-export function PushAlertsCard({ compact = false }: { compact?: boolean }) {
+export function PushAlertsCard({ compact = false, showPrefsLink = true }: { compact?: boolean; showPrefsLink?: boolean }) {
   const user = useAuthStore((s) => s.user);
   const [state, setState] = useState<PushState>(pushState());
   const [status, setStatus] = useState<{ web_subscriptions: number; expo_tokens: number } | null>(null);
@@ -39,6 +40,7 @@ export function PushAlertsCard({ compact = false }: { compact?: boolean }) {
         {!on && state !== 'unsupported' && <TouchableOpacity style={[styles.btn, busy && { opacity: 0.6 }]} disabled={busy} onPress={enable} testID="push-alerts-enable">{busy ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="notifications-outline" size={15} color="#fff" />}<Text style={styles.btnTxt}>Turn on alerts</Text></TouchableOpacity>}
         {on && <TouchableOpacity style={[styles.ghost, busy && { opacity: 0.6 }]} disabled={busy} onPress={test} testID="push-alerts-test"><Ionicons name="paper-plane-outline" size={15} color={Colors.primary} /><Text style={styles.ghostTxt}>Send a test</Text></TouchableOpacity>}
         {on && Platform.OS === 'web' && <TouchableOpacity style={[styles.ghost, busy && { opacity: 0.6 }]} disabled={busy} onPress={off} testID="push-alerts-off"><Text style={styles.ghostTxt}>Turn off here</Text></TouchableOpacity>}
+        {showPrefsLink && <TouchableOpacity style={styles.ghost} onPress={() => router.push('/alerts' as any)} testID="push-alerts-prefs"><Ionicons name="options-outline" size={15} color={Colors.primary} /><Text style={styles.ghostTxt}>Choose which alerts</Text></TouchableOpacity>}
       </View>
       {!!msg && <Text style={styles.msg} testID="push-alerts-msg">{msg}</Text>}
     </View>
