@@ -580,7 +580,8 @@ async def punch_review_action(attendance_id: str, body: ReviewIn):
         from routes.duty_roster import _notify
         ci = a.get("check_in_time")
         when = ((ci.replace(tzinfo=timezone.utc) if not ci.tzinfo else ci).astimezone(UAE).strftime("%H:%M")) if isinstance(ci, datetime) else ""
-        note = f" HR says: {review['note']}" if review["note"] else ""
+        n = (review["note"] or "").strip()
+        note = f" HR says: {n}{'' if n[-1] in '.!?' else '.'}" if n else ""
         try:
             await _notify(a["employee_id"], "Question about your punch", f"HR has a question about your punch-in at {when} on {a.get('date')} ({a.get('geo_branch') or 'store'}).{note} Please reply to HR ({review['by_name']}).", "attendance_punch_query")
         except Exception as e:  # noqa: BLE001

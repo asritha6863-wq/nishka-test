@@ -9,7 +9,7 @@ function _ensureLeaflet() {
     if (!document.getElementById('leaflet-css')) {
       const css = document.createElement('link'); css.id = 'leaflet-css'; css.rel = 'stylesheet'; css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(css);
     }
-    const s = document.createElement('script'); s.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; s.onload = () => resolve(); s.onerror = () => reject(new Error('Map library could not load')); document.head.appendChild(s);
+    const s = document.createElement('script'); s.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; s.onload = () => { L.Icon.Default.prototype.options.imagePath = 'https://unpkg.com/leaflet@1.9.4/dist/images/'; resolve(); }; s.onerror = () => reject(new Error('Map library could not load')); document.head.appendChild(s);
   });
 }
 
@@ -138,7 +138,7 @@ async function blDelete() {
   if (!_blSel || !_blSel.pin || !confirm(`Remove the GPS pin of ${_blSel.name}? Staff there will be flagged "store pin missing" (or blocked, per the rule).`)) return;
   try {
     const r = await fetch(API + `/admin/branch-locations/${encodeURIComponent(_blSel.name)}`, { method: 'DELETE' });
-    if (!r.ok) { alert((await r.json()).detail || 'Could not remove'); return; }
+    if (!r.ok) { const d = (await r.json()).detail || 'Could not remove'; const m = document.getElementById('bl-msg'); if (m) { m.style.color = '#b91c1c'; m.textContent = d; } alert(d); return; }
     _blMap = null; _blMarker = null; _blCircle = null;
     await renderBranchLocations(document.getElementById('content'));
   } catch (e) { alert('Error: ' + e.message); }
