@@ -163,29 +163,123 @@ async function addTerminalMapping() {
 
 // ====== MOBILE CHECK-IN CONFIG ======
 
+// pt.432 — rules card: all-staff switch · scope · location rule · missing-pin rule · selfie · reminders · announcement · readiness
+function _mpEid() { return (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || ''; }
+
+function _mpRadio(name, value, current, label, hint) {
+  const id = `mp-${name}-${value}`;
+  return `<label for="${id}" style="display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border-radius:8px;cursor:pointer;background:${current === value ? '#eef2ff' : 'transparent'}">
+    <input type="radio" id="${id}" name="mp-${name}" value="${value}" ${current === value ? 'checked' : ''} data-testid="${id}" style="margin-top:3px">
+    <span><span style="font-weight:600;font-size:13px">${label}</span><br><span style="font-size:12px;color:#6b7280">${hint}</span></span></label>`;
+}
+
+function renderMobileRulesCard(d) {
+  const s = d.settings || {}, r = d.readiness || {}, ro = !d.can_edit;
+  const without = (r.stores_without_pin || []);
+  const on = !!s.all_staff;
+  let html = `<div id="mp-rules" data-testid="mp-rules" style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px;margin-bottom:20px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <div><div style="font-weight:700;font-size:16px">Mobile punch-in for all staff</div>
+        <div style="font-size:12px;color:#6b7280">${on ? `ON since ${(s.enabled_at || '').slice(0, 10)} · ${r.staff_enabled} of ${r.staff_total} staff can punch from the phone${r.staff_blocked ? ` · ${r.staff_blocked} blocked` : ''}` : `OFF — only the ${r.staff_enabled} people switched on below can punch from the phone`}</div></div>
+      <button data-testid="mp-all-staff" ${ro ? 'disabled' : ''} onclick="mpToggleAll(${on ? 'false' : 'true'})" style="background:${on ? '#dcfce7' : '#111827'};color:${on ? '#166534' : '#fff'};border:0;padding:10px 18px;border-radius:999px;font-weight:700;cursor:pointer">${on ? '✓ ON for everyone' : 'Switch ON for all staff'}</button>
+    </div>`;
+  html += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:16px">
+    <div><div style="font-size:11px;text-transform:uppercase;font-weight:700;color:#6b7280;margin-bottom:4px">Who</div>
+      ${_mpRadio('scope', 'all', s.scope, 'All active staff', 'Head Office included')}
+      ${_mpRadio('scope', 'stores', s.scope, 'Store staff only', 'Head Office keeps the BioTime machine')}</div>
+    <div><div style="font-size:11px;text-transform:uppercase;font-weight:700;color:#6b7280;margin-bottom:4px">Where</div>
+      ${_mpRadio('geo_mode', 'strict', s.geo_mode, 'Inside the store circle only', 'punches outside the GPS circle are refused')}
+      ${_mpRadio('geo_mode', 'flag', s.geo_mode, 'Anywhere, flagged', 'accepted, marked "away from the store" for the manager')}</div>
+    <div><div style="font-size:11px;text-transform:uppercase;font-weight:700;color:#6b7280;margin-bottom:4px">Store without a GPS pin</div>
+      ${_mpRadio('missing_pin', 'allow_flag', s.missing_pin, 'Allow, flagged "store pin missing"', 'nobody is locked out on day one')}
+      ${_mpRadio('missing_pin', 'block', s.missing_pin, 'Block until the pin is set', 'they keep using the machine')}</div>
+    <div><div style="font-size:11px;text-transform:uppercase;font-weight:700;color:#6b7280;margin-bottom:4px">Selfie</div>
+      ${_mpRadio('selfie_mode', 'registered_only', s.selfie_mode, 'Only for staff who registered a face', 'GPS-only punch for the rest')}
+      ${_mpRadio('selfie_mode', 'required', s.selfie_mode, 'Required from everyone', 'face must be registered + approved first')}
+      ${_mpRadio('selfie_mode', 'none', s.selfie_mode, 'No selfie, GPS only', '')}</div>
+  </div>`;
+  html += `<div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;align-items:center">
+    <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="mp-rin" data-testid="mp-reminder-in" ${s.reminder_in_enabled ? 'checked' : ''} ${ro ? 'disabled' : ''}> Remind if not punched in <input type="number" id="mp-rin-min" data-testid="mp-reminder-in-min" value="${s.reminder_in_minutes}" min="0" max="180" ${ro ? 'disabled' : ''} style="width:56px;padding:3px 6px;border:1px solid #d1d5db;border-radius:6px"> min after shift start</label>
+    <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="mp-rout" data-testid="mp-reminder-out" ${s.reminder_out_enabled ? 'checked' : ''} ${ro ? 'disabled' : ''}> Check-out reminder <input type="number" id="mp-rout-min" data-testid="mp-reminder-out-min" value="${s.reminder_out_minutes}" min="0" max="180" ${ro ? 'disabled' : ''} style="width:56px;padding:3px 6px;border:1px solid #d1d5db;border-radius:6px"> min after shift end</label>
+    ${ro ? '' : '<button data-testid="mp-save" onclick="mpSaveRules()" style="background:#2563eb;color:#fff;border:0;padding:8px 16px;border-radius:8px;font-weight:600;cursor:pointer">Save rules</button>'}
+    <span id="mp-save-msg" data-testid="mp-save-msg" style="font-size:12px;color:#166534"></span>
+  </div>`;
+  html += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:16px">
+    <div data-testid="mp-readiness" style="background:${without.length ? '#fffbeb' : '#f0fdf4'};border:1px solid ${without.length ? '#fde68a' : '#bbf7d0'};border-radius:10px;padding:12px">
+      <div style="font-weight:700;font-size:13px">Store GPS pins · ${r.stores_pinned}/${r.stores_total} set</div>
+      ${without.length ? `<div style="font-size:12px;color:#92400e;margin-top:4px">No pin yet: ${without.map(w => `<b>${w.store}</b> (${w.staff} staff)`).join(', ')} — <a href="#" onclick="navigate('branch-locations');return false" style="color:#1d4ed8">set them in Branch Locations</a></div>` : '<div style="font-size:12px;color:#166534;margin-top:4px">Every store has a pin.</div>'}
+      <div style="font-size:12px;color:#6b7280;margin-top:4px">${r.face_registered} approved face registrations</div>
+    </div>
+    <div data-testid="mp-announce-card" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px">
+      <div style="font-weight:700;font-size:13px">Tell the staff</div>
+      <div style="font-size:12px;color:#475569;margin-top:4px">${s.announced_at ? `Announcement sent ${s.announced_at.slice(0, 16).replace('T', ' ')} UTC to ${s.announced_count} phones.` : 'One WhatsApp + bell message to everyone who can now punch from the phone.'}</div>
+      ${ro || !on ? '' : `<div style="display:flex;gap:8px;margin-top:8px"><button data-testid="mp-announce-preview" onclick="mpAnnounce(true)" style="background:#fff;border:1px solid #cbd5e1;padding:6px 12px;border-radius:8px;cursor:pointer;font-size:12px">Preview</button><button data-testid="mp-announce-send" onclick="mpAnnounce(false)" style="background:#059669;color:#fff;border:0;padding:6px 12px;border-radius:8px;cursor:pointer;font-size:12px;font-weight:600">Send WhatsApp to all</button></div>`}
+      <div id="mp-announce-msg" data-testid="mp-announce-msg" style="font-size:12px;color:#334155;margin-top:6px;white-space:pre-wrap"></div>
+    </div>
+  </div></div>`;
+  return html;
+}
+
+async function mpToggleAll(onNow) {
+  if (onNow && !confirm('Switch mobile punch-in ON for every active staff member? (HR can still block individuals below.)')) return;
+  if (!onNow && !confirm('Switch OFF for everyone? Only the people with a per-person ENABLED switch will be able to punch from the phone.')) return;
+  await _mpPut({ all_staff: onNow });
+}
+
+async function mpSaveRules() {
+  const pick = (n) => { const el = document.querySelector(`input[name="mp-${n}"]:checked`); return el ? el.value : undefined; };
+  await _mpPut({ scope: pick('scope'), geo_mode: pick('geo_mode'), missing_pin: pick('missing_pin'), selfie_mode: pick('selfie_mode'),
+    reminder_in_enabled: document.getElementById('mp-rin').checked, reminder_in_minutes: parseInt(document.getElementById('mp-rin-min').value || '10', 10),
+    reminder_out_enabled: document.getElementById('mp-rout').checked, reminder_out_minutes: parseInt(document.getElementById('mp-rout-min').value || '15', 10) });
+}
+
+async function _mpPut(body) {
+  try {
+    const resp = await fetch('/api/attendance/mobile-settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: _mpEid(), ...body }) });
+    const data = await resp.json();
+    if (!resp.ok) { alert(data.detail || 'Could not save'); return; }
+    navigate('mobile-checkin-config');
+  } catch (e) { alert('Error: ' + e.message); }
+}
+
+async function mpAnnounce(dryRun) {
+  if (!dryRun && !confirm('Send the WhatsApp announcement to every staff member who can now punch from the phone?')) return;
+  const box = document.getElementById('mp-announce-msg');
+  box.textContent = dryRun ? 'Checking…' : 'Sending…';
+  try {
+    const resp = await fetch('/api/attendance/mobile-settings/announce', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: _mpEid(), dry_run: dryRun }) });
+    const d = await resp.json();
+    if (!resp.ok) { box.textContent = d.detail || 'Failed'; return; }
+    box.textContent = dryRun ? `Would reach ${d.recipients} staff (${d.recipients - d.no_phone} with a WhatsApp number).\n\n"${d.text}"` : `Sent to ${d.whatsapp_sent} phones (${d.no_phone} without a number got the bell only).`;
+    if (!dryRun) setTimeout(() => navigate('mobile-checkin-config'), 2500);
+  } catch (e) { box.textContent = 'Error: ' + e.message; }
+}
+
 async function renderMobileCheckinConfig(container) {
-  container.innerHTML = '<div style="padding:24px"><h2 style="margin-bottom:4px">Mobile Check-in Configuration</h2><p style="color:#666;margin-bottom:24px">Control which employees can use mobile self check-in (GPS + Face). Default: BioTime machine only.</p><div id="mobile-config-content"><p>Loading...</p></div></div>';
+  container.innerHTML = '<div style="padding:24px"><h2 style="margin-bottom:4px">Mobile Check-in Configuration</h2><p style="color:#666;margin-bottom:24px">Who may punch in from the phone (GPS + optional face), where, and the reminders. Per-person switches below are exceptions.</p><div id="mobile-config-content"><p>Loading...</p></div></div>';
 
   const c = document.getElementById('mobile-config-content');
   try {
-    const resp = await fetch('/api/biotime/mobile-checkin-list');
+    const [resp, rulesResp] = await Promise.all([fetch('/api/biotime/mobile-checkin-list'), fetch(`/api/attendance/mobile-settings?employee_id=${encodeURIComponent(_mpEid())}`)]);
     const data = await resp.json();
+    const rules = rulesResp.ok ? await rulesResp.json() : null;
     const employees = data.employees || [];
+    const allStaff = !!data.all_staff;
 
     const enabled = employees.filter(e => e.allow_mobile);
     const disabled = employees.filter(e => !e.allow_mobile);
 
-    let html = '';
+    let html = rules ? renderMobileRulesCard(rules) : '';
 
     // Summary
     html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:24px">';
     html += `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:16px;text-align:center">
-      <div style="font-size:32px;font-weight:700;color:#166534">${enabled.length}</div>
+      <div style="font-size:32px;font-weight:700;color:#166534" data-testid="mp-count-enabled">${enabled.length}</div>
       <div style="font-size:13px;color:#15803d">Mobile Check-in Enabled</div>
     </div>`;
     html += `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:16px;text-align:center">
-      <div style="font-size:32px;font-weight:700;color:#991b1b">${disabled.length}</div>
-      <div style="font-size:13px;color:#dc2626">BioTime Machine Only</div>
+      <div style="font-size:32px;font-weight:700;color:#991b1b" data-testid="mp-count-disabled">${disabled.length}</div>
+      <div style="font-size:13px;color:#dc2626">${allStaff ? 'Blocked / machine only' : 'BioTime Machine Only'}</div>
     </div>`;
     html += '</div>';
 
@@ -201,13 +295,14 @@ async function renderMobileCheckinConfig(container) {
       const isOn = emp.allow_mobile;
       const toggleColor = isOn ? '#059669' : '#d1d5db';
       const toggleBg = isOn ? '#d1fae5' : '#f3f4f6';
-      html += `<tr class="mobile-row" data-search="${(emp.employee_id + ' ' + emp.name).toLowerCase()}">
+      const offLabel = allStaff ? 'BLOCKED' : 'DISABLED';
+      html += `<tr class="mobile-row" data-search="${(emp.employee_id + ' ' + emp.name).toLowerCase()}" data-testid="mp-row-${emp.employee_id}">
         <td style="padding:8px 16px;border-bottom:1px solid #f3f4f6;font-weight:600">${emp.employee_id}</td>
         <td style="padding:8px 16px;border-bottom:1px solid #f3f4f6">${emp.name}</td>
         <td style="padding:8px 16px;border-bottom:1px solid #f3f4f6;text-transform:capitalize">${emp.role || '--'}</td>
         <td style="padding:8px 16px;border-bottom:1px solid #f3f4f6">${emp.branch || '--'}</td>
         <td style="padding:8px 16px;border-bottom:1px solid #f3f4f6;text-align:center">
-          <button onclick="toggleMobileCheckin('${emp.employee_id}', ${!isOn})" style="background:${toggleBg};color:${toggleColor};border:2px solid ${toggleColor};padding:4px 16px;border-radius:20px;cursor:pointer;font-weight:600;font-size:12px;min-width:80px">${isOn ? 'ENABLED' : 'DISABLED'}</button>
+          <button data-testid="mp-toggle-${emp.employee_id}" onclick="toggleMobileCheckin('${emp.employee_id}', ${!isOn})" style="background:${toggleBg};color:${toggleColor};border:2px solid ${toggleColor};padding:4px 16px;border-radius:20px;cursor:pointer;font-weight:600;font-size:12px;min-width:80px">${isOn ? 'ENABLED' : offLabel}</button>
         </td>
       </tr>`;
     }

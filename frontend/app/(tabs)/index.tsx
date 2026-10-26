@@ -30,6 +30,7 @@ import { DeliveryTickBoardCard } from '../../components/DeliveryTickBoardCard';
 import { EscalationBoardCard } from '../../components/home/EscalationBoardCard';
 import { MyReadStreakCard } from '../../components/MyReadStreakCard';
 import { MyRequisitionsCard } from '../../components/MyRequisitionsCard';
+import { PunchCard } from '../../components/PunchCard';
 import { MyAssetsCard } from '../../components/assets/MyAssetsCard';
 import { SignaturesPendingCard } from '../../components/SignaturesPendingCard';
 import { SpendCard } from '../../components/SpendCard';
@@ -501,6 +502,9 @@ export default function Home() {
 
         {/* pt.425 — phone alerts opt-in (hidden once on / blocked / unsupported) */}
         <PushAlertsCard compact showPrefsLink={false} />
+
+        {/* pt.432 — today's punch-in status · one tap to Attendance (hidden for BioTime-only staff) */}
+        {deferReady && <PunchCard />}
 
         {/* Celebrations Banner */}
         {celebrations && celebrations.total_celebrations > 0 && (

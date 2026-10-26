@@ -646,6 +646,8 @@ export const attendanceAPI = {
     return api.get(`/attendance/summary/${employee_id}${query ? `?${query}` : ''}`);
   },
   getGeoSettings: () => api.get('/attendance/geo-settings'),
+  // pt.432 — may this person punch from the phone, where, selfie or not (hint shown above Check In)
+  getMobileRules: (employee_id: string) => api.get(`/attendance/mobile-rules/${employee_id}`),
   getFaceStatus: (employee_id: string) => api.get(`/attendance/face-status/${employee_id}`),
   createOutPass: (employee_id: string, reason?: string) =>
     api.post('/attendance/out-pass', { employee_id, reason }),

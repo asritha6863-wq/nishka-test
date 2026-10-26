@@ -248,6 +248,8 @@ app.include_router(travel_reports.router)
 app.include_router(travel_reports.cron_router)
 from routes import travel_claims  # pt.355 — expense claims against a trip (traveler → line manager → Accounts)
 app.include_router(travel_claims.router)
+from routes import mobile_punch  # pt.432 — mobile punch-in for all staff: rules, readiness, announcement, punch reminders
+app.include_router(mobile_punch.router)
 from routes import travel_desk_tools  # pt.372 — desk booking helpers: quote reader · e-ticket reader · RFQ · checklist · fare memory · links
 app.include_router(travel_desk_tools.router)
 from routes import travel_quick_confirm  # pt.376 — requester one-tap confirm link (public page, hashed single-use token)
@@ -749,6 +751,10 @@ async def _deferred_boot():
             # pt.414 — Duty Roster: 8 pm UAE WhatsApp reminder of tomorrow's duty (time configurable in Duty Roster settings)
             from routes.duty_roster import start_duty_reminder_scheduler
             start_duty_reminder_scheduler()
+
+            # pt.432 — mobile punch-in reminders (not punched in N min after shift start · still in M min after shift end)
+            from routes.mobile_punch import start_punch_reminder_scheduler
+            start_punch_reminder_scheduler()
 
             # v213.116 — Start Weekly Stock Radar scheduler (Mondays 09:00 UAE by
             # default). Config (enabled, fire-time, days, recipients) read from the

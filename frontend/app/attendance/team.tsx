@@ -166,6 +166,12 @@ export default function TeamAttendance() {
                         {member.working_hours && (
                           <Text style={styles.hoursText}>{member.working_hours}h</Text>
                         )}
+                        {member.geo_flag && (
+                          <View style={[styles.timeChip, { backgroundColor: '#FEF3C7' }]} testID={`team-geo-flag-${member.employee_id}`}>
+                            <Ionicons name="location-outline" size={12} color="#92400E" />
+                            <Text style={[styles.timeChipText, { color: '#92400E' }]}>{member.geo_label}{member.geo_distance_m ? ` · ${Math.round(member.geo_distance_m)} m` : ''}</Text>
+                          </View>
+                        )}
                       </View>
                     )}
                   </View>

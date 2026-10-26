@@ -49,6 +49,7 @@ export default function AttendanceHub() {
   const [checkingOut, setCheckingOut] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [faceStatus, setFaceStatus] = useState<any>(null);
+  const [punchRules, setPunchRules] = useState<any>(null); // pt.432 — mobile punch-in rules for this person
   const [showSelfieModal, setShowSelfieModal] = useState(false);
   const [selfieStep, setSelfieStep] = useState<'camera' | 'matching' | 'done'>('camera');
   const selfieVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -65,16 +66,18 @@ export default function AttendanceHub() {
     if (!user?.employee_id) return;
     
     try {
-      const [todayRes, summaryRes, faceRes, outPassRes] = await Promise.all([
+      const [todayRes, summaryRes, faceRes, outPassRes, rulesRes] = await Promise.all([
         attendanceAPI.getTodayStatus(user.employee_id),
         attendanceAPI.getSummary(user.employee_id),
         attendanceAPI.getFaceStatus(user.employee_id),
         attendanceAPI.getOutPasses(user.employee_id),
+        attendanceAPI.getMobileRules(user.employee_id).catch(() => null),
       ]);
       
       setTodayStatus(todayRes.data);
       setSummary(summaryRes.data);
       setFaceStatus(faceRes.data);
+      setPunchRules(rulesRes?.data || null);
       
       // Check for active out-pass
       const passes = outPassRes.data?.passes || [];
@@ -195,9 +198,13 @@ export default function AttendanceHub() {
   const handleCheckIn = async () => {
     if (!user?.employee_id) return;
     setActionError(null);
+    if (punchRules && punchRules.enabled === false) {
+      setActionError(punchRules.reason || 'Mobile punch-in is not enabled for your account.');
+      return;
+    }
 
-    // If face is approved, require selfie verification
-    if (faceStatus?.status === 'approved' && Platform.OS === 'web') {
+    // If face is approved (or a selfie is required for everyone), require selfie verification
+    if ((faceStatus?.status === 'approved' || punchRules?.selfie_required) && Platform.OS === 'web') {
       openSelfieModal();
       return;
     }
@@ -407,6 +414,22 @@ export default function AttendanceHub() {
             </View>
           </View>
 
+          {/* pt.432 — where / how this person may punch from the phone, and today's geofence outcome */}
+          {punchRules && (
+            <View style={[styles.errorBanner, { backgroundColor: punchRules.enabled ? '#EFF6FF' : '#FFF7ED' }]} testID="punch-rules-hint">
+              <Ionicons name={punchRules.enabled ? 'location-outline' : 'information-circle-outline'} size={16} color={punchRules.enabled ? '#1D4ED8' : '#C2410C'} />
+              <Text style={[styles.errorText, { color: punchRules.enabled ? '#1E40AF' : '#9A3412' }]}>{punchRules.hint}</Text>
+            </View>
+          )}
+          {!!todayStatus?.check_in_time && todayStatus?.source === 'mobile' && !!todayStatus?.geo_status && (
+            <View style={[styles.errorBanner, { backgroundColor: todayStatus.geo_status === 'within_range' ? '#ECFDF5' : '#FEF3C7' }]} testID="punch-geo-flag">
+              <Ionicons name={todayStatus.geo_status === 'within_range' ? 'checkmark-circle-outline' : 'alert-circle-outline'} size={16} color={todayStatus.geo_status === 'within_range' ? '#047857' : '#92400E'} />
+              <Text style={[styles.errorText, { color: todayStatus.geo_status === 'within_range' ? '#065F46' : '#92400E' }]}>
+                {todayStatus.geo_status === 'within_range' ? `Punched in at ${todayStatus.geo_branch}` : todayStatus.geo_status === 'other_store' ? `Punched in at ${todayStatus.geo_branch} (another store)` : todayStatus.geo_status === 'store_pin_missing' ? `Punched in — ${todayStatus.geo_branch} has no GPS pin yet, so this punch is marked for HR` : `Punched in ${Math.round(todayStatus.geo_distance_m || 0)} m away from ${todayStatus.geo_branch} — your manager can see this`}
+              </Text>
+            </View>
+          )}
+
           {/* Action Error */}
           {actionError && (
             <View style={styles.errorBanner}>
@@ -420,17 +443,17 @@ export default function AttendanceHub() {
             <View style={styles.actionButtons}>
               {!todayStatus?.check_in_time ? (
                 <TouchableOpacity
-                  style={[styles.actionBtn, styles.checkInBtn]}
+                  style={[styles.actionBtn, styles.checkInBtn, punchRules?.enabled === false && { opacity: 0.45 }]}
                   onPress={handleCheckIn}
                   disabled={checkingIn}
-                  data-testid="check-in-btn"
+                  testID="check-in-btn"
                 >
                   {checkingIn ? (
                     <ActivityIndicator size="small" color="#FFF" />
                   ) : (
                     <>
                       <Ionicons name="log-in" size={20} color="#FFF" />
-                      <Text style={styles.actionBtnText}>Check In</Text>
+                      <Text style={styles.actionBtnText}>{punchRules?.enabled === false ? 'Use the BioTime machine' : punchRules?.selfie_required ? 'Punch In · selfie' : 'Punch In'}</Text>
                     </>
                   )}
                 </TouchableOpacity>
@@ -440,7 +463,7 @@ export default function AttendanceHub() {
                     style={[styles.actionBtn, styles.checkOutBtn]}
                     onPress={handleCheckOut}
                     disabled={checkingOut}
-                    data-testid="check-out-btn"
+                    testID="check-out-btn"
                   >
                     {checkingOut ? (
                       <ActivityIndicator size="small" color="#FFF" />

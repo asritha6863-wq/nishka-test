@@ -354,8 +354,12 @@ async def biotime_status():
         "source": "biotime",
     })
 
-    # Count mobile check-in enabled employees
-    mobile_enabled = await db.users.count_documents({"allow_mobile_checkin": True})
+    # Count mobile check-in enabled employees (pt.432 — effective: all staff minus blocked, or the per-person flag)
+    from routes.mobile_punch import get_settings as _mp_settings
+    if (await _mp_settings()).get("all_staff"):
+        mobile_enabled = await db.users.count_documents({"is_active": {"$ne": False}, "mobile_checkin_blocked": {"$ne": True}})
+    else:
+        mobile_enabled = await db.users.count_documents({"allow_mobile_checkin": True})
 
     return {
         "configured": bool(BIOTIME_URL),
@@ -474,10 +478,13 @@ async def get_biotime_employees():
 
 @router.post("/biotime/mobile-checkin-toggle")
 async def toggle_mobile_checkin(item: MobileCheckinToggle):
-    """Enable or disable mobile check-in for an employee."""
+    """Enable or disable mobile check-in for an employee. pt.432 — while "all staff" is on, OFF = per-person block."""
+    from routes.mobile_punch import get_settings as _mp_settings
+    all_staff = (await _mp_settings()).get("all_staff")
+    upd = {"mobile_checkin_blocked": not item.allow_mobile} if all_staff else {"allow_mobile_checkin": item.allow_mobile}
     result = await db.users.update_one(
         {"employee_id": item.employee_id},
-        {"$set": {"allow_mobile_checkin": item.allow_mobile}},
+        {"$set": upd},
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Employee not found")
@@ -491,9 +498,12 @@ async def toggle_mobile_checkin(item: MobileCheckinToggle):
 @router.post("/biotime/mobile-checkin-bulk")
 async def bulk_toggle_mobile_checkin(item: BulkMobileToggle):
     """Enable or disable mobile check-in for multiple employees."""
+    from routes.mobile_punch import get_settings as _mp_settings
+    all_staff = (await _mp_settings()).get("all_staff")
+    upd = {"mobile_checkin_blocked": not item.allow_mobile} if all_staff else {"allow_mobile_checkin": item.allow_mobile}
     result = await db.users.update_many(
         {"employee_id": {"$in": item.employee_ids}},
-        {"$set": {"allow_mobile_checkin": item.allow_mobile}},
+        {"$set": upd},
     )
     return {
         "message": f"Mobile check-in {'enabled' if item.allow_mobile else 'disabled'} for {result.modified_count} employees",
@@ -503,20 +513,24 @@ async def bulk_toggle_mobile_checkin(item: BulkMobileToggle):
 
 @router.get("/biotime/mobile-checkin-list")
 async def get_mobile_checkin_list():
-    """Get all employees with their mobile check-in status."""
+    """Get all employees with their (effective) mobile check-in status."""
+    from routes.mobile_punch import get_settings as _mp_settings, may_punch
+    s = await _mp_settings()
     employees = []
     async for user in db.users.find(
-        {},
-        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch": 1, "allow_mobile_checkin": 1}
+        {"is_active": {"$ne": False}},
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch": 1, "branch_id": 1, "assigned_branches": 1, "allow_mobile_checkin": 1, "mobile_checkin_blocked": 1, "is_active": 1}
     ).sort("employee_id", 1):
+        ok, _ = await may_punch(user, s)
         employees.append({
             "employee_id": user.get("employee_id"),
             "name": user.get("name", ""),
             "role": user.get("role", ""),
-            "branch": user.get("branch", ""),
-            "allow_mobile": user.get("allow_mobile_checkin", False),
+            "branch": user.get("branch") or user.get("branch_id") or "",
+            "allow_mobile": ok,
+            "blocked": bool(user.get("mobile_checkin_blocked")),
         })
-    return {"employees": employees}
+    return {"employees": employees, "all_staff": bool(s.get("all_staff"))}
 
 
 @router.get("/biotime/sync-history")

@@ -20,6 +20,9 @@ router = APIRouter(prefix="/api", tags=["Attendance"])
 UAE_TZ = timezone(timedelta(hours=4))
 
 FACE_MATCH_THRESHOLD = 0.6  # Euclidean distance threshold for face match
+# pt.432 — labels for the geofence outcome stored on each mobile punch (see routes/mobile_punch.py)
+GEO_LABEL_PT432 = {"within_range": "At the store", "away_from_store": "Away from the store", "store_pin_missing": "Store GPS pin missing",
+                   "other_store": "At another store"}
 
 
 async def _resolve_employee_contacts(employee_id: str) -> dict:
@@ -142,19 +145,18 @@ async def check_in(request: CheckInRequest):
     BioTime machine check-ins are synced separately."""
     today = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
     
-    # Check if mobile check-in is allowed for this employee
+    # pt.432 — who may punch from the phone is decided by the mobile punch-in settings (all staff / per-person / scope)
+    from routes.mobile_punch import get_settings as _mp_settings, may_punch, evaluate_geo, selfie_gate
     user_doc = await db.users.find_one(
         {"employee_id": request.employee_id},
-        {"_id": 0, "allow_mobile_checkin": 1, "assigned_branches": 1}
+        {"_id": 0, "password": 0}
     )
     if not user_doc:
         raise HTTPException(status_code=404, detail="Employee not found")
-    
-    if not user_doc.get("allow_mobile_checkin", False):
-        raise HTTPException(
-            status_code=403,
-            detail="Mobile check-in is not enabled for your account. Please use the BioTime punching machine at your branch."
-        )
+    _mp = await _mp_settings()
+    _ok, _why = await may_punch(user_doc, _mp)
+    if not _ok:
+        raise HTTPException(status_code=403, detail=_why)
     
     # Check if already checked in today
     existing = await db.attendance.find_one({
@@ -168,34 +170,17 @@ async def check_in(request: CheckInRequest):
     if request.latitude is None or request.longitude is None:
         raise HTTPException(status_code=400, detail="Location access is required for check-in. Please enable GPS.")
     
-    # Find nearest branch and validate geofence
-    assigned = (user_doc or {}).get("assigned_branches", [])
-    nearest_dist = float('inf')
-    matched_branch = None
-    
-    branch_query = {}
-    if assigned:
-        branch_query = {"branch_name": {"$in": [b.upper() for b in assigned]}}
-    
-    async for br_loc in db.branch_locations.find(branch_query, {"_id": 0}):
-        dist = haversine_distance(request.latitude, request.longitude, br_loc["latitude"], br_loc["longitude"])
-        if dist < nearest_dist:
-            nearest_dist = dist
-            matched_branch = br_loc
-    
-    geo_distance = round(nearest_dist, 1) if matched_branch else None
-    radius = matched_branch.get("radius_meters", 50) if matched_branch else 50
-    
-    if not matched_branch:
-        raise HTTPException(status_code=400, detail="No branch GPS configured. Contact admin to set up branch locations.")
-    
-    if nearest_dist > radius:
-        raise HTTPException(
-            status_code=400,
-            detail=f"You are {geo_distance}m away from {matched_branch['branch_name']}. Must be within {radius}m to check in."
-        )
-    
-    geo_status = "within_range"
+    # pt.432 — geofence per settings: own store circle → within_range; other pinned store → other_store;
+    # outside → refused (strict) or flagged (flag); store without a pin → flagged or blocked (missing_pin rule)
+    geo = await evaluate_geo(user_doc, request.latitude, request.longitude, _mp)
+    if not geo["ok"]:
+        raise HTTPException(status_code=400, detail=geo["detail"])
+    _selfie_err = await selfie_gate(request.employee_id, request.face_descriptor, _mp)
+    if _selfie_err:
+        raise HTTPException(status_code=400, detail=_selfie_err)
+    matched_branch = {"branch_name": geo["branch"]}
+    geo_distance = geo["distance_m"]
+    geo_status = geo["geo_status"]
     
     # --- FACE VERIFICATION ---
     face_match = None
@@ -254,6 +239,7 @@ async def check_in(request: CheckInRequest):
         "check_in_time": check_in_time.isoformat(),
         "date": today,
         "geo_status": geo_status,
+        "geo_label": GEO_LABEL_PT432.get(geo_status, geo_status),
         "geo_distance_m": geo_distance,
         "geo_branch": matched_branch["branch_name"],
         "face_match": face_match,
@@ -427,12 +413,19 @@ async def get_team_attendance(manager_id: str):
             check_out_time = _to_uae_iso(attendance.get("check_out_time"))
             working_hours = attendance.get("working_hours")
         
+        _gs = (attendance or {}).get("geo_status")
         team_members.append({
             **member,
             "status": status,
             "check_in_time": check_in_time,
             "check_out_time": check_out_time,
-            "working_hours": working_hours
+            "working_hours": working_hours,
+            "source": (attendance or {}).get("source"),
+            "geo_status": _gs,
+            "geo_label": GEO_LABEL_PT432.get(_gs) if _gs else None,
+            "geo_flag": bool(_gs and _gs != "within_range"),
+            "geo_distance_m": (attendance or {}).get("geo_distance_m"),
+            "face_match": (attendance or {}).get("face_match"),
         })
     
     # Sort: present first, then by check-in time
