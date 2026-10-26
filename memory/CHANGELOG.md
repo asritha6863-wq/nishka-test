@@ -4355,3 +4355,8 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - Procurement: comments (`/requisitions/{id}/comments`, CommentsCard, notify requester + approvers, no e-mail); alert links → app (`/procurement/<id>?act=approve`); per-approver one-tap decide page `/api/procurement/decide/{token}` (48 h, single-use, public prefix); detail page pre-opens the dialog from `?act=` and survives sign-in.
 - Push: `helpers/push.py` (Web Push/VAPID auto-keys in settings + Expo tokens) fanned out from every in-app notification; `routes/push_web.py`; `public/sw.js`, `services/push.ts`, `PushAlertsCard` (notifications page + home). expo-notifications installed (native needs EAS project ID).
 - Verified: testing_agent iteration_549 (backend 15/15, Expo-web 31 checks), own smokes `tests/smoke_pt425_backend.py`, `tests/ui_pt425_smoke.py`.
+
+## 2026-10-26 — pt.426 — native push prepared
+- app.json: expo-notifications plugin (white emblem icon, brand colour, default channel); placeholder EAS project ID / updates URL removed so `eas init`/`eas build` links the project automatically.
+- services/push.ts: projectId from EAS config, foreground handler, Android channel, token registration, tap-to-open (`listenPushTaps` in `_layout.tsx`).
+- Owner still needs: EAS project linked (first build), FCM V1 key on expo.dev for Android, Apple account for iOS.

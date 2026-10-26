@@ -33,7 +33,7 @@ async function webSubscribe(): Promise<boolean> {
 }
 
 const projectId = (): string | null => {
-  const id = (Constants.expoConfig?.extra as any)?.eas?.projectId;
+  const id = Constants.easConfig?.projectId || (Constants.expoConfig?.extra as any)?.eas?.projectId;
   return id && !/your-project-id/i.test(String(id)) ? String(id) : null;
 };
 
@@ -41,13 +41,28 @@ async function nativeRegister(employeeId: string): Promise<boolean> {
   const pid = projectId();
   if (!pid) return false;
   const Notifications = await import('expo-notifications');
+  Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }) });
+  if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync('default', { name: 'Nishka One', importance: Notifications.AndroidImportance.HIGH, lightColor: '#C04365' });
   const perm = await Notifications.getPermissionsAsync();
   let status = perm.status;
   if (status !== 'granted') status = (await Notifications.requestPermissionsAsync()).status;
   if (status !== 'granted') return false;
   const token = (await Notifications.getExpoPushTokenAsync({ projectId: pid })).data;
-  await api.post('/notifications/push-tokens/register', { employee_id: employeeId, push_token: token, device_info: { platform: Platform.OS } });
+  await api.post('/notifications/push-tokens/register', { employee_id: employeeId, push_token: token, device_info: { platform: Platform.OS, model: Constants.deviceName || '' } });
   return true;
+}
+
+/** Native only: a tap on a phone notification opens the screen it points at. Returns an unsubscribe fn. */
+export async function listenPushTaps(onUrl: (url: string) => void): Promise<() => void> {
+  if (Platform.OS === 'web') return () => {};
+  try {
+    const Notifications = await import('expo-notifications');
+    const sub = Notifications.addNotificationResponseReceivedListener((r) => { const url = (r.notification.request.content.data as any)?.url; if (url) onUrl(String(url)); });
+    const last = await Notifications.getLastNotificationResponseAsync();
+    const url = (last?.notification.request.content.data as any)?.url;
+    if (url) onUrl(String(url));
+    return () => sub.remove();
+  } catch { return () => {}; }
 }
 
 /** Silent: re-attach an existing permission after sign-in (never prompts). */

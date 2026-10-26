@@ -1,4 +1,4 @@
-import { Stack } from 'expo-router';
+import { Stack, router } from 'expo-router';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useAuthStore } from '../store/authStore';
 import { View, ActivityIndicator, Image, StyleSheet, Platform, Text, Pressable, ScrollView, FlatList, SectionList } from 'react-native';
@@ -9,7 +9,7 @@ import * as ScreenCapture from 'expo-screen-capture';
 import Colors from '../constants/Colors';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { SessionGuard } from '../components/SessionGuard';
-import { syncPush } from '../services/push';
+import { syncPush, listenPushTaps } from '../services/push';
 
 // Globally hide scroll indicators & disable bouncy overscroll across the entire app
 // so every page feels like a clean enterprise tool. Individual screens may still
@@ -158,6 +158,14 @@ function RootLayoutInner() {
   // pt.425 — re-attach phone alerts (browser push / Expo token) once the person is signed in; never prompts by itself
   useEffect(() => {
     if (user?.employee_id) syncPush(String(user.employee_id));
+  }, [user?.employee_id]);
+
+  // pt.426 — tapping a phone notification (installed app) opens the screen it points at
+  useEffect(() => {
+    if (!user?.employee_id) return;
+    let off = () => {};
+    listenPushTaps((url) => { try { router.push(url as any); } catch { /* ignore */ } }).then((fn) => { off = fn; });
+    return () => off();
   }, [user?.employee_id]);
 
   // Check if backend is in preview safety mode
