@@ -33,7 +33,7 @@ export default function QuoteScan() {
       .then(([l, s]) => { setLk(l); setSuppliers(s.suppliers || []); }).catch(() => {});
   }, []);
   const loadPending = () => get('/api/procurement/quote-scan?status=pending').then((r) => setPending(r.scans || [])).catch(() => setPending([]));
-  useEffect(() => { if (!scanId) { setScan(null); setResult(null); loadPending(); } }, [scanId]);
+  useEffect(() => { if (!scanId) { setScan(null); setForm(null); setResult(null); loadPending(); } }, [scanId]);
   useEffect(() => {
     if (!scanId) return;
     setBusy(true);
@@ -147,7 +147,19 @@ export default function QuoteScan() {
           </Card>
         </>
       )}
-      {scanId && (busy || !form ? <Spinner label="Reading the quotation…" /> : (
+      {scanId && scan && scan.status !== 'pending' && !busy && (
+        <Card testId="qs-done">
+          <Notice tone={scan.status === 'discarded' ? 'warn' : 'success'} testId="qs-done-note">
+            {scan.status === 'discarded' ? <>This scan was discarded — nothing was created from it.</> : <>This quotation has already been turned into <b>{scan.po_number ? `purchase order ${scan.po_number}` : `request ${scan.pr_number}`}</b>{scan.mode === 'sent_for_approval' && !scan.po_number ? ' — it is in the approval chain; the PO is raised automatically when approved.' : '.'}</>}
+          </Notice>
+          <div className="flex flex-wrap gap-2 mt-3">
+            {scan.po_id && <button className="btn-primary" onClick={() => nav(`/purchase-orders/${scan.po_id}`)} data-testid="qs-done-open-po">Open {scan.po_number}</button>}
+            {scan.pr_id && <button className="btn-ghost" onClick={() => nav(`/requisitions/${scan.pr_id}`)} data-testid="qs-done-open-pr">Open request {scan.pr_number}</button>}
+            <button className="btn-ghost" onClick={() => setSp({})} data-testid="qs-done-back"><ScanLine size={14} /> Scan another quotation</button>
+          </div>
+        </Card>
+      )}
+      {scanId && (!scan || scan.status === 'pending') && (busy || !form || !scan ? <Spinner label="Reading the quotation…" /> : (
         <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
           <div className="space-y-4">
             {scan.doc_type && scan.doc_type !== 'quotation' && scan.doc_type !== 'proforma' && <Notice tone="warn" testId="qs-doctype">This looks like a <b>{scan.doc_type.replace('_', ' ')}</b>, not a quotation — check the lines carefully before creating a PO.</Notice>}

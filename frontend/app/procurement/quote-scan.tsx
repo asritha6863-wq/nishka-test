@@ -20,6 +20,7 @@ type Scan = {
   supplier_match?: { supplier_id: string; name: string } | null; ref_no: string; doc_date: string | null; valid_until: string | null; payment_terms: string; delivery_days: number | null;
   currency: string; lines: any[]; subtotal: number | null; vat_amount: number | null; total: number | null; notes: string; confidence: number | null; category_suggest: string; pages_scanned: number;
   direct_po: boolean; default_branch: string; created_at: string; created_by?: { name: string };
+  mode?: string; pr_id?: string | null; pr_number?: string | null; po_id?: string | null; po_number?: string | null;
 };
 const money = (n: number) => `AED ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const newId = () => Math.random().toString(36).slice(2, 10);
@@ -102,6 +103,7 @@ export default function QuoteScanScreen() {
     try {
       const s = await postFile('/procurement/quote-scan/upload?via=app', picked.uri, picked.name, picked.type);
       setScanId(s.scan_id);
+      router.setParams({ scan_id: s.scan_id });
     } catch (e: any) { setError(e?.response?.data?.detail || 'Could not read the quotation — try a sharper photo or the PDF.'); }
     finally { setBusy(false); }
   };
@@ -130,10 +132,11 @@ export default function QuoteScanScreen() {
     finally { setSaving(false); }
   };
   const discard = () => {
-    const go = async () => { try { await api.post(`/procurement/quote-scan/${scanId}/discard`, {}, { timeout: 20000 }); setScanId(null); } catch (e: any) { setError(e?.response?.data?.detail || 'Could not discard.'); } };
+    const go = async () => { try { await api.post(`/procurement/quote-scan/${scanId}/discard`, {}, { timeout: 20000 }); clearScan(); } catch (e: any) { setError(e?.response?.data?.detail || 'Could not discard.'); } };
     if (Platform.OS === 'web') { if (window.confirm('Discard this scan? Nothing has been created yet.')) go(); }
     else Alert.alert('Discard scan?', 'Nothing has been created yet.', [{ text: 'Keep' }, { text: 'Discard', style: 'destructive', onPress: go }]);
   };
+  const clearScan = () => { setScanId(null); router.setParams({ scan_id: '' }); };
 
   return (
     <SafeAreaView style={styles.container} testID="quote-scan-screen">
@@ -141,9 +144,9 @@ export default function QuoteScanScreen() {
         <BackButton testID="quote-scan-back" />
         <View style={{ flex: 1 }}>
           <Text style={styles.headerTitle}>Scan quotation → PO</Text>
-          <Text style={styles.headerSub}>{scan ? (scan.direct_po ? 'Check what was read · the PO is created at once' : 'Check what was read · goes for approval, PO raised automatically') : 'Supplier quotation PDF or photo → purchase order'}</Text>
+          <Text style={styles.headerSub}>{scan && scan.status === 'pending' ? (scan.direct_po ? 'Check what was read · the PO is created at once' : 'Check what was read · goes for approval, PO raised automatically') : 'Supplier quotation PDF or photo → purchase order'}</Text>
         </View>
-        {!!scanId && !result && <TouchableOpacity onPress={() => setScanId(null)} testID="quote-scan-all"><Text style={styles.link}>All scans</Text></TouchableOpacity>}
+        {!!scanId && !result && <TouchableOpacity onPress={clearScan} testID="quote-scan-all"><Text style={styles.link}>All scans</Text></TouchableOpacity>}
       </View>
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 80, gap: 12 }} keyboardShouldPersistTaps="handled">
         {!!error && <Text style={styles.err} testID="quote-scan-error">{error}</Text>}
@@ -153,7 +156,7 @@ export default function QuoteScanScreen() {
             <Text style={styles.resultTitle} testID="quote-scan-result-title">{result.po ? `${result.po.number} created` : `${result.pr.number} sent for approval`}</Text>
             <Text style={styles.muted}>{result.po ? `Purchase order to ${result.po.supplier?.name} for ${money(result.po.total)} is ready — issue it from the request.` : `Now with ${result.next_stage}. The purchase order is raised automatically the moment the chain approves — you'll get a message.`}</Text>
             <TouchableOpacity style={styles.primary} onPress={() => router.replace(`/procurement/${result.pr.pr_id}` as any)} testID="quote-scan-open-pr"><Text style={styles.primaryTxt}>Open request {result.pr.number}</Text></TouchableOpacity>
-            <TouchableOpacity style={styles.ghost} onPress={() => { setResult(null); setScanId(null); }} testID="quote-scan-another"><Text style={styles.ghostTxt}>Scan another quotation</Text></TouchableOpacity>
+            <TouchableOpacity style={styles.ghost} onPress={() => { setResult(null); clearScan(); }} testID="quote-scan-another"><Text style={styles.ghostTxt}>Scan another quotation</Text></TouchableOpacity>
           </View>
         ) : busy ? (
           <View style={styles.centerFill}><ActivityIndicator color={Colors.primary} /><Text style={[styles.muted, { marginTop: 10 }]} testID="quote-scan-busy">Reading the quotation…</Text></View>
@@ -181,6 +184,12 @@ export default function QuoteScanScreen() {
               ))}
             </View>
           </>
+        ) : scan && scan.status !== 'pending' ? (
+          <View style={[styles.card, scan.status === 'discarded' ? { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' } : { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]} testID="quote-scan-done">
+            <Text style={styles.modeTxt} testID="quote-scan-done-text">{scan.status === 'discarded' ? 'This scan was discarded — nothing was created from it.' : `This quotation has already been turned into ${scan.po_number ? `purchase order ${scan.po_number}` : `request ${scan.pr_number}`}${scan.mode === 'sent_for_approval' && !scan.po_number ? ' — it is in the approval chain; the PO is raised automatically when approved.' : '.'}`}</Text>
+            {!!scan.pr_id && <TouchableOpacity style={styles.primary} onPress={() => router.replace(`/procurement/${scan.pr_id}` as any)} testID="quote-scan-done-open-pr"><Text style={styles.primaryTxt}>Open request {scan.pr_number}</Text></TouchableOpacity>}
+            <TouchableOpacity style={styles.ghost} onPress={clearScan} testID="quote-scan-done-back"><Text style={styles.ghostTxt}>Scan another quotation</Text></TouchableOpacity>
+          </View>
         ) : scan && (
           <>
             {scan.doc_type && !['quotation', 'proforma'].includes(scan.doc_type) && <Text style={styles.warn} testID="quote-scan-doctype">This looks like a {scan.doc_type.replace('_', ' ')}, not a quotation — check the lines carefully.</Text>}

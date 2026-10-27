@@ -10,6 +10,7 @@ import mimetypes
 import os
 import re
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File
@@ -278,6 +279,8 @@ async def discard_quote_scan(scan_id: str, request: Request):
     if scan["status"] != "pending":
         raise HTTPException(status_code=400, detail=f"This scan is already {scan['status']}")
     await db[SCANS].update_one({"scan_id": scan_id}, {"$set": {"status": "discarded", "updated_at": _now(), "discarded_by": _who(actor)}})
+    # the uploaded file is not attached to anything — mark it deleted (same soft-delete the attachment endpoints use)
+    await db[catalog.FILES].update_one({"file_id": scan["file_id"], "pr_id": None}, {"$set": {"deleted": True, "deleted_at": _now(), "deleted_by": _who(actor)}})
     return {"scan_id": scan_id, "status": "discarded"}
 
 
@@ -312,6 +315,24 @@ async def create_from_scan(scan_id: str, body: CreateIn, request: Request):
         raise HTTPException(status_code=400, detail=f"This scan is already {scan['status']}" + (f" ({scan.get('po_number') or scan.get('pr_number')})" if scan.get("pr_number") else ""))
     if not body.lines:
         raise HTTPException(status_code=400, detail="Keep at least one line")
+    # claim the scan first so a double tap / retry can never create two requests
+    claimed = await db[SCANS].find_one_and_update({"scan_id": scan_id, "status": "pending"}, {"$set": {"status": "creating", "updated_at": _now()}})
+    if not claimed:
+        raise HTTPException(status_code=409, detail="This scan is being created already — refresh in a moment")
+    try:
+        return await _create_from_scan(scan, body, actor, settings, caps, request)
+    except Exception:
+        # roll the claim back: a request that already exists stays reachable from the scan; otherwise the scan is pending again
+        made = await db.proc_requisitions.find_one({"quote_scan_id": scan_id}, {"_id": 0, "pr_id": 1, "number": 1})
+        if made:
+            await db[SCANS].update_one({"scan_id": scan_id}, {"$set": {"status": "created", "mode": "partial", "pr_id": made["pr_id"], "pr_number": made["number"], "updated_at": _now()}})
+        else:
+            await db[SCANS].update_one({"scan_id": scan_id}, {"$set": {"status": "pending", "updated_at": _now()}})
+        raise
+
+
+async def _create_from_scan(scan: dict, body: CreateIn, actor: dict, settings: dict, caps: dict, request: Request) -> dict:
+    scan_id = scan["scan_id"]
     sup = await _supplier_for(body.supplier, actor, body.quote_ref or scan.get("ref_no") or "")
     just = (body.justification or "").strip() or f"Supplier quotation {body.quote_ref or scan.get('ref_no') or ''} from {sup['name']} (scanned)".strip()
     pr_in = RequisitionIn(branch=body.branch, department=body.department or "", needed_by=body.needed_by or None, justification=just, request_type="purchase", category_id=body.category_id or None,
@@ -320,6 +341,9 @@ async def create_from_scan(scan_id: str, body: CreateIn, request: Request):
     pr = await create_requisition(pr_in, request)
     pr_id = pr["pr_id"]
     terms = (body.payment_terms or "").strip() or sup.get("payment_terms") or ""
+    expected = body.expected_delivery or None
+    if not expected and body.delivery_days:
+        expected = (datetime.now(timezone.utc) + timedelta(days=int(body.delivery_days))).date().isoformat()
     if not any(a.get("file_id") == scan["file_id"] for a in pr.get("attachments") or []):  # admin creating from a colleague's scan: claim the file explicitly
         fdoc = await db[catalog.FILES].find_one({"file_id": scan["file_id"]}, {"_id": 0})
         if fdoc:
@@ -333,12 +357,13 @@ async def create_from_scan(scan_id: str, body: CreateIn, request: Request):
                                                       notes=(body.notes or "").strip() or "Read from the scanned quotation",
                                                       lines=[QuoteLine(line_id=ln["line_id"], unit_price=_r2(ln.get("est_unit_price")), qty=float(ln["qty"])) for ln in pr["lines"]]), actor, settings)
     pr = await _apply_quote_selection(pr, q, actor, "scanned quotation")
-    conv = ConvertIn(quote_id=q["quote_id"], expected_delivery=body.expected_delivery or None, payment_terms=terms, notes=(body.notes or "").strip())
+    conv = ConvertIn(quote_id=q["quote_id"], expected_delivery=expected, payment_terms=terms, notes=(body.notes or "").strip())
     ts = _now()
     if caps["admin"]:
         hist = _hist(actor, "auto_approved", "Scanned quotation by an admin — no approval needed, PO raised directly")
+        approval = {"stage": "admin_direct", "stage_label": "Admin (scanned quotation)", "action": "approved", "by": _who(actor), "at": ts, "on_behalf": False, "note": "No approval chain — admin created the PO directly from the scanned quotation"}
         await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "approved", "stages": [], "skipped_stages": [], "submitted_at": ts, "approved_at": ts, "approved_est_total": _r2(pr.get("est_total")), "updated_at": ts, "auto_po": False},
-                                                                 "$push": {"history": hist}})
+                                                                 "$push": {"history": hist, "approvals": approval}})
         pr = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
         po = await _make_po(pr, conv, actor, settings, q["quote_id"])
         await db[SCANS].update_one({"scan_id": scan_id}, {"$set": {"status": "created", "mode": "po_created", "pr_id": pr_id, "pr_number": pr["number"], "po_id": po["po_id"], "po_number": po["number"], "updated_at": ts}})

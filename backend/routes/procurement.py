@@ -2163,9 +2163,13 @@ def _fmt_date(s: Optional[str]) -> str:
 
 
 def _credit_days(terms: str) -> int:
-    """'30 days' / 'Net 45' / 'COD' → 30 / 45 / 0."""
-    m = re.search(r"(\d{1,3})", str(terms or ""))
-    return int(m.group(1)) if m else 0
+    """'30 days' / 'Net 45' / 'COD' → 30 / 45 / 0. pt.434 — free-text terms from scanned quotations: '50% advance' is not 50 days."""
+    t = str(terms or "")
+    m = re.search(r"\bnet\s*(\d{1,3})\b", t, re.I) or re.search(r"(\d{1,3})\s*(?:days?|d)\b", t, re.I)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"(?<![\d.])(\d{1,3})(?![\d.]*\s*%)", t)
+    return int(m.group(1)) if m and "%" not in t else 0
 
 
 class PrintLine(BaseModel):
