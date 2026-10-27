@@ -311,10 +311,10 @@ export default function Settings() {
           <Card title="Supplier confirmation chase" className="rise rise-4" testId="settings-ack-chase">
             <p className="text-[12.5px] text-ink/60 mb-3">When a PO is e-mailed to a supplier it carries a one-tap “confirm” link. If nothing comes back after <b>2 working days (Mon–Sat)</b> the supplier is chased — a WhatsApp to the number on the supplier card and / or the PO e-mail re-sent with the PDF — every 2 working days, from 09:00 UAE. When the automatic reminders are used up the buyer who raised the PO and the procurement team are told on WhatsApp and in the app.</p>
             <div className="grid sm:grid-cols-2 gap-4 items-end">
-              <Field label="How persistent"><select className="input" value={form.ack_chase_mode} onChange={(e) => setForm({ ...form, ack_chase_mode: e.target.value })} disabled={ro} data-testid="settings-ack-mode">
-                <option value="once">One reminder, then tell the buyer</option>
-                <option value="three">Every 2 working days, up to 3 times, then tell the buyer</option>
-                <option value="forever">Keep reminding every 2 working days until confirmed (buyer told after the 3rd)</option>
+              <Field label="How persistent" hint="In the last option the buyer is told after the 3rd reminder and the chase carries on."><select className="input" value={form.ack_chase_mode} onChange={(e) => setForm({ ...form, ack_chase_mode: e.target.value })} disabled={ro} data-testid="settings-ack-mode">
+                <option value="once">Once, then tell the buyer</option>
+                <option value="three">Every 2 working days, 3 times, then tell the buyer</option>
+                <option value="forever">Every 2 working days until confirmed</option>
               </select></Field>
               <div className="flex flex-col gap-2 mb-1">
                 <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={form.ack_chase_whatsapp} onChange={(e) => setForm({ ...form, ack_chase_whatsapp: e.target.checked })} disabled={ro} data-testid="settings-ack-wa" /> WhatsApp the supplier</label>
@@ -334,7 +334,7 @@ export default function Settings() {
                 <div className="text-ink/55 mb-1">{ack.rule}</div>
                 {!ack.results?.length && <div className="text-ink/55">Every e-mailed purchase order has been confirmed.</div>}
                 <ul className="space-y-1">{(ack.results || []).map((r) => (
-                  <li key={r.po_id} data-testid={`ack-result-${r.number}`}><span className="num font-bold">{r.number}</span> · {r.branch} · {r.supplier} · <span className="text-amber font-bold">{r.waiting_days} wd</span> · {r.reminders} reminder(s){r.escalated ? ' · buyer told' : ''} — {r.skipped ? <span className="text-ink/50">{r.skipped}</span> : r.would_send ? `would chase ${[r.phone ? 'WhatsApp' : null, r.to ? 'e-mail' : null].filter(Boolean).join(' + ') || '(no contact!)'}` : r.error ? <span className="text-rust">{r.error}</span> : `chased: WhatsApp ${r.sent?.whatsapp} · e-mail ${r.sent?.email}${r.escalation ? ' · buyer told' : ''}`}</li>))}</ul>
+                  <li key={r.po_id} data-testid={`ack-result-${r.number}`}><span className="num font-bold">{r.number}</span> · {r.branch} · {r.supplier} · <span className="text-amber font-bold">{r.waiting_days} wd</span> · {r.reminders} automatic reminder(s){r.escalated ? ' · buyer told' : ''} — {r.skipped ? <span className="text-ink/50">{r.skipped}</span> : r.would_send ? `would chase ${[r.phone ? 'WhatsApp' : null, r.to ? 'e-mail' : null].filter(Boolean).join(' + ') || '(no contact!)'}` : r.error ? <span className="text-rust">{r.error}</span> : `chased: WhatsApp ${r.sent?.whatsapp} · e-mail ${r.sent?.email}${r.escalation ? ' · buyer told' : ''}`}</li>))}</ul>
               </div>
             )}
           </Card>

@@ -27,13 +27,13 @@ export function GrnList({ poId, canSign }: { poId: string; canSign: boolean }) {
   const sign = async (strokes: Pt[][], width: number, height: number) => {
     if (!signing) return;
     setBusy(signing.grn_id); setMsg('');
-    try { await api.post(`/procurement/grns/${signing.grn_id}/sign`, { strokes, width, height }, { timeout: 90000 }); setMsg(`${signing.number} signed — the stamped note is kept on the receipt and sent to the supplier.`); setSigning(null); load(); }
+    try { await api.post(`/procurement/grns/${signing.grn_id}/sign`, { strokes, width, height }, { timeout: 90000 }); setMsg(`${signing.number} signed — the stamped note is kept on the receipt and sent to the supplier.`); setSigning(null); load(); setTimeout(load, 5000); setTimeout(load, 12000); }
     catch (e: any) { setMsg(e?.response?.data?.detail || 'Could not save the signature.'); }
     finally { setBusy(null); }
   };
   const send = async (g: Grn) => {
     setBusy(g.grn_id); setMsg('');
-    try { const r = (await api.post(`/procurement/grns/${g.grn_id}/proof/send`, {}, { timeout: 60000 })).data; setMsg(r.message || 'Sent'); load(); }
+    try { const r = (await api.post(`/procurement/grns/${g.grn_id}/proof/send`, {}, { timeout: 60000 })).data; setMsg(r.message || 'Sent'); load(); setTimeout(load, 5000); }
     catch (e: any) { setMsg(e?.response?.data?.detail || 'Could not send the proof of delivery.'); }
     finally { setBusy(null); }
   };

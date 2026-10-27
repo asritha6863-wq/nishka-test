@@ -2092,7 +2092,7 @@ async def po_amount_audit(po: dict, pr: Optional[dict] = None) -> dict:
 async def get_po(po_id: str, request: Request):
     actor, settings, caps = await _ctx(request)
     po = await _get_po(po_id, actor, caps)
-    po["grns"] = await db.proc_grns.find({"po_id": po_id}, {"_id": 0}).sort("received_at", -1).to_list(100)
+    po["grns"] = await db.proc_grns.find({"po_id": po_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
     po["invoices"] = await db.proc_invoices.find({"po_id": po_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
     po["received_pct"] = _receive_pct(po)
     po["can_receive"] = po["status"] in ("issued", "partially_received") and (caps["procurement"] or caps["manager"] or caps["admin"])

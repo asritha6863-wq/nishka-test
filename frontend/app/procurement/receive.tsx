@@ -52,10 +52,13 @@ export default function ReceiveByPhoto() {
   const [pad, setPad] = useState(false);
   const [sendProof, setSendProof] = useState(true);
   const [signing, setSigning] = useState(false);
+  const pollProof = (grnId: string) => {  // the proof goes to the supplier in the background — refresh the done card a few times
+    [4000, 9000, 16000].forEach((ms) => setTimeout(async () => { try { const rows = (await api.get(`/procurement/grns?po_id=${po_id}`, { timeout: 20000 })).data.grns || []; const g = rows.find((x: any) => x.grn_id === grnId); if (g) setDone((d: any) => (d && d.grn_id === grnId ? { ...d, proof_sent: g.proof_sent } : d)); } catch {} }, ms));
+  };
   const signLater = async (strokes: Pt[][], width: number, height: number) => {
     if (!done) return;
     setSigning(true);
-    try { const r = (await api.post(`/procurement/grns/${done.grn_id}/sign`, { strokes, width, height, send_proof: sendProof }, { timeout: 90000 })).data; setDone(r); setPad(false); }
+    try { const r = (await api.post(`/procurement/grns/${done.grn_id}/sign`, { strokes, width, height, send_proof: sendProof }, { timeout: 90000 })).data; setDone(r); setPad(false); if (r?.proof_sent?.status === 'sending') pollProof(r.grn_id); }
     catch (e: any) { setErr(e?.response?.data?.detail || 'Could not save the signature.'); }
     finally { setSigning(false); }
   };
@@ -110,6 +113,7 @@ export default function ReceiveByPhoto() {
       const r = (await api.post(`/procurement/purchase-orders/${po_id}/grn`, { delivery_note_no: dn, received_at: date ? `${date}T12:00:00+04:00` : null, notes, file_id: scan?.file?.file_id || undefined, allow_duplicate_note: allowDup, lines,
         signature: sig ? { strokes: sig.strokes, width: sig.width, height: sig.height } : undefined, send_proof: sig ? sendProof : undefined }, { timeout: 90000 })).data;
       setDone(r);
+      if (r?.proof_sent?.status === 'sending') pollProof(r.grn_id);
     } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not post the goods receipt.'); setDupAsk(e?.response?.status === 409); }
     finally { setPosting(false); }
   };
@@ -199,8 +203,8 @@ export default function ReceiveByPhoto() {
                 <Text style={styles.noteTxt}>✍️ Receiver's signature — optional. Signing stamps the delivery note “RECEIVED” with your signature.</Text>
                 {sig && <Text style={styles.muted} testID="receive-signed">Signed ({sig.strokes.length} stroke{sig.strokes.length === 1 ? '' : 's'})</Text>}
                 <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <TouchableOpacity style={[styles.primary, { flex: 1, backgroundColor: sig ? '#6B7280' : '#1F2937' }]} onPress={() => setPad(true)} testID="receive-sign-btn"><Text style={styles.primaryTxt}>{sig ? 'Sign again' : 'Sign now'}</Text></TouchableOpacity>
-                  {sig && <TouchableOpacity style={[styles.primary, { flex: 1, backgroundColor: '#9CA3AF' }]} onPress={() => setSig(null)} testID="receive-sign-clear"><Text style={styles.primaryTxt}>Remove</Text></TouchableOpacity>}
+                  <TouchableOpacity style={[styles.primary, { flex: 1, backgroundColor: '#1F2937' }]} onPress={() => setPad(true)} testID="receive-sign-btn"><Text style={styles.primaryTxt}>{sig ? 'Sign again' : 'Sign now'}</Text></TouchableOpacity>
+                  {sig && <TouchableOpacity style={[styles.primary, { flex: 1, backgroundColor: '#fff', borderWidth: 1, borderColor: '#B91C1C' }]} onPress={() => setSig(null)} testID="receive-sign-clear"><Text style={[styles.primaryTxt, { color: '#B91C1C' }]}>Remove</Text></TouchableOpacity>}
                 </View>
                 {sig && (
                   <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }} onPress={() => setSendProof((v) => !v)} testID="receive-send-proof">

@@ -12,7 +12,7 @@ import { api } from '../services/api';
 import { DhText } from './Dirham';
 import { money } from './SpendCard';
 
-type Ack = { waiting_days?: number; reminders: number; max: number | null; next_due_at?: string | null; exhausted?: boolean; escalated?: { at: string; after_reminders: number } | null; to?: string | null; phone?: string | null; requested_at?: string | null };
+type Ack = { waiting_days?: number; reminders: number; auto_reminders?: number; max: number | null; last_sent_at?: string | null; next_due_at?: string | null; exhausted?: boolean; escalated?: { at: string; after_reminders: number } | null; to?: string | null; phone?: string | null; requested_at?: string | null };
 type Row = { po_id: string; number: string; pr_id?: string; supplier: string; branch: string; total: number; ack: Ack; can_remind: boolean };
 type Board = { awaiting: Row[]; count: number; overdue: number; escalated: number; mode: string; max: number | null; after_working_days: number; whatsapp: boolean; email: boolean };
 
@@ -52,7 +52,7 @@ export function AckChaseCard() {
         <TouchableOpacity key={r.po_id} style={styles.row} onPress={() => r.pr_id && router.push(`/procurement/${r.pr_id}` as any)} activeOpacity={0.8} testID={`ack-row-${r.number}`}>
           <View style={{ flex: 1 }}>
             <Text style={styles.rowTitle}>{r.number} · {r.supplier}</Text>
-            <DhText style={styles.rowSub} text={`${r.branch} · ${money(r.total)} · sent ${ddmm(r.ack.requested_at)} · ${r.ack.reminders} reminder${r.ack.reminders === 1 ? '' : 's'}${r.ack.next_due_at ? ` · next ${ddmm(r.ack.next_due_at)}` : r.ack.exhausted ? ' · automatic reminders done' : ''}${r.ack.escalated ? ' · buyer told' : ''}`} />
+            <DhText style={styles.rowSub} text={`${r.branch} · ${money(r.total)} · ${r.ack.reminders ? `last reminder ${ddmm(r.ack.last_sent_at)}` : `sent ${ddmm(r.ack.requested_at)}`} · ${r.ack.auto_reminders || 0}${r.ack.max ? `/${r.ack.max}` : ''} auto${(r.ack.reminders - (r.ack.auto_reminders || 0)) > 0 ? ` + ${r.ack.reminders - (r.ack.auto_reminders || 0)} manual` : ''}${r.ack.next_due_at ? ` · next ${ddmm(r.ack.next_due_at)}` : r.ack.exhausted ? ' · automatic reminders done' : ''}${r.ack.escalated ? ' · buyer told' : ''}`} />
             <Text style={[styles.rowSub, { color: '#6B7280' }]}>{[r.ack.to, r.ack.phone ? `+${r.ack.phone}` : null].filter(Boolean).join(' · ') || 'no e-mail / WhatsApp on the supplier card'}</Text>
           </View>
           <View style={{ alignItems: 'flex-end', gap: 6 }}>

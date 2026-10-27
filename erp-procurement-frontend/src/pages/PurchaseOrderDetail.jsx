@@ -45,12 +45,12 @@ function AckReminders({ po, onRemind, busy }) {
   return (
     <div className="mt-3 rounded-xl bg-amber-soft/50 p-2.5 text-[12px]" data-testid="po-ack-waiting">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span><b className="text-amber">⏳ Awaiting supplier confirmation</b> · {s.waiting_days} working day{s.waiting_days === 1 ? '' : 's'}</span>
+        <span><b className="text-amber">⏳ Awaiting supplier confirmation</b> · {s.waiting_days} working day{s.waiting_days === 1 ? '' : 's'} {rems.length ? 'since the last reminder' : 'since the PO e-mail'}</span>
         {po.can_remind_supplier && <button className="btn-ghost btn-sm text-amber" disabled={busy} onClick={onRemind} data-testid="po-ack-remind"><BellRing size={13} /> Remind supplier</button>}
       </div>
       <div className="text-ink/60 mt-1" data-testid="po-ack-reminders">
-        {rems.length ? <>Reminder{rems.length > 1 ? 's' : ''} sent: {rems.map((r) => `#${r.n} ${fmtDate(r.at)}${r.auto ? ' (auto)' : ''}${r.whatsapp && r.whatsapp !== 'skipped' ? ' · WhatsApp' : ''}${r.email && r.email !== 'skipped' ? ' · e-mail' : ''}`).join(' · ')}.</> : 'No reminder sent yet.'}
-        {' '}{s.exhausted ? `Automatic reminders are done${s.escalated ? ' and the buyer has been told' : ''} — use “Remind supplier” to nudge again.` : s.next_due_at ? `Next automatic reminder ${fmtDate(s.next_due_at)} (after ${s.after_working_days} working days${s.max ? `, max ${s.max}` : ', until confirmed'}).` : ''}
+        {rems.length ? <>Reminder{rems.length > 1 ? 's' : ''} sent: {rems.map((r) => `#${r.n} ${fmtDate(r.at)}${r.auto ? ' (auto)' : ' (manual)'}${r.whatsapp && r.whatsapp !== 'skipped' ? ' · WhatsApp' : ''}${r.email && r.email !== 'skipped' ? ' · e-mail' : ''}`).join(' · ')}.</> : 'No reminder sent yet.'}
+        {' '}{s.exhausted ? `All ${s.max} automatic reminder${s.max === 1 ? '' : 's'} done${s.escalated ? ' and the buyer has been told' : ''} — use “Remind supplier” to nudge again.` : s.next_due_at ? `Next automatic reminder ${fmtDate(s.next_due_at)} (${s.auto_reminders}${s.max ? ` of ${s.max}` : ''} automatic so far; every ${s.after_working_days} working days${s.max ? '' : ' until confirmed'}).` : ''}
         {s.phone ? <span className="inline-flex items-center gap-1 ml-1"><MessageCircle size={11} /> WhatsApp +{s.phone}</span> : <span className="ml-1 text-ink/40">· no WhatsApp number on the supplier card</span>}
         {s.escalated && <span className="text-rust font-bold ml-1" data-testid="po-ack-escalated">· buyer told {fmtDate(s.escalated.at)} after {s.escalated.after_reminders} reminder(s)</span>}
       </div>
@@ -134,14 +134,15 @@ export default function PurchaseOrderDetail() {
     const body = { ...grn, received_at: grn.received_at ? `${grn.received_at}T12:00:00+04:00` : null, file_id: grn.file_id || undefined, allow_duplicate_note: !!allowDup,
       signature: grnSig ? { strokes: grnSig.strokes, width: grnSig.width, height: grnSig.height } : undefined, send_proof: grnSig ? sendProof : undefined,
       lines: po.lines.map((l) => ({ line_id: l.line_id, received_qty: Number(grn.lines[l.line_id]?.received_qty || 0), rejected_qty: Number(grn.lines[l.line_id]?.rejected_qty || 0), remarks: grn.lines[l.line_id]?.remarks || '' })) };
-    try { const g = await post(`/api/procurement/purchase-orders/${id}/grn`, body); toast(g.signature ? `Goods receipt posted and signed${g.proof_sent ? ' — signed note on its way to the supplier' : ''}` : 'Goods receipt posted — stock updated', 'success'); setModal(null); setDupAsk(false); await reload(); }
+    try { const g = await post(`/api/procurement/purchase-orders/${id}/grn`, body); toast(g.signature ? `Goods receipt posted and signed${g.proof_sent ? ' — signed note on its way to the supplier' : ''}` : 'Goods receipt posted — stock updated', 'success'); setModal(null); setDupAsk(false); await reload(); if (g.proof_sent) refreshSoon(); }
     catch (e) { setErr(e.detail || 'Action failed'); setDupAsk(e.status === 409); if (e.status !== 409) toast(e.detail || 'Action failed', 'error'); }
     finally { setBusy(false); }
   };
-  // pt.436 — sign a posted receipt later / view the stamped sheet / (re)send it to the supplier
+  // pt.436 — sign a posted receipt later / view the stamped sheet / (re)send it to the supplier; the proof goes out in the background → refresh shortly after
+  const refreshSoon = () => { setTimeout(() => reload(), 4500); setTimeout(() => reload(), 12000); };
   const signLater = async (strokes, width, height) => {
     setBusy(true);
-    try { await post(`/api/procurement/grns/${signGrn.grn_id}/sign`, { strokes, width, height, send_proof: sendProof }); toast(`${signGrn.number} signed${sendProof ? ' — signed note on its way to the supplier' : ''}`, 'success'); setSignGrn(null); await reload(); }
+    try { await post(`/api/procurement/grns/${signGrn.grn_id}/sign`, { strokes, width, height, send_proof: sendProof }); toast(`${signGrn.number} signed${sendProof ? ' — signed note on its way to the supplier' : ''}`, 'success'); setSignGrn(null); await reload(); if (sendProof) refreshSoon(); }
     catch (e) { toast(e.detail || 'Could not save the signature', 'error'); } finally { setBusy(false); }
   };
   const sendProofNow = async (g) => {
