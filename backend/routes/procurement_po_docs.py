@@ -389,7 +389,8 @@ class EmailIn(BaseModel):
 def _supplier_html(po: dict, settings: dict, actor: dict, note: str, cc_names: List[str], ack_link: str = "", reminder: int = 0) -> str:
     co = settings.get("company_name") or "Nishka Jewellery LLC"
     if reminder:   # pt.352 — gentle reminder wording; the PDF is attached again
-        note = (f"Gentle reminder ({reminder} of {ACK_MAX_REMINDERS}): we have not yet received your confirmation of this purchase order. "
+        mx = ack_max(settings)
+        note = (f"Gentle reminder ({reminder}{f' of {mx}' if mx else ''}): we have not yet received your confirmation of this purchase order. "
                 f"Please tap the button below to confirm receipt and your delivery date — it takes a few seconds and needs no login.")
     lines = "".join(f"<tr><td style='padding:5px 10px;border-bottom:1px solid #eee'>{i}</td><td style='padding:5px 10px;border-bottom:1px solid #eee'>{(l.get('description') or '')}{(' · ' + l['brand']) if l.get('brand') else ''}</td>"
                     f"<td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{float(l.get('qty') or 0):g} {l.get('unit') or ''}</td><td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{alerts._money(l.get('total'))}</td></tr>"
@@ -495,7 +496,6 @@ from fastapi.responses import HTMLResponse  # noqa: E402
 ACK_TOKENS = "proc_po_ack_tokens"
 ACK_TTL = timedelta(days=45)
 ACK_REMIND_AFTER_WD = 2      # pt.352 — working days without a confirmation before the request is re-sent
-ACK_MAX_REMINDERS = 2        # automatic reminders per PO (manual "Remind supplier" is unlimited)
 ACK_REMIND_HOUR_UAE = 9
 
 
@@ -646,15 +646,34 @@ async def po_ack_submit(token: str, request: Request, action: str = Form("confir
     return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(fresh, msg="Thank you — your confirmation has been recorded and the buyer has been told." if action == "confirm" else "Thank you — your query has been sent to Nishka Procurement."))
 
 
-# ─────────────────────────────── pt.352 — confirmation reminders to the supplier ───────────────────────────────
-def ack_state(po: dict, now: Optional[datetime] = None) -> dict:
+# ─────────────────────────────── pt.352 — confirmation reminders to the supplier · pt.436 — WhatsApp chase ───────────────────────────────
+CHASE_MODES = {"once": 1, "three": 3, "forever": None}
+ESCALATE_AT_FOREVER = 3  # in "forever" mode the buyer is told after the 3rd reminder, the chase carries on
+
+
+def ack_max(settings: Optional[dict]) -> Optional[int]:
+    """Automatic reminders per PO from the chase mode (once · three · forever=None)."""
+    mode = str((settings or {}).get("ack_chase_mode") or "three")
+    return CHASE_MODES.get(mode, 3)
+
+
+def _supplier_phone(po: dict, sup: Optional[dict] = None) -> str:
+    from routes.procurement_grnproof import _digits_phone
+    return _digits_phone((po.get("supplier") or {}).get("phone") or (sup or {}).get("phone") or "")
+
+
+def ack_state(po: dict, now: Optional[datetime] = None, settings: Optional[dict] = None) -> dict:
     """Where the supplier confirmation stands: not requested · awaiting (with reminder count / next auto reminder) · confirmed · query."""
     ack = po.get("supplier_ack") or {}
     mails = po.get("supplier_emails") or []
     reminders = po.get("supplier_ack_reminders") or []
     auto = [r for r in reminders if r.get("auto")]
-    base = {"reminders": len(reminders), "auto_reminders": len(auto), "max": ACK_MAX_REMINDERS, "after_working_days": ACK_REMIND_AFTER_WD,
-            "requested_at": mails[0]["at"] if mails else None, "to": (mails[-1].get("to") if mails else None), "next_due_at": None, "due": False, "can_remind": False}
+    mx = ack_max(settings)
+    mode = str((settings or {}).get("ack_chase_mode") or "three")
+    esc = po.get("supplier_ack_escalated") or None
+    base = {"reminders": len(reminders), "auto_reminders": len(auto), "max": mx, "mode": mode, "after_working_days": ACK_REMIND_AFTER_WD,
+            "requested_at": mails[0]["at"] if mails else None, "to": (mails[-1].get("to") if mails else None), "phone": _supplier_phone(po) or None,
+            "next_due_at": None, "due": False, "can_remind": False, "escalated": esc}
     if not mails:
         return {**base, "requested": False, "status": "not_requested"}
     if ack.get("status"):
@@ -664,44 +683,100 @@ def ack_state(po: dict, now: Optional[datetime] = None) -> dict:
     last = alerts._parse(last_at) or now
     waiting = alerts.working_seconds(last, now) / 86400.0
     open_po = po.get("status") in EMAILABLE
-    exhausted = len(auto) >= ACK_MAX_REMINDERS
+    exhausted = mx is not None and len(auto) >= mx
     return {**base, "requested": True, "status": "awaiting", "last_sent_at": last_at, "waiting_days": round(waiting, 1), "exhausted": exhausted, "can_remind": open_po,
             "due": open_po and not exhausted and waiting >= ACK_REMIND_AFTER_WD,
             "next_due_at": None if (exhausted or not open_po) else alerts._iso(alerts._next_working_instant(last, ACK_REMIND_AFTER_WD))}
 
 
+def _chase_text(po: dict, settings: dict, n: int, link: str) -> str:
+    co = settings.get("company_name") or "Nishka Jewellery LLC"
+    mails = po.get("supplier_emails") or []
+    sent_on = alerts._ddmmyyyy(mails[0]["at"]) if mails else ""
+    return (f"Reminder {n} from {co}: Purchase Order {po.get('number')} ({alerts._money(po.get('total'))}" + (f", sent {sent_on}" if sent_on else "") + ") is still awaiting your confirmation. "
+            f"Please confirm receipt and your delivery date in one tap (no login): {link}")
+
+
 async def send_ack_reminder(po: dict, settings: dict, actor: Optional[dict] = None, by: str = "system", auto: bool = False) -> dict:
-    """Re-send the confirmation request (fresh one-tap link, PDF attached) to the e-mail the PO went to. Recorded on the PO."""
+    """Re-send the confirmation request to the supplier — WhatsApp (one-tap link) and / or e-mail (fresh link, PDF attached), per Settings. Recorded on the PO."""
     from helpers.po_pdf import build_po_pdf
     from routes.email_service import send_email_with_attachments
     from routes.procurement import _audit, _hist, _now, po_pdf_context
+    from routes.whatsapp_service import send_whatsapp_text
     mails = po.get("supplier_emails") or []
-    to = str((mails[-1].get("to") if mails else "") or (po.get("supplier") or {}).get("email") or "").strip()
-    if not to:
-        raise HTTPException(status_code=400, detail="No supplier e-mail on record for this PO — e-mail the PO first")
+    sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "email": 1}) or {}
+    to = str((mails[-1].get("to") if mails else "") or (po.get("supplier") or {}).get("email") or sup.get("email") or "").strip()
+    phone = _supplier_phone(po, sup)
+    use_email = settings.get("ack_chase_email", True) and bool(to)
+    use_wa = settings.get("ack_chase_whatsapp", True) and bool(phone)
+    if not (use_email or use_wa):
+        raise HTTPException(status_code=400, detail="No supplier e-mail or WhatsApp number on record for this PO — add one on the supplier card")
     n = len(po.get("supplier_ack_reminders") or []) + 1
     sender = (mails[-1].get("by") if mails else None) or actor or alerts.SYSTEM
-    pdf = build_po_pdf(await po_pdf_context(po, settings))
-    link = await mint_ack_link(po, to)
+    link = await mint_ack_link(po, to or phone)
     co = settings.get("company_name") or "Nishka Jewellery LLC"
-    subject = f"Reminder {n}: please confirm Purchase Order {po['number']} — {co}"
-    try:
-        res = await send_email_with_attachments([to], subject, _supplier_html(po, settings, sender, "", [], link, reminder=n), [(f"{po['number']}.pdf", pdf, "application/pdf")])
-    except Exception as e:  # noqa: BLE001
-        res = {"success": False, "error": str(e)}
-    status = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else "failed"
+    email_status = wa_status = "skipped"
+    if use_email:
+        pdf = build_po_pdf(await po_pdf_context(po, settings))
+        try:
+            res = await send_email_with_attachments([to], f"Reminder {n}: please confirm Purchase Order {po['number']} — {co}", _supplier_html(po, settings, sender, "", [], link, reminder=n), [(f"{po['number']}.pdf", pdf, "application/pdf")])
+        except Exception as e:  # noqa: BLE001
+            res = {"success": False, "error": str(e)}
+        email_status = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else f"failed: {res.get('error') or 'unknown'}"
+    if use_wa:
+        try:
+            r = await send_whatsapp_text(phone, _chase_text(po, settings, n, link), context={"module": "routes.procurement_po_docs", "kind": "supplier_ack_chase", "po_id": po["po_id"]})
+        except Exception as e:  # noqa: BLE001
+            r = {"success": False, "error": str(e)}
+        wa_status = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
+    outcomes = [s for s in (email_status, wa_status) if s != "skipped"]
+    status = "sent" if "sent" in outcomes else "suppressed" if "suppressed" in outcomes else "failed"
     if status == "failed":
-        raise HTTPException(status_code=502, detail=f"Reminder could not be sent: {res.get('error') or 'unknown error'}")
+        raise HTTPException(status_code=502, detail="Reminder could not be sent: " + " · ".join(outcomes))
     now = _now()
-    rec = {"n": n, "at": now, "to": to, "status": status, "by": by, "auto": auto, "day": (alerts._now() + timedelta(hours=4)).date().isoformat()}
-    note = f"Confirmation reminder {n} e-mailed to {to}" + (" (automatic)" if auto else "") + (" — suppressed on preview (Safety Mode)" if status == "suppressed" else "")
+    rec = {"n": n, "at": now, "to": to or None, "phone": phone or None, "status": status, "email": email_status, "whatsapp": wa_status, "by": by, "auto": auto, "day": (alerts._now() + timedelta(hours=4)).date().isoformat()}
+    chan = " + ".join(c for c, s in (("e-mail", email_status), ("WhatsApp", wa_status)) if s != "skipped")
+    note = f"Confirmation reminder {n} → supplier by {chan}" + (" (automatic)" if auto else "") + (" — suppressed on preview (Safety Mode)" if status == "suppressed" else "")
     await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"supplier_ack_reminders": rec, "history": _hist(actor or alerts.SYSTEM, "supplier_ack_reminder", note)}, "$set": {"updated_at": now}})
-    await _audit(actor or alerts.SYSTEM, "po_ack_reminder", "purchase_order", po["po_id"], po.get("number", ""), f"{to} · #{n} · {status}", po.get("branch", ""))
+    await _audit(actor or alerts.SYSTEM, "po_ack_reminder", "purchase_order", po["po_id"], po.get("number", ""), f"{chan} · #{n} · {status}", po.get("branch", ""))
+    po.setdefault("supplier_ack_reminders", []).append(rec)
     return rec
 
 
+async def escalate_ack(po: dict, settings: dict, n: int) -> dict:
+    """pt.436 — the supplier still has not confirmed after the reminders: tell the buyer (PO creator) + the procurement team, once."""
+    from routes.procurement import _audit, _hist, _now
+    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1, "number": 1, "branch": 1}) or {}
+    creator = str((po.get("created_by") or {}).get("employee_id") or "")
+    people = (await alerts._contacts({"employee_id": creator}) if creator else []) + await alerts.po_team(pr, settings)
+    seen, uniq = set(), []
+    for p in people:
+        if p.get("employee_id") and p["employee_id"] not in seen:
+            seen.add(p["employee_id"])
+            uniq.append(p)
+    sup_name = (po.get("supplier") or {}).get("name") or "the supplier"
+    st = ack_state(po, settings=settings)
+    link = f"{alerts._base_url()}/api/portal?page=procurement&route=/purchase-orders/{po['po_id']}"
+    head = f"⚠️ No supplier confirmation · {po.get('number')} · {sup_name}"
+    lead = (f"{sup_name} has not confirmed the order after {n} reminder{'s' if n != 1 else ''} ({st.get('waiting_days', 0)} working days since the last one). "
+            + ("The chase continues every 2 working days — " if ack_max(settings) is None else "Automatic reminders are finished — ") + "please call the supplier or re-source.")
+    rows = [("Purchase order", po.get("number", "")), ("Supplier", sup_name), ("Sent to", " · ".join(x for x in (st.get("to"), st.get("phone")) if x) or "—"),
+            ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get("total"))), ("Reminders", str(n))]
+    pseudo_pr = {"pr_id": po.get("pr_id"), "number": po.get("pr_number"), "branch": po.get("branch"), "status": po.get("status")}
+    sent = await alerts._dispatch(kind="supplier_ack_overdue", pr=pseudo_pr, people=uniq, wa_text=f"{head} | {lead} | Open: {link}", subject=f"[Nishka One] {head}",
+                                  html=alerts._html(head, lead, rows, "Open the PO", link, "#B45309"), settings=settings, notif_title=head[:80], notif_type="proc_supplier_ack_overdue",
+                                  stage=po.get("status"), po=po, notif_message=lead)
+    now = _now()
+    esc = {"at": now, "after_reminders": n, "people": [{"employee_id": p.get("employee_id"), "name": p.get("name")} for p in uniq]}
+    await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$set": {"supplier_ack_escalated": esc, "updated_at": now},
+                                                                      "$push": {"history": _hist(alerts.SYSTEM, "supplier_ack_overdue", f"Buyer told: no confirmation after {n} reminder(s) → {', '.join(p.get('name') or '' for p in uniq) or 'nobody'}")}})
+    await _audit(alerts.SYSTEM, "po_ack_overdue", "purchase_order", po["po_id"], po.get("number", ""), f"after {n} reminders · {len(uniq)} told", po.get("branch", ""))
+    return {**esc, "sent": sent}
+
+
 async def run_supplier_ack_reminders(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
-    """Mon–Sat from 09:00 UAE: e-mailed POs with no supplier confirmation after 2 working days → the request is re-sent (max 2 automatic reminders, once per PO per day)."""
+    """Mon–Sat from 09:00 UAE: e-mailed POs with no supplier confirmation after 2 working days → WhatsApp + e-mail chase (once · 3× · forever per Settings,
+    once per PO per day); when the automatic reminders are used up (or after the 3rd in 'forever' mode) the buyer + procurement team are told once."""
     from routes.procurement import get_settings
     settings = await get_settings()
     now = alerts._now()
@@ -709,12 +784,19 @@ async def run_supplier_ack_reminders(force: bool = False, dry_run: bool = False,
     if not force and (now_uae.weekday() == 6 or now_uae.hour < ACK_REMIND_HOUR_UAE):
         return {"skipped": True, "reason": "Sunday / before 09:00 UAE", "sent": 0}
     day = now_uae.date().isoformat()
-    results, sent = [], 0
+    mx = ack_max(settings)
+    results, sent, escalated = [], 0, 0
     async for po in db.proc_purchase_orders.find({"status": {"$in": list(EMAILABLE)}, "supplier_emails.0": {"$exists": True}}, {"_id": 0, "history": 0}):
-        st = ack_state(po, now)
+        st = ack_state(po, now, settings)
         if st["status"] != "awaiting":
             continue
-        base = {"po_id": po["po_id"], "number": po.get("number"), "branch": po.get("branch"), "supplier": (po.get("supplier") or {}).get("name"), "to": st["to"], "waiting_days": st["waiting_days"], "reminders": st["auto_reminders"]}
+        base = {"po_id": po["po_id"], "number": po.get("number"), "branch": po.get("branch"), "supplier": (po.get("supplier") or {}).get("name"), "to": st["to"], "phone": st["phone"],
+                "waiting_days": st["waiting_days"], "reminders": st["auto_reminders"], "escalated": bool(st["escalated"])}
+        if st["exhausted"] and not st["escalated"] and not dry_run:  # mode lowered later, or an old PO: tell the buyer now
+            await escalate_ack(po, settings, st["auto_reminders"])
+            escalated += 1
+            results.append({**base, "skipped": "exhausted", "escalated_now": True})
+            continue
         if not st["due"]:
             results.append({**base, "skipped": "exhausted" if st["exhausted"] else f"next reminder {alerts._ddmmyyyy(st['next_due_at'])}"})
             continue
@@ -727,11 +809,46 @@ async def run_supplier_ack_reminders(force: bool = False, dry_run: bool = False,
         try:
             rec = await send_ack_reminder(po, settings, by=requested_by or "scheduler", auto=True)
             sent += 1
-            results.append({**base, "sent": rec})
+            n_auto = len([r for r in po.get("supplier_ack_reminders") or [] if r.get("auto")])
+            row = {**base, "sent": rec}
+            if not st["escalated"] and ((mx is not None and n_auto >= mx) or (mx is None and n_auto >= ESCALATE_AT_FOREVER)):
+                row["escalation"] = await escalate_ack(po, settings, n_auto)
+                escalated += 1
+            results.append(row)
         except HTTPException as e:
             results.append({**base, "error": e.detail})
-    return {"day": day, "checked": len(results), "sent": sent, "dry_run": dry_run, "results": results, "ran_at": alerts._iso(now),
-            "rule": f"e-mailed POs without a supplier confirmation · re-sent after {ACK_REMIND_AFTER_WD} working days · max {ACK_MAX_REMINDERS} automatic reminders · Mon–Sat from {ACK_REMIND_HOUR_UAE:02d}:00 UAE"}
+    mode_txt = {"once": "1 automatic reminder", "three": "max 3 automatic reminders", "forever": "reminders continue until confirmed (buyer told after the 3rd)"}[str(settings.get("ack_chase_mode") or "three") if str(settings.get("ack_chase_mode") or "three") in CHASE_MODES else "three"]
+    chan = " + ".join(c for c, on in (("WhatsApp", settings.get("ack_chase_whatsapp", True)), ("e-mail", settings.get("ack_chase_email", True))) if on) or "no channel enabled"
+    return {"day": day, "checked": len(results), "sent": sent, "escalated": escalated, "dry_run": dry_run, "results": results, "ran_at": alerts._iso(now),
+            "rule": f"e-mailed POs without a supplier confirmation · chased by {chan} after {ACK_REMIND_AFTER_WD} working days (Mon–Sat) · {mode_txt} · from {ACK_REMIND_HOUR_UAE:02d}:00 UAE"}
+
+
+@router.get("/ack-chase/awaiting")
+async def ack_chase_awaiting(request: Request):
+    """pt.436 — the 'Awaiting confirmation' board: every open PO whose confirmation is still outstanding, plus recent supplier replies."""
+    from routes.procurement import _branch_filter, _ctx
+    actor, settings, caps = await _ctx(request)
+    if not (caps["admin"] or caps["procurement"] or caps["finance"] or caps["manager"]):
+        raise HTTPException(status_code=403, detail="Procurement, finance, admins or store managers only")
+    filt = {**_branch_filter(actor, caps), "status": {"$in": list(EMAILABLE)}, "supplier_emails.0": {"$exists": True}}
+    now = alerts._now()
+    awaiting, responded = [], []
+    for po in await db.proc_purchase_orders.find(filt, {"_id": 0, "history": 0}).sort("updated_at", -1).to_list(600):
+        st = ack_state(po, now, settings)
+        row = {"po_id": po["po_id"], "number": po.get("number"), "pr_id": po.get("pr_id"), "pr_number": po.get("pr_number"), "branch": po.get("branch"), "supplier": (po.get("supplier") or {}).get("name"),
+               "total": po.get("total"), "expected_delivery": po.get("expected_delivery"), "status": po.get("status"), "ack": st, "created_by": po.get("created_by"),
+               "can_remind": st["status"] == "awaiting" and st["can_remind"] and (caps["procurement"] or caps["admin"] or str((po.get("created_by") or {}).get("employee_id")) == str(actor.get("employee_id")))}
+        if st["status"] == "awaiting":
+            awaiting.append(row)
+        elif st["status"] in ("confirmed", "query") and (po.get("supplier_ack") or {}).get("at", "") >= alerts._iso(now - timedelta(days=14)):
+            row["responded"] = po.get("supplier_ack")
+            responded.append(row)
+    awaiting.sort(key=lambda r: -(r["ack"].get("waiting_days") or 0))
+    responded.sort(key=lambda r: (r.get("responded") or {}).get("at") or "", reverse=True)
+    mode = str(settings.get("ack_chase_mode") or "three")
+    return {"awaiting": awaiting, "responded": responded, "count": len(awaiting), "overdue": sum(1 for r in awaiting if r["ack"].get("waiting_days", 0) >= ACK_REMIND_AFTER_WD),
+            "escalated": sum(1 for r in awaiting if r["ack"].get("escalated")), "mode": mode, "max": ack_max(settings), "after_working_days": ACK_REMIND_AFTER_WD,
+            "whatsapp": bool(settings.get("ack_chase_whatsapp", True)), "email": bool(settings.get("ack_chase_email", True))}
 
 
 @router.get("/ack-reminders/status")
@@ -755,7 +872,7 @@ async def remind_supplier_ack(po_id: str, request: Request):
     po = await _get_po(po_id, actor, caps)
     if not (caps["procurement"] or caps["admin"] or str((po.get("created_by") or {}).get("employee_id")) == str(actor.get("employee_id"))):
         raise HTTPException(status_code=403, detail="Only procurement or the person who raised this PO can remind the supplier")
-    st = ack_state(po)
+    st = ack_state(po, settings=settings)
     if st["status"] == "not_requested":
         raise HTTPException(status_code=400, detail="E-mail the PO to the supplier first — the confirmation request goes with it")
     if st["status"] in ("confirmed", "query"):
@@ -763,7 +880,8 @@ async def remind_supplier_ack(po_id: str, request: Request):
     if not st["can_remind"]:
         raise HTTPException(status_code=400, detail=f"A {po.get('status')} purchase order needs no confirmation")
     rec = await send_ack_reminder(po, settings, actor, by=str(actor.get("employee_id") or ""))
-    return {"ok": True, "record": rec, "message": f"Reminder {rec['n']} e-mailed to {rec['to']}" + (" (suppressed on preview)" if rec["status"] == "suppressed" else ""), "po": await get_po(po_id, request)}
+    chan = " + ".join(c for c, s in (("e-mail", rec.get("email")), ("WhatsApp", rec.get("whatsapp"))) if s and s != "skipped")
+    return {"ok": True, "record": rec, "message": f"Reminder {rec['n']} sent to the supplier by {chan}" + (" (suppressed on preview)" if rec["status"] == "suppressed" else ""), "po": await get_po(po_id, request)}
 
 
 @router.get("/suppliers/{supplier_id}")

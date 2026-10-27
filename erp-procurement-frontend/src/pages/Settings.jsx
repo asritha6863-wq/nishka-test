@@ -140,7 +140,7 @@ export default function Settings() {
   const [form, setForm] = useState(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { get('/api/procurement/lookups').then((l) => { setUsers(l.users); setBranches(l.branches || []); }); }, []);
-  useEffect(() => { if (data) setForm({ procurement_ids: data.procurement_ids || [], finance_ids: data.finance_ids || [], budget_ids: data.budget_ids || [], operations_ids: data.operations_ids || [], issue_ids: data.issue_ids || [], md_ids: data.md_ids || [], md_threshold: data.md_threshold ?? 25000, purchase_finance_stage: !!data.purchase_finance_stage, skip_store_head_ho: data.skip_store_head_ho !== false, admin_inbox_own_only: data.admin_inbox_own_only !== false, auto_setup_tickets: data.auto_setup_tickets !== false, ho_branch: data.ho_branch || 'HO', bills_skip_operations: !!data.bills_skip_operations, stage_order: data.stage_order || 'budget_operations_finance', vat_pct: data.vat_pct, price_tolerance_pct: data.price_tolerance_pct, company_name: data.company_name || '', company_address: data.company_address || '', company_trn: data.company_trn || '', company_phone: data.company_phone || '', po_valid_days: data.po_valid_days ?? 30, po_terms: (data.po_terms || []).join('\n'), notify_whatsapp: data.notify_whatsapp !== false, notify_email: data.notify_email !== false, aging_enabled: data.aging_enabled !== false, aging_working_days: data.aging_working_days ?? 2, aging_cc_ids: data.aging_cc_ids || ['007'], delivery_reminders_enabled: data.delivery_reminders_enabled !== false, delivery_lead_days: data.delivery_lead_days ?? 2, overstock_digest_enabled: data.overstock_digest_enabled !== false, digest_ids: data.digest_ids || [], digest_top_n: data.digest_top_n ?? 5, digest_hour_uae: data.digest_hour_uae ?? 10 }); }, [data]);
+  useEffect(() => { if (data) setForm({ procurement_ids: data.procurement_ids || [], finance_ids: data.finance_ids || [], budget_ids: data.budget_ids || [], operations_ids: data.operations_ids || [], issue_ids: data.issue_ids || [], md_ids: data.md_ids || [], md_threshold: data.md_threshold ?? 25000, purchase_finance_stage: !!data.purchase_finance_stage, skip_store_head_ho: data.skip_store_head_ho !== false, admin_inbox_own_only: data.admin_inbox_own_only !== false, auto_setup_tickets: data.auto_setup_tickets !== false, ho_branch: data.ho_branch || 'HO', bills_skip_operations: !!data.bills_skip_operations, stage_order: data.stage_order || 'budget_operations_finance', vat_pct: data.vat_pct, price_tolerance_pct: data.price_tolerance_pct, company_name: data.company_name || '', company_address: data.company_address || '', company_trn: data.company_trn || '', company_phone: data.company_phone || '', po_valid_days: data.po_valid_days ?? 30, po_terms: (data.po_terms || []).join('\n'), notify_whatsapp: data.notify_whatsapp !== false, notify_email: data.notify_email !== false, aging_enabled: data.aging_enabled !== false, aging_working_days: data.aging_working_days ?? 2, aging_cc_ids: data.aging_cc_ids || ['007'], delivery_reminders_enabled: data.delivery_reminders_enabled !== false, delivery_lead_days: data.delivery_lead_days ?? 2, overstock_digest_enabled: data.overstock_digest_enabled !== false, digest_ids: data.digest_ids || [], digest_top_n: data.digest_top_n ?? 5, digest_hour_uae: data.digest_hour_uae ?? 10, ack_chase_mode: data.ack_chase_mode || 'three', ack_chase_whatsapp: data.ack_chase_whatsapp !== false, ack_chase_email: data.ack_chase_email !== false, grn_proof_to_supplier: data.grn_proof_to_supplier !== false }); }, [data]);
   const ro = !caps.admin;
   const save = async () => { setBusy(true); try { await put('/api/procurement/settings', { ...form, vat_pct: Number(form.vat_pct), price_tolerance_pct: Number(form.price_tolerance_pct), md_threshold: Number(form.md_threshold), aging_working_days: Number(form.aging_working_days), delivery_lead_days: Number(form.delivery_lead_days), digest_top_n: Number(form.digest_top_n), digest_hour_uae: Number(form.digest_hour_uae), po_valid_days: Number(form.po_valid_days), po_terms: String(form.po_terms || '').split('\n').map((x) => x.trim()).filter(Boolean) }); await refreshMe(); toast('Settings saved', 'success'); } catch (e) { toast(e.detail || 'Save failed', 'error'); } finally { setBusy(false); } };
   const [aging, setAging] = useState(null);
@@ -154,6 +154,8 @@ export default function Settings() {
   const [apBusy, setApBusy] = useState(false);
   const runApproverTest = async () => { if (!window.confirm('Send the “approval alerts are live” WhatsApp + e-mail to every named approver and the procurement team now?')) return; setApBusy(true); try { const r = await post('/api/procurement/notify-test', {}); setApTest(r); toast(`Test alert sent to ${r.sent} people`, 'success'); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setApBusy(false); } };
   const [delivBusy, setDelivBusy] = useState(false);
+  const [ackBusy, setAckBusy] = useState(false); const [ack, setAck] = useState(null);  // pt.436
+  const runAck = async (dry) => { setAckBusy(true); try { const r = await post('/api/procurement/ack-reminders/run-now', { dry_run: dry }); setAck({ ...r, dry }); if (!dry) toast(r.sent ? `Chased ${r.sent} supplier(s)${r.escalated ? ` · told the buyer on ${r.escalated}` : ''}` : 'Nothing to chase right now', 'success'); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setAckBusy(false); } };
   const runDeliveries = async (dry) => { setDelivBusy(true); try { const r = await post('/api/procurement/deliveries/run-now', { dry_run: dry }); setDeliv({ ...r, dry }); if (!dry) toast(r.sent ? `Sent ${r.sent} delivery reminder(s)` : 'Nothing to remind', 'success'); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setDelivBusy(false); } };
   const [poCopy, setPoCopy] = useState(null);
   const [copyBusy, setCopyBusy] = useState(false);
@@ -306,6 +308,36 @@ export default function Settings() {
               )}
             </Card>
           )}
+          <Card title="Supplier confirmation chase" className="rise rise-4" testId="settings-ack-chase">
+            <p className="text-[12.5px] text-ink/60 mb-3">When a PO is e-mailed to a supplier it carries a one-tap “confirm” link. If nothing comes back after <b>2 working days (Mon–Sat)</b> the supplier is chased — a WhatsApp to the number on the supplier card and / or the PO e-mail re-sent with the PDF — every 2 working days, from 09:00 UAE. When the automatic reminders are used up the buyer who raised the PO and the procurement team are told on WhatsApp and in the app.</p>
+            <div className="grid sm:grid-cols-2 gap-4 items-end">
+              <Field label="How persistent"><select className="input" value={form.ack_chase_mode} onChange={(e) => setForm({ ...form, ack_chase_mode: e.target.value })} disabled={ro} data-testid="settings-ack-mode">
+                <option value="once">One reminder, then tell the buyer</option>
+                <option value="three">Every 2 working days, up to 3 times, then tell the buyer</option>
+                <option value="forever">Keep reminding every 2 working days until confirmed (buyer told after the 3rd)</option>
+              </select></Field>
+              <div className="flex flex-col gap-2 mb-1">
+                <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={form.ack_chase_whatsapp} onChange={(e) => setForm({ ...form, ack_chase_whatsapp: e.target.checked })} disabled={ro} data-testid="settings-ack-wa" /> WhatsApp the supplier</label>
+                <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={form.ack_chase_email} onChange={(e) => setForm({ ...form, ack_chase_email: e.target.checked })} disabled={ro} data-testid="settings-ack-email" /> Re-send the PO e-mail with each reminder</label>
+                <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={form.grn_proof_to_supplier} onChange={(e) => setForm({ ...form, grn_proof_to_supplier: e.target.checked })} disabled={ro} data-testid="settings-grn-proof" /> Send the signed delivery note to the supplier as proof of delivery</label>
+              </div>
+            </div>
+            {(caps.admin || caps.procurement || caps.finance) && (
+              <div className="flex flex-wrap gap-2 mt-2">
+                <button className="btn-ghost" disabled={ackBusy} onClick={() => runAck(true)} data-testid="settings-ack-preview"><Clock size={15} /> Preview unconfirmed POs</button>
+                <button className="btn-dark" disabled={ackBusy} onClick={() => { if (window.confirm('Chase every supplier whose confirmation is overdue now (WhatsApp / e-mail per the switches above)?')) runAck(false); }} data-testid="settings-ack-run"><Send size={15} /> Chase now</button>
+              </div>
+            )}
+            {ack && (
+              <div className="mt-3 rounded-xl bg-paper p-3 text-[12.5px]" data-testid="settings-ack-result">
+                <div className="font-bold mb-1">{ack.dry ? 'Preview' : 'Sent'} · {ack.checked} unconfirmed PO(s){ack.dry ? '' : ` · ${ack.sent} chased · ${ack.escalated || 0} buyer(s) told`}</div>
+                <div className="text-ink/55 mb-1">{ack.rule}</div>
+                {!ack.results?.length && <div className="text-ink/55">Every e-mailed purchase order has been confirmed.</div>}
+                <ul className="space-y-1">{(ack.results || []).map((r) => (
+                  <li key={r.po_id} data-testid={`ack-result-${r.number}`}><span className="num font-bold">{r.number}</span> · {r.branch} · {r.supplier} · <span className="text-amber font-bold">{r.waiting_days} wd</span> · {r.reminders} reminder(s){r.escalated ? ' · buyer told' : ''} — {r.skipped ? <span className="text-ink/50">{r.skipped}</span> : r.would_send ? `would chase ${[r.phone ? 'WhatsApp' : null, r.to ? 'e-mail' : null].filter(Boolean).join(' + ') || '(no contact!)'}` : r.error ? <span className="text-rust">{r.error}</span> : `chased: WhatsApp ${r.sent?.whatsapp} · e-mail ${r.sent?.email}${r.escalation ? ' · buyer told' : ''}`}</li>))}</ul>
+              </div>
+            )}
+          </Card>
           <Card title="Delivery reminders (purchase orders)" className="rise rise-4" testId="settings-delivery">
             <p className="text-[12.5px] text-ink/60 mb-3">Before a PO's expected delivery date the store manager, the requester and the procurement team get a WhatsApp + e-mail heads-up; if the goods are still not fully received the day after, everyone gets one “overdue, not received” nudge. Each reminder fires once per PO per expected date — change the date on the PO to restart the cycle.</p>
             <div className="grid sm:grid-cols-2 gap-4 items-end">

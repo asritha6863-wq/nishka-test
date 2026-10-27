@@ -65,6 +65,11 @@ DEFAULT_SETTINGS = {
     # pt.277 — PO delivery reminders (T-N due + overdue nudge)
     "delivery_reminders_enabled": True,
     "delivery_lead_days": 2,
+    # pt.436 — supplier confirmation chase (WhatsApp + e-mail re-send every 2 working days) · proof of delivery to the supplier
+    "ack_chase_mode": "three",       # once | three | forever
+    "ack_chase_whatsapp": True,
+    "ack_chase_email": True,
+    "grn_proof_to_supplier": True,
     # pt.280 — Monday overstock digest (WhatsApp + in-app) to the named recipients
     "overstock_digest_enabled": True,
     "digest_ids": ["114"],
@@ -438,6 +443,10 @@ class SettingsUpdate(BaseModel):
     aging_cc_ids: Optional[List[str]] = None  # pt.328
     delivery_reminders_enabled: Optional[bool] = None
     delivery_lead_days: Optional[int] = None
+    ack_chase_mode: Optional[str] = None  # pt.436
+    ack_chase_whatsapp: Optional[bool] = None
+    ack_chase_email: Optional[bool] = None
+    grn_proof_to_supplier: Optional[bool] = None
     overstock_digest_enabled: Optional[bool] = None
     digest_ids: Optional[List[str]] = None
     digest_top_n: Optional[int] = None
@@ -579,6 +588,9 @@ class GRNIn(BaseModel):
     lines: List[GRNLine]
     file_id: Optional[str] = None  # pt.435 — the scanned delivery note (photo / PDF) behind this receipt
     allow_duplicate_note: bool = False  # pt.435 — confirm a second receipt against an already-received note number
+    signature: Optional[dict] = None  # pt.436 — {strokes, width, height} from the signature pad (optional)
+    signer_name: Optional[str] = ""
+    send_proof: Optional[bool] = None  # pt.436 — send the signed note to the supplier (None → settings default)
 
 
 class InvLine(BaseModel):
@@ -669,6 +681,8 @@ async def update_settings(body: SettingsUpdate, request: Request):
         raise HTTPException(status_code=400, detail="Aging limit must be between 0.5 and 30 working days")
     if "delivery_lead_days" in upd and not (0 <= upd["delivery_lead_days"] <= 14):
         raise HTTPException(status_code=400, detail="Delivery reminder lead time must be between 0 and 14 days")
+    if "ack_chase_mode" in upd and upd["ack_chase_mode"] not in ("once", "three", "forever"):
+        raise HTTPException(status_code=400, detail="Confirmation chase must be once, three or forever")
     if "digest_top_n" in upd and not (1 <= upd["digest_top_n"] <= 20):
         raise HTTPException(status_code=400, detail="Digest size must be between 1 and 20 categories")
     if "po_valid_days" in upd and not (0 <= upd["po_valid_days"] <= 365):
@@ -2089,7 +2103,7 @@ async def get_po(po_id: str, request: Request):
     po["signatures"] = await po_docs.signature_status(po)  # pt.343 — who signs + whether every box has an uploaded signature
     po["can_email"] = po["status"] in po_docs.EMAILABLE and (caps["procurement"] or caps["admin"] or str((po.get("created_by") or {}).get("employee_id")) == str(actor.get("employee_id")))
     po["audit"] = await po_amount_audit(po)  # pt.352 — amounts vs the selected quotation / approved estimate (warning only)
-    po["supplier_ack_state"] = po_docs.ack_state(po)  # pt.352 — confirmation request · reminders · next auto reminder
+    po["supplier_ack_state"] = po_docs.ack_state(po, settings=settings)  # pt.352 — confirmation request · reminders · next auto reminder (pt.436 chase mode)
     po["can_remind_supplier"] = po["supplier_ack_state"]["status"] == "awaiting" and po["supplier_ack_state"]["can_remind"] and po["can_email"]
     return po
 
@@ -2416,6 +2430,11 @@ async def create_grn(po_id: str, body: GRNIn, request: Request):
         has_assets = await db.it_assets.count_documents({"ticket_id": _pr_g["ticket_id"], "status": "in_stock"}) > 0
         await _sync_linked_ticket(_pr_g, "ready" if has_assets else "delivered", actor, grn["number"])
         await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$set": {"ticket_closed_at": _now()}})
+    if body.signature:  # pt.436 — the receiver signed on the pad: stamped proof PDF + (optionally) proof of delivery to the supplier
+        from routes import procurement_grnproof as grnproof
+        sig = grnproof.SignIn(strokes=body.signature.get("strokes") or [], width=float(body.signature.get("width") or 0), height=float(body.signature.get("height") or 0),
+                              signer_name=body.signer_name or "", send_proof=body.send_proof)
+        grn = await grnproof.sign_grn(_clean(grn), po, actor, sig, settings)
     return _clean(grn)
 
 

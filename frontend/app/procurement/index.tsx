@@ -11,6 +11,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { MyRequisitionsCard } from '../../components/MyRequisitionsCard';
 import { SpendCard } from '../../components/SpendCard';
+import { AckChaseCard } from '../../components/AckChaseCard';
 import { api } from '../../services/api';
 import { Row, InboxRow, InboxItem, RequisitionRow, ActionModal, useRequisitionAction, openRequest, DONE_STATES, money, byName } from '../../components/procurement/shared';
 import { DhText } from '../../components/Dirham';
@@ -62,6 +63,7 @@ export default function ProcurementHome() {
       {tab === 'overview' && (
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }}>
           <MyRequisitionsCard />
+          <AckChaseCard />
           <SpendCard />
           <Text style={styles.note} testID="procurement-note">
             Staff hardware & software needs come through Helpdesk — IT hands them over to Procurement as a Purchase Request, and the requester's Line Manager approves the need first.

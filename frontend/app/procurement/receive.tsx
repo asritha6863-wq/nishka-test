@@ -3,7 +3,7 @@
  * goods-receipt quantities line by line (matched to the PO), the store checks and posts the GRN. Route: /procurement/receive?po_id=…
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator, Platform } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator, Platform, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,7 +11,8 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
-import { api } from '../../services/api';
+import { SignaturePad, Pt } from '../../components/SignaturePad';
+import { api, authedUrl } from '../../services/api';
 
 type PoLine = { line_id: string; description: string; brand?: string; model?: string; qty: number; unit?: string; received_qty?: number };
 type Po = { po_id: string; number: string; status: string; branch: string; pr_id?: string; supplier: { name: string }; lines: PoLine[]; can_receive?: boolean };
@@ -47,6 +48,17 @@ export default function ReceiveByPhoto() {
   const [posting, setPosting] = useState(false);
   const [done, setDone] = useState<any>(null);
   const [dupAsk, setDupAsk] = useState(false);
+  const [sig, setSig] = useState<{ strokes: Pt[][]; width: number; height: number } | null>(null);  // pt.436
+  const [pad, setPad] = useState(false);
+  const [sendProof, setSendProof] = useState(true);
+  const [signing, setSigning] = useState(false);
+  const signLater = async (strokes: Pt[][], width: number, height: number) => {
+    if (!done) return;
+    setSigning(true);
+    try { const r = (await api.post(`/procurement/grns/${done.grn_id}/sign`, { strokes, width, height, send_proof: sendProof }, { timeout: 90000 })).data; setDone(r); setPad(false); }
+    catch (e: any) { setErr(e?.response?.data?.detail || 'Could not save the signature.'); }
+    finally { setSigning(false); }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -95,7 +107,8 @@ export default function ReceiveByPhoto() {
     if (over) { setErr(`'${over.description}': you can receive at most ${qtyTxt(remaining(over))} more.`); return; }
     setPosting(true); setErr(''); setDupAsk(false);
     try {
-      const r = (await api.post(`/procurement/purchase-orders/${po_id}/grn`, { delivery_note_no: dn, received_at: date ? `${date}T12:00:00+04:00` : null, notes, file_id: scan?.file?.file_id || undefined, allow_duplicate_note: allowDup, lines }, { timeout: 60000 })).data;
+      const r = (await api.post(`/procurement/purchase-orders/${po_id}/grn`, { delivery_note_no: dn, received_at: date ? `${date}T12:00:00+04:00` : null, notes, file_id: scan?.file?.file_id || undefined, allow_duplicate_note: allowDup, lines,
+        signature: sig ? { strokes: sig.strokes, width: sig.width, height: sig.height } : undefined, send_proof: sig ? sendProof : undefined }, { timeout: 90000 })).data;
       setDone(r);
     } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not post the goods receipt.'); setDupAsk(e?.response?.status === 409); }
     finally { setPosting(false); }
@@ -117,6 +130,18 @@ export default function ReceiveByPhoto() {
             <Ionicons name="checkmark-circle" size={30} color="#16A34A" />
             <Text style={styles.resultTitle} testID="receive-done-title">{done.number} posted</Text>
             <Text style={styles.muted}>{qtyTxt(done.lines?.reduce((a: number, l: any) => a + Number(l.received_qty || 0), 0))} unit(s) received against {po?.number} — stock updated{done.delivery_note_file ? ` · delivery note ${done.delivery_note_file.name} kept on the request` : ''}.</Text>
+            {done.signature ? (
+              <View style={[styles.note, styles.noteOk]} testID="receive-done-signed">
+                <Text style={styles.noteTxt}>✍️ Signed by {done.signature.name} — the stamped delivery note is kept on the receipt.</Text>
+                {!!done.proof_sent && <Text style={styles.muted} testID="receive-done-proof">{done.proof_sent.status === 'sending' ? 'Proof of delivery is on its way to the supplier…' : `Proof of delivery → supplier: WhatsApp ${done.proof_sent.whatsapp || '—'} · e-mail ${done.proof_sent.email || '—'}`}</Text>}
+                <TouchableOpacity style={[styles.primary, { backgroundColor: '#1F2937' }]} onPress={() => Linking.openURL(authedUrl(`${api.defaults.baseURL}/procurement/grns/${done.grn_id}/proof`))} testID="receive-done-open-proof"><Text style={styles.primaryTxt}>Open the signed note (PDF)</Text></TouchableOpacity>
+              </View>
+            ) : (
+              <View style={[styles.note, styles.noteWarn]} testID="receive-done-unsigned">
+                <Text style={styles.noteTxt}>Not signed yet — you can still sign now; the stamped note is kept on the receipt{sendProof ? ' and sent to the supplier' : ''}.</Text>
+                <TouchableOpacity style={[styles.primary, { backgroundColor: '#1F2937' }]} onPress={() => setPad(true)} testID="receive-done-sign"><Text style={styles.primaryTxt}>Sign now</Text></TouchableOpacity>
+              </View>
+            )}
             {!!po?.pr_id && <TouchableOpacity style={styles.primary} onPress={() => router.replace(`/procurement/${po.pr_id}` as any)} testID="receive-open-pr"><Text style={styles.primaryTxt}>Open the request</Text></TouchableOpacity>}
           </View>
         ) : po && !po.can_receive ? (
@@ -170,12 +195,28 @@ export default function ReceiveByPhoto() {
                 );
               })}
               <Text style={styles.total} testID="receive-total">{qtyTxt(totalNow)} unit(s) to receive</Text>
+              <View style={[styles.note, sig ? styles.noteOk : { backgroundColor: '#F9FAFB' }]} testID="receive-sign-block">
+                <Text style={styles.noteTxt}>✍️ Receiver's signature — optional. Signing stamps the delivery note “RECEIVED” with your signature.</Text>
+                {sig && <Text style={styles.muted} testID="receive-signed">Signed ({sig.strokes.length} stroke{sig.strokes.length === 1 ? '' : 's'})</Text>}
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <TouchableOpacity style={[styles.primary, { flex: 1, backgroundColor: sig ? '#6B7280' : '#1F2937' }]} onPress={() => setPad(true)} testID="receive-sign-btn"><Text style={styles.primaryTxt}>{sig ? 'Sign again' : 'Sign now'}</Text></TouchableOpacity>
+                  {sig && <TouchableOpacity style={[styles.primary, { flex: 1, backgroundColor: '#9CA3AF' }]} onPress={() => setSig(null)} testID="receive-sign-clear"><Text style={styles.primaryTxt}>Remove</Text></TouchableOpacity>}
+                </View>
+                {sig && (
+                  <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }} onPress={() => setSendProof((v) => !v)} testID="receive-send-proof">
+                    <Ionicons name={sendProof ? 'checkbox' : 'square-outline'} size={20} color={sendProof ? '#16A34A' : '#9CA3AF'} />
+                    <Text style={[styles.noteTxt, { flex: 1 }]}>Send the signed note to {po.supplier?.name} as proof of delivery (WhatsApp + e-mail)</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
               <TouchableOpacity style={[styles.primary, (posting || totalNow <= 0) && { opacity: 0.6 }]} disabled={posting || totalNow <= 0} onPress={() => post(false)} testID="receive-post"><Text style={styles.primaryTxt}>{posting ? 'Posting…' : 'Post goods receipt'}</Text></TouchableOpacity>
               {dupAsk && <TouchableOpacity style={[styles.primary, { backgroundColor: '#B91C1C' }]} disabled={posting} onPress={() => post(true)} testID="receive-dup-confirm"><Text style={styles.primaryTxt}>Yes — second receipt against the same note, post anyway</Text></TouchableOpacity>}
             </View>
           </>
         )}
       </ScrollView>
+      <SignaturePad visible={pad} onCancel={() => setPad(false)} saving={signing} title="Sign for the goods received" subtitle={`${po?.number || ''} · ${po?.supplier?.name || ''}. Your signature is stamped on the delivery note.`}
+        onSave={(strokes, width, height) => { if (done) signLater(strokes, width, height); else { setSig({ strokes, width, height }); setPad(false); } }} />
     </SafeAreaView>
   );
 }

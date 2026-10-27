@@ -12,6 +12,7 @@ import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { DhText } from '../../components/Dirham';
 import { CommentsCard } from '../../components/procurement/CommentsCard';
+import { GrnList } from '../../components/procurement/GrnList';
 import { Chain, ACTION_META, Action, InboxRow, ActionModal, useRequisitionAction, money, ddmmyyyy, DONE_STATES, Step, forName } from '../../components/procurement/shared';
 
 type Line = { line_id: string; description: string; qty: number; unit?: string; est_unit_price?: number; est_total?: number; item_id?: string | null };
@@ -119,6 +120,7 @@ export default function RequisitionDetail() {
                   <Ionicons name="camera-outline" size={15} color="#fff" /><Text style={styles.receiveTxt}>Receive goods · photograph the delivery note</Text>
                 </TouchableOpacity>
               )}
+              {!!pr.po?.po_id && <GrnList poId={pr.po.po_id} canSign={!!pr.po.can_receive} />}
               {!!pr.po_issuers?.length && !pr.po && !pr.external_po && <Text style={styles.sub}>PO raised by {pr.po_issuers.map((p) => p.name).join(', ')}</Text>}
             </View>
           )}

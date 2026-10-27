@@ -1,6 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare, Printer, Save, Mail, PenLine, BellRing, AlertTriangle, ScanLine } from 'lucide-react';
+import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare, Printer, Save, Mail, PenLine, BellRing, AlertTriangle, ScanLine, MessageCircle } from 'lucide-react';
 import { get, post, put, openPdf, upload } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
@@ -8,6 +8,19 @@ import { money, moneyText, fmtDate, fmtDateTime, qty, todayISO } from '../format
 import { DeliveryPill } from '../components/DeliveryPill';
 import { DhText } from '../components/Money.jsx';
 import { OnBehalfButtons } from '../components/SignaturesBoard';
+import { SignaturePad, paintStrokes } from '../components/SignaturePad';
+
+/** pt.436 — tiny preview of the signature drawn for this goods receipt */
+function SigPreview({ sig }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const cv = ref.current; if (!cv || !sig) return;
+    const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, cv.width, cv.height);
+    const k = cv.width / sig.width; ctx.save(); ctx.scale(k, k);
+    paintStrokes(ctx, sig.strokes, sig.width, sig.height, { guide: false }); ctx.restore();
+  }, [sig]);
+  return <canvas ref={ref} width={140} height={Math.round(140 * (sig.height / sig.width))} className="rounded-lg bg-white border border-line/70" data-testid="grn-sign-preview" />;
+}
 
 const NOTIF_LABEL = { delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge', requester_po_issued: 'Requester told: PO issued', po_signature_needed: 'Signer reminded: upload signature', supplier_ack: 'Buyer told: supplier confirmed', supplier_query: 'Buyer told: supplier query' };
 
@@ -36,8 +49,10 @@ function AckReminders({ po, onRemind, busy }) {
         {po.can_remind_supplier && <button className="btn-ghost btn-sm text-amber" disabled={busy} onClick={onRemind} data-testid="po-ack-remind"><BellRing size={13} /> Remind supplier</button>}
       </div>
       <div className="text-ink/60 mt-1" data-testid="po-ack-reminders">
-        {rems.length ? <>Reminder{rems.length > 1 ? 's' : ''} sent: {rems.map((r) => `#${r.n} ${fmtDate(r.at)}${r.auto ? ' (auto)' : ''}`).join(' · ')}.</> : 'No reminder sent yet.'}
-        {' '}{s.exhausted ? `Both automatic reminders are done — use “Remind supplier” to nudge again.` : s.next_due_at ? `Next automatic reminder ${fmtDate(s.next_due_at)} (after ${s.after_working_days} working days, max ${s.max}).` : ''}
+        {rems.length ? <>Reminder{rems.length > 1 ? 's' : ''} sent: {rems.map((r) => `#${r.n} ${fmtDate(r.at)}${r.auto ? ' (auto)' : ''}${r.whatsapp && r.whatsapp !== 'skipped' ? ' · WhatsApp' : ''}${r.email && r.email !== 'skipped' ? ' · e-mail' : ''}`).join(' · ')}.</> : 'No reminder sent yet.'}
+        {' '}{s.exhausted ? `Automatic reminders are done${s.escalated ? ' and the buyer has been told' : ''} — use “Remind supplier” to nudge again.` : s.next_due_at ? `Next automatic reminder ${fmtDate(s.next_due_at)} (after ${s.after_working_days} working days${s.max ? `, max ${s.max}` : ', until confirmed'}).` : ''}
+        {s.phone ? <span className="inline-flex items-center gap-1 ml-1"><MessageCircle size={11} /> WhatsApp +{s.phone}</span> : <span className="ml-1 text-ink/40">· no WhatsApp number on the supplier card</span>}
+        {s.escalated && <span className="text-rust font-bold ml-1" data-testid="po-ack-escalated">· buyer told {fmtDate(s.escalated.at)} after {s.escalated.after_reminders} reminder(s)</span>}
       </div>
     </div>
   );
@@ -92,6 +107,10 @@ export default function PurchaseOrderDetail() {
   const [grn, setGrn] = useState({ delivery_note_no: '', received_at: todayISO(), notes: '', lines: {}, file_id: null });
   const [grnScan, setGrnScan] = useState({ busy: false, result: null });  // pt.435 — receive by photo
   const [dupAsk, setDupAsk] = useState(false);
+  const [grnSig, setGrnSig] = useState(null);      // pt.436 — {strokes,width,height,preview} drawn in the GRN modal
+  const [sigPad, setSigPad] = useState(false);
+  const [sendProof, setSendProof] = useState(true);
+  const [signGrn, setSignGrn] = useState(null);    // pt.436 — a posted GRN being signed afterwards
   const grnScanRef = useRef(null);
   const [inv, setInv] = useState({ supplier_invoice_no: '', invoice_date: todayISO(), due_date: '', vat_amount: '', notes: '', lines: {} });
   const [err, setErr] = useState('');
@@ -109,14 +128,26 @@ export default function PurchaseOrderDetail() {
   if (!po) return <Notice tone="error">Purchase order not found.</Notice>;
   const remaining = (l) => Number(l.qty) - Number(l.received_qty || 0);
   const invoiceable = (l) => Math.max(0, Number(l.received_qty || 0) - Number(l.invoiced_qty || 0));
-  const openGrn = () => { setErr(''); setDupAsk(false); setGrnScan({ busy: false, result: null }); setGrn({ delivery_note_no: '', received_at: todayISO(), notes: '', file_id: null, lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { received_qty: remaining(l), rejected_qty: 0, remarks: '' }])) }); setModal('grn'); };
+  const openGrn = () => { setErr(''); setDupAsk(false); setGrnScan({ busy: false, result: null }); setGrnSig(null); setSigPad(false); setSendProof(true); setGrn({ delivery_note_no: '', received_at: todayISO(), notes: '', file_id: null, lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { received_qty: remaining(l), rejected_qty: 0, remarks: '' }])) }); setModal('grn'); };
   const postGrn = async (allowDup) => {
     setBusy(true); setErr('');
     const body = { ...grn, received_at: grn.received_at ? `${grn.received_at}T12:00:00+04:00` : null, file_id: grn.file_id || undefined, allow_duplicate_note: !!allowDup,
+      signature: grnSig ? { strokes: grnSig.strokes, width: grnSig.width, height: grnSig.height } : undefined, send_proof: grnSig ? sendProof : undefined,
       lines: po.lines.map((l) => ({ line_id: l.line_id, received_qty: Number(grn.lines[l.line_id]?.received_qty || 0), rejected_qty: Number(grn.lines[l.line_id]?.rejected_qty || 0), remarks: grn.lines[l.line_id]?.remarks || '' })) };
-    try { await post(`/api/procurement/purchase-orders/${id}/grn`, body); toast('Goods receipt posted — stock updated', 'success'); setModal(null); setDupAsk(false); await reload(); }
+    try { const g = await post(`/api/procurement/purchase-orders/${id}/grn`, body); toast(g.signature ? `Goods receipt posted and signed${g.proof_sent ? ' — signed note on its way to the supplier' : ''}` : 'Goods receipt posted — stock updated', 'success'); setModal(null); setDupAsk(false); await reload(); }
     catch (e) { setErr(e.detail || 'Action failed'); setDupAsk(e.status === 409); if (e.status !== 409) toast(e.detail || 'Action failed', 'error'); }
     finally { setBusy(false); }
+  };
+  // pt.436 — sign a posted receipt later / view the stamped sheet / (re)send it to the supplier
+  const signLater = async (strokes, width, height) => {
+    setBusy(true);
+    try { await post(`/api/procurement/grns/${signGrn.grn_id}/sign`, { strokes, width, height, send_proof: sendProof }); toast(`${signGrn.number} signed${sendProof ? ' — signed note on its way to the supplier' : ''}`, 'success'); setSignGrn(null); await reload(); }
+    catch (e) { toast(e.detail || 'Could not save the signature', 'error'); } finally { setBusy(false); }
+  };
+  const sendProofNow = async (g) => {
+    setBusy(true);
+    try { const r = await post(`/api/procurement/grns/${g.grn_id}/proof/send`, {}); toast(r.message, r.ok ? 'success' : 'error'); await reload(); }
+    catch (e) { toast(e.detail || 'Could not send the proof of delivery', 'error'); } finally { setBusy(false); }
   };
   const scanDeliveryNote = async (files) => {
     const file = files?.[0];
@@ -203,6 +234,14 @@ export default function PurchaseOrderDetail() {
               { h: 'Received', render: (g) => fmtDate(g.received_at) },
               { h: 'By', render: (g) => g.received_by?.name },
               { h: 'Delivery note', key: 'delivery_note_no' },
+              { h: 'Signed', render: (g) => g.signature ? <span className="inline-flex items-center gap-1 text-moss font-bold text-[12px]" data-testid={`grn-signed-${g.number}`}><PenLine size={12} /> {g.signature.name}</span> : <span className="text-ink/40 text-[12px]">—</span> },
+              { h: 'Proof', render: (g) => (
+                <span className="inline-flex flex-wrap gap-1" onClick={(e) => e.stopPropagation()}>
+                  <button className="btn-ghost btn-sm" onClick={() => openPdf(`/api/procurement/grns/${g.grn_id}/proof`)} data-testid={`grn-proof-${g.number}`}><Printer size={12} /> Sheet</button>
+                  {!g.signature && po.can_receive && <button className="btn-ghost btn-sm text-amber" disabled={busy} onClick={() => { setSendProof(true); setSignGrn(g); }} data-testid={`grn-sign-later-${g.number}`}><PenLine size={12} /> Sign</button>}
+                  {g.signature && po.can_receive && <button className="btn-ghost btn-sm" disabled={busy} onClick={() => sendProofNow(g)} data-testid={`grn-send-proof-${g.number}`}><Send size={12} /> {g.proof_sent?.status === 'sent' || g.proof_sent?.status === 'suppressed' ? 'Re-send' : 'Send to supplier'}</button>}
+                  {g.proof_sent && <span className="text-[11px] text-ink/50 self-center" data-testid={`grn-proof-status-${g.number}`}>{g.proof_sent.status === 'sending' ? 'sending…' : `WA ${g.proof_sent.whatsapp || '—'} · mail ${g.proof_sent.email || '—'}`}</span>}
+                </span>) },
               { h: 'Units', right: true, render: (g) => qty(g.lines.reduce((s, l) => s + l.received_qty, 0)) },
               { h: 'Value', right: true, render: (g) => money(g.total_value) },
             ]} />
@@ -317,10 +356,23 @@ export default function PurchaseOrderDetail() {
             <td className="td text-right"><Input type="number" min="0" max={remaining(l)} step="any" className="w-24 ml-auto text-right" value={grn.lines[l.line_id]?.received_qty ?? 0} onChange={(e) => setGrn({ ...grn, lines: { ...grn.lines, [l.line_id]: { ...grn.lines[l.line_id], received_qty: e.target.value } } })} data-testid={`grn-qty-${l.line_id}`} /></td>
             <td className="td text-right"><Input type="number" min="0" step="any" className="w-20 ml-auto text-right" value={grn.lines[l.line_id]?.rejected_qty ?? 0} onChange={(e) => setGrn({ ...grn, lines: { ...grn.lines, [l.line_id]: { ...grn.lines[l.line_id], rejected_qty: e.target.value } } })} /></td>
             <td className="td"><Input value={grn.lines[l.line_id]?.remarks ?? ''} onChange={(e) => setGrn({ ...grn, lines: { ...grn.lines, [l.line_id]: { ...grn.lines[l.line_id], remarks: e.target.value } } })} /></td></tr>); })}</tbody></table></div>
+        <div className="rounded-xl border border-line/70 bg-paper/60 p-3 mt-3 text-[12.5px]" data-testid="grn-sign-block">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div><b className="inline-flex items-center gap-1.5"><PenLine size={14} /> Receiver's signature</b> <span className="text-ink/55">— optional. Signing stamps the delivery note “RECEIVED” with your signature and keeps it on the receipt.</span></div>
+            <div className="flex items-center gap-2">
+              {grnSig && <SigPreview sig={grnSig} />}
+              <button type="button" className={grnSig ? 'btn-ghost btn-sm' : 'btn-dark btn-sm'} disabled={busy} onClick={() => setSigPad(true)} data-testid="grn-sign-btn"><PenLine size={13} /> {grnSig ? 'Sign again' : 'Sign now'}</button>
+              {grnSig && <button type="button" className="btn-ghost btn-sm" onClick={() => setGrnSig(null)} data-testid="grn-sign-clear">Remove</button>}
+            </div>
+          </div>
+          {grnSig && <label className="flex items-center gap-2 mt-2 font-semibold"><input type="checkbox" checked={sendProof} onChange={(e) => setSendProof(e.target.checked)} data-testid="grn-send-proof" /> Send the signed note to {po.supplier?.name} as proof of delivery (WhatsApp + e-mail)</label>}
+        </div>
+        <SignaturePad open={sigPad} onClose={() => setSigPad(false)} onSave={(strokes, width, height) => { setGrnSig({ strokes, width, height }); setSigPad(false); }} title="Sign for the goods received" subtitle={`${po.number} · ${po.supplier?.name}. Your signature is stamped on the delivery note.`} />
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className="btn-success" disabled={busy} data-testid="grn-save" onClick={() => postGrn(false)}><PackageCheck size={15} /> Post GRN</button>
+          <button className="btn-success" disabled={busy} data-testid="grn-save" onClick={() => postGrn(false)}><PackageCheck size={15} /> {grnSig ? 'Post signed GRN' : 'Post GRN'}</button>
           {dupAsk && <button className="btn-ghost text-rust" disabled={busy} data-testid="grn-dup-confirm" onClick={() => postGrn(true)}>Yes, this is a second receipt against the same note — post anyway</button>}</div>
       </Modal>
+      <SignaturePad open={!!signGrn} onClose={() => setSignGrn(null)} onSave={signLater} saving={busy} title={`Sign goods receipt ${signGrn?.number || ''}`} subtitle={`${po.number} · ${po.supplier?.name}. The stamped, signed note is kept on the receipt${sendProof ? ' and sent to the supplier' : ''}.`} />
 
       <Modal open={modal === 'invoice'} onClose={() => setModal(null)} title={`Record supplier invoice · ${po.number}`} testId="invoice-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="invoice-error">{err}</Notice></div>}

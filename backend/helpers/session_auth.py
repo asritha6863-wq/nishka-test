@@ -96,6 +96,7 @@ _PUBLIC_PREFIXES = (
     "/api/auth/unlock-link/",  # pt.345 — admin one-tap unlock page (token in URL, single-use)
     "/api/auth/not-me/",  # pt.408 — "This wasn't me" page from the sign-in e-mail (token in URL, single-use)
     "/api/procurement/po-ack/",  # pt.345 — supplier PO acknowledgement page (token in URL)
+    "/api/procurement/grn-proof/",  # pt.436 — supplier proof-of-delivery PDF (hashed token in URL, 90 days)
     "/api/travel/confirm/",  # pt.376 — requester one-tap confirm page for a single-quote recommendation (hashed token in URL, single-use)
     "/api/procurement/decide/",  # pt.425 — approver one-tap decide page from the approval alert (hashed token in URL, single-use)
     "/api/sales-report/file/",
