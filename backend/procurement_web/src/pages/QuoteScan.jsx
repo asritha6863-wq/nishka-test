@@ -26,12 +26,12 @@ function EmailPoCard({ po, onSent }) {
       const r = await post(`/api/procurement/purchase-orders/${po.po_id}/issue-and-email`, { to: to.trim() || undefined, note: note.trim() || undefined });
       if (!r.ok) { setError(r.error || 'Could not send'); onSent?.(r); return; }
       setDone(r); onSent?.(r);
-      toast(r.status === 'suppressed' ? `Logged — e-mail to ${r.to} is suppressed on this preview (Safety Mode)` : `PO e-mailed to ${r.to}`, 'success');
+      toast(r.status === 'suppressed' ? `Logged — e-mail to ${r.to} is suppressed on this preview (Safety Mode)` : `PO e-mailed to ${r.to}`, 'success'); // date-fmt-ok (e-mail recipient)
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
   if (done) return (
     <Card className="mt-4" testId="qs-email-done">
-      <Notice tone="success" testId="qs-email-done-note">{done.issued_now ? `${po.number} issued and ` : ''}{done.status === 'suppressed' ? `e-mail to ${done.to} logged (suppressed on this preview)` : `PDF e-mailed to ${done.to}`}{done.cc_names?.length ? ` · copied to ${done.cc_names.join(', ')}` : ''}. The supplier can confirm the order and delivery date from the e-mail.</Notice>
+      <Notice tone="success" testId="qs-email-done-note">{done.issued_now ? `${po.number} issued and ` : ''}{done.status === 'suppressed' ? `e-mail to ${done.to} logged (suppressed on this preview)` : `PDF e-mailed to ${done.to}`}{done.cc_names?.length ? ` · copied to ${done.cc_names.join(', ')}` : ''}. The supplier can confirm the order and delivery date from the e-mail.</Notice>{/* date-fmt-ok (e-mail recipient) */}
     </Card>
   );
   return (

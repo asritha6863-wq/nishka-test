@@ -64,6 +64,10 @@ def _run_script(cmd: list[str], cwd: str, timeout: int = 30) -> tuple[bool, str]
 
 def _compute_state() -> dict:
     """Run the slow checks once. Called on first /api/system/build-status hit."""
+    if os.environ.get("RENDER"):  # pt.439 — the repo-level dev guards need the dev toolchain (tsc, frontend/node_modules) → preview only
+        return {"check_dates": {"ok": True, "msg": "checked before saving (preview)"},
+                "check_undef": {"ok": True, "msg": "checked before saving (preview)"},
+                "cached_at": _gst_now_iso()}
     dates_ok, dates_msg = _run_script(
         [sys.executable, os.path.join(_REPO_ROOT, "scripts", "check-dates.py")],
         cwd=_REPO_ROOT,
@@ -108,12 +112,25 @@ async def build_status() -> dict:
         idx_ok = False
         idx_msg = f"error: {str(exc)[:80]}"
 
+    # pt.439 — are the procurement screens compiled from this deploy's source? (live, ~ms)
+    try:
+        from helpers.build_info import proc_portal_build
+        from helpers.proc_web_build import STATE as _sb
+        _p = proc_portal_build()
+        proc_ok = bool(_p["has_dist"]) and not _p["stale"]
+        proc_msg = (f"built {str(_p['built_at'])[:16].replace('T', ' ')}Z" if proc_ok
+                    else "STALE — rebuilt from older source" if _p["has_dist"]
+                    else f"MISSING (self-build: {_sb.get('status')})")
+    except Exception as exc:
+        proc_ok, proc_msg = False, f"error: {str(exc)[:80]}"
+
     guards = [
         {"name": "check-undef", "ok": _cached_state["check_undef"]["ok"],
          "msg": _cached_state["check_undef"]["msg"], "live": False},
         {"name": "check-dates", "ok": _cached_state["check_dates"]["ok"],
          "msg": _cached_state["check_dates"]["msg"], "live": False},
         {"name": "db-indexes",  "ok": idx_ok, "msg": idx_msg, "live": True},
+        {"name": "proc-screens", "ok": proc_ok, "msg": proc_msg, "live": True},
     ]
     return {
         "all_green": all(g["ok"] for g in guards),

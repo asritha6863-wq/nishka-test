@@ -31,8 +31,9 @@ next-env.d.ts
 # Production builds
 /build
 dist/
-# pt.273 — the procurement portal build IS deployed (served by FastAPI on Render)
-!erp-procurement-frontend/dist/
+# pt.273 / pt.439 — the procurement screens ship PRE-COMPILED inside the backend (backend/procurement_web/dist, served by FastAPI
+# on Render) — Render only serves them; the preview compiles them (yarn build / start-up self-build) and the freshness test guards it.
+!backend/procurement_web/dist/
 
 # Logs and debug files
 npm-debug.log*
@@ -1943,6 +1944,5 @@ credentials.json
 *.key
 .credentials
 
-# pt.438 — procurement web screens are compiled by the backend itself (build.sh at deploy / start-up); never commit the output
-backend/procurement_web/dist/
+# pt.438/439 — procurement web screens: dist/ IS committed (see the dist rule above); only the toolchain is ignored
 backend/procurement_web/node_modules/

@@ -1850,7 +1850,7 @@ async function renderUploadCoverage() {
         const tip = st === 'ok' ? `${c.rows} ${_UH_KINDS[k].label} rows for ${fmtDate(x.date)}` + (c.file ? ` — ${c.file}` + (c.uploaded_at ? ` (uploaded ${fmtDateTime(c.uploaded_at)})` : '') : '')
           : st === 'missing' ? `${_UH_KINDS[k].label} upload for ${fmtDate(x.date)} is PENDING — no rows in the system`
           : st === 'due' ? `${_UH_KINDS[k].label} for ${fmtDate(x.date)} (yesterday) — due today` : `Today — upload tomorrow`;
-        h += `<td data-testid="uh-cov-${k}-${x.date}" data-status="${st}" title="${tip.replace(/"/g, '&quot;')}" style="padding:0 2px"><div style="width:22px;height:20px;line-height:20px;text-align:center;border-radius:4px;background:${bg};color:${fg};font-weight:800;font-size:11px;cursor:default">${icon}</div></td>`;
+        h += `<td data-testid="uh-cov-${k}-${x.date}" data-status="${st}" title="${tip.replace(/"/g, '&quot;')}" style="padding:0 2px"><div style="width:22px;height:20px;line-height:20px;text-align:center;border-radius:4px;background:${bg};color:${fg};font-weight:800;font-size:11px;cursor:default">${icon}</div></td>`; // date-fmt-ok (test-id key, not a shown date)
       });
       h += '</tr>';
     });

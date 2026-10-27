@@ -41,7 +41,7 @@ function EmailPoBlock({ po }: { po: any }) {
     } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not send'); }
     finally { setBusy(false); }
   };
-  if (done) return <Text style={[styles.modeTxt, { color: '#065F46' }]} testID="quote-scan-email-done">{done.issued_now ? `${po.number} issued · ` : ''}{done.status === 'suppressed' ? `e-mail to ${done.to} logged (suppressed on this preview)` : `PDF e-mailed to ${done.to}`}{done.cc_names?.length ? ` · cc ${done.cc_names.join(', ')}` : ''}</Text>;
+  if (done) return <Text style={[styles.modeTxt, { color: '#065F46' }]} testID="quote-scan-email-done">{done.issued_now ? `${po.number} issued · ` : ''}{done.status === 'suppressed' ? `e-mail to ${done.to} logged (suppressed on this preview)` : `PDF e-mailed to ${done.to}`}{done.cc_names?.length ? ` · cc ${done.cc_names.join(', ')}` : ''}</Text>; // date-fmt-ok (e-mail recipient)
   return (
     <View style={{ gap: 6, marginTop: 6 }} testID="quote-scan-email-block">
       <Text style={styles.label}>E-mail the PO to the supplier</Text>

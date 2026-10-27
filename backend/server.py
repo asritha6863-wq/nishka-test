@@ -278,10 +278,13 @@ def _proc_portal_response(rel_path: str = ""):
     from starlette.responses import Response as _Resp
     if not os.path.isfile(os.path.join(PROC_PORTAL_DIR, "index.html")):
         from helpers.proc_web_build import ensure_built
+        from html import escape as _esc
         st = ensure_built()
-        return HTMLResponse("<meta http-equiv='refresh' content='8'><div style='font-family:sans-serif;max-width:560px;margin:80px auto;text-align:center'>"
-                            "<h3>Procurement screens are being compiled…</h3><p>The backend builds them itself on first start after a deploy — this page refreshes every few seconds.</p>"
-                            f"<p style='color:#888;font-size:12px'>state: {st.get('status')} {('· ' + str(st.get('log'))[-300:]) if st.get('status') == 'failed' else ''}</p></div>", status_code=503,
+        failed = st.get("status") in ("failed", "no-node", "no-source")
+        body = ("<h3>Procurement screens are missing on this server</h3><p>They ship pre-compiled with the backend — redeploy the backend from the latest saved code (Save to GitHub → Render).</p>"
+                if failed else "<h3>Procurement screens are being compiled…</h3><p>The backend builds them itself when they are missing — this page refreshes every few seconds.</p>")
+        return HTMLResponse(f"{'' if failed else chr(60) + 'meta http-equiv=refresh content=8' + chr(62)}<div style='font-family:sans-serif;max-width:640px;margin:80px auto;text-align:center' data-testid='proc-portal-unavailable'>{body}"
+                            f"<p style='color:#888;font-size:12px;word-break:break-word'>state: {_esc(str(st.get('status')))} {('· ' + _esc(str(st.get('log'))[-600:])) if st.get('status') == 'failed' else ''}</p></div>", status_code=503,
                             headers={"Cache-Control": "no-store", "Retry-After": "10"})
     file_path = os.path.normpath(os.path.join(PROC_PORTAL_DIR, rel_path)) if rel_path else ""
     if rel_path and file_path.startswith(PROC_PORTAL_DIR) and os.path.isfile(file_path):
@@ -303,7 +306,8 @@ async def proc_portal_build_info():
     from helpers.build_info import proc_portal_build
     from helpers.proc_web_build import STATE as _bs
     from starlette.responses import JSONResponse as _J
-    return _J({**proc_portal_build(), "self_build": {k: _bs.get(k) for k in ("status", "reason", "started_at", "finished_at")}}, headers={"Cache-Control": "no-store"})
+    return _J({**proc_portal_build(), "self_build": {**{k: _bs.get(k) for k in ("status", "reason", "started_at", "finished_at")},
+                                                     "log": str(_bs.get("log") or "")[-800:] if _bs.get("status") == "failed" else ""}}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/procurement-portal/{rel_path:path}", include_in_schema=False)

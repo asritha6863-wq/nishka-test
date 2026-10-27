@@ -179,7 +179,7 @@ export default function PurchaseOrderDetail() {
     setBusy(true); setErr('');
     try {
       const r = await post(`/api/procurement/purchase-orders/${id}/email-supplier`, { to: to || undefined, note: mailNote || undefined });
-      toast(r.status === 'suppressed' ? `Logged — e-mail to ${r.to} is suppressed on this preview (Safety Mode)` : `PO e-mailed to ${r.to}${r.cc_names?.length ? ` · cc ${r.cc_names.join(', ')}` : ''}`, 'success');
+      toast(r.status === 'suppressed' ? `Logged — e-mail to ${r.to} is suppressed on this preview (Safety Mode)` : `PO e-mailed to ${r.to}${r.cc_names?.length ? ` · cc ${r.cc_names.join(', ')}` : ''}`, 'success'); // date-fmt-ok (e-mail recipient)
       setModal(null); setMailNote(''); await reload();
     } catch (e) { setErr(e.detail || 'Could not send'); toast(e.detail || 'Could not send', 'error'); } finally { setBusy(false); }
   };

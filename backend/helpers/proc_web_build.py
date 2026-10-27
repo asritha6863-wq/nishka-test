@@ -1,6 +1,6 @@
-"""pt.438 — the procurement web screens (backend/procurement_web, Vite) are part of the backend and compiled BY the backend:
-`build.sh` does it at deploy; this module is the safety net at start-up — if dist is missing or older than the source
-(see build_info.proc_portal_build) and Node is available, it compiles in a background thread while the server serves."""
+"""pt.438/439 — the procurement web screens (backend/procurement_web, Vite) are part of the backend. The compiled dist/ ships
+in git (built in the preview; tests/test_proc_dist_fresh.py keeps it fresh), so Render only serves it. This module is the
+safety net: if dist is missing or older than the source and Node is available, it compiles in a background thread."""
 import logging
 import os
 import shutil
@@ -12,6 +12,7 @@ from helpers.build_info import PROC_DIR, proc_portal_build
 
 logger = logging.getLogger(__name__)
 STATE = {"status": "idle", "started_at": None, "finished_at": None, "log": "", "reason": ""}
+RETRY_AFTER_FAILURE_S = 300
 _lock = threading.Lock()
 
 
@@ -26,13 +27,13 @@ def _run(cmd: list, timeout: int) -> str:
 def _build() -> None:
     yarn = shutil.which("yarn")
     npm = shutil.which("npm")
-    if not os.path.isdir(os.path.join(PROC_DIR, "node_modules")):
+    if not os.path.isfile(os.path.join(PROC_DIR, "node_modules", ".bin", "vite")):  # a half-finished install must not be trusted
         STATE["status"] = "installing"
         if yarn:
             try:
                 _run([yarn, "install", "--frozen-lockfile", "--non-interactive"], 900)
             except Exception:  # noqa: BLE001
-                _run([yarn, "install", "--non-interactive"], 900)
+                _run([yarn, "install", "--non-interactive", "--ignore-engines"], 900)
         elif npm:
             _run([npm, "install", "--no-audit", "--no-fund"], 900)
         else:
@@ -70,6 +71,8 @@ def ensure_built(force: bool = False) -> dict:
     reason = "forced" if force else "missing" if not info["has_dist"] else "stale" if info["stale"] else ""
     if not reason:
         return {**STATE, "status": STATE["status"] if STATE["status"] in ("installing", "building", "starting") else "fresh"}
+    if not force and STATE["status"] == "failed" and STATE["finished_at"] and time.time() - STATE["finished_at"] < RETRY_AFTER_FAILURE_S:
+        return {**STATE}  # keep the failure visible instead of hiding it behind an endless "starting"
     if not _lock.acquire(blocking=False):
         return {**STATE}
     threading.Thread(target=_worker, args=(reason,), name="proc-web-build", daemon=True).start()

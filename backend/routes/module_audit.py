@@ -5,9 +5,9 @@ Visibility is computed with the SAME function the app uses (`/my-modules`), so t
 """
 import asyncio
 import io
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html import escape
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -164,7 +164,7 @@ async def module_audit_print(request: Request, branch: Optional[str] = Query(Non
         raise HTTPException(status_code=403, detail="Admins only")
     rep = await build_report(branch)
     mods = rep["modules"]
-    when = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
+    when = (datetime.now(timezone.utc) + timedelta(hours=4)).strftime("%d/%m/%Y %H:%M GST")  # date-fmt-ok (print footer, UAE time)
     css = """
     @page { size: A4 landscape; margin: 10mm; }
     body { font-family: Arial, Helvetica, sans-serif; color: #1E1B2E; margin: 0; font-size: 10px; }

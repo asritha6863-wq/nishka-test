@@ -1,20 +1,17 @@
 """pt.367 — code stamp behind the portal's "live build is older than the saved code" banner.
 pt.437 — no more manual bumping: the stamp is the procurement portal's build time (`backend/procurement_web/dist/build-stamp.json`,
 written by `yarn build` and committed with every feature), and `proc_portal_build()` tells whether that bundle was built from the
-source that ships with this deploy. Same hash algorithm as the Vite plugin in procurement_web/vite.config.js — keep them identical."""
+source that ships with this deploy. Same hash algorithm as the Vite plugin in procurement_web/vite.config.js — keep them identical.
+Importable without Mongo (build.sh uses it at deploy time) — `db` is imported lazily."""
 import hashlib
 import json
 import os
 import socket
 from datetime import datetime, timezone
 
-from database import db
-
 PROC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "procurement_web")  # pt.438 — inside the backend
 STAMP_FILE = os.path.join(PROC_DIR, "dist", "build-stamp.json")
 STAMP_INPUTS = ("src", "index.html", "package.json", "vite.config.js", "tailwind.config.js", "postcss.config.js")
-FALLBACK_LABEL = "pt.376"
-FALLBACK_STAMP = "2026-10-15T12:00:00+00:00"
 COLL = "build_registry"
 _LATEST = "_latest"
 
@@ -66,7 +63,8 @@ def _code_stamp() -> tuple:
     s = _read_stamp()
     if s.get("built_at"):
         return f"build {str(s['built_at'])[:16].replace('T', ' ')}Z", str(s["built_at"])
-    return FALLBACK_LABEL, FALLBACK_STAMP
+    # pt.439 — no compiled procurement screens on this server: say so instead of pretending to be an old release
+    return f"api {(os.environ.get('RENDER_GIT_COMMIT') or '')[:7] or 'unknown'} · procurement screens not compiled", ""
 
 
 def env_name() -> str:
@@ -81,6 +79,7 @@ def running() -> dict:
 
 
 async def register_build() -> dict:
+    from database import db
     r = running()
     now = datetime.now(timezone.utc).isoformat()
     await db[COLL].update_one({"env": r["env"]}, {"$set": {**r, "started_at": now}}, upsert=True)
@@ -91,12 +90,21 @@ async def register_build() -> dict:
 
 
 async def status() -> dict:
+    from database import db
+    from helpers.proc_web_build import STATE as self_build
     r = running()
     latest = await db[COLL].find_one({"env": _LATEST}, {"_id": 0}) or {**r, "seen_env": r["env"]}
     behind = (latest.get("stamp") or "") > r["stamp"]
     proc = proc_portal_build()
-    return {"running": r, "latest": latest, "behind": behind, "procurement_portal": proc,
-            "hint": ("This build is older than the latest saved code — Save to GitHub, then redeploy on Render (backend + portal). "
-                     "Rebuild the Expo web app too if the mobile app changed.") if behind
-            else ("The procurement screens were not rebuilt after the last code change — redeploy the backend (build.sh compiles them; the start-up self-build also catches it)." if proc["stale"]
-                  else "Live build matches the latest saved code.")}
+    if not proc["has_dist"]:
+        hint = (f"The procurement screens are not compiled on this server (self-build: {self_build.get('status')}"
+                f"{' · ' + str(self_build.get('log'))[-300:] if self_build.get('status') == 'failed' else ''}). "
+                "They ship pre-compiled with the backend — Save to GitHub and redeploy the backend from the latest saved code.")
+    elif behind:
+        hint = ("This build is older than the latest saved code — Save to GitHub, then redeploy on Render (backend + portal). "
+                "Rebuild the Expo web app too if the mobile app changed.")
+    elif proc["stale"]:
+        hint = "The procurement screens were not rebuilt after the last code change — rebuild (yarn build) and save, or redeploy the backend (start-up self-build)."
+    else:
+        hint = "Live build matches the latest saved code."
+    return {"running": r, "latest": latest, "behind": behind, "procurement_portal": proc, "hint": hint}
