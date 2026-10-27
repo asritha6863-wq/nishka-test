@@ -458,6 +458,26 @@ async def email_po_to_supplier(po_id: str, body: EmailIn, request: Request):
     return {"ok": True, "status": status, "to": to, "cc": cc, "cc_names": cc_names, "record": rec, "po": await get_po(po_id, request)}
 
 
+@router.post("/purchase-orders/{po_id}/issue-and-email")
+async def issue_and_email(po_id: str, body: EmailIn, request: Request):
+    """pt.435 — one tap from the scan result: issue the draft PO (signatures permitting) and e-mail the PDF to the supplier.
+    When the PO gets issued but the e-mail cannot go (no address / invalid), the issue stands and the reply says what to fix."""
+    from routes.procurement import ActionIn, _ctx, _get_po, get_po, issue_po
+    actor, settings, caps = await _ctx(request)
+    po = await _get_po(po_id, actor, caps)
+    issued_now = False
+    if po["status"] == "draft":
+        await issue_po(po_id, ActionIn(note="Issued together with the e-mail to the supplier"), request)
+        issued_now = True
+    try:
+        res = await email_po_to_supplier(po_id, body, request)
+    except HTTPException as e:
+        if e.status_code in (400, 502):
+            return {"ok": False, "issued_now": issued_now, "status": "not_sent", "error": e.detail, "po": await get_po(po_id, request)}
+        raise
+    return {**res, "issued_now": issued_now}
+
+
 # ─────────────────────────────── supplier acknowledgement (public, token page) ───────────────────────────────
 import hashlib  # noqa: E402
 import hmac  # noqa: E402

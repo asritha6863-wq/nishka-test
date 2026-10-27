@@ -25,6 +25,35 @@ type Scan = {
 const money = (n: number) => `AED ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const newId = () => Math.random().toString(36).slice(2, 10);
 
+/** pt.435 — from the result: issue the fresh PO (signatures permitting) and e-mail the PDF to the supplier */
+function EmailPoBlock({ po }: { po: any }) {
+  const [to, setTo] = useState<string>(po?.supplier?.email || '');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<any>(null);
+  const [err, setErr] = useState('');
+  const send = async () => {
+    setBusy(true); setErr('');
+    try {
+      const r = (await api.post(`/procurement/purchase-orders/${po.po_id}/issue-and-email`, { to: to.trim() || undefined, note: note.trim() || undefined }, { timeout: 90000 })).data;
+      if (!r.ok) { setErr(r.error || 'Could not send'); return; }
+      setDone(r);
+    } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not send'); }
+    finally { setBusy(false); }
+  };
+  if (done) return <Text style={[styles.modeTxt, { color: '#065F46' }]} testID="quote-scan-email-done">{done.issued_now ? `${po.number} issued · ` : ''}{done.status === 'suppressed' ? `e-mail to ${done.to} logged (suppressed on this preview)` : `PDF e-mailed to ${done.to}`}{done.cc_names?.length ? ` · cc ${done.cc_names.join(', ')}` : ''}</Text>;
+  return (
+    <View style={{ gap: 6, marginTop: 6 }} testID="quote-scan-email-block">
+      <Text style={styles.label}>E-mail the PO to the supplier</Text>
+      <TextInput value={to} onChangeText={setTo} style={styles.input} placeholder="orders@supplier.ae" placeholderTextColor="#9CA3AF" autoCapitalize="none" keyboardType="email-address" testID="quote-scan-email-to" />
+      <TextInput value={note} onChangeText={setNote} style={styles.input} placeholder="Note to the supplier (optional)" placeholderTextColor="#9CA3AF" testID="quote-scan-email-note" />
+      {!!err && <Text style={styles.err} testID="quote-scan-email-error">{err}</Text>}
+      <TouchableOpacity style={[styles.primary, (busy || !to.trim()) && { opacity: 0.6 }]} disabled={busy || !to.trim()} onPress={send} testID="quote-scan-email-send"><Text style={styles.primaryTxt}>{busy ? 'Sending…' : po.status === 'draft' ? 'Issue & e-mail PO' : 'E-mail PO'}</Text></TouchableOpacity>
+      <Text style={styles.hint}>The PO is issued first (signatures must be in place), then the PDF goes to the supplier with you and the procurement team in copy.</Text>
+    </View>
+  );
+}
+
 async function postFile(path: string, uri: string, name: string, type: string): Promise<any> {
   const fd = new FormData();
   if (Platform.OS === 'web') {
@@ -154,7 +183,8 @@ export default function QuoteScanScreen() {
           <View style={[styles.card, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]} testID="quote-scan-result">
             <Ionicons name="checkmark-circle" size={30} color="#16A34A" />
             <Text style={styles.resultTitle} testID="quote-scan-result-title">{result.po ? `${result.po.number} created` : `${result.pr.number} sent for approval`}</Text>
-            <Text style={styles.muted}>{result.po ? `Purchase order to ${result.po.supplier?.name} for ${money(result.po.total)} is ready — issue it from the request.` : `Now with ${result.next_stage}. The purchase order is raised automatically the moment the chain approves — you'll get a message.`}</Text>
+            <Text style={styles.muted}>{result.po ? `Purchase order to ${result.po.supplier?.name} for ${money(result.po.total)} is ready — e-mail it to the supplier below or issue it from the request.` : `Now with ${result.next_stage}. The purchase order is raised automatically the moment the chain approves — you'll get a message.`}</Text>
+            {!!result.po && <EmailPoBlock po={result.po} />}
             <TouchableOpacity style={styles.primary} onPress={() => router.replace(`/procurement/${result.pr.pr_id}` as any)} testID="quote-scan-open-pr"><Text style={styles.primaryTxt}>Open request {result.pr.number}</Text></TouchableOpacity>
             <TouchableOpacity style={styles.ghost} onPress={() => { setResult(null); clearScan(); }} testID="quote-scan-another"><Text style={styles.ghostTxt}>Scan another quotation</Text></TouchableOpacity>
           </View>

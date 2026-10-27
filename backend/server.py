@@ -174,6 +174,8 @@ from routes import procurement_billscan  # pt.284 — bill photo scan (gpt-5.4-m
 app.include_router(procurement_billscan.router)
 from routes import procurement_quotescan  # pt.434 — quotation scan → PO (web · app · WhatsApp)
 app.include_router(procurement_quotescan.router)
+from routes import procurement_grnscan  # pt.435 — receive by photo (delivery note → GRN lines)
+app.include_router(procurement_grnscan.router)
 from routes import procurement_budget, procurement_recurring  # pt.285 — category budgets, recurring bills
 app.include_router(procurement_budget.router)
 app.include_router(procurement_recurring.router)

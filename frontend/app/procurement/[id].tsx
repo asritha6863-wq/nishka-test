@@ -21,7 +21,7 @@ type PR = {
   requested_by: { name: string; employee_id: string }; for_employee?: string | { name?: string; employee_id?: string } | null; needed_by?: string | null; priority?: string; justification?: string; lines: Line[]; est_total: number;
   approvals: Approval[]; steps: Step[]; can_act: boolean; acting_on_behalf?: boolean; is_owner: boolean; waiting_on: { name: string }[]; category_name?: string; category_owners?: { name: string }[];
   budget?: { headline?: string; over?: boolean } | null; attachments?: { file_id: string; name: string; size?: number }[]; quotations?: { quote_id: string; supplier_name?: string; total?: number; selected?: boolean }[];
-  po?: { number?: string; status?: string; total?: number; supplier?: { name?: string }; expected_delivery?: string } | null; external_po?: { po_number?: string; supplier_name?: string; total?: number; expected_delivery?: string } | null;
+  po?: { po_id?: string; number?: string; status?: string; total?: number; supplier?: { name?: string }; expected_delivery?: string; can_receive?: boolean } | null; external_po?: { po_number?: string; supplier_name?: string; total?: number; expected_delivery?: string } | null;
   invoice?: { inv_number?: string; status?: string; total?: number } | null; ticket_number?: string | null; ticket_id?: string | null; setup_tickets?: { ticket_id: string; ticket_number: string; kind_label?: string }[];
   is_aging?: boolean; aging_days?: number; over_budget?: boolean; submitted_at?: string; created_at?: string; po_issuers?: { name: string }[]; post_approval?: Record<string, boolean>;
 };
@@ -114,6 +114,11 @@ export default function RequisitionDetail() {
               <Text style={styles.cardTitle}>Order & billing</Text>
               {!!(pr.po || pr.external_po) && <Text style={styles.v}>PO {pr.po?.number || pr.external_po?.po_number || ''} · {pr.po?.supplier?.name || pr.external_po?.supplier_name || 'supplier'} · {money(pr.po?.total || pr.external_po?.total || 0)}{(pr.po?.expected_delivery || pr.external_po?.expected_delivery) ? ` · expected ${ddmmyyyy(pr.po?.expected_delivery || pr.external_po?.expected_delivery)}` : ''}</Text>}
               {!!pr.invoice && <Text style={styles.v}>Invoice {pr.invoice.inv_number || ''} · {pr.invoice.status} · {money(pr.invoice.total || 0)}</Text>}
+              {!!pr.po?.can_receive && !!pr.po.po_id && (
+                <TouchableOpacity style={styles.receiveBtn} onPress={() => router.push(`/procurement/receive?po_id=${pr.po!.po_id}` as any)} testID="pr-detail-receive">
+                  <Ionicons name="camera-outline" size={15} color="#fff" /><Text style={styles.receiveTxt}>Receive goods · photograph the delivery note</Text>
+                </TouchableOpacity>
+              )}
               {!!pr.po_issuers?.length && !pr.po && !pr.external_po && <Text style={styles.sub}>PO raised by {pr.po_issuers.map((p) => p.name).join(', ')}</Text>}
             </View>
           )}
@@ -177,6 +182,9 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 30 },
   errTxt: { fontSize: 14, color: '#475569', textAlign: 'center', marginTop: 10 },
   card: { backgroundColor: Colors.cardBackground, borderRadius: 14, borderWidth: 1, borderColor: Colors.border, padding: 12 },
+  receiveBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#0F766E', borderRadius: 10, paddingVertical: 10, marginTop: 10 },
+  receiveTxt: { color: '#fff', fontWeight: '800', fontSize: 12.5 },
+
   cardTitle: { fontSize: 13.5, fontWeight: '800', color: Colors.textPrimary, marginBottom: 4 },
   pill: { backgroundColor: '#FDF2F5', borderRadius: 8, paddingHorizontal: 9, paddingVertical: 4 },
   pillGrey: { backgroundColor: '#F1F5F9' }, pillGreen: { backgroundColor: '#ECFDF5' }, pillRed: { backgroundColor: '#FEF2F2' },

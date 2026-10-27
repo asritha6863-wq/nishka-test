@@ -12,6 +12,41 @@ import { SupplierPicker } from '../components/SupplierPicker';
 const VIA_ICON = { web: Globe, app: Smartphone, whatsapp: MessageCircle };
 const blankLine = () => ({ line_id: Math.random().toString(36).slice(2, 10), description: '', brand: '', model: '', qty: 1, unit: 'pcs', unit_price: 0, item_id: '' });
 
+/* pt.435 — straight from the result: issue the fresh PO (signatures permitting) and e-mail the PDF to the supplier */
+function EmailPoCard({ po, onSent }) {
+  const toast = useToast();
+  const [to, setTo] = useState(po.supplier?.email || '');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(null);
+  const [error, setError] = useState('');
+  const send = async () => {
+    setBusy(true); setError('');
+    try {
+      const r = await post(`/api/procurement/purchase-orders/${po.po_id}/issue-and-email`, { to: to.trim() || undefined, note: note.trim() || undefined });
+      if (!r.ok) { setError(r.error || 'Could not send'); onSent?.(r); return; }
+      setDone(r); onSent?.(r);
+      toast(r.status === 'suppressed' ? `Logged — e-mail to ${r.to} is suppressed on this preview (Safety Mode)` : `PO e-mailed to ${r.to}`, 'success');
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+  if (done) return (
+    <Card className="mt-4" testId="qs-email-done">
+      <Notice tone="success" testId="qs-email-done-note">{done.issued_now ? `${po.number} issued and ` : ''}{done.status === 'suppressed' ? `e-mail to ${done.to} logged (suppressed on this preview)` : `PDF e-mailed to ${done.to}`}{done.cc_names?.length ? ` · copied to ${done.cc_names.join(', ')}` : ''}. The supplier can confirm the order and delivery date from the e-mail.</Notice>
+    </Card>
+  );
+  return (
+    <Card title="E-mail the PO to the supplier" className="mt-4" testId="qs-email-card">
+      <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] items-end">
+        <Field label="Supplier e-mail" hint={po.supplier?.email ? 'From the supplier card' : 'The supplier has no e-mail on file — type one'}><Input type="email" value={to} onChange={(e) => setTo(e.target.value)} placeholder="orders@supplier.ae" data-testid="qs-email-to" /></Field>
+        <Field label="Note to the supplier (optional)"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. please confirm the delivery date" data-testid="qs-email-note" /></Field>
+        <button className="btn-primary" disabled={busy || !to.trim()} onClick={send} data-testid="qs-email-send"><Send size={15} /> {busy ? 'Sending…' : po.status === 'draft' ? 'Issue & e-mail PO' : 'E-mail PO'}</button>
+      </div>
+      <div className="text-[11.5px] text-ink/50 mt-2">The PO is issued first (signatures must be in place), then the PDF goes to the supplier with you and the procurement team in copy.</div>
+      {error && <div className="mt-3"><Notice tone="error" testId="qs-email-error">{error}</Notice></div>}
+    </Card>
+  );
+}
+
 export default function QuoteScan() {
   const nav = useNavigate();
   const toast = useToast();
@@ -101,8 +136,8 @@ export default function QuoteScan() {
         <Card testId="qs-result">
           <div className="flex items-start gap-3">
             <CheckCircle2 size={28} className="text-moss shrink-0" />
-            <div className="text-[13.5px]">
-              {po ? <p>The purchase order to <b>{po.supplier?.name}</b> for <b>{money(po.total)}</b> is ready — open it to check the print details and issue it to the supplier.</p>
+            <div className="text-[13.5px] flex-1">
+              {po ? <p>The purchase order to <b>{po.supplier?.name}</b> for <b>{money(po.total)}</b> is ready — e-mail it to the supplier below, or open it to check the print details first.</p>
                 : <p>Request <b>{pr.number}</b> ({money(pr.est_total)} to <b>{pr.selected_supplier_name}</b>) is now with <b>{result.next_stage}</b>. The purchase order is raised automatically the moment the chain approves — you'll get a message.</p>}
               <div className="flex flex-wrap gap-2 mt-4">
                 {po && <button className="btn-primary" onClick={() => nav(`/purchase-orders/${po.po_id}`)} data-testid="qs-open-po">Open {po.number}</button>}
@@ -112,6 +147,7 @@ export default function QuoteScan() {
             </div>
           </div>
         </Card>
+        {po && <EmailPoCard po={po} onSent={(r) => setResult((x) => ({ ...x, po: r.po || x.po }))} />}
       </>
     );
   }

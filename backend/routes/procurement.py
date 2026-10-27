@@ -577,6 +577,7 @@ class GRNIn(BaseModel):
     received_at: Optional[str] = None
     notes: Optional[str] = ""
     lines: List[GRNLine]
+    file_id: Optional[str] = None  # pt.435 — the scanned delivery note (photo / PDF) behind this receipt
 
 
 class InvLine(BaseModel):
@@ -1352,6 +1353,8 @@ async def get_requisition(pr_id: str, request: Request):
         logger.warning("[proc] wa ticks failed: %s", e)
     if pr.get("po_id"):
         pr["po"] = await db.proc_purchase_orders.find_one({"po_id": pr["po_id"]}, {"_id": 0, "history": 0})
+        if pr["po"]:  # pt.435 — the app offers "Receive by photo" to the store manager / procurement on an issued PO
+            pr["po"]["can_receive"] = pr["po"]["status"] in ("issued", "partially_received") and bool(caps["procurement"] or caps["manager"] or caps["admin"])
     if pr.get("inv_id"):
         pr["invoice"] = await db.proc_invoices.find_one({"inv_id": pr["inv_id"]}, {"_id": 0, "history": 0, "lines": 0})
     return pr
@@ -2256,7 +2259,7 @@ async def _signers_for(po: dict, pr: dict) -> list:
         return {"employee_id": str((a.get("by") or {}).get("employee_id") or ""), "name": (a.get("by") or {}).get("name") or ""} if a else None
 
     prepared = {"employee_id": str((po.get("created_by") or {}).get("employee_id") or ""), "name": (po.get("created_by") or {}).get("name") or ""}
-    checked = await _user(cat.get("po_checked_by_id")) or _from(by_stage.get("pending_category_head")) or _from(by_stage.get("pending_validation"))
+    checked = await _user(cat.get("po_checked_by_id")) or _from(by_stage.get("pending_category_head")) or _from(by_stage.get("pending_validation")) or _from(by_stage.get("admin_direct"))  # pt.435 — direct POs: the admin checks too
     approved = await _user(cat.get("po_approved_by_id")) or _from(by_stage.get("pending_md")) or _from(by_stage.get("pending_operations")) or _from(approvals[-1] if approvals else None)
     out = []
     for label, who in (("Prepared by", prepared), ("Checked and Verified by", checked), ("Approved by", approved)):
@@ -2370,6 +2373,10 @@ async def create_grn(po_id: str, body: GRNIn, request: Request):
            "supplier_name": po["supplier"]["name"], "branch": po["branch"], "delivery_note_no": body.delivery_note_no or "", "received_at": received_at,
            "received_by": _who(actor), "notes": body.notes or "", "lines": grn_lines, "status": "posted", "created_at": _now(),
            "total_value": _r2(sum(l["received_qty"] * l["unit_price"] for l in grn_lines))}
+    if body.file_id:
+        fdoc = await db[catalog.FILES].find_one({"file_id": body.file_id, "deleted": {"$ne": True}, "$or": [{"pr_id": po.get("pr_id")}, {"uploaded_by.employee_id": str(actor.get("employee_id"))}]}, {"_id": 0})
+        if fdoc:
+            grn["delivery_note_file"] = catalog.public_file(fdoc)
     await db.proc_grns.insert_one(grn)
     for gl in grn_lines:
         ln = po_lines[gl["line_id"]]

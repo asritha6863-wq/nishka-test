@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare, Printer, Save, Mail, PenLine, BellRing, AlertTriangle } from 'lucide-react';
-import { get, post, put, openPdf } from '../api';
+import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare, Printer, Save, Mail, PenLine, BellRing, AlertTriangle, ScanLine } from 'lucide-react';
+import { get, post, put, openPdf, upload } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
 import { money, moneyText, fmtDate, fmtDateTime, qty, todayISO } from '../format';
@@ -89,7 +89,9 @@ export default function PurchaseOrderDetail() {
   const [modal, setModal] = useState(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const [grn, setGrn] = useState({ delivery_note_no: '', received_at: todayISO(), notes: '', lines: {} });
+  const [grn, setGrn] = useState({ delivery_note_no: '', received_at: todayISO(), notes: '', lines: {}, file_id: null });
+  const [grnScan, setGrnScan] = useState({ busy: false, result: null });  // pt.435 — receive by photo
+  const grnScanRef = useRef(null);
   const [inv, setInv] = useState({ supplier_invoice_no: '', invoice_date: todayISO(), due_date: '', vat_amount: '', notes: '', lines: {} });
   const [err, setErr] = useState('');
   const [pd, setPd] = useState({ lines: {}, valid_till: '', credit_days: 0, ref_no: '', ref_date: '' });  // pt.342 — PO PDF print details
@@ -106,7 +108,21 @@ export default function PurchaseOrderDetail() {
   if (!po) return <Notice tone="error">Purchase order not found.</Notice>;
   const remaining = (l) => Number(l.qty) - Number(l.received_qty || 0);
   const invoiceable = (l) => Math.max(0, Number(l.received_qty || 0) - Number(l.invoiced_qty || 0));
-  const openGrn = () => { setErr(''); setGrn({ delivery_note_no: '', received_at: todayISO(), notes: '', lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { received_qty: remaining(l), rejected_qty: 0, remarks: '' }])) }); setModal('grn'); };
+  const openGrn = () => { setErr(''); setGrnScan({ busy: false, result: null }); setGrn({ delivery_note_no: '', received_at: todayISO(), notes: '', file_id: null, lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { received_qty: remaining(l), rejected_qty: 0, remarks: '' }])) }); setModal('grn'); };
+  const scanDeliveryNote = async (files) => {
+    const file = files?.[0];
+    if (grnScanRef.current) grnScanRef.current.value = '';
+    if (!file) return;
+    setGrnScan({ busy: true, result: null }); setErr('');
+    try {
+      const r = await upload(`/api/procurement/purchase-orders/${id}/grn-scan`, file);
+      setGrnScan({ busy: false, result: r });
+      setGrn((g) => ({ ...g, delivery_note_no: r.delivery_note_no || g.delivery_note_no, received_at: r.received_at || g.received_at, file_id: r.file?.file_id || null,
+        notes: r.notes ? [g.notes, r.notes].filter(Boolean).join(' · ') : g.notes,
+        lines: Object.fromEntries(r.lines.map((l) => [l.line_id, { ...(g.lines[l.line_id] || {}), received_qty: l.suggested_qty, rejected_qty: g.lines[l.line_id]?.rejected_qty || 0, remarks: g.lines[l.line_id]?.remarks || '' }])) }));
+      toast(`${r.matched_count} of ${po.lines.length} line(s) matched from the delivery note — check the quantities`, r.matched_count ? 'success' : 'error');
+    } catch (e) { setGrnScan({ busy: false, result: null }); setErr(e.detail || e.message || 'Could not read the delivery note'); }
+  };
   const openPrint = () => { setErr(''); setPd({ lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { brand: l.brand || '', model: l.model || '', description: l.description }])), valid_till: (po.valid_till || '').slice(0, 10), credit_days: po.credit_days ?? 0, ref_no: po.ref_no || '', ref_date: (po.ref_date || '').slice(0, 10) }); setModal('print'); };
   const savePrint = async () => {
     setBusy(true); setErr('');
@@ -266,18 +282,32 @@ export default function PurchaseOrderDetail() {
 
       <Modal open={modal === 'grn'} onClose={() => setModal(null)} title={`Goods receipt · ${po.number}`} testId="grn-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="grn-error">{err}</Notice></div>}
+        <div className="flex flex-wrap items-center gap-3 mb-4 rounded-xl bg-paper-2/70 px-4 py-3">
+          <input ref={grnScanRef} type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic" capture="environment" onChange={(e) => scanDeliveryNote(e.target.files)} data-testid="grn-scan-input" />
+          <button className="btn-primary btn-sm" disabled={grnScan.busy} onClick={() => grnScanRef.current?.click()} data-testid="grn-scan-btn"><ScanLine size={14} /> {grnScan.busy ? 'Reading the delivery note…' : 'Scan delivery note'}</button>
+          <div className="text-[12px] text-ink/60 flex-1 min-w-[200px]" data-testid="grn-scan-hint">
+            {grnScan.busy ? 'Reading DN number, date and delivered quantities…' : grnScan.result ? (
+              <span className={grnScan.result.matched_count ? 'text-moss font-semibold' : 'text-rust font-semibold'}>
+                {grnScan.result.matched_count} of {po.lines.length} line(s) filled from {grnScan.result.file?.name}{grnScan.result.confidence != null ? ` (confidence ${Math.round(grnScan.result.confidence * 100)}%)` : ''}
+                {grnScan.result.supplier_matches === false ? ` · ⚠ the note says “${grnScan.result.supplier_name}”, not ${po.supplier?.name}` : ''}
+                {grnScan.result.po_reference_matches === false ? ` · ⚠ it references ${grnScan.result.po_reference}` : ''}
+                {grnScan.result.unmatched?.length ? ` · ${grnScan.result.unmatched.length} line(s) on the note are not on this PO: ${grnScan.result.unmatched.map((u) => `${u.description} × ${u.qty}`).join('; ')}` : ''}
+              </span>
+            ) : 'Photograph or upload the supplier\u2019s delivery note — the quantities below fill themselves for you to check.'}
+          </div>
+        </div>
         <div className="grid sm:grid-cols-3 gap-3">
           <Field label="Delivery note no."><Input value={grn.delivery_note_no} onChange={(e) => setGrn({ ...grn, delivery_note_no: e.target.value })} data-testid="grn-dn" /></Field>
           <Field label="Received on"><Input type="date" value={grn.received_at} onChange={(e) => setGrn({ ...grn, received_at: e.target.value })} data-testid="grn-date" /></Field>
           <Field label="Notes"><Input value={grn.notes} onChange={(e) => setGrn({ ...grn, notes: e.target.value })} /></Field>
         </div>
         <div className="mt-4 overflow-x-auto"><table className="w-full text-[13px]"><thead><tr><th className="th">Line</th><th className="th text-right">Ordered</th><th className="th text-right">Already in</th><th className="th text-right">Receive now</th><th className="th text-right">Rejected</th><th className="th">Remarks</th></tr></thead>
-          <tbody>{po.lines.map((l) => (<tr key={l.line_id}><td className="td font-semibold">{l.description}</td><td className="td text-right num">{qty(l.qty)}</td><td className="td text-right num text-ink/50">{qty(l.received_qty)}</td>
+          <tbody>{po.lines.map((l) => { const m = grnScan.result?.lines?.find((x) => x.line_id === l.line_id)?.match; return (<tr key={l.line_id}><td className="td font-semibold">{l.description}{m && !m.closed && <div className={`text-[10.5px] font-semibold ${m.short || m.over ? 'text-amber' : 'text-moss'}`} data-testid={`grn-scan-match-${l.line_id}`}>on note: {qty(m.qty)} {m.unit || ''}{m.short ? ' · short delivery' : m.over ? ' · more than remaining' : ''}</div>}{grnScan.result && !m && remaining(l) > 0 && <div className="text-[10.5px] text-ink/45" data-testid={`grn-scan-nomatch-${l.line_id}`}>not found on the note</div>}</td><td className="td text-right num">{qty(l.qty)}</td><td className="td text-right num text-ink/50">{qty(l.received_qty)}</td>
             <td className="td text-right"><Input type="number" min="0" max={remaining(l)} step="any" className="w-24 ml-auto text-right" value={grn.lines[l.line_id]?.received_qty ?? 0} onChange={(e) => setGrn({ ...grn, lines: { ...grn.lines, [l.line_id]: { ...grn.lines[l.line_id], received_qty: e.target.value } } })} data-testid={`grn-qty-${l.line_id}`} /></td>
             <td className="td text-right"><Input type="number" min="0" step="any" className="w-20 ml-auto text-right" value={grn.lines[l.line_id]?.rejected_qty ?? 0} onChange={(e) => setGrn({ ...grn, lines: { ...grn.lines, [l.line_id]: { ...grn.lines[l.line_id], rejected_qty: e.target.value } } })} /></td>
-            <td className="td"><Input value={grn.lines[l.line_id]?.remarks ?? ''} onChange={(e) => setGrn({ ...grn, lines: { ...grn.lines, [l.line_id]: { ...grn.lines[l.line_id], remarks: e.target.value } } })} /></td></tr>))}</tbody></table></div>
+            <td className="td"><Input value={grn.lines[l.line_id]?.remarks ?? ''} onChange={(e) => setGrn({ ...grn, lines: { ...grn.lines, [l.line_id]: { ...grn.lines[l.line_id], remarks: e.target.value } } })} /></td></tr>); })}</tbody></table></div>
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className="btn-success" disabled={busy} data-testid="grn-save" onClick={() => act(`/api/procurement/purchase-orders/${id}/grn`, { ...grn, received_at: grn.received_at ? `${grn.received_at}T12:00:00+04:00` : null, lines: po.lines.map((l) => ({ line_id: l.line_id, received_qty: Number(grn.lines[l.line_id]?.received_qty || 0), rejected_qty: Number(grn.lines[l.line_id]?.rejected_qty || 0), remarks: grn.lines[l.line_id]?.remarks || '' })) }, 'Goods receipt posted — stock updated')}><PackageCheck size={15} /> Post GRN</button></div>
+          <button className="btn-success" disabled={busy} data-testid="grn-save" onClick={() => act(`/api/procurement/purchase-orders/${id}/grn`, { ...grn, received_at: grn.received_at ? `${grn.received_at}T12:00:00+04:00` : null, file_id: grn.file_id || undefined, lines: po.lines.map((l) => ({ line_id: l.line_id, received_qty: Number(grn.lines[l.line_id]?.received_qty || 0), rejected_qty: Number(grn.lines[l.line_id]?.rejected_qty || 0), remarks: grn.lines[l.line_id]?.remarks || '' })) }, 'Goods receipt posted — stock updated')}><PackageCheck size={15} /> Post GRN</button></div>
       </Modal>
 
       <Modal open={modal === 'invoice'} onClose={() => setModal(null)} title={`Record supplier invoice · ${po.number}`} testId="invoice-modal">
