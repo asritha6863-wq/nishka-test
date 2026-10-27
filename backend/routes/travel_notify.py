@@ -9,7 +9,7 @@ from typing import Optional
 
 from database import db
 from helpers.notifications import create_bulk_notifications
-from routes.procurement_alerts import _contacts, _base_url, kick  # noqa: F401 — shared contact lookup / fire-and-forget
+from routes.procurement_alerts import _contacts, _base_url, app_url, kick  # noqa: F401 — shared contact lookup / fire-and-forget
 from routes.travel import (REQ, SETTINGS_COLL, STATUSES, LIVE, APPROVAL_STAGES, CURRENCY_LABEL, CABINS, _active_lines, _now as _iso_now, _sla, ddmmyyyy, _d,
                            _r2, _hist, audit, get_settings, _dec_profile, _passport_warning, _current_step, _hours_since, NEVER)
 
@@ -20,12 +20,12 @@ SYSTEM = {"employee_id": "system", "name": "Nishka One"}
 
 
 def app_link(trip_id: str) -> str:
-    return f"{_base_url()}/travel/{trip_id}"
+    return f"{app_url()}/travel/{trip_id}"
 
 
 def portal_link(trip_id: str) -> str:
     """pt.427 — alerts open the trip inside the app (Travel is a full in-app module since pt.425)."""
-    return f"{_base_url()}/travel/{trip_id}"
+    return f"{app_url()}/travel/{trip_id}"
 
 
 def _money(v, cur: str) -> str:
@@ -395,7 +395,7 @@ async def run_finance_digest(force: bool = False, dry_run: bool = False, month: 
         row = {"employee_id": p["employee_id"], "name": p.get("name"), "whatsapp": None, "email": None}
         if s.get("notify_whatsapp", True) and p.get("mobile"):
             try:
-                r = await send_whatsapp_text(p["mobile"], text + f"\nOpen: {_base_url()}/travel/reports", context={"module": "routes.travel_notify", "kind": "finance_digest", "employee_id": p["employee_id"]})
+                r = await send_whatsapp_text(p["mobile"], text + f"\nOpen: {app_url()}/travel/reports", context={"module": "routes.travel_notify", "kind": "finance_digest", "employee_id": p["employee_id"]})
             except Exception as e:  # noqa: BLE001
                 r = {"success": False, "error": str(e)}
             row["whatsapp"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
@@ -467,7 +467,7 @@ async def run_approver_digest(force: bool = False, dry_run: bool = False) -> dic
         if not dry_run:
             await db[SETTINGS_COLL].update_one({"key": "main"}, {"$set": {"approver_digest_last_date": today, "approver_digest_last_run": _iso_now(), "approver_digest_last_result": out}}, upsert=True)
         return out
-    link = f"{_base_url()}/travel"
+    link = f"{app_url()}/travel"
     sla = int(s["sla_approver_hours"])
     for aid, items in waiting.items():
         rows = await people([aid])

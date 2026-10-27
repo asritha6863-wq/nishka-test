@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pt.358 — one command, every undefined-identifier guard rail:
 #   • Expo app      — tsc TS2304 (frontend/scripts/check-undef.sh)
-#   • Vite portal   — eslint no-undef + react/jsx-no-undef (erp-procurement-frontend/eslint.config.js)
+#   • Vite portal   — eslint no-undef + react/jsx-no-undef (backend/procurement_web/eslint.config.js)
 #   • Backend       — pyflakes undefined names (F821)
 # Exit 1 on the first failing guard. Run: bash scripts/check-all.sh   (or `yarn check:all` from frontend/)
 set -u
@@ -14,7 +14,7 @@ step "Expo app — undeclared variables (TS2304)"
 if ! bash "$ROOT/frontend/scripts/check-undef.sh"; then FAIL=1; fi
 
 step "Vite procurement portal — eslint no-undef / jsx-no-undef"
-if (cd "$ROOT/erp-procurement-frontend" && yarn -s lint:undef); then
+if (cd "$ROOT/backend/procurement_web" && yarn -s lint:undef); then
   echo "[check-all] OK — portal SPA has no undefined identifiers."
 else
   echo "[check-all] BLOCKED — fix the undefined identifiers above (missing import?)."; FAIL=1

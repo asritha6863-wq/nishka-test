@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from database import db
-from routes.ticket_escalation import (CLOSED_STATES, LOG, OPEN_FOR_ESCALATION, SETTINGS_COL, UAE, _base_url, _ddmm, _dt, _gate, _now,
+from routes.ticket_escalation import (CLOSED_STATES, LOG, OPEN_FOR_ESCALATION, SETTINGS_COL, UAE, _app_url, _ddmm, _dt, _gate, _now,
                                       _ping, _summary, days_open, engine_settings, ticket_link)
 
 logger = logging.getLogger(__name__)
@@ -137,7 +137,7 @@ async def run_daily_plans(force: bool = False, dry_run: bool = False, requested_
         lines += [_plan_line(i, t, now) for i, t in enumerate(items[:12], 1)]
         if len(items) > 12:
             lines.append(f"… +{len(items) - 12} more")
-        lines.append(f"Open: {_base_url()}/tickets")
+        lines.append(f"Open: {_app_url()}/tickets")
         plans.append({"employee_id": eid, "name": items[0].get("assigned_to_name"), "open": len(items), "emergency": em, "escalated": esc, "text": "\n".join(lines), "ticket_ids": [t["ticket_id"] for t in items]})
     if dry_run:
         return {"dry_run": True, "date": today, "plans": plans, "schedule": f"{', '.join(DAYS[int(d)] for d in s['daily_plan_days'])} at {int(s['daily_plan_hour_uae']):02d}:00 UAE" + ("" if s["daily_plan_enabled"] else " (disabled)")}
@@ -509,7 +509,7 @@ def scorecard_text(r: dict, period: str, all_stores: bool = False, stores: Optio
     if all_stores and stores:
         lines.append("Per store:")
         lines += [f"• {x['store']} — {x['raised']} raised{_arrow((x.get('trend') or {}).get('raised'))} · {x['resolved']} resolved · avg {h(x['avg_res_h'])}{_arrow((x.get('trend') or {}).get('avg_res_h'), ' h')} · SLA {p(x['within_sla_pct'])}{_arrow((x.get('trend') or {}).get('within_sla_pct'), '%')} · reopens {x['reopens']}{_arrow((x.get('trend') or {}).get('reopens'))}" for x in stores[:10]]
-    lines.append(f"Board: {_base_url()}/tickets/escalation-board")
+    lines.append(f"Board: {_app_url()}/tickets/escalation-board")
     return "\n".join(lines)
 
 

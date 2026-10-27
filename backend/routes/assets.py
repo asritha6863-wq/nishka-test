@@ -875,7 +875,7 @@ def _digest_text(data: dict, first: str) -> tuple:
 
 async def run_asset_digest(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
     """Monday 09:00 UAE (Settings) once per ISO week → IT department (or Settings digest_ids): in-app + WhatsApp + e-mail."""
-    from routes.procurement_alerts import _contacts, _dispatch, _html, _base_url, UAE
+    from routes.procurement_alerts import _contacts, _dispatch, _html, app_url, UAE
     st = await get_settings()
     now_uae = datetime.now(timezone.utc) + UAE
     week = f"{now_uae.isocalendar()[0]}-W{now_uae.isocalendar()[1]:02d}"
@@ -898,7 +898,7 @@ async def run_asset_digest(force: bool = False, dry_run: bool = False, requested
     proc_settings = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "notify_whatsapp": 1, "notify_email": 1}) or {}
     for p in people:
         wa, subject, lead, table = _digest_text(data, (p.get("name") or "").split()[0].title() or "there")
-        html = _html("Monday IT asset digest", lead, table, "Open IT Assets", f"{_base_url()}/it-assets", "#0F766E")
+        html = _html("Monday IT asset digest", lead, table, "Open IT Assets", f"{app_url()}/it-assets", "#0F766E")
         rows += await _dispatch(kind="asset_digest", pr={"pr_id": None, "number": week, "branch": ""}, people=[p], wa_text=wa, subject=subject, html=html, settings=proc_settings,
                                 notif_title=f"Monday IT digest · {len(data['warranties'])} warranties · {len(data['renewals'])} renewals", notif_type="it_asset_digest", ref=("asset_digest", week))
     await db[DIGEST_LOG].insert_one({"log_id": str(uuid.uuid4()), "week": week, "at": _now(), "by": requested_by or "scheduler", "warranties": [a["tag"] for a in data["warranties"]], "renewals": [a["tag"] for a in data["renewals"]], "recipients": rows})
@@ -1015,7 +1015,7 @@ class BulkAssignIn(BaseModel):
 @router.post("/bulk-assign")
 async def bulk_assign(body: BulkAssignIn, request: Request):
     """pt.311 — hand several in-stock assets to one employee in one step: ONE message listing all items; they 'Confirm all'."""
-    from routes.procurement_alerts import _contacts, _dispatch, _html, _base_url
+    from routes.procurement_alerts import _contacts, _dispatch, _html, app_url
     actor, caps = await _ctx(request)
     _manage_only(caps)
     ids = list(dict.fromkeys([str(x) for x in body.asset_ids if str(x).strip()]))
@@ -1039,7 +1039,7 @@ async def bulk_assign(body: BulkAssignIn, request: Request):
     items = [f"{ASSET_TYPES[a['type']]['label']} {a['tag']}" + (f" ({' '.join(x for x in (a.get('brand'), a.get('model')) if x)})" if a.get("brand") or a.get("model") else "") for a in rows]
     first = (who.get("name") or "").split()[0].title() or "there"
     wa = f"📦 {len(rows)} IT items handed to you | Hi {first}, {actor.get('name') or 'IT'} handed over: " + "; ".join(items) + (f" | Note: {note}" if note else "") + " | Please open Nishka One → My Assets and tap 'Confirm all' once they are in your hands."
-    html = _html(f"{len(rows)} IT items handed to you", f"{actor.get('name') or 'IT'} handed over the items below. Please confirm receipt in Nishka One → My Assets ('Confirm all').", [(a["tag"], i) for a, i in zip(rows, items)], "Open My Assets", f"{_base_url()}/it-assets", "#0F766E")
+    html = _html(f"{len(rows)} IT items handed to you", f"{actor.get('name') or 'IT'} handed over the items below. Please confirm receipt in Nishka One → My Assets ('Confirm all').", [(a["tag"], i) for a, i in zip(rows, items)], "Open My Assets", f"{app_url()}/it-assets", "#0F766E")
     people = await _contacts({"employee_id": who["employee_id"]}, active_only=False)
     proc_settings = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "notify_whatsapp": 1, "notify_email": 1}) or {}
     sent = await _dispatch(kind="asset_bulk_handover", pr={"pr_id": None, "number": batch[:8], "branch": ""}, people=people, wa_text=wa, subject=f"[Nishka One] {len(rows)} IT items handed to you", html=html, settings=proc_settings,
@@ -1080,7 +1080,7 @@ REMIND_IT_HOURS = 120            # alert IT after 5 days, then every 5 days
 async def run_receipt_reminders(force: bool = False) -> dict:
     """pt.311 — hourly: unconfirmed hand-overs → nudge the employee (in-app + WhatsApp) every 48 h; after 5 days alert the IT
     person who handed it over + IT HOD. State lives on the asset: reminders.{employee_at, employee_count, it_at, it_count}."""
-    from routes.procurement_alerts import _contacts, _dispatch, _html, _base_url
+    from routes.procurement_alerts import _contacts, _dispatch, _html, app_url
     now = datetime.now(timezone.utc)
     rows = await db.it_assets.find({"status": "pending_receipt", "pending_handover.at": {"$exists": True}}, {"_id": 0, "history": 0}).to_list(500)
     proc_settings = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "notify_whatsapp": 1, "notify_email": 1}) or {}
@@ -1112,7 +1112,7 @@ async def run_receipt_reminders(force: bool = False) -> dict:
         tags = "; ".join(f"{ASSET_TYPES[a['type']]['label']} {a['tag']}" for a in items)
         days = max(int(_hours((a.get("pending_handover") or {}).get("at")) // 24) for a in items)
         wa = f"⏳ Please confirm receipt · {len(items)} IT item{'s' if len(items) != 1 else ''} | Hi {first}, {tags} {'were' if len(items) != 1 else 'was'} handed to you {days} day{'s' if days != 1 else ''} ago and still shows as unconfirmed. Open Nishka One → My Assets and tap Confirm (or tell IT if you never received it)."
-        html = _html("Please confirm receipt", f"The item{'s' if len(items) != 1 else ''} below {'were' if len(items) != 1 else 'was'} handed to you {days} day{'s' if days != 1 else ''} ago and still await{'s' if len(items) == 1 else ''} your confirmation.", [(a["tag"], f"{ASSET_TYPES[a['type']]['label']} · handed by {((a.get('pending_handover') or {}).get('by') or {}).get('name') or 'IT'} on {_ddmmyyyy((a.get('pending_handover') or {}).get('at'))}") for a in items], "Open My Assets", f"{_base_url()}/it-assets", "#D97706")
+        html = _html("Please confirm receipt", f"The item{'s' if len(items) != 1 else ''} below {'were' if len(items) != 1 else 'was'} handed to you {days} day{'s' if days != 1 else ''} ago and still await{'s' if len(items) == 1 else ''} your confirmation.", [(a["tag"], f"{ASSET_TYPES[a['type']]['label']} · handed by {((a.get('pending_handover') or {}).get('by') or {}).get('name') or 'IT'} on {_ddmmyyyy((a.get('pending_handover') or {}).get('at'))}") for a in items], "Open My Assets", f"{app_url()}/it-assets", "#D97706")
         sent = await _dispatch(kind="asset_receipt_nudge", pr={"pr_id": None, "number": items[0]["tag"], "branch": ""}, people=people, wa_text=wa, subject="[Nishka One] Please confirm receipt of your IT items", html=html, settings={**proc_settings, "notify_email": False},
                                notif_title=f"Please confirm receipt · {len(items)} IT item{'s' if len(items) != 1 else ''}", notif_type="it_asset", ref=("asset", items[0]["asset_id"]))
         ts = _now()
@@ -1130,7 +1130,7 @@ async def run_receipt_reminders(force: bool = False) -> dict:
         days = max(int(_hours((a.get("pending_handover") or {}).get("at")) // 24) for a in items)
         tags = "; ".join(f"{ASSET_TYPES[a['type']]['label']} {a['tag']}" for a in items)
         wa = f"🚩 Hand-over unconfirmed {days} days · {who} | {tags} handed to {who} still not confirmed after {days} days despite reminders. Please check with them — re-assign or return to stock in IT Assets if it never reached them."
-        html = _html(f"Hand-over unconfirmed — {who}", f"{tags} handed to {who} {days} days ago still await confirmation despite reminders.", [(a["tag"], f"handed by {((a.get('pending_handover') or {}).get('by') or {}).get('name') or 'IT'} on {_ddmmyyyy((a.get('pending_handover') or {}).get('at'))}") for a in items], "Open IT Assets", f"{_base_url()}/it-assets", "#DC2626")
+        html = _html(f"Hand-over unconfirmed — {who}", f"{tags} handed to {who} {days} days ago still await confirmation despite reminders.", [(a["tag"], f"handed by {((a.get('pending_handover') or {}).get('by') or {}).get('name') or 'IT'} on {_ddmmyyyy((a.get('pending_handover') or {}).get('at'))}") for a in items], "Open IT Assets", f"{app_url()}/it-assets", "#DC2626")
         await _dispatch(kind="asset_receipt_escalation", pr={"pr_id": None, "number": items[0]["tag"], "branch": ""}, people=people, wa_text=wa, subject=f"[Nishka One] Hand-over unconfirmed {days} days — {who}", html=html, settings=proc_settings,
                         notif_title=f"Hand-over unconfirmed {days} days · {who}", notif_type="it_asset", ref=("asset", items[0]["asset_id"]))
         ts = _now()
@@ -1368,7 +1368,7 @@ async def report_damage(asset_id: str, request: Request, file: Optional[UploadFi
     asset goes to 'In repair', IT is notified."""
     import base64
     from routes.tickets import create_ticket, TicketCreate
-    from routes.procurement_alerts import _contacts, _dispatch, _html, _base_url
+    from routes.procurement_alerts import _contacts, _dispatch, _html, app_url
     actor, caps = await _ctx(request)
     a = await _get(asset_id, actor, caps)
     if file is None or not file.filename:
@@ -1419,7 +1419,7 @@ async def report_damage(asset_id: str, request: Request, file: Optional[UploadFi
         people = await _contacts({"department": {"$regex": "^IT$", "$options": "i"}})
     if people:
         wa = f"🔧 Damage reported · {a['tag']} | {actor.get('name') or eid} reported: {desc[:160]} | {label} {item} — ticket {t['ticket_number']} raised with the photo attached; the asset is now 'In repair'. Open Helpdesk to act."
-        html = _html(f"Damage reported — {a['tag']}", f"{actor.get('name') or eid} reported damage on {label} {item} ({a['tag']}). Ticket {t['ticket_number']} has the photo attached.", [("Damage", desc[:300]), ("Asset", f"{a['tag']} · {item}"), ("Ticket", t["ticket_number"])], "Open ticket", f"{_base_url()}/tickets/{t['ticket_id']}", "#0F766E")
+        html = _html(f"Damage reported — {a['tag']}", f"{actor.get('name') or eid} reported damage on {label} {item} ({a['tag']}). Ticket {t['ticket_number']} has the photo attached.", [("Damage", desc[:300]), ("Asset", f"{a['tag']} · {item}"), ("Ticket", t["ticket_number"])], "Open ticket", f"{app_url()}/tickets/{t['ticket_id']}", "#0F766E")
         proc_settings = await db.proc_settings.find_one({"key": "main"}, {"_id": 0, "notify_whatsapp": 1, "notify_email": 1}) or {}
         await _dispatch(kind="asset_damage", pr={"pr_id": None, "number": a["tag"], "branch": a.get("branch") or ""}, people=people, wa_text=wa, subject=f"[Nishka One] Damage reported — {a['tag']} · {t['ticket_number']}", html=html, settings=proc_settings,
                         notif_title=f"Damage reported · {a['tag']}", notif_type="ticket", ref=("ticket", t["ticket_id"]))

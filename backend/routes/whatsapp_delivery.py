@@ -319,7 +319,7 @@ def _digest_text(flagged: List[dict], first: str, link: str, day_label: str) -> 
 
 async def run_flagged_digest(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
     """Once a day at 11:00 UAE (first minute at/after); skipped when nothing is flagged. In-app + WhatsApp to IT + 007/107."""
-    from routes.procurement_alerts import _base_url, _first
+    from routes.procurement_alerts import app_url, _first
     from routes.whatsapp_service import send_whatsapp_text
     from helpers.notifications import create_bulk_notifications
     now_uae = _now() + UAE
@@ -332,7 +332,7 @@ async def run_flagged_digest(force: bool = False, dry_run: bool = False, request
     flagged = await flagged_now()
     people = await digest_recipients()
     day_label = now_uae.strftime("%d/%m/%Y")
-    link = f"{_base_url()}/whatsapp-delivery"
+    link = f"{app_url()}/whatsapp-delivery"
     if dry_run:
         return {"dry_run": True, "day": day, "flagged": flagged, "would_notify": [{"employee_id": p["employee_id"], "name": p["name"], "has_mobile": bool(p.get("mobile"))} for p in people],
                 "preview": _digest_text(flagged, "there", link, day_label) if flagged else None}

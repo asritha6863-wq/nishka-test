@@ -293,7 +293,7 @@ async def nudge_missing_signers(po: dict, st: dict, settings: dict, actor: Optio
         people = await alerts._contacts({"employee_id": m["employee_id"]})
         if not people:
             continue
-        link = f"{alerts._base_url()}/sign?t={await make_sign_token(m['employee_id'], po, m['label'])}"
+        link = f"{alerts.app_url()}/sign?t={await make_sign_token(m['employee_id'], po, m['label'])}"
         head = f"✍️ Signature needed · {po.get('number')} · {sup}"
         lead = (f"Your “{m['label']}” box on {po.get('number')} is blank — tap the link to draw your signature on the screen (or upload a photo of it). "
                 f"It is saved once and printed on every PO that names you. {po.get('number')} cannot be issued or e-mailed to {sup} until all three signatures are in.")

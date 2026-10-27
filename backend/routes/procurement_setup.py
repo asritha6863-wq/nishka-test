@@ -162,7 +162,7 @@ async def create_setup_ticket(pr: dict, actor: dict, settings: dict, *, kind: Op
     if people:
         head = f"🛠 IT setup task · {t['ticket_number']}"
         lead = f"{pr['number']} ({items}) is approved — {KIND_LABEL[kind].lower()} for {for_label}. {('Note: ' + details.strip()) if details.strip() else todo}"
-        link = f"{alerts._base_url()}/tickets/{t['ticket_id']}"
+        link = f"{alerts.app_url()}/tickets/{t['ticket_id']}"
         html = alerts._html(head, lead, alerts._pr_rows(pr) + [("Ticket", t["ticket_number"]), ("Setup", KIND_LABEL[kind])], "Open ticket", link, "#0F766E")
         alerts.kick(alerts._dispatch(kind="setup_ticket", pr=pr, people=people, wa_text=f"{head} · {pr.get('branch')} | {lead} | Open: {link}", subject=f"[Nishka One] {head} — {pr['number']}", html=html, settings=settings,
                                      notif_title=head[:80], notif_type="ticket", ref=("ticket", t["ticket_id"]), exclude_id=str(actor.get("employee_id") or "") if not auto else None))
@@ -241,7 +241,7 @@ async def enrich(pr: dict, actor: dict, caps: dict) -> None:
             hm = t.get("handover_meta") or {}
             r.update({"status": t.get("status") or "unknown", "status_label": TICKET_STATUSES.get(t.get("status") or "", {}).get("label", t.get("status") or "—"),
                       "assigned_to": t.get("assigned_to") or r.get("assigned_to"), "assigned_to_name": t.get("assigned_to_name") or r.get("assigned_to_name"), "resolved_at": t.get("resolved_at").isoformat() if hasattr(t.get("resolved_at"), "isoformat") else t.get("resolved_at"),
-                      "resolution_notes": t.get("resolution_notes"), "url": f"{alerts._base_url()}/tickets/{r['ticket_id']}",
+                      "resolution_notes": t.get("resolution_notes"), "url": f"{alerts.app_url()}/tickets/{r['ticket_id']}",
                       "checklist": progress(t.get("setup_checklist") or []),  # pt.317
                       "handover": {"sealed": bool(hm.get("sealed")), "systems": hm.get("systems") or [], "sent_at": hm.get("sent_at"), "received_at": hm.get("received_at")} if hm else None})
     eid = str(actor.get("employee_id") or "")

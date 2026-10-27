@@ -1,7 +1,7 @@
 """pt.367 — code stamp behind the portal's "live build is older than the saved code" banner.
-pt.437 — no more manual bumping: the stamp is the procurement portal's build time (`erp-procurement-frontend/dist/build-stamp.json`,
+pt.437 — no more manual bumping: the stamp is the procurement portal's build time (`backend/procurement_web/dist/build-stamp.json`,
 written by `yarn build` and committed with every feature), and `proc_portal_build()` tells whether that bundle was built from the
-source that ships with this deploy. Same hash algorithm as the Vite plugin in erp-procurement-frontend/vite.config.js — keep them identical."""
+source that ships with this deploy. Same hash algorithm as the Vite plugin in procurement_web/vite.config.js — keep them identical."""
 import hashlib
 import json
 import os
@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from database import db
 
-PROC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "erp-procurement-frontend")
+PROC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "procurement_web")  # pt.438 — inside the backend
 STAMP_FILE = os.path.join(PROC_DIR, "dist", "build-stamp.json")
 STAMP_INPUTS = ("src", "index.html", "package.json", "vite.config.js", "tailwind.config.js", "postcss.config.js")
 FALLBACK_LABEL = "pt.376"
@@ -98,5 +98,5 @@ async def status() -> dict:
     return {"running": r, "latest": latest, "behind": behind, "procurement_portal": proc,
             "hint": ("This build is older than the latest saved code — Save to GitHub, then redeploy on Render (backend + portal). "
                      "Rebuild the Expo web app too if the mobile app changed.") if behind
-            else ("The procurement screens were not rebuilt after the last code change — run `yarn build` in erp-procurement-frontend, Save to GitHub, redeploy." if proc["stale"]
+            else ("The procurement screens were not rebuilt after the last code change — redeploy the backend (build.sh compiles them; the start-up self-build also catches it)." if proc["stale"]
                   else "Live build matches the latest saved code.")}

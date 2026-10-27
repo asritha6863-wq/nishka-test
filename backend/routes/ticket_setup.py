@@ -289,7 +289,7 @@ async def send_handover(ticket_id: str, body: HandoverIn, request: Request):
         u = (await alerts._contacts({"employee_id": requester_id}, active_only=False) or [{}])[0]
         if u.get("mobile"):
             from routes.whatsapp_service import send_whatsapp_text
-            link = f"{alerts._base_url()}/tickets/{ticket_id}"
+            link = f"{alerts.app_url()}/tickets/{ticket_id}"
             txt = (f"🔐 Nishka One · {ticket_id} — your IT setup is done. {'Your login details (' + ', '.join(meta['systems']) + ') are waiting in the app — ' if sealed else ''}"
                    f"open the ticket and tap Confirm receipt: {link}")
             await send_whatsapp_text(u["mobile"], txt, context={"module": "routes.ticket_setup", "kind": "handover", "ticket_id": ticket_id, "employee_id": requester_id,

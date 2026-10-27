@@ -82,13 +82,19 @@ def _base_url() -> str:
     return (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
 
 
+def app_url() -> str:
+    """pt.438 — the app's own web site (Expo web on Render). App screens (/procurement/<id>, /tickets/…, /it-assets) link HERE,
+    never to the api domain, which no longer carries a copy of the app. Preview serves the app at the backend URL itself."""
+    return (os.environ.get("APP_PUBLIC_URL") or ("https://nishkaone.nishkajewellery.com" if os.environ.get("RENDER") else _base_url())).rstrip("/")
+
+
 def pr_link(pr_id: str, act: str = "") -> str:
     """pt.425 — alerts open the request inside the app (no portal); `act` pre-opens the Approve / Return / Reject dialog."""
-    return f"{_base_url()}/procurement/{pr_id}" + (f"?act={act}" if act else "")
+    return f"{app_url()}/procurement/{pr_id}" + (f"?act={act}" if act else "")
 
 
 def inbox_link() -> str:
-    return f"{_base_url()}/procurement?tab=approvals"
+    return f"{app_url()}/procurement?tab=approvals"
 
 
 def _first(name: str) -> str:

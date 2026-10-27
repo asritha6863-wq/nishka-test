@@ -75,8 +75,13 @@ def _base_url() -> str:
     return b()
 
 
+def _app_url() -> str:
+    from routes.procurement_alerts import app_url as a
+    return a()
+
+
 def ticket_link(ticket_id: str) -> str:
-    return f"{_base_url()}/tickets/{ticket_id}"
+    return f"{_app_url()}/tickets/{ticket_id}"
 
 
 async def ensure_erp_type() -> None:
@@ -455,7 +460,7 @@ def digest_text(d: dict) -> str:
         lines += [f"• {r['store']} — {r['raised']} raised · {r['emergency']} emergency · {r['escalations']} escalation{'s' if r['escalations'] != 1 else ''} · avg {h(r['avg_res_h'])}" for r in d["stores"][:10]]
     else:
         lines.append("No helpdesk activity last week.")
-    lines.append(f"Board: {_base_url()}/tickets/escalation-board")
+    lines.append(f"Board: {_app_url()}/tickets/escalation-board")
     return "\n".join(lines)
 
 

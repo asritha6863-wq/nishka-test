@@ -4,7 +4,7 @@ Main application entry point.
 All routes are organized in /app/backend/routes/
 """
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.staticfiles import StaticFiles
+# (StaticFiles no longer needed — pt.438)
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 from starlette.middleware.cors import CORSMiddleware
 import logging
@@ -267,16 +267,22 @@ app.include_router(push_web.router)
 from routes import region_check  # pt.282 — backend ⇄ MongoDB region diagnostics
 app.include_router(region_check.router)
 
-# pt.273 — Procurement portal SPA (Vite build in /erp-procurement-frontend/dist),
-# served under /api/procurement-portal so it shares the backend domain + JWT.
-PROC_PORTAL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "erp-procurement-frontend", "dist")
+# pt.273 — Procurement portal SPA · pt.438 — lives INSIDE the backend (backend/procurement_web) and is compiled by the backend
+# (build.sh at deploy, helpers/proc_web_build at start-up when missing / stale); served under /api/procurement-portal so it shares the JWT.
+PROC_PORTAL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "procurement_web", "dist")
+APP_PUBLIC_URL = (os.environ.get("APP_PUBLIC_URL") or "https://nishkaone.nishkajewellery.com").rstrip("/")
 
 
 def _proc_portal_response(rel_path: str = ""):
     import mimetypes
     from starlette.responses import Response as _Resp
-    if not os.path.isdir(PROC_PORTAL_DIR):
-        return HTMLResponse("<h3 style='font-family:sans-serif'>Procurement portal is not built yet. Run <code>yarn build</code> in erp-procurement-frontend.</h3>", status_code=503)
+    if not os.path.isfile(os.path.join(PROC_PORTAL_DIR, "index.html")):
+        from helpers.proc_web_build import ensure_built
+        st = ensure_built()
+        return HTMLResponse("<meta http-equiv='refresh' content='8'><div style='font-family:sans-serif;max-width:560px;margin:80px auto;text-align:center'>"
+                            "<h3>Procurement screens are being compiled…</h3><p>The backend builds them itself on first start after a deploy — this page refreshes every few seconds.</p>"
+                            f"<p style='color:#888;font-size:12px'>state: {st.get('status')} {('· ' + str(st.get('log'))[-300:]) if st.get('status') == 'failed' else ''}</p></div>", status_code=503,
+                            headers={"Cache-Control": "no-store", "Retry-After": "10"})
     file_path = os.path.normpath(os.path.join(PROC_PORTAL_DIR, rel_path)) if rel_path else ""
     if rel_path and file_path.startswith(PROC_PORTAL_DIR) and os.path.isfile(file_path):
         mime, _ = mimetypes.guess_type(file_path)
@@ -295,8 +301,9 @@ async def serve_proc_portal_root():
 async def proc_portal_build_info():
     """pt.437 — when the served procurement bundle was built, and whether it matches the source in this deploy (no secrets)."""
     from helpers.build_info import proc_portal_build
+    from helpers.proc_web_build import STATE as _bs
     from starlette.responses import JSONResponse as _J
-    return _J(proc_portal_build(), headers={"Cache-Control": "no-store"})
+    return _J({**proc_portal_build(), "self_build": {k: _bs.get(k) for k in ("status", "reason", "started_at", "finished_at")}}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/procurement-portal/{rel_path:path}", include_in_schema=False)
@@ -537,6 +544,13 @@ async def startup_db_client():
 
 async def _deferred_boot():
     try:
+        # pt.438 — compile the procurement web screens if dist is missing / older than the source (background thread, Node required)
+        try:
+            from helpers.proc_web_build import ensure_built
+            _pw = ensure_built()
+            logger.info("[proc-web] start-up check: %s%s", _pw.get("status"), f" ({_pw.get('reason')})" if _pw.get("reason") else "")
+        except Exception as _e:  # noqa: BLE001
+            logger.warning("[proc-web] start-up check failed: %s", _e)
         # pt.367 — record this build's code stamp (feeds the portal "build is behind" banner)
         try:
             from helpers.build_info import register_build
@@ -896,21 +910,8 @@ async def _load_branch_aliases():
 async def shutdown_db_client():
     client.close()
 
-# --- Serve Expo Web Build (production only) ---
-# This serves the frontend from the same server as the API
-WEB_BUILD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web-build")
-_expo_dir = os.path.join(WEB_BUILD_DIR, "_expo")
-_assets_dir = os.path.join(WEB_BUILD_DIR, "assets")
-_fonts_dir = os.path.join(WEB_BUILD_DIR, "fonts")
-if os.path.exists(WEB_BUILD_DIR) and os.path.isdir(_expo_dir):
-    logger.info(f"Serving Expo web build from {WEB_BUILD_DIR}")
-    # Serve static assets (JS, CSS, images)
-    app.mount("/_expo", StaticFiles(directory=_expo_dir), name="expo-static")
-    if os.path.isdir(_assets_dir):
-        app.mount("/assets", StaticFiles(directory=_assets_dir), name="web-assets")
-    if os.path.isdir(_fonts_dir):
-        app.mount("/fonts", StaticFiles(directory=_fonts_dir), name="web-fonts")
-        logger.info(f"Serving icon fonts from {_fonts_dir}")
+# pt.438 — the old copy of the app's web version (backend/web-build) is gone: the app lives on its own Render site
+# (APP_PUBLIC_URL); app paths that reach this domain are redirected there (see the catch-all at the end).
 
 # Serve portal static JS files via explicit routes (not mount)
 _portal_js_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "js")
@@ -988,9 +989,9 @@ async def serve_portal_image(filename: str):
         return FileResponse(file_path, headers={"Cache-Control": "public, max-age=86400"})
     raise HTTPException(status_code=404, detail="Image not found")
 
-    @app.get("/favicon.ico", include_in_schema=False)
-    async def favicon():
-        return FileResponse(os.path.join(WEB_BUILD_DIR, "favicon.ico"))
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    return FileResponse(os.path.join(_portal_img_dir, "favicon.ico"), headers={"Cache-Control": "public, max-age=86400"})
 
 # Backend root (/) serves the Admin Portal directly so the bare api subdomain
 # (e.g. https://api.nishkaone.nishkajewellery.com) opens the Portal without the
@@ -999,30 +1000,12 @@ async def serve_portal_image(filename: str):
 async def serve_root_portal():
     return portal.render_portal_html()
 
-# SPA catch-all route must be last - serves index.html for client-side routing
-# This should be AFTER all API routes and static file mounts
-if os.path.exists(WEB_BUILD_DIR):
-    @app.get("/{full_path:path}", include_in_schema=False)
-    async def serve_spa(full_path: str):
-        """Catch-all: serve static file if exists, otherwise index.html for SPA routing"""
-        # Skip API routes - they should be handled by their own routers
-        if full_path.startswith('api/'):
-            from fastapi import HTTPException
-            raise HTTPException(status_code=404, detail="API route not found")
-        
-        # Check for static files first (handles _expo, assets, fonts, etc.)
-        file_path = os.path.join(WEB_BUILD_DIR, full_path)
-        if full_path and os.path.isfile(file_path):
-            # Determine content type for JS/CSS/etc
-            from starlette.responses import Response
-            import mimetypes
-            mime_type, _ = mimetypes.guess_type(full_path)
-            if mime_type:
-                return Response(
-                    content=open(file_path, 'rb').read(),
-                    media_type=mime_type
-                )
-            return FileResponse(file_path)
-        
-        # SPA fallback - return index.html for client-side routing
-        return FileResponse(os.path.join(WEB_BUILD_DIR, "index.html"))
+# pt.438 — catch-all (last): anything that is not an API route is an app screen (e.g. /procurement/<id>?act=approve from a
+# WhatsApp alert, /it-assets, /tickets/<id>) → send the browser to the app's own site, path and query preserved.
+@app.get("/{full_path:path}", include_in_schema=False)
+async def redirect_to_app(full_path: str, request: Request):
+    if full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="API route not found")
+    from starlette.responses import RedirectResponse as _Redir
+    q = ("?" + request.url.query) if request.url.query else ""
+    return _Redir(f"{APP_PUBLIC_URL}/{full_path}{q}", status_code=302, headers={"Cache-Control": "no-store"})

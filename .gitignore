@@ -7,8 +7,6 @@
 # Dependencies
 node_modules/
 /node_modules
-# But include font assets in the web build (needed for production icons)
-!backend/web-build/assets/node_modules/
 /.pnp
 .pnp.js
 .yarn/install-state.gz
@@ -84,8 +82,7 @@ android-sdk/
 frontend/.metro-cache/
 .metro-cache/
 
-# Note: backend/web-build/ is NOT ignored - it must be committed for Render deployment
-# The fonts/ dir inside web-build contains copied icon font files for reliable deployment
+# pt.438 — backend/web-build (old copy of the app's web version) was removed; the app lives on its own Render site (APP_PUBLIC_URL)
 
 # Environment files
 
@@ -1945,3 +1942,7 @@ credentials.json
 *.pem
 *.key
 .credentials
+
+# pt.438 — procurement web screens are compiled by the backend itself (build.sh at deploy / start-up); never commit the output
+backend/procurement_web/dist/
+backend/procurement_web/node_modules/

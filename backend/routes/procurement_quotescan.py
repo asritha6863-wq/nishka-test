@@ -398,7 +398,7 @@ async def auto_po_on_approval(pr: dict, actor: dict, settings: dict) -> Optional
 
 # ─────────────────────────────── WhatsApp hand-off ───────────────────────────────
 def review_link(scan_id: str) -> str:
-    return f"{alerts._base_url()}/procurement/quote-scan?scan_id={scan_id}"
+    return f"{alerts.app_url()}/procurement/quote-scan?scan_id={scan_id}"
 
 
 async def is_procurement_member(employee_id: str) -> bool:

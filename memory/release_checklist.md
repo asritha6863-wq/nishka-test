@@ -1,12 +1,11 @@
-# Release checklist — three artefacts must move together
+# Release checklist — ONE backend, ONE app site (pt.438)
 
-Nishka One ships as THREE separately built things. Production only shows what was BUILT and DEPLOYED for each:
+Nishka One is now exactly two deployments, each built automatically from GitHub:
 
-1. **Backend + legacy portal** (`/app/backend`, Render web service `api.nishkaone…`) — redeploys from GitHub (Save to GitHub → Render deploy of the backend service).
-2. **Procurement portal SPA** (`/app/erp-procurement-frontend`) — a Vite bundle **committed in `dist/`** and served by the backend at `/api/procurement-portal/`. Render does NOT build it. If `src/` changed and `yarn build` was not run before Save to GitHub, production serves the OLD screens while the API is new → "procurement doesn't show what was developed".
-   - ALWAYS run `cd /app/erp-procurement-frontend && yarn build` after touching anything under `src/`, `index.html`, `package.json`, `vite.config.js`, `tailwind.config.js`, `postcss.config.js`.
-   - Guard: `backend/tests/test_proc_dist_fresh.py` FAILS when dist is stale; `GET /api/procurement-portal/build-info` → `stale: true`; the SPA shows an amber "screens are older than the saved code" banner and the sidebar footer shows `Build dd/mm/yyyy hh:mm · api <commit> · live|preview`.
-   - The main portal's `GET /api/build/status` now takes its stamp from `dist/build-stamp.json` (no manual CODE_STAMP bump any more).
-3. **Expo app / web** (`/app/frontend`, Render static site `nishka-frontend`) — Render builds it from GitHub on deploy (render.yaml). Native builds need EAS.
+1. **Backend** (`/app/backend`, Render web service `api.nishkaone.nishkajewellery.com`) = FastAPI API + legacy Admin Portal (`/`) + **Procurement web screens** (`backend/procurement_web`, Vite) served at `/api/procurement-portal/`.
+   - The procurement screens are compiled BY THE BACKEND: `backend/build.sh` (Render Build Command: `bash build.sh` with Root Directory = backend, or `cd backend && bash build.sh` from the repo root) runs `pip install` + `yarn install` + `yarn build`. Safety net: `helpers/proc_web_build.ensure_built()` compiles at start-up in a background thread when `dist/` is missing or older than the source (Node is preinstalled in Render's Python runtime). `dist/` and `node_modules/` are git-ignored — never commit them.
+   - Freshness guard: `GET /api/procurement-portal/build-info` → `{built_at, stale, self_build{status,reason}}`; SPA sidebar footer `Build dd/mm/yyyy hh:mm · api <commit> · live|preview`; amber `build-stale-banner`; `tests/test_proc_dist_fresh.py`.
+   - In the preview pod, editing `procurement_web/src` does NOT hot-reload the bundle: run `cd /app/backend/procurement_web && yarn build` (≈3 s) or restart the backend (start-up self-build). The uvicorn reloader only watches `*.py`.
+2. **App** (`/app/frontend`, Expo; Render static site `nishkaone.nishkajewellery.com`, `render.yaml` builds it from GitHub). The backend no longer carries a copy (`backend/web-build` deleted): any non-API path on the api domain is a **302 redirect** to `APP_PUBLIC_URL` (env; default `https://nishkaone.nishkajewellery.com` on Render, the backend URL in preview) with path + query preserved. All alert deep links (`/procurement/<id>?act=…`, `/tickets/…`, `/it-assets`, `/travel/…`, `/sign?t=…`, `/whatsapp-delivery`) are built with `procurement_alerts.app_url()`.
 
-When the user says "production doesn't show X": compare the sidebar build line on production vs preview, check Render → backend service → Events for the last deploy, and `GET /api/build/status` (`behind` / `procurement_portal.stale`).
+When the user says "production doesn't show X": compare the sidebar build line on production vs preview, check Render → backend → Events for the last deploy, `GET /api/build/status` (`behind` / `procurement_portal.stale`).

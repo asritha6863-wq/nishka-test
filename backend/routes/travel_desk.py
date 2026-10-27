@@ -89,7 +89,7 @@ async def check_desk_load(s: dict):
             return
         await db[ALERT_LOG].insert_one({"kind": "desk_load", "employee_id": a["employee_id"], "active": a["active"], "others_max": a["others_max"], "at_ts": now_ts, "at": _now(), "told": heads})
         head, lead = "⚖️ Travel desk load is uneven", a["note"]
-        link = f"{tn._base_url()}/travel/desk"
+        link = f"{tn.app_url()}/travel/desk"
         rows = [("Desk member", f"{a['name']} ({a['employee_id']})"), ("Active trips", str(a["active"])), ("Next busiest", str(a["others_max"]))] + \
                [(m["name"], f"{m['active']} active · {m['urgent']} urgent") for m in info["members"]]
         tn.kick(tn.send_plain(kind="desk_load", people_rows=await tn.people(heads), head=head, lead=lead, wa_text=f"{head} | {lead} | Desk: {link}",

@@ -129,7 +129,7 @@ function BuildBanner() {
   return (
     <div className="mb-4 rounded-xl border border-amber/40 bg-amber/10 px-4 py-2.5 text-[12.5px] text-ink flex items-start gap-2" data-testid="build-stale-banner">
       <ShieldAlert size={16} className="text-amber shrink-0 mt-0.5" />
-      <div><b>These procurement screens are older than the saved code.</b> The bundle served here was built {fmtBuild(info.built_at)} from an earlier version of the source — run <code>yarn build</code> in <code>erp-procurement-frontend</code>, Save to GitHub and redeploy so every new feature shows up.</div>
+      <div><b>These procurement screens are older than the saved code.</b> The bundle served here was built {fmtBuild(info.built_at)} from an earlier version of the source — the backend rebuilds them on its next start / deploy (Render build command <code>bash build.sh</code>) — redeploy the backend so every new feature shows up.</div>
     </div>
   );
 }

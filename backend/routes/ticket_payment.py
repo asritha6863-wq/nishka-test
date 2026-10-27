@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from database import db
-from routes.ticket_escalation import (LOG, SETTINGS_COL, UAE, OPEN_FOR_ESCALATION, _base_url, _ddmm, _dt, _gate, _now, _ping, _summary,
+from routes.ticket_escalation import (LOG, SETTINGS_COL, UAE, OPEN_FOR_ESCALATION, _app_url, _base_url, _ddmm, _dt, _gate, _now, _ping, _summary,
                                       board_access, engine_settings, ticket_link)
 
 logger = logging.getLogger(__name__)
@@ -322,7 +322,7 @@ async def check_repeat_offender(ticket: dict) -> Optional[dict]:
     people = [p for p in dict.fromkeys([head, *await finance_ids()]) if p and p != cid]
     lead = (f"{c['cashier']} ({ticket.get('store_name') or store}) has raised {c['count']} payment-mode corrections in the last {rule['window_days']} days — AED {c['amount']:,.2f}"
             + (f", {c['late']} late" if c["late"] else "") + f". Latest: {tid}. Please check the billing practice at the counter.")
-    wa = f"🔁 Repeat payment-mode corrections · {c['cashier']} · {store} | {lead} | Register: {_base_url()}/tickets/pm-register"
+    wa = f"🔁 Repeat payment-mode corrections · {c['cashier']} · {store} | {lead} | Register: {_app_url()}/tickets/pm-register"
     rows = [await _ping(eid, f"🔁 Repeat corrections · {c['cashier']}", lead, wa, "pm_repeat_offender", tid) for eid in people]
     doc = {"alert_id": str(uuid.uuid4()), "cashier_id": cid, "cashier": c["cashier"], "store_id": store, "store": ticket.get("store_name") or store, "count": c["count"], "amount": c["amount"], "late": c["late"],
            "threshold": rule["threshold"], "window_days": rule["window_days"], "tickets": c["tickets"], "trigger_ticket": tid, "sent_at": now, "notified": rows}
@@ -436,7 +436,7 @@ async def coaching_note(alert_id: str, body: NoteIn, request: Request):
     await db.tickets.update_one({"ticket_id": tid}, {"$set": {"payment_correction.repeat_alert.coaching": e}})
     people = [p for p in dict.fromkeys([*await finance_ids(), *[str(n.get("employee_id")) for n in (a.get("notified") or [])]]) if p and p != e["by"] and p != str(a.get("cashier_id") or "")]
     lead = f"{e['by_name']} coached {a.get('cashier')} ({a.get('store')}) after {a.get('count')} payment-mode corrections: “{e['note']}”"
-    wa = f"🗒 Coaching note · {a.get('cashier')} · {a.get('store_id')} | {lead} | Register: {_base_url()}/tickets/pm-register"
+    wa = f"🗒 Coaching note · {a.get('cashier')} · {a.get('store_id')} | {lead} | Register: {_app_url()}/tickets/pm-register"
     rows = [await _ping(eid, f"🗒 Coaching note · {a.get('cashier')}", lead, wa, "pm_coaching_note", tid) for eid in people]
     await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": tid, "action": "coaching_note", "performed_by": e["by"], "performed_by_name": e["by_name"],
                                          "details": f"Coaching note on the repeat-corrections alert: {e['note']}", "created_at": now})
@@ -460,7 +460,7 @@ async def finance_review(alert_id: str, body: NoteIn, request: Request):
     fin = set(await finance_ids())
     people = [p for p in dict.fromkeys([coach, *[str(n.get("employee_id")) for n in (a.get("notified") or [])]]) if p and p != e["by"] and p not in fin and p != str(a.get("cashier_id") or "")]
     lead = f"Finance ({e['by_name']}) reviewed the repeat-corrections alert for {a.get('cashier')} ({a.get('store')})" + (f": “{e['note']}”" if e["note"] else ".")
-    wa = f"✅ Reviewed by Finance · {a.get('cashier')} · {a.get('store_id')} | {lead} | Register: {_base_url()}/tickets/pm-register"
+    wa = f"✅ Reviewed by Finance · {a.get('cashier')} · {a.get('store_id')} | {lead} | Register: {_app_url()}/tickets/pm-register"
     rows = [await _ping(eid, f"✅ Reviewed by Finance · {a.get('cashier')}", lead, wa, "pm_coaching_reviewed", tid) for eid in people]
     await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": tid, "action": "coaching_reviewed", "performed_by": e["by"], "performed_by_name": e["by_name"],
                                          "details": f"Finance reviewed the repeat-corrections alert" + (f": {e['note']}" if e["note"] else ""), "created_at": now})
