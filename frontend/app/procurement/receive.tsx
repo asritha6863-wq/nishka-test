@@ -17,7 +17,7 @@ type PoLine = { line_id: string; description: string; brand?: string; model?: st
 type Po = { po_id: string; number: string; status: string; branch: string; pr_id?: string; supplier: { name: string }; lines: PoLine[]; can_receive?: boolean };
 type Match = { description?: string | null; qty: number; unit?: string | null; score: number; short?: boolean; over?: boolean; closed?: boolean };
 type ScanRow = { line_id: string; suggested_qty: number; remaining: number; match: Match | null };
-type Scan = { file?: { file_id: string; name: string }; delivery_note_no: string; received_at: string | null; supplier_name: string; supplier_matches: boolean; po_reference: string; po_reference_matches: boolean; notes: string; confidence: number | null; lines: ScanRow[]; unmatched: { description: string; qty: number; unit?: string }[]; matched_count: number };
+type Scan = { file?: { file_id: string; name: string }; delivery_note_no: string; received_at: string | null; supplier_name: string; supplier_matches: boolean; po_reference: string; po_reference_matches: boolean; notes: string; confidence: number | null; lines: ScanRow[]; unmatched: { description: string; qty: number; unit?: string }[]; matched_count: number; closed_count?: number; duplicate_of?: { number: string; received_at?: string | null } | null };
 
 const qtyTxt = (n: number) => Number(n || 0).toLocaleString('en-AE', { maximumFractionDigits: 3 });
 const todayISO = () => new Date().toISOString().slice(0, 10);
@@ -46,6 +46,7 @@ export default function ReceiveByPhoto() {
   const [qty, setQty] = useState<Record<string, string>>({});
   const [posting, setPosting] = useState(false);
   const [done, setDone] = useState<any>(null);
+  const [dupAsk, setDupAsk] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -86,17 +87,17 @@ export default function ReceiveByPhoto() {
     finally { setBusy(false); }
   };
   const totalNow = useMemo(() => Object.values(qty).reduce((a, v) => a + (Number(v) || 0), 0), [qty]);
-  const post = async () => {
+  const post = async (allowDup = false) => {
     if (!po) return;
     const lines = po.lines.map((l) => ({ line_id: l.line_id, received_qty: Number(qty[l.line_id]) || 0, rejected_qty: 0, remarks: '' }));
     if (!lines.some((l) => l.received_qty > 0)) { setErr('Enter a received quantity on at least one line.'); return; }
     const over = po.lines.find((l) => (Number(qty[l.line_id]) || 0) > remaining(l) + 1e-9);
     if (over) { setErr(`'${over.description}': you can receive at most ${qtyTxt(remaining(over))} more.`); return; }
-    setPosting(true); setErr('');
+    setPosting(true); setErr(''); setDupAsk(false);
     try {
-      const r = (await api.post(`/procurement/purchase-orders/${po_id}/grn`, { delivery_note_no: dn, received_at: date ? `${date}T12:00:00+04:00` : null, notes, file_id: scan?.file?.file_id || undefined, lines }, { timeout: 60000 })).data;
+      const r = (await api.post(`/procurement/purchase-orders/${po_id}/grn`, { delivery_note_no: dn, received_at: date ? `${date}T12:00:00+04:00` : null, notes, file_id: scan?.file?.file_id || undefined, allow_duplicate_note: allowDup, lines }, { timeout: 60000 })).data;
       setDone(r);
-    } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not post the goods receipt.'); }
+    } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not post the goods receipt.'); setDupAsk(e?.response?.status === 409); }
     finally { setPosting(false); }
   };
 
@@ -138,6 +139,8 @@ export default function ReceiveByPhoto() {
                   {scan.supplier_matches === false && <Text style={styles.noteTxt} testID="receive-scan-supplier-warn">⚠ The note says “{scan.supplier_name}”, not {po.supplier?.name}.</Text>}
                   {scan.po_reference_matches === false && <Text style={styles.noteTxt} testID="receive-scan-po-warn">⚠ It references {scan.po_reference}, not {po.number}.</Text>}
                   {scan.unmatched.length > 0 && <Text style={styles.noteTxt} testID="receive-scan-unmatched">Not on this PO: {scan.unmatched.map((u) => `${u.description} × ${qtyTxt(u.qty)}`).join('; ')}</Text>}
+                  {!!scan.closed_count && <Text style={styles.noteTxt} testID="receive-scan-closed">{scan.closed_count} line(s) on the note were already received in full.</Text>}
+                  {!!scan.duplicate_of && <Text style={[styles.noteTxt, { color: '#B91C1C', fontWeight: '800' }]} testID="receive-scan-duplicate">⚠ Delivery note {scan.delivery_note_no} was already received on {scan.duplicate_of.number}.</Text>}
                 </View>
               )}
               <View style={styles.two}>
@@ -158,6 +161,7 @@ export default function ReceiveByPhoto() {
                         <Text style={styles.lineDesc}>{l.description}</Text>
                         <Text style={styles.muted}>ordered {qtyTxt(l.qty)} · in {qtyTxt(l.received_qty || 0)} · remaining {qtyTxt(rem)} {l.unit || 'pcs'}</Text>
                         {m && !m.closed && <Text style={[styles.matchTxt, (m.short || m.over) && { color: '#92400E' }]} testID={`receive-match-${i}`}>on note: {qtyTxt(m.qty)} {m.unit || ''}{m.short ? ' · short delivery' : m.over ? ' · more than remaining' : ''}</Text>}
+                        {m && m.closed && !!m.description && <Text style={[styles.muted, { fontStyle: 'italic' }]} testID={`receive-closed-${i}`}>on note: {qtyTxt(m.qty)} {m.unit || ''} · already received in full</Text>}
                         {!!scan && !m && rem > 0 && <Text style={[styles.muted, { fontStyle: 'italic' }]} testID={`receive-nomatch-${i}`}>not found on the note</Text>}
                       </View>
                       <TextInput value={qty[l.line_id] ?? ''} onChangeText={(v) => setQty((q) => ({ ...q, [l.line_id]: v }))} keyboardType="decimal-pad" editable={rem > 0} style={[styles.input, styles.qty, rem <= 0 && { opacity: 0.4 }]} placeholder={rem > 0 ? '0' : 'done'} placeholderTextColor="#9CA3AF" testID={`receive-qty-${i}`} />
@@ -166,7 +170,8 @@ export default function ReceiveByPhoto() {
                 );
               })}
               <Text style={styles.total} testID="receive-total">{qtyTxt(totalNow)} unit(s) to receive</Text>
-              <TouchableOpacity style={[styles.primary, (posting || totalNow <= 0) && { opacity: 0.6 }]} disabled={posting || totalNow <= 0} onPress={post} testID="receive-post"><Text style={styles.primaryTxt}>{posting ? 'Posting…' : 'Post goods receipt'}</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.primary, (posting || totalNow <= 0) && { opacity: 0.6 }]} disabled={posting || totalNow <= 0} onPress={() => post(false)} testID="receive-post"><Text style={styles.primaryTxt}>{posting ? 'Posting…' : 'Post goods receipt'}</Text></TouchableOpacity>
+              {dupAsk && <TouchableOpacity style={[styles.primary, { backgroundColor: '#B91C1C' }]} disabled={posting} onPress={() => post(true)} testID="receive-dup-confirm"><Text style={styles.primaryTxt}>Yes — second receipt against the same note, post anyway</Text></TouchableOpacity>}
             </View>
           </>
         )}

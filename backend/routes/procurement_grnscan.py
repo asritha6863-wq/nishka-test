@@ -12,9 +12,8 @@ from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 from fastapi.concurrency import run_in_threadpool
 
 from database import db
-from helpers import object_storage
 from routes import procurement_catalog as catalog
-from routes.procurement import _audit, _ctx, _get_po, _hist, _now, _who
+from routes.procurement import _audit, _ctx, _get_po
 from routes.procurement_quotescan import IMAGE_EXT, MODEL, _date, _norm, _num, _s, _to_png_pages
 
 logger = logging.getLogger(__name__)
@@ -52,9 +51,9 @@ def _score(po_line: dict, dn_line: dict) -> float:
 
 
 def match_lines(po_lines: list, dn_lines: list) -> tuple:
-    """Greedy best-score pairing of delivery-note lines to the PO lines that still have something to receive."""
-    open_lines = [ln for ln in po_lines if float(ln["qty"]) - float(ln.get("received_qty") or 0) > 1e-9]
-    pairs = sorted(((_score(p, d), i, j) for i, p in enumerate(open_lines) for j, d in enumerate(dn_lines)), key=lambda x: -x[0])
+    """Greedy best-score pairing of delivery-note lines to the PO lines. Lines already received in full still match (flagged
+    `closed`, suggested 0) so the store sees 'already received' rather than 'not on this PO'."""
+    pairs = sorted(((_score(p, d), i, j) for i, p in enumerate(po_lines) for j, d in enumerate(dn_lines)), key=lambda x: -x[0])
     used_p, used_d, hit = set(), set(), {}
     for sc, i, j in pairs:
         if sc < MIN_SCORE or i in used_p or j in used_d:
@@ -63,16 +62,18 @@ def match_lines(po_lines: list, dn_lines: list) -> tuple:
         used_d.add(j)
         hit[i] = (sc, dn_lines[j])
     rows = []
-    for ln in po_lines:
+    for i, ln in enumerate(po_lines):
         remaining = round(float(ln["qty"]) - float(ln.get("received_qty") or 0), 3)
         row = {"line_id": ln["line_id"], "description": ln["description"], "brand": ln.get("brand") or "", "model": ln.get("model") or "", "unit": ln.get("unit") or "pcs",
                "ordered_qty": float(ln["qty"]), "received_qty": float(ln.get("received_qty") or 0), "remaining": remaining, "suggested_qty": 0.0, "match": None}
-        i = next((k for k, p in enumerate(open_lines) if p["line_id"] == ln["line_id"]), None)
-        if i is not None and i in hit:
+        if i in hit:
             sc, d = hit[i]
             dn_qty = float(d.get("qty") or 0)
-            row["suggested_qty"] = round(min(dn_qty, remaining), 3) if dn_qty > 0 else remaining
-            row["match"] = {"description": d.get("description"), "qty": dn_qty, "unit": d.get("unit"), "score": round(sc, 2), "short": dn_qty > 0 and dn_qty < remaining - 1e-9, "over": dn_qty > remaining + 1e-9}
+            if remaining <= 0:
+                row["match"] = {"description": d.get("description"), "qty": dn_qty, "unit": d.get("unit"), "score": round(sc, 2), "closed": True}
+            else:
+                row["suggested_qty"] = round(min(dn_qty, remaining), 3) if dn_qty > 0 else remaining
+                row["match"] = {"description": d.get("description"), "qty": dn_qty, "unit": d.get("unit"), "score": round(sc, 2), "short": dn_qty > 0 and dn_qty < remaining - 1e-9, "over": dn_qty > remaining + 1e-9}
         elif remaining <= 0:
             row["match"] = {"description": None, "qty": 0, "unit": None, "score": 0, "closed": True}
         rows.append(row)
@@ -124,25 +125,32 @@ def _can_receive(po: dict, caps: dict) -> None:
 
 @router.post("/purchase-orders/{po_id}/grn-scan")
 async def grn_scan(po_id: str, request: Request, file: UploadFile = File(...)):
-    """Photo / PDF of the delivery note → DN no, date, matched PO lines with suggested receive quantities. The file is kept on the request."""
+    """Photo / PDF of the delivery note → DN no, date, matched PO lines with suggested receive quantities.
+    The file is stored (and attached to the request only when the GRN is actually posted with its file_id)."""
     actor, settings, caps = await _ctx(request)
     po = await _get_po(po_id, actor, caps)
     _can_receive(po, caps)
-    doc = await catalog._store(file, actor, po.get("pr_id"))
-    ext = (doc["name"].rsplit(".", 1)[-1].lower() if "." in doc["name"] else "")
+    name = file.filename or ""
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     if ext not in IMAGE_EXT | {"pdf", "heic", "heif"}:
         raise HTTPException(status_code=400, detail="Photograph the delivery note (jpg, png) or upload its PDF")
-    res = await run_in_threadpool(object_storage.get_object, doc["storage_path"])
-    pages = await run_in_threadpool(_to_png_pages, res[0] if res else b"", ext)
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty file")
+    pages = await run_in_threadpool(_to_png_pages, raw, ext)
     fields = await _extract(pages)
     rows, unmatched = match_lines(po["lines"], fields["lines"])
-    if po.get("pr_id"):
-        att = {**catalog.public_file(doc), "kind": "delivery_note", "by": _who(actor), "at": _now(), "source": "grn_scan"}
-        await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$push": {"attachments": att, "history": _hist(actor, "attachment_added", f"Delivery note photo for {po['number']}")}, "$set": {"updated_at": _now()}})
+    await file.seek(0)
+    doc = await catalog._store(file, actor, po.get("pr_id"))
+    dup = None
+    if fields["delivery_note_no"]:
+        dup = await db.proc_grns.find_one({"po_id": po_id, "delivery_note_no": {"$regex": f"^{re.escape(fields['delivery_note_no'])}$", "$options": "i"}}, {"_id": 0, "number": 1, "received_at": 1})
     sup_ok = not fields["supplier_name"] or _norm(fields["supplier_name"]) in _norm(po["supplier"]["name"]) or _norm(po["supplier"]["name"]) in _norm(fields["supplier_name"]) or len(_tokens(fields["supplier_name"]) & _tokens(po["supplier"]["name"])) >= 1
     po_ref_ok = not fields["po_reference"] or _norm(po["number"]) in _norm(fields["po_reference"]) or _norm(fields["po_reference"]) in _norm(po["number"])
     await _audit(actor, "grn_scanned", "purchase_order", po_id, po["number"], f"DN {fields['delivery_note_no'] or '?'} · {len(fields['lines'])} line(s) · {sum(1 for r in rows if r['suggested_qty'] > 0)} matched", po.get("branch", ""))
     return {"file": catalog.public_file(doc), "po_id": po_id, "po_number": po["number"], "doc_type": fields["doc_type"], "supplier_name": fields["supplier_name"], "supplier_matches": sup_ok,
             "delivery_note_no": fields["delivery_note_no"], "received_at": fields["delivery_date"], "po_reference": fields["po_reference"], "po_reference_matches": po_ref_ok,
             "received_by_name": fields["received_by_name"], "notes": fields["notes"], "confidence": fields["confidence"], "pages_scanned": len(pages),
-            "lines": rows, "unmatched": unmatched, "matched_count": sum(1 for r in rows if r["match"] and not r["match"].get("closed"))}
+            "duplicate_of": ({"number": dup["number"], "received_at": dup.get("received_at")} if dup else None),
+            "lines": rows, "unmatched": unmatched, "matched_count": sum(1 for r in rows if r["match"] and not r["match"].get("closed")),
+            "closed_count": sum(1 for r in rows if r["match"] and r["match"].get("closed") and r["match"].get("description"))}

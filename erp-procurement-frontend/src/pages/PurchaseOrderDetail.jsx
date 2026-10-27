@@ -91,6 +91,7 @@ export default function PurchaseOrderDetail() {
   const [busy, setBusy] = useState(false);
   const [grn, setGrn] = useState({ delivery_note_no: '', received_at: todayISO(), notes: '', lines: {}, file_id: null });
   const [grnScan, setGrnScan] = useState({ busy: false, result: null });  // pt.435 — receive by photo
+  const [dupAsk, setDupAsk] = useState(false);
   const grnScanRef = useRef(null);
   const [inv, setInv] = useState({ supplier_invoice_no: '', invoice_date: todayISO(), due_date: '', vat_amount: '', notes: '', lines: {} });
   const [err, setErr] = useState('');
@@ -108,7 +109,15 @@ export default function PurchaseOrderDetail() {
   if (!po) return <Notice tone="error">Purchase order not found.</Notice>;
   const remaining = (l) => Number(l.qty) - Number(l.received_qty || 0);
   const invoiceable = (l) => Math.max(0, Number(l.received_qty || 0) - Number(l.invoiced_qty || 0));
-  const openGrn = () => { setErr(''); setGrnScan({ busy: false, result: null }); setGrn({ delivery_note_no: '', received_at: todayISO(), notes: '', file_id: null, lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { received_qty: remaining(l), rejected_qty: 0, remarks: '' }])) }); setModal('grn'); };
+  const openGrn = () => { setErr(''); setDupAsk(false); setGrnScan({ busy: false, result: null }); setGrn({ delivery_note_no: '', received_at: todayISO(), notes: '', file_id: null, lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { received_qty: remaining(l), rejected_qty: 0, remarks: '' }])) }); setModal('grn'); };
+  const postGrn = async (allowDup) => {
+    setBusy(true); setErr('');
+    const body = { ...grn, received_at: grn.received_at ? `${grn.received_at}T12:00:00+04:00` : null, file_id: grn.file_id || undefined, allow_duplicate_note: !!allowDup,
+      lines: po.lines.map((l) => ({ line_id: l.line_id, received_qty: Number(grn.lines[l.line_id]?.received_qty || 0), rejected_qty: Number(grn.lines[l.line_id]?.rejected_qty || 0), remarks: grn.lines[l.line_id]?.remarks || '' })) };
+    try { await post(`/api/procurement/purchase-orders/${id}/grn`, body); toast('Goods receipt posted — stock updated', 'success'); setModal(null); setDupAsk(false); await reload(); }
+    catch (e) { setErr(e.detail || 'Action failed'); setDupAsk(e.status === 409); if (e.status !== 409) toast(e.detail || 'Action failed', 'error'); }
+    finally { setBusy(false); }
+  };
   const scanDeliveryNote = async (files) => {
     const file = files?.[0];
     if (grnScanRef.current) grnScanRef.current.value = '';
@@ -191,7 +200,7 @@ export default function PurchaseOrderDetail() {
           <Card title={`Goods receipts · ${po.grns.length}`} pad={false} className="rise rise-1" testId="po-grns">
             <Table testId="po-grn-table" rows={po.grns} rowKey={(g) => g.grn_id} empty={<Empty title="Nothing received yet" hint={po.status === 'draft' ? 'Issue the PO first.' : 'Use “Receive goods” when the delivery arrives.'} />} cols={[
               { h: 'GRN', render: (g) => <span className="num font-bold">{g.number}</span> },
-              { h: 'Received', render: (g) => fmtDateTime(g.received_at) },
+              { h: 'Received', render: (g) => fmtDate(g.received_at) },
               { h: 'By', render: (g) => g.received_by?.name },
               { h: 'Delivery note', key: 'delivery_note_no' },
               { h: 'Units', right: true, render: (g) => qty(g.lines.reduce((s, l) => s + l.received_qty, 0)) },
@@ -292,6 +301,8 @@ export default function PurchaseOrderDetail() {
                 {grnScan.result.supplier_matches === false ? ` · ⚠ the note says “${grnScan.result.supplier_name}”, not ${po.supplier?.name}` : ''}
                 {grnScan.result.po_reference_matches === false ? ` · ⚠ it references ${grnScan.result.po_reference}` : ''}
                 {grnScan.result.unmatched?.length ? ` · ${grnScan.result.unmatched.length} line(s) on the note are not on this PO: ${grnScan.result.unmatched.map((u) => `${u.description} × ${u.qty}`).join('; ')}` : ''}
+                {grnScan.result.closed_count ? ` · ${grnScan.result.closed_count} line(s) on the note were already received in full` : ''}
+                {grnScan.result.duplicate_of ? <span className="text-rust" data-testid="grn-scan-duplicate"> · ⚠ delivery note {grnScan.result.delivery_note_no} was already received on {grnScan.result.duplicate_of.number}</span> : ''}
               </span>
             ) : 'Photograph or upload the supplier\u2019s delivery note — the quantities below fill themselves for you to check.'}
           </div>
@@ -302,12 +313,13 @@ export default function PurchaseOrderDetail() {
           <Field label="Notes"><Input value={grn.notes} onChange={(e) => setGrn({ ...grn, notes: e.target.value })} /></Field>
         </div>
         <div className="mt-4 overflow-x-auto"><table className="w-full text-[13px]"><thead><tr><th className="th">Line</th><th className="th text-right">Ordered</th><th className="th text-right">Already in</th><th className="th text-right">Receive now</th><th className="th text-right">Rejected</th><th className="th">Remarks</th></tr></thead>
-          <tbody>{po.lines.map((l) => { const m = grnScan.result?.lines?.find((x) => x.line_id === l.line_id)?.match; return (<tr key={l.line_id}><td className="td font-semibold">{l.description}{m && !m.closed && <div className={`text-[10.5px] font-semibold ${m.short || m.over ? 'text-amber' : 'text-moss'}`} data-testid={`grn-scan-match-${l.line_id}`}>on note: {qty(m.qty)} {m.unit || ''}{m.short ? ' · short delivery' : m.over ? ' · more than remaining' : ''}</div>}{grnScan.result && !m && remaining(l) > 0 && <div className="text-[10.5px] text-ink/45" data-testid={`grn-scan-nomatch-${l.line_id}`}>not found on the note</div>}</td><td className="td text-right num">{qty(l.qty)}</td><td className="td text-right num text-ink/50">{qty(l.received_qty)}</td>
+          <tbody>{po.lines.map((l) => { const m = grnScan.result?.lines?.find((x) => x.line_id === l.line_id)?.match; return (<tr key={l.line_id}><td className="td font-semibold">{l.description}{m && !m.closed && <div className={`text-[10.5px] font-semibold ${m.short || m.over ? 'text-amber' : 'text-moss'}`} data-testid={`grn-scan-match-${l.line_id}`}>on note: {qty(m.qty)} {m.unit || ''}{m.short ? ' · short delivery' : m.over ? ' · more than remaining' : ''}</div>}{m && m.closed && m.description && <div className="text-[10.5px] text-ink/45" data-testid={`grn-scan-closed-${l.line_id}`}>on note: {qty(m.qty)} {m.unit || ''} · already received in full</div>}{grnScan.result && !m && remaining(l) > 0 && <div className="text-[10.5px] text-ink/45" data-testid={`grn-scan-nomatch-${l.line_id}`}>not found on the note</div>}</td><td className="td text-right num">{qty(l.qty)}</td><td className="td text-right num text-ink/50">{qty(l.received_qty)}</td>
             <td className="td text-right"><Input type="number" min="0" max={remaining(l)} step="any" className="w-24 ml-auto text-right" value={grn.lines[l.line_id]?.received_qty ?? 0} onChange={(e) => setGrn({ ...grn, lines: { ...grn.lines, [l.line_id]: { ...grn.lines[l.line_id], received_qty: e.target.value } } })} data-testid={`grn-qty-${l.line_id}`} /></td>
             <td className="td text-right"><Input type="number" min="0" step="any" className="w-20 ml-auto text-right" value={grn.lines[l.line_id]?.rejected_qty ?? 0} onChange={(e) => setGrn({ ...grn, lines: { ...grn.lines, [l.line_id]: { ...grn.lines[l.line_id], rejected_qty: e.target.value } } })} /></td>
             <td className="td"><Input value={grn.lines[l.line_id]?.remarks ?? ''} onChange={(e) => setGrn({ ...grn, lines: { ...grn.lines, [l.line_id]: { ...grn.lines[l.line_id], remarks: e.target.value } } })} /></td></tr>); })}</tbody></table></div>
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className="btn-success" disabled={busy} data-testid="grn-save" onClick={() => act(`/api/procurement/purchase-orders/${id}/grn`, { ...grn, received_at: grn.received_at ? `${grn.received_at}T12:00:00+04:00` : null, file_id: grn.file_id || undefined, lines: po.lines.map((l) => ({ line_id: l.line_id, received_qty: Number(grn.lines[l.line_id]?.received_qty || 0), rejected_qty: Number(grn.lines[l.line_id]?.rejected_qty || 0), remarks: grn.lines[l.line_id]?.remarks || '' })) }, 'Goods receipt posted — stock updated')}><PackageCheck size={15} /> Post GRN</button></div>
+          <button className="btn-success" disabled={busy} data-testid="grn-save" onClick={() => postGrn(false)}><PackageCheck size={15} /> Post GRN</button>
+          {dupAsk && <button className="btn-ghost text-rust" disabled={busy} data-testid="grn-dup-confirm" onClick={() => postGrn(true)}>Yes, this is a second receipt against the same note — post anyway</button>}</div>
       </Modal>
 
       <Modal open={modal === 'invoice'} onClose={() => setModal(null)} title={`Record supplier invoice · ${po.number}`} testId="invoice-modal">

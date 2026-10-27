@@ -578,6 +578,7 @@ class GRNIn(BaseModel):
     notes: Optional[str] = ""
     lines: List[GRNLine]
     file_id: Optional[str] = None  # pt.435 — the scanned delivery note (photo / PDF) behind this receipt
+    allow_duplicate_note: bool = False  # pt.435 — confirm a second receipt against an already-received note number
 
 
 class InvLine(BaseModel):
@@ -2368,15 +2369,23 @@ async def create_grn(po_id: str, body: GRNIn, request: Request):
                           "unit_price": ln["unit_price"], "remarks": gl.remarks or ""})
     if not any_qty:
         raise HTTPException(status_code=400, detail="Enter a received quantity on at least one line")
+    dn_no = (body.delivery_note_no or "").strip()
+    if dn_no and not body.allow_duplicate_note:  # pt.435 — guard against receiving the same delivery note twice
+        dup = await db.proc_grns.find_one({"po_id": po_id, "delivery_note_no": {"$regex": f"^{re.escape(dn_no)}$", "$options": "i"}}, {"_id": 0, "number": 1})
+        if dup:
+            raise HTTPException(status_code=409, detail=f"Delivery note {dn_no} was already received on {dup['number']} — check the note number, or confirm this is a second receipt against the same note")
     received_at = body.received_at or _now()
     grn = {"grn_id": str(uuid.uuid4()), "number": await next_number("GRN"), "po_id": po_id, "po_number": po["number"], "supplier_id": po["supplier_id"],
-           "supplier_name": po["supplier"]["name"], "branch": po["branch"], "delivery_note_no": body.delivery_note_no or "", "received_at": received_at,
+           "supplier_name": po["supplier"]["name"], "branch": po["branch"], "delivery_note_no": dn_no, "received_at": received_at,
            "received_by": _who(actor), "notes": body.notes or "", "lines": grn_lines, "status": "posted", "created_at": _now(),
            "total_value": _r2(sum(l["received_qty"] * l["unit_price"] for l in grn_lines))}
     if body.file_id:
         fdoc = await db[catalog.FILES].find_one({"file_id": body.file_id, "deleted": {"$ne": True}, "$or": [{"pr_id": po.get("pr_id")}, {"uploaded_by.employee_id": str(actor.get("employee_id"))}]}, {"_id": 0})
         if fdoc:
             grn["delivery_note_file"] = catalog.public_file(fdoc)
+            if po.get("pr_id") and not await db.proc_requisitions.find_one({"pr_id": po["pr_id"], "attachments.file_id": body.file_id}, {"_id": 1}):
+                att = {**catalog.public_file(fdoc), "kind": "delivery_note", "by": _who(actor), "at": _now(), "source": "grn", "grn_number": grn["number"]}
+                await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$push": {"attachments": att, "history": _hist(actor, "attachment_added", f"Delivery note {dn_no or ''} · {grn['number']}".strip())}, "$set": {"updated_at": _now()}})
     await db.proc_grns.insert_one(grn)
     for gl in grn_lines:
         ln = po_lines[gl["line_id"]]

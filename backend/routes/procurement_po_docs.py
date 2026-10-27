@@ -465,6 +465,12 @@ async def issue_and_email(po_id: str, body: EmailIn, request: Request):
     from routes.procurement import ActionIn, _ctx, _get_po, get_po, issue_po
     actor, settings, caps = await _ctx(request)
     po = await _get_po(po_id, actor, caps)
+    sup_live = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "email": 1}) or {}
+    to = (body.to or "").strip() or str((po.get("supplier") or {}).get("email") or sup_live.get("email") or "").strip()
+    if not to:  # address problems are reported before anything is issued
+        return {"ok": False, "issued_now": False, "status": "not_sent", "error": "This supplier has no e-mail address — add it on the supplier card, or type one in the box", "po": await get_po(po_id, request)}
+    if not EMAIL_RE.match(to):
+        return {"ok": False, "issued_now": False, "status": "not_sent", "error": f"“{to}” is not a valid e-mail address", "po": await get_po(po_id, request)}
     issued_now = False
     if po["status"] == "draft":
         await issue_po(po_id, ActionIn(note="Issued together with the e-mail to the supplier"), request)

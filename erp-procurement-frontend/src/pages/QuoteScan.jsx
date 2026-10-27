@@ -57,6 +57,7 @@ export default function QuoteScan() {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null);
   const [scan, setScan] = useState(null);
+  const [donePo, setDonePo] = useState(null);
   const [lk, setLk] = useState({ branches: [], categories: [], departments: [] });
   const [suppliers, setSuppliers] = useState([]);
   const [form, setForm] = useState(null);
@@ -68,7 +69,11 @@ export default function QuoteScan() {
       .then(([l, s]) => { setLk(l); setSuppliers(s.suppliers || []); }).catch(() => {});
   }, []);
   const loadPending = () => get('/api/procurement/quote-scan?status=pending').then((r) => setPending(r.scans || [])).catch(() => setPending([]));
-  useEffect(() => { if (!scanId) { setScan(null); setForm(null); setResult(null); loadPending(); } }, [scanId]);
+  useEffect(() => { if (!scanId) { setScan(null); setForm(null); setResult(null); setDonePo(null); loadPending(); } }, [scanId]);
+  useEffect(() => {  // pt.435 — a reopened completed scan still offers to e-mail the PO it created
+    if (!scan?.po_id || scan.status === 'pending' || result) { setDonePo(null); return; }
+    get(`/api/procurement/purchase-orders/${scan.po_id}`).then(setDonePo).catch(() => setDonePo(null));
+  }, [scan?.po_id, scan?.status, result]);
   useEffect(() => {
     if (!scanId) return;
     setBusy(true);
@@ -193,6 +198,7 @@ export default function QuoteScan() {
             {scan.pr_id && <button className="btn-ghost" onClick={() => nav(`/requisitions/${scan.pr_id}`)} data-testid="qs-done-open-pr">Open request {scan.pr_number}</button>}
             <button className="btn-ghost" onClick={() => setSp({})} data-testid="qs-done-back"><ScanLine size={14} /> Scan another quotation</button>
           </div>
+          {donePo && !donePo.emailed_to && ['draft', 'issued'].includes(donePo.status) && <EmailPoCard po={donePo} onSent={(r) => setDonePo(r.po || donePo)} />}
         </Card>
       )}
       {scanId && (!scan || scan.status === 'pending') && (busy || !form || !scan ? <Spinner label="Reading the quotation…" /> : (
