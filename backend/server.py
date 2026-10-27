@@ -557,9 +557,10 @@ async def _deferred_boot():
             logger.warning("[proc-web] start-up check failed: %s", _e)
         # pt.367 — record this build's code stamp (feeds the portal "build is behind" banner)
         try:
-            from helpers.build_info import register_build
+            from helpers.build_info import heartbeat_loop, register_build
             _b = await register_build()
             logger.info(f"[build] {_b['env']} running {_b['label']} ({_b['stamp']})")
+            app.state.build_heartbeat = asyncio.create_task(heartbeat_loop())  # pt.440 — dashboard "alive x min ago" (kept referenced)
         except Exception as _e:
             logger.warning(f"[build] registry skipped: {_e}")
         # pt.211 — prime the allowed-email-domains cache for sync validators.

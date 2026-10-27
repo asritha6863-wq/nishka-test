@@ -1972,8 +1972,9 @@ async function dashboardPage() {
   // 7-way Promise.all), and use the lightweight /users/count (the old /users
   // pulled every doc incl. base64 pictures ~21s just to count active users).
   const _dashEid = encodeURIComponent((currentUser && currentUser.employee_id) || '');
+  let deployStatus = null;  // pt.440 — production deployment card (admins; the endpoint answers 403 for everyone else)
   try {
-    const [tm, us, uc, f, b, ed, sa, pr, sm] = await Promise.all([
+    const [tm, us, uc, f, b, ed, sa, pr, sm, ds] = await Promise.all([
       fetch(API + '/sales-dashboard/stock-turn/target-misses?employee_id=' + _dashEid),
       fetch(API + '/sales-dashboard/stock-turn/upload-status?employee_id=' + _dashEid + '&stale_days=3'),
       fetch(API + '/users/count'),
@@ -1983,9 +1984,11 @@ async function dashboardPage() {
       fetch(API + '/security-alerts?threshold=5&hours=24'),
       fetch(API + '/payroll/reminders'),
       fetch(API + '/permission-audits/smtp-circuit-breaker'),
+      fetch(API + '/build/deploy-status'),
     ]);
     if (tm.ok) targetMisses = await tm.json().catch(() => targetMisses);
     if (us.ok) uploadStatus = await us.json().catch(() => uploadStatus);
+    if (ds.ok) deployStatus = await ds.json().catch(() => null);
     const ucnt = uc.ok ? await uc.json().catch(() => ({})) : {};
     const forms = f.ok ? await f.json().catch(()=>[]) : [];
     const branches = b.ok ? await b.json().catch(()=>[]) : [];
@@ -2168,6 +2171,7 @@ async function dashboardPage() {
       ${_tm.length > 0 ? '<div class="stat-box" style="border:2px solid #EF4444;background:#FEF2F2"><div class="num" style="color:#B91C1C">'+_tm.length+'</div><div class="label">Below Target</div></div>' : ''}
       ${_never.length > 0 ? '<div class="stat-box" style="border:2px solid #F59E0B;background:#FFFBEB"><div class="num" style="color:#B45309">'+_never.length+'</div><div class="label">Never Uploaded Stock</div></div>' : ''}
     </div>
+    ${_deployCardHtml(deployStatus)}
     ${smtpHtml}
     ${hoNudgeHtml}
     ${targetMissHtml}
@@ -2183,6 +2187,74 @@ async function dashboardPage() {
       </div>
     </div>
     <div class="card"><h3>Recent Activity</h3><p style="color:#999">Activity log will appear here once data is uploaded.</p></div>`;
+}
+
+// pt.440 — Deploy Status card: what production runs, when the backend was deployed, is it the latest saved code?
+function _ago(iso) {
+  if (!iso) return '';
+  const ms = Date.now() - new Date(iso).getTime();
+  if (isNaN(ms)) return '';
+  const m = Math.round(ms / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return m + ' min ago';
+  const h = Math.floor(m / 60);
+  if (h < 48) return h + ' h ago';
+  return Math.floor(h / 24) + ' days ago';
+}
+const _DEPLOY_VERDICTS = {
+  current: ['UP TO DATE', '#065F46', '#ECFDF5', '#A7F3D0', 'fa-circle-check'],
+  behind: ['BEHIND SAVED CODE', '#92400E', '#FFFBEB', '#FDE68A', 'fa-triangle-exclamation'],
+  'screens-missing': ['PROCUREMENT SCREENS MISSING', '#991B1B', '#FEF2F2', '#FECACA', 'fa-circle-xmark'],
+  'screens-stale': ['PROCUREMENT SCREENS STALE', '#92400E', '#FFFBEB', '#FDE68A', 'fa-triangle-exclamation'],
+  unknown: ['NOT REPORTED YET', '#374151', '#F9FAFB', '#E5E7EB', 'fa-circle-question'],
+};
+function _deployCardHtml(d) {
+  if (!d) return '';
+  const p = d.production || null, l = d.latest || null, proc = (p && p.proc) || {};
+  const [label, fg, bg, border, icon] = _DEPLOY_VERDICTS[d.verdict] || _DEPLOY_VERDICTS.unknown;
+  const row = (k, v, tid) => '<div style="color:#6B7280;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;padding:5px 0">' + k + '</div><div data-testid="' + tid + '" style="font-size:13px;color:#1F2937;padding:5px 0">' + v + '</div>';
+  const mono = (s) => '<code style="font-family:ui-monospace,Menlo,monospace;font-size:12px;background:#fff;border:1px solid ' + border + ';border-radius:4px;padding:1px 6px">' + s + '</code>';
+  let body = '';
+  if (p) {
+    const deployedAt = p.deployed_at || p.started_at;
+    body += row('Backend deployed', (deployedAt ? '<b>' + _fmtStamp(deployedAt) + '</b> <span style="color:#6B7280">(' + _ago(deployedAt) + ')</span>' : '—')
+      + (p.started_at && p.started_at !== deployedAt ? ' <span style="color:#6B7280">· last restart ' + _fmtStamp(p.started_at) + '</span>' : '')
+      + (p.last_seen ? ' <span style="color:#6B7280">· alive ' + _ago(p.last_seen) + '</span>' : ''), 'deploy-prod-deployed-at');
+    body += row('Running code', mono('api ' + (p.commit || '?')) + ' <span style="color:#6B7280">· ' + (p.label || '?') + (p.service ? ' · ' + p.service : '') + '</span>', 'deploy-prod-commit');
+    body += row('Procurement screens', proc.has_dist === false ? '<b style="color:#991B1B">missing on production</b>'
+      : proc.built_at ? 'built <b>' + _fmtStamp(proc.built_at) + '</b>' + (proc.stale ? ' <b style="color:#92400E">· stale</b>' : ' <span style="color:#065F46">· fresh</span>') : '<span style="color:#6B7280">not reported by this build yet (older backend)</span>', 'deploy-prod-screens');
+  } else {
+    body += row('Production', 'has not registered itself yet', 'deploy-prod-commit');
+  }
+  if (l) {
+    body += row('Latest saved code', mono(l.commit || '?') + (l.commit_time ? ' <span style="color:#6B7280">· saved ' + _fmtStamp(l.commit_time) + ' (' + _ago(l.commit_time) + ')</span>' : '')
+      + (d.verdict === 'behind' && d.behind_by ? ' <b style="color:' + fg + '">· production is ' + d.behind_by + ' commit' + (d.behind_by === 1 ? '' : 's') + ' behind</b>' : ''), 'deploy-latest-commit');
+  }
+  return '<div class="card" id="dash-deploy-card" data-testid="dash-deploy-card" data-verdict="' + d.verdict + '" style="border-left:4px solid ' + fg + ';margin-top:16px;background:' + bg + '">'
+    + '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px">'
+    + '<div style="flex:1;min-width:320px">'
+    + '<h3 style="margin:0 0 10px;color:' + fg + ';display:flex;align-items:center;gap:8px;flex-wrap:wrap"><i class="fas fa-rocket"></i> Production deployment · '
+    + '<span data-testid="deploy-verdict" style="font-family:monospace;font-size:12px;padding:2px 10px;border-radius:12px;background:' + fg + ';color:#fff">' + label + '</span>'
+    + (d.here === 'preview' ? '<span style="font-size:11px;font-weight:500;color:#6B7280">viewed from the preview — figures are what the live server last reported</span>' : '') + '</h3>'
+    + '<div style="display:grid;grid-template-columns:max-content 1fr;column-gap:18px;align-items:baseline">' + body + '</div>'
+    + '<p data-testid="deploy-hint" style="margin:10px 0 0;font-size:12.5px;color:' + fg + '">' + (d.hint || '') + '</p>'
+    + '</div>'
+    + '<div style="display:flex;flex-direction:column;gap:6px;min-width:150px">'
+    + '<button data-testid="deploy-refresh-btn" onclick="_deployRefresh(this)" style="padding:8px 16px;background:' + fg + ';color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:12px"><i class="fas fa-rotate" style="margin-right:6px"></i>Refresh</button>'
+    + (d.here === 'production' ? '<a data-testid="deploy-open-procurement" href="/api/procurement-portal/" target="_blank" rel="noopener" style="text-align:center;padding:6px 14px;color:' + fg + ';border:1px solid ' + fg + ';border-radius:6px;font-size:12px;font-weight:600;text-decoration:none">Open Procurement</a>' : '')
+    + '</div></div></div>';
+}
+async function _deployRefresh(btn) {
+  if (btn) { btn.disabled = true; btn.style.opacity = '.6'; }
+  try {
+    const r = await fetch(API + '/build/deploy-status');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    const card = document.getElementById('dash-deploy-card');
+    if (card) card.outerHTML = _deployCardHtml(d);
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.style.opacity = '1'; btn.textContent = 'Refresh failed — try again'; }
+  }
 }
 
 // v213.72 — SMTP circuit-breaker one-click reset. After SuperAdmin fixes
