@@ -18,6 +18,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from database import db
 from helpers.email_settings import normalize_phone_intl
+from routes import procurement_quotescan as quotescan
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["WhatsApp inbound"])
@@ -140,6 +141,23 @@ async def _reply(phone: str, text: str) -> dict:
         return {"success": False, "error": str(e)}
 
 
+async def _quote_scan_inbound(emp: dict, phone: str, media: str, pr_numbers: list) -> dict:
+    """pt.434 — download the quotation the procurement member sent, read it, reply with the review link."""
+    from routes import procurement_catalog as catalog
+    from routes.whatsapp_engati import get_engati_config
+    got = await _download(media, (await get_engati_config()) or {})
+    if not got:
+        await _reply(phone, "I couldn't download the quotation. Please try again or upload it in the app (Procurement → Scan quotation).")
+        return {"outcome": "download_failed", "employee_id": emp["employee_id"], "kind": "quote"}
+    data, ctype, ext = got
+    if ext not in {"pdf", "jpg", "jpeg", "png", "webp", "heic"} or len(data) > catalog.MAX_FILE_MB * 1024 * 1024:
+        await _reply(phone, f"That file type / size isn't accepted (PDF or photo up to {catalog.MAX_FILE_MB} MB). Please resend the quotation.")
+        return {"outcome": "rejected_file", "employee_id": emp["employee_id"], "kind": "quote"}
+    res = await quotescan.from_whatsapp(emp, data, ctype, ext)
+    await _reply(phone, res["reply"])
+    return {"outcome": "quote_scanned" if res["scan"] else "quote_unreadable", "employee_id": emp["employee_id"], "scan_id": (res["scan"] or {}).get("scan_id"), "kind": "quote"}
+
+
 async def handle_inbound(parsed: dict, raw_ref: Optional[str] = None) -> dict:
     """Attach the media to the right request as the PO copy; always tells the sender what happened."""
     from routes import procurement_catalog as catalog
@@ -159,6 +177,11 @@ async def handle_inbound(parsed: dict, raw_ref: Optional[str] = None) -> dict:
             return {"outcome": "no_media", "employee_id": emp["employee_id"]}
         return {"outcome": "ignored_text", "employee_id": emp["employee_id"]}
     cands = await _candidates(emp["employee_id"], pr_numbers)
+    # pt.434 — a procurement member sending a supplier quotation (caption says "quote…" / "proforma", or no PO copy is awaited) → scan → review link
+    text_l = (parsed.get("text") or "").lower()
+    wants_quote = any(w in text_l for w in ("quot", "proforma", "new po", "create po", "make po"))
+    if wants_quote or (not cands and not pr_numbers and await quotescan.is_procurement_member(emp["employee_id"])):
+        return await _quote_scan_inbound(emp, phone, media, pr_numbers)
     if not cands:
         await _reply(phone, f"Thanks {emp['name'].split(' ')[0]} — I couldn't find a purchase order recorded by you that is still missing its copy" + (f" for {', '.join(pr_numbers)}" if pr_numbers else "") + ". If it is someone else's request, send the photo with its PR number as the caption.")
         return {"outcome": "no_candidate", "employee_id": emp["employee_id"]}

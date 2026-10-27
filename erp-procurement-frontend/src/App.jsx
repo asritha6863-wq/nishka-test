@@ -14,6 +14,7 @@ import Suppliers from './pages/Suppliers';
 import SupplierDetail from './pages/SupplierDetail';
 import PurchaseOrders from './pages/PurchaseOrders';
 import PurchaseOrderDetail from './pages/PurchaseOrderDetail';
+import QuoteScan from './pages/QuoteScan';
 import Grns from './pages/Grns';
 import Invoices from './pages/Invoices';
 import InvoiceDetail from './pages/InvoiceDetail';
@@ -32,13 +33,14 @@ import TravelSettings from './travel/TravelSettings';
 import TravelCalendar from './travel/TravelCalendar';
 import TravelReports from './travel/TravelReports';
 import InboundGuide from './travel/InboundGuide';
-import { Plane, CalendarDays, BarChart3 } from 'lucide-react';
+import { Plane, CalendarDays, BarChart3, ScanLine } from 'lucide-react';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/approvals', label: 'Approvals', icon: Inbox, badge: true },
   { to: '/requisitions', label: 'Requisitions', icon: ClipboardList },
   { to: '/purchase-orders', label: 'Purchase Orders', icon: FileText },
+  { to: '/quote-scan', label: 'Scan quotation → PO', icon: ScanLine, caps: ['procurement'] },
   { to: '/grns', label: 'Goods Receipts', icon: PackageCheck },
   { to: '/invoices', label: 'Supplier Invoices', icon: Receipt },
   { to: '/suppliers', label: 'Suppliers', icon: Building2 },
@@ -142,6 +144,7 @@ function Shell() {
           <Route path="/requisitions/:id" element={<RequisitionDetail />} />
           <Route path="/purchase-orders" element={<PurchaseOrders />} />
           <Route path="/purchase-orders/:id" element={<PurchaseOrderDetail />} />
+          <Route path="/quote-scan" element={<QuoteScan />} />
           <Route path="/grns" element={<Grns />} />
           <Route path="/invoices" element={<Invoices />} />
           <Route path="/invoices/:id" element={<InvoiceDetail />} />

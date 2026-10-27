@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { Search, ScanLine } from 'lucide-react';
 import { get } from '../api';
+import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Tabs, Input, useAsync, Empty } from '../ui';
 import { money, fmtDate } from '../format';
 import { SignaturesBoard } from '../components/SignaturesBoard';
@@ -16,6 +17,7 @@ const TABS = [
 
 export default function PurchaseOrders() {
   const nav = useNavigate();
+  const { caps } = useAuth();
   const [sp, setSp] = useSearchParams();
   const tab = sp.get('tab') || (sp.get('status') ? 'all' : 'open');
   const preset = sp.get('status')?.split(',');
@@ -32,7 +34,8 @@ export default function PurchaseOrders() {
   const today = new Date().toISOString().slice(0, 10);
   return (
     <>
-      <PageHeader eyebrow="Ordering" title="Purchase orders" sub="Issued to suppliers from approved requisitions. Receive goods and record invoices from each PO." />
+      <PageHeader eyebrow="Ordering" title="Purchase orders" sub="Issued to suppliers from approved requisitions. Receive goods and record invoices from each PO."
+        actions={caps.procurement ? <button className="btn-primary" onClick={() => nav('/quote-scan')} data-testid="po-scan-quote-btn"><ScanLine size={15} /> Scan quotation → PO</button> : null} />
       <div className="flex flex-wrap items-center gap-3">
         <Tabs tabs={TABS} value={tab} onChange={(v) => setSp({ tab: v })} testId="po-tabs" />
         <div className="relative mb-4 ml-auto w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9" placeholder="Search PO, supplier, PR…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="po-search" /></div>

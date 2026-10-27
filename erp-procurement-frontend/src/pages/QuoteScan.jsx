@@ -1,0 +1,233 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ScanLine, Plus, Trash2, FileText, CheckCircle2, Send, ArrowLeft, Clock3, Smartphone, Globe, MessageCircle } from 'lucide-react';
+import { get, post, upload, openFile } from '../api';
+import { useAuth } from '../auth';
+import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice, Empty } from '../ui';
+import { money, fmtDate } from '../format';
+import { SupplierPicker } from '../components/SupplierPicker';
+
+/* pt.434 — Scan a supplier quotation (PDF / photo) → review what was read → request + quotation + PO in one go.
+   Admins: PO created at once. Everyone else: the request goes through the normal approval chain, PO auto-raised on approval. */
+const VIA_ICON = { web: Globe, app: Smartphone, whatsapp: MessageCircle };
+const blankLine = () => ({ line_id: Math.random().toString(36).slice(2, 10), description: '', brand: '', model: '', qty: 1, unit: 'pcs', unit_price: 0, item_id: '' });
+
+export default function QuoteScan() {
+  const nav = useNavigate();
+  const toast = useToast();
+  const { caps } = useAuth();
+  const [sp, setSp] = useSearchParams();
+  const scanId = sp.get('scan_id');
+  const fileRef = useRef(null);
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(null);
+  const [scan, setScan] = useState(null);
+  const [lk, setLk] = useState({ branches: [], categories: [], departments: [] });
+  const [suppliers, setSuppliers] = useState([]);
+  const [form, setForm] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState(null);
+
+  useEffect(() => {
+    Promise.all([get('/api/procurement/lookups'), get('/api/procurement/suppliers').catch(() => ({ suppliers: [] }))])
+      .then(([l, s]) => { setLk(l); setSuppliers(s.suppliers || []); }).catch(() => {});
+  }, []);
+  const loadPending = () => get('/api/procurement/quote-scan?status=pending').then((r) => setPending(r.scans || [])).catch(() => setPending([]));
+  useEffect(() => { if (!scanId) { setScan(null); setResult(null); loadPending(); } }, [scanId]);
+  useEffect(() => {
+    if (!scanId) return;
+    setBusy(true);
+    get(`/api/procurement/quote-scan/${scanId}`).then((s) => { setScan(s); setForm(toForm(s)); }).catch((e) => { toast(e.message, 'error'); setSp({}); }).finally(() => setBusy(false));
+  }, [scanId]);
+
+  const toForm = (s) => ({
+    branch: s.default_branch || lk.branches?.[0] || 'HO', category_id: s.category_suggest || '', department: '', needed_by: '', justification: '',
+    supplier_id: s.supplier_match?.supplier_id || '', supplier_name: s.supplier_match?.name || s.supplier?.name || '',
+    sup: { contact_person: s.supplier?.contact_person || '', phone: s.supplier?.phone || '', email: s.supplier?.email || '', address: s.supplier?.address || '', trn: s.supplier?.trn || '' },
+    quote_ref: s.ref_no || '', quote_date: s.doc_date || '', valid_until: s.valid_until || '', payment_terms: s.payment_terms || '', delivery_days: s.delivery_days ?? '',
+    expected_delivery: '', notes: s.notes || '',
+    lines: (s.lines || []).map((l) => ({ ...l, item_id: l.item_match?.item_id || '' })),
+  });
+
+  const pick = async (files) => {
+    const file = files?.[0];
+    if (fileRef.current) fileRef.current.value = '';
+    if (!file) return;
+    setBusy(true);
+    try {
+      const s = await upload('/api/procurement/quote-scan/upload?via=web', file);
+      toast(`Read ${s.lines?.length || 0} line(s) from ${s.supplier?.name || 'the document'} — please check every value.`, 'success');
+      setSp({ scan_id: s.scan_id });
+    } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
+  };
+
+  const setL = (i, patch) => setForm((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
+  const subtotal = useMemo(() => (form?.lines || []).reduce((a, l) => a + Number(l.qty || 0) * Number(l.unit_price || 0), 0), [form]);
+  const vatPct = Number(lk.vat_pct ?? 5);
+  const readTotal = scan?.total;
+  const mismatch = readTotal != null && Math.abs(readTotal - subtotal * (1 + vatPct / 100)) > 1 && Math.abs(readTotal - subtotal) > 1;
+
+  const create = async () => {
+    if (!form.lines.length) return toast('Keep at least one line', 'error');
+    if (form.lines.some((l) => !l.description.trim())) return toast('Every line needs a description', 'error');
+    if (!form.supplier_id && !form.supplier_name.trim()) return toast('Who is the quotation from?', 'error');
+    setSaving(true);
+    try {
+      const body = {
+        branch: form.branch, category_id: form.category_id || null, department: form.department, needed_by: form.needed_by || null, justification: form.justification,
+        supplier: { supplier_id: form.supplier_id || null, name: form.supplier_name, ...form.sup, payment_terms: form.payment_terms },
+        quote_ref: form.quote_ref, quote_date: form.quote_date || null, valid_until: form.valid_until || null, payment_terms: form.payment_terms,
+        delivery_days: form.delivery_days === '' ? null : Number(form.delivery_days), expected_delivery: form.expected_delivery || null, notes: form.notes,
+        lines: form.lines.map((l) => ({ description: l.description.trim(), brand: l.brand || '', model: l.model || '', qty: Number(l.qty), unit: l.unit || 'pcs', unit_price: Number(l.unit_price || 0), item_id: l.item_id || null })),
+      };
+      const r = await post(`/api/procurement/quote-scan/${scanId}/create`, body);
+      setResult(r);
+      toast(r.mode === 'po_created' ? `${r.po.number} created` : `${r.pr.number} sent for approval`, 'success');
+    } catch (e) { toast(e.message, 'error'); } finally { setSaving(false); }
+  };
+
+  const discard = async () => {
+    if (!window.confirm('Discard this scan? Nothing has been created yet.')) return;
+    try { await post(`/api/procurement/quote-scan/${scanId}/discard`); toast('Scan discarded', 'info'); setSp({}); } catch (e) { toast(e.message, 'error'); }
+  };
+
+  if (!caps.procurement) return <Notice tone="warn" testId="qs-forbidden">Quotation scanning is for the procurement team.</Notice>;
+
+  if (result) {
+    const po = result.po, pr = result.pr;
+    return (
+      <>
+        <PageHeader eyebrow="Ordering" title={po ? `${po.number} created` : `${pr.number} sent for approval`} />
+        <Card testId="qs-result">
+          <div className="flex items-start gap-3">
+            <CheckCircle2 size={28} className="text-moss shrink-0" />
+            <div className="text-[13.5px]">
+              {po ? <p>The purchase order to <b>{po.supplier?.name}</b> for <b>{money(po.total)}</b> is ready — open it to check the print details and issue it to the supplier.</p>
+                : <p>Request <b>{pr.number}</b> ({money(pr.est_total)} to <b>{pr.selected_supplier_name}</b>) is now with <b>{result.next_stage}</b>. The purchase order is raised automatically the moment the chain approves — you'll get a message.</p>}
+              <div className="flex flex-wrap gap-2 mt-4">
+                {po && <button className="btn-primary" onClick={() => nav(`/purchase-orders/${po.po_id}`)} data-testid="qs-open-po">Open {po.number}</button>}
+                <button className="btn-ghost" onClick={() => nav(`/requisitions/${pr.pr_id}`)} data-testid="qs-open-pr">Open request {pr.number}</button>
+                <button className="btn-ghost" onClick={() => { setResult(null); setSp({}); }} data-testid="qs-scan-another"><ScanLine size={14} /> Scan another quotation</button>
+              </div>
+            </div>
+          </div>
+        </Card>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader eyebrow="Ordering" title="Scan quotation → PO" sub={caps.admin ? 'Upload the supplier quotation; check what was read; the purchase order is created at once.' : 'Upload the supplier quotation; check what was read; it goes for approval and the PO is raised automatically when approved.'}
+        actions={scanId ? <button className="btn-ghost" onClick={() => setSp({})} data-testid="qs-back"><ArrowLeft size={14} /> All scans</button> : null} />
+      <input ref={fileRef} type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic" onChange={(e) => pick(e.target.files)} data-testid="qs-file-input" />
+      {!scanId && (
+        <>
+          <Card className="rise" testId="qs-dropzone">
+            <div className="flex flex-col items-center justify-center py-10 text-center border-2 border-dashed border-ink/15 rounded-2xl"
+              onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); pick(e.dataTransfer.files); }}>
+              <div className="w-14 h-14 rounded-2xl bg-brand-soft flex items-center justify-center text-brand-deep mb-3"><ScanLine size={26} /></div>
+              <div className="font-extrabold text-[15px]">Drop the supplier's quotation here</div>
+              <div className="text-[12.5px] text-ink/55 mt-1 max-w-md">PDF or a sharp photo (jpg, png). Supplier, items, quantities, prices and terms are read for you — you check and edit before anything is created. You can also WhatsApp the PDF to the Nishka number with the word <b>quote</b>.</div>
+              <button className="btn-primary mt-4" disabled={busy} onClick={() => fileRef.current?.click()} data-testid="qs-pick-btn">{busy ? 'Reading the quotation…' : 'Choose file'}</button>
+            </div>
+          </Card>
+          <Card title="Scans waiting to become a PO" className="mt-4" testId="qs-pending">
+            {pending == null ? <Spinner /> : pending.length === 0 ? <Empty title="No scans waiting" hint="Quotations you scan here, in the app or on WhatsApp appear here until you create the PO." /> : (
+              <div className="divide-y divide-ink/5">
+                {pending.map((s) => { const I = VIA_ICON[s.via] || Globe; return (
+                  <button key={s.scan_id} className="w-full text-left flex items-center gap-3 py-2.5 hover:bg-paper-2/60 rounded-lg px-2" onClick={() => setSp({ scan_id: s.scan_id })} data-testid={`qs-pending-${s.scan_id}`}>
+                    <I size={15} className="text-ink/40 shrink-0" />
+                    <div className="flex-1 min-w-0"><div className="font-bold truncate">{s.supplier?.name || 'Supplier not read'} <span className="text-ink/40 font-normal">· {s.ref_no || 'no ref'}</span></div>
+                      <div className="text-[11.5px] text-ink/50">{s.lines?.length || 0} line(s) · {s.file?.name} · {fmtDate(s.created_at)}{s.created_by?.name ? ` · ${s.created_by.name}` : ''}</div></div>
+                    <b className="num">{s.total != null ? money(s.total) : '—'}</b>
+                  </button>); })}
+              </div>
+            )}
+          </Card>
+        </>
+      )}
+      {scanId && (busy || !form ? <Spinner label="Reading the quotation…" /> : (
+        <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+          <div className="space-y-4">
+            {scan.doc_type && scan.doc_type !== 'quotation' && scan.doc_type !== 'proforma' && <Notice tone="warn" testId="qs-doctype">This looks like a <b>{scan.doc_type.replace('_', ' ')}</b>, not a quotation — check the lines carefully before creating a PO.</Notice>}
+            <Card title="Supplier" testId="qs-supplier-card">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Supplier" className="sm:col-span-2" hint={form.supplier_id ? 'Registered supplier' : 'New supplier — will be added to the supplier master'}>
+                  <SupplierPicker value={form.supplier_name} suppliers={suppliers} testId="qs-supplier" onChange={(v) => setForm((f) => ({ ...f, supplier_name: v, supplier_id: '' }))}
+                    onPick={(x) => x?.supplier && setForm((f) => ({ ...f, supplier_id: x.supplier.supplier_id, supplier_name: x.supplier.name, sup: { contact_person: x.supplier.contact_person || '', phone: x.supplier.phone || '', email: x.supplier.email || '', address: x.supplier.address || '', trn: x.supplier.trn || '' } }))} />
+                </Field>
+                <Field label="TRN"><Input value={form.sup.trn} onChange={(e) => setForm((f) => ({ ...f, sup: { ...f.sup, trn: e.target.value } }))} data-testid="qs-trn" /></Field>
+                <Field label="Phone"><Input value={form.sup.phone} onChange={(e) => setForm((f) => ({ ...f, sup: { ...f.sup, phone: e.target.value } }))} data-testid="qs-phone" /></Field>
+                <Field label="E-mail"><Input value={form.sup.email} onChange={(e) => setForm((f) => ({ ...f, sup: { ...f.sup, email: e.target.value } }))} data-testid="qs-email" /></Field>
+                <Field label="Contact person"><Input value={form.sup.contact_person} onChange={(e) => setForm((f) => ({ ...f, sup: { ...f.sup, contact_person: e.target.value } }))} data-testid="qs-contact" /></Field>
+                <Field label="Address" className="sm:col-span-2"><Input value={form.sup.address} onChange={(e) => setForm((f) => ({ ...f, sup: { ...f.sup, address: e.target.value } }))} data-testid="qs-address" /></Field>
+              </div>
+            </Card>
+            <Card title="Items quoted" right={<button className="btn-ghost btn-sm" onClick={() => setForm((f) => ({ ...f, lines: [...f.lines, blankLine()] }))} data-testid="qs-add-line"><Plus size={14} /> Add line</button>} testId="qs-lines-card">
+              <div className="overflow-x-auto">
+                <table className="w-full text-[13px]" data-testid="qs-lines">
+                  <thead><tr><th className="th">Description</th><th className="th">Brand</th><th className="th">Model</th><th className="th text-right">Qty</th><th className="th">Unit</th><th className="th text-right">Unit price</th><th className="th text-right">Total</th><th className="th" /></tr></thead>
+                  <tbody>
+                    {form.lines.map((l, i) => (
+                      <tr key={l.line_id} data-testid={`qs-line-${i}`}>
+                        <td className="td min-w-[220px]"><Input value={l.description} onChange={(e) => setL(i, { description: e.target.value })} data-testid={`qs-line-desc-${i}`} />{l.item_match && <div className="text-[10.5px] text-moss mt-0.5">catalogue: {l.item_match.name}</div>}</td>
+                        <td className="td w-28"><Input value={l.brand} onChange={(e) => setL(i, { brand: e.target.value })} data-testid={`qs-line-brand-${i}`} /></td>
+                        <td className="td w-28"><Input value={l.model} onChange={(e) => setL(i, { model: e.target.value })} data-testid={`qs-line-model-${i}`} /></td>
+                        <td className="td w-28"><Input type="number" min="0.001" step="any" className="text-right !px-2" value={l.qty} onChange={(e) => setL(i, { qty: e.target.value })} data-testid={`qs-line-qty-${i}`} /></td>
+                        <td className="td w-24"><Input className="!px-2" value={l.unit} onChange={(e) => setL(i, { unit: e.target.value })} data-testid={`qs-line-unit-${i}`} /></td>
+                        <td className="td w-32"><Input type="number" min="0" step="any" className="text-right !px-2" value={l.unit_price} onChange={(e) => setL(i, { unit_price: e.target.value })} data-testid={`qs-line-price-${i}`} /></td>
+                        <td className="td text-right num font-bold" data-testid={`qs-line-total-${i}`}>{money(Number(l.qty || 0) * Number(l.unit_price || 0))}</td>
+                        <td className="td"><button className="text-ink/40 hover:text-rust" onClick={() => setForm((f) => ({ ...f, lines: f.lines.filter((_, j) => j !== i) }))} data-testid={`qs-line-del-${i}`} aria-label="Remove line"><Trash2 size={14} /></button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex flex-wrap justify-end gap-6 mt-3 text-[13px]">
+                <div>Subtotal <b className="num" data-testid="qs-subtotal">{money(subtotal)}</b></div>
+                <div>VAT {vatPct}% <b className="num">{money(subtotal * vatPct / 100)}</b></div>
+                <div>Total <b className="num text-[15px]" data-testid="qs-total">{money(subtotal * (1 + vatPct / 100))}</b></div>
+              </div>
+              {mismatch && <Notice tone="warn" testId="qs-total-mismatch">The document says <b>{money(readTotal)}</b> but the lines add up to <b>{money(subtotal * (1 + vatPct / 100))}</b> — a line may have been misread. Please compare with the PDF.</Notice>}
+            </Card>
+          </div>
+          <div className="space-y-4">
+            <Card title="Document" testId="qs-doc-card">
+              <button className="flex items-center gap-2 text-[13px] text-brand-deep hover:underline" onClick={() => openFile(scan.file_id)} data-testid="qs-open-file"><FileText size={15} /> {scan.file?.name}</button>
+              <div className="text-[11.5px] text-ink/50 mt-1">{scan.pages_scanned} page(s) read{scan.confidence != null ? ` · confidence ${Math.round(scan.confidence * 100)}%` : ''} · via {scan.via}</div>
+              <div className="grid gap-3 mt-3">
+                <Field label="Quotation ref"><Input value={form.quote_ref} onChange={(e) => setForm((f) => ({ ...f, quote_ref: e.target.value }))} data-testid="qs-ref" /></Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Quote date"><Input type="date" value={form.quote_date} onChange={(e) => setForm((f) => ({ ...f, quote_date: e.target.value }))} data-testid="qs-date" /></Field>
+                  <Field label="Valid until"><Input type="date" value={form.valid_until} onChange={(e) => setForm((f) => ({ ...f, valid_until: e.target.value }))} data-testid="qs-valid" /></Field>
+                </div>
+                <Field label="Payment terms"><Input value={form.payment_terms} onChange={(e) => setForm((f) => ({ ...f, payment_terms: e.target.value }))} data-testid="qs-terms" /></Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Delivery (days)"><Input type="number" min="0" value={form.delivery_days} onChange={(e) => setForm((f) => ({ ...f, delivery_days: e.target.value }))} data-testid="qs-delivery-days" /></Field>
+                  <Field label="Expected delivery"><Input type="date" value={form.expected_delivery} onChange={(e) => setForm((f) => ({ ...f, expected_delivery: e.target.value }))} data-testid="qs-expected" /></Field>
+                </div>
+                <Field label="Notes"><Textarea value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} data-testid="qs-notes" /></Field>
+              </div>
+            </Card>
+            <Card title="Request" testId="qs-request-card">
+              <div className="grid gap-3">
+                <Field label="Deliver to (store)"><Select value={form.branch} onChange={(e) => setForm((f) => ({ ...f, branch: e.target.value }))} data-testid="qs-branch">{(lk.branches || []).map((b) => <option key={b} value={b}>{b}</option>)}{!lk.branches?.includes(form.branch) && <option value={form.branch}>{form.branch}</option>}</Select></Field>
+                <Field label="Category" hint={scan.category_suggest ? 'Suggested from the items' : ''}><Select value={form.category_id} onChange={(e) => setForm((f) => ({ ...f, category_id: e.target.value }))} data-testid="qs-category"><option value="">Auto-detect</option>{(lk.categories || []).map((c) => <option key={c.category_id} value={c.category_id}>{c.name}</option>)}</Select></Field>
+                <Field label="Needed by"><Input type="date" value={form.needed_by} onChange={(e) => setForm((f) => ({ ...f, needed_by: e.target.value }))} data-testid="qs-needed-by" /></Field>
+                <Field label="Why / justification"><Textarea value={form.justification} placeholder="Optional — defaults to 'Supplier quotation … (scanned)'" onChange={(e) => setForm((f) => ({ ...f, justification: e.target.value }))} data-testid="qs-justification" /></Field>
+              </div>
+            </Card>
+            <Card testId="qs-actions">
+              <Notice tone={caps.admin ? 'success' : 'info'} testId="qs-mode-note">{caps.admin ? <><b>Admin</b> — the purchase order is created immediately, no approval needed.</> : <><Clock3 size={13} className="inline -mt-0.5" /> Goes through the normal approval chain; the PO is raised automatically once approved.</>}</Notice>
+              <div className="flex flex-col gap-2 mt-3">
+                <button className="btn-primary w-full" disabled={saving} onClick={create} data-testid="qs-create">{saving ? 'Creating…' : caps.admin ? <><CheckCircle2 size={15} /> Create purchase order</> : <><Send size={15} /> Create & send for approval</>}</button>
+                <button className="btn-ghost w-full" disabled={saving} onClick={discard} data-testid="qs-discard">Discard scan</button>
+              </div>
+            </Card>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}

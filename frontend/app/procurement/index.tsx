@@ -28,7 +28,7 @@ export default function ProcurementHome() {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>((['overview', 'requests', 'approvals'].includes(String(tabParam)) ? tabParam : 'overview') as Tab);
   useEffect(() => { if (tabParam && ['overview', 'requests', 'approvals'].includes(String(tabParam))) setTab(tabParam as Tab); }, [tabParam]);
-  const [summary, setSummary] = useState<{ can_raise?: boolean; inbox_count?: number } | null>(null);
+  const [summary, setSummary] = useState<{ can_raise?: boolean; can_scan_quote?: boolean; inbox_count?: number } | null>(null);
   const loadSummary = useCallback(async () => { try { setSummary((await api.get('/procurement/my-summary', { timeout: 20000 })).data); } catch { setSummary(null); } }, []);
   useFocusEffect(useCallback(() => { loadSummary(); }, [loadSummary]));
 
@@ -40,6 +40,11 @@ export default function ProcurementHome() {
           <Text style={styles.headerTitle}>Procurement</Text>
           <Text style={styles.headerSub}>Requests → approvals → purchase orders · budgets checked live</Text>
         </View>
+        {summary?.can_scan_quote && (
+          <TouchableOpacity style={[styles.newBtn, { backgroundColor: '#1F2937' }]} onPress={() => router.push('/procurement/quote-scan')} testID="procurement-scan-quote">
+            <Ionicons name="scan-outline" size={15} color="#fff" /><Text style={styles.newTxt}>Scan quote</Text>
+          </TouchableOpacity>
+        )}
         {summary?.can_raise && (
           <TouchableOpacity style={styles.newBtn} onPress={() => router.push('/procurement/new-requisition')} testID="procurement-new">
             <Ionicons name="add" size={15} color="#fff" /><Text style={styles.newTxt}>New</Text>

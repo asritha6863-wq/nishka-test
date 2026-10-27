@@ -1505,7 +1505,11 @@ async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings:
     else:
         await setup.auto_on_approved(fresh, actor, settings)  # pt.316 — IT purchase approved → Helpdesk setup ticket for IT
         alerts.kick(alerts.notify_requester(fresh, "approved_final", actor, settings, note or ""))
-        alerts.kick(alerts.notify_ready_for_po(fresh, actor, settings))
+        if fresh.get("auto_po") and not fresh.get("po_id"):  # pt.434 — scanned quotation: the PO is raised the moment the chain approves
+            from routes.procurement_quotescan import auto_po_on_approval
+            await auto_po_on_approval(fresh, actor, settings)
+        else:
+            alerts.kick(alerts.notify_ready_for_po(fresh, actor, settings))
 
 
 @router.post("/requisitions/{pr_id}/approve")
@@ -1957,10 +1961,17 @@ async def convert_to_po(pr_id: str, body: ConvertIn, request: Request):
         raise HTTPException(status_code=400, detail="Only an approved requisition can become a purchase order")
     if pr.get("po_id"):
         raise HTTPException(status_code=400, detail=f"Purchase order {pr.get('po_number')} already exists")
-    quote = None
     qid = body.quote_id or pr.get("selected_quotation_id")
     if pr.get("quotations_required", False) and not qid:
         raise HTTPException(status_code=400, detail="Select the winning quotation before creating the purchase order")
+    return _clean(await _make_po(pr, body, actor, settings, qid))
+
+
+async def _make_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, qid: Optional[str] = None) -> dict:
+    """Build + save the PO from an approved requisition (shared by Convert-to-PO and the pt.434 scan → auto-PO on final approval)."""
+    pr_id = pr["pr_id"]
+    quote = None
+    qid = qid or body.quote_id or pr.get("selected_quotation_id")
     if qid:
         quote = await db.proc_quotations.find_one({"quote_id": qid, "pr_id": pr_id}, {"_id": 0})
     supplier_id = body.supplier_id or (quote or {}).get("supplier_id") or pr.get("selected_supplier_id")
@@ -2000,7 +2011,7 @@ async def convert_to_po(pr_id: str, body: ConvertIn, request: Request):
     await _audit(actor, "po_created", "purchase_order", po["po_id"], po["number"], f"{sup['name']} · AED {po['total']:,.2f}", pr["branch"])
     await _sync_linked_ticket({**pr, "status": "po_created", "po_id": po["po_id"], "po_number": po["number"]}, "po_created", actor, f"{sup['name']} · AED {po['total']:,.2f}")
     alerts.kick(po_docs.check_and_nudge(po, settings, actor))  # pt.343 — signers without an uploaded signature are nudged right away
-    return _clean(po)
+    return po
 
 
 async def _get_po(po_id: str, actor: dict, caps: dict) -> dict:
@@ -2870,7 +2881,7 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
               "requested_by_id": (p.get("requested_by") or {}).get("employee_id")} for p in inbox_rows[:limit]]
     return {
         "has_data": bool(open_rows or recent or inbox_rows or counts),
-        "can_raise": can_raise, "branches": branches, "all_branches": caps["all_branches"],
+        "can_raise": can_raise, "can_scan_quote": bool(caps["procurement"]), "scan_direct_po": bool(caps["admin"]), "branches": branches, "all_branches": caps["all_branches"],
         "open": [_row(p) for p in open_rows], "recent": [_row(p) for p in recent],
         "counts": {"draft": counts.get("draft", 0), "pending": sum(counts.get(s, 0) for s in PR_STAGES), "approved": counts.get("approved", 0),
                    "po_created": counts.get("po_created", 0) + counts.get("invoice_created", 0) + counts.get("issued", 0), "rejected": counts.get("rejected", 0), "total_open": sum(counts.get(s, 0) for s in PR_OPEN)},

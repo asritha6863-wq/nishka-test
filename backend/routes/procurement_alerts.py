@@ -566,7 +566,8 @@ async def notify_people(pr: dict, kind: str, people: list, actor: Optional[dict]
     heads = {"goods_received_finance": (f"📦 Goods received · {num}", f"{who} confirmed receipt{q}. The supplier invoice can now be matched and cleared."),
              "invoice_for_accounts": (f"🧾 Invoice submitted · {num}", f"{who} submitted the supplier invoice{q}. Please do the three-way check (request · PO · delivery) and clear the bill."),
              "invoice_variance": (f"⚠ Invoice differs from PO · {num}", f"{who} submitted a supplier invoice that does not match the recorded PO{q}. Check the quantities / prices with the supplier before clearing the bill."),
-             "bill_cleared_procurement": (f"✅ Bill cleared · {num}", f"Accounts ({who}) cleared the bill{q}. The request is closed.")}
+             "bill_cleared_procurement": (f"✅ Bill cleared · {num}", f"Accounts ({who}) cleared the bill{q}. The request is closed."),
+             "po_auto_created": (f"🧾 PO created · {num}", f"Your scanned quotation is fully approved — purchase order {note.strip()} is ready to issue to the supplier.")}
     head, lead = heads.get(kind, (f"{num} updated", kind.replace("_", " ") + q))
     tone = "#C1121F" if kind == "invoice_variance" else "#0F766E"
     wa = f"{head} · {pr.get('branch')} · {_money(pr.get('est_total'))} | {lead} | Open: {link}"
