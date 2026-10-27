@@ -100,8 +100,37 @@ function Sidebar({ inboxCount, open, onClose }) {
         </div>
         <NavLink to="/my-signature" onClick={onClose} className={({ isActive }) => `mt-3 flex items-center gap-2 text-[12.5px] ${isActive ? 'text-white' : 'text-white/60 hover:text-white'}`} data-testid="nav-my-signature"><PenLine size={14} /> My signature</NavLink>
         <button onClick={() => logout()} className="mt-2 flex items-center gap-2 text-[12.5px] text-white/60 hover:text-white" data-testid="logout-btn"><LogOut size={14} /> Sign out</button>
+        <BuildLine />
       </div>
     </aside>
+  );
+}
+
+/* pt.437 — which build of these screens is running (so "production is behind the preview" is visible at a glance) */
+const BUILD_AT = typeof __BUILD_AT__ === 'string' ? __BUILD_AT__ : '';
+const fmtBuild = (iso) => { const d = new Date(iso); return isNaN(+d) ? '—' : d.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }); };
+let _buildInfo = null;
+function useBuildInfo() {
+  const [info, setInfo] = useState(_buildInfo);
+  useEffect(() => { if (_buildInfo) return; get('/api/procurement-portal/build-info').then((d) => { _buildInfo = d; setInfo(d); }).catch(() => {}); }, []);
+  return info;
+}
+function BuildLine() {
+  const info = useBuildInfo();
+  return (
+    <div className="mt-3 text-[10.5px] text-white/35 leading-4" data-testid="sidebar-build" title="When these procurement screens were built · the backend's live commit">
+      Build {fmtBuild(BUILD_AT)}{info?.commit ? ` · api ${info.commit}` : ''}{info?.env === 'production' ? ' · live' : info?.env === 'preview' ? ' · preview' : ''}
+    </div>
+  );
+}
+function BuildBanner() {
+  const info = useBuildInfo();
+  if (!info?.stale) return null;
+  return (
+    <div className="mb-4 rounded-xl border border-amber/40 bg-amber/10 px-4 py-2.5 text-[12.5px] text-ink flex items-start gap-2" data-testid="build-stale-banner">
+      <ShieldAlert size={16} className="text-amber shrink-0 mt-0.5" />
+      <div><b>These procurement screens are older than the saved code.</b> The bundle served here was built {fmtBuild(info.built_at)} from an earlier version of the source — run <code>yarn build</code> in <code>erp-procurement-frontend</code>, Save to GitHub and redeploy so every new feature shows up.</div>
+    </div>
   );
 }
 
@@ -135,6 +164,7 @@ function Shell() {
         </div>
       )}
       <main className={EMBED ? 'px-1 py-1 max-w-[1400px]' : 'px-5 sm:px-8 py-7 max-w-[1400px]'}>
+        <BuildBanner />
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/approvals" element={<Approvals />} />

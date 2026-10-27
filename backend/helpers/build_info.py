@@ -1,15 +1,72 @@
 """pt.367 — code stamp behind the portal's "live build is older than the saved code" banner.
-BUMP `CODE_STAMP` (UTC ISO) and `CODE_LABEL` on EVERY code change; identical code ⇒ identical stamp ⇒ no banner."""
+pt.437 — no more manual bumping: the stamp is the procurement portal's build time (`erp-procurement-frontend/dist/build-stamp.json`,
+written by `yarn build` and committed with every feature), and `proc_portal_build()` tells whether that bundle was built from the
+source that ships with this deploy. Same hash algorithm as the Vite plugin in erp-procurement-frontend/vite.config.js — keep them identical."""
+import hashlib
+import json
 import os
 import socket
 from datetime import datetime, timezone
 
 from database import db
 
-CODE_LABEL = "pt.376"
-CODE_STAMP = "2026-10-15T12:00:00+00:00"
+PROC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "erp-procurement-frontend")
+STAMP_FILE = os.path.join(PROC_DIR, "dist", "build-stamp.json")
+STAMP_INPUTS = ("src", "index.html", "package.json", "vite.config.js", "tailwind.config.js", "postcss.config.js")
+FALLBACK_LABEL = "pt.376"
+FALLBACK_STAMP = "2026-10-15T12:00:00+00:00"
 COLL = "build_registry"
 _LATEST = "_latest"
+
+
+def _read_stamp() -> dict:
+    try:
+        with open(STAMP_FILE, "r", encoding="utf-8") as fh:
+            return json.load(fh) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def proc_source_hash() -> dict:
+    """sha1 over the sorted source files (relative path + newline + bytes + newline) — mirrors vite.config.js `sourceHash()`."""
+    files = []
+    for p in STAMP_INPUTS:
+        full = os.path.join(PROC_DIR, p)
+        if os.path.isfile(full):
+            files.append(p)
+        elif os.path.isdir(full):
+            for root, dirs, names in os.walk(full):
+                dirs.sort()
+                for n in sorted(names):
+                    files.append(os.path.relpath(os.path.join(root, n), PROC_DIR).replace(os.sep, "/"))
+    if not files:
+        return {"hash": None, "files": 0}
+    files.sort()
+    h = hashlib.sha1()
+    for f in files:
+        h.update(f.encode("utf-8"))
+        h.update(b"\n")
+        with open(os.path.join(PROC_DIR, f), "rb") as fh:
+            h.update(fh.read())
+        h.update(b"\n")
+    return {"hash": h.hexdigest(), "files": len(files)}
+
+
+def proc_portal_build() -> dict:
+    """Is the served procurement bundle built from the source in this deploy? (stale ⇒ somebody forgot `yarn build` before saving)."""
+    stamp = _read_stamp()
+    src = proc_source_hash()
+    built_from = stamp.get("src_hash")
+    stale = bool(src["hash"] and built_from and src["hash"] != built_from)
+    return {"built_at": stamp.get("built_at"), "src_hash_built": built_from, "src_hash_now": src["hash"], "files": src["files"], "stale": stale,
+            "has_dist": os.path.isfile(os.path.join(PROC_DIR, "dist", "index.html")), **running()}
+
+
+def _code_stamp() -> tuple:
+    s = _read_stamp()
+    if s.get("built_at"):
+        return f"build {str(s['built_at'])[:16].replace('T', ' ')}Z", str(s["built_at"])
+    return FALLBACK_LABEL, FALLBACK_STAMP
 
 
 def env_name() -> str:
@@ -17,7 +74,8 @@ def env_name() -> str:
 
 
 def running() -> dict:
-    return {"label": CODE_LABEL, "stamp": CODE_STAMP, "env": env_name(),
+    label, stamp = _code_stamp()  # read each time — the dist can be rebuilt while the server runs
+    return {"label": label, "stamp": stamp, "env": env_name(),
             "commit": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7],
             "service": os.environ.get("RENDER_SERVICE_NAME") or socket.gethostname()}
 
@@ -36,6 +94,9 @@ async def status() -> dict:
     r = running()
     latest = await db[COLL].find_one({"env": _LATEST}, {"_id": 0}) or {**r, "seen_env": r["env"]}
     behind = (latest.get("stamp") or "") > r["stamp"]
-    return {"running": r, "latest": latest, "behind": behind,
+    proc = proc_portal_build()
+    return {"running": r, "latest": latest, "behind": behind, "procurement_portal": proc,
             "hint": ("This build is older than the latest saved code — Save to GitHub, then redeploy on Render (backend + portal). "
-                     "Rebuild the Expo web app too if the mobile app changed.") if behind else "Live build matches the latest saved code."}
+                     "Rebuild the Expo web app too if the mobile app changed.") if behind
+            else ("The procurement screens were not rebuilt after the last code change — run `yarn build` in erp-procurement-frontend, Save to GitHub, redeploy." if proc["stale"]
+                  else "Live build matches the latest saved code.")}

@@ -291,6 +291,14 @@ async def serve_proc_portal_root():
     return _proc_portal_response()
 
 
+@app.get("/api/procurement-portal/build-info", include_in_schema=False)
+async def proc_portal_build_info():
+    """pt.437 — when the served procurement bundle was built, and whether it matches the source in this deploy (no secrets)."""
+    from helpers.build_info import proc_portal_build
+    from starlette.responses import JSONResponse as _J
+    return _J(proc_portal_build(), headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/procurement-portal/{rel_path:path}", include_in_schema=False)
 async def serve_proc_portal(rel_path: str):
     return _proc_portal_response(rel_path)
