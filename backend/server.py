@@ -410,6 +410,8 @@ _SAFETY_ALLOW_LIST_SUBSTRINGS = [
     # pt.444 — Duty roster deletes are soft (copy kept in duty_roster_trash) and owner / HR / manager scoped
     "/api/duty-roster/rosters/",
     "/api/duty-roster/weekly-off/",
+    # pt.449 — scheme upload history deletes are soft (copy kept in scheme_trash), uploaders only
+    "/api/scheme-enrolments/batches/",
 ]
 
 # Specific destructive POST endpoints (bulk Excel uploads) that we also block
@@ -420,6 +422,7 @@ _SAFETY_BLOCK_POST_SUBSTRINGS = [
     "/api/employee-import/",
     "/api/sales-entries/bulk",
     "/api/backup/restore",
+    "/api/scheme-enrolments/wipe",  # pt.449 — full scheme restart: production only
 ]
 
 @app.middleware("http")

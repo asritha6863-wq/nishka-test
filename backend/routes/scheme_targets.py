@@ -20,6 +20,7 @@ from typing import Dict, List, Optional
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from openpyxl import load_workbook
+from pydantic import BaseModel
 from pymongo import UpdateOne
 
 from database import db
@@ -165,6 +166,12 @@ def _report_to_date(title: str) -> Optional[str]:
 
 
 async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) -> dict:
+    file_hash = hashlib.sha256(contents).hexdigest()  # pt.449 — the very same file is never imported twice
+    dup = await db[BATCHES].find_one({"file_hash": file_hash}, {"_id": 0, "uploaded_at": 1, "uploaded_by": 1, "filename": 1})
+    if dup:
+        ua = dup.get("uploaded_at")
+        when = ua.strftime("%d/%m/%Y %H:%M") if isinstance(ua, datetime) else str(ua or "")
+        raise HTTPException(status_code=409, detail=f"This exact file was already uploaded on {when} by {dup.get('uploaded_by') or '?'} ({dup.get('filename')}). Export a fresh report from the POS and upload that.")
     wb = load_workbook(io.BytesIO(contents), data_only=True, read_only=True)
     ws = wb.worksheets[0]
     rows_iter = ws.iter_rows(values_only=True)
@@ -286,7 +293,7 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
     today = _today_uae()
     cut_grace, cut_3m = (today - timedelta(days=OVERDUE_GRACE_DAYS)).isoformat(), (today - timedelta(days=60)).isoformat()
     live = [p["next_payment_date"] for p in parsed if p["pos_status"].upper() in ("ACTIVE", "OVERDUE") and p["next_payment_date"]]
-    batch = {"batch_id": batch_id, "filename": filename, "uploaded_by": uploaded_by, "uploaded_at": now, "rows": len(parsed), "skipped": skipped,
+    batch = {"batch_id": batch_id, "filename": filename, "uploaded_by": uploaded_by, "uploaded_at": now, "rows": len(parsed), "skipped": skipped, "file_hash": file_hash,
              "added": added, "updated": updated, "changed": changed, "unchanged": len(unchanged), "pending": pending, "withdrawn": withdrawn, "closed": by_status.get("Fund Transfer", 0),
              "paid_progress": paid_progress, "paid_progress_amount": round(paid_progress_amount, 2), "recovered_from_overdue": recovered_from_overdue,
              "not_in_file": await db[COL].count_documents({"source": "pos_report", "invoice_number": {"$nin": [p["invoice_number"] for p in parsed]}}),
@@ -392,6 +399,119 @@ async def list_batches(request: Request, employee_id: str = Query(...), limit: i
         if isinstance(r.get("uploaded_at"), datetime):
             r["uploaded_at"] = r["uploaded_at"].isoformat()
     return {"batches": rows}
+
+
+# ───────────────────────────── pt.449 · deleting uploads ─────────────────────────────
+TRASH = "scheme_trash"
+
+
+async def _uploader(request: Request) -> dict:
+    from helpers.customer_access import can_upload_customer_data
+    u = await _actor(str(current_actor(request).get("employee_id") or ""))
+    if not await can_upload_customer_data(u):
+        raise HTTPException(status_code=403, detail="Only the customer-data uploaders (head office) can delete scheme uploads")
+    return u
+
+
+async def _latest_batch_id() -> Optional[str]:
+    last = await db[BATCHES].find_one({}, {"_id": 0, "batch_id": 1}, sort=[("uploaded_at", -1)])
+    return (last or {}).get("batch_id")
+
+
+async def _remove_orphans(deleted_batch_ids: List[str], actor: str, reason: str) -> int:
+    """Customers whose most recent report is one of the deleted uploads (no later report had them) — copied to the trash, then removed."""
+    remaining = {b["batch_id"] async for b in db[BATCHES].find({}, {"_id": 0, "batch_id": 1})}
+    q = {"last_seen_batch_id": {"$in": deleted_batch_ids, "$nin": sorted(remaining)}}
+    docs = await db[COL].find(q, {"_id": 0}).to_list(50000)
+    if docs:
+        now = _now()
+        await db[TRASH].insert_many([{"kind": "scheme_customer", "doc": d, "deleted_by": actor, "deleted_at": now, "reason": reason} for d in docs])
+        await db[COL].delete_many({"invoice_number": {"$in": [d["invoice_number"] for d in docs]}})
+        await db.scheme_followups.delete_many({"invoice_number": {"$in": [d["invoice_number"] for d in docs]}})
+    return len(docs)
+
+
+@router.delete("/scheme-enrolments/batches/{batch_id}")
+async def delete_batch(request: Request, batch_id: str, remove_customers: bool = Query(True), reason: Optional[str] = None):
+    """Remove one upload from the history. With remove_customers, customers that no later report contains go too (trash copy).
+    The current (latest) report's customers are never removed this way — use the wipe for a full restart."""
+    u = await _uploader(request)
+    b = await db[BATCHES].find_one({"batch_id": batch_id}, {"_id": 0})
+    if not b:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    is_latest = batch_id == await _latest_batch_id()
+    await db[TRASH].insert_one({"kind": "upload_batch", "doc": b, "deleted_by": u.get("employee_id"), "deleted_at": _now(), "reason": (reason or "").strip()})
+    await db[BATCHES].delete_one({"batch_id": batch_id})
+    removed = 0
+    if remove_customers and not is_latest:
+        removed = await _remove_orphans([batch_id], str(u.get("employee_id")), f"upload {b.get('filename')} deleted")
+    if removed:
+        from routes.scheme_crm import refresh_crm
+        await refresh_crm()
+    return {"deleted": True, "batch_id": batch_id, "filename": b.get("filename"), "customers_removed": removed,
+            "note": "This was the current report — its customers were kept (use Wipe everything to start again)." if is_latest and remove_customers else None}
+
+
+class CleanIn(BaseModel):
+    employee_id: str
+    dry_run: bool = False
+
+
+@router.post("/scheme-enrolments/batches/clean-repeats")
+async def clean_repeat_batches(request: Request, body: CleanIn):
+    """A repeat = an upload that added no customer and has an earlier upload of the same size on the same day (the same report
+    loaded again). The first upload of a report and the latest upload always stay. Repeats carry no unique customers."""
+    u = await _uploader(request)
+    rows = await db[BATCHES].find({}, {"_id": 0, "batch_id": 1, "filename": 1, "uploaded_at": 1, "rows": 1, "added": 1}).sort("uploaded_at", 1).to_list(1000)
+    latest = rows[-1]["batch_id"] if rows else None
+    seen: Dict[tuple, str] = {}
+    repeats: List[dict] = []
+    for r in rows:
+        ua = r.get("uploaded_at")
+        day = ua.strftime("%Y-%m-%d") if isinstance(ua, datetime) else str(ua)[:10]
+        key = (day, int(r.get("rows") or 0))
+        if key in seen and int(r.get("added") or 0) == 0 and r["batch_id"] != latest:
+            repeats.append({**r, "uploaded_at": ua.isoformat() if isinstance(ua, datetime) else ua, "first": seen[key]})
+        else:
+            seen.setdefault(key, r["batch_id"])
+    if not body.dry_run and repeats:
+        ids = [r["batch_id"] for r in repeats]
+        docs = await db[BATCHES].find({"batch_id": {"$in": ids}}, {"_id": 0}).to_list(1000)
+        await db[TRASH].insert_many([{"kind": "upload_batch", "doc": d, "deleted_by": u.get("employee_id"), "deleted_at": _now(), "reason": "repeat upload"} for d in docs])
+        await db[BATCHES].delete_many({"batch_id": {"$in": ids}})
+        # rows whose last report was a repeat really belong to the first upload of that report
+        for r in repeats:
+            await db[COL].update_many({"last_seen_batch_id": r["batch_id"]}, {"$set": {"last_seen_batch_id": r["first"]}})
+    return {"repeats": repeats, "removed": 0 if body.dry_run else len(repeats), "dry_run": body.dry_run, "remaining": len(rows) - (0 if body.dry_run else len(repeats))}
+
+
+class WipeIn(BaseModel):
+    employee_id: str
+    confirm: str = ""
+
+
+@router.post("/scheme-enrolments/wipe")
+async def wipe_scheme_data(request: Request, body: WipeIn):
+    """Owner / admin only, confirm="WIPE": every upload, every scheme customer, follow-up note and trend snapshot is removed
+    (copies in scheme_trash). Staff payout runs are kept. Upload the latest POS report once afterwards."""
+    me = current_actor(request)
+    actor = await _actor(str(me.get("employee_id") or ""))
+    if not (actor.get("is_admin") or str(actor.get("employee_id")) in ("007", "superadmin") or (actor.get("role") or "").lower() in ("superadmin", "coo")):
+        raise HTTPException(status_code=403, detail="Only the owner / admin can wipe the scheme data")
+    if (body.confirm or "").strip().upper() != "WIPE":
+        raise HTTPException(status_code=400, detail="Type WIPE to confirm")
+    now = _now()
+    counts = {}
+    for col, kind in ((COL, "scheme_customer"), (BATCHES, "upload_batch"), ("scheme_followups", "followup"), ("scheme_trend_snapshots", "trend_snapshot")):
+        docs = await db[col].find({}, {"_id": 0}).to_list(100000)
+        if docs:
+            for i in range(0, len(docs), 2000):
+                await db[TRASH].insert_many([{"kind": kind, "doc": d, "deleted_by": actor.get("employee_id"), "deleted_at": now, "reason": "wipe"} for d in docs[i:i + 2000]])
+            await db[col].delete_many({})
+        counts[col] = len(docs)
+    from routes.scheme_crm import refresh_crm
+    await refresh_crm()
+    return {"wiped": True, "counts": counts, "by": actor.get("employee_id"), "at": now.isoformat()}
 
 
 # ───────────────────────────── targets vs actuals ─────────────────────────────

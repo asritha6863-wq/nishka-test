@@ -29,6 +29,40 @@ function _scuAgo(iso) {
 function _scuDate(s) { return s ? (typeof fmtDate === 'function' ? fmtDate(String(s).slice(0, 10)) : String(s).slice(0, 10)) : '—'; }
 function _scuDT(s) { return s ? (typeof fmtDateTime === 'function' ? fmtDateTime(s) : new Date(s).toLocaleString('en-GB')) : '—'; }
 function _scuEid() { return (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || ''; }
+function _scuIsOwner() { var u = (typeof currentUser !== 'undefined' && currentUser) || {}; var r = String(u.role || '').toLowerCase(); return !!(u.is_admin || u.employee_id === '007' || r === 'superadmin' || r === 'coo'); }
+// pt.449 — upload history housekeeping: delete one upload, clean repeats, full wipe (owner)
+async function _scuReloadUploads() { _scu.offset = 0; var fresh = await _scuFetch(); if (fresh) { _scuRenderFresh(fresh.upload, fresh.can_upload); _scuRenderSummary(fresh); _scuRenderTable(fresh); _scuRenderUpload(fresh.upload, fresh.can_upload); } }
+async function _scuDeleteBatch(id, name) {
+  if (!confirm('Delete the upload "' + name + '" from the history?\n\nCustomers that no later report contains are removed with it (a copy is kept). Customers of the current report are never removed here.')) return;
+  try {
+    var res = await fetch(API + '/scheme-enrolments/batches/' + encodeURIComponent(id) + '?remove_customers=true', { method: 'DELETE' });
+    var d = await res.json(); if (!res.ok) throw new Error(d.detail || 'Delete failed');
+    alert('Upload removed' + (d.customers_removed ? ' · ' + d.customers_removed + ' customer(s) that only this upload had were removed' : '') + (d.note ? '\n' + d.note : ''));
+    await _scuReloadUploads();
+  } catch (e) { alert('Error: ' + e.message); }
+}
+async function _scuCleanRepeats() {
+  try {
+    var pre = await fetch(API + '/scheme-enrolments/batches/clean-repeats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: _scuEid(), dry_run: true }) });
+    var p = await pre.json(); if (!pre.ok) throw new Error(p.detail || 'Failed');
+    if (!p.repeats.length) { alert('No repeated uploads — every entry in the history is the first load of its report.'); return; }
+    if (!confirm(p.repeats.length + ' repeated upload(s) will be removed from the history:\n' + p.repeats.map(function (r) { return _scuDT(r.uploaded_at) + ' · ' + r.filename + ' (' + _scuNum(r.rows) + ' rows)'; }).join('\n') + '\n\nNo customer is removed — these uploads only re-loaded a report already in the list.')) return;
+    var res = await fetch(API + '/scheme-enrolments/batches/clean-repeats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: _scuEid(), dry_run: false }) });
+    var d = await res.json(); if (!res.ok) throw new Error(d.detail || 'Failed');
+    alert(d.removed + ' repeated upload(s) removed · ' + d.remaining + ' left in the history.');
+    await _scuReloadUploads();
+  } catch (e) { alert('Error: ' + e.message); }
+}
+async function _scuWipe() {
+  var typed = prompt('This removes EVERY upload and EVERY scheme customer (follow-up notes too). Staff payout runs are kept. You then upload the latest POS report once.\n\nType WIPE to continue:');
+  if (typed === null) return;
+  try {
+    var res = await fetch(API + '/scheme-enrolments/wipe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: _scuEid(), confirm: typed }) });
+    var d = await res.json(); if (!res.ok) throw new Error(d.detail || 'Failed');
+    alert('Scheme data wiped: ' + Object.keys(d.counts).map(function (k) { return k.replace('scheme_', '') + ' ' + d.counts[k]; }).join(' · ') + '\nUpload the latest POS Installment Report now.');
+    await _scuReloadUploads();
+  } catch (e) { alert('Error: ' + e.message); }
+}
 
 async function renderSchemeCustomers(c) {
   if (window._scuDeepLink) {  // pt.396 — one-tap link from the store-head digest (?page=scheme-customers&fu=due_today / &state=overdue)
@@ -436,7 +470,7 @@ function _scuRenderUpload(up, canUpload) {
   var rows = hist.map(function (b) {
     return '<tr><td style="padding:4px 8px;white-space:nowrap">' + _scuDT(b.uploaded_at) + '</td><td style="padding:4px 8px">' + _scuEsc(b.uploaded_by_name || b.uploaded_by || '') + '</td><td style="padding:4px 8px;color:#64748b">' + _scuEsc(b.filename || '') + '</td>' +
       '<td style="padding:4px 8px;text-align:right">' + _scuNum(b.rows) + '</td><td style="padding:4px 8px;text-align:right">' + _scuNum(b.added) + ' / ' + _scuNum(b.updated) + '</td><td style="padding:4px 8px;white-space:nowrap">' + _scuDate(b.report_as_of) + '</td>' +
-      '<td style="padding:4px 8px;color:#B45309">' + (b.unmatched_count ? b.unmatched_count + ' seller(s) not linked' : '') + '</td></tr>';
+      '<td style="padding:4px 8px;color:#B45309;white-space:nowrap">' + (b.unmatched_count ? b.unmatched_count + ' seller(s) not linked' : '') + ' <button title="Delete this upload from the history" data-testid="scu-hist-del-' + b.batch_id + '" onclick="_scuDeleteBatch(\'' + b.batch_id + '\',\'' + _scuEsc(b.filename || '').replace(/'/g, '') + '\')" style="background:none;border:1px solid #FCA5A5;color:#B91C1C;border-radius:6px;padding:1px 6px;cursor:pointer;font-size:11px;margin-left:6px"><i class="fas fa-trash"></i></button></td></tr>';
   }).join('');
   el.innerHTML = '<div class="card" id="scu-upload-card" data-testid="scu-upload-card" style="border:2px solid #9D174D;background:linear-gradient(135deg,#FDF2F8,#fff)">' +
     '<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start">' +
@@ -446,7 +480,10 @@ function _scuRenderUpload(up, canUpload) {
         '<input type="file" id="scu-file" data-testid="scu-file" accept=".xlsx,.xls,.xlsm" style="display:none" onchange="_scuPick(this)">' +
         '<button class="btn btn-primary" id="scu-upload-btn" data-testid="scu-upload-btn" onclick="_scuUpload()" disabled style="background:#9D174D">Upload Installment Report</button>' +
         '<div class="result" id="scu-result" data-testid="scu-result"></div></div>' +
-      '<div style="flex:1;min-width:320px"><div style="font-size:11px;color:#475569;letter-spacing:1px;font-weight:700;text-transform:uppercase;margin-bottom:6px">Upload history</div>' +
+      '<div style="flex:1;min-width:320px"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px"><div style="font-size:11px;color:#475569;letter-spacing:1px;font-weight:700;text-transform:uppercase">Upload history</div>' +
+        '<button onclick="_scuCleanRepeats()" data-testid="scu-clean-repeats" title="Remove uploads that only re-loaded a report already in the history" style="margin-left:auto;background:#fff;color:#475569;border:1.5px solid #e2e8f0;padding:3px 10px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700"><i class="fas fa-broom" style="margin-right:4px"></i>Clean repeats</button>' +
+        (_scuIsOwner() ? '<button onclick="_scuWipe()" data-testid="scu-wipe" title="Remove every upload and every scheme customer — start again with one fresh report" style="background:#fff;color:#B91C1C;border:1.5px solid #FCA5A5;padding:3px 10px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700"><i class="fas fa-radiation" style="margin-right:4px"></i>Wipe everything</button>' : '') + '</div>' +
+        '<div style="font-size:11px;color:#64748b;margin:-2px 0 6px" data-testid="scu-dup-note">The same file cannot be uploaded twice — the upload is refused with the date it was first loaded.</div>' +
         '<div style="overflow:auto"><table data-testid="scu-upload-history" style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:#64748b;text-align:left"><th style="padding:4px 8px">Uploaded</th><th style="padding:4px 8px">By</th><th style="padding:4px 8px">File</th><th style="padding:4px 8px;text-align:right">Rows</th><th style="padding:4px 8px;text-align:right">New / refreshed</th><th style="padding:4px 8px">Report as of</th><th></th></tr></thead>' +
         '<tbody id="scu-hist-body">' + (rows || '<tr><td colspan="7" style="padding:8px;color:#94A3B8">No uploads yet</td></tr>') + '</tbody></table></div>' +
         (hist.length >= 5 ? '<button onclick="_scuMoreHistory()" data-testid="scu-hist-more" style="margin-top:6px;background:#fff;color:#475569;border:1.5px solid #e2e8f0;padding:4px 12px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700">Show more</button>' : '') +
@@ -462,7 +499,7 @@ async function _scuMoreHistory() {
     body.innerHTML = (d.recent || []).map(function (b) {
       return '<tr><td style="padding:4px 8px;white-space:nowrap">' + _scuDT(b.uploaded_at) + '</td><td style="padding:4px 8px">' + _scuEsc(b.uploaded_by_name || b.uploaded_by || '') + '</td><td style="padding:4px 8px;color:#64748b">' + _scuEsc(b.filename || '') + '</td>' +
         '<td style="padding:4px 8px;text-align:right">' + _scuNum(b.rows) + '</td><td style="padding:4px 8px;text-align:right">' + _scuNum(b.added) + ' / ' + _scuNum(b.updated) + '</td><td style="padding:4px 8px;white-space:nowrap">' + _scuDate(b.report_as_of) + '</td>' +
-        '<td style="padding:4px 8px;color:#B45309">' + (b.unmatched_count ? b.unmatched_count + ' seller(s) not linked' : '') + '</td></tr>';
+        '<td style="padding:4px 8px;color:#B45309;white-space:nowrap">' + (b.unmatched_count ? b.unmatched_count + ' seller(s) not linked' : '') + ' <button title="Delete this upload from the history" data-testid="scu-hist-del-' + b.batch_id + '" onclick="_scuDeleteBatch(\'' + b.batch_id + '\',\'' + _scuEsc(b.filename || '').replace(/'/g, '') + '\')" style="background:none;border:1px solid #FCA5A5;color:#B91C1C;border-radius:6px;padding:1px 6px;cursor:pointer;font-size:11px;margin-left:6px"><i class="fas fa-trash"></i></button></td></tr>';
     }).join('');
     var btn = document.querySelector('[data-testid="scu-hist-more"]'); if (btn) btn.remove();
   } catch (e) { /* ignore */ }
