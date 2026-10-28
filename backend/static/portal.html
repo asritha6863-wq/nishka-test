@@ -1592,6 +1592,7 @@ const PROC_SECTIONS = [
   {route: '/approvals', label: 'Approvals'},
   {route: '/requisitions', label: 'Requisitions'},
   {route: '/purchase-orders', label: 'Purchase Orders'},
+  {route: '/quote-scan', label: 'Scan quotation → PO', caps: 'quote_scanner'},  // pt.442 — procurement team + named quote scanners
   {route: '/grns', label: 'Goods Receipts'},
   {route: '/invoices', label: 'Supplier Invoices'},
   {route: '/suppliers', label: 'Suppliers'},
@@ -1660,6 +1661,11 @@ function _procLoadSidebarMeta() {
     const caps = (me && me.caps) || {};
     const show = (caps.admin || caps.procurement || caps.finance) ? '' : 'none';
     ['proc-sub-settings', 'proc-sub-holds'].forEach(function (id) { const el = document.getElementById(id); if (el) el.style.display = show; });
+    // pt.442 — sections gated by one named capability (e.g. quote_scanner → "Scan quotation → PO")
+    PROC_SECTIONS.filter(function (s) { return typeof s.caps === 'string'; }).forEach(function (s) {
+      const el = document.getElementById('proc-sub-' + s.route.slice(1));
+      if (el) el.style.display = caps[s.caps] ? '' : 'none';
+    });
   }).catch(function () {});
   fetch(API + '/procurement/approvals/inbox').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
     if (d) _procSetInboxBadge(d.count || 0);
