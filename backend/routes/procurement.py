@@ -2111,6 +2111,10 @@ async def get_po(po_id: str, request: Request):
     po["audit"] = await po_amount_audit(po)  # pt.352 — amounts vs the selected quotation / approved estimate (warning only)
     po["supplier_ack_state"] = po_docs.ack_state(po, settings=settings)  # pt.352 — confirmation request · reminders · next auto reminder (pt.436 chase mode)
     po["can_remind_supplier"] = po["supplier_ack_state"]["status"] == "awaiting" and po["supplier_ack_state"]["can_remind"] and po["can_email"]
+    from routes import procurement_payreq as payreq  # pt.443 — payment requests to Accounts
+    po["payments"] = await payreq.for_po(po)
+    po["can_request_payment"] = po["status"] in payreq.PAYABLE_PO and (caps["procurement"] or caps["admin"]) and po["payments"]["remaining"] > 0
+    po["can_mark_paid"] = bool(caps["finance"] or caps["admin"])
     return po
 
 

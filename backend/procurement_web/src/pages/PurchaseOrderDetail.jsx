@@ -9,6 +9,7 @@ import { DeliveryPill } from '../components/DeliveryPill';
 import { DhText } from '../components/Money.jsx';
 import { OnBehalfButtons } from '../components/SignaturesBoard';
 import { SignaturePad, paintStrokes } from '../components/SignaturePad';
+import { PaymentsCard } from '../components/PaymentsCard';
 
 /** pt.436 — tiny preview of the signature drawn for this goods receipt */
 function SigPreview({ sig }) {
@@ -255,6 +256,7 @@ export default function PurchaseOrderDetail() {
               { h: 'Total', right: true, render: (i) => money(i.total) },
             ]} />
           </Card>
+          <PaymentsCard po={po} canRequest={!!po.can_request_payment} canPay={!!po.can_mark_paid} onChange={reload} />
         </div>
         <div className="space-y-4">
           <Card title="Supplier" className="rise rise-1" testId="po-supplier">
