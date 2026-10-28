@@ -8,7 +8,6 @@ import {
   ActivityIndicator,
   RefreshControl,
   Platform,
-  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -16,13 +15,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { attendanceAPI, leaveAPI } from '../../services/api';
 import { PinStoreCard } from '../../components/attendance/PinStoreCard';
+import { usePunch, getGPS } from '../../components/attendance/usePunch';
+import { SelfieModal } from '../../components/attendance/SelfieModal';
 import Colors from '../../constants/Colors';
-import { getCurrentLocation, getFreshLocation } from '../../components/LocationGate';
+import { getCurrentLocation } from '../../components/LocationGate';
 
 import { BackButton } from '../../components/BackButton';
-
-declare const faceapi: any;
-const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model';
 
 const LEAVE_TYPE_COLORS: Record<string, string> = {
   annual: '#3B82F6',
@@ -46,15 +44,8 @@ export default function AttendanceHub() {
   const [todayStatus, setTodayStatus] = useState<any>(null);
   const [summary, setSummary] = useState<any>(null);
   const [pendingLeaves, setPendingLeaves] = useState<any[]>([]);
-  const [checkingIn, setCheckingIn] = useState(false);
-  const [checkingOut, setCheckingOut] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [faceStatus, setFaceStatus] = useState<any>(null);
   const [punchRules, setPunchRules] = useState<any>(null); // pt.432 — mobile punch-in rules for this person
-  const [showSelfieModal, setShowSelfieModal] = useState(false);
-  const [selfieStep, setSelfieStep] = useState<'camera' | 'matching' | 'done'>('camera');
-  const selfieVideoRef = useRef<HTMLVideoElement | null>(null);
-  const selfieStreamRef = useRef<MediaStream | null>(null);
   const [outPassActive, setOutPassActive] = useState(false);
   const [goingOut, setGoingOut] = useState(false);
   const [returningIn, setReturningIn] = useState(false);
@@ -107,149 +98,9 @@ export default function AttendanceHub() {
     loadData();
   };
 
-  // Helper: fresh GPS fix at tap time (pt.432); falls back to the last known fix, throws a friendly error when none
-  const getGPS = async (): Promise<{ latitude: number; longitude: number }> => {
-    try {
-      return await getFreshLocation();
-    } catch (e: any) {
-      const loc = getCurrentLocation();
-      if (loc) return { latitude: loc.latitude, longitude: loc.longitude };
-      throw new Error(e?.message || 'Location access is required to punch in. Please enable GPS.');
-    }
-  };
-
-  // Helper: stop selfie camera
-  const stopSelfieCamera = () => {
-    if (selfieStreamRef.current) {
-      selfieStreamRef.current.getTracks().forEach(t => t.stop());
-      selfieStreamRef.current = null;
-    }
-  };
-
-  // Selfie-based face verification + check-in
-  const doCheckInWithFace = async () => {
-    setSelfieStep('matching');
-    try {
-      const video = selfieVideoRef.current;
-      if (!video || typeof faceapi === 'undefined') throw new Error('Camera not ready');
-
-      // Load models if needed
-      if (!faceapi.nets.ssdMobilenetv1.isLoaded) {
-        await faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL);
-        await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
-        await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
-      }
-
-      const detection = await faceapi.detectSingleFace(video).withFaceLandmarks().withFaceDescriptor();
-      if (!detection) {
-        setActionError('No face detected. Please look at the camera and try again.');
-        setSelfieStep('camera');
-        return;
-      }
-
-      // Capture selfie image
-      const canvas = document.createElement('canvas');
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      canvas.getContext('2d')!.drawImage(video, 0, 0);
-      const selfieImage = canvas.toDataURL('image/jpeg', 0.6);
-
-      stopSelfieCamera();
-      setShowSelfieModal(false);
-
-      // Now do check-in with GPS + face
-      setCheckingIn(true);
-      const gps = await getGPS();
-      await attendanceAPI.checkIn({
-        employee_id: user!.employee_id,
-        ...gps,
-        face_descriptor: Array.from(detection.descriptor),
-        selfie_image: selfieImage,
-      });
-      await loadData();
-      setSelfieStep('done');
-    } catch (error: any) {
-      const msg = error?.response?.data?.detail || error?.message || 'Check-in failed';
-      setActionError(msg);
-    } finally {
-      setCheckingIn(false);
-      stopSelfieCamera();
-    }
-  };
-
-  // Open selfie modal for face check-in
-  const openSelfieModal = async () => {
-    setShowSelfieModal(true);
-    setSelfieStep('camera');
-    setActionError(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: 480, height: 360 },
-      });
-      selfieStreamRef.current = stream;
-      // Wait for video element to mount
-      setTimeout(() => {
-        if (selfieVideoRef.current) {
-          selfieVideoRef.current.srcObject = stream;
-          selfieVideoRef.current.play();
-        }
-      }, 300);
-    } catch {
-      setActionError('Camera access denied');
-      setShowSelfieModal(false);
-    }
-  };
-
-  const handleCheckIn = async () => {
-    if (!user?.employee_id) return;
-    setActionError(null);
-    if (punchRules && punchRules.enabled === false) {
-      setActionError(punchRules.reason || 'Mobile punch-in is not enabled for your account.');
-      return;
-    }
-
-    // If face is approved (or a selfie is required for everyone), require selfie verification
-    if ((faceStatus?.status === 'approved' || punchRules?.selfie_required) && Platform.OS === 'web') {
-      openSelfieModal();
-      return;
-    }
-
-    // No face registration — just GPS check-in
-    setCheckingIn(true);
-    try {
-      const gps = await getGPS();
-      await attendanceAPI.checkIn({
-        employee_id: user.employee_id,
-        ...gps,
-      });
-      await loadData();
-    } catch (error: any) {
-      const msg = error?.response?.data?.detail || error?.message || 'Check-in failed';
-      setActionError(msg);
-    } finally {
-      setCheckingIn(false);
-    }
-  };
-
-  const handleCheckOut = async () => {
-    if (!user?.employee_id) return;
-    setCheckingOut(true);
-    setActionError(null);
-    
-    try {
-      const gps = await getGPS().catch(() => ({} as any));
-      await attendanceAPI.checkOut({
-        employee_id: user.employee_id,
-        ...gps,
-      });
-      await loadData();
-    } catch (error: any) {
-      const msg = error?.response?.data?.detail || 'Check-out failed';
-      setActionError(msg);
-    } finally {
-      setCheckingOut(false);
-    }
-  };
+  // pt.448 — punch-in / out (GPS + selfie / face match) is the shared flow, also used by the home card
+  const punch = usePunch({ employeeId: user?.employee_id, enabled: !(punchRules && punchRules.enabled === false), disabledReason: punchRules?.reason, needSelfie: faceStatus?.status === 'approved' || !!punchRules?.selfie_required, onDone: loadData });
+  const { checkingIn, checkingOut, actionError, setActionError, handleCheckIn, handleCheckOut } = punch;
 
   // Going Out handler
   const handleGoingOut = async () => {
@@ -709,46 +560,7 @@ export default function AttendanceHub() {
         <View style={{ height: 40 }} />
       </ScrollView>
 
-      {/* Selfie Verification Modal */}
-      {Platform.OS === 'web' && (
-        <Modal visible={showSelfieModal} transparent animationType="slide" data-testid="selfie-modal">
-          <View style={styles.modalOverlay}>
-            <View style={styles.selfieModalContent}>
-              <View style={styles.selfieModalHeader}>
-                <Text style={styles.selfieModalTitle}>Face Verification</Text>
-                <TouchableOpacity onPress={() => { stopSelfieCamera(); setShowSelfieModal(false); }} data-testid="close-selfie-modal">
-                  <Ionicons name="close" size={24} color={Colors.textPrimary} />
-                </TouchableOpacity>
-              </View>
-              <Text style={styles.selfieModalSubtext}>
-                Look at the camera and tap "Verify & Check In"
-              </Text>
-              <View style={styles.selfieVideoContainer}>
-                <video
-                  ref={(el: any) => { selfieVideoRef.current = el; }}
-                  style={{ width: '100%', maxWidth: 360, borderRadius: 12, transform: 'scaleX(-1)' }}
-                  playsInline muted autoPlay
-                />
-              </View>
-              {selfieStep === 'matching' ? (
-                <View style={styles.selfieMatchingRow}>
-                  <ActivityIndicator size="small" color={Colors.primary} />
-                  <Text style={styles.selfieMatchingText}>Verifying face...</Text>
-                </View>
-              ) : (
-                <TouchableOpacity
-                  style={[styles.actionBtn, styles.checkInBtn, { marginTop: 16 }]}
-                  onPress={doCheckInWithFace}
-                  data-testid="verify-checkin-btn"
-                >
-                  <Ionicons name="shield-checkmark" size={20} color="#FFF" />
-                  <Text style={styles.actionBtnText}>Verify & Check In</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          </View>
-        </Modal>
-      )}
+      <SelfieModal visible={punch.showSelfieModal} step={punch.selfieStep} videoRef={punch.selfieVideoRef} onClose={punch.closeSelfie} onVerify={punch.doCheckInWithFace} />
     </SafeAreaView>
   );
 }

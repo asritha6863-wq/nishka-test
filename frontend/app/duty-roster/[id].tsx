@@ -10,6 +10,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { CodePicker, Shift, codeStyle, slotText } from '../../components/duty/CodePicker';
 import { CoverageBar, computeCoverage, HourLine } from '../../components/duty/CoverageBar';
+import { DutyMixTable } from '../../components/duty/DutyMixTable';
 
 // pt.418 — the planner: one day at a time, tap a staff member to set the duty; save / submit / approve / request changes
 type Staff = { employee_id: string; name: string; designation?: string; weekly_off?: string | null; weekly_off_set_by?: string | null };
@@ -173,6 +174,7 @@ export default function RosterPlanner() {
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 120 }}>
         {blockedOff(day) && <Text style={styles.blockedNote} testID="dr-plan-blocked">No weekly off on {dow(day) === 'Fri' ? 'Fridays' : dow(day) === 'Sat' ? 'Saturdays' : 'Sundays'}.</Text>}
         <CoverageBar days={r.days} coverage={coverage} shifts={r.shifts} staffCount={r.staff.length} selected={day} onSelect={setDay} />
+        {(r.can.plan || r.can.approve || r.status === 'published') && <DutyMixTable days={r.days} coverage={coverage} shifts={r.shifts} staffCount={r.staff.length} />}
         <HourLine day={day} entries={entries} staffIds={r.staff.map((s) => s.employee_id)} shifts={r.shifts} />
         {owedBanner && !!focusStaff && (
           <View style={styles.owedBanner} testID="dr-plan-owed-banner">

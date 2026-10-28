@@ -187,6 +187,16 @@ function _drPaintGrid() {
   h += '<tr data-testid="dr-coverage-row" style="background:#F8FAFC"><td style="padding:5px 6px;position:sticky;left:0;background:#F8FAFC;font-weight:800;font-size:11.5px">On duty' + (minHc ? '<div style="font-size:9.5px;color:#64748b;font-weight:600">min ' + minHc + '</div>' : '') + '</td>';
   r.days.forEach(function (d) { var n = onDuty[d], thin = (busiest && n < busiest * thinShare) || (minHc && n < minHc); h += '<td data-testid="dr-cov-' + d + '" style="text-align:center;font-weight:800;padding:5px;color:' + (thin ? '#B45309' : '#047857') + (thin ? ';background:#FEF3C7' : '') + '" title="' + (thin ? 'Thin coverage' : '') + '">' + n + (thin ? '<div style="font-size:9px;font-weight:700">thin</div>' : '') + '</td>'; });
   h += '<td></td></tr>';
+  // pt.448 — how many of each duty per day (one row per shift + OFF / Leave / not planned), week total at the end
+  var mixRows = (r.shifts || []).map(function (s) { return { key: s.shift_id, label: (s.name || s.shift_id).replace(' SHIFT', ''), bg: '#FFFFFF' }; }).concat([{ key: 'OFF', label: 'Weekly off', bg: '#F1F5F9' }, { key: 'LEAVE', label: 'Leave', bg: '#FEF2F2' }, { key: '__blank', label: 'Not planned', bg: '#FFF7ED' }]);
+  var mix = {}; r.days.forEach(function (d) { mix[d] = {}; (r.staff || []).forEach(function (s) { var c = _drVal(s.employee_id, d, ((r.entries || {})[s.employee_id] || {})[d]) || '__blank'; mix[d][c] = (mix[d][c] || 0) + 1; }); });
+  mixRows.forEach(function (row) {
+    var tot = 0; r.days.forEach(function (d) { tot += (mix[d][row.key] || 0); });
+    if (!tot) return;
+    h += '<tr data-testid="dr-mix-' + row.key + '" style="background:' + row.bg + ';font-size:11.5px;color:#475569"><td style="padding:3px 6px;position:sticky;left:0;background:' + row.bg + ';font-weight:700">' + row.label + '</td>';
+    r.days.forEach(function (d) { var n = mix[d][row.key] || 0; h += '<td data-testid="dr-mix-' + row.key + '-' + d + '" style="text-align:center;padding:3px;' + (n ? 'font-weight:700' : 'color:#CBD5E1') + '">' + (n || '–') + '</td>'; });
+    h += '<td style="text-align:center;font-weight:800;color:#1E293B;padding:3px 6px" title="whole week">' + tot + '</td></tr>';
+  });
   h += '</tbody></table></div>';
   h += '<div id="dr-validation">' + _drValidationHtml(r.validation) + '</div>';
   if (r.changes && r.changes.length) {

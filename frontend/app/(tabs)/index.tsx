@@ -31,6 +31,7 @@ import { EscalationBoardCard } from '../../components/home/EscalationBoardCard';
 import { MyReadStreakCard } from '../../components/MyReadStreakCard';
 import { MyRequisitionsCard } from '../../components/MyRequisitionsCard';
 import { PunchCard } from '../../components/PunchCard';
+import { MyDutyCard } from '../../components/MyDutyCard';
 import { MyAssetsCard } from '../../components/assets/MyAssetsCard';
 import { SignaturesPendingCard } from '../../components/SignaturesPendingCard';
 import { SpendCard } from '../../components/SpendCard';
@@ -506,6 +507,7 @@ export default function Home() {
 
         {/* pt.432 — today's punch-in status · one tap to Attendance (hidden for BioTime-only staff) */}
         {deferReady && <PunchCard />}
+        {deferReady && <MyDutyCard />}
 
         {/* Celebrations Banner */}
         {celebrations && celebrations.total_celebrations > 0 && (
