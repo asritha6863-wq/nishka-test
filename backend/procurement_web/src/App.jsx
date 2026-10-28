@@ -40,7 +40,7 @@ const NAV = [
   { to: '/approvals', label: 'Approvals', icon: Inbox, badge: true },
   { to: '/requisitions', label: 'Requisitions', icon: ClipboardList },
   { to: '/purchase-orders', label: 'Purchase Orders', icon: FileText },
-  { to: '/quote-scan', label: 'Scan quotation → PO', icon: ScanLine, caps: ['procurement'] },
+  { to: '/quote-scan', label: 'Scan quotation → PO', icon: ScanLine, caps: ['quote_scanner'] },
   { to: '/grns', label: 'Goods Receipts', icon: PackageCheck },
   { to: '/invoices', label: 'Supplier Invoices', icon: Receipt },
   { to: '/suppliers', label: 'Suppliers', icon: Building2 },

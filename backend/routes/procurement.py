@@ -43,6 +43,7 @@ PO_TERMS_DEFAULT = [  # pt.342 — printed under "Payment terms & other remarks"
 DEFAULT_SETTINGS = {
     "key": SETTINGS_KEY,
     "procurement_ids": [],
+    "quote_scanner_ids": [],  # pt.441 — may scan quotations → purchase request (normal approvals), no PO powers
     "finance_ids": [],
     "budget_ids": [],
     "operations_ids": [],
@@ -187,6 +188,7 @@ def _caps(actor: dict, settings: dict) -> dict:
     proc_ids, fin_ids = settings.get("procurement_ids") or [], settings.get("finance_ids") or []
     budget_ids, ops_ids = settings.get("budget_ids") or [], settings.get("operations_ids") or []
     procurement = admin or eid in proc_ids or "PROCUREMENT" in dept or "PURCHAS" in dept or (not proc_ids and role in COO_ROLES)
+    quote_scanner = procurement or eid in [str(x) for x in (settings.get("quote_scanner_ids") or [])]  # pt.441
     finance = admin or eid in fin_ids or (role == "hod" and ("FINANCE" in dept or "ACCOUNT" in dept)) or (not fin_ids and role in COO_ROLES)
     budget = admin or eid in budget_ids or (not budget_ids and role in COO_ROLES)
     operations = admin or eid in ops_ids or (not ops_ids and role in COO_ROLES)
@@ -200,8 +202,10 @@ def _caps(actor: dict, settings: dict) -> dict:
            "budget": eid in budget_ids or (not budget_ids and role in COO_ROLES), "operations": eid in ops_ids or (not ops_ids and role in COO_ROLES),
            "md": eid in md_ids or (not md_ids and role == "md"), "issuer": role == "hr" or eid in [str(x) for x in (settings.get("issue_ids") or [])]}
     own["issuer"] = own["issuer"] or own["procurement"]
+    own["quote_scanner"] = own["procurement"] or eid in [str(x) for x in (settings.get("quote_scanner_ids") or [])]
     return {
         "admin": admin, "coo": coo, "finance": finance, "procurement": procurement, "budget": budget, "operations": operations, "issuer": issuer, "md": md,
+        "quote_scanner": quote_scanner,
         "store_head": bool(actor.get("headed_branches")),
         "manager": manager, "requester": True, "own": own, "inbox_own_only": bool(settings.get("admin_inbox_own_only", True)),
         "all_branches": admin or coo or finance or procurement or budget or operations or role in ("cluster_director", "zonal_director", "hr"),
@@ -427,6 +431,7 @@ class SettingsUpdate(BaseModel):
     po_valid_days: Optional[int] = None
     po_terms: Optional[List[str]] = None
     procurement_ids: Optional[List[str]] = None
+    quote_scanner_ids: Optional[List[str]] = None  # pt.441
     finance_ids: Optional[List[str]] = None
     budget_ids: Optional[List[str]] = None
     operations_ids: Optional[List[str]] = None
@@ -662,7 +667,7 @@ async def read_settings(request: Request):
     actor, settings, caps = await _ctx(request)
     if not (caps["admin"] or caps["procurement"] or caps["finance"] or caps["budget"] or caps["operations"]):
         raise HTTPException(status_code=403, detail="Only procurement/finance/budget/operations/admin can view settings")
-    ids = list({*(settings.get("procurement_ids") or []), *(settings.get("finance_ids") or []), *(settings.get("budget_ids") or []), *(settings.get("operations_ids") or []), *(settings.get("issue_ids") or []), *(settings.get("md_ids") or []), *(settings.get("aging_cc_ids") or [])})
+    ids = list({*(settings.get("procurement_ids") or []), *(settings.get("quote_scanner_ids") or []), *(settings.get("finance_ids") or []), *(settings.get("budget_ids") or []), *(settings.get("operations_ids") or []), *(settings.get("issue_ids") or []), *(settings.get("md_ids") or []), *(settings.get("aging_cc_ids") or [])})
     users = await db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(200) if ids else []
     settings["people"] = {u["employee_id"]: u for u in users}
     settings["po_terms"] = list(settings.get("po_terms") or PO_TERMS_DEFAULT)  # pt.342
@@ -699,6 +704,7 @@ async def update_settings(body: SettingsUpdate, request: Request):
         raise HTTPException(status_code=400, detail="The Managing Director threshold must be 0 or more (0 = never)")
     upd.update({"key": SETTINGS_KEY, "updated_at": _now(), "updated_by": actor.get("employee_id")})
     await db.proc_settings.update_one({"key": SETTINGS_KEY}, {"$set": upd}, upsert=True)
+    _access_cache["sets"] = None  # pt.441 — team lists changed → module access re-derives at once (not after the 60 s cache)
     await _audit(actor, "settings_updated", "settings", SETTINGS_KEY, note=", ".join(sorted(k for k in upd if k not in ("key", "updated_at", "updated_by"))))
     return await get_settings()
 
@@ -2820,7 +2826,7 @@ async def _access_sets() -> dict:
         db.branches.find({"status": {"$ne": "inactive"}}, {"_id": 0, "manager_id": 1, "director_id": 1}).to_list(200),
     )
     sets = {
-        "team": {str(x) for k in ("procurement_ids", "finance_ids", "budget_ids", "operations_ids", "issue_ids") for x in (s.get(k) or [])},
+        "team": {str(x) for k in ("procurement_ids", "quote_scanner_ids", "finance_ids", "budget_ids", "operations_ids", "issue_ids") for x in (s.get(k) or [])},
         "owners": {str(o) for c in cats for o in (c.get("owner_ids") or [])},
         "heads": {str(b.get(k)) for b in brs for k in ("manager_id", "director_id") if b.get(k)},
     }
@@ -2920,7 +2926,7 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
               "requested_by_id": (p.get("requested_by") or {}).get("employee_id")} for p in inbox_rows[:limit]]
     return {
         "has_data": bool(open_rows or recent or inbox_rows or counts),
-        "can_raise": can_raise, "can_scan_quote": bool(caps["procurement"]), "scan_direct_po": bool(caps["admin"]), "branches": branches, "all_branches": caps["all_branches"],
+        "can_raise": can_raise, "can_scan_quote": bool(caps["quote_scanner"]), "scan_direct_po": bool(caps["admin"]), "branches": branches, "all_branches": caps["all_branches"],
         "open": [_row(p) for p in open_rows], "recent": [_row(p) for p in recent],
         "counts": {"draft": counts.get("draft", 0), "pending": sum(counts.get(s, 0) for s in PR_STAGES), "approved": counts.get("approved", 0),
                    "po_created": counts.get("po_created", 0) + counts.get("invoice_created", 0) + counts.get("issued", 0), "rejected": counts.get("rejected", 0), "total_open": sum(counts.get(s, 0) for s in PR_OPEN)},

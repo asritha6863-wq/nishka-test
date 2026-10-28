@@ -215,8 +215,8 @@ async def _save_scan(doc: dict, fields: dict, actor: dict, via: str) -> dict:
 
 
 def _gate(caps: dict) -> None:
-    if not caps["procurement"]:
-        raise HTTPException(status_code=403, detail="Quotation scanning is for the procurement team")
+    if not caps["quote_scanner"]:  # pt.441 — procurement team + the named "Quote scanners" (Settings)
+        raise HTTPException(status_code=403, detail="Quotation scanning is for the procurement team and the named quote scanners (Procurement → Settings)")
 
 
 async def _get_scan(scan_id: str, actor: dict, caps: dict) -> dict:
@@ -224,7 +224,7 @@ async def _get_scan(scan_id: str, actor: dict, caps: dict) -> dict:
     if not scan:
         raise HTTPException(status_code=404, detail="Scan not found")
     if scan["created_by"]["employee_id"] != str(actor.get("employee_id")) and not caps["admin"]:
-        raise HTTPException(status_code=403, detail="This scan belongs to another procurement member")
+        raise HTTPException(status_code=403, detail="This scan belongs to another person")
     return scan
 
 
@@ -402,9 +402,10 @@ def review_link(scan_id: str) -> str:
 
 
 async def is_procurement_member(employee_id: str) -> bool:
+    """May this person scan quotations (WhatsApp hand-off)? Procurement team or a named quote scanner (pt.441)."""
     from routes.procurement import _caps
     u = await db.users.find_one({"employee_id": employee_id, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "role": 1, "department": 1, "is_admin": 1})
-    return bool(u and _caps(u, await get_settings())["procurement"])
+    return bool(u and _caps(u, await get_settings())["quote_scanner"])
 
 
 async def from_whatsapp(emp: dict, data: bytes, ctype: str, ext: str) -> dict:

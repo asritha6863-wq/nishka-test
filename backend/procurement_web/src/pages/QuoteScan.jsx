@@ -131,7 +131,7 @@ export default function QuoteScan() {
     try { await post(`/api/procurement/quote-scan/${scanId}/discard`); toast('Scan discarded', 'info'); setSp({}); } catch (e) { toast(e.message, 'error'); }
   };
 
-  if (!caps.procurement) return <Notice tone="warn" testId="qs-forbidden">Quotation scanning is for the procurement team.</Notice>;
+  if (!caps.quote_scanner) return <Notice tone="warn" testId="qs-forbidden">Quotation scanning is for the procurement team and the named quote scanners (Procurement → Settings).</Notice>;
 
   if (result) {
     const po = result.po, pr = result.pr;
