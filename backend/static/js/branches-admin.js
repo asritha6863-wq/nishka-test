@@ -102,6 +102,42 @@ async function _brRefresh() {
     h = '<div style="padding:30px;text-align:center;color:#9CA3AF">No branches yet. Click "Add Branch" to create one.</div>';
   }
   host.innerHTML = h;
+  await _brRenderSpellings(host, branches);
+}
+
+// pt.445 — staff records typed with a spelling that is not a store ("QUOZ" while the store is "AL QUOZ"): one click folds it in everywhere
+async function _brRenderSpellings(host, branches) {
+  let d; try { const r = await fetch(API + '/branches/unmatched-spellings'); if (!r.ok) return; d = await r.json(); } catch (e) { return; }
+  const rows = (d.spellings || []);
+  const active = branches.filter(b => b.is_active !== false);
+  let h = `<div class="card" data-testid="br-spellings" style="padding:14px;border:1px solid ${rows.length ? '#FDE68A' : '#E5E7EB'};border-radius:10px;background:${rows.length ? '#FFFBEB' : '#fff'};margin-top:6px">
+    <div style="font-size:14px;font-weight:800;color:#1E1B2E"><i class="fas fa-spell-check" style="margin-right:6px;color:#D97706"></i>Branch spellings on staff records</div>
+    <div style="font-size:12px;color:#6B7280;margin:4px 0 8px">A new store must be the same store everywhere — rosters, punch-in, Stock Turn, targets. Staff typed with another spelling are listed here; merging rewrites every record and remembers the spelling as an alias.</div>`;
+  if (!rows.length) h += '<div data-testid="br-spellings-ok" style="font-size:12.5px;color:#047857;font-weight:700">All staff records match an active branch.</div>';
+  rows.forEach(s => {
+    const opts = active.map(b => `<option value="${b.branch_id}" ${s.resolves_to && s.resolves_to === (b.name || '').toUpperCase() ? 'selected' : ''}>${b.name || b.branch_id}</option>`).join('');
+    h += `<div data-testid="br-spelling-${_brCanonKey(s.spelling)}" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0;border-top:1px solid #FDE68A;font-size:12.5px">
+      <b style="min-width:120px">${s.spelling}</b><span style="color:#6B7280">${s.staff} staff</span>
+      ${s.resolves_to ? `<span style="color:#047857">already reads as ${s.resolves_to}</span>` : '<span style="color:#B45309">not a branch</span>'}
+      <span style="margin-left:auto">Merge into <select id="br-sp-${_brCanonKey(s.spelling)}" data-testid="br-spelling-target-${_brCanonKey(s.spelling)}" style="padding:4px 6px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px">${opts}</select>
+      <button data-testid="br-spelling-merge-${_brCanonKey(s.spelling)}" onclick="_brAbsorb(${JSON.stringify(s.spelling)})" style="padding:5px 12px;background:#C04365;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;margin-left:6px">Merge</button></span></div>`;
+  });
+  host.insertAdjacentHTML('beforeend', h + '</div>');
+}
+function _brCanonKey(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+async function _brAbsorb(spelling) {
+  const sel = document.getElementById('br-sp-' + _brCanonKey(spelling)); const target = sel && sel.value;
+  if (!target) return;
+  try {
+    const pr = await fetch(API + '/branches/' + encodeURIComponent(target) + '/absorb-spelling', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spelling, commit: false }) });
+    const prev = await pr.json(); if (!pr.ok) throw new Error(prev.detail || 'Failed');
+    const what = Object.keys(prev.changes || {}).map(k => k + ': ' + prev.changes[k]).join('\n') || 'no records';
+    if (!confirm('Merge "' + spelling + '" into ' + prev.branch + '?\n\nRecords that will be rewritten:\n' + what + '\n\n"' + spelling + '" is then remembered as a spelling of ' + prev.branch + '.')) return;
+    const cr = await fetch(API + '/branches/' + encodeURIComponent(target) + '/absorb-spelling', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spelling, commit: true }) });
+    const res = await cr.json(); if (!cr.ok) throw new Error(res.detail || 'Failed');
+    alert('Done — ' + res.rows + ' record(s) now read ' + res.branch + '.');
+    _brAllUsers = null; await _brRefresh();
+  } catch (e) { alert(e.message); }
 }
 
 function _brOpenEdit(branch) {

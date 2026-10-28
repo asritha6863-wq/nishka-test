@@ -4,8 +4,9 @@ Keeps the same API contract for backward compatibility.
 """
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
-from typing import Optional, Dict
+from typing import Optional, Dict, List
 from datetime import datetime, timezone
+import re
 import uuid
 
 from database import db
@@ -24,6 +25,12 @@ _BRANCHES_TTL = 60.0
 
 def _bump_branches_cache():
     _BRANCHES_CACHE.clear()
+    # pt.445 — a new / renamed / re-activated store must show in Stock Turn at once (its report lists every active store)
+    try:
+        from routes.sales_dashboard.stock_turn import _clear_stock_turn_cache
+        _clear_stock_turn_cache()
+    except Exception:  # noqa: BLE001
+        pass
     # pt.213 — Dynamic Branches: any branch create/edit/toggle/delete also
     # refreshes the dynamic branch-alias maps (fire-and-forget) so a new store
     # canonicalises everywhere with zero developer steps.
@@ -196,7 +203,7 @@ async def create_branch(branch_data: BranchCreate):
             "country": "",
             "manager_id": branch_data.manager_id or "",
             "director_id": branch_data.director_id or "",
-            "aliases": [str(a).strip().upper() for a in (branch_data.aliases or []) if str(a).strip()],
+            "aliases": _auto_aliases(upper_name, branch_id_upper, branch_data.aliases),
             "is_active": True,
         },
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -205,6 +212,109 @@ async def create_branch(branch_data: BranchCreate):
     _bump_branches_cache()
     doc.pop("_id", None)
     return _master_to_branch(doc)
+
+
+def _auto_aliases(name: str, code: str, given: Optional[List[str]]) -> List[str]:
+    """pt.445 — spellings a new store is likely to be typed as: without the 'AL ' prefix, without spaces/hyphens, the code."""
+    out: List[str] = [str(a).strip().upper() for a in (given or []) if str(a).strip()]
+    for cand in (re.sub(r"^AL[\s-]+", "", name), name.replace(" ", ""), name.replace(" ", "-"), code):
+        c = (cand or "").strip().upper()
+        if c and c != name and c not in out:
+            out.append(c)
+    return out
+
+
+_SPELLING_TARGETS = [  # pt.445 — every place a branch name is stored as a scalar
+    ("users", "branch_id"), ("users", "branch"), ("sales_invoices", "branch"), ("employee_sales_targets", "branch"),
+    ("attendance", "branch"), ("attendance_logs", "branch"), ("walk_ins", "branch"), ("walk_in_live_entries", "branch"),
+    ("rush_alerts", "branch"), ("scheme_incentives", "store_branch"), ("duty_rosters", "branch"), ("duty_roster_weekly_off", "branch"),
+    ("duty_roster_history", "branch"), ("duty_roster_changes", "branch"), ("duty_roster_swaps", "branch"), ("branch_locations", "branch_name"),
+    ("stock_daily_snapshots", "branch"), ("face_registrations", "branch"),
+]
+_SPELLING_ARRAY_TARGETS = [("users", "assigned_branches"), ("users", "portal_branches")]
+
+
+@router.get("/branches/unmatched-spellings")
+async def unmatched_spellings():
+    """pt.445 — branch spellings on active staff records that do not resolve to an ACTIVE store in Branch Management."""
+    from routes.sales_dashboard import normalize_branch as _nb
+    masters = await db.masters.find({"master_type": "branch"}, {"_id": 0, "value": 1, "metadata.is_active": 1}).to_list(500)
+    active = {(m.get("value") or "").strip().upper() for m in masters if (m.get("metadata") or {}).get("is_active") is not False}
+    rows = await db.users.aggregate([
+        {"$match": {"is_active": {"$ne": False}, "is_test_account": {"$ne": True}, "branch_id": {"$nin": [None, ""]}}},
+        {"$group": {"_id": "$branch_id", "n": {"$sum": 1}}},
+    ]).to_list(200)
+    out = []
+    for r in rows:
+        raw = str(r["_id"]).strip()
+        canon = _nb(raw)
+        if canon.upper() in active and canon.upper() == raw.upper():
+            continue
+        out.append({"spelling": raw, "staff": r["n"], "resolves_to": canon if canon.upper() in active else None})
+    out.sort(key=lambda x: (-x["staff"], x["spelling"]))
+    return {"spellings": out, "active_branches": sorted(active)}
+
+
+class AbsorbIn(BaseModel):
+    spelling: str
+    commit: bool = True
+
+
+@router.post("/branches/{branch_id}/absorb-spelling")
+async def absorb_spelling(branch_id: str, body: AbsorbIn):
+    """pt.445 — fold one stray spelling (e.g. staff typed as 'QUOZ') into this store everywhere: rewrite every record that
+    carries it, remember it as an alias so future uploads fold too, and refresh the caches. Dry-run with commit=false."""
+    canon_key = "".join(ch for ch in (branch_id or "").upper() if ch.isalnum())
+    master = None
+    for b in await db.masters.find({"master_type": "branch"}, {"_id": 0}).to_list(500):
+        meta = b.get("metadata") or {}
+        if canon_key in ("".join(ch for ch in str(meta.get("branch_id", "")).upper() if ch.isalnum()), "".join(ch for ch in str(b.get("value", "")).upper() if ch.isalnum())):
+            master = b
+            break
+    if not master:
+        raise HTTPException(404, "Branch not found")
+    canonical = (master.get("value") or "").strip().upper()
+    spelling = (body.spelling or "").strip()
+    if not spelling or spelling.upper() == canonical:
+        raise HTTPException(400, "Give the other spelling (not the branch's own name)")
+    other = await db.masters.find_one({"master_type": "branch", "value": spelling.upper(), "item_id": {"$ne": master["item_id"]}})
+    if other:
+        raise HTTPException(400, f"'{spelling.upper()}' is another branch — use Edit to merge branches, not spellings")
+    rx = {"$regex": f"^{re.escape(spelling)}$", "$options": "i"}
+    changes: dict = {}
+    for col, field in _SPELLING_TARGETS:
+        try:
+            n = await db[col].count_documents({field: rx})
+        except Exception:  # noqa: BLE001
+            continue
+        if not n:
+            continue
+        if body.commit:
+            await db[col].update_many({field: rx}, {"$set": {field: canonical}})
+        changes[f"{col}.{field}"] = n
+    for col, field in _SPELLING_ARRAY_TARGETS:
+        n = await db[col].count_documents({field: rx})
+        if not n:
+            continue
+        if body.commit:
+            async for u in db[col].find({field: rx}, {"_id": 1, field: 1}):
+                arr = [canonical if str(x).strip().upper() == spelling.upper() else x for x in (u.get(field) or [])]
+                await db[col].update_one({"_id": u["_id"]}, {"$set": {field: list(dict.fromkeys(arr))}})
+        changes[f"{col}.{field}"] = n
+    if body.commit:
+        aliases = [str(a).strip().upper() for a in ((master.get("metadata") or {}).get("aliases") or [])]
+        if spelling.upper() not in aliases:
+            aliases.append(spelling.upper())
+        await db.masters.update_one({"item_id": master["item_id"]}, {"$set": {"metadata.aliases": aliases}})
+        from routes.sales_dashboard import refresh_branch_aliases
+        await refresh_branch_aliases()
+        _bump_branches_cache()
+        try:
+            from routes.users import _bump_users_cache
+            _bump_users_cache()
+        except Exception:  # noqa: BLE001
+            pass
+    return {"branch": canonical, "spelling": spelling.upper(), "committed": body.commit, "rows": sum(changes.values()), "changes": changes}
 
 
 @router.put("/branches/{branch_id}")

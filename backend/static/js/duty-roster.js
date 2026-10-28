@@ -24,7 +24,7 @@ async function renderDutyRoster(c) {
   var h = '<div data-testid="duty-roster-page">';
   h += '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px"><div><h3 style="margin:0">Duty Roster</h3><div style="font-size:12px;color:#64748b">' + (_drMe.can_plan ? 'You plan: ' + (_drMe.is_owner || _drMe.is_hr ? 'any store' : _drMe.maker_stores.join(', ')) + '. ' : '') + (_drMe.can_approve ? 'You approve: ' + (_drMe.is_owner || _drMe.is_hr ? 'any store' : _drMe.approver_stores.join(', ')) + '. ' : '') + (!_drMe.can_plan && !_drMe.can_approve && !_drMe.view_all ? 'View only.' : '') + '</div></div>';
   h += '<div style="display:flex;gap:6px;flex-wrap:wrap">';
-  (hasInbox ? [['approvals', 'Approvals' + badge(inboxTotal)]] : []).concat([['plan', 'Plan & approve'], ['changes', 'Pending changes' + badge(pend.changes || 0)], ['swaps', 'Shift swaps' + badge(pend.swaps || 0)]]).concat(hasInbox ? [['weeklyoff', 'Weekly offs'], ['fairness', 'Fairness']] : []).concat([['attendance', 'Attendance match'], ['history', 'Change history']]).concat(_drMe.view_all ? [['settings', 'Settings']] : []).forEach(function (t) {
+  (hasInbox ? [['approvals', 'Approvals' + badge(inboxTotal)]] : []).concat([['plan', 'Plan & approve'], ['changes', 'Pending changes' + badge(pend.changes || 0)], ['swaps', 'Shift swaps' + badge(pend.swaps || 0)]]).concat(hasInbox ? [['weeklyoff', 'Weekly offs'], ['fairness', 'Fairness']] : []).concat([['attendance', 'Attendance match'], ['history', 'Change history']]).concat(hasInbox ? [['edits', 'Edits']] : []).concat(_drMe.view_all ? [['settings', 'Settings']] : []).forEach(function (t) {
     h += '<button class="btn ' + (_drTab === t[0] ? 'btn-primary' : 'btn-outline') + '" data-testid="dr-tab-' + t[0] + '" onclick="_drTab=\'' + t[0] + '\';renderDutyRoster(document.getElementById(\'content\'))" style="padding:7px 14px;font-size:13px">' + t[1] + '</button>';
   });
   h += '</div></div>';
@@ -39,8 +39,35 @@ async function renderDutyRoster(c) {
   else if (_drTab === 'swaps') await _drRenderSwaps(body);
   else if (_drTab === 'attendance') await _drRenderAttendance(body);
   else if (_drTab === 'history') await _drRenderHistory(body);
+  else if (_drTab === 'edits') await _drRenderEdits(body);
   else await _drRenderSettings(body);
 }
+
+// ───────── pt.445 · edits of published weeks (who changed what, how many times) + Monday digest to HR ─────────
+async function _drRenderEdits(body) {
+  var weeks = window._drEditWeeks || 4;
+  var h = '<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap"><label style="font-size:12px;font-weight:700;color:#555">Store</label><select id="dr-edits-store" data-testid="dr-edits-store" onchange="_drStore=this.value;_drRenderEdits(document.getElementById(\'dr-body\'))" style="padding:8px;border:1px solid #ddd;border-radius:8px"><option value="">All my stores</option>' + _drMe.stores.map(function (b) { return '<option value="' + b + '"' + (b === _drStore ? ' selected' : '') + '>' + b + '</option>'; }).join('') + '</select>';
+  h += '<select data-testid="dr-edits-weeks" onchange="window._drEditWeeks=parseInt(this.value,10);_drRenderEdits(document.getElementById(\'dr-body\'))" style="padding:8px;border:1px solid #ddd;border-radius:8px">' + [1, 4, 8, 12, 26].map(function (w) { return '<option value="' + w + '"' + (w === weeks ? ' selected' : '') + '>Last ' + w + ' week' + (w > 1 ? 's' : '') + '</option>'; }).join('') + '</select>';
+  if (_drMe.view_all) h += '<button class="btn btn-outline" data-testid="dr-edits-digest-now" onclick="_drEditDigestNow()" style="padding:7px 12px;font-size:12.5px"><i class="fas fa-paper-plane" style="margin-right:5px"></i>Send digest to HR now</button><span style="font-size:11.5px;color:#64748b">HR + owner get it every Monday 09:30 (WhatsApp · app · e-mail).</span>';
+  h += '</div>';
+  var d; try { d = await _drGet('/edits' + _drQ('&weeks=' + weeks + (_drStore ? '&branch=' + encodeURIComponent(_drStore) : ''))); } catch (e) { body.innerHTML = h + '<div style="color:#B42318">' + e.message + '</div>'; return; }
+  if (!d.rosters.length) { body.innerHTML = h + '<div data-testid="dr-edits-empty" style="padding:18px;background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:10px;color:#64748b;font-size:13px">No published week was edited since ' + _drNice(d.since) + '.</div>'; return; }
+  h += '<div data-testid="dr-edits-summary" style="font-size:12.5px;color:#475569;margin-bottom:8px"><b>' + d.total_edits + '</b> edit(s) on <b>' + d.rosters.length + '</b> roster(s) · ' + d.stores.join(', ') + '</div>';
+  d.rosters.forEach(function (ro) {
+    h += '<div data-testid="dr-edits-roster-' + ro.roster_id + '" style="background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:12px 14px;margin-bottom:10px">';
+    h += '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><div><b>' + ro.branch + '</b> · ' + (ro.date_from ? _drNice(ro.date_from) + ' – ' + _drNice(ro.date_to) : ro.roster_id) + (ro.deleted ? ' <span style="color:#B42318;font-size:11px">(roster since deleted)</span>' : '') + '</div>';
+    h += '<span data-testid="dr-edits-count-' + ro.roster_id + '" style="background:#FEF3C7;color:#92400E;font-weight:800;font-size:12px;border-radius:999px;padding:3px 10px">edited ' + ro.edit_count + '×</span></div>';
+    h += '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px"><thead><tr style="color:#64748b"><th style="text-align:left;padding:5px">Edit</th><th style="text-align:left;padding:5px">Changed by</th><th style="text-align:left;padding:5px">Approved by</th><th style="text-align:left;padding:5px">When</th><th style="text-align:left;padding:5px">What changed</th></tr></thead><tbody>';
+    ro.edits.forEach(function (e) {
+      h += '<tr style="border-top:1px solid #F1F5F9;vertical-align:top"><td style="padding:5px;font-weight:800">#' + e.n + '</td><td style="padding:5px">' + (e.by_name || e.by || '—') + '</td><td style="padding:5px">' + (e.approved_by_name || e.approved_by || '—') + '</td><td style="padding:5px;white-space:nowrap">' + new Date(e.at).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + '</td>';
+      h += '<td style="padding:5px;color:#475569">' + e.cells + ' day(s) · ' + e.people + ' staff' + (e.note && e.note !== 'roster edited' ? ' · <i>' + e.note + '</i>' : '') + '<div style="font-size:11px;color:#64748b">' + e.lines.join('<br>') + (e.cells > e.lines.length ? '<br>… +' + (e.cells - e.lines.length) + ' more' : '') + '</div></td></tr>';
+    });
+    h += '</tbody></table></div>';
+  });
+  body.innerHTML = h;
+}
+async function _drEditDigestNow() { try { var d = await _drSend('POST', '/edits/digest/run-now', { dry_run: false }); alert('Digest sent to ' + d.recipients.join(', ') + (d.emails.length ? ' (+ e-mail to ' + d.emails.length + ')' : '') + ': ' + d.total_edits + ' edit(s).'); } catch (e) { alert(e.message); } }
+async function _drWoNudgeNow() { try { var d = await _drSend('POST', '/weekly-off/nudge/run-now', { dry_run: false }); var ks = Object.keys(d.stores || {}); alert(ks.length ? 'Reminder sent for ' + ks.map(function (b) { return b + ' (' + d.stores[b].missing + ' missing → ' + d.sent[b].length + ' manager(s))'; }).join(', ') : 'Every staff member already has a weekly off — nothing to send.'); } catch (e) { alert(e.message); } }
 
 // ───────── plan & approve ─────────
 async function _drRenderPlan(body) {
@@ -298,7 +325,7 @@ async function _drRenderWeeklyOff(body) {
   h += '</div><div id="dr-wo-digest"></div>';
   var d, rep; try { d = await _drGet('/weekly-off' + _drQ('&branch=' + encodeURIComponent(_drStore))); rep = await _drGet('/weekly-off/report' + _drQ('&branch=' + encodeURIComponent(_drStore) + '&month=' + month)); } catch (e) { body.innerHTML = h + '<div style="color:#B42318">' + e.message + '</div>'; return; }
   var cap = function (x) { return x ? x.charAt(0).toUpperCase() + x.slice(1) : ''; };
-  h += '<div style="font-size:12px;color:#64748b;margin-bottom:8px">Each employee has <b>one fixed weekly off</b>. The store manager or Store Director sets it once; after that <b>only HR / owner can change it</b> (a reason is kept in the history). New rosters start with the OFF already placed; the manager may still put the person on duty that week — it is flagged and counted in the report below. <span data-testid="dr-wo-unset" style="font-weight:800;color:' + (d.unset ? '#B45309' : '#047857') + '">' + d.unset + ' without a weekly off</span>' + (d.can.change && d.staff.length - d.unset > 0 ? ' · <button class="btn btn-outline" data-testid="dr-wo-clear-store" onclick="_drWoClearStore()" style="padding:2px 10px;font-size:11.5px;color:#B42318;border-color:#FCA5A5"><i class="fas fa-trash" style="margin-right:4px"></i>Clear all weekly offs of ' + _drStore + '</button>' : '') + '</div>';
+  h += '<div style="font-size:12px;color:#64748b;margin-bottom:8px">Each employee has <b>one fixed weekly off</b>. The store manager or Store Director sets it once; after that <b>only HR / owner can change it</b> (a reason is kept in the history). New rosters start with the OFF already placed; the manager may still put the person on duty that week — it is flagged and counted in the report below. <span data-testid="dr-wo-unset" style="font-weight:800;color:' + (d.unset ? '#B45309' : '#047857') + '">' + d.unset + ' without a weekly off</span>' + (d.can.change && d.staff.length - d.unset > 0 ? ' · <button class="btn btn-outline" data-testid="dr-wo-clear-store" onclick="_drWoClearStore()" style="padding:2px 10px;font-size:11.5px;color:#B42318;border-color:#FCA5A5"><i class="fas fa-trash" style="margin-right:4px"></i>Clear all weekly offs of ' + _drStore + '</button>' : '') + (_drMe.view_all ? ' · <button class="btn btn-outline" data-testid="dr-wo-nudge-now" onclick="_drWoNudgeNow()" style="padding:2px 10px;font-size:11.5px"><i class="fas fa-bell" style="margin-right:4px"></i>Remind store managers now</button> <span style="font-size:11px">(automatic every Monday 10:00 until everyone has one)</span>' : '') + '</div>';
   // pt.421 — drag board: drop a name into a day (HTML5 drag & drop; locked names only move for HR)
   var canMove = function (s) { return s.weekly_off ? d.can.change : d.can.set; };
   window._drWoCan = d.can; window._drWoNames = {}; d.staff.forEach(function (s) { window._drWoNames[s.employee_id] = { name: s.name, set_by: s.weekly_off_set_by, dow: s.weekly_off }; });

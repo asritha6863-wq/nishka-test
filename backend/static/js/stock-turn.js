@@ -2206,6 +2206,9 @@ function _stRender() {
         <span style="font-size:11px;color:#94A3B8;margin-left:8px">${bSub} sold · ${b.categories.length} categories</span>${bStud}</div>
         <div style="display:flex;gap:6px">${bPills}</div>
       </div>`;
+    if (b.no_data) {
+      html += `<div data-testid="st-branch-nodata-${b.branch}" style="padding:12px 14px;border:1px dashed #CBD5E1;border-radius:10px;background:#F8FAFC;color:#64748B;font-size:12.5px"><i class="fas fa-cloud-upload-alt" style="margin-right:6px;color:#94A3B8"></i>No sales or daily-stock file for <b>${b.branch}</b> in this period yet — this store was added in Branch Management and will fill in with its first upload.</div>`;
+    }
 
     b.categories.forEach(cat => {
       const key = b.branch + '::' + cat.category;

@@ -23,7 +23,7 @@ LOG = "attendance_punch_reminder_log"
 UAE = timezone(timedelta(hours=4))
 DEFAULTS = {
     "all_staff": True, "scope": "all", "geo_mode": "strict", "missing_pin": "allow_flag", "selfie_mode": "registered_only",
-    "reminder_in_enabled": True, "reminder_in_minutes": 10, "reminder_out_enabled": True, "reminder_out_minutes": 15,
+    "reminder_in_enabled": True, "reminder_in_minutes": 0, "reminder_out_enabled": True, "reminder_out_minutes": 15,
     "alert_late": True, "alert_geo": True,  # pt.433 — WhatsApp + bell to the store manager the moment a punch is late / away
     "announced_at": None, "announced_count": 0, "enabled_at": None, "enabled_by": None,
 }
@@ -358,13 +358,17 @@ async def punch_reminders(now: Optional[datetime] = None, dry_run: bool = False)
             start, end = min(starts), max(ends)
             att = atts.get(eid) or {}
             out["checked"] += 1
-            if s.get("reminder_in_enabled") and not att.get("check_in_time") and minute >= start + int(s.get("reminder_in_minutes") or 10) and minute < end:
+            if s.get("reminder_in_enabled") and not att.get("check_in_time") and minute >= start + int(s.get("reminder_in_minutes") or 0) and minute < end:
                 key = f"in-{eid}-{today}"
                 if not await db[LOG].find_one({"key": key}):
                     out["in"] += 1
                     if not dry_run:
                         await db[LOG].insert_one({"key": key, "employee_id": eid, "kind": "in", "at": _now_iso(), "branch": roster.get("branch")})
-                        await _notify(eid, "Punch in reminder", f"Your {sh.get('name') or code} shift started at {sh['slots'][0].get('start')} and you have not punched in yet. Open Nishka One → Attendance → Check In.", "attendance_punch_in_reminder")
+                        _at = sh['slots'][0].get('start')
+                        _msg = (f"Your {sh.get('name') or code} shift starts now ({_at}) — please punch in. Open Nishka One → Attendance → Punch In."
+                                if not int(s.get("reminder_in_minutes") or 0) else
+                                f"Your {sh.get('name') or code} shift started at {_at} and you have not punched in yet. Open Nishka One → Attendance → Check In.")
+                        await _notify(eid, "Punch in reminder", _msg, "attendance_punch_in_reminder")
             if s.get("reminder_out_enabled") and att.get("check_in_time") and not att.get("check_out_time") and minute >= end + int(s.get("reminder_out_minutes") or 15):
                 key = f"out-{eid}-{today}"
                 if not await db[LOG].find_one({"key": key}):

@@ -53,6 +53,15 @@ _BRANCH_ALIAS_MAP = {
 }
 
 
+def _dyn_maps() -> dict:
+    """pt.445 — the Branch-Management driven alias maps (routes/sales_dashboard/core.py), read lazily to avoid an import cycle."""
+    try:
+        from routes.sales_dashboard.core import _DYN_BRANCH_ALIASES
+        return _DYN_BRANCH_ALIASES
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def normalize_branch(name: Optional[str]) -> str:
     """Fold any branch name variant to its canonical UPPER-CASE form.
 
@@ -61,19 +70,37 @@ def normalize_branch(name: Optional[str]) -> str:
       "mussafah"    -> "MUSAFFAH"
       "MUSAFFAH"    -> "MUSAFFAH"
       "Al Barsha"   -> "BARSHA"
+      "Al quoz" / "QUOZ" -> "AL QUOZ"  (pt.445 — a store added in Branch Management, with its aliases, wins over the
+                                        generic "strip AL" rule, so one new branch is the same branch everywhere)
     """
     if not name:
         return ""
-    # First strip any leading "AL " / "AL-" and uppercase, then look up in alias.
-    s = re.sub(r"^al[\s-]+", "", str(name).strip(), flags=re.IGNORECASE)
-    upper = s.upper().strip()
-    # Try direct match first, then with "AL " re-added (some keys have AL prefix).
-    if upper in _BRANCH_ALIAS_MAP:
-        return _BRANCH_ALIAS_MAP[upper]
     full_upper = str(name).strip().upper()
     if full_upper in _BRANCH_ALIAS_MAP:
         return _BRANCH_ALIAS_MAP[full_upper]
+    dyn = _dyn_maps()
+    learned = dyn.get("learned") or {}
+    if full_upper in learned:
+        return learned[full_upper]
+    ak = "".join(ch for ch in full_upper if ch.isalnum())
+    alnum = dyn.get("alnum") or {}
+    if ak and ak in alnum:
+        return alnum[ak]
+    # First strip any leading "AL " / "AL-" and uppercase, then look up in alias.
+    s = re.sub(r"^al[\s-]+", "", str(name).strip(), flags=re.IGNORECASE)
+    upper = s.upper().strip()
+    if upper in _BRANCH_ALIAS_MAP:
+        return _BRANCH_ALIAS_MAP[upper]
     return upper
+
+
+def branch_spellings(name: Optional[str]) -> List[str]:
+    """pt.445 — every spelling known for a branch (static map + Branch-Management aliases + the name itself)."""
+    canon = normalize_branch(name)
+    out = {canon}
+    out |= {k for k, v in _BRANCH_ALIAS_MAP.items() if v == canon}
+    out |= {k for k, v in (_dyn_maps().get("learned") or {}).items() if v == canon}
+    return sorted(x for x in out if x)
 
 
 def branch_match_regex(name: Optional[str]) -> dict:
@@ -89,6 +116,7 @@ def branch_match_regex(name: Optional[str]) -> dict:
     canon = normalize_branch(name)
     variants = {k for k, v in _BRANCH_ALIAS_MAP.items() if v == canon}
     variants.add(canon)
+    variants |= set(branch_spellings(canon))  # pt.445 — Branch-Management aliases too
     alts = "|".join(sorted(re.escape(v) for v in variants if v))
     if not alts:
         alts = re.escape(canon)

@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from database import db
-from helpers.branch_scope import normalize_branch
+from helpers.branch_scope import normalize_branch, branch_spellings
 
 router = APIRouter(prefix="/api/duty-roster", tags=["duty-roster"])
 logger = logging.getLogger(__name__)
@@ -101,6 +101,12 @@ async def role_of(eid: str) -> dict:
             makers = sorted(set(makers) | {own})
         if des in APPROVER_DESIGNATIONS and own not in approvers:
             approvers = sorted(set(approvers) | {own})
+    # pt.445 — Branch Management: the branch's Manager plans it, its Director approves it (so a new store works at once)
+    for b, m in (await _branch_masters()).items():
+        if m["manager_id"] == eid and b not in makers:
+            makers = sorted(set(makers) | {b})
+        if m["director_id"] == eid and b not in approvers:
+            approvers = sorted(set(approvers) | {b})
     return {"employee_id": eid, "name": u.get("name"), "branch": own, "is_owner": is_owner, "is_hr": is_hr,
             "maker_stores": makers, "approver_stores": approvers, "view_all": is_owner or is_hr,
             "can_plan": is_owner or is_hr or bool(makers), "can_approve": is_owner or is_hr or bool(approvers), "can_hr_approve": is_owner or is_hr, "settings": s}
@@ -123,12 +129,44 @@ def _can_approve(r: dict, branch: str) -> bool:
 async def _approver_ids(branch: str, s: dict) -> list:
     """Who is told a roster waits for approval: the store's directors (+ HR when the store has none)."""
     ids = list((s.get("store_roles") or {}).get(branch, {}).get("approvers") or [])
-    async for u in db.users.find({"is_active": {"$ne": False}, "branch_id": {"$regex": f"^{branch}$", "$options": "i"}, "designation": {"$in": list(APPROVER_DESIGNATIONS)}}, {"_id": 0, "employee_id": 1}):
+    async for u in db.users.find({"is_active": {"$ne": False}, "branch_id": _branch_q(branch), "designation": {"$in": list(APPROVER_DESIGNATIONS)}}, {"_id": 0, "employee_id": 1}):
         if u["employee_id"] not in ids:
             ids.append(u["employee_id"])
+    d = ((await _branch_masters()).get(branch) or {}).get("director_id")  # pt.445 — Branch Management → Director
+    if d and d not in ids:
+        ids.append(d)
     if not ids:
         ids = list(s.get("hr_approvers") or DEFAULT_HR)
     return ids
+
+
+def _branch_q(branch: str) -> dict:
+    """pt.445 — match a users.branch_id under every spelling the store is known by (static map + Branch-Management aliases)."""
+    import re as _re
+    return {"$regex": "^(" + "|".join(_re.escape(x) for x in branch_spellings(branch)) + ")$", "$options": "i"}
+
+
+async def _branch_masters() -> Dict[str, dict]:
+    """pt.445 — ACTIVE stores from Branch Management: canonical name → {manager_id, director_id} (HO excluded)."""
+    out: Dict[str, dict] = {}
+    async for m in db.masters.find({"master_type": "branch", "metadata.is_active": {"$ne": False}}, {"_id": 0, "value": 1, "metadata": 1}):
+        b = normalize_branch(m.get("value") or "")
+        if b and b != "HO":
+            meta = m.get("metadata") or {}
+            out[b] = {"manager_id": (meta.get("manager_id") or "").strip(), "director_id": (meta.get("director_id") or "").strip()}
+    return out
+
+
+async def _all_stores(s: Optional[dict] = None) -> List[str]:
+    """pt.445 — every store the roster knows: Branch Management (active) is the source of truth; without it, Settings / staff branches."""
+    s = s or await get_settings()
+    stores = set((await _branch_masters()).keys())
+    if not stores:
+        stores = {normalize_branch(b) for b in (s.get("store_roles") or {}).keys()}
+    if not stores:
+        stores = {normalize_branch(b) for b in await db.users.distinct("branch_id", {"is_active": {"$ne": False}}) if b}
+    stores.discard("HO"); stores.discard("")
+    return sorted(stores)
 
 
 async def _shifts() -> List[dict]:
@@ -149,7 +187,7 @@ def _code_label(code: str, shifts: Dict[str, dict]) -> str:
 
 
 async def _staff(branch: str) -> List[dict]:
-    q: dict = {"is_active": {"$ne": False}, "branch_id": {"$regex": f"^{branch}$", "$options": "i"}}
+    q: dict = {"is_active": {"$ne": False}, "branch_id": _branch_q(branch)}
     if not _TEST_SCOPE.get():
         q["is_test_account"] = {"$ne": True}
     rows = await db.users.find(q, {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "department": 1}).to_list(200)
@@ -392,6 +430,10 @@ class SettingsIn(BaseModel):
     late_repeat_threshold: Optional[int] = None
     swap_nudge_hours: Optional[int] = None
     min_headcount: Optional[Dict[str, int]] = None
+    wo_nudge_enabled: Optional[bool] = None  # pt.445 — Monday weekly-off reminder to store managers
+    wo_nudge_time_uae: Optional[str] = None
+    edit_digest_enabled: Optional[bool] = None  # pt.445 — Monday roster-edit digest to HR
+    edit_digest_time_uae: Optional[str] = None
 
 
 # ───────────────────────── endpoints ─────────────────────────
@@ -399,9 +441,7 @@ class SettingsIn(BaseModel):
 async def me(employee_id: str = Query(...)):
     r = await role_of(employee_id)
     s = r.pop("settings")
-    stores = sorted((s.get("store_roles") or {}).keys())
-    if not stores:
-        stores = sorted({normalize_branch(b) for b in await db.users.distinct("branch_id", {"is_active": {"$ne": False}}) if b and b != "HO"})
+    stores = await _all_stores(s)
     r["stores"] = stores if r["view_all"] else sorted(set(r["maker_stores"]) | set(r["approver_stores"]))
     r["shifts"] = await _shifts()
     r["off_blocked_days"] = s.get("off_blocked_days")
@@ -599,7 +639,7 @@ async def owed_off_nudge(force: bool = False, dry_run: bool = False, today: Opti
     if not dry_run:  # claim the slot first so a crash mid-way never re-sends to stores already notified
         await db[REMINDER_LOG].update_one({"key": log_key}, {"$set": {"key": log_key, "date": today.isoformat(), "at": _now(), "forced": force, "started": True}}, upsert=True)
     s = await get_settings()
-    branches = sorted({normalize_branch(x) for x in await db.users.distinct("branch_id", {"is_active": {"$ne": False}}) if x})
+    branches = await _all_stores(s)
     sent: Dict[str, List[str]] = {}
     stores: Dict[str, dict] = {}
     for b in branches:
@@ -1709,6 +1749,156 @@ async def reminders_send_now(body: ActIn):
     return await send_tomorrow_reminders(force=True)
 
 
+# ───────────────────────── pt.445 · Monday weekly-off reminder to store managers ─────────────────────────
+async def weekly_off_nudge(force: bool = False, dry_run: bool = False, today: Optional[date] = None) -> dict:
+    """Every Monday (wo_nudge_time_uae, default 10:00): one WhatsApp + in-app note per store to its managers naming the staff
+    who still have no fixed weekly off. Stores where everyone has one get nothing — the reminder stops by itself."""
+    today = today or _uae_today()
+    key = f"wo_nudge:{today.isoformat()}"
+    if not force and await db[REMINDER_LOG].find_one({"key": key}):
+        return {"skipped": "already sent", "date": today.isoformat()}
+    log_key = key if not force else f"wo_nudge_manual:{_now()[:16]}"
+    if not dry_run:
+        await db[REMINDER_LOG].update_one({"key": log_key}, {"$set": {"key": log_key, "date": today.isoformat(), "at": _now(), "forced": force, "started": True}}, upsert=True)
+    s = await get_settings()
+    stores: Dict[str, dict] = {}
+    sent: Dict[str, List[str]] = {}
+    for b in await _all_stores(s):
+        staff = await _staff(b)
+        missing = [x for x in staff if not x.get("weekly_off")]
+        if not staff or not missing:
+            continue
+        names = [x.get("name") or x["employee_id"] for x in missing]
+        text = (f"Weekly offs · {b}: {len(missing)} of {len(staff)} staff still have no fixed weekly off — "
+                + ", ".join(names[:12]) + (f" +{len(names) - 12} more" if len(names) > 12 else "")
+                + ". Set them in Nishka One → Admin Portal → Duty Roster → Weekly offs (new rosters then start with the OFF already placed).")
+        recipients = await _store_makers(b, s)
+        stores[b] = {"missing": len(missing), "staff": len(staff), "people": [x["employee_id"] for x in missing], "text": text, "recipients": recipients}
+        sent[b] = []
+        for mk in recipients:
+            if not dry_run:
+                await _notify(mk, f"Weekly offs still missing · {b}", text, "duty_wo_nudge")
+            sent[b].append(mk)
+    if not dry_run:
+        await db[REMINDER_LOG].update_one({"key": log_key}, {"$set": {"sent": sent, "done": _now(), "stores": {b: {k: v for k, v in x.items() if k != "text"} for b, x in stores.items()}}})
+    nxt = today + timedelta(days=(7 - today.weekday()) % 7 or 7)
+    return {"date": today.isoformat(), "next_monday": nxt.isoformat(), "stores": stores, "sent": sent, "dry_run": dry_run, "all_set": not stores}
+
+
+class RunNowIn(BaseModel):
+    employee_id: str
+    dry_run: bool = False
+
+
+@router.post("/weekly-off/nudge/run-now")
+async def weekly_off_nudge_now(body: RunNowIn):
+    r = await role_of(body.employee_id)
+    if not r["view_all"]:
+        raise HTTPException(403, "Only HR / owner")
+    return await weekly_off_nudge(force=True, dry_run=body.dry_run)
+
+
+# ───────────────────────── pt.445 · roster edits list + Monday digest to HR ─────────────────────────
+async def _edits(since: str, branches: Optional[List[str]] = None) -> dict:
+    """Approved edits of published weeks (history rows EDIT-n) grouped per roster → per edit (who, approved by, when, what)."""
+    q: dict = {"at": {"$gte": since}, "change_id": {"$regex": "^EDIT-"}}
+    if branches is not None:
+        q["branch"] = {"$in": branches}
+    rows = await db[HISTORY].find(q, {"_id": 0}).sort("at", 1).to_list(5000)
+    rosters: Dict[str, dict] = {}
+    for x in rows:
+        ro = rosters.setdefault(x["roster_id"], {"roster_id": x["roster_id"], "branch": x["branch"], "edits": {}, "cells": 0, "people": set()})
+        e = ro["edits"].setdefault(x["change_id"], {"change_id": x["change_id"], "n": int(x["change_id"].split("-")[-1] or 0), "by": x.get("requested_by"), "by_name": x.get("requested_by_name"),
+                                                     "approved_by": x.get("approved_by"), "approved_by_name": x.get("approved_by_name"), "at": x["at"], "note": x.get("reason"), "cells": 0, "people": set(), "lines": []})
+        e["cells"] += 1
+        e["people"].add(x["employee_id"])
+        ro["cells"] += 1
+        ro["people"].add(x["employee_id"])
+        if len(e["lines"]) < 12:
+            e["lines"].append(f"{x.get('name') or x['employee_id']} · {_nice(x['date'])}: {x.get('from_code') or '—'} → {x.get('to_code') or '—'}")
+    ids = list(rosters.keys())
+    meta = {d["roster_id"]: d async for d in db[ROSTERS].find({"roster_id": {"$in": ids}}, {"_id": 0, "roster_id": 1, "date_from": 1, "date_to": 1, "edit_count": 1, "status": 1, "created_by_name": 1})}
+    trash = {t["doc"]["roster_id"]: t async for t in db[TRASH].find({"kind": "roster", "doc.roster_id": {"$in": ids}}, {"_id": 0, "doc.roster_id": 1, "doc.date_from": 1, "doc.date_to": 1, "doc.edit_count": 1})}
+    out = []
+    for rid, ro in rosters.items():
+        m = meta.get(rid) or (trash.get(rid) or {}).get("doc") or {}
+        edits = sorted(ro["edits"].values(), key=lambda e: e["n"])
+        for e in edits:
+            e["people"] = len(e["people"])
+        out.append({"roster_id": rid, "branch": ro["branch"], "date_from": m.get("date_from"), "date_to": m.get("date_to"), "deleted": rid not in meta,
+                    "edit_count": int(m.get("edit_count") or len(edits)), "edits_in_window": len(edits), "cells": ro["cells"], "people": len(ro["people"]), "edits": edits})
+    out.sort(key=lambda r: (r["edits"][-1]["at"] if r["edits"] else ""), reverse=True)
+    return {"since": since, "rosters": out, "total_edits": sum(r["edits_in_window"] for r in out), "stores": sorted({r["branch"] for r in out})}
+
+
+@router.get("/edits")
+async def edits(employee_id: str = Query(...), weeks: int = 4, branch: Optional[str] = None):
+    """pt.445 — HR / owner: every approved edit of a published week; store heads and managers: their stores."""
+    r = await role_of(employee_id)
+    since = (_uae_today() - timedelta(weeks=max(1, min(weeks, 52)))).isoformat()
+    scope: Optional[List[str]] = None if r["view_all"] else sorted(set(r["maker_stores"]) | set(r["approver_stores"]))
+    if branch:
+        b = normalize_branch(branch)
+        if not _can_view(r, b):
+            raise HTTPException(403, "Not your store")
+        scope = [b]
+    elif scope == []:
+        raise HTTPException(403, "Only HR / owner / store heads")
+    return await _edits(since, scope)
+
+
+def _digest_lines(d: dict) -> List[str]:
+    lines = []
+    for ro in d["rosters"]:
+        wk = f"{_nice(ro['date_from'])}–{_nice(ro['date_to'])}" if ro.get("date_from") else ro["roster_id"]
+        who = "; ".join(f"edit {e['n']} by {e['by_name'] or e['by'] or '?'} (ok {e['approved_by_name'] or e['approved_by'] or '?'}, {e['cells']} day(s), {e['people']} staff)" for e in ro["edits"])
+        lines.append(f"{ro['branch']} {wk}: edited {ro['edit_count']}× in total — {who}" + (" — roster since deleted" if ro.get("deleted") else ""))
+    return lines
+
+
+async def edit_digest(force: bool = False, dry_run: bool = False, today: Optional[date] = None) -> dict:
+    """Every Monday (edit_digest_time_uae, default 09:30): HR + owner get WhatsApp + in-app + e-mail listing last week's roster edits."""
+    today = today or _uae_today()
+    key = f"edit_digest:{today.isoformat()}"
+    if not force and await db[REMINDER_LOG].find_one({"key": key}):
+        return {"skipped": "already sent", "date": today.isoformat()}
+    log_key = key if not force else f"edit_digest_manual:{_now()[:16]}"
+    if not dry_run:
+        await db[REMINDER_LOG].update_one({"key": log_key}, {"$set": {"key": log_key, "date": today.isoformat(), "at": _now(), "forced": force, "started": True}}, upsert=True)
+    s = await get_settings()
+    since = (today - timedelta(days=7)).isoformat()
+    d = await _edits(since)
+    lines = _digest_lines(d)
+    head = f"Duty roster edits {_nice(since)} → {_nice(today.isoformat())}: {d['total_edits']} edit(s) on {len(d['rosters'])} roster(s) across {len(d['stores'])} store(s)."
+    text = head + ("\n" + "\n".join(lines) if lines else " No published week was edited.")
+    recipients = sorted(set(s.get("hr_approvers") or DEFAULT_HR) | {"007"})
+    html = f"<p><b>{head}</b></p>" + ("<ul>" + "".join(f"<li>{ln}</li>" for ln in lines) + "</ul>" if lines else "<p>No published week was edited.</p>") + "<p>Full list: Nishka One → Admin Portal → Duty Roster → Edits.</p>"
+    emails: List[str] = []
+    for eid in recipients:
+        u = await _user(eid)
+        if u and u.get("email"):
+            emails.append(u["email"])
+    if not dry_run:
+        for eid in recipients:
+            await _notify(eid, "Weekly roster edit digest", text, "duty_edit_digest")
+        if emails:
+            try:
+                from routes.email_service import send_email
+                await send_email(emails, f"Duty roster edits — week to {_nice(today.isoformat())}", html)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("[duty-roster] edit digest e-mail failed: %s", e)
+        await db[REMINDER_LOG].update_one({"key": log_key}, {"$set": {"sent": recipients, "emails": emails, "edits": d["total_edits"], "done": _now()}})
+    return {"date": today.isoformat(), "since": since, "recipients": recipients, "emails": emails, "total_edits": d["total_edits"], "rosters": len(d["rosters"]), "text": text, "dry_run": dry_run}
+
+
+@router.post("/edits/digest/run-now")
+async def edit_digest_now(body: RunNowIn):
+    r = await role_of(body.employee_id)
+    if not r["view_all"]:
+        raise HTTPException(403, "Only HR / owner")
+    return await edit_digest(force=True, dry_run=body.dry_run)
+
+
 async def _reminder_loop():
     logger.info("[duty-roster] reminder loop started")
     while True:
@@ -1727,6 +1917,10 @@ async def _reminder_loop():
                 await weekly_off_digest()
             if now.weekday() == 0 and s.get("owed_nudge_enabled", True) and _past(now, s.get("owed_nudge_time_uae") or "11:00", 11, 0):
                 await owed_off_nudge()
+            if now.weekday() == 0 and s.get("wo_nudge_enabled", True) and _past(now, s.get("wo_nudge_time_uae") or "10:00", 10, 0):
+                await weekly_off_nudge()
+            if now.weekday() == 0 and s.get("edit_digest_enabled", True) and _past(now, s.get("edit_digest_time_uae") or "09:30", 9, 30):
+                await edit_digest()
         except Exception as e:  # noqa: BLE001
             logger.error("[duty-roster] reminder loop error: %s", e)
         await asyncio.sleep(60)
@@ -1757,12 +1951,18 @@ class SwapIn(BaseModel):
 
 
 async def _store_makers(branch: str, settings: dict) -> List[str]:
-    """Store managers who may approve swaps: Settings makers + Portal Access → Duty Roster holders for the store."""
+    """Store managers who may approve swaps: Settings makers + Portal Access → Duty Roster holders + Branch-Management manager."""
     ids = set((settings.get("store_roles") or {}).get(branch, {}).get("makers") or [])
-    async for u in db.users.find({"is_active": {"$ne": False}, "portal_access": "duty-roster"}, {"_id": 0, "employee_id": 1, "branch_id": 1, "portal_branches": 1}):
+    live = {} if _TEST_SCOPE.get() else {"is_test_account": {"$ne": True}}
+    async for u in db.users.find({"is_active": {"$ne": False}, "portal_access": "duty-roster", **live}, {"_id": 0, "employee_id": 1, "branch_id": 1, "portal_branches": 1}):
         scope = [normalize_branch(b) for b in (u.get("portal_branches") or []) if b] or [normalize_branch(u.get("branch_id") or "")]
         if branch in scope:
             ids.add(u["employee_id"])
+    m = ((await _branch_masters()).get(branch) or {}).get("manager_id")
+    if m:
+        ids.add(m)
+    async for u in db.users.find({"is_active": {"$ne": False}, "branch_id": _branch_q(branch), "designation": {"$in": list(MAKER_DESIGNATIONS)}, **live}, {"_id": 0, "employee_id": 1}):
+        ids.add(u["employee_id"])
     return sorted(ids)
 
 

@@ -1161,6 +1161,12 @@ async def get_stock_turn_report(
             "value_turn": round(_sc / _ac, 2) if _ac > 0 else None,
         }
 
+    # pt.445 — every ACTIVE store from Branch Management is listed even before its first upload (empty card + "upload" hint)
+    async for m in db.masters.find({"master_type": "branch", "metadata.is_active": {"$ne": False}}, {"_id": 0, "value": 1}):
+        _mb = normalize_branch(m.get("value") or "")
+        if _mb and _mb != "HO" and (final is None or _mb in final):
+            grouped.setdefault(_mb, {})
+
     branches_out = []
     for b in sorted(grouped.keys()):
         cats_out = []
@@ -1231,6 +1237,7 @@ async def get_stock_turn_report(
             "stock_turn_pcs": _turn(tot_pcs, days, tot_avg_pcs),
             "has_metal": bool(metal_cats),
             "has_stone": bool(stone_cats),
+            "no_data": not cats_out,  # pt.445 — store exists in Branch Management but has no sales / stock in this window yet
             "studded_stock_value": round(sum((c.get("avg_stock_cost") or 0) for c in cats_out if c.get("is_value_cat")), 2),
         }
         branches_out.append(bm)
