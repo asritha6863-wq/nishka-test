@@ -77,8 +77,9 @@ const PLATFORM_MODULES = [
   },
   { 
     key: 'attendance', icon: 'time-outline', title: 'Attendance, Leave & Payslips', 
-    description: 'Attendance, leave management & payslips',
-    color: '#0288D1', route: '/attendance', roles: ['all'], priority: 6.2
+    description: 'Punch in / out, leave & payslips',
+    // pt.447 — right after Ask Nishka (first tile for staff without it) so punch-in is one tap from the home screen
+    color: '#0288D1', route: '/attendance', roles: ['all'], priority: 0.6
   },
   {
     // pt.418 — Duty Roster planning for store managers / Store Directors / HR (shown only to people with roster authority — server rule)
