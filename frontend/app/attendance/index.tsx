@@ -15,6 +15,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
 import { attendanceAPI, leaveAPI } from '../../services/api';
+import { PinStoreCard } from '../../components/attendance/PinStoreCard';
 import Colors from '../../constants/Colors';
 import { getCurrentLocation, getFreshLocation } from '../../components/LocationGate';
 
@@ -424,6 +425,10 @@ export default function AttendanceHub() {
               <Ionicons name={punchRules.enabled ? 'location-outline' : 'information-circle-outline'} size={16} color={punchRules.enabled ? '#1D4ED8' : '#C2410C'} />
               <Text style={[styles.errorText, { color: punchRules.enabled ? '#1E40AF' : '#9A3412' }]}>{punchRules.hint}</Text>
             </View>
+          )}
+          {/* pt.446 — the store manager / director pins the shop from where he stands (malls blur GPS; the doorway is best) */}
+          {punchRules?.can_pin_store && !!punchRules?.stores?.length && user?.employee_id && (
+            <PinStoreCard employeeId={user.employee_id} branch={punchRules.stores[0]} pin={punchRules.pin || null} onSaved={loadData} />
           )}
           {!!todayStatus?.check_in_time && todayStatus?.source === 'mobile' && !!todayStatus?.geo_status && (
             <View style={[styles.errorBanner, { backgroundColor: todayStatus.geo_status === 'within_range' ? '#ECFDF5' : '#FEF3C7' }]} testID="punch-geo-flag">

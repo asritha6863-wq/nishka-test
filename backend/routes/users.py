@@ -4217,6 +4217,17 @@ async def get_canonical_branch_names(requester_id: Optional[str] = None):
     aliases: dict[str, list[str]] = {}
     for variant, canonical in _BRANCH_ALIAS_MAP.items():
         aliases.setdefault(canonical, []).append(variant)
+    # pt.446 — stores added in Branch Management (and their aliases) are canonical too; inactive ones drop out
+    async for m in db.masters.find({"master_type": "branch"}, {"_id": 0, "value": 1, "metadata": 1}):
+        v = (m.get("value") or "").strip().upper()
+        meta = m.get("metadata") or {}
+        if not v:
+            continue
+        if meta.get("is_active") is False:
+            canonical_set.discard(v)
+            continue
+        canonical_set.add(v)
+        aliases.setdefault(v, []).extend([v] + [str(a).strip().upper() for a in (meta.get("aliases") or []) if str(a).strip()])
     for k in aliases:
         aliases[k] = sorted(set(aliases[k]))
     valid_in_sales = sorted(

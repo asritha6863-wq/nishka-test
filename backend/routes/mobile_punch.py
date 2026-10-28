@@ -297,6 +297,7 @@ async def mobile_rules(employee_id: str):
     mode = s.get("selfie_mode") or "registered_only"
     selfie = mode == "required" or (mode == "registered_only" and bool(reg))
     radius = min((float(pins[_bkey(b)].get("radius_meters") or 50) for b in pinned), default=None)
+    can_pin = await _can_pin_store(u, stores[0] if stores else "")  # pt.446 — store manager / director / HR / owner may pin from the shop
     if not ok:
         hint = reason
     elif pinned:
@@ -305,7 +306,10 @@ async def mobile_rules(employee_id: str):
         hint = f"{stores[0] if stores else 'Your store'} has no GPS pin yet — use the machine until HR sets it"
     else:
         hint = f"{stores[0] if stores else 'Your store'} has no GPS pin yet — your punch is recorded and marked for HR" + (" · selfie" if selfie else "")
+        if can_pin:
+            hint += ". You can pin the store from inside the shop (below)."
     return {"enabled": ok, "reason": reason, "stores": stores, "pinned": pinned, "radius_m": radius, "geo_mode": s.get("geo_mode"), "missing_pin": s.get("missing_pin"),
+            "can_pin_store": can_pin, "pin": (pins.get(_bkey(stores[0])) if stores and stores[0] and _bkey(stores[0]) in pins else None),
             "selfie_required": selfie, "face_registered": bool(reg), "selfie_mode": mode, "hint": hint,
             "reminders": {"in": s.get("reminder_in_enabled"), "in_minutes": s.get("reminder_in_minutes"), "out": s.get("reminder_out_enabled"), "out_minutes": s.get("reminder_out_minutes")}}
 
@@ -317,6 +321,74 @@ def _hhmm(s: str) -> Optional[int]:
         return h * 60 + m
     except Exception:  # noqa: BLE001
         return None
+
+
+async def _can_pin_store(u: dict, branch: str) -> bool:
+    """pt.446 — who may drop / move a store's GPS pin from the phone: HR / admin / owner, the store's Branch-Management manager
+    or director, or a duty-roster planner / approver of that store."""
+    eid = str(u.get("employee_id") or "")
+    if not eid or not branch or branch == "HO":
+        return False
+    if await can_edit(eid):
+        return True
+    try:
+        from routes.duty_roster import role_of
+        r = await role_of(eid)
+        return branch in r["maker_stores"] or branch in r["approver_stores"]
+    except Exception:  # noqa: BLE001
+        return False
+
+
+class PinHereIn(BaseModel):
+    employee_id: str
+    latitude: float
+    longitude: float
+    accuracy_m: Optional[float] = None
+    radius_meters: Optional[float] = None
+    branch: Optional[str] = None
+
+
+@router.post("/branch-locations/pin-here")
+async def pin_store_here(body: PinHereIn):
+    """pt.446 — the store manager stands inside the shop and pins it: saves the store's GPS pin (default 100 m radius — malls
+    blur GPS indoors). Refused when the phone's accuracy is worse than 60 m, so a bad fix can never become the pin."""
+    u = await db.users.find_one({"employee_id": body.employee_id}, {"_id": 0, "password": 0})
+    if not u:
+        raise HTTPException(404, "Employee not found")
+    stores = home_stores(u)
+    branch = normalize_branch(body.branch) if body.branch else (stores[0] if stores else "")
+    if not branch:
+        raise HTTPException(400, "You are not assigned to a store")
+    if not await _can_pin_store(u, branch):
+        raise HTTPException(403, f"Only the {branch} manager / director, HR or the owner can pin the store")
+    acc = float(body.accuracy_m) if body.accuracy_m is not None else None
+    if acc is not None and acc > 60:
+        raise HTTPException(400, f"Your phone's position is only accurate to ±{int(acc)} m. Stand at the shop entrance, wait for ±30 m or better, then save again.")
+    if not (-90 <= body.latitude <= 90 and -180 <= body.longitude <= 180):
+        raise HTTPException(400, "Bad coordinates")
+    radius = max(20.0, min(float(body.radius_meters or 100), 500.0))
+    now = _now_iso()
+    await db.branch_locations.update_one(
+        {"branch_name": branch},
+        {"$set": {"branch_name": branch, "latitude": body.latitude, "longitude": body.longitude, "radius_meters": radius, "updated_at": now,
+                  "updated_by": body.employee_id, "set_from": "phone", "accuracy_m": acc}},
+        upsert=True,
+    )
+    try:
+        from routes.duty_roster import _notify
+        for hr in [x for x in (await _hr_ids()) if x != body.employee_id]:
+            await _notify(hr, f"Store pin set · {branch}", f"{u.get('name') or body.employee_id} pinned {branch} from the shop (±{int(acc) if acc is not None else '?'} m, radius {int(radius)} m). Check it in Admin Portal → Store GPS pins.", "store_pin_set", wa=False)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"branch": branch, "latitude": body.latitude, "longitude": body.longitude, "radius_meters": radius, "accuracy_m": acc, "updated_at": now}
+
+
+async def _hr_ids() -> List[str]:
+    try:
+        from routes.duty_roster import get_settings as _dr_settings, OWNER_IDS
+        return sorted(set((await _dr_settings()).get("hr_approvers") or []) | OWNER_IDS)
+    except Exception:  # noqa: BLE001
+        return ["007", "110"]
 
 
 async def punch_reminders(now: Optional[datetime] = None, dry_run: bool = False) -> dict:

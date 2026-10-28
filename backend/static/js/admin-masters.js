@@ -1121,6 +1121,28 @@ function renderMasterContent() {
     html += renderSimpleMasterTab();
   }
   mc.innerHTML = html;
+  if (_activeMasterTab === 'branch') _mbrAfterRender();
+}
+
+// pt.446 — a branch added here must be the same branch everywhere: show its reach + GPS pin status + stray spellings on staff records
+async function _mbrAfterRender() {
+  const host = document.getElementById('mbr-reach'); if (!host) return;
+  const items = _masterData['branch'] || [];
+  let pins = {};
+  try { const r = await fetch(API + '/admin/branch-locations'); if (r.ok) ((await r.json()).locations || []).forEach(l => { pins[String(l.branch_name || '').toUpperCase().replace(/[^A-Z0-9]/g, '')] = l; }); } catch (e) { /* best effort */ }
+  const key = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const active = items.filter(it => (it.metadata || {}).is_active !== false && key(it.value) !== 'HO');
+  const unpinned = active.filter(it => !pins[key(it.value)]);
+  let h = '<div data-testid="mbr-reach" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:12px 14px;margin:12px 0;font-size:12.5px;color:#475569">';
+  h += '<b style="color:#1E1B2E">Where a branch from this list is used:</b> Duty Roster (its Manager plans, its Director approves) · Punch-in geofence (needs a GPS pin) · Stock Turn (card + upload reminder) · Sales targets & dashboards · Employee Management · Walk-ins & reports.';
+  h += '<div style="margin-top:6px" data-testid="mbr-pin-status">' + (unpinned.length
+    ? '<span style="color:#B45309;font-weight:700">' + unpinned.length + ' store' + (unpinned.length > 1 ? 's' : '') + ' without a GPS pin: ' + unpinned.map(it => it.value).join(', ') + '</span> — the store manager can pin it from inside the shop (app → Attendance → "Pin store"), or <a href="#" onclick="navigate(\'branch-locations\');return false" data-testid="mbr-open-pins" style="color:#1d4ed8">place it on the map</a>.'
+    : '<span style="color:#047857;font-weight:700">Every active store has a GPS pin.</span>') + '</div></div>';
+  host.innerHTML = h;
+  if (typeof _brRenderSpellings === 'function') {
+    const legacy = items.map(it => ({ branch_id: (it.metadata || {}).branch_id || it.value, name: it.value, is_active: (it.metadata || {}).is_active !== false }));
+    await _brRenderSpellings(host, legacy);
+  }
 }
 
 // ---- BRANCH TAB ----
@@ -1151,6 +1173,7 @@ function renderBranchMasterTab() {
     });
     html += '</table></div>';
   }
+  html += '<div id="mbr-reach"></div>';
   html += '<div id="branch-master-modal"></div>';
   return html;
 }

@@ -3708,8 +3708,12 @@ async def list_gp_alerts(
         raise HTTPException(status_code=403, detail="Profit Warnings is not enabled for you (Permission Center)")
 
     # Real Nishka branches — anything else is considered stale / test data and hidden.
-    # Update this set if a new physical branch is added.
-    _KNOWN_BRANCHES = {"BARSHA", "HAMDAN", "KARAMA", "MUSAFFAH", "SAFARI MALL"}
+    # pt.446 — read from Branch Management (active stores) so a new store needs no code change.
+    _KNOWN_BRANCHES = {normalize_branch(m.get("value") or "") async for m in db.masters.find({"master_type": "branch", "metadata.is_active": {"$ne": False}}, {"_id": 0, "value": 1})}
+    _KNOWN_BRANCHES.discard("")
+    _KNOWN_BRANCHES.discard("HO")
+    if not _KNOWN_BRANCHES:
+        _KNOWN_BRANCHES = {"BARSHA", "HAMDAN", "KARAMA", "MUSAFFAH", "SAFARI MALL"}
 
     q: dict = {"resolved": resolved}
     out = []

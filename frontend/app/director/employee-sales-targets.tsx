@@ -196,6 +196,14 @@ export default function EmployeeSalesTargets() {
   const [bcModalOpen, setBcModalOpen] = useState(false);
   const [bcSourceBranch, setBcSourceBranch] = useState('KARAMA');
   const [bcDestBranch, setBcDestBranch] = useState('MUSAFFAH');
+  // pt.446 — branch chips come from Branch Management (active stores, no HO), not a fixed list
+  const [bcBranches, setBcBranches] = useState<string[]>(['KARAMA', 'BARSHA', 'HAMDAN', 'MUSAFFAH', 'SAFARI MALL']);
+  useEffect(() => {
+    api.get('/branches').then((r) => {
+      const names = (Array.isArray(r.data) ? r.data : []).filter((b: any) => b.is_active !== false).map((b: any) => String(b.name || b.branch_id || '').toUpperCase()).filter((n: string) => n && n !== 'HO');
+      if (names.length) setBcBranches(names);
+    }).catch(() => {});
+  }, []);
   const [bcSourceYear, setBcSourceYear] = useState(today.getFullYear());
   const [bcSourceMonth, setBcSourceMonth] = useState(Math.max(today.getMonth(), 1));
   const [bcLoading, setBcLoading] = useState(false);
@@ -1779,7 +1787,7 @@ export default function EmployeeSalesTargets() {
                 <ScrollView style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
                   <Text style={{ fontSize: 12, color: Colors.textSecondary, marginTop: 4 }}>Source branch (lift FROM)</Text>
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-                    {['KARAMA','BARSHA','HAMDAN','MUSAFFAH','MEENA BAZAR'].map(b => (
+                    {bcBranches.map(b => (
                       <TouchableOpacity
                         key={`bc-src-${b}`}
                         onPress={() => setBcSourceBranch(b)}
@@ -1813,7 +1821,7 @@ export default function EmployeeSalesTargets() {
 
                   <Text style={{ fontSize: 12, color: Colors.textSecondary, marginTop: 14 }}>Destination branch (apply TO)</Text>
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-                    {['KARAMA','BARSHA','HAMDAN','MUSAFFAH','MEENA BAZAR'].map(b => (
+                    {bcBranches.map(b => (
                       <TouchableOpacity
                         key={`bc-dst-${b}`}
                         onPress={() => setBcDestBranch(b)}

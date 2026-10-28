@@ -1,4 +1,7 @@
 # Test Credentials
+> **pt.446 (28/10/2026) — Pin store + branch lists:** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt446_pin_store_and_branch_lists.py` (acts as 042 / 108 / 017 / 110; writes then REMOVES the AL QUOZ `branch_locations` pin, restoring any pre-existing one). Smoke `python3 backend/tests/ui_pt446_pin_store_smoke.py` (portal QA admin → Masters; Expo-web as **9011 QA-MANAGER** with Playwright geolocation at HAMDAN — reads only, never saves). pt.445's temp user id is now **9445** (9013 is the permanent QA-STAFF persona — if it ever goes missing run `python3 backend/scripts/seed_qa_roster_accounts.py`).
+
+
 > **pt.445 (28/10/2026) — Branch everywhere + Monday nudges:** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt445_branch_everywhere_and_nudges.py` (QA admin acts as 007 / 110 / 042 AL QUOZ manager / 043 director / 017 / 108; creates and REMOVES temp user `9013` with branch spelling `QA445QUOZ`, pulls that alias from the AL QUOZ master + `branch_aliases`, relearns). Portal smoke `python3 backend/tests/ui_pt445_portal_smoke.py`. Live state: no duty rosters at all (all in `duty_roster_trash`), AL QUOZ master has alias QUOZ, mobile `reminder_in_minutes` = 0.
 
 
