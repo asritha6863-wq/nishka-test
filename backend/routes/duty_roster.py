@@ -87,15 +87,23 @@ async def role_of(eid: str) -> dict:
     role = (u.get("role") or "").lower()
     is_owner = eid in OWNER_IDS or role == "superadmin" or bool(u.get("is_admin"))
     is_hr = eid in (s.get("hr_approvers") or []) or role == "hr"
+    own = normalize_branch(u.get("branch_id") or "")
+    des = (u.get("designation") or "").upper()
     makers = sorted(b for b, r in (s.get("store_roles") or {}).items() if eid in (r.get("makers") or []))
     # Portal Access → Duty Roster = planning authority for the user's portal branches (or own store)
     if "duty-roster" in [str(x) for x in (u.get("portal_access") or [])] and not is_owner:
-        scope = [normalize_branch(b) for b in (u.get("portal_branches") or []) if b] or [normalize_branch(u.get("branch_id") or "")]
+        scope = [normalize_branch(b) for b in (u.get("portal_branches") or []) if b] or [own]
         makers = sorted(set(makers) | {b for b in scope if b and b != "HO"})
     approvers = sorted(b for b, r in (s.get("store_roles") or {}).items() if eid in (r.get("approvers") or []))
-    return {"employee_id": eid, "name": u.get("name"), "branch": normalize_branch(u.get("branch_id") or ""), "is_owner": is_owner, "is_hr": is_hr,
+    # pt.444 — the store's own manager plans and its Store Director approves automatically (by designation), no list needed
+    if own and own != "HO":
+        if des in MAKER_DESIGNATIONS and own not in makers:
+            makers = sorted(set(makers) | {own})
+        if des in APPROVER_DESIGNATIONS and own not in approvers:
+            approvers = sorted(set(approvers) | {own})
+    return {"employee_id": eid, "name": u.get("name"), "branch": own, "is_owner": is_owner, "is_hr": is_hr,
             "maker_stores": makers, "approver_stores": approvers, "view_all": is_owner or is_hr,
-            "can_plan": is_owner or bool(makers), "can_approve": is_owner or bool(approvers), "can_hr_approve": is_owner or is_hr, "settings": s}
+            "can_plan": is_owner or is_hr or bool(makers), "can_approve": is_owner or is_hr or bool(approvers), "can_hr_approve": is_owner or is_hr, "settings": s}
 
 
 def _can_view(r: dict, branch: str) -> bool:
@@ -103,11 +111,24 @@ def _can_view(r: dict, branch: str) -> bool:
 
 
 def _can_plan(r: dict, branch: str) -> bool:
-    return r["is_owner"] or branch in r["maker_stores"]
+    """pt.444 — store manager of the store, HR, or the owner (007)."""
+    return r["is_owner"] or r["is_hr"] or branch in r["maker_stores"]
 
 
 def _can_approve(r: dict, branch: str) -> bool:
-    return r["is_owner"] or branch in r["approver_stores"]
+    """pt.444 — Store Director (store head) of the store, HR, or the owner (007)."""
+    return r["is_owner"] or r["is_hr"] or branch in r["approver_stores"]
+
+
+async def _approver_ids(branch: str, s: dict) -> list:
+    """Who is told a roster waits for approval: the store's directors (+ HR when the store has none)."""
+    ids = list((s.get("store_roles") or {}).get(branch, {}).get("approvers") or [])
+    async for u in db.users.find({"is_active": {"$ne": False}, "branch_id": {"$regex": f"^{branch}$", "$options": "i"}, "designation": {"$in": list(APPROVER_DESIGNATIONS)}}, {"_id": 0, "employee_id": 1}):
+        if u["employee_id"] not in ids:
+            ids.append(u["employee_id"])
+    if not ids:
+        ids = list(s.get("hr_approvers") or DEFAULT_HR)
+    return ids
 
 
 async def _shifts() -> List[dict]:
@@ -389,15 +410,13 @@ async def me(employee_id: str = Query(...)):
 
 
 async def _pending_count(r: dict) -> dict:
-    q_r = {"status": "pending_director"}
+    waiting = {"$or": [{"status": "pending_director"}, {"status": "published", "revision.status": "pending_director"}]}  # pt.444
+    q_r: dict = dict(waiting)
     q_c: dict = {"status": {"$in": ["pending_director", "pending_hr"]}}
-    if not r["is_owner"]:
-        q_r["branch"] = {"$in": r["approver_stores"]}
-        if r["is_hr"]:
-            q_c = {"$or": [{"status": "pending_hr"}, {"status": "pending_director", "branch": {"$in": r["approver_stores"]}}]}
-        else:
-            q_c = {"status": "pending_director", "branch": {"$in": r["approver_stores"]}}
-    return {"rosters": await db[ROSTERS].count_documents(q_r) if (r["is_owner"] or r["approver_stores"]) else 0,
+    if not (r["is_owner"] or r["is_hr"]):
+        q_r = {**waiting, "branch": {"$in": r["approver_stores"]}}
+        q_c = {"status": {"$in": ["pending_director", "pending_hr"]}, "branch": {"$in": r["approver_stores"]}}
+    return {"rosters": await db[ROSTERS].count_documents(q_r) if (r["is_owner"] or r["is_hr"] or r["approver_stores"]) else 0,
             "changes": await db[CHANGES].count_documents(q_c) if (r["is_owner"] or r["is_hr"] or r["approver_stores"]) else 0,
             "swaps": await db[SWAPS].count_documents({"status": "pending_manager", **({} if r["is_owner"] else {"branch": {"$in": sorted(set(r["maker_stores"]) | set(r["approver_stores"]))}})}) if (r["is_owner"] or r["maker_stores"] or r["approver_stores"]) else 0}
 
@@ -1070,9 +1089,13 @@ async def staff(branch: str = Query(...), employee_id: str = Query(...)):
 
 def _summary(doc: dict) -> dict:
     keys = ("roster_id", "branch", "date_from", "date_to", "days", "status", "version", "created_by", "created_by_name", "created_at", "submitted_at",
-            "approved_by", "approved_by_name", "approved_at", "published_at", "rejected_reason", "change_count", "notes", "updated_at")
+            "approved_by", "approved_by_name", "approved_at", "published_at", "rejected_reason", "change_count", "notes", "updated_at", "edit_count")
     out = {k: doc.get(k) for k in keys}
+    out["edit_count"] = int(doc.get("edit_count") or 0)
     out["staff_count"] = len(doc.get("entries") or {})
+    rev = doc.get("revision") or {}
+    out["revision_status"] = rev.get("status") if rev else None  # pt.444 — "pending_director" = edited, waiting for the store head
+    out["revision_by"] = (rev.get("submitted_by_name") or rev.get("by_name")) if rev else None
     return out
 
 
@@ -1106,14 +1129,36 @@ async def get_roster(roster_id: str, employee_id: str = Query(...)):
     doc["staff"] = await _staff(doc["branch"])
     doc["shifts"] = await _shifts()
     doc["changes"] = await db[CHANGES].find({"roster_id": roster_id}, {"_id": 0}).sort("requested_at", -1).to_list(50)
-    doc["can"] = {"plan": _can_plan(r, doc["branch"]) and doc["status"] in ("draft", "rejected"),
-                  "submit": _can_plan(r, doc["branch"]) and doc["status"] in ("draft", "rejected"),
-                  "approve": _can_approve(r, doc["branch"]) and doc["status"] == "pending_director",
-                  "request_change": (_can_plan(r, doc["branch"]) or _can_approve(r, doc["branch"])) and doc["status"] == "published",
-                  "approve_change_director": _can_approve(r, doc["branch"]), "approve_change_hr": r["can_hr_approve"]}
+    rev = doc.get("revision") or None
+    doc["revision"] = rev
+    planner, approver = _can_plan(r, doc["branch"]), _can_approve(r, doc["branch"])
+    # pt.444 — a published roster is edited by the manager and re-sent to the store head; the live week stays until approved
+    doc["entries_live"] = doc.get("entries") or {}
+    if rev:
+        doc["entries"] = rev.get("entries") or {}
+        doc["revision"]["diff"] = _diff_entries(doc["entries_live"], doc["entries"], doc["days"])
+    doc["edit_count"] = int(doc.get("edit_count") or 0)
+    rev_pending = bool(rev and rev.get("status") == "pending_director")
+    doc["can"] = {"plan": planner and (doc["status"] in ("draft", "rejected", "published")),
+                  "submit": planner and (doc["status"] in ("draft", "rejected") or (doc["status"] == "published" and bool(rev) and not rev_pending)),
+                  "approve": approver and (doc["status"] == "pending_director" or rev_pending),
+                  "request_change": False,
+                  "approve_change_director": approver, "approve_change_hr": r["can_hr_approve"],
+                  "delete": (planner and doc["status"] in ("draft", "rejected", "pending_director")) or ((r["is_owner"] or r["is_hr"]) and doc["status"] != "published") or (r["is_owner"] and doc["status"] == "published"),
+                  "discard_revision": planner and bool(rev)}
     doc["min_headcount"] = int((s.get("min_headcount") or {}).get(doc["branch"]) or 0)
     doc["thin_share"] = THIN_SHARE
     return doc
+
+
+def _diff_entries(live: dict, proposed: dict, days: list) -> list:
+    out = []
+    for eid in sorted(set(live) | set(proposed)):
+        for d in days:
+            a, b = (live.get(eid) or {}).get(d) or "", (proposed.get(eid) or {}).get(d) or ""
+            if a != b:
+                out.append({"employee_id": eid, "date": d, "from_code": a, "to_code": b})
+    return out
 
 
 @router.get("/inbox")
@@ -1124,21 +1169,21 @@ async def inbox(employee_id: str = Query(...)):
         raise HTTPException(403, "Nothing to approve — you have no roster authority")
     shifts = {x["shift_id"]: x for x in await _shifts()}
     rosters: List[dict] = []
-    if r["is_owner"] or r["approver_stores"]:
-        q_r: dict = {"status": "pending_director"} if r["is_owner"] else {"status": "pending_director", "branch": {"$in": r["approver_stores"]}}
+    if r["is_owner"] or r["is_hr"] or r["approver_stores"]:
+        # pt.444 — new rosters waiting for approval + published weeks the manager edited and re-sent
+        waiting = {"$or": [{"status": "pending_director"}, {"status": "published", "revision.status": "pending_director"}]}
+        q_r: dict = waiting if (r["is_owner"] or r["is_hr"]) else {**waiting, "branch": {"$in": r["approver_stores"]}}
         rosters = [_summary(x) for x in await db[ROSTERS].find(q_r, {"_id": 0}).sort("date_from", 1).to_list(50)]
     changes: List[dict] = []
     if r["is_owner"] or r["is_hr"] or r["approver_stores"]:
-        if r["is_owner"]:
+        if r["is_owner"] or r["is_hr"]:
             q_c: dict = {"status": {"$in": ["pending_director", "pending_hr"]}}
-        elif r["is_hr"]:
-            q_c = {"$or": [{"status": "pending_hr"}, {"status": "pending_director", "branch": {"$in": r["approver_stores"]}}]}
         else:
-            q_c = {"status": "pending_director", "branch": {"$in": r["approver_stores"]}}
+            q_c = {"status": {"$in": ["pending_director", "pending_hr"]}, "branch": {"$in": r["approver_stores"]}}
         for ch in await db[CHANGES].find(q_c, {"_id": 0}).sort("requested_at", 1).to_list(100):
             for it in ch.get("items") or []:
                 it["from_label"], it["to_label"] = _code_label(it.get("from_code") or "", shifts), _code_label(it.get("to_code") or "", shifts)
-            ch["can"] = {"decide": (ch["status"] == "pending_director" and _can_approve(r, ch["branch"])) or (ch["status"] == "pending_hr" and r["can_hr_approve"])}
+            ch["can"] = {"decide": _can_approve(r, ch["branch"])}
             changes.append(ch)
     swaps: List[dict] = []
     if r["is_owner"] or r["maker_stores"] or r["approver_stores"]:
@@ -1265,15 +1310,22 @@ async def save_roster(roster_id: str, body: EntriesIn, force: bool = Query(False
     if not doc:
         raise HTTPException(404, "Roster not found")
     if not _can_plan(r, doc["branch"]):
-        raise HTTPException(403, "Only the store manager can edit this roster")
-    if doc["status"] not in ("draft", "rejected"):
-        raise HTTPException(400, "This roster is " + doc["status"].replace("_", " ") + " — use Request change instead")
+        raise HTTPException(403, "Only the store manager, HR or the owner can edit this roster")
+    if doc["status"] not in ("draft", "rejected", "published"):
+        raise HTTPException(400, "This roster is " + doc["status"].replace("_", " ") + " — wait for the store head's decision")
+    if doc["status"] == "published" and (doc.get("revision") or {}).get("status") == "pending_director":
+        raise HTTPException(400, "Your edit is already with the store head — wait for the decision (or discard it) before editing again")
     staff_ids = {s["employee_id"] for s in await _staff(doc["branch"])}
     entries = {eid: {d: c for d, c in row.items() if d in doc["days"] and c} for eid, row in body.entries.items() if eid in staff_ids}
     await _force_leave(entries, list(staff_ids), doc["days"])
     v = await validate(doc["branch"], doc["days"], entries, r["settings"])
     if v["errors"]:
         raise HTTPException(422, {"detail": "Fix the blocked items before saving", "validation": v})
+    if doc["status"] == "published":  # pt.444 — edits to a published week are kept aside until the store head approves them
+        diff = _diff_entries(doc.get("entries") or {}, entries, doc["days"])
+        rev = {"entries": entries, "status": "editing", "by": body.employee_id, "by_name": r["name"], "at": _now(), "note": body.notes or ""}
+        await db[ROSTERS].update_one({"roster_id": roster_id}, {"$set": {"revision": rev, "updated_at": _now(), "updated_by": body.employee_id}})
+        return {"saved": True, "validation": v, "status": "published", "revision": "editing", "changed_cells": len(diff)}
     patch = {"entries": entries, "updated_at": _now(), "updated_by": body.employee_id}
     if body.notes is not None:
         patch["notes"] = body.notes
@@ -1290,7 +1342,24 @@ async def submit_roster(roster_id: str, body: ActIn):
     if not doc:
         raise HTTPException(404, "Roster not found")
     if not _can_plan(r, doc["branch"]):
-        raise HTTPException(403, "Only the store manager can submit this roster")
+        raise HTTPException(403, "Only the store manager, HR or the owner can submit this roster")
+    if doc["status"] == "published":  # pt.444 — re-send an edited week to the store head
+        rev = doc.get("revision") or {}
+        if not rev:
+            raise HTTPException(400, "Nothing was edited — change the cells and save first")
+        if rev.get("status") == "pending_director":
+            raise HTTPException(400, "Already with the store head")
+        diff = _diff_entries(doc.get("entries") or {}, rev.get("entries") or {}, doc["days"])
+        if not diff:
+            raise HTTPException(400, "Nothing actually changed")
+        v = await validate(doc["branch"], doc["days"], rev.get("entries") or {}, r["settings"])
+        if v["errors"]:
+            raise HTTPException(422, {"detail": "Fix the blocked items before submitting", "validation": v})
+        await db[ROSTERS].update_one({"roster_id": roster_id}, {"$set": {"revision.status": "pending_director", "revision.submitted_at": _now(), "revision.submitted_by": body.employee_id, "revision.submitted_by_name": r["name"], "revision.changed_cells": len(diff)}})
+        approvers = [a for a in await _approver_ids(doc["branch"], r["settings"]) if a != body.employee_id]
+        for a in approvers:
+            await _notify(a, "Duty roster edited — approve the changes", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])}: {len(diff)} duty change(s) by {r['name']} (edit #{int(doc.get('edit_count') or 0) + 1}). Staff keep the current week until you approve. Open the app → Duty Roster → Approvals (or Portal → Duty Roster).", "duty_roster_approval")
+        return {"status": "published", "revision": "pending_director", "changed_cells": len(diff), "notified": approvers}
     if doc["status"] not in ("draft", "rejected"):
         raise HTTPException(400, "Already " + doc["status"].replace("_", " "))
     v = await validate(doc["branch"], doc["days"], doc.get("entries") or {}, r["settings"])
@@ -1299,7 +1368,7 @@ async def submit_roster(roster_id: str, body: ActIn):
     if not doc.get("entries"):
         raise HTTPException(400, "Nothing planned yet")
     await db[ROSTERS].update_one({"roster_id": roster_id}, {"$set": {"status": "pending_director", "submitted_at": _now(), "submitted_by": body.employee_id, "rejected_reason": None}})
-    approvers = (r["settings"].get("store_roles") or {}).get(doc["branch"], {}).get("approvers") or []
+    approvers = [a for a in await _approver_ids(doc["branch"], r["settings"]) if a != body.employee_id]
     for a in approvers:
         await _notify(a, "Duty roster awaiting your approval", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])} by {r['name']} ({len(doc.get('entries') or {})} staff). Open the app → Duty Roster → Approvals (or Portal → Duty Roster).", "duty_roster_approval")
     return {"status": "pending_director", "notified": approvers}
@@ -1312,7 +1381,25 @@ async def approve_roster(roster_id: str, body: ActIn):
     if not doc:
         raise HTTPException(404, "Roster not found")
     if not _can_approve(r, doc["branch"]):
-        raise HTTPException(403, "Only the Store Director of this store can approve")
+        raise HTTPException(403, "Only the store head (Store Director), HR or the owner can approve")
+    rev = doc.get("revision") or {}
+    if doc["status"] == "published" and rev.get("status") == "pending_director":  # pt.444 — approve the manager's edit
+        live, proposed = doc.get("entries") or {}, rev.get("entries") or {}
+        diff = _diff_entries(live, proposed, doc["days"])
+        names = {x["employee_id"]: x.get("name") for x in await _staff(doc["branch"])}
+        now = _now()
+        for it in diff:
+            await db[HISTORY].insert_one({"branch": doc["branch"], "roster_id": roster_id, "change_id": f"EDIT-{int(doc.get('edit_count') or 0) + 1}", "employee_id": it["employee_id"], "name": names.get(it["employee_id"]),
+                                          "date": it["date"], "from_code": it["from_code"], "to_code": it["to_code"], "reason": rev.get("note") or "roster edited",
+                                          "requested_by": rev.get("submitted_by") or rev.get("by"), "requested_by_name": rev.get("submitted_by_name") or rev.get("by_name"), "approved_by": body.employee_id, "approved_by_name": r["name"], "at": now})
+        patch = {"entries": proposed, "approved_by": body.employee_id, "approved_by_name": r["name"], "approved_at": now, "updated_at": now, "revision": None,
+                 "last_edit": {"by": rev.get("submitted_by"), "by_name": rev.get("submitted_by_name"), "approved_by_name": r["name"], "at": now, "changed_cells": len(diff)}}
+        await db[ROSTERS].update_one({"roster_id": roster_id}, {"$set": patch, "$inc": {"version": 1, "edit_count": 1, "change_count": len(diff)}})
+        doc.update(patch)
+        affected = {it["employee_id"] for it in diff}
+        sent = await _announce(doc, changed_only=affected, headline="Duty roster changed")
+        await _notify(rev.get("submitted_by") or doc["created_by"], "Duty roster edit approved", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])}: {len(diff)} change(s) approved by {r['name']} — staff informed.", "duty_roster", wa=False)
+        return {"status": "published", "revision": "approved", "staff_notified": sent, "edit_count": int(doc.get("edit_count") or 0) + 1}
     if doc["status"] != "pending_director":
         raise HTTPException(400, "Roster is " + doc["status"].replace("_", " "))
     patch = {"status": "published", "approved_by": body.employee_id, "approved_by_name": r["name"], "approved_at": _now(), "published_at": _now(), "version": 1}
@@ -1330,7 +1417,14 @@ async def reject_roster(roster_id: str, body: ActIn):
     if not doc:
         raise HTTPException(404, "Roster not found")
     if not _can_approve(r, doc["branch"]):
-        raise HTTPException(403, "Only the Store Director of this store can send it back")
+        raise HTTPException(403, "Only the store head (Store Director), HR or the owner can send it back")
+    rev = doc.get("revision") or {}
+    if doc["status"] == "published" and rev.get("status") == "pending_director":  # pt.444 — send the edit back; the live week stays
+        if not (body.reason or "").strip():
+            raise HTTPException(400, "Please say what should change")
+        await db[ROSTERS].update_one({"roster_id": roster_id}, {"$set": {"revision.status": "editing", "revision.rejected_reason": body.reason.strip(), "revision.rejected_by_name": r["name"], "revision.rejected_at": _now()}})
+        await _notify(rev.get("submitted_by") or doc["created_by"], "Duty roster edit sent back", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])}: {body.reason.strip()} — {r['name']}. The current week stays as published.", "duty_roster")
+        return {"status": "published", "revision": "editing"}
     if doc["status"] != "pending_director":
         raise HTTPException(400, "Roster is " + doc["status"].replace("_", " "))
     if not (body.reason or "").strip():
@@ -1338,6 +1432,81 @@ async def reject_roster(roster_id: str, body: ActIn):
     await db[ROSTERS].update_one({"roster_id": roster_id}, {"$set": {"status": "rejected", "rejected_reason": body.reason.strip(), "rejected_by": body.employee_id, "rejected_at": _now()}})
     await _notify(doc["created_by"], "Duty roster sent back", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])}: {body.reason.strip()} — {r['name']}", "duty_roster")
     return {"status": "rejected"}
+
+
+TRASH = "duty_roster_trash"
+
+
+@router.delete("/rosters/{roster_id}")
+async def delete_roster(roster_id: str, employee_id: str = Query(...), reason: Optional[str] = None):
+    """pt.444 — remove a roster. Manager / HR / owner: drafts, sent-back and waiting ones; a published week only the owner (007).
+    The document is kept in duty_roster_trash so nothing is lost."""
+    r = await role_of(employee_id)
+    doc = await db[ROSTERS].find_one({"roster_id": roster_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(404, "Roster not found")
+    if doc["status"] == "published":
+        if not r["is_owner"]:
+            raise HTTPException(403, "A published roster can only be deleted by the owner (007) — staff already have it")
+    elif not (_can_plan(r, doc["branch"]) or r["is_hr"]):
+        raise HTTPException(403, "Only the store manager, HR or the owner can delete this roster")
+    await db[TRASH].insert_one({"kind": "roster", "doc": doc, "deleted_by": employee_id, "deleted_by_name": r["name"], "deleted_at": _now(), "reason": (reason or "").strip()})
+    await db[ROSTERS].delete_one({"roster_id": roster_id})
+    await db[CHANGES].delete_many({"roster_id": roster_id, "status": {"$in": ["pending_director", "pending_hr"]}})
+    return {"deleted": True, "roster_id": roster_id, "status_was": doc["status"]}
+
+
+@router.post("/rosters/{roster_id}/revision/discard")
+async def discard_revision(roster_id: str, body: ActIn):
+    """pt.444 — the manager drops an edit that was not approved yet; the published week stays."""
+    r = await role_of(body.employee_id)
+    doc = await db[ROSTERS].find_one({"roster_id": roster_id}, {"_id": 0, "branch": 1, "revision": 1})
+    if not doc:
+        raise HTTPException(404, "Roster not found")
+    if not _can_plan(r, doc["branch"]):
+        raise HTTPException(403, "Only the store manager, HR or the owner can discard the edit")
+    if not doc.get("revision"):
+        raise HTTPException(400, "Nothing to discard")
+    await db[ROSTERS].update_one({"roster_id": roster_id}, {"$set": {"revision": None, "updated_at": _now()}})
+    return {"discarded": True}
+
+
+@router.delete("/weekly-off/{staff_id}")
+async def clear_weekly_off(staff_id: str, employee_id: str = Query(...), reason: Optional[str] = None):
+    """pt.444 — HR / owner clear one person's fixed weekly off (a copy is kept in the trash)."""
+    r = await role_of(employee_id)
+    if not (r["is_owner"] or r["is_hr"]):
+        raise HTTPException(403, "Only HR or the owner can clear a weekly off")
+    cur = await db[WEEKLY_OFF].find_one({"employee_id": staff_id}, {"_id": 0})
+    if not cur:
+        return {"cleared": False}
+    await db[TRASH].insert_one({"kind": "weekly_off", "doc": cur, "deleted_by": employee_id, "deleted_by_name": r["name"], "deleted_at": _now(), "reason": (reason or "").strip()})
+    await db[WEEKLY_OFF].delete_one({"employee_id": staff_id})
+    return {"cleared": True, "was": cur.get("dow")}
+
+
+class ClearWoIn(BaseModel):
+    employee_id: str
+    branch: Optional[str] = None  # None / "ALL" = every store
+    reason: Optional[str] = None
+
+
+@router.post("/weekly-off/clear")
+async def clear_weekly_offs(body: ClearWoIn):
+    """pt.444 — HR / owner clear every fixed weekly off of a store (or all stores). Copies go to the trash."""
+    r = await role_of(body.employee_id)
+    if not (r["is_owner"] or r["is_hr"]):
+        raise HTTPException(403, "Only HR or the owner can clear weekly offs")
+    q: dict = {}
+    if body.branch and body.branch.upper() != "ALL":
+        b = normalize_branch(body.branch)
+        ids = [s["employee_id"] for s in await _staff(b)]
+        q = {"$or": [{"branch": b}, {"employee_id": {"$in": ids}}]}
+    rows = await db[WEEKLY_OFF].find(q, {"_id": 0}).to_list(2000)
+    if rows:
+        await db[TRASH].insert_many([{"kind": "weekly_off", "doc": w, "deleted_by": body.employee_id, "deleted_by_name": r["name"], "deleted_at": _now(), "reason": (body.reason or "").strip()} for w in rows])
+        await db[WEEKLY_OFF].delete_many({"employee_id": {"$in": [w["employee_id"] for w in rows]}})
+    return {"cleared": len(rows), "branch": body.branch or "ALL"}
 
 
 @router.post("/rosters/{roster_id}/changes")
@@ -1372,10 +1541,9 @@ async def request_change(roster_id: str, body: ChangeIn):
     ch = {"change_id": f"DRC-{uuid.uuid4().hex[:8].upper()}", "roster_id": roster_id, "branch": doc["branch"], "items": items, "status": "pending_director",
           "requested_by": body.employee_id, "requested_by_name": r["name"], "requested_at": _now(), "trail": [{"step": "requested", "by": body.employee_id, "name": r["name"], "at": _now()}]}
     await db[CHANGES].insert_one(dict(ch))
-    approvers = (s.get("store_roles") or {}).get(doc["branch"], {}).get("approvers") or []
+    approvers = [a for a in await _approver_ids(doc["branch"], s) if a != body.employee_id]
     for a in approvers:
-        if a != body.employee_id:
-            await _notify(a, "Duty roster change needs your approval", f"{doc['branch']}: {len(items)} change(s) by {r['name']} — e.g. {items[0]['name']} {_nice(items[0]['date'])}: {items[0]['reason'][:60]}. Open the app → Duty Roster → Approvals.", "duty_roster_approval")
+        await _notify(a, "Duty roster change needs your approval", f"{doc['branch']}: {len(items)} change(s) by {r['name']} — e.g. {items[0]['name']} {_nice(items[0]['date'])}: {items[0]['reason'][:60]}. Open the app → Duty Roster → Approvals.", "duty_roster_approval")
     return {"change_id": ch["change_id"], "status": ch["status"], "items": len(items)}
 
 
@@ -1408,17 +1576,13 @@ async def approve_change(change_id: str, body: ActIn):
     now = _now()
     if ch["status"] == "pending_director":
         if not _can_approve(r, ch["branch"]):
-            raise HTTPException(403, "Only the Store Director of this store approves first")
-        nxt = "pending_hr"
-        trail = {"step": "director_approved", "by": body.employee_id, "name": r["name"], "at": now}
-        await db[CHANGES].update_one({"change_id": change_id}, {"$set": {"status": nxt, "director_by": body.employee_id, "director_at": now}, "$push": {"trail": trail}})
-        for h in (r["settings"].get("hr_approvers") or []):
-            await _notify(h, "Duty roster change — HR approval", f"{ch['branch']}: {len(ch['items'])} change(s), approved by {r['name']}. e.g. {ch['items'][0]['name']} {_nice(ch['items'][0]['date'])}: {ch['items'][0]['reason'][:60]}. Open the app → Duty Roster → Approvals.", "duty_roster_approval")
-        if r["is_owner"]:  # owner approving as director also counts as the HR step
-            affected = await _apply_change(ch, body.employee_id, r["name"])
-            await db[CHANGES].update_one({"change_id": change_id}, {"$set": {"status": "approved", "hr_by": body.employee_id, "hr_at": now, "applied_at": now}, "$push": {"trail": {"step": "hr_approved", "by": body.employee_id, "name": r["name"], "at": now}}})
-            return {"status": "approved", "staff_notified": len(affected)}
-        return {"status": nxt}
+            raise HTTPException(403, "Only the store head (Store Director), HR or the owner approves")
+        # pt.444 — one approval only: the store head's decision applies the change (no HR step any more)
+        affected = await _apply_change(ch, body.employee_id, r["name"])
+        await db[CHANGES].update_one({"change_id": change_id}, {"$set": {"status": "approved", "director_by": body.employee_id, "director_at": now, "hr_by": body.employee_id, "hr_at": now, "applied_at": now},
+                                                                 "$push": {"trail": {"step": "director_approved", "by": body.employee_id, "name": r["name"], "at": now}}})
+        await _notify(ch["requested_by"], "Duty roster change approved", f"{ch['branch']}: {len(ch['items'])} change(s) applied — staff informed.", "duty_roster", wa=False)
+        return {"status": "approved", "staff_notified": len(affected)}
     if ch["status"] == "pending_hr":
         if not r["can_hr_approve"]:
             raise HTTPException(403, "Only HR / owner gives the final approval")

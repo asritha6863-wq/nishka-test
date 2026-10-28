@@ -549,8 +549,10 @@ for _role, _perms in DEFAULT_RBAC_PERMISSIONS.items():
         _perms["stock_turn"] = ["view", "export"]
 
 # pt.353 — Travel Requests tile: ticked for every role by default (anyone may travel); admins untick per role / user in the Permission Center.
+# pt.444 — Attendance tile (punch in / out, My Duty) for every role by default: all staff punch on the phone (pt.433).
 for _role, _perms in DEFAULT_RBAC_PERMISSIONS.items():
     _perms.setdefault("travel", ["view"])
+    _perms.setdefault("attendance", ["view", "add"])
 
 # Default module visibility per role
 DEFAULT_MODULE_PERMISSIONS = {
@@ -785,6 +787,8 @@ async def verify_permission(employee_id: str, module: str, action: str) -> bool:
     saved = await db.rbac_permissions.find_one({"role": role}, {"_id": 0})
     if saved and "permissions" in saved:
         merged.update(saved["permissions"])
+    if not merged.get("attendance"):  # pt.444 — everyone punches in / out (same rule as /my-modules)
+        merged["attendance"] = ["view", "add"]
     from helpers.rbac_rules import apply_data_driven
     merged = await apply_data_driven(user, merged)
     return action in merged.get(module, [])

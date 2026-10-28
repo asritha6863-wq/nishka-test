@@ -407,6 +407,9 @@ _SAFETY_ALLOW_LIST_SUBSTRINGS = [
     "/api/excel-upload/pending-alert",
     # pt.389 — Silver counter manual target (one month, management only) — set / remove from the portal
     "/api/branch-targets/silver",
+    # pt.444 — Duty roster deletes are soft (copy kept in duty_roster_trash) and owner / HR / manager scoped
+    "/api/duty-roster/rosters/",
+    "/api/duty-roster/weekly-off/",
 ]
 
 # Specific destructive POST endpoints (bulk Excel uploads) that we also block

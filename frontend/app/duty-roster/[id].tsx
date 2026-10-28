@@ -14,7 +14,9 @@ import { CoverageBar, computeCoverage, HourLine } from '../../components/duty/Co
 // pt.418 — the planner: one day at a time, tap a staff member to set the duty; save / submit / approve / request changes
 type Staff = { employee_id: string; name: string; designation?: string; weekly_off?: string | null; weekly_off_set_by?: string | null };
 type Roster = { roster_id: string; branch: string; date_from: string; date_to: string; days: string[]; status: string; version?: number; entries: Record<string, Record<string, string>>; staff: Staff[]; shifts: Shift[]; min_headcount?: number; comp_offs?: { employee_id: string; date: string; owed_dates?: string[] }[];
-  validation: { errors: { msg: string }[]; warnings: { msg: string }[]; leave_days?: Record<string, string[]> }; changes: any[]; can: Record<string, boolean>; rejected_reason?: string; notes?: string };
+  validation: { errors: { msg: string }[]; warnings: { msg: string }[]; leave_days?: Record<string, string[]> }; changes: any[]; can: Record<string, boolean>; rejected_reason?: string; notes?: string;
+  // pt.444 — published week edited by the manager → re-sent to the store head only; edit_count = how many edits were approved
+  edit_count?: number; revision?: { status: 'editing' | 'pending_director'; by_name?: string; submitted_by_name?: string; submitted_at?: string; rejected_reason?: string; diff?: { employee_id: string; date: string; from_code?: string | null; to_code?: string | null }[] } | null };
 type Pending = { employee_id: string; date: string; to_code: string; reason: string; from_code: string };
 
 const STATUS: Record<string, [string, string, string]> = { draft: ['#F1F5F9', '#475569', 'Draft'], pending_director: ['#FEF3C7', '#92400E', 'Awaiting Store Director'], published: ['#DCFCE7', '#047857', 'Published'], rejected: ['#FEE2E2', '#B91C1C', 'Rejected'] };
@@ -106,12 +108,15 @@ export default function RosterPlanner() {
     setPending((p) => [...p.filter((x) => !(x.employee_id === reasonFor.employee_id && x.date === reasonFor.date)), { ...reasonFor, reason: reasonText.trim() }]);
     setReasonFor(null);
   };
+  const isPub = r?.status === 'published';
   const act = async (what: string, body: any = {}) => {
     setBusy(what);
     try {
       if (what === 'save') await api.put(`/duty-roster/rosters/${id}`, { employee_id: eid, entries });
-      else if (what === 'submit') { if (dirty) await api.put(`/duty-roster/rosters/${id}`, { employee_id: eid, entries }); await api.post(`/duty-roster/rosters/${id}/submit`, { employee_id: eid }); showAlert('Sent for approval', 'The Store Director has been notified.'); }
-      else if (what === 'approve') { await api.post(`/duty-roster/rosters/${id}/approve`, { employee_id: eid }); showAlert('Published', 'Every staff member on the roster gets a WhatsApp + app notification.'); }
+      else if (what === 'submit') { if (dirty) await api.put(`/duty-roster/rosters/${id}`, { employee_id: eid, entries }); await api.post(`/duty-roster/rosters/${id}/submit`, { employee_id: eid }); showAlert(isPub ? 'Edit sent to the store head' : 'Sent for approval', isPub ? 'Staff keep the current week until the Store Director approves the edit.' : 'The Store Director has been notified.'); }
+      else if (what === 'approve') { await api.post(`/duty-roster/rosters/${id}/approve`, { employee_id: eid }); showAlert(isPub ? 'Edit approved' : 'Published', isPub ? 'Only the staff whose days changed are notified.' : 'Every staff member on the roster gets a WhatsApp + app notification.'); }
+      else if (what === 'discard') { await api.post(`/duty-roster/rosters/${id}/revision/discard`, { employee_id: eid }); }
+      else if (what === 'delete') { await api.delete(`/duty-roster/rosters/${id}`, { params: { employee_id: eid } }); showAlert('Deleted', 'The roster was removed.'); router.back(); return; }
       else if (what === 'reject') { await api.post(`/duty-roster/rosters/${id}/reject`, { employee_id: eid, reason: body.reason }); setShowReject(null); setRejectText(''); }
       else if (what === 'changes') { await api.post(`/duty-roster/rosters/${id}/changes`, { employee_id: eid, items: pending.map((p) => ({ employee_id: p.employee_id, date: p.date, to_code: p.to_code, reason: p.reason })) }); setPending([]); setChangeMode(false); showAlert('Change requested', 'The Store Director, then HR / owner, must approve before staff see it.'); }
       else if (what.startsWith('ch-approve:')) await api.post(`/duty-roster/changes/${what.split(':')[1]}/approve`, { employee_id: eid });
@@ -136,9 +141,23 @@ export default function RosterPlanner() {
       <View style={styles.header}>
         <BackButton testID="dr-plan-back" />
         <View style={{ flex: 1, alignItems: 'center' }}><Text style={styles.headerTitle}>{r.branch}</Text><Text style={styles.headerSub}>{dow(r.date_from)} {dnum(r.date_from)} → {dow(r.date_to)} {dnum(r.date_to)}{r.version ? ` · v${r.version}` : ''}</Text></View>
-        <View style={[styles.badge, { backgroundColor: st[0] }]}><Text style={[styles.badgeText, { color: st[1] }]} testID="dr-plan-status">{st[2]}</Text></View>
+        <View style={{ alignItems: 'flex-end', gap: 4 }}>
+          <View style={[styles.badge, { backgroundColor: st[0] }]}><Text style={[styles.badgeText, { color: st[1] }]} testID="dr-plan-status">{st[2]}</Text></View>
+          {isPub && <Text style={styles.editCount} testID="dr-plan-edit-count">{r.edit_count ? `Edited ${r.edit_count}×` : 'Not edited'}</Text>}
+        </View>
       </View>
       {!!r.rejected_reason && r.status === 'rejected' && <View style={styles.rejectedBar} testID="dr-plan-rejected"><Text style={styles.rejectedText}>Rejected: {r.rejected_reason}</Text></View>}
+      {isPub && !!r.revision && (
+        <View style={[styles.revBar, r.revision.status === 'pending_director' && { backgroundColor: '#FEF3C7' }]} testID="dr-plan-revision">
+          <Ionicons name={r.revision.status === 'pending_director' ? 'hourglass-outline' : 'create-outline'} size={16} color="#92400E" />
+          <Text style={styles.revText}>
+            {r.revision.status === 'pending_director'
+              ? `Edit by ${r.revision.submitted_by_name || r.revision.by_name || 'the manager'} (${(r.revision.diff || []).length} day(s)) is waiting for the Store Director. Staff still see the current week.`
+              : `Editing the published week (${(r.revision.diff || []).length} day(s) changed so far). Resend it to the store head — HR is not needed again.`}
+            {!!r.revision.rejected_reason && ` Last edit sent back: ${r.revision.rejected_reason}`}
+          </Text>
+        </View>
+      )}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.dayBar} contentContainerStyle={{ paddingHorizontal: 12 }}>
         {r.days.map((d) => {
           const planned = r.staff.filter((s) => (entries[s.employee_id] || {})[d]).length;
@@ -230,10 +249,12 @@ export default function RosterPlanner() {
         )}
       </ScrollView>
       <View style={styles.footer}>
-        {r.can.plan && !changeMode && <TouchableOpacity disabled={!dirty || !!busy} onPress={() => act('save')} style={[styles.fbtn, styles.fbtnOutline, (!dirty || !!busy) && { opacity: 0.5 }]} testID="dr-plan-save"><Text style={[styles.fbtnText, { color: Colors.primary }]}>{busy === 'save' ? 'Saving…' : 'Save draft'}</Text></TouchableOpacity>}
-        {r.can.submit && !changeMode && <TouchableOpacity disabled={!!busy} onPress={async () => { if (await confirmDialog('Send for approval?', 'The Store Director will be asked to approve this roster.', 'Send')) act('submit'); }} style={[styles.fbtn, !!busy && { opacity: 0.5 }]} testID="dr-plan-submit"><Text style={styles.fbtnText}>{busy === 'submit' ? 'Sending…' : 'Submit for approval'}</Text></TouchableOpacity>}
-        {r.can.approve && <TouchableOpacity disabled={!!busy} onPress={async () => { if (await confirmDialog('Approve & publish?', 'Staff will see it in My Duty and get a WhatsApp.', 'Approve')) act('approve'); }} style={[styles.fbtn, { backgroundColor: '#047857' }, !!busy && { opacity: 0.5 }]} testID="dr-plan-approve"><Text style={styles.fbtnText}>Approve & publish</Text></TouchableOpacity>}
-        {r.can.approve && <TouchableOpacity disabled={!!busy} onPress={() => { setShowReject('roster'); setRejectText(''); }} style={[styles.fbtn, styles.fbtnOutline, { borderColor: '#FCA5A5' }]} testID="dr-plan-reject"><Text style={[styles.fbtnText, { color: '#B91C1C' }]}>Reject</Text></TouchableOpacity>}
+        {r.can.plan && !changeMode && <TouchableOpacity disabled={!dirty || !!busy} onPress={() => act('save')} style={[styles.fbtn, styles.fbtnOutline, (!dirty || !!busy) && { opacity: 0.5 }]} testID="dr-plan-save"><Text style={[styles.fbtnText, { color: Colors.primary }]}>{busy === 'save' ? 'Saving…' : isPub ? 'Save edit' : 'Save draft'}</Text></TouchableOpacity>}
+        {r.can.submit && !changeMode && <TouchableOpacity disabled={!!busy} onPress={async () => { if (await confirmDialog(isPub ? 'Resend to the store head?' : 'Send for approval?', isPub ? 'Only the Store Director approves the edit — no HR step. Staff keep the current week until then.' : 'The Store Director will be asked to approve this roster.', isPub ? 'Resend' : 'Send')) act('submit'); }} style={[styles.fbtn, !!busy && { opacity: 0.5 }]} testID="dr-plan-submit"><Text style={styles.fbtnText}>{busy === 'submit' ? 'Sending…' : isPub ? 'Resend to store head' : 'Submit for approval'}</Text></TouchableOpacity>}
+        {r.can.discard_revision && !changeMode && <TouchableOpacity disabled={!!busy} onPress={async () => { if (await confirmDialog('Discard this edit?', 'The published week stays as it is.', 'Discard')) act('discard'); }} style={[styles.fbtn, styles.fbtnOutline, !!busy && { opacity: 0.5 }]} testID="dr-plan-discard"><Text style={[styles.fbtnText, { color: '#64748B' }]}>Discard edit</Text></TouchableOpacity>}
+        {r.can.approve && <TouchableOpacity disabled={!!busy} onPress={async () => { if (await confirmDialog(isPub ? 'Approve the edit?' : 'Approve & publish?', isPub ? 'Staff whose days changed get a WhatsApp.' : 'Staff will see it in My Duty and get a WhatsApp.', 'Approve')) act('approve'); }} style={[styles.fbtn, { backgroundColor: '#047857' }, !!busy && { opacity: 0.5 }]} testID="dr-plan-approve"><Text style={styles.fbtnText}>{isPub ? 'Approve edit' : 'Approve & publish'}</Text></TouchableOpacity>}
+        {r.can.approve && <TouchableOpacity disabled={!!busy} onPress={() => { setShowReject('roster'); setRejectText(''); }} style={[styles.fbtn, styles.fbtnOutline, { borderColor: '#FCA5A5' }]} testID="dr-plan-reject"><Text style={[styles.fbtnText, { color: '#B91C1C' }]}>{isPub ? 'Send edit back' : 'Reject'}</Text></TouchableOpacity>}
+        {r.can.delete && !changeMode && <TouchableOpacity disabled={!!busy} onPress={async () => { if (await confirmDialog('Delete this roster?', isPub ? 'Staff already have this week — it disappears from My Duty.' : 'The draft is removed (a copy is kept in the trash).', 'Delete')) act('delete'); }} style={[styles.fbtn, styles.fbtnOutline, { borderColor: '#FCA5A5', flex: 0, paddingHorizontal: 12 }, !!busy && { opacity: 0.5 }]} testID="dr-plan-delete"><Ionicons name="trash-outline" size={16} color="#B91C1C" /></TouchableOpacity>}
         {r.can.request_change && !changeMode && <TouchableOpacity onPress={() => setChangeMode(true)} style={[styles.fbtn, { backgroundColor: '#6D28D9' }]} testID="dr-plan-change-mode"><Text style={styles.fbtnText}>Request a change</Text></TouchableOpacity>}
         {changeMode && <TouchableOpacity disabled={!pending.length || !!busy} onPress={() => act('changes')} style={[styles.fbtn, { backgroundColor: '#6D28D9' }, (!pending.length || !!busy) && { opacity: 0.5 }]} testID="dr-plan-change-send"><Text style={styles.fbtnText}>Send {pending.length} change(s)</Text></TouchableOpacity>}
         {changeMode && <TouchableOpacity onPress={() => { setChangeMode(false); setPending([]); }} style={[styles.fbtn, styles.fbtnOutline]} testID="dr-plan-change-cancel"><Text style={[styles.fbtnText, { color: '#64748B' }]}>Cancel</Text></TouchableOpacity>}
@@ -278,6 +299,9 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   rejectedBar: { backgroundColor: '#FEE2E2', padding: 8 },
   rejectedText: { color: '#B91C1C', fontSize: 12.5, fontWeight: '700', textAlign: 'center' },
+  editCount: { fontSize: 10.5, color: '#64748B', fontWeight: '700' },
+  revBar: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFBEB', paddingHorizontal: 12, paddingVertical: 8 },
+  revText: { flex: 1, color: '#92400E', fontSize: 12, fontWeight: '600' },
   dayBar: { backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#E2E8F0', paddingVertical: 10, maxHeight: 84 },
   dayChip: { width: 64, alignItems: 'center', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, paddingVertical: 7, marginRight: 8, backgroundColor: '#fff' },
   dayChipOn: { backgroundColor: Colors.primary, borderColor: Colors.primary },

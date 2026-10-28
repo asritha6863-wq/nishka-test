@@ -12,7 +12,7 @@ import { SwapList, Swap } from '../../components/duty/SwapList';
 
 // pt.418 — Duty Roster module in the app: store managers plan, Store Directors approve, swaps get decided — same APIs as the portal
 type Me = { employee_id: string; can_plan: boolean; view_all: boolean; is_owner: boolean; is_hr: boolean; maker_stores: string[]; approver_stores: string[]; stores: string[]; can_hr_approve: boolean; pending: { rosters: number; changes: number; swaps: number } };
-type RosterSum = { roster_id: string; branch: string; date_from: string; date_to: string; status: string; version?: number; staff_count: number; created_by_name?: string; rejected_reason?: string; change_count?: number };
+type RosterSum = { roster_id: string; branch: string; date_from: string; date_to: string; status: string; version?: number; staff_count: number; created_by_name?: string; rejected_reason?: string; change_count?: number; edit_count?: number; revision_status?: string | null; revision_by?: string | null };
 
 const STATUS: Record<string, [string, string, string]> = { draft: ['#F1F5F9', '#475569', 'Draft'], pending_director: ['#FEF3C7', '#92400E', 'Awaiting Store Director'], published: ['#DCFCE7', '#047857', 'Published'], rejected: ['#FEE2E2', '#B91C1C', 'Rejected'] };
 const nice = (iso: string) => { const d = new Date(iso + 'T00:00:00'); return `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`; };
@@ -130,7 +130,8 @@ export default function DutyRosterHome() {
                 <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }} onPress={() => router.push(`/duty-roster/${r.roster_id}` as any)} testID={`dr-roster-${r.roster_id}`}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.cardTitle}>{nice(r.date_from)} → {nice(r.date_to)}</Text>
-                    <Text style={styles.cardSub}>{r.staff_count} staff{r.version ? ` · v${r.version}` : ''}{r.change_count ? ` · ${r.change_count} change(s)` : ''}{r.created_by_name ? ` · by ${r.created_by_name}` : ''}</Text>
+                    <Text style={styles.cardSub}>{r.staff_count} staff{r.version ? ` · v${r.version}` : ''}{r.status === 'published' ? ` · edited ${r.edit_count || 0}×` : ''}{r.change_count ? ` · ${r.change_count} change(s)` : ''}{r.created_by_name ? ` · by ${r.created_by_name}` : ''}</Text>
+                    {!!r.revision_status && <Text style={[styles.cardSub, { color: '#92400E', fontWeight: '700' }]} testID={`dr-roster-rev-${r.roster_id}`}>{r.revision_status === 'pending_director' ? `Edit by ${r.revision_by || 'manager'} waiting for the store head` : 'Edit in progress — not sent yet'}</Text>}
                     {!!r.rejected_reason && <Text style={[styles.cardSub, { color: '#B91C1C' }]}>Rejected: {r.rejected_reason}</Text>}
                   </View>
                   <View style={[styles.badge, { backgroundColor: st[0] }]}><Text style={[styles.badgeText, { color: st[1] }]}>{st[2]}</Text></View>

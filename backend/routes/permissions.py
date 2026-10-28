@@ -619,6 +619,10 @@ async def get_my_modules(employee_id: str):
         saved_role_rbac = await db.rbac_permissions.find_one({"role": {"$in": [role, role_key]}})
     if saved_role_rbac and saved_role_rbac.get("permissions"):
         effective_rbac.update(saved_role_rbac["permissions"])
+    # pt.444 — everybody punches in / out on the phone (pt.433) and sees "My Duty": the Attendance tile is on for every
+    # role, even where an old Permission Center snapshot saved it empty. A per-user Override (below) can still remove it.
+    if not effective_rbac.get("attendance"):
+        effective_rbac["attendance"] = ["view", "add"]
     
     # Layer 3: Per-user RBAC overrides (highest priority)
     if _pf is not None:
