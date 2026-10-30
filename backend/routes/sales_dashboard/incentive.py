@@ -456,39 +456,26 @@ async def incentive_audit(
     date_to = f"{year}-{month:02d}-{last_day}"
 
     match: dict = {"date": {"$gte": date_from, "$lte": date_to}}
+    # pt.450 — a branch filter means "people whose HOME store is this branch" (same rule as Performance Review / Payout
+    # Sheet), so a seller's bills rung at another till still count for them. The filter is applied AFTER the per-person
+    # roll-up (see `_keep_row` below) instead of dropping those bills here.
+    _want_branch = None
     if branch:
-        # Resolve branch to all DB variants
-        sales_branches = await db[SALES_COL].distinct("branch")
-        sales_set = {b.upper() for b in sales_branches if b}
-
-        def _norm(s: str) -> str:
-            s = s.upper().replace("AL ", "").replace("AL-", "").strip()
-            out = []
-            for c in s:
-                if not out or c != out[-1]:
-                    out.append(c)
-            return "".join(out)
-
-        user_norm = _norm(branch)
-        variants = {sb for sb in sales_set
-                    if sb in branch.upper() or branch.upper() in sb or _norm(sb) == user_norm}
-        variants.update(get_all_variants(branch.upper()))
-        if variants:
-            match["branch"] = {"$in": list(variants)}
+        from helpers.branch_scope import normalize_branch as _nb_req
+        _want_branch = _nb_req(branch)
 
     # Viewer scoping (privacy): a manager/director only sees their own branch(es);
     # HQ roles (None) see all. Out-of-scope → force an impossible match so the
     # pipeline returns 0 rows and the normal (fully-shaped) empty response flows.
     _viewer_allowed = None  # None = full company view; else set of allowed (normalized) branches
     if employee_id:
-        from helpers.branch_scope import get_user_allowed_branches, branch_match_regex, normalize_branch
+        from helpers.branch_scope import get_user_allowed_branches, normalize_branch
         allowed = await get_user_allowed_branches(db, employee_id)
         if allowed is not None:
             _viewer_allowed = set(allowed)
             if not allowed or (branch and normalize_branch(branch) not in set(allowed)):
                 match["branch"] = "__NONE__"
-            elif not branch:
-                match["$or"] = [{"branch": branch_match_regex(b)} for b in allowed]
+            # in-scope: rows are kept by HOME branch after the roll-up (pt.450), not by till here
 
     # pt.356 — the audit recomputes the INCENTIVE, so each row's GP is the shared
     # salesman-incentive GP (same expression as the staff card / Payout Sheet).
@@ -714,7 +701,20 @@ async def incentive_audit(
             "full_pool_share": 0.0,  # full MONTHLY pool share (from Payout Sheet); filled below
             "under_review_count": under_review_for(_ur_map, sp_name)["count"],
             "under_review_gp": under_review_for(_ur_map, sp_name)["excluded_gp"],
+            "eligible": bool(inc_now.get("eligible")),
+            "min_eligibility_pct": float(inc_now.get("min_eligibility_pct") or 0),
         })
+
+    # pt.450 — keep people by HOME branch: the requested branch and / or the viewer's scope.
+    def _keep_row(row: dict) -> bool:
+        rb = _nb_pool(row.get("branch") or "")
+        if _want_branch and rb != _want_branch:
+            return False
+        if _viewer_allowed is not None and rb not in _viewer_allowed:
+            return False
+        return True
+
+    raw_rows = [r for r in raw_rows if _keep_row(r)]
 
     # Distribute each pool's top-up to its configured recipients.
     from routes.incentive_pool import DIST_COLLECTION, DIST_ID, _effective_pcts
@@ -809,16 +809,28 @@ async def incentive_audit(
         _rows = ledger_rows(raw_rows, await settled_topups(year, month))
         ledger_out = {"rows": _rows, "totals": ledger_totals(_rows)}
     salespeople: list[dict] = []
+    hidden: list[dict] = []  # pt.450 — people with sales this month but no top-up, with the reason (so nobody looks "missing")
     total_topup = 0.0
     total_pool_topup = 0.0
     for row in raw_rows:
         if books_closed:
             continue
         if row["topup_owed"] < min_topup_aed and row["pool_topup_owed"] <= 0:
+            if row.get("total_bills") or row.get("total_sales"):
+                floor = row.get("min_eligibility_pct") or 0
+                if not row.get("eligible", True):
+                    reason = f"{row['achievement_pct']:.0f}% of target — below the {floor:.0f}% incentive floor, so no incentive and no top-up this month"
+                elif not row.get("total_pieces"):
+                    reason = "no pieces credited this month"
+                else:
+                    reason = "pieces top-up is nil"
+                hidden.append({"name": row["name"], "employee_id": row.get("employee_id"), "branch": row["branch"], "achievement_pct": row["achievement_pct"],
+                               "total_pieces": row["total_pieces"], "total_sales": row["total_sales"], "eligible": row.get("eligible", True), "min_eligibility_pct": floor, "reason": reason})
             continue
         total_topup += row["topup_owed"]
         total_pool_topup += row["pool_topup_owed"]
         salespeople.append(row)
+    hidden.sort(key=lambda x: (x["branch"], -(x["total_sales"] or 0)))
 
     # Sort by direct top-up desc, then pool share (pool-only recipients trail).
     salespeople.sort(key=lambda x: (x["topup_owed"], x["pool_topup_owed"]), reverse=True)
@@ -833,6 +845,7 @@ async def incentive_audit(
         "ledger_rows": ledger_out["rows"] if ledger_out else [],
         "ledger_totals": ledger_out["totals"] if ledger_out else None,
         "salespeople": salespeople,
+        "hidden": hidden,
         "summary": {
             "salespeople_count": len(salespeople),
             "total_topup_owed": round(total_topup, 2),

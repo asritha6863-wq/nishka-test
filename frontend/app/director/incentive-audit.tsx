@@ -90,6 +90,7 @@ export default function IncentiveAuditPage() {
     ledger_totals?: any;
     summary: any;
     salespeople: AuditRow[];
+    hidden?: { name: string; employee_id?: string | null; branch: string; achievement_pct: number; total_pieces: number; total_sales: number; eligible: boolean; min_eligibility_pct: number; reason: string }[];
     pool_pct: number;
     direct_share_pct: number;
   } | null>(null);
@@ -451,6 +452,7 @@ export default function IncentiveAuditPage() {
         now: rs.reduce((a, r) => a + (r.direct_now || 0), 0),
         count: rs.length,
         unsettled: rs.filter(p => !settled[settleKey(p.employee_id, p.name)] && (p.topup_owed || 0) > 0),
+        hidden: (data?.hidden || []).filter(h => h.branch === br),  // pt.450 — sellers with sales but no top-up this month
       }))
       .sort((a, b) => b.topup - a.topup);
   }, [data, branchFilter, showSettled, settled]);
@@ -476,7 +478,7 @@ export default function IncentiveAuditPage() {
         <BackButton onPress={() => router.back()} />
         <View style={{ flex: 1 }}>
           <Text style={styles.title} testID="audit-title">Incentive Audit</Text>
-          <Text style={styles.subtitle}>Retroactive top-up identifier (pieces incentive fix)</Text>
+          <Text style={styles.subtitle}>Retroactive top-up identifier (pieces incentive fix) · {MONTHS[month - 1]} {year} only · lists people owed a top-up; same incentive as Performance Review for the same month</Text>
         </View>
         <TouchableOpacity
           style={[
@@ -743,6 +745,16 @@ export default function IncentiveAuditPage() {
                   </View>
                   );
                 })}
+                {g.hidden.length > 0 && (
+                  <View style={styles.hiddenBox} testID={`audit-hidden-${g.branch}`}>
+                    <Text style={styles.hiddenTitle}>Not listed — had sales in {MONTHS[month - 1]} but no top-up is owed:</Text>
+                    {g.hidden.map((h) => (
+                      <Text key={h.name} style={styles.hiddenLine} testID={`audit-hidden-row-${(h.employee_id || h.name).toString().replace(/\s+/g, '-')}`}>
+                        <Text style={{ fontWeight: '800', color: Colors.textPrimary }}>{h.name}</Text>{h.employee_id ? ` (${h.employee_id})` : ''} · {h.reason}
+                      </Text>
+                    ))}
+                  </View>
+                )}
               </View>
             ))}
 
@@ -1217,6 +1229,9 @@ const styles = StyleSheet.create({
   cell: { fontSize: 12, color: Colors.textPrimary, fontWeight: '600' },
   beforeLbl: { fontSize: 9, color: Colors.textSecondary, fontWeight: '500' },
   footerSpacer: { height: 40 },
+  hiddenBox: { marginHorizontal: 12, marginTop: 6, marginBottom: 10, padding: 10, backgroundColor: '#FFFBEB', borderRadius: 10, borderWidth: 1, borderColor: '#FDE68A', gap: 3 },
+  hiddenTitle: { fontSize: 11.5, fontWeight: '800', color: '#92400E' },
+  hiddenLine: { fontSize: 12, color: '#78350F', lineHeight: 17 },
   // Settlement UI
   settleBar: {
     flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap',
