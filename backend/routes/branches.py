@@ -62,13 +62,14 @@ def _master_to_branch(m: dict) -> dict:
     """Convert a masters document to legacy branch format."""
     meta = m.get("metadata") or {}
     return {
-        "branch_id": meta.get("branch_id", ""),
-        "name": m.get("value", ""),
+        "branch_id": str(meta.get("branch_id", "") or "").strip().upper(),
+        "name": str(m.get("value", "") or "").strip().upper(),
         "location": meta.get("location", ""),
         "city": meta.get("city", ""),
         "country": meta.get("country", ""),
         "manager_id": meta.get("manager_id"),
         "director_id": meta.get("director_id"),
+        "aliases": [str(a).strip().upper() for a in (meta.get("aliases") or []) if str(a).strip()],
         "is_active": meta.get("is_active", True),
         "created_at": m.get("created_at", ""),
         "item_id": m.get("item_id", ""),
@@ -179,18 +180,29 @@ async def assign_unassigned_branch_staff(branch_id: str, employee_id: Optional[s
 
 @router.post("/branches")
 async def create_branch(branch_data: BranchCreate):
-    upper_name = branch_data.name.strip().upper()
-    branch_id_upper = branch_data.branch_id.strip().upper()
+    return await create_branch_master(branch_data.branch_id, branch_data.name, branch_data.location,
+                                      branch_data.manager_id, branch_data.director_id, branch_data.aliases)
 
-    existing = await db.masters.find_one({
-        "master_type": "branch",
-        "$or": [
-            {"value": upper_name},
-            {"metadata.branch_id": branch_id_upper}
-        ]
-    })
-    if existing:
-        raise HTTPException(status_code=400, detail="Branch name or ID already exists")
+
+async def create_branch_master(branch_id: str, name: str, location: Optional[str] = None, manager_id: Optional[str] = None,
+                               director_id: Optional[str] = None, aliases: Optional[List[str]] = None) -> dict:
+    """pt.451 — THE one way a store is created (Branch Management, Master Settings, the app and imports all
+    land here): UPPER-CASE name/code, auto aliases, and a spelling that already belongs to a store — same
+    letters in any case/spacing, an alias, or a canonical-map variant — is refused instead of becoming a twin."""
+    from helpers.branch_sync import find_branch_master
+    upper_name = (name or "").strip().upper()
+    branch_id_upper = (branch_id or "").strip().upper() or upper_name
+    if not upper_name:
+        raise HTTPException(status_code=400, detail="Branch name is required")
+    for probe in (upper_name, branch_id_upper):
+        twin = await find_branch_master(probe)
+        if twin:
+            tmeta = twin.get("metadata") or {}
+            state = "inactive" if tmeta.get("is_active") is False else "active"
+            raise HTTPException(status_code=400, detail=(
+                f"'{probe}' is the same store as {twin.get('value')} ({state}). "
+                + ("Re-activate it in Branch Management instead of adding a second one." if state == "inactive"
+                   else "Edit that store (or add this spelling as one of its aliases) instead of adding a second one.")))
 
     doc = {
         "item_id": str(uuid.uuid4()),
@@ -198,12 +210,12 @@ async def create_branch(branch_data: BranchCreate):
         "value": upper_name,
         "metadata": {
             "branch_id": branch_id_upper,
-            "location": (branch_data.location or "").strip().upper(),
+            "location": (location or "").strip().upper(),
             "city": "",
             "country": "",
-            "manager_id": branch_data.manager_id or "",
-            "director_id": branch_data.director_id or "",
-            "aliases": _auto_aliases(upper_name, branch_id_upper, branch_data.aliases),
+            "manager_id": manager_id or "",
+            "director_id": director_id or "",
+            "aliases": _auto_aliases(upper_name, branch_id_upper, aliases),
             "is_active": True,
         },
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -229,7 +241,7 @@ _SPELLING_TARGETS = [  # pt.445 — every place a branch name is stored as a sca
     ("attendance", "branch"), ("attendance_logs", "branch"), ("walk_ins", "branch"), ("walk_in_live_entries", "branch"),
     ("rush_alerts", "branch"), ("scheme_incentives", "store_branch"), ("duty_rosters", "branch"), ("duty_roster_weekly_off", "branch"),
     ("duty_roster_history", "branch"), ("duty_roster_changes", "branch"), ("duty_roster_swaps", "branch"), ("branch_locations", "branch_name"),
-    ("stock_daily_snapshots", "branch"), ("face_registrations", "branch"),
+    ("stock_daily_snapshots", "branch"), ("stock_scrap_snapshots", "branch"), ("stock_turn_inventory", "branch"), ("face_registrations", "branch"),
 ]
 _SPELLING_ARRAY_TARGETS = [("users", "assigned_branches"), ("users", "portal_branches")]
 
@@ -252,7 +264,110 @@ async def unmatched_spellings():
             continue
         out.append({"spelling": raw, "staff": r["n"], "resolves_to": canon if canon.upper() in active else None})
     out.sort(key=lambda x: (-x["staff"], x["spelling"]))
-    return {"spellings": out, "active_branches": sorted(active)}
+    return {"spellings": out, "active_branches": sorted(active), "duplicates": await branch_duplicates()}
+
+
+async def branch_duplicates() -> list:
+    """pt.451 — pairs of masters that are really ONE store: same letters ignoring case/spacing/punctuation,
+    one's name/code/alias equals the other's, or both canonicalise to the same name. The newer one is the
+    'duplicate' (the one to merge away)."""
+    from routes.sales_dashboard import normalize_branch as _nb
+
+    def ak(s):
+        return "".join(ch for ch in str(s or "").upper() if ch.isalnum())
+
+    masters = await db.masters.find({"master_type": "branch"}, {"_id": 0}).to_list(500)
+    masters.sort(key=lambda m: str(m.get("created_at") or ""))
+    seen: list = []
+    dups = []
+    for m in masters:
+        meta = m.get("metadata") or {}
+        keys = {ak(m.get("value")), ak(meta.get("branch_id")), ak(_nb(m.get("value") or ""))} | {ak(a) for a in (meta.get("aliases") or [])}
+        keys.discard("")
+        hit = next((s for s in seen if s["keys"] & keys), None)
+        if hit:
+            dups.append({"branch_id": str(meta.get("branch_id") or "").upper(), "name": str(m.get("value") or "").upper(),
+                         "is_active": meta.get("is_active") is not False,
+                         "same_as": hit["name"], "same_as_branch_id": hit["branch_id"], "same_as_active": hit["active"]})
+            continue
+        seen.append({"keys": keys, "name": str(m.get("value") or "").upper(), "branch_id": str(meta.get("branch_id") or "").upper(),
+                     "active": meta.get("is_active") is not False})
+    return dups
+
+
+class MergeIn(BaseModel):
+    into: str
+    commit: bool = True
+
+
+@router.post("/branches/{branch_id}/merge")
+async def merge_branch(branch_id: str, body: MergeIn):
+    """pt.451 — fold a duplicate store INTO another one everywhere: every record carrying the duplicate's
+    name / code / aliases is rewritten to the target's name, those spellings become aliases of the target
+    (so future uploads fold too), the target is re-activated if needed, the duplicate master is removed and
+    kept in `branch_trash`. Dry-run with commit=false."""
+    from helpers.branch_sync import find_branch_master, sync_branches_from_masters
+    src = await find_branch_master(branch_id)
+    dst = await find_branch_master(body.into)
+    if not src or not dst:
+        raise HTTPException(404, "Branch not found")
+    if src["item_id"] == dst["item_id"]:
+        raise HTTPException(400, "Pick a different store to merge into")
+    smeta, dmeta = src.get("metadata") or {}, dst.get("metadata") or {}
+    target = str(dst.get("value") or "").strip().upper()
+    spellings = {str(src.get("value") or "").strip().upper(), str(smeta.get("branch_id") or "").strip().upper()}
+    spellings |= {str(a).strip().upper() for a in (smeta.get("aliases") or [])}
+    spellings.discard("")
+    spellings.discard(target)
+    changes: dict = {}
+    for sp in sorted(spellings):
+        rx = {"$regex": f"^{re.escape(sp)}$", "$options": "i"}
+        for col, field in _SPELLING_TARGETS:
+            try:
+                n = await db[col].count_documents({field: rx})
+            except Exception:  # noqa: BLE001
+                continue
+            if not n:
+                continue
+            if body.commit:
+                await db[col].update_many({field: rx}, {"$set": {field: target}})
+            changes[f"{col}.{field}"] = changes.get(f"{col}.{field}", 0) + n
+        for col, field in _SPELLING_ARRAY_TARGETS:
+            n = await db[col].count_documents({field: rx})
+            if not n:
+                continue
+            if body.commit:
+                async for u in db[col].find({field: rx}, {"_id": 1, field: 1}):
+                    arr = [target if str(x).strip().upper() == sp else x for x in (u.get(field) or [])]
+                    await db[col].update_one({"_id": u["_id"]}, {"$set": {field: list(dict.fromkeys(arr))}})
+            changes[f"{col}.{field}"] = changes.get(f"{col}.{field}", 0) + n
+    if body.commit:
+        aliases = [str(a).strip().upper() for a in (dmeta.get("aliases") or [])]
+        for sp in sorted(spellings):
+            if sp not in aliases:
+                aliases.append(sp)
+        upd = {"metadata.aliases": aliases, "metadata.is_active": True}
+        for k in ("manager_id", "director_id"):
+            if not dmeta.get(k) and smeta.get(k):
+                upd[f"metadata.{k}"] = smeta.get(k)
+        await db.masters.update_one({"item_id": dst["item_id"]}, {"$set": upd})
+        src_doc = dict(src)
+        src_doc.pop("_id", None)
+        await db.branch_trash.insert_one({"doc": src_doc, "merged_into": target, "changes": changes,
+                                          "at": datetime.now(timezone.utc).isoformat()})
+        await db.masters.delete_one({"item_id": src["item_id"]})
+        from routes.sales_dashboard import refresh_branch_aliases
+        await refresh_branch_aliases()
+        _bump_branches_cache()
+        try:
+            await sync_branches_from_masters()
+            from routes.users import _bump_users_cache
+            _bump_users_cache()
+        except Exception:  # noqa: BLE001
+            pass
+    return {"merged": str(src.get("value") or "").upper(), "into": target, "spellings": sorted(spellings),
+            "committed": body.commit, "rows": sum(changes.values()), "changes": changes,
+            "reactivated": body.commit and dmeta.get("is_active") is False}
 
 
 class AbsorbIn(BaseModel):
@@ -279,7 +394,7 @@ async def absorb_spelling(branch_id: str, body: AbsorbIn):
         raise HTTPException(400, "Give the other spelling (not the branch's own name)")
     other = await db.masters.find_one({"master_type": "branch", "value": spelling.upper(), "item_id": {"$ne": master["item_id"]}})
     if other:
-        raise HTTPException(400, f"'{spelling.upper()}' is another branch — use Edit to merge branches, not spellings")
+        raise HTTPException(400, f"'{spelling.upper()}' is another branch — use Merge on its card to fold it into this store")
     rx = {"$regex": f"^{re.escape(spelling)}$", "$options": "i"}
     changes: dict = {}
     for col, field in _SPELLING_TARGETS:

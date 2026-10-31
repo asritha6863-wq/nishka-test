@@ -57,16 +57,14 @@ async def branches_is_view() -> bool:
 async def ensure_branch_master(branch_id: str, name: str | None = None) -> bool:
     """Upsert a branch entry into `db.masters` (the single source of truth).
 
-    Use this anywhere code previously inserted a NEW branch into db.branches —
-    write to masters instead, then call `sync_branches_from_masters()` so the
-    legacy mirror reflects it (a no-op once db.branches is a view, because the
-    view derives from masters automatically)."""
-    bid = (branch_id or "").strip()
+    pt.451 — names are stored UPPER-CASE, and a spelling that already resolves to
+    an existing store (any case, spacing, alias, active or not) NEVER creates a
+    second master — 'Meenabazar' / 'HEADOFFICE' used to slip in as new stores."""
+    bid = (branch_id or "").strip().upper()
     if not bid:
         return False
-    value = (name or bid).strip()
-    existing = await db.masters.find_one({"master_type": "branch", "metadata.branch_id": bid})
-    if existing:
+    value = (name or bid).strip().upper()
+    if await find_branch_master(bid) or await find_branch_master(value):
         return False
     import uuid
     await db.masters.insert_one({
@@ -85,6 +83,36 @@ async def ensure_branch_master(branch_id: str, name: str | None = None) -> bool:
         "created_at": datetime.now(timezone.utc).isoformat(),
     })
     return True
+
+
+def _ak(s) -> str:
+    return "".join(ch for ch in str(s or "").upper() if ch.isalnum())
+
+
+async def find_branch_master(spelling: str) -> dict | None:
+    """pt.451 — the masters doc a spelling belongs to: by code, name, alias, spacing-free key or the
+    canonical map ('AL KARAMA' → KARAMA). Active OR inactive. None when it is genuinely a new store."""
+    raw = (spelling or "").strip().upper()
+    if not raw:
+        return None
+    try:
+        from routes.sales_dashboard.core import normalize_branch
+        canon = normalize_branch(raw)
+    except Exception:  # noqa: BLE001
+        canon = raw
+    keys = {_ak(raw), _ak(canon)}
+    docs = await db.masters.find({"master_type": "branch"}).to_list(500)
+    for m in docs:  # exact code / name first, so twins (MEENABAZAR vs MEENA BAZAR) resolve to themselves
+        meta = m.get("metadata") or {}
+        if raw in {str(m.get("value") or "").strip().upper(), str(meta.get("branch_id") or "").strip().upper()}:
+            return m
+    for m in docs:
+        meta = m.get("metadata") or {}
+        own = {_ak(m.get("value")), _ak(meta.get("branch_id"))} | {_ak(a) for a in (meta.get("aliases") or [])}
+        own.discard("")
+        if keys & own:
+            return m
+    return None
 
 
 async def sync_branches_from_masters() -> dict:

@@ -1,104 +1,4 @@
-async function renderBranches(c) {
-  c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading...</p>';
-  try {
-    const [brRes, usrRes] = await Promise.all([fetch(API+'/branches'), fetch(API+'/users')]);
-    const data = await brRes.json();
-    const users = await usrRes.json();
-    window._allUsers = users;
-    const findUser = (id) => users.find(u => u.employee_id === id);
-
-    let html = '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px"><h3 style="margin:0">Branches / Stores ('+data.length+')</h3>';
-    html += '<button class="btn btn-primary" onclick="showAddBranch()">+ Add Branch</button></div>';
-    html += '<div style="overflow-x:auto"><table><tr><th>#</th><th>Branch ID</th><th>Name</th><th>Location</th><th>Manager</th><th>Director</th><th>Actions</th></tr>';
-    data.forEach((b,i) => {
-      const mgr = b.manager_id ? findUser(b.manager_id) : null;
-      const dir = b.director_id ? findUser(b.director_id) : null;
-      html += '<tr><td>'+(i+1)+'</td><td><strong>'+b.branch_id+'</strong></td><td>'+b.name+'</td><td>'+(b.location||'-')+'</td>';
-      html += '<td>'+(mgr ? mgr.name+' <span style="color:#999">('+mgr.employee_id+')</span>' : '<span style="color:#ccc">Not assigned</span>')+'</td>';
-      html += '<td>'+(dir ? dir.name+' <span style="color:#999">('+dir.employee_id+')</span>' : '<span style="color:#ccc">Not assigned</span>')+'</td>';
-      html += '<td><button class="btn btn-primary" style="padding:4px 8px;font-size:11px" onclick="editBranch(\''+b.branch_id+'\')">Edit</button></td></tr>';
-    });
-    html += '</table></div></div><div id="branch-modal-area"></div>';
-    window._branchData = data;
-    c.innerHTML = html;
-  } catch(e) { c.innerHTML = '<div class="card"><p style="color:red">Error loading</p></div>'; }
-}
-
-function showAddBranch() {
-  // Build user dropdowns for manager/director
-  const users = window._allUsers || [];
-  let managerOpts = '<option value="">-- Select Manager (Optional) --</option>';
-  let directorOpts = '<option value="">-- Select Director (Optional) --</option>';
-  users.filter(u => u.is_active !== false).forEach(u => {
-    const label = u.name + ' (' + u.employee_id + ')';
-    managerOpts += '<option value="'+u.employee_id+'">'+label+'</option>';
-    directorOpts += '<option value="'+u.employee_id+'">'+label+'</option>';
-  });
-
-  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;display:flex;align-items:center;justify-content:center">';
-  html += '<div style="background:#fff;border-radius:12px;padding:24px;width:450px;max-height:90vh;overflow-y:auto"><h3>Add New Branch</h3>';
-  html += '<div class="form-group"><label>Branch ID *</label><input id="br-id" placeholder="e.g. BR005"></div>';
-  html += '<div class="form-group"><label>Branch Name *</label><input id="br-name" placeholder="e.g. Dubai Mall Store"></div>';
-  html += '<div class="form-group"><label>Location</label><input id="br-location" placeholder="e.g. Dubai, UAE"></div>';
-  html += '<div class="form-group"><label>Manager</label><select id="br-manager" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+managerOpts+'</select></div>';
-  html += '<div class="form-group"><label>Director</label><select id="br-director" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+directorOpts+'</select></div>';
-  html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn btn-outline" onclick="document.getElementById(\'branch-modal-area\').innerHTML=\'\'">Cancel</button>';
-  html += '<button class="btn btn-primary" onclick="submitBranch()">Create Branch</button></div></div></div>';
-  document.getElementById('branch-modal-area').innerHTML = html;
-}
-
-async function submitBranch() {
-  const body = {
-    branch_id: document.getElementById('br-id').value,
-    name: document.getElementById('br-name').value,
-    location: document.getElementById('br-location').value,
-    manager_id: document.getElementById('br-manager').value || null,
-    director_id: document.getElementById('br-director').value || null
-  };
-  if(!body.branch_id||!body.name) { alert('Branch ID and Name are required'); return; }
-  try {
-    const res = await fetch(API+'/branches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    if(res.ok) { alert('Branch created!'); navigate('branches'); }
-    else { const d=await res.json(); alert('Error: '+(d.detail||'Failed')); }
-  } catch(e) { alert('Error: '+e.message); }
-}
-
-function editBranch(id) {
-  const branch = (window._branchData || []).find(b => b.branch_id === id);
-  if (!branch) return;
-  const users = window._allUsers || [];
-  let managerOpts = '<option value="">-- No Manager --</option>';
-  let directorOpts = '<option value="">-- No Director --</option>';
-  users.filter(u => u.is_active !== false).forEach(u => {
-    const label = u.name + ' (' + u.employee_id + ')';
-    managerOpts += '<option value="'+u.employee_id+'"'+(u.employee_id===branch.manager_id?' selected':'')+'>'+label+'</option>';
-    directorOpts += '<option value="'+u.employee_id+'"'+(u.employee_id===branch.director_id?' selected':'')+'>'+label+'</option>';
-  });
-
-  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;display:flex;align-items:center;justify-content:center">';
-  html += '<div style="background:#fff;border-radius:12px;padding:24px;width:450px;max-height:90vh;overflow-y:auto"><h3>Edit Branch: '+id+'</h3>';
-  html += '<div class="form-group"><label>Branch Name</label><input id="br-edit-name" value="'+(branch.name||'')+'"></div>';
-  html += '<div class="form-group"><label>Location</label><input id="br-edit-location" value="'+(branch.location||'')+'"></div>';
-  html += '<div class="form-group"><label>Manager</label><select id="br-edit-manager" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+managerOpts+'</select></div>';
-  html += '<div class="form-group"><label>Director</label><select id="br-edit-director" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+directorOpts+'</select></div>';
-  html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn btn-outline" onclick="document.getElementById(\'branch-modal-area\').innerHTML=\'\'">Cancel</button>';
-  html += '<button class="btn btn-primary" onclick="submitEditBranch(\''+id+'\')">Save</button></div></div></div>';
-  document.getElementById('branch-modal-area').innerHTML = html;
-}
-
-async function submitEditBranch(id) {
-  const body = {
-    name: document.getElementById('br-edit-name').value,
-    location: document.getElementById('br-edit-location').value,
-    manager_id: document.getElementById('br-edit-manager').value || null,
-    director_id: document.getElementById('br-edit-director').value || null
-  };
-  try {
-    const res = await fetch(API+'/branches/'+id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    if(res.ok) { alert('Branch updated!'); navigate('branches'); }
-    else { const d=await res.json(); alert('Error: '+(d.detail||'Failed')); }
-  } catch(e) { alert('Error: '+e.message); }
-}
+// pt.451 — the legacy renderBranches / showAddBranch / editBranch duplicate UI was removed: branches have ONE screen (branches-admin.js), reached from Master Settings → Branches and the Branch Management module.
 
 async function renderDepartments(c) {
   c.innerHTML = '<p style="text-align:center;padding:40px;color:#999">Loading...</p>';
@@ -1589,6 +1489,9 @@ async function uploadEmployees() {
       if(data.errors && data.errors.length) msg += ' | Errors: '+data.errors.join('; ');
       result.className='result show success';
       result.innerHTML='<strong>'+msg+'</strong><br>Created: '+(data.created||0)+' | Updated: '+(data.updated||0)+' | Total: '+(data.total_processed||0);
+      if (data.unknown_branches && data.unknown_branches.length) {
+        result.innerHTML += '<div data-testid="emp-import-unknown-branches" style="margin-top:8px;padding:8px 10px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;color:#92400E;font-size:12.5px"><b>Branch spellings that are not a store:</b> '+data.unknown_branches.join(', ')+'. '+(data.unknown_branches_hint||'')+' <a href="#" onclick="navigate(\'branches\');return false" style="color:#1d4ed8">Open Branch Management</a></div>';
+      }
     } else {
       result.className='result show error';
       result.textContent='Error: '+(data.detail||data.message||'Upload failed');

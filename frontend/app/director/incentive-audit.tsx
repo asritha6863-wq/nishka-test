@@ -768,7 +768,7 @@ export default function IncentiveAuditPage() {
         visible={notifyOpen}
         transparent
         animationType="fade"
-        onRequestClose={() => !notifying && setNotifyOpen(false)}
+        onRequestClose={() => { if (!notifying) setNotifyOpen(false); }}
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard} testID="audit-notify-modal">

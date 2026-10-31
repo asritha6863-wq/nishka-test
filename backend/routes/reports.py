@@ -124,9 +124,9 @@ async def reset_database():
 # ============ Employee Excel Import ============
 
 BRANCH_MAP = {
-    'HO': 'HEADOFFICE', 'Al Barsha': 'ALBARSHA', 'Al Karama': 'ALKARAMA',
-    'Hamdan': 'HAMDAN', 'Meena Bazar': 'MEENABAZAR', 'Mussafah': 'MUSSAFAH',
-    'HQ': 'HEADOFFICE',
+    'HO': 'HO', 'Al Barsha': 'BARSHA', 'Al Karama': 'KARAMA',
+    'Hamdan': 'HAMDAN', 'Meena Bazar': 'MEENA BAZAR', 'Mussafah': 'MUSAFFAH',
+    'HQ': 'HO', 'Head Office': 'HO',
 }
 
 def _determine_role(designation, emp_id):
@@ -260,10 +260,12 @@ async def upload_employees_excel(file: UploadFile = File(...), file_password: st
             emp_id = emp_id.zfill(3) if emp_id.isdigit() else emp_id
             row_data['employee_id'] = emp_id
             
-            # Handle location → branch_id
+            # Handle location → branch_id (pt.451: canonical store name — 'Al Quoz' / 'QUOZ' → AL QUOZ,
+            # 'HO' / 'HQ' → HO; an unknown spelling is kept UPPER-CASE and reported, never invented as a store)
             location = row_data.pop('_location', None)
             if location:
-                row_data['branch_id'] = BRANCH_MAP.get(location, 'HEADOFFICE')
+                from helpers.branch_scope import normalize_branch as _nb
+                row_data['branch_id'] = _nb(BRANCH_MAP.get(str(location).strip(), location))
             
             # Handle status → is_active
             status = row_data.pop('_status', None)
@@ -315,25 +317,24 @@ async def upload_employees_excel(file: UploadFile = File(...), file_password: st
             except Exception as e:
                 errors.append(f"Employee {emp_id}: {str(e)}")
         
-        # v213.145 — Auto-register any NEW branch location into db.masters (the
-        # single source of truth) instead of writing db.branches directly; the
-        # legacy mirror is then refreshed from masters (a no-op once db.branches
-        # is a view, since the view derives from masters automatically).
-        from helpers.branch_sync import ensure_branch_master, sync_branches_from_masters
-        branch_ids = await db.users.distinct("branch_id")
-        _created_branch = False
-        for bid in branch_ids:
-            if bid and await ensure_branch_master(bid, bid.replace('_', ' ').title()):
-                _created_branch = True
-        if _created_branch:
-            await sync_branches_from_masters()
+        # pt.451 — imports never create stores: the branch list has ONE owner (Branch Management). Spellings
+        # that are not a store are reported so the admin adds the store or merges the spelling there.
+        from helpers.branch_sync import find_branch_master
+        unknown_branches = []
+        for bid in sorted({b for b in await db.users.distinct("branch_id", {"is_active": {"$ne": False}}) if b}):
+            if not await find_branch_master(bid):
+                unknown_branches.append(bid)
         
         return {
             "message": f"Import complete. Created: {created}, Updated: {updated}",
             "created": created,
             "updated": updated,
             "errors": errors[:10] if errors else [],
-            "total_processed": created + updated
+            "total_processed": created + updated,
+            "unknown_branches": unknown_branches,
+            "unknown_branches_hint": ("These branch spellings on staff records are not a store in Branch Management — add the store there, "
+                                      "or merge the spelling into an existing store (Master Settings → Branches → Branch spellings)."
+                                      if unknown_branches else ""),
         }
     
     except HTTPException:

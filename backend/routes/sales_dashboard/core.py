@@ -606,6 +606,8 @@ BRANCH_CANONICAL_MAP = {
     "SAFARI MALL SHARJAH": "SAFARI MALL",
     "SAFARI": "SAFARI MALL",
     "HEAD OFFICE": "HO",
+    "HEADOFFICE": "HO",   # pt.451 — legacy Data-Upload spelling; never a second store
+    "HEAD-OFFICE": "HO",
     # pt.228 — Silver store: the JewelStep export spells it "SILVER - MUSAFFAH"
     # (spaces, double-F); the existing inactive branch master is "SILVER-MUSSAFAH"
     # (double-S). Unify every spelling to the master so all wiring stays intact.
@@ -711,12 +713,29 @@ async def learn_branch_alias(raw: str) -> Optional[str]:
     return canonical
 
 def get_all_variants(canonical: str) -> list:
-    """Given a canonical branch name, return all DB variants that map to it."""
+    """Given a canonical branch name, return all DB variants that map to it —
+    the hardcoded map PLUS (pt.451) the Branch-Management aliases / branch code
+    and the spacing-free form, so a store added in Branch Management (AL QUOZ,
+    alias QUOZ) matches its records exactly like a legacy store does."""
     variants = {canonical}
     for variant, canon in BRANCH_CANONICAL_MAP.items():
         if canon == canonical:
             variants.add(variant)
+    for variant, canon in (_DYN_BRANCH_ALIASES.get("learned") or {}).items():
+        if canon == canonical:
+            variants.add(variant)
+    ak = "".join(ch for ch in (canonical or "").upper() if ch.isalnum())
+    if ak and (_DYN_BRANCH_ALIASES.get("alnum") or {}).get(ak) == canonical:
+        variants.add(ak)
     return list(variants)
+
+
+def active_canonical_branches() -> list:
+    """pt.451 — every ACTIVE store name (hardcoded canonicals ∪ Branch Management), for code that
+    must enumerate stores (file-name detection, pickers) without a DB round-trip."""
+    out = set(BRANCH_CANONICAL_MAP.values())
+    out |= set((_DYN_BRANCH_ALIASES.get("alnum") or {}).values())
+    return sorted(x for x in out if x)
 
 
 # v213.70 — Inactive-branch suppression. Branches admin marks a branch

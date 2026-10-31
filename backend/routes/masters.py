@@ -78,6 +78,12 @@ async def create_master_item(item: MasterItemCreate):
     """Add a new master item (supports metadata for rich types like branch/department)"""
     if item.master_type not in MASTER_TYPES:
         raise HTTPException(status_code=400, detail=f"Invalid master type. Valid types: {', '.join(MASTER_TYPES)}")
+    if item.master_type == "branch":
+        # pt.451 — one way to create a store (UPPER-CASE, twin-proof): Master Settings and Branch Management are the same list
+        from routes.branches import create_branch_master
+        meta = item.metadata or {}
+        return await create_branch_master(meta.get("branch_id") or item.value, item.value, meta.get("location"),
+                                          meta.get("manager_id"), meta.get("director_id"), meta.get("aliases"))
     # Role values stay lowercase with underscores; state_province keeps pipe format
     if item.master_type == "role":
         processed_value = item.value.strip().lower().replace(" ", "_")

@@ -551,6 +551,9 @@ async def _validate_user_hierarchy(user_dict: Dict[str, Any], is_update: bool = 
     """
 
     role = user_dict.get("role")
+    # pt.451 — one spelling per store: 'Al Quoz' / 'QUOZ' / 'Meenabazar' are stored as the store's canonical name
+    if user_dict.get("branch_id") and str(user_dict["branch_id"]).strip().upper() != HEAD_OFFICE_BRANCH_ID:
+        user_dict["branch_id"] = normalize_branch(user_dict["branch_id"]) or user_dict["branch_id"]
     is_ho = _is_head_office_user(user_dict)
 
     # Ensure Head Office users are consistently tagged to HEAD_OFFICE branch

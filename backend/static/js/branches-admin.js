@@ -11,14 +11,15 @@ async function renderBranchesAdmin(c) {
     <div style="max-width:1100px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px">
         <div>
-          <h2 style="margin:0;color:#1E1B2E;font-size:22px;font-weight:700">Branches</h2>
-          <p style="color:#6B7280;font-size:13px;margin:4px 0 0">
-            Add, edit and assign Manager + Director per branch. Manager / Director changes
-            auto-cascade to every active staff member of the branch.
+          <h2 style="margin:0;color:#1E1B2E;font-size:22px;font-weight:700">Branches / Stores</h2>
+          <p style="color:#6B7280;font-size:13px;margin:4px 0 0" data-testid="br-one-list-note">
+            <b>One list, one spelling.</b> This is the only place a store is created — Master Settings → Branches, the
+            Branch Management module and the app all show this same list. Names are saved in CAPITALS and a second spelling
+            of an existing store is refused (merge it instead). Manager / Director changes cascade to every active staff member.
           </p>
         </div>
         <button id="br-add-btn" data-testid="br-add-btn" onclick="_brOpenEdit(null)"
-          style="padding:10px 18px;background:#C04365;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:13px">
+          style="padding:10px 18px;background:#C04365;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:13px;white-space:nowrap">
           <i class="fas fa-plus" style="margin-right:6px"></i>Add Branch
         </button>
       </div>
@@ -65,8 +66,9 @@ async function _brRefresh() {
     h += `
       <div class="card" data-testid="br-row-${b.branch_id}" style="padding:14px;border:1px solid #E5E7EB;border-radius:10px;background:#FFFFFF;display:flex;justify-content:space-between;align-items:flex-start;gap:14px">
         <div style="flex:1;min-width:0">
-          <div style="font-size:16px;font-weight:800;color:#1E1B2E;letter-spacing:0.3px">${b.name || b.branch_id}${unBadge}</div>
-          <div style="font-size:11px;color:#9CA3AF;font-family:monospace;margin-top:2px">${b.branch_id} · ${b.location || '—'}</div>
+          <div style="font-size:16px;font-weight:800;color:#1E1B2E;letter-spacing:0.3px">${(b.name || b.branch_id || '').toUpperCase()}${unBadge}</div>
+          <div style="font-size:11px;color:#9CA3AF;font-family:monospace;margin-top:2px">${b.branch_id} · ${b.location || '—'}${(b.aliases || []).length ? ' · also spelt ' + b.aliases.join(', ') : ''}</div>`;
+    h += `
           <div style="display:flex;gap:18px;margin-top:10px;flex-wrap:wrap">
             <div style="font-size:12px;color:#4B5563">
               <i class="fas fa-user-tie" style="margin-right:6px;color:#3B82F6"></i>
@@ -89,6 +91,11 @@ async function _brRefresh() {
             style="padding:6px 14px;background:transparent;color:#6366F1;border:1px solid #C7D2FE;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">
             <i class="fas fa-edit" style="margin-right:4px"></i>Edit
           </button>
+          <button onclick="_brMergeOpen('${b.branch_id}')"
+            data-testid="br-merge-${b.branch_id}" title="This store is a duplicate of another one — fold every record into that store"
+            style="padding:6px 14px;background:transparent;color:#B45309;border:1px solid #FCD34D;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">
+            <i class="fas fa-code-merge" style="margin-right:4px"></i>Merge into…
+          </button>
           <button onclick="_brDelete('${b.branch_id}', '${(b.name||'').replace(/'/g,'')}')"
             data-testid="br-del-${b.branch_id}"
             style="padding:6px 14px;background:transparent;color:#DC2626;border:1px solid #FCA5A5;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">
@@ -102,18 +109,77 @@ async function _brRefresh() {
     h = '<div style="padding:30px;text-align:center;color:#9CA3AF">No branches yet. Click "Add Branch" to create one.</div>';
   }
   host.innerHTML = h;
+  _brAllBranches = branches;
+  await _brRenderReach(host, branches);
   await _brRenderSpellings(host, branches);
+}
+
+let _brAllBranches = [];
+
+// pt.446/451 — where a store from this list is used + which stores still need a GPS pin (shown under the list everywhere the list appears)
+async function _brRenderReach(host, branches) {
+  let pins = {};
+  try { const r = await fetch(API + '/admin/branch-locations'); if (r.ok) ((await r.json()).locations || []).forEach(l => { pins[_brCanonKey(l.branch_name)] = l; }); } catch (e) { /* best effort */ }
+  const active = branches.filter(b => b.is_active !== false && _brCanonKey(b.name || b.branch_id) !== 'HO');
+  const unpinned = active.filter(b => !pins[_brCanonKey(b.name || b.branch_id)]);
+  let h = '<div data-testid="mbr-reach" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:12px 14px;margin:12px 0 6px;font-size:12.5px;color:#475569">';
+  h += '<b style="color:#1E1B2E">Where a branch from this list is used:</b> Duty Roster (its Manager plans, its Director approves) · Punch-in geofence (needs a GPS pin) · Stock Turn (card + upload reminder + file-name detection) · Sales targets & dashboards · Employee Management · Walk-ins & reports.';
+  h += '<div style="margin-top:6px" data-testid="mbr-pin-status">' + (unpinned.length
+    ? '<span style="color:#B45309;font-weight:700">' + unpinned.length + ' store' + (unpinned.length > 1 ? 's' : '') + ' without a GPS pin: ' + unpinned.map(b => (b.name || b.branch_id).toUpperCase()).join(', ') + '</span> — the store manager can pin it from inside the shop (app → Attendance → "Pin store"), or <a href="#" onclick="navigate(\'branch-locations\');return false" data-testid="mbr-open-pins" style="color:#1d4ed8">place it on the map</a>.'
+    : '<span style="color:#047857;font-weight:700">Every active store has a GPS pin.</span>') + '</div></div>';
+  host.insertAdjacentHTML('beforeend', h);
+}
+
+// pt.451 — fold a duplicate store into the real one (dry-run → confirm → commit)
+function _brMergeOpen(branch_id) {
+  const src = (_brAllBranches || []).find(b => b.branch_id === branch_id); if (!src) return;
+  const others = (_brAllBranches || []).filter(b => b.branch_id !== branch_id);
+  const opts = others.map(b => `<option value="${b.branch_id}">${(b.name || b.branch_id).toUpperCase()}${b.is_active === false ? ' (inactive — will be re-activated)' : ''}</option>`).join('');
+  document.getElementById('br-modal-host').innerHTML = `
+    <div onclick="if(event.target===this)_brCloseModal()" style="position:fixed;inset:0;background:rgba(0,0,0,0.4);z-index:9999;display:flex;align-items:center;justify-content:center">
+      <div style="background:#FFFFFF;border-radius:12px;width:460px;max-width:90vw;padding:22px;box-shadow:0 12px 32px rgba(0,0,0,0.2)" data-testid="br-merge-modal">
+        <h3 style="margin:0 0 6px;color:#1E1B2E;font-size:18px;font-weight:700">Merge ${(src.name || src.branch_id).toUpperCase()} into…</h3>
+        <p style="font-size:12.5px;color:#6B7280;margin:0 0 14px">Every staff record, roster, punch, stock file and target that says <b>${(src.name || src.branch_id).toUpperCase()}</b> will read the store you pick; this spelling is kept as an alias of it, and this duplicate card disappears (kept in the trash).</p>
+        <select id="br-merge-target" data-testid="br-merge-target" style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;background:#FFF">${opts}</select>
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px">
+          <button onclick="_brCloseModal()" style="padding:9px 18px;background:transparent;color:#6B7280;border:1px solid #E5E7EB;border-radius:8px;cursor:pointer;font-size:13px">Cancel</button>
+          <button onclick="_brMergeRun('${branch_id}')" data-testid="br-merge-run" style="padding:9px 22px;background:#B45309;color:#fff;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:13px"><i class="fas fa-code-merge" style="margin-right:6px"></i>Preview &amp; merge</button>
+        </div>
+        <div id="br-modal-status" style="margin-top:10px;font-size:12px"></div>
+      </div>
+    </div>`;
+}
+async function _brMergeRun(branch_id) {
+  const into = (document.getElementById('br-merge-target') || {}).value; if (!into) return;
+  const status = document.getElementById('br-modal-status');
+  try {
+    const pr = await fetch(API + '/branches/' + encodeURIComponent(branch_id) + '/merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ into, commit: false }) });
+    const prev = await pr.json(); if (!pr.ok) throw new Error(prev.detail || 'Failed');
+    const what = Object.keys(prev.changes || {}).map(k => k + ': ' + prev.changes[k]).join('\n') || 'no records';
+    if (!confirm('Merge ' + prev.merged + ' into ' + prev.into + '?\n\nRecords that will be rewritten:\n' + what + '\n\nSpellings kept as aliases: ' + (prev.spellings || []).join(', '))) return;
+    const cr = await fetch(API + '/branches/' + encodeURIComponent(branch_id) + '/merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ into, commit: true }) });
+    const res = await cr.json(); if (!cr.ok) throw new Error(res.detail || 'Failed');
+    status.innerHTML = '<span style="color:#10B981;font-weight:600">Merged — ' + res.rows + ' record(s) now read ' + res.into + (res.reactivated ? ' (re-activated)' : '') + '.</span>';
+    _brAllUsers = null;
+    setTimeout(() => { _brCloseModal(); _brRefresh(); }, 1200);
+  } catch (e) { if (status) status.innerHTML = '<span style="color:#DC2626">' + e.message + '</span>'; }
 }
 
 // pt.445 — staff records typed with a spelling that is not a store ("QUOZ" while the store is "AL QUOZ"): one click folds it in everywhere
 async function _brRenderSpellings(host, branches) {
   let d; try { const r = await fetch(API + '/branches/unmatched-spellings'); if (!r.ok) return; d = await r.json(); } catch (e) { return; }
   const rows = (d.spellings || []);
+  const dups = (d.duplicates || []);
   const active = branches.filter(b => b.is_active !== false);
-  let h = `<div class="card" data-testid="br-spellings" style="padding:14px;border:1px solid ${rows.length ? '#FDE68A' : '#E5E7EB'};border-radius:10px;background:${rows.length ? '#FFFBEB' : '#fff'};margin-top:6px">
+  let h = `<div class="card" data-testid="br-spellings" style="padding:14px;border:1px solid ${(rows.length || dups.length) ? '#FDE68A' : '#E5E7EB'};border-radius:10px;background:${(rows.length || dups.length) ? '#FFFBEB' : '#fff'};margin-top:6px">
     <div style="font-size:14px;font-weight:800;color:#1E1B2E"><i class="fas fa-spell-check" style="margin-right:6px;color:#D97706"></i>Branch spellings on staff records</div>
     <div style="font-size:12px;color:#6B7280;margin:4px 0 8px">A new store must be the same store everywhere — rosters, punch-in, Stock Turn, targets. Staff typed with another spelling are listed here; merging rewrites every record and remembers the spelling as an alias.</div>`;
-  if (!rows.length) h += '<div data-testid="br-spellings-ok" style="font-size:12.5px;color:#047857;font-weight:700">All staff records match an active branch.</div>';
+  dups.forEach(dp => {
+    h += `<div data-testid="br-dup-${_brCanonKey(dp.branch_id)}" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0;border-top:1px solid #FDE68A;font-size:12.5px">
+      <b style="min-width:120px">${dp.name}</b><span style="color:#B45309">looks like the same store as <b>${dp.same_as}</b>${dp.same_as_active ? '' : ' (inactive)'}</span>
+      <span style="margin-left:auto"><button data-testid="br-dup-merge-${_brCanonKey(dp.branch_id)}" onclick="_brMergeOpen(${JSON.stringify(dp.branch_id)})" style="padding:5px 12px;background:#B45309;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Merge into ${dp.same_as}…</button></span></div>`;
+  });
+  if (!rows.length && !dups.length) h += '<div data-testid="br-spellings-ok" style="font-size:12.5px;color:#047857;font-weight:700">All staff records match an active branch, and no store is listed twice.</div>';
   rows.forEach(s => {
     const opts = active.map(b => `<option value="${b.branch_id}" ${s.resolves_to && s.resolves_to === (b.name || '').toUpperCase() ? 'selected' : ''}>${b.name || b.branch_id}</option>`).join('');
     h += `<div data-testid="br-spelling-${_brCanonKey(s.spelling)}" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0;border-top:1px solid #FDE68A;font-size:12.5px">
@@ -160,15 +226,16 @@ function _brOpenEdit(branch) {
         <div style="display:flex;flex-direction:column;gap:12px">
           <div>
             <label style="display:block;font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600;margin-bottom:4px">Branch Code *</label>
-            <input id="br-f-branch-id" data-testid="br-f-branch-id" value="${b.branch_id}"
-              style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;font-family:monospace" />
+            <input id="br-f-branch-id" data-testid="br-f-branch-id" value="${b.branch_id}" oninput="this.value=this.value.toUpperCase()"
+              style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;font-family:monospace;text-transform:uppercase" />
             <input type="hidden" id="br-f-branch-id-orig" value="${b.branch_id}" />
             <div style="font-size:10px;color:#9CA3AF;margin-top:4px">${isNew ? 'A short internal code, e.g. SILVER or MUSAFFAH-SILVER.' : 'Editing the code renames it everywhere it is referenced.'}</div>
           </div>
           <div>
             <label style="display:block;font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600;margin-bottom:4px">Display Name *</label>
-            <input id="br-f-name" data-testid="br-f-name" value="${b.name || ''}"
-              style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px" />
+            <input id="br-f-name" data-testid="br-f-name" value="${(b.name || '').toUpperCase()}" oninput="this.value=this.value.toUpperCase()"
+              style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;text-transform:uppercase" />
+            <div style="font-size:10px;color:#9CA3AF;margin-top:4px">Always saved in CAPITALS — the same spelling then shows on rosters, punch-in, Stock Turn, targets and staff records.</div>
           </div>
           <div>
             <label style="display:block;font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600;margin-bottom:4px">Location</label>

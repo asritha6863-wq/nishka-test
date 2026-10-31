@@ -33,9 +33,7 @@ export default function AdminSettings() {
   const [branches, setBranches] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showBranchModal, setShowBranchModal] = useState(false);
   const [showDeptModal, setShowDeptModal] = useState(false);
-  const [branchForm, setBranchForm] = useState({ branch_id: '', name: '', location: '' });
   const [deptForm, setDeptForm] = useState({ department_id: '', name: '' });
   const [saving, setSaving] = useState(false);
   const [forms, setForms] = useState<any[]>([]);
@@ -231,20 +229,6 @@ export default function AdminSettings() {
     }
   };
 
-  const handleAddBranch = async () => {
-    setSaving(true);
-    try {
-      await api.post('/branches', branchForm);
-      setShowBranchModal(false);
-      setBranchForm({ branch_id: '', name: '', location: '' });
-      loadData();
-    } catch (error: any) {
-      alert(error.response?.data?.detail || 'Error adding branch');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleAddDept = async () => {
     setSaving(true);
     try {
@@ -256,16 +240,6 @@ export default function AdminSettings() {
       alert(error.response?.data?.detail || 'Error adding department');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleDeleteBranch = async (branchId: string) => {
-    if (Platform.OS === 'web' && !window.confirm('Delete this branch?')) return;
-    try {
-      await api.delete(`/branches/${branchId}`);
-      loadData();
-    } catch (error: any) {
-      alert(error.response?.data?.detail || 'Error deleting branch');
     }
   };
 
@@ -319,40 +293,24 @@ export default function AdminSettings() {
       </View>
 
       <ScrollView style={styles.content}>
-        {/* Branches Section */}
+        {/* Branches Section — pt.451: ONE place to manage stores (same list as the portal's Master Settings / Branch Management) */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Branches / Stores</Text>
-            <TouchableOpacity 
+            <TouchableOpacity
               style={styles.addBtn}
-              onPress={() => setShowBranchModal(true)}
+              onPress={() => router.push('/hr/branches')}
+              testID="settings-open-branches"
             >
-              <Ionicons name="add" size={20} color={Colors.white} />
-              <Text style={styles.addBtnText}>Add Branch</Text>
+              <Ionicons name="business-outline" size={18} color={Colors.white} />
+              <Text style={styles.addBtnText}>Manage branches</Text>
             </TouchableOpacity>
           </View>
-          
-          {branches.length === 0 ? (
-            <Text style={styles.emptyText}>No branches configured</Text>
-          ) : (
-            branches.map((branch) => (
-              <View key={branch.branch_id} style={styles.listItem}>
-                <View style={styles.listItemInfo}>
-                  <Icon name="business" tone="primary" size={24} />
-                  <View style={styles.listItemText}>
-                    <Text style={styles.listItemTitle}>{branch.name}</Text>
-                    <Text style={styles.listItemSubtitle}>{branch.branch_id} • {branch.location}</Text>
-                  </View>
-                </View>
-                <TouchableOpacity 
-                  style={styles.deleteBtn}
-                  onPress={() => handleDeleteBranch(branch.branch_id)}
-                >
-                  <Icon name="trash-outline" tone="danger" size={20} />
-                </TouchableOpacity>
-              </View>
-            ))
-          )}
+          <Text style={styles.emptyText} testID="settings-branches-note">
+            {branches.filter((b) => b.is_active !== false).length} active store{branches.filter((b) => b.is_active !== false).length === 1 ? '' : 's'}:{' '}
+            {branches.filter((b) => b.is_active !== false).map((b) => String(b.name || b.branch_id).toUpperCase()).join(' · ') || 'none yet'}.
+            {' '}Stores are added, renamed, merged and assigned a Manager / Director in one place — Branches — and the same list is used by rosters, punch-in, Stock Turn, targets and staff records.
+          </Text>
         </View>
 
         {/* Departments Section */}
@@ -719,62 +677,6 @@ export default function AdminSettings() {
           )}
         </View>
       </ScrollView>
-
-      {/* Branch Modal */}
-      <Modal visible={showBranchModal} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Add Branch</Text>
-            
-            <Text style={styles.inputLabel}>Branch ID</Text>
-            <TextInput
-              style={styles.input}
-              value={branchForm.branch_id}
-              onChangeText={(v) => setBranchForm({ ...branchForm, branch_id: v })}
-              placeholder="BR001"
-              placeholderTextColor={Colors.textSecondary}
-            />
-            
-            <Text style={styles.inputLabel}>Name</Text>
-            <TextInput
-              style={styles.input}
-              value={branchForm.name}
-              onChangeText={(v) => setBranchForm({ ...branchForm, name: v })}
-              placeholder="Main Store"
-              placeholderTextColor={Colors.textSecondary}
-            />
-            
-            <Text style={styles.inputLabel}>Location</Text>
-            <TextInput
-              style={styles.input}
-              value={branchForm.location}
-              onChangeText={(v) => setBranchForm({ ...branchForm, location: v })}
-              placeholder="Dubai Mall"
-              placeholderTextColor={Colors.textSecondary}
-            />
-            
-            <View style={styles.modalActions}>
-              <TouchableOpacity 
-                style={styles.cancelBtn}
-                onPress={() => setShowBranchModal(false)}
-              >
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity 
-                style={styles.saveBtn}
-                onPress={handleAddBranch}
-                disabled={saving}
-              >
-                {saving ? (
-                  <ActivityIndicator color={Colors.white} size="small" />
-                ) : (
-                  <Text style={styles.saveBtnText}>Add</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
 
       {/* Department Modal */}
       <Modal visible={showDeptModal} animationType="slide" transparent>

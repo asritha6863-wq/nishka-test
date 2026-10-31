@@ -15,6 +15,7 @@ from .core import (  # noqa: F401
     _INACTIVE_CACHE,
     normalize_branch,
     get_all_variants,
+    active_canonical_branches,
     get_inactive_branch_aliases,
     refresh_branch_aliases,
     learn_branch_alias,

@@ -3590,8 +3590,10 @@ def _branch_keyword_index():
     """pt.178 — {UPPER keyword -> {canonical branches}} for filename branch
     detection: every known spelling of each branch + its 3-letter first-word
     prefix (KAR/BAR/HAM/MUS/SAF/HO). A keyword that maps to >1 branch is
-    treated as ambiguous by the caller."""
-    from routes.sales_dashboard.core import BRANCH_CANONICAL_MAP, get_all_variants
+    treated as ambiguous by the caller.
+    pt.451 — covers EVERY active store (Branch Management + aliases), not only the
+    hardcoded legacy ones, so 'AL QUOZ GOLD 30-10-2026.xlsx' files under AL QUOZ."""
+    from routes.sales_dashboard.core import active_canonical_branches, get_all_variants
     import re as _re
     kw: dict = {}
 
@@ -3601,17 +3603,25 @@ def _branch_keyword_index():
             return
         kw.setdefault(k, set()).add(canon)
 
-    for canon in set(BRANCH_CANONICAL_MAP.values()):
+    for canon in active_canonical_branches():
         for v in get_all_variants(canon):
             vu = str(v).upper()
-            _add(vu.replace(" ", ""), canon)          # SAFARIMALL, ALKARAMA
+            _add(vu.replace(" ", ""), canon)          # SAFARIMALL, ALKARAMA, ALQUOZ
             for part in _re.split(r"[^A-Z0-9]+", vu):
                 if part and part != "AL":
-                    _add(part, canon)                  # SAFARI, MALL, KARAMA, HAMDAN, HO
-        first = _re.split(r"[^A-Z0-9]+", canon)[0] if canon else ""
+                    _add(part, canon)                  # SAFARI, MALL, KARAMA, HAMDAN, HO, QUOZ
+        words = [w for w in _re.split(r"[^A-Z0-9]+", canon) if w and w != "AL"]
+        first = words[0] if words else ""
         if len(first) >= 3:
-            _add(first[:3], canon)                     # KAR, BAR, HAM, MUS, SAF
+            _add(first[:3], canon)                     # KAR, BAR, HAM, MUS, SAF, QUO
     return kw
+
+
+_GENERIC_TOKENS = {  # pt.451 — words that appear in any store's address / report title and must never pick a store
+    "MALL", "CENTER", "CENTRE", "STORE", "SHOP", "BRANCH", "ROAD", "STREET", "ST", "DUBAI", "SHARJAH", "ABU", "DHABI", "UAE", "AL",
+    "THE", "OF", "AND", "GOLD", "DIAMOND", "DMD", "JEWELLERY", "JEWELRY", "JEWELLERS", "LLC", "REPORT", "STOCK", "CURRENT", "SUMMARY",
+    "NISHKA", "MOMENTOUS", "FROM", "TO", "XLSX", "XLS", "PCS", "WT", "NEW", "OLD",
+}
 
 
 def _detect_branch_from_filename(name: Optional[str]) -> Optional[str]:
@@ -3619,18 +3629,29 @@ def _detect_branch_from_filename(name: Optional[str]) -> Optional[str]:
     'KAR DMD 06-07-2026.xlsx' → KARAMA, 'BARSHA GOLD ....xlsx' → BARSHA.
     Matches whole filename tokens against each branch's known spellings + a
     3-letter first-word prefix. Returns a canonical branch ONLY on a unique
-    match (never guesses when ambiguous)."""
+    match (never guesses when ambiguous).
+    pt.451 — generic address words ('Mall', 'Dubai'…) are ignored, so 'Al Quoz Mall' is AL QUOZ (not SAFARI MALL
+    too); a spelling shared by two stores ('Mussafah' → MUSAFFAH / SILVER-MUSSAFAH) goes to the store it spells in
+    full unless the other store's own word ('Silver') is present too."""
     import re as _re
-    tokens = {t for t in _re.split(r"[^A-Z0-9]+", (name or "").upper()) if t}
+    from routes.sales_dashboard.core import get_all_variants
+    tokens = {t for t in _re.split(r"[^A-Z0-9]+", (name or "").upper()) if t} - _GENERIC_TOKENS
     if not tokens:
         return None
     kw = _branch_keyword_index()
-    hits: set = set()
+    score: dict = {}
     for t in tokens:
-        canons = kw.get(t)
-        if canons and len(canons) == 1:
-            hits |= canons
-    return next(iter(hits)) if len(hits) == 1 else None
+        canons = kw.get(t) or set()
+        for c in canons:
+            score[c] = score.get(c, 0) + (2 if len(canons) == 1 else 1)
+    if not score:
+        return None
+    best = max(score.values())
+    winners = [c for c, v in score.items() if v == best]
+    if len(winners) == 1:
+        return winners[0]
+    spelled = [c for c in winners if any(str(v).upper().replace(" ", "") in tokens or str(v).upper() in tokens for v in get_all_variants(c))]
+    return spelled[0] if len(spelled) == 1 else None
 
 
 def _extract_meta_from_workbook(ws) -> tuple:

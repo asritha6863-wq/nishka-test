@@ -1124,145 +1124,20 @@ function renderMasterContent() {
   if (_activeMasterTab === 'branch') _mbrAfterRender();
 }
 
-// pt.446 — a branch added here must be the same branch everywhere: show its reach + GPS pin status + stray spellings on staff records
+// pt.451 — ONE branch list: the Branches tab renders the very same Branch Management screen (branches-admin.js),
+// so there is a single place to add / edit / merge stores and nothing to keep in sync.
 async function _mbrAfterRender() {
-  const host = document.getElementById('mbr-reach'); if (!host) return;
-  const items = _masterData['branch'] || [];
-  let pins = {};
-  try { const r = await fetch(API + '/admin/branch-locations'); if (r.ok) ((await r.json()).locations || []).forEach(l => { pins[String(l.branch_name || '').toUpperCase().replace(/[^A-Z0-9]/g, '')] = l; }); } catch (e) { /* best effort */ }
-  const key = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const active = items.filter(it => (it.metadata || {}).is_active !== false && key(it.value) !== 'HO');
-  const unpinned = active.filter(it => !pins[key(it.value)]);
-  let h = '<div data-testid="mbr-reach" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:12px 14px;margin:12px 0;font-size:12.5px;color:#475569">';
-  h += '<b style="color:#1E1B2E">Where a branch from this list is used:</b> Duty Roster (its Manager plans, its Director approves) · Punch-in geofence (needs a GPS pin) · Stock Turn (card + upload reminder) · Sales targets & dashboards · Employee Management · Walk-ins & reports.';
-  h += '<div style="margin-top:6px" data-testid="mbr-pin-status">' + (unpinned.length
-    ? '<span style="color:#B45309;font-weight:700">' + unpinned.length + ' store' + (unpinned.length > 1 ? 's' : '') + ' without a GPS pin: ' + unpinned.map(it => it.value).join(', ') + '</span> — the store manager can pin it from inside the shop (app → Attendance → "Pin store"), or <a href="#" onclick="navigate(\'branch-locations\');return false" data-testid="mbr-open-pins" style="color:#1d4ed8">place it on the map</a>.'
-    : '<span style="color:#047857;font-weight:700">Every active store has a GPS pin.</span>') + '</div></div>';
-  host.innerHTML = h;
-  if (typeof _brRenderSpellings === 'function') {
-    const legacy = items.map(it => ({ branch_id: (it.metadata || {}).branch_id || it.value, name: it.value, is_active: (it.metadata || {}).is_active !== false }));
-    await _brRenderSpellings(host, legacy);
-  }
+  const host = document.getElementById('mbr-embed'); if (!host) return;
+  if (typeof renderBranchesAdmin !== 'function') { host.innerHTML = '<div style="color:#DC2626">Branch Management module not loaded.</div>'; return; }
+  await renderBranchesAdmin(host);
+  try { const r = await fetch(API + '/masters'); if (r.ok) { _masterData = await r.json(); } } catch (e) { /* tab count only */ }
 }
 
 // ---- BRANCH TAB ----
 function renderBranchMasterTab() {
-  const items = _masterData['branch'] || [];
-  const users = window._masterUsers || [];
-  let html = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">';
-  html += '<h3 style="margin:0;color:#333">Branches / Stores ('+items.length+')</h3>';
-  html += '<button onclick="showAddBranchMaster()" style="padding:10px 20px;background:#C04365;color:#fff;border:none;border-radius:8px;font-weight:600;cursor:pointer;font-size:14px">+ Add Branch</button>';
-  html += '</div>';
-
-  if(items.length === 0) {
-    html += '<div style="text-align:center;padding:30px;color:#999">No branches yet.</div>';
-  } else {
-    html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><tr style="background:#FDF2F4"><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">#</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Branch ID</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Name</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Location</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Manager</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Director</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Actions</th></tr>';
-    items.forEach((item, i) => {
-      const meta = item.metadata || {};
-      const mgr = meta.manager_id ? users.find(u=>u.employee_id===meta.manager_id) : null;
-      const dir = meta.director_id ? users.find(u=>u.employee_id===meta.director_id) : null;
-      html += '<tr style="border-bottom:1px solid #f0f0f0"><td style="padding:10px;font-size:13px">'+(i+1)+'</td>';
-      html += '<td style="padding:10px;font-weight:600;font-size:13px">'+(meta.branch_id||'-')+'</td>';
-      html += '<td style="padding:10px;font-size:13px">'+item.value+'</td>';
-      html += '<td style="padding:10px;font-size:13px">'+(meta.location||'-')+'</td>';
-      html += '<td style="padding:10px;font-size:13px">'+(mgr ? mgr.name+' <span style="color:#999">('+mgr.employee_id+')</span>' : '<span style="color:#ccc">Not assigned</span>')+'</td>';
-      html += '<td style="padding:10px;font-size:13px">'+(dir ? dir.name+' <span style="color:#999">('+dir.employee_id+')</span>' : '<span style="color:#ccc">Not assigned</span>')+'</td>';
-      html += '<td style="padding:10px"><button onclick="editBranchMaster(\''+item.item_id+'\')" style="padding:4px 10px;background:#C04365;color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer;margin-right:4px">Edit</button>';
-      html += '<button onclick="deleteMasterItem(\''+item.item_id+'\')" style="padding:4px 10px;background:#EF5350;color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer">Delete</button></td></tr>';
-    });
-    html += '</table></div>';
-  }
-  html += '<div id="mbr-reach"></div>';
-  html += '<div id="branch-master-modal"></div>';
-  return html;
+  return '<div id="mbr-embed" data-testid="mbr-embed"><div style="text-align:center;padding:30px;color:#999">Loading branches…</div></div><div id="branch-master-modal"></div>';
 }
 
-function showAddBranchMaster() {
-  const users = (window._masterUsers || []).filter(u => u.is_active !== false);
-  let mgrOpts = '<option value="">-- Select Manager --</option>';
-  let dirOpts = '<option value="">-- Select Director --</option>';
-  users.forEach(u => {
-    const lbl = u.name + ' (' + u.employee_id + ')';
-    mgrOpts += '<option value="'+u.employee_id+'">'+lbl+'</option>';
-    dirOpts += '<option value="'+u.employee_id+'">'+lbl+'</option>';
-  });
-  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;display:flex;align-items:center;justify-content:center">';
-  html += '<div style="background:#fff;border-radius:12px;padding:24px;width:480px;max-height:90vh;overflow-y:auto">';
-  html += '<h3 style="margin:0 0 16px;color:#C04365">Add New Branch</h3>';
-  html += '<div class="form-group"><label>Branch ID *</label><input id="mbr-id" placeholder="e.g. BR005"></div>';
-  html += '<div class="form-group"><label>Branch Name *</label><input id="mbr-name" placeholder="e.g. Dubai Mall Store"></div>';
-  html += '<div class="form-group"><label>Location</label><input id="mbr-location" placeholder="e.g. Dubai, UAE"></div>';
-  html += '<div class="form-group"><label>Manager</label><select id="mbr-manager" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+mgrOpts+'</select></div>';
-  html += '<div class="form-group"><label>Director</label><select id="mbr-director" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+dirOpts+'</select></div>';
-  html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn btn-outline" onclick="document.getElementById(\'branch-master-modal\').innerHTML=\'\'">Cancel</button>';
-  html += '<button class="btn btn-primary" onclick="submitAddBranchMaster()">Create Branch</button></div></div></div>';
-  document.getElementById('branch-master-modal').innerHTML = html;
-}
-
-async function submitAddBranchMaster() {
-  const brId = (document.getElementById('mbr-id').value||'').trim();
-  const brName = (document.getElementById('mbr-name').value||'').trim();
-  const brLoc = (document.getElementById('mbr-location').value||'').trim();
-  const mgrId = document.getElementById('mbr-manager').value;
-  const dirId = document.getElementById('mbr-director').value;
-  if(!brId || !brName) return alert('Branch ID and Name are required');
-  try {
-    const res = await fetch(API+'/branches', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({branch_id:brId,name:brName,location:brLoc,manager_id:mgrId||null,director_id:dirId||null}) });
-    if(res.ok) {
-      alert('Branch created!');
-      const masRes = await fetch(API+'/masters'); _masterData = await masRes.json();
-      document.getElementById('branch-master-modal').innerHTML = '';
-      renderMasterContent();
-    } else { const d = await res.json(); alert(d.detail || 'Failed'); }
-  } catch(e) { alert('Error: '+e.message); }
-}
-
-function editBranchMaster(itemId) {
-  const item = (_masterData['branch']||[]).find(i=>i.item_id===itemId);
-  if(!item) return;
-  const meta = item.metadata || {};
-  const users = (window._masterUsers || []).filter(u => u.is_active !== false);
-  let mgrOpts = '<option value="">-- No Manager --</option>';
-  let dirOpts = '<option value="">-- No Director --</option>';
-  users.forEach(u => {
-    const lbl = u.name + ' (' + u.employee_id + ')';
-    mgrOpts += '<option value="'+u.employee_id+'"'+(u.employee_id===meta.manager_id?' selected':'')+'>'+lbl+'</option>';
-    dirOpts += '<option value="'+u.employee_id+'"'+(u.employee_id===meta.director_id?' selected':'')+'>'+lbl+'</option>';
-  });
-  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;display:flex;align-items:center;justify-content:center">';
-  html += '<div style="background:#fff;border-radius:12px;padding:24px;width:480px;max-height:90vh;overflow-y:auto">';
-  html += '<h3 style="margin:0 0 16px;color:#C04365">Edit Branch: '+(meta.branch_id||'')+'</h3>';
-  html += '<div class="form-group"><label>Branch Name</label><input id="mbr-edit-name" value="'+item.value+'"></div>';
-  html += '<div class="form-group"><label>Branch Code</label><input id="mbr-edit-code" value="'+(meta.branch_id||'')+'" style="font-family:monospace"><div style="font-size:11px;color:#999;margin-top:4px">Internal code (e.g. SILVER). Renaming it updates the code everywhere it is referenced.</div></div>';
-  html += '<div class="form-group"><label>Location</label><input id="mbr-edit-location" value="'+(meta.location||'')+'"></div>';
-  html += '<div class="form-group"><label>Manager</label><select id="mbr-edit-manager" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+mgrOpts+'</select></div>';
-  html += '<div class="form-group"><label>Director</label><select id="mbr-edit-director" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:14px">'+dirOpts+'</select></div>';
-  html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn btn-outline" onclick="document.getElementById(\'branch-master-modal\').innerHTML=\'\'">Cancel</button>';
-  html += '<button class="btn btn-primary" onclick="submitEditBranchMaster(\''+meta.branch_id+'\')">Save</button></div></div></div>';
-  document.getElementById('branch-master-modal').innerHTML = html;
-}
-
-async function submitEditBranchMaster(branchId) {
-  const newCode = (document.getElementById('mbr-edit-code')?.value||'').trim();
-  const body = {
-    name: (document.getElementById('mbr-edit-name').value||'').trim(),
-    location: (document.getElementById('mbr-edit-location').value||'').trim(),
-    manager_id: document.getElementById('mbr-edit-manager').value || null,
-    director_id: document.getElementById('mbr-edit-director').value || null
-  };
-  if (newCode) body.branch_id = newCode;
-  try {
-    // Locate the record by its ORIGINAL code; the new code (if any) is in the body.
-    const res = await fetch(API+'/branches/'+encodeURIComponent(branchId), { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
-    if(res.ok) {
-      alert('Branch updated!');
-      const masRes = await fetch(API+'/masters'); _masterData = await masRes.json();
-      document.getElementById('branch-master-modal').innerHTML = '';
-      renderMasterContent();
-    } else { const d = await res.json(); alert(d.detail || 'Failed'); }
-  } catch(e) { alert('Error: '+e.message); }
-}
 
 // ---- DEPARTMENT TAB ----
 function renderDepartmentMasterTab() {
