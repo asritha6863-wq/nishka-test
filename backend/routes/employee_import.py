@@ -380,6 +380,7 @@ async def import_employees_from_excel(
     errors = []
     seen_ids: set = set()
     targets_removed = 0
+    transfers: list = []
 
     for row_idx, row_values in enumerate(data_rows, start=1):
         try:
@@ -403,6 +404,13 @@ async def import_employees_from_excel(
                     employee["is_active"] = False
                     employee["status"] = "inactive"
                     employee["deactivated_at"] = datetime.utcnow().isoformat()
+                # pt.452 — a store change in the sheet is a transfer: new store's Manager / Director, old heads dropped
+                if employee.get("branch_id") and not mark_as_inactive:
+                    from helpers.transfers import plan_transfer
+                    _plan = await plan_transfer(existing, employee["branch_id"], {})
+                    if _plan:
+                        employee.update(_plan["set"])
+                        transfers.append(_plan)
 
                 await db.users.update_one(
                     {"employee_id": emp_id},
@@ -464,12 +472,21 @@ async def import_employees_from_excel(
             deactivated_employees.append({"employee_id": eid, "name": u.get("name")})
             targets_removed += await remove_current_future_targets(db, eid)
 
+    # pt.452 — tell the new store heads about each transfer (audit + WhatsApp)
+    for _plan in transfers:
+        try:
+            from helpers.transfers import announce_transfer
+            await announce_transfer(_plan, actor="", source="staff import")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"transfer announce failed for {_plan.get('employee_id')}: {e}")
+
     return {
         "success": True,
         "message": (
             f"Import complete: {created} created, {updated} updated, {skipped} skipped"
             + (f", {deactivated} marked resigned" if deactivate_missing else "")
             + (f", {targets_removed} GP target(s) removed" if targets_removed else "")
+            + (f", {len(transfers)} transfer(s) re-pointed to the new store's heads" if transfers else "")
         ),
         "created": created,
         "updated": updated,
@@ -477,6 +494,8 @@ async def import_employees_from_excel(
         "deactivated": deactivated,
         "deactivated_employees": deactivated_employees[:50],
         "targets_removed": targets_removed,
+        "transfers": [{"employee_id": t["employee_id"], "name": t["name"], "from": t["from"], "to": t["to"],
+                       "manager_id": t["set"].get("manager_id"), "director_id": t["set"].get("director_id")} for t in transfers[:50]],
         "errors": errors[:20],  # Limit error list
         "total_processed": created + updated + skipped,
     }

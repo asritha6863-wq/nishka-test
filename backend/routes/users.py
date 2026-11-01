@@ -63,6 +63,7 @@ async def _directory_view(request: Request, users: list) -> list:
     return [u if u.get("employee_id") == me else scrub_profile(u) for u in users]
 from helpers.notifications import create_notification
 from helpers.branch_scope import normalize_branch
+from helpers.transfers import SENIOR_ROLES
 from helpers.privacy import can_view_full_profile, can_view_full_profile_async, scrub_profile
 
 router = APIRouter(prefix="/api", tags=["Users"])
@@ -638,10 +639,7 @@ async def create_user(user_data: UserCreate, request: Request, requested_by: Opt
 # (Branch Management → Store Director) WITHOUT anyone hand-assigning them one by
 # one. These helpers resolve a branch's director from the branch master and are
 # wired into employee create + update so a new hire / transfer auto-inherits it.
-_NON_INHERIT_DIRECTOR_ROLES = {
-    "director", "cluster_director", "zonal_director",
-    "coo", "md", "chairman", "hr", "superadmin", "hod",
-}
+_NON_INHERIT_DIRECTOR_ROLES = SENIOR_ROLES
 
 
 async def resolve_branch_director(branch_id: str) -> Optional[str]:
@@ -1575,15 +1573,17 @@ async def employee_hierarchy_audit(request: Request):
     """pt.303 — Reporting-hierarchy check for HR (007 / 110 / SuperAdmin): active staff
     whose Director (users.director_id) is not their store's Branch-Management Director,
     points to an inactive / unknown person, or is a global role (COO/MD/Chairman/HR)
-    while they work at a store. HO staff → the HO Branch-Management director is correct."""
+    while they work at a store. HO staff → the HO Branch-Management director is correct.
+    pt.452 — also their Manager (store staff only; HO reporting is department-based): not the store's
+    Branch-Management Manager, missing, inactive or unknown. One row per person, `issues` lists both."""
     actor = current_actor(request)
     if not actor or not can_view_full_profile(actor):
         raise HTTPException(status_code=403, detail="Only 007, JIJI (110) and SuperAdmin can run the hierarchy check")
     from helpers.alert_routing import branch_leaders, GLOBAL_ALERT_ROLES
-    leaders = await branch_leaders()
+    leaders = await branch_leaders(fresh=True)
     users = await db.users.find(
         {}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "designation": 1, "branch_id": 1,
-             "director_id": 1, "is_active": 1, "status": 1},
+             "director_id": 1, "manager_id": 1, "is_active": 1, "status": 1},
     ).to_list(None)
     by_id = {str(u.get("employee_id") or ""): u for u in users}
 
@@ -1614,9 +1614,29 @@ async def employee_hierarchy_audit(request: Request):
         elif expected and did != expected:
             if (d.get("role") or "").lower() in GLOBAL_ALERT_ROLES and branch and branch != "HO":
                 issue = "global_role"
+            elif branch == "HO" and (d.get("role") or "").lower() in (GLOBAL_ALERT_ROLES | _NON_INHERIT_DIRECTOR_ROLES):
+                issue = None  # pt.452 — HO staff reporting to a COO / HOD / director is the HO structure, not a mismatch
             else:
                 issue = "mismatch"
-        if not issue:
+        # manager (store staff only)
+        m_issue = None
+        expected_m = None
+        mid = str(u.get("manager_id") or "").strip()
+        m = by_id.get(mid) if mid else None
+        if branch and branch != "HO" and branch in leaders:
+            expected_m = (leaders.get(branch) or {}).get("manager") or None
+            if expected_m == u.get("employee_id"):
+                expected_m = None
+            if not mid:
+                if expected_m:
+                    m_issue = "manager_missing"
+            elif m is None:
+                m_issue = "manager_unknown"
+            elif not _active(m):
+                m_issue = "manager_inactive"
+            elif expected_m and mid != expected_m:
+                m_issue = "manager_mismatch"
+        if not issue and not m_issue:
             continue
         rows.append({
             "employee_id": u.get("employee_id"), "name": u.get("name"), "role": u.get("role"),
@@ -1625,10 +1645,15 @@ async def employee_hierarchy_audit(request: Request):
             "director_role": (d or {}).get("role"), "issue": issue,
             "expected_director_id": expected,
             "expected_director_name": (by_id.get(expected) or {}).get("name") if expected else None,
-            "fix_available": bool(expected),
+            "manager_id": mid or None, "manager_name": (m or {}).get("name"), "manager_issue": m_issue,
+            "expected_manager_id": expected_m,
+            "expected_manager_name": (by_id.get(expected_m) or {}).get("name") if expected_m else None,
+            "issues": [x for x in (issue, m_issue) if x],
+            "fix_available": bool((issue and expected) or (m_issue and expected_m)),
         })
-    order = {"global_role": 0, "mismatch": 1, "inactive": 2, "unknown": 3, "missing": 4}
-    rows.sort(key=lambda r: (order.get(r["issue"], 9), r["branch"], r["name"] or ""))
+    order = {"global_role": 0, "mismatch": 1, "manager_mismatch": 1, "inactive": 2, "manager_inactive": 2,
+             "unknown": 3, "manager_unknown": 3, "missing": 4, "manager_missing": 4}
+    rows.sort(key=lambda r: (min(order.get(x, 9) for x in r["issues"]), r["branch"], r["name"] or ""))
     return {"count": len(rows), "fixable": sum(1 for r in rows if r["fix_available"]), "rows": rows,
             "leaders": {b: l for b, l in leaders.items()}}
 
@@ -1636,7 +1661,8 @@ async def employee_hierarchy_audit(request: Request):
 @router.post("/employees/hierarchy-audit/fix")
 async def employee_hierarchy_audit_fix(request: Request, body: dict = Body(default={})):
     """pt.303 — set director_id = the store's Branch-Management Director for the given
-    employees (`employee_ids`) or for every fixable row (`all: true`). Audited."""
+    employees (`employee_ids`) or for every fixable row (`all: true`). Audited.
+    pt.452 — also manager_id = the store's Branch-Management Manager when that is what is wrong."""
     actor = current_actor(request)
     if not actor or not can_view_full_profile(actor):
         raise HTTPException(status_code=403, detail="Only 007, JIJI (110) and SuperAdmin can fix the hierarchy")
@@ -1646,17 +1672,29 @@ async def employee_hierarchy_audit_fix(request: Request, body: dict = Body(defau
     fixed = []
     now = datetime.now(timezone.utc).isoformat()
     for r in rows:
-        res = await db.users.update_one(
-            {"employee_id": r["employee_id"]},
-            {"$set": {"director_id": r["expected_director_id"], "director_updated_at": now}},
-        )
+        upd = {}
+        if r["issue"] and r["expected_director_id"]:
+            upd["director_id"] = r["expected_director_id"]
+            upd["director_updated_at"] = now
+        if r.get("manager_issue") and r.get("expected_manager_id"):
+            upd["manager_id"] = r["expected_manager_id"]
+            upd["manager_updated_at"] = now
+        if not upd:
+            continue
+        res = await db.users.update_one({"employee_id": r["employee_id"]}, {"$set": upd})
         if res.matched_count:
-            fixed.append({"employee_id": r["employee_id"], "name": r["name"], "from": r["director_id"],
-                          "to": r["expected_director_id"], "to_name": r["expected_director_name"]})
+            fixed.append({"employee_id": r["employee_id"], "name": r["name"], "branch": r["branch"],
+                          "from": r["director_id"], "to": upd.get("director_id"), "to_name": r["expected_director_name"] if "director_id" in upd else None,
+                          "manager_from": r.get("manager_id"), "manager_to": upd.get("manager_id"),
+                          "manager_to_name": r.get("expected_manager_name") if "manager_id" in upd else None})
     if fixed:
+        _bump_users_cache()
         await log_audit(employee_id=str(actor.get("employee_id") or ""), action="hierarchy_fix",
                         details="Reporting hierarchy fixed: " + "; ".join(
-                            f"{f['name']} ({f['employee_id']}) {f['from'] or '—'} → {f['to']}" for f in fixed))
+                            f"{f['name']} ({f['employee_id']}, {f['branch']})"
+                            + (f" director {f['from'] or '—'} → {f['to']}" if f.get('to') else "")
+                            + (f" manager {f['manager_from'] or '—'} → {f['manager_to']}" if f.get('manager_to') else "")
+                            for f in fixed))
         try:
             from routes.sales_dashboard.targets import _PR_CACHE
             _PR_CACHE.clear()
@@ -3445,6 +3483,15 @@ async def update_user(employee_id: str, update_data: UserUpdate, request: Reques
     merged.pop("password", None)
     await _validate_user_hierarchy(merged, is_update=True)
 
+    # pt.452 — transfer: the store changed → the NEW store's Manager / Director (a head deliberately picked in this
+    # same save wins; a store without a head leaves the field blank and the hierarchy check flags it)
+    _transfer = None
+    if "branch_id" in update_dict:
+        from helpers.transfers import plan_transfer
+        _transfer = await plan_transfer(existing, merged.get("branch_id"), update_data.dict(exclude_unset=True))
+        if _transfer:
+            merged.update(_transfer["set"])
+
     # Ensure we persist any normalization changes from validation (e.g., HO branch_id)
     update_dict = {k: merged.get(k) for k in merged.keys() if k in {"branch_id", "director_id", "hod_id", "manager_id", "department"}} | {
         k: v for k, v in update_dict.items() if k not in {"branch_id", "director_id", "hod_id", "manager_id", "department"}
@@ -3478,6 +3525,13 @@ async def update_user(employee_id: str, update_data: UserUpdate, request: Reques
         raise HTTPException(status_code=404, detail="User not found")
 
     _bump_users_cache()
+    if _transfer:
+        try:
+            from helpers.transfers import announce_transfer
+            _ta = current_actor(request)
+            await announce_transfer(_transfer, actor=str((_ta or {}).get("employee_id") or requested_by or ""), source="employee edit")
+        except Exception as _te:  # noqa: BLE001
+            logger.warning(f"transfer announce failed for {employee_id}: {_te}")
     # pt.300 — Rename Guard (official name changed via name parts)
     _rename_new_u = update_dict.get("name")
     if _rename_new_u and (_rename_new_u or "").strip().upper() != (_rename_old_u or "").strip().upper():

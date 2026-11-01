@@ -23,10 +23,10 @@ _LEADERS_TTL = 30.0
 _leaders_cache: dict = {"at": 0.0, "val": None}
 
 
-async def branch_leaders() -> Dict[str, dict]:
+async def branch_leaders(fresh: bool = False) -> Dict[str, dict]:
     """{CANONICAL_BRANCH: {director, manager}} from Branch Management (active stores only). 30 s cache."""
     import time
-    if _leaders_cache["val"] is not None and time.monotonic() - _leaders_cache["at"] < _LEADERS_TTL:
+    if not fresh and _leaders_cache["val"] is not None and time.monotonic() - _leaders_cache["at"] < _LEADERS_TTL:
         return dict(_leaders_cache["val"])
     out: Dict[str, dict] = {}
     async for b in db.masters.find({"master_type": "branch"}, {"_id": 0, "value": 1, "metadata": 1}):
