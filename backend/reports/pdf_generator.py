@@ -1113,7 +1113,10 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 def _delta_paragraph(sales: dict, gp: dict, period_key: str):
                     """Build the 'vs Pace' cell: take the worse of (sales
                     delta, gp delta) so underperformers visually pop, with
-                    a tier-tinted background."""
+                    a tier-tinted background. A DTD row has no pace — the user picked the range (pt.453: also in
+                    the branch tables; before, DTD rows were judged against the YTD pace)."""
+                    if period_key == "dtd":
+                        return Paragraph("—", tgt_delta_style), "amber"
                     pace = _pace_pct(period_key)
                     s_pct = float(sales.get("achievement_pct") or 0)
                     g_pct = float(gp.get("achievement_pct") or 0)
@@ -1270,8 +1273,11 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 try:
                     _br_t = (targets_data or {}).get("branches") or []
                     _candidates = []
+                    # pt.453 — when the report covers a chosen range (DTD present) the leader / laggard is judged on
+                    # THAT range, not on the month-to-date of the last day.
+                    _lead_key = "dtd" if t_dtd else "mtd"
                     for _br in _br_t:
-                        _bm = (_br.get("mtd") or {})
+                        _bm = (_br.get(_lead_key) or _br.get("mtd") or {})
                         _s = (_bm.get("sales") or {})
                         _g = (_bm.get("gp") or {})
                         _name = _br.get("branch") or _br.get("name") or ""
@@ -1299,6 +1305,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                             _fmt_cand("Leader", "▲", "#0F766E", _best)
                             + '  &nbsp; · &nbsp;  '
                             + _fmt_cand("Trailing", "▼", "#B91C1C", _worst)
+                            + ('  <font color="#6B7280" size="7">— on the selected period (DTD)</font>' if _lead_key == "dtd" else '')
                         )
                         elements.append(Paragraph(
                             callout,
@@ -1315,6 +1322,21 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 elements.append(tgt_table)
                 # Footnote explaining what "vs Pace" means so the report
                 # remains self-contained when forwarded by email.
+                # pt.453 — cross-month range: say exactly how the DTD target was built (each month × its own days).
+                _dtd_days = t_totals.get("dtd_days") or {}
+                if t_dtd and _dtd_days.get("months"):
+                    _parts = " + ".join(
+                        f"{m['label']} × {m['days']}/{m['days_in_month']}" for m in _dtd_days["months"]
+                    )
+                    _d1 = "/".join(reversed((t_dtd_label.split(" → ")[0] or "").split("-")))
+                    _d2 = "/".join(reversed((t_dtd_label.split(" → ")[-1] or "").split("-")))
+                    elements.append(Paragraph(
+                        f"<i>DTD = {_d1} → {_d2} ({_dtd_days.get('total', 0)} days). Target = {_parts} — each month's "
+                        f"target pro-rated by its own days in the range; actual = every day of the range. "
+                        f"MTD = {t_totals.get('mtd_label') or 'the month of the last day'} to date.</i>",
+                        ParagraphStyle("DtdFoot", parent=styles["Normal"], fontSize=7,
+                                       textColor=colors.HexColor("#6B7280"), spaceBefore=2, spaceAfter=0)
+                    ))
                 elements.append(Paragraph(
                     "<i>vs Pace = worst of (Sales %, GP %) − elapsed-days pace. "
                     "▲ green = ahead, amber = on track, ▼ red = behind schedule.</i>",

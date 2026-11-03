@@ -14,6 +14,128 @@ from .incentive import incentive_audit, top_salespeople_leaderboard  # noqa: F40
 from reports.pdf_generator import _fmt, _generate_pdf, _cross_branch_note  # noqa: F401
 
 
+def _month_slices(date_from: str, date_to: str) -> list:
+    """[(year, month, slice_from, slice_to, days_in_slice, days_in_month)] for every calendar month the range touches."""
+    import calendar as _cal
+    from datetime import date as _d
+    out = []
+    y, m = int(date_from[:4]), int(date_from[5:7])
+    ey, em = int(date_to[:4]), int(date_to[5:7])
+    while (y, m) <= (ey, em):
+        dim = _cal.monthrange(y, m)[1]
+        s_from = max(date_from, f"{y:04d}-{m:02d}-01")
+        s_to = min(date_to, f"{y:04d}-{m:02d}-{dim:02d}")
+        days = (_d.fromisoformat(s_to) - _d.fromisoformat(s_from)).days + 1
+        out.append((y, m, s_from, s_to, max(days, 0), dim))
+        m += 1
+        if m == 13:
+            m, y = 1, y + 1
+    return out
+
+
+async def _apply_multi_month_period(targets_data: dict, date_from: str, date_to: str, ty: int, tm: int,
+                                    employee_id, filter_fn, btc) -> dict:
+    """pt.453 — install `dtd` (whole range: actual = every day; target = Σ each month's target × its own days in
+    the range / days in that month) on totals + every branch row, and make `mtd` the natural month of date_to.
+    A month slice with no sales yet still contributes its pro-rated target (actual 0) — never another month's data."""
+    import asyncio as _aio
+    from datetime import date as _d
+    from routes.reports import _normalize_branch_name as _nbn
+
+    slices = _month_slices(date_from, date_to)
+    results = await _aio.gather(
+        *[btc(year=y, month=m, employee_id=employee_id, date_from=sf, date_to=st) for y, m, sf, st, _, _ in slices],
+        return_exceptions=True,
+    )
+    natural = await btc(year=ty, month=tm, employee_id=employee_id)
+    if filter_fn:
+        natural = filter_fn(natural)
+        results = [filter_fn(r) if isinstance(r, dict) else r for r in results]
+
+    def _zero():
+        return {"sales": {"actual": 0.0, "target": 0.0}, "gp": {"actual": 0.0, "target": 0.0}}
+
+    def _acc(dst, blk, actual=True):
+        for k in ("sales", "gp"):
+            src = (blk or {}).get(k) or {}
+            dst[k]["target"] += float(src.get("target") or 0)
+            if actual:
+                dst[k]["actual"] += float(src.get("actual") or 0)
+
+    def _finish(blk):
+        for k in ("sales", "gp"):
+            a, t = blk[k]["actual"], blk[k]["target"]
+            pct = round(a / t * 100, 1) if t > 0 else 0.0
+            blk[k] = {"actual": round(a, 2), "target": round(t, 2), "achievement_pct": pct,
+                      "tier": "green" if pct >= 95 else ("amber" if pct >= 70 else "red")}
+        return blk
+
+    scope_upper = {str(b.get("branch") or "").upper() for b in (targets_data.get("branches") or [])}
+    tot = _zero()
+    per_branch: dict = {}
+    days_note = []
+    for (y, m, sf, st, days, dim), res in zip(slices, results):
+        if days <= 0:
+            continue
+        days_note.append({"year": y, "month": m, "days": days, "days_in_month": dim,
+                          "label": f"{_d(y, m, 1).strftime('%b %Y')}"})
+        if isinstance(res, dict) and not res.get("mtd_fallback"):
+            _acc(tot, (res.get("totals") or {}).get("mtd"))
+            for br in res.get("branches") or []:
+                key = str(br.get("branch") or "").upper()
+                _acc(per_branch.setdefault(key, _zero()), br.get("mtd"))
+            continue
+        # no sales in this slice (month not uploaded yet) → pro-rate the month's targets by hand, actual stays 0
+        by_metric: dict = {"sales": {}, "gp": {}}
+        async for t in db.branch_monthly_targets.find(
+            {"year": y, "month": m, "metric": {"$in": ["sales", "gp"]}, "category": {"$ne": "__rollup__"}},
+            {"_id": 0, "branch": 1, "metric": 1, "amount": 1},
+        ):
+            b = _nbn(t.get("branch"))
+            by_metric[t["metric"]][b] = by_metric[t["metric"]].get(b, 0.0) + float(t.get("amount") or 0) * days / dim
+        for metric in ("sales", "gp"):
+            for b, amt in by_metric[metric].items():
+                key = str(b).upper()
+                if scope_upper and key not in scope_upper:
+                    continue
+                per_branch.setdefault(key, _zero())[metric]["target"] += amt
+                tot[metric]["target"] += amt
+
+    label = f"{date_from} → {date_to}"
+    total_days = sum(d["days"] for d in days_note)
+    totals = targets_data.setdefault("totals", {})
+    totals["dtd"] = _finish(tot)
+    totals["dtd_label"] = label
+    totals["dtd_days"] = {"total": total_days, "months": days_note}
+    nat_tot = (natural or {}).get("totals") or {}
+    totals["mtd_label"] = (natural or {}).get("mtd_month_label") or ""
+    if nat_tot.get("mtd"):
+        totals["mtd"] = nat_tot["mtd"]
+    if nat_tot.get("ytd"):
+        totals["ytd"] = nat_tot["ytd"]
+    nat_by_key = {str(nb.get("branch") or "").upper(): nb for nb in (natural or {}).get("branches") or []}
+    seen = set()
+    for br in targets_data.get("branches") or []:
+        key = str(br.get("branch") or "").upper()
+        seen.add(key)
+        br["dtd"] = _finish(per_branch.get(key) or _zero())
+        br["dtd_label"] = label
+        nb = nat_by_key.get(key)
+        if nb and nb.get("mtd"):
+            br["mtd"] = nb["mtd"]
+        if nb and nb.get("ytd"):
+            br["ytd"] = nb["ytd"]
+    for key, blk in per_branch.items():
+        if key in seen or (scope_upper and key not in scope_upper):
+            continue
+        nb = nat_by_key.get(key) or {}
+        targets_data.setdefault("branches", []).append({
+            "branch": key.lower(), "dtd": _finish(blk), "dtd_label": label,
+            "mtd": nb.get("mtd") or _zero(), "ytd": nb.get("ytd") or _zero(), "categories": nb.get("categories") or [],
+        })
+    return targets_data
+
+
 @router.post("/v2/export-report")
 async def export_sales_report(
     employee_id: str = Query(...),
@@ -466,6 +588,24 @@ async def export_sales_report(
                     )
             except Exception as _dte:
                 logger.warning(f"export-report: failed to fetch natural-month MTD (DTD/MTD split skipped, non-fatal): {_dte}")
+
+        # pt.453 — a range that crosses a month boundary (30/10 → 01/11) has no single "MTD": the DTD row is the
+        # WHOLE range — actual = every day, target = each month's target pro-rated by ITS OWN days in the range
+        # (October × 2/31 + November × 1/30) — summed from one _btc call per month slice; MTD becomes the natural
+        # month of date_to; every branch row gets the same split so Leader / Trailing is judged on the period.
+        if (
+            not lite
+            and _df and _dt_
+            and _df[:7] != _dt_[:7]
+            and targets_data.get("totals", {}).get("mtd")
+        ):
+            try:
+                targets_data = await _apply_multi_month_period(
+                    targets_data, _df, _dt_, ty, tm, employee_id,
+                    _filter_btc if selected_branches else None, _btc,
+                )
+            except Exception as _mme:
+                logger.warning(f"export-report: multi-month period split failed (non-fatal): {_mme}")
     except Exception as _te:
         logger.warning(f"export-report: failed to fetch target data: {_te}")
         targets_data = {}
@@ -531,7 +671,7 @@ async def export_sales_report(
     # fetch failure doesn't accidentally skip the salesperson section).
     if format == "pdf":
         try:
-            if not lite and period_info.get("is_partial_month"):
+            if not lite and (period_info.get("is_partial_month") or period_info.get("is_multi_month")):
                 # v213.78 — Filter the salesperson DTD/MTD/YTD aggregation
                 # by the user's selected branches. Previously this passed
                 # `allowed_branches=None` which returned salespeople from
@@ -878,7 +1018,7 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                 cell.border = thin_border
                 cell.alignment = Alignment(horizontal="center")
             row += 1
-            for label, m in (("MTD", t_mtd), ("YTD", t_ytd)):
+            for label, m in (("DTD", t_totals.get("dtd") or {}), ("MTD", t_mtd), ("YTD", t_ytd)):
                 if not m:
                     continue
                 s = m.get("sales") or {}
@@ -2121,6 +2261,9 @@ async def build_export_direct(
                 and _period_from[:7] == _period_to[:7]
                 and not _period_from.endswith("-01")
             ),
+            # pt.453 — the range crosses a month boundary (30/10 → 01/11): the Targets section shows a DTD row for
+            # the whole range with each month's target pro-rated by its own days, MTD = natural month of date_to.
+            "is_multi_month": bool(_period_from and _period_to and _period_from[:7] != _period_to[:7]),
         },
         "branch_breakdown": dashboard_resp.get("branch_breakdown") or [],
         "salespeople": dashboard_resp.get("salespeople") or [],
