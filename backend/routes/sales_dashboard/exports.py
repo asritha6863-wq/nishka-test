@@ -101,7 +101,7 @@ async def _apply_multi_month_period(targets_data: dict, date_from: str, date_to:
                 per_branch.setdefault(key, _zero())[metric]["target"] += amt
                 tot[metric]["target"] += amt
 
-    label = f"{date_from} → {date_to}"
+    label = f"{date_from} → {date_to}"  # date-fmt-ok — internal ISO key; the PDF footnote prints it as dd/mm/yyyy
     total_days = sum(d["days"] for d in days_note)
     totals = targets_data.setdefault("totals", {})
     totals["dtd"] = _finish(tot)

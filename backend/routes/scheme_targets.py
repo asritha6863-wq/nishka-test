@@ -309,7 +309,6 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
             await db[COL].bulk_write(ops[i:i + 1000], ordered=False)
         if unchanged:
             await db[COL].update_many({"invoice_number": {"$in": unchanged}}, {"$set": {"last_seen_batch_id": batch_id, "last_seen_at": now}})
-        await db[BATCHES].insert_one(stored)
         from routes.scheme_crm import refresh_crm, snapshot_trend  # pt.385 — materialised CRM states + weekly store trend
         await refresh_crm()
         await snapshot_trend(as_of)
@@ -318,11 +317,17 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
     if len(ops) > 600:
         import asyncio
 
+        # pt.455 — the history row appears at once, marked "writing", so the page never looks as if the upload was lost;
+        # it flips to done (or failed) when the background write ends and the page polls for that.
+        await db[BATCHES].insert_one({**stored, "writing": True})
+
         async def bg():
             try:
                 await write()
+                await db[BATCHES].update_one({"batch_id": batch_id}, {"$set": {"writing": False}})
                 logger.info("[scheme-import] %s: %s rows written in background", batch_id, len(ops))
             except Exception as e:  # noqa: BLE001
+                await db[BATCHES].update_one({"batch_id": batch_id}, {"$set": {"writing": False, "failed": str(e)[:300]}})
                 logger.error("[scheme-import] %s background write failed: %s", batch_id, e)
         task = asyncio.create_task(bg())
         _BG_TASKS.add(task)
@@ -331,6 +336,7 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
         batch["eta_seconds"] = int(len(ops) * 0.02) + 5
     else:
         await write()
+        await db[BATCHES].insert_one(stored)
         batch["queued"] = False
     batch["uploaded_at"] = now.isoformat()
     return {"success": True, **batch}

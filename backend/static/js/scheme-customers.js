@@ -365,7 +365,7 @@ function _scuRenderFresh(up, canUpload) {
   var col = stale ? '#B42318' : days >= 4 ? '#B45309' : '#166534', bg = stale ? '#FEF2F2' : days >= 4 ? '#FFFBEB' : '#F0FDF4';
   var l = up.last;
   el.innerHTML = '<div class="card" style="border-left:4px solid ' + col + ';background:' + bg + ';padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between" data-testid="scu-fresh-banner">' +
-    '<div style="font-size:13px;color:#1A1A2E"><i class="fas fa-cloud-arrow-up" style="color:' + col + ';margin-right:6px"></i><b>Scheme data last uploaded:</b> <span data-testid="scu-last-at" style="color:' + col + ';font-weight:700">' + _scuDT(l.uploaded_at) + ' (' + _scuAgo(l.uploaded_at) + ')</span>' +
+    '<div style="font-size:13px;color:#1A1A2E"><i class="fas fa-cloud-arrow-up" style="color:' + col + ';margin-right:6px"></i><b>Scheme data last uploaded:</b> <span data-testid="scu-last-at" style="color:' + col + ';font-weight:700">' + _scuDT(l.uploaded_at) + ' (' + _scuAgo(l.uploaded_at) + ')' + (l.writing ? ' · ⏳ still writing' : '') + (l.failed ? ' · ✗ write failed — upload again' : '') + '</span>' +
       ' — report as of <b>' + _scuDate(l.report_as_of) + '</b> · ' + _scuNum(l.rows) + ' rows · by ' + _scuEsc(l.uploaded_by_name || l.uploaded_by || '') + (l.filename ? ' · <span style="color:#64748b">' + _scuEsc(l.filename) + '</span>' : '') +
       (stale ? '<div style="margin-top:4px;color:#B42318;font-weight:700" data-testid="scu-stale-msg">Stale — ' + days + ' days since the last upload (expected weekly, before the Monday payout). Overdue days and amounts below are only as good as the last report.</div>' : '') +
     '</div>' +
@@ -499,7 +499,7 @@ async function _scuMoreHistory() {
     body.innerHTML = (d.recent || []).map(function (b) {
       return '<tr><td style="padding:4px 8px;white-space:nowrap">' + _scuDT(b.uploaded_at) + '</td><td style="padding:4px 8px">' + _scuEsc(b.uploaded_by_name || b.uploaded_by || '') + '</td><td style="padding:4px 8px;color:#64748b">' + _scuEsc(b.filename || '') + '</td>' +
         '<td style="padding:4px 8px;text-align:right">' + _scuNum(b.rows) + '</td><td style="padding:4px 8px;text-align:right">' + _scuNum(b.added) + ' / ' + _scuNum(b.updated) + '</td><td style="padding:4px 8px;white-space:nowrap">' + _scuDate(b.report_as_of) + '</td>' +
-        '<td style="padding:4px 8px;color:#B45309;white-space:nowrap">' + (b.unmatched_count ? b.unmatched_count + ' seller(s) not linked' : '') + ' <button title="Delete this upload from the history" data-testid="scu-hist-del-' + b.batch_id + '" onclick="_scuDeleteBatch(\'' + b.batch_id + '\',\'' + _scuEsc(b.filename || '').replace(/'/g, '') + '\')" style="background:none;border:1px solid #FCA5A5;color:#B91C1C;border-radius:6px;padding:1px 6px;cursor:pointer;font-size:11px;margin-left:6px"><i class="fas fa-trash"></i></button></td></tr>';
+        '<td style="padding:4px 8px;color:#B45309;white-space:nowrap">' + (b.writing ? '<span data-testid="scu-hist-writing-' + b.batch_id + '">⏳ writing…</span> ' : '') + (b.failed ? '<span style="color:#B91C1C" title="' + _scuEsc(b.failed) + '">✗ failed — upload again</span> ' : '') + (b.unmatched_count ? b.unmatched_count + ' seller(s) not linked' : '') + ' <button title="Delete this upload from the history" data-testid="scu-hist-del-' + b.batch_id + '" onclick="_scuDeleteBatch(\'' + b.batch_id + '\',\'' + _scuEsc(b.filename || '').replace(/'/g, '') + '\')" style="background:none;border:1px solid #FCA5A5;color:#B91C1C;border-radius:6px;padding:1px 6px;cursor:pointer;font-size:11px;margin-left:6px"><i class="fas fa-trash"></i></button></td></tr>';
     }).join('');
     var btn = document.querySelector('[data-testid="scu-hist-more"]'); if (btn) btn.remove();
   } catch (e) { /* ignore */ }
@@ -523,10 +523,27 @@ async function _scuUpload() {
         (d.closed ? ' · fund transfer (closed) ' + d.closed : '') + (d.completed ? ' · completed ' + d.completed : '') +
         (d.joining_from ? ' · joined ' + _scuDate(d.joining_from) + ' → ' + _scuDate(d.joining_to) : '') + ' · overdue now ' + (d.overdue || 0) + (d.overdue_three_months_plus ? ' (' + d.overdue_three_months_plus + ' unpaid 3+ months)' : '');
       if (d.unmatched && d.unmatched.length) txt += ' · ⚠ ' + d.unmatched.length + ' seller name(s) not linked: ' + d.unmatched.slice(0, 5).map(function (u) { return u.name; }).join(', ') + (d.unmatched.length > 5 ? '…' : '') + ' — fix in Salesperson Linking and re-upload';
-      if (d.queued) txt += ' · ⏳ large report: ' + (d.changed + d.added) + ' changed rows are still being written in the background (about ' + (d.eta_seconds || 60) + ' s)';
+      if (d.queued) txt += ' · ⏳ large report: ' + (d.changed + d.added) + ' changed rows are still being written in the background (about ' + (d.eta_seconds || 60) + ' s) — this page refreshes itself when that is done';
       result.className = 'result show success'; result.textContent = txt;
       _scu.offset = 0;
+      // pt.455 — a queued (large) upload is not in the list / header / KPIs yet: poll until its history row stops
+      // "writing", showing the countdown, then redraw everything. Before, the page redrew at once and looked stale.
       var fresh = await _scuFetch();
+      if (d.queued) {
+        var waited = 0, eta = d.eta_seconds || 60;
+        while (waited < 180) {
+          var last = fresh && fresh.upload && fresh.upload.last;
+          if (last && last.batch_id === d.batch_id && !last.writing) break;
+          if (last && last.batch_id === d.batch_id && last.failed) break;
+          result.textContent = txt.replace(/ — this page refreshes itself.*$/, '') + ' — writing… ' + Math.max(0, eta - waited) + ' s left';
+          await new Promise(function (r) { setTimeout(r, 3000); }); waited += 3;
+          fresh = await _scuFetch();
+        }
+        var fin = fresh && fresh.upload && fresh.upload.last;
+        if (fin && fin.batch_id === d.batch_id && fin.failed) { result.className = 'result show error'; txt = 'The upload could not be written: ' + fin.failed + ' — please upload the file again.'; }
+        else if (fin && fin.batch_id === d.batch_id) { txt = txt.replace(/ · ⏳ large report:.*$/, '') + ' · ✓ all rows written — list, totals and history are up to date'; }
+        result.textContent = txt;
+      }
       if (fresh) { _scuRenderFresh(fresh.upload, fresh.can_upload); _scuRenderSummary(fresh); _scuRenderTable(fresh); var body = document.getElementById('scu-hist-body'); if (body && fresh.upload) { _scuRenderUpload(fresh.upload, fresh.can_upload); var r2 = document.getElementById('scu-result'); if (r2) { r2.className = 'result show success'; r2.textContent = txt; } } }
     } else { result.className = 'result show error'; result.textContent = 'Error: ' + (d.detail || d.message || 'Upload failed'); }
   } catch (e) { result.className = 'result show error'; result.textContent = 'Error: ' + e.message; }
