@@ -777,7 +777,7 @@ export default function Login() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>🔐 Change Password Required</Text>
               <Text style={styles.modalSubtitle}>
-                Your password has been reset. Please create a new password to continue.
+                Your password was reset to a default. Create your own password now to continue — the default stops working after this.
               </Text>
             </View>
 

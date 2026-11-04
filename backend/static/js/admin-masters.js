@@ -654,7 +654,7 @@ async function renderPasswordManagement(c) {
     };
 
     window.resetEmployeePassword = async function(eid, name) {
-      if (!confirm('Reset password for '+name+' ('+eid+') to their default (Date of Birth as DDMMYYYY, or 1 if no DOB on record)? This also unlocks the account.')) return;
+      if (!confirm('Reset password for '+name+' ('+eid+') to their default (Date of Birth as DDMMYYYY, or 1 if no DOB on record)? This also unlocks the account, and they must set a new password as soon as they sign in.')) return;
       try {
         const res = await fetch(API+'/admin-reset-to-default', {
           method: 'POST',
@@ -662,7 +662,7 @@ async function renderPasswordManagement(c) {
           body: JSON.stringify({employee_id: eid, requested_by: currentUser.employee_id})
         });
         const d = await res.json().catch(()=>({}));
-        if (res.ok) { alert('Password for '+eid+' reset to default ('+(d.has_dob?('DOB → '+d.default_password):'no DOB → 1')+') and account unlocked'); renderPasswordManagement(c); }
+        if (res.ok) { alert('Password for '+eid+' reset to default ('+(d.has_dob?('DOB → '+d.default_password):'no DOB → 1')+') and account unlocked.\nThey will be asked to set a new password the moment they sign in.'); renderPasswordManagement(c); }
         else { alert('Error: '+window._pwdErr(d)); }
       } catch(e) { alert('Error: '+e.message); }
     };

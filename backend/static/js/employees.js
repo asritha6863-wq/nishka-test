@@ -2266,15 +2266,23 @@ async function unlockAccount(eid) {
 }
 
 async function resetPasswordPrompt(eid) {
-  const newPwd = prompt('Enter new password for employee '+eid+':','1');
-  if(!newPwd) return;
+  // pt.457 — no typed password: the default is the employee's Date of Birth (DDMMYYYY) and must be replaced at the next sign-in.
+  const row = (window._portalUsers || []).find(u => String(u.employee_id) === String(eid)) || {};
+  const nm = row.name ? ' ('+row.name+')' : '';
+  const dob = row.date_of_birth ? String(row.date_of_birth).slice(0, 10) : '';
+  const hint = dob ? 'their Date of Birth '+dob+' as DDMMYYYY' : 'the fallback "1" — no Date of Birth on record';
+  if (!confirm('Reset the password for employee '+eid+nm+' to the default?\n\nDefault = '+hint+'.\nThe account is unlocked and they must set a new password as soon as they sign in.')) return;
   try {
-    const res = await fetch(API+'/admin-reset-password', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({employee_id:eid,new_password:newPwd,requested_by:currentUser.employee_id})});
+    const res = await fetch(API+'/admin-reset-to-default', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({employee_id:eid,requested_by:currentUser.employee_id})});
+    const d = await res.json().catch(()=>({}));
     if(res.ok) {
-      alert('Password for '+eid+' has been reset to: '+newPwd);
+      const lines = ['Password for '+eid+(d.name?' ('+d.name+')':'')+' reset to default: '+d.default_password];
+      lines.push(d.has_dob ? '(Date of Birth '+String(d.date_of_birth||'').slice(0,10)+' as DDMMYYYY)' : '(no Date of Birth on record → "1". Add their DOB via Edit so the default becomes their birthday.)');
+      lines.push('');
+      lines.push('They will be asked to set a new password the moment they sign in — the default stops working after that.');
+      alert(lines.join('\n'));
     } else {
-      const d = await res.json();
-      alert('Error: '+(d.detail||'Failed'));
+      alert('Error: '+(typeof d.detail==='string'?d.detail:(d.detail&&d.detail.message)||'Failed'));
     }
   } catch(e) { alert('Error: '+e.message); }
 }

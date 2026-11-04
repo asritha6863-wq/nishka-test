@@ -200,6 +200,20 @@ textarea:not([id*="email"]) {
       </div>
     </div>
     <button class="login-btn" id="login-btn" onclick="portalLogin()">Login</button>
+    <!-- pt.457 — shown instead of the form when the server says the (reset / default) password must be replaced first -->
+    <div id="login-change-pw" data-testid="login-change-pw" style="display:none;margin-top:4px">
+      <div style="background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;padding:10px 12px;border-radius:8px;font-size:12.5px;margin-bottom:12px;line-height:1.45"><strong>Set a new password to continue.</strong> Your password was reset to a default — choose your own now (at least 8 characters with upper- and lower-case letters, a number and a symbol; not your date of birth).</div>
+      <div class="form-group">
+        <label style="font-size:12px;color:#666;margin-bottom:4px;display:block">New password</label>
+        <input type="password" id="login-new-pwd" data-testid="login-new-pwd" data-keep-case="1" autocomplete="new-password" placeholder="New password" onkeypress="if(event.key==='Enter')portalForcedChange()">
+      </div>
+      <div class="form-group">
+        <label style="font-size:12px;color:#666;margin-bottom:4px;display:block">Confirm new password</label>
+        <input type="password" id="login-new-pwd2" data-testid="login-new-pwd2" data-keep-case="1" autocomplete="new-password" placeholder="Type it again" onkeypress="if(event.key==='Enter')portalForcedChange()">
+      </div>
+      <button class="login-btn" id="login-change-btn" data-testid="login-change-btn" onclick="portalForcedChange()">Set new password</button>
+      <a href="#" data-testid="login-change-cancel" onclick="portalForcedCancel();return false" style="display:block;text-align:center;margin-top:10px;font-size:12px;color:#8A8F98">Cancel and sign in later</a>
+    </div>
     <div id="login-locked-hint" data-testid="login-locked-hint" style="display:none;background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;padding:10px 12px;border-radius:8px;font-size:12.5px;margin-top:12px;line-height:1.45">
       <strong>Locked out?</strong> Ask an admin — HR, IT or SuperAdmin — to unlock you: <em>Portal → Employee Management → Unlock</em> (or <em>Reset password</em>, which also unlocks). The lock also lifts by itself after the lockout window (default 1 hour).
       <div id="self-unlock" style="margin-top:10px">
@@ -316,7 +330,7 @@ const _PORTAL_DEVICE_LABEL = (function () {
     return 'Admin Portal · ' + b + (o ? ' on ' + o : '');
   } catch (e) { return 'Admin Portal'; }
 })();
-const _AUTH_CODES = ['auth_required', 'token_expired', 'token_invalid', 'session_revoked', 'account_inactive'];
+const _AUTH_CODES = ['auth_required', 'token_expired', 'token_invalid', 'session_revoked', 'account_inactive', 'password_change_required'];
 function getAuthToken() { try { return localStorage.getItem(_TOKEN_KEY) || ''; } catch (e) { return ''; } }
 function setAuthToken(t) { try { if (t) localStorage.setItem(_TOKEN_KEY, t); else localStorage.removeItem(_TOKEN_KEY); } catch (e) {} }
 function _isApiUrl(u) {
@@ -1481,14 +1495,16 @@ async function portalLogin() {
         btn.textContent = 'Login';
         return;
       }
-      currentUser = data.user;
-      setAuthToken(data.access_token || '');
-      _startDownloadTokenLoop();
-      localStorage.setItem('portal_user', JSON.stringify(data.user));
-      try { localStorage.removeItem(_LOGOUT_REASON_KEY); } catch (e) {}
-      _markActivity();
-      checkAuth();
-      _landAfterAuth();
+      if (data.must_change_password) {
+        // pt.457 — default / reset password: the server blocks everything but /password/change until a new one is set
+        setAuthToken(data.access_token || '');
+        window._pendingPwUser = data.user;
+        _portalForcedShow(true);
+        btn.disabled = false;
+        btn.textContent = 'Login';
+        return;
+      }
+      _portalEnter(data.user, data.access_token);
     } else {
       const msg = data.detail || 'Invalid credentials';
       const isLockout = res.status === 423;
@@ -1514,6 +1530,58 @@ async function portalLogin() {
   
   btn.disabled = false;
   btn.textContent = 'Login';
+}
+
+// pt.457 — common tail of a successful sign-in (also used after the forced password change)
+function _portalEnter(user, token) {
+  currentUser = user;
+  if (token) setAuthToken(token);
+  _startDownloadTokenLoop();
+  localStorage.setItem('portal_user', JSON.stringify(user));
+  try { localStorage.removeItem(_LOGOUT_REASON_KEY); } catch (e) {}
+  _markActivity();
+  checkAuth();
+  _landAfterAuth();
+}
+function _portalForcedShow(on) {
+  const panel = document.getElementById('login-change-pw');
+  const error = document.getElementById('login-error');
+  if (error) error.style.display = 'none';
+  document.querySelectorAll('#login-screen .form-group').forEach(function (g) { if (!panel.contains(g)) g.style.display = on ? 'none' : ''; });
+  document.getElementById('login-btn').style.display = on ? 'none' : '';
+  panel.style.display = on ? 'block' : 'none';
+  if (on) { document.getElementById('login-new-pwd').value = ''; document.getElementById('login-new-pwd2').value = ''; setTimeout(function () { document.getElementById('login-new-pwd').focus(); }, 50); }
+}
+function portalForcedCancel() {
+  setAuthToken('');
+  window._pendingPwUser = null;
+  _portalForcedShow(false);
+  document.getElementById('login-pwd').value = '';
+}
+async function portalForcedChange() {
+  const error = document.getElementById('login-error');
+  const btn = document.getElementById('login-change-btn');
+  const p1 = document.getElementById('login-new-pwd').value;
+  const p2 = document.getElementById('login-new-pwd2').value;
+  const user = window._pendingPwUser;
+  if (!user) { _portalForcedShow(false); return; }
+  function fail(msg) { error.textContent = msg; error.style.display = 'block'; btn.disabled = false; btn.textContent = 'Set new password'; }
+  if (!p1 || !p2) return fail('Type the new password twice');
+  if (p1 !== p2) return fail('The two passwords do not match');
+  if (p1.length < 8 || !/[A-Z]/.test(p1) || !/[a-z]/.test(p1) || !/\d/.test(p1) || !/[^A-Za-z0-9]/.test(p1)) return fail('Use at least 8 characters with upper- and lower-case letters, a number and a symbol');
+  btn.disabled = true; btn.innerHTML = '<span class="loading"></span> Saving...'; error.style.display = 'none';
+  try {
+    const res = await fetch(API + '/password/change', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: user.employee_id, new_password: p1 }) });
+    const d = await res.json().catch(function () { return {}; });
+    if (!res.ok) {
+      const det = d.detail;
+      return fail(typeof det === 'string' ? det : (det && (det.errors || []).join(', ')) || (det && det.message) || 'Could not change the password');
+    }
+    window._pendingPwUser = null;
+    _portalForcedShow(false);
+    btn.disabled = false; btn.textContent = 'Set new password';
+    _portalEnter(user, d.access_token || getAuthToken());
+  } catch (e) { fail('Connection error: ' + e.message); }
 }
 
 // pt.345 — self-unlock with a WhatsApp / e-mail code (failed-password lock only)

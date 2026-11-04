@@ -111,6 +111,7 @@ export default function ManageUsers() {
   const [resetUser, setResetUser] = useState<User | null>(null);
   const [resettingPassword, setResettingPassword] = useState(false);
   const [tempPassword, setTempPassword] = useState<string | null>(null);
+  const [tempPasswordHasDob, setTempPasswordHasDob] = useState(true);
   
   // Reference data
   const [departments, setDepartments] = useState<string[]>([]);
@@ -510,12 +511,13 @@ export default function ManageUsers() {
     
     setResettingPassword(true);
     try {
-      const response = await api.post('/password/reset', {
+      const response = await api.post('/admin-reset-to-default', {
         employee_id: resetUser.employee_id,
-        reset_by: currentUser.employee_id
+        requested_by: currentUser.employee_id
       });
       
-      setTempPassword(response.data.temporary_password);
+      setTempPassword(response.data.default_password);
+      setTempPasswordHasDob(!!response.data.has_dob);
     } catch (error: any) {
       Alert.alert('Error', error.response?.data?.detail || 'Failed to reset password');
       setPasswordResetModalVisible(false);
@@ -1393,9 +1395,9 @@ export default function ManageUsers() {
                     <Text style={styles.successText}>Password reset successfully!</Text>
                   </View>
                   
-                  <Text style={styles.label}>Temporary Password</Text>
+                  <Text style={styles.label}>{tempPasswordHasDob ? 'Default password (Date of Birth, DDMMYYYY)' : 'Default password (no Date of Birth on record)'}</Text>
                   <View style={styles.tempPasswordBox}>
-                    <Text style={styles.tempPasswordText} selectable>{tempPassword}</Text>
+                    <Text style={styles.tempPasswordText} selectable data-testid="reset-default-password">{tempPassword}</Text>
                     <TouchableOpacity 
                       onPress={() => {
                         if (Platform.OS === 'web' && navigator.clipboard) {
@@ -1412,7 +1414,9 @@ export default function ManageUsers() {
                   <View style={styles.warningBox}>
                     <Ionicons name="warning" size={18} color="#f59e0b" />
                     <Text style={styles.warningText}>
-                      Please share this password securely with the employee. They will be required to change it on their next login.
+                      {tempPasswordHasDob
+                        ? 'The employee signs in with their date of birth and must set a new password immediately — the default stops working after that.'
+                        : 'No date of birth on record, so the default is "1". Add their DOB in Edit so the default becomes their birthday. They must set a new password immediately after signing in.'}
                     </Text>
                   </View>
                   
@@ -1429,7 +1433,7 @@ export default function ManageUsers() {
                   <View style={styles.warningBox}>
                     <Ionicons name="warning" size={18} color="#f59e0b" />
                     <Text style={styles.warningText}>
-                      This will generate a new temporary password for {resetUser?.name}. They will be required to change it on their next login.
+                      This resets {resetUser?.name}'s password to their date of birth (DDMMYYYY) and unlocks the account. They will be required to set a new password as soon as they sign in.
                     </Text>
                   </View>
                   

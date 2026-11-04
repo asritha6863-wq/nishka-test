@@ -358,7 +358,9 @@ _policy_cache = {"ts": 0.0, "force": 0}
 _revoked_jtis: set = set()
 _revoked_sids: set = set()
 _revoked_loaded = 0.0
-_USER_PROJ = {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_admin": 1, "is_active": 1, "session_epoch": 1, "locked_until": 1}
+_USER_PROJ = {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_admin": 1, "is_active": 1, "session_epoch": 1, "locked_until": 1, "must_change_password": 1}
+# pt.457 — while a reset/default password is still in force, only these calls go through.
+_MUST_CHANGE_ALLOWED = {"/api/password/change", "/api/password/validate", "/api/auth/logout", "/api/auth/session-policy"}
 
 
 async def get_user_cached(employee_id: str) -> Optional[dict]:
@@ -542,6 +544,8 @@ async def session_auth_middleware(request: Request, call_next):
         return _deny(401, "session_revoked", "Your session has ended. Please sign in again")
     if await _is_revoked(claims.get("jti", ""), claims.get("sid", "")):
         return _deny(401, "session_revoked", "You have been signed out. Please sign in again")
+    if user.get("must_change_password") and path not in _MUST_CHANGE_ALLOWED:
+        return _deny(401, "password_change_required", "Your password was reset. Please sign in again and set a new password")
 
     problem = await _identity_problem(user, await _collect_identity(request))
     if problem:

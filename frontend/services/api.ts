@@ -93,7 +93,7 @@ api.interceptors.request.use((config) => {
 // calls without it and any request that claims a different identity.
 const AUTH_ENDPOINTS = ['/login', '/auth/otp/verify', '/auth/device-login'];
 const isAuthEndpoint = (url?: string) => AUTH_ENDPOINTS.some((p) => (url || '').includes(p));
-const SESSION_CODES = ['auth_required', 'token_expired', 'token_invalid', 'session_revoked', 'account_inactive'];
+const SESSION_CODES = ['auth_required', 'token_expired', 'token_invalid', 'session_revoked', 'account_inactive', 'password_change_required'];
 
 api.interceptors.request.use(async (config) => {
   const token = getTokenSync() || (await getToken());

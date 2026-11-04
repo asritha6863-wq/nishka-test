@@ -771,9 +771,12 @@ async def admin_reset_password(req: AdminPasswordReset, request: Request):
     real_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
     
     hashed = hash_password(req.new_password)
+    # pt.457 — a password an admin knows is only temporary: the employee must replace it at the next sign-in.
     await db.users.update_one(
         {"employee_id": req.employee_id},
-        {"$set": {"password": hashed, "is_locked": False, "failed_login_attempts": 0}, "$unset": {"not_me_hold": ""}}
+        {"$set": {"password": hashed, "must_change_password": True, "is_locked": False, "failed_login_attempts": 0,
+                  "password_reset_at": datetime.utcnow(), "password_reset_by": req.requested_by},
+         "$unset": {"not_me_hold": ""}}
     )
     await bump_session_epoch(req.employee_id)
     
@@ -797,7 +800,8 @@ async def admin_reset_password(req: AdminPasswordReset, request: Request):
         ip_address=real_ip
     )
     
-    return {"success": True, "message": f"Password for {req.employee_id} has been reset and account unlocked"}
+    return {"success": True, "must_change_password": True,
+            "message": f"Password for {req.employee_id} has been reset and account unlocked — they must set a new password at their next sign-in"}
 
 
 class AdminResetToDefault(BaseModel):
@@ -808,8 +812,10 @@ class AdminResetToDefault(BaseModel):
 async def admin_reset_to_default(req: AdminResetToDefault, request: Request):
     """Reset an employee's password to their DOB-derived default (DDMMYYYY,
     e.g. DOB 1986-10-25 -> '25101986'), or the fallback '1' when they have no
-    Date of Birth on record. Clears lockout and does NOT force a password
-    change — the default stays valid until the user changes it themselves."""
+    Date of Birth on record. Clears lockout. pt.457 — the default is a one-time
+    key: the employee is forced to choose a new password at the next sign-in
+    (`must_change_password`), and the server gate blocks every other API call
+    until they do."""
     if not await _can_reset_passwords(req.requested_by):
         raise HTTPException(status_code=403, detail="Only admins can reset passwords")
 
@@ -826,12 +832,12 @@ async def admin_reset_to_default(req: AdminResetToDefault, request: Request):
         {"employee_id": req.employee_id},
         {"$set": {
             "password": hashed,
-            "must_change_password": False,
+            "must_change_password": True,
             "is_locked": False,
             "failed_login_attempts": 0,
             "password_reset_at": datetime.utcnow(),
             "password_reset_by": req.requested_by,
-        }}
+        }, "$unset": {"not_me_hold": ""}}
     )
     await bump_session_epoch(req.employee_id)
     # Clear the audit-based lockout so the account isn't still "temporarily locked".
@@ -842,14 +848,17 @@ async def admin_reset_to_default(req: AdminResetToDefault, request: Request):
     await log_audit(employee_id=req.employee_id, action="account_unlocked",
                     details=f"Lockout cleared via reset-to-default by {req.requested_by}", ip_address=real_ip)
     await log_audit(employee_id=req.requested_by, action="password_reset",
-                    details=f"Reset {req.employee_id} to default password ({'DOB' if has_dob else 'fallback 1'})", ip_address=real_ip)
+                    details=f"Reset {req.employee_id} to default password ({'DOB' if has_dob else 'fallback 1'}); new password required at next sign-in", ip_address=real_ip)
 
     return {
         "success": True,
         "employee_id": req.employee_id,
+        "name": user.get("name"),
         "has_dob": has_dob,
+        "date_of_birth": user.get("date_of_birth"),
         "default_password": default_pw,
-        "message": f"Password for {req.employee_id} reset to default ({'DOB' if has_dob else 'no DOB → 1'}) and account unlocked",
+        "must_change_password": True,
+        "message": f"Password for {req.employee_id} reset to default ({'Date of Birth DDMMYYYY' if has_dob else 'no DOB → 1'}) and account unlocked — they must set a new password at their next sign-in",
     }
 
 
