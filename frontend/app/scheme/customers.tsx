@@ -12,6 +12,7 @@ import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { isoToDisplayDate } from '../../utils/dateFormat';
 import { SellerLeaderboard } from '../../components/scheme/SellerLeaderboard';
+import { AssignSellerSheet } from '../../components/scheme/AssignSellerSheet';
 
 const STATES: { key: string; label: string; color: string }[] = [
   { key: '', label: 'All', color: '#374151' },
@@ -45,14 +46,17 @@ export default function SchemeCustomersPage() {
   const [q, setQ] = useState('');
   const [fu, setFu] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  const [sellerF, setSellerF] = useState('');            // pt.458 — 'direct' = no salesperson on the POS invoice
+  const [assign, setAssign] = useState<any | null>(null);  // row being credited to a salesperson
+  const [lbKey, setLbKey] = useState(0);
 
   const load = useCallback(async () => {
     try {
-      const r = await api.get('/scheme-customers', { params: { state: state || undefined, branch: branch || undefined, q: q || undefined, streak: streak || undefined, fu: fu || undefined, limit: 150 } });
+      const r = await api.get('/scheme-customers', { params: { state: state || undefined, branch: branch || undefined, q: q || undefined, streak: streak || undefined, fu: fu || undefined, seller: sellerF || undefined, limit: 150 } });
       setData(r.data);
     } catch (e) { console.error('scheme customers', e); }
     finally { setLoading(false); setRefreshing(false); }
-  }, [state, branch, q, streak, fu]);
+  }, [state, branch, q, streak, fu, sellerF]);
   const storeHead = !!data?.store_head;
   const fuCounts = data?.fu_counts || {};
   useEffect(() => { const t = setTimeout(load, q ? 350 : 0); return () => clearTimeout(t); }, [load, q]);
@@ -93,7 +97,7 @@ export default function SchemeCustomersPage() {
             )}
           </View>
         )}
-        {data && <SellerLeaderboard branch={branch || undefined} onPickSeller={data.scope === 'mine' ? undefined : (_id: string, name: string) => setQ(name)} />}
+        {data && <SellerLeaderboard key={lbKey} branch={branch || undefined} onPickSeller={data.scope === 'mine' ? undefined : (id: string, name: string) => { if (id === 'direct') { setSellerF('direct'); setQ(''); } else { setSellerF(''); setQ(name); } }} />}
         <View style={styles.searchRow}>
           <Ionicons name="search" size={15} color="#9CA3AF" />
           <TextInput style={styles.search} placeholder="Customer, mobile, invoice or seller" placeholderTextColor="#9CA3AF" value={q} onChangeText={setQ} testID="sc-search" />
@@ -121,7 +125,7 @@ export default function SchemeCustomersPage() {
             ))}
           </View>
         </ScrollView>
-        <View style={{ flexDirection: 'row', gap: 6, marginBottom: 8, alignItems: 'center' }} testID="sc-streak-row">
+        <View style={{ flexDirection: 'row', gap: 6, marginBottom: 8, alignItems: 'center', flexWrap: 'wrap' }} testID="sc-streak-row">
           <Text style={styles.streakLabel}>Payment streak</Text>
           {[[3, '3+ paid · half safe', '#D97706'], [6, '6+ paid · locked', '#047857']].map(([k, label, color]: any) => (
             <TouchableOpacity key={k} onPress={() => setStreak(streak === k ? 0 : k)} style={[styles.chip, streak === k && { backgroundColor: color }]} testID={`sc-streak-${k}`}>
@@ -129,6 +133,12 @@ export default function SchemeCustomersPage() {
               <Text style={[styles.chipText, { marginLeft: 4 }, streak === k && { color: '#FFF' }]}>{label} · {counts[`streak_${k}`] || 0}</Text>
             </TouchableOpacity>
           ))}
+          {data?.scope !== 'mine' && (data?.can_assign_seller || (data?.direct_count || 0) > 0) && (
+            <TouchableOpacity onPress={() => setSellerF(sellerF === 'direct' ? '' : 'direct')} style={[styles.chip, { borderWidth: 1, borderStyle: 'dashed', borderColor: sellerF === 'direct' ? '#92400E' : '#FCD34D', backgroundColor: sellerF === 'direct' ? '#92400E' : '#FFFBEB' }]} testID="sc-direct-chip">
+              <Ionicons name="help-circle" size={11} color={sellerF === 'direct' ? '#FFF' : '#92400E'} />
+              <Text style={[styles.chipText, { marginLeft: 4, color: sellerF === 'direct' ? '#FFF' : '#92400E' }]}>Direct · no salesperson · {data?.direct_count || 0}</Text>
+            </TouchableOpacity>
+          )}
         </View>
         {data?.scope !== 'mine' && (data?.branches || []).length > 1 && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
@@ -163,7 +173,11 @@ export default function SchemeCustomersPage() {
                   ) : null}
                 </View>
                 <Text style={styles.meta}>{r.scheme_type} · AED {fmt(r.inst_amount)}/mo · paid {r.paid_n}/{r.total_n || '—'} (AED {fmt(r.paid_amount)}) · next {isoToDisplayDate(r.next_payment_date) || '—'}{r.amount_due && (r.state === 'overdue' || r.state === 'lapsed') ? ` · AED ${fmt(r.amount_due)} to collect` : ''}</Text>
-                <Text style={styles.meta2}>{r.seller}{data?.scope !== 'mine' ? ` · ${r.branch}` : ''} · joined {isoToDisplayDate(r.joined)} · {r.invoice_number}</Text>
+                <Text style={styles.meta2}>
+                  {r.direct ? <Text style={{ color: '#92400E', fontWeight: '700' }} testID={`sc-direct-${r.invoice_number}`}>Direct · no salesperson</Text> : r.seller}
+                  {r.seller_assigned ? <Text style={{ color: '#0F766E' }}> · assigned</Text> : null}
+                  {data?.scope !== 'mine' ? ` · ${r.branch}` : ''} · joined {isoToDisplayDate(r.joined)} · {r.invoice_number}
+                </Text>
                 {exp && (
                   <View style={styles.detailBox}>
                     <Text style={styles.detail}>Last payment {isoToDisplayDate(r.last_payment_date) || '—'} · balance AED {fmt(r.balance)} · maturity {isoToDisplayDate(r.maturity) || '—'} · redemption {r.redemption_on || '—'}</Text>
@@ -172,11 +186,18 @@ export default function SchemeCustomersPage() {
                       {r.incentive?.clawback_pct ? ` · ${r.incentive.clawback_pct}% deducted` : ''}
                       {r.incentive?.stage === 'locked' ? ' · locked (6+ paid)' : r.incentive?.due_pct > (r.incentive?.clawback_pct || 0) ? ` · ${r.incentive.due_pct}% deduction due next Monday` : ''}
                     </Text>
-                    {!!r.mobile && (
-                      <TouchableOpacity onPress={() => wa(r.mobile)} style={styles.waBtn} testID={`sc-wa-${r.invoice_number}`}>
-                        <Ionicons name="logo-whatsapp" size={14} color="#FFF" /><Text style={styles.waText}>WhatsApp {r.mobile}</Text>
-                      </TouchableOpacity>
-                    )}
+                    <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                      {!!r.mobile && (
+                        <TouchableOpacity onPress={() => wa(r.mobile)} style={styles.waBtn} testID={`sc-wa-${r.invoice_number}`}>
+                          <Ionicons name="logo-whatsapp" size={14} color="#FFF" /><Text style={styles.waText}>WhatsApp {r.mobile}</Text>
+                        </TouchableOpacity>
+                      )}
+                      {!!data?.can_assign_seller && (
+                        <TouchableOpacity onPress={() => setAssign(r)} style={[styles.waBtn, { backgroundColor: r.direct ? '#7E22CE' : '#F3F4F6' }]} testID={`sc-assign-${r.invoice_number}`}>
+                          <Ionicons name="person-add" size={14} color={r.direct ? '#FFF' : '#7E22CE'} /><Text style={[styles.waText, !r.direct && { color: '#7E22CE' }]}>{r.direct ? 'Assign salesperson' : 'Change salesperson'}</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
                   </View>
                 )}
               </View>
@@ -185,6 +206,7 @@ export default function SchemeCustomersPage() {
         })}
         {data && data.total > rows.length && <Text style={styles.empty}>Showing {rows.length} of {data.total} — narrow the search to see the rest.</Text>}
       </ScrollView>
+      <AssignSellerSheet row={assign} onClose={() => setAssign(null)} onSaved={() => { setAssign(null); setLbKey(k => k + 1); load(); }} />
     </SafeAreaView>
   );
 }

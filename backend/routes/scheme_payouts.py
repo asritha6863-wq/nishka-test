@@ -46,7 +46,8 @@ PAYING = {"ACTIVE", "RUNNING", "LIVE", "OVERDUE"}
 # projection for payout / CRM reads — the full POS row is ~1.2 KB and 4,000+ rows otherwise take ~1 min on a slow DB link
 LEAN = {"_id": 0, "invoice_number": 1, "customer_name": 1, "mobile": 1, "scheme_type": 1, "redemption_on": 1, "first_installment_amount": 1, "installments_paid": 1,
         "installments_total": 1, "paid_amount": 1, "balance_amount": 1, "invoice_date": 1, "maturity_date": 1, "next_payment_date": 1, "last_installment_date": 1,
-        "pos_status": 1, "scheme_status": 1, "store_branch": 1, "employee_name": 1, "employee_id": 1, "sales_person_raw": 1, "incentive": 1, "paid_history": 1, "crm": 1, "followup": 1}
+        "pos_status": 1, "scheme_status": 1, "store_branch": 1, "employee_name": 1, "employee_id": 1, "sales_person_raw": 1, "incentive": 1, "paid_history": 1, "crm": 1, "followup": 1, "seller_assigned": 1}
+DIRECT_LABEL = "Direct — no salesperson"  # pt.458 — mirrored in routes/scheme_crm.py
 
 POLICY_DEFAULT = {
     "rate_pct": 5.0,
@@ -690,7 +691,11 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
             raise HTTPException(status_code=403, detail="That store is outside your scope")
         query["store_branch"] = b
     if seller and (store_head or _is_management(me)):
-        query["employee_id"] = seller
+        if seller.lower() == "direct":  # pt.458 — Direct = no salesperson at all on the POS invoice
+            query["employee_id"] = {"$in": [None, ""]}
+            query["employee_name"] = {"$in": [None, ""]}
+        else:  # employee id, or an unlinked POS name exactly (case-insensitive)
+            query["$and"] = [{"$or": [{"employee_id": seller}, {"employee_name": {"$regex": f"^{re.escape(seller.strip())}$", "$options": "i"}}]}]
     if q:
         rx = {"$regex": re.escape(q.strip()), "$options": "i"}
         query["$or"] = [{"customer_name": rx}, {"mobile": rx}, {"invoice_number": rx}, {"employee_name": rx}]
@@ -787,7 +792,8 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
                      "paid_amount": float(d.get("paid_amount") or 0), "balance": float(d.get("balance_amount") or 0), "joined": d.get("invoice_date"), "maturity": d.get("maturity_date"),
                      "next_payment_date": d.get("next_payment_date"), "last_payment_date": d.get("last_installment_date"), "status": d.get("pos_status"), "state": s,
                      "days_overdue": ev["days_overdue"], "months_missed": (ev["days_overdue"] // 30 + 1) if ev["days_overdue"] else 0, "amount_due": round(float(crm.get("amount_due") or 0), 2), "branch": d.get("store_branch"),
-                     "seller": d.get("employee_name"), "seller_id": d.get("employee_id"), "streak": int(crm.get("streak") or 0),
+                     "seller": d.get("employee_name") or DIRECT_LABEL, "seller_id": d.get("employee_id"), "direct": not d.get("employee_id") and not d.get("employee_name"),
+                     "seller_assigned": bool(d.get("seller_assigned")), "streak": int(crm.get("streak") or 0),
                      "incentive": {"amount": paid["amount"] or ev["amount"], "paid": paid["paid"], "externally": bool(paid["inc"].get("paid_externally")), "clawback_pct": paid["clawback_pct"],
                                    "stage": ev["stage"], "due_pct": ev["clawback_pct"]}})
     last = await db[BATCHES].find_one({}, {"_id": 0, "uploaded_at": 1, "report_as_of": 1}, sort=[("uploaded_at", -1)])
@@ -803,9 +809,13 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     from routes.scheme_crm import followup_scope as _fscope
     _fs = await _fscope(me)
     can_log = bool(_fs.get("ok")) and (_fs.get("mode") in ("management", "store_head") or await verify_permission(my_id, "scheme_followup", "edit"))
+    can_assign = bool(_fs.get("ok")) and _fs.get("mode") in ("management", "store_head")  # pt.458
+    base_q = {k: v for k, v in query.items() if k not in ("employee_id", "employee_name", "$or", "$and")} if (store_head or _is_management(me)) else dict(query)
+    direct_count = await db[COL].count_documents({**base_q, "employee_id": {"$in": [None, ""]}, "employee_name": {"$in": [None, ""]}})
     return {"rows": rows, "total": total, "counts": counts, "all": total_all, "today": _iso(today), "report": last, "scope": scope, "totals": totals, "sort": sort if sort in SORTS else "due",
             "store_head": store_head, "filter_required": filter_required, "store_branches": sorted(allowed) if (store_head and allowed) else None,
             "state_labels": STATE_LABEL, "upload": (await scheme_upload_recency(5)) if with_upload else None, "can_log_followup": can_log, "fu": fu, "fu_counts": fu_counts,
+            "can_assign_seller": can_assign, "direct_count": direct_count, "seller_filter": seller or "",
             "latest_report": {"as_of": latest_batch.get("report_as_of"), "uploaded_at": since.isoformat() if isinstance(since, datetime) else None, "paid_progress": latest_batch.get("paid_progress"),
                               "paid_progress_amount": latest_batch.get("paid_progress_amount"), "recovered_from_overdue": latest_batch.get("recovered_from_overdue")},
             "can_upload": await can_upload_customer_data(me),

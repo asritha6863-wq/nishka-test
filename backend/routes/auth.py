@@ -7,6 +7,7 @@ from bson import ObjectId
 import uuid
 import logging
 import os
+import re
 
 from database import db
 from helpers.serialize import serialize_doc
@@ -20,6 +21,7 @@ from helpers.session_auth import (
 from helpers.security_alerts import lock_remaining, lock_message
 
 router = APIRouter(prefix="/api", tags=["Auth"])
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # App version / auto-update (pt.153). The client captures `app_version` on load
@@ -849,6 +851,7 @@ async def admin_reset_to_default(req: AdminResetToDefault, request: Request):
                     details=f"Lockout cleared via reset-to-default by {req.requested_by}", ip_address=real_ip)
     await log_audit(employee_id=req.requested_by, action="password_reset",
                     details=f"Reset {req.employee_id} to default password ({'DOB' if has_dob else 'fallback 1'}); new password required at next sign-in", ip_address=real_ip)
+    wa = await _whatsapp_reset_notice(user, req.requested_by, has_dob)
 
     return {
         "success": True,
@@ -858,8 +861,36 @@ async def admin_reset_to_default(req: AdminResetToDefault, request: Request):
         "date_of_birth": user.get("date_of_birth"),
         "default_password": default_pw,
         "must_change_password": True,
+        "whatsapp": wa,
         "message": f"Password for {req.employee_id} reset to default ({'Date of Birth DDMMYYYY' if has_dob else 'no DOB → 1'}) and account unlocked — they must set a new password at their next sign-in",
     }
+
+
+async def _whatsapp_reset_notice(user: dict, admin_id: str, has_dob: bool) -> dict:
+    """pt.458 — tell the employee on WhatsApp that their password was reset: sign in with the date of birth
+    (DDMMYYYY — never the actual digits in the message) and set a new password. Returns {sent, to, reason}."""
+    try:
+        from routes.otp_auth import _choose_otp_mobile
+        from routes.whatsapp_service import send_whatsapp_text
+        mob, channel = _choose_otp_mobile(user)
+        if not mob:
+            return {"sent": False, "to": None, "reason": "no mobile number on file"}
+        admin = await db.users.find_one({"employee_id": admin_id}, {"_id": 0, "name": 1}) or {}
+        first = (user.get("name") or "").split()[0].title() if user.get("name") else "there"
+        how = ("your DATE OF BIRTH as DDMMYYYY (day, month, year with no spaces — e.g. 5 March 1990 = 05031990)" if has_dob
+               else "the temporary password 1 (we have no date of birth on file for you — please ask HR to add it)")
+        text = (f"Hi {first}, your Nishka One password was reset by {admin.get('name') or 'the administrator'}.\n\n"
+                f"Sign in with your Employee ID {user.get('employee_id')} and {how}. The app will ask you to set a NEW password straight away — "
+                f"the default stops working after that.\n\nIf you did not expect this, contact HR immediately. - Nishka One")
+        res = await send_whatsapp_text(mob, text, context={"employee_id": user.get("employee_id"), "kind": "password_reset_default", "module": "employees"})
+        digits = re.sub(r"\D", "", str(mob))
+        masked = f"+{digits[:3]} •••• {digits[-4:]}" if len(digits) >= 7 else "on file"
+        ok = bool((res or {}).get("success"))
+        reason = None if ok else ("suppressed in preview (Safety Mode) — goes out in production" if (res or {}).get("suppressed") else ((res or {}).get("error") or (res or {}).get("reason") or "send failed"))
+        return {"sent": ok, "to": masked, "channel": channel, "suppressed": bool((res or {}).get("suppressed")), "reason": reason}
+    except Exception as e:  # noqa: BLE001
+        logger.warning("reset-notice whatsapp to %s failed: %s", user.get("employee_id"), e)
+        return {"sent": False, "to": None, "reason": str(e)[:120]}
 
 
 

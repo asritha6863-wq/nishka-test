@@ -2280,6 +2280,9 @@ async function resetPasswordPrompt(eid) {
       lines.push(d.has_dob ? '(Date of Birth '+String(d.date_of_birth||'').slice(0,10)+' as DDMMYYYY)' : '(no Date of Birth on record → "1". Add their DOB via Edit so the default becomes their birthday.)');
       lines.push('');
       lines.push('They will be asked to set a new password the moment they sign in — the default stops working after that.');
+      var w = d.whatsapp || {};
+      lines.push(w.sent ? 'WhatsApp sent to ' + (w.to || 'their mobile') + ' telling them to sign in with their date of birth and set a new password.'
+                        : 'WhatsApp NOT sent (' + (w.reason || 'no mobile on file') + ') — please tell them yourself.');
       alert(lines.join('\n'));
     } else {
       alert('Error: '+(typeof d.detail==='string'?d.detail:(d.detail&&d.detail.message)||'Failed'));
@@ -2473,6 +2476,7 @@ var _empMissingVisaRows = [];
 var _empTypoRows = [];
 var _empProbationRows = [];
 var _empOverdueRows = [];
+var _empMissingDobRows = [];
 function _empDqChip(testid, color, bg, border, countId, count, text, btnId, btnLabel, onclick) {
   return '<div data-testid="' + testid + '" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:' + bg + ';border:1px solid ' + border + ';border-radius:10px;padding:8px 12px;flex:1;min-width:280px">'
     + '<div style="flex:1;font-size:12.5px;color:' + color + '"><b data-testid="' + countId + '">' + count + '</b> ' + text + '</div>'
@@ -2489,7 +2493,10 @@ async function _empLoadMissingVisa() {
     _empTypoRows = (d.typo_emails || {}).rows || [];
     _empProbationRows = (d.probation_missing || {}).rows || [];
     _empOverdueRows = (d.probation_overdue || {}).rows || [];
+    _empMissingDobRows = (d.missing_dob || {}).rows || [];
     var chips = [];
+    if (_empMissingDobRows.length) chips.push(_empDqChip('emp-dob-missing-banner', '#7E22CE', '#FAF5FF', '#D8B4FE', 'emp-dob-missing-count', _empMissingDobRows.length,
+      'active staff have <b>no Date of Birth</b> on record — a password reset gives them "1" instead of their birthday.', 'emp-dob-fill-btn', 'Fill dates of birth', '_empOpenDobFill()'));
     if (_empOverdueRows.length) chips.push(_empDqChip('emp-probation-overdue-banner', '#7C2D12', '#FFF7ED', '#FDBA74', 'emp-probation-overdue-count', _empOverdueRows.length,
       'staff have <b>passed their probation end date</b> but are still on probation — confirm or extend them.', 'emp-probation-overdue-btn', 'Confirm / extend', '_empOpenOverdueProbation()'));
     if (_empMissingVisaRows.length) chips.push(_empDqChip('emp-visa-missing-banner', '#B45309', '#FFFBEB', '#FCD34D', 'emp-visa-missing-count', _empMissingVisaRows.length,
@@ -2631,6 +2638,66 @@ async function _empSaveVisaFill() {
       if (st) st.innerHTML = '<span style="color:#DC2626">' + e.error + '</span>';
     });
     if (msg) msg.innerHTML = '<span style="color:#16A34A;font-weight:700">' + d.updated + ' saved</span>' + (d.errors && d.errors.length ? ' · <span style="color:#DC2626">' + d.errors.length + ' with errors</span>' : '') + ' · <b>' + d.remaining + '</b> still without a visa expiry.';
+    _empLoadMissingVisa();
+    if (d.updated && typeof renderPage === 'function') setTimeout(function () { renderPage('users'); }, 1500);
+  } catch (e) { if (msg) msg.innerHTML = '<span style="color:#DC2626">Save failed: ' + e.message + '</span>'; }
+}
+// pt.458 — Date of Birth gap list (the DOB is the default / reset password)
+function _empOpenDobFill() {
+  var old = document.getElementById('emp-dob-fill-modal'); if (old) old.remove();
+  var rows = _empMissingDobRows || [];
+  var ov = document.createElement('div');
+  ov.id = 'emp-dob-fill-modal'; ov.setAttribute('data-testid', 'emp-dob-fill-modal');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(15,17,30,0.55);display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.onclick = function (e) { if (e.target === ov) ov.remove(); };
+  var body = rows.length ? rows.map(function (u) {
+    var id = 'emp-dob-' + u.employee_id;
+    return '<tr data-testid="emp-dob-row-' + u.employee_id + '" style="border-top:1px solid #F1F5F9">'
+      + '<td style="padding:8px 10px;white-space:nowrap"><b>' + u.employee_id + '</b></td>'
+      + '<td style="padding:8px 10px">' + (u.name || '') + '<div style="font-size:11px;color:#6B7280">' + [u.designation, u.department].filter(Boolean).join(' · ') + '</div></td>'
+      + '<td style="padding:8px 10px">' + (u.branch_id || '—') + '</td>'
+      + '<td style="padding:8px 10px;font-size:12px">' + (u.nationality || '—') + '</td>'
+      + '<td style="padding:8px 10px;white-space:nowrap">' + (u.date_of_joining ? fmtDate(u.date_of_joining) : '—') + '</td>'
+      + '<td style="padding:8px 10px;min-width:170px">' + _dateField(id, '', true) + '</td>'
+      + '<td style="padding:8px 10px;font-size:11px" id="' + id + '_status" data-testid="emp-dob-status-' + u.employee_id + '"></td></tr>';
+  }).join('') : '<tr><td colspan="7" style="padding:18px;text-align:center;color:#16A34A;font-weight:700">✓ Every active employee has a Date of Birth on file.</td></tr>';
+  ov.innerHTML = '<div style="background:#fff;border-radius:12px;width:min(1040px,100%);max-height:92vh;display:flex;flex-direction:column;overflow:hidden">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid #F0D4DB;flex-wrap:wrap">'
+    + '<div><div style="font-weight:800;color:#7E22CE">Fill dates of birth — ' + rows.length + ' active staff without one</div>'
+    + '<div style="font-size:11px;color:#6B7280;margin-top:2px">Take it from the passport / Emirates ID. Type DD/MM/YYYY (or use the picker) for as many as you know, then Save. Nothing changes for them until an admin resets their password — then the birthday (DDMMYYYY) is the default instead of "1".</div></div>'
+    + '<div style="display:flex;gap:8px"><button class="btn btn-primary" onclick="_empSaveDobFill()" data-testid="emp-dob-save-all" style="font-size:12px">Save filled dates</button>'
+    + '<button class="btn" onclick="document.getElementById(\'emp-dob-fill-modal\').remove()" data-testid="emp-dob-close" style="font-size:12px;background:#F3F4F6;color:#333">Close</button></div></div>'
+    + '<div style="overflow:auto;flex:1"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#FDF7F9;color:#7A1E38;font-size:11px;text-transform:uppercase;letter-spacing:0.4px">'
+    + '<th style="padding:8px 10px;text-align:left">ID</th><th style="padding:8px 10px;text-align:left">Employee</th><th style="padding:8px 10px;text-align:left">Branch</th><th style="padding:8px 10px;text-align:left">Nationality</th><th style="padding:8px 10px;text-align:left">Joined</th><th style="padding:8px 10px;text-align:left">Date of birth</th><th style="padding:8px 10px"></th></tr></thead>'
+    + '<tbody data-testid="emp-dob-fill-table">' + body + '</tbody></table></div>'
+    + '<div id="emp-dob-fill-msg" data-testid="emp-dob-fill-msg" style="padding:10px 18px;border-top:1px solid #F0D4DB;font-size:12px;color:#475569;min-height:18px"></div></div>';
+  document.body.appendChild(ov);
+}
+async function _empSaveDobFill() {
+  var items = [];
+  (_empMissingDobRows || []).forEach(function (u) {
+    var el = document.getElementById('emp-dob-' + u.employee_id);
+    var v = el && el.value ? el.value.trim() : '';
+    if (v) items.push({ employee_id: u.employee_id, date_of_birth: v });
+  });
+  var msg = document.getElementById('emp-dob-fill-msg');
+  if (!items.length) { if (msg) msg.innerHTML = '<span style="color:#B45309">Enter at least one date of birth first.</span>'; return; }
+  if (!confirm('Save the date of birth for ' + items.length + ' employee(s)?')) return;
+  if (msg) msg.textContent = 'Saving…';
+  try {
+    var r = await fetch(API + '/employees/bulk-dob', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: items }) });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    (d.rows || []).forEach(function (row) {
+      var st = document.getElementById('emp-dob-' + row.employee_id + '_status');
+      if (st) st.innerHTML = '<span style="color:#16A34A;font-weight:700">✓ saved · ' + fmtDate(row.date_of_birth) + '</span>';
+      var inp = document.getElementById('emp-dob-' + row.employee_id); if (inp) inp.disabled = true;
+    });
+    (d.errors || []).forEach(function (e) {
+      var st = document.getElementById('emp-dob-' + e.employee_id + '_status');
+      if (st) st.innerHTML = '<span style="color:#DC2626">' + e.error + '</span>';
+    });
+    if (msg) msg.innerHTML = '<span style="color:#16A34A;font-weight:700">' + d.updated + ' saved</span>' + (d.errors && d.errors.length ? ' · <span style="color:#DC2626">' + d.errors.length + ' with errors</span>' : '') + ' · <b>' + d.remaining + '</b> still without a date of birth.';
     _empLoadMissingVisa();
     if (d.updated && typeof renderPage === 'function') setTimeout(function () { renderPage('users'); }, 1500);
   } catch (e) { if (msg) msg.innerHTML = '<span style="color:#DC2626">Save failed: ' + e.message + '</span>'; }

@@ -662,7 +662,7 @@ async function renderPasswordManagement(c) {
           body: JSON.stringify({employee_id: eid, requested_by: currentUser.employee_id})
         });
         const d = await res.json().catch(()=>({}));
-        if (res.ok) { alert('Password for '+eid+' reset to default ('+(d.has_dob?('DOB → '+d.default_password):'no DOB → 1')+') and account unlocked.\nThey will be asked to set a new password the moment they sign in.'); renderPasswordManagement(c); }
+        if (res.ok) { alert('Password for '+eid+' reset to default ('+(d.has_dob?('DOB → '+d.default_password):'no DOB → 1')+') and account unlocked.\nThey will be asked to set a new password the moment they sign in.\n'+((d.whatsapp||{}).sent?'WhatsApp sent to '+(d.whatsapp.to||'their mobile')+'.':'WhatsApp NOT sent ('+((d.whatsapp||{}).reason||'no mobile on file')+') — please tell them yourself.')); renderPasswordManagement(c); }
         else { alert('Error: '+window._pwdErr(d)); }
       } catch(e) { alert('Error: '+e.message); }
     };

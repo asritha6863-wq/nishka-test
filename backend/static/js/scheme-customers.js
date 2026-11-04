@@ -106,6 +106,7 @@ async function renderSchemeCustomers(c) {
 }
 
 async function _scuFetch() {
+  var seq = (_scu._seq = (_scu._seq || 0) + 1);  // pt.458 — two quick filter changes: only the latest response may paint
   var p = new URLSearchParams({ limit: _scu.limit, offset: _scu.offset, sort: _scu.sort, with_upload: 'true' });
   if (_scu.state && _scu.state !== 'all') p.set('state', _scu.state);
   if (_scu.branch) p.set('branch', _scu.branch);
@@ -114,6 +115,7 @@ async function _scuFetch() {
   if (_scu.fu) p.set('fu', _scu.fu);
   try {
     var res = await fetch(API + '/scheme-customers?' + p.toString());
+    if (seq !== _scu._seq) return null;
     if (!res.ok) {
       var e = await res.json().catch(function () { return {}; });
       if (res.status === 403 && (_scu.branch || _scu.seller) && !_scu._scopeRetried) {  // pt.397 — a stale store/seller filter outside the user's scope: clear it and retry once
@@ -197,9 +199,9 @@ async function _scuLoadBoard() {
   rows.forEach(function (r) {
     var on = _scu.seller && (_scu.seller === r.seller_id || _scu.seller.toUpperCase() === String(r.seller || '').toUpperCase());
     var medal = r.rank === 1 ? '🥇' : r.rank === 2 ? '🥈' : r.rank === 3 ? '🥉' : r.rank;
-    h += '<tr data-testid="scu-board-row-' + _scuEsc(r.seller_id || r.seller) + '" onclick="_scuPickSeller(\'' + _scuEsc(r.seller_id || r.seller) + '\')" style="cursor:pointer;border-bottom:1px solid #F1F5F9;background:' + (on ? '#FDF2F8' : 'transparent') + '">' +
-      '<td style="padding:6px 8px;font-weight:700;color:#475569">' + medal + '</td>' +
-      '<td style="padding:6px 8px;font-weight:700;color:#1A1A2E">' + _scuEsc(r.seller) + (r.seller_id ? ' <span style="color:#94A3B8;font-weight:400;font-size:11px">(' + _scuEsc(r.seller_id) + ')</span>' : '') + '</td>' +
+    h += '<tr data-testid="scu-board-row-' + _scuEsc(r.seller_id || (r.unknown ? 'direct' : r.seller)) + '" onclick="_scuPickSeller(\'' + _scuEsc(r.seller_id || (r.unknown ? 'direct' : r.seller)) + '\')" style="cursor:pointer;border-bottom:1px solid #F1F5F9;background:' + (on ? '#FDF2F8' : 'transparent') + '">' +
+      '<td style="padding:6px 8px;font-weight:700;color:#475569">' + (r.unknown ? '?' : medal) + '</td>' +
+      '<td style="padding:6px 8px;font-weight:700;color:' + (r.unknown ? '#92400E' : '#1A1A2E') + '">' + _scuEsc(r.seller) + (r.seller_id ? ' <span style="color:#94A3B8;font-weight:400;font-size:11px">(' + _scuEsc(r.seller_id) + ')</span>' : '') + (r.unknown ? ' <span style="color:#94A3B8;font-weight:400;font-size:11px">click to list &amp; assign</span>' : '') + '</td>' +
       '<td style="padding:6px 8px;white-space:nowrap">' + _scuEsc(r.branch || '—') + '</td>' +
       '<td style="padding:6px 8px;text-align:right;font-weight:700">' + r.running + '</td>' +
       '<td style="padding:6px 8px;text-align:right;color:#166534">' + r.on_time + '</td>' +
@@ -575,7 +577,9 @@ function _scuRenderSummary(d) {
     };
     fuEl.innerHTML = '<span style="font-size:11px;color:#64748b;font-weight:700;margin-right:2px">Due dates:</span>' + _SCU_DUE_CHIPS.map(chip).join('') +
       '<span style="font-size:11px;color:#64748b;font-weight:700;margin:0 2px 0 10px">Payments &amp; follow-up:</span>' + defs.map(chip).join('') +
-      (_scu.fu ? '<button onclick="_scuSet(\'fu\', \'\')" data-testid="scu-fu-clear" style="background:transparent;border:0;color:#B42318;cursor:pointer;font-size:11px;font-weight:700">× clear</button>' : '');
+      (_scu.fu ? '<button onclick="_scuSet(\'fu\', \'\')" data-testid="scu-fu-clear" style="background:transparent;border:0;color:#B42318;cursor:pointer;font-size:11px;font-weight:700">× clear</button>' : '') +
+      (d.can_assign_seller || (d.direct_count || 0) > 0 ? '<span style="font-size:11px;color:#64748b;font-weight:700;margin:0 2px 0 10px">Seller:</span>' +
+        '<button onclick="_scuPickSeller(_scu.seller === \'direct\' ? \'\' : \'direct\')" data-testid="scu-direct-chip" title="Schemes whose POS invoice has no salesperson — credited to the store, not a seller' + (d.can_assign_seller ? '. Open to assign them' : '') + '" style="border:1.5px dashed ' + (_scu.seller === 'direct' ? '#92400E' : '#FCD34D') + ';background:' + (_scu.seller === 'direct' ? '#92400E' : '#FFFBEB') + ';color:' + (_scu.seller === 'direct' ? '#fff' : '#92400E') + ';padding:3px 10px;border-radius:999px;cursor:pointer;font-size:11.5px;font-weight:700">Direct · no salesperson <span style="opacity:.8;font-weight:600">' + _scuNum(d.direct_count || 0) + '</span></button>' : '');
   }
   var chips = document.getElementById('scu-chips');
   if (chips) {
@@ -612,7 +616,10 @@ function _scuRenderTable(d) {
       '<td style="padding:7px 8px"><div style="font-weight:700;color:#1A1A2E">' + _scuEsc(r.customer || '') + '</div><div style="font-size:11px;color:#64748b">' + _scuEsc(r.mobile || '—') + ' · ' + _scuEsc(r.invoice_number) + '</div></td>' +
       '<td style="padding:7px 8px;white-space:nowrap">' + _scuEsc(r.scheme_type || '') + '<div style="font-size:11px;color:#64748b">AED ' + _scuNum(r.inst_amount) + ' / month</div></td>' +
       '<td style="padding:7px 8px;white-space:nowrap">' + _scuEsc(r.branch || '—') + '</td>' +
-      '<td style="padding:7px 8px">' + _scuEsc(r.seller || '—') + (r.seller_id ? ' <span style="color:#94A3B8;font-size:11px">(' + _scuEsc(r.seller_id) + ')</span>' : '') + '</td>' +
+      '<td style="padding:7px 8px">' + (r.direct
+        ? '<span data-testid="scu-direct-' + _scuEsc(r.invoice_number) + '" style="display:inline-block;background:#FEF3C7;color:#92400E;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700">Direct</span><div style="font-size:10.5px;color:#94A3B8">no salesperson on invoice</div>'
+        : _scuEsc(r.seller || '—') + (r.seller_id ? ' <span style="color:#94A3B8;font-size:11px">(' + _scuEsc(r.seller_id) + ')</span>' : '') + (r.seller_assigned ? '<div style="font-size:10.5px;color:#0F766E">assigned by manager</div>' : '')) +
+        (d.can_assign_seller ? '<div><button onclick="_scuAssignOpen(\'' + _scuEsc(r.invoice_number) + '\')" data-testid="scu-assign-' + _scuEsc(r.invoice_number) + '" style="margin-top:3px;background:#fff;color:#7E22CE;border:1px solid #D8B4FE;padding:2px 9px;border-radius:999px;cursor:pointer;font-size:10.5px;font-weight:700">' + (r.direct ? 'Assign salesperson' : 'Change') + '</button></div>' : '') + '</td>' +
       '<td style="padding:7px 8px;white-space:nowrap">' + _scuDate(r.joined) + '</td>' +
       '<td style="padding:7px 8px;text-align:right;white-space:nowrap"><b>' + r.paid_n + '</b>' + (r.total_n ? ' / ' + r.total_n : '') + '<div style="background:#F1F5F9;border-radius:3px;height:4px;margin-top:3px;overflow:hidden"><div style="width:' + paidPct + '%;height:100%;background:#166534"></div></div>' +
         (r.paid_recent ? '<div data-testid="scu-paid-recent-' + _scuEsc(r.invoice_number) + '" title="Instalments ' + r.paid_recent.from + ' → ' + r.paid_recent.to + ' in the report of ' + _scuDate(r.paid_recent.report_as_of) + '" style="display:inline-block;margin-top:3px;background:#CCFBF1;color:#0F766E;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:800">+' + Math.max(1, (r.paid_recent.to || 0) - (r.paid_recent.from || 0)) + ' paid' + (r.paid_recent.amount ? ' · AED ' + _scuNum(r.paid_recent.amount) : '') + (r.paid_recent.was_overdue ? ' · was overdue' : '') + '</div>' : '') + '</td>' +
@@ -671,6 +678,50 @@ async function _scuExport() {
   var blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
   var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'scheme-customers-' + (_scu.state || 'all') + (_scu.fu ? '-' + _scu.fu : '') + '-' + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
   setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+}
+
+// pt.458 — credit a Direct (no salesperson) scheme to one of the store's staff; kept on every future upload
+async function _scuAssignOpen(inv) {
+  var r = (_scu.rows || []).find(function (x) { return x.invoice_number === inv; });
+  if (!r) return;
+  var old = document.getElementById('scu-assign-modal'); if (old) old.remove();
+  var ov = document.createElement('div');
+  ov.id = 'scu-assign-modal'; ov.setAttribute('data-testid', 'scu-assign-modal');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(15,17,30,0.55);display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.onclick = function (e) { if (e.target === ov) ov.remove(); };
+  ov.innerHTML = '<div style="background:#fff;border-radius:12px;width:min(520px,100%);padding:18px 20px">' +
+    '<div style="font-weight:800;color:#7E22CE;font-size:15px">Assign salesperson</div>' +
+    '<div style="font-size:12.5px;color:#475569;margin-top:4px"><b>' + _scuEsc(r.customer || '') + '</b> · ' + _scuEsc(r.scheme_type || '') + ' · ' + _scuEsc(r.branch || '') + ' · ' + _scuEsc(inv) + '<br>Now: <b>' + _scuEsc(r.direct ? 'Direct — no salesperson on the POS invoice' : r.seller) + '</b></div>' +
+    '<div style="margin-top:12px"><label style="font-size:11px;color:#64748b;font-weight:700">Credit this scheme to</label><select id="scu-assign-pick" data-testid="scu-assign-pick" style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px"><option value="">Loading staff of ' + _scuEsc(r.branch || '') + '…</option></select></div>' +
+    '<div style="font-size:11px;color:#94A3B8;margin-top:8px">The assignment stays when the POS report is uploaded again, and the scheme counts for that seller in the leaderboard, targets and incentive sheet.</div>' +
+    '<div id="scu-assign-msg" data-testid="scu-assign-msg" style="font-size:12px;color:#B42318;margin-top:8px;min-height:16px"></div>' +
+    '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">' +
+      (r.seller_assigned ? '<button onclick="_scuAssignSave(\'' + _scuEsc(inv) + '\', \'\', true)" data-testid="scu-assign-clear" style="margin-right:auto;background:#fff;color:#B42318;border:1px solid #FECACA;padding:7px 14px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700">Back to POS value</button>' : '') +
+      '<button onclick="document.getElementById(\'scu-assign-modal\').remove()" data-testid="scu-assign-cancel" style="background:#F3F4F6;color:#333;border:0;padding:7px 14px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700">Cancel</button>' +
+      '<button onclick="_scuAssignSave(\'' + _scuEsc(inv) + '\', document.getElementById(\'scu-assign-pick\').value)" data-testid="scu-assign-save" style="background:#7E22CE;color:#fff;border:0;padding:7px 16px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700">Assign</button></div></div>';
+  document.body.appendChild(ov);
+  try {
+    var res = await fetch(API + '/scheme-customers/assignable-sellers?branch=' + encodeURIComponent(r.branch || ''));
+    var d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP ' + res.status);
+    var sel = document.getElementById('scu-assign-pick'); if (!sel) return;
+    sel.innerHTML = '<option value="">— pick a salesperson —</option>' + (d.rows || []).map(function (u) { return '<option value="' + _scuEsc(u.employee_id) + '"' + (u.employee_id === r.seller_id ? ' selected' : '') + '>' + _scuEsc(u.name) + ' (' + _scuEsc(u.employee_id) + ')' + (u.designation ? ' · ' + _scuEsc(u.designation) : '') + '</option>'; }).join('');
+    if (!(d.rows || []).length) document.getElementById('scu-assign-msg').textContent = 'No active staff found for ' + (r.branch || 'this store') + '.';
+  } catch (e) { var m = document.getElementById('scu-assign-msg'); if (m) m.textContent = e.message; }
+}
+async function _scuAssignSave(inv, eid, clear) {
+  var m = document.getElementById('scu-assign-msg');
+  if (!clear && !eid) { if (m) { m.style.color = '#B42318'; m.textContent = 'Pick a salesperson first.'; } return; }
+  if (clear && !confirm('Set this scheme back to the POS value (Direct if the invoice has no salesperson)?')) return;
+  if (m) { m.style.color = '#475569'; m.textContent = 'Saving…'; }
+  try {
+    var res = await fetch(API + '/scheme-customers/' + encodeURIComponent(inv) + '/assign-seller', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: clear ? '' : eid }) });
+    var d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP ' + res.status);
+    var md = document.getElementById('scu-assign-modal'); if (md) md.remove();
+    _scu.board = null;  // leaderboard counts changed
+    await _scuReload();
+  } catch (e) { if (m) { m.style.color = '#B42318'; m.textContent = e.message; } }
 }
 
 window.renderSchemeCustomers = renderSchemeCustomers;

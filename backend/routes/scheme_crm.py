@@ -33,6 +33,8 @@ CRM_KEY = "scheme_crm_as_of"
 RANK = {"overdue": 0, "due_soon": 1, "pending": 2, "lapsed": 3, "active": 4, "transferred": 5, "withdrawn": 6, "completed": 7}  # most recoverable first
 CALL_STATES = ["overdue", "due_soon", "pending", "lapsed"]
 REMINDED_DAYS = 7
+DIRECT_LABEL = "Direct — no salesperson"  # pt.458 — a POS invoice saved with an empty 'Sale Person'
+OVERRIDES = "scheme_seller_overrides"  # pt.458 — manager-assigned seller per invoice (survives re-uploads)
 _indexed = False
 
 
@@ -290,7 +292,7 @@ async def scheme_seller_leaderboard(request: Request, branch: Optional[str] = Qu
         sid = g["_id"]["id"] or ""
         raw_name = (g["_id"]["name"] or "").strip()
         unknown = not sid and not raw_name
-        rows.append({"seller_id": sid, "seller": raw_name if raw_name else "No salesperson on POS invoice",
+        rows.append({"seller_id": sid, "seller": raw_name if raw_name else DIRECT_LABEL,
                      "unknown": unknown, "unlinked": bool(raw_name) and not sid,
                      "branch": " / ".join(sorted(b for b in g["branches"] if b)), "total": g["total"],
                      "running": g["running"], "on_time": g["on_time"], "overdue": g["overdue"], "pending": g["pending"], "completed": g["completed"], "closed": g["closed"],
@@ -320,12 +322,96 @@ async def scheme_seller_leaderboard(request: Request, branch: Optional[str] = Qu
             "leader": next(({"seller": r["seller"], "seller_id": r["seller_id"], "joined": r["total"], "scheme_value": r["scheme_value"]}
                             for r in rows if not (r["unknown"] or r["unlinked"])), None) if month else None,
             "unknown_seller": {"total": sum(r["total"] for r in unknown_rows), "branches": unknown_rows[0]["branch"] if unknown_rows else "",
-                               "hint": "These POS invoices were saved with the 'Sale Person' field empty — the POS report cannot say who sold them. "
-                                       "Ask the store to enter the salesperson on the invoice; the next upload picks it up."} if unknown_rows else None,
+                               "hint": "The POS invoice was saved with the 'Sale Person' field empty, so these schemes count for the store, not a seller. "
+                                       "A store manager can assign the salesperson from the customer list (Direct filter → Assign) — the assignment is kept on every future upload."} if unknown_rows else None,
             "stores": sorted(scope["allowed"]) if scope["allowed"] is not None else None,
             "totals": {"running": sum(r["running"] for r in rows), "on_time": tot_on, "overdue": tot_over, "joined": sum(r["total"] for r in rows),
                        "scheme_value": round(sum(r["scheme_value"] for r in rows), 2),
                        "on_time_pct": round(tot_on / (tot_on + tot_over) * 100, 1) if (tot_on + tot_over) else None, "amount_due": round(sum(r["amount_due"] for r in rows), 2)}}
+
+
+# ── pt.458 — Direct (no salesperson) schemes: a store manager assigns the seller ──
+async def _assign_scope(me: dict) -> set | None:
+    """Store managers / directors (their stores), store heads (pinned stores) and HO (None = every store) may assign."""
+    scope = await followup_scope(me)
+    if not scope.get("ok") or scope.get("mode") not in ("management", "store_head"):
+        raise HTTPException(status_code=403, detail="Only a store manager, director or head office can assign the salesperson")
+    return scope["allowed"]
+
+
+def _in_scope(allowed: set | None, branch: str) -> bool:
+    return allowed is None or normalize_branch(branch or "") in allowed
+
+
+@router.get("/scheme-customers/assignable-sellers")
+async def assignable_sellers(request: Request, branch: str = Query(...)):
+    """Active staff of one store (the people a Direct scheme can be credited to)."""
+    allowed = await _assign_scope(current_actor(request))
+    b = normalize_branch(branch)
+    if not _in_scope(allowed, b):
+        raise HTTPException(status_code=403, detail="That store is outside your scope")
+    rows = []
+    async for u in db.users.find({"is_active": {"$ne": False}, "is_test_account": {"$ne": True}},
+                                 {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "branch": 1, "salesperson_codes": 1}):
+        if normalize_branch(str(u.get("branch_id") or u.get("branch") or "")) != b:
+            continue
+        rows.append({"employee_id": u["employee_id"], "name": u.get("name", ""), "designation": u.get("designation", ""), "pos_codes": u.get("salesperson_codes") or []})
+    rows.sort(key=lambda r: r["name"])
+    return {"branch": b, "rows": rows}
+
+
+@router.post("/scheme-customers/{invoice}/assign-seller")
+async def assign_seller(request: Request, invoice: str, body: dict = Body(...)):
+    """Credit a scheme to a salesperson (empty employee_id = back to Direct). Stored on the row AND in `scheme_seller_overrides`,
+    which the POS import applies on every upload — so the assignment is never lost when the report is re-uploaded."""
+    me = current_actor(request)
+    allowed = await _assign_scope(me)
+    doc = await db[COL].find_one({"invoice_number": invoice, "source": "pos_report"},
+                                 {"_id": 0, "invoice_number": 1, "store_branch": 1, "employee_id": 1, "employee_name": 1, "sales_person_raw": 1, "customer_name": 1})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Scheme customer not found")
+    if not _in_scope(allowed, doc.get("store_branch") or ""):
+        raise HTTPException(status_code=403, detail="That customer's store is outside your scope")
+    eid = str((body or {}).get("employee_id") or "").strip()
+    now = datetime.now(timezone.utc)
+    my_id = str(me.get("employee_id") or "")
+    if eid:
+        if eid == (doc.get("employee_id") or ""):
+            return {"invoice_number": invoice, "seller_id": eid, "seller": doc.get("employee_name"), "direct": False, "assigned": bool(await db[OVERRIDES].find_one({"invoice_number": invoice})), "unchanged": True}
+        u = await db.users.find_one({"employee_id": eid, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "branch": 1})
+        if not u:
+            raise HTTPException(status_code=404, detail="That employee was not found or is not active")
+        from helpers.salesperson_match import normalize_person_name
+        name = normalize_person_name(u.get("name") or "")
+        assigned = {"by": my_id, "by_name": me.get("name"), "at": now, "previous_raw": doc.get("sales_person_raw") or "", "previous_id": doc.get("employee_id") or ""}
+        await db[OVERRIDES].update_one({"invoice_number": invoice}, {"$set": {"invoice_number": invoice, "employee_id": eid, "employee_name": name, "store_branch": doc.get("store_branch"),
+                                                                             "by": my_id, "by_name": me.get("name"), "at": now}}, upsert=True)
+        await db[COL].update_one({"invoice_number": invoice}, {"$set": {"employee_id": eid, "employee_name": name, "seller_assigned": assigned}})
+        detail = f"Scheme {invoice} ({doc.get('customer_name') or ''}, {doc.get('store_branch') or ''}) credited to {name} ({eid}) — was {doc.get('employee_name') or 'Direct'}"
+    else:
+        from helpers.salesperson_match import normalize_person_name, resolve_salesperson_codes
+        raw = doc.get("sales_person_raw") or ""
+        hit = (await resolve_salesperson_codes(db, [raw]) if raw else {}).get(raw) or {}
+        eid_back, name = str(hit.get("code") or ""), normalize_person_name(hit.get("name") or raw)
+        await db[OVERRIDES].delete_one({"invoice_number": invoice})
+        await db[COL].update_one({"invoice_number": invoice}, {"$set": {"employee_id": eid_back, "employee_name": name}, "$unset": {"seller_assigned": ""}})
+        name, eid = name, eid_back
+        detail = f"Scheme {invoice} ({doc.get('customer_name') or ''}) set back to {name or 'Direct'} (POS value) — was {doc.get('employee_name') or 'Direct'}"
+    from helpers.audit import log_audit
+    await log_audit(employee_id=my_id, action="scheme_seller_assigned", details=detail)
+    try:
+        from routes.sales_dashboard.targets import _PR_CACHE
+        _PR_CACHE.clear()
+    except Exception:  # noqa: BLE001
+        pass
+    return {"invoice_number": invoice, "seller_id": eid, "seller": name or DIRECT_LABEL, "direct": not eid and not name, "assigned": bool(eid)}
+
+
+async def seller_overrides_for(invoices: List[str]) -> Dict[str, dict]:
+    """invoice → {employee_id, employee_name} for the POS import (pt.458)."""
+    if not invoices:
+        return {}
+    return {o["invoice_number"]: o async for o in db[OVERRIDES].find({"invoice_number": {"$in": invoices}}, {"_id": 0, "invoice_number": 1, "employee_id": 1, "employee_name": 1, "by": 1, "by_name": 1, "at": 1})}
 
 
 @router.post("/scheme-followup/{invoice}/log")

@@ -2512,16 +2512,87 @@ async def _probation_missing_rows() -> list:
 
 @router.get("/employees/data-quality")
 async def employee_data_quality(request: Request):
-    """One call for the Employee Management strip: missing visa dates, typo e-mails, probation without end date."""
+    """One call for the Employee Management strip: missing visa dates, typo e-mails, probation without end date,
+    pt.458 — active staff with no Date of Birth (their default password cannot be their birthday)."""
     await _can_fill_visa(request)
     visa = (await missing_visa_expiry(request))["rows"]
     typo = await _typo_email_rows()
     prob = await _probation_missing_rows()
     overdue = await _probation_overdue_rows()
+    dob = await _missing_dob_rows()
     return {"missing_visa": {"count": len(visa), "rows": visa}, "typo_emails": {"count": len(typo), "rows": typo},
             "probation_missing": {"count": len(prob), "rows": prob,
                                   "fillable": len([r for r in prob if r["proposed_end"]])},
-            "probation_overdue": {"count": len(overdue), "rows": overdue}}
+            "probation_overdue": {"count": len(overdue), "rows": overdue},
+            "missing_dob": {"count": len(dob), "rows": dob}}
+
+
+# ── pt.458 — Date of Birth gap list (the DOB is the default / reset password) ──
+_DOB_Q = {"is_active": {"$ne": False}, "is_test_account": {"$ne": True}}
+_DOB_PROJ = {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "department": 1, "designation": 1, "date_of_joining": 1, "date_of_birth": 1, "nationality": 1}
+
+
+async def _missing_dob_rows() -> list:
+    rows = []
+    async for u in db.users.find(_DOB_Q, _DOB_PROJ).sort("employee_id", 1):
+        if _iso_or_none(str(u.get("date_of_birth") or "")):
+            continue
+        rows.append({"employee_id": u["employee_id"], "name": u.get("name", ""), "branch_id": u.get("branch_id", ""), "department": u.get("department", ""),
+                     "designation": u.get("designation", ""), "nationality": u.get("nationality", ""), "date_of_joining": _iso_or_none(str(u.get("date_of_joining") or "")) or ""})
+    return rows
+
+
+@router.get("/employees/missing-dob")
+async def missing_dob(request: Request):
+    await _can_fill_visa(request)
+    rows = await _missing_dob_rows()
+    return {"rows": rows, "count": len(rows)}
+
+
+@router.post("/employees/bulk-dob")
+async def bulk_dob(request: Request, body: dict = Body(...)):
+    """{items:[{employee_id, date_of_birth (DD/MM/YYYY or ISO)}]} → fills the Date of Birth; per-row errors never abort the batch.
+    The DOB only becomes the password when an admin resets it — nothing changes for a signed-in employee."""
+    actor = await _can_fill_visa(request)
+    items = body.get("items") if isinstance(body, dict) else None
+    if not isinstance(items, list) or not items:
+        raise HTTPException(status_code=400, detail="items[] is required")
+    if len(items) > 200:
+        raise HTTPException(status_code=400, detail="At most 200 employees per batch")
+    updated, errors = [], []
+    now_iso = datetime.now(timezone.utc).isoformat()
+    today = datetime.now(timezone.utc).date()
+    for it in items:
+        eid = str((it or {}).get("employee_id") or "").strip()
+        raw = str((it or {}).get("date_of_birth") or "").strip()
+        iso = _iso_or_none(raw)
+        if not eid or not iso:
+            errors.append({"employee_id": eid, "error": "Enter a real date as DD/MM/YYYY"})
+            continue
+        try:
+            d = datetime.strptime(iso, "%Y-%m-%d").date()
+        except ValueError:
+            errors.append({"employee_id": eid, "error": f"'{raw}' is not a valid date"})
+            continue
+        age = (today - d).days // 365
+        if age < 16 or age > 80:
+            errors.append({"employee_id": eid, "error": f"{raw} gives an age of {age} — check the year"})
+            continue
+        existing = await db.users.find_one({"employee_id": eid}, {"_id": 0, "name": 1, "date_of_birth": 1})
+        if not existing:
+            errors.append({"employee_id": eid, "error": "Employee not found"})
+            continue
+        try:
+            await _gate_employee_write(request, eid, {"date_of_birth": iso})
+        except HTTPException as he:
+            errors.append({"employee_id": eid, "error": str(he.detail)})
+            continue
+        await db.users.update_one({"employee_id": eid}, {"$set": {"date_of_birth": iso, "updated_at": now_iso}})
+        invalidate_user_cache(eid)
+        await log_audit(employee_id=actor.get("employee_id", ""), action="dob_filled",
+                        details=f"{eid} ({existing.get('name', '')}): date of birth set to {iso[8:10]}/{iso[5:7]}/{iso[0:4]}")  # date-fmt-ok
+        updated.append({"employee_id": eid, "name": existing.get("name", ""), "date_of_birth": iso})
+    return {"updated": len(updated), "rows": updated, "errors": errors, "remaining": len(await _missing_dob_rows())}
 
 
 @router.post("/employees/fix-typo-emails")

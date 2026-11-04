@@ -232,7 +232,9 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
     as_of = _report_to_date(title) or max([d for d in (dates + [p["last_installment_date"] for p in parsed if p["last_installment_date"]])] or [now.strftime("%Y-%m-%d")])
     await _ensure_index()
     # only rows whose POS data (or seller link) changed are rewritten — a 4,000-row full export otherwise takes > 60 s
-    existing = {d["invoice_number"]: d async for d in db[COL].find({"invoice_number": {"$in": [p["invoice_number"] for p in parsed]}}, {"_id": 0, "invoice_number": 1, "row_hash": 1, "installments_paid": 1, "paid_amount": 1, "crm.state": 1})}
+    existing = {d["invoice_number"]: d async for d in db[COL].find({"invoice_number": {"$in": [p["invoice_number"] for p in parsed]}}, {"_id": 0, "invoice_number": 1, "row_hash": 1, "installments_paid": 1, "paid_amount": 1, "crm.state": 1, "seller_assigned": 1})}
+    # pt.458 — manager-assigned sellers win over the POS 'Sale Person' (blank or not) on every upload
+    overrides = {o["invoice_number"]: o async for o in db["scheme_seller_overrides"].find({"invoice_number": {"$in": [p["invoice_number"] for p in parsed]}}, {"_id": 0})}
     ops: List[UpdateOne] = []
     unchanged: List[str] = []
     added = changed = 0
@@ -242,7 +244,10 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
         hit = resolved.get(p["sales_person_raw"]) or {}
         emp_id = str(hit.get("code") or "")
         emp_name = normalize_person_name(hit.get("name") or p["sales_person_raw"])
-        if not emp_id and p["sales_person_raw"]:
+        ovr = overrides.get(p["invoice_number"])
+        if ovr and ovr.get("employee_id"):
+            emp_id, emp_name = str(ovr["employee_id"]), normalize_person_name(ovr.get("employee_name") or emp_name)
+        elif not emp_id and p["sales_person_raw"]:
             unmatched[p["sales_person_raw"]] = unmatched.get(p["sales_person_raw"], 0) + 1
         inv_dt = p["invoice_date"]
         week = year = None

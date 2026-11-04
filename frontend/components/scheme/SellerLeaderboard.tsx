@@ -78,7 +78,7 @@ export function SellerLeaderboard({ branch, onPickSeller }: { branch?: string; o
                 <Text style={s.hint}>On-time = running schemes paid up to date ÷ (up to date + overdue / stopped). Fewer than {data.min_rated} rated schemes ranks last.</Text>
               )}
               {[...visible, ...(showMine ? [myRow] : [])].map((r: any) => (
-                <TouchableOpacity key={`${r.seller_id}|${r.seller}`} disabled={!onPickSeller || r.unknown} activeOpacity={onPickSeller ? 0.6 : 1} onPress={() => onPickSeller && onPickSeller(r.seller_id, r.seller)} style={[s.row, r.is_me && s.rowMe, r.unknown && s.rowUnknown]} testID={`sc-lb-row-${r.seller_id || (r.unknown ? 'unknown' : r.seller)}`}>
+                <TouchableOpacity key={`${r.seller_id}|${r.seller}`} disabled={!onPickSeller} activeOpacity={onPickSeller ? 0.6 : 1} onPress={() => onPickSeller && onPickSeller(r.unknown ? 'direct' : r.seller_id, r.seller)} style={[s.row, r.is_me && s.rowMe, r.unknown && s.rowUnknown]} testID={`sc-lb-row-${r.seller_id || (r.unknown ? 'unknown' : r.seller)}`}>
                   <Text style={[s.rank, r.rank <= 3 && !r.unknown && { color: '#B45309' }]}>{r.unknown ? '?' : r.rank <= 3 ? ['🥇', '🥈', '🥉'][r.rank - 1] : `#${r.rank}`}</Text>
                   <View style={{ flex: 1 }}>
                     <Text style={[s.name, r.unknown && { color: '#92400E' }]} numberOfLines={1}>{r.seller}{r.is_me ? ' (you)' : ''}{r.unlinked ? ' · POS name not linked' : ''}</Text>
@@ -101,7 +101,7 @@ export function SellerLeaderboard({ branch, onPickSeller }: { branch?: string; o
               {!!unknown && (
                 <View style={s.unknownBox} testID="sc-lb-unknown-note">
                   <Ionicons name="help-circle" size={13} color="#92400E" />
-                  <Text style={s.unknownText}>"No salesperson on POS invoice" = {unknown.total} scheme{unknown.total === 1 ? '' : 's'}{unknown.branches ? ` (${unknown.branches})` : ''}. {unknown.hint}</Text>
+                  <Text style={s.unknownText}>Direct = {unknown.total} scheme{unknown.total === 1 ? '' : 's'} with no salesperson on the POS invoice{unknown.branches ? ` (${unknown.branches})` : ''}. {unknown.hint}{onPickSeller ? ' Tap the Direct row to list them.' : ''}</Text>
                 </View>
               )}
               {!!me && !myRow && data?.mode !== 'management' && data?.mode !== 'store_head' && <Text style={s.hint}>You have no scheme customers in this report yet.</Text>}
