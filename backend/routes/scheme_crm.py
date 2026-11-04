@@ -233,9 +233,14 @@ async def scheme_customers_upload_history(request: Request, limit: int = Query(1
 
 
 @router.get("/scheme-customers/sellers")
-async def scheme_seller_leaderboard(request: Request, branch: Optional[str] = Query(None)):
+async def scheme_seller_leaderboard(request: Request, branch: Optional[str] = Query(None),
+                                    month: Optional[str] = Query(None, description="pt.456 — YYYY-MM: rank by schemes JOINED in that month")):
     """pt.391 — per-seller leaderboard: running schemes, on-time ratio (up-to-date ÷ (up-to-date + overdue/stopped)), amount due, paid.
-    Ranked by on-time ratio, then running count. Store-scoped like the customer list."""
+    Ranked by on-time ratio, then running count. Store-scoped like the customer list.
+    pt.456 — `month=YYYY-MM` switches to the MONTH LEADER: who opened the most new schemes (and value) that month; the
+    response always carries `months` (recent months with joiners) so the UI can offer the picker. A blank POS 'Sale Person'
+    is named for what it is ("No salesperson on POS invoice", `unknown: true`) instead of a bare dash; a POS name that is not
+    linked to an employee is flagged `unlinked: true`."""
     me = current_actor(request)
     my_id = str(me.get("employee_id") or "")
     scope = await followup_scope(me)
@@ -251,6 +256,18 @@ async def scheme_seller_leaderboard(request: Request, branch: Optional[str] = Qu
         branch = None
     await ensure_crm_fresh()
     match = {"source": "pos_report", **_branch_filter(scope["allowed"], branch)}
+    # months that have joiners (newest first) — for the month picker
+    months = []
+    async for g in db[COL].aggregate([{"$match": {**match, "invoice_date": {"$type": "string"}}},
+                                      {"$group": {"_id": {"$substr": ["$invoice_date", 0, 7]}, "n": {"$sum": 1}}},
+                                      {"$sort": {"_id": -1}}, {"$limit": 12}]):
+        if g["_id"] and len(g["_id"]) == 7:
+            months.append({"month": g["_id"], "joined": g["n"]})
+    month = (month or "").strip()[:7] or None
+    if month and not (len(month) == 7 and month[4] == "-" and month[:4].isdigit() and month[5:].isdigit()):
+        raise HTTPException(status_code=400, detail="month must be YYYY-MM")
+    if month:
+        match = {**match, "invoice_date": {"$gte": f"{month}-01", "$lte": f"{month}-31"}}
     st = {"$ifNull": ["$crm.state", "active"]}
     pipeline = [{"$match": match}, {"$group": {
         "_id": {"id": {"$ifNull": ["$employee_id", ""]}, "name": {"$ifNull": ["$employee_name", "$sales_person_raw"]}},
@@ -263,18 +280,30 @@ async def scheme_seller_leaderboard(request: Request, branch: Optional[str] = Qu
         "closed": {"$sum": {"$cond": [{"$in": [st, ["withdrawn", "transferred"]]}, 1, 0]}},
         "amount_due": {"$sum": {"$cond": [{"$in": [st, OPEN_STATES]}, {"$ifNull": ["$crm.amount_due", 0]}, 0]}},
         "paid_amount": {"$sum": {"$ifNull": ["$paid_amount", 0]}},
+        "scheme_value": {"$sum": {"$ifNull": ["$total_scheme_value", 0]}},
         "last_joined": {"$max": "$invoice_date"},
     }}]
     rows = []
     async for g in db[COL].aggregate(pipeline):
         denom = g["on_time"] + g["overdue"]
         ratio = round(g["on_time"] / denom * 100, 1) if denom else None
-        rows.append({"seller_id": g["_id"]["id"] or "", "seller": g["_id"]["name"] or "—", "branch": " / ".join(sorted(b for b in g["branches"] if b)), "total": g["total"],
+        sid = g["_id"]["id"] or ""
+        raw_name = (g["_id"]["name"] or "").strip()
+        unknown = not sid and not raw_name
+        rows.append({"seller_id": sid, "seller": raw_name if raw_name else "No salesperson on POS invoice",
+                     "unknown": unknown, "unlinked": bool(raw_name) and not sid,
+                     "branch": " / ".join(sorted(b for b in g["branches"] if b)), "total": g["total"],
                      "running": g["running"], "on_time": g["on_time"], "overdue": g["overdue"], "pending": g["pending"], "completed": g["completed"], "closed": g["closed"],
-                     "on_time_pct": ratio, "amount_due": round(float(g["amount_due"] or 0), 2), "paid_amount": round(float(g["paid_amount"] or 0), 2), "last_joined": g["last_joined"]})
-    # sellers with fewer than MIN_RATED rated schemes (up-to-date + overdue) rank below the rest — a 1-for-1 record is not a 100% seller
+                     "on_time_pct": ratio, "amount_due": round(float(g["amount_due"] or 0), 2), "paid_amount": round(float(g["paid_amount"] or 0), 2),
+                     "scheme_value": round(float(g["scheme_value"] or 0), 2), "last_joined": g["last_joined"]})
     MIN_RATED = 5
-    rows.sort(key=lambda r: (0 if (r["on_time"] + r["overdue"]) >= MIN_RATED else 1, -(r["on_time_pct"] if r["on_time_pct"] is not None else -1), -r["running"], r["seller"]))
+    if month:
+        # month leader: most new schemes opened, then value; the unknown / unlinked rows go to the bottom
+        rows.sort(key=lambda r: (1 if (r["unknown"] or r["unlinked"]) else 0, -r["total"], -r["scheme_value"], r["seller"]))
+    else:
+        # sellers with fewer than MIN_RATED rated schemes (up-to-date + overdue) rank below the rest — a 1-for-1 record is not a 100% seller
+        rows.sort(key=lambda r: (1 if r["unknown"] else 0, 0 if (r["on_time"] + r["overdue"]) >= MIN_RATED else 1,
+                                 -(r["on_time_pct"] if r["on_time_pct"] is not None else -1), -r["running"], r["seller"]))
     for r in rows:
         r["rated"] = r["on_time"] + r["overdue"]
         r["small_sample"] = r["rated"] < MIN_RATED
@@ -285,9 +314,17 @@ async def scheme_seller_leaderboard(request: Request, branch: Optional[str] = Qu
         if r["is_me"]:
             my_rank = i
     tot_on, tot_over = sum(r["on_time"] for r in rows), sum(r["overdue"] for r in rows)
+    unknown_rows = [r for r in rows if r["unknown"]]
     return {"rows": rows, "total_sellers": len(rows), "min_rated": MIN_RATED, "mode": scope["mode"], "me": my_id, "my_rank": my_rank,
+            "month": month, "months": months, "ranking": "joined" if month else "on_time",
+            "leader": next(({"seller": r["seller"], "seller_id": r["seller_id"], "joined": r["total"], "scheme_value": r["scheme_value"]}
+                            for r in rows if not (r["unknown"] or r["unlinked"])), None) if month else None,
+            "unknown_seller": {"total": sum(r["total"] for r in unknown_rows), "branches": unknown_rows[0]["branch"] if unknown_rows else "",
+                               "hint": "These POS invoices were saved with the 'Sale Person' field empty — the POS report cannot say who sold them. "
+                                       "Ask the store to enter the salesperson on the invoice; the next upload picks it up."} if unknown_rows else None,
             "stores": sorted(scope["allowed"]) if scope["allowed"] is not None else None,
-            "totals": {"running": sum(r["running"] for r in rows), "on_time": tot_on, "overdue": tot_over,
+            "totals": {"running": sum(r["running"] for r in rows), "on_time": tot_on, "overdue": tot_over, "joined": sum(r["total"] for r in rows),
+                       "scheme_value": round(sum(r["scheme_value"] for r in rows), 2),
                        "on_time_pct": round(tot_on / (tot_on + tot_over) * 100, 1) if (tot_on + tot_over) else None, "amount_due": round(sum(r["amount_due"] for r in rows), 2)}}
 
 
