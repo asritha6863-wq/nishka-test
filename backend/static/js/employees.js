@@ -1993,6 +1993,8 @@ async function showPortalAccessModal(eid, name) {
     current = currentRes.portal_access || [];
     currentBranches = (currentRes.portal_branches || []).map(b => b.toUpperCase());
     allBranches = (branchesRes.branches || []).map(b => b.toUpperCase());
+    window._paGrantAll = !!currentRes.can_view_all_branches || ['superadmin', 'coo', 'chairman', 'md'].includes(String(currentRes.role || '').toLowerCase());
+    window._paAssigned = currentRes.assigned_branches || [];
     window._paActionModules = currentRes.action_modules || {};
     window._paHeldActions = { employees: currentRes.employees_actions || [] };
   } catch(e) {
@@ -2062,6 +2064,14 @@ async function showPortalAccessModal(eid, name) {
   const allTicked = currentBranchSet.size === 0 ? 'checked' : '';
   modalHtml += '<div style="margin-bottom:16px;padding:10px 12px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px" data-testid="pa-branch-scope">';
   modalHtml += '<div style="font-size:11px;font-weight:800;color:#0C4A6E;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px">Branch Scope <span style="font-weight:500;color:#075985;text-transform:none;letter-spacing:0">— tick "All branches" or pick the stores this user may see</span></div>';
+  // pt.454 — one rule everywhere: "All branches" in Permission Center (or a leadership role) wins; a store list here can
+  // only ADD stores for directors / managers / staff (it narrows only HR / HOD accountants). Say so, so a stale list
+  // is never mistaken for the reason a store is hidden.
+  if (window._paGrantAll) {
+    modalHtml += '<div data-testid="pa-branch-grant-note" style="font-size:11px;color:#065F46;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:6px;padding:6px 8px;margin-bottom:8px"><i class="fas fa-check-circle" style="margin-right:5px"></i><b>Permission Center already grants this user ALL branches</b> — every store, including ones added later, in Sales, Stock Turn, targets and reports. A store list below cannot narrow that; tick "All branches" here too to keep it tidy.</div>';
+  } else if ((window._paAssigned || []).length) {
+    modalHtml += '<div data-testid="pa-branch-grant-note" style="font-size:11px;color:#92400E;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;padding:6px 8px;margin-bottom:8px"><i class="fas fa-info-circle" style="margin-right:5px"></i>Permission Center assigns: <b>' + window._paAssigned.join(', ') + '</b>. Stores ticked here are ADDED to those (grants add up). To give every store, use "All branches".</div>';
+  }
   modalHtml += '<div style="display:flex;flex-wrap:wrap;gap:6px">';
   modalHtml += '<label style="display:flex;align-items:center;gap:5px;padding:5px 10px;background:#0C4A6E;color:#fff;border:1px solid #0C4A6E;border-radius:999px;font-size:11px;font-weight:700;cursor:pointer"><input type="checkbox" id="pa-br-all" data-testid="pa-branch-all" '+allTicked+' onchange="_paBranchAllToggled(this)">All branches</label>';
   allBranches.forEach(b => {

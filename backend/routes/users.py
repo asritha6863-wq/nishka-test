@@ -4317,7 +4317,8 @@ async def get_portal_access(employee_id: str, requester_id: Optional[str] = None
         await _require_employees_perm(requester, "view")
     u = await db.users.find_one(
         {"employee_id": employee_id},
-        {"_id": 0, "portal_access": 1, "portal_branches": 1, "is_admin": 1, "role": 1, "name": 1},
+        {"_id": 0, "portal_access": 1, "portal_branches": 1, "is_admin": 1, "role": 1, "name": 1,
+         "can_view_all_branches": 1, "assigned_branches": 1},
     )
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
@@ -4337,6 +4338,10 @@ async def get_portal_access(employee_id: str, requester_id: Optional[str] = None
         "employee_id": employee_id,
         "portal_access": u.get("portal_access") or [],
         "portal_branches": u.get("portal_branches") or [],
+        # pt.454 — what Permission Center already grants, so the modal can explain that a store list here cannot
+        # narrow a user who has "All branches" (or a leadership role) there
+        "can_view_all_branches": bool(u.get("can_view_all_branches")),
+        "assigned_branches": [str(b).upper() for b in (u.get("assigned_branches") or []) if b],
         "is_admin": bool(u.get("is_admin")),
         "role": u.get("role"),
         "employees_actions": await _held_actions(employee_id, "employees"),
@@ -4346,11 +4351,16 @@ async def get_portal_access(employee_id: str, requester_id: Optional[str] = None
 
 @router.get("/portal-access/branches")
 async def list_branches_for_portal_access(requester_id: Optional[str] = None):
-    """Return the distinct list of branches available on the platform —
-    used to populate the branch-multiselect on the Portal Access modal."""
+    """Return the list of stores available on the platform — used to populate the branch-multiselect on the
+    Portal Access modal. pt.454 — every ACTIVE store from Branch Management (canonical CAPITAL names), not the raw
+    spellings that happen to have invoices (which hid AL QUOZ / MEENA BAZAR and showed misspellings)."""
     await _require_employees_perm(requester_id, "view")
-    branches = await db["sales_invoices"].distinct("branch")
-    return {"branches": sorted([b for b in branches if b])}
+    masters = await db["masters"].find(
+        {"master_type": "branch", "$or": [{"metadata.is_active": {"$exists": False}}, {"metadata.is_active": True}]},
+        {"_id": 0, "value": 1, "metadata.branch_id": 1},
+    ).to_list(500)
+    names = {str(m.get("value") or (m.get("metadata") or {}).get("branch_id") or "").strip().upper() for m in masters}
+    return {"branches": sorted(n for n in names if n and n != "HO")}
 
 
 

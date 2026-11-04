@@ -618,61 +618,57 @@ def granted_scope(role: str, branch_id: str, assigned_branches: list, can_view_a
     return ([branch_id] if branch_id else None), ("manager" if role == "manager" else "employee")
 
 
+async def role_scope(role: str, employee_id: str, branch_id: str, assigned_branches: list,
+                     can_view_all: bool = False, portal_branches: Optional[list] = None) -> Optional[list]:
+    """pt.454 — THE branch-access rule for sales data (one answer for the dashboard, karat trend and targets).
+    None = every store. Order of precedence:
+      1. "All branches" (Permission Center `can_view_all_branches`) or a management / leadership role → every store;
+         a stale Portal-Access store list can never narrow such a user (Tharique 107 had all 8 stores granted but a
+         5-store Portal list from 2025 hid AL QUOZ and MEENA BAZAR).
+      2. HR / HOD (management without leadership): the Portal-Access list, when set, NARROWS them (branch accountants).
+      3. Directors: stores they DIRECT ∪ Permission-Center assignments ∪ Portal-Access list (grants add up, newest wins
+         by inclusion; the stationed branch only as a last resort).
+      4. Managers / employees: stationed store ∪ Permission-Center assignments ∪ Portal-Access list."""
+    pb = [str(b).upper() for b in (portal_branches or []) if b]
+    if can_view_all or role in LEADERSHIP_ROLES:
+        return None
+    if role in MANAGEMENT_ROLES:
+        return pb or None
+    if role in DIRECTOR_ROLES:
+        from helpers.branch_scope import get_director_branch_codes
+        _directed = await get_director_branch_codes(db, employee_id)
+        combined = list(dict.fromkeys([str(b).upper() for b in (assigned_branches or []) if b] + _directed + pb))
+        return combined if combined else ([branch_id] if branch_id else None)
+    granted, _ = granted_scope(role, branch_id, assigned_branches, can_view_all)
+    if granted is None:
+        return None
+    return list(dict.fromkeys([str(b).upper() for b in granted if b] + pb))
+
+
+def expand_branch_spellings(allowed: Optional[list], sales_branches) -> Optional[list]:
+    """pt.454 — every DB spelling of the allowed stores, by CANONICAL identity only (aliases, spacing, 'AL ' prefix).
+    The old substring heuristic leaked SILVER-MUSSAFAH to anyone allowed MUSAFFAH."""
+    if allowed is None:
+        return None
+    canon = {normalize_branch(b) for b in allowed if b}
+    out = {str(b).upper() for b in allowed if b}
+    for c in canon:
+        out.update(str(v).upper() for v in get_all_variants(c))
+    for sb in sales_branches or []:
+        if sb and normalize_branch(sb) in canon:
+            out.add(str(sb).upper())
+    return sorted(out)
+
+
 async def resolve_effective_branches(role: str, employee_id: str, branch_id: str,
                                      assigned_branches: list, portal_branches: list,
                                      branch: Optional[str], can_view_all: bool = False):
-    """-> (allowed_branches, effective_branches). allowed = role scope ∩ portal-branch
-    override (None = every store); effective = allowed ∩ user-selected branches, expanded
-    to every DB spelling ([] = no access). (pt.303 — shared by /v2/dashboard and
-    /v2/karat-trend so both scope identically.)"""
-    # Role-based branch visibility
-    allowed_branches = None
-    if role in MANAGEMENT_ROLES:
-        allowed_branches = None  # all
-    elif role in DIRECTOR_ROLES:
-        # v213.143 — director scope = branches they DIRECT (director_id,
-        # masters-backed) ∪ explicit assigned_branches. Never the stale
-        # stationed branch_id (that made 012 see BARSHA instead of KARAMA).
-        from helpers.branch_scope import get_director_branch_codes
-        _directed = await get_director_branch_codes(db, employee_id)
-        _combined = list(dict.fromkeys([b.upper() for b in assigned_branches] + _directed))
-        allowed_branches = _combined if _combined else ([branch_id] if branch_id else None)
-    else:
-        # pt.403 — managers / employees: explicit assignments (Permission Center) widen the stationed branch
-        allowed_branches, _ = granted_scope(role, branch_id, assigned_branches, can_view_all)
-
-    # Portal-access branch override — when set, REPLACES whatever role-
-    # based scope said. Lets us give a non-director user (e.g. Accounts)
-    # a specific branch view that's narrower than their role would
-    # otherwise permit. EXCEPTION: top leadership (superadmin/coo/chairman/md)
-    # always see every active branch, so a portal-branch scope never narrows
-    # them (fixes leadership silently missing new branches like SILVER-MUSSAFAH).
-    if portal_branches and role not in LEADERSHIP_ROLES:
-        allowed_branches = portal_branches
-
-    # Resolve branch name mismatches (e.g. "AL KARAMA" vs "KARAMA", "Mussafah" vs "MUSAFFAH")
+    """-> (allowed_branches, effective_branches). allowed = `role_scope` (None = every store); effective = allowed ∩
+    user-selected branches, expanded to every DB spelling ([] = no access). (pt.303 — shared by /v2/dashboard and
+    /v2/karat-trend so both scope identically; pt.454 — one rule, see `role_scope`.)"""
+    allowed_branches = await role_scope(role, employee_id, branch_id, assigned_branches, can_view_all, portal_branches)
     if allowed_branches is not None:
-        sales_branches = await db[SALES_COL].distinct("branch")
-        sales_set = {b.upper() for b in sales_branches if b}
-        expanded = set(allowed_branches)
-        def _norm(s):
-            """Normalize: uppercase, strip prefixes, collapse consecutive duplicate chars."""
-            s = s.upper().replace("AL ", "").replace("AL-", "").strip()
-            out = []
-            for c in s:
-                if not out or c != out[-1]:
-                    out.append(c)
-            return "".join(out)
-        for ab in list(allowed_branches):
-            ab_upper = ab.upper()
-            ab_norm = _norm(ab)
-            for sb in sales_set:
-                sb_norm = _norm(sb)
-                if sb in ab_upper or ab_upper in sb or ab_norm == sb_norm:
-                    expanded.add(sb)
-                elif ab_norm in sb_norm or sb_norm in ab_norm:
-                    expanded.add(sb)
-        allowed_branches = list(expanded)
+        allowed_branches = expand_branch_spellings(allowed_branches, await db[SALES_COL].distinct("branch"))
 
     # Apply branch filter (user-selected, supports comma-separated multi-select)
     # User sends canonical names; expand them to all DB variants for querying
@@ -1947,7 +1943,7 @@ async def get_sales_trend(
 
     user = await db["users"].find_one(
         {"employee_id": employee_id},
-        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1, "can_view_all_branches": 1}
+        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1, "can_view_all_branches": 1, "portal_branches": 1}
     )
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -1971,21 +1967,11 @@ async def get_sales_trend(
         date_from = f"{year}-01-01"
         date_to = f"{year}-12-31"
 
-    # Role-based branch visibility
-    allowed_branches = None
-    if role in MANAGEMENT_ROLES:
-        allowed_branches = None
-    elif role in DIRECTOR_ROLES:
-        # v213.143 — director scope = branches they DIRECT (director_id,
-        # masters-backed) ∪ explicit assigned_branches. Never the stale
-        # stationed branch_id (that made 012 see BARSHA instead of KARAMA).
-        from helpers.branch_scope import get_director_branch_codes
-        _directed = await get_director_branch_codes(db, employee_id)
-        _combined = list(dict.fromkeys([b.upper() for b in assigned_branches] + _directed))
-        allowed_branches = _combined if _combined else ([branch_id] if branch_id else None)
-    else:
-        # pt.403 — managers / employees: explicit assignments (Permission Center) widen the stationed branch
-        allowed_branches, _ = granted_scope(role, branch_id, assigned_branches, bool(user.get("can_view_all_branches")))
+    # Role-based branch visibility — pt.454: the one rule (`role_scope`), spellings by canonical identity
+    allowed_branches = await role_scope(role, employee_id, branch_id, assigned_branches,
+                                        bool(user.get("can_view_all_branches")), user.get("portal_branches"))
+    if allowed_branches is not None:
+        allowed_branches = expand_branch_spellings(allowed_branches, await db[SALES_COL].distinct("branch"))
 
     match_filter = {
         "date": {"$gte": date_from, "$lte": date_to}
@@ -2202,7 +2188,7 @@ async def get_targets_vs_actuals(
 
     user = await db["users"].find_one(
         {"employee_id": employee_id},
-        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1, "can_view_all_branches": 1}
+        {"_id": 0, "employee_id": 1, "role": 1, "branch_id": 1, "assigned_branches": 1, "can_view_all_branches": 1, "portal_branches": 1}
     )
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -2275,38 +2261,17 @@ async def get_targets_vs_actuals(
             ytd_filter_max_month = 12
         target_proration = 1.0
 
-    # Role-based branch visibility — produce list of normalized variants
-    # (e.g., user has "AL BARSHA" assigned but DB stores "BARSHA"; we expand
-    # to match both). Bypassed for management roles.
+    # Role-based branch visibility — produce list of normalized variants. pt.454: the one rule (`role_scope`).
     from helpers.branch_scope import normalize_branch as _nb
-    allowed_branches = None
-    if role in MANAGEMENT_ROLES:
-        allowed_branches = None
-    elif role in DIRECTOR_ROLES:
-        raw = assigned_branches if assigned_branches else ([branch_id] if branch_id else [])
-        if raw:
-            variants: set = set()
-            for b in raw:
-                if not b:
-                    continue
-                u = str(b).upper()
-                variants.add(u)
-                variants.add(_nb(b))
-                variants.add(f"AL {_nb(b)}")
-            allowed_branches = sorted(variants)
-        else:
-            allowed_branches = None
-    else:
-        # pt.403 — managers / employees: explicit assignments (Permission Center) widen the stationed branch
-        _granted, _ = granted_scope(role, branch_id, assigned_branches, bool(user.get("can_view_all_branches")))
-        if _granted:
-            variants = set()
-            for b in _granted:
-                n = _nb(b)
-                variants.update({str(b).upper(), n, f"AL {n}"})
-            allowed_branches = sorted(variants)
-        else:
-            allowed_branches = None
+    allowed_branches = await role_scope(role, employee_id, branch_id, assigned_branches,
+                                        bool(user.get("can_view_all_branches")), user.get("portal_branches"))
+    if allowed_branches is not None:
+        variants: set = set()
+        for b in allowed_branches:
+            n = _nb(b)
+            variants.update({str(b).upper(), n, f"AL {n}"})
+            variants.update(str(v).upper() for v in get_all_variants(n))
+        allowed_branches = sorted(variants)
 
     # UI branch filter — narrows the role-based set further. Skip when the
     # caller picks "all" / empty / no filter.
