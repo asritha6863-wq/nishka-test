@@ -209,8 +209,15 @@ async function _aiBriefingSend() {
   try {
     var r = await fetch(API + '/ai/briefing/run?dry_run=false&force=true', { method: 'POST' }); var d = await r.json();
     if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
-    out.textContent = (d.results || []).map(function (x) { return x.scope + ': ' + (x.error || x.skipped || (x.recipients + ' people, WhatsApp ' + x.whatsapp_sent)); }).join('\n');
-    var card = document.querySelector('[data-testid=ai-briefing-card]'); if (card) card.outerHTML = await _aiBriefingCard();
+    var started = Date.now();
+    var poll = async function () {
+      var h = await (await fetch(API + '/ai/briefing/history?limit=20')).json();
+      var rows = (h.rows || []).filter(function (x) { return x.date === d.date && !x.dry_run && new Date(x.created_at).getTime() >= started - 60000; });
+      out.textContent = 'Sent so far: ' + (rows.length ? rows.map(function (x) { return x.scope + ' (' + x.recipients + ')'; }).join(', ') : '— writing…');
+      if (Date.now() - started < 240000 && rows.length < 8) { setTimeout(poll, 8000); return; }
+      var card = document.querySelector('[data-testid=ai-briefing-card]'); if (card) card.outerHTML = await _aiBriefingCard();
+    };
+    setTimeout(poll, 10000);
   } catch (e) { out.textContent = e.message; }
 }
 async function _aiBriefingToggle(on) {

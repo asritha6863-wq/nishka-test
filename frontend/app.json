@@ -18,7 +18,8 @@
         "NSCameraUsageDescription": "Camera access is needed to upload profile pictures",
         "NSPhotoLibraryUsageDescription": "Photo library access is needed to upload profile pictures and documents",
         "NSFaceIDUsageDescription": "Allow Nishka One to use Face ID to sign you in quickly.",
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSMicrophoneUsageDescription": "Nishka One uses the microphone so directors can ask Nishka AI questions by voice."
       }
     },
     "android": {
@@ -31,7 +32,9 @@
       "permissions": [
         "CAMERA",
         "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE"
+        "WRITE_EXTERNAL_STORAGE",
+        "RECORD_AUDIO",
+        "MODIFY_AUDIO_SETTINGS"
       ]
     },
     "web": {
@@ -74,6 +77,12 @@
           "icon": "./assets/images/notification-icon.png",
           "color": "#C04365",
           "defaultChannel": "default"
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow Nishka One to use the microphone so you can ask Nishka AI by voice."
         }
       ]
     ],

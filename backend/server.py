@@ -154,6 +154,8 @@ app.include_router(ai_assistant.router)
 from routes import ai_briefing  # pt.461 — 10:00 UAE morning AI briefing (company + per-store) + cron
 app.include_router(ai_briefing.router)
 app.include_router(ai_briefing.cron_router)
+from routes import ai_voice  # pt.462 — voice questions + spoken answers for the assistant
+app.include_router(ai_voice.router)
 app.include_router(sales_report_scheduler.router)  # v213.125 — Daily Sales Report (PDF)
 from routes import overstock_alerts_scheduler  # pt.271 — Monday overstock alerts + six-store template reminder
 app.include_router(overstock_alerts_scheduler.router)
@@ -878,6 +880,11 @@ async def _deferred_boot():
             await ensure_starter_role_profiles()
         except Exception as _te:
             logger.warning(f"ERP ticket type seed skipped: {_te}")
+
+        try:
+            await ai_voice.ensure_indexes()  # pt.462 — TTS cache (7-day TTL)
+        except Exception as _ve:
+            logger.warning(f"ai voice indexes skipped: {_ve}")
 
         logger.info("[boot] deferred startup chores complete")
     except Exception as e:

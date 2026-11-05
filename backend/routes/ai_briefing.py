@@ -248,12 +248,26 @@ async def history(request: Request, limit: int = Query(30, ge=1, le=200)):
 
 
 @router.post("/run")
-async def run_now(request: Request, dry_run: bool = Query(True), only: Optional[str] = Query(None), force: bool = Query(False)):
-    """SuperAdmin: preview (dry_run, nothing sent, stored as dry_run) or send now. only=company | <STORE>."""
+async def run_now(request: Request, background: BackgroundTasks, dry_run: bool = Query(True), only: Optional[str] = Query(None),
+                  force: bool = Query(False), wait: bool = Query(False)):
+    """SuperAdmin: preview (dry_run, nothing sent, stored as dry_run) or send now. only=company | <STORE>.
+    A real send of every scope takes 1–2 minutes (one Claude call per store), so it runs in the background and
+    returns 202 — poll /history; `wait=true` keeps the old synchronous behaviour for single scopes / tests."""
     u = await _me(request)
     if not is_full_access(u["employee_id"], str(u.get("role") or "")):
         raise HTTPException(status_code=403, detail="SuperAdmin only")
-    return await run_briefing(dry_run=dry_run, force=force, only=only, requested_by=u["employee_id"])
+    if dry_run or wait or only:
+        return await run_briefing(dry_run=dry_run, force=force, only=only, requested_by=u["employee_id"])
+
+    async def work():
+        try:
+            res = await run_briefing(dry_run=False, force=force, only=None, requested_by=u["employee_id"])
+            logger.info("ai-briefing send-now by %s: %s", u["employee_id"], res.get("skipped") or [(r.get("scope"), r.get("skipped") or r.get("error") or r.get("whatsapp_sent")) for r in res.get("results", [])])
+        except Exception as e:  # noqa: BLE001
+            logger.exception("ai-briefing send-now failed: %s", e)
+
+    background.add_task(work)
+    return JSONResponse({"accepted": True, "date": uae_now().date().isoformat(), "message": "Writing and sending the company note and one note per store — check History in a minute"}, status_code=202)
 
 
 @router.get("/recipients")

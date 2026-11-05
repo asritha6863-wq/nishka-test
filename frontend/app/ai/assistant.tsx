@@ -8,6 +8,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { api } from '../../services/api';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useAssistantVoice } from '../../hooks/useAssistantVoice';
 
 type Msg = { message_id?: string; role: 'user' | 'assistant'; content: string; intent?: string; pending?: boolean };
 
@@ -38,7 +40,12 @@ export default function AiAssistant() {
   const [showSessions, setShowSessions] = useState(false);
   const [briefing, setBriefing] = useState<Briefing | null>(null);
   const [briefOpen, setBriefOpen] = useState(false);
+  const [alwaysRead, setAlwaysRead] = useState(false);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const readNext = useRef(false);
   const list = useRef<FlatList<Msg>>(null);
+  const sendRef = useRef<(t?: string, byVoice?: boolean) => void>(() => {});
+  const voice = useAssistantVoice(useCallback((text: string) => sendRef.current(text, true), []));
 
   const loadSessions = useCallback(async () => {
     const r = await api.get('/ai/assistant/sessions');
@@ -54,6 +61,10 @@ export default function AiAssistant() {
     setMsgs(r.data?.rows || []);
   }, []);
 
+  useEffect(() => { AsyncStorage.getItem('ai_always_read').then(v => setAlwaysRead(v === '1')).catch(() => {}); }, []);
+  const toggleAlwaysRead = () => { const v = !alwaysRead; setAlwaysRead(v); AsyncStorage.setItem('ai_always_read', v ? '1' : '0').catch(() => {}); if (!v) voice.stopPlayback(); };
+  const readAloud = async (m: Msg) => { setSpeakingId(m.message_id || m.content.slice(0, 40)); try { await voice.speak(m.content); } finally { setSpeakingId(null); } };
+
   useEffect(() => {
     (async () => {
       try {
@@ -67,21 +78,26 @@ export default function AiAssistant() {
     })();
   }, []);
 
-  const send = async (text?: string) => {
+  const send = async (text?: string, byVoice = false) => {
     const question = (text ?? q).trim();
     if (!question || busy) return;
+    readNext.current = byVoice || alwaysRead;
     setQ(''); setBusy(true);
     setMsgs(m => [...m, { role: 'user', content: question }, { role: 'assistant', content: '', pending: true }]);
     try {
       let sid = current;
       if (!sid) { const n = await api.post('/ai/assistant/sessions', {}); sid = n.data.session_id as string; setCurrent(sid); setSessions(s => [n.data, ...s]); }
       const r = await api.post(`/ai/assistant/sessions/${sid}/ask`, { question, stream: false }, { timeout: 90000 });
-      setMsgs(m => [...m.slice(0, -1), { role: 'assistant', content: r.data.answer, intent: r.data.intent, message_id: r.data.message_id }]);
+      const reply: Msg = { role: 'assistant', content: r.data.answer, intent: r.data.intent, message_id: r.data.message_id };
+      setMsgs(m => [...m.slice(0, -1), reply]);
       loadSessions();
+      if (readNext.current) { readNext.current = false; void readAloud(reply); }
     } catch (e: any) {
       setMsgs(m => [...m.slice(0, -1), { role: 'assistant', content: e?.response?.data?.detail || 'Sorry — the assistant is busy, please try again.', intent: 'error' }]);
     } finally { setBusy(false); setTimeout(() => list.current?.scrollToEnd({ animated: true }), 100); }
   };
+
+  sendRef.current = send;
 
   const newSession = async () => { const n = await api.post('/ai/assistant/sessions', {}); setSessions(s => [n.data, ...s]); setShowSessions(false); await open(n.data.session_id); };
   const askAboutBriefing = async () => {
@@ -110,8 +126,19 @@ export default function AiAssistant() {
           <Text style={s.title}>Nishka AI</Text>
           <Text style={s.sub} numberOfLines={1}>{cur?.title || 'New conversation'} · tap for conversations</Text>
         </TouchableOpacity>
+        <TouchableOpacity onPress={toggleAlwaysRead} testID="ai-always-read" style={{ marginRight: 10 }} accessibilityLabel={alwaysRead ? 'Answers are read aloud' : 'Answers are silent unless asked by voice'}>
+          <Ionicons name={alwaysRead ? 'volume-high' : 'volume-mute-outline'} size={22} color={alwaysRead ? '#7E22CE' : '#9CA3AF'} />
+        </TouchableOpacity>
         <TouchableOpacity onPress={newSession} testID="ai-new-session"><Ionicons name="add-circle-outline" size={24} color="#7E22CE" /></TouchableOpacity>
       </View>
+      {(voice.state !== 'idle' || voice.error) && (
+        <View style={[s.voiceBar, voice.error ? { backgroundColor: '#FEF2F2', borderColor: '#FECACA' } : null]} testID="ai-voice-status">
+          {voice.state === 'listening' && <><Ionicons name="mic" size={15} color="#B91C1C" /><Text style={s.voiceText}>Listening… speak your question, pause to send (or tap the mic)</Text></>}
+          {voice.state === 'transcribing' && <><ActivityIndicator size="small" color="#7E22CE" /><Text style={s.voiceText}>Understanding…</Text></>}
+          {voice.state === 'speaking' && <><Ionicons name="volume-high" size={15} color="#7E22CE" /><Text style={s.voiceText}>Reading the answer…</Text><TouchableOpacity onPress={voice.stopPlayback} testID="ai-voice-stop"><Text style={s.voiceStop}>Stop</Text></TouchableOpacity></>}
+          {!!voice.error && voice.state === 'idle' && <><Ionicons name="alert-circle" size={15} color="#B91C1C" /><Text style={[s.voiceText, { color: '#B91C1C' }]}>{voice.error}</Text><TouchableOpacity onPress={voice.clearError} testID="ai-voice-error-dismiss"><Ionicons name="close" size={16} color="#B91C1C" /></TouchableOpacity></>}
+        </View>
+      )}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={80}>
         <FlatList ref={list} data={msgs} keyExtractor={(m, i) => m.message_id || String(i)} contentContainerStyle={{ padding: 14, paddingBottom: 20 }} testID="ai-messages"
           onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}
@@ -138,12 +165,22 @@ export default function AiAssistant() {
             <View style={[s.row, item.role === 'user' && { justifyContent: 'flex-end' }]} testID={`ai-msg-${item.role}`}>
               <View style={[s.bubble, item.role === 'user' ? s.me : s.bot]}>
                 {item.pending ? <ActivityIndicator color="#7E22CE" size="small" /> : <Md text={item.content} light={item.role === 'user'} />}
-                {!!item.intent && item.role === 'assistant' && !item.pending && <Text style={s.intent}>{item.intent.replace(/_/g, ' ')}</Text>}
+                {item.role === 'assistant' && !item.pending && (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                    {!!item.intent && <Text style={s.intent}>{item.intent.replace(/_/g, ' ')}</Text>}
+                    <TouchableOpacity onPress={() => (speakingId === (item.message_id || item.content.slice(0, 40)) ? voice.stopPlayback() : readAloud(item))} style={{ marginLeft: 'auto' }} testID="ai-speak" hitSlop={8}>
+                      <Ionicons name={speakingId === (item.message_id || item.content.slice(0, 40)) && voice.state === 'speaking' ? 'stop-circle-outline' : 'volume-medium-outline'} size={17} color="#7E22CE" />
+                    </TouchableOpacity>
+                  </View>
+                )}
               </View>
             </View>
           )} />
         <View style={s.inputRow}>
-          <TextInput style={s.input} value={q} onChangeText={setQ} placeholder="Ask anything…" placeholderTextColor="#9CA3AF" multiline testID="ai-input" onSubmitEditing={() => send()} />
+          <TextInput style={s.input} value={q} onChangeText={setQ} placeholder={voice.state === 'listening' ? 'Listening…' : 'Ask anything, or tap the mic…'} placeholderTextColor="#9CA3AF" multiline testID="ai-input" onSubmitEditing={() => send()} />
+          <TouchableOpacity onPress={voice.toggle} disabled={busy || voice.state === 'transcribing'} style={[s.micBtn, voice.state === 'listening' && s.micOn, (busy || voice.state === 'transcribing') && { opacity: 0.5 }]} testID="ai-mic" accessibilityLabel="Ask by voice">
+            <Ionicons name={voice.state === 'listening' ? 'stop' : 'mic'} size={18} color={voice.state === 'listening' ? '#FFF' : '#7E22CE'} />
+          </TouchableOpacity>
           <TouchableOpacity onPress={() => send()} disabled={busy || !q.trim()} style={[s.sendBtn, (busy || !q.trim()) && { opacity: 0.5 }]} testID="ai-send">
             {busy ? <ActivityIndicator color="#FFF" size="small" /> : <Ionicons name="send" size={18} color="#FFF" />}
           </TouchableOpacity>
@@ -198,6 +235,11 @@ const s = StyleSheet.create({
   sessMeta: { fontSize: 11, color: '#94A3B8' },
   newBtn: { marginTop: 10, alignItems: 'center', paddingVertical: 10, borderRadius: 999, backgroundColor: '#F3E8FF' },
   newText: { color: '#7E22CE', fontWeight: '800', fontSize: 13 },
+  micBtn: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, borderColor: '#7E22CE', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFF' },
+  micOn: { backgroundColor: '#B91C1C', borderColor: '#B91C1C' },
+  voiceBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 14, marginTop: 8, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#F5F3FF', borderWidth: 1, borderColor: '#DDD6FE' },
+  voiceText: { flex: 1, color: '#4C1D95', fontSize: 12.5, fontWeight: '600' },
+  voiceStop: { color: '#B91C1C', fontWeight: '800', fontSize: 12.5 },
   brief: { backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 12, padding: 10, marginBottom: 12 },
   briefTitle: { flex: 1, color: '#92400E', fontWeight: '800', fontSize: 12.5 },
   briefText: { color: '#1A1A2E', fontSize: 13, lineHeight: 19, marginTop: 8 },
