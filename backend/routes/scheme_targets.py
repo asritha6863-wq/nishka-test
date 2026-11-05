@@ -344,6 +344,12 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
         await db[BATCHES].insert_one(stored)
         batch["queued"] = False
     batch["uploaded_at"] = now.isoformat()
+    try:  # pt.460 — plain-English note on what this report changed (Claude, in the background; shown under the upload result)
+        from routes.ai_assistant import schedule_upload_summary
+        schedule_upload_summary("scheme_report", batch_id, {k: v for k, v in batch.items() if k not in ("by_branch",)} | {"by_branch": dict(list((batch.get("by_branch") or {}).items())[:12]) if isinstance(batch.get("by_branch"), dict) else batch.get("by_branch")},
+                                title="Scheme instalment report (POS export)", actor=uploaded_by)
+    except Exception:  # noqa: BLE001
+        pass
     return {"success": True, **batch}
 
 

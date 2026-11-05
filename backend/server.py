@@ -147,6 +147,10 @@ app.include_router(email_settings.router)  # v213.77 — Centralized email setti
 app.include_router(morning_brief_scheduler.router)  # v213.77 — Morning Spotlight Brief
 app.include_router(weekly_radar_scheduler.router)  # v213.116 — Weekly Stock Radar
 app.include_router(whatsapp_engati.router)  # v213.118 — WhatsApp via Engati (ConnectPanels)
+from routes import whatsapp_nexus  # pt.459 — e& enterprise Nexus (primary WhatsApp / SMS provider)
+app.include_router(whatsapp_nexus.router)
+from routes import ai_assistant  # pt.460 — Claude assistant chat + upload summaries
+app.include_router(ai_assistant.router)
 app.include_router(sales_report_scheduler.router)  # v213.125 — Daily Sales Report (PDF)
 from routes import overstock_alerts_scheduler  # pt.271 — Monday overstock alerts + six-store template reminder
 app.include_router(overstock_alerts_scheduler.router)
@@ -412,6 +416,8 @@ _SAFETY_ALLOW_LIST_SUBSTRINGS = [
     "/api/duty-roster/weekly-off/",
     # pt.449 — scheme upload history deletes are soft (copy kept in scheme_trash), uploaders only
     "/api/scheme-enrolments/batches/",
+    # pt.460 — AI assistant conversations: soft delete (flag only), owner-scoped
+    "/api/ai/assistant/sessions/",
 ]
 
 # Specific destructive POST endpoints (bulk Excel uploads) that we also block

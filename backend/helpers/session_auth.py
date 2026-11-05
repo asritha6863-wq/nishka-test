@@ -72,6 +72,8 @@ _PUBLIC_EXACT = {
     ("POST", "/api/migrate-data"),
     ("GET", "/api/whatsapp/engati/delivery-webhook"),
     ("POST", "/api/whatsapp/engati/delivery-webhook"),
+    ("GET", "/api/whatsapp/nexus/delivery-webhook"),
+    ("POST", "/api/whatsapp/nexus/delivery-webhook"),
     ("GET", "/api/whatsapp/engati/inbound-webhook"),   # pt.379 — PO copy from WhatsApp (token in URL)
     ("POST", "/api/whatsapp/engati/inbound-webhook"),
     ("GET", "/api/crm/webhooks/meta"),

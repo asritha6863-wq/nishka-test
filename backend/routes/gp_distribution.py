@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from database import db, EMERGENT_AVAILABLE, EMERGENT_LLM_KEY, LlmChat, UserMessage
+from helpers.ai_models import TEXT_MODEL
 from helpers.branch_scope import normalize_branch, branch_match_regex
 from helpers.salesperson_match import resolve_salesperson_codes, normalize_person_name
 
@@ -210,7 +211,7 @@ async def ai_refine_distribution(req: AiRefineRequest):
                 "You fairly distribute a branch's monthly Gross Profit (GP) target across its team, "
                 "rewarding recent performers while keeping stretch goals realistic."
             ),
-        ).with_model("openai", "gpt-5.2")
+        ).with_model(*TEXT_MODEL)  # pt.460 — Claude Sonnet 5.5
 
         prompt = f"""Distribute the branch monthly GP target across the team below.
 

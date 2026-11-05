@@ -1,0 +1,531 @@
+"""pt.459 — WhatsApp (and SMS) through **e& enterprise Nexus** (Ngage CPaaS, https://nexus.eandenterprise.com).
+
+Swagger: https://nexus.eandenterprise.com/api-docs/enterprise/  · server https://nexus.eandenterprise.com/api
+Auth: Bearer JWT — either an API key from Developers → API keys (NEXUS_API_KEY) or a portal login
+      (NEXUS_LOGIN_EMAIL / NEXUS_LOGIN_PASSWORD → POST /v1/accounts/users/login, 30-min token + refresh).
+Send:  POST /v1/whatsapp/send   {from, to, category, template, language, clientTxnId, templateValues}  (approved template, any time)
+       POST /v1/whatsapp/text   {from, to, type:"text", text:{body}, country}                         (only inside a 24-h customer window)
+       POST /v1/sms/send        {msg, recipient, sender, category: promo|otp|txn, clientTxnId}
+Lists: GET /v1/whatsapp/templates?pgSize&pgIndex · GET /v1/whatsapp/profiles
+`templateValues` is ONE comma-separated string in the order header,button,body — so every value is made comma-safe
+(U+201A looks like a comma but does not split).  Credentials live in env (secrets), the choices (sender number,
+templates, mode) in notification_channels {channel:"whatsapp", provider:"nexus"}.
+"""
+import asyncio
+import logging
+import os
+import re
+import time
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+from database import db
+from helpers.permissions import is_full_access
+from helpers.session_auth import current_actor
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/whatsapp", tags=["WhatsApp (e& Nexus)"])
+
+COL = "notification_channels"
+Q = {"channel": "whatsapp", "provider": "nexus"}
+DEFAULT_BASE = "https://nexus.eandenterprise.com/api"
+MODES = ("nexus_first", "nexus_only", "engati_only")
+_tok: Dict[str, Any] = {"access": None, "refresh": None, "exp": 0.0, "source": None}
+_tpl_cache: Dict[str, Any] = {"ts": 0.0, "rows": []}
+_lock = asyncio.Lock()
+
+
+# ── config / credentials ─────────────────────────────────────────────
+def creds_status() -> Dict[str, Any]:
+    key = bool((os.environ.get("NEXUS_API_KEY") or "").strip())
+    login = bool((os.environ.get("NEXUS_LOGIN_EMAIL") or "").strip() and (os.environ.get("NEXUS_LOGIN_PASSWORD") or "").strip())
+    return {"api_key": key, "login": login, "any": key or login,
+            "login_email": (os.environ.get("NEXUS_LOGIN_EMAIL") or "").strip() if login else ""}
+
+
+async def get_nexus_config() -> Optional[Dict[str, Any]]:
+    """Saved Nexus choices, or None when nothing is saved yet. Credentials are checked separately (creds_status)."""
+    cfg = await db[COL].find_one(Q, {"_id": 0})
+    return cfg or None
+
+
+def nexus_active(cfg: Optional[Dict[str, Any]]) -> bool:
+    """True when WhatsApp sends should go to Nexus (saved, enabled, sender chosen, credentials present, not 'engati_only')."""
+    return bool(cfg and cfg.get("enabled", True) and cfg.get("from_number") and creds_status()["any"]
+                and (cfg.get("mode") or "nexus_first") != "engati_only")
+
+
+def nexus_fallback_to_engati(cfg: Optional[Dict[str, Any]]) -> bool:
+    return bool(cfg) and (cfg.get("mode") or "nexus_first") == "nexus_first"
+
+
+def _base(cfg: Optional[Dict[str, Any]]) -> str:
+    return ((cfg or {}).get("api_base") or DEFAULT_BASE).rstrip("/")
+
+
+def _safety_mode() -> bool:
+    return os.environ.get("SAFETY_MODE", "false").strip().lower() in ("true", "1", "yes")
+
+
+# ── bearer token ─────────────────────────────────────────────────────
+async def _login(base: str) -> Dict[str, Any]:
+    email = (os.environ.get("NEXUS_LOGIN_EMAIL") or "").strip()
+    pwd = os.environ.get("NEXUS_LOGIN_PASSWORD") or ""
+    async with httpx.AsyncClient(timeout=30) as client:
+        r = await client.post(f"{base}/v1/accounts/users/login", json={"email": email, "password": pwd})
+    try:
+        data = r.json()
+    except Exception:  # noqa: BLE001
+        data = {"raw": r.text[:300]}
+    if r.status_code != 200 or not (isinstance(data, dict) and data.get("access_token")):
+        raise RuntimeError(f"Nexus login failed (HTTP {r.status_code}): {str(data)[:200]}")
+    return data
+
+
+async def _refresh(base: str, refresh_token: str) -> Optional[Dict[str, Any]]:
+    async with httpx.AsyncClient(timeout=30) as client:
+        r = await client.post(f"{base}/v1/accounts/users/refreshtoken", json={"refresh_token": refresh_token})
+    if r.status_code != 200:
+        return None
+    try:
+        data = r.json()
+    except Exception:  # noqa: BLE001
+        return None
+    return data if isinstance(data, dict) and data.get("access_token") else None
+
+
+async def bearer_token(cfg: Optional[Dict[str, Any]] = None, force: bool = False) -> str:
+    """API key wins; otherwise a cached login token, refreshed/renewed when it is about to expire."""
+    key = (os.environ.get("NEXUS_API_KEY") or "").strip()
+    if key:
+        return key
+    st = creds_status()
+    if not st["login"]:
+        raise RuntimeError("Nexus credentials missing — add NEXUS_API_KEY or NEXUS_LOGIN_EMAIL + NEXUS_LOGIN_PASSWORD")
+    async with _lock:
+        if not force and _tok["access"] and time.time() < _tok["exp"] - 60:
+            return _tok["access"]
+        base = _base(cfg if cfg is not None else await get_nexus_config())
+        data = None
+        if _tok.get("refresh") and not force:
+            try:
+                data = await _refresh(base, _tok["refresh"])
+            except Exception as e:  # noqa: BLE001
+                logger.info("[nexus] refresh failed, logging in again: %s", e)
+        if not data:
+            data = await _login(base)
+        _tok["access"] = data["access_token"]
+        _tok["refresh"] = data.get("refresh_token")
+        _tok["exp"] = time.time() + float(data.get("expires_in") or 1800)
+        _tok["source"] = "login"
+        return _tok["access"]
+
+
+async def _api(method: str, path: str, *, cfg: Optional[Dict[str, Any]] = None, json_body: Any = None,
+               params: Optional[Dict[str, Any]] = None, timeout: float = 30.0) -> Tuple[int, Any]:
+    """One authenticated call; a 401 gets a fresh token and ONE retry."""
+    cfg = cfg if cfg is not None else await get_nexus_config()
+    base = _base(cfg)
+    for attempt in (0, 1):
+        tok = await bearer_token(cfg, force=attempt == 1)
+        headers = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "Accept": "application/json"}
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            r = await client.request(method, f"{base}{path}", json=json_body, params=params, headers=headers)
+        if r.status_code == 401 and attempt == 0 and not (os.environ.get("NEXUS_API_KEY") or "").strip():
+            continue
+        try:
+            data = r.json()
+        except Exception:  # noqa: BLE001
+            data = {"raw": (r.text or "")[:500]}
+        return r.status_code, data
+    return 401, {"error": "unauthorized"}
+
+
+# ── value helpers ────────────────────────────────────────────────────
+def _digits(phone: str) -> str:
+    return re.sub(r"\D", "", str(phone or ""))
+
+
+def _safe_value(s: Any) -> str:
+    """WhatsApp drops params with newlines/tabs/4+ spaces; Nexus splits templateValues on commas."""
+    t = str(s if s is not None else "")
+    t = re.sub(r"[\r\n\t]+", " ", t)
+    t = re.sub(r" {4,}", "   ", t)
+    return t.replace(",", "\u201a").strip()
+
+
+def _values_from_meta_template(template: Dict[str, Any]) -> Tuple[List[str], List[str], List[str]]:
+    """(header, button, body) values from a Meta/Engati-shaped template object."""
+    header: List[str] = []
+    button: List[str] = []
+    body: List[str] = []
+    for comp in template.get("components") or []:
+        ctype = str(comp.get("type") or "").lower()
+        for p in comp.get("parameters") or []:
+            ptype = str(p.get("type") or "").lower()
+            if ptype == "text":
+                val = p.get("text", "")
+            elif ptype in ("document", "image", "video"):
+                val = (p.get(ptype) or {}).get("link", "")
+            else:
+                val = p.get("payload") or p.get("text") or ""
+            (header if ctype == "header" else button if ctype == "button" else body).append(str(val))
+    return header, button, body
+
+
+def _mask(phone: str) -> str:
+    p = _digits(phone)
+    return p if len(p) <= 5 else p[:4] + "•" * (len(p) - 7) + p[-3:]
+
+
+# ── templates / profiles ─────────────────────────────────────────────
+def _normalize_template(t: Dict[str, Any]) -> Dict[str, Any]:
+    info = t.get("template_info") or t.get("components") or []
+    body = next((c for c in info if str(c.get("type", "")).upper() == "BODY"), {})
+    header = next((c for c in info if str(c.get("type", "")).upper() == "HEADER"), {})
+    text = body.get("text") or ""
+    return {
+        "name": t.get("template_name") or t.get("name"), "language": t.get("template_language") or t.get("language") or "en",
+        "status": str(t.get("status") or "").lower(), "category": (t.get("template_category") or t.get("category") or "").upper(),
+        "var_count": len(set(re.findall(r"{{(\d+)}}", text))), "body": text,
+        "header_format": str(header.get("format") or "").upper() if header else "", "waba_number": t.get("waba_number"),
+        "namespace": t.get("namespace"),
+    }
+
+
+async def list_templates(cfg: Optional[Dict[str, Any]] = None, *, fresh: bool = False) -> List[Dict[str, Any]]:
+    if not fresh and _tpl_cache["rows"] and time.time() - _tpl_cache["ts"] < 300:
+        return _tpl_cache["rows"]
+    rows: List[Dict[str, Any]] = []
+    for idx in range(0, 10):
+        status, data = await _api("GET", "/v1/whatsapp/templates", cfg=cfg, params={"pgSize": 100, "pgIndex": idx})
+        if status != 200:
+            raise RuntimeError(f"Nexus template list returned HTTP {status}: {str(data)[:200]}")
+        page = data if isinstance(data, list) else (data.get("data") or data.get("templates") or data.get("rows") or []) if isinstance(data, dict) else []
+        rows.extend(_normalize_template(t) for t in page if isinstance(t, dict))
+        if len(page) < 100:
+            break
+    _tpl_cache["rows"], _tpl_cache["ts"] = rows, time.time()
+    return rows
+
+
+async def list_profiles(cfg: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    status, data = await _api("GET", "/v1/whatsapp/profiles", cfg=cfg)
+    if status != 200:
+        raise RuntimeError(f"Nexus profiles returned HTTP {status}: {str(data)[:200]}")
+    page = data if isinstance(data, list) else (data.get("data") or []) if isinstance(data, dict) else []
+    return [{"wa_number": p.get("wa_number"), "wa_name": p.get("wa_name"), "phone_number_id": p.get("phone_number_id"),
+             "quality_rating": p.get("quality_rating"), "callback_url": p.get("callback_url")} for p in page if isinstance(p, dict)]
+
+
+async def _template_meta(name: str, lang: str, cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    try:
+        rows = await list_templates(cfg)
+    except Exception as e:  # noqa: BLE001
+        logger.info("[nexus] template list unavailable for category lookup: %s", e)
+        return {}
+    return next((t for t in rows if t["name"] == name and (t["language"] or "en") == (lang or "en")), {}) or \
+        next((t for t in rows if t["name"] == name), {})
+
+
+# ── sending ──────────────────────────────────────────────────────────
+def _ok(status: int, data: Any) -> bool:
+    if status not in (200, 201, 202):
+        return False
+    if isinstance(data, dict):
+        sc = data.get("statusCode")
+        if sc not in (None, 0, "0"):
+            return False
+        if data.get("error") or data.get("errors"):
+            return False
+    return True
+
+
+def _err(status: int, data: Any) -> str:
+    if isinstance(data, dict):
+        main = data.get("error") or data.get("message") or data.get("statusMsg") or data.get("raw") or f"HTTP {status}"
+        details = data.get("errors")
+        if details:
+            main = f"{main}: {'; '.join(map(str, details)) if isinstance(details, list) else details}"
+        return str(main)[:300]
+    return f"HTTP {status}: {str(data)[:200]}"
+
+
+async def send_template(phone: str, template_name: str, values: List[str], *, lang: Optional[str] = None,
+                        header_values: Optional[List[str]] = None, button_values: Optional[List[str]] = None,
+                        category: Optional[str] = None, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Approved-template send (POST /v1/whatsapp/send). `values` are the BODY placeholders in order."""
+    cfg = config if config is not None else await get_nexus_config()
+    if not cfg:
+        return {"success": False, "error": "e& Nexus WhatsApp not configured", "provider": "nexus"}
+    if not cfg.get("enabled", True):
+        return {"success": False, "error": "e& Nexus WhatsApp channel disabled", "provider": "nexus"}
+    if not creds_status()["any"]:
+        return {"success": False, "error": "e& Nexus credentials missing (NEXUS_API_KEY or login)", "provider": "nexus"}
+    if _safety_mode():
+        logger.warning("[nexus] SAFETY_MODE active — WhatsApp send to %s SUPPRESSED (preview/non-prod pod)", phone)
+        return {"success": False, "suppressed": True, "reason": "safety_mode_preview", "phone": phone, "provider": "nexus"}
+    lang = lang or cfg.get("template_lang") or "en"
+    meta = await _template_meta(template_name, lang, cfg)
+    cat = (category or meta.get("category") or cfg.get("default_category") or "UTILITY").upper()
+    all_values = [_safe_value(v) for v in (header_values or []) + (button_values or []) + list(values or [])]
+    body: Dict[str, Any] = {"from": _digits(cfg.get("from_number")), "to": _digits(phone), "category": cat,
+                            "template": template_name, "language": lang, "clientTxnId": f"nishka-{uuid.uuid4().hex[:20]}"}
+    if all_values:
+        body["templateValues"] = ",".join(all_values)
+    try:
+        status, data = await _api("POST", "/v1/whatsapp/send", cfg=cfg, json_body=body)
+    except Exception as e:  # noqa: BLE001
+        logger.exception("[nexus] send exception")
+        return {"success": False, "error": str(e)[:300], "provider": "nexus"}
+    ok = _ok(status, data)
+    if not ok:
+        logger.warning("[nexus] send failed: HTTP %s %s", status, str(data)[:300])
+    return {"success": ok, "provider": "nexus", "http_status": status, "response": data,
+            "message_id": (data.get("txnId") if isinstance(data, dict) else None) or ("nexus" if ok else None),
+            "error": None if ok else _err(status, data)}
+
+
+async def send_meta_template(phone: str, template: Dict[str, Any], *, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Route a Meta/Engati-shaped template object ({name, language, components}) through Nexus."""
+    header, button, body = _values_from_meta_template(template)
+    lang = ((template.get("language") or {}).get("code") if isinstance(template.get("language"), dict) else template.get("language")) or None
+    return await send_template(phone, template.get("name") or "", body, lang=lang, header_values=header, button_values=button, config=config)
+
+
+async def send_notification(phone: str, message: str, *, template_name: Optional[str] = None, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Free text goes into the configured one-variable notification template."""
+    cfg = config if config is not None else await get_nexus_config()
+    if not cfg:
+        return {"success": False, "error": "e& Nexus WhatsApp not configured", "provider": "nexus"}
+    name = template_name or cfg.get("notification_template_name") or "alert_template"
+    return await send_template(phone, name, [message], config=cfg)
+
+
+async def send_text(phone: str, text: str, *, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Session text (POST /v1/whatsapp/text) — Nexus answers 409 when the person has not written to us in 24 h."""
+    cfg = config if config is not None else await get_nexus_config()
+    if not cfg:
+        return {"success": False, "error": "e& Nexus WhatsApp not configured", "provider": "nexus"}
+    if _safety_mode():
+        return {"success": False, "suppressed": True, "reason": "safety_mode_preview", "phone": phone, "provider": "nexus"}
+    body = {"from": _digits(cfg.get("from_number")), "to": _digits(phone), "type": "text", "text": {"body": str(text or "")[:4000]},
+            "country": (cfg.get("country") or "AE").upper()}
+    try:
+        status, data = await _api("POST", "/v1/whatsapp/text", cfg=cfg, json_body=body)
+    except Exception as e:  # noqa: BLE001
+        return {"success": False, "error": str(e)[:300], "provider": "nexus"}
+    ok = _ok(status, data)
+    return {"success": ok, "provider": "nexus", "http_status": status, "response": data,
+            "message_id": (data.get("txnId") if isinstance(data, dict) else None) or (str(data.get("raw"))[:60] if isinstance(data, dict) and data.get("raw") else None),
+            "error": None if ok else ("No open 24-hour chat with this number — use a template" if status == 409 else _err(status, data))}
+
+
+async def send_sms(phone: str, text: str, *, category: str = "txn", config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """SMS via POST /v1/sms/send with the configured alphanumeric sender ID."""
+    cfg = config if config is not None else await get_nexus_config()
+    if not cfg or not cfg.get("sms_sender"):
+        return {"success": False, "error": "SMS sender ID not configured", "provider": "nexus_sms"}
+    if _safety_mode():
+        return {"success": False, "suppressed": True, "reason": "safety_mode_preview", "phone": phone, "provider": "nexus_sms"}
+    body = {"msg": str(text or "")[:1600], "recipient": _digits(phone), "sender": cfg["sms_sender"],
+            "category": category if category in ("promo", "otp", "txn") else "txn", "clientTxnId": f"nishka-{uuid.uuid4().hex[:20]}"}
+    try:
+        status, data = await _api("POST", "/v1/sms/send", cfg=cfg, json_body=body)
+    except Exception as e:  # noqa: BLE001
+        return {"success": False, "error": str(e)[:300], "provider": "nexus_sms"}
+    ok = _ok(status, data)
+    return {"success": ok, "provider": "nexus_sms", "http_status": status, "response": data,
+            "message_id": (data.get("txnId") if isinstance(data, dict) else None), "error": None if ok else _err(status, data)}
+
+
+# ── admin endpoints (SuperAdmin / owner only) ───────────────────────
+async def _admin(request: Request) -> Dict[str, Any]:
+    me = current_actor(request)
+    if not is_full_access(str(me.get("employee_id") or ""), str(me.get("role") or "")):
+        raise HTTPException(status_code=403, detail="Only SuperAdmin / Owner can manage the messaging provider")
+    return me
+
+
+def _webhook_url(cfg: Optional[Dict[str, Any]]) -> str:
+    base = (os.environ.get("PUBLIC_BASE_URL") or "").rstrip("/")
+    token = (cfg or {}).get("webhook_token") or ""
+    return f"{base}/api/whatsapp/nexus/delivery-webhook" + (f"?token={token}" if token else "") if base else ""
+
+
+async def _public_config(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    cfg = cfg or {}
+    st = creds_status()
+    engati = await db[COL].find_one({"channel": "whatsapp", "provider": "engati"}, {"_id": 0, "api_key": 1, "customer_id": 1, "bot_key": 1, "enabled": 1,
+                                                                                    "notification_template_name": 1, "report_template_name": 1, "sender_number": 1})
+    engati_ok = bool(engati and engati.get("api_key") and engati.get("customer_id") and engati.get("bot_key"))
+    return {
+        "saved": bool(cfg), "enabled": cfg.get("enabled", True) if cfg else False, "mode": cfg.get("mode") or "nexus_first",
+        "api_base": _base(cfg), "from_number": cfg.get("from_number") or "", "country": cfg.get("country") or "AE",
+        "template_lang": cfg.get("template_lang") or "en", "default_category": cfg.get("default_category") or "UTILITY",
+        "notification_template_name": cfg.get("notification_template_name") or "", "report_template_name": cfg.get("report_template_name") or "",
+        "sms_sender": cfg.get("sms_sender") or "", "sms_fallback": bool(cfg.get("sms_fallback")),
+        "webhook_token": cfg.get("webhook_token") or "", "delivery_webhook_url": _webhook_url(cfg),
+        "updated_at": cfg.get("updated_at"), "updated_by": cfg.get("updated_by"),
+        "credentials": {"api_key": st["api_key"], "login": st["login"], "login_email": st["login_email"]},
+        "active": nexus_active(cfg), "safety_mode": _safety_mode(),
+        "engati": {"configured": engati_ok, "enabled": bool(engati and engati.get("enabled", True)) if engati_ok else False,
+                   "notification_template_name": (engati or {}).get("notification_template_name") or "",
+                   "report_template_name": (engati or {}).get("report_template_name") or "", "sender_number": (engati or {}).get("sender_number") or ""},
+        "last_test": cfg.get("last_test"),
+    }
+
+
+@router.get("/nexus/config")
+async def nexus_get_config(request: Request):
+    await _admin(request)
+    return await _public_config(await get_nexus_config())
+
+
+class NexusConfigUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    mode: Optional[str] = None
+    api_base: Optional[str] = None
+    from_number: Optional[str] = None
+    country: Optional[str] = None
+    template_lang: Optional[str] = None
+    default_category: Optional[str] = None
+    notification_template_name: Optional[str] = None
+    report_template_name: Optional[str] = None
+    sms_sender: Optional[str] = None
+    sms_fallback: Optional[bool] = None
+    webhook_token: Optional[str] = None
+
+
+@router.put("/nexus/config")
+async def nexus_put_config(update: NexusConfigUpdate, request: Request):
+    me = await _admin(request)
+    patch = {k: v for k, v in update.dict().items() if v is not None}
+    if "mode" in patch and patch["mode"] not in MODES:
+        raise HTTPException(status_code=400, detail=f"mode must be one of {MODES}")
+    for k in ("api_base", "from_number", "country", "template_lang", "default_category", "notification_template_name", "report_template_name", "sms_sender", "webhook_token"):
+        if k in patch and isinstance(patch[k], str):
+            patch[k] = patch[k].strip()
+    if "from_number" in patch:
+        patch["from_number"] = _digits(patch["from_number"])
+    if "sms_sender" in patch and patch["sms_sender"] and not re.fullmatch(r"[A-Za-z0-9]{4,12}", patch["sms_sender"]):
+        raise HTTPException(status_code=400, detail="SMS sender ID must be 4–12 letters/digits (as registered in Nexus → Numbers)")
+    if not patch:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    existing = await get_nexus_config() or {}
+    if not existing.get("webhook_token") and not patch.get("webhook_token"):
+        patch["webhook_token"] = uuid.uuid4().hex
+    patch.update({"channel": "whatsapp", "provider": "nexus", "updated_at": datetime.now(timezone.utc).isoformat(), "updated_by": str(me.get("employee_id") or "")})
+    await db[COL].update_one(Q, {"$set": patch}, upsert=True)
+    try:
+        from helpers.audit import log_audit
+        changed = ", ".join(f"{k}={patch[k]}" for k in patch if k not in ("channel", "provider", "updated_at", "updated_by", "webhook_token"))
+        await log_audit(employee_id=str(me.get("employee_id") or ""), action="whatsapp_provider_updated", details=f"e& Nexus: {changed}"[:900])
+    except Exception:  # noqa: BLE001
+        pass
+    _tpl_cache["ts"] = 0.0
+    return await _public_config(await get_nexus_config())
+
+
+@router.post("/nexus/connection-test")
+async def nexus_connection_test(request: Request):
+    """Signs in (or uses the API key) and lists the WhatsApp numbers + approved templates — no message is sent."""
+    await _admin(request)
+    cfg = await get_nexus_config()
+    st = creds_status()
+    if not st["any"]:
+        return {"ok": False, "step": "credentials", "error": "No Nexus credentials saved yet (NEXUS_API_KEY or NEXUS_LOGIN_EMAIL + NEXUS_LOGIN_PASSWORD)"}
+    try:
+        await bearer_token(cfg, force=True)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "step": "login", "error": str(e)[:300], "auth": "api_key" if st["api_key"] else "login"}
+    out: Dict[str, Any] = {"ok": True, "auth": "api_key" if st["api_key"] else "login", "profiles": [], "templates": [], "errors": {}}
+    try:
+        out["profiles"] = await list_profiles(cfg)
+    except Exception as e:  # noqa: BLE001
+        out["errors"]["profiles"] = str(e)[:300]
+    try:
+        out["templates"] = await list_templates(cfg, fresh=True)
+    except Exception as e:  # noqa: BLE001
+        out["errors"]["templates"] = str(e)[:300]
+    out["ok"] = not out["errors"] or bool(out["profiles"]) or bool(out["templates"])
+    return out
+
+
+@router.get("/nexus/templates")
+async def nexus_templates(request: Request, fresh: bool = False):
+    await _admin(request)
+    try:
+        rows = await list_templates(await get_nexus_config(), fresh=fresh)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=str(e)[:300])
+    return {"rows": rows, "approved": [t for t in rows if t["status"] == "approved"]}
+
+
+@router.get("/nexus/profiles")
+async def nexus_profiles(request: Request):
+    await _admin(request)
+    try:
+        return {"rows": await list_profiles(await get_nexus_config())}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=str(e)[:300])
+
+
+class NexusTest(BaseModel):
+    phone: str
+    kind: str = "template"  # template | text | sms | document
+    message: Optional[str] = None
+    template_name: Optional[str] = None
+    values: Optional[List[str]] = None
+
+
+@router.post("/nexus/test")
+async def nexus_test(body: NexusTest, request: Request):
+    """Fire ONE real message to a phone number (the admin's own, normally) and remember the outcome."""
+    me = await _admin(request)
+    cfg = await get_nexus_config()
+    if not cfg:
+        raise HTTPException(status_code=400, detail="Save the Nexus settings first")
+    msg = body.message or f"Nishka One test from e& Nexus · {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M')} UTC"  # date-fmt-ok
+    if body.kind == "text":
+        res = await send_text(body.phone, msg, config=cfg)
+    elif body.kind == "sms":
+        res = await send_sms(body.phone, msg, category="txn", config=cfg)
+    elif body.kind == "document":
+        tmpl = body.template_name or cfg.get("report_template_name")
+        if not tmpl:
+            raise HTTPException(status_code=400, detail="Pick the document (PDF) template first")
+        res = await send_template(body.phone, tmpl, [msg], header_values=["https://www.w3.org/WHO/TR/WD-html40-970917/html40.pdf"], config=cfg)
+    else:
+        tmpl = body.template_name or cfg.get("notification_template_name")
+        if not tmpl:
+            raise HTTPException(status_code=400, detail="Pick the notification template first")
+        res = await send_template(body.phone, tmpl, body.values or [msg], config=cfg)
+    try:
+        from routes.whatsapp_delivery import log_send
+        await log_send(body.phone, msg, res, "routes.whatsapp_nexus", {"module": "routes.whatsapp_nexus", "kind": f"nexus_test_{body.kind}", "employee_id": me.get("employee_id")})
+    except Exception:  # noqa: BLE001
+        pass
+    await db[COL].update_one(Q, {"$set": {"last_test": {"at": datetime.now(timezone.utc).isoformat(), "by": str(me.get("employee_id") or ""), "kind": body.kind,
+                                                        "to": _mask(body.phone), "success": bool(res.get("success")), "suppressed": bool(res.get("suppressed")),
+                                                        "error": res.get("error") or res.get("reason"), "http_status": res.get("http_status")}}})
+    return {"kind": body.kind, "to": _mask(body.phone), **{k: res.get(k) for k in ("success", "suppressed", "reason", "error", "http_status", "message_id", "provider")},
+            "response": res.get("response")}
+
+
+@router.get("/nexus/delivery-webhook")
+async def nexus_webhook_verify(request: Request):
+    from routes.whatsapp_engati import delivery_webhook_verify
+    return await delivery_webhook_verify(request)
+
+
+@router.post("/nexus/delivery-webhook")
+async def nexus_webhook(request: Request):
+    """Nexus WhatsApp profile callback URL → same parser/store as the Engati receipts (Meta-style status events)."""
+    from routes.whatsapp_engati import delivery_webhook
+    return await delivery_webhook(request)

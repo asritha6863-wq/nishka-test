@@ -2215,7 +2215,7 @@ async def upload_stock_turn_excel(
             inserted += 1
 
     _clear_stock_turn_cache()  # reflect new stock on the next report load
-    return {
+    out = {
         "success": True,
         "rows_processed": updated + inserted,
         "inserted": inserted,
@@ -2223,6 +2223,15 @@ async def upload_stock_turn_excel(
         "skipped_out_of_scope": skipped_scope,
         "errors": errors,
     }
+    try:  # pt.460 — plain-English note on what this stock file changed (Claude, in the background)
+        import uuid as _uuid
+        from routes.ai_assistant import schedule_upload_summary
+        out["ai_summary_ref"] = f"st-{_uuid.uuid4().hex[:10]}"
+        schedule_upload_summary("stock_turn", out["ai_summary_ref"], {**out, "filename": file.filename, "errors": errors[:15], "error_count": len(errors)},
+                                title="Stock Turn product stock upload", actor=employee_id or "")
+    except Exception:  # noqa: BLE001
+        pass
+    return out
 
 # ---------------------------------------------------------------------------
 # EXPORT — the computed report as Excel (Products + Categories sheets).

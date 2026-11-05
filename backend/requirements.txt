@@ -1,5 +1,5 @@
 --extra-index-url https://d33sy5i8bnduwe.cloudfront.net/simple/
-emergentintegrations==0.1.1
+emergentintegrations==0.2.2
 
 aiohappyeyeballs==2.6.1
 aiohttp==3.13.3

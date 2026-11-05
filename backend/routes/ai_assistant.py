@@ -1,0 +1,417 @@
+"""pt.460 — Nishka AI assistant (Claude Sonnet 5.5) + plain-English upload summaries.
+
+Chat: persistent sessions (ai_chat_sessions / ai_chat_messages), every turn = classify → OUR aggregation → answer,
+so numbers are never invented. Reuses the Ask-Nishka intents (sales, walk-ins, incentives, performers, staff) and adds
+scheme_customers, sop_policy and general. Follow-up questions work because the classifier and the writer both see the
+last turns of the conversation. Answers stream over SSE (portal) or come back as JSON (phone app).
+Access: SuperAdmin always; the setting `settings{setting_type:"ai_assistant"}.access` widens it to management/HO or everyone.
+"""
+import asyncio
+import json
+import logging
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from database import db
+from helpers.ai_models import TEXT_MODEL, TEXT_MODEL_LABEL, llm_key, text_chat
+from helpers.branch_scope import normalize_branch, get_user_allowed_branches
+from helpers.permissions import is_full_access
+from helpers.session_auth import current_actor
+from helpers.uae_date import uae_now
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/ai", tags=["AI assistant"])
+
+SESS, MSGS, SUMMARIES = "ai_chat_sessions", "ai_chat_messages", "upload_ai_summaries"
+MANAGEMENT_ROLES = {"superadmin", "coo", "chairman", "md", "director", "cluster_director", "zonal_director", "hr", "admin",
+                    "manager", "store_manager", "area_manager", "ho", "head_office", "finance", "accounts", "it"}
+ACCESS_LEVELS = ("admins", "management", "everyone")
+HISTORY_TURNS = 8
+
+
+# ── access ───────────────────────────────────────────────────────────
+async def access_setting() -> Dict[str, Any]:
+    s = await db.settings.find_one({"setting_type": "ai_assistant"}, {"_id": 0}) or {}
+    return {"enabled": s.get("enabled", True), "access": s.get("access") if s.get("access") in ACCESS_LEVELS else "admins",
+            "updated_at": s.get("updated_at"), "updated_by": s.get("updated_by")}
+
+
+def _is_management(u: Dict[str, Any]) -> bool:
+    role = str(u.get("role") or "").strip().lower()
+    return bool(u.get("is_admin")) or role in MANAGEMENT_ROLES or str(u.get("branch_id") or "").upper() in ("HO", "HEAD OFFICE")
+
+
+async def _user(request: Request) -> Dict[str, Any]:
+    me = current_actor(request)
+    eid = str(me.get("employee_id") or "")
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_admin": 1, "branch_id": 1, "branch": 1, "is_active": 1, "designation": 1})
+    if not u or u.get("is_active") is False:
+        raise HTTPException(status_code=401, detail="Please sign in again")
+    return u
+
+
+async def can_use(u: Dict[str, Any]) -> Dict[str, Any]:
+    st = await access_setting()
+    full = is_full_access(str(u.get("employee_id") or ""), str(u.get("role") or ""))
+    if not st["enabled"] and not full:
+        return {"allowed": False, "reason": "The AI assistant is switched off for now", "access": st["access"], "can_manage": full}
+    ok = full or st["access"] == "everyone" or (st["access"] == "management" and _is_management(u))
+    return {"allowed": ok, "access": st["access"], "can_manage": full, "model": TEXT_MODEL_LABEL,
+            "reason": None if ok else {"admins": "Only SuperAdmins can use the assistant while it is being tested",
+                                       "management": "The assistant is open to management and head office only"}.get(st["access"], "Not allowed")}
+
+
+async def _gate(request: Request) -> Dict[str, Any]:
+    u = await _user(request)
+    acc = await can_use(u)
+    if not acc["allowed"]:
+        raise HTTPException(status_code=403, detail=acc["reason"] or "Not allowed")
+    if not llm_key():
+        raise HTTPException(status_code=503, detail="AI assistant is not configured (missing LLM key)")
+    return u
+
+
+@router.get("/assistant/access")
+async def assistant_access(request: Request):
+    u = await _user(request)
+    return await can_use(u)
+
+
+class AccessUpdate(BaseModel):
+    access: Optional[str] = None
+    enabled: Optional[bool] = None
+
+
+@router.put("/assistant/access")
+async def assistant_set_access(body: AccessUpdate, request: Request):
+    u = await _user(request)
+    if not is_full_access(str(u.get("employee_id") or ""), str(u.get("role") or "")):
+        raise HTTPException(status_code=403, detail="Only SuperAdmin can change who may use the assistant")
+    patch: Dict[str, Any] = {}
+    if body.access is not None:
+        if body.access not in ACCESS_LEVELS:
+            raise HTTPException(status_code=400, detail=f"access must be one of {ACCESS_LEVELS}")
+        patch["access"] = body.access
+    if body.enabled is not None:
+        patch["enabled"] = bool(body.enabled)
+    if not patch:
+        raise HTTPException(status_code=400, detail="Nothing to change")
+    patch.update({"setting_type": "ai_assistant", "updated_at": datetime.now(timezone.utc).isoformat(), "updated_by": u["employee_id"]})
+    await db.settings.update_one({"setting_type": "ai_assistant"}, {"$set": patch}, upsert=True)
+    try:
+        from helpers.audit import log_audit
+        await log_audit(employee_id=u["employee_id"], action="ai_assistant_access", details=f"AI assistant: {patch.get('access', '')} enabled={patch.get('enabled', '')}")
+    except Exception:  # noqa: BLE001
+        pass
+    return await access_setting()
+
+
+# ── sessions ─────────────────────────────────────────────────────────
+def _sess_view(s: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: s.get(k) for k in ("session_id", "title", "created_at", "updated_at", "message_count", "last_intent")}
+
+
+@router.get("/assistant/sessions")
+async def list_sessions(request: Request):
+    u = await _gate(request)
+    rows = [_sess_view(s) async for s in db[SESS].find({"employee_id": u["employee_id"], "deleted": {"$ne": True}}, {"_id": 0}).sort("updated_at", -1).limit(40)]
+    return {"rows": rows}
+
+
+class NewSession(BaseModel):
+    title: Optional[str] = None
+
+
+@router.post("/assistant/sessions")
+async def new_session(body: NewSession, request: Request):
+    u = await _gate(request)
+    now = datetime.now(timezone.utc).isoformat()
+    s = {"session_id": f"chat-{uuid.uuid4().hex[:12]}", "employee_id": u["employee_id"], "title": (body.title or "New conversation")[:80],
+         "created_at": now, "updated_at": now, "message_count": 0}
+    await db[SESS].insert_one(dict(s))
+    return _sess_view(s)
+
+
+@router.delete("/assistant/sessions/{session_id}")
+async def delete_session(session_id: str, request: Request):
+    u = await _gate(request)
+    r = await db[SESS].update_one({"session_id": session_id, "employee_id": u["employee_id"]}, {"$set": {"deleted": True}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return {"ok": True}
+
+
+@router.get("/assistant/sessions/{session_id}/messages")
+async def session_messages(session_id: str, request: Request):
+    u = await _gate(request)
+    s = await db[SESS].find_one({"session_id": session_id, "employee_id": u["employee_id"], "deleted": {"$ne": True}}, {"_id": 0})
+    if not s:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    rows = [m async for m in db[MSGS].find({"session_id": session_id}, {"_id": 0, "message_id": 1, "role": 1, "content": 1, "intent": 1, "created_at": 1, "error": 1}).sort("created_at", 1).limit(200)]
+    return {"session": _sess_view(s), "rows": rows}
+
+
+# ── grounding (our own data) ─────────────────────────────────────────
+async def _scope(u: Dict[str, Any]):
+    full = is_full_access(str(u.get("employee_id") or ""), str(u.get("role") or ""))
+    allowed = None if full else await get_user_allowed_branches(db, str(u.get("employee_id") or ""))
+    return None if allowed is None else {normalize_branch(b) for b in allowed}
+
+
+async def _scheme_customers(spec: Dict[str, Any], allowed, now) -> Dict[str, Any]:
+    """Scheme book for the asker's stores: open states, overdue money, Direct (no salesperson) and the month's new-scheme leaders."""
+    from routes.scheme_payouts import COL, OPEN_STATES, STATE_LABEL
+    from routes.scheme_crm import ensure_crm_fresh
+    await ensure_crm_fresh()
+    match: Dict[str, Any] = {"source": "pos_report"}
+    branch = normalize_branch(spec.get("branch") or "") if spec.get("branch") else None
+    if branch:
+        match["store_branch"] = branch
+    elif allowed is not None:
+        match["store_branch"] = {"$in": sorted(allowed)}
+    st = {"$ifNull": ["$crm.state", "active"]}
+    by_state: Dict[str, int] = {}
+    async for g in db[COL].aggregate([{"$match": match}, {"$group": {"_id": st, "n": {"$sum": 1}, "due": {"$sum": {"$ifNull": ["$crm.amount_due", 0]}}}}]):
+        by_state[g["_id"]] = {"count": g["n"], "amount_due": round(g["due"], 2)}
+    direct = await db[COL].count_documents({**match, "employee_id": {"$in": [None, ""]}, "employee_name": {"$in": [None, ""]}})
+    month = spec.get("month") if isinstance(spec.get("month"), int) and 1 <= spec.get("month") <= 12 else now.month
+    year = spec.get("year") if isinstance(spec.get("year"), int) and 2000 < spec.get("year") < 2100 else now.year
+    ym = f"{year:04d}-{month:02d}"
+    leaders = []
+    async for g in db[COL].aggregate([{"$match": {**match, "invoice_date": {"$gte": f"{ym}-01", "$lte": f"{ym}-31"}}},
+                                      {"$group": {"_id": {"id": {"$ifNull": ["$employee_id", ""]}, "name": {"$ifNull": ["$employee_name", ""]}}, "n": {"$sum": 1},
+                                                  "value": {"$sum": {"$ifNull": ["$total_scheme_value", 0]}}, "branches": {"$addToSet": "$store_branch"}}},
+                                      {"$sort": {"n": -1, "value": -1}}, {"$limit": 8}]):
+        leaders.append({"seller": g["_id"]["name"] or "Direct — no salesperson", "seller_id": g["_id"]["id"], "new_schemes": g["n"], "scheme_value": round(g["value"], 2), "branches": g["branches"]})
+    by_branch = []
+    async for g in db[COL].aggregate([{"$match": {**match, "$expr": {"$in": [st, OPEN_STATES]}}}, {"$group": {"_id": "$store_branch", "open": {"$sum": 1},
+                                      "overdue": {"$sum": {"$cond": [{"$in": [st, ["overdue", "lapsed"]]}, 1, 0]}}, "due": {"$sum": {"$ifNull": ["$crm.amount_due", 0]}}}}, {"$sort": {"overdue": -1}}]):
+        by_branch.append({"branch": g["_id"], "open": g["open"], "overdue": g["overdue"], "amount_due": round(g["due"], 2)})
+    return {"intent": "scheme_customers", "branch": branch or "all your stores", "states": {STATE_LABEL.get(k, k): v for k, v in by_state.items()},
+            "open_total": sum(v["count"] for k, v in by_state.items() if k in OPEN_STATES), "direct_no_salesperson": direct,
+            "by_branch": by_branch[:15], "month": ym, "new_scheme_leaders": leaders,
+            "note": "Direct = POS invoice saved without a salesperson; a store manager can assign one in Scheme Customers."}
+
+
+async def _sop_policy(question: str, u: Dict[str, Any]) -> Dict[str, Any]:
+    from routes.sop_knowledge_base import search_kb
+    try:
+        res = await search_kb(q=question, employee_id=u["employee_id"], department=None, limit=4)
+    except HTTPException as e:
+        return {"intent": "sop_policy", "error": str(e.detail)}
+    docs = []
+    for r in res.get("results") or []:
+        steps = [f"{i + 1}. {s.get('action') or ''} — {s.get('detail') or ''}".strip(" —") for i, s in enumerate(r.get("steps") or [])][:12]
+        docs.append({"code": r.get("id") or r.get("code"), "title": r.get("title"), "department": r.get("department"), "category": r.get("category"),
+                     "description": (r.get("description") or "")[:600], "steps": steps, "version": r.get("version")})
+    return {"intent": "sop_policy", "matches": docs, "note": "Answer only from these SOPs; if none fits say the policy is not documented and suggest who to ask (HR / department head)."}
+
+
+async def _run(intent: str, spec: Dict[str, Any], u: Dict[str, Any], allowed, question: str) -> Dict[str, Any]:
+    now = uae_now()
+    if intent == "scheme_customers":
+        return await _scheme_customers(spec, allowed, now)
+    if intent == "sop_policy":
+        return await _sop_policy(question, u)
+    if intent == "general":
+        return {"intent": "general", "note": "No business data needed — answer from general knowledge about Nishka One (an HR + sales portal for Nishka Jewellery) and be brief."}
+    from routes.ai_search import _run_intent
+    month = spec.get("month") if isinstance(spec.get("month"), int) and 1 <= spec.get("month") <= 12 else now.month
+    year = spec.get("year") if isinstance(spec.get("year"), int) and 2000 < spec.get("year") < 2100 else now.year
+    return await _run_intent(intent, spec, year, month, now, allowed, requester=u)
+
+
+# ── prompts ──────────────────────────────────────────────────────────
+def _classify_sys() -> str:
+    from routes.ai_search import _CLASSIFY_SYS
+    base = _CLASSIFY_SYS.replace('"employee_lookup","unknown"]', '"employee_lookup","scheme_customers","sop_policy","general","unknown"]')
+    return base + """
+Additional intents:
+- "scheme_customers": anything about scheme / instalment customers — how many are overdue or due, overdue amount, Direct (no salesperson) schemes, who opened the most schemes this month / the scheme leader, a store's scheme book. Fill branch / month / year when named.
+- "sop_policy": HR policies, SOPs, procedures, rules ("what is the leave policy", "how do I process a sales return", "dress code", "probation rules").
+- "general": greetings, thanks, what can you do, explanations that need no company data.
+This is a CONVERSATION: use the earlier turns to resolve follow-ups ("and for Karama?", "same for last month", "who was second?") — carry the branch / period / metric forward from the previous question when the new one does not restate them."""
+
+
+def _answer_sys() -> str:
+    from routes.ai_search import _ANSWER_SYS
+    return _ANSWER_SYS + """
+- For scheme_customers DATA: open with open_total and the overdue count / amount_due, mention direct_no_salesperson when > 0 (one line), then the new_scheme_leaders for "month" as "1. SELLER — N new schemes · AED value", and by_branch lines when more than one store. Use the note when relevant.
+- For sop_policy DATA: answer from "matches" only, cite the SOP title (and code) you used, give the steps as a short numbered list when the question is "how do I…"; if matches is empty say it is not documented in the SOP library and whom to ask.
+- For general DATA: answer briefly and helpfully; you are the Nishka One assistant and can look up sales, walk-ins, incentives, scheme customers, staff and SOP policies for the asker's stores.
+- You are talking in a running conversation — keep continuity with earlier turns and never repeat the full context."""
+
+
+def _history_text(msgs: List[Dict[str, Any]]) -> str:
+    if not msgs:
+        return "(no earlier turns)"
+    return "\n".join(f"{'User' if m['role'] == 'user' else 'Assistant'}: {str(m.get('content') or '')[:700]}" for m in msgs)
+
+
+def _parse_json(raw: str) -> Dict[str, Any]:
+    from routes.ai_search import _parse_json
+    return _parse_json(raw)
+
+
+# ── ask ──────────────────────────────────────────────────────────────
+class Ask(BaseModel):
+    question: str
+    stream: bool = True
+
+
+async def _prepare(session_id: str, body: Ask, request: Request):
+    u = await _gate(request)
+    from routes.ai_search import _check_rate, _active_branches
+    _check_rate(u["employee_id"])
+    q = (body.question or "").strip()
+    if not q:
+        raise HTTPException(status_code=400, detail="Please type a question")
+    if len(q) > 2000:
+        raise HTTPException(status_code=400, detail="Please keep the question under 2000 characters")
+    s = await db[SESS].find_one({"session_id": session_id, "employee_id": u["employee_id"], "deleted": {"$ne": True}}, {"_id": 0})
+    if not s:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    history = [m async for m in db[MSGS].find({"session_id": session_id, "error": {"$ne": True}}, {"_id": 0, "role": 1, "content": 1}).sort("created_at", -1).limit(HISTORY_TURNS)]
+    history.reverse()
+    now = uae_now()
+    allowed = await _scope(u)
+    branches = await _active_branches()
+    ctx = (f"Current date: {now.strftime('%d/%m/%Y')} (UAE). Current month={now.month}, year={now.year}. Active branches: {', '.join(branches)}. "
+           f"The asker is employee {u['employee_id']} ({u.get('name') or ''}, {u.get('role') or ''}).")
+    user_msg_id = uuid.uuid4().hex
+    await db[MSGS].insert_one({"message_id": user_msg_id, "session_id": session_id, "employee_id": u["employee_id"], "role": "user", "content": q, "created_at": datetime.now(timezone.utc).isoformat()})
+    try:
+        from emergentintegrations.llm.chat import UserMessage
+        raw = await text_chat(f"{session_id}-classify-{user_msg_id[:8]}", _classify_sys()).send_message(
+            UserMessage(text=f"{ctx}\n\nConversation so far:\n{_history_text(history)}\n\nNew question: {q}"))
+        spec = _parse_json(raw)
+    except Exception as e:  # noqa: BLE001
+        logger.error("[ai-assistant] classify failed: %s", e)
+        spec = {"intent": "unknown"}
+    intent = spec.get("intent") or "unknown"
+    data = await _run(intent, spec, u, allowed, q)
+    prompt = (f"{ctx}\n\nConversation so far:\n{_history_text(history)}\n\nNew question: {q}\n\nDATA (JSON):\n{json.dumps(data, default=str)[:60000]}")
+    return u, s, q, intent, spec, data, prompt
+
+
+async def _finish(session_id: str, u: Dict[str, Any], s: Dict[str, Any], q: str, intent: str, spec: Dict[str, Any], answer: str, error: Optional[str] = None) -> Dict[str, Any]:
+    now = datetime.now(timezone.utc).isoformat()
+    mid = uuid.uuid4().hex
+    await db[MSGS].insert_one({"message_id": mid, "session_id": session_id, "employee_id": u["employee_id"], "role": "assistant", "content": answer, "intent": intent,
+                               "spec": spec, "created_at": now, **({"error": True} if error else {})})
+    patch: Dict[str, Any] = {"updated_at": now, "last_intent": intent}
+    if (s.get("message_count") or 0) == 0 or s.get("title") in (None, "", "New conversation"):
+        patch["title"] = q[:60] + ("…" if len(q) > 60 else "")
+    await db[SESS].update_one({"session_id": session_id}, {"$set": patch, "$inc": {"message_count": 2}})
+    try:
+        await db.ai_search_log.insert_one({"employee_id": u["employee_id"], "session_id": session_id, "query": q, "intent": intent, "spec": spec, "created_at": now, "assistant": True})
+    except Exception:  # noqa: BLE001
+        pass
+    return {"message_id": mid, "answer": answer, "intent": intent, "session_id": session_id, "error": error}
+
+
+@router.post("/assistant/sessions/{session_id}/ask")
+async def ask(session_id: str, body: Ask, request: Request):
+    u, s, q, intent, spec, data, prompt = await _prepare(session_id, body, request)
+    from emergentintegrations.llm.chat import UserMessage, TextDelta, StreamDone
+    chat = text_chat(f"{session_id}-answer-{uuid.uuid4().hex[:8]}", _answer_sys())
+
+    if not body.stream:
+        try:
+            answer = (await chat.send_message(UserMessage(text=prompt)) or "").strip()
+        except Exception as e:  # noqa: BLE001
+            logger.error("[ai-assistant] answer failed: %s", e)
+            return await _finish(session_id, u, s, q, intent, spec, "Sorry — the assistant is busy, please ask again in a moment.", error=str(e)[:200])
+        return {**(await _finish(session_id, u, s, q, intent, spec, answer)), "data": data}
+
+    async def gen():
+        yield f"event: meta\ndata: {json.dumps({'intent': intent, 'session_id': session_id})}\n\n"
+        parts: List[str] = []
+        err = None
+        try:
+            async for ev in chat.stream_message(UserMessage(text=prompt)):
+                if isinstance(ev, TextDelta):
+                    parts.append(ev.content)
+                    yield f"event: delta\ndata: {json.dumps({'t': ev.content})}\n\n"
+                elif isinstance(ev, StreamDone):
+                    break
+        except Exception as e:  # noqa: BLE001
+            logger.error("[ai-assistant] stream failed: %s", e)
+            err = str(e)[:200]
+            if not parts:
+                parts.append("Sorry — the assistant is busy, please ask again in a moment.")
+        done = await _finish(session_id, u, s, q, intent, spec, "".join(parts).strip(), error=err)
+        yield f"event: done\ndata: {json.dumps(done)}\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ── plain-English upload summaries ───────────────────────────────────
+_SUMMARY_SYS = """You write a short plain-English summary for a jewellery retail head office after a data file was uploaded into Nishka One.
+Use ONLY the figures in the DATA. 3–6 bullet points (•), British English, AED amounts with thousands separators, no markdown headings.
+Say what changed, what looks good, and what needs attention (unlinked sellers, overdue growth, skipped rows, missing branches) with a concrete next step.
+If a figure is missing do not guess — leave it out. Finish with one line starting "Next:" naming the single most useful action."""
+
+_BG: set = set()
+
+
+async def generate_upload_summary(kind: str, ref: str, stats: Dict[str, Any], *, title: str, actor: str = "") -> Optional[str]:
+    """Claude turns an upload's stats into a plain-English note; stored in upload_ai_summaries (one per kind+ref)."""
+    if not llm_key():
+        return None
+    try:
+        from emergentintegrations.llm.chat import UserMessage
+        slim = {k: v for k, v in (stats or {}).items() if k not in ("file_hash", "_id") and not isinstance(v, (bytes, bytearray))}
+        text = await text_chat(f"upload-summary-{kind}-{ref}", _SUMMARY_SYS, max_tokens=700).send_message(
+            UserMessage(text=f"Upload type: {title}\nDATA (JSON):\n{json.dumps(slim, default=str)[:20000]}"))
+        summary = (text or "").strip()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[ai-summary] %s %s failed: %s", kind, ref, e)
+        await db[SUMMARIES].update_one({"kind": kind, "ref": ref}, {"$set": {"kind": kind, "ref": ref, "title": title, "error": str(e)[:200], "created_at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
+        return None
+    await db[SUMMARIES].update_one({"kind": kind, "ref": ref}, {"$set": {"kind": kind, "ref": ref, "title": title, "summary": summary, "model": TEXT_MODEL[1],
+                                                                        "by": actor, "created_at": datetime.now(timezone.utc).isoformat()}, "$unset": {"error": ""}}, upsert=True)
+    return summary
+
+
+def schedule_upload_summary(kind: str, ref: str, stats: Dict[str, Any], *, title: str, actor: str = "") -> None:
+    """Fire-and-forget (the upload response must not wait for the LLM)."""
+    try:
+        t = asyncio.get_event_loop().create_task(generate_upload_summary(kind, ref, stats, title=title, actor=actor))
+        _BG.add(t)
+        t.add_done_callback(_BG.discard)
+    except Exception as e:  # noqa: BLE001
+        logger.info("[ai-summary] not scheduled: %s", e)
+
+
+@router.get("/upload-summary")
+async def upload_summary(request: Request, kind: str, ref: str):
+    u = await _user(request)
+    if not (is_full_access(str(u.get("employee_id") or ""), str(u.get("role") or "")) or _is_management(u)):
+        raise HTTPException(status_code=403, detail="Upload summaries are for management and head office")
+    d = await db[SUMMARIES].find_one({"kind": kind, "ref": ref}, {"_id": 0})
+    if not d:
+        return {"ready": False, "kind": kind, "ref": ref}
+    return {"ready": bool(d.get("summary")), **d}
+
+
+class SummaryReq(BaseModel):
+    kind: str
+    ref: str
+    title: Optional[str] = None
+    stats: Dict[str, Any]
+
+
+@router.post("/upload-summary")
+async def upload_summary_generate(body: SummaryReq, request: Request):
+    """Regenerate (or create) the note for an upload from its stats — synchronous, used by the 'Explain this upload' button."""
+    u = await _gate(request)
+    s = await generate_upload_summary(body.kind, body.ref, body.stats, title=body.title or body.kind, actor=u["employee_id"])
+    if not s:
+        raise HTTPException(status_code=502, detail="The AI could not write the summary just now")
+    return {"ready": True, "kind": body.kind, "ref": body.ref, "summary": s}

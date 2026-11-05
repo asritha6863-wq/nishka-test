@@ -39,9 +39,9 @@ import { SpendCard } from '../../components/SpendCard';
 // Module definitions for the Nishka One platform dashboard
 const PLATFORM_MODULES = [
   {
-    key: 'ai-search', icon: 'sparkles-outline', title: 'Ask Nishka (AI)',
-    description: 'Ask about sales, GP, walk-ins & incentives in plain English',
-    color: '#7C3AED', route: '/ai-search',
+    key: 'ai-search', icon: 'sparkles-outline', title: 'Nishka AI',
+    description: 'Chat about sales, walk-ins, incentives, scheme customers & SOP policies',
+    color: '#7C3AED', route: '/ai/assistant',
     roles: ['superadmin', 'coo', 'chairman', 'md', 'director', 'cluster_director', 'zonal_director', 'hr'], priority: 0.5
   },
   { 

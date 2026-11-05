@@ -44,11 +44,31 @@ router = APIRouter(prefix="/api/whatsapp", tags=["WhatsApp (Engati)"])
 
 
 async def get_engati_config() -> Optional[Dict[str, Any]]:
-    """Engati WhatsApp credentials from DB (provider='engati')."""
+    """Effective WhatsApp config. Engati credentials from DB (provider='engati'); pt.459 — when e& Nexus is the
+    active provider its template / sender choices are surfaced here (and a Nexus-shaped stub is returned when
+    Engati is no longer configured) so every existing caller keeps working unchanged."""
     cfg = await db["notification_channels"].find_one(
         {"channel": "whatsapp", "provider": "engati"}, {"_id": 0}
     )
-    if not cfg or not cfg.get("api_key") or not cfg.get("customer_id") or not cfg.get("bot_key"):
+    engati_ok = bool(cfg and cfg.get("api_key") and cfg.get("customer_id") and cfg.get("bot_key"))
+    try:
+        from routes.whatsapp_nexus import get_nexus_config, nexus_active
+        nx = await get_nexus_config()
+        if nexus_active(nx):
+            eff: Dict[str, Any] = dict(cfg or {}) if engati_ok else {
+                "channel": "whatsapp", "provider": "nexus", "api_base": nx.get("api_base"), "customer_id": "nexus", "bot_key": "nexus", "api_key": "nexus"}
+            eff["active_provider"] = "nexus"
+            eff["enabled"] = True
+            for k in ("notification_template_name", "report_template_name", "template_lang"):
+                if nx.get(k):
+                    eff[k] = nx[k]
+            eff["sender_number"] = nx.get("from_number") or eff.get("sender_number")
+            eff["webhook_token"] = eff.get("webhook_token") or nx.get("webhook_token")
+            eff["namespace"] = None  # Nexus resolves the namespace itself
+            return eff
+    except Exception as e:  # noqa: BLE001
+        logger.info("[whatsapp] nexus config lookup failed: %s", e)
+    if not engati_ok:
         return None
     return cfg
 
@@ -59,13 +79,28 @@ def _template_var_count(tpl: dict) -> int:
 
 
 async def list_waba_templates(config: Optional[Dict[str, Any]] = None, timeout: float = 15.0) -> list:
-    """Every template registered on the WABA (Engati v1.0 list endpoint) as
-    [{name, language, status, category, var_count, body}] — used to verify a
-    template is really approved (and has the right slot count) before the app
-    starts sending through it."""
+    """Every template registered on the WABA as [{name, language, status, category, var_count, body}] — used to
+    verify a template is really approved (and has the right slot count) before the app starts sending through it.
+    pt.459 — comes from e& Nexus when it is the active provider (Engati list only as fallback)."""
     cfg = config or await get_engati_config()
     if not cfg:
         raise RuntimeError("WhatsApp (Engati) is not configured")
+    try:
+        from routes.whatsapp_nexus import get_nexus_config, nexus_active, nexus_fallback_to_engati, list_templates
+        nx = await get_nexus_config()
+        if nexus_active(nx):
+            try:
+                return await list_templates(nx)
+            except Exception as e:  # noqa: BLE001
+                if not (nexus_fallback_to_engati(nx) and cfg.get("provider") != "nexus"):
+                    raise
+                logger.warning("[whatsapp] Nexus template list failed, using Engati list: %s", e)
+    except RuntimeError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        logger.info("[whatsapp] nexus template routing skipped: %s", e)
+    if cfg.get("provider") == "nexus":
+        raise RuntimeError("e& Nexus template list unavailable")
     base = (cfg.get("api_base") or "").rstrip("/")
     url = f"{base}/bot-api/v1.0/customer/{cfg['customer_id']}/bot/{cfg['bot_key']}/templates?limit=500"
     async with httpx.AsyncClient(timeout=timeout) as client:
@@ -136,6 +171,7 @@ async def send_engati_template(
     title: str = "Nishka One Notification",
     user_fields: Optional[Dict[str, Any]] = None,
     config: Optional[Dict[str, Any]] = None,
+    skip_nexus: bool = False,
 ) -> Dict[str, Any]:
     """Send a single approved WhatsApp template to one phone number via Engati.
 
@@ -148,6 +184,21 @@ async def send_engati_template(
         return {"success": False, "error": "Engati WhatsApp not configured"}
     if not config.get("enabled", True):
         return {"success": False, "error": "Engati WhatsApp channel disabled"}
+
+    # pt.459 — e& Nexus is the primary provider: every template send (notifications, PDF documents, walk-in
+    # reports) is converted at this single chokepoint; Engati is only reached as the configured fallback.
+    try:
+        from routes.whatsapp_nexus import get_nexus_config, nexus_active, nexus_fallback_to_engati, send_meta_template
+        nx = await get_nexus_config()
+        if nexus_active(nx) and not skip_nexus:
+            res = await send_meta_template(phone, template, config=nx)
+            if res.get("success") or res.get("suppressed") or not nexus_fallback_to_engati(nx) or config.get("provider") == "nexus":
+                return res
+            logger.warning("[whatsapp] Nexus send failed (%s) — falling back to Engati", res.get("error"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[whatsapp] Nexus routing error, falling back to Engati: %s", e)
+    if config.get("provider") == "nexus":
+        return {"success": False, "error": "e& Nexus send failed and Engati is not configured", "provider": "nexus"}
 
     # v213.232 — PREVIEW/FORK GUARD. Preview & fork pods share the PRODUCTION
     # MongoDB + the same Engati credentials and run the SAME background schedulers,
@@ -251,6 +302,7 @@ async def send_whatsapp_notification(
     template_name: Optional[str] = None,
     title: str = "Nishka One Notification",
     config: Optional[Dict[str, Any]] = None,
+    skip_nexus: bool = False,
 ) -> Dict[str, Any]:
     """Send an internal notification by injecting `message` into the configured
     template's single body variable {{1}}. The template name comes from config
@@ -269,7 +321,7 @@ async def send_whatsapp_notification(
             {"type": "body", "parameters": [{"type": "text", "text": message}]}
         ],
     }
-    return await send_engati_template(phone, template, title=title, config=config)
+    return await send_engati_template(phone, template, title=title, config=config, skip_nexus=skip_nexus)
 
 
 class EngatiNotifyRequest(BaseModel):
@@ -314,7 +366,7 @@ async def engati_config_status():
     webhook_url = f"{base}/api/whatsapp/engati/delivery-webhook" + (f"?token={token}" if token else "") if base else ""
     return {
         "configured": True,
-        "provider": "engati",
+        "provider": cfg.get("active_provider") or cfg.get("provider") or "engati",
         "api_base": cfg.get("api_base"),
         "customer_id": cfg.get("customer_id"),
         "bot_key_tail": str(cfg.get("bot_key", ""))[-4:],
@@ -678,11 +730,19 @@ async def delivery_webhook(request: Request):
     the message-status callback. We parse multiple payload shapes, store each
     status event, and ALWAYS return 200 fast (webhook best practice)."""
     cfg = await get_engati_config()
-    token_required = (cfg or {}).get("webhook_token")
+    tokens = {t for t in ((cfg or {}).get("webhook_token"),) if t}
+    try:  # pt.459 — the same endpoint also serves the e& Nexus profile callback
+        from routes.whatsapp_nexus import get_nexus_config
+        nx_tok = ((await get_nexus_config()) or {}).get("webhook_token")
+        if nx_tok:
+            tokens.add(nx_tok)
+    except Exception:  # noqa: BLE001
+        pass
+    token_required = bool(tokens)
     auth_hdr = request.headers.get("authorization") or ""
     presented = (request.query_params.get("token") or request.headers.get("x-webhook-token")
                  or (auth_hdr[7:] if auth_hdr.lower().startswith("bearer ") else "") or "")
-    token_ok = (not token_required) or (presented == token_required)
+    token_ok = (not token_required) or (presented in tokens)
     raw_text = ""
     body: Any = None
     try:

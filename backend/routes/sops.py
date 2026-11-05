@@ -8,6 +8,7 @@ import uuid
 import logging
 
 from database import db
+from helpers.ai_models import TEXT_MODEL
 from helpers.serialize import serialize_doc
 from helpers.notifications import create_notification
 from database import EMERGENT_LLM_KEY, EMERGENT_AVAILABLE, LlmChat, UserMessage
@@ -1532,7 +1533,7 @@ async def generate_sop_from_pdf(
                 api_key=EMERGENT_LLM_KEY,
                 session_id=f"sop_gen_{uuid.uuid4()}",
                 system_message="You are an expert at creating Standard Operating Procedures (SOPs). Respond ONLY with valid JSON, no markdown, no explanation."
-            ).with_model("openai", "gpt-5.2")
+            ).with_model(*TEXT_MODEL)  # pt.460 — Claude Sonnet 5.5
             
             prompt = f"""Analyze the following document content and create a structured SOP.
 
@@ -1705,7 +1706,7 @@ async def ai_generate_sop_from_text(req: AISopRequest):
             api_key=EMERGENT_LLM_KEY,
             session_id=f"sop_gen_{uuid.uuid4()}",
             system_message="You are an expert SOP writer for Nishka Jewellery, a luxury jewellery retail chain in UAE. Create professional, actionable Standard Operating Procedures. Respond ONLY with valid JSON."
-        ).with_model("openai", "gpt-5.2")
+        ).with_model(*TEXT_MODEL)  # pt.460 — Claude Sonnet 5.5
 
         step_count = "3-5" if req.detail_level == "brief" else "5-10" if req.detail_level == "standard" else "8-15"
 

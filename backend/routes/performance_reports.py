@@ -11,6 +11,7 @@ import json
 import calendar
 
 from database import db, EMERGENT_AVAILABLE, EMERGENT_LLM_KEY, LlmChat, UserMessage
+from helpers.ai_models import TEXT_MODEL
 
 router = APIRouter(prefix="/api/reports", tags=["Performance Reports"])
 logger = logging.getLogger(__name__)
@@ -216,7 +217,7 @@ async def generate_ai_summary(report_data: dict) -> str:
             api_key=EMERGENT_LLM_KEY,
             session_id=f"report_{_uuid.uuid4()}",
             system_message="You are a business analyst for Nishka Jewellery, a luxury retail chain in UAE. Write concise, insightful executive summaries."
-        ).with_model("openai", "gpt-5.2")
+        ).with_model(*TEXT_MODEL)  # pt.460 — Claude Sonnet 5.5
 
         data_summary = json.dumps({
             "period": report_data["period"],

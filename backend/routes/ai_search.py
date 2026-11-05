@@ -32,7 +32,7 @@ router = APIRouter(prefix="/api/ai-search", tags=["ai-search"])
 
 AI_SEARCH_ROLES = {"superadmin", "coo", "chairman", "md", "director",
                    "cluster_director", "zonal_director", "hr"}
-AI_MODEL = ("gemini", "gemini-2.5-flash")
+from helpers.ai_models import TEXT_MODEL as AI_MODEL  # pt.460 — Claude Sonnet 5.5
 MONTHS = ["", "January", "February", "March", "April", "May", "June", "July",
           "August", "September", "October", "November", "December"]
 

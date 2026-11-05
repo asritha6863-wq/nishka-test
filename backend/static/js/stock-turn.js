@@ -2366,6 +2366,7 @@ async function _stUpload(input) {
     const j = await r.json();
     if (r.ok) {
       if (msg) { msg.style.color = '#15803D'; msg.textContent = `Saved ${j.rows_processed} rows (${j.inserted} new, ${j.updated} updated)` + (j.skipped_out_of_scope ? `, ${j.skipped_out_of_scope} skipped (out of scope)` : '') + '.'; }
+      if (msg && j.ai_summary_ref && window.aiUploadSummaryBox) aiUploadSummaryBox(msg, 'stock_turn', j.ai_summary_ref);  // pt.460
       _stLoad();
     } else {
       if (msg) { msg.style.color = '#B91C1C'; msg.textContent = 'Upload failed: ' + (j.detail || r.status); }

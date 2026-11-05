@@ -77,11 +77,23 @@ async def _send_whatsapp_text(
     # Prefer Engati (ConnectPanels) when configured — single integration point so
     # every existing WhatsApp call site (walk-in summary, notification center, etc.)
     # uses it automatically.
+    # pt.459 — e& enterprise Nexus first (one portal for every message); Engati only as the configured fallback.
+    nx_res = None
+    try:
+        from routes.whatsapp_nexus import get_nexus_config, nexus_active, nexus_fallback_to_engati, send_notification
+        nx_cfg = await get_nexus_config()
+        if nexus_active(nx_cfg):
+            nx_res = await send_notification(recipient_phone, message_text, config=nx_cfg)
+            if nx_res.get("success") or nx_res.get("suppressed") or not nexus_fallback_to_engati(nx_cfg):
+                return nx_res
+            logger.warning("[whatsapp] Nexus send failed (%s) — falling back to Engati", nx_res.get("error"))
+    except Exception as e:
+        logger.error(f"Nexus WhatsApp routing failed, falling back to Engati: {e}")
     try:
         from routes.whatsapp_engati import get_engati_config, send_whatsapp_notification
         engati_cfg = await get_engati_config()
-        if engati_cfg and engati_cfg.get("enabled", True):
-            res = await send_whatsapp_notification(recipient_phone, message_text, config=engati_cfg)
+        if engati_cfg and engati_cfg.get("enabled", True) and engati_cfg.get("provider") != "nexus":
+            res = await send_whatsapp_notification(recipient_phone, message_text, config=engati_cfg, skip_nexus=True)
             # Normalise to the {success, message_id/error} shape used by callers.
             if res.get("success"):
                 return {"success": True, "message_id": "engati", "provider": "engati"}
@@ -98,7 +110,7 @@ async def _send_whatsapp_text(
     if not config:
         config = await get_whatsapp_config()
     if not config:
-        return {"success": False, "error": "WhatsApp not configured"}
+        return nx_res or {"success": False, "error": "WhatsApp not configured"}
 
     phone_number_id = config.get("bot_id") or config.get("phone_number_id", "")
     access_token = config.get("access_token", "")
