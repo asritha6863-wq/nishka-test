@@ -293,9 +293,16 @@ class Ask(BaseModel):
 
 async def _prepare(session_id: str, body: Ask, request: Request):
     u = await _gate(request)
-    from routes.ai_search import _check_rate, _active_branches
+    from routes.ai_search import _check_rate
     _check_rate(u["employee_id"])
-    q = (body.question or "").strip()
+    return await prepare_for_user(u, session_id, body.question or "")
+
+
+async def prepare_for_user(u: Dict[str, Any], session_id: str, question: str):
+    """Classify → gather branch-scoped data → build the answer prompt. Shared by the app/portal `ask` and the
+    WhatsApp reply channel (pt.463), which has already resolved the user from their phone number."""
+    from routes.ai_search import _active_branches
+    q = (question or "").strip()
     if not q:
         raise HTTPException(status_code=400, detail="Please type a question")
     if len(q) > 2000:
@@ -336,7 +343,7 @@ async def _finish(session_id: str, u: Dict[str, Any], s: Dict[str, Any], q: str,
     await db[MSGS].insert_one({"message_id": mid, "session_id": session_id, "employee_id": u["employee_id"], "role": "assistant", "content": answer, "intent": intent,
                                "spec": spec, "created_at": now, **({"error": True} if error else {})})
     patch: Dict[str, Any] = {"updated_at": now, "last_intent": intent}
-    if (s.get("message_count") or 0) == 0 or s.get("title") in (None, "", "New conversation"):
+    if ((s.get("message_count") or 0) == 0 or s.get("title") in (None, "", "New conversation")) and s.get("channel") != "whatsapp":
         patch["title"] = q[:60] + ("…" if len(q) > 60 else "")
     await db[SESS].update_one({"session_id": session_id}, {"$set": patch, "$inc": {"message_count": 2}})
     try:
@@ -344,6 +351,19 @@ async def _finish(session_id: str, u: Dict[str, Any], s: Dict[str, Any], q: str,
     except Exception:  # noqa: BLE001
         pass
     return {"message_id": mid, "answer": answer, "intent": intent, "session_id": session_id, "error": error}
+
+
+async def answer_for_user(u: Dict[str, Any], session_id: str, question: str) -> Dict[str, Any]:
+    """Non-streaming answer for a user resolved outside the HTTP session (WhatsApp replies)."""
+    from emergentintegrations.llm.chat import UserMessage
+    u, s, q, intent, spec, data, prompt = await prepare_for_user(u, session_id, question)
+    chat = text_chat(f"{session_id}-answer-{uuid.uuid4().hex[:8]}", _answer_sys())
+    try:
+        answer = (await chat.send_message(UserMessage(text=prompt)) or "").strip()
+    except Exception as e:  # noqa: BLE001
+        logger.error("[ai-assistant] answer failed: %s", e)
+        return await _finish(session_id, u, s, q, intent, spec, "Sorry — the assistant is busy, please ask again in a moment.", error=str(e)[:200])
+    return await _finish(session_id, u, s, q, intent, spec, answer)
 
 
 @router.post("/assistant/sessions/{session_id}/ask")

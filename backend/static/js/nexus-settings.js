@@ -87,8 +87,51 @@ function _nxRender(c) {
     + '<div style="font-size:12px;color:#64748b;margin-top:4px">' + (d.engati && d.engati.configured ? _nxPill(true, 'configured', '') + ' sender ' + _nxEsc(d.engati.sender_number || '—') + ' · template ' + _nxEsc(d.engati.notification_template_name || '—') + '. It is used only when the mode above says so. Once Nexus delivers reliably, switch to <b>Nexus only</b>.' : _nxPill(false, '', 'not configured') + ' Nothing to fall back to — use <b>Nexus only</b>.') + '</div></div>'
     + '</div></div>'
     + '<div id="nx-templates-box" style="margin-top:14px">' + _nxTemplatesTable() + '</div>'
+    + _nxRepliesCard(d)
     + '<style>@media(max-width:980px){.nx-grid{grid-template-columns:1fr !important}}</style></div>';
   c.innerHTML = html;
+  _nxLoadInbound();
+}
+
+/* pt.463 — replies to the morning briefing: inbound WhatsApp → Claude answers on WhatsApp */
+function _nxRepliesCard(d) {
+  var inp = 'padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;box-sizing:border-box';
+  return '<div class="card" style="padding:16px 20px;margin-top:14px;border-left:4px solid #7E22CE" data-testid="nx-replies-card">'
+    + '<div style="font-weight:800;color:#1A1A2E">Briefing replies — WhatsApp questions answered by Nishka AI</div>'
+    + '<div style="font-size:12.5px;color:#64748b;margin-top:4px">When a director replies to the morning briefing (or any alert) with a question, Claude answers from their own stores\' data and the reply goes back on WhatsApp. '
+    + 'Nothing to configure on Nexus beyond the callback URL above — the same URL receives inbound messages. Only people who may use the assistant get answers; acknowledgements ("ok", "thanks") are ignored; 40 questions per person per day.</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">'
+    + '<input id="nx-sim-phone" data-testid="nx-sim-phone" placeholder="Sender mobile, e.g. 9715xxxxxxx" style="' + inp + ';width:220px">'
+    + '<input id="nx-sim-text" data-testid="nx-sim-text" placeholder="Their question, e.g. how many scheme customers are overdue?" style="' + inp + ';flex:1;min-width:260px">'
+    + '<button class="btn" onclick="_nxSimulate()" data-testid="nx-sim-run" style="font-size:12.5px;border:1px solid #7E22CE;color:#7E22CE;background:#fff">Preview the reply</button></div>'
+    + '<div id="nx-sim-out" data-testid="nx-sim-out" style="font-size:12.5px;color:#1A1A2E;margin-top:8px;white-space:pre-wrap"></div>'
+    + '<div style="font-size:11px;font-weight:700;color:#64748b;margin-top:14px">LAST INBOUND QUESTIONS</div>'
+    + '<div id="nx-inbound-log" data-testid="nx-inbound-log" style="margin-top:6px;font-size:12px;color:#475569">Loading…</div></div>';
+}
+async function _nxLoadInbound() {
+  var box = document.getElementById('nx-inbound-log'); if (!box) return;
+  try {
+    var r = await fetch(API + '/whatsapp/inbound/log?limit=12'); var d = await r.json();
+    if (!r.ok) { box.textContent = d.detail || 'Could not load'; return; }
+    if (!(d.rows || []).length) { box.textContent = 'No WhatsApp questions received yet.'; return; }
+    box.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:#94A3B8;text-align:left"><th style="padding:4px 6px">When</th><th>From</th><th>Question</th><th>Outcome</th><th>Reply</th></tr></thead><tbody>'
+      + d.rows.map(function (x) {
+        var oc = x.outcome === 'answered' ? '<span style="color:#16A34A;font-weight:700">answered' + (x.suppressed ? ' (WhatsApp suppressed in preview)' : x.sent ? ' · sent' : (x.send_error ? ' · not sent: ' + _nxEsc(x.send_error) : '')) + '</span>' : '<span style="color:#92400E">' + _nxEsc(x.outcome) + '</span>';
+        return '<tr style="border-top:1px solid #f1f5f9;vertical-align:top"><td style="padding:6px;white-space:nowrap">' + _nxEsc(fmtDate(x.created_at)) + '</td><td style="white-space:nowrap">' + _nxEsc(x.employee_name || x.name || '?') + '<div style="color:#94A3B8">' + _nxEsc(x.phone_masked) + '</div></td><td>' + _nxEsc(x.text) + '</td><td>' + oc + '</td><td style="max-width:360px">' + _nxEsc((x.reply || '').slice(0, 220)) + ((x.reply || '').length > 220 ? '…' : '') + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  } catch (e) { box.textContent = e.message; }
+}
+async function _nxSimulate() {
+  var out = document.getElementById('nx-sim-out'); var phone = document.getElementById('nx-sim-phone').value.trim(); var text = document.getElementById('nx-sim-text').value.trim();
+  if (!phone || !text) { out.style.color = '#B91C1C'; out.textContent = 'Enter the sender mobile and a question.'; return; }
+  out.style.color = '#64748b'; out.textContent = 'Claude is answering (nothing is sent)…';
+  try {
+    var r = await fetch(API + '/whatsapp/inbound/simulate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: phone, text: text, send: false }) });
+    var d = await r.json(); if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    out.style.color = '#1A1A2E';
+    out.textContent = d.outcome === 'answered' ? ('Reply that would go to ' + (d.employee_id || '?') + ':\n' + d.reply) : ('Outcome: ' + d.outcome + (d.reply ? '\n' + d.reply : d.outcome === 'unknown_number' ? ' — no active employee has this mobile on file' : ''));
+    _nxLoadInbound();
+  } catch (e) { out.style.color = '#B91C1C'; out.textContent = e.message; }
 }
 
 function _nxStep(n, title, ok, text) {

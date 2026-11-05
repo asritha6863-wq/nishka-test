@@ -775,7 +775,15 @@ async def delivery_webhook(request: Request):
     if not token_ok:
         logger.warning("[engati] delivery-webhook rejected: bad/missing token")
         return {"ok": True}  # don't reveal; ignore
+    inbound = 0
+    try:  # pt.463 — inbound TEXT (a director replying to the briefing) → Claude answers on WhatsApp, in the background
+        from routes.whatsapp_inbound import process_webhook_inbound
+        inbound = await process_webhook_inbound(body, "nexus" if "nexus" in str(request.url.path) else "engati")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[wa-inbound] webhook hand-off failed: %s", e)
     if not events:
+        if inbound:
+            return {"ok": True, "stored": 0, "inbound": inbound}
         logger.info("[engati] delivery-webhook: unrecognized payload (kept in inbox for parser tuning): %s", raw_text[:600])
         return {"ok": True, "stored": 0}
     for ev in events:
@@ -783,7 +791,7 @@ async def delivery_webhook(request: Request):
             await record_delivery_status(ev, source="webhook", test=is_test)
         except Exception as e:  # noqa: BLE001
             logger.warning("[engati] record_delivery_status failed: %s", e)
-    return {"ok": True, "stored": len(events)}
+    return {"ok": True, "stored": len(events), "inbound": inbound}
 
 
 @router.get("/engati/webhook-inbox")

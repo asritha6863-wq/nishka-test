@@ -156,6 +156,8 @@ app.include_router(ai_briefing.router)
 app.include_router(ai_briefing.cron_router)
 from routes import ai_voice  # pt.462 — voice questions + spoken answers for the assistant
 app.include_router(ai_voice.router)
+from routes import whatsapp_inbound  # pt.463 — WhatsApp replies to the briefing → Claude answers
+app.include_router(whatsapp_inbound.router)
 app.include_router(sales_report_scheduler.router)  # v213.125 — Daily Sales Report (PDF)
 from routes import overstock_alerts_scheduler  # pt.271 — Monday overstock alerts + six-store template reminder
 app.include_router(overstock_alerts_scheduler.router)
