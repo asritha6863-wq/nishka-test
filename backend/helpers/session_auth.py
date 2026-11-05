@@ -89,6 +89,7 @@ _PUBLIC_EXACT = {
     ("POST", "/api/cron/scheme-upload-reminder"),  # pt.391 — Monday 14:00 UAE scheme Installment Report reminder (same secret check)
     ("POST", "/api/cron/store-head-digest"),  # pt.396 — 10:30 UAE store-head scheme digest (same secret check)
     ("POST", "/api/cron/crm-uploader-reminder"),  # pt.396 — CRM customer-file reminder to the loading staff (same secret check)
+    ("POST", "/api/cron/ai-morning-briefing"),  # pt.461 — 10:00 UAE Claude morning briefing (same secret check)
     ("POST", "/api/travel/inbound-quote"),         # pt.373 — inbound-mail hook (Mailgun / SendGrid / Power Automate); the route checks TRAVEL_INBOUND_SECRET itself
 }
 _PUBLIC_PREFIXES = (

@@ -76,3 +76,10 @@ crons:
     method: POST
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
+  - name: ai-morning-briefing
+    description: "Daily 10:00 UAE — Claude-written morning briefing (yesterday's sales, MTD vs target, walk-ins, scheme due/overdue, data gaps): company note to HO/directors, one store note per store manager; in-app + WhatsApp"
+    cron: "0 6 * * *"
+    endpoint: "{{BASE_URL}}/api/cron/ai-morning-briefing"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true

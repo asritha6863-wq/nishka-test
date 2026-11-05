@@ -20,6 +20,6 @@ def text_chat(session_id: str, system_message: str, *, max_tokens: Optional[int]
     """A Claude text chat (emergentintegrations LlmChat) — history is kept by the caller in Mongo, not by the library."""
     from emergentintegrations.llm.chat import LlmChat
     chat = LlmChat(api_key=llm_key(), session_id=session_id, system_message=system_message).with_model(*TEXT_MODEL)
-    if max_tokens:
+    if max_tokens:  # NOTE: Claude's thinking tokens count against this — keep it generous (>= 2000) or leave it unset
         chat = chat.with_params(max_tokens=max_tokens)
     return chat

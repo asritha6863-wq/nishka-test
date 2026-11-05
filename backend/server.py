@@ -151,6 +151,9 @@ from routes import whatsapp_nexus  # pt.459 — e& enterprise Nexus (primary Wha
 app.include_router(whatsapp_nexus.router)
 from routes import ai_assistant  # pt.460 — Claude assistant chat + upload summaries
 app.include_router(ai_assistant.router)
+from routes import ai_briefing  # pt.461 — 10:00 UAE morning AI briefing (company + per-store) + cron
+app.include_router(ai_briefing.router)
+app.include_router(ai_briefing.cron_router)
 app.include_router(sales_report_scheduler.router)  # v213.125 — Daily Sales Report (PDF)
 from routes import overstock_alerts_scheduler  # pt.271 — Monday overstock alerts + six-store template reminder
 app.include_router(overstock_alerts_scheduler.router)

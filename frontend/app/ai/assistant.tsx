@@ -17,7 +17,8 @@ const Md = ({ text, light }: { text: string; light?: boolean }) => (
       part.startsWith('**') && part.endsWith('**') ? <Text key={i} style={{ fontWeight: '800' }}>{part.slice(2, -2)}</Text> : <Text key={i}>{part}</Text>)}
   </Text>
 );
-type Sess = { session_id: string; title: string; message_count: number; updated_at: string };
+type Sess = { session_id: string; title: string; message_count: number; updated_at: string; context?: { kind: string; ref: string; title?: string } | null };
+type Briefing = { briefing_id: string; title: string; text: string; date: string; scope: string; recipients: number };
 
 const SUGGESTIONS = [
   'Turnover and GP for all stores this month vs last month',
@@ -35,6 +36,8 @@ export default function AiAssistant() {
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
   const [showSessions, setShowSessions] = useState(false);
+  const [briefing, setBriefing] = useState<Briefing | null>(null);
+  const [briefOpen, setBriefOpen] = useState(false);
   const list = useRef<FlatList<Msg>>(null);
 
   const loadSessions = useCallback(async () => {
@@ -56,7 +59,10 @@ export default function AiAssistant() {
       try {
         const a = await api.get('/ai/assistant/access');
         setAccess(a.data);
-        if (a.data?.allowed) { const rows = await loadSessions(); await open(rows[0].session_id); }
+        if (a.data?.allowed) {
+          const rows = await loadSessions(); await open(rows[0].session_id);
+          api.get('/ai/briefing/latest').then(b => setBriefing(b.data?.briefing || null)).catch(() => {});
+        }
       } catch (e: any) { setAccess({ allowed: false, reason: e?.response?.data?.detail || 'Could not reach the assistant' }); }
     })();
   }, []);
@@ -78,6 +84,11 @@ export default function AiAssistant() {
   };
 
   const newSession = async () => { const n = await api.post('/ai/assistant/sessions', {}); setSessions(s => [n.data, ...s]); setShowSessions(false); await open(n.data.session_id); };
+  const askAboutBriefing = async () => {
+    if (!briefing) return;
+    const n = await api.post('/ai/assistant/sessions', { title: `About: ${briefing.title}`, context: { kind: 'briefing', ref: briefing.briefing_id } });
+    setSessions(s => [n.data, ...s]); setBriefOpen(false); await open(n.data.session_id);
+  };
 
   if (!access) return <SafeAreaView style={s.safe}><ActivityIndicator color="#7E22CE" style={{ marginTop: 40 }} /></SafeAreaView>;
   if (!access.allowed) {
@@ -104,6 +115,17 @@ export default function AiAssistant() {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={80}>
         <FlatList ref={list} data={msgs} keyExtractor={(m, i) => m.message_id || String(i)} contentContainerStyle={{ padding: 14, paddingBottom: 20 }} testID="ai-messages"
           onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}
+          ListHeaderComponent={briefing ? (
+            <View style={s.brief} testID="ai-briefing-card">
+              <TouchableOpacity onPress={() => setBriefOpen(o => !o)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }} testID="ai-briefing-toggle">
+                <Ionicons name="sunny-outline" size={15} color="#92400E" /><Text style={s.briefTitle} numberOfLines={1}>{briefing.title}</Text><Ionicons name={briefOpen ? 'chevron-up' : 'chevron-down'} size={15} color="#92400E" />
+              </TouchableOpacity>
+              {briefOpen && <>
+                <Text style={s.briefText} testID="ai-briefing-text">{briefing.text}</Text>
+                <TouchableOpacity onPress={askAboutBriefing} style={s.briefAsk} testID="ai-ask-about-briefing"><Text style={{ color: '#7E22CE', fontWeight: '800', fontSize: 12 }}>Ask about this briefing →</Text></TouchableOpacity>
+              </>}
+            </View>
+          ) : undefined}
           ListEmptyComponent={
             <View testID="ai-empty">
               <Text style={s.hint}>Ask about sales, walk-ins, incentives, scheme customers, staff or SOP policies — answers come from live data inside your branches, and you can ask follow-ups.</Text>
@@ -134,7 +156,7 @@ export default function AiAssistant() {
             <ScrollView style={{ maxHeight: 360 }}>
               {sessions.map(x => (
                 <TouchableOpacity key={x.session_id} onPress={() => { setShowSessions(false); open(x.session_id); }} style={[s.sessRow, x.session_id === current && { backgroundColor: '#F3E8FF' }]} testID={`ai-session-${x.session_id}`}>
-                  <Text style={s.sessTitle} numberOfLines={1}>{x.title || 'New conversation'}</Text>
+                  <Text style={s.sessTitle} numberOfLines={1}>{x.context ? '📎 ' : ''}{x.title || 'New conversation'}</Text>
                   <Text style={s.sessMeta}>{x.message_count || 0} messages</Text>
                 </TouchableOpacity>
               ))}
@@ -176,4 +198,8 @@ const s = StyleSheet.create({
   sessMeta: { fontSize: 11, color: '#94A3B8' },
   newBtn: { marginTop: 10, alignItems: 'center', paddingVertical: 10, borderRadius: 999, backgroundColor: '#F3E8FF' },
   newText: { color: '#7E22CE', fontWeight: '800', fontSize: 13 },
+  brief: { backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 12, padding: 10, marginBottom: 12 },
+  briefTitle: { flex: 1, color: '#92400E', fontWeight: '800', fontSize: 12.5 },
+  briefText: { color: '#1A1A2E', fontSize: 13, lineHeight: 19, marginTop: 8 },
+  briefAsk: { alignSelf: 'flex-end', marginTop: 8, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: '#7E22CE', backgroundColor: '#FFF' },
 });

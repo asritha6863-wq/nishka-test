@@ -38,7 +38,7 @@ HISTORY_TURNS = 8
 async def access_setting() -> Dict[str, Any]:
     s = await db.settings.find_one({"setting_type": "ai_assistant"}, {"_id": 0}) or {}
     return {"enabled": s.get("enabled", True), "access": s.get("access") if s.get("access") in ACCESS_LEVELS else "admins",
-            "updated_at": s.get("updated_at"), "updated_by": s.get("updated_by")}
+            "briefing_enabled": s.get("briefing_enabled", True), "updated_at": s.get("updated_at"), "updated_by": s.get("updated_by")}
 
 
 def _is_management(u: Dict[str, Any]) -> bool:
@@ -85,6 +85,7 @@ async def assistant_access(request: Request):
 class AccessUpdate(BaseModel):
     access: Optional[str] = None
     enabled: Optional[bool] = None
+    briefing_enabled: Optional[bool] = None
 
 
 @router.put("/assistant/access")
@@ -99,6 +100,8 @@ async def assistant_set_access(body: AccessUpdate, request: Request):
         patch["access"] = body.access
     if body.enabled is not None:
         patch["enabled"] = bool(body.enabled)
+    if body.briefing_enabled is not None:
+        patch["briefing_enabled"] = bool(body.briefing_enabled)
     if not patch:
         raise HTTPException(status_code=400, detail="Nothing to change")
     patch.update({"setting_type": "ai_assistant", "updated_at": datetime.now(timezone.utc).isoformat(), "updated_by": u["employee_id"]})
@@ -113,7 +116,7 @@ async def assistant_set_access(body: AccessUpdate, request: Request):
 
 # ── sessions ─────────────────────────────────────────────────────────
 def _sess_view(s: Dict[str, Any]) -> Dict[str, Any]:
-    return {k: s.get(k) for k in ("session_id", "title", "created_at", "updated_at", "message_count", "last_intent")}
+    return {k: s.get(k) for k in ("session_id", "title", "created_at", "updated_at", "message_count", "last_intent", "context")}
 
 
 @router.get("/assistant/sessions")
@@ -123,16 +126,39 @@ async def list_sessions(request: Request):
     return {"rows": rows}
 
 
+class SessionContext(BaseModel):
+    kind: str  # upload kind (scheme_report / stock_turn …) or "briefing"
+    ref: str
+
+
 class NewSession(BaseModel):
     title: Optional[str] = None
+    context: Optional[SessionContext] = None
+
+
+async def _load_context(ctx: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The document a context session talks about: an upload's stats + AI note, or a morning briefing."""
+    if not ctx:
+        return None
+    if ctx.get("kind") == "briefing":
+        d = await db["ai_briefings"].find_one({"briefing_id": ctx.get("ref")}, {"_id": 0, "data": 1, "text": 1, "date": 1, "scope": 1, "title": 1})
+        return {"type": "morning_briefing", **d} if d else None
+    d = await db[SUMMARIES].find_one({"kind": ctx.get("kind"), "ref": ctx.get("ref")}, {"_id": 0, "kind": 1, "ref": 1, "title": 1, "stats": 1, "summary": 1, "created_at": 1})
+    return {"type": "uploaded_report", **d} if d else None
 
 
 @router.post("/assistant/sessions")
 async def new_session(body: NewSession, request: Request):
     u = await _gate(request)
     now = datetime.now(timezone.utc).isoformat()
-    s = {"session_id": f"chat-{uuid.uuid4().hex[:12]}", "employee_id": u["employee_id"], "title": (body.title or "New conversation")[:80],
-         "created_at": now, "updated_at": now, "message_count": 0}
+    ctx = body.context.model_dump() if body.context else None
+    if ctx:
+        doc = await _load_context(ctx)
+        if not doc:
+            raise HTTPException(status_code=404, detail="That report / briefing was not found")
+        ctx["title"] = (body.title or doc.get("title") or ctx["kind"])[:80]
+    s = {"session_id": f"chat-{uuid.uuid4().hex[:12]}", "employee_id": u["employee_id"], "title": (body.title or (ctx or {}).get("title") or "New conversation")[:80],
+         "created_at": now, "updated_at": now, "message_count": 0, **({"context": ctx} if ctx else {})}
     await db[SESS].insert_one(dict(s))
     return _sess_view(s)
 
@@ -219,7 +245,7 @@ async def _run(intent: str, spec: Dict[str, Any], u: Dict[str, Any], allowed, qu
     if intent == "sop_policy":
         return await _sop_policy(question, u)
     if intent == "general":
-        return {"intent": "general", "note": "No business data needed — answer from general knowledge about Nishka One (an HR + sales portal for Nishka Jewellery) and be brief."}
+        return {"intent": "general", "note": "No business data needed unless an attached_document is present — answer from general knowledge about Nishka One (an HR + sales portal for Nishka Jewellery) and be brief."}
     from routes.ai_search import _run_intent
     month = spec.get("month") if isinstance(spec.get("month"), int) and 1 <= spec.get("month") <= 12 else now.month
     year = spec.get("year") if isinstance(spec.get("year"), int) and 2000 < spec.get("year") < 2100 else now.year
@@ -234,7 +260,7 @@ def _classify_sys() -> str:
 Additional intents:
 - "scheme_customers": anything about scheme / instalment customers — how many are overdue or due, overdue amount, Direct (no salesperson) schemes, who opened the most schemes this month / the scheme leader, a store's scheme book. Fill branch / month / year when named.
 - "sop_policy": HR policies, SOPs, procedures, rules ("what is the leave policy", "how do I process a sales return", "dress code", "probation rules").
-- "general": greetings, thanks, what can you do, explanations that need no company data.
+- "general": greetings, thanks, what can you do, explanations that need no company data. ALSO use "general" when the conversation has an ATTACHED DOCUMENT (an uploaded report's figures or a morning briefing) and the question is about that document itself ("why did overdue grow?", "which store should I focus on?", "explain the third bullet") — the document is always supplied as DATA.
 This is a CONVERSATION: use the earlier turns to resolve follow-ups ("and for Karama?", "same for last month", "who was second?") — carry the branch / period / metric forward from the previous question when the new one does not restate them."""
 
 
@@ -244,6 +270,7 @@ def _answer_sys() -> str:
 - For scheme_customers DATA: open with open_total and the overdue count / amount_due, mention direct_no_salesperson when > 0 (one line), then the new_scheme_leaders for "month" as "1. SELLER — N new schemes · AED value", and by_branch lines when more than one store. Use the note when relevant.
 - For sop_policy DATA: answer from "matches" only, cite the SOP title (and code) you used, give the steps as a short numbered list when the question is "how do I…"; if matches is empty say it is not documented in the SOP library and whom to ask.
 - For general DATA: answer briefly and helpfully; you are the Nishka One assistant and can look up sales, walk-ins, incentives, scheme customers, staff and SOP policies for the asker's stores.
+- When DATA contains "attached_document" (an uploaded report's stats + note, or a morning briefing with its figures), the user is asking about THAT document: answer from its numbers first, quote the exact figures, and say plainly when the document does not contain what they ask.
 - You are talking in a running conversation — keep continuity with earlier turns and never repeat the full context."""
 
 
@@ -287,14 +314,18 @@ async def _prepare(session_id: str, body: Ask, request: Request):
     await db[MSGS].insert_one({"message_id": user_msg_id, "session_id": session_id, "employee_id": u["employee_id"], "role": "user", "content": q, "created_at": datetime.now(timezone.utc).isoformat()})
     try:
         from emergentintegrations.llm.chat import UserMessage
+        attached_note = f"\nThis conversation has an ATTACHED DOCUMENT: {s['context'].get('kind')} — {s['context'].get('title', '')}." if s.get("context") else ""
         raw = await text_chat(f"{session_id}-classify-{user_msg_id[:8]}", _classify_sys()).send_message(
-            UserMessage(text=f"{ctx}\n\nConversation so far:\n{_history_text(history)}\n\nNew question: {q}"))
+            UserMessage(text=f"{ctx}{attached_note}\n\nConversation so far:\n{_history_text(history)}\n\nNew question: {q}"))
         spec = _parse_json(raw)
     except Exception as e:  # noqa: BLE001
         logger.error("[ai-assistant] classify failed: %s", e)
         spec = {"intent": "unknown"}
     intent = spec.get("intent") or "unknown"
     data = await _run(intent, spec, u, allowed, q)
+    attached = await _load_context(s.get("context"))
+    if attached:
+        data = {**data, "attached_document": attached}
     prompt = (f"{ctx}\n\nConversation so far:\n{_history_text(history)}\n\nNew question: {q}\n\nDATA (JSON):\n{json.dumps(data, default=str)[:60000]}")
     return u, s, q, intent, spec, data, prompt
 
@@ -367,7 +398,7 @@ async def generate_upload_summary(kind: str, ref: str, stats: Dict[str, Any], *,
     try:
         from emergentintegrations.llm.chat import UserMessage
         slim = {k: v for k, v in (stats or {}).items() if k not in ("file_hash", "_id") and not isinstance(v, (bytes, bytearray))}
-        text = await text_chat(f"upload-summary-{kind}-{ref}", _SUMMARY_SYS, max_tokens=700).send_message(
+        text = await text_chat(f"upload-summary-{kind}-{ref}", _SUMMARY_SYS).send_message(
             UserMessage(text=f"Upload type: {title}\nDATA (JSON):\n{json.dumps(slim, default=str)[:20000]}"))
         summary = (text or "").strip()
     except Exception as e:  # noqa: BLE001
@@ -375,7 +406,8 @@ async def generate_upload_summary(kind: str, ref: str, stats: Dict[str, Any], *,
         await db[SUMMARIES].update_one({"kind": kind, "ref": ref}, {"$set": {"kind": kind, "ref": ref, "title": title, "error": str(e)[:200], "created_at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
         return None
     await db[SUMMARIES].update_one({"kind": kind, "ref": ref}, {"$set": {"kind": kind, "ref": ref, "title": title, "summary": summary, "model": TEXT_MODEL[1],
-                                                                        "by": actor, "created_at": datetime.now(timezone.utc).isoformat()}, "$unset": {"error": ""}}, upsert=True)
+                                                                        "stats": json.loads(json.dumps(stats, default=str)), "by": actor,
+                                                                        "created_at": datetime.now(timezone.utc).isoformat()}, "$unset": {"error": ""}}, upsert=True)
     return summary
 
 

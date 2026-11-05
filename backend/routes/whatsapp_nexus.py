@@ -99,11 +99,21 @@ async def _refresh(base: str, refresh_token: str) -> Optional[Dict[str, Any]]:
     return data if isinstance(data, dict) and data.get("access_token") else None
 
 
-async def bearer_token(cfg: Optional[Dict[str, Any]] = None, force: bool = False) -> str:
-    """API key wins; otherwise a cached login token, refreshed/renewed when it is about to expire."""
-    key = (os.environ.get("NEXUS_API_KEY") or "").strip()
+def _api_key() -> str:
+    return (os.environ.get("NEXUS_API_KEY") or "").strip()
+
+
+async def auth_headers(cfg: Optional[Dict[str, Any]] = None, force: bool = False) -> Dict[str, str]:
+    """Nexus REST auth: the enterprise API key travels as `x-api-key` (it is NOT a JWT); without a key we sign in
+    with email + password and send the Bearer JWT. Either way the caller's IP must be whitelisted in Nexus."""
+    key = _api_key()
     if key:
-        return key
+        return {"x-api-key": key}
+    return {"Authorization": f"Bearer {await bearer_token(cfg, force=force)}"}
+
+
+async def bearer_token(cfg: Optional[Dict[str, Any]] = None, force: bool = False) -> str:
+    """Login JWT (email + password), cached and refreshed/renewed when it is about to expire."""
     st = creds_status()
     if not st["login"]:
         raise RuntimeError("Nexus credentials missing — add NEXUS_API_KEY or NEXUS_LOGIN_EMAIL + NEXUS_LOGIN_PASSWORD")
@@ -132,11 +142,10 @@ async def _api(method: str, path: str, *, cfg: Optional[Dict[str, Any]] = None, 
     cfg = cfg if cfg is not None else await get_nexus_config()
     base = _base(cfg)
     for attempt in (0, 1):
-        tok = await bearer_token(cfg, force=attempt == 1)
-        headers = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "Accept": "application/json"}
+        headers = {**(await auth_headers(cfg, force=attempt == 1)), "Content-Type": "application/json", "Accept": "application/json"}
         async with httpx.AsyncClient(timeout=timeout) as client:
             r = await client.request(method, f"{base}{path}", json=json_body, params=params, headers=headers)
-        if r.status_code == 401 and attempt == 0 and not (os.environ.get("NEXUS_API_KEY") or "").strip():
+        if r.status_code == 401 and attempt == 0 and not _api_key():
             continue
         try:
             data = r.json()
@@ -440,11 +449,13 @@ async def nexus_connection_test(request: Request):
     st = creds_status()
     if not st["any"]:
         return {"ok": False, "step": "credentials", "error": "No Nexus credentials saved yet (NEXUS_API_KEY or NEXUS_LOGIN_EMAIL + NEXUS_LOGIN_PASSWORD)"}
+    egress = await server_egress_ip()
     try:
-        await bearer_token(cfg, force=True)
+        await auth_headers(cfg, force=True)
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "step": "login", "error": str(e)[:300], "auth": "api_key" if st["api_key"] else "login"}
-    out: Dict[str, Any] = {"ok": True, "auth": "api_key" if st["api_key"] else "login", "profiles": [], "templates": [], "errors": {}}
+        return {"ok": False, "step": "login", "error": str(e)[:300], "auth": "api_key" if st["api_key"] else "login", "server_ip": egress,
+                "hint": _whitelist_hint(str(e), egress)}
+    out: Dict[str, Any] = {"ok": True, "auth": "api_key" if st["api_key"] else "login", "profiles": [], "templates": [], "errors": {}, "server_ip": egress}
     try:
         out["profiles"] = await list_profiles(cfg)
     except Exception as e:  # noqa: BLE001
@@ -454,7 +465,34 @@ async def nexus_connection_test(request: Request):
     except Exception as e:  # noqa: BLE001
         out["errors"]["templates"] = str(e)[:300]
     out["ok"] = not out["errors"] or bool(out["profiles"]) or bool(out["templates"])
+    if not out["ok"]:
+        out["hint"] = _whitelist_hint(" ".join(out["errors"].values()), egress)
     return out
+
+
+_EGRESS: Dict[str, Any] = {"ip": None, "at": 0.0}
+
+
+async def server_egress_ip() -> Optional[str]:
+    """This server's public outbound IP — the one Nexus must whitelist (cached 10 min)."""
+    if _EGRESS["ip"] and time.time() - _EGRESS["at"] < 600:
+        return _EGRESS["ip"]
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            r = await client.get("https://api.ipify.org")
+        if r.status_code == 200 and r.text.strip():
+            _EGRESS.update(ip=r.text.strip(), at=time.time())
+    except Exception as e:  # noqa: BLE001
+        logger.info("[nexus] egress ip lookup failed: %s", e)
+    return _EGRESS["ip"]
+
+
+def _whitelist_hint(err: str, egress: Optional[str]) -> Optional[str]:
+    if "whitelist" in (err or "").lower():
+        return (f"Nexus only accepts calls from whitelisted IP addresses. In the Nexus portal add this server's IP "
+                f"{egress or '(unknown)'} to the enterprise whitelist (REST interface), then run the test again. "
+                f"Production runs on a different server — whitelist its outbound IP too.")
+    return None
 
 
 @router.get("/nexus/templates")

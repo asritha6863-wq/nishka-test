@@ -22,8 +22,10 @@ async function renderAiAssistant(c) {
     _ai.sessions = ((await sr.json()).rows) || [];
     if (!_ai.sessions.length) { var ns = await fetch(API + '/ai/assistant/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); _ai.sessions = [await ns.json()]; }
     _ai.current = _ai.sessions[0].session_id;
+    if (window._aiOpenSession) { var want = window._aiOpenSession; window._aiOpenSession = null; if (_ai.sessions.some(function (x) { return x.session_id === want; })) _ai.current = want; }
     _aiLayout(c);
     await _aiLoadMessages();
+    var slot = document.getElementById('ai-briefing-slot'); if (slot) slot.innerHTML = await _aiBriefingCard();
   } catch (e) { c.innerHTML = '<div class="card" style="padding:20px;color:#B91C1C">Could not open the assistant: ' + _aiEsc(e.message) + '</div>'; }
 }
 
@@ -56,6 +58,7 @@ function _aiLayout(c) {
     + '</div>'
     + '<div class="card" style="padding:0;display:flex;flex-direction:column;overflow:hidden">'
     + '<div style="padding:12px 16px;border-bottom:1px solid #F1F5F9;display:flex;align-items:center;gap:10px"><div style="width:30px;height:30px;border-radius:50%;background:#7E22CE;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">N</div><div><div style="font-weight:800;color:#1A1A2E">Nishka AI</div><div style="font-size:11px;color:#94A3B8">Sales · walk-ins · incentives · scheme customers · staff · SOP policies — from your live data, inside your branches</div></div></div>'
+    + '<div id="ai-briefing-slot"></div>'
     + '<div id="ai-messages" data-testid="ai-messages" style="flex:1;overflow:auto;padding:16px;background:#FAFAFA"></div>'
     + '<div style="padding:10px 12px;border-top:1px solid #F1F5F9;display:flex;gap:8px;align-items:flex-end">'
     + '<textarea id="ai-input" data-testid="ai-input" data-keep-case="1" rows="2" placeholder="Ask anything… e.g. “How is Hamdan doing this month vs last month?”, “Who leads scheme sign-ups in October?”, “What is the leave policy?”" style="flex:1;padding:10px 12px;border:1px solid #E2E8F0;border-radius:10px;font-size:13.5px;resize:none;font-family:inherit" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey){event.preventDefault();_aiSend();}"></textarea>'
@@ -68,7 +71,7 @@ function _aiRenderSessions() {
   el.innerHTML = _ai.sessions.map(function (s) {
     var on = s.session_id === _ai.current;
     return '<div onclick="_aiOpen(\'' + s.session_id + '\')" data-testid="ai-session-' + s.session_id + '" style="padding:8px 10px;border-radius:8px;cursor:pointer;background:' + (on ? '#F3E8FF' : 'transparent') + ';display:flex;gap:6px;align-items:center">'
-      + '<div style="flex:1;min-width:0"><div style="font-size:12.5px;font-weight:' + (on ? '800' : '600') + ';color:#1A1A2E;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + _aiEsc(s.title || 'New conversation') + '</div><div style="font-size:10.5px;color:#94A3B8">' + (s.message_count || 0) + ' messages · ' + _aiEsc(fmtDate(s.updated_at)) + '</div></div>'
+      + '<div style="flex:1;min-width:0"><div style="font-size:12.5px;font-weight:' + (on ? '800' : '600') + ';color:#1A1A2E;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (s.context ? '📎 ' : '') + _aiEsc(s.title || 'New conversation') + '</div><div style="font-size:10.5px;color:#94A3B8">' + (s.message_count || 0) + ' messages · ' + _aiEsc(fmtDate(s.updated_at)) + '</div></div>'
       + '<button onclick="event.stopPropagation();_aiDelete(\'' + s.session_id + '\')" title="Delete" style="border:0;background:transparent;color:#CBD5E1;cursor:pointer;font-size:14px">×</button></div>';
   }).join('');
 }
@@ -92,8 +95,10 @@ async function _aiDelete(sid) {
 async function _aiLoadMessages() {
   var box = document.getElementById('ai-messages'); if (!box) return;
   box.innerHTML = '<div style="color:#94A3B8;font-size:12px">Loading…</div>';
-  var r = await fetch(API + '/ai/assistant/sessions/' + _ai.current + '/messages');
+  var sid = _ai.current, seq = (_ai._loadSeq = (_ai._loadSeq || 0) + 1);
+  var r = await fetch(API + '/ai/assistant/sessions/' + sid + '/messages');
   var d = await r.json();
+  if (seq !== _ai._loadSeq || sid !== _ai.current || _ai.busy) return;  // a newer load or a send in flight owns the box now
   if (!r.ok) { box.innerHTML = '<div style="color:#B91C1C">' + _aiEsc(d.detail || 'Could not load') + '</div>'; return; }
   box.innerHTML = (d.rows || []).length ? d.rows.map(_aiBubble).join('') : '<div data-testid="ai-empty" style="color:#64748b;font-size:13px;line-height:1.6;max-width:640px"><b>Try asking:</b><br>• “Turnover and GP for all stores this month vs last month”<br>• “Who is closest to the next incentive slab in Karama?”<br>• “How many scheme customers are overdue, and who leads new schemes in November?”<br>• “What is the probation policy?”</div>';
   box.scrollTop = box.scrollHeight;
@@ -150,12 +155,69 @@ async function aiUploadSummaryBox(container, kind, ref) {
     try {
       var r = await fetch(API + '/ai/upload-summary?kind=' + encodeURIComponent(kind) + '&ref=' + encodeURIComponent(ref));
       var d = await r.json();
-      if (d.ready) { el.innerHTML = '<b>AI summary</b> <span style="color:#94A3B8;font-size:11px">· ' + _aiEsc(d.model || 'Claude') + '</span><div style="margin-top:4px;white-space:pre-wrap">' + _aiEsc(d.summary) + '</div>'; return; }
+      if (d.ready) { el.innerHTML = '<b>AI summary</b> <span style="color:#94A3B8;font-size:11px">· ' + _aiEsc(d.model || 'Claude') + '</span><div style="margin-top:4px;white-space:pre-wrap">' + _aiEsc(d.summary) + '</div>'
+        + '<button class="btn" onclick="aiAskAbout(\'' + _aiEsc(kind) + '\',\'' + _aiEsc(ref) + '\',\'' + _aiEsc(d.title || kind) + '\')" data-testid="ai-ask-about-upload" style="margin-top:8px;font-size:12px;border:1px solid #7E22CE;color:#7E22CE;background:#fff">Ask Nishka about this upload →</button>'; return; }
       if (d.error) { el.innerHTML = '<b>AI summary</b> <span style="color:#B91C1C">· not available (' + _aiEsc(d.error) + ')</span>'; return; }
     } catch (e) { /* keep polling */ }
   }
   el.innerHTML = '<b>AI summary</b> <span style="color:#94A3B8">· still being written — it appears in the upload history shortly</span>';
 }
 
+/* pt.461 — open the assistant on a conversation that carries the report / briefing as context */
+async function aiAskAbout(kind, ref, title) {
+  try {
+    var r = await fetch(API + '/ai/assistant/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'About: ' + (title || kind), context: { kind: kind, ref: ref } }) });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    window._aiOpenSession = d.session_id;
+    navigate('ai-assistant');
+  } catch (e) { alert('Could not open the assistant: ' + e.message); }
+}
+
+/* pt.461 — Today's briefing card (company note for HO / directors, own store for store heads) */
+async function _aiBriefingCard() {
+  try {
+    var r = await fetch(API + '/ai/briefing/latest'); var d = await r.json();
+    _ai.briefing = d;
+    var b = d.briefing;
+    if (!b && !d.can_manage) return '';
+    var manage = d.can_manage ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center">'
+      + '<button class="btn" onclick="_aiBriefingPreview()" data-testid="ai-briefing-preview" style="font-size:11.5px;border:1px solid #CBD5E1">Preview today\'s note</button>'
+      + '<button class="btn" onclick="_aiBriefingSend()" data-testid="ai-briefing-send" style="font-size:11.5px;border:1px solid #CBD5E1">Send now</button>'
+      + '<label style="font-size:11.5px;color:#475569;display:flex;gap:4px;align-items:center;margin-left:auto"><input type="checkbox" id="ai-briefing-enabled" data-testid="ai-briefing-enabled" ' + ((_ai.access || {}).briefing_enabled === false ? '' : 'checked') + ' onchange="_aiBriefingToggle(this.checked)"> 10:00 daily</label></div>' : '';
+    var body = b ? '<div style="white-space:pre-wrap;font-size:12.5px;line-height:1.55;color:#1A1A2E;margin-top:6px" data-testid="ai-briefing-text">' + _aiEsc(b.text) + '</div>'
+      + '<div style="display:flex;gap:8px;align-items:center;margin-top:8px"><span style="font-size:11px;color:#94A3B8">' + _aiEsc(b.title) + ' · to ' + (b.recipients || 0) + ' people</span>'
+      + '<button class="btn" onclick="aiAskAbout(\'briefing\',\'' + _aiEsc(b.briefing_id) + '\',\'' + _aiEsc(b.title) + '\')" data-testid="ai-ask-about-briefing" style="font-size:11.5px;border:1px solid #7E22CE;color:#7E22CE;background:#fff;margin-left:auto">Ask about this briefing →</button></div>'
+      : '<div style="font-size:12px;color:#64748b;margin-top:4px">No briefing yet — the first one goes out at 10:00 UAE, or preview it now.</div>';
+    return '<div data-testid="ai-briefing-card" style="margin:12px 16px 0;border:1px solid #FDE68A;background:#FFFBEB;border-radius:12px;padding:10px 14px"><div style="display:flex;align-items:center;gap:8px"><span style="font-weight:800;color:#92400E;font-size:12.5px">☀ Morning briefing</span><span style="font-size:11px;color:#B45309">Claude · 10:00 UAE · in-app + WhatsApp</span>'
+      + '<button onclick="var x=document.getElementById(\'ai-briefing-body\');x.style.display=x.style.display===\'none\'?\'block\':\'none\'" data-testid="ai-briefing-toggle" style="margin-left:auto;border:0;background:transparent;color:#92400E;cursor:pointer;font-size:12px">show / hide</button></div>'
+      + '<div id="ai-briefing-body">' + body + manage + '<div id="ai-briefing-out" data-testid="ai-briefing-out" style="font-size:12px;color:#475569;margin-top:6px;white-space:pre-wrap"></div></div></div>';
+  } catch (e) { return ''; }
+}
+async function _aiBriefingPreview() {
+  var out = document.getElementById('ai-briefing-out'); out.textContent = 'Claude is writing the company note (about 15 s)…';
+  try {
+    var r = await fetch(API + '/ai/briefing/run?dry_run=true&only=company', { method: 'POST' }); var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    var x = (d.results || [])[0] || {};
+    out.textContent = x.text ? ('PREVIEW (not sent, ' + x.recipients + ' recipients):\n' + x.text) : ('Could not write it: ' + (x.error || x.skipped || '?'));
+  } catch (e) { out.textContent = e.message; }
+}
+async function _aiBriefingSend() {
+  if (!confirm('Send the morning briefing NOW to head office / directors and every store manager (in-app + WhatsApp)?')) return;
+  var out = document.getElementById('ai-briefing-out'); out.textContent = 'Writing and sending (company + every store, ~1–2 min)…';
+  try {
+    var r = await fetch(API + '/ai/briefing/run?dry_run=false&force=true', { method: 'POST' }); var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    out.textContent = (d.results || []).map(function (x) { return x.scope + ': ' + (x.error || x.skipped || (x.recipients + ' people, WhatsApp ' + x.whatsapp_sent)); }).join('\n');
+    var card = document.querySelector('[data-testid=ai-briefing-card]'); if (card) card.outerHTML = await _aiBriefingCard();
+  } catch (e) { out.textContent = e.message; }
+}
+async function _aiBriefingToggle(on) {
+  var r = await fetch(API + '/ai/assistant/access', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ briefing_enabled: !!on }) });
+  var d = await r.json(); if (r.ok) _ai.access.briefing_enabled = d.briefing_enabled; else alert(d.detail || 'Could not change');
+}
+
 window.renderAiAssistant = renderAiAssistant;
 window.aiUploadSummaryBox = aiUploadSummaryBox;
+window.aiAskAbout = aiAskAbout;

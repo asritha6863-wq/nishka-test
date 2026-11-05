@@ -143,7 +143,13 @@ async function _nxTestConnection() {
   try {
     var r = await fetch(API + '/whatsapp/nexus/connection-test', { method: 'POST' });
     var d = await r.json();
-    if (!d.ok) { out.style.color = '#B91C1C'; out.textContent = 'Connection failed at step "' + (d.step || '?') + '": ' + (d.error || ''); return; }
+    if (!d.ok) {
+      out.style.color = '#B91C1C';
+      var errs = d.error || Object.keys(d.errors || {}).map(function (k) { return k + ': ' + d.errors[k]; }).join(' · ');
+      out.textContent = 'Connection failed' + (d.step ? ' at step "' + d.step + '"' : '') + ': ' + errs;
+      if (d.hint) out.innerHTML += '<div data-testid="nx-whitelist-hint" style="margin-top:8px;padding:10px 12px;border-radius:10px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;font-weight:600;white-space:normal">' + _nxEsc(d.hint) + (d.server_ip ? ' <code style="background:#FEF3C7;padding:2px 6px;border-radius:6px;user-select:all" data-testid="nx-server-ip">' + _nxEsc(d.server_ip) + '</code>' : '') + '</div>';
+      return;
+    }
     _nx.profiles = d.profiles || []; _nx.templates = d.templates || [];
     var pending = _nxCollect();
     _nxRender(document.getElementById('nx-page').parentElement);
