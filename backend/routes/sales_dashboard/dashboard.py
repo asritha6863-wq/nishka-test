@@ -956,6 +956,8 @@ async def get_dashboard_v2(
                     "collected_making": {"$sum": "$collected_making"},
                     "profit": {"$sum": GUARDED_RAW_GP_EXPR},
                     "inc_profit": {"$sum": _inc_gp_expr},
+                    # pt.466 — silver grams per seller, so reports keep them out of the gold weight
+                    "silver_wt": {"$sum": {"$cond": [{"$in": ["$article_type", list(SILVER_TYPES)]}, "$gross_wt", 0]}},
                 }}
             ],
             "by_article": [
@@ -1614,10 +1616,11 @@ async def get_dashboard_v2(
         sp = s["_id"]["sp"]
         br = normalize_branch(s["_id"]["branch"])
         if sp not in sp_map:
-            sp_map[sp] = {"sales_person": sp, "branch": br, "total_sales": 0, "total_profit": 0, "total_gross_wt": 0, "total_bills": 0, "_by_branch": {}}
+            sp_map[sp] = {"sales_person": sp, "branch": br, "total_sales": 0, "total_profit": 0, "total_gross_wt": 0, "total_bills": 0, "silver_wt": 0, "_by_branch": {}}
         sp_map[sp]["total_sales"] += s["sales_amount"]
         sp_map[sp]["total_profit"] += s.get("inc_profit", 0) or 0
         sp_map[sp]["total_gross_wt"] += s["gross_wt"]
+        sp_map[sp]["silver_wt"] += s.get("silver_wt", 0) or 0
         _sp_bills = len(s.get("invoices", []))
         sp_map[sp]["total_bills"] += _sp_bills
         # v213.232 — per-till-branch tally (bills + sales) so the PDF can show a
@@ -1638,6 +1641,7 @@ async def get_dashboard_v2(
         sp["total_sales"] = round(sp["total_sales"], 2)
         sp["total_profit"] = round(sp["total_profit"], 2)
         sp["total_gross_wt"] = round(sp["total_gross_wt"], 3)
+        sp["silver_wt"] = round(sp.get("silver_wt", 0), 3)
 
     # v213.232 — attribute each salesperson row to their CURRENT Employee-Management
     # home branch (users.branch_id) — the same source of truth Performance Review

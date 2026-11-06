@@ -858,6 +858,17 @@ async def export_sales_report(
 # (notably `routes.scheduled_reports` which imports `_generate_pdf`).
 
 
+def _metal_wt_text(total_wt, silver_wt, unit: str = " gm") -> str:
+    """pt.466 — Excel twin of pdf_generator._metal_wt_cell: silver grams are not clubbed into the gold/studded weight."""
+    total, silver = float(total_wt or 0), float(silver_wt or 0)
+    metal = max(total - silver, 0.0)
+    if silver <= 0:
+        return f"{total:,.1f}{unit}"
+    if metal <= 0.05:
+        return f"{silver:,.1f}{unit} (Ag)"
+    return f"{metal:,.1f}{unit} + {silver:,.1f}{unit} Ag"
+
+
 def _gold_gp_pct_xl(v: dict) -> str:
     """pt.296 — Gold GP % = (Making GP + Stone GP) / Net Sales (Excel cell text)."""
     p = v.get("gp_pct") if isinstance(v, dict) else None
@@ -1446,7 +1457,7 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                 f"AED {_fmt(b_sales)}",
                 f"AED {_fmt(b_profit)}",
                 margin,
-                f"{b.get('gross_wt', 0):,.1f} gm",
+                _metal_wt_text(b.get("gross_wt", 0), b.get("silver_wt", 0)),
                 f"AED {_fmt(b.get('studded_value', 0))}",
                 str(b.get("bills", 0)),
                 str(b.get("salespeople_count", 0)),
@@ -1499,7 +1510,7 @@ def _generate_excel(kpi: dict, period_info: dict, branches: list = None, salespe
                     c2.border = thin_border; c2.alignment = right_align
                     c3 = ws.cell(row=row, column=4, value=f"AED {_fmt(sp.get('total_sales', 0))}")
                     c3.border = thin_border; c3.alignment = right_align
-                    c4 = ws.cell(row=row, column=5, value=f"{sp.get('total_gross_wt', 0):,.1f}")
+                    c4 = ws.cell(row=row, column=5, value=_metal_wt_text(sp.get("total_gross_wt", 0), sp.get("silver_wt", 0), unit=""))
                     c4.border = thin_border; c4.alignment = right_align
                     c5 = ws.cell(row=row, column=6, value=str(sp.get("total_bills", 0)))
                     c5.border = thin_border; c5.alignment = right_align

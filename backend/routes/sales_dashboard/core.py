@@ -1183,6 +1183,10 @@ async def aggregate_salespeople_performance(
                         "precious_making", "uncut_making",
                         "gold_gp", "diamond_gp", "precious_gp", "uncut_gp"):
                 merged[fld] += s[fld]
+            # pt.466 — silver grams/GP travel with the person so reports can keep them out of the gold weight
+            for fld in ("silver_wt", "silver_gp"):
+                if s.get(fld):
+                    merged[fld] = merged.get(fld, 0) + s[fld]
             for cat, c in s["categories"].items():
                 mc = merged["categories"].get(cat)
                 if mc:

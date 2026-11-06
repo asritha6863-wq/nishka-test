@@ -52,6 +52,20 @@ def _dirham_img(size: float, color) -> str:
     return f'<img src="{_DIRHAM_LIGHT if lum > 0.6 else _DIRHAM_DARK}" width="{round(h * 1.153, 2)}" height="{h}" valign="baseline"/>'
 
 
+def _metal_wt_cell(total_wt, silver_wt, style, unit: str = " gm"):
+    """pt.466 — weight cell with silver (SJW/SA/SCSB) kept OUT of the gold/studded grams:
+    '1,514.1 gm' · '1,514.1 gm<br/>+ 20.0 gm Ag' · '152.6 gm (Ag)' when the row is silver only."""
+    from reportlab.platypus import Paragraph as _P
+    total = float(total_wt or 0)
+    silver = float(silver_wt or 0)
+    metal = max(total - silver, 0.0)
+    if silver <= 0:
+        return _P(f"{total:,.1f}{unit}", style)
+    if metal <= 0.05:
+        return _P(f"{silver:,.1f}{unit} (Ag)", style)
+    return _P(f"{metal:,.1f}{unit}<br/><font size=6 color='#64748B'>+ {silver:,.1f}{unit} Ag</font>", style)
+
+
 _DIRHAM_FLAT = []
 
 
@@ -1847,13 +1861,17 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 _bw_name_style = ParagraphStyle("BwName", parent=styles["Normal"], fontSize=8, leading=9, textColor=colors.HexColor("#111827"))
                 # "Metal Wt" (not "Gold Wt"): the silver store reports SILVER
                 # grams here, not gold — flagged with "(Ag)" per user correction.
+                # pt.466 — silver (SJW/SA/SCSB) sold at a GOLD store during occasions is
+                # no longer clubbed into that store's metal weight: gold/studded grams
+                # first, silver grams on their own "+ … Ag" line.
                 bw_data = [["Branch", _hdr("Sales Net (AED)", 8, 2), _hdr("GP (AED)", 8, 2), "GP%", "Metal Wt", _hdr("Studded (AED)", 8, 2), "Bills", "Staff", _hdr("Avg/Day (AED)", 8, 2)]]
+                _bw_wt_style = ParagraphStyle("BwWt", parent=styles["Normal"], fontSize=8, leading=9, alignment=2, textColor=colors.HexColor("#111827"))
                 for b in branches:
                     b_sales = b.get("net_amount", b.get("sales_amount", 0))
                     b_profit = b.get("profit", 0)
                     margin = f"{(b_profit / b_sales * 100):.1f}%" if b_sales > 0 else "0%"
                     _bname = str(b.get("branch", ""))
-                    _wt_txt = f"{b.get('gross_wt', 0):,.1f} gm" + (" (Ag)" if "SILVER" in _bname.upper() else "")
+                    _wt_txt = _metal_wt_cell(b.get("gross_wt", 0), b.get("silver_wt", 0), _bw_wt_style)
                     bw_data.append([
                         Paragraph(_bname, _bw_name_style),
                         _dh_cell(b_sales, size=8),
@@ -2906,6 +2924,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 if not branch_sp:
                     continue
                 sp_data = [[f"{branch_name}", "Code", "Gross Profit", "Sales", "Weight", "Bills"]]
+                _sp_wt_style = ParagraphStyle("SpWt", parent=styles["Normal"], fontSize=8, leading=9, alignment=2)
                 for idx, sp in enumerate(branch_sp, 1):
                     sp_name = sp.get('sales_person', '')
                     name_text = f"#{idx} {sp_name}"
@@ -2928,7 +2947,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                         _lookup_code(sp_name),
                         _dh_cell(sp.get('total_profit', 0), size=8),
                         _dh_cell(sp.get('total_sales', 0), size=8),
-                        f"{sp.get('total_gross_wt', 0):,.1f}",
+                        _metal_wt_cell(sp.get("total_gross_wt", 0), sp.get("silver_wt", 0), _sp_wt_style, unit=""),
                         str(sp.get("total_bills", 0)),
                     ])
                 t6 = Table(sp_data, colWidths=[160, 40, 80, 85, 50, 30], repeatRows=1)
