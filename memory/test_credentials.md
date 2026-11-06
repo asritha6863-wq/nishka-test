@@ -1,4 +1,6 @@
 # Test Credentials
+> **pt.464 (06/11/2026) — Nexus templates:** `python3 -m pytest backend/tests/test_pt459_nexus_provider.py` (fake Nexus, nothing real) · `python3 backend/tests/ui_pt464_nexus_templates_smoke.py` (portal QA admin; runs the REAL Nexus connection test + a dry-run provision — read-only on the Nexus account, creates nothing). NEVER call `POST /api/whatsapp/nexus/templates/provision` without `dry_run=true` in tests: it creates templates on the real e& Nexus WhatsApp number 971508582003 (already done once; the four exist).
+
 > **pt.463 (05/11/2026) — WhatsApp replies tests:** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt463_whatsapp_replies.py` (pt.460 temp users with FAKE mobiles +971500009460 / 0500009461, removed; inbound-log rows for provider=simulate and tails 9460/9461 removed). The webhook step POSTs to `/api/whatsapp/engati/delivery-webhook?token=<engati or nexus webhook_token from notification_channels>`.
 
 > **pt.462 (05/11/2026) — voice tests:** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt462_voice.py` (pt.460 temp users, removed; TTS cache rows removed) · `python3 backend/tests/ui_pt462_app_voice_smoke.py` (Expo web, QA admin, Chromium fake microphone; makes /tmp/pt462_question.wav with tts-1 once). Both spend a few OpenAI calls on the Emergent key.

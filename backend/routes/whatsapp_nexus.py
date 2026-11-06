@@ -242,6 +242,104 @@ async def _template_meta(name: str, lang: str, cfg: Optional[Dict[str, Any]]) ->
         next((t for t in rows if t["name"] == name), {})
 
 
+# ── pt.464 — the Nishka One template catalogue, created on Nexus straight from the backend ──
+SAMPLE_PDF = "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf"
+_FOOT = "Automated notification - please do not reply"
+REQUIRED_TEMPLATES: List[Dict[str, Any]] = [
+    {"name": "nishka_one_alert", "category": "UTILITY", "config_key": "notification_template_name",
+     "purpose": "Every free-text alert: password resets, approvals, scheme reminders, morning briefing, AI replies",
+     "components": [{"type": "BODY", "text": f"🔔 *Nishka One*\n\n{{{{1}}}}\n\n{_FOOT}",
+                     "example": {"body_text": [["Your leave request for 5-7 June has been approved by HR."]]}}]},
+    {"name": "nishka_one_report", "category": "UTILITY", "config_key": "report_template_name",
+     "purpose": "PDF attached: daily sales report, GRN / signed delivery notes",
+     "components": [{"type": "HEADER", "format": "DOCUMENT", "example": {"header_handle": [SAMPLE_PDF]}},
+                    {"type": "BODY", "text": f"🔔 *Nishka One*\n\n{{{{1}}}}\n\nAutomated report - please do not reply",
+                     "example": {"body_text": [["Daily Sales Report - 05/11/2026 - all stores (PDF attached)"]]}}]},
+    {"name": "nishka_walkin_all_stores", "category": "UTILITY", "config_key": None, "aliases": ["nishka_walkin_combined_v2"],
+     "purpose": "Daily walk-in report, all stores (COO / head office) — the app's nishka_walkin_combined_v2 (Nexus names allow no digits)",
+     "components": [{"type": "BODY", "text": ("🔔 Nishka One\n\n*Daily Walk-In Report — All Stores*\n\n*TODAY ({{1}})*\nTOTAL: {{2}}\n- KARAMA: {{3}}\n- BARSHA: {{4}}\n"
+                                              "- MUSAFFAH: {{5}}\n- HAMDAN: {{6}}\n- SAFARI MALL: {{7}}\n\n*Walk-In & Bill Report - All Stores*\n*YESTERDAY ({{8}})*\nTOTAL: {{9}}\n"
+                                              "- KARAMA: {{10}}\n- BARSHA: {{11}}\n- MUSAFFAH: {{12}}\n- HAMDAN: {{13}}\n- SAFARI MALL: {{14}}\n" + _FOOT),
+                     "example": {"body_text": [["16/07/2026", "40 walk-ins vs 130 yesterday, 0 walk-outs", "20", "10", "5", "2", "13", "15/07/2026",
+                                                "130 walk-ins - 82 bills - 63% conv", "21 - 14 - 67%", "16 - 13 - 81%", "34 - 27 - 79%", "19 - 11 - 58%", "40 - 17 - 42%"]]}}]},
+    {"name": "nishka_walkin_store", "category": "UTILITY", "config_key": None,
+     "purpose": "Daily walk-in report for one store (store manager / director)",
+     "components": [{"type": "BODY", "text": "🔔 Nishka One\n\n*Daily Walk-In Report*\n\n*TODAY ({{1}})*\n{{2}}: {{3}}\n\n*Walk-In & Bill Report*\n*YESTERDAY ({{4}})*\n{{5}}: {{6}}\n\n" + _FOOT,
+                     "example": {"body_text": [["15/06/2026", "KARAMA", "194 walk-ins (down vs 356 yesterday)", "14/06/2026", "KARAMA", "356 walk-ins - 221 bills - 62% conv"]]}}]},
+]
+NEXUS_ALIASES: Dict[str, str] = {a: d["name"] for d in REQUIRED_TEMPLATES for a in d.get("aliases", [])}
+
+
+async def _upload_sample_pdf(cfg: Dict[str, Any]) -> str:
+    """Nexus turns a file on its own storage into Meta's header sample (external URLs are silently dropped)."""
+    import io
+    from reportlab.pdfgen import canvas
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 760, "Nishka One - sample report")
+    c.drawString(72, 740, "This PDF is only the sample Meta needs to approve the template.")
+    c.save()
+    headers = await auth_headers(cfg)
+    async with httpx.AsyncClient(timeout=60) as client:
+        r = await client.post(f"{_base(cfg)}/v1/wa/file_service/_upload", headers=headers,
+                              files={"file": ("nishka_one_sample.pdf", buf.getvalue(), "application/pdf")})
+    data = r.json() if r.status_code in (200, 201) else None
+    url = (data[0].get("url") if isinstance(data, list) and data else (data or {}).get("url") if isinstance(data, dict) else None) if data else None
+    if not url:
+        raise RuntimeError(f"sample upload failed (HTTP {r.status_code}): {r.text[:200]}")
+    return url
+
+
+async def create_template(defn: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """POST /v1/whatsapp/templates/{waNumber} — Nexus forwards it to Meta for review."""
+    comps = [dict(c) for c in defn["components"]]
+    for c in comps:
+        if c.get("type") == "HEADER" and c.get("format") in ("DOCUMENT", "IMAGE", "VIDEO"):
+            try:
+                c["example"] = {"header_handle": [await _upload_sample_pdf(cfg)]}
+            except Exception as e:  # noqa: BLE001
+                return {"success": False, "http_status": 0, "response": None, "error": str(e)[:300]}
+    body = {"category": defn["category"], "name": defn["name"], "language": cfg.get("template_lang") or "en",
+            "allow_category_change": True, "components": comps}
+    status, data = await _api("POST", f"/v1/whatsapp/templates/{_digits(cfg.get('from_number'))}", cfg=cfg, json_body=body, timeout=60)
+    ok = _ok(status, data)
+    return {"success": ok, "http_status": status, "response": data, "error": None if ok else _err(status, data)}
+
+
+async def provision_templates(cfg: Dict[str, Any], *, dry_run: bool = False) -> Dict[str, Any]:
+    """Create every missing Nishka One template on the Nexus WhatsApp number, then point the config at the approved
+    ones (notification / report names are only filled in once Meta has approved them)."""
+    rows = await list_templates(cfg, fresh=True)
+    by_name = {t["name"]: t for t in rows}
+    results: List[Dict[str, Any]] = []
+    created = 0
+    for d in REQUIRED_TEMPLATES:
+        cur = by_name.get(d["name"])
+        item = {"name": d["name"], "purpose": d["purpose"], "config_key": d["config_key"], "category": d["category"]}
+        if cur:
+            item.update(action="exists", status=cur["status"] or "unknown")
+        elif dry_run:
+            item.update(action="missing", status="missing")
+        else:
+            r = await create_template(d, cfg)
+            created += int(r["success"])
+            item.update(action="created" if r["success"] else "error", status="pending" if r["success"] else "missing",
+                        error=r["error"], http_status=r["http_status"])
+        results.append(item)
+    if created:
+        await asyncio.sleep(1.5)
+        rows = await list_templates(cfg, fresh=True)
+        by_name = {t["name"]: t for t in rows}
+        for item in results:
+            if item["action"] == "created" and by_name.get(item["name"]):
+                item["status"] = by_name[item["name"]]["status"] or "pending"
+    patch = {d["config_key"]: d["name"] for d in REQUIRED_TEMPLATES
+             if d["config_key"] and not cfg.get(d["config_key"]) and (by_name.get(d["name"]) or {}).get("status") == "approved"}
+    if patch:
+        await db[COL].update_one(Q, {"$set": {**patch, "updated_at": datetime.now(timezone.utc).isoformat()}})
+    return {"results": results, "templates": rows, "config_patch": patch, "dry_run": dry_run}
+
+
 # ── sending ──────────────────────────────────────────────────────────
 def _ok(status: int, data: Any) -> bool:
     if status not in (200, 201, 202):
@@ -279,8 +377,12 @@ async def send_template(phone: str, template_name: str, values: List[str], *, la
     if _safety_mode():
         logger.warning("[nexus] SAFETY_MODE active — WhatsApp send to %s SUPPRESSED (preview/non-prod pod)", phone)
         return {"success": False, "suppressed": True, "reason": "safety_mode_preview", "phone": phone, "provider": "nexus"}
+    template_name = NEXUS_ALIASES.get(template_name, template_name)
     lang = lang or cfg.get("template_lang") or "en"
     meta = await _template_meta(template_name, lang, cfg)
+    if meta and meta.get("status") and meta["status"] != "approved":
+        return {"success": False, "provider": "nexus", "error": f"Template '{template_name}' is {meta['status']} on Nexus — not approved by Meta yet"}
+    lang = meta.get("language") or lang
     cat = (category or meta.get("category") or cfg.get("default_category") or "UTILITY").upper()
     all_values = [_safe_value(v) for v in (header_values or []) + (button_values or []) + list(values or [])]
     body: Dict[str, Any] = {"from": _digits(cfg.get("from_number")), "to": _digits(phone), "category": cat,
@@ -503,6 +605,27 @@ async def nexus_templates(request: Request, fresh: bool = False):
     except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=str(e)[:300])
     return {"rows": rows, "approved": [t for t in rows if t["status"] == "approved"]}
+
+
+@router.post("/nexus/templates/provision")
+async def nexus_templates_provision(request: Request, dry_run: bool = False):
+    """Create the Nishka One templates (alert, PDF report, walk-in ×2) on the Nexus number; dry_run only reports status."""
+    me = await _admin(request)
+    cfg = await get_nexus_config()
+    if not cfg or not cfg.get("from_number"):
+        raise HTTPException(status_code=400, detail="Save the WhatsApp sender number first")
+    try:
+        out = await provision_templates(cfg, dry_run=dry_run)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=str(e)[:300])
+    if not dry_run:
+        try:
+            from helpers.audit import log_audit
+            await log_audit(employee_id=str(me.get("employee_id") or ""), action="whatsapp_templates_provisioned",
+                            details="e& Nexus: " + ", ".join(f"{r['name']}={r['action']}" for r in out["results"]))
+        except Exception:  # noqa: BLE001
+            pass
+    return out
 
 
 @router.get("/nexus/profiles")
