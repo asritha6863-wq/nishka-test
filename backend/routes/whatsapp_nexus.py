@@ -73,7 +73,13 @@ def _safety_mode() -> bool:
 
 
 # ── bearer token ─────────────────────────────────────────────────────
+_login_hold: Dict[str, Any] = {"until": 0.0, "why": ""}
+
+
 async def _login(base: str) -> Dict[str, Any]:
+    if time.time() < _login_hold["until"]:
+        raise RuntimeError(f"Nexus login paused for {int((_login_hold['until'] - time.time()) / 60) + 1} min after '{_login_hold['why']}' — "
+                           "fix NEXUS_LOGIN_EMAIL / NEXUS_LOGIN_PASSWORD on this server first (Nexus locks the account after 3 wrong attempts)")
     email = (os.environ.get("NEXUS_LOGIN_EMAIL") or "").strip()
     pwd = os.environ.get("NEXUS_LOGIN_PASSWORD") or ""
     async with httpx.AsyncClient(timeout=30) as client:
@@ -83,6 +89,8 @@ async def _login(base: str) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001
         data = {"raw": r.text[:300]}
     if r.status_code != 200 or not (isinstance(data, dict) and data.get("access_token")):
+        if r.status_code in (400, 401) and "credential" in str(data).lower():
+            _login_hold.update(until=time.time() + 3600, why="Invalid Credentials")
         raise RuntimeError(f"Nexus login failed (HTTP {r.status_code}): {str(data)[:200]}")
     return data
 
