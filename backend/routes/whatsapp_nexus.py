@@ -7,7 +7,8 @@ Send:  POST /v1/whatsapp/send   {from, to, category, template, language, clientT
        POST /v1/whatsapp/text   {from, to, type:"text", text:{body}, country}                         (only inside a 24-h customer window)
        POST /v1/sms/send        {msg, recipient, sender, category: promo|otp|txn, clientTxnId}
 Lists: GET /v1/whatsapp/templates?pgSize&pgIndex · GET /v1/whatsapp/profiles
-`templateValues` is ONE comma-separated string in the order header,button,body — so every value is made comma-safe
+`templateValues` is ONE string "header,button,body1,body2,…" — the header and button slots are always present (",,text"
+for a body-only template) and every value is made comma-safe
 (U+201A looks like a comma but does not split).  Credentials live in env (secrets), the choices (sender number,
 templates, mode) in notification_channels {channel:"whatsapp", provider:"nexus"}.
 """
@@ -566,11 +567,16 @@ async def send_template(phone: str, template_name: str, values: List[str], *, la
         return {"success": False, "provider": "nexus", "error": f"Template '{template_name}' does not exist on the Nexus number"}
     lang = meta.get("language") or lang
     cat = (category or meta.get("category") or cfg.get("default_category") or "UTILITY").upper()
-    all_values = [_safe_value(v) for v in (header_values or []) + (button_values or []) + list(values or [])]
+    # Nexus portal builds it exactly as  header + "," + button + "," + body-values-joined-by-commas  — the two
+    # leading slots are ALWAYS present (",,text" for a body-only template); without them Nexus read our text as the
+    # header value and filled the body with the template's sample ("Your leave request…").  pt.467
+    hv = "".join(_safe_value(v) for v in (header_values or []))
+    bv = "".join(_safe_value(v) for v in (button_values or []))
+    body_vals = ",".join(_safe_value(v) for v in (values or []))
     body: Dict[str, Any] = {"from": _digits(cfg.get("from_number")), "to": _digits(phone), "category": cat,
                             "template": template_name, "language": lang, "clientTxnId": f"nishka-{uuid.uuid4().hex[:20]}"}
-    if all_values:
-        body["templateValues"] = ",".join(all_values)
+    if hv or bv or body_vals:
+        body["templateValues"] = f"{hv},{bv},{body_vals}"
     try:
         status, data = await _api("POST", "/v1/whatsapp/send", cfg=cfg, json_body=body)
     except Exception as e:  # noqa: BLE001
