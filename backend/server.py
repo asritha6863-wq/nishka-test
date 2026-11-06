@@ -744,6 +744,8 @@ async def _deferred_boot():
             start_travel_nudge_scheduler()
             from routes.keep_warm import start_keep_warm_scheduler
             start_keep_warm_scheduler()
+            from routes.whatsapp_nexus import start_nexus_watch_scheduler  # pt.465 — template approvals + auto "Nexus only"
+            start_nexus_watch_scheduler()
             # pt.254 — Daily Sign-in Digest (COO, 08:00 UAE)
             from routes.security_digest_scheduler import start_daily_signin_digest_scheduler
             start_daily_signin_digest_scheduler()

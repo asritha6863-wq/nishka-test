@@ -78,15 +78,18 @@ function _nxRender(c) {
     + '<div id="nx-test-out" data-testid="nx-test-out" style="margin-top:10px;font-size:12px;color:#475569;min-height:18px;white-space:pre-wrap;word-break:break-word"></div></div>'
 
     + '<div class="card" style="padding:18px 20px">'
-    + '<div style="font-weight:800;color:#1A1A2E">Delivery receipts (ticks)</div>'
-    + '<div style="font-size:12px;color:#64748b;margin-top:2px">In Nexus → WhatsApp profile → <b>Callback URL</b>, paste this address. Sent / delivered / read then show on the Delivery board in Email Settings.</div>'
-    + '<div style="display:flex;gap:6px;margin-top:8px"><input readonly value="' + _nxEsc(d.delivery_webhook_url || '(set PUBLIC_BASE_URL)') + '" data-testid="nx-webhook-url" style="' + inp + ';background:#F8FAFC;font-size:11.5px" data-keep-case="1"><button class="btn" onclick="navigator.clipboard&&navigator.clipboard.writeText(\'' + _nxEsc(d.delivery_webhook_url) + '\');this.textContent=\'Copied\'" style="font-size:12px;background:#F3F4F6;color:#333">Copy</button></div></div>'
+    + '<div style="font-weight:800;color:#1A1A2E">Delivery receipts (ticks) &amp; replies</div>'
+    + '<div style="font-size:12px;color:#64748b;margin-top:2px">Nexus posts sent / delivered / read receipts and inbound replies to this address. <b>Register</b> writes it into your WhatsApp profile in Nexus for you (or paste it under Nexus → WhatsApp profile → Callback URL).</div>'
+    + '<div style="display:flex;gap:6px;margin-top:8px"><input readonly value="' + _nxEsc(d.delivery_webhook_url || '(set PUBLIC_BASE_URL)') + '" data-testid="nx-webhook-url" style="' + inp + ';background:#F8FAFC;font-size:11.5px" data-keep-case="1"><button class="btn" onclick="navigator.clipboard&&navigator.clipboard.writeText(\'' + _nxEsc(d.delivery_webhook_url) + '\');this.textContent=\'Copied\'" style="font-size:12px;background:#F3F4F6;color:#333">Copy</button>'
+    + '<button class="btn" onclick="_nxRegisterCallback()" data-testid="nx-register-callback" style="font-size:12px;background:#0F172A;color:#fff;white-space:nowrap">Register in Nexus</button></div>'
+    + '<div id="nx-callback-out" data-testid="nx-callback-out" style="font-size:12px;margin-top:6px;color:' + (d.callback_registered_at ? '#166534' : '#92400E') + '">' + (d.callback_registered_at ? '✓ Registered in Nexus on ' + _nxEsc(fmtDate(d.callback_registered_at)) + (d.callback_registered_url && d.callback_registered_url !== d.delivery_webhook_url ? ' (as ' + _nxEsc(d.callback_registered_url.split('?')[0]) + ')' : '') : 'Not registered yet — no ticks or replies until it is.') + '</div></div>'
 
     + '<div class="card" style="padding:18px 20px">'
     + '<div style="font-weight:800;color:#1A1A2E">Previous provider — Engati / ConnectPanels</div>'
     + '<div style="font-size:12px;color:#64748b;margin-top:4px">' + (d.engati && d.engati.configured ? _nxPill(true, 'configured', '') + ' sender ' + _nxEsc(d.engati.sender_number || '—') + ' · template ' + _nxEsc(d.engati.notification_template_name || '—') + '. It is used only when the mode above says so. Once Nexus delivers reliably, switch to <b>Nexus only</b>.' : _nxPill(false, '', 'not configured') + ' Nothing to fall back to — use <b>Nexus only</b>.') + '</div></div>'
     + '</div></div>'
     + '<div id="nx-templates-box" style="margin-top:14px">' + _nxRequiredCard() + _nxTemplatesTable() + '</div>'
+    + _nxHealthCard(d)
     + _nxRepliesCard(d)
     + '<style>@media(max-width:980px){.nx-grid{grid-template-columns:1fr !important}}</style></div>';
   c.innerHTML = html;
@@ -140,32 +143,60 @@ function _nxStep(n, title, ok, text) {
     + '<div style="font-size:11.5px;color:#475569;margin-top:6px;line-height:1.4">' + text + '</div></div>';
 }
 
-/* pt.464 — the four Nishka One templates, created on the Nexus number from the backend */
-var _NX_REQUIRED = [
-  { name: 'nishka_one_alert', key: 'notification_template_name', purpose: 'Every free-text alert — password resets, approvals, scheme reminders, morning briefing, AI replies' },
-  { name: 'nishka_one_report', key: 'report_template_name', purpose: 'PDF attached — daily sales report, GRN / signed delivery notes' },
-  { name: 'nishka_walkin_all_stores', key: '', purpose: 'Daily walk-in report, all stores (COO / head office) — used whenever the app asks for nishka_walkin_combined_v2' },
-  { name: 'nishka_walkin_store', key: '', purpose: 'Daily walk-in report for one store' }
-];
+/* pt.464/465 — the Nishka One templates (catalogue comes from the backend), created on the Nexus number from the backend */
 function _nxStatusPill(st) {
   var m = { approved: ['#DCFCE7', '#166534'], pending: ['#FEF3C7', '#92400E'], submitted: ['#FEF3C7', '#92400E'], rejected: ['#FEE2E2', '#991B1B'], missing: ['#F1F5F9', '#475569'] };
   var c = m[st] || ['#F1F5F9', '#475569'];
   return '<span style="display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:700;background:' + c[0] + ';color:' + c[1] + '">' + _nxEsc(st || 'unknown') + '</span>';
 }
 function _nxRequiredCard() {
-  var rows = _NX_REQUIRED.map(function (q) {
+  var req = (_nx.cfg && _nx.cfg.catalogue) || [];
+  var known = (_nx.cfg && _nx.cfg.template_status) || {};
+  var rows = req.map(function (q) {
     var t = (_nx.templates || []).filter(function (x) { return x.name === q.name; })[0];
-    var st = _nx.templates ? (t ? (t.status || 'unknown') : 'missing') : '…';
-    return '<tr style="border-top:1px solid #F1F5F9" data-testid="nx-req-' + q.name + '"><td style="padding:7px 10px;font-weight:700;white-space:nowrap">' + q.name + '</td><td style="padding:7px 10px;color:#475569;font-size:12px">' + q.purpose + '</td><td style="padding:7px 10px" data-testid="nx-req-status-' + q.name + '">' + (st === '…' ? '<span style="color:#94A3B8;font-size:11px">run Test connection</span>' : _nxStatusPill(st)) + '</td></tr>';
+    var st = _nx.templates ? (t ? (t.status || 'unknown') : 'missing') : (known[q.name] || '…');
+    return '<tr style="border-top:1px solid #F1F5F9" data-testid="nx-req-' + q.name + '"><td style="padding:7px 10px;font-weight:700;white-space:nowrap">' + _nxEsc(q.name) + '</td><td style="padding:7px 10px;color:#475569;font-size:12px">' + _nxEsc(q.purpose) + '</td><td style="padding:7px 10px" data-testid="nx-req-status-' + q.name + '">' + (st === '…' ? '<span style="color:#94A3B8;font-size:11px">run Test connection</span>' : _nxStatusPill(st)) + '</td></tr>';
   }).join('');
-  var missing = _nx.templates ? _NX_REQUIRED.filter(function (q) { return !(_nx.templates || []).some(function (x) { return x.name === q.name; }); }).length : 0;
+  var missing = _nx.templates ? req.filter(function (q) { return !(_nx.templates || []).some(function (x) { return x.name === q.name; }); }).length : 0;
   return '<div class="card" style="padding:0;overflow:auto;margin-bottom:14px;border-left:4px solid #0F766E" data-testid="nx-required-card">'
     + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px"><div><div style="font-weight:800;color:#1A1A2E">Nishka One templates on Nexus</div>'
-    + '<div style="font-size:12px;color:#64748b;margin-top:2px">WhatsApp only lets the app start a conversation with a Meta-approved template. These four cover every message the app sends. Create them here; Meta usually approves UTILITY templates within minutes — until then messages keep going out through Engati (mode "Nexus first").</div></div>'
+    + '<div style="font-size:12px;color:#64748b;margin-top:2px">WhatsApp only lets the app start a conversation with a Meta-approved template. These cover every message the app sends. Create them here; Meta usually approves UTILITY templates within minutes — until then messages keep going out through Engati (mode "Nexus first"). You get an in-app alert the moment one is approved or rejected.</div></div>'
     + '<div style="display:flex;gap:6px"><button class="btn" onclick="_nxProvision(true)" data-testid="nx-tpl-refresh" style="font-size:12px;background:#F3F4F6;color:#333">Refresh status</button>'
-    + '<button class="btn" onclick="_nxProvision(false)" data-testid="nx-provision" style="font-size:12px;background:#0F766E;color:#fff"' + (_nx.templates && !missing ? ' disabled title="all four exist on Nexus"' : '') + '>Create missing templates' + (missing ? ' (' + missing + ')' : '') + '</button></div></div>'
+    + '<button class="btn" onclick="_nxProvision(false)" data-testid="nx-provision" style="font-size:12px;background:#0F766E;color:#fff"' + (_nx.templates && !missing ? ' disabled title="all exist on Nexus"' : '') + '>Create missing templates' + (missing ? ' (' + missing + ')' : '') + '</button></div></div>'
     + '<table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr style="background:#F8FAFC;color:#64748b;font-size:11px;text-transform:uppercase"><th style="padding:7px 10px;text-align:left">Template</th><th style="padding:7px 10px;text-align:left">Used for</th><th style="padding:7px 10px;text-align:left">Status on Nexus</th></tr></thead><tbody>' + rows + '</tbody></table>'
     + '<div id="nx-provision-out" data-testid="nx-provision-out" style="padding:0 16px 12px;font-size:12px;color:#475569;white-space:pre-wrap"></div></div>';
+}
+/* pt.465 — 7 clean days → "Nexus only" */
+function _nxHealthCard(d) {
+  var h = d.health || { days: [], clean_days: 0, required: 7, ready: false, total_ok: 0, total_failed: 0 };
+  var strip = (h.days || []).map(function (x) {
+    var c = x.clean ? ['#16A34A', '✓'] : x.failed ? ['#DC2626', '✗'] : ['#CBD5E1', '–'];
+    var dd = x.date.slice(8, 10) + '/' + x.date.slice(5, 7);
+    return '<div title="' + dd + ': ' + x.ok + ' sent OK, ' + x.failed + ' failed" style="text-align:center;font-size:11px;color:#64748b"><div style="width:30px;height:30px;border-radius:8px;background:' + c[0] + ';color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;margin:0 auto 3px">' + c[1] + '</div>' + dd + '</div>';
+  }).join('');
+  var only = d.mode === 'nexus_only';
+  return '<div class="card" style="padding:16px 20px;margin-top:14px;border-left:4px solid ' + (only ? '#16A34A' : '#D97706') + '" data-testid="nx-health-card">'
+    + '<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start"><div><div style="font-weight:800;color:#1A1A2E">One portal: switch to "Nexus only"</div>'
+    + '<div style="font-size:12.5px;color:#64748b;margin-top:4px">' + (only ? 'Engati is switched off — every WhatsApp goes through Nexus' + (d.switched_to_nexus_only_at ? ' since ' + _nxEsc(fmtDate(d.switched_to_nexus_only_at)) : '') + '.' : 'A day counts as clean when Nexus sent at least one real message and nothing failed. After <b>' + h.required + ' clean days in a row</b> the Engati fallback is switched off' + (d.auto_nexus_only ? ' automatically and you are told in the app' : ' — you press the button') + '.') + '</div></div>'
+    + '<div data-testid="nx-health-summary" style="font-size:12px;font-weight:700;color:' + (h.ready ? '#166534' : '#92400E') + ';white-space:nowrap">' + h.clean_days + ' / ' + h.required + ' clean days · ' + h.total_ok + ' sent · ' + h.total_failed + ' failed</div></div>'
+    + '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap" data-testid="nx-health-days">' + strip + '</div>'
+    + (only ? '' : '<div style="display:flex;gap:12px;align-items:center;margin-top:14px;flex-wrap:wrap"><label style="font-size:12px;font-weight:700;color:#475569;display:flex;align-items:center;gap:6px"><input type="checkbox" id="nx-auto-only" data-testid="nx-auto-only" ' + (d.auto_nexus_only ? 'checked' : '') + ' onchange="_nxAutoOnly(this.checked)"> Switch automatically after ' + h.required + ' clean days</label>'
+    + '<button class="btn" onclick="_nxSwitchOnly()" data-testid="nx-switch-only" style="font-size:12px;background:' + (h.ready ? '#16A34A' : '#94A3B8') + ';color:#fff">Switch to Nexus only now</button>'
+    + (d.last_watch_at ? '<span style="font-size:11px;color:#94A3B8">last check ' + _nxEsc(fmtDate(d.last_watch_at)) + '</span>' : '') + '</div>')
+    + '<div id="nx-health-out" data-testid="nx-health-out" style="font-size:12px;color:#475569;margin-top:8px;white-space:pre-wrap"></div></div>';
+}
+async function _nxAutoOnly(on) {
+  try {
+    var r = await fetch(API + '/whatsapp/nexus/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ auto_nexus_only: !!on }) });
+    var d = await r.json(); if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    _nx.cfg = d; var o = document.getElementById('nx-health-out'); if (o) { o.style.color = '#166534'; o.textContent = on ? '✓ Will switch to Nexus only automatically after ' + (d.health || {}).required + ' clean days.' : 'Automatic switch off — you will only be told when it is ready.'; }
+  } catch (e) { var o2 = document.getElementById('nx-health-out'); if (o2) { o2.style.color = '#B91C1C'; o2.textContent = e.message; } }
+}
+async function _nxSwitchOnly() {
+  var h = (_nx.cfg && _nx.cfg.health) || {};
+  if (!confirm((h.ready ? '' : 'Nexus has only ' + (h.clean_days || 0) + ' clean day(s) so far. ') + 'Switch every WhatsApp to e& Nexus and turn the Engati fallback off now?')) return;
+  var sel = document.getElementById('nx-mode'); if (sel) sel.value = 'nexus_only';
+  await _nxSave();
 }
 async function _nxProvision(dryRun) {
   if (!dryRun && !confirm('Create the missing Nishka One templates on the Nexus WhatsApp number and submit them to Meta for approval?')) return;
@@ -251,6 +282,18 @@ async function _nxTestConnection() {
     o2.style.color = '#16A34A';
     o2.textContent = '✓ Connected (' + (d.auth === 'api_key' ? 'API key' : 'portal login') + ') · ' + _nx.profiles.length + ' WhatsApp number(s) · ' + _nx.templates.length + ' template(s), ' + appr + ' approved' + (d.errors && Object.keys(d.errors).length ? ' · warnings: ' + JSON.stringify(d.errors) : '');
     if (_nx.profiles.length === 1 && !document.getElementById('nx-from').value) document.getElementById('nx-from').value = _nx.profiles[0].wa_number;
+  } catch (e) { out.style.color = '#B91C1C'; out.textContent = e.message; }
+}
+
+async function _nxRegisterCallback() {
+  var out = document.getElementById('nx-callback-out');
+  if (!confirm('Write this callback URL into the WhatsApp profile on Nexus? Receipts and replies will start arriving here.')) return;
+  out.style.color = '#475569'; out.textContent = 'Registering in Nexus…';
+  try {
+    var r = await fetch(API + '/whatsapp/nexus/profile/callback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
+    var d = await r.json(); if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    out.style.color = '#166534'; out.textContent = '✓ Registered in Nexus: ' + d.callback_url.split('?')[0];
+    var cr = await fetch(API + '/whatsapp/nexus/config'); if (cr.ok) _nx.cfg = await cr.json();
   } catch (e) { out.style.color = '#B91C1C'; out.textContent = e.message; }
 }
 

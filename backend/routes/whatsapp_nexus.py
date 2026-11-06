@@ -17,7 +17,7 @@ import os
 import re
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -255,19 +255,34 @@ REQUIRED_TEMPLATES: List[Dict[str, Any]] = [
      "components": [{"type": "HEADER", "format": "DOCUMENT", "example": {"header_handle": [SAMPLE_PDF]}},
                     {"type": "BODY", "text": f"🔔 *Nishka One*\n\n{{{{1}}}}\n\nAutomated report - please do not reply",
                      "example": {"body_text": [["Daily Sales Report - 05/11/2026 - all stores (PDF attached)"]]}}]},
-    {"name": "nishka_walkin_all_stores", "category": "UTILITY", "config_key": None, "aliases": ["nishka_walkin_combined_v2"],
-     "purpose": "Daily walk-in report, all stores (COO / head office) — the app's nishka_walkin_combined_v2 (Nexus names allow no digits)",
-     "components": [{"type": "BODY", "text": ("🔔 Nishka One\n\n*Daily Walk-In Report — All Stores*\n\n*TODAY ({{1}})*\nTOTAL: {{2}}\n- KARAMA: {{3}}\n- BARSHA: {{4}}\n"
-                                              "- MUSAFFAH: {{5}}\n- HAMDAN: {{6}}\n- SAFARI MALL: {{7}}\n\n*Walk-In & Bill Report - All Stores*\n*YESTERDAY ({{8}})*\nTOTAL: {{9}}\n"
-                                              "- KARAMA: {{10}}\n- BARSHA: {{11}}\n- MUSAFFAH: {{12}}\n- HAMDAN: {{13}}\n- SAFARI MALL: {{14}}\n" + _FOOT),
-                     "example": {"body_text": [["16/07/2026", "40 walk-ins vs 130 yesterday, 0 walk-outs", "20", "10", "5", "2", "13", "15/07/2026",
-                                                "130 walk-ins - 82 bills - 63% conv", "21 - 14 - 67%", "16 - 13 - 81%", "34 - 27 - 79%", "19 - 11 - 58%", "40 - 17 - 42%"]]}}]},
     {"name": "nishka_walkin_store", "category": "UTILITY", "config_key": None,
      "purpose": "Daily walk-in report for one store (store manager / director)",
      "components": [{"type": "BODY", "text": "🔔 Nishka One\n\n*Daily Walk-In Report*\n\n*TODAY ({{1}})*\n{{2}}: {{3}}\n\n*Walk-In & Bill Report*\n*YESTERDAY ({{4}})*\n{{5}}: {{6}}\n\n" + _FOOT,
                      "example": {"body_text": [["15/06/2026", "KARAMA", "194 walk-ins (down vs 356 yesterday)", "14/06/2026", "KARAMA", "356 walk-ins - 221 bills - 62% conv"]]}}]},
 ]
-NEXUS_ALIASES: Dict[str, str] = {a: d["name"] for d in REQUIRED_TEMPLATES for a in d.get("aliases", [])}
+NEXUS_ALIASES: Dict[str, str] = {}
+_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen"]
+
+
+async def walkin_all_stores_template() -> Dict[str, Any]:
+    """pt.465 — the all-stores walk-in template for EVERY active store (walk-in module decides the list + body);
+    Nexus names allow no digits, so the store count is spelled out: nishka_walkin_eight_stores."""
+    from routes.walk_in_summary import _build_combined_template_body, _combined_template_examples, _detect_combined_store_drift, get_summary_settings
+    drift = await _detect_combined_store_drift(await get_summary_settings())
+    stores = drift["recommended_template_stores"]
+    n = len(stores)
+    return {"name": f"nishka_walkin_{_WORDS[n] if n < len(_WORDS) else n}_stores", "category": "UTILITY", "config_key": None, "walkin_combined": True,
+            "stores": stores, "purpose": f"Daily walk-in report, all {n} stores ({', '.join(stores)}) — adopted for the COO report automatically once approved",
+            "components": [{"type": "BODY", "text": _build_combined_template_body(stores), "example": {"body_text": [_combined_template_examples(stores)]}}]}
+
+
+async def required_templates() -> List[Dict[str, Any]]:
+    try:
+        extra = [await walkin_all_stores_template()]
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[nexus] walk-in template definition unavailable: %s", e)
+        extra = []
+    return REQUIRED_TEMPLATES[:2] + extra + REQUIRED_TEMPLATES[2:]
 
 
 async def _upload_sample_pdf(cfg: Dict[str, Any]) -> str:
@@ -306,16 +321,51 @@ async def create_template(defn: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str
     return {"success": ok, "http_status": status, "response": data, "error": None if ok else _err(status, data)}
 
 
+async def delete_template(name: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    status, data = await _api("DELETE", f"/v1/whatsapp/templates/{_digits(cfg.get('from_number'))}/{name}", cfg=cfg, timeout=60)
+    ok = _ok(status, data)
+    _tpl_cache["ts"] = 0.0
+    return {"success": ok, "http_status": status, "response": data, "error": None if ok else _err(status, data)}
+
+
+async def set_profile_callback(callback_url: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """POST /v1/whatsapp/profile/{phone_number_id} (multipart) — where Nexus posts delivery receipts (callback_url) and
+    inbound messages (notification_url). Needs the portal-login JWT (the API key answers 'Invalid Scopes') and the
+    whole profile re-sent (vertical / about / websites[i] …) or Nexus rejects with NO_BUSINESS_VERTICAL / INVALID_WEBSITE."""
+    if not creds_status()["login"]:
+        return {"success": False, "error": "Profile updates need the Nexus portal login (NEXUS_LOGIN_EMAIL + NEXUS_LOGIN_PASSWORD) — the API key has no profile scope"}
+    headers = {"Authorization": f"Bearer {await bearer_token(cfg, force=True)}"}
+    base = _base(cfg)
+    async with httpx.AsyncClient(timeout=60) as client:
+        r = await client.get(f"{base}/v1/whatsapp/profiles", headers=headers)
+        page = (r.json().get("data") if r.status_code == 200 and isinstance(r.json(), dict) else None) or []
+        prof = next((p for p in page if _digits(p.get("wa_number")) == _digits(cfg.get("from_number"))), None)
+        if not prof or not prof.get("phone_number_id"):
+            return {"success": False, "error": "WhatsApp number not found on the Nexus account"}
+        cd = prof.get("channel_details") or {}
+        form = [("callback_url", callback_url), ("notification_url", callback_url), ("vertical", cd.get("vertical") or "RETAIL"),
+                ("about", cd.get("about") or ""), ("address", cd.get("address") or ""), ("description", cd.get("description") or ""),
+                ("email", cd.get("email") or "")] + [(f"websites[{i}]", w) for i, w in enumerate(cd.get("websites") or [])]
+        r = await client.post(f"{base}/v1/whatsapp/profile/{prof['phone_number_id']}", headers=headers, files=[(k, (None, v)) for k, v in form])
+    try:
+        data = r.json()
+    except Exception:  # noqa: BLE001
+        data = {"raw": (r.text or "")[:300]}
+    ok = _ok(r.status_code, data)
+    return {"success": ok, "http_status": r.status_code, "response": data, "error": None if ok else _err(r.status_code, data), "callback_url": callback_url}
+
+
 async def provision_templates(cfg: Dict[str, Any], *, dry_run: bool = False) -> Dict[str, Any]:
     """Create every missing Nishka One template on the Nexus WhatsApp number, then point the config at the approved
     ones (notification / report names are only filled in once Meta has approved them)."""
+    required = await required_templates()
     rows = await list_templates(cfg, fresh=True)
     by_name = {t["name"]: t for t in rows}
     results: List[Dict[str, Any]] = []
     created = 0
-    for d in REQUIRED_TEMPLATES:
+    for d in required:
         cur = by_name.get(d["name"])
-        item = {"name": d["name"], "purpose": d["purpose"], "config_key": d["config_key"], "category": d["category"]}
+        item = {"name": d["name"], "purpose": d["purpose"], "config_key": d["config_key"], "category": d["category"], "walkin_combined": bool(d.get("walkin_combined"))}
         if cur:
             item.update(action="exists", status=cur["status"] or "unknown")
         elif dry_run:
@@ -333,11 +383,133 @@ async def provision_templates(cfg: Dict[str, Any], *, dry_run: bool = False) -> 
         for item in results:
             if item["action"] == "created" and by_name.get(item["name"]):
                 item["status"] = by_name[item["name"]]["status"] or "pending"
-    patch = {d["config_key"]: d["name"] for d in REQUIRED_TEMPLATES
+    patch = {d["config_key"]: d["name"] for d in required
              if d["config_key"] and not cfg.get(d["config_key"]) and (by_name.get(d["name"]) or {}).get("status") == "approved"}
     if patch:
         await db[COL].update_one(Q, {"$set": {**patch, "updated_at": datetime.now(timezone.utc).isoformat()}})
     return {"results": results, "templates": rows, "config_patch": patch, "dry_run": dry_run}
+
+
+# ── pt.465 — template watcher (approval alerts, auto-adopt) + 7-day health → automatic "Nexus only" ──
+WATCH_INTERVAL_SEC = 15 * 60
+CLEAN_DAYS_REQUIRED = 7
+_UAE = timezone(timedelta(hours=4))
+
+
+async def _superadmin_ids() -> List[str]:
+    out = []
+    async for u in db.users.find({"is_active": {"$ne": False}, "is_test_account": {"$ne": True}}, {"_id": 0, "employee_id": 1, "role": 1}):
+        if is_full_access(str(u.get("employee_id") or ""), str(u.get("role") or "")):
+            out.append(str(u["employee_id"]))
+    return sorted(set(out))
+
+
+async def _notify_admins(title: str, message: str, ref: str) -> int:
+    from helpers.notifications import create_bulk_notifications
+    ids = await _superadmin_ids()
+    if not ids:
+        return 0
+    return await create_bulk_notifications(employee_ids=ids, title=title, message=message, notification_type="nexus_provider",
+                                           reference_type="nexus_provider", reference_id=ref)
+
+
+async def nexus_health(days: int = CLEAN_DAYS_REQUIRED) -> Dict[str, Any]:
+    """Per UAE day over the last `days`: real Nexus sends that succeeded / failed (suppressed previews ignored).
+    A day is clean when it has at least one success and no failure; 'ready' = every one of the last `days` days clean."""
+    today = datetime.now(_UAE).date()
+    start = datetime.combine(today - timedelta(days=days - 1), datetime.min.time(), tzinfo=_UAE)
+    buckets: Dict[str, Dict[str, int]] = {(today - timedelta(days=i)).isoformat(): {"ok": 0, "failed": 0} for i in range(days)}
+    async for r in db["whatsapp_send_log"].find({"provider": {"$in": ["nexus", "nexus_sms"]}, "suppressed": {"$ne": True},
+                                                  "sent_at": {"$gte": start.astimezone(timezone.utc).isoformat()}},
+                                                 {"_id": 0, "sent_at": 1, "success": 1}):
+        try:
+            d = datetime.fromisoformat(str(r["sent_at"]).replace("Z", "+00:00")).astimezone(_UAE).date().isoformat()
+        except Exception:  # noqa: BLE001
+            continue
+        if d in buckets:
+            buckets[d]["ok" if r.get("success") else "failed"] += 1
+    rows = [{"date": d, **v, "clean": v["ok"] > 0 and v["failed"] == 0} for d, v in sorted(buckets.items())]
+    clean = sum(1 for r in rows if r["clean"])
+    return {"days": rows, "clean_days": clean, "required": days, "ready": clean == days,
+            "total_ok": sum(r["ok"] for r in rows), "total_failed": sum(r["failed"] for r in rows)}
+
+
+async def _adopt_walkin(name: str) -> Optional[str]:
+    try:
+        from routes.walk_in_summary import adopt_combined_template, get_summary_settings
+        cur = ((await get_summary_settings()).get("whatsapp") or {}).get("coo_template_name")
+        if cur == name:
+            return None
+        out = await adopt_combined_template(name, "nexus-watch")
+        return out.get("note")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[nexus-watch] walk-in adopt failed for %s: %s", name, e)
+        return f"could not switch the walk-in report to {name}: {getattr(e, 'detail', e)}"
+
+
+async def check_templates_and_health(*, notify: bool = True) -> Dict[str, Any]:
+    """One watcher pass: template status changes → in-app alert to SuperAdmins (+ config fill / walk-in adopt);
+    7 clean days + auto_nexus_only → mode 'nexus_only' + alert."""
+    cfg = await get_nexus_config()
+    if not cfg or not cfg.get("from_number") or not creds_status()["any"]:
+        return {"skipped": "nexus not configured"}
+    out: Dict[str, Any] = {"changes": [], "alerts": 0, "switched": False}
+    prov = await provision_templates(cfg, dry_run=True)
+    seen = dict(cfg.get("template_status") or {})
+    for item in prov["results"]:
+        prev, now = seen.get(item["name"]), item["status"]
+        if prev == now:
+            continue
+        seen[item["name"]] = now
+        if prev is None and now != "approved":
+            continue  # first sighting of a pending template is not news
+        out["changes"].append({"name": item["name"], "from": prev, "to": now})
+        extra = ""
+        if now == "approved":
+            if item.get("walkin_combined"):
+                extra = await _adopt_walkin(item["name"]) or ""
+            elif item["config_key"] and prov["config_patch"].get(item["config_key"]):
+                extra = f"It is now the {item['config_key'].replace('_', ' ')} for Nexus."
+            title, msg = f"WhatsApp template approved: {item['name']}", f"Meta approved '{item['name']}' on e& Nexus ({item['purpose']}). {extra}".strip()
+        elif now == "rejected":
+            title, msg = f"WhatsApp template rejected: {item['name']}", f"Meta rejected '{item['name']}' on e& Nexus — open Nexus → WhatsApp → Templates for the reason, fix and resubmit."
+        else:
+            title, msg = f"WhatsApp template {now}: {item['name']}", f"'{item['name']}' on e& Nexus is now {now}."
+        if notify:
+            out["alerts"] += await _notify_admins(title, msg, item["name"])
+    health = await nexus_health()
+    out["health"] = {k: health[k] for k in ("clean_days", "required", "ready", "total_ok", "total_failed")}
+    patch: Dict[str, Any] = {"template_status": seen, "last_watch_at": datetime.now(timezone.utc).isoformat()}
+    if health["ready"] and cfg.get("auto_nexus_only", True) and (cfg.get("mode") or "nexus_first") == "nexus_first":
+        patch.update(mode="nexus_only", switched_to_nexus_only_at=patch["last_watch_at"])
+        out["switched"] = True
+        if notify:
+            out["alerts"] += await _notify_admins("WhatsApp now runs on e& Nexus only",
+                                                  f"Nexus delivered cleanly for {health['required']} straight days ({health['total_ok']} messages, 0 failures) — the Engati fallback has been switched off. Every WhatsApp now goes through the Nexus portal.", "nexus_only")
+        try:
+            from helpers.audit import log_audit
+            await log_audit(employee_id="nexus-watch", action="whatsapp_provider_updated", details=f"e& Nexus: mode=nexus_only (automatic after {health['required']} clean days)")
+        except Exception:  # noqa: BLE001
+            pass
+    await db[COL].update_one(Q, {"$set": patch})
+    return out
+
+
+async def _watch_loop():
+    await asyncio.sleep(90)
+    while True:
+        try:
+            res = await check_templates_and_health()
+            if res.get("changes") or res.get("switched"):
+                logger.info("[nexus-watch] %s", res)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[nexus-watch] pass failed: %s", e)
+        await asyncio.sleep(WATCH_INTERVAL_SEC)
+
+
+def start_nexus_watch_scheduler():
+    asyncio.ensure_future(_watch_loop())
+    logger.info("[nexus-watch] scheduler task created")
 
 
 # ── sending ──────────────────────────────────────────────────────────
@@ -382,6 +554,8 @@ async def send_template(phone: str, template_name: str, values: List[str], *, la
     meta = await _template_meta(template_name, lang, cfg)
     if meta and meta.get("status") and meta["status"] != "approved":
         return {"success": False, "provider": "nexus", "error": f"Template '{template_name}' is {meta['status']} on Nexus — not approved by Meta yet"}
+    if not meta and _tpl_cache["rows"]:
+        return {"success": False, "provider": "nexus", "error": f"Template '{template_name}' does not exist on the Nexus number"}
     lang = meta.get("language") or lang
     cat = (category or meta.get("category") or cfg.get("default_category") or "UTILITY").upper()
     all_values = [_safe_value(v) for v in (header_values or []) + (button_values or []) + list(values or [])]
@@ -489,6 +663,12 @@ async def _public_config(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
                    "notification_template_name": (engati or {}).get("notification_template_name") or "",
                    "report_template_name": (engati or {}).get("report_template_name") or "", "sender_number": (engati or {}).get("sender_number") or ""},
         "last_test": cfg.get("last_test"),
+        # pt.465
+        "auto_nexus_only": cfg.get("auto_nexus_only", True), "template_status": cfg.get("template_status") or {},
+        "last_watch_at": cfg.get("last_watch_at"), "switched_to_nexus_only_at": cfg.get("switched_to_nexus_only_at"),
+        "callback_registered_at": cfg.get("callback_registered_at"), "callback_registered_url": cfg.get("callback_registered_url"),
+        "catalogue": [{k: d.get(k) for k in ("name", "purpose", "config_key", "walkin_combined")} for d in await required_templates()],
+        "health": await nexus_health(),
     }
 
 
@@ -511,6 +691,7 @@ class NexusConfigUpdate(BaseModel):
     sms_sender: Optional[str] = None
     sms_fallback: Optional[bool] = None
     webhook_token: Optional[str] = None
+    auto_nexus_only: Optional[bool] = None
 
 
 @router.put("/nexus/config")
@@ -603,7 +784,7 @@ async def nexus_templates(request: Request, fresh: bool = False):
     try:
         rows = await list_templates(await get_nexus_config(), fresh=fresh)
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=str(e)[:300])
+        raise HTTPException(status_code=400, detail=str(e)[:300])
     return {"rows": rows, "approved": [t for t in rows if t["status"] == "approved"]}
 
 
@@ -617,7 +798,7 @@ async def nexus_templates_provision(request: Request, dry_run: bool = False):
     try:
         out = await provision_templates(cfg, dry_run=dry_run)
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=str(e)[:300])
+        raise HTTPException(status_code=400, detail=str(e)[:300])
     if not dry_run:
         try:
             from helpers.audit import log_audit
@@ -628,13 +809,76 @@ async def nexus_templates_provision(request: Request, dry_run: bool = False):
     return out
 
 
+@router.delete("/nexus/templates/{name}")
+async def nexus_template_delete(name: str, request: Request):
+    """Remove a template from the Nexus number (only ones that are not in use by the app)."""
+    me = await _admin(request)
+    cfg = await get_nexus_config()
+    if not cfg or not cfg.get("from_number"):
+        raise HTTPException(status_code=400, detail="Save the WhatsApp sender number first")
+    in_use = {cfg.get("notification_template_name"), cfg.get("report_template_name")} | {d["name"] for d in await required_templates()}
+    if name in in_use:
+        raise HTTPException(status_code=400, detail=f"'{name}' is used by the app — change the settings first")
+    res = await delete_template(name, cfg)
+    if not res["success"]:
+        raise HTTPException(status_code=400, detail=res["error"])
+    try:
+        from helpers.audit import log_audit
+        await log_audit(employee_id=str(me.get("employee_id") or ""), action="whatsapp_template_deleted", details=f"e& Nexus: {name}")
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "name": name}
+
+
+class CallbackBody(BaseModel):
+    callback_url: Optional[str] = None
+
+
+@router.post("/nexus/profile/callback")
+async def nexus_register_callback(body: CallbackBody, request: Request):
+    """Write the delivery-webhook URL into the Nexus WhatsApp profile (ticks + inbound replies)."""
+    me = await _admin(request)
+    cfg = await get_nexus_config()
+    if not cfg or not cfg.get("from_number"):
+        raise HTTPException(status_code=400, detail="Save the WhatsApp sender number first")
+    url = (body.callback_url or "").strip() or _webhook_url(cfg)
+    if not url.startswith("https://"):
+        raise HTTPException(status_code=400, detail="Callback URL must be https (set PUBLIC_BASE_URL or pass callback_url)")
+    try:
+        res = await set_profile_callback(url, cfg)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(e)[:300])
+    if not res["success"]:
+        raise HTTPException(status_code=400, detail=res["error"] or "Nexus refused the callback URL")
+    await db[COL].update_one(Q, {"$set": {"callback_registered_at": datetime.now(timezone.utc).isoformat(), "callback_registered_url": url}})
+    try:
+        from helpers.audit import log_audit
+        await log_audit(employee_id=str(me.get("employee_id") or ""), action="whatsapp_provider_updated", details=f"e& Nexus: callback_url={url.split('?')[0]}")
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "callback_url": url, "response": res.get("response")}
+
+
+@router.post("/nexus/watch/run")
+async def nexus_watch_run(request: Request, notify: bool = True):
+    """Run one watcher pass now (approval alerts, auto-adopt, 7-day health, auto 'Nexus only')."""
+    await _admin(request)
+    return await check_templates_and_health(notify=notify)
+
+
+@router.get("/nexus/health")
+async def nexus_health_endpoint(request: Request, days: int = CLEAN_DAYS_REQUIRED):
+    await _admin(request)
+    return await nexus_health(max(1, min(days, 30)))
+
+
 @router.get("/nexus/profiles")
 async def nexus_profiles(request: Request):
     await _admin(request)
     try:
         return {"rows": await list_profiles(await get_nexus_config())}
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=str(e)[:300])
+        raise HTTPException(status_code=400, detail=str(e)[:300])
 
 
 class NexusTest(BaseModel):

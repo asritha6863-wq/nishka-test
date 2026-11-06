@@ -1107,6 +1107,9 @@ class AdoptCombinedReq(BaseModel):
 COMBINED_TEMPLATE_FOOTER = "Automated notification - please do not reply"
 
 
+_STORE_LABELS = {"QUOZ": "AL QUOZ"}  # pt.465 — how the store reads on the WhatsApp line (keys stay canonical)
+
+
 def _build_combined_template_body(stores: List[str]) -> str:
     """Body text for an N-store combined template, in the exact layout of the
     approved `nishka_walkin_combined_v2` (so only the store lines change).
@@ -1114,9 +1117,9 @@ def _build_combined_template_body(stores: List[str]) -> str:
     {{N+3}} bill date, {{N+4}} yesterday total, {{N+5..2N+4}} per-store yesterday."""
     n = len(stores)
     lines = ["🔔 Nishka One", "", "*Daily Walk-In Report — All Stores*", "", "*TODAY ({{1}})*", "TOTAL: {{2}}"]
-    lines += [f"- {s}: {{{{{i + 3}}}}}" for i, s in enumerate(stores)]
+    lines += [f"- {_STORE_LABELS.get(s, s)}: {{{{{i + 3}}}}}" for i, s in enumerate(stores)]
     lines += ["", "*Walk-In & Bill Report - All Stores*", f"*YESTERDAY ({{{{{n + 3}}}}})*", f"TOTAL: {{{{{n + 4}}}}}"]
-    lines += [f"- {s}: {{{{{n + 5 + i}}}}}" for i, s in enumerate(stores)]
+    lines += [f"- {_STORE_LABELS.get(s, s)}: {{{{{n + 5 + i}}}}}" for i, s in enumerate(stores)]
     lines.append(COMBINED_TEMPLATE_FOOTER)
     return "\n".join(lines)
 
@@ -1215,7 +1218,12 @@ async def adopt_active_combined_template(req: AdoptCombinedReq, employee_id: str
     role = await _get_role(employee_id)
     if role not in GLOBAL_EDIT_ROLES:
         raise HTTPException(403, f"Only {', '.join(GLOBAL_EDIT_ROLES)} can switch the combined WhatsApp template.")
-    name = (req.coo_template_name or "").strip()
+    return await adopt_combined_template(req.coo_template_name, employee_id, force=bool(req.force))
+
+
+async def adopt_combined_template(name: str, actor: str, *, force: bool = False) -> dict:
+    """pt.465 — shared by the endpoint above and the Nexus template watcher (auto-adopt once Meta approves)."""
+    name = (name or "").strip()
     if not name:
         raise HTTPException(400, "coo_template_name is required (the newly-approved template name).")
     settings = await get_summary_settings()
@@ -1224,7 +1232,7 @@ async def adopt_active_combined_template(req: AdoptCombinedReq, employee_id: str
     n = len(recommended)
     expected = 2 * n + 4
     verified = None
-    if not req.force:
+    if not force:
         try:
             from routes.whatsapp_engati import list_waba_templates
             tpls = await list_waba_templates()
@@ -1237,8 +1245,8 @@ async def adopt_active_combined_template(req: AdoptCombinedReq, employee_id: str
             raise HTTPException(409, f"Template '{name}' is '{hit['status']}' — Meta has not approved it yet. Try again once it shows as approved.")
         if hit["var_count"] != expected:
             raise HTTPException(400, f"Template '{name}' has {hit['var_count']} variables but {n} active stores need exactly {expected}. Fix the body and re-submit.")
-        if (hit.get("language") or "") not in ("", "en_US"):
-            raise HTTPException(400, f"Template '{name}' is registered in language '{hit['language']}' — the app sends en_US.")
+        if (hit.get("language") or "") not in ("", "en", "en_US"):
+            raise HTTPException(400, f"Template '{name}' is registered in language '{hit['language']}' — the app sends English.")
         verified = {k: hit[k] for k in ("name", "language", "status", "var_count")}
     wa = {**(settings.get("whatsapp") or {})}
     previous = {"coo_template_name": wa.get("coo_template_name"), "combined_template_stores": wa.get("combined_template_stores")}
@@ -1249,9 +1257,9 @@ async def adopt_active_combined_template(req: AdoptCombinedReq, employee_id: str
     await _save_summary_settings({"whatsapp": wa})
     try:
         from helpers.audit import log_audit
-        await log_audit(employee_id, "combined_template_adopted",
+        await log_audit(actor, "combined_template_adopted",
                         f"from={previous} to={{'coo_template_name': '{name}', 'combined_template_stores': {recommended}}} "
-                        f"verified={verified} force={bool(req.force)}")
+                        f"verified={verified} force={bool(force)}")
     except Exception as e:
         logger.warning(f"[walk-in-summary] adopt audit failed: {e}")
     return {
