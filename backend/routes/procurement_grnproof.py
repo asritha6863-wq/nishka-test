@@ -120,7 +120,7 @@ async def mint_proof_link(grn: dict) -> str:
     raw = secrets.token_urlsafe(24)
     now = datetime.now(timezone.utc)
     await db[PROOF_TOKENS].insert_one({"token_hash": _hash(raw), "grn_id": grn["grn_id"], "number": grn.get("number"), "created_at": now, "expires_at": now + PROOF_TTL})
-    return f"{alerts._base_url()}/api/procurement/grn-proof/{raw}"
+    return f"{alerts._base_url()}/api/procurement/grn-proof/{raw}.pdf"  # pt.474 — .pdf suffix: Nexus validates document links by extension
 
 
 async def sign_grn(grn: dict, po: dict, actor: dict, body: SignIn, settings: dict) -> dict:
@@ -253,9 +253,10 @@ async def grn_proof_send(grn_id: str, request: Request):
     return {"ok": out["status"] != "not_sent", "sent": out, "message": "Proof of delivery → supplier: " + " · ".join(msgs) + (" (suppressed on preview)" if out["status"] == "suppressed" else "")}
 
 
-@router.get("/grn-proof/{token}")
+@router.api_route("/grn-proof/{token}", methods=["GET", "HEAD"])
 async def public_grn_proof(token: str):
     """Tokenised link the supplier received — streams the signed delivery note (90 days)."""
+    token = token[:-4] if token.lower().endswith(".pdf") else token
     rec = await db[PROOF_TOKENS].find_one({"token_hash": _hash(token)})
     if not rec:
         return HTMLResponse("<h3 style='font-family:sans-serif'>This link is not valid.</h3>", status_code=404)

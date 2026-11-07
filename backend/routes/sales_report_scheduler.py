@@ -104,8 +104,10 @@ def _ddmmyyyy(iso: str) -> str:
 
 
 def _file_link(token: str) -> str | None:
+    # pt.474 — the link must END IN .pdf: e& Nexus validates a DOCUMENT-header value by its extension and answers
+    # TEMPLATE_PLACEHOLDER_CONTENT_INVALID otherwise (every daily report then fell back to Engati).
     base = (os.environ.get("PUBLIC_BASE_URL") or "").rstrip("/")
-    return f"{base}/api/sales-report/file/{token}" if base else None
+    return f"{base}/api/sales-report/file/{token}.pdf" if base else None
 
 
 # ── Idempotency ──────────────────────────────────────────────────
@@ -159,8 +161,9 @@ async def _cache_pdf(pdf_bytes: bytes, filename: str) -> str:
     return token
 
 
-@router.get("/file/{token}")
+@router.api_route("/file/{token}", methods=["GET", "HEAD"])
 async def get_report_file(token: str):
+    token = token[:-4] if token.lower().endswith(".pdf") else token  # pt.474 — links end in .pdf for Nexus/Meta
     doc = await db[PDF_CACHE_COL].find_one({"token": token}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Report not found or expired")

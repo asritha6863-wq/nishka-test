@@ -796,6 +796,11 @@ async def send_template(phone: str, template_name: str, values: List[str], *, la
     hv = "".join(_safe_value(v) for v in (header_values or []))
     bv = "".join(_safe_value(v) for v in (button_values or []))
     body_vals = ",".join(_safe_value(v) for v in (values or []))
+    if hv.startswith("http") and not re.search(r"\.(pdf|png|jpe?g|mp4|3gp)(\?|$)", hv, re.I):
+        # pt.474 — Nexus checks a media header by file extension only; a tokenised link without one is refused
+        # (TEMPLATE_PLACEHOLDER_CONTENT_INVALID) and the message would silently fall back to Engati.
+        return {"success": False, "provider": "nexus", "http_status": 409,
+                "error": f"Document link must end in .pdf for Nexus ({hv[:80]}…) — fix the link builder, do not retry"}
     body: Dict[str, Any] = {"from": _digits(cfg.get("from_number")), "to": _digits(phone), "category": cat,
                             "template": template_name, "language": lang, "clientTxnId": f"nishka-{uuid.uuid4().hex[:20]}"}
     if hv or bv or body_vals:
