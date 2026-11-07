@@ -45,8 +45,92 @@ _lock = asyncio.Lock()
 def creds_status() -> Dict[str, Any]:
     key = bool((os.environ.get("NEXUS_API_KEY") or "").strip())
     login = bool((os.environ.get("NEXUS_LOGIN_EMAIL") or "").strip() and (os.environ.get("NEXUS_LOGIN_PASSWORD") or "").strip())
+    expired = key and bool(_key_state["since"])
     return {"api_key": key, "login": login, "any": key or login,
-            "login_email": (os.environ.get("NEXUS_LOGIN_EMAIL") or "").strip() if login else ""}
+            "login_email": (os.environ.get("NEXUS_LOGIN_EMAIL") or "").strip() if login else "",
+            "api_key_expired": expired, "api_key_error": _key_state["error"] if expired else "",
+            "auth_in_use": ("login" if (not key or (expired and login)) else "api_key") if (key or login) else None}
+
+
+# pt.470 — Nexus API keys expire; when Nexus answers 401 to the key we switch to the portal login (email + password)
+# at once, keep retrying the key every 6 h, and tell SuperAdmins once a day until a fresh key is saved.
+_key_state: Dict[str, Any] = {"dead_until": 0.0, "since": None, "error": ""}
+KEY_RETRY_SEC = 6 * 3600
+
+
+def _use_api_key() -> bool:
+    if not _api_key():
+        return False
+    if time.time() < _key_state["dead_until"] and creds_status()["login"]:
+        return False
+    return True
+
+
+async def _mark_key_dead(err: str) -> None:
+    now = time.time()
+    first = not _key_state["since"]
+    _key_state.update(dead_until=now + KEY_RETRY_SEC, error=(err or "").strip()[:200] or "401 Unauthorized")
+    if first:
+        _key_state["since"] = datetime.now(timezone.utc).isoformat()
+    logger.warning("[nexus] API key rejected (%s) — using the portal login instead", _key_state["error"])
+    try:
+        cfg = await get_nexus_config() or {}
+        st = dict(cfg.get("api_key_state") or {})
+        last = st.get("notified_at")
+        stale = True
+        if last:
+            try:
+                stale = (datetime.now(timezone.utc) - datetime.fromisoformat(str(last).replace("Z", "+00:00"))).total_seconds() > 86400
+            except Exception:  # noqa: BLE001
+                stale = True
+        st.update(expired_at=st.get("expired_at") or _key_state["since"], error=_key_state["error"], last_seen_at=datetime.now(timezone.utc).isoformat())
+        if stale:
+            st["notified_at"] = datetime.now(timezone.utc).isoformat()
+            await _notify_admins("e& Nexus API key expired — WhatsApp continues via portal login",
+                                 f"Nexus rejected the saved API key ({_key_state['error']}). Messages keep going through Nexus with your portal "
+                                 "login (email + password), so nothing is lost — but please generate a fresh key in Nexus → Developers → API Keys "
+                                 "(no expiry, or a long one) and ask the assistant to update NEXUS_API_KEY.", "nexus_api_key")
+        await db[COL].update_one(Q, {"$set": {"api_key_state": st}})
+    except Exception as e:  # noqa: BLE001
+        logger.info("[nexus] api-key state persist failed: %s", e)
+
+
+async def _mark_key_alive() -> None:
+    if not _key_state["since"]:
+        return
+    _key_state.update(dead_until=0.0, since=None, error="")
+    logger.info("[nexus] API key accepted again")
+    try:
+        await db[COL].update_one(Q, {"$unset": {"api_key_state": ""}})
+        await _notify_admins("e& Nexus API key is working again", "Nexus accepted the saved API key again — WhatsApp sends use it as before.", "nexus_api_key")
+    except Exception as e:  # noqa: BLE001
+        logger.info("[nexus] api-key alive persist failed: %s", e)
+
+
+async def note_engati_fallback(error: str, *, source: str = "") -> None:
+    """A message had to go through Engati (old number) because Nexus failed — remember it and alert SuperAdmins
+    at most once every 6 h so a silent fallback never goes unnoticed."""
+    now = datetime.now(timezone.utc)
+    try:
+        cfg = await get_nexus_config() or {}
+        last = dict(cfg.get("last_fallback") or {})
+        notify = True
+        if last.get("notified_at"):
+            try:
+                notify = (now - datetime.fromisoformat(str(last["notified_at"]).replace("Z", "+00:00"))).total_seconds() > 6 * 3600
+            except Exception:  # noqa: BLE001
+                notify = True
+        today = now.astimezone(_UAE).date().isoformat()
+        count = (int(last.get("count_today") or 0) + 1) if last.get("day") == today else 1
+        rec = {"at": now.isoformat(), "error": (error or "")[:300], "source": source, "day": today, "count_today": count,
+               "notified_at": now.isoformat() if notify else last.get("notified_at")}
+        await db[COL].update_one(Q, {"$set": {"last_fallback": rec}})
+        if notify:
+            await _notify_admins("WhatsApp fell back to Engati (old number)",
+                                 f"Nexus could not send ({(error or 'unknown error')[:160]}), so the message went out through Engati. "
+                                 "Open IT → Messaging provider (Nexus) → Test connection to see why.", "nexus_fallback")
+    except Exception as e:  # noqa: BLE001
+        logger.info("[nexus] fallback note failed: %s", e)
 
 
 async def get_nexus_config() -> Optional[Dict[str, Any]]:
@@ -115,9 +199,8 @@ def _api_key() -> str:
 async def auth_headers(cfg: Optional[Dict[str, Any]] = None, force: bool = False) -> Dict[str, str]:
     """Nexus REST auth: the enterprise API key travels as `x-api-key` (it is NOT a JWT); without a key we sign in
     with email + password and send the Bearer JWT. Either way the caller's IP must be whitelisted in Nexus."""
-    key = _api_key()
-    if key:
-        return {"x-api-key": key}
+    if _use_api_key():
+        return {"x-api-key": _api_key()}
     return {"Authorization": f"Bearer {await bearer_token(cfg, force=force)}"}
 
 
@@ -147,15 +230,29 @@ async def bearer_token(cfg: Optional[Dict[str, Any]] = None, force: bool = False
 
 async def _api(method: str, path: str, *, cfg: Optional[Dict[str, Any]] = None, json_body: Any = None,
                params: Optional[Dict[str, Any]] = None, timeout: float = 30.0) -> Tuple[int, Any]:
-    """One authenticated call; a 401 gets a fresh token and ONE retry."""
+    """One authenticated call. 401 on the API key → switch to the portal login and retry; 401 on a cached login
+    token → fresh login and ONE retry."""
     cfg = cfg if cfg is not None else await get_nexus_config()
     base = _base(cfg)
-    for attempt in (0, 1):
-        headers = {**(await auth_headers(cfg, force=attempt == 1)), "Content-Type": "application/json", "Accept": "application/json"}
+    forced = False
+    for _attempt in range(3):
+        use_key = _use_api_key()
+        if use_key:
+            headers = {"x-api-key": _api_key()}
+        else:
+            headers = {"Authorization": f"Bearer {await bearer_token(cfg, force=forced)}"}
+        headers.update({"Content-Type": "application/json", "Accept": "application/json"})
         async with httpx.AsyncClient(timeout=timeout) as client:
             r = await client.request(method, f"{base}{path}", json=json_body, params=params, headers=headers)
-        if r.status_code == 401 and attempt == 0 and not _api_key():
-            continue
+        if r.status_code == 401:
+            if use_key and creds_status()["login"]:
+                await _mark_key_dead(r.text)
+                continue
+            if not use_key and not forced:
+                forced = True
+                continue
+        elif use_key and _key_state["since"]:
+            await _mark_key_alive()
         try:
             data = r.json()
         except Exception:  # noqa: BLE001
@@ -671,7 +768,10 @@ async def _public_config(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "sms_sender": cfg.get("sms_sender") or "", "sms_fallback": bool(cfg.get("sms_fallback")),
         "webhook_token": cfg.get("webhook_token") or "", "delivery_webhook_url": _webhook_url(cfg),
         "updated_at": cfg.get("updated_at"), "updated_by": cfg.get("updated_by"),
-        "credentials": {"api_key": st["api_key"], "login": st["login"], "login_email": st["login_email"]},
+        "credentials": {"api_key": st["api_key"], "login": st["login"], "login_email": st["login_email"], "auth_in_use": st["auth_in_use"],
+                        "api_key_expired": st["api_key_expired"] or bool(cfg.get("api_key_state")), "api_key_error": st["api_key_error"] or ((cfg.get("api_key_state") or {}).get("error") or ""),
+                        "api_key_expired_at": (cfg.get("api_key_state") or {}).get("expired_at")},
+        "last_fallback": cfg.get("last_fallback"),
         "active": nexus_active(cfg), "safety_mode": _safety_mode(),
         "engati": {"configured": engati_ok, "enabled": bool(engati and engati.get("enabled", True)) if engati_ok else False,
                    "notification_template_name": (engati or {}).get("notification_template_name") or "",
@@ -747,12 +847,14 @@ async def nexus_connection_test(request: Request):
     if not st["any"]:
         return {"ok": False, "step": "credentials", "error": "No Nexus credentials saved yet (NEXUS_API_KEY or NEXUS_LOGIN_EMAIL + NEXUS_LOGIN_PASSWORD)"}
     egress = await server_egress_ip()
+    if st["api_key"]:
+        _key_state["dead_until"] = 0.0  # a manual test always re-tries the key
     try:
         await auth_headers(cfg, force=True)
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "step": "login", "error": str(e)[:300], "auth": "api_key" if st["api_key"] else "login", "server_ip": egress,
+        return {"ok": False, "step": "login", "error": str(e)[:300], "auth": st["auth_in_use"], "server_ip": egress,
                 "hint": _whitelist_hint(str(e), egress)}
-    out: Dict[str, Any] = {"ok": True, "auth": "api_key" if st["api_key"] else "login", "profiles": [], "templates": [], "errors": {}, "server_ip": egress}
+    out: Dict[str, Any] = {"ok": True, "auth": st["auth_in_use"], "profiles": [], "templates": [], "errors": {}, "server_ip": egress}
     try:
         out["profiles"] = await list_profiles(cfg)
     except Exception as e:  # noqa: BLE001
@@ -761,6 +863,12 @@ async def nexus_connection_test(request: Request):
         out["templates"] = await list_templates(cfg, fresh=True)
     except Exception as e:  # noqa: BLE001
         out["errors"]["templates"] = str(e)[:300]
+    st = creds_status()
+    out["auth"] = st["auth_in_use"]
+    out["api_key_expired"] = st["api_key_expired"]
+    if st["api_key_expired"]:
+        out["key_hint"] = (f"Nexus rejected the saved API key ({st['api_key_error']}). Messages are going through your portal login "
+                           f"({st['login_email']}) so nothing stops — generate a new key in Nexus → Developers → API Keys and ask the assistant to update NEXUS_API_KEY.")
     out["ok"] = not out["errors"] or bool(out["profiles"]) or bool(out["templates"])
     if not out["ok"]:
         out["hint"] = _whitelist_hint(" ".join(out["errors"].values()), egress)

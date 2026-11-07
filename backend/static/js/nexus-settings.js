@@ -28,13 +28,13 @@ function _nxRender(c) {
     + '<div style="font-size:12.5px;color:#64748b;margin-top:4px">One portal for every WhatsApp (and SMS) message the app sends: daily sales reports, password resets, scheme reminders, alerts, PDF reports. Swagger: nexus.eandenterprise.com/api-docs/enterprise</div></div>'
     + '<div data-testid="nx-status">' + _nxPill(d.active, 'ACTIVE — messages go via Nexus', d.saved ? (d.mode === 'engati_only' ? 'Engati only (Nexus parked)' : 'NOT ACTIVE — finish the steps below') : 'Not set up yet') + (d.safety_mode ? ' <span style="font-size:11px;color:#92400E;background:#FEF3C7;padding:2px 8px;border-radius:999px;font-weight:700">preview: real sends suppressed</span>' : '') + '</div></div>'
     + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-top:14px">'
-    + _nxStep(1, 'Credentials', cred.api_key || cred.login, cred.api_key ? 'API key saved (Developers → API keys)' : cred.login ? 'Portal login saved: ' + _nxEsc(cred.login_email) : 'Ask the assistant to add NEXUS_API_KEY (or the portal login) — keys are stored securely, never in the database.')
+    + _nxStep(1, 'Credentials', (cred.api_key || cred.login) && !(cred.api_key_expired && !cred.login), cred.api_key_expired ? (cred.login ? '<span style="color:#B45309">API key EXPIRED' + (cred.api_key_expired_at ? ' on ' + _nxEsc(fmtDate(cred.api_key_expired_at)) : '') + ' — running on portal login ' + _nxEsc(cred.login_email) + '. Generate a new key in Nexus → Developers → API Keys and ask the assistant to update NEXUS_API_KEY.</span>' : '<span style="color:#B91C1C">API key EXPIRED and no portal login saved — WhatsApp is falling back to Engati. Add a new NEXUS_API_KEY (or the portal login) now.</span>') : cred.api_key ? 'API key saved (Developers → API keys)' : cred.login ? 'Portal login saved: ' + _nxEsc(cred.login_email) : 'Ask the assistant to add NEXUS_API_KEY (or the portal login) — keys are stored securely, never in the database.')
     + _nxStep(2, 'Connection', !!(_nx.profiles && _nx.profiles.length) || !!(_nx.templates && _nx.templates.length), 'Click <b>Test connection</b> to sign in and read your WhatsApp numbers + templates.')
     + _nxStep(3, 'Sender & templates', !!(d.from_number && d.notification_template_name), d.from_number ? 'Sender ' + _nxEsc(d.from_number) + (d.notification_template_name ? ' · template ' + _nxEsc(d.notification_template_name) : ' · pick the notification template') : 'Pick the WhatsApp number and the approved templates below.')
     + _nxStep(4, 'Test message', !!(lt && lt.success), lt ? (lt.success ? 'Delivered to ' + _nxEsc(lt.to) + ' on ' + _nxEsc(fmtDate(lt.at)) : (lt.suppressed ? 'Suppressed in preview (' + _nxEsc(lt.to) + ') — test from production' : 'Last test failed: ' + _nxEsc(lt.error || ''))) : 'Send one real message to your own number.')
-    + '</div></div>'
-
-    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px" class="nx-grid">'
+    + '</div>'
+    + (d.last_fallback && d.last_fallback.at ? '<div data-testid="nx-fallback-warning" style="margin-top:12px;padding:10px 12px;border-radius:10px;background:#FFF7ED;border:1px solid #FDBA74;color:#9A3412;font-size:12.5px"><b>⚠ Fallback to Engati (old number)</b> — last on ' + _nxEsc(fmtDate(d.last_fallback.at)) + (d.last_fallback.count_today ? ' (' + d.last_fallback.count_today + ' message(s) that day)' : '') + ': ' + _nxEsc(d.last_fallback.error || 'Nexus error') + '. Run <b>Test connection</b> to see the current state.</div>' : '')
+    + '</div>'
     // left: settings
     + '<div class="card" style="padding:18px 20px">'
     + '<div style="font-weight:800;color:#1A1A2E;margin-bottom:4px">Settings</div>'
@@ -281,6 +281,7 @@ async function _nxTestConnection() {
     var appr = _nx.templates.filter(function (t) { return t.status === 'approved'; }).length;
     o2.style.color = '#16A34A';
     o2.textContent = '✓ Connected (' + (d.auth === 'api_key' ? 'API key' : 'portal login') + ') · ' + _nx.profiles.length + ' WhatsApp number(s) · ' + _nx.templates.length + ' template(s), ' + appr + ' approved' + (d.errors && Object.keys(d.errors).length ? ' · warnings: ' + JSON.stringify(d.errors) : '');
+    if (d.key_hint) o2.innerHTML += '<div data-testid="nx-key-hint" style="margin-top:8px;padding:10px 12px;border-radius:10px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;font-weight:600;white-space:normal">' + _nxEsc(d.key_hint) + '</div>';
     if (_nx.profiles.length === 1 && !document.getElementById('nx-from').value) document.getElementById('nx-from').value = _nx.profiles[0].wa_number;
   } catch (e) { out.style.color = '#B91C1C'; out.textContent = e.message; }
 }

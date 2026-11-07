@@ -89,14 +89,18 @@ async def _send_whatsapp_text(
             logger.warning("[whatsapp] Nexus send failed (%s) — falling back to Engati", nx_res.get("error"))
     except Exception as e:
         logger.error(f"Nexus WhatsApp routing failed, falling back to Engati: {e}")
+        nx_res = {"success": False, "error": str(e)[:200]}
     try:
         from routes.whatsapp_engati import get_engati_config, send_whatsapp_notification
         engati_cfg = await get_engati_config()
         if engati_cfg and engati_cfg.get("enabled", True) and engati_cfg.get("provider") != "nexus":
             res = await send_whatsapp_notification(recipient_phone, message_text, config=engati_cfg, skip_nexus=True)
+            if nx_res is not None and not res.get("suppressed"):
+                from routes.whatsapp_nexus import note_engati_fallback
+                await note_engati_fallback(str(nx_res.get("error") or ""), source="text")
             # Normalise to the {success, message_id/error} shape used by callers.
             if res.get("success"):
-                return {"success": True, "message_id": "engati", "provider": "engati"}
+                return {"success": True, "message_id": "engati", "provider": "engati", "nexus_error": (nx_res or {}).get("error")}
             # Preserve the SAFETY_MODE suppression signal so callers (e.g. the
             # daily-sales test-send) can show "suppressed in preview" instead of a
             # confusing "failed: None".

@@ -187,6 +187,7 @@ async def send_engati_template(
 
     # pt.459 — e& Nexus is the primary provider: every template send (notifications, PDF documents, walk-in
     # reports) is converted at this single chokepoint; Engati is only reached as the configured fallback.
+    nexus_error = None
     try:
         from routes.whatsapp_nexus import get_nexus_config, nexus_active, nexus_fallback_to_engati, send_meta_template
         nx = await get_nexus_config()
@@ -194,11 +195,19 @@ async def send_engati_template(
             res = await send_meta_template(phone, template, config=nx)
             if res.get("success") or res.get("suppressed") or not nexus_fallback_to_engati(nx) or config.get("provider") == "nexus":
                 return res
-            logger.warning("[whatsapp] Nexus send failed (%s) — falling back to Engati", res.get("error"))
+            nexus_error = str(res.get("error") or "")
+            logger.warning("[whatsapp] Nexus send failed (%s) — falling back to Engati", nexus_error)
     except Exception as e:  # noqa: BLE001
+        nexus_error = str(e)[:200]
         logger.warning("[whatsapp] Nexus routing error, falling back to Engati: %s", e)
     if config.get("provider") == "nexus":
         return {"success": False, "error": "e& Nexus send failed and Engati is not configured", "provider": "nexus"}
+    if nexus_error is not None and not os.environ.get("SAFETY_MODE", "false").strip().lower() in ("true", "1", "yes"):
+        try:
+            from routes.whatsapp_nexus import note_engati_fallback
+            await note_engati_fallback(nexus_error, source=f"template:{template.get('name') or ''}")
+        except Exception:  # noqa: BLE001
+            pass
 
     # v213.232 — PREVIEW/FORK GUARD. Preview & fork pods share the PRODUCTION
     # MongoDB + the same Engati credentials and run the SAME background schedulers,
