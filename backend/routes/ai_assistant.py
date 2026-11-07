@@ -238,12 +238,92 @@ async def _sop_policy(question: str, u: Dict[str, Any]) -> Dict[str, Any]:
     return {"intent": "sop_policy", "matches": docs, "note": "Answer only from these SOPs; if none fits say the policy is not documented and suggest who to ask (HR / department head)."}
 
 
+async def _stock_turn(spec: Dict[str, Any], u: Dict[str, Any], allowed, now) -> Dict[str, Any]:
+    """pt.469 — stock turn (sales ÷ average stock) per store › category › product type › karat, same engine and
+    RBAC as the Stock Turn page. Default window = last 3 months; type filter via filters.product_type."""
+    from datetime import timedelta as _td
+    from helpers.ai_periods import resolve_period
+    from helpers.ai_sales_turnover import SEGMENTS, resolve_product_type
+    from routes.sales_dashboard.stock_turn import _ptype_label, stock_turn_value_report
+    today = now.date()
+    if spec.get("date_from") or spec.get("month") or (spec.get("period") or "").lower() == "year" or spec.get("year"):
+        df, dt, label, _kind = resolve_period(spec, now)
+    else:
+        df, dt, label = (today - _td(days=90)).isoformat(), today.isoformat(), "last 3 months"
+    floor = (today - _td(days=730)).isoformat()
+    if df < floor:
+        df = floor
+        label += " (clipped to the last 24 months)"
+    branch = normalize_branch(spec["branch"]) if spec.get("branch") else None
+    aset = {normalize_branch(b) for b in allowed} if allowed is not None else None
+    if branch and aset is not None and branch not in aset:
+        return {"intent": "stock_turn", "error": f"{branch} is outside your branch scope."}
+    filters = spec.get("filters") if isinstance(spec.get("filters"), dict) else {}
+    want_type = resolve_product_type(filters.get("product_type") or filters.get("product") or "")
+    seg = (spec.get("segment") or "").strip().lower().replace(" ", "_") or None
+    want_codes = set(SEGMENTS.get(seg, [])) if seg else set()
+    cat_text = (filters.get("category") or "").strip().upper()
+    try:
+        rep = await stock_turn_value_report(employee_id=u["employee_id"], from_date=df, to_date=dt, branch=branch)
+    except HTTPException as e:
+        return {"intent": "stock_turn", "error": str(e.detail)}
+    rows: List[Dict[str, Any]] = []
+
+    def _sold(x):
+        return f"{round(float(x.get('sale_metric') or 0), 1)} {x.get('unit') or ''}".strip()
+
+    def _row(b, c, x, level, karats=None):
+        r = {"branch": b["branch"], "category": c["category"], "level": level, "turn": x.get("turn"), "target": x.get("target"), "gap_pct": x.get("gap_pct"),
+             "health": x.get("health"), "sold": _sold(x), "avg_stock": f"{round(float(x.get('avg_stock') or 0), 1)} {x.get('unit') or ''}".strip(),
+             "has_stock": x.get("has_stock"), "days": x.get("snapshot_days")}
+        if level == "product_type":
+            r["product_type"] = x.get("label")
+        if karats:
+            r["karats"] = [{"karat": k.get("karat"), "turn": k.get("turn"), "target": k.get("target"), "gap_pct": k.get("gap_pct"), "sold": _sold(k)} for k in karats if k.get("has_stock") or k.get("has_sales")]
+        if level == "category" and x.get("dead_stock"):
+            r["dead_stock"] = True
+        return r
+
+    for b in rep.get("branches") or []:
+        for c in b.get("categories") or []:
+            if want_codes and c.get("code") not in want_codes:
+                continue
+            if cat_text and cat_text not in (c.get("category") or "").upper() and cat_text != c.get("code"):
+                continue
+            if want_type:
+                for t in c.get("types") or []:
+                    if t.get("type") == want_type and (t.get("has_stock") or t.get("has_sales")):
+                        rows.append(_row(b, c, t, "product_type", t.get("karats")))
+            else:
+                r = _row(b, c, c, "category")
+                slow = sorted([t for t in (c.get("types") or []) if t.get("has_stock") and t.get("turn") is not None], key=lambda t: t["turn"])
+                r["slowest_types"] = [{"product_type": t["label"], "turn": t["turn"], "target": t.get("target"), "gap_pct": t.get("gap_pct"), "sold": _sold(t)} for t in slow[:5]]
+                r["fastest_types"] = [{"product_type": t["label"], "turn": t["turn"], "sold": _sold(t)} for t in slow[-3:][::-1]]
+                rows.append(r)
+    out = {"intent": "stock_turn", "period": label, "date_from": df, "date_to": dt, "branch": branch or ("your stores" if aset is not None else "all stores"),
+           "product_type": _ptype_label(want_type) if want_type else None, "rows": rows[:40], "thresholds": rep.get("health_thresholds"),
+           "definitions": {"turn": "sales in the period ÷ average stock held (weight basis in grams for gold; value basis for studded) — annualise mentally, do not recompute",
+                           "target": "turn goal from Turn Goals (null = no goal set)", "gap_pct": "% above (+) or below (−) the target", "health": "green / amber / red against the turn thresholds",
+                           "dead_stock": "items unsold beyond the old-stock age"}}
+    if not rows:
+        out["note"] = "No stock-turn rows for that store / category / product type in the period (stock snapshots may be missing)."
+    if filters.get("product_type") and not want_type:
+        out["note"] = f"'{filters.get('product_type')}' is not a known product type; known types: Chain, Bangle, Ring, Earring, Pendant, Necklace, Bracelet, Set, Chain Pendant, Anklet, Coin / Bar …"
+    return out
+
+
 async def _run(intent: str, spec: Dict[str, Any], u: Dict[str, Any], allowed, question: str) -> Dict[str, Any]:
     now = uae_now()
     if intent == "scheme_customers":
         return await _scheme_customers(spec, allowed, now)
     if intent == "sop_policy":
         return await _sop_policy(question, u)
+    if intent == "stock_turn":
+        try:
+            return await _stock_turn(spec, u, allowed, now)
+        except Exception as e:  # noqa: BLE001
+            logger.error("[ai-assistant] stock_turn failed: %s", e)
+            return {"intent": "stock_turn", "error": "Could not compute the stock turn just now."}
     if intent == "general":
         return {"intent": "general", "note": "No business data needed unless an attached_document is present — answer from general knowledge about Nishka One (an HR + sales portal for Nishka Jewellery) and be brief."}
     from routes.ai_search import _run_intent
@@ -255,12 +335,14 @@ async def _run(intent: str, spec: Dict[str, Any], u: Dict[str, Any], allowed, qu
 # ── prompts ──────────────────────────────────────────────────────────
 def _classify_sys() -> str:
     from routes.ai_search import _CLASSIFY_SYS
-    base = _CLASSIFY_SYS.replace('"employee_lookup","unknown"]', '"employee_lookup","scheme_customers","sop_policy","general","unknown"]')
+    base = _CLASSIFY_SYS.replace('"employee_lookup","unknown"]', '"employee_lookup","scheme_customers","sop_policy","stock_turn","general","unknown"]')
     return base + """
 Additional intents:
 - "scheme_customers": anything about scheme / instalment customers — how many are overdue or due, overdue amount, Direct (no salesperson) schemes, who opened the most schemes this month / the scheme leader, a store's scheme book. Fill branch / month / year when named.
 - "sop_policy": HR policies, SOPs, procedures, rules ("what is the leave policy", "how do I process a sales return", "dress code", "probation rules").
+- "stock_turn": stock turn / turnover ratio / how fast stock moves / slow or dead stock / turn vs target — for a store, a category (gold jewellery, diamond, coins → segment) or a PRODUCT TYPE ("stock turn for bangles in Karama" → branch Karama, filters {"product_type":"BANGLE"}). Period: date_from/date_to or month when stated, else leave null (last 3 months is assumed). Sales of a product type (how much / how many bangles SOLD) is sales_turnover, not stock_turn.
 - "general": greetings, thanks, what can you do, explanations that need no company data. ALSO use "general" when the conversation has an ATTACHED DOCUMENT (an uploaded report's figures or a morning briefing) and the question is about that document itself ("why did overdue grow?", "which store should I focus on?", "explain the third bullet") — the document is always supplied as DATA.
+Product questions (all sales_turnover): "how many Spark of Diwali pieces did Karama sell" → branch Karama, filters {"collection":"Spark of Diwali"} (add group_by "branch" for "per store"); "Karama bangle vs necklace sales last 6 months" → branch Karama, group_by "product_type", date_from/date_to = the last 6 months (add group_by "month" ONLY if a month-wise trend is asked); "how many bangles did Barsha sell in October" → filters {"product_type":"BANGLE"}; "which supplier / sub-brand / purity sold most" → group_by supplier / sub_brand / purity. History is available for the last 24 months.
 This is a CONVERSATION: use the earlier turns to resolve follow-ups ("and for Karama?", "same for last month", "who was second?") — carry the branch / period / metric forward from the previous question when the new one does not restate them."""
 
 
@@ -269,7 +351,9 @@ def _answer_sys() -> str:
     return _ANSWER_SYS + """
 - For scheme_customers DATA: open with open_total and the overdue count / amount_due, mention direct_no_salesperson when > 0 (one line), then the new_scheme_leaders for "month" as "1. SELLER — N new schemes · AED value", and by_branch lines when more than one store. Use the note when relevant.
 - For sop_policy DATA: answer from "matches" only, cite the SOP title (and code) you used, give the steps as a short numbered list when the question is "how do I…"; if matches is empty say it is not documented in the SOP library and whom to ask.
-- For general DATA: answer briefly and helpfully; you are the Nishka One assistant and can look up sales, walk-ins, incentives, scheme customers, staff and SOP policies for the asker's stores.
+- For stock_turn DATA: one line per row "STORE · Category › Product type — turn X vs target Y (gap %, health) · sold S · avg stock A" (omit target/gap when null; say "no target set"), karats as a short indented list when present; for category rows mention the slowest_types (and dead_stock when true). Quote the period once. Never recompute a turn.
+- For sales_turnover DATA with group_by "product_type": the keys are product types (Bangle, Necklace …); give pieces and turnover for each; when the user compared two types, answer the comparison directly first. Mention history_note when present.
+- For general DATA: answer briefly and helpfully; you are the Nishka One assistant and can look up sales (by collection, category, product type, supplier, purity …), stock turn, walk-ins, incentives, scheme customers, staff and SOP policies for the asker's stores, up to 24 months back.
 - When DATA contains "attached_document" (an uploaded report's stats + note, or a morning briefing with its figures), the user is asking about THAT document: answer from its numbers first, quote the exact figures, and say plainly when the document does not contain what they ask.
 - You are talking in a running conversation — keep continuity with earlier turns and never repeat the full context."""
 

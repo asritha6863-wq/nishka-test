@@ -95,6 +95,14 @@ export function StockDrillModal(props: any) {
                     });
                     if (stockDrill.articleType) params.set('article_type', stockDrill.articleType);
                     if (stockDrill.product)     params.set('product', stockDrill.product);
+                    // pt.468 — same row-drill filters the on-screen list uses (collection / sub-brand / …), else the file was ALL items of the purity
+                    if (stockDrill.subCategory)  params.set('sub_category', stockDrill.subCategory);
+                    if (stockDrill.metalColor)   params.set('metal_color', stockDrill.metalColor);
+                    if (stockDrill.catValue)     params.set('category', stockDrill.catValue);
+                    if (stockDrill.supplierName) params.set('supplier_name', stockDrill.supplierName);
+                    if (stockDrill.subBrand)     params.set('sub_brand', stockDrill.subBrand);
+                    if (stockDrill.collection)   params.set('collection', stockDrill.collection);
+                    if (stockDrill.gender)       params.set('gender', stockDrill.gender);
                     if (filterParams.month)     params.set('month', String(filterParams.month));
                     if (filterParams.from_date) params.set('from_date', filterParams.from_date);
                     if (filterParams.to_date)   params.set('to_date', filterParams.to_date);
@@ -157,6 +165,14 @@ export function StockDrillModal(props: any) {
                     });
                     if (stockDrill.articleType) params.set('article_type', stockDrill.articleType);
                     if (stockDrill.product)     params.set('product', stockDrill.product);
+                    // pt.468 — same row-drill filters the on-screen list uses (collection / sub-brand / …), else the file was ALL items of the purity
+                    if (stockDrill.subCategory)  params.set('sub_category', stockDrill.subCategory);
+                    if (stockDrill.metalColor)   params.set('metal_color', stockDrill.metalColor);
+                    if (stockDrill.catValue)     params.set('category', stockDrill.catValue);
+                    if (stockDrill.supplierName) params.set('supplier_name', stockDrill.supplierName);
+                    if (stockDrill.subBrand)     params.set('sub_brand', stockDrill.subBrand);
+                    if (stockDrill.collection)   params.set('collection', stockDrill.collection);
+                    if (stockDrill.gender)       params.set('gender', stockDrill.gender);
                     if (filterParams.month)     params.set('month', String(filterParams.month));
                     if (filterParams.from_date) params.set('from_date', filterParams.from_date);
                     if (filterParams.to_date)   params.set('to_date', filterParams.to_date);

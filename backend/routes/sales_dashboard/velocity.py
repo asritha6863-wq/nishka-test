@@ -662,6 +662,15 @@ async def export_stock_detail(
     sort: str = Query("amount", description="amount | weight | pcs | date | product | supplier"),
     sort_dir: str = Query("desc", description="asc | desc"),
     search: Optional[str] = Query(None, description="Case-insensitive substring filter applied across product, supplier_name, sub_brand, collection, category, sub_category fields"),
+    # pt.468 — the same row-drill filters /v2/stock-detail accepts, so "18K · SPARK OF DIWALI COLLECTION" exports
+    # only that collection (and so the direct call below never leaks FastAPI `Query` defaults into the filter).
+    sub_category: Optional[str] = Query(None),
+    metal_color: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    supplier_name: Optional[str] = Query(None),
+    sub_brand: Optional[str] = Query(None),
+    collection: Optional[str] = Query(None),
+    gender: Optional[str] = Query(None),
 ):
     """Excel export of the Level-4 stock-detail drill — every line item with
     all attributes (Supplier, Sub-Brand, Gender, Sub-Category, Metal Color,
@@ -697,6 +706,8 @@ async def export_stock_detail(
             article_type=article_type, period=period, year=year, month=month,
             from_date=from_date, to_date=to_date, branch=branch,
             group_by=None, limit=2000,
+            sub_category=sub_category, metal_color=metal_color, category=category,
+            supplier_name=supplier_name, sub_brand=sub_brand, collection=collection, gender=gender,
         )
         merged_items.extend(slice_detail.get("items") or [])
         slice_totals = slice_detail.get("totals") or {}
@@ -750,6 +761,9 @@ async def export_stock_detail(
         period_label = str(year)
     else:
         period_label = period
+    # pt.468 — HTTP headers are latin-1: the "→" (and "/") in a custom-range label crashed the download with
+    # "'latin-1' codec can't encode character '\u2192'" (no CORS headers on a 500 → "Failed to fetch" in the browser).
+    file_label = period_label.replace(" → ", "_to_").replace("→", "-").replace("/", "-").replace(" ", "_")
 
     if format.lower() == "pdf":
         # PDF stock-detail format — single-table layout with header band,
@@ -830,7 +844,7 @@ async def export_stock_detail(
             ))
         doc.build(story)
         buf.seek(0)
-        fname = f"stock_detail_{scope_label.replace(',', '_')}_{period_label.replace(' ', '_')}.pdf"
+        fname = f"stock_detail_{scope_label.replace(',', '_')}_{file_label}.pdf"
         from fastapi.responses import StreamingResponse
         return StreamingResponse(
             buf,
@@ -910,7 +924,7 @@ async def export_stock_detail(
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
-    fname = f"stock_detail_{scope_label.replace(',', '_')}_{period_label.replace(' ', '_')}.xlsx"
+    fname = f"stock_detail_{scope_label.replace(',', '_')}_{file_label}.xlsx"
     from fastapi.responses import StreamingResponse
     return StreamingResponse(
         buf,

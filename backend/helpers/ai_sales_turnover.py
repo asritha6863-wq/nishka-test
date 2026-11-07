@@ -8,7 +8,7 @@ pieces, gold / silver weight, discount, data days and per-day averages, average 
 (category, purity, article type, branch, salesperson, supplier, collection, gender, metal colour, day, month…).
 """
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
 from database import db
@@ -37,7 +37,35 @@ GROUPS: Dict[str, object] = {
     "day": "$date", "month": {"$substr": ["$date", 0, 7]},
 }
 TEXT_FILTERS = {"category": "category", "supplier": "supplier_name", "collection": "collection", "gender": "gender",
-                "metal_color": "metal_color", "sub_category": "sub_category", "product": "product", "salesperson": "sales_person"}
+                "metal_color": "metal_color", "sub_category": "sub_category", "product": "product", "salesperson": "sales_person",
+                "sub_brand": "sub_brand"}
+HISTORY_DAYS = 730  # pt.469 — owner's choice: the assistant may look back up to 24 months
+
+
+# pt.469 — product TYPE (bangle / chain / necklace …) derived from the product name with the Stock Turn keyword rules,
+# so "bangle vs necklace sales" and "stock turn for bangles" use the same buckets as the Stock Turn page.
+def _ptype_regex(keywords) -> str:
+    return r"(?<![A-Z0-9])(?:" + "|".join(re.escape(k) for k in keywords) + r")S?(?![A-Z0-9])"
+
+
+def _ptype_switch_expr() -> dict:
+    from routes.sales_dashboard.stock_turn import _all_ptypes, _OTHER_PTYPE
+    up = {"$toUpper": {"$ifNull": ["$product", ""]}}
+    branches = [{"case": {"$regexMatch": {"input": up, "regex": _ptype_regex(k)}}, "then": c} for c, _l, k in _all_ptypes() if k]
+    return {"$switch": {"branches": branches, "default": _OTHER_PTYPE}}
+
+
+def resolve_product_type(text) -> Optional[str]:
+    """'bangles' / 'Bangle' / 'KADA' / 'BANGLE' → 'BANGLE' (code); None when nothing matches."""
+    from routes.sales_dashboard.stock_turn import _all_ptypes, _product_type
+    s = re.sub(r"[^A-Z0-9 ]", " ", str(text or "").upper()).strip()
+    if not s:
+        return None
+    for code, label, kws in _all_ptypes():
+        if s in (code, label.upper(), label.upper() + "S") or s.rstrip("S") in (code, label.upper()):
+            return code
+    code = _product_type(s)
+    return code if code and code != "OTHER" else None
 
 
 def _purity(v) -> Optional[str]:
@@ -57,6 +85,9 @@ def _group_label(key: str, raw) -> str:
         return "UNSPECIFIED"
     if key == "article_type":
         return ARTICLE_LABELS.get(str(raw).upper(), str(raw))
+    if key == "product_type":
+        from routes.sales_dashboard.stock_turn import _ptype_label
+        return _ptype_label(str(raw))
     if key == "day":
         try:
             return datetime.strptime(str(raw), "%Y-%m-%d").strftime("%d/%m/%Y")
@@ -131,12 +162,20 @@ async def _totals_and_groups(match: dict, group_by: Optional[str]):
     total_raw = total_rows[0] if total_rows else {}
     rows = []
     if group_by:
-        rows = await db[SALES_COL].aggregate([*base, _group_stage(GROUPS[group_by]), {"$sort": {"net_amount": -1}}]).to_list(500)
+        key_expr = _ptype_switch_expr() if group_by == "product_type" else GROUPS[group_by]
+        rows = await db[SALES_COL].aggregate([*base, _group_stage(key_expr), {"$sort": {"net_amount": -1}}]).to_list(500)
     return total_raw, rows
 
 
 async def sales_turnover(spec: dict, now: datetime, allowed: Optional[list]) -> dict:
     date_from, date_to, period_label, kind = _resolve_period(spec, now)
+    history_note = None
+    floor = (now.date() - timedelta(days=HISTORY_DAYS)).isoformat()
+    if date_from < floor:
+        if date_to < floor:
+            return {"intent": "sales_turnover", "period": period_label, "error": f"The assistant can look back {HISTORY_DAYS // 30} months at most (from {floor[8:10]}/{floor[5:7]}/{floor[:4]}); please ask for a later period or use the Sales Dashboard."}
+        date_from = floor
+        history_note = f"Window clipped to the last {HISTORY_DAYS // 30} months (from {floor[8:10]}/{floor[5:7]}/{floor[:4]})."
     match: dict = {"date": {"$gte": date_from, "$lte": date_to}}
 
     # --- branch scope: requested branch ∩ asker's allowed set (None = all stores) ---------------------------
@@ -166,19 +205,29 @@ async def sales_turnover(spec: dict, now: datetime, allowed: Optional[list]) -> 
         if v:
             match[field] = {"$regex": re.escape(str(v).strip()), "$options": "i"}
             filters_applied[k] = str(v).strip()
+    pt_raw = (spec.get("filters") or {}).get("product_type") if isinstance(spec.get("filters"), dict) else None
+    if pt_raw:
+        code = resolve_product_type(pt_raw)
+        if code:
+            match["$expr"] = {"$eq": [_ptype_switch_expr(), code]}
+            filters_applied["product_type"] = _group_label("product_type", code)
+        else:
+            filters_applied["product_type"] = f"{pt_raw} (not a known product type — ignored)"
 
     group_by = (spec.get("group_by") or "").strip().lower() or None
     if group_by in ("sales_person", "employee", "staff", "seller"):
         group_by = "salesperson"
     if group_by in ("article", "type", "segment"):
         group_by = "article_type"
+    if group_by in ("ptype", "product_types", "item_type", "jewellery_type"):
+        group_by = "product_type"
     if group_by in ("store", "branches"):
         group_by = "branch"
     if group_by in ("date", "daily", "days"):
         group_by = "day"
     if group_by in ("karat", "carat"):
         group_by = "purity"
-    if group_by and group_by not in GROUPS:
+    if group_by and group_by not in GROUPS and group_by != "product_type":
         group_by = None
 
     total_raw, rows = await _totals_and_groups(match, group_by)
@@ -192,9 +241,11 @@ async def sales_turnover(spec: dict, now: datetime, allowed: Optional[list]) -> 
         "filters": filters_applied or None, "totals": totals,
         "definitions": {"turnover_net": "net sales after discount (AED)", "turnover_gross": "sales before discount (AED)",
                         "gross_profit": "same formula as the Sales Dashboard (gold = making + stone margin; studded/silver = profit column; implausible rows guarded)",
-                        "bills": "distinct invoices excluding returns", "weights": "grams", "avg_bill_value": "turnover_net / bills",
+                        "bills": "distinct invoices excluding returns", "pieces": "pieces sold net of returns", "weights": "grams", "avg_bill_value": "turnover_net / bills",
                         "growth_pct": "change vs the comparison period, % (null when the earlier period had nothing)"},
     }
+    if history_note:
+        out["history_note"] = history_note
     if not total_raw or (totals["turnover_net"] == 0 and totals["bills"] == 0):
         out["note"] = f"No sales rows found for {period_label}" + (f" in {want}" if want else "") + (" with those filters." if filters_applied else ".")
         return out
