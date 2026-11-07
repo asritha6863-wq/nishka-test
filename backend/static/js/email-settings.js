@@ -869,6 +869,7 @@ function _esTickBoardHtml(d) {
     + '<div style="font-size:11px;margin-top:1px" data-testid="es-tick-subtitle">' + title + '</div></div>'
     + '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">'
     + _esTickChip('read', sm.read) + _esTickChip('delivered', sm.delivered) + _esTickChip('sent', sm.sent) + _esTickChip('awaiting', sm.awaiting) + _esTickChip('failed', sm.failed)
+    + _waProviderSummary(d.rows || [])
     + '<button onclick="_esLoadTickBoard()" data-testid="es-tick-refresh" title="Refresh now (auto every 60 s)" style="padding:3px 8px;border:1px solid #CBD5E1;background:#fff;color:#475569;border-radius:5px;cursor:pointer;font-size:10px;font-weight:600"><i class="fas fa-sync-alt"></i></button>'
     + '</div></div>';
   if (d.whatsapp_enabled && (d.rows || []).length) {
@@ -877,10 +878,11 @@ function _esTickBoardHtml(d) {
       const t = _ES_TICK[x.tick] || _ES_TICK.sent;
       const isReal = (x.tick === 'read' || x.tick === 'delivered');
       const tip = t.label + (x.at ? ' · ' + _esTickTime(x.at) : '') + (x.error ? ' · ' + x.error : '') + (x.tick === 'sent' && !d.receipts_active ? ' (accepted by Engati — not yet confirmed on the phone)' : '');
-      h += '<div data-testid="es-tick-row-' + (x.employee_id || i) + '" title="' + tip.replace(/"/g, '&quot;') + (x.nudged_at ? ' · nudged ' + _esTickTime(x.nudged_at) : '') + '" style="display:flex;align-items:center;gap:7px;padding:5px 10px 5px 8px;border:1px solid ' + (isReal ? t.color + '55' : '#E5E7EB') + ';border-radius:999px;background:' + (isReal ? t.color + '12' : '#F9FAFB') + ';font-size:11px">'
+      h += '<div data-testid="es-tick-row-' + (x.employee_id || i) + '" title="' + tip.replace(/"/g, '&quot;') + (x.nudged_at ? ' · nudged ' + _esTickTime(x.nudged_at) : '') + (x.provider ? ' · via ' + (x.provider === 'nexus' ? 'e& Nexus (new number)' : x.provider === 'engati' ? 'Engati (old number)' : x.provider) : '') + '" style="display:flex;align-items:center;gap:7px;padding:5px 10px 5px 8px;border:1px solid ' + (isReal ? t.color + '55' : '#E5E7EB') + ';border-radius:999px;background:' + (isReal ? t.color + '12' : '#F9FAFB') + ';font-size:11px">'
         + '<span data-testid="es-tick-glyph-' + (x.employee_id || i) + '" style="font-weight:900;font-size:13px;letter-spacing:-2px;color:' + t.color + ';min-width:20px">' + t.glyph + '</span>'
         + '<span style="font-weight:600;color:#0F172A;white-space:nowrap">' + _esShortName(x.name) + (x.employee_id ? ' <span style="color:#9CA3AF;font-weight:400">#' + x.employee_id + '</span>' : '') + '</span>'
         + (x.at ? '<span style="color:#94A3B8;font-size:10px">' + _esTickTime(x.at) + '</span>' : '')
+        + (x.provider ? _waProviderTag(x.provider, x.employee_id || i) : '')
         + (x.nudged_at ? '<span data-testid="es-tick-nudged-' + (x.employee_id || i) + '" title="Read nudge sent ' + _esTickTime(x.nudged_at) + '" style="color:#D97706;font-size:10px;font-weight:700"><i class="fas fa-bell"></i></span>' : '')
         + (d.receipts_active && x.streak > 0 ? '<span data-testid="es-tick-streak-' + (x.employee_id || i) + '" title="' + x.streak + '-day on-time read streak · ' + x.on_time_days + '/' + x.send_days + ' this week" style="color:#EA580C;font-size:10px;font-weight:800">🔥' + x.streak + '</span>' : '')
         + '</div>';

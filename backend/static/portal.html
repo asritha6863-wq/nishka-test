@@ -518,6 +518,26 @@ function fmtDate(d) {
   try { const dt = new Date(d); if(!isNaN(dt)) return dt.toLocaleDateString('en-GB'); } catch(e) {}
   return d || '-';
 }
+
+// pt.471 — which WhatsApp portal carried a message: "via Nexus" (new number) / "via Engati" (old number)
+function _waProviderTag(p, id) {
+  var k = String(p || '').toLowerCase();
+  if (!k) return '';
+  var isNx = k.indexOf('nexus') === 0;
+  var label = isNx ? 'via Nexus' : (k === 'engati' ? 'via Engati' : 'via ' + k);
+  var title = isNx ? 'Sent through e& Nexus (new WhatsApp number)' : (k === 'engati' ? 'Sent through Engati (old WhatsApp number)' : 'Sent through ' + k);
+  return ' <span data-testid="wa-provider' + (id !== undefined ? '-' + id : '') + '" title="' + title + '" style="display:inline-block;padding:1px 7px;border-radius:999px;font-size:9.5px;font-weight:800;letter-spacing:.2px;vertical-align:middle;background:' + (isNx ? '#FEE2E2' : '#EEF2FF') + ';color:' + (isNx ? '#B91C1C' : '#4338CA') + '">' + label + '</span>';
+}
+function _waProviderSummary(rows) {
+  var nx = 0, en = 0;
+  (rows || []).forEach(function (r) { var k = String(r.provider || '').toLowerCase(); if (k.indexOf('nexus') === 0) nx++; else if (k === 'engati') en++; });
+  if (!nx && !en) return '';
+  var parts = [];
+  if (nx) parts.push(nx + ' via Nexus');
+  if (en) parts.push(en + ' via Engati');
+  return ' <span data-testid="wa-provider-summary" style="font-weight:700;color:' + (en ? '#9A3412' : '#166534') + '">(' + parts.join(' · ') + (en && nx ? ' — mixed: Nexus fell back for some' : en ? ' — old number, Nexus did not carry these' : '') + ')</span>';
+}
+
 // ===== Global DD/MM/YYYY date field (portal-wide, pt.165) =====
 // Native <input type=date> renders in the browser/OS locale (US machines show
 // MM/DD/YYYY), breaking Nishka's uniform DD/MM/YYYY. dmyDate() renders a text box

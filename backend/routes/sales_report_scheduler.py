@@ -305,18 +305,30 @@ def _wa_text(scope_name: str, day_disp: str, kpi: dict, link: str | None) -> str
 
 async def _send_whatsapp(phone: str, text: str, link: str | None, filename: str) -> dict:
     """Prefer a real document attachment when a doc-header template is configured
-    on the Engati channel (`report_template_name`); otherwise send summary + link."""
+    on the WhatsApp channel (`report_template_name`); otherwise send summary + link.
+    pt.471 — every attempt is written to `whatsapp_send_log` with the provider that carried it
+    (nexus / engati) so the Delivery boards can say "via Nexus" / "via Engati"."""
     try:
         from routes.whatsapp_engati import get_engati_config, send_engati_document
         cfg = await get_engati_config()
         doc_tmpl = (cfg or {}).get("report_template_name")
         if cfg and doc_tmpl and link:
-            return await send_engati_document(
-                phone, link, filename, text, template_name=doc_tmpl, config=cfg)
+            res = await send_engati_document(phone, link, filename, text, template_name=doc_tmpl, config=cfg)
+            if res.get("success") and not res.get("provider"):
+                res["provider"] = "engati"
+            try:
+                from routes.whatsapp_delivery import log_send as _wa_log
+                await _wa_log(phone, text, res, "routes.sales_report_scheduler", {"module": "routes.sales_report_scheduler", "kind": "daily_sales_report_pdf"})
+            except Exception as e:  # noqa: BLE001
+                logger.warning("[sales-report] send log failed: %s", e)
+            return res
     except Exception as e:
         logger.warning(f"[sales-report] doc WhatsApp failed, falling back to text+link: {e}")
     from routes.whatsapp_service import send_whatsapp_text
-    return await send_whatsapp_text(phone, text)
+    res = await send_whatsapp_text(phone, text, context={"kind": "daily_sales_report_text"})
+    if res.get("success") and not res.get("provider"):
+        res["provider"] = "engati"
+    return res
 
 
 def _mask_phone(phone) -> str:
@@ -598,13 +610,14 @@ async def fire_sales_report(force: bool = False) -> dict:
                 res = await _send_whatsapp(rc["phone"], wa_text, link, filename)
                 ok = bool(res.get("success"))
                 suppressed = bool(res.get("suppressed"))
+                provider = res.get("provider") if ok else None
                 await log_send(scheduler_key="sales_report", status="ok" if ok else "failed",
                                recipient=f"WA {rc['phone']}", subject="Daily Sales Report",
-                               error="" if ok else str(res.get("error")))
+                               error="" if ok else str(res.get("error")), provider=provider)
                 if ok:
                     wa_sent += 1
                     await _seed_wa_sent(rc["phone"])
-                    wa_results.append({"name": disp_name, "phone": rc["phone"], "status": "sent"})
+                    wa_results.append({"name": disp_name, "phone": rc["phone"], "status": "sent", "provider": provider})
                 elif suppressed:
                     wa_results.append({"name": disp_name, "phone": rc["phone"], "status": "suppressed"})
                 else:
@@ -1082,6 +1095,7 @@ async def _recipient_delivery_rows(cfg: dict) -> tuple:
             "whatsapp_target": bool(do_whatsapp and phone),
             "last_send_status": None,
             "last_send_at": None,
+            "provider": None,
             "delivery_status": None,
             "delivery_at": None,
             "delivery_error": None,
@@ -1092,6 +1106,7 @@ async def _recipient_delivery_rows(cfg: dict) -> tuple:
                 sort=[("sent_at", -1)])
             if log:
                 entry["last_send_status"] = log.get("status")
+                entry["provider"] = log.get("provider")
                 sa = log.get("sent_at")
                 entry["last_send_at"] = sa.isoformat() if hasattr(sa, "isoformat") else sa
             rec = await latest_status_for_phone(phone, since)
@@ -1156,7 +1171,7 @@ async def tick_board(request: Request):
         board.append({
             "name": r["name"], "employee_id": r.get("employee_id"), "phone_masked": r.get("phone_masked"),
             "scope": r.get("scope"), "tick": _tick_of(r), "at": r.get("delivery_at") or r.get("last_send_at"),
-            "error": r.get("delivery_error"),
+            "error": r.get("delivery_error"), "provider": r.get("provider"),
             "nudged_at": nudged_by_id.get(r.get("employee_id") or r.get("phone_masked")),
             "streak": int(_l.get("streak") or 0), "on_time_days": int(_l.get("on_time_days") or 0), "send_days": int(_l.get("send_days") or 0),
         })

@@ -408,7 +408,7 @@ async def get_scheduler(key: str) -> dict:
 
 
 async def log_send(*, scheduler_key: str, status: str, recipient: str,
-                    subject: str, error: str = "") -> None:
+                    subject: str, error: str = "", provider: str | None = None) -> None:
     """Persist a single send attempt for the Activity Log on the UI.
     Capped at 100 entries via a TTL collection-style trim."""
     try:
@@ -418,6 +418,7 @@ async def log_send(*, scheduler_key: str, status: str, recipient: str,
             "recipient": recipient,
             "subject": subject[:200] if subject else "",
             "error": (error or "")[:300],
+            "provider": provider,                  # pt.471 — nexus / engati for WhatsApp rows
             "sent_at": datetime.now(timezone.utc),
         })
         # Keep only the last 100 entries — cheaper than a TTL index for

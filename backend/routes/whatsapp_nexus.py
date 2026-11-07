@@ -351,6 +351,8 @@ async def _template_meta(name: str, lang: str, cfg: Optional[Dict[str, Any]]) ->
 # ── pt.464 — the Nishka One template catalogue, created on Nexus straight from the backend ──
 SAMPLE_PDF = "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf"
 _FOOT = "Automated notification - please do not reply"
+# pt.471 — transactional wording so Meta classes the resubmitted templates UTILITY (cheaper per send than MARKETING).
+_UTIL_FOOT = "You receive this service message because of activity on your Nishka One staff account. Sign in to the portal for details."
 REQUIRED_TEMPLATES: List[Dict[str, Any]] = [
     {"name": "nishka_one_alert", "category": "UTILITY", "config_key": "notification_template_name",
      "purpose": "Every free-text alert: password resets, approvals, scheme reminders, morning briefing, AI replies",
@@ -361,6 +363,15 @@ REQUIRED_TEMPLATES: List[Dict[str, Any]] = [
      "components": [{"type": "HEADER", "format": "DOCUMENT", "example": {"header_handle": [SAMPLE_PDF]}},
                     {"type": "BODY", "text": f"🔔 *Nishka One*\n\n{{{{1}}}}\n\nAutomated report - please do not reply",
                      "example": {"body_text": [["Daily Sales Report - 05/11/2026 - all stores (PDF attached)"]]}}]},
+    {"name": "nishka_one_alert_util", "category": "UTILITY", "config_key": "notification_template_name", "utility_retry": "nishka_one_alert",
+     "purpose": "UTILITY retry of the alert template (transactional wording) — adopted automatically once Meta approves it as UTILITY",
+     "components": [{"type": "BODY", "text": f"Nishka One account notice\n\n{{{{1}}}}\n\n{_UTIL_FOOT}",
+                     "example": {"body_text": [["Your leave request LR-1042 (5-7 June) was approved by HR on 04/06/2026."]]}}]},
+    {"name": "nishka_one_report_util", "category": "UTILITY", "config_key": "report_template_name", "utility_retry": "nishka_one_report",
+     "purpose": "UTILITY retry of the PDF report template (transactional wording) — adopted automatically once Meta approves it as UTILITY",
+     "components": [{"type": "HEADER", "format": "DOCUMENT", "example": {"header_handle": [SAMPLE_PDF]}},
+                    {"type": "BODY", "text": f"Nishka One report delivery\n\nThe report you are subscribed to is attached: {{{{1}}}}\n\n{_UTIL_FOOT}",
+                     "example": {"body_text": [["Daily Sales Report 05/11/2026 - all stores"]]}}]},
     {"name": "nishka_walkin_store", "category": "UTILITY", "config_key": None,
      "purpose": "Daily walk-in report for one store (store manager / director)",
      "components": [{"type": "BODY", "text": "🔔 Nishka One\n\n*Daily Walk-In Report*\n\n*TODAY ({{1}})*\n{{2}}: {{3}}\n\n*Walk-In & Bill Report*\n*YESTERDAY ({{4}})*\n{{5}}: {{6}}\n\n" + _FOOT,
@@ -389,6 +400,28 @@ async def required_templates() -> List[Dict[str, Any]]:
         logger.warning("[nexus] walk-in template definition unavailable: %s", e)
         extra = []
     return REQUIRED_TEMPLATES[:2] + extra + REQUIRED_TEMPLATES[2:]
+
+
+def _nexus_category(t: Optional[Dict[str, Any]]) -> str:
+    return str((t or {}).get("category") or "").upper()
+
+
+def _utility_adoption(required: List[Dict[str, Any]], by_name: Dict[str, Dict[str, Any]], cfg: Dict[str, Any]) -> Dict[str, str]:
+    """A UTILITY retry replaces the template currently configured for its slot once Meta has approved it AS UTILITY
+    (approved-but-MARKETING is no saving, so the old one stays). Never downgrades a UTILITY already in the slot."""
+    patch: Dict[str, str] = {}
+    for d in required:
+        old = d.get("utility_retry")
+        if not old or not d.get("config_key"):
+            continue
+        new = by_name.get(d["name"])
+        if not new or (new.get("status") or "") != "approved" or _nexus_category(new) != "UTILITY":
+            continue
+        current = cfg.get(d["config_key"])
+        if current == d["name"] or (current and current != old and _nexus_category(by_name.get(current)) == "UTILITY"):
+            continue
+        patch[d["config_key"]] = d["name"]
+    return patch
 
 
 async def _upload_sample_pdf(cfg: Dict[str, Any]) -> str:
@@ -471,7 +504,8 @@ async def provision_templates(cfg: Dict[str, Any], *, dry_run: bool = False) -> 
     created = 0
     for d in required:
         cur = by_name.get(d["name"])
-        item = {"name": d["name"], "purpose": d["purpose"], "config_key": d["config_key"], "category": d["category"], "walkin_combined": bool(d.get("walkin_combined"))}
+        item = {"name": d["name"], "purpose": d["purpose"], "config_key": d["config_key"], "category": d["category"], "walkin_combined": bool(d.get("walkin_combined")),
+                "utility_retry": d.get("utility_retry"), "nexus_category": _nexus_category(cur) or None, "in_use": bool(d["config_key"] and cfg.get(d["config_key"]) == d["name"])}
         if cur:
             item.update(action="exists", status=cur["status"] or "unknown")
         elif dry_run:
@@ -489,10 +523,18 @@ async def provision_templates(cfg: Dict[str, Any], *, dry_run: bool = False) -> 
         for item in results:
             if item["action"] == "created" and by_name.get(item["name"]):
                 item["status"] = by_name[item["name"]]["status"] or "pending"
+                item["nexus_category"] = _nexus_category(by_name[item["name"]]) or None
     patch = {d["config_key"]: d["name"] for d in required
-             if d["config_key"] and not cfg.get(d["config_key"]) and (by_name.get(d["name"]) or {}).get("status") == "approved"}
+             if d["config_key"] and not d.get("utility_retry") and not cfg.get(d["config_key"]) and (by_name.get(d["name"]) or {}).get("status") == "approved"}
+    patch.update(_utility_adoption(required, by_name, cfg))
+    for item in results:
+        if item["config_key"] and patch.get(item["config_key"]) == item["name"]:
+            item["in_use"] = True
+        elif item["config_key"] and patch.get(item["config_key"]):
+            item["in_use"] = False
     if patch:
         await db[COL].update_one(Q, {"$set": {**patch, "updated_at": datetime.now(timezone.utc).isoformat()}})
+        _tpl_cache["ts"] = 0.0
     return {"results": results, "templates": rows, "config_patch": patch, "dry_run": dry_run}
 
 
@@ -574,6 +616,11 @@ async def check_templates_and_health(*, notify: bool = True) -> Dict[str, Any]:
         if now == "approved":
             if item.get("walkin_combined"):
                 extra = await _adopt_walkin(item["name"]) or ""
+            elif item.get("utility_retry"):
+                if item["config_key"] and prov["config_patch"].get(item["config_key"]) == item["name"]:
+                    extra = f"Meta classed it UTILITY — it has replaced {item['utility_retry']} as the {item['config_key'].replace('_', ' ')}; every send is now billed at the cheaper utility rate."
+                else:
+                    extra = f"Meta classed it {item.get('nexus_category') or 'unknown'}, not UTILITY — no saving, so {item['utility_retry']} stays in use. Edit the wording in Nexus → WhatsApp → Templates and resubmit, or appeal the category with Meta."
             elif item["config_key"] and prov["config_patch"].get(item["config_key"]):
                 extra = f"It is now the {item['config_key'].replace('_', ' ')} for Nexus."
             title, msg = f"WhatsApp template approved: {item['name']}", f"Meta approved '{item['name']}' on e& Nexus ({item['purpose']}). {extra}".strip()
@@ -781,7 +828,7 @@ async def _public_config(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "auto_nexus_only": cfg.get("auto_nexus_only", True), "template_status": cfg.get("template_status") or {},
         "last_watch_at": cfg.get("last_watch_at"), "switched_to_nexus_only_at": cfg.get("switched_to_nexus_only_at"),
         "callback_registered_at": cfg.get("callback_registered_at"), "callback_registered_url": cfg.get("callback_registered_url"),
-        "catalogue": [{k: d.get(k) for k in ("name", "purpose", "config_key", "walkin_combined")} for d in await required_templates()],
+        "catalogue": [{k: d.get(k) for k in ("name", "purpose", "config_key", "walkin_combined", "utility_retry")} for d in await required_templates()],
         "health": await nexus_health(),
     }
 

@@ -12,7 +12,7 @@ import { api } from '../services/api';
 import { TICK, tickOf, uaeDate, uaeTime, shortName } from '../components/tickets/ticks';
 import { notify } from '../components/assets/shared';
 
-interface Row { log_id: string; name: string; employee_id?: string | null; department?: string | null; phone_masked: string; label: string; kind?: string | null; message: string; sent_at: string; tick: string; tick_at?: string | null; error?: string | null; tick_error?: string | null; ticket_id?: string | null; pr_id?: string | null }
+interface Row { log_id: string; name: string; employee_id?: string | null; department?: string | null; phone_masked: string; label: string; kind?: string | null; message: string; sent_at: string; tick: string; tick_at?: string | null; error?: string | null; tick_error?: string | null; ticket_id?: string | null; pr_id?: string | null; provider?: string | null; nexus_error?: string | null }
 interface Flag { phone_masked: string; name: string; employee_id?: string | null; department?: string | null; tick: string; error?: string | null; last_at: string; label?: string; sends: number; fails: number; reached: number }
 interface Board { days: number; connection: { connected: boolean; receipts_30d: number; last_receipt_at?: string | null; hint?: string | null; setup_steps?: string[] | null; webhook_url?: string | null; webhook_admin?: boolean; webhook_url_hint?: string | null }; summary: Record<string, number>; flagged: Flag[]; rows: Row[]; labels: string[]; safety_mode: boolean; digest?: { hour_uae: number; days: number; last?: { at: string; flagged: number; by?: string; recipients?: any[] } | null } }
 const copyText = async (v: string) => {
@@ -22,6 +22,12 @@ const copyText = async (v: string) => {
   } catch { /* ignore */ }
 };
 const WA = '#128C7E';
+const providerOf = (p?: string | null) => {
+  const k = String(p || '').toLowerCase();
+  if (k.startsWith('nexus')) return { label: 'via Nexus', color: '#B91C1C' };
+  if (k === 'engati') return { label: 'via Engati', color: '#4338CA' };
+  return { label: `via ${k}`, color: '#64748B' };
+};
 
 export default function WhatsAppDeliveryScreen() {
   const router = useRouter();
@@ -149,7 +155,8 @@ export default function WhatsAppDeliveryScreen() {
                       <Text style={[styles.glyph, { color: t.color }]} testID={`wa-tick-${r.log_id}`}>{t.glyph}</Text>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.name} numberOfLines={1}>{shortName(r.name)}{r.employee_id ? <Text style={styles.eid}> #{r.employee_id}</Text> : null} <Text style={styles.kind}>· {r.label}{r.kind ? ` / ${r.kind.replace(/_/g, ' ')}` : ''}</Text></Text>
-                        <Text style={styles.meta}>{uaeTime(r.sent_at)} · {t.label}{r.tick_at && r.tick !== 'sent' ? ` ${uaeTime(r.tick_at)}` : ''} · {r.phone_masked}{r.error || r.tick_error ? ` · ${r.error || r.tick_error}` : ''}</Text>
+                        <Text style={styles.meta}>{uaeTime(r.sent_at)} · {t.label}{r.tick_at && r.tick !== 'sent' ? ` ${uaeTime(r.tick_at)}` : ''} · {r.phone_masked}{r.error || r.tick_error ? ` · ${r.error || r.tick_error}` : ''}{r.provider ? <Text style={[styles.via, { color: providerOf(r.provider).color }]} testID={`wa-provider-${r.log_id}`}> · {providerOf(r.provider).label}</Text> : null}</Text>
+                        {open && !!r.nexus_error && <Text style={styles.nxErr}>Nexus could not send ({r.nexus_error}) — Engati carried this one.</Text>}
                         {open && <Text style={styles.msg}>{r.message}</Text>}
                         {open && !!r.ticket_id && <TouchableOpacity onPress={() => router.push(`/tickets/${r.ticket_id}` as any)} testID={`wa-open-ticket-${r.log_id}`}><Text style={styles.link}>Open {r.ticket_id}</Text></TouchableOpacity>}
                       </View>
@@ -209,4 +216,6 @@ const styles = StyleSheet.create({
   kind: { fontSize: 12, color: Colors.textSecondary, fontWeight: '500' },
   meta: { fontSize: 11, color: Colors.textSecondary, marginTop: 1 },
   msg: { fontSize: 12, color: Colors.textPrimary, marginTop: 4, backgroundColor: '#F8FAFC', borderRadius: 8, padding: 8 },
+  via: { fontSize: 11, fontWeight: '800' },
+  nxErr: { fontSize: 11, color: '#9A3412', marginTop: 3 },
 });

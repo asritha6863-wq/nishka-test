@@ -2614,10 +2614,11 @@ function renderReportStatusPanel(host, p) {
       rows.forEach(r => {
         const st = r.status || 'sent';
         let badge;
-        if (st === 'sent') badge = '<span style="color:#2d6a4f;font-weight:700">\u2713 Sent</span>';
+        const via = r.provider ? _waProviderTag(r.provider) : '';
+        if (st === 'sent') badge = '<span style="color:#2d6a4f;font-weight:700">\u2713 Sent</span>' + via;
         else if (st === 'suppressed') badge = '<span style="color:#b45309;font-weight:700">Suppressed (preview)</span>';
         else badge = '<span style="color:#c1121f;font-weight:700" title="' + ((r.error || '').replace(/"/g, "'")) + '">\u2717 Failed</span>';
-        list += '<tr><td style="padding:5px 8px;border:1px solid #e5efe9">' + (r.name || '?') + '</td><td style="padding:5px 8px;border:1px solid #e5efe9;text-align:center">' + badge + '</td></tr>';
+        list += '<tr data-testid="report-receipt-row"><td style="padding:5px 8px;border:1px solid #e5efe9">' + (r.name || '?') + '</td><td style="padding:5px 8px;border:1px solid #e5efe9;text-align:center">' + badge + '</td></tr>';
       });
       list += '</tbody></table>';
     } else {
@@ -2629,7 +2630,7 @@ function renderReportStatusPanel(host, p) {
         + '<div style="font-size:13px;color:#166534;font-weight:700"><i class="fa fa-check-circle"></i> Daily Sales report sent' + (when ? ' \u00b7 ' + when + ' GST' : '') + '</div>'
         + '<button data-testid="report-receipt-dismiss" onclick="dismissReportReceipt()" style="background:transparent;border:none;color:#6b7280;cursor:pointer;font-size:18px;line-height:1">\u00d7</button>'
       + '</div>'
-      + '<div style="font-size:11px;color:#3f7d54;margin-top:2px">' + (p.whatsapp_sent || 0) + ' WhatsApp message(s) delivered to ' + (p.recipients_total || rows.length) + ' recipient(s).</div>'
+      + '<div style="font-size:11px;color:#3f7d54;margin-top:2px">' + (p.whatsapp_sent || 0) + ' WhatsApp message(s) delivered to ' + (p.recipients_total || rows.length) + ' recipient(s).' + _waProviderSummary(rows) + '</div>'
       + list
       + '</div>';
     return;
