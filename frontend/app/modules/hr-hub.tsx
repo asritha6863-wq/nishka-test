@@ -35,9 +35,11 @@ const HR_TABS_CONFIG = [
 
 const getHRTabs = (userRole: string, checkPermission?: (module: string, action: string) => boolean) => {
   return HR_TABS_CONFIG.filter(tab => {
-    // First check role-based access
-    if (!tab.roles.includes(userRole)) return false;
-    // Then check RBAC permission if specified (superadmin bypasses)
+    if (!tab.roles.includes(userRole)) {
+      // pt.476 — outside the role list only an explicit Permission Center grant opens a tab: "Forms Management"
+      // (hr_forms) given to e.g. an L&D employee shows the Forms tab; everything else stays role-based.
+      return tab.key === 'forms' && !!checkPermission && checkPermission('hr_forms', 'view');
+    }
     if (tab.perm && checkPermission && userRole !== 'superadmin') {
       return checkPermission(tab.perm[0], tab.perm[1]);
     }
@@ -201,12 +203,9 @@ export default function HRHubPage() {
     return null;
   }
 
-  // Get contextual header button based on active tab
+  // Get contextual header button based on active tab — each case checks its own RBAC permission (pt.476: no role gate,
+  // so a staff member granted Forms Management in the Permission Center gets the "create form" button too)
   const getHeaderButton = () => {
-    if (!['hr', 'coo', 'superadmin', 'chairman'].includes(user?.role || '')) {
-      return <View style={{ width: 40 }} />;
-    }
-
     switch (activeTab) {
       case 'employees':
         return hasPermission('hr_create_employee', 'add') ? (
