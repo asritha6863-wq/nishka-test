@@ -500,13 +500,16 @@ async def provision_templates(cfg: Dict[str, Any], *, dry_run: bool = False) -> 
     required = await required_templates()
     rows = await list_templates(cfg, fresh=True)
     by_name = {t["name"]: t for t in rows}
+    retired = dict(cfg.get("retired_templates") or {})
     results: List[Dict[str, Any]] = []
     created = 0
     for d in required:
         cur = by_name.get(d["name"])
         item = {"name": d["name"], "purpose": d["purpose"], "config_key": d["config_key"], "category": d["category"], "walkin_combined": bool(d.get("walkin_combined")),
                 "utility_retry": d.get("utility_retry"), "nexus_category": _nexus_category(cur) or None, "in_use": bool(d["config_key"] and cfg.get(d["config_key"]) == d["name"])}
-        if cur:
+        if d["name"] in retired and not cur:
+            item.update(action="retired", status="retired", replaced_by=retired[d["name"]].get("replaced_by"))  # pt.472 — never re-created
+        elif cur:
             item.update(action="exists", status=cur["status"] or "unknown")
         elif dry_run:
             item.update(action="missing", status="missing")
@@ -561,6 +564,58 @@ async def _notify_admins(title: str, message: str, ref: str) -> int:
                                            reference_type="nexus_provider", reference_id=ref)
 
 
+async def _whatsapp_admins(message: str, *, kind: str) -> int:
+    """pt.472 — the same news on WhatsApp (SuperAdmins with a mobile on record), through the active provider."""
+    from helpers.email_settings import normalize_phone_intl
+    from routes.whatsapp_service import send_whatsapp_text
+    sent = 0
+    seen: set = set()
+    try:
+        ids = await _superadmin_ids()
+        users = await db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "official_mobile": 1, "mobile_number": 1, "personal_mobile": 1, "mobile": 1}).to_list(100)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[nexus-watch] admin phones unavailable: %s", e)
+        return 0
+    for u in users:
+        raw = next((u.get(k) for k in ("official_mobile", "mobile_number", "personal_mobile", "mobile") if u.get(k)), None)
+        phone = normalize_phone_intl(raw) if raw else None
+        if not phone or phone in seen:
+            continue  # the owner holds two admin accounts on one number — one WhatsApp
+        seen.add(phone)
+        try:
+            res = await send_whatsapp_text(phone, message, context={"module": "routes.whatsapp_nexus", "kind": kind, "employee_id": str(u["employee_id"])})
+            sent += int(bool(res.get("success")))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[nexus-watch] WhatsApp to admin %s failed: %s", u.get("employee_id"), e)
+    return sent
+
+
+async def _retire_replaced_templates(cfg: Dict[str, Any], required: List[Dict[str, Any]], by_name: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """pt.472 — once a UTILITY retry is the template in use, delete the MARKETING one it replaced from the Nexus
+    number and remember the swap (`retired_templates`) so old names keep resolving and are never re-created."""
+    retired = dict(cfg.get("retired_templates") or {})
+    done: List[Dict[str, Any]] = []
+    for d in required:
+        old = d.get("utility_retry")
+        if not old or old in retired or cfg.get(d["config_key"]) != d["name"]:
+            continue
+        if _nexus_category(by_name.get(d["name"])) != "UTILITY":
+            continue
+        rec = {"replaced_by": d["name"], "at": datetime.now(timezone.utc).isoformat(), "deleted": False, "error": None}
+        if by_name.get(old):
+            res = await delete_template(old, cfg)
+            rec["deleted"] = bool(res.get("success"))
+            rec["error"] = res.get("error")
+        else:
+            rec["deleted"] = True
+        retired[old] = rec
+        done.append({"name": old, **rec})
+    if done:
+        await db[COL].update_one(Q, {"$set": {"retired_templates": retired}})
+        cfg["retired_templates"] = retired
+    return done
+
+
 async def nexus_health(days: int = CLEAN_DAYS_REQUIRED) -> Dict[str, Any]:
     """Per UAE day over the last `days`: real Nexus sends that succeeded / failed (suppressed previews ignored).
     A day is clean when it has at least one success and no failure; 'ready' = every one of the last `days` days clean."""
@@ -601,8 +656,11 @@ async def check_templates_and_health(*, notify: bool = True) -> Dict[str, Any]:
     cfg = await get_nexus_config()
     if not cfg or not cfg.get("from_number") or not creds_status()["any"]:
         return {"skipped": "nexus not configured"}
-    out: Dict[str, Any] = {"changes": [], "alerts": 0, "switched": False}
+    out: Dict[str, Any] = {"changes": [], "alerts": 0, "whatsapps": 0, "switched": False, "retired": []}
     prov = await provision_templates(cfg, dry_run=True)
+    cfg = await get_nexus_config() or cfg  # provision may have adopted a UTILITY retry
+    by_name = {t["name"]: t for t in prov["templates"]}
+    out["retired"] = await _retire_replaced_templates(cfg, await required_templates(), by_name)
     seen = dict(cfg.get("template_status") or {})
     for item in prov["results"]:
         prev, now = seen.get(item["name"]), item["status"]
@@ -611,6 +669,8 @@ async def check_templates_and_health(*, notify: bool = True) -> Dict[str, Any]:
         seen[item["name"]] = now
         if prev is None and now != "approved":
             continue  # first sighting of a pending template is not news
+        if now == "retired":
+            continue  # we removed it ourselves — the approval alert of its replacement says so
         out["changes"].append({"name": item["name"], "from": prev, "to": now})
         extra = ""
         if now == "approved":
@@ -618,7 +678,9 @@ async def check_templates_and_health(*, notify: bool = True) -> Dict[str, Any]:
                 extra = await _adopt_walkin(item["name"]) or ""
             elif item.get("utility_retry"):
                 if item["config_key"] and prov["config_patch"].get(item["config_key"]) == item["name"]:
-                    extra = f"Meta classed it UTILITY — it has replaced {item['utility_retry']} as the {item['config_key'].replace('_', ' ')}; every send is now billed at the cheaper utility rate."
+                    ret = next((r for r in out["retired"] if r["name"] == item["utility_retry"]), None)
+                    extra = (f"Meta classed it UTILITY — it has replaced {item['utility_retry']} as the {item['config_key'].replace('_', ' ')}; every send is now billed at the cheaper utility rate."
+                             + (f" The old MARKETING template {item['utility_retry']} has been removed from Nexus." if ret and ret.get("deleted") else ""))
                 else:
                     extra = f"Meta classed it {item.get('nexus_category') or 'unknown'}, not UTILITY — no saving, so {item['utility_retry']} stays in use. Edit the wording in Nexus → WhatsApp → Templates and resubmit, or appeal the category with Meta."
             elif item["config_key"] and prov["config_patch"].get(item["config_key"]):
@@ -630,6 +692,8 @@ async def check_templates_and_health(*, notify: bool = True) -> Dict[str, Any]:
             title, msg = f"WhatsApp template {now}: {item['name']}", f"'{item['name']}' on e& Nexus is now {now}."
         if notify:
             out["alerts"] += await _notify_admins(title, msg, item["name"])
+            if now in ("approved", "rejected"):
+                out["whatsapps"] += await _whatsapp_admins(f"{title}. {msg}", kind="template_approval")
     health = await nexus_health()
     out["health"] = {k: health[k] for k in ("clean_days", "required", "ready", "total_ok", "total_failed")}
     patch: Dict[str, Any] = {"template_status": seen, "last_watch_at": datetime.now(timezone.utc).isoformat()}
@@ -703,6 +767,9 @@ async def send_template(phone: str, template_name: str, values: List[str], *, la
         logger.warning("[nexus] SAFETY_MODE active — WhatsApp send to %s SUPPRESSED (preview/non-prod pod)", phone)
         return {"success": False, "suppressed": True, "reason": "safety_mode_preview", "phone": phone, "provider": "nexus"}
     template_name = NEXUS_ALIASES.get(template_name, template_name)
+    swap = (cfg.get("retired_templates") or {}).get(template_name)
+    if swap and swap.get("replaced_by"):
+        template_name = swap["replaced_by"]  # pt.472 — old MARKETING name still resolves to its UTILITY replacement
     lang = lang or cfg.get("template_lang") or "en"
     meta = await _template_meta(template_name, lang, cfg)
     if meta and meta.get("status") and meta["status"] != "approved":
@@ -829,6 +896,7 @@ async def _public_config(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "last_watch_at": cfg.get("last_watch_at"), "switched_to_nexus_only_at": cfg.get("switched_to_nexus_only_at"),
         "callback_registered_at": cfg.get("callback_registered_at"), "callback_registered_url": cfg.get("callback_registered_url"),
         "catalogue": [{k: d.get(k) for k in ("name", "purpose", "config_key", "walkin_combined", "utility_retry")} for d in await required_templates()],
+        "retired_templates": cfg.get("retired_templates") or {},
         "health": await nexus_health(),
     }
 

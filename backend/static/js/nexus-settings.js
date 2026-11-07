@@ -145,25 +145,26 @@ function _nxStep(n, title, ok, text) {
 
 /* pt.464/465 — the Nishka One templates (catalogue comes from the backend), created on the Nexus number from the backend */
 function _nxStatusPill(st) {
-  var m = { approved: ['#DCFCE7', '#166534'], pending: ['#FEF3C7', '#92400E'], submitted: ['#FEF3C7', '#92400E'], rejected: ['#FEE2E2', '#991B1B'], missing: ['#F1F5F9', '#475569'] };
+  var m = { approved: ['#DCFCE7', '#166534'], pending: ['#FEF3C7', '#92400E'], submitted: ['#FEF3C7', '#92400E'], rejected: ['#FEE2E2', '#991B1B'], missing: ['#F1F5F9', '#475569'], retired: ['#E2E8F0', '#334155'] };
   var c = m[st] || ['#F1F5F9', '#475569'];
   return '<span style="display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:700;background:' + c[0] + ';color:' + c[1] + '">' + _nxEsc(st || 'unknown') + '</span>';
 }
 function _nxRequiredCard() {
   var req = (_nx.cfg && _nx.cfg.catalogue) || [];
   var known = (_nx.cfg && _nx.cfg.template_status) || {};
+  var retired = (_nx.cfg && _nx.cfg.retired_templates) || {};
   var rows = req.map(function (q) {
     var t = (_nx.templates || []).filter(function (x) { return x.name === q.name; })[0];
-    var st = _nx.templates ? (t ? (t.status || 'unknown') : 'missing') : (known[q.name] || '…');
+    var st = _nx.templates ? (t ? (t.status || 'unknown') : (retired[q.name] ? 'retired' : 'missing')) : (known[q.name] || '…');
     var cat = t && t.category ? String(t.category).toUpperCase() : '';
     var inUse = q.config_key && _nx.cfg && _nx.cfg[q.config_key] === q.name;
-    var catPill = cat ? '<span data-testid="nx-req-cat-' + q.name + '" title="' + (cat === 'UTILITY' ? 'Meta bills this as a utility (cheaper) message' : 'Meta bills this as a marketing message — more expensive per send') + '" style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700;background:' + (cat === 'UTILITY' ? '#DBEAFE' : '#FCE7F3') + ';color:' + (cat === 'UTILITY' ? '#1E40AF' : '#9D174D') + '">' + _nxEsc(cat) + '</span>' : '<span style="color:#94A3B8;font-size:11px">—</span>';
+    var catPill = cat ? '<span data-testid="nx-req-cat-' + q.name + '" title="' + (cat === 'UTILITY' ? 'Meta bills this as a utility (cheaper) message' : 'Meta bills this as a marketing message — more expensive per send') + '" style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700;background:' + (cat === 'UTILITY' ? '#DBEAFE' : '#FCE7F3') + ';color:' + (cat === 'UTILITY' ? '#1E40AF' : '#9D174D') + '">' + _nxEsc(cat) + '</span>' : (st === 'retired' ? '<span style="color:#64748b;font-size:11px">replaced by ' + _nxEsc(retired[q.name].replaced_by || '') + '</span>' : '<span style="color:#94A3B8;font-size:11px">—</span>');
     return '<tr style="border-top:1px solid #F1F5F9" data-testid="nx-req-' + q.name + '"><td style="padding:7px 10px;font-weight:700;white-space:nowrap">' + _nxEsc(q.name) + (inUse ? ' <span data-testid="nx-req-inuse-' + q.name + '" style="font-size:10px;font-weight:800;color:#166534;background:#DCFCE7;padding:1px 6px;border-radius:999px;vertical-align:middle">IN USE</span>' : '') + (q.utility_retry ? '<div style="font-size:10.5px;color:#64748b;font-weight:500">utility retry of ' + _nxEsc(q.utility_retry) + '</div>' : '') + '</td><td style="padding:7px 10px;color:#475569;font-size:12px">' + _nxEsc(q.purpose) + '</td><td style="padding:7px 10px" data-testid="nx-req-status-' + q.name + '">' + (st === '…' ? '<span style="color:#94A3B8;font-size:11px">run Test connection</span>' : _nxStatusPill(st)) + '</td><td style="padding:7px 10px">' + catPill + '</td></tr>';
   }).join('');
-  var missing = _nx.templates ? req.filter(function (q) { return !(_nx.templates || []).some(function (x) { return x.name === q.name; }); }).length : 0;
+  var missing = _nx.templates ? req.filter(function (q) { return !retired[q.name] && !(_nx.templates || []).some(function (x) { return x.name === q.name; }); }).length : 0;
   return '<div class="card" style="padding:0;overflow:auto;margin-bottom:14px;border-left:4px solid #0F766E" data-testid="nx-required-card">'
     + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px"><div><div style="font-weight:800;color:#1A1A2E">Nishka One templates on Nexus</div>'
-    + '<div style="font-size:12px;color:#64748b;margin-top:2px">WhatsApp only lets the app start a conversation with a Meta-approved template. These cover every message the app sends. Create them here; Meta usually approves UTILITY templates within minutes — until then messages keep going out through Engati (mode "Nexus first"). You get an in-app alert the moment one is approved or rejected.</div></div>'
+    + '<div style="font-size:12px;color:#64748b;margin-top:2px">WhatsApp only lets the app start a conversation with a Meta-approved template. These cover every message the app sends. Create them here; Meta usually approves UTILITY templates within minutes — until then messages keep going out through Engati (mode "Nexus first"). You get an in-app alert <b>and a WhatsApp</b> the moment one is approved or rejected; a UTILITY retry replaces its MARKETING original automatically and the old one is removed from Nexus.</div></div>'
     + '<div style="display:flex;gap:6px"><button class="btn" onclick="_nxProvision(true)" data-testid="nx-tpl-refresh" style="font-size:12px;background:#F3F4F6;color:#333">Refresh status</button>'
     + '<button class="btn" onclick="_nxProvision(false)" data-testid="nx-provision" style="font-size:12px;background:#0F766E;color:#fff"' + (_nx.templates && !missing ? ' disabled title="all exist on Nexus"' : '') + '>Create missing templates' + (missing ? ' (' + missing + ')' : '') + '</button></div></div>'
     + '<table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr style="background:#F8FAFC;color:#64748b;font-size:11px;text-transform:uppercase"><th style="padding:7px 10px;text-align:left">Template</th><th style="padding:7px 10px;text-align:left">Used for</th><th style="padding:7px 10px;text-align:left">Status on Nexus</th><th style="padding:7px 10px;text-align:left">Meta category</th></tr></thead><tbody>' + rows + '</tbody></table>'
