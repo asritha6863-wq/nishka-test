@@ -58,6 +58,11 @@ _key_state: Dict[str, Any] = {"dead_until": 0.0, "since": None, "error": ""}
 KEY_RETRY_SEC = 6 * 3600
 
 
+def _server_id() -> str:
+    """Preview and live share the database but hold different keys — expired-key state is kept per server."""
+    return "preview" if _safety_mode() else "live"
+
+
 def _use_api_key() -> bool:
     if not _api_key():
         return False
@@ -83,7 +88,9 @@ async def _mark_key_dead(err: str) -> None:
                 stale = (datetime.now(timezone.utc) - datetime.fromisoformat(str(last).replace("Z", "+00:00"))).total_seconds() > 86400
             except Exception:  # noqa: BLE001
                 stale = True
-        st.update(expired_at=st.get("expired_at") or _key_state["since"], error=_key_state["error"], last_seen_at=datetime.now(timezone.utc).isoformat())
+        if st.get("server") not in (None, _server_id()):
+            st = {}  # the other server's record — start our own
+        st.update(expired_at=st.get("expired_at") or _key_state["since"], error=_key_state["error"], last_seen_at=datetime.now(timezone.utc).isoformat(), server=_server_id())
         if stale:
             st["notified_at"] = datetime.now(timezone.utc).isoformat()
             await _notify_admins("e& Nexus API key expired — WhatsApp continues via portal login",
@@ -96,11 +103,16 @@ async def _mark_key_dead(err: str) -> None:
 
 
 async def _mark_key_alive() -> None:
-    if not _key_state["since"]:
-        return
+    """The key works (again): clear the in-memory flag and the persisted `api_key_state` — also when another server
+    (preview) wrote it and this one simply has a fresh key."""
+    was_dead_here = bool(_key_state["since"])
     _key_state.update(dead_until=0.0, since=None, error="")
-    logger.info("[nexus] API key accepted again")
     try:
+        cfg = await get_nexus_config() or {}
+        mine = (cfg.get("api_key_state") or {}).get("server") == _server_id()
+        if not mine and not was_dead_here:
+            return
+        logger.info("[nexus] API key accepted — clearing expired-key state")
         await db[COL].update_one(Q, {"$unset": {"api_key_state": ""}})
         await _notify_admins("e& Nexus API key is working again", "Nexus accepted the saved API key again — WhatsApp sends use it as before.", "nexus_api_key")
     except Exception as e:  # noqa: BLE001
@@ -251,7 +263,7 @@ async def _api(method: str, path: str, *, cfg: Optional[Dict[str, Any]] = None, 
             if not use_key and not forced:
                 forced = True
                 continue
-        elif use_key and _key_state["since"]:
+        elif use_key and (_key_state["since"] or ((cfg or {}).get("api_key_state") or {}).get("server") == _server_id()):
             await _mark_key_alive()
         try:
             data = r.json()
@@ -871,6 +883,9 @@ def _webhook_url(cfg: Optional[Dict[str, Any]]) -> str:
 async def _public_config(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     cfg = cfg or {}
     st = creds_status()
+    ks = cfg.get("api_key_state") or {}
+    if ks.get("server") not in (None, _server_id()):
+        ks = {}  # the other server's expired key is not this server's problem
     engati = await db[COL].find_one({"channel": "whatsapp", "provider": "engati"}, {"_id": 0, "api_key": 1, "customer_id": 1, "bot_key": 1, "enabled": 1,
                                                                                     "notification_template_name": 1, "report_template_name": 1, "sender_number": 1})
     engati_ok = bool(engati and engati.get("api_key") and engati.get("customer_id") and engati.get("bot_key"))
@@ -883,8 +898,8 @@ async def _public_config(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "webhook_token": cfg.get("webhook_token") or "", "delivery_webhook_url": _webhook_url(cfg),
         "updated_at": cfg.get("updated_at"), "updated_by": cfg.get("updated_by"),
         "credentials": {"api_key": st["api_key"], "login": st["login"], "login_email": st["login_email"], "auth_in_use": st["auth_in_use"],
-                        "api_key_expired": st["api_key_expired"] or bool(cfg.get("api_key_state")), "api_key_error": st["api_key_error"] or ((cfg.get("api_key_state") or {}).get("error") or ""),
-                        "api_key_expired_at": (cfg.get("api_key_state") or {}).get("expired_at")},
+                        "api_key_expired": st["api_key_expired"] or bool(ks), "api_key_error": st["api_key_error"] or (ks.get("error") or ""),
+                        "api_key_expired_at": ks.get("expired_at")},
         "last_fallback": cfg.get("last_fallback"),
         "active": nexus_active(cfg), "safety_mode": _safety_mode(),
         "engati": {"configured": engati_ok, "enabled": bool(engati and engati.get("enabled", True)) if engati_ok else False,

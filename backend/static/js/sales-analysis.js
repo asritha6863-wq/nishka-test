@@ -2041,7 +2041,7 @@ async function loadSalesUploadHistory() {
     }
     html += '<div style="margin-top:10px;text-align:right">';
     if (canSendReport()) {
-      html += '<button onclick="promptDailySalesReport()" style="background:#0d7d4d;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="send-daily-report-btn"><i class="fa fa-paper-plane"></i> Send Daily Sales Report</button>';
+      html += '<button onclick="promptDailySalesReport({ fromButton: true })" style="background:#0d7d4d;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="send-daily-report-btn"><i class="fa fa-paper-plane"></i> Send Daily Sales Report</button>';
     }
     html += '<button onclick="fixAllRecords()" title="Runs automatically after every upload — press only to re-run it manually" style="background:#1565C0;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="fix-all-records"><i class="fa fa-wrench"></i> Fix Everything <span style="font-weight:400;opacity:.8">(auto after upload)</span></button><button onclick="clearAllSalesData()" style="background:#666;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="clear-all-sales">Clear All Sales Data</button></div>';
     html += '<div id="sa-report-status" data-testid="report-status-panel" style="margin-top:10px"></div>';
@@ -2419,6 +2419,15 @@ async function promptDailySalesReport(opts) {
         if (host && !p.status) host.innerHTML = '<div data-testid="report-already-sent-note" style="border:1px solid #a7f3d0;background:#ecfdf5;border-radius:10px;padding:10px 14px;font-size:13px;color:#065f46"><i class="fa fa-check-circle"></i> <b>Today\u2019s Daily Sales report has already been sent</b> \u2014 nothing more to do. It won\u2019t be offered again today.</div>';
         else loadReportStatus();
         if (p.status === 'sending' || p.status === 'pending') _startPublishPoll();
+        // pt.473 — a deliberate click on the button after today's send: offer an explicit "send again"
+        // (the earlier automatic prompt stays silent so re-uploads never nag).
+        if (opts.fromButton && p.status !== 'sending' && p.status !== 'pending') {
+          const when = (p.sent_at || '').slice(11, 16);
+          const n = p.recipients_total || p.whatsapp_sent || 0;
+          if (confirm('Today\u2019s Daily Sales report already went out' + (when ? ' at ' + when + ' GST' : '') + (n ? ' to ' + n + ' recipient(s)' : '') + '.\n\nSend it AGAIN to everyone now (through the active WhatsApp provider)?')) {
+            sendDailySalesReport('send_now', true);
+          }
+        }
         return;
       }
     }
@@ -2516,6 +2525,7 @@ async function sendDailySalesReport(action, resend, forceIncomplete) {
       btns.forEach(function (b) { b.disabled = false; b.style.opacity = '1'; });
       const d = j.detail && j.detail.message ? j.detail.message : j.detail;
       if (statusEl) statusEl.innerHTML = '<span style="color:#c1121f">' + (d || 'Failed to send') + '</span>';
+      else alert('Daily Sales report could not be sent: ' + (d || 'Failed to send'));
       return;
     }
     closeDailyReportDialog();
@@ -2528,6 +2538,7 @@ async function sendDailySalesReport(action, resend, forceIncomplete) {
   } catch (e) {
     btns.forEach(function (b) { b.disabled = false; b.style.opacity = '1'; });
     if (statusEl) statusEl.innerHTML = '<span style="color:#c1121f">Error: ' + e.message + '</span>';
+    else alert('Daily Sales report could not be sent: ' + e.message);
   }
 }
 
