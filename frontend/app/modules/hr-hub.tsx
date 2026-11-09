@@ -90,11 +90,13 @@ export default function HRHubPage() {
     if (user?.role) {
       if (params.refresh) {
         setActiveTab('my-forms');
+      } else if (typeof params.tab === 'string' && params.tab) {
+        setActiveTab(params.tab as any);  // pt.479 — deep link from the home progress card
       } else {
         setActiveTab(getInitialTab(user.role));
       }
     }
-  }, [user?.role, params.refresh]);
+  }, [user?.role, params.refresh, params.tab]);
 
   // Fetch RBAC permissions if not loaded
   useEffect(() => {
@@ -768,6 +770,16 @@ const FormsContent: React.FC<{ router: any }> = ({ router }) => {
         >
           <Ionicons name="list-outline" size={20} color="#fff" />
           <Text style={styles.quickActionText}>All Forms</Text>
+        </TouchableOpacity>
+        )}
+        {hasPermission('hr_forms', 'update') && (
+        <TouchableOpacity
+          style={[styles.quickActionBtn, { backgroundColor: '#0F766E' }]}
+          onPress={() => router.push('/hr/form-routes')}
+          testID="hr-forms-routes-btn"
+        >
+          <Ionicons name="git-branch-outline" size={20} color="#fff" />
+          <Text style={styles.quickActionText}>Review Routes</Text>
         </TouchableOpacity>
         )}
       </View>

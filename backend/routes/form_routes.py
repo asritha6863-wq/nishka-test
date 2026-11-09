@@ -1,0 +1,343 @@
+"""pt.479 — Form review routes ("the chain").
+
+HR / SuperAdmin build named route templates before creating a form — an ordered list of steps such as
+Manager → Store head → HR, Manager → HR, L&D head → HR, or no step at all (direct to HR). A form carries a
+snapshot of its route (`review_route`); it can be changed any time (new submissions follow the new route).
+
+Each middle step only APPROVES & FORWARDS (or RETURNS to the employee with a comment); the LAST step scores
+(the existing reviewer questionnaire — `POST /responses/{id}/review`). A route with no steps marks the
+response approved on submit so HR sees it straight away.
+
+Response fields: `route = {route_id, name, steps:[{type, label, reviewer_ids, reviewer_names, status, acted_by,
+acted_by_name, acted_at, comment}], current, final_step}`, `status in (in_route, returned, approved)`,
+`pending_reviewer_ids` (denormalised for the queue). Forms WITHOUT `review_route` keep the legacy role chain.
+"""
+import logging
+import uuid
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+from database import db
+from helpers.notifications import create_bulk_notifications
+from helpers.permissions import verify_permission
+from helpers.session_auth import current_actor, require_actor_permission
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api", tags=["Form Routes"])
+
+COL = "form_routes"
+STEP_TYPES: Dict[str, str] = {
+    "manager": "Manager",
+    "director": "Store head (Director)",
+    "dept_head": "Department head",
+    "hr": "HR",
+    "person": "Named person",
+}
+
+
+class StepIn(BaseModel):
+    type: str
+    employee_id: Optional[str] = None
+    label: Optional[str] = None
+
+
+class RouteIn(BaseModel):
+    name: str
+    description: Optional[str] = None
+    steps: List[StepIn] = []
+
+
+class FormRouteIn(BaseModel):
+    route_id: Optional[str] = None
+    steps: Optional[List[StepIn]] = None
+
+
+class RouteAction(BaseModel):
+    actor_id: str
+    action: str  # approve | return
+    comment: Optional[str] = None
+
+
+class DeptHeadIn(BaseModel):
+    department: str
+    employee_id: Optional[str] = None
+
+
+def _is_route_admin(actor: Dict[str, Any]) -> bool:
+    return actor.get("role") in ("hr", "superadmin") or str(actor.get("employee_id")) == "007"
+
+
+async def _require_route_admin(request: Request) -> Dict[str, Any]:
+    actor = current_actor(request)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in again")
+    if not _is_route_admin(actor) and not await verify_permission(actor["employee_id"], "hr_forms", "update"):
+        raise HTTPException(status_code=403, detail="Only HR, SuperAdmin or Forms Management (update) can manage routes")
+    return actor
+
+
+async def _clean_steps(steps: List[StepIn]) -> List[Dict[str, Any]]:
+    out = []
+    for s in steps:
+        if s.type not in STEP_TYPES:
+            raise HTTPException(status_code=400, detail=f"Unknown step type '{s.type}'")
+        step: Dict[str, Any] = {"type": s.type, "label": (s.label or STEP_TYPES[s.type]).strip()}
+        if s.type == "person":
+            if not s.employee_id:
+                raise HTTPException(status_code=400, detail="A named-person step needs an employee")
+            u = await db.users.find_one({"employee_id": s.employee_id}, {"_id": 0, "name": 1, "employee_id": 1})
+            if not u:
+                raise HTTPException(status_code=404, detail=f"Employee {s.employee_id} not found")
+            step["employee_id"] = s.employee_id
+            step["name"] = u.get("name") or s.employee_id
+            if not s.label:
+                step["label"] = step["name"]
+        out.append(step)
+    return out
+
+
+def route_summary(steps: List[Dict[str, Any]]) -> str:
+    return " → ".join([s["label"] for s in steps] + ["HR"]) if steps else "Direct to HR (no approval step)"
+
+
+# ───────────────────────── templates ─────────────────────────
+@router.get("/form-routes")
+async def list_routes(request: Request):
+    await require_actor_permission(request, "hr_forms", "view")
+    rows = await db[COL].find({"is_active": {"$ne": False}}, {"_id": 0}).sort("name", 1).to_list(200)
+    for r in rows:
+        r["summary"] = route_summary(r.get("steps") or [])
+    return {"routes": rows, "step_types": STEP_TYPES}
+
+
+@router.post("/form-routes")
+async def create_route(body: RouteIn, request: Request):
+    actor = await _require_route_admin(request)
+    doc = {"route_id": str(uuid.uuid4()), "name": body.name.strip(), "description": (body.description or "").strip(),
+           "steps": await _clean_steps(body.steps), "is_active": True, "created_by": actor["employee_id"],
+           "created_at": datetime.utcnow().isoformat(), "updated_at": datetime.utcnow().isoformat()}
+    if not doc["name"]:
+        raise HTTPException(status_code=400, detail="Give the route a name")
+    await db[COL].insert_one(dict(doc))
+    doc["summary"] = route_summary(doc["steps"])
+    return doc
+
+
+@router.get("/form-routes/department-heads")
+async def department_heads(request: Request):
+    await require_actor_permission(request, "hr_forms", "view")
+    rows = []
+    async for d in db.departments.find({"is_active": {"$ne": False}}, {"_id": 0, "department_id": 1, "name": 1, "head_employee_id": 1}):
+        head = await db.users.find_one({"employee_id": d.get("head_employee_id")}, {"_id": 0, "name": 1}) if d.get("head_employee_id") else None
+        rows.append({"department": d.get("name"), "department_id": d.get("department_id"), "head_employee_id": d.get("head_employee_id"), "head_name": (head or {}).get("name")})
+    return sorted(rows, key=lambda r: r["department"] or "")
+
+
+@router.put("/form-routes/department-heads")
+async def set_department_head(body: DeptHeadIn, request: Request):
+    actor = await _require_route_admin(request)
+    if body.employee_id:
+        u = await db.users.find_one({"employee_id": body.employee_id}, {"_id": 0, "name": 1})
+        if not u:
+            raise HTTPException(status_code=404, detail="Employee not found")
+    r = await db.departments.update_one({"name": body.department}, {"$set": {"head_employee_id": body.employee_id or None, "head_set_by": actor["employee_id"], "head_set_at": datetime.utcnow().isoformat()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Department not found")
+    return {"ok": True, "department": body.department, "head_employee_id": body.employee_id}
+
+
+@router.put("/form-routes/{route_id}")
+async def update_route(route_id: str, body: RouteIn, request: Request):
+    actor = await _require_route_admin(request)
+    upd = {"name": body.name.strip(), "description": (body.description or "").strip(), "steps": await _clean_steps(body.steps),
+           "updated_by": actor["employee_id"], "updated_at": datetime.utcnow().isoformat()}
+    r = await db[COL].update_one({"route_id": route_id}, {"$set": upd})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Route not found")
+    doc = await db[COL].find_one({"route_id": route_id}, {"_id": 0})
+    doc["summary"] = route_summary(doc["steps"])
+    return doc
+
+
+@router.delete("/form-routes/{route_id}")
+async def delete_route(route_id: str, request: Request):
+    actor = await _require_route_admin(request)
+    r = await db[COL].update_one({"route_id": route_id}, {"$set": {"is_active": False, "deleted_by": actor["employee_id"], "deleted_at": datetime.utcnow().isoformat()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Route not found")
+    return {"ok": True}
+
+
+# ───────────────────────── resolution ─────────────────────────
+async def resolve_step(step: Dict[str, Any], employee: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+    """Who has to act at this step for THIS employee → (ids, names). Empty = nobody found (step is skipped)."""
+    from routes.responses import _resolve_branch_director, _resolve_branch_manager
+    t = step.get("type")
+    if t == "person" and step.get("employee_id"):
+        u = await db.users.find_one({"employee_id": step["employee_id"]}, {"_id": 0, "name": 1})
+        return [step["employee_id"]], [(u or {}).get("name") or step["employee_id"]]
+    if t == "manager":
+        m = await _resolve_branch_manager(employee)
+        if m and m.get("employee_id") != employee.get("employee_id"):
+            return [m["employee_id"]], [m.get("name") or m["employee_id"]]
+        return [], []
+    if t == "director":
+        d = await _resolve_branch_director(employee)
+        if d and d.get("employee_id") != employee.get("employee_id"):
+            return [d["employee_id"]], [d.get("name") or d["employee_id"]]
+        return [], []
+    if t == "dept_head":
+        dept = await db.departments.find_one({"name": employee.get("department")}, {"_id": 0, "head_employee_id": 1})
+        hid = (dept or {}).get("head_employee_id")
+        if hid and hid != employee.get("employee_id"):
+            u = await db.users.find_one({"employee_id": hid}, {"_id": 0, "name": 1})
+            return [hid], [(u or {}).get("name") or hid]
+        return [], []
+    if t == "hr":
+        hr = await db.users.find({"role": "hr", "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1}).to_list(50)
+        return [u["employee_id"] for u in hr], [u.get("name") or u["employee_id"] for u in hr]
+    return [], []
+
+
+async def build_route(form: Dict[str, Any], employee: Dict[str, Any]) -> Dict[str, Any]:
+    rr = form.get("review_route") or {}
+    steps_out: List[Dict[str, Any]] = []
+    for s in rr.get("steps") or []:
+        ids, names = await resolve_step(s, employee)
+        steps_out.append({"type": s["type"], "label": s.get("label") or STEP_TYPES.get(s["type"], s["type"]), "reviewer_ids": ids, "reviewer_names": names,
+                          "status": "pending" if ids else "skipped", "acted_by": None, "acted_by_name": None, "acted_at": None,
+                          "comment": None if ids else "nobody holds this position for this employee"})
+    live = [i for i, s in enumerate(steps_out) if s["status"] == "pending"]
+    return {"route_id": rr.get("route_id"), "name": rr.get("name") or route_summary(rr.get("steps") or []), "steps": steps_out,
+            "current": live[0] if live else None, "final_step": live[-1] if live else None}
+
+
+def _pending_ids(route: Dict[str, Any]) -> List[str]:
+    cur = route.get("current")
+    if cur is None:
+        return []
+    return list(route["steps"][cur].get("reviewer_ids") or [])
+
+
+async def _notify_reviewers(response: Dict[str, Any], form: Dict[str, Any], step: Dict[str, Any], is_final: bool) -> None:
+    from routes.whatsapp_service import send_whatsapp_text
+    from helpers.form_whatsapp import _first_name
+    ids = step.get("reviewer_ids") or []
+    if not ids:
+        return
+    title = form.get("title") or "Assessment form"
+    who = response.get("employee_name") or response.get("employee_id")
+    what = "review and scoring" if is_final else "approval"
+    try:
+        await create_bulk_notifications(employee_ids=ids, title=f"Form awaiting your {what}", message=f"{who}'s '{title}' is waiting for your {what}.",
+                                        notification_type="form_route", reference_type="response", reference_id=response["response_id"])
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[form-route] bell failed: %s", e)
+    from helpers.email_settings import normalize_phone_intl
+    from routes.otp_auth import _choose_otp_mobile
+    async for u in db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "official_mobile": 1, "personal_mobile": 1, "mobile_number": 1, "mobile": 1, "is_test_account": 1}):
+        if u.get("is_test_account"):
+            continue
+        raw, _ch = _choose_otp_mobile(u)
+        phone = normalize_phone_intl(raw) if raw else None
+        if not phone:
+            continue
+        msg = f"Hi {_first_name(u)}. {who}'s form *{title}* is waiting for your {what} in Nishka One. Open the app → Assessments → To approve."
+        try:
+            await send_whatsapp_text(phone, msg, context={"module": "routes.form_routes", "kind": "form_route_step", "employee_id": u["employee_id"], "response_id": response["response_id"]})
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[form-route] WhatsApp to %s failed: %s", u["employee_id"], e)
+
+
+async def start_route(response: Dict[str, Any], form: Dict[str, Any], employee: Dict[str, Any]) -> Dict[str, Any]:
+    """Called on (re)submission of a response whose form has a route. Returns the fields to $set."""
+    route = await build_route(form, employee)
+    if route["current"] is None:
+        return {"route": route, "status": "approved", "pending_reviewer_ids": [], "approved_at": datetime.utcnow(), "approved_by": "route:direct"}
+    fields = {"route": route, "status": "in_route", "pending_reviewer_ids": _pending_ids(route), "returned_comment": None}
+    await _notify_reviewers({**response, **fields}, form, route["steps"][route["current"]], route["current"] == route["final_step"])
+    return fields
+
+
+async def complete_final_step(response: Dict[str, Any], reviewer_id: str) -> Dict[str, Any]:
+    """The last step's scored review arrived → close the route."""
+    route = dict(response.get("route") or {})
+    cur = route.get("current")
+    if cur is not None:
+        u = await db.users.find_one({"employee_id": reviewer_id}, {"_id": 0, "name": 1})
+        route["steps"][cur].update(status="approved", acted_by=reviewer_id, acted_by_name=(u or {}).get("name"), acted_at=datetime.utcnow().isoformat())
+    route["current"] = None
+    return {"route": route, "pending_reviewer_ids": []}
+
+
+# ───────────────────────── queue + actions ─────────────────────────
+@router.get("/responses/route-queue/{employee_id}")
+async def route_queue(employee_id: str, request: Request):
+    actor = current_actor(request)
+    if actor and str(actor.get("employee_id")) != str(employee_id) and actor.get("role") not in ("hr", "superadmin"):
+        raise HTTPException(status_code=403, detail="You can only see your own queue")
+    out = []
+    async for r in db.responses.find({"status": "in_route", "pending_reviewer_ids": employee_id}, {"_id": 0, "answers": 0}).sort("submitted_at", 1):
+        route = r.get("route") or {}
+        cur = route.get("current")
+        if cur is None:
+            continue
+        form = await db.forms.find_one({"form_id": r["form_id"]}, {"_id": 0, "form_id": 1, "title": 1, "form_type": 1})
+        emp = await db.users.find_one({"employee_id": r["employee_id"]}, {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "designation": 1})
+        done = [{"label": s["label"], "by": s.get("acted_by_name"), "at": s.get("acted_at"), "comment": s.get("comment")} for s in route["steps"][:cur] if s.get("status") == "approved"]
+        out.append({"response_id": r["response_id"], "form": form, "employee": emp or {"employee_id": r["employee_id"], "name": r.get("employee_name")},
+                    "submitted_at": str(r.get("submitted_at") or ""), "comments": r.get("comments"), "total_score": r.get("total_score"),
+                    "step": {"index": cur, "label": route["steps"][cur]["label"], "is_final": cur == route.get("final_step"), "of": len(route["steps"])},
+                    "route_name": route.get("name"), "approved_so_far": done})
+    return out
+
+
+@router.post("/responses/{response_id}/route-action")
+async def route_action(response_id: str, body: RouteAction, request: Request):
+    actor = current_actor(request)
+    if actor and str(actor.get("employee_id")) != str(body.actor_id) and actor.get("role") not in ("hr", "superadmin"):
+        raise HTTPException(status_code=403, detail="You can only act as yourself")
+    r = await db.responses.find_one({"response_id": response_id})
+    if not r or not r.get("route"):
+        raise HTTPException(status_code=404, detail="Routed response not found")
+    route = r["route"]
+    cur = route.get("current")
+    if r.get("status") != "in_route" or cur is None:
+        raise HTTPException(status_code=400, detail="This form is not waiting for approval")
+    if body.actor_id not in (route["steps"][cur].get("reviewer_ids") or []):
+        raise HTTPException(status_code=403, detail="It is not your turn on this form")
+    if body.action not in ("approve", "return"):
+        raise HTTPException(status_code=400, detail="action must be approve or return")
+    u = await db.users.find_one({"employee_id": body.actor_id}, {"_id": 0, "name": 1})
+    now = datetime.utcnow()
+    step = route["steps"][cur]
+    form = await db.forms.find_one({"form_id": r["form_id"]}, {"_id": 0}) or {}
+    if body.action == "return":
+        if not (body.comment or "").strip():
+            raise HTTPException(status_code=400, detail="Say what should be changed when returning a form")
+        step.update(status="returned", acted_by=body.actor_id, acted_by_name=(u or {}).get("name"), acted_at=now.isoformat(), comment=body.comment.strip())
+        route["current"] = None
+        await db.responses.update_one({"response_id": response_id}, {"$set": {"route": route, "status": "returned", "pending_reviewer_ids": [], "returned_comment": body.comment.strip(),
+                                                                              "returned_by": body.actor_id, "returned_at": now, "updated_at": now}})
+        try:
+            await create_bulk_notifications(employee_ids=[r["employee_id"]], title="Form returned to you",
+                                            message=f"'{form.get('title', 'Your form')}' was returned by {(u or {}).get('name') or body.actor_id}: {body.comment.strip()} — please update and resubmit.",
+                                            notification_type="form_route", reference_type="response", reference_id=response_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[form-route] return bell failed: %s", e)
+        return {"ok": True, "status": "returned"}
+    if cur == route.get("final_step"):
+        raise HTTPException(status_code=400, detail="The last step scores the form — open it as a review instead of approving")
+    step.update(status="approved", acted_by=body.actor_id, acted_by_name=(u or {}).get("name"), acted_at=now.isoformat(), comment=(body.comment or "").strip() or None)
+    nxt = next((i for i in range(cur + 1, len(route["steps"])) if route["steps"][i]["status"] == "pending"), None)
+    route["current"] = nxt
+    fields: Dict[str, Any] = {"route": route, "updated_at": now, "pending_reviewer_ids": _pending_ids(route) if nxt is not None else []}
+    if nxt is None:
+        fields.update(status="approved", approved_at=now, approved_by=body.actor_id)
+    await db.responses.update_one({"response_id": response_id}, {"$set": fields})
+    if nxt is not None:
+        await _notify_reviewers({**r, **fields}, form, route["steps"][nxt], nxt == route.get("final_step"))
+    return {"ok": True, "status": fields.get("status", "in_route"), "next_step": route["steps"][nxt]["label"] if nxt is not None else None}

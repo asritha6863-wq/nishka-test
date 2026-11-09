@@ -17,6 +17,7 @@ import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
+import { RoutePicker } from '../../components/forms/RoutePicker';
 import { Ionicons } from '@expo/vector-icons';
 
 interface CustomOption {
@@ -45,6 +46,9 @@ export default function CreateForm() {
   const router = useRouter();
   const navigation = useNavigation();
   const user = useAuthStore((state) => state.user);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
+  const [routeId, setRouteId] = useState('direct');  // pt.479 — review route; 'direct' = straight to HR
+  const canManageRoutes = ['hr', 'superadmin'].includes(user?.role || '') || user?.employee_id === '007' || hasPermission('hr_forms', 'update');
   const [loading, setLoading] = useState(false);
   const [successState, setSuccessState] = useState<SuccessState>({ show: false, message: '' });
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -244,6 +248,7 @@ export default function CreateForm() {
         quantitative_weightage: parseFloat(formData.quantitative_weightage),
         qualitative_weightage: parseFloat(formData.qualitative_weightage),
         questions: transformedQuestions,
+        route_id: routeId,
       };
 
       console.log('Creating form with payload:', JSON.stringify(payload));
@@ -358,7 +363,12 @@ export default function CreateForm() {
             </View>
           </View>
 
-          {/* Aspect Weightage */}
+          {/* pt.479 — Review route: who approves the filled form before HR sees it */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Review route</Text>
+            <Text style={[styles.label, { marginTop: 0 }]}>Where a filled form goes: straight to HR, or through a chain you have built (e.g. Manager → Store head → HR). Middle steps approve or return; the last step scores.</Text>
+            <RoutePicker value={routeId} onChange={(id) => setRouteId(id)} onManage={canManageRoutes ? () => router.push('/hr/form-routes') : undefined} />
+          </View>
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Aspect Weightage</Text>
             <Text style={[styles.label, { marginTop: 0 }]}>

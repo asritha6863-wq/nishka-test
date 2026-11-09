@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../store/authStore';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Colors } from '../../constants/Colors';
+import { RouteApprovals, QueueItem } from '../../components/forms/RouteApprovals';
 import { api } from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
 import { Chip } from '../../components/Chip';
@@ -32,7 +33,10 @@ const getStatusColor = (status: string) => {
     case 'in_progress':
       return Colors.info;
     case 'rejected':
+    case 'returned':
       return Colors.error;
+    case 'in_route':
+      return Colors.info;
     case 'draft':
       return Colors.textSecondary;
     default:
@@ -45,6 +49,10 @@ const getStatusText = (status: string) => {
   switch (status?.toLowerCase()) {
     case 'pending':
       return 'NOT FILLED';
+    case 'returned':
+      return 'RETURNED – UPDATE';
+    case 'in_route':
+      return 'UNDER REVIEW';
     case 'in_progress':
       return 'IN PROGRESS';
     case 'submitted':
@@ -75,10 +83,12 @@ export default function Assessments() {
   const [refreshing, setRefreshing] = useState(false);
   const [assignedForms, setAssignedForms] = useState<any[]>([]);
   const [pendingReviews, setPendingReviews] = useState<any[]>([]);
+  const [routeQueue, setRouteQueue] = useState<QueueItem[]>([]);  // pt.479 — forms routed to me for approval / final scoring
   const [activeTab, setActiveTab] = useState<'my' | 'review'>('my');
 
-  // Check if user can review others' assessments
-  const canReview = ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'coo', 'chairman', 'hr'].includes(user?.role || '');
+  // Check if user can review others' assessments (anyone named on a route also gets the tab)
+  const isReviewerRole = ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'coo', 'chairman', 'hr'].includes(user?.role || '');
+  const canReview = isReviewerRole || routeQueue.length > 0;
 
   const loadAssignedForms = async () => {
     if (!user) return;
@@ -94,8 +104,13 @@ export default function Assessments() {
     }
   };
 
+  const loadRouteQueue = async () => {
+    if (!user) return;
+    try { setRouteQueue((await api.get(`/responses/route-queue/${user.employee_id}`)).data || []); } catch { setRouteQueue([]); }
+  };
+
   const loadPendingReviews = async () => {
-    if (!user || !canReview) return;
+    if (!user || !isReviewerRole) return;
 
     try {
       const response = await api.get(`/responses/pending/${user.employee_id}`);
@@ -107,7 +122,7 @@ export default function Assessments() {
   };
 
   const loadData = async () => {
-    await Promise.all([loadAssignedForms(), loadPendingReviews()]);
+    await Promise.all([loadAssignedForms(), loadPendingReviews(), loadRouteQueue()]);
     setLoading(false);
     setRefreshing(false);
   };
@@ -133,7 +148,7 @@ export default function Assessments() {
   const handleOpenForm = (form: any) => {
     // If already submitted, don't allow re-submission - just show status
     const status = form.status?.toLowerCase();
-    if (status && status !== 'pending') {
+    if (status && status !== 'pending' && status !== 'returned') {  // pt.479 — a returned form is refilled
       // Already submitted - don't open fill-form
       return;
     }
@@ -237,9 +252,9 @@ export default function Assessments() {
             <Text style={[styles.tabText, activeTab === 'review' && styles.activeTabText]}>
               Pending Review
             </Text>
-            {pendingReviews.length > 0 && (
+            {(pendingReviews.length + routeQueue.length) > 0 && (
               <View style={styles.badge}>
-                <Text style={styles.badgeText}>{pendingReviews.length}</Text>
+                <Text style={styles.badgeText}>{pendingReviews.length + routeQueue.length}</Text>
               </View>
             )}
           </TouchableOpacity>
@@ -293,8 +308,11 @@ export default function Assessments() {
                     </View>
                   )}
 
+                  {form.status === 'returned' && !!form.returned_comment && (
+                    <Text style={{ fontSize: 12, color: Colors.error, marginTop: 6 }} testID={`returned-comment-${form.assignment_id}`}>Returned: {form.returned_comment}</Text>
+                  )}
                   <View style={styles.formCardFooter}>
-                    {form.status === 'pending' ? (
+                    {form.status === 'pending' || form.status === 'returned' ? (
                       <>
                         <Text style={[styles.tapToFill, { color: Colors.primary, fontWeight: 'bold' }]}>
                           Tap to fill form
@@ -348,7 +366,9 @@ export default function Assessments() {
         {/* Pending Review Tab */}
         {activeTab === 'review' && canReview && (
           <>
-            {pendingReviews.length === 0 ? (
+            <RouteApprovals items={routeQueue} actorId={user?.employee_id || ''} onChanged={loadData}
+              onReview={(it) => router.push({ pathname: '/review-form', params: { responseId: it.response_id, employeeId: it.employee?.employee_id, formId: it.form?.form_id } })} />
+            {pendingReviews.length === 0 && routeQueue.length > 0 ? null : pendingReviews.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <Ionicons name="checkmark-circle" size={24} color={Colors.textSecondary} />
                 <Text style={styles.emptyText}>No pending reviews</Text>

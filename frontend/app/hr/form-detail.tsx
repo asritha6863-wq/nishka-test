@@ -15,6 +15,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { api, formAPI } from '../../services/api';
+import { RoutePicker } from '../../components/forms/RoutePicker';
 
 interface Question {
   id: string;
@@ -34,15 +35,25 @@ interface FormData {
   questions: Question[];
   created_by: string;
   created_at: string;
+  review_route?: { name: string; summary: string; steps: any[] } | null;
 }
 
 export default function FormDetailPage() {
   const router = useRouter();
   const params = useLocalSearchParams();
   const formId = params.form_id as string;
-  const { user } = useAuthStore();
+  const { user, hasPermission } = useAuthStore();
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState<FormData | null>(null);
+  const [changingRoute, setChangingRoute] = useState(false);
+  const canReroute = ['hr', 'superadmin'].includes(user?.role || '') || user?.employee_id === '007' || hasPermission('hr_forms', 'update');
+  const applyRoute = async (routeId: string) => {
+    try {
+      const r = await api.put(`/forms/${formId}/route`, { route_id: routeId === 'direct' ? null : routeId });
+      setForm((f) => (f ? { ...f, review_route: r.data.review_route } : f));
+      setChangingRoute(false);
+    } catch (e: any) { Alert.alert('Could not change route', e?.response?.data?.detail || 'Try again'); }
+  };
 
   useEffect(() => {
     if (formId) {
@@ -158,6 +169,22 @@ export default function FormDetailPage() {
               <Ionicons name="help-circle-outline" size={16} color={Colors.textSecondary} />
               <Text style={styles.metaText}>{form.questions?.length || 0} Questions</Text>
             </View>
+          </View>
+          {/* pt.479 — review route */}
+          <View style={{ marginTop: 12, backgroundColor: '#F8FAFC', borderRadius: 10, padding: 10 }} testID="form-route-box">
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Ionicons name="git-branch-outline" size={16} color={Colors.primary} />
+              <Text style={{ fontSize: 12, fontWeight: '700', color: Colors.textSecondary, flex: 1 }}>REVIEW ROUTE</Text>
+              {canReroute && (
+                <TouchableOpacity onPress={() => setChangingRoute(!changingRoute)} testID="form-route-change">
+                  <Text style={{ color: Colors.primary, fontWeight: '700', fontSize: 12 }}>{changingRoute ? 'Cancel' : 'Change'}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+            <Text style={{ fontSize: 13, fontWeight: '600', color: Colors.textPrimary, marginTop: 4 }} testID="form-route-summary">
+              {form.review_route ? form.review_route.summary : 'Legacy: Manager → Director (role-based)'}
+            </Text>
+            {changingRoute && <RoutePicker value={form.review_route?.steps?.length ? (form.review_route as any).route_id || 'direct' : 'direct'} onChange={applyRoute} />}
           </View>
         </View>
 

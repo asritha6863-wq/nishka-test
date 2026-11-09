@@ -16,6 +16,7 @@ import { useAuthStore } from '../../store/authStore';
 import { PasswordGoLiveBanner } from '../../components/home/PasswordGoLiveBanner';
 import { PushAlertsCard } from '../../components/PushAlertsCard';
 import { AppUpdateBanner } from '../../components/home/AppUpdateBanner';
+import { FormProgressHomeCard } from '../../components/forms/FormProgressHomeCard';
 import { useNotificationStore } from '../../store/notificationStore';
 import { useTaskBadgeStore } from '../../store/taskBadgeStore';
 import { useModulesStore } from '../../store/modulesStore';
@@ -279,6 +280,7 @@ const PlatformModuleCard: React.FC<{
 export default function Home() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [hrDashboard, setHrDashboard] = useState<any>(null);
@@ -599,6 +601,7 @@ export default function Home() {
         )}
 
         {/* Quick Stats - HR/SuperAdmin only */}
+        {(['hr', 'superadmin'].includes(user?.role || '') || hasPermission('hr_forms', 'view')) && <FormProgressHomeCard />}
         {['hr', 'superadmin'].includes(user?.role || '') && hasModule('hrms') && hrDashboard && (
           <View style={styles.quickStats}>
             <TouchableOpacity style={styles.quickStatItem} onPress={() => router.push('/hr/users')} data-testid="hr-stat-employees">

@@ -49,7 +49,8 @@ async def _non_responders(form_id: str, assignment_id: str, employee_ids: List[s
     return [e for e in employee_ids if e not in done_set]
 
 
-async def whatsapp_form_assignees(form_id: str, assignment_id: str, employee_ids: List[str], kind: str = "published", *, only_pending: bool = False) -> Dict[str, Any]:
+async def whatsapp_form_assignees(form_id: str, assignment_id: str, employee_ids: List[str], kind: str = "published", *, only_pending: bool = False,
+                                  chase_managers: bool = True) -> Dict[str, Any]:
     """One WhatsApp per real, active assignee (test accounts and people without a mobile are skipped;
     one number = one message). Tally is stored on the assignment as `whatsapp_<kind>`."""
     from routes.whatsapp_service import send_whatsapp_text
@@ -96,8 +97,46 @@ async def whatsapp_form_assignees(form_id: str, assignment_id: str, employee_ids
         await db.form_assignments.update_one({"assignment_id": assignment_id}, {"$set": {f"whatsapp_{kind}": tally}})
     except Exception as e:  # noqa: BLE001
         logger.warning("[forms-wa] tally persist failed: %s", e)
+    if kind in ("nudge", "reminder") and chase_managers:
+        tally["managers"] = await chase_store_managers(form, assignment, [u for u in users if u["employee_id"] in set(ids)], kind)
     logger.info("[forms-wa] %s %s: sent=%s failed=%s suppressed=%s no_phone=%s", kind, form_id[:8], tally["sent"], tally["failed"], tally["suppressed"], len(tally["skipped_no_phone"]))
     return tally
+
+
+async def chase_store_managers(form: Dict[str, Any], assignment: Dict[str, Any], pending_users: List[Dict[str, Any]], kind: str) -> Dict[str, Any]:
+    """pt.479 — each store manager gets ONE WhatsApp with their own list of staff who have not filled the form."""
+    from routes.whatsapp_service import send_whatsapp_text
+    from routes.responses import _resolve_branch_manager
+    by_branch: Dict[str, List[Dict[str, Any]]] = {}
+    for u in pending_users:
+        if u.get("is_test") or u.get("is_test_account") or u.get("is_active") is False:
+            continue
+        by_branch.setdefault((u.get("branch_id") or u.get("branch") or "UNASSIGNED").upper(), []).append(u)
+    out: Dict[str, Any] = {"sent": 0, "failed": 0, "suppressed": 0, "no_manager": [], "branches": {}}
+    seen_phone: set = set()
+    for branch, staff in sorted(by_branch.items()):
+        mgr = await _resolve_branch_manager(staff[0])
+        mgr_doc = await db.users.find_one({"employee_id": (mgr or {}).get("employee_id")}, {"_id": 0, "password_hash": 0}) if mgr else None
+        if not mgr_doc or mgr_doc["employee_id"] in {s["employee_id"] for s in staff}:
+            out["no_manager"].append(branch)
+            continue
+        raw, _ch = _choose_otp_mobile(mgr_doc)
+        phone = normalize_phone_intl(raw) if raw else None
+        if not phone or phone in seen_phone:
+            continue
+        seen_phone.add(phone)
+        names = " · ".join(f"{_first_name(s)} {(s.get('name') or '').split()[-1].title() if len((s.get('name') or '').split()) > 1 else ''}".strip() for s in sorted(staff, key=lambda x: x.get("name") or ""))
+        due = _due(assignment)
+        text = (f"Hi {_first_name(mgr_doc)}. {len(staff)} of your {branch.title()} team have not filled *{(form.get('title') or 'the assessment form').strip()}* "
+                f"(due {due}): {names}. Please remind them today — {WHERE}")
+        try:
+            res = await send_whatsapp_text(phone, text, context={"module": "routes.forms", "kind": f"form_{kind}_manager", "employee_id": mgr_doc["employee_id"], "form_id": form.get("form_id")})
+        except Exception as e:  # noqa: BLE001
+            res = {"success": False, "error": str(e)[:200]}
+        key = "suppressed" if res.get("suppressed") else "sent" if res.get("success") else "failed"
+        out[key] += 1
+        out["branches"][branch] = {"manager": mgr_doc.get("name"), "pending": len(staff), "result": key}
+    return out
 
 
 def kick_publish_whatsapp(form_id: str, assignment_id: str, employee_ids: List[str]) -> None:

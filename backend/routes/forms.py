@@ -45,6 +45,7 @@ class FormCreate(BaseModel):
     questions: List[Question]
     quarter: Optional[str] = None  # Q1, Q2, Q3, Q4 for quarterly forms
     year: Optional[int] = None  # Year for quarterly forms
+    route_id: Optional[str] = None  # pt.479 — review route template; None/"direct" = straight to HR
 
 class Form(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -69,6 +70,7 @@ class Form(BaseModel):
     recalled_by: Optional[str] = None
     quarter: Optional[str] = None  # Q1, Q2, Q3, Q4 for quarterly forms
     year: Optional[int] = None  # Year for quarterly forms
+    review_route: Optional[Dict[str, Any]] = None  # pt.479 — {route_id, name, steps, summary}; None = legacy role chain
 
 class FormUpdate(BaseModel):
     title: Optional[str] = None
@@ -113,6 +115,8 @@ async def create_form(form_data: FormCreate, created_by: str):
     await verify_permission(created_by, "forms", "add")
     
     form_dict = form_data.dict()
+    route_id = form_dict.pop("route_id", None)
+    form_dict["review_route"] = await _route_snapshot(route_id)  # pt.479 — every new form carries its route (direct to HR by default)
     form_dict["form_id"] = str(uuid.uuid4())
     form_dict["created_by"] = created_by
     form_dict["status"] = "draft"
@@ -123,6 +127,59 @@ async def create_form(form_data: FormCreate, created_by: str):
     form_dict.pop("_id", None)
     
     form_dict.pop("_id", None); return form_dict
+
+
+async def _route_snapshot(route_id: Optional[str], steps: Optional[list] = None) -> Dict[str, Any]:
+    """pt.479 — the route a form will follow, frozen onto the form (templates may change later)."""
+    from routes.form_routes import route_summary
+    if steps is not None:
+        return {"route_id": route_id, "name": "Custom", "steps": steps, "summary": route_summary(steps), "set_at": datetime.utcnow().isoformat()}
+    if route_id and route_id != "direct":
+        tpl = await db.form_routes.find_one({"route_id": route_id, "is_active": {"$ne": False}}, {"_id": 0})
+        if not tpl:
+            raise HTTPException(status_code=404, detail="Review route not found")
+        return {"route_id": route_id, "name": tpl["name"], "steps": tpl.get("steps") or [], "summary": route_summary(tpl.get("steps") or []), "set_at": datetime.utcnow().isoformat()}
+    return {"route_id": None, "name": "Direct to HR", "steps": [], "summary": route_summary([]), "set_at": datetime.utcnow().isoformat()}
+
+
+@router.put("/forms/{form_id}/route")
+async def set_form_route(form_id: str, request: Request):
+    """pt.479 — change a form's route any time (HR / SuperAdmin / Forms Management update). New submissions follow it."""
+    from helpers.session_auth import require_actor_permission
+    from routes.form_routes import _clean_steps, StepIn
+    actor = await require_actor_permission(request, "hr_forms", "update")
+    body = await request.json()
+    steps = None
+    if body.get("steps") is not None:
+        steps = await _clean_steps([StepIn(**s) for s in body["steps"]])
+    snap = await _route_snapshot(body.get("route_id"), steps)
+    snap["set_by"] = actor["employee_id"]
+    r = await db.forms.update_one({"form_id": form_id}, {"$set": {"review_route": snap}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Form not found")
+    return {"ok": True, "review_route": snap}
+
+
+@router.get("/forms/active-progress")
+async def active_forms_progress(request: Request):
+    """pt.479 — home-screen card for HR: every published form with an open assignment → filled / total."""
+    from helpers.session_auth import require_actor_permission
+    await require_actor_permission(request, "hr_forms", "view")
+    now = datetime.utcnow()
+    out = []
+    async for a in db.form_assignments.find({"status": "active"}, {"_id": 0, "assignment_id": 1, "form_id": 1, "assigned_to": 1, "end_date": 1, "start_date": 1}).sort("created_at", -1):
+        end = a.get("end_date")
+        if isinstance(end, datetime) and end < now - timedelta(days=7):
+            continue  # closed more than a week ago — off the home screen
+        form = await db.forms.find_one({"form_id": a["form_id"], "status": "published"}, {"_id": 0, "form_id": 1, "title": 1})
+        if not form:
+            continue
+        ids = a.get("assigned_to") if isinstance(a.get("assigned_to"), list) else []
+        real = [u["employee_id"] async for u in db.users.find({"employee_id": {"$in": ids}, "is_test_account": {"$ne": True}, "is_test": {"$ne": True}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1})]
+        filled = len(set(await db.responses.distinct("employee_id", {"form_id": a["form_id"], "assignment_id": a["assignment_id"], "responder_role": "employee"})) & set(real))
+        out.append({"form_id": form["form_id"], "title": form["title"], "assignment_id": a["assignment_id"], "total": len(real), "filled": filled,
+                    "pct": round(100 * filled / len(real)) if real else 0, "end_date": end, "overdue": bool(isinstance(end, datetime) and end < now)})
+    return out
 
 @router.get("/forms", response_model=List[Form])
 async def get_forms(status: Optional[str] = None, form_type: Optional[str] = None, year: Optional[int] = None, viewer_id: Optional[str] = None):
@@ -403,8 +460,11 @@ async def get_assigned_forms(employee_id: str):
         })
         
         status = "pending"
+        returned_comment = None
         if existing_response:
             status = existing_response.get("status", "completed")
+            if status == "returned":  # pt.479 — sent back by a reviewer: the employee must update and resubmit
+                returned_comment = existing_response.get("returned_comment")
         
         assigned_forms.append({
             "form_id": form["form_id"],
@@ -417,6 +477,8 @@ async def get_assigned_forms(employee_id: str):
             "end_date": assignment.get("end_date"),
             "due_date": assignment.get("end_date"),
             "status": status,
+            "returned_comment": returned_comment,
+            "route_summary": (form.get("review_route") or {}).get("summary"),
             "response_id": str(existing_response["_id"]) if existing_response else None
         })
     

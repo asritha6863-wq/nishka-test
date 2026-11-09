@@ -100,8 +100,10 @@ async def get_my_forms(employee_id: str, role: str):
                 result.append({
                     "form": form,
                     "assignment": assignment,
-                    "has_responded": response is not None,
+                    "has_responded": response is not None and response.get("status") != "returned",  # pt.479 — returned forms are refilled
                     "response_status": response.get("status") if response else None,
+                    "returned_comment": response.get("returned_comment") if response else None,
+                    "route_summary": (form.get("review_route") or {}).get("summary"),
                     "response_id": response.get("response_id") if response else None,
                     "submitted_at": str(response.get("submitted_at")) if response and response.get("submitted_at") else None
                 })
@@ -189,6 +191,12 @@ async def create_response(response_data: dict):
         "employee_id": response_dict["employee_id"],
         "responder_role": "employee"
     })
+
+    # pt.479 — forms with a review route follow it instead of the legacy role chain
+    form_doc = await db.forms.find_one({"form_id": response_dict["form_id"]}, {"_id": 0})
+    if form_doc and form_doc.get("review_route") is not None:
+        from routes.form_routes import start_route
+        response_dict.update(await start_route(response_dict, form_doc, employee))
     
     if existing:
         # Update existing
@@ -296,7 +304,14 @@ async def submit_review(response_id: str, review_data: dict):
     
     current_reviewer_id = review_data.get("reviewer_id")
     
-    if reviewer_1 or reviewer_2 or reviewer_3:
+    if response.get("route"):
+        # pt.479 — routed form: the scored review is the LAST step → approved
+        from routes.form_routes import complete_final_step
+        if response.get("status") != "in_route" or current_reviewer_id not in (response.get("pending_reviewer_ids") or []):
+            raise HTTPException(status_code=403, detail="This form is not waiting for your review")
+        route_fields = await complete_final_step(response, current_reviewer_id)
+        next_status = "approved"
+    elif reviewer_1 or reviewer_2 or reviewer_3:
         # Custom reviewer workflow
         if current_reviewer_id == reviewer_1 and reviewer_2:
             next_status = "pending_director_review"  # Go to reviewer_2
@@ -336,6 +351,8 @@ async def submit_review(response_id: str, review_data: dict):
         "last_reviewed_at": datetime.utcnow(),
         "updated_at": datetime.utcnow()
     }
+    if response.get("route"):
+        update_data.update(route_fields)
     
     # If final approval, calculate weighted final score
     if next_status == "approved":
