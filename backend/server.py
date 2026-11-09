@@ -797,6 +797,10 @@ async def _deferred_boot():
             from routes.unassigned_director_reminder import start_unassigned_director_reminder_scheduler
             start_unassigned_director_reminder_scheduler()
 
+            # pt.477 — assessment-form WhatsApp reminder the day before the deadline (10:00 UAE)
+            from helpers.form_whatsapp import start_form_reminder_scheduler
+            start_form_reminder_scheduler()
+
             # v213.77 — Start Morning Spotlight Brief scheduler. Reads its
             # configuration (enabled, fire-time UAE, recipients) from the
             # centralized email_settings store so SuperAdmin can change the

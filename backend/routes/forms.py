@@ -486,8 +486,25 @@ async def publish_form(form_id: str, assignment_data: FormAssignmentCreate, assi
         reference_type="form",
         reference_id=form_id
     )
+    # pt.477 — and a WhatsApp telling each person where the form is (background; test accounts skipped)
+    from helpers.form_whatsapp import kick_publish_whatsapp
+    kick_publish_whatsapp(form_id, assignment_dict["assignment_id"], employee_ids)
     
     return FormAssignment(**assignment_dict)
+
+
+@router.post("/forms/{form_id}/whatsapp-nudge")
+async def whatsapp_nudge(form_id: str, request: Request, only_pending: bool = True):
+    """pt.477 — HR re-sends the 'your form is waiting' WhatsApp to the assignees (default: only those who have not filled it)."""
+    from helpers.session_auth import require_actor_permission
+    from helpers.form_whatsapp import whatsapp_form_assignees
+    await require_actor_permission(request, "hr_forms", "update")
+    assignment = await db.form_assignments.find_one({"form_id": form_id, "status": "active"}, {"_id": 0}, sort=[("created_at", -1)])
+    if not assignment:
+        raise HTTPException(status_code=404, detail="No active assignment for this form")
+    ids = assignment.get("assigned_to") if isinstance(assignment.get("assigned_to"), list) else []
+    tally = await whatsapp_form_assignees(form_id, assignment["assignment_id"], ids, "nudge", only_pending=only_pending)
+    return {"ok": True, **tally}
 
 @router.get("/forms/{form_id}/assignments")
 async def get_form_assignments(form_id: str):
