@@ -1528,7 +1528,7 @@ export default function StockTurnPage() {
                 {(data as any).zero_weight_uploads.reduce((n: number, z: any) => n + z.count, 0)} daily stock file{(data as any).zero_weight_uploads.reduce((n: number, z: any) => n + z.count, 0) === 1 ? '' : 's'} in this range saved with 0 weight / 0 pcs
               </Text>
               <Text style={styles.zeroWtTxt}>
-                The POS export changed its weight / pieces / carat column names from 12 Oct 2026, so these days hold only values — Avg Stock and Closing Stock read 0 for them. Re-upload those files: the uploader now reads the new columns (and refuses a file it cannot read).
+                The POS export changed its weight / pieces / carat column names from 12 Oct 2026, so these days hold only values — Avg Stock and Closing Stock read 0 for them. Re-upload those files: the uploader now reads the common column-name variants and, if it still cannot read weights, refuses the file and tells you which columns it found.
               </Text>
               <Text style={styles.zeroWtList} numberOfLines={zeroWtOpen ? undefined : 2}>
                 {(data as any).zero_weight_uploads.map((z: any) => `${z.branch} · ${z.category}: ${z.dates.length > 3 ? `${isoToDisplayDate(z.dates[0])} → ${isoToDisplayDate(z.dates[z.dates.length - 1])} (${z.count})` : z.dates.map(isoToDisplayDate).join(', ')}`).join('\n')}
