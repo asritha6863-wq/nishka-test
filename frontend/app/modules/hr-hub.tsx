@@ -17,6 +17,7 @@ import Colors from '../../constants/Colors';
 import { ROLE_FILTERS, formatRole } from '../../constants/roles';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
+import { FormProgressSheet } from '../../components/forms/FormProgressSheet';
 
 // Sub-tabs for HR Hub - Role-based access + RBAC permission checks
 // Each tab can optionally specify a `perm: [module, action]` for RBAC gating
@@ -669,6 +670,7 @@ const FormsContent: React.FC<{ router: any }> = ({ router }) => {
   const { hasPermission } = useAuthStore();
   const [forms, setForms] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [progressFor, setProgressFor] = useState<string | null>(null);
 
   useEffect(() => {
     loadForms();
@@ -847,17 +849,27 @@ const FormsContent: React.FC<{ router: any }> = ({ router }) => {
             </View>
             <View style={styles.listCardContent}>
               <Text style={styles.listCardTitle}>{form.title}</Text>
-              <Text style={styles.listCardSubtitle}>{form.description}</Text>
+              <Text style={styles.listCardSubtitle} numberOfLines={2}>{form.description}</Text>
             </View>
-            <TouchableOpacity 
-              style={{ backgroundColor: '#3B82F6', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}
-              onPress={(e) => { e.stopPropagation(); router.push(`/hr/form-responses?form_id=${form.form_id}`); }}
-            >
-              <Text style={{ color: '#fff', fontSize: 11, fontWeight: '600' }}>Responses</Text>
-            </TouchableOpacity>
+            <View style={{ gap: 6 }}>
+              <TouchableOpacity
+                style={{ backgroundColor: '#10B981', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}
+                onPress={(e) => { e.stopPropagation(); setProgressFor(form.form_id); }}
+                testID={`hr-form-progress-${form.form_id}`}
+              >
+                <Text style={{ color: '#fff', fontSize: 11, fontWeight: '600' }}>Progress</Text>
+              </TouchableOpacity>
+              <TouchableOpacity 
+                style={{ backgroundColor: '#3B82F6', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}
+                onPress={(e) => { e.stopPropagation(); router.push(`/hr/form-responses?form_id=${form.form_id}`); }}
+              >
+                <Text style={{ color: '#fff', fontSize: 11, fontWeight: '600' }}>Responses</Text>
+              </TouchableOpacity>
+            </View>
           </TouchableOpacity>
         ))
       )}
+      <FormProgressSheet formId={progressFor} canNudge={hasPermission('hr_forms', 'update')} onClose={() => setProgressFor(null)} />
       
       <View style={{ height: 40 }} />
     </ScrollView>

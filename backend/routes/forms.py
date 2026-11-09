@@ -506,6 +506,43 @@ async def whatsapp_nudge(form_id: str, request: Request, only_pending: bool = Tr
     tally = await whatsapp_form_assignees(form_id, assignment["assignment_id"], ids, "nudge", only_pending=only_pending)
     return {"ok": True, **tally}
 
+
+@router.get("/forms/{form_id}/progress")
+async def form_progress(form_id: str, request: Request):
+    """pt.478 — fill progress board: per store how many assignees have submitted, who is still pending."""
+    from helpers.session_auth import require_actor_permission
+    await require_actor_permission(request, "hr_forms", "view")
+    form = await db.forms.find_one({"form_id": form_id}, {"_id": 0, "form_id": 1, "title": 1, "status": 1})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    assignment = await db.form_assignments.find_one({"form_id": form_id, "status": "active"}, {"_id": 0}, sort=[("created_at", -1)])
+    if not assignment:
+        return {"form": form, "assignment": None, "total": 0, "filled": 0, "pending": 0, "by_branch": []}
+    ids = assignment.get("assigned_to") if isinstance(assignment.get("assigned_to"), list) else []
+    users = await db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "branch": 1, "is_test": 1, "is_test_account": 1, "is_active": 1}).to_list(5000)
+    users = [u for u in users if not (u.get("is_test") or u.get("is_test_account")) and u.get("is_active") is not False]
+    done = set(await db.responses.distinct("employee_id", {"form_id": form_id, "assignment_id": assignment["assignment_id"], "responder_role": "employee"}))
+    by: Dict[str, Dict[str, Any]] = {}
+    for u in users:
+        b = (u.get("branch_id") or u.get("branch") or "UNASSIGNED").upper()
+        row = by.setdefault(b, {"branch": b, "total": 0, "filled": 0, "pending": []})
+        row["total"] += 1
+        if u["employee_id"] in done:
+            row["filled"] += 1
+        else:
+            row["pending"].append({"employee_id": u["employee_id"], "name": u.get("name") or u["employee_id"]})
+    rows = sorted(by.values(), key=lambda r: (-(r["total"] - r["filled"]), r["branch"]))
+    for r in rows:
+        r["pending"].sort(key=lambda p: p["name"])
+        r["pct"] = round(100 * r["filled"] / r["total"]) if r["total"] else 0
+    total = len(users)
+    filled = sum(r["filled"] for r in rows)
+    end = assignment.get("end_date")
+    return {"form": form, "assignment": {"assignment_id": assignment["assignment_id"], "start_date": assignment.get("start_date"), "end_date": end},
+            "total": total, "filled": filled, "pending": total - filled, "pct": round(100 * filled / total) if total else 0,
+            "by_branch": rows, "whatsapp_published": assignment.get("whatsapp_published"), "whatsapp_nudge": assignment.get("whatsapp_nudge"),
+            "whatsapp_reminder": assignment.get("whatsapp_reminder"), "as_of": datetime.utcnow().isoformat()}
+
 @router.get("/forms/{form_id}/assignments")
 async def get_form_assignments(form_id: str):
     assignments = await db.form_assignments.find({"form_id": form_id}).to_list(1000)

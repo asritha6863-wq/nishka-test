@@ -68,7 +68,7 @@ async def whatsapp_form_assignees(form_id: str, assignment_id: str, employee_ids
     users = await db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "password_hash": 0}).to_list(2000)
     seen: set = set()
     for u in users:
-        if u.get("is_test") or u.get("is_active") is False:
+        if u.get("is_test") or u.get("is_test_account") or u.get("is_active") is False:
             tally["skipped_test"] += 1
             continue
         raw, _ch = _choose_otp_mobile(u)
