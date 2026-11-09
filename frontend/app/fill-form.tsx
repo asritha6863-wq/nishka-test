@@ -123,10 +123,15 @@ export default function FillForm() {
       });
       setAnswers(initialAnswers);
 
-      // Load next approver
+      // Load next approver (pt.479 — routed forms name step 1's approver instead of the role chain)
       try {
-        const approverRes = await api.get(`/next-approver/${user?.employee_id}`);
-        setNextApprover(approverRes.data);
+        const routed = await api.get(`/forms/${formId}/next-approver/${user?.employee_id}`);
+        if (routed.data?.routed) {
+          setNextApprover({ name: routed.data.name, role: routed.data.role });
+        } else {
+          const approverRes = await api.get(`/next-approver/${user?.employee_id}`);
+          setNextApprover(approverRes.data);
+        }
       } catch (e) {}
 
     } catch (error: any) {

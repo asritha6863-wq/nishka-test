@@ -24,7 +24,11 @@ const confirmAsync = (title: string, msg: string) => new Promise<boolean>((res) 
   Alert.alert(title, msg, [{ text: 'Cancel', style: 'cancel', onPress: () => res(false) }, { text: 'OK', onPress: () => res(true) }]);
 });
 
-export const summarize = (steps: RouteStep[]) => (steps.length ? [...steps.map((s) => s.label || s.name || STEP_META[s.type]?.label || s.type), 'HR'].join(' → ') : 'Direct to HR (no approval step)');
+export const summarize = (steps: RouteStep[]) => {
+  if (!steps.length) return 'Direct to HR (no approval step)';
+  const labels = steps.map((s) => s.label || s.name || STEP_META[s.type]?.label || s.type);
+  return (steps[steps.length - 1].type === 'hr' ? labels : [...labels, 'HR']).join(' → ');
+};
 
 const PersonPicker: React.FC<{ people: Person[]; onPick: (p: Person) => void; onClose: () => void }> = ({ people, onPick, onClose }) => {
   const [q, setQ] = useState('');
@@ -135,12 +139,13 @@ export default function FormRoutes() {
   };
   useEffect(() => { load(); }, []);
 
+  const fail = (e: any) => { const m = e?.response?.data?.detail || e?.message || 'Something went wrong'; Platform.OS === 'web' ? window.alert(m) : Alert.alert('Could not save', String(m)); };
   const remove = async (r: RouteTpl) => {
     if (!(await confirmAsync('Delete route', `Remove "${r.name}"? Forms already using it keep their copy.`))) return;
-    await api.delete(`/form-routes/${r.route_id}`); load();
+    try { await api.delete(`/form-routes/${r.route_id}`); load(); } catch (e) { fail(e); }
   };
   const setHead = async (department: string, employee_id: string | null) => {
-    await api.put('/form-routes/department-heads', { department, employee_id }); setHeadFor(null); load();
+    try { await api.put('/form-routes/department-heads', { department, employee_id }); setHeadFor(null); load(); } catch (e) { fail(e); }
   };
 
   return (

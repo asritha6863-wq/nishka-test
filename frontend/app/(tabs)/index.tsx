@@ -17,6 +17,7 @@ import { PasswordGoLiveBanner } from '../../components/home/PasswordGoLiveBanner
 import { PushAlertsCard } from '../../components/PushAlertsCard';
 import { AppUpdateBanner } from '../../components/home/AppUpdateBanner';
 import { FormProgressHomeCard } from '../../components/forms/FormProgressHomeCard';
+import { RouteQueueHomeCard } from '../../components/forms/RouteQueueHomeCard';
 import { useNotificationStore } from '../../store/notificationStore';
 import { useTaskBadgeStore } from '../../store/taskBadgeStore';
 import { useModulesStore } from '../../store/modulesStore';
@@ -601,6 +602,7 @@ export default function Home() {
         )}
 
         {/* Quick Stats - HR/SuperAdmin only */}
+        <RouteQueueHomeCard employeeId={user?.employee_id} />
         {(['hr', 'superadmin'].includes(user?.role || '') || hasPermission('hr_forms', 'view')) && <FormProgressHomeCard />}
         {['hr', 'superadmin'].includes(user?.role || '') && hasModule('hrms') && hrDashboard && (
           <View style={styles.quickStats}>

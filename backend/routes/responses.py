@@ -196,10 +196,14 @@ async def create_response(response_data: dict):
     form_doc = await db.forms.find_one({"form_id": response_dict["form_id"]}, {"_id": 0})
     if form_doc and form_doc.get("review_route") is not None:
         from routes.form_routes import start_route
+        if existing and existing.get("response_id"):
+            response_dict["response_id"] = existing["response_id"]
         response_dict.update(await start_route(response_dict, form_doc, employee))
     
     if existing:
-        # Update existing
+        # Update existing — keep the same response_id (returned forms are re-filled in place)
+        response_dict["response_id"] = existing.get("response_id") or response_dict["response_id"]
+        response_dict["created_at"] = existing.get("created_at") or response_dict["created_at"]
         await db.responses.update_one(
             {"_id": existing["_id"]},
             {"$set": response_dict}

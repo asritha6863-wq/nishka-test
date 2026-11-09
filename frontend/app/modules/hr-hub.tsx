@@ -18,6 +18,7 @@ import { ROLE_FILTERS, formatRole } from '../../constants/roles';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import { FormProgressSheet } from '../../components/forms/FormProgressSheet';
+import { RouteApprovals } from '../../components/forms/RouteApprovals';
 
 // Sub-tabs for HR Hub - Role-based access + RBAC permission checks
 // Each tab can optionally specify a `perm: [module, action]` for RBAC gating
@@ -1208,8 +1209,14 @@ const MyFormsContent: React.FC<{ router: any; userId?: string; userRole?: string
 // ==================== Team Reviews Content (for managers/directors to review their team's submissions) ====================
 const TeamReviewsContent: React.FC<{ router: any; userId?: string; userRole?: string }> = ({ router, userId, userRole }) => {
   const [pendingReviews, setPendingReviews] = useState<any[]>([]);
+  const [routeQueue, setRouteQueue] = useState<any[]>([]);  // pt.479 — routed forms waiting on me
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const loadRouteQueue = async () => {
+    if (!userId) return;
+    try { const r = await api.get(`/responses/route-queue/${userId}`); setRouteQueue(r.data || []); } catch { setRouteQueue([]); }
+  };
 
   useEffect(() => {
     const loadPendingReviews = async () => {
@@ -1226,6 +1233,7 @@ const TeamReviewsContent: React.FC<{ router: any; userId?: string; userRole?: st
         const response = await api.get(`/responses/pending/${userId}`);
         console.log(`[TeamReviews] API returned ${response.data?.length || 0} pending reviews`);
         setPendingReviews(response.data || []);
+        await loadRouteQueue();
       } catch (err: any) {
         console.error('[TeamReviews] Error loading pending reviews:', err);
         setError(err.message || 'Failed to load pending reviews');
@@ -1261,10 +1269,13 @@ const TeamReviewsContent: React.FC<{ router: any; userId?: string; userRole?: st
       {/* Summary Cards */}
       <View style={styles.summaryCards}>
         <View style={[styles.summaryCard, { backgroundColor: '#FEF3C7' }]}>
-          <Text style={[styles.summaryValue, { color: '#F59E0B' }]}>{pendingReviews.length}</Text>
+          <Text style={[styles.summaryValue, { color: '#F59E0B' }]}>{pendingReviews.length + routeQueue.length}</Text>
           <Text style={styles.summaryLabel}>Pending Reviews</Text>
         </View>
       </View>
+
+      <RouteApprovals items={routeQueue} actorId={userId || ''} onChanged={loadRouteQueue}
+        onReview={(it) => router.push({ pathname: '/review-form', params: { responseId: it.response_id, formId: it.form?.form_id } })} />
 
       {/* Pending Reviews List */}
       {pendingReviews.length > 0 ? (

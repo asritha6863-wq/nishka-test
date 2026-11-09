@@ -100,7 +100,10 @@ async def _clean_steps(steps: List[StepIn]) -> List[Dict[str, Any]]:
 
 
 def route_summary(steps: List[Dict[str, Any]]) -> str:
-    return " → ".join([s["label"] for s in steps] + ["HR"]) if steps else "Direct to HR (no approval step)"
+    if not steps:
+        return "Direct to HR (no approval step)"
+    labels = [s["label"] for s in steps]
+    return " → ".join(labels if steps[-1].get("type") == "hr" else labels + ["HR"])
 
 
 # ───────────────────────── templates ─────────────────────────
@@ -274,6 +277,24 @@ async def complete_final_step(response: Dict[str, Any], reviewer_id: str) -> Dic
 
 
 # ───────────────────────── queue + actions ─────────────────────────
+@router.get("/forms/{form_id}/next-approver/{employee_id}")
+async def form_next_approver(form_id: str, employee_id: str, request: Request):
+    """Who step 1 resolves to for this employee (shown on the fill screen). routed=False → legacy role chain applies."""
+    actor = current_actor(request)
+    if actor and str(actor.get("employee_id")) != str(employee_id) and actor.get("role") not in ("hr", "superadmin"):
+        raise HTTPException(status_code=403, detail="Not your form")
+    form = await db.forms.find_one({"form_id": form_id}, {"_id": 0, "review_route": 1})
+    if not form or form.get("review_route") is None:
+        return {"routed": False}
+    steps = form["review_route"].get("steps") or []
+    employee = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "password": 0})
+    for step in steps:
+        ids, names = await resolve_step(step, employee or {})
+        if ids:
+            return {"routed": True, "name": ", ".join(names), "role": step["label"], "summary": form["review_route"].get("summary")}
+    return {"routed": True, "name": "HR", "role": "Direct to HR", "summary": form["review_route"].get("summary")}
+
+
 @router.get("/responses/route-queue/{employee_id}")
 async def route_queue(employee_id: str, request: Request):
     actor = current_actor(request)

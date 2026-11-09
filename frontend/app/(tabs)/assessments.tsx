@@ -89,6 +89,7 @@ export default function Assessments() {
   // Check if user can review others' assessments (anyone named on a route also gets the tab)
   const isReviewerRole = ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'coo', 'chairman', 'hr'].includes(user?.role || '');
   const canReview = isReviewerRole || routeQueue.length > 0;
+  useEffect(() => { if (!canReview && activeTab === 'review') setActiveTab('my'); }, [canReview, activeTab]);  // pt.479 — never strand on an empty tab
 
   const loadAssignedForms = async () => {
     if (!user) return;
