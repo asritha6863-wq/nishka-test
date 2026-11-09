@@ -16,6 +16,7 @@ import { formAPI, api, authedUrl } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
+import { RecallFormSheet } from '../../components/forms/RecallFormSheet';
 import { Ionicons } from '@expo/vector-icons';
 
 export default function FormsList() {
@@ -72,6 +73,16 @@ export default function FormsList() {
   const showMessage = (type: 'success' | 'error', text: string) => {
     setMessage({ type, text });
     setTimeout(() => setMessage(null), 4000);
+  };
+
+  // pt.482 — recall (HR / SuperAdmin / COO / Chairman / 007)
+  const [recallFor, setRecallFor] = useState<any>(null);
+  const canRecall = ['hr', 'superadmin', 'coo', 'chairman'].includes(user?.role || '') || user?.employee_id === '007';
+  const onRecalled = (res: any) => {
+    setRecallFor(null);
+    const n = res?.notify || {};
+    showMessage('success', `${res?.message || 'Form recalled'} · telling ${n.not_filled || 0} not filled, ${n.submitted || 0} submitted, ${n.approvers || 0} approvers`);
+    loadForms();
   };
 
   const getStatusColor = (status: string) => {
@@ -247,10 +258,14 @@ export default function FormsList() {
                 )}
 
                 {/* Show recall reason if recalled */}
-                {form.status === 'recalled' && form.recall_reason && (
-                  <View style={styles.recallBox}>
+                {form.status === 'recalled' && (
+                  <View style={styles.recallBox} testID={`recall-box-${form.form_id}`}>
                     <Ionicons name="warning-outline" size={16} color={Colors.textPrimary} />
-                    <Text style={styles.recallText}>Recalled: {form.recall_reason}</Text>
+                    <Text style={styles.recallText}>
+                      Recalled{form.recalled_by_name ? ` by ${form.recalled_by_name}` : ''}
+                      {form.recall_mode === 'keep' ? ` · ${form.recall_counts?.submitted ?? ''} submissions kept — wording-only edits` : form.recall_mode === 'reopen' ? ` · ${form.recall_counts?.reopened ?? ''} submissions reopened for re-editing` : form.recall_mode === 'reset' ? ' · started fresh (submissions deleted)' : ''}
+                      {form.recall_reason ? ` — ${form.recall_reason}` : ''}
+                    </Text>
                   </View>
                 )}
 
@@ -408,6 +423,17 @@ export default function FormsList() {
                       <Ionicons name="checkmark-circle" size={16} color={Colors.success} />
                       <Text style={styles.publishedText}>Published</Text>
                     </View>
+                    {canRecall && (
+                      <TouchableOpacity
+                        style={[styles.actionButton, { backgroundColor: '#7C3AED' }]}
+                        onPress={() => setRecallFor(form)}
+                        data-testid={`recall-btn-${form.form_id}`}
+                        testID={`recall-btn-${form.form_id}`}
+                      >
+                        <Ionicons name="arrow-undo-outline" size={16} color={Colors.white} />
+                        <Text style={styles.actionButtonText}>Recall</Text>
+                      </TouchableOpacity>
+                    )}
                     <TouchableOpacity
                       style={[styles.actionButton, styles.downloadButton]}
                       onPress={() => handleDownload(form)}
@@ -443,6 +469,7 @@ export default function FormsList() {
       >
         <Ionicons name="add" size={24} color={Colors.white} />
       </TouchableOpacity>
+      {recallFor && <RecallFormSheet form={recallFor} actorId={user?.employee_id || ''} onClose={() => setRecallFor(null)} onDone={onRecalled} />}
     </SafeAreaView>
   );
 }

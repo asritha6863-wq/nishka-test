@@ -41,6 +41,7 @@ export default function PublishForm() {
   const [loading, setLoading] = useState(true);
   const [publishing, setPublishing] = useState(false);
   const [form, setForm] = useState<any>(null);
+  const [prevAssignment, setPrevAssignment] = useState<any>(null);   // pt.482
   const [employees, setEmployees] = useState<any[]>([]);
   const [selectedEmployees, setSelectedEmployees] = useState<string[]>([]);
   const [selectAll, setSelectAll] = useState(false);
@@ -86,6 +87,14 @@ export default function PublishForm() {
     try {
       const formRes = await formAPI.getForm(form_id as string);
       setForm(formRes.data);
+      // pt.482 — after a keep / reopen recall the earlier assignment (with answers) is reused on republish
+      if (['keep', 'reopen'].includes(formRes.data?.recall_mode) && Number(formRes.data?.total_submissions || 0) > 0) {
+        try {
+          const a = await formAPI.getAssignments(form_id as string);
+          const active = (a.data || []).filter((x: any) => x.status === 'active').sort((x: any, y: any) => String(y.created_at).localeCompare(String(x.created_at)))[0];
+          if (active && Array.isArray(active.assigned_to) && active.assigned_to.length) setPrevAssignment(active);
+        } catch (_) {}
+      }
 
       const employeesRes = await userAPI.getAllUsers();
       setEmployees(employeesRes.data);
@@ -224,8 +233,9 @@ export default function PublishForm() {
     }
   };
 
-  const performPublish = async () => {
+  const performPublish = async (idsOverride?: string[]) => {
     setPublishing(true);
+    const ids = idsOverride || selectedEmployees;
     try {
       const startDateISO = new Date(startDate).toISOString();
       const endDateISO = new Date(endDate).toISOString();
@@ -234,8 +244,8 @@ export default function PublishForm() {
         form_id as string,
         {
           form_id: form_id as string,
-          assigned_to: selectedEmployees,
-          target_departments: [filterDepartment],
+          assigned_to: ids,
+          target_departments: idsOverride ? (prevAssignment?.target_departments || []) : [filterDepartment],
           target_roles: selectedRoles.length > 0 ? selectedRoles : undefined,
           target_branches: selectedBranches.length > 0 ? selectedBranches : undefined,
           start_date: startDateISO,
@@ -244,7 +254,7 @@ export default function PublishForm() {
         user?.employee_id || ''
       );
 
-      showAlert('Success', `Form published to ${selectedEmployees.length} user(s)!`, () =>
+      showAlert('Success', idsOverride ? `Form republished to the same ${ids.length} people.` : `Form published to ${ids.length} user(s)!`, () =>
         router.replace('/hr/forms')
       );
     } catch (error: any) {
@@ -324,6 +334,32 @@ export default function PublishForm() {
       </View>
 
       <ScrollView style={styles.scrollView}>
+        {/* pt.482 — one-tap republish to the same people after a keep / reopen recall */}
+        {prevAssignment && (
+          <View style={[styles.section, { paddingBottom: 0 }]}>
+            <View style={[styles.formCard, { borderColor: '#7C3AED', borderWidth: 1.5, backgroundColor: '#F5F3FF' }]} testID="republish-card">
+              <Text style={[styles.formTitle, { color: '#5B21B6' }]}>Republish to the same {prevAssignment.assigned_to.length} people</Text>
+              <Text style={{ fontSize: 13, color: '#4C1D95', marginTop: 4, lineHeight: 18 }}>
+                {form?.recall_mode === 'reopen'
+                  ? `All ${prevAssignment.assigned_to.length} will be asked to review, update and resubmit — their earlier answers are kept and reopened.`
+                  : `${form?.kept_submissions || 0} already submitted and keep their answers (not asked again); only the ${Math.max(prevAssignment.assigned_to.length - (form?.kept_submissions || 0), 0)} who have not filled it get a WhatsApp + notice.`}
+                {' '}Uses the dates below — pick a new deadline first if needed.
+              </Text>
+              <TouchableOpacity
+                style={{ marginTop: 12, backgroundColor: '#7C3AED', borderRadius: 10, paddingVertical: 12, alignItems: 'center' }}
+                disabled={publishing}
+                onPress={() => {
+                  if (!startDate || !endDate || new Date(endDate) <= new Date(startDate)) { showAlert('Error', 'Pick a valid start and end date below first'); return; }
+                  performPublish(prevAssignment.assigned_to.map(String));
+                }}
+                testID="republish-same-btn"
+              >
+                {publishing ? <ActivityIndicator color="#fff" /> : <Text style={{ color: '#fff', fontWeight: '700', fontSize: 15 }}>Republish to same {prevAssignment.assigned_to.length}</Text>}
+              </TouchableOpacity>
+              <Text style={{ fontSize: 12, color: '#6D28D9', marginTop: 8 }}>Or pick people below to add more.</Text>
+            </View>
+          </View>
+        )}
         {/* Form Info */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Form Details</Text>

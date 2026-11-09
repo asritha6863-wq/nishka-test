@@ -52,6 +52,7 @@ export default function EditForm() {
   const [saving, setSaving] = useState(false);
   const [successState, setSuccessState] = useState<SuccessState>({ show: false, message: '' });
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [kept, setKept] = useState(0);   // pt.482 — answers kept → wording-only edits
   
   const [formData, setFormData] = useState({
     title: '',
@@ -86,6 +87,7 @@ export default function EditForm() {
         });
         
         setOriginalFormStatus(form.status);
+        setKept(['published', 'recalled'].includes(form.status) ? Number(form.kept_submissions || 0) : 0);   // pt.482
         
         // Transform questions for editing
         const transformedQuestions: Question[] = (form.questions || []).map((q: any) => {
@@ -366,6 +368,14 @@ export default function EditForm() {
           <TouchableOpacity onPress={() => setErrorMessage(null)}>
             <Ionicons name="close" size={18} color={Colors.error} />
           </TouchableOpacity>
+        </View>
+      )}
+      {kept > 0 && (
+        <View style={[styles.errorBanner, { backgroundColor: '#FFFBEB' }]} testID="edit-form-kept-banner">
+          <Ionicons name="lock-closed-outline" size={20} color="#B45309" />
+          <Text style={[styles.errorText, { color: '#92400E' }]}>
+            {kept} submission{kept === 1 ? '' : 's'} kept — you can change wording, instructions and order only. Question types, marks, options and the number of questions are locked. Recall with “Start fresh” to restructure.
+          </Text>
         </View>
       )}
 

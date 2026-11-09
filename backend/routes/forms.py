@@ -71,6 +71,14 @@ class Form(BaseModel):
     quarter: Optional[str] = None  # Q1, Q2, Q3, Q4 for quarterly forms
     year: Optional[int] = None  # Year for quarterly forms
     review_route: Optional[Dict[str, Any]] = None  # pt.479 — {route_id, name, steps, summary}; None = legacy role chain
+    # pt.482 — recall
+    recalled_by_name: Optional[str] = None
+    recall_reason: Optional[str] = None
+    recall_mode: Optional[str] = None   # keep | reopen | reset
+    recall_counts: Optional[Dict[str, Any]] = None
+    republished_at: Optional[datetime] = None
+    kept_submissions: Optional[int] = None
+    total_submissions: Optional[int] = None
 
 class FormUpdate(BaseModel):
     title: Optional[str] = None
@@ -291,6 +299,9 @@ async def get_form(form_id: str):
     
     form["id"] = str(form["_id"])
     form.pop("_id")
+    # pt.482 — recall context for the editor / publish screens
+    form["kept_submissions"] = await db.responses.count_documents({"form_id": form_id, "status": {"$ne": "returned"}})
+    form["total_submissions"] = await db.responses.count_documents({"form_id": form_id})
     form.pop("_id", None); return form
 
 @router.put("/forms/{form_id}")
@@ -304,14 +315,12 @@ async def update_form(form_id: str, update_data: FormUpdate, updated_by: Optiona
     if not existing_form:
         raise HTTPException(status_code=404, detail="Form not found")
     
-    # Block editing of published forms that have responses
-    if existing_form.get("status") == "published":
-        response_count = await db.responses.count_documents({"form_id": form_id})
-        if response_count > 0:
-            raise HTTPException(
-                status_code=400, 
-                detail=f"Cannot edit published form with {response_count} response(s). This would corrupt existing data."
-            )
+    # pt.482 — with answers kept (published, or recalled in 'keep' mode) only the wording may change
+    if existing_form.get("status") in ("published", "recalled"):
+        from routes.form_recall import ensure_wording_only, kept_submissions
+        kept = await kept_submissions(form_id)
+        if kept > 0 and update_data.questions is not None:
+            ensure_wording_only(existing_form.get("questions") or [], [q.dict() for q in update_data.questions], kept)
     
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
     
@@ -464,6 +473,8 @@ async def get_assigned_forms(employee_id: str):
         form = await db.forms.find_one({"form_id": assignment["form_id"]})
         if not form:
             continue
+        if form.get("status") != "published":   # pt.482 — recalled / archived forms are paused for staff
+            continue
         
         # Check if user has already submitted a response
         existing_response = await db.responses.find_one({
@@ -532,6 +543,33 @@ async def publish_form(form_id: str, assignment_data: FormAssignmentCreate, assi
         employee_ids = [u["employee_id"] for u in users]
     else:
         employee_ids = assignment_data.assigned_to if isinstance(assignment_data.assigned_to, list) else [assignment_data.assigned_to]
+    
+    # pt.482 — republish after a 'keep' / 'reopen' recall: the earlier assignment (with its answers) is reused, not duplicated
+    prev = await db.form_assignments.find_one({"form_id": form_id, "status": "active"}, {"_id": 0}, sort=[("created_at", -1)])
+    prev_has_answers = bool(prev) and await db.responses.count_documents({"form_id": form_id, "assignment_id": prev["assignment_id"]}) > 0
+    if prev_has_answers:
+        merged_ids = list(dict.fromkeys([str(i) for i in (prev.get("assigned_to") if isinstance(prev.get("assigned_to"), list) else [])] + [str(i) for i in employee_ids]))
+        await db.form_assignments.update_one({"assignment_id": prev["assignment_id"]}, {"$set": {
+            "assigned_to": merged_ids, "target_departments": assignment_data.target_departments or prev.get("target_departments") or [],
+            "target_roles": assignment_data.target_roles or prev.get("target_roles") or [], "target_branches": assignment_data.target_branches or prev.get("target_branches") or [],
+            "start_date": assignment_data.start_date, "end_date": assignment_data.end_date, "republished_at": datetime.utcnow(), "republished_by": assigned_by}})
+        assignment_dict = {**prev, "assigned_to": merged_ids, "start_date": assignment_data.start_date, "end_date": assignment_data.end_date}
+        # keep-mode: those whose answers stand are not asked again; reopen-mode: everyone (their forms are 'returned')
+        done = set(await db.responses.distinct("employee_id", {"form_id": form_id, "assignment_id": prev["assignment_id"], "status": {"$ne": "returned"}}))
+        notify_ids = [i for i in merged_ids if i not in done]
+        mode = form.get("recall_mode")
+        form_title = form.get("title", "Assessment Form")
+        await create_bulk_notifications(
+            employee_ids=notify_ids,
+            title="Assessment republished",
+            message=(f"'{form_title}' has been republished. Please update your answers and resubmit before the deadline." if mode == "reopen"
+                     else f"'{form_title}' has been republished. Please complete it before the deadline."),
+            notification_type="form_published", reference_type="form", reference_id=form_id)
+        from helpers.form_whatsapp import kick_publish_whatsapp
+        kick_publish_whatsapp(form_id, prev["assignment_id"], notify_ids, "republished")
+        await db.forms.update_one({"form_id": form_id}, {"$set": {"republished_at": datetime.utcnow(), "republish_notified": len(notify_ids)}})
+        assignment_dict.pop("_id", None)
+        return FormAssignment(**assignment_dict)
     
     # Create assignment
     assignment_dict = {
@@ -668,10 +706,9 @@ async def submit_form_for_approval(form_id: str, submitted_by: str):
 # COO Approves or Rejects Form
 @router.post("/forms/{form_id}/approval")
 async def approve_or_reject_form(form_id: str, coo_id: str, request: FormApprovalRequest):
-    """COO approves or rejects a form"""
-    # Verify user is COO
+    """COO (or Chairman / SuperAdmin / 007) approves or rejects a form"""
     user = await db.users.find_one({"employee_id": coo_id})
-    if not user or user.get("role") != "coo":
+    if not user or not (user.get("role") in ("coo", "chairman", "superadmin") or coo_id == "007"):
         raise HTTPException(status_code=403, detail="Only COO can approve/reject forms")
     
     form = await db.forms.find_one({"form_id": form_id})
@@ -736,54 +773,14 @@ async def approve_or_reject_form(form_id: str, coo_id: str, request: FormApprova
     else:
         raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")
 
-# COO Recalls a Published Form (deletes all submissions)
-@router.post("/forms/{form_id}/recall")
-async def recall_form(form_id: str, coo_id: str, request: FormRecallRequest):
-    """COO recalls a published form - deletes all submissions and assignments"""
-    # Verify user is COO
-    user = await db.users.find_one({"employee_id": coo_id})
-    if not user or user.get("role") != "coo":
-        raise HTTPException(status_code=403, detail="Only COO can recall forms")
-    
-    form = await db.forms.find_one({"form_id": form_id})
-    if not form:
-        raise HTTPException(status_code=404, detail="Form not found")
-    
-    if form.get("status") != "published":
-        raise HTTPException(status_code=400, detail="Only published forms can be recalled")
-    
-    # Delete all form responses/submissions
-    deleted_responses = await db.responses.delete_many({"form_id": form_id})
-    
-    # Delete all form assignments
-    deleted_assignments = await db.form_assignments.delete_many({"form_id": form_id})
-    
-    # Update form status to recalled
-    await db.forms.update_one(
-        {"form_id": form_id},
-        {"$set": {
-            "status": "recalled",
-            "recalled_at": datetime.utcnow(),
-            "recalled_by": coo_id,
-            "published_at": None
-        }}
-    )
-    
-    return {
-        "message": "Form recalled successfully",
-        "status": "recalled",
-        "deleted_responses": deleted_responses.deleted_count,
-        "deleted_assignments": deleted_assignments.deleted_count,
-        "reason": request.reason
-    }
+# COO Recalls a Published Form — pt.482: moved to routes/form_recall.py (keep / reopen / reset modes, HR + SuperAdmin + COO)
 
 # Resubmit recalled form for approval
 @router.post("/forms/{form_id}/resubmit")
 async def resubmit_form(form_id: str, submitted_by: str):
-    """HR resubmits a recalled or rejected form for approval"""
-    # Verify user is HR
+    """HR / SuperAdmin / 007 resubmits a recalled or rejected form for COO approval"""
     user = await db.users.find_one({"employee_id": submitted_by})
-    if not user or user.get("role") != "hr":
+    if not user or not (user.get("role") in ("hr", "superadmin") or submitted_by == "007"):
         raise HTTPException(status_code=403, detail="Only HR can resubmit forms")
     
     form = await db.forms.find_one({"form_id": form_id})

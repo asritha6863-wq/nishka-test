@@ -19,14 +19,18 @@ import { api, formAPI, authedUrl } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
 import { RouteHistory } from '../../components/forms/RouteHistory';
+import { SendBackSheet } from '../../components/forms/SendBackSheet';
 
 interface ResponseData {
+  response_id?: string;
   employee_id: string;
   employee_name: string;
   status: string;
   submitted_at: string;
   score: number;
   max_score: number;
+  route?: any;
+  returned_comment?: string;
 }
 
 export default function FormResponsesPage() {
@@ -44,6 +48,9 @@ export default function FormResponsesPage() {
     pending: 0,
     approved: 0,
   });
+  // pt.482 — HR send-back of one submission
+  const [sendBack, setSendBack] = useState<any>(null);
+  const canSendBack = ['hr', 'superadmin', 'coo', 'chairman'].includes(user?.role || '') || user?.employee_id === '007';
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -253,6 +260,16 @@ export default function FormResponsesPage() {
                 </Text>
               </View>
               </View>
+              {canSendBack && response.status !== 'returned' && (
+                <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FCD34D' }}
+                  onPress={() => setSendBack(response)} testID={`send-back-${response.response_id}`}>
+                  <Ionicons name="arrow-undo-outline" size={14} color="#B45309" />
+                  <Text style={{ fontSize: 12, color: '#92400E', fontWeight: '600' }}>Send back for re-editing</Text>
+                </TouchableOpacity>
+              )}
+              {response.status === 'returned' && !!response.returned_comment && (
+                <Text style={{ fontSize: 11, color: '#92400E', marginTop: 6, fontStyle: 'italic' }}>With employee: “{response.returned_comment}”</Text>
+              )}
               {!!response.route && <RouteHistory responseId={response.response_id} collapsible />}
               </View>
             </View>
@@ -261,6 +278,10 @@ export default function FormResponsesPage() {
 
         <View style={{ height: 40 }} />
       </ScrollView>
+      {sendBack && (
+        <SendBackSheet responseId={sendBack.response_id} employeeName={sendBack.employee_name || sendBack.employee_id} formTitle={form?.title} actorId={user?.employee_id}
+          onClose={() => setSendBack(null)} onDone={() => { setSendBack(null); loadData(); }} />
+      )}
     </SafeAreaView>
   );
 }

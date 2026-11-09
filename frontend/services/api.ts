@@ -344,8 +344,11 @@ export const formAPI = {
     api.get(`/forms/pending-approval?coo_id=${coo_id}`),
   approveForm: (form_id: string, coo_id: string, action: 'approve' | 'reject', reason?: string) =>
     api.post(`/forms/${form_id}/approval?coo_id=${coo_id}`, { action, reason }),
-  recallForm: (form_id: string, coo_id: string, reason?: string) =>
-    api.post(`/forms/${form_id}/recall?coo_id=${coo_id}`, { reason }),
+  recallForm: (form_id: string, actor_id: string, reason?: string, mode: 'keep' | 'reopen' | 'reset' = 'reset') =>
+    api.post(`/forms/${form_id}/recall?coo_id=${actor_id}`, { reason, mode }),
+  // pt.482 — HR / holding approver sends one submission back to the employee
+  sendBackResponse: (response_id: string, comment: string, actor_id?: string) =>
+    api.post(`/responses/${response_id}/send-back`, { comment, actor_id }),
   resubmitForm: (form_id: string, submitted_by: string) =>
     api.post(`/forms/${form_id}/resubmit?submitted_by=${submitted_by}`),
 

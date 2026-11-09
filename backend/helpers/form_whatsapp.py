@@ -40,6 +40,10 @@ def form_message(kind: str, form: Dict[str, Any], assignment: Dict[str, Any], us
         return f"{hi} Reminder: your assessment form *{title}* is due {due} (tomorrow) and is still not filled. {WHERE} Thank you."
     if kind == "nudge":
         return f"{hi} Your assessment form *{title}* is waiting for you in Nishka One — please fill it before {due}. {WHERE}"
+    if kind == "republished":   # pt.482 — after a recall
+        if form.get("recall_mode") == "reopen":
+            return f"{hi} The assessment form *{title}* has been revised and republished. Your earlier answers are open again — please review, update and resubmit before {due}. {WHERE}"
+        return f"{hi} The assessment form *{title}* has been revised and republished. Please fill it before {due}. {WHERE} It takes about 10 minutes."
     return f"{hi} A new assessment form is waiting for you in Nishka One: *{title}*. Please fill it before {due}. {WHERE} It takes about 10 minutes."
 
 
@@ -139,11 +143,11 @@ async def chase_store_managers(form: Dict[str, Any], assignment: Dict[str, Any],
     return out
 
 
-def kick_publish_whatsapp(form_id: str, assignment_id: str, employee_ids: List[str]) -> None:
+def kick_publish_whatsapp(form_id: str, assignment_id: str, employee_ids: List[str], kind: str = "published") -> None:
     """Fire-and-forget after publish so the HTTP reply does not wait for 80+ sends."""
     async def _run():
         try:
-            await whatsapp_form_assignees(form_id, assignment_id, employee_ids, "published")
+            await whatsapp_form_assignees(form_id, assignment_id, employee_ids, kind)
         except Exception as e:  # noqa: BLE001
             logger.error("[forms-wa] publish WhatsApp failed: %s", e)
     asyncio.create_task(_run())

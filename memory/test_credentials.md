@@ -1,4 +1,7 @@
 # Test Credentials
+> **pt.482 (09/11/2026) — Recall tests:** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt482_form_recall.py` (QA admin 9001 + 9011/9012/9013; tags `QA-RECALL-*`, self-cleaning — if a run aborts, delete forms/routes whose title/name starts with `QA-RECALL-`). UI: `python3 backend/tests/_pt479_seed.py` → `python3 backend/tests/ui_pt482_recall_smoke.py <form_id>` → `_pt479_seed.py --remove`. Recall notifications are REAL (bell + Nexus WhatsApp) — only ever recall QA forms in preview.
+
+
 > **pt.481 (09/11/2026) — Route operations tests:** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt481_route_ops.py` (QA admin 9001 + personas 9011/9012/9013; tags `QA-ROUTE-*`, self-cleaning incl. `form_route_delegations` for 9011/9012/9013). `python3 backend/tests/test_pt480_stock_parser.py` is offline (no DB). UI smoke: `python3 backend/tests/_pt479_seed.py` → `python3 backend/tests/ui_pt481_route_ops_smoke.py` → `_pt479_seed.py --remove`. Stale-reminder endpoint `POST /api/form-routes/remind-stale?dry_run=true` is safe; without dry_run it WhatsApps real approvers of real stale routed forms — QA personas have no mobile (bell only).
 
 

@@ -76,6 +76,8 @@ app.include_router(users.router)
 app.include_router(branches.router)
 app.include_router(departments.router)
 app.include_router(designations.router)
+from routes import form_recall as _form_recall  # pt.482 — recall (keep/reopen/reset) + HR send-back; registered BEFORE forms.router
+app.include_router(_form_recall.router)
 app.include_router(forms.router)
 from routes import form_routes as _form_routes  # pt.479 — review routes ("the chain")
 app.include_router(_form_routes.router)

@@ -17,6 +17,7 @@ import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
+import { RecallFormSheet } from '../../components/forms/RecallFormSheet';
 import { Chip } from '../../components/Chip';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -136,26 +137,6 @@ export default function FormApprovalScreen() {
     } catch (error: any) {
       console.error('Error rejecting form:', error);
       showMessage('error', error.response?.data?.detail || 'Failed to reject form');
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  const handleRecall = async () => {
-    if (!selectedForm) return;
-    
-    setActionLoading(selectedForm.form_id);
-    try {
-      const result = await formAPI.recallForm(selectedForm.form_id, user?.employee_id || '', reason);
-      const data = result.data;
-      showMessage('success', `Form recalled! Deleted ${data.deleted_responses} responses and ${data.deleted_assignments} assignments.`);
-      setShowRecallModal(false);
-      setSelectedForm(null);
-      setReason('');
-      loadForms();
-    } catch (error: any) {
-      console.error('Error recalling form:', error);
-      showMessage('error', error.response?.data?.detail || 'Failed to recall form');
     } finally {
       setActionLoading(null);
     }
@@ -456,59 +437,14 @@ export default function FormApprovalScreen() {
         </View>
       </Modal>
 
-      {/* Recall Modal */}
-      <Modal visible={showRecallModal} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.warningHeader}>
-              <Ionicons name="warning-outline" size={24} color={Colors.textPrimary} />
-              <Text style={styles.warningTitle}>Recall Form</Text>
-            </View>
-            <Text style={styles.modalSubtitle}>{selectedForm?.title}</Text>
-            
-            <View style={styles.warningBox}>
-              <Text style={styles.warningText}>
-                Warning: This will permanently delete ALL employee submissions and assignments for this form. This action cannot be undone!
-              </Text>
-            </View>
-            
-            <Text style={styles.inputLabel}>Reason for Recall (Optional)</Text>
-            <TextInput
-              style={styles.textArea}
-              placeholder="Optional reason..."
-              placeholderTextColor={Colors.textDisabled}
-              value={reason}
-              onChangeText={setReason}
-              multiline
-              numberOfLines={3}
-            />
-            
-            <View style={styles.modalActions}>
-              <TouchableOpacity
-                style={[styles.modalBtn, styles.cancelBtn]}
-                onPress={() => {
-                  setShowRecallModal(false);
-                  setSelectedForm(null);
-                  setReason('');
-                }}
-              >
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalBtn, styles.confirmRecallBtn]}
-                onPress={handleRecall}
-                disabled={actionLoading !== null}
-              >
-                {actionLoading ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <Text style={styles.confirmBtnText}>Recall Form</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      {/* pt.482 — recall sheet (keep / reopen / reset) shared with HR */}
+      {showRecallModal && selectedForm && (
+        <RecallFormSheet form={selectedForm} actorId={user?.employee_id || ''} onClose={() => { setShowRecallModal(false); setSelectedForm(null); }} onDone={(data) => {
+          const n = data?.notify || {};
+          showMessage('success', `${data?.message || 'Form recalled'} · told ${n.not_filled || 0} not filled, ${n.submitted || 0} submitted, ${n.approvers || 0} approvers`);
+          setShowRecallModal(false); setSelectedForm(null); loadForms();
+        }} />
+      )}
 
       {/* View Form Modal */}
       <Modal visible={showViewModal} transparent animationType="slide">
