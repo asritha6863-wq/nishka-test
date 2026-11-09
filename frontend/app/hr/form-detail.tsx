@@ -16,6 +16,7 @@ import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { api, formAPI } from '../../services/api';
 import { RoutePicker } from '../../components/forms/RoutePicker';
+import { RecallFormSheet } from '../../components/forms/RecallFormSheet';
 import { confirmDialog, showAlert } from '../../utils/dialog';
 
 interface Question {
@@ -102,6 +103,9 @@ export default function FormDetailPage() {
   };
 
   const [hasResponses, setHasResponses] = useState(false);
+  // pt.483 — recall from detail
+  const [recalling, setRecalling] = useState(false);
+  const canRecall = ['hr', 'superadmin', 'coo', 'chairman'].includes(user?.role || '') || user?.employee_id === '007';
   
   // Can edit only if: user has permission AND form is NOT published with responses
   const canEdit = ['hr', 'superadmin', 'coo', 'chairman'].includes(user?.role || '') && 
@@ -186,6 +190,24 @@ export default function FormDetailPage() {
               <Text style={styles.metaText}>{form.questions?.length || 0} Questions</Text>
             </View>
           </View>
+          {/* pt.483 — recall straight from the detail screen */}
+          {form.status === 'published' && canRecall && (
+            <TouchableOpacity style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#7C3AED', borderRadius: 10, paddingVertical: 11 }}
+              onPress={() => setRecalling(true)} testID="form-detail-recall-btn">
+              <Ionicons name="arrow-undo-outline" size={16} color="#fff" />
+              <Text style={{ color: '#fff', fontWeight: '700', fontSize: 14 }}>Recall form</Text>
+            </TouchableOpacity>
+          )}
+          {form.status === 'recalled' && (
+            <View style={{ marginTop: 12, backgroundColor: '#F3E8FF', borderRadius: 10, padding: 10 }} testID="form-detail-recalled-box">
+              <Text style={{ fontSize: 12, color: '#5B21B6', fontWeight: '600' }}>
+                Recalled{(form as any).recalled_by_name ? ` by ${(form as any).recalled_by_name}` : ''}
+                {(form as any).recall_mode === 'keep' ? ' · submissions kept (wording-only edits)' : (form as any).recall_mode === 'reopen' ? ' · submissions reopened for re-editing' : (form as any).recall_mode === 'reset' ? ' · started fresh' : ''}
+                {(form as any).recall_reason ? ` — ${(form as any).recall_reason}` : ''}
+              </Text>
+              <Text style={{ fontSize: 12, color: '#6D28D9', marginTop: 4 }}>Next: Edit → Resubmit → COO approves → Publish again (from All Forms).</Text>
+            </View>
+          )}
           {/* pt.479 — review route */}
           <View style={{ marginTop: 12, backgroundColor: '#F8FAFC', borderRadius: 10, padding: 10 }} testID="form-route-box">
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -267,6 +289,14 @@ export default function FormDetailPage() {
 
         <View style={{ height: 40 }} />
       </ScrollView>
+      {recalling && form && (
+        <RecallFormSheet form={form} actorId={user?.employee_id || ''} onClose={() => setRecalling(false)} onDone={(res) => {
+          setRecalling(false);
+          const n = res?.notify || {};
+          showAlert(res?.message || 'Form recalled', `Telling ${n.not_filled || 0} not filled, ${n.submitted || 0} submitted and ${n.approvers || 0} approver(s).`);
+          loadForm();
+        }} />
+      )}
     </SafeAreaView>
   );
 }

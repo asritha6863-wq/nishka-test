@@ -30,6 +30,12 @@ class SendBackRequest(BaseModel):
     comment: str
 
 
+class BulkSendBackRequest(BaseModel):
+    actor_id: Optional[str] = None
+    response_ids: List[str]
+    comment: str
+
+
 async def _recall_actor(request: Request, legacy_id: Optional[str]) -> Dict[str, Any]:
     eid = str(current_actor(request).get("employee_id") or legacy_id or "")
     if not eid:
@@ -212,26 +218,27 @@ async def kept_submissions(form_id: str) -> int:
 
 # ───────────────────────────── HR / approver send-back of one submission ─────────────────────────────
 
-@router.post("/responses/{response_id}/send-back")
-async def send_back_response(response_id: str, body: SendBackRequest, request: Request):
-    """HR (or the approver currently holding it) sends one submission back to the employee to re-edit."""
-    from routes.form_routes import _with_delegates, _hist
-    from routes.responses import _resolve_branch_manager
-    comment = (body.comment or "").strip()
-    if not comment:
-        raise HTTPException(status_code=400, detail="Tell the employee what to change (comment required)")
-    eid = str(current_actor(request).get("employee_id") or body.actor_id or "")
+async def _send_back_actor(request: Request, legacy_id: Optional[str]) -> Dict[str, Any]:
+    eid = str(current_actor(request).get("employee_id") or legacy_id or "")
     if not eid:
         raise HTTPException(status_code=401, detail="Please sign in to continue")
     actor = await db.users.find_one({"employee_id": eid}, {"_id": 0, "password_hash": 0})
     if not actor:
         raise HTTPException(status_code=403, detail="User not found")
-    r = await db.responses.find_one({"response_id": response_id}, {"_id": 0})
-    if not r:
-        raise HTTPException(status_code=404, detail="Response not found")
+    actor["_is_hr"] = actor.get("role") in RECALL_ROLES or eid == "007" or await verify_permission(eid, "hr_forms", "update")
+    return actor
+
+
+async def _send_back_one(actor: Dict[str, Any], r: Dict[str, Any], comment: str) -> Dict[str, Any]:
+    """Shared by the single and bulk endpoints. Raises HTTPException with the reason when it cannot be done."""
+    from routes.form_routes import _with_delegates, _hist
+    from routes.responses import _resolve_branch_manager
+    from helpers.form_whatsapp import _first_name
+    eid = str(actor["employee_id"])
+    response_id = r["response_id"]
     if r.get("status") == "returned":
         raise HTTPException(status_code=400, detail="This form is already with the employee for re-editing")
-    is_hr = actor.get("role") in RECALL_ROLES or eid == "007" or await verify_permission(eid, "hr_forms", "update")
+    is_hr = bool(actor.get("_is_hr"))
     holding = False
     if not is_hr:
         if r.get("status") == "in_route":
@@ -259,8 +266,47 @@ async def send_back_response(response_id: str, body: SendBackRequest, request: R
                                                                 "$push": {"route_history": _hist("returned", eid, actor.get("name"), "HR" if (is_hr and not holding) else None, comment, None)}})
     title = form.get("title") or "Your form"
     by = actor.get("name") or eid
-    from helpers.form_whatsapp import _first_name
     tally = await notify_group([str(r["employee_id"])], "Form sent back to you", f"'{title}' was sent back by {by}: {comment} — please update and resubmit.",
                                lambda u: f"Hi {_first_name(u)}. Your form *{title}* was sent back by {by}: {comment}. Please open Nishka One → Assessments, update it and resubmit.",
                                kind="form_sent_back", form_id=str(r.get("form_id")), ref_type="response", ref_id=response_id)
-    return {"ok": True, "status": "returned", "employee_id": r.get("employee_id"), "notify": tally}
+    return {"ok": True, "status": "returned", "response_id": response_id, "employee_id": r.get("employee_id"), "notify": tally}
+
+
+@router.post("/responses/send-back-bulk")
+async def send_back_bulk(body: BulkSendBackRequest, request: Request):
+    """pt.483 — HR ticks several submissions and sends them all back with one note."""
+    comment = (body.comment or "").strip()
+    if not comment:
+        raise HTTPException(status_code=400, detail="Tell the employees what to change (comment required)")
+    ids = list(dict.fromkeys([str(i) for i in (body.response_ids or []) if i]))
+    if not ids:
+        raise HTTPException(status_code=400, detail="Pick at least one submission")
+    if len(ids) > 200:
+        raise HTTPException(status_code=400, detail="Up to 200 submissions at a time")
+    actor = await _send_back_actor(request, body.actor_id)
+    docs = {d["response_id"]: d async for d in db.responses.find({"response_id": {"$in": ids}}, {"_id": 0})}
+    done, skipped = [], []
+    for rid in ids:
+        r = docs.get(rid)
+        if not r:
+            skipped.append({"response_id": rid, "reason": "not found"})
+            continue
+        try:
+            res = await _send_back_one(actor, r, comment)
+            done.append({"response_id": rid, "employee_id": res["employee_id"]})
+        except HTTPException as e:
+            skipped.append({"response_id": rid, "employee_id": r.get("employee_id"), "reason": e.detail})
+    return {"ok": True, "sent_back": len(done), "skipped": len(skipped), "done": done, "skipped_items": skipped}
+
+
+@router.post("/responses/{response_id}/send-back")
+async def send_back_response(response_id: str, body: SendBackRequest, request: Request):
+    """HR (or the approver currently holding it) sends one submission back to the employee to re-edit."""
+    comment = (body.comment or "").strip()
+    if not comment:
+        raise HTTPException(status_code=400, detail="Tell the employee what to change (comment required)")
+    actor = await _send_back_actor(request, body.actor_id)
+    r = await db.responses.find_one({"response_id": response_id}, {"_id": 0})
+    if not r:
+        raise HTTPException(status_code=404, detail="Response not found")
+    return await _send_back_one(actor, r, comment)

@@ -349,6 +349,8 @@ export const formAPI = {
   // pt.482 — HR / holding approver sends one submission back to the employee
   sendBackResponse: (response_id: string, comment: string, actor_id?: string) =>
     api.post(`/responses/${response_id}/send-back`, { comment, actor_id }),
+  sendBackBulk: (response_ids: string[], comment: string, actor_id?: string) =>
+    api.post(`/responses/send-back-bulk`, { response_ids, comment, actor_id }),
   resubmitForm: (form_id: string, submitted_by: string) =>
     api.post(`/forms/${form_id}/resubmit?submitted_by=${submitted_by}`),
 

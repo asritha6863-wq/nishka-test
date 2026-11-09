@@ -20,6 +20,7 @@ import { api, formAPI, authedUrl } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { RouteHistory } from '../../components/forms/RouteHistory';
 import { SendBackSheet } from '../../components/forms/SendBackSheet';
+import { showAlert } from '../../utils/dialog';
 
 interface ResponseData {
   response_id?: string;
@@ -48,8 +49,10 @@ export default function FormResponsesPage() {
     pending: 0,
     approved: 0,
   });
-  // pt.482 — HR send-back of one submission
-  const [sendBack, setSendBack] = useState<any>(null);
+  // pt.482/483 — HR send-back of one or many submissions
+  const [sendBack, setSendBack] = useState<{ ids: string[]; label: string } | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
   const canSendBack = ['hr', 'superadmin', 'coo', 'chairman'].includes(user?.role || '') || user?.employee_id === '007';
 
   useEffect(() => {
@@ -226,7 +229,29 @@ export default function FormResponsesPage() {
         </TouchableOpacity>
 
         {/* Responses List */}
-        <Text style={styles.sectionTitle}>Individual Responses ({responses.length})</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Text style={styles.sectionTitle}>Individual Responses ({responses.length})</Text>
+          {canSendBack && responses.some((r: any) => r.status !== 'returned') && (
+            <TouchableOpacity onPress={() => { setSelecting(!selecting); setPicked([]); }} testID="responses-select-toggle"
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: selecting ? '#FFFBEB' : Colors.cardBackground, borderWidth: 1, borderColor: selecting ? '#FCD34D' : Colors.border }}>
+              <Ionicons name={selecting ? 'close' : 'checkbox-outline'} size={14} color={selecting ? '#92400E' : Colors.primary} />
+              <Text style={{ fontSize: 12, fontWeight: '600', color: selecting ? '#92400E' : Colors.primary }}>{selecting ? 'Cancel' : 'Select'}</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+        {selecting && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }} testID="responses-bulk-bar">
+            <TouchableOpacity onPress={() => { const all = responses.filter((r: any) => r.status !== 'returned' && r.response_id).map((r: any) => r.response_id); setPicked(picked.length === all.length ? [] : all); }} testID="responses-select-all">
+              <Text style={{ fontSize: 12, color: Colors.primary, fontWeight: '600' }}>{picked.length === responses.filter((r: any) => r.status !== 'returned').length ? 'Clear all' : 'Select all'}</Text>
+            </TouchableOpacity>
+            <Text style={{ fontSize: 12, color: Colors.textSecondary, flex: 1 }}>{picked.length} selected</Text>
+            <TouchableOpacity disabled={!picked.length} onPress={() => setSendBack({ ids: picked, label: picked.length === 1 ? (responses.find((r: any) => r.response_id === picked[0])?.employee_name || '1 person') : `${picked.length} people` })} testID="responses-bulk-send-back"
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: picked.length ? '#B45309' : Colors.border }}>
+              <Ionicons name="arrow-undo-outline" size={14} color="#fff" />
+              <Text style={{ fontSize: 12, color: '#fff', fontWeight: '700' }}>Send {picked.length || ''} back</Text>
+            </TouchableOpacity>
+          </View>
+        )}
         
         {responses.length === 0 ? (
           <View style={styles.emptyState}>
@@ -238,8 +263,14 @@ export default function FormResponsesPage() {
           responses.map((response: any, index) => (
             <View
               key={response.response_id || index}
-              style={styles.responseCard}
+              style={[styles.responseCard, selecting && picked.includes(response.response_id) && { borderColor: '#F59E0B', backgroundColor: '#FFFBEB' }]}
             >
+              {selecting && (
+                <TouchableOpacity disabled={response.status === 'returned' || !response.response_id} onPress={() => setPicked(picked.includes(response.response_id) ? picked.filter((x) => x !== response.response_id) : [...picked, response.response_id])}
+                  style={{ marginRight: 10 }} testID={`response-pick-${response.response_id}`}>
+                  <Ionicons name={picked.includes(response.response_id) ? 'checkbox' : 'square-outline'} size={22} color={response.status === 'returned' ? Colors.border : '#B45309'} />
+                </TouchableOpacity>
+              )}
               <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <View style={styles.responseIcon}>
@@ -260,9 +291,9 @@ export default function FormResponsesPage() {
                 </Text>
               </View>
               </View>
-              {canSendBack && response.status !== 'returned' && (
+              {canSendBack && !selecting && response.status !== 'returned' && (
                 <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FCD34D' }}
-                  onPress={() => setSendBack(response)} testID={`send-back-${response.response_id}`}>
+                  onPress={() => setSendBack({ ids: [response.response_id], label: response.employee_name || response.employee_id })} testID={`send-back-${response.response_id}`}>
                   <Ionicons name="arrow-undo-outline" size={14} color="#B45309" />
                   <Text style={{ fontSize: 12, color: '#92400E', fontWeight: '600' }}>Send back for re-editing</Text>
                 </TouchableOpacity>
@@ -279,8 +310,15 @@ export default function FormResponsesPage() {
         <View style={{ height: 40 }} />
       </ScrollView>
       {sendBack && (
-        <SendBackSheet responseId={sendBack.response_id} employeeName={sendBack.employee_name || sendBack.employee_id} formTitle={form?.title} actorId={user?.employee_id}
-          onClose={() => setSendBack(null)} onDone={() => { setSendBack(null); loadData(); }} />
+        <SendBackSheet responseIds={sendBack.ids} label={sendBack.label} formTitle={form?.title} actorId={user?.employee_id}
+          onClose={() => setSendBack(null)} onDone={(res) => {
+            setSendBack(null); setSelecting(false); setPicked([]);
+            if (res?.sent_back !== undefined) {
+              const skipped = (res.skipped_items || []).map((s: any) => `${s.employee_id || s.response_id}: ${s.reason}`).join('\n');
+              showAlert(`${res.sent_back} sent back`, skipped ? `Skipped ${res.skipped}:\n${skipped}` : 'Each person got a WhatsApp and an in-app notice.');
+            }
+            loadData();
+          }} />
       )}
     </SafeAreaView>
   );

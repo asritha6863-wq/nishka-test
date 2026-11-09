@@ -5,17 +5,18 @@ import Colors from '../../constants/Colors';
 import { formAPI } from '../../services/api';
 import { showAlert } from '../../utils/dialog';
 
-// pt.482 — HR / holding approver sends one submission back to the employee with a note (WhatsApp + bell)
-export const SendBackSheet: React.FC<{ responseId: string; employeeName: string; formTitle?: string; actorId?: string; onClose: () => void; onDone: () => void }> =
-  ({ responseId, employeeName, formTitle, actorId, onClose, onDone }) => {
+// pt.482/483 — HR / holding approver sends one or MANY submissions back to their employees with one note (WhatsApp + bell)
+export const SendBackSheet: React.FC<{ responseIds: string[]; label: string; formTitle?: string; actorId?: string; onClose: () => void; onDone: (result: any) => void }> =
+  ({ responseIds, label, formTitle, actorId, onClose, onDone }) => {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const many = responseIds.length > 1;
   const go = async () => {
-    if (note.trim().length < 3) { showAlert('Add a note', 'Tell the employee what to change.'); return; }
+    if (note.trim().length < 3) { showAlert('Add a note', `Tell ${many ? 'them' : 'the employee'} what to change.`); return; }
     setBusy(true);
     try {
-      await formAPI.sendBackResponse(responseId, note.trim(), actorId);
-      onDone();
+      const r = many ? await formAPI.sendBackBulk(responseIds, note.trim(), actorId) : await formAPI.sendBackResponse(responseIds[0], note.trim(), actorId);
+      onDone(r.data);
     } catch (e: any) {
       showAlert('Could not send back', e?.response?.data?.detail || 'Try again');
     } finally { setBusy(false); }
@@ -26,15 +27,18 @@ export const SendBackSheet: React.FC<{ responseId: string; employeeName: string;
         <View style={st.sheet} testID="send-back-sheet">
           <View style={st.head}>
             <View style={{ flex: 1 }}>
-              <Text style={st.title}>Send back to {employeeName}</Text>
+              <Text style={st.title}>Send back to {label}</Text>
               {!!formTitle && <Text style={st.sub} numberOfLines={1}>{formTitle}</Text>}
             </View>
             <TouchableOpacity onPress={onClose} testID="send-back-close"><Ionicons name="close" size={22} color={Colors.textSecondary} /></TouchableOpacity>
           </View>
-          <Text style={st.hint}>Their answers stay; the form reopens for them to update and resubmit. Any approval in progress restarts. They get a WhatsApp and an in-app notice with your note.</Text>
-          <TextInput style={st.input} value={note} onChangeText={setNote} placeholder="What should they change?" placeholderTextColor={Colors.textDisabled} multiline autoFocus testID="send-back-note" />
+          <Text style={st.hint}>
+            {many ? 'Their answers stay; each form reopens for its employee to update and resubmit. ' : 'Their answers stay; the form reopens for them to update and resubmit. '}
+            Any approval in progress restarts. {many ? 'Each person gets' : 'They get'} a WhatsApp and an in-app notice with your note.
+          </Text>
+          <TextInput style={st.input} value={note} onChangeText={setNote} placeholder={many ? 'What should they all change?' : 'What should they change?'} placeholderTextColor={Colors.textDisabled} multiline autoFocus testID="send-back-note" />
           <TouchableOpacity style={st.btn} onPress={go} disabled={busy} testID="send-back-confirm">
-            {busy ? <ActivityIndicator color="#fff" /> : <Text style={st.btnTxt}>Send back for re-editing</Text>}
+            {busy ? <ActivityIndicator color="#fff" /> : <Text style={st.btnTxt}>{many ? `Send ${responseIds.length} back for re-editing` : 'Send back for re-editing'}</Text>}
           </TouchableOpacity>
         </View>
       </View>
