@@ -7,6 +7,61 @@ from .core import _is_sales_target_eligible  # noqa: F401
 from helpers.incentive_exempt import incentive_gp_expr  # noqa: E402
 
 
+# ───────────────────────────── pt.484 — month rule for target edits ─────────────────────────────
+# Current & future months: everyone with target authority. LAST month: HR / the owner (007) / superadmin only.
+# Older months: closed for all (incentives already paid on them).
+PREV_MONTH_EDITOR_ROLES = {"hr", "superadmin"}
+PREV_MONTH_EDITOR_IDS = {"007"}
+_MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def _month_label(year: int, month: int) -> str:
+    return f"{_MONTH_ABBR[max(1, min(12, month)) - 1]} {year}"
+
+
+def month_edit_block(actor_role: str, actor_id: str, year: int, month: int) -> Optional[str]:
+    """None when the month may be edited by this actor, else the reason it is blocked."""
+    from helpers.uae_date import uae_now
+    now = uae_now()
+    cur, sel = now.year * 12 + now.month, int(year) * 12 + int(month)
+    if sel >= cur:
+        return None
+    if sel == cur - 1:
+        if (actor_role or "").lower() in PREV_MONTH_EDITOR_ROLES or str(actor_id or "") in PREV_MONTH_EDITOR_IDS:
+            return None
+        return "last month's targets can only be changed by HR or the owner (007)"
+    return "closed month — targets older than last month cannot be changed"
+
+
+async def _actor_role(employee_id: Optional[str]) -> str:
+    if not employee_id or str(employee_id).upper() == "SYSTEM":
+        return ""
+    u = await db.users.find_one({"employee_id": str(employee_id)}, {"_id": 0, "role": 1})
+    return ((u or {}).get("role") or "").lower()
+
+
+async def _assert_month_open(employee_id: Optional[str], year: int, month: int) -> None:
+    role = await _actor_role(employee_id)
+    if not role:
+        return   # internal / SYSTEM writes
+    why = month_edit_block(role, employee_id or "", year, month)
+    if why:
+        raise HTTPException(status_code=403, detail=f"{_month_label(year, month)}: {why}")
+
+
+@router.get("/targets/month-rule")
+async def targets_month_rule(employee_id: str = Query(...), year: int = Query(...), month: int = Query(..., ge=1, le=12)):
+    """pt.484 — tells the screen whether THIS person may edit THIS month (and why not)."""
+    role = await _actor_role(employee_id)
+    why = month_edit_block(role, employee_id, year, month)
+    from helpers.uae_date import uae_now
+    now = uae_now()
+    cur, sel = now.year * 12 + now.month, year * 12 + month
+    return {"year": year, "month": month, "editable": why is None, "reason": why,
+            "kind": "open" if sel >= cur else ("previous" if sel == cur - 1 else "closed"),
+            "previous_month_editor": role in PREV_MONTH_EDITOR_ROLES or str(employee_id) in PREV_MONTH_EDITOR_IDS}
+
+
 @router.get("/targets/unlinked-salespeople")
 async def unlinked_salespeople(employee_id: str = Query(...), branch: Optional[str] = Query(None)):
     """pt.176 — sales names (in the caller's branch scope) that are NOT tied to
@@ -44,6 +99,7 @@ async def set_branch_target(
     created_by: str = Query("SYSTEM")
 ):
     """Set monthly sales target for a branch."""
+    await _assert_month_open(created_by, year, month)
     await db[TARGETS_COL].update_one(
         {"branch": branch.upper(), "month": month, "year": year},
         {"$set": {
@@ -86,7 +142,13 @@ async def set_branch_targets_bulk(
 ):
     """Set targets for multiple branches at once. Each item: {branch, month, year, target_amount}"""
     updated = 0
+    skipped_closed: List[str] = []
+    _role = await _actor_role(created_by)
     for item in data:
+        _mblock = month_edit_block(_role, created_by, int(item["year"]), int(item["month"])) if _role else None
+        if _mblock:
+            skipped_closed.append(f"{item['branch']} ({_month_label(int(item['year']), int(item['month']))}): {_mblock}")
+            continue
         await db[TARGETS_COL].update_one(
             {"branch": item["branch"].upper(), "month": item["month"], "year": item["year"]},
             {"$set": {
@@ -100,7 +162,7 @@ async def set_branch_targets_bulk(
             upsert=True
         )
         updated += 1
-    return {"success": True, "updated": updated}
+    return {"success": True, "updated": updated, "skipped_closed": skipped_closed, "skipped_closed_count": len(skipped_closed)}
 
 
 # ============ EMPLOYEE TARGETS CRUD ============
@@ -115,6 +177,7 @@ async def set_employee_target(
     assigned_by: str = Query("SYSTEM")
 ):
     """Set monthly sales target for an individual employee (salesperson)."""
+    await _assert_month_open(assigned_by, year, month)
     await db[EMP_TARGETS_COL].update_one(
         {"employee_name": employee_name.upper(), "branch": branch.upper(), "month": month, "year": year},
         {"$set": {
@@ -240,6 +303,7 @@ async def set_employee_targets_bulk(
     updated = 0
     consolidated = 0  # count of stale other-branch rows removed (v213.147)
     skipped_locked: List[str] = []
+    skipped_closed: List[str] = []   # pt.484 — past months: last month HR / 007 only, older months closed
     audit_inserts = []
     now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -300,6 +364,11 @@ async def set_employee_targets_bulk(
         # OWN branch scope (assigned ∪ directed), not just their primary store.
         if enforce_lock and _canon_branch(branch) not in actor_allowed_keys:
             skipped_locked.append(f"{emp_name} ({branch})")
+            continue
+        # pt.484 — month rule (skipped for internal SYSTEM writes)
+        _mblock = month_edit_block(actor_role, assigned_by, int(year), int(month)) if actor_role else None
+        if _mblock:
+            skipped_closed.append(f"{emp_name} ({_month_label(int(year), int(month))}): {_mblock}")
             continue
 
         # Read existing for diff — pt.299: by stable employee_id first (so a row
@@ -398,7 +467,9 @@ async def set_employee_targets_bulk(
         "consolidated_stale": consolidated,
         "audit_entries": len(audit_inserts),
         "skipped_locked": skipped_locked,
-        "skipped_count": len(skipped_locked),
+        "skipped_count": len(skipped_locked) + len(skipped_closed),
+        "skipped_closed": skipped_closed,   # pt.484
+        "skipped_closed_count": len(skipped_closed),
         "warnings": _name_check["warnings"],
         "name_check": {k: _name_check[k] for k in ("mapped", "pos_mismatch", "unmatched")},
     }
@@ -852,12 +923,14 @@ async def download_employee_target_template(
 async def upload_employee_targets_excel(
     file: UploadFile = File(...),
     overwrite: bool = Form(True),
+    uploaded_by: Optional[str] = Form(None),   # pt.484 — month rule applies when the uploader is known
 ):
     """Bulk-upsert salesperson Sales+GP targets from an Excel file.
 
     Expected columns (case-insensitive, order-independent):
       employee_name, branch, year, month, target_amount, gp_target_amount
     """
+    _up_role = await _actor_role(uploaded_by)
     try:
         contents = await file.read()
         wb = load_workbook(io.BytesIO(contents), data_only=True)
@@ -935,6 +1008,10 @@ async def upload_employee_targets_excel(
 
         if not name or not br or yy < 2000 or mo < 1 or mo > 12:
             errors.append(f"Row {row_idx}: missing employee_name/branch/year/month")
+            continue
+        _mblock = month_edit_block(_up_role, uploaded_by or "", yy, mo) if _up_role else None   # pt.484
+        if _mblock:
+            errors.append(f"Row {row_idx}: {name} — {_month_label(yy, mo)}: {_mblock}")
             continue
 
         key = {"employee_name": name, "branch": br, "year": yy, "month": mo}
@@ -1535,6 +1612,7 @@ async def copy_previous_month_targets(
     staff who already have a target). Reuses the audited bulk-write path, so the
     director branch-lock and audit trail apply."""
     py, pm = (year, month - 1) if month > 1 else (year - 1, 12)
+    await _assert_month_open(employee_id, year, month)   # pt.484
 
     from helpers.branch_scope import get_user_allowed_branches
     allowed = await get_user_allowed_branches(db, employee_id)  # None => all (HQ)

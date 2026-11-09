@@ -349,35 +349,39 @@ async def update_form(form_id: str, update_data: FormUpdate, updated_by: Optiona
     updated.pop("_id", None); return updated
 
 @router.delete("/forms/{form_id}")
-async def delete_form(form_id: str, deleted_by: Optional[str] = None):
-    # Enforce RBAC permission if deleted_by is provided
-    if deleted_by:
-        await verify_permission(deleted_by, "forms", "delete")
-    
-    # Delete the form
-    result = await db.forms.delete_one({"form_id": form_id})
-    if result.deleted_count == 0:
+async def delete_form(form_id: str, request: Request, deleted_by: Optional[str] = None):
+    """pt.484 — HR / SuperAdmin / COO (007) may delete any form, even with submissions. Soft: the form and every related
+    record are copied to `forms_trash` first, so a mistaken delete can be restored by support."""
+    from helpers.session_auth import current_actor
+    eid = str(current_actor(request).get("employee_id") or deleted_by or "")
+    if not eid:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    actor = await db.users.find_one({"employee_id": eid}, {"_id": 0, "role": 1, "name": 1})
+    if not actor:
+        raise HTTPException(status_code=403, detail="User not found")
+    if not (actor.get("role") in ("hr", "superadmin", "coo", "chairman") or eid == "007"
+            or await verify_permission(eid, "hr_forms", "delete") or await verify_permission(eid, "forms", "delete")):
+        raise HTTPException(status_code=403, detail="Only HR, SuperAdmin or the COO can delete forms")
+    form = await db.forms.find_one({"form_id": form_id}, {"_id": 0})
+    if not form:
         raise HTTPException(status_code=404, detail="Form not found")
-    
-    # Delete all related data
-    # Get response_ids first for review cleanup
-    responses = await db.responses.find({"form_id": form_id}, {"response_id": 1}).to_list(1000)
+    responses = await db.responses.find({"form_id": form_id}, {"_id": 0}).to_list(20000)
     response_ids = [r.get("response_id") for r in responses if r.get("response_id")]
-    
-    # Delete reviews for these responses
+    reviews = await db.reviews.find({"response_id": {"$in": response_ids}}, {"_id": 0}).to_list(50000) if response_ids else []
+    assignments = await db.form_assignments.find({"form_id": form_id}, {"_id": 0}).to_list(500)
+    questions = await db.questions.find({"form_id": form_id}, {"_id": 0}).to_list(2000)
+    await db.forms_trash.insert_one({"trash_id": str(uuid.uuid4()), "form_id": form_id, "title": form.get("title"), "status_at_delete": form.get("status"),
+                                     "deleted_by": eid, "deleted_by_name": actor.get("name"), "deleted_at": datetime.utcnow(),
+                                     "counts": {"responses": len(responses), "reviews": len(reviews), "assignments": len(assignments)},
+                                     "form": form, "responses": responses, "reviews": reviews, "assignments": assignments, "questions": questions})
     if response_ids:
         await db.reviews.delete_many({"response_id": {"$in": response_ids}})
-    
-    # Delete responses
     await db.responses.delete_many({"form_id": form_id})
-    
-    # Delete assignments
     await db.form_assignments.delete_many({"form_id": form_id})
-    
-    # Delete questions
     await db.questions.delete_many({"form_id": form_id})
-    
-    return {"message": "Form and all related data deleted successfully"}
+    await db.forms.delete_one({"form_id": form_id})
+    return {"message": "Form and all related data deleted", "deleted_responses": len(responses), "deleted_assignments": len(assignments),
+            "deleted_reviews": len(reviews), "trash": True}
 
 @router.get("/forms/{form_id}/questions")
 async def get_form_questions(form_id: str):

@@ -374,7 +374,8 @@ export default function EmployeeSalesTargets() {
         payload,
       );
       const auditCount = res.data?.audit_entries || 0;
-      const serverSkipped = res.data?.skipped_count || 0;
+      const serverSkipped = (res.data?.skipped_locked || []).length;
+      const closedSkipped: string[] = res.data?.skipped_closed || [];   // pt.484
       // pt.406 — name check from the server: bill spelling differs (auto-mapped by code) / not linked to anyone
       const warns: Array<{ kind: string; name: string; pos_name?: string; code?: string }> = res.data?.warnings || [];
       const unmatched = warns.filter(w => w.kind === 'unmatched');
@@ -398,6 +399,9 @@ export default function EmployeeSalesTargets() {
           : '') +
         (serverSkipped > 0
           ? `\n${serverSkipped} row(s) blocked by server (outside your branch scope).`
+          : '') +
+        (closedSkipped.length > 0
+          ? `\n\n🔒 ${closedSkipped.length} row(s) not saved — ${closedSkipped[0].split(': ').slice(1).join(': ')}`
           : '') + nameNote;
       notify('Saved', successMsg);
       // Clear the just-saved rows so the "edited" badge resets and the saved
@@ -561,12 +565,24 @@ export default function EmployeeSalesTargets() {
   // whose branch is within their scope (the branches in their roster), not just
   // their stationed primary branch. HQ roles bypass entirely.
   const canSaveTargets = FALLBACK_ALLOWED_ROLES.includes(userRole);
+  // pt.484 — month rule (mirrors backend `month_edit_block`): current & future months open to every target
+  // setter; LAST month only HR / the owner (007) / superadmin; older months closed for everyone.
+  const monthRule = useMemo(() => {
+    const uae = new Date(Date.now() + (4 * 60 + new Date().getTimezoneOffset()) * 60000);
+    const cur = uae.getFullYear() * 12 + (uae.getMonth() + 1);
+    const sel = year * 12 + month;
+    const prevEditor = userRole === 'hr' || userRole === 'superadmin' || String(user?.employee_id) === '007';
+    if (sel >= cur) return { editable: true, kind: 'open' as const, prevEditor };
+    if (sel === cur - 1) return { editable: prevEditor, kind: 'previous' as const, prevEditor };
+    return { editable: false, kind: 'closed' as const, prevEditor };
+  }, [year, month, userRole, user?.employee_id]);
   const canEditBranch = useCallback((branch?: string) => {
     if (!canSaveTargets) return false; // view-only role
+    if (!monthRule.editable) return false; // pt.484 — past month
     if (bypassLock) return true;
     if (editableBranchKeys.size === 0) return true; // roster not loaded / no scope yet
     return editableBranchKeys.has(canonBranch(branch));
-  }, [canSaveTargets, bypassLock, editableBranchKeys]);
+  }, [canSaveTargets, bypassLock, editableBranchKeys, monthRule.editable]);
 
   // One-tap copy of the PREVIOUS month's targets into the selected month, grown
   // by the currently-selected Smart-Suggest growth %. Non-destructive (skips
@@ -774,6 +790,19 @@ export default function EmployeeSalesTargets() {
                   </TouchableOpacity>
                 ))}
               </ScrollView>
+              {/* pt.484 — past-month notice */}
+              {monthRule.kind !== 'open' && canSaveTargets && (
+                <View style={[styles.monthRuleBanner, monthRule.editable ? styles.monthRuleOk : styles.monthRuleLocked]} testID="est-month-rule">
+                  <Ionicons name={monthRule.editable ? 'shield-checkmark-outline' : 'lock-closed-outline'} size={16} color={monthRule.editable ? '#92400E' : '#991B1B'} />
+                  <Text style={[styles.monthRuleText, { color: monthRule.editable ? '#92400E' : '#991B1B' }]}>
+                    {monthRule.kind === 'previous'
+                      ? (monthRule.editable
+                        ? `Last month (${MONTHS[month - 1]} ${year}) — you may correct these targets as HR / owner. Every change is audited.`
+                        : `Last month (${MONTHS[month - 1]} ${year}) is locked — only HR or the owner (007) can change it. Ask HR if a correction is needed.`)
+                      : `${MONTHS[month - 1]} ${year} is closed — targets older than last month cannot be changed by anyone.`}
+                  </Text>
+                </View>
+              )}
             </View>
 
             {/* Suggestion bar — auto-fill all empty targets from last 3 months × growth */}
@@ -2145,6 +2174,10 @@ const styles = StyleSheet.create({
   deniedSub: { fontSize: 13, color: Colors.textSecondary, textAlign: 'center' },
 
   periodBlock: { marginBottom: 12 },
+  monthRuleBanner: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, borderRadius: 10, padding: 10, marginTop: 8, borderWidth: 1 },
+  monthRuleOk: { backgroundColor: '#FFFBEB', borderColor: '#FCD34D' },
+  monthRuleLocked: { backgroundColor: '#FEF2F2', borderColor: '#FECACA' },
+  monthRuleText: { flex: 1, fontSize: 12, lineHeight: 17, fontWeight: '600' },
   sectionLabel: { fontSize: 10, fontWeight: '700', color: Colors.textSecondary, letterSpacing: 1, marginBottom: 4 },
   pillRow: { gap: 6, paddingRight: 10, marginBottom: 6 },
   pill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 14, backgroundColor: '#F3F4F6' },

@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect, useNavigation } from 'expo-router';
 import { formAPI, api, authedUrl } from '../../services/api';
+import { confirmDialog } from '../../utils/dialog';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
@@ -83,6 +84,26 @@ export default function FormsList() {
     const n = res?.notify || {};
     showMessage('success', `${res?.message || 'Form recalled'} · telling ${n.not_filled || 0} not filled, ${n.submitted || 0} submitted, ${n.approvers || 0} approvers`);
     loadForms();
+  };
+  // pt.484 — HR / SuperAdmin / COO may delete any form (soft: a copy is kept in the trash)
+  const deleteForm = async (form: any) => {
+    let subs = 0;
+    try { const d = await api.get(`/forms/${form.form_id}`); subs = Number(d.data?.total_submissions || 0); } catch (_) {}
+    const ok = await confirmDialog(
+      `Delete “${form.title}”?`,
+      subs > 0
+        ? `${subs} submission${subs === 1 ? '' : 's'} and all reviews will be deleted with it. If you only want to fix and re-issue the form, use Recall instead. This cannot be undone from the app.`
+        : 'The form and its assignments will be deleted. This cannot be undone from the app.',
+      'Delete',
+    );
+    if (!ok) return;
+    try {
+      const r = await formAPI.deleteForm(form.form_id);
+      showMessage('success', `Deleted “${form.title}”${r.data?.deleted_responses ? ` · ${r.data.deleted_responses} submission(s) removed` : ''}`);
+      loadForms();
+    } catch (e: any) {
+      showMessage('error', e?.response?.data?.detail || 'Could not delete the form');
+    }
   };
 
   const getStatusColor = (status: string) => {
@@ -243,6 +264,11 @@ export default function FormsList() {
                     <View style={[styles.statusBadge, { backgroundColor: getStatusColor(form.status) }]}>
                       <Text style={styles.statusText}>{getStatusLabel(form.status)}</Text>
                     </View>
+                    {canRecall && (
+                      <TouchableOpacity onPress={() => deleteForm(form)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={{ marginLeft: 6, padding: 4 }} testID={`delete-form-${form.form_id}`}>
+                        <Ionicons name="trash-outline" size={18} color="#B91C1C" />
+                      </TouchableOpacity>
+                    )}
                   </View>
                   <Text style={styles.formType}>{form.form_type.toUpperCase()}</Text>
                 </View>

@@ -1,4 +1,7 @@
 # Test Credentials
+> **pt.484 (09/11/2026):** ⚠️ preview backend DB_NAME = `nishka_production` — preview shares the LIVE database; only create/delete `QA-*` tagged data and never recall/delete real forms. Tests: `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt484_month_rule_delete.py` (tags `QA-MR-*`, self-cleaning incl. `forms_trash`). UI: `python3 backend/tests/ui_pt484_smoke.py` (QA admin + 9012). Smokes: use `testID` or text selectors — raw `data-testid` props are not rendered by RN-web.
+
+
 > **pt.482 (09/11/2026) — Recall tests:** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt482_form_recall.py` (QA admin 9001 + 9011/9012/9013; tags `QA-RECALL-*`, self-cleaning — if a run aborts, delete forms/routes whose title/name starts with `QA-RECALL-`). UI: `python3 backend/tests/_pt479_seed.py` → `python3 backend/tests/ui_pt482_recall_smoke.py <form_id>` → `_pt479_seed.py --remove`. Recall notifications are REAL (bell + Nexus WhatsApp) — only ever recall QA forms in preview.
 
 

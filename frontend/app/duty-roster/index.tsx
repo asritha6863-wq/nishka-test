@@ -38,14 +38,21 @@ export default function DutyRosterHome() {
   const pendingTotal = me ? (me.pending?.rosters || 0) + (me.pending?.changes || 0) + (me.pending?.swaps || 0) : 0;
   const hasInbox = !!me && (me.is_owner || me.can_hr_approve || me.maker_stores.length > 0 || me.approver_stores.length > 0);
 
+  const ALL = '__all__';   // pt.484 — HR / owner land on an all-stores overview (what each store has planned, and its status)
   const load = useCallback(async (st?: string) => {
     if (!eid) return;
     try {
       const m = (await api.get('/duty-roster/me', { params: { employee_id: eid } })).data as Me;
       setMe(m);
-      const b = st || store || m.maker_stores[0] || m.approver_stores[0] || m.stores[0] || '';
+      const b = st || store || (m.view_all && !m.maker_stores.length && !m.approver_stores.length ? ALL : '') || m.maker_stores[0] || m.approver_stores[0] || m.stores[0] || '';
       if (!b) { setDenied(true); setLoading(false); return; }
       setStore(b);
+      if (b === ALL) {
+        const r = await api.get('/duty-roster/rosters', { params: { employee_id: eid, limit: 120 } });
+        setRosters(r.data.rosters || []);
+        setSwaps([]);
+        return;
+      }
       const [r, s] = await Promise.all([
         api.get('/duty-roster/rosters', { params: { employee_id: eid, branch: b, limit: 12 } }),
         api.get('/duty-roster/swaps', { params: { employee_id: eid, scope: 'manage', branch: b, limit: 30 } }).catch(() => ({ data: { swaps: [] } })),
@@ -57,7 +64,22 @@ export default function DutyRosterHome() {
   useFocusEffect(useCallback(() => { load(); }, [eid])); // eslint-disable-line react-hooks/exhaustive-deps
   const onRefresh = useCallback(async () => { setRefreshing(true); await load(); setRefreshing(false); }, [load]);
 
-  const canPlan = !!me && (me.is_owner || me.maker_stores.includes(store));
+  const allView = store === ALL;
+  const canPlan = !!me && !allView && (me.is_owner || me.maker_stores.includes(store));
+  // pt.484 — per-store overview: latest roster for each store (or none yet)
+  const overview = React.useMemo(() => {
+    if (!me || !allView) return [];
+    const byStore: Record<string, RosterSum[]> = {};
+    rosters.forEach((r) => { (byStore[r.branch] = byStore[r.branch] || []).push(r); });
+    return me.stores.map((b) => {
+      const list = (byStore[b] || []).sort((x, y) => y.date_from.localeCompare(x.date_from));
+      const today = isoOf(new Date());
+      const live = list.find((r) => r.status === 'published' && r.date_from <= today && r.date_to >= today);
+      const waiting = list.filter((r) => r.status === 'pending_director' || r.revision_status === 'pending_director').length;
+      const drafts = list.filter((r) => r.status === 'draft').length;
+      return { branch: b, latest: list[0], live, waiting, drafts, count: list.length };
+    });
+  }, [me, rosters, allView]);
   const dayAfter = (iso: string) => { const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + 1); return isoOf(d); };
   const lengthOf = (r: RosterSum) => Math.round((new Date(r.date_to + 'T00:00:00').getTime() - new Date(r.date_from + 'T00:00:00').getTime()) / 864e5) + 1;
   const openNew = (from?: RosterSum) => { setCopyFrom(from || null); setNewFrom(from ? dayAfter(from.date_to) : mondays()[1]); setNewDays(from ? lengthOf(from) : 7); setCopyLast(true); setShowNew(true); };
@@ -88,11 +110,12 @@ export default function DutyRosterHome() {
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
           {me.stores.length > 1 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
+              {me.view_all && <TouchableOpacity onPress={() => { setStore(ALL); setLoading(true); load(ALL); }} style={[styles.chip, allView && styles.chipOn]} testID="dr-store-all"><Text style={[styles.chipText, allView && { color: '#fff' }]}>All stores</Text></TouchableOpacity>}
               {me.stores.map((b) => <TouchableOpacity key={b} onPress={() => { setStore(b); setLoading(true); load(b); }} style={[styles.chip, store === b && styles.chipOn]} testID={`dr-store-${b}`}><Text style={[styles.chipText, store === b && { color: '#fff' }]}>{b}</Text></TouchableOpacity>)}
             </ScrollView>
           )}
           <View style={styles.roleRow} testID="dr-role">
-            <Text style={styles.roleText}>{store} · {me.is_owner ? 'Owner' : me.maker_stores.includes(store) ? 'Store manager — you plan' : me.approver_stores.includes(store) ? 'Store Director — you approve' : me.view_all ? 'HR — final approval of changes' : 'Viewer'}</Text>
+            <Text style={styles.roleText}>{allView ? `All stores · ${me.is_owner ? 'Owner' : 'HR'} — every store's roster, any status` : `${store} · ${me.is_owner ? 'Owner' : me.maker_stores.includes(store) ? 'Store manager — you plan' : me.approver_stores.includes(store) ? 'Store Director — you approve' : me.view_all ? 'HR — final approval of changes' : 'Viewer'}`}</Text>
           </View>
           {hasInbox && (
             <TouchableOpacity style={styles.inboxBtn} onPress={() => router.push('/duty-roster/inbox' as any)} testID="dr-inbox">
@@ -102,7 +125,7 @@ export default function DutyRosterHome() {
               <Ionicons name="chevron-forward" size={16} color="#92400E" />
             </TouchableOpacity>
           )}
-          {(canPlan || (!!me && (me.is_owner || me.is_hr || me.approver_stores.includes(store)))) && (
+          {(canPlan || (!!me && !allView && (me.is_owner || me.is_hr || me.approver_stores.includes(store)))) && (
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <TouchableOpacity style={[styles.woBtn, { flex: 1 }]} onPress={() => router.push(`/duty-roster/weekly-off?branch=${encodeURIComponent(store)}` as any)} testID="dr-weekly-off">
                 <Ionicons name="calendar-clear-outline" size={18} color="#9A3412" />
@@ -121,15 +144,41 @@ export default function DutyRosterHome() {
               <Ionicons name="add-circle" size={20} color="#fff" /><Text style={styles.newText}>New roster</Text>
             </TouchableOpacity>
           )}
-          <Text style={styles.section}>Rosters</Text>
-          {rosters.length === 0 && <View style={styles.empty} testID="dr-empty"><Text style={styles.emptySub}>No roster planned for {store} yet.</Text></View>}
+          {allView && (
+            <View testID="dr-overview">
+              <Text style={styles.section}>Store by store</Text>
+              {overview.map((o) => {
+                const st = o.latest ? (STATUS[o.latest.status] || ['#F1F5F9', '#475569', o.latest.status]) : ['#FEE2E2', '#B91C1C', 'No roster yet'];
+                return (
+                  <TouchableOpacity key={o.branch} style={styles.card} onPress={() => { if (o.latest) router.push(`/duty-roster/${o.latest.roster_id}` as any); else { setStore(o.branch); setLoading(true); load(o.branch); } }} testID={`dr-overview-${o.branch}`}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.cardTitle}>{o.branch}</Text>
+                        {o.latest ? (
+                          <Text style={styles.cardSub}>Latest {nice(o.latest.date_from)} → {nice(o.latest.date_to)}{o.latest.created_by_name ? ` · by ${o.latest.created_by_name}` : ''} · {o.count} roster{o.count === 1 ? '' : 's'}</Text>
+                        ) : (
+                          <Text style={[styles.cardSub, { color: '#B91C1C' }]}>The store has not planned any week yet.</Text>
+                        )}
+                        {(o.waiting > 0 || o.drafts > 0) && <Text style={[styles.cardSub, { color: '#92400E', fontWeight: '700' }]}>{[o.waiting ? `${o.waiting} waiting for approval` : '', o.drafts ? `${o.drafts} draft${o.drafts === 1 ? '' : 's'} in progress` : ''].filter(Boolean).join(' · ')}</Text>}
+                        {!o.live && o.latest && <Text style={[styles.cardSub, { color: '#B91C1C' }]}>No published roster for this week</Text>}
+                      </View>
+                      <View style={[styles.badge, { backgroundColor: st[0] }]}><Text style={[styles.badgeText, { color: st[1] }]}>{st[2]}</Text></View>
+                      <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
+          <Text style={styles.section}>{allView ? 'All rosters (newest first)' : 'Rosters'}</Text>
+          {rosters.length === 0 && <View style={styles.empty} testID="dr-empty"><Text style={styles.emptySub}>{allView ? 'No store has planned a roster yet.' : `No roster planned for ${store} yet.`}</Text></View>}
           {rosters.map((r) => {
             const st = STATUS[r.status] || ['#F1F5F9', '#475569', r.status];
             return (
               <View key={r.roster_id} style={styles.card}>
                 <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }} onPress={() => router.push(`/duty-roster/${r.roster_id}` as any)} testID={`dr-roster-${r.roster_id}`}>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.cardTitle}>{nice(r.date_from)} → {nice(r.date_to)}</Text>
+                    <Text style={styles.cardTitle}>{allView ? `${r.branch} · ` : ''}{nice(r.date_from)} → {nice(r.date_to)}</Text>
                     <Text style={styles.cardSub}>{r.staff_count} staff{r.version ? ` · v${r.version}` : ''}{r.status === 'published' ? ` · edited ${r.edit_count || 0}×` : ''}{r.change_count ? ` · ${r.change_count} change(s)` : ''}{r.created_by_name ? ` · by ${r.created_by_name}` : ''}</Text>
                     {!!r.revision_status && <Text style={[styles.cardSub, { color: '#92400E', fontWeight: '700' }]} testID={`dr-roster-rev-${r.roster_id}`}>{r.revision_status === 'pending_director' ? `Edit by ${r.revision_by || 'manager'} waiting for the store head` : 'Edit in progress — not sent yet'}</Text>}
                     {!!r.rejected_reason && <Text style={[styles.cardSub, { color: '#B91C1C' }]}>Rejected: {r.rejected_reason}</Text>}

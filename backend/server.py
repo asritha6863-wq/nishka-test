@@ -431,6 +431,8 @@ _SAFETY_ALLOW_LIST_SUBSTRINGS = [
     "/api/ai/assistant/sessions/",
     # pt.481 — ending a stand-in (form approval delegation) — owner / HR scoped, nothing else is removed
     "/api/form-routes/delegations/",
+    # pt.484 — form delete is SOFT (full copy kept in forms_trash) and HR / SuperAdmin / COO only
+    "/api/forms/",
 ]
 
 # Specific destructive POST endpoints (bulk Excel uploads) that we also block
