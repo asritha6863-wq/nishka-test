@@ -1,4 +1,7 @@
 # Test Credentials
+> **pt.485 (09/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt485_nudge_digest_alerts.py` — safe on the live DB because QA actors (is_test_account) only reach QA accounts (9011 manager / 9012 director at HAMDAN); cleans `duty_roster_nudges`, `duty_roster_digest_log`, `target_change_alerts` by 9001 and QA-TA-* targets. Never run `/duty-roster/digest/run?dry_run=false` without `only_me=true`, and never nudge as a real HR account in preview.
+
+
 > **pt.484 (09/11/2026):** ⚠️ preview backend DB_NAME = `nishka_production` — preview shares the LIVE database; only create/delete `QA-*` tagged data and never recall/delete real forms. Tests: `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt484_month_rule_delete.py` (tags `QA-MR-*`, self-cleaning incl. `forms_trash`). UI: `python3 backend/tests/ui_pt484_smoke.py` (QA admin + 9012). Smokes: use `testID` or text selectors — raw `data-testid` props are not rendered by RN-web.
 
 

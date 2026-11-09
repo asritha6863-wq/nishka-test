@@ -1,6 +1,6 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, Switch } from 'react-native';
-import { showAlert } from '../../utils/dialog';
+import { showAlert, confirmDialog } from '../../utils/dialog';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
@@ -66,6 +66,40 @@ export default function DutyRosterHome() {
 
   const allView = store === ALL;
   const canPlan = !!me && !allView && (me.is_owner || me.maker_stores.includes(store));
+  const canNudge = !!me && (me.is_owner || me.is_hr);
+  // pt.485 — nudges already sent today (per store) + digest preview
+  const [nudged, setNudged] = useState<Record<string, any>>({});
+  const [nudging, setNudging] = useState<string | null>(null);
+  useEffect(() => {
+    if (!eid || !allView || !canNudge) return;
+    api.get('/duty-roster/nudge/today', { params: { employee_id: eid } }).then((r) => setNudged(r.data || {})).catch(() => {});
+  }, [eid, allView, canNudge, rosters]);
+  const nudge = async (branch: string, state: string) => {
+    const ok = await confirmDialog(`Nudge ${branch}?`, state === 'pending' ? `WhatsApp the Store Director(s) to approve this week's roster.` : `WhatsApp the store manager(s) to plan and send this week's roster.`, 'Send WhatsApp');
+    if (!ok) return;
+    setNudging(branch);
+    try {
+      const r = await api.post('/duty-roster/nudge', { branch }, { params: { employee_id: eid } });
+      if (r.data?.already) {
+        const l = r.data.last;
+        const again = await confirmDialog('Already nudged today', `${l.by_name || l.by} nudged ${branch} at ${new Date(l.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Send again?`, 'Send again');
+        if (again) {
+          const r2 = await api.post('/duty-roster/nudge', { branch, force: true }, { params: { employee_id: eid } });
+          showAlert('Sent', `WhatsApp sent to ${(r2.data.to || []).map((x: any) => x.name).join(', ')}`);
+        }
+      } else {
+        showAlert('Sent', `WhatsApp sent to ${(r.data.to || []).map((x: any) => x.name).join(', ') || 'the store'} for week ${r.data.week}.`);
+      }
+      const t = await api.get('/duty-roster/nudge/today', { params: { employee_id: eid } }); setNudged(t.data || {});
+    } catch (e: any) { showAlert('Could not nudge', e?.response?.data?.detail || 'Try again'); } finally { setNudging(null); }
+  };
+  const previewDigest = async (sendMe: boolean) => {
+    try {
+      const r = await api.post('/duty-roster/digest/run', null, { params: { employee_id: eid, dry_run: !sendMe, only_me: sendMe } });
+      if (sendMe) showAlert('Digest sent to you', `Week ${r.data.week || ''}: check WhatsApp / the bell.`);
+      else showAlert(`Monday digest preview · goes to ${(r.data.would_notify || []).length} people`, r.data.text || '');
+    } catch (e: any) { showAlert('Digest', e?.response?.data?.detail || 'Try again'); }
+  };
   // pt.484 — per-store overview: latest roster for each store (or none yet)
   const overview = React.useMemo(() => {
     if (!me || !allView) return [];
@@ -146,9 +180,19 @@ export default function DutyRosterHome() {
           )}
           {allView && (
             <View testID="dr-overview">
-              <Text style={styles.section}>Store by store</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={styles.section}>Store by store</Text>
+                {canNudge && (
+                  <View style={{ flexDirection: 'row', gap: 12 }}>
+                    <TouchableOpacity onPress={() => previewDigest(false)} testID="dr-digest-preview"><Text style={{ fontSize: 12, color: '#0F766E', fontWeight: '700' }}>Monday digest</Text></TouchableOpacity>
+                    <TouchableOpacity onPress={() => previewDigest(true)} testID="dr-digest-send-me"><Text style={{ fontSize: 12, color: '#0F766E', fontWeight: '700' }}>Send me now</Text></TouchableOpacity>
+                  </View>
+                )}
+              </View>
               {overview.map((o) => {
                 const st = o.latest ? (STATUS[o.latest.status] || ['#F1F5F9', '#475569', o.latest.status]) : ['#FEE2E2', '#B91C1C', 'No roster yet'];
+                const weekState = o.live ? 'published' : (o.waiting ? 'pending' : (o.drafts ? 'draft' : 'none'));
+                const n = nudged[o.branch];
                 return (
                   <TouchableOpacity key={o.branch} style={styles.card} onPress={() => { if (o.latest) router.push(`/duty-roster/${o.latest.roster_id}` as any); else { setStore(o.branch); setLoading(true); load(o.branch); } }} testID={`dr-overview-${o.branch}`}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -161,10 +205,17 @@ export default function DutyRosterHome() {
                         )}
                         {(o.waiting > 0 || o.drafts > 0) && <Text style={[styles.cardSub, { color: '#92400E', fontWeight: '700' }]}>{[o.waiting ? `${o.waiting} waiting for approval` : '', o.drafts ? `${o.drafts} draft${o.drafts === 1 ? '' : 's'} in progress` : ''].filter(Boolean).join(' · ')}</Text>}
                         {!o.live && o.latest && <Text style={[styles.cardSub, { color: '#B91C1C' }]}>No published roster for this week</Text>}
+                        {!!n && <Text style={[styles.cardSub, { color: '#0F766E' }]}>Nudged today {new Date(n.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} by {n.by_name || n.by} → {(n.to || []).map((x: any) => x.name).join(', ')}</Text>}
                       </View>
                       <View style={[styles.badge, { backgroundColor: st[0] }]}><Text style={[styles.badgeText, { color: st[1] }]}>{st[2]}</Text></View>
                       <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
                     </View>
+                    {canNudge && !o.live && (
+                      <TouchableOpacity onPress={() => nudge(o.branch, weekState)} disabled={nudging === o.branch} style={styles.nudgeBtn} testID={`dr-nudge-${o.branch}`}>
+                        <Ionicons name="logo-whatsapp" size={14} color="#fff" />
+                        <Text style={styles.nudgeTxt}>{nudging === o.branch ? 'Sending…' : weekState === 'pending' ? 'Nudge director to approve' : weekState === 'draft' ? 'Nudge manager to send the draft' : 'Nudge manager to plan this week'}</Text>
+                      </TouchableOpacity>
+                    )}
                   </TouchableOpacity>
                 );
               })}
@@ -247,6 +298,8 @@ const styles = StyleSheet.create({
   cardSub: { fontSize: 12, color: '#64748B', marginTop: 2 },
   badge: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
   badgeText: { fontSize: 11, fontWeight: '800' },
+  nudgeBtn: { marginTop: 10, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#15803D', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 7 },
+  nudgeTxt: { color: '#fff', fontSize: 12, fontWeight: '700' },
   empty: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', borderStyle: 'dashed', padding: 22, alignItems: 'center' },
   emptyTitle: { fontSize: 16, fontWeight: '800', color: '#334155', marginTop: 12 },
   emptySub: { fontSize: 13, color: '#64748B', textAlign: 'center', lineHeight: 19, marginTop: 6 },

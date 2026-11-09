@@ -4,6 +4,7 @@ routes/sales_dashboard.py (package split, v213.117). Logic unchanged;
 shared names (router, constants, helpers, imports) come from `.core`."""
 from .core import *  # noqa: F401,F403
 from .core import _is_sales_target_eligible  # noqa: F401
+from typing import Any  # noqa: E402
 from helpers.incentive_exempt import incentive_gp_expr  # noqa: E402
 
 
@@ -60,6 +61,97 @@ async def targets_month_rule(employee_id: str = Query(...), year: int = Query(..
     return {"year": year, "month": month, "editable": why is None, "reason": why,
             "kind": "open" if sel >= cur else ("previous" if sel == cur - 1 else "closed"),
             "previous_month_editor": role in PREV_MONTH_EDITOR_ROLES or str(employee_id) in PREV_MONTH_EDITOR_IDS}
+
+
+# ───────────────────────────── pt.485 — store directors are told when HR / 007 corrects a past month ─────────────────────────────
+_DIRECTOR_ROLES_FOR_ALERT = ("director", "cluster_director")
+_FIELD_LABEL = {"target_amount": "Sales", "gp_target_amount": "GP", "scheme_target_amount": "Scheme"}
+
+
+async def branch_directors(branch: str) -> List[str]:
+    """Store Director(s) of a branch: Duty-Roster approvers for the store ∪ directors whose branch scope contains it."""
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+    key = normalize_branch(branch) or (branch or "").upper()
+    ids: set = set()
+    try:
+        from routes.duty_roster import get_settings as _dr_settings
+        ids |= {str(x) for x in ((await _dr_settings()).get("store_roles") or {}).get(key, {}).get("approvers") or []}
+    except Exception:  # noqa: BLE001
+        pass
+    async for u in db.users.find({"role": {"$in": list(_DIRECTOR_ROLES_FOR_ALERT)}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1}):
+        allowed = await get_user_allowed_branches(db, u["employee_id"])
+        if allowed and key in {normalize_branch(b) or b for b in allowed}:
+            ids.add(str(u["employee_id"]))
+    return sorted(ids)
+
+
+def _fmt_aed(v) -> str:
+    try:
+        return f"{float(v or 0):,.0f}"
+    except (TypeError, ValueError):
+        return str(v)
+
+
+async def alert_target_corrections(actor: Dict[str, Any], audits: List[Dict[str, Any]], dry_run: bool = False) -> Dict[str, Any]:
+    """One WhatsApp + bell per Store Director per (branch, month) listing what HR / the owner changed."""
+    from helpers.notifications import create_notification
+    from routes.otp_auth import _choose_otp_mobile
+    from routes.whatsapp_service import send_whatsapp_text
+    by = f"{actor.get('name') or actor.get('employee_id')} ({'owner' if str(actor.get('employee_id')) == '007' else (actor.get('role') or 'HR').upper()})"
+    groups: Dict[tuple, Dict[str, list]] = {}
+    for a in audits:
+        g = groups.setdefault((a["branch"], int(a["year"]), int(a["month"])), {})
+        g.setdefault(a["employee_name"], []).append(f"{_FIELD_LABEL.get(a['field'], a['field'])} {_fmt_aed(a['old_value'])} → {_fmt_aed(a['new_value'])}")
+    out = {"groups": 0, "notified": [], "no_director": [], "dry_run": dry_run, "messages": []}
+    _actor_doc = await db.users.find_one({"employee_id": str(actor.get("employee_id"))}, {"_id": 0, "is_test_account": 1}) or {}
+    actor_is_test = bool(_actor_doc.get("is_test_account"))   # QA actors only ever reach QA directors
+    for (branch, y, m), people in groups.items():
+        out["groups"] += 1
+        lines = [f"• {n}: {' · '.join(ch)}" for n, ch in people.items()]
+        head = f"{by} corrected *{_month_label(y, m)}* targets for {len(people)} of your {branch} staff:"
+        text = head + "\n" + "\n".join(lines[:12]) + (f"\n… and {len(lines) - 12} more" if len(lines) > 12 else "") + "\nFull detail: Nishka One → Set Targets → Audit Log."
+        directors = [d for d in await branch_directors(branch) if d != str(actor.get("employee_id"))]
+        if actor_is_test:
+            directors = [d for d in directors if ((await db.users.find_one({"employee_id": d}, {"_id": 0, "is_test_account": 1})) or {}).get("is_test_account")]
+        if not directors:
+            out["no_director"].append(branch)
+        out["messages"].append({"branch": branch, "month": _month_label(y, m), "to": directors, "text": text})
+        if dry_run:
+            continue
+        for d in directors:
+            u = await db.users.find_one({"employee_id": d}, {"_id": 0, "employee_id": 1, "name": 1, "mobile": 1, "phone": 1, "whatsapp": 1, "mobile_number": 1, "whatsapp_number": 1, "is_test_account": 1})
+            if not u:
+                continue
+            try:
+                await create_notification(f"{_month_label(y, m)} targets corrected · {branch}", head.replace("*", "") + " " + "; ".join(ch for chs in people.values() for ch in chs)[:400], "target_corrected",
+                                          recipient_employee_id=d, reference_type="targets", reference_id=f"{branch}|{y}-{m:02d}")
+            except Exception as e:  # noqa: BLE001
+                logger.warning("[targets] bell to %s failed: %s", d, e)
+            mob, _ch = _choose_otp_mobile(u)
+            if mob:
+                try:
+                    first = (u.get("name") or "").split()[0].title() or "there"
+                    await send_whatsapp_text(mob, f"Hi {first}. {text}", context={"module": "targets", "kind": "target_corrected", "employee_id": d, "branch": branch})
+                    out["notified"].append(d)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("[targets] WhatsApp to %s failed: %s", d, e)
+        await db.target_change_alerts.insert_one({"alert_id": str(uuid.uuid4()), "at": datetime.now(timezone.utc).isoformat(), "by": actor.get("employee_id"), "by_name": actor.get("name"),
+                                                 "branch": branch, "year": y, "month": m, "to": directors, "people": list(people.keys()), "text": text})
+    return out
+
+
+@router.post("/targets/correction-alert/preview")
+async def correction_alert_preview(employee_id: str = Query(...), year: int = Query(...), month: int = Query(..., ge=1, le=12), branch: Optional[str] = Query(None)):
+    """pt.485 — HR / owner: see who would be told (and what) for the corrections already made to a month."""
+    role = await _actor_role(employee_id)
+    if not (role in PREV_MONTH_EDITOR_ROLES or str(employee_id) in PREV_MONTH_EDITOR_IDS):
+        raise HTTPException(status_code=403, detail="HR / owner only")
+    q: Dict[str, Any] = {"year": year, "month": month, "changed_by": str(employee_id)}
+    if branch:
+        q["branch"] = branch
+    audits = await db.employee_target_audit.find(q, {"_id": 0}).sort("changed_at", -1).to_list(500)
+    u = await db.users.find_one({"employee_id": str(employee_id)}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1})
+    return await alert_target_corrections(u or {"employee_id": employee_id}, audits, dry_run=True)
 
 
 @router.get("/targets/unlinked-salespeople")
@@ -460,6 +552,15 @@ async def set_employee_targets_bulk(
 
     if audit_inserts:
         await db.employee_target_audit.insert_many(audit_inserts)
+        # pt.485 — HR / 007 / superadmin corrected a PAST month → tell the store directors concerned
+        try:
+            from helpers.uae_date import uae_now
+            _n = uae_now()
+            _past = [a for a in audit_inserts if int(a["year"]) * 12 + int(a["month"]) < _n.year * 12 + _n.month]
+            if _past and (actor_role in PREV_MONTH_EDITOR_ROLES or str(assigned_by) in PREV_MONTH_EDITOR_IDS):
+                asyncio.ensure_future(alert_target_corrections({"employee_id": assigned_by, "name": actor_name, "role": actor_role}, _past))
+        except Exception as _e:  # noqa: BLE001
+            logger.warning("[targets] correction alert skipped: %s", _e)
 
     return {
         "success": True,

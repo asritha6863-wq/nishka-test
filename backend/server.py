@@ -107,6 +107,8 @@ app.include_router(masters.router)
 app.include_router(attendance.router)
 app.include_router(shifts.router)
 from routes import duty_roster as _duty_roster  # noqa: E402  pt.414
+from routes import duty_roster_ops as _duty_roster_ops  # noqa: E402  pt.485 — nudge + Monday digest (literal paths, before the main router)
+app.include_router(_duty_roster_ops.router)
 app.include_router(_duty_roster.router)
 app.include_router(payroll.router)
 app.include_router(erp_integration.router)
@@ -819,6 +821,9 @@ async def _deferred_boot():
             # pt.414 — Duty Roster: 8 pm UAE WhatsApp reminder of tomorrow's duty (time configurable in Duty Roster settings)
             from routes.duty_roster import start_duty_reminder_scheduler
             start_duty_reminder_scheduler()
+            # pt.485 — Duty Roster: Monday 09:00 UAE status digest to HR / owner (which stores published this week)
+            from routes.duty_roster_ops import start_roster_digest_scheduler
+            start_roster_digest_scheduler()
 
             # pt.432 — mobile punch-in reminders (not punched in N min after shift start · still in M min after shift end)
             from routes.mobile_punch import start_punch_reminder_scheduler
