@@ -3,11 +3,13 @@ import { Alert, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } 
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../../services/api';
 import { Colors } from '../../constants/Colors';
+import { RouteHistory } from './RouteHistory';
 
 export interface QueueItem {
   response_id: string; form: { form_id: string; title: string } | null; employee: { employee_id: string; name: string; branch_id?: string };
   submitted_at?: string; comments?: string; step: { index: number; label: string; is_final: boolean; of: number }; route_name?: string;
   approved_so_far: { label: string; by?: string; at?: string; comment?: string }[];
+  on_behalf_of?: string | null;
 }
 
 const dmy = (s?: string) => { if (!s) return ''; const d = new Date(s); return isNaN(d.getTime()) ? '' : `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`; };
@@ -49,7 +51,11 @@ export const RouteApprovals: React.FC<{ items: QueueItem[]; actorId: string; onC
           </View>
           <Text style={st.form}>{it.form?.title || 'Assessment form'}</Text>
           <Text style={st.muted}>Route: {it.route_name}{it.approved_so_far.length ? ` · approved by ${it.approved_so_far.map((a) => a.by || a.label).join(', ')}` : ''}</Text>
+          {!!it.on_behalf_of && (
+            <View style={st.behalf} testID={`route-behalf-${it.response_id}`}><Ionicons name="swap-horizontal-outline" size={12} color="#0F766E" /><Text style={st.behalfTxt}>Standing in for {it.on_behalf_of}</Text></View>
+          )}
           {!!it.comments && <Text style={st.comment}>“{it.comments}”</Text>}
+          <RouteHistory responseId={it.response_id} collapsible />
           {it.step.is_final ? (
             <TouchableOpacity style={st.primary} onPress={() => onReview(it)} testID={`route-review-${it.response_id}`}>
               <Ionicons name="create-outline" size={16} color="#fff" /><Text style={st.primaryTxt}>Review & score</Text>
@@ -93,6 +99,8 @@ const st = StyleSheet.create({
   pillTxt: { fontSize: 10, fontWeight: '800', color: '#92400E' },
   form: { fontSize: 13, fontWeight: '600', color: Colors.textPrimary, marginTop: 10 },
   comment: { fontSize: 12, color: Colors.textSecondary, fontStyle: 'italic', marginTop: 6 },
+  behalf: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', backgroundColor: '#CCFBF1', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3, marginTop: 6 },
+  behalfTxt: { fontSize: 11, color: '#0F766E', fontWeight: '600' },
   btnRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
   primary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: Colors.primary, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 10, marginTop: 12 },
   primaryTxt: { color: '#fff', fontWeight: '700', fontSize: 13 },

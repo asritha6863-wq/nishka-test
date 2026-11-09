@@ -6,6 +6,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { BackButton } from '../../components/BackButton';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
+import { DelegationSheet } from '../../components/forms/DelegationSheet';
 
 export interface RouteStep { type: string; label?: string; employee_id?: string; name?: string }
 export interface RouteTpl { route_id: string; name: string; description?: string; steps: RouteStep[]; summary: string }
@@ -129,6 +131,8 @@ export default function FormRoutes() {
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<RouteTpl | null | 'new'>(null);
   const [headFor, setHeadFor] = useState<string | null>(null);
+  const [deleg, setDeleg] = useState(false);
+  const me = useAuthStore((s) => s.user);
 
   const load = async () => {
     try {
@@ -180,11 +184,18 @@ export default function FormRoutes() {
               <Text style={[st.headName, !h.head_name && { color: '#B45309' }]}>{h.head_name ? `${h.head_name} (#${h.head_employee_id})` : 'not set — tap to pick'}</Text>
             </TouchableOpacity>
           ))}
+          <Text style={[st.label, { marginTop: 20 }]}>Stand-ins (approvers on leave)</Text>
+          <Text style={st.muted}>Hand someone's pending and new approvals to a colleague between two dates. Approvers can also set this themselves from "Awaiting my approval".</Text>
+          <TouchableOpacity style={st.headRow} onPress={() => setDeleg(true)} testID="route-delegations-open">
+            <Text style={st.headDept}>Manage stand-ins</Text>
+            <Ionicons name="chevron-forward" size={16} color={Colors.textSecondary} />
+          </TouchableOpacity>
           <View style={{ height: 40 }} />
         </ScrollView>
       )}
       {editing && <RouteEditor initial={editing === 'new' ? null : editing} people={people} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
       {headFor && <PersonPicker people={people} onClose={() => setHeadFor(null)} onPick={(p) => setHead(headFor, p.employee_id)} />}
+      {deleg && <DelegationSheet employeeId={me?.employee_id || ''} employeeName={me?.name} canPickEmployee onClose={() => setDeleg(false)} />}
     </SafeAreaView>
   );
 }

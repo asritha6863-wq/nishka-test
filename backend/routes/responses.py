@@ -198,6 +198,7 @@ async def create_response(response_data: dict):
         from routes.form_routes import start_route
         if existing and existing.get("response_id"):
             response_dict["response_id"] = existing["response_id"]
+            response_dict["route_history"] = existing.get("route_history") or []   # pt.481 — keep the audit trail across re-fills
         response_dict.update(await start_route(response_dict, form_doc, employee))
     
     if existing:

@@ -18,6 +18,7 @@ import { useAuthStore } from '../../store/authStore';
 import { api, formAPI, authedUrl } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
+import { RouteHistory } from '../../components/forms/RouteHistory';
 
 interface ResponseData {
   employee_id: string;
@@ -232,6 +233,8 @@ export default function FormResponsesPage() {
               key={response.response_id || index}
               style={styles.responseCard}
             >
+              <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <View style={styles.responseIcon}>
                 <Ionicons name={getStatusIcon(response.status)} size={20} color={getStatusColor(response.status)} />
               </View>
@@ -248,6 +251,9 @@ export default function FormResponsesPage() {
                 <Text style={[styles.statusText, { color: getStatusColor(response.status), fontSize: 10 }]}>
                   {response.status?.replace(/_/g, ' ').toUpperCase()}
                 </Text>
+              </View>
+              </View>
+              {!!response.route && <RouteHistory responseId={response.response_id} collapsible />}
               </View>
             </View>
           ))

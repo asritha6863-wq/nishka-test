@@ -17,6 +17,7 @@ import { Colors } from '../constants/Colors';
 import { api } from '../services/api';
 
 import { BackButton } from '../components/BackButton';
+import { RouteHistory } from '../components/forms/RouteHistory';
 import { Ionicons } from '@expo/vector-icons';
 
 export default function ReviewForm() {
@@ -639,6 +640,9 @@ export default function ReviewForm() {
               </View>
             </View>
           )}
+
+          {/* pt.481 — approval trail for routed forms */}
+          {responseData?.route && <RouteHistory responseId={responseId} />}
 
           {/* Manager's Comments - Show to Director/COO/Chairman */}
           {managerReview?.reviewer_comments && (

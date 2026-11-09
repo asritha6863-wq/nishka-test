@@ -16,6 +16,7 @@ import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { api, formAPI } from '../../services/api';
 import { RoutePicker } from '../../components/forms/RoutePicker';
+import { confirmDialog, showAlert } from '../../utils/dialog';
 
 interface Question {
   id: string;
@@ -52,6 +53,21 @@ export default function FormDetailPage() {
       const r = await api.put(`/forms/${formId}/route`, { route_id: routeId === 'direct' ? null : routeId });
       setForm((f) => (f ? { ...f, review_route: r.data.review_route } : f));
       setChangingRoute(false);
+      const n = Number(r.data?.pending_count || 0);
+      if (n > 0) {
+        // pt.481 — offer to move submissions already waiting with managers onto the new route
+        const yes = await confirmDialog(
+          `${n} submission${n === 1 ? '' : 's'} still waiting`,
+          `Move ${n === 1 ? 'it' : 'them'} onto “${r.data.review_route?.name}” now? New submissions follow the new route either way.`,
+          `Move ${n}`,
+        );
+        if (yes) {
+          try {
+            const m = await api.post(`/forms/${formId}/route/apply-pending`, {});
+            showAlert('Moved', `${m.data.moved} submission${m.data.moved === 1 ? '' : 's'} now follow “${m.data.route}”.`);
+          } catch (e: any) { showAlert('Could not move', e?.response?.data?.detail || 'Try again'); }
+        }
+      }
     } catch (e: any) { Alert.alert('Could not change route', e?.response?.data?.detail || 'Try again'); }
   };
 

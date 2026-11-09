@@ -157,7 +157,21 @@ async def set_form_route(form_id: str, request: Request):
     r = await db.forms.update_one({"form_id": form_id}, {"$set": {"review_route": snap}})
     if not r.matched_count:
         raise HTTPException(status_code=404, detail="Form not found")
-    return {"ok": True, "review_route": snap}
+    from routes.form_routes import PENDING_STATUSES
+    pending = await db.responses.count_documents({"form_id": form_id, "status": {"$in": PENDING_STATUSES}})
+    return {"ok": True, "review_route": snap, "pending_count": pending}
+
+
+@router.post("/forms/{form_id}/route/apply-pending")
+async def apply_route_to_pending(form_id: str, request: Request):
+    """pt.481 — move submissions still waiting with managers/approvers onto the form's current route."""
+    from helpers.session_auth import require_actor_permission
+    from routes.form_routes import reroute_pending
+    actor = await require_actor_permission(request, "hr_forms", "update")
+    form = await db.forms.find_one({"form_id": form_id}, {"_id": 0})
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    return await reroute_pending(form, actor)
 
 
 @router.get("/forms/active-progress")

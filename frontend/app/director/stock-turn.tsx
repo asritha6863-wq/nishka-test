@@ -60,6 +60,7 @@ const GOAL_ADMIN_ROLES = ['superadmin', 'coo', 'chairman', 'md', 'hr'];
 type ProductRow = {
   product: string; purity: string; unit?: string; sales_wt: number; sales_pcs: number;
   avg_stock_wt: number; avg_stock_pcs: number;
+  closing_stock_wt?: number; closing_stock_pcs?: number; closing_date?: string | null;
   proposal_stock_wt: number; proposal_stock_pcs: number;
   annualized_wt: number; annualized_pcs: number;
   stock_turn_wt: number | null; stock_turn_pcs: number | null;
@@ -82,6 +83,7 @@ type CategoryRow = {
 type BranchRow = {
   branch: string; sales_wt: number; sales_wt_stone?: number; sales_pcs: number;
   avg_stock_wt: number; avg_stock_wt_stone?: number;
+  closing_stock_wt?: number; closing_stock_wt_stone?: number; closing_stock_pcs?: number; closing_date?: string | null;
   stock_turn_wt: number | null; stock_turn_wt_stone?: number | null; stock_turn_pcs: number | null;
   has_stone?: boolean; has_metal?: boolean;
   categories: CategoryRow[];
@@ -91,7 +93,8 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 const PRESETS: { key: string; label: string; range: () => [string, string] }[] = [
-  { key: 'this-month', label: 'This Month', range: () => { const n = new Date(); return [iso(new Date(n.getFullYear(), n.getMonth(), 1)), iso(n)]; } },
+  // pt.480 — 'This Month' runs till YESTERDAY: today's closing stock is only uploaded after the day ends
+  { key: 'this-month', label: 'This Month', range: () => { const n = new Date(); const first = new Date(n.getFullYear(), n.getMonth(), 1); const y = new Date(n); y.setDate(y.getDate() - 1); return [iso(first), iso(y < first ? first : y)]; } },
   { key: 'last-month', label: 'Last Month', range: () => { const n = new Date(); const s = new Date(n.getFullYear(), n.getMonth() - 1, 1); const e = new Date(n.getFullYear(), n.getMonth(), 0); return [iso(s), iso(e)]; } },
   { key: 'last-90', label: 'Last 90 Days', range: () => { const n = new Date(); const s = new Date(n); s.setDate(s.getDate() - 89); return [iso(s), iso(n)]; } },
   { key: 'ytd', label: 'This Year', range: () => { const n = new Date(); return [iso(new Date(n.getFullYear(), 0, 1)), iso(n)]; } },
@@ -184,12 +187,15 @@ function RollupStrip({ row, cunit, unit, testID }: { row: any; cunit?: string; u
   const avgNum = unit === 'wt' ? (row.avg_stock_wt || 0) : (row.avg_stock_pcs || 0);
   const propNum = unit === 'wt' ? (row.proposal_stock_wt || 0) : (row.proposal_stock_pcs || 0);
   const fmtV = (n: number) => (unit === 'wt' ? fmtW(n, cunit) : `${Number(n || 0).toLocaleString()} pcs`);
+  const closeNum = unit === 'wt' ? (row.closing_stock_wt || 0) : (row.closing_stock_pcs || 0);   // pt.480
+  const closeDt = row.closing_date ? ` ${String(row.closing_date).slice(8, 10)}/${String(row.closing_date).slice(5, 7)}` : '';
   const gapPct = propNum > 0 ? ((propNum - avgNum) / propNum) * 100 : null;
   const gapColor = gapPct === null ? '#94A3B8' : (gapPct <= -5 ? '#B42318' : (gapPct >= 5 ? '#C2620E' : '#64748B'));
   const gapTxt = gapPct === null ? '—' : `${gapPct >= 0 ? '▼' : '▲'} ${Math.abs(Math.round(gapPct))}%`;
   return (
     <View style={styles.rollupStrip} testID={testID}>
       <View style={styles.rollupItem}><Text style={styles.rollupLbl}>SOLD</Text><Text style={styles.rollupVal}>{fmtV(soldNum)}</Text></View>
+      <View style={styles.rollupItem} testID={testID ? `${testID}-closing` : undefined}><Text style={styles.rollupLbl}>CLOSING{closeDt}</Text><Text style={styles.rollupVal}>{row.closing_date ? fmtV(closeNum) : '—'}</Text></View>
       <View style={styles.rollupItem}><Text style={styles.rollupLbl}>AVG STK</Text><Text style={styles.rollupVal}>{fmtV(avgNum)}</Text></View>
       <View style={styles.rollupItem}><Text style={styles.rollupLbl}>PROPOSAL</Text><Text style={styles.rollupVal}>{propNum > 0 ? fmtV(propNum) : '—'}</Text></View>
       <View style={styles.rollupItem}><Text style={styles.rollupLbl}>GAP %</Text><Text style={[styles.rollupVal, { color: gapColor, fontWeight: '700' }]}>{gapTxt}</Text></View>
@@ -654,6 +660,7 @@ export default function StockTurnPage() {
   const [activePreset, setActivePreset] = useState('last-month');
   const [inceptionISO, setInceptionISO] = useState('');
   const [unit, setUnit] = useState<'wt' | 'pcs'>('wt');
+  const [zeroWtOpen, setZeroWtOpen] = useState(false);   // pt.480
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [alertsMode, setAlertsMode] = useState(false);
@@ -957,9 +964,9 @@ export default function StockTurnPage() {
   };
 
   const totals = useMemo(() => {
-    let sw = 0, swS = 0, sp = 0, aw = 0, awS = 0;
-    branches.forEach((b) => { sw += b.sales_wt; swS += (b.sales_wt_stone || 0); sp += b.sales_pcs; aw += b.avg_stock_wt; awS += (b.avg_stock_wt_stone || 0); });
-    return { sales_wt: sw, sales_wt_stone: swS, sales_pcs: sp, avg_wt: aw, avg_wt_stone: awS };
+    let sw = 0, swS = 0, sp = 0, aw = 0, awS = 0, cw = 0, cwS = 0, cp = 0; let cd: string | null = null;
+    branches.forEach((b) => { sw += b.sales_wt; swS += (b.sales_wt_stone || 0); sp += b.sales_pcs; aw += b.avg_stock_wt; awS += (b.avg_stock_wt_stone || 0); cw += (b.closing_stock_wt || 0); cwS += (b.closing_stock_wt_stone || 0); cp += (b.closing_stock_pcs || 0); if (b.closing_date && (!cd || b.closing_date > cd)) cd = b.closing_date; });
+    return { sales_wt: sw, sales_wt_stone: swS, sales_pcs: sp, avg_wt: aw, avg_wt_stone: awS, closing_wt: cw, closing_wt_stone: cwS, closing_pcs: cp, closing_date: cd as string | null };
   }, [branches]);
 
   // Flagged products (dead / slow / overstock) across the shown branches.
@@ -1500,9 +1507,33 @@ export default function StockTurnPage() {
               <Text style={styles.sumSub}>{totals.sales_pcs.toLocaleString()} pcs{totals.sales_wt_stone > 0 ? ` · ${totals.sales_wt_stone.toLocaleString(undefined, { maximumFractionDigits: 1 })} ct` : ''}</Text>
             </View>
             <View style={styles.sumChip}>
+              <Text style={styles.sumLabel}>CLOSING STOCK</Text>
+              <Text style={styles.sumVal} testID="st-closing-total">{totals.closing_date ? `${fmtWt(totals.closing_wt)}${totals.closing_wt_stone > 0 ? ` · ${totals.closing_wt_stone.toLocaleString(undefined, { maximumFractionDigits: 1 })} ct` : ''}` : '—'}</Text>
+              <Text style={styles.sumSub}>{totals.closing_date ? `${totals.closing_pcs.toLocaleString()} pcs · as of ${isoToDisplayDate(totals.closing_date)}` : 'no daily stock in range'}</Text>
+            </View>
+            <View style={styles.sumChip}>
               <Text style={styles.sumLabel}>AVG STOCK</Text>
               <Text style={styles.sumVal}>{fmtWt(totals.avg_wt)}{totals.avg_wt_stone > 0 ? ` · ${totals.avg_wt_stone.toLocaleString(undefined, { maximumFractionDigits: 1 })} ct` : ''}</Text>
               <Text style={styles.sumSub}>{(data.has_inventory || data.has_daily_stock) ? (data.has_inventory ? 'uploaded' : 'from daily uploads') : 'not set'}</Text>
+            </View>
+          </View>
+        )}
+
+        {/* pt.480 — daily files that saved with 0 weight (POS export change on 12-Oct-2026) → Avg / Closing read 0 */}
+        {!!(data as any)?.zero_weight_uploads?.length && (
+          <View style={styles.zeroWtBanner} testID="st-zero-weight-banner">
+            <Ionicons name="alert-circle" size={18} color="#B45309" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.zeroWtTitle}>
+                {(data as any).zero_weight_uploads.reduce((n: number, z: any) => n + z.count, 0)} daily stock file{(data as any).zero_weight_uploads.reduce((n: number, z: any) => n + z.count, 0) === 1 ? '' : 's'} in this range saved with 0 weight / 0 pcs
+              </Text>
+              <Text style={styles.zeroWtTxt}>
+                The POS export changed its weight / pieces / carat column names from 12 Oct 2026, so these days hold only values — Avg Stock and Closing Stock read 0 for them. Re-upload those files: the uploader now reads the new columns (and refuses a file it cannot read).
+              </Text>
+              <Text style={styles.zeroWtList} numberOfLines={zeroWtOpen ? undefined : 2}>
+                {(data as any).zero_weight_uploads.map((z: any) => `${z.branch} · ${z.category}: ${z.dates.length > 3 ? `${isoToDisplayDate(z.dates[0])} → ${isoToDisplayDate(z.dates[z.dates.length - 1])} (${z.count})` : z.dates.map(isoToDisplayDate).join(', ')}`).join('\n')}
+              </Text>
+              <TouchableOpacity onPress={() => setZeroWtOpen((v) => !v)} testID="st-zero-weight-toggle"><Text style={styles.zeroWtMore}>{zeroWtOpen ? 'Show less' : 'Show all stores'}</Text></TouchableOpacity>
             </View>
           </View>
         )}
@@ -1924,7 +1955,7 @@ export default function StockTurnPage() {
                               </View>
                             )}
                           </View>
-                          <Text style={styles.catSub}>{unit === 'wt' ? fmtW(c.sales_wt, c.unit) : `${c.sales_pcs.toLocaleString()} pcs`} · {c.purity_count} purities · {c.product_count} products{c.is_value_cat ? ` · Stock ${fmtAED(c.avg_stock_cost)}` : ''}</Text>
+                          <Text style={styles.catSub}>{unit === 'wt' ? `${fmtW(c.sales_wt, c.unit)} · ${(c.sales_pcs || 0).toLocaleString()} pc${c.sales_pcs === 1 ? '' : 's'} sold` : `${c.sales_pcs.toLocaleString()} pcs sold`} · {c.purity_count} purities · {c.product_count} product type{c.product_count === 1 ? '' : 's'}{c.is_value_cat ? ` · Stock ${fmtAED(c.avg_stock_cost)}` : ''}</Text>
                         </View>
                         {ti && (
                           <View style={styles.trendChip} testID={`st-trend-${b.branch}-${c.category}`}>
@@ -1968,7 +1999,7 @@ export default function StockTurnPage() {
                             <TouchableOpacity style={[styles.purHead, { backgroundColor: putc.bg, borderLeftWidth: 4, borderLeftColor: putc.fg }]} onPress={() => setExpandedPurity((p) => ({ ...p, [pkey]: !popen }))} testID={`st-purity-${b.branch}-${c.category}-${pu.purity}`}>
                               <Ionicons name={popen ? 'chevron-down' : 'chevron-forward'} size={14} color={putc.fg} />
                               <Text style={[styles.purName, { color: putc.fg }]}>{pu.purity}</Text>
-                              <Text style={styles.purSub}>{unit === 'wt' ? fmtW(pu.sales_wt, c.unit) : `${pu.sales_pcs.toLocaleString()} pcs`} · {pu.product_count} products{pu.is_value_cat ? ` · Stock ${fmtAED(pu.avg_stock_cost)}` : ''}</Text>
+                              <Text style={styles.purSub}>{unit === 'wt' ? `${fmtW(pu.sales_wt, c.unit)} · ${(pu.sales_pcs || 0).toLocaleString()} pc${pu.sales_pcs === 1 ? '' : 's'} sold` : `${pu.sales_pcs.toLocaleString()} pcs sold`} · {pu.product_count} product type{pu.product_count === 1 ? '' : 's'}{pu.is_value_cat ? ` · Stock ${fmtAED(pu.avg_stock_cost)}` : ''}</Text>
                               <View style={{ flex: 1 }} />
                               <View style={[styles.turnPillSm, { backgroundColor: putc.bg }]}>
                                 <Text style={[styles.turnPillTxtSm, { color: putc.fg }]}>{fmtTurn(unit === 'wt' ? pu.stock_turn_wt : pu.stock_turn_pcs)}</Text>
@@ -1985,6 +2016,7 @@ export default function StockTurnPage() {
                                 <View style={styles.prodHeadRow}>
                                   <Text style={[styles.prodH, { flex: 1.6 }]}>PRODUCT</Text>
                                   <Text style={[styles.prodH, styles.rt]}>{unit === 'wt' ? `SOLD (${c.unit === 'ct' ? 'ct' : 'g'})` : 'SOLD (pcs)'}</Text>
+                                  <Text style={[styles.prodH, styles.rt]}>CLOSING</Text>
                                   <Text style={[styles.prodH, styles.rt]}>AVG STK</Text>
                                   <Text style={[styles.prodH, styles.rt]}>PROPOSAL</Text>
                                   <TouchableOpacity
@@ -2006,6 +2038,7 @@ export default function StockTurnPage() {
                                   const ptc = turnColor(unit === 'wt' ? p.stock_turn_wt : p.stock_turn_pcs, groupGoal(c.category));
                                   const sold = unit === 'wt' ? fmtW(p.sales_wt, c.unit) : `${p.sales_pcs.toLocaleString()}`;
                                   const avg = unit === 'wt' ? fmtW(p.avg_stock_wt, c.unit) : `${p.avg_stock_pcs.toLocaleString()}`;
+                                  const closing = !p.closing_date ? '—' : (unit === 'wt' ? fmtW(p.closing_stock_wt || 0, c.unit) : `${Number(p.closing_stock_pcs || 0).toLocaleString()}`);
                                   const prop = unit === 'wt' ? fmtW(p.proposal_stock_wt, c.unit) : `${p.proposal_stock_pcs.toLocaleString()}`;
                                   // GAP % = how far avg stock sits from the proposal, as % of proposal.
                                   // + (▼) = avg is BELOW proposal (short); − (▲) = avg is ABOVE proposal (over).
@@ -2019,6 +2052,7 @@ export default function StockTurnPage() {
                                       <View style={styles.prodRow}>
                                         <Text style={[styles.prodTxt, { flex: 1.6 }]} numberOfLines={2}>{p.product}</Text>
                                         <Text style={[styles.prodTxt, styles.rt]}>{sold}</Text>
+                                        <Text style={[styles.prodTxt, styles.rt]} testID={`st-closing-${b.branch}-${c.category}-${pu.purity}-${i}`}>{closing}</Text>
                                         <Text style={[styles.prodTxt, styles.rt]}>{avg}</Text>
                                         <Text style={[styles.prodTxt, styles.rt]}>{prop}</Text>
                                         <Text style={[styles.prodTxt, styles.rt, { color: gapColor, fontWeight: '700' }]} testID={`st-gap-${b.branch}-${c.category}-${pu.purity}-${i}`}>{gapTxt}</Text>
@@ -2312,6 +2346,11 @@ export default function StockTurnPage() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   trendBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FaF5FF', borderWidth: 1, borderColor: '#E9D5FF', borderRadius: 12, padding: 12, marginBottom: 12 },
+  zeroWtBanner: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FCD34D', borderRadius: 12, padding: 12, marginBottom: 12 },
+  zeroWtTitle: { fontSize: 13, fontWeight: '700', color: '#92400E' },
+  zeroWtTxt: { fontSize: 12, color: '#78350F', marginTop: 4, lineHeight: 17 },
+  zeroWtList: { fontSize: 11, color: '#92400E', marginTop: 6, fontFamily: Platform.OS === 'web' ? 'monospace' : undefined },
+  zeroWtMore: { fontSize: 12, color: '#B45309', fontWeight: '700', marginTop: 6 },
   trendBannerTxt: { flex: 1, fontSize: 12, color: '#6B21A8', lineHeight: 17 },
   trendCard: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: Colors.border, overflow: 'hidden' },
   trendHeadRow: { flexDirection: 'row', backgroundColor: '#F8FAFC', paddingVertical: 8, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: Colors.border },

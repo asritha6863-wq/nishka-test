@@ -427,6 +427,8 @@ _SAFETY_ALLOW_LIST_SUBSTRINGS = [
     "/api/scheme-enrolments/batches/",
     # pt.460 — AI assistant conversations: soft delete (flag only), owner-scoped
     "/api/ai/assistant/sessions/",
+    # pt.481 — ending a stand-in (form approval delegation) — owner / HR scoped, nothing else is removed
+    "/api/form-routes/delegations/",
 ]
 
 # Specific destructive POST endpoints (bulk Excel uploads) that we also block

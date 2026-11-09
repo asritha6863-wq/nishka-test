@@ -165,14 +165,15 @@ def _uae_today():
 
 def _preset_ranges():
     """Every quick-range the app offers (UAE time, matching what the UAE-based
-    clients send): This Month · Last Month · Last 90 Days · This Year."""
+    clients send): This Month (till yesterday — today's stock isn't uploaded yet) · Last Month · Last 90 Days · This Year."""
     from datetime import timedelta
     t = _uae_today()
     first_this = t.replace(day=1)
     last_prev = first_this - timedelta(days=1)
     first_prev = last_prev.replace(day=1)
     s = lambda d: d.isoformat()
-    return [(s(first_this), s(t)), (s(first_prev), s(last_prev)),
+    tm_end = max(first_this, t - timedelta(days=1))   # pt.480
+    return [(s(first_this), s(tm_end)), (s(first_prev), s(last_prev)),
             (s(t - timedelta(days=89)), s(t)), (s(t.replace(month=1, day=1)), s(t))]
 
 
@@ -916,7 +917,7 @@ async def get_stock_turn_report(
 
     # pt.196 — cache keyed by resolved SCOPE (not employee_id) so every user with
     # the same branch access shares one warm entry; the warmer keeps it hot.
-    _ck = f"{_scope_sig(final)}|{d_from}|{d_to}|{cat_filter}"
+    _ck = f"v480|{_scope_sig(final)}|{d_from}|{d_to}|{cat_filter}"   # pt.480 — schema tag busts pre-closing-stock snapshots
     _params = {"employee_id": employee_id, "from_date": from_date, "to_date": to_date, "branch": branch, "category": category}
     _register_warm("report", _ck, _params)
     if not refresh:
@@ -1001,6 +1002,7 @@ async def get_stock_turn_report(
     if clause:
         daily_q["branch"] = clause
     daily_avg: Dict[tuple, dict] = {}
+    daily_avg_by_date: Dict[tuple, dict] = {}
     daily_prod: Dict[tuple, dict] = {}
     _cat_dates: Dict[tuple, set] = {}
     _yield_n = 0
@@ -1014,6 +1016,10 @@ async def get_stock_turn_report(
         cat_ = _cat_label(doc.get("article_type"))
         dt_ = doc.get("date")
         _cat_dates.setdefault((b_, cat_), set()).add(dt_)
+        _dab = daily_avg_by_date.setdefault((b_, cat_), {}).setdefault(dt_, [0.0, 0.0, 0.0])   # pt.480 — [wt, qty, value] per day
+        _dab[0] += float(doc.get("gross_wt") or 0)
+        _dab[1] += float(doc.get("qty") or 0)
+        _dab[2] += float(doc.get("purchase_amount") or 0)
         ct = daily_avg.setdefault((b_, cat_), {"gwt": 0.0, "qty": 0.0, "pur": 0.0, "is_carat": cat_ in CARAT_CATEGORIES})
         ct["gwt"] += float(doc.get("gross_wt") or 0)
         ct["qty"] += float(doc.get("qty") or 0)
@@ -1031,21 +1037,45 @@ async def get_stock_turn_report(
                 continue
             e = daily_prod.setdefault((b_, cat_, pname.upper()), {
                 "gwt": 0.0, "qty": 0.0, "carat": 0.0, "pur": 0.0,
-                "purity": _canonical_purity(cat_, pname, p.get("purity")), "product": pname, "dates": set(),
+                "purity": _canonical_purity(cat_, pname, p.get("purity")), "product": pname, "dates": set(), "by_date": {},
             })
             e["gwt"] += float(p.get("gross_wt") or 0)
             e["qty"] += float(p.get("qty") or 0)
             e["carat"] += float(p.get("carat") or 0)
             e["pur"] += float(p.get("purchase_amount") or 0)
             e["dates"].add(dt_)
+            _bd = e["by_date"].setdefault(dt_, [0.0, 0.0, 0.0])   # pt.480 — [wt-or-carat, qty, value] per day → closing stock
+            _bd[0] += float((p.get("carat") if cat_ in CARAT_CATEGORIES else p.get("gross_wt")) or 0)
+            _bd[1] += float(p.get("qty") or 0)
+            _bd[2] += float(p.get("purchase_amount") or 0)
     for k_, ct in daily_avg.items():
         nd = len(_cat_dates.get(k_, set())) or 1
         ct["avg_wt"] = round(ct["gwt"] / nd, 3)
         ct["avg_pcs"] = round(ct["qty"] / nd, 2)
         ct["avg_val"] = round(ct["pur"] / nd, 2)
         ct["days"] = nd
+        ct["last_date"] = max(_cat_dates.get(k_) or [None]) if _cat_dates.get(k_) else None   # pt.480
     daily_prod_cats = {(b_, c_) for (b_, c_, _p) in daily_prod.keys()}
     has_daily = bool(daily_avg)
+    # pt.480 — daily files that carried VALUE but no weight / pieces (the POS export changed on 12-Oct-2026): Avg + Closing
+    # stock read 0 for those categories. Surface them so the stores know exactly which days to re-upload.
+    _zero_wt: Dict[str, Dict[str, list]] = {}
+    for (b_, c_), by_dt in daily_avg_by_date.items():
+        for dt_, (w_, q_, v_) in by_dt.items():
+            if v_ > 0 and w_ == 0 and q_ == 0:
+                _zero_wt.setdefault(b_, {}).setdefault(c_, []).append(dt_)
+    zero_weight_uploads = [{"branch": b_, "category": c_, "dates": sorted(ds), "count": len(ds)}
+                           for b_, cats in sorted(_zero_wt.items()) for c_, ds in sorted(cats.items())]
+
+    def _closing(b, cat, prod_upper):
+        """pt.480 — (closing wt/ct, closing pcs, date): the product's figure on the category's LAST uploaded day in the
+        range (a product missing from that day's file closed at 0)."""
+        last = (daily_avg.get((b, cat)) or {}).get("last_date")
+        e = daily_prod.get((b, cat, prod_upper))
+        if not last or not e:
+            return 0.0, 0.0, last
+        v = e["by_date"].get(last) or [0.0, 0.0, 0.0]
+        return round(v[0], 3), round(v[1], 2), last
 
     def _daily_prod_avg(b, cat, prod_upper):
         """Return (avg_wt, avg_pcs, days) for a product from daily uploads, or None."""
@@ -1108,6 +1138,7 @@ async def get_stock_turn_report(
             value_turn = round(sold_cost / avg_cost, 2) if avg_cost > 0 else None
         else:
             sold_cost, avg_cost, value_turn = 0.0, 0.0, None
+        _cl_wt, _cl_pcs, _cl_date = _closing(b, cat, prod)
         row = {
             "product": prod,
             "purity": pur,
@@ -1117,6 +1148,9 @@ async def get_stock_turn_report(
             "avg_stock_wt": round(avg_wt, 3),
             "avg_stock_pcs": round(avg_pcs, 2),
             "avg_source": avg_source,
+            "closing_stock_wt": _cl_wt,
+            "closing_stock_pcs": _cl_pcs,
+            "closing_date": _cl_date,
             "proposal_stock_wt": round(prop_wt, 3),
             "proposal_stock_pcs": round(prop_pcs, 2),
             "annualized_wt": _annualized(sales_wt, days),
@@ -1136,6 +1170,9 @@ async def get_stock_turn_report(
             "sales_pcs": sum(r["sales_pcs"] for r in rows),
             "avg_stock_wt": sum(r["avg_stock_wt"] for r in rows),
             "avg_stock_pcs": sum(r["avg_stock_pcs"] for r in rows),
+            "closing_stock_wt": sum(r.get("closing_stock_wt") or 0 for r in rows),
+            "closing_stock_pcs": sum(r.get("closing_stock_pcs") or 0 for r in rows),
+            "closing_date": max([r.get("closing_date") for r in rows if r.get("closing_date")] or [None]),
             "proposal_stock_wt": sum(r["proposal_stock_wt"] for r in rows),
             "proposal_stock_pcs": sum(r["proposal_stock_pcs"] for r in rows),
             "sold_cost": sum(r.get("sold_cost") or 0 for r in rows),
@@ -1150,6 +1187,9 @@ async def get_stock_turn_report(
             "sales_pcs": int(a["sales_pcs"]),
             "avg_stock_wt": round(a["avg_stock_wt"], 3),
             "avg_stock_pcs": round(a["avg_stock_pcs"], 2),
+            "closing_stock_wt": round(a.get("closing_stock_wt") or 0, 3),
+            "closing_stock_pcs": round(a.get("closing_stock_pcs") or 0, 2),
+            "closing_date": a.get("closing_date"),
             "proposal_stock_wt": round(a["proposal_stock_wt"], 3),
             "proposal_stock_pcs": round(a["proposal_stock_pcs"], 2),
             "annualized_wt": _annualized(a["sales_wt"], days),
@@ -1195,7 +1235,10 @@ async def get_stock_turn_report(
             if da and (b, cat) not in daily_prod_cats:
                 if not da["is_carat"]:
                     cm["avg_stock_wt"] = da["avg_wt"]
+                    cm["closing_stock_wt"] = round(float((daily_avg_by_date.get((b, cat)) or {}).get(da.get("last_date"), [0, 0])[0]), 3)
                 cm["avg_stock_pcs"] = da["avg_pcs"]
+                cm["closing_stock_pcs"] = round(float((daily_avg_by_date.get((b, cat)) or {}).get(da.get("last_date"), [0, 0])[1]), 2)
+                cm["closing_date"] = da.get("last_date")
                 cm["stock_turn_wt"] = _turn(cm["sales_wt"], days, cm["avg_stock_wt"])
                 cm["stock_turn_pcs"] = _turn(cm["sales_pcs"], days, cm["avg_stock_pcs"])
                 # pt.126.12 — value fallback for studded old snapshots.
@@ -1229,6 +1272,10 @@ async def get_stock_turn_report(
             "sales_pcs": int(tot_pcs),
             "avg_stock_wt": round(aw_metal, 3),
             "avg_stock_wt_stone": round(aw_stone, 3),
+            "closing_stock_wt": round(sum(c.get("closing_stock_wt") or 0 for c in metal_cats), 3),
+            "closing_stock_wt_stone": round(sum(c.get("closing_stock_wt") or 0 for c in stone_cats), 3),
+            "closing_stock_pcs": round(sum(c.get("closing_stock_pcs") or 0 for c in cats_out), 2),
+            "closing_date": max([c.get("closing_date") for c in cats_out if c.get("closing_date")] or [None]),
             "proposal_stock_wt": round(pw_metal, 3),
             "proposal_stock_wt_stone": round(pw_stone, 3),
             "annualized_wt": _annualized(sw_metal, days),
@@ -1271,6 +1318,7 @@ async def get_stock_turn_report(
         "diamond_aed_per_ct": dia_effective,
         "diamond_aed_per_ct_auto": dia_rate,
         "diamond_aed_per_ct_override": dia_override,
+        "zero_weight_uploads": zero_weight_uploads,   # pt.480
         "branches": branches_out,
     }
     _now_ts = _st_time.time()
@@ -3118,10 +3166,49 @@ def _ptype_label(code: str) -> str:
 def _cell_float(row, i):
     if i is None or i >= len(row):
         return 0.0
+    v = row[i]
     try:
-        return float(row[i])
+        return float(v)
     except (TypeError, ValueError):
+        pass
+    # pt.480 — tolerate "1,234.5", "10.57 g", "0.96 ct" (some exports write numbers as text with units)
+    import re as _re
+    m = _re.search(r"-?\d[\d,]*\.?\d*", str(v or ""))
+    if not m:
         return 0.0
+    try:
+        return float(m.group(0).replace(",", ""))
+    except ValueError:
+        return 0.0
+
+
+# pt.480 — header spellings seen across the POS exports (the 12-Oct-2026 export renamed the weight / pieces / carat
+# columns and every studded file saved with 0 g / 0 ct / 0 pcs). Order matters: most specific first.
+_HDR_GROSS = ("gross weight", "gross wt", "grosswt", "gr. wt", "gr wt", "g. wt", "g.wt", "gwt", "gross")
+_HDR_QTY = ("qty", "quantity", "pcs", "pieces", "piece", "no. of pcs", "no of pcs")
+_HDR_NET = ("net wt.", "net weight", "net wt", "n.wt", "nwt")
+_HDR_DIA_CT = ("diamond ct", "diamond carat", "dia ct", "dia. ct", "dia carat", "diamond wt.", "diamond wt", "dia wt", "dia. wt", "carat", "cts")
+_HDR_PUR = ("purchase amount", "purchase amt", "purchase value", "purchaseamount", "purchase")
+
+
+def _merged_headers(ws, header_idx: int, headers: List[str]) -> List[str]:
+    """Two-row headers: when the row under the detected header carries only text (no numbers), treat it as the
+    header's second line — fill blanks and join split labels (e.g. 'Gross' / 'Wt.' → 'gross wt.', 'Diamond' / 'Ct' → 'diamond ct')."""
+    if header_idx + 1 > (ws.max_row or 0):
+        return headers
+    nxt = [str(c.value or "").strip().lower() for c in ws[header_idx + 1]]
+    raw_nxt = [c.value for c in ws[header_idx + 1]]
+    if not any(nxt) or any(isinstance(v, (int, float)) for v in raw_nxt) or any(_re_num.fullmatch(s.replace(",", "")) for s in nxt if s):
+        return headers
+    out = list(headers)
+    for i, h in enumerate(out):
+        if i < len(nxt) and nxt[i]:
+            out[i] = (f"{h} {nxt[i]}".strip() if h else nxt[i])
+    return out
+
+
+import re as _re_mod
+_re_num = _re_mod.compile(r"-?\d+(\.\d+)?")
 
 
 def _header_ci(headers: List[str], *names):
@@ -3329,7 +3416,7 @@ def _detect_daily_layout(ws):
     for r in range(1, min(25, maxr + 1)):
         vals = [str(c.value or "").strip().lower() for c in ws[r]]
         has_article = "article" in vals
-        has_purchase = any("purchase" in v and "amount" in v for v in vals) or any("purchase amount" in v for v in vals)
+        has_purchase = any("purchase" in v for v in vals)   # pt.480 — 'Purchase Amount' / 'Purchase Amt' / 'Purchase Value'
         if has_article and has_purchase:
             return "current_stock", r, vals
         has_jtype = any("jewellery type" in v for v in vals)
@@ -3391,15 +3478,21 @@ def _parse_current_stock_rows(ws, header_idx: int, headers: List[str]):
     row is still ignored (gold there comes from the Stock Summary Report)."""
     i_art = _header_ci(headers, "article")
     i_prod = _header_ci(headers, "product name", "product")
-    i_qty = _header_ci(headers, "qty", "quantity")
-    i_gwt = _header_ci(headers, "gross weight", "gross wt", "grosswt")
-    i_nwt = _header_ci(headers, "net wt.", "net weight", "net wt")
-    i_pur = _header_ci(headers, "purchase amount", "purchase amt", "purchase value", "purchaseamount")
-    i_dct = _header_ci(headers, "diamond ct", "diamond wt.", "diamond wt")
+    headers = _merged_headers(ws, header_idx, headers)   # pt.480 — two-row header support
+    i_qty = _header_ci(headers, *_HDR_QTY)
+    i_gwt = _header_ci(headers, *_HDR_GROSS)
+    i_nwt = _header_ci(headers, *_HDR_NET)
+    i_pur = _header_ci(headers, *_HDR_PUR)
+    i_dct = _header_ci(headers, *_HDR_DIA_CT)
     if i_pur is None:
         raise HTTPException(status_code=400, detail="No 'Purchase Amount' column found in the file.")
+    # a 'Diamond Ct' column named plainly 'Carat' must not be confused with the gross-weight column
+    if i_dct is not None and i_dct == i_gwt:
+        i_dct = None
     data_rows = list(ws.iter_rows(min_row=header_idx + 1, values_only=True))
     flavour = _classify_current_stock(ws, header_idx, data_rows, i_art, i_prod)
+    _parse_current_stock_rows.last_headers = [h for h in headers if h]   # surfaced in the upload error / snapshot
+    _parse_current_stock_rows.last_columns = {"gross_wt": i_gwt, "qty": i_qty, "net_wt": i_nwt, "diamond_ct": i_dct, "purchase": i_pur}
     if flavour == "gold":
         target_codes = GOLD_CODES
     elif flavour == "silver":      # pt.229 — silver current-stock report
@@ -3530,14 +3623,33 @@ def _parse_daily_stock_workbook(ws):
     `scrap` is the separate Scrap/Dust snapshot (dict) from a gold Stock Summary
     Report, or None — it is never mixed into any category's stock turn."""
     layout, header_idx, headers = _detect_daily_layout(ws)
+    _parse_current_stock_rows.last_headers = []
     if layout == "current_stock":
         acc, unmapped, rows_used = _parse_current_stock_rows(ws, header_idx, headers)
         scrap = None
+        _guard_zero_weights(acc)
     elif layout == "gold_summary":
         acc, unmapped, rows_used, scrap = _parse_gold_summary_rows(ws, header_idx, headers)
     else:
         raise HTTPException(status_code=400, detail="Unrecognised file. Expected a 'Current Stock' report (Article + Purchase Amount) or a 'Stock Summary Report' (Jewellery Type + Closing Gross Wt).")
     return layout, acc, unmapped, rows_used, scrap
+
+
+def _guard_zero_weights(acc: dict):
+    """pt.480 — refuse a per-item file whose weight / pieces / carat columns all read 0 while values are present:
+    Avg Stock and Stock Turn would silently become 0 for every category in it (this is what happened from 12-Oct-2026)."""
+    if not acc:
+        return
+    tot_pur = sum(float(a.get("purchase_amount") or 0) for a in acc.values())
+    tot_wt = sum(float(a.get("gross_wt") or 0) for a in acc.values())
+    tot_qty = sum(float(a.get("qty") or 0) for a in acc.values())
+    tot_ct = sum(float(p.get("carat") or 0) for a in acc.values() for p in (a.get("products") or {}).values())
+    if tot_pur > 0 and tot_wt == 0 and tot_qty == 0 and tot_ct == 0:
+        hdrs = getattr(_parse_current_stock_rows, "last_headers", None) or []
+        raise HTTPException(status_code=400, detail=(
+            "This file has purchase values but NO weight / pieces / carat figures could be read, so Avg Stock and Stock Turn would show 0. "
+            "Expected columns like 'Gross Wt', 'Qty' (or 'Pcs') and 'Diamond Ct'. Columns found: " + ", ".join(hdrs[:20]) +
+            ". Please export the report with the weight columns, or send this file to support."))
 
 
 def _scrap_response(scrap: Optional[dict]) -> Optional[dict]:
@@ -3799,6 +3911,7 @@ async def _save_daily_snapshot(branch: str, iso: str, acc: dict, employee_id: st
             ],
             "uploaded_at": now, "uploaded_by": employee_id, "source_file": source_file,
             "upload_batch_id": batch,
+            "source_headers": (getattr(_parse_current_stock_rows, "last_headers", None) or [])[:40],   # pt.480 — diagnostics
         })
     if docs:
         await db[DAILY_STOCK_COL].insert_many(docs)

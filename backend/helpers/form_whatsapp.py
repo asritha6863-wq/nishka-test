@@ -190,6 +190,8 @@ async def _loop():
             now = _now_uae()
             if now.hour == REMINDER_HOUR_UAE and now.minute < CHECK_INTERVAL_MIN:
                 await run_deadline_reminders()
+                from routes.form_routes import run_approver_reminders   # pt.481 — approvers sitting on a form ≥ 2 days
+                await run_approver_reminders()
         except Exception as e:  # noqa: BLE001
             logger.error("[forms-wa] reminder loop error: %s", e)
         await asyncio.sleep(CHECK_INTERVAL_MIN * 60)
