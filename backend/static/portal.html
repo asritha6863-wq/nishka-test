@@ -1842,9 +1842,13 @@ function getPageTitle(page) {
 }
 
 async function renderPage(page) {
-  const c = document.getElementById('content');
-  if (!c) { console.error('[portal renderPage] #content element missing'); return; }
+  const root = document.getElementById('content');
+  if (!root) { console.error('[portal renderPage] #content element missing'); return; }
   const _myToken = ++_renderToken;  // claim this render; stale async writes will bail
+  // pt.494 — each render owns a fresh box inside #content: a slow previous page that finishes late
+  // writes into its own (now detached) box instead of over the page the user moved to.
+  const c = document.createElement('div');
+  root.replaceChildren(c);
   // ROOT-CAUSE FIX (13/05/2026): Always clear stale content + show a
   // loading placeholder BEFORE calling the renderer. Previously, if a
   // renderer threw synchronously (e.g. function undefined because its JS
