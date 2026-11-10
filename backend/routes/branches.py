@@ -56,6 +56,7 @@ class BranchUpdate(BaseModel):
     location: Optional[str] = None
     manager_id: Optional[str] = None
     director_id: Optional[str] = None
+    phone: Optional[str] = None  # pt.490 — store phone shown in customer WhatsApp reminders
 
 
 def _master_to_branch(m: dict) -> dict:
@@ -70,6 +71,7 @@ def _master_to_branch(m: dict) -> dict:
         "manager_id": meta.get("manager_id"),
         "director_id": meta.get("director_id"),
         "aliases": [str(a).strip().upper() for a in (meta.get("aliases") or []) if str(a).strip()],
+        "phone": meta.get("phone", ""),
         "is_active": meta.get("is_active", True),
         "created_at": m.get("created_at", ""),
         "item_id": m.get("item_id", ""),
@@ -484,6 +486,8 @@ async def update_branch(branch_id: str, update_data: Dict, cascade: bool = True)
         set_fields["metadata.director_id"] = update_data["director_id"] or ""
     if "is_active" in update_data:
         set_fields["metadata.is_active"] = update_data["is_active"]
+    if "phone" in update_data:  # pt.490
+        set_fields["metadata.phone"] = re.sub(r"[^\d+ ]", "", str(update_data["phone"] or "")).strip()[:20]
     if "aliases" in update_data:
         set_fields["metadata.aliases"] = [str(a).strip().upper() for a in (update_data["aliases"] or []) if str(a).strip()]
 

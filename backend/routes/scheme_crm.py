@@ -46,7 +46,7 @@ def _aware(dt):
 
 
 def _sig(pol: dict) -> str:
-    return f"{pol['lapse_months']}|{pol['full_clawback_below_installments']}|{pol['half_clawback_below_installments']}|v489b"
+    return f"{pol['lapse_months']}|{pol['full_clawback_below_installments']}|{pol['half_clawback_below_installments']}|v490"
 
 
 def _crm_pipeline(pol: dict, today: date) -> list:
@@ -69,10 +69,15 @@ def _crm_pipeline(pol: dict, today: date) -> list:
         {"case": {"$gt": ["$$days", 0]}, "then": "overdue"},
         {"case": {"$and": [{"$ne": ["$$dtd", None]}, {"$gte": ["$$dtd", 0]}, {"$lte": ["$$dtd", 7]}]}, "then": "due_soon"},
     ], "default": "active"}}
-    # pt.489 — missed = instalments due (POS count) − instalments paid; older rows without the due count fall back to days late
-    due_n = {"$ifNull": ["$installments_due", 0]}
-    months = {"$cond": [{"$gt": ["$$days", 0]}, {"$cond": [{"$gt": [due_n, 0]}, {"$max": [0, {"$subtract": [due_n, paid]}]},
-                                                          {"$add": [{"$floor": {"$divide": ["$$days", 30]}}, 1]}]}, 0]}
+    # pt.490 — missed = instalments DUE by today (counted from the joining date) − instalments PAID. The POS column is not reliable:
+    # the Overdue-only export puts the due count there, the full Installment Report the paid count. Rows without a joining date: days late.
+    jd = {"$dateFromString": {"dateString": {"$substrCP": [{"$ifNull": ["$invoice_date", ""]}, 0, 10]}, "onError": None, "onNull": None}}
+    elapsed = {"$subtract": [{"$add": [{"$multiply": [{"$subtract": [{"$year": today_date}, {"$year": "$$jd"}]}, 12]}, {"$subtract": [{"$month": today_date}, {"$month": "$$jd"}]}]},
+                             {"$cond": [{"$lt": [{"$dayOfMonth": today_date}, {"$dayOfMonth": "$$jd"}]}, 1, 0]}]}
+    total_n = {"$ifNull": ["$installments_total", 0]}
+    due_so_far = {"$let": {"vars": {"n": {"$add": [elapsed, 1]}}, "in": {"$cond": [{"$gt": [total_n, 0]}, {"$min": ["$$n", total_n]}, "$$n"]}}}
+    months = {"$cond": [{"$gt": ["$$days", 0]}, {"$let": {"vars": {"jd": jd}, "in": {"$cond": [{"$ne": ["$$jd", None]}, {"$max": [1, {"$subtract": [due_so_far, paid]}]},
+                                                                                              {"$add": [{"$floor": {"$divide": ["$$days", 30]}}, 1]}]}}}, 0]}
     inst = {"$ifNull": ["$first_installment_amount", 0]}
     bal = {"$ifNull": ["$balance_amount", 0]}
     due_amt = {"$let": {"vars": {"raw": {"$multiply": [inst, "$$months"]}}, "in": {"$cond": [{"$gt": [bal, 0]}, {"$min": ["$$raw", bal]}, "$$raw"]}}}

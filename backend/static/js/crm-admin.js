@@ -81,6 +81,48 @@ let _crmImportReport = [];
 function _crmEid() { return (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.employee_id || '') : ''; }
 function _crmIsAdmin() { return (typeof currentUser !== 'undefined' && currentUser) ? !!(currentUser.is_admin || ['superadmin','admin'].indexOf(String(currentUser.role||'').toLowerCase())>=0) : false; }
 
+// pt.490 — WhatsApp buttons send from Nishka's business number in one click (e& Nexus templates).
+// While a message is still waiting for Meta approval the old "open my WhatsApp" link is offered instead.
+var _crmWaFb = {};
+async function crmWaSend(btn, kind, payload, fbKey, onOk, onFallback) {
+  var orig = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>'; }
+  var restore = function () { if (btn) { btn.disabled = false; btn.innerHTML = orig; } };
+  try {
+    var res = await fetch(API + '/crm/whatsapp/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ kind: kind }, payload)) });
+    var d = await res.json().catch(function () { return {}; });
+    if (res.ok) {
+      if (onOk) onOk(d); else if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check"></i> Sent'; btn.title = 'Sent from Nishka\'s WhatsApp'; }
+      return true;
+    }
+    restore();
+    var det = d.detail || {};
+    if (res.status === 409 && det.code === 'recent') { if (confirm(det.message + '\n\nSend it again now?')) return crmWaSend(btn, kind, Object.assign({}, payload, { force: true }), fbKey, onOk, onFallback); return false; }
+    if (res.status === 409 && det.code === 'template') {
+      var fb = _crmWaFb[fbKey];
+      if (fb && confirm(det.message + '\n\nOpen your own WhatsApp with the message instead?')) { window.open(fb, '_blank'); if (onFallback) onFallback(); }
+      else if (!fb) alert(det.message);
+      return false;
+    }
+    alert(typeof det === 'string' ? det : (det.message || 'The message was not sent'));
+  } catch (e) { restore(); alert('Could not reach the server — try again.'); }
+  return false;
+}
+function crmWishSentLocal(contactId, otype, d) {
+  var by = (d && d.wished && d.wished.by_name) || ((typeof currentUser !== 'undefined' && currentUser && currentUser.name) || '');
+  if (_crmOccasions) {
+    ['today', 'upcoming'].forEach(function (k) { (_crmOccasions[k] || []).forEach(function (it) { if (it.contact_id === contactId && it.occasion_type === otype) { it.wished = true; it.wished_by_name = by; } }); });
+    _crmOccasions.today_wished = (_crmOccasions.today || []).filter(function (i) { return i.wished; }).length;
+    _crmOccasions.today_pending = (_crmOccasions.today || []).filter(function (i) { return !i.wished; }).length;
+  }
+  crmRenderPage(document.getElementById('content'));
+}
+function crmLeadWa(btn, leadId) {
+  var text = prompt('Message from Nishka\'s WhatsApp.\n\nType your reply (works if the customer wrote to us in the last 24 hours), or leave it empty to send the standard lead reply:', '');
+  if (text === null) return;
+  crmWaSend(btn, 'lead', { lead_id: leadId, text: text }, 'lead-' + leadId, function (d) { if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check"></i>'; btn.title = d.sent_as === 'text' ? 'Your message was sent' : 'Lead reply sent'; } });
+}
+
 // Build a WhatsApp click-to-chat link from a phone number (UAE-aware), with an optional prefilled message.
 function crmWaLink(phone, text) {
   var d = (phone || '').replace(/\D/g, '');
@@ -485,7 +527,7 @@ function crmLeadsView() {
     html += '<td style="padding:8px;font-size:12px;'+(overdue?'color:#EF4444;font-weight:600':'')+'">'+crmFmtDate(l.next_follow_up)+'</td>';
     html += '<td style="padding:8px"><div style="display:flex;gap:4px">';
     var _wa = crmWaLink(l.contact_phone);
-    if (_wa) html += '<a href="'+_wa+'" target="_blank" data-testid="crm-wa-reply-'+l.lead_id+'" title="Message on WhatsApp" style="padding:3px 8px;font-size:11px;background:#25D366;color:#fff;border-radius:4px;text-decoration:none;display:inline-flex;align-items:center"><i class="fab fa-whatsapp"></i></a>';
+    if (_wa) { _crmWaFb['lead-'+l.lead_id] = _wa; html += '<button onclick="crmLeadWa(this,\''+l.lead_id+'\')" data-testid="crm-wa-reply-'+l.lead_id+'" title="Send from Nishka\'s WhatsApp" style="padding:3px 8px;font-size:11px;background:#25D366;color:#fff;border:none;border-radius:4px;cursor:pointer;display:inline-flex;align-items:center"><i class="fab fa-whatsapp"></i></button>'; }
     html += '<button class="btn btn-info" onclick="crmShowLeadModal(\''+l.lead_id+'\')" style="padding:3px 8px;font-size:11px">Open</button>';
     html += '<button onclick="crmDeleteLead(\''+l.lead_id+'\')" style="padding:3px 8px;font-size:11px;background:#FEE2E2;color:#EF4444;border:none;border-radius:4px;cursor:pointer">Del</button>';
     html += '</div></td></tr>';
@@ -1234,7 +1276,10 @@ function crmOccasionRow(x) {
   h += '<td style="padding:8px"><span style="font-weight:700;font-size:12px;color:'+(x.days_until===0?'#DC2626':'#B45309')+'">'+x.when+'</span></td>';
   h += '<td style="padding:8px;text-align:right;white-space:nowrap">';
   if (tel) h += '<a href="tel:'+tel+'" onclick="crmCallOutcome('+cid+')" data-testid="crm-occasion-call-'+x.contact_id+'" style="background:#3B82F6;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:6px"><i class="fas fa-phone" style="margin-right:4px"></i>Call</a>';
-  if (wa) h += '<a href="'+wa+'" target="_blank" data-testid="crm-occasion-wa-'+x.contact_id+'" style="background:#25D366;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:6px"><i class="fab fa-whatsapp" style="margin-right:4px"></i>Wish</a>';
+  if (wa) {
+    var fk = 'occ-'+x.contact_id+'-'+x.occasion_type; _crmWaFb[fk] = wa;
+    h += '<button onclick="crmWaSend(this,\'wish\',{contact_id:'+"\'"+x.contact_id+"\'"+',occasion_type:'+"\'"+x.occasion_type+"\'"+'},\''+fk+'\',function(d){crmWishSentLocal('+cid+',d)},function(){crmConfirmWish('+cid+',\'whatsapp\')})" data-testid="crm-occasion-wa-'+x.contact_id+'" title="Send the wish from Nishka\'s WhatsApp" style="background:#25D366;color:#fff;padding:4px 10px;border:none;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;margin-right:6px"><i class="fab fa-whatsapp" style="margin-right:4px"></i>Wish</button>';
+  }
   h += '<button onclick="crmToggleWished(\''+x.contact_id+'\',\''+x.occasion_type+'\',\''+(x.wished?'true':'false')+'\')" data-testid="crm-occasion-wished-'+x.contact_id+'" title="'+(x.wished?'Mark as not wished':'Mark as wished')+'" style="background:'+(x.wished?'#16A34A':'#fff')+';color:'+(x.wished?'#fff':'#16A34A')+';border:1px solid #16A34A;padding:4px 9px;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-check" style="margin-right:3px"></i>'+(x.wished?'Wished':'Mark')+'</button>';
   h += '</td>';
   h += '</tr>';
@@ -1293,7 +1338,8 @@ function crmMilestonesPanel() {
     h += '<td style="padding:6px 8px;text-align:right"><div style="font-size:12px;color:#065F46;font-weight:700">'+crmMoney(m.total_value)+' → '+m.next_tier+'</div><div style="font-size:11px;color:#DC2626;font-weight:800">'+crmMoney(m.gap)+' to go</div></td>';
     h += '<td style="padding:6px 8px;text-align:right;white-space:nowrap">';
     h += '<button onclick="crmLogFollowup(\''+m.contact_id+'\',\''+nm+'\')" data-testid="crm-followup-btn-'+m.contact_id+'" title="Log a follow-up" style="background:#065F46;color:#fff;padding:4px 9px;border:none;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;margin-right:5px"><i class="fas fa-clipboard-list"></i></button>';
-    h += (wa?'<a href="'+wa+'" target="_blank" data-testid="crm-milestone-wa-'+m.contact_id+'" style="background:#25D366;color:#fff;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none"><i class="fab fa-whatsapp"></i></a>':'');
+    if (wa) _crmWaFb['ms-'+m.contact_id] = wa;
+    h += (wa?'<button onclick="crmWaSend(this,\'milestone\',{contact_id:\''+m.contact_id+'\'},\'ms-'+m.contact_id+'\')" data-testid="crm-milestone-wa-'+m.contact_id+'" title="Send the new-collection message from Nishka\'s WhatsApp" style="background:#25D366;color:#fff;padding:4px 10px;border:none;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer"><i class="fab fa-whatsapp"></i></button>':'');
     h += '</td></tr>';
   });
   h += '</tbody></table>';
@@ -1316,7 +1362,8 @@ function crmFollowupsDuePanel() {
     h += '<td style="padding:6px 8px"><div style="font-weight:700;color:#1A1A2E">'+(m.name||'-')+(m.vip_tier?' <span style="background:#D4AF37;color:#4A2F00;border-radius:999px;padding:0 6px;font-size:9px;font-weight:800">'+m.vip_tier+'</span>':'')+'</div><div style="font-size:11px;color:#64748B">'+(m.note||'').replace(/</g,'&lt;')+'</div></td>';
     h += '<td style="padding:6px 8px;text-align:right;white-space:nowrap"><span style="font-size:11px;font-weight:700;color:'+(m.overdue?'#DC2626':'#2563EB')+'">'+(m.overdue?'Overdue · ':'')+(m.next_followup||'')+'</span></td>';
     h += '<td style="padding:6px 8px;text-align:right;white-space:nowrap">';
-    h += (wa?'<a href="'+wa+'" target="_blank" data-testid="crm-followup-wa-'+m.contact_id+'" style="background:#25D366;color:#fff;padding:4px 9px;border-radius:6px;font-size:11px;font-weight:700;text-decoration:none;margin-right:5px"><i class="fab fa-whatsapp"></i></a>':'');
+    if (wa) _crmWaFb['fu-'+m.contact_id] = wa;
+    h += (wa?'<button onclick="crmWaSend(this,\'followup\',{contact_id:\''+m.contact_id+'\'},\'fu-'+m.contact_id+'\')" data-testid="crm-followup-wa-'+m.contact_id+'" title="Send the follow-up message from Nishka\'s WhatsApp" style="background:#25D366;color:#fff;padding:4px 9px;border:none;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;margin-right:5px"><i class="fab fa-whatsapp"></i></button>':'');
     h += '<button onclick="crmFollowupDone(\''+m.contact_id+'\')" data-testid="crm-followup-done-'+m.contact_id+'" style="background:#2563EB;color:#fff;padding:4px 10px;border:none;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer">Done</button>';
     h += '</td></tr>';
   });
@@ -1527,7 +1574,7 @@ function crmVipOfferRender() {
   h += '<div style="font-size:12px;color:#059669;font-weight:700;margin-bottom:10px">'+crmMoney(c.total_value)+' lifetime</div>';
   h += '<div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:10px;font-size:13px;color:#166534;margin-bottom:12px;white-space:pre-wrap">'+msg.replace(/</g,'&lt;')+'</div>';
   h += '<div style="display:flex;gap:8px">';
-  if (wa) h += '<a href="'+wa+'" target="_blank" onclick="crmVipOfferSent()" data-testid="crm-vip-offer-send" style="flex:1;text-align:center;background:#25D366;color:#fff;padding:10px;border-radius:8px;font-size:13px;font-weight:700;text-decoration:none"><i class="fab fa-whatsapp" style="margin-right:5px"></i>Send &amp; next</a>';
+  if (wa) { _crmWaFb['vip-'+c.contact_id] = wa; h += '<button onclick="crmWaSend(this,\'offer\',{contact_id:\''+c.contact_id+'\'},\'vip-'+c.contact_id+'\',crmVipOfferNext,crmVipOfferSent)" data-testid="crm-vip-offer-send" title="Sends the approved VIP offer message from Nishka\'s WhatsApp" style="flex:1;text-align:center;background:#25D366;color:#fff;border:none;padding:10px;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer"><i class="fab fa-whatsapp" style="margin-right:5px"></i>Send &amp; next</button>'; }
   h += '<button onclick="crmVipOfferSkip()" data-testid="crm-vip-offer-skip" style="padding:10px 16px;border-radius:8px;font-size:13px;font-weight:700;border:1px solid #ddd;background:#fff;cursor:pointer">Skip</button>';
   h += '</div></div>';
   el.innerHTML = h;
@@ -1538,6 +1585,7 @@ async function crmVipOfferSent() {
   setTimeout(function(){ _crmVipOfferIdx++; crmVipOfferRender(); }, 400);
 }
 function crmVipOfferSkip() { _crmVipOfferIdx++; crmVipOfferRender(); }
+function crmVipOfferNext() { var c = _crmVipOfferQueue[_crmVipOfferIdx]; if (c) c.last_offer = true; _crmVipOfferIdx++; crmVipOfferRender(); }  // pt.490 — the server already marked it sent
 
 // ---- Unmatched Cleanup (link customers to sales records) ----
 async function crmShowUnmatched() {
@@ -1778,7 +1826,7 @@ function crmShowBulkWish() {
   var h = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)crmCloseModal()" id="crm-modal">';
   h += '<div style="background:#fff;border-radius:14px;width:460px;max-width:95vw;max-height:90vh;overflow-y:auto;padding:26px" data-testid="crm-bulk-wish-modal">';
   h += '<h3 style="margin-bottom:4px;color:#128C7E"><i class="fab fa-whatsapp" style="margin-right:6px"></i>Bulk Wish — Today</h3>';
-  h += '<div style="font-size:12px;color:#888;margin-bottom:14px">WhatsApp opens one chat at a time. Pick a store, then send the greeting to each customer — after you confirm you sent it, we mark them wished and jump to the next.</div>';
+  h += '<div style="font-size:12px;color:#888;margin-bottom:14px">Pick a store (or all), then send every pending greeting from Nishka\'s WhatsApp in one click — each customer is marked wished as it goes out.</div>';
   var stores = {};
   ((_crmOccasions && _crmOccasions.today) || []).forEach(function(x){ if (!x.wished && x.phone) stores[x.branch || '—'] = (stores[x.branch || '—'] || 0) + 1; });
   h += '<label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Store</label>';
@@ -1801,18 +1849,39 @@ function crmBulkRender() {
   var q = crmBulkPending();
   if (q.length === 0) { el.innerHTML = '<div data-testid="crm-bulk-done" style="text-align:center;padding:24px;color:#16A34A;font-weight:700"><i class="fas fa-circle-check" style="font-size:26px;display:block;margin-bottom:8px"></i>All caught up — no pending greetings'+(_crmBulkStore?' for '+_crmBulkStore:'')+'.</div>'; return; }
   if (_crmBulkIdx >= q.length) _crmBulkIdx = 0;
-  var x = q[_crmBulkIdx];
+  // pt.490 — one click sends every pending wish from Nishka's WhatsApp (approved birthday / anniversary messages, VIP version for VIP & Elite)
   var h = '<div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;padding:14px;margin-bottom:12px">';
-  h += '<div style="font-size:12px;color:#15803D;font-weight:700;margin-bottom:6px" data-testid="crm-bulk-progress">Customer '+(_crmBulkIdx+1)+' of '+q.length+' pending</div>';
-  h += '<div style="font-weight:800;font-size:15px;color:#1A1A2E">'+(x.name||'-')+crmTierBadge(x.vip_tier)+crmSpendChip(x)+'</div>';
-  h += '<div style="font-size:12px;color:#64748B;margin-bottom:8px">'+(x.branch||'—')+' · '+(x.occasion_type==='birthday'?'Birthday':'Anniversary')+(x.is_priority_wish?' · <span style="color:#BE185D;font-weight:700">Priority greeting</span>':'')+'</div>';
-  h += '<div style="font-size:12px;color:#334155;background:#fff;border:1px solid #E5E7EB;border-radius:8px;padding:8px;white-space:pre-wrap">'+(x.wish_message||'').replace(/</g,'&lt;')+'</div>';
+  h += '<div style="font-size:13px;color:#15803D;font-weight:800;margin-bottom:6px" data-testid="crm-bulk-progress">'+q.length+' customer'+(q.length===1?'':'s')+' to wish today'+(_crmBulkStore?' at '+_crmBulkStore:'')+'</div>';
+  h += '<div style="font-size:12px;color:#334155;line-height:1.6">'+q.slice(0,8).map(function(x){ return '· '+(x.name||'-')+' <span style="color:#94A3B8">('+(x.occasion_type==='birthday'?'Birthday':'Anniversary')+(x.is_priority_wish?' · VIP':'')+(x.branch?' · '+x.branch:'')+')</span>'; }).join('<br>')+(q.length>8?'<br>+'+(q.length-8)+' more':'')+'</div>';
   h += '</div>';
-  h += '<div style="display:flex;gap:8px">';
-  h += '<button data-testid="crm-bulk-skip" onclick="crmBulkSkip()" style="flex:0 0 auto;padding:10px 14px;border:1px solid #ddd;border-radius:8px;background:#fff;font-weight:700;font-size:13px;cursor:pointer">Skip</button>';
-  h += '<button data-testid="crm-bulk-send" onclick="crmBulkSend()" style="flex:1;padding:10px;border:none;border-radius:8px;background:#25D366;color:#fff;font-weight:800;font-size:13px;cursor:pointer"><i class="fab fa-whatsapp" style="margin-right:6px"></i>Open WhatsApp &amp; confirm →</button>';
-  h += '</div>';
+  h += '<button data-testid="crm-bulk-send-all" onclick="crmBulkSendAll(this)" style="width:100%;padding:11px;border:none;border-radius:8px;background:#25D366;color:#fff;font-weight:800;font-size:13px;cursor:pointer"><i class="fab fa-whatsapp" style="margin-right:6px"></i>Send all '+q.length+' wishes from Nishka\'s WhatsApp</button>';
+  h += '<div style="text-align:center;margin-top:8px"><a href="#" data-testid="crm-bulk-send" onclick="crmBulkSend();return false" style="font-size:11px;color:#64748B">or open my own WhatsApp one by one</a></div>';
   el.innerHTML = h;
+}
+async function crmBulkSendAll(btn) {
+  var post = function (b) { return fetch(API + '/crm/whatsapp/bulk-wish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); };
+  try {
+    var res = await post({ branch: _crmBulkStore || '', dry_run: true }); var d = await res.json().catch(function () { return {}; });
+    if (!res.ok) { alert((d.detail && (d.detail.message || d.detail)) || 'Could not check the list'); return; }
+    if (!d.pending) { alert('Nobody left to wish today.'); return; }
+    if (!d.ready) { alert('The birthday / anniversary messages are still waiting for Meta approval (usually minutes to a day). Use "open my own WhatsApp one by one" for now.'); return; }
+    if (!confirm('Send ' + d.ready + ' wish' + (d.ready === 1 ? '' : 'es') + ' from Nishka\'s WhatsApp now?' + (d.pending > d.ready ? '\n' + (d.pending - d.ready) + ' wait for Meta approval of their message and stay pending.' : ''))) return;
+    res = await post({ branch: _crmBulkStore || '', dry_run: false }); d = await res.json().catch(function () { return {}; });
+    if (!res.ok) { alert((d.detail && (d.detail.message || d.detail)) || 'Wishes were not sent'); return; }
+    if (btn) btn.disabled = true;
+    var started = Date.now();
+    var poll = async function () {
+      var j = await (await fetch(API + '/crm/whatsapp/jobs/' + d.job_id)).json().catch(function () { return {}; });
+      if (btn) btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> ' + ((j.sent || 0) + (j.failed || 0)) + ' / ' + (j.total || d.queued);
+      if (j.status === 'done' || j.status === 'interrupted' || Date.now() - started > 15 * 60000) {
+        var errs = Object.keys(j.errors || {}).map(function (k) { return '· ' + k + ' (' + j.errors[k] + ')'; }).join('\n');
+        alert('Wishes: ' + (j.sent || 0) + ' sent' + (j.failed ? ', ' + j.failed + ' not sent\n' + errs : '') + '.' + (j.status !== 'done' ? '\nStopped before the end — open Bulk Wish again to send the rest.' : ''));
+        await _crmLoadExtras(); crmCloseModal(); crmRenderPage(document.getElementById('content')); return;
+      }
+      setTimeout(poll, 3000);
+    };
+    poll();
+  } catch (e) { alert('Could not reach the server — try again.'); }
 }
 function crmBulkSkip() { _crmBulkIdx += 1; crmBulkRender(); }
 async function crmBulkSend() {

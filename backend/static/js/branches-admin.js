@@ -67,7 +67,7 @@ async function _brRefresh() {
       <div class="card" data-testid="br-row-${b.branch_id}" style="padding:14px;border:1px solid #E5E7EB;border-radius:10px;background:#FFFFFF;display:flex;justify-content:space-between;align-items:flex-start;gap:14px">
         <div style="flex:1;min-width:0">
           <div style="font-size:16px;font-weight:800;color:#1E1B2E;letter-spacing:0.3px">${(b.name || b.branch_id || '').toUpperCase()}${unBadge}</div>
-          <div style="font-size:11px;color:#9CA3AF;font-family:monospace;margin-top:2px">${b.branch_id} · ${b.location || '—'}${(b.aliases || []).length ? ' · also spelt ' + b.aliases.join(', ') : ''}</div>`;
+          <div style="font-size:11px;color:#9CA3AF;font-family:monospace;margin-top:2px">${b.branch_id} · ${b.location || '—'}${b.phone ? ' · ☎ ' + b.phone : ''}${(b.aliases || []).length ? ' · also spelt ' + b.aliases.join(', ') : ''}</div>`;
     h += `
           <div style="display:flex;gap:18px;margin-top:10px;flex-wrap:wrap">
             <div style="font-size:12px;color:#4B5563">
@@ -243,6 +243,12 @@ function _brOpenEdit(branch) {
               style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px" />
           </div>
           <div>
+            <label style="display:block;font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600;margin-bottom:4px">Store phone</label>
+            <input id="br-f-phone" data-testid="br-f-phone" value="${b.phone || ''}" placeholder="e.g. 04 123 4567"
+              style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px" />
+            <div style="font-size:10px;color:#9CA3AF;margin-top:4px">Shown to customers in WhatsApp scheme reminders ("call the store on …").</div>
+          </div>
+          <div>
             <label style="display:block;font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600;margin-bottom:4px">Manager</label>
             <select id="br-f-manager" data-testid="br-f-manager"
               style="width:100%;padding:9px 12px;border:1px solid #D1D5DB;border-radius:6px;font-size:13px;background:#FFF">
@@ -296,6 +302,7 @@ async function _brSave(isNew) {
     location: document.getElementById('br-f-location').value.trim(),
     manager_id: document.getElementById('br-f-manager').value,
     director_id: document.getElementById('br-f-director').value,
+    phone: document.getElementById('br-f-phone').value.trim(),
     is_active: document.getElementById('br-f-active').checked,
   };
   if (!branch_id || !payload.name) {
@@ -320,6 +327,9 @@ async function _brSave(isNew) {
     }
     const data = await r.json();
     if (!r.ok) throw new Error(data.detail || ('HTTP ' + r.status));
+    if (isNew && payload.phone) {  // pt.490 — create takes no phone; set it right after
+      await fetch(API + '/branches/' + encodeURIComponent(branch_id) + '?cascade=false', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: payload.phone }) });
+    }
     const cas = data.cascade ? ` (cascaded: ${data.cascade.manager_modified} managers + ${data.cascade.director_modified} directors)` : '';
     const codeMsg = data.code_renamed_from ? ` Code ${data.code_renamed_from} → ${branch_id}.` : '';
     status.innerHTML = '<span style="color:#10B981;font-weight:600">Saved.' + codeMsg + cas + '</span>';

@@ -593,6 +593,11 @@ async def _notify_sheet_ready(run: dict):
 STATE_LABEL = {"overdue": "Overdue", "due_soon": "Due this week", "pending": "Pending 1st payment", "lapsed": "Stopped (lapsed)", "active": "Active · up to date",
                "completed": "Completed", "transferred": "Fund Transfer", "withdrawn": "Fund Withdraw / Closed"}
 OPEN_STATES = ["overdue", "due_soon", "pending", "lapsed", "active"]
+
+
+def _remind_kind(d: dict):
+    from routes.scheme_reminders import kind_of
+    return kind_of(d)
 DUE_KINDS = {"due_today": 0, "due_24h": 1, "due_7d": 7}  # pt.395 — days ahead from today (UAE)
 FU_KINDS = ("missed", "promised", "no_answer", "uncontacted", "paid_recent") + tuple(DUE_KINDS)
 SORTS = {"due": [("crm.rank", 1), ("crm.days_overdue", -1), ("next_payment_date", 1)], "months_missed": [("crm.months_missed", -1), ("crm.amount_due", -1)],
@@ -701,9 +706,9 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
             query["employee_name"] = {"$in": [None, ""]}
         else:  # employee id, or an unlinked POS name exactly (case-insensitive)
             query["$and"] = [{"$or": [{"employee_id": seller}, {"employee_name": {"$regex": f"^{re.escape(seller.strip())}$", "$options": "i"}}]}]
-    if q:
-        rx = {"$regex": re.escape(q.strip()), "$options": "i"}
-        query["$or"] = [{"customer_name": rx}, {"mobile": rx}, {"invoice_number": rx}, {"employee_name": rx}]
+    if q and q.strip():
+        from routes.scheme_reminders import search_or
+        query["$or"] = search_or(q)  # pt.490 — also scheme name, and phone-like text matches the mobile digits
     # pt.385 — crm.* is materialised on every row (refreshed per day / per import / per policy change) → indexed counts + one page fetch
     from routes.scheme_crm import ensure_crm_fresh
     pol = await ensure_crm_fresh(pol)
@@ -790,7 +795,8 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
                     paid_recent = {"from": lastp.get("from"), "to": lastp.get("to"), "amount": round(float(lastp.get("amount_to") or 0) - float(lastp.get("amount_from") or 0), 2) if lastp.get("amount_to") is not None else None,
                                    "report_as_of": lastp.get("report_as_of"), "was_overdue": bool(lastp.get("was_overdue"))}
         rows.append({"paid_recent": paid_recent, "tel": f"tel:{mobile_intl}" if mobile_intl else None, "wa_link": f"https://wa.me/{mobile_intl.lstrip('+')}?text={_q(wa_text)}" if (mobile_intl and wa_text) else None,
-                     "can_remind": bool(mobile_intl and s in ("overdue", "lapsed") and float(crm.get("amount_due") or 0) > 0),  # pt.489 — one-click template reminder
+                     "remind_kind": _remind_kind(d),  # pt.489/490 — one-click template reminder: 'overdue' | 'due_soon' | None
+                     "can_remind": bool(_remind_kind(d)),
                      "wa_reminder_at": (lambda v: (v if v.tzinfo else v.replace(tzinfo=timezone.utc)).isoformat() if isinstance(v, datetime) else v)(fup.get("wa_reminder_at")),
                      "followup": {"count": int(fup.get("count") or 0), "last_at": fu_last, "channel": fup.get("channel"), "outcome": fup.get("outcome"), "by_name": fup.get("by_name"), "promised_date": promised,
                                   "promise_missed": bool(promised and promised < t_iso and s in ("overdue", "lapsed", "due_soon")), "note": fup.get("note")},

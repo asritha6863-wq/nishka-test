@@ -248,6 +248,8 @@ from routes import scheme_crm  # noqa: E402  — pt.385 materialised CRM states 
 app.include_router(scheme_crm.router)
 from routes import scheme_reminders  # noqa: E402  — pt.489 one-click WhatsApp payment reminders (Nexus template)
 app.include_router(scheme_reminders.router)
+from routes import crm_whatsapp  # noqa: E402  — pt.490 CRM WhatsApp buttons send from Nishka's number
+app.include_router(crm_whatsapp.router)
 from routes import customer_access  # noqa: E402  — pt.395 store-head view-only customer access · customer-data uploaders
 app.include_router(customer_access.router)
 app.include_router(customer_access.cron_router)

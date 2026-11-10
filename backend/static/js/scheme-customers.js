@@ -101,8 +101,8 @@ async function renderSchemeCustomers(c) {
     '<div class="card" style="padding:16px 18px">' +
       '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center" data-testid="scu-filters">' +
         '<select id="scu-branch" data-testid="scu-branch" onchange="_scuSet(\'branch\', this.value)" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px"></select>' +
-        '<input id="scu-seller" data-testid="scu-seller" placeholder="Seller name / ID" value="' + _scuEsc(_scu.seller) + '" onkeydown="if(event.key===\'Enter\')_scuSet(\'seller\', this.value)" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;width:170px">' +
-        '<input id="scu-q" data-testid="scu-search" placeholder="Search customer / mobile / invoice / scheme" value="' + _scuEsc(_scu.q) + '" onkeydown="if(event.key===\'Enter\')_scuSet(\'q\', this.value)" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;flex:1;min-width:220px">' +
+        '<input id="scu-seller" data-testid="scu-seller" placeholder="Seller name / ID" value="' + _scuEsc(_scu.seller) + '" onkeydown="if(event.key===\'Enter\')_scuSet(\'seller\', this.value)" oninput="_scuType(\'seller\', this.value)" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;width:170px">' +
+        '<input id="scu-q" data-testid="scu-search" placeholder="Search customer / mobile / invoice / scheme" value="' + _scuEsc(_scu.q) + '" onkeydown="if(event.key===\'Enter\')_scuSet(\'q\', this.value)" oninput="_scuType(\'q\', this.value)" type="search" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;flex:1;min-width:220px">' +
         '<label style="font-size:12px;color:#475569">Sort <select id="scu-sort" data-testid="scu-sort" onchange="_scuSet(\'sort\', this.value)" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px">' +
           _SCU_SORTS.map(function (s) { return '<option value="' + s[0] + '"' + (s[0] === _scu.sort ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select></label>' +
         '<button onclick="_scuExport()" data-testid="scu-export" title="Exports every customer matching the current filters" style="background:#fff;color:#1A1A2E;border:1.5px solid #e2e8f0;padding:7px 14px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700">Export CSV</button>' +
@@ -153,8 +153,20 @@ function _scuError(msg, fatal) {
 }
 
 function _scuSet(k, v) {
-  _scu[k] = v; _scu.offset = 0;
+  // pt.490 — what is in the boxes is what applies (typing then changing the sort no longer keeps an old search)
+  clearTimeout(_scu._typeT);
+  var qi = document.getElementById('scu-q'), si = document.getElementById('scu-seller');
+  if (qi) _scu.q = qi.value.trim();
+  if (si) _scu.seller = si.value.trim();
+  _scu[k] = (typeof v === 'string' && (k === 'q' || k === 'seller')) ? v.trim() : v; _scu.offset = 0;
   _scuReload();
+}
+// pt.490 — live search: results refresh as you type and when the box is cleared; the last 3+ digits of a mobile work too
+function _scuType(k, v) {
+  clearTimeout(_scu._typeT);
+  var t = String(v || '').trim();
+  if (t === (_scu[k] || '') || (t && t.length < 2)) return;
+  _scu._typeT = setTimeout(function () { _scuSet(k, t); }, 450);
 }
 
 async function _scuReload() {
@@ -279,43 +291,76 @@ async function _scuWaSend(inv, force) {
     reset();
     var det = d.detail || {};
     if (res.status === 409 && det.code === 'recent') { if (confirm(det.message + '\n\nSend it again now?')) _scuWaSend(inv, true); return; }
-    if (res.status === 409 && det.code === 'template') { if (confirm(det.message + '\n\nOpen your own WhatsApp with the reminder instead?') && r && r.wa_link) _scuContact(inv, 'whatsapp', r.wa_link); return; }
+    if (res.status === 409 && (det.code === 'template' || det.code === 'phone')) { if (r && r.wa_link && confirm(det.message + '\n\nOpen your own WhatsApp with the reminder instead?')) _scuContact(inv, 'whatsapp', r.wa_link); else if (!(r && r.wa_link)) alert(det.message); return; }
     alert(typeof det === 'string' ? det : (det.message || 'The reminder was not sent'));
   } catch (e) { reset(); alert('Could not reach the server — try again.'); }
 }
+// pt.490 — Remind all overdue: a panel with every store (tick one, several or all); each message names the customer's own store
+var _scuRem = null;
+function _scuRemPost(b) { return fetch(API + '/scheme-reminders/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); }
 async function _scuRemindAll() {
-  var btn = document.querySelector('[data-testid="scu-remind-all"]');
-  var body = { branch: _scu.branch || '', seller: _scu.seller || '', q: _scu.q || '', dry_run: true };
-  var post = function (b) { return fetch(API + '/scheme-reminders/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); };
   try {
-    var res = await post(body); var d = await res.json().catch(function () { return {}; });
+    var res = await _scuRemPost({ seller: _scu.seller || '', q: _scu.q || '', dry_run: true }); var d = await res.json().catch(function () { return {}; });
     if (!res.ok) { alert((d.detail && (d.detail.message || d.detail)) || 'Could not check the list'); return; }
-    if (d.template_status !== 'approved') { alert('The WhatsApp reminder template is ' + String(d.template_status || 'pending').replace('_', ' ') + ' (Meta review usually takes minutes to a day). One-click sending starts as soon as it is approved.'); return; }
-    if (!d.eligible) { alert('Nobody to remind — ' + (d.recent_skipped ? d.recent_skipped + ' overdue customer(s) here were already reminded in the last 7 days.' : 'no overdue customer with a mobile number in this list.')); return; }
-    var n = Math.min(d.eligible, d.max_per_click);
+    _scuRem = d;
     var ageDays = d.report_as_of ? Math.floor((Date.now() - new Date(d.report_as_of).getTime()) / 86400000) : null;
-    if (!confirm('Send the WhatsApp payment reminder to ' + n + ' overdue customer' + (n === 1 ? '' : 's') + (_scu.branch ? ' at ' + _scu.branch : '') + ' from Nishka\'s number?' +
-      (ageDays != null && ageDays >= 7 ? '\n\n⚠ The last Installment Report is from ' + _scuDate(d.report_as_of) + ' (' + ageDays + ' days old) — customers who paid since then will get it too. Upload a fresh report first if you can.' : '') +
-      (d.recent_skipped ? '\n' + d.recent_skipped + ' reminded in the last 7 days are skipped.' : '') + (d.eligible > n ? '\nMax ' + n + ' per click — click again for the rest.' : ''))) return;
-    body.dry_run = false;
-    res = await post(body); d = await res.json().catch(function () { return {}; });
-    if (!res.ok) { alert((d.detail && (d.detail.message || d.detail)) || 'Reminders were not sent'); return; }
-    if (btn) btn.disabled = true;
-    var started = Date.now();
-    var poll = async function () {
-      var j = await (await fetch(API + '/scheme-reminders/jobs/' + d.job_id)).json().catch(function () { return {}; });
-      if (btn) btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> ' + ((j.sent || 0) + (j.failed || 0)) + ' / ' + (j.total || d.queued);
-      if (j.status === 'done' || j.status === 'interrupted' || Date.now() - started > 20 * 60000) {
-        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fab fa-whatsapp"></i> Remind all overdue'; }
-        var errs = Object.keys(j.errors || {}).map(function (k) { return '· ' + k + ' (' + j.errors[k] + ')'; }).join('\n');
-        alert('WhatsApp reminders: ' + (j.sent || 0) + ' sent' + (j.failed ? ', ' + j.failed + ' not sent\n' + errs : '') + '.' +
-          (j.status !== 'done' ? '\nSending stopped before the end — click Remind all overdue again to continue (customers already reminded are skipped).' : ''));
-        _scuReload(); return;
-      }
-      setTimeout(poll, 3000);
-    };
-    poll();
-  } catch (e) { if (btn) btn.disabled = false; alert('Could not reach the server — try again.'); }
+    var tplOk = d.template_status === 'approved' || d.overdue_with_phone === 'approved';
+    var h = '<div id="scu-remind-modal" data-testid="scu-remind-modal" onclick="if(event.target===this)_scuRemClose()" style="position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9999;display:flex;align-items:center;justify-content:center">' +
+      '<div style="background:#fff;border-radius:14px;width:520px;max-width:95vw;max-height:88vh;overflow:auto;padding:22px">' +
+      '<h3 style="margin:0 0 4px;color:#128C7E"><i class="fab fa-whatsapp"></i> Remind overdue customers</h3>' +
+      '<div style="font-size:12px;color:#64748B;margin-bottom:10px">Sent from Nishka\'s WhatsApp number. Each customer\'s message names their own store' + (d.overdue_with_phone === 'approved' ? ' and its phone number' : '') + '. Customers reminded in the last 7 days are skipped.' + (_scu.q || _scu.seller ? ' Only customers matching your current search / seller filter are counted.' : '') + '</div>' +
+      (ageDays != null && ageDays >= 7 ? '<div style="background:#FEF3C7;color:#92400E;border-radius:8px;padding:8px 10px;font-size:12px;margin-bottom:10px">⚠ The last Installment Report is from ' + _scuDate(d.report_as_of) + ' (' + ageDays + ' days old) — customers who paid since then will get it too.</div>' : '') +
+      (!tplOk ? '<div style="background:#FEF2F2;color:#991B1B;border-radius:8px;padding:8px 10px;font-size:12px;margin-bottom:10px">The reminder message is still waiting for Meta approval — sending starts once it is approved.</div>' : '') +
+      '<label style="display:flex;align-items:center;gap:8px;font-weight:800;font-size:13px;padding:6px 0;border-bottom:1px solid #E5E7EB"><input type="checkbox" id="scu-rem-all" data-testid="scu-rem-all" onchange="_scuRemAll(this.checked)"> All stores</label>' +
+      (d.stores || []).map(function (s, i) {
+        var on = _scu.branch ? s.store === _scu.branch : true;
+        return '<label style="display:flex;align-items:center;gap:8px;font-size:13px;padding:6px 0;border-bottom:1px solid #F1F5F9' + (s.eligible ? '' : ';opacity:.55') + '">' +
+          '<input type="checkbox" class="scu-rem-store" data-store="' + _scuEsc(s.store) + '" data-n="' + s.eligible + '" data-testid="scu-rem-store-' + i + '"' + (on && s.eligible ? ' checked' : '') + (s.eligible ? '' : ' disabled') + ' onchange="_scuRemCount()">' +
+          '<span style="flex:1"><b>' + _scuEsc(s.store) + '</b> <span style="color:#64748B;font-size:11.5px">' + s.eligible + ' to remind' + (s.recent ? ' · ' + s.recent + ' reminded this week' : '') + '</span></span>' +
+          '<span style="font-size:11px;color:' + (s.phone ? '#166534' : '#B45309') + '">' + (s.phone ? '☎ ' + _scuEsc(s.phone) : 'no store phone yet') + '</span></label>';
+      }).join('') +
+      '<div style="display:flex;align-items:center;gap:8px;margin-top:14px"><span id="scu-rem-total" data-testid="scu-rem-total" style="flex:1;font-size:13px;font-weight:700"></span>' +
+      '<button onclick="_scuRemClose()" style="background:#fff;border:1px solid #E5E7EB;padding:8px 14px;border-radius:999px;cursor:pointer;font-size:12px">Cancel</button>' +
+      '<button id="scu-rem-send" data-testid="scu-rem-send" onclick="_scuRemSend()"' + (tplOk ? '' : ' disabled') + ' style="background:#25D366;color:#fff;border:0;padding:8px 16px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:800"><i class="fab fa-whatsapp"></i> Send reminders</button></div>' +
+      '</div></div>';
+    document.body.insertAdjacentHTML('beforeend', h);
+    _scuRemCount();
+  } catch (e) { alert('Could not reach the server — try again.'); }
+}
+function _scuRemClose() { var m = document.getElementById('scu-remind-modal'); if (m) m.remove(); }
+function _scuRemAll(on) { document.querySelectorAll('.scu-rem-store').forEach(function (c) { if (!c.disabled) c.checked = on; }); _scuRemCount(); }
+function _scuRemPicked() { return Array.from(document.querySelectorAll('.scu-rem-store')).filter(function (c) { return c.checked; }); }
+function _scuRemCount() {
+  var picked = _scuRemPicked(), boxes = Array.from(document.querySelectorAll('.scu-rem-store')).filter(function (c) { return !c.disabled; });
+  var n = picked.reduce(function (a, c) { return a + parseInt(c.dataset.n || '0', 10); }, 0);
+  var all = document.getElementById('scu-rem-all'); if (all) all.checked = boxes.length > 0 && picked.length === boxes.length;
+  var t = document.getElementById('scu-rem-total'); if (t) t.textContent = n ? n + ' customer' + (n === 1 ? '' : 's') + ' in ' + picked.length + ' store' + (picked.length === 1 ? '' : 's') : 'Tick at least one store';
+  var b = document.getElementById('scu-rem-send'); if (b && _scuRem && (_scuRem.template_status === 'approved' || _scuRem.overdue_with_phone === 'approved')) b.disabled = !n;
+}
+async function _scuRemSend() {
+  var picked = _scuRemPicked().map(function (c) { return c.dataset.store; });
+  var n = _scuRemPicked().reduce(function (a, c) { return a + parseInt(c.dataset.n || '0', 10); }, 0);
+  if (!picked.length || !n) return;
+  if (!confirm('Send the WhatsApp payment reminder to ' + n + ' overdue customer' + (n === 1 ? '' : 's') + ' at ' + picked.join(', ') + '?')) return;
+  var res = await _scuRemPost({ branches: picked, seller: _scu.seller || '', q: _scu.q || '', dry_run: false }); var d = await res.json().catch(function () { return {}; });
+  if (!res.ok) { alert((d.detail && (d.detail.message || d.detail)) || 'Reminders were not sent'); return; }
+  _scuRemClose();
+  var btn = document.querySelector('[data-testid="scu-remind-all"]');
+  if (btn) btn.disabled = true;
+  var started = Date.now();
+  var poll = async function () {
+    var j = await (await fetch(API + '/scheme-reminders/jobs/' + d.job_id)).json().catch(function () { return {}; });
+    if (btn) btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> ' + ((j.sent || 0) + (j.failed || 0)) + ' / ' + (j.total || d.queued);
+    if (j.status === 'done' || j.status === 'interrupted' || Date.now() - started > 30 * 60000) {
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fab fa-whatsapp"></i> Remind all overdue'; }
+      var errs = Object.keys(j.errors || {}).map(function (k) { return '· ' + k + ' (' + j.errors[k] + ')'; }).join('\n');
+      alert('WhatsApp reminders: ' + (j.sent || 0) + ' sent' + (j.failed ? ', ' + j.failed + ' not sent\n' + errs : '') + '.' +
+        (j.status !== 'done' ? '\nSending stopped before the end — click Remind all overdue again to continue (customers already reminded are skipped).' : ''));
+      _scuReload(); return;
+    }
+    setTimeout(poll, 3000);
+  };
+  poll();
 }
 
 async function _scuLogOutcome(inv, channel, outcome, promised) {

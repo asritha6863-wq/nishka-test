@@ -365,6 +365,9 @@ SAMPLE_PDF = "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dumm
 _FOOT = "Automated notification - please do not reply"
 # pt.471 — transactional wording so Meta classes the resubmitted templates UTILITY (cheaper per send than MARKETING).
 _UTIL_FOOT = "You receive this service message because of activity on your Nishka One staff account. Sign in to the portal for details."
+from helpers.customer_wa_templates import CUSTOMER_TEMPLATES  # noqa: E402  pt.490 — customer-facing templates (scheme + CRM)
+
+
 REQUIRED_TEMPLATES: List[Dict[str, Any]] = [
     {"name": "nishka_one_alert", "category": "UTILITY", "config_key": "notification_template_name",
      "purpose": "Every free-text alert: password resets, approvals, scheme reminders, morning briefing, AI replies",
@@ -393,6 +396,7 @@ REQUIRED_TEMPLATES: List[Dict[str, Any]] = [
      "components": [{"type": "BODY", "text": "Dear {{1}},\n\nYour {{2}} instalment of AED {{3}} was due on {{4}}. Please pay at Nishka {{5}} at your earliest convenience.\n\n"
                                              "If you have already paid, please ignore this message.\n\nThank you for saving with Nishka Jewellery.",
                      "example": {"body_text": [["Sumesh", "Golden Future", "1,000", "01/10/2026", "Karama"]]}}]},
+    *CUSTOMER_TEMPLATES,
 ]
 NEXUS_ALIASES: Dict[str, str] = {}
 _WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen"]
