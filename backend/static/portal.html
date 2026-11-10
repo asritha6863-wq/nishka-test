@@ -417,7 +417,7 @@ window.addEventListener('storage', function (e) {
 (function installSessionWrappers() {
   const _rawFetch = window.fetch.bind(window);
   window.fetch = function (input, init) {
-    let url = '';
+    let url = '', sentTok = '';
     try {
       url = (typeof input === 'string') ? input : ((input && input.url) || '');
       if (_isApiUrl(url)) {
@@ -425,6 +425,7 @@ window.addEventListener('storage', function (e) {
         init = init ? Object.assign({}, init) : {};
         const h = new Headers(init.headers || ((typeof input !== 'string' && input && input.headers) || undefined));
         if (t && !h.has('Authorization')) h.set('Authorization', 'Bearer ' + t);
+        sentTok = (h.get('Authorization') || '').replace(/^Bearer\s+/i, '');
         if (!h.has('X-Device-Label')) { h.set('X-Device-Label', _PORTAL_DEVICE_LABEL); h.set('X-Device-Platform', 'web'); }
         if (_PORTAL_DEVICE_ID && !h.has('X-Device-Id')) h.set('X-Device-Id', _PORTAL_DEVICE_ID);
         init.headers = h;
@@ -434,8 +435,9 @@ window.addEventListener('storage', function (e) {
       try {
         if (_isApiUrl(url)) {
           const nt = res.headers.get('X-Refreshed-Token');
-          if (nt) setAuthToken(nt);
-          if (res.status === 401) {
+          if (nt && sentTok && sentTok === getAuthToken()) setAuthToken(nt);
+          // a 401 for a request sent with an older session (logout → new login in this tab) must not log out the new user
+          if (res.status === 401 && sentTok && sentTok === getAuthToken()) {
             res.clone().json().then(function (d) { if (d && _AUTH_CODES.indexOf(d.code) >= 0) _sessionExpired(d.code); }).catch(function () {});
           }
         }
