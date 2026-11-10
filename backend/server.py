@@ -257,6 +257,8 @@ from routes import scheme_part_payments  # noqa: E402  — pt.492 part payments 
 app.include_router(scheme_part_payments.router)
 from routes import branch_docs  # noqa: E402  — pt.493 store licences (Trade licence / Ejari / labour card) + renewal alerts
 app.include_router(branch_docs.router)
+from routes import branch_docs_export  # noqa: E402  — pt.495 renewal calendar Excel / PDF + fill-in sheet import
+app.include_router(branch_docs_export.router)
 from routes import customer_access  # noqa: E402  — pt.395 store-head view-only customer access · customer-data uploaders
 app.include_router(customer_access.router)
 app.include_router(customer_access.cron_router)

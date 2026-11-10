@@ -19,6 +19,7 @@ async function renderLicenceCalendarPage(c) {
     <h2 style="margin:0 0 4px;font-size:22px;font-weight:800;color:#1E1B2E"><i class="fas fa-calendar-alt" style="color:#C04365;margin-right:8px"></i>Licence Calendar</h2>
     <p style="margin:0 0 16px;color:#6B7280;font-size:13px">Trade licence, Ejari and labour card expiry dates of every store. Renew at least 2 months before — click a document to update it after renewal.</p>
     <div id="lc-cal" data-testid="lc-cal"></div></div><div id="bd-modal-host"></div>`;
+  _bd.view = 'cal';
   await _bdReload();
 }
 
@@ -40,7 +41,7 @@ async function _bdReload() {
 function _bdRender() {
   const card = document.getElementById('br-docs-card'), page = document.getElementById('lc-cal');
   if (card) card.innerHTML = _bdCardHtml(_bd.data);
-  if (page) page.innerHTML = `<div class="card" style="padding:16px 18px;border:1px solid #E5E7EB;border-radius:12px;background:#fff">${_bdCalHtml(_bd.data, true)}</div>`;
+  if (page) page.innerHTML = _bdCardHtml(_bd.data);
 }
 
 function _bdSetView(v) { _bd.view = v; _bdRender(); }
@@ -55,10 +56,37 @@ function _bdPill(doc) {
 
 function _bdCell(b, k) {
   const doc = b.docs[k], id = _bdEsc(b.branch_id);
-  const clip = doc.has_file ? ` <a href="#" onclick="_bdViewFile('${id}','${k}');return false" data-testid="bd-file-${id}-${k}" title="${_bdEsc(doc.file_name || 'copy')}" style="color:#C04365;font-size:10px;font-weight:700;text-decoration:underline;margin-left:4px"><i class="fas fa-paperclip" style="margin-right:2px"></i>view copy</a>` : '';
+  const clip = doc.has_file && _bd.data.can.edit ? ` <a href="#" onclick="_bdViewFile('${id}','${k}');return false" data-testid="bd-file-${id}-${k}" title="${_bdEsc(doc.file_name || 'copy')}" style="color:#C04365;font-size:10px;font-weight:700;text-decoration:underline;margin-left:4px"><i class="fas fa-paperclip" style="margin-right:2px"></i>view copy</a>` : '';
+  const steps = doc.expiry_date && doc.steps_done ? `<div data-testid="bd-cell-steps-${id}-${k}" style="font-size:10px;color:${doc.submitted ? '#166534' : '#6B7280'};font-weight:700;margin-top:3px">${doc.submitted ? '<i class="fas fa-check" style="margin-right:3px"></i>application submitted' : doc.steps_done + '/3 renewal steps done'}</div>` : '';
   return `<td data-testid="bd-cell-${id}-${k}" style="padding:8px 10px;vertical-align:top">
     <div style="font-weight:700;font-size:12px;color:#1E1B2E">${_bdEsc(doc.number || '—')}${clip}</div>
-    <div style="font-size:11px;color:#6B7280;margin:2px 0">${doc.expiry_date ? 'expires ' + _bdDate(doc.expiry_date) : ''}</div>${_bdPill(doc)}</td>`;
+    <div style="font-size:11px;color:#6B7280;margin:2px 0">${doc.expiry_date ? 'expires ' + _bdDate(doc.expiry_date) : ''}</div>${_bdPill(doc)}${steps}</td>`;
+}
+
+// pt.495 — renewal checklist (documents prepared · fees paid · application submitted) for the current expiry date
+function _bdStepsHtml(b, k) {
+  const doc = b.docs[k];
+  if (!doc.expiry_date) return '';
+  const can = _bd.data.can.edit, id = _bdEsc(b.branch_id), short = { docs_ready: 'Documents', fees_paid: 'Fees paid', submitted: 'Submitted' };
+  return `<div data-testid="bd-steps-${id}-${k}" style="display:flex;gap:4px;flex-wrap:wrap;margin-top:5px">${Object.entries(_bd.data.steps).map(([s, label]) => {
+    const v = doc.steps[s];
+    const tip = v ? `${label} — ${v.by_name || ''} · ${_bdDate((v.at || '').slice(0, 10))}` : label + (can ? ' — click to tick' : '');
+    const style = `border-radius:999px;padding:1px 8px;font-size:10px;font-weight:700;border:1px solid ${v ? '#16A34A' : '#D1D5DB'};background:${v ? '#DCFCE7' : '#fff'};color:${v ? '#166534' : '#6B7280'};cursor:${can ? 'pointer' : 'default'};transition:background-color .15s`;
+    return `<button type="button" ${can ? `onclick="event.stopPropagation();_bdToggleStep('${id}','${k}','${s}',${!v})"` : 'disabled'} data-testid="bd-step-${id}-${k}-${s}" data-done="${v ? 1 : 0}" title="${_bdEsc(tip)}" style="${style}">${v ? '<i class="fas fa-check" style="margin-right:3px"></i>' : ''}${short[s]}</button>`;
+  }).join('')}</div>`;
+}
+
+async function _bdToggleStep(branchId, k, step, done) {
+  try {
+    const r = await fetch(API + '/branch-docs/' + encodeURIComponent(branchId) + '/' + k + '/step', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ step, done }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { alert(d.detail || 'Could not save the step'); return; }
+    const i = _bd.data.branches.findIndex(x => x.branch_id === branchId);
+    if (i >= 0) _bd.data.branches[i] = d.branch;
+    _bdRender();
+    const ms = document.getElementById('bd-msteps-' + k);
+    if (ms) ms.innerHTML = _bdStepsHtml(d.branch, k);
+  } catch (e) { alert('Could not save the step: ' + e.message); }
 }
 
 function _bdRow(b) {
@@ -67,7 +95,32 @@ function _bdRow(b) {
     <td style="padding:8px 10px;vertical-align:top"><div style="font-weight:800;font-size:13px;color:#1E1B2E">${_bdEsc(b.name)}</div>
       <div style="font-size:11px;color:#6B7280">${_bdEsc(b.email || 'no e-mail')}<br>${b.phone ? '☎ ' + _bdEsc(b.phone) : 'no phone'}</div></td>
     ${_BD_KINDS.map(k => _bdCell(b, k)).join('')}
-    <td style="padding:8px 10px;vertical-align:top;text-align:right"><button onclick="_bdOpenEdit('${id}')" data-testid="bd-edit-${id}" style="${_BD_BTN};background:#fff;color:#C04365;border:1px solid #C04365"><i class="fas fa-pen" style="margin-right:4px"></i>Edit</button></td></tr>`;
+    <td style="padding:8px 10px;vertical-align:top;text-align:right">${_bd.data.can.edit ? `<button onclick="_bdOpenEdit('${id}')" data-testid="bd-edit-${id}" style="${_BD_BTN};background:#fff;color:#C04365;border:1px solid #C04365"><i class="fas fa-pen" style="margin-right:4px"></i>Edit</button>` : ''}</td></tr>`;
+}
+
+function _bdTopRight(d) {
+  if (!d.can.admin) return `<div data-testid="bd-trn-readonly" style="font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600">Company TRN (all stores)<div style="font-size:14px;color:#1E1B2E;font-weight:800;text-transform:none;margin-top:4px">${_bdEsc(d.trn)}</div></div>`;
+  return `<div style="display:flex;align-items:flex-end;gap:6px"><label style="font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600">Company TRN (all stores)
+      <input id="bd-trn" data-testid="bd-trn" value="${_bdEsc(d.trn)}" maxlength="18" style="display:block;margin-top:4px;padding:7px 10px;border:1px solid #D1D5DB;border-radius:8px;font-size:13px;width:170px"></label>
+      <button onclick="_bdSaveTrn()" data-testid="bd-trn-save" style="${_BD_BTN};background:#C04365;color:#fff;border:none">Save</button><span id="bd-trn-status" data-testid="bd-trn-status" style="font-size:11px;min-width:40px"></span></div>`;
+}
+
+function _bdTeamHtml(d) {
+  const s = d.settings, names = s.team.map(t => _bdEsc((t.name || t.employee_id) + ' (' + t.employee_id + ')')).join(', ') || 'nobody yet';
+  const pause = d.can.admin
+    ? `<label data-testid="bd-pause-wrap" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-testid="bd-pause" ${s.pause_after_submit ? 'checked' : ''} onchange="_bdSaveSettings({pause_after_submit: this.checked})"> Pause reminders once the application is submitted <span style="color:#9CA3AF">(they start again if the expiry date passes)</span></label>`
+    : `<span data-testid="bd-pause-readonly">${s.pause_after_submit ? 'Reminders pause once the application is submitted (they start again if the expiry date passes)' : 'Reminders continue until the new expiry date is entered'}</span>`;
+  return `<div data-testid="bd-team" style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12px;color:#374151;background:#FAFAFA;border:1px solid #F1F5F9;border-radius:10px;padding:8px 12px;margin-bottom:10px">
+    <span><i class="fas fa-user-check" style="color:#C04365;margin-right:5px"></i>Renewal team: <b data-testid="bd-team-names">${names}</b>${d.can.admin ? ` <a href="#" onclick="_bdEditTeam();return false" data-testid="bd-team-change" style="color:#C04365;font-weight:700;margin-left:4px">change</a>` : ''}</span>${pause}</div>`;
+}
+
+function _bdToolsHtml(d) {
+  const b = (label, icon, fn, tid, color) => `<button onclick="${fn}" data-testid="${tid}" style="${_BD_BTN};background:#fff;color:${color || '#1E1B2E'};border:1px solid #D1D5DB"><i class="fas ${icon}" style="margin-right:4px"></i>${label}</button>`;
+  return `<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center">
+    ${b(`Calendar Excel (${_bd.months} months)`, 'fa-file-excel', "_bdDownload('xlsx')", 'bd-dl-xlsx', '#166534')}${b(`Calendar PDF (${_bd.months} months)`, 'fa-file-pdf', "_bdDownload('pdf')", 'bd-dl-pdf', '#B91C1C')}
+    ${d.can.edit ? b('Fill-in sheet', 'fa-download', "_bdDownload('template')", 'bd-dl-template') + b('Upload filled sheet', 'fa-upload', "document.getElementById('bd-import-file').click()", 'bd-import-btn') + `<input type="file" id="bd-import-file" data-testid="bd-import-file" accept=".xlsx" style="display:none" onchange="_bd.importFile=this.files[0];this.value='';_bdImport(false)">` : ''}
+    ${d.can.admin ? b('Who gets an alert today?', 'fa-eye', '_bdPreview()', 'bd-preview-btn') + b("Send today's alerts now", 'fa-paper-plane', '_bdRunNow()', 'bd-run-btn', '#92400E') : ''}</div>
+    <div id="bd-preview" data-testid="bd-preview" style="margin-top:10px;font-size:12px"></div>`;
 }
 
 function _bdCardHtml(d) {
@@ -76,20 +129,16 @@ function _bdCardHtml(d) {
   return `<div class="card" style="padding:16px 18px;border:1px solid #E5E7EB;border-radius:12px;background:#fff">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap">
       <div><h3 style="margin:0;font-size:16px;font-weight:800;color:#1E1B2E"><i class="fas fa-file-contract" style="color:#C04365;margin-right:6px"></i>Licences &amp; renewals</h3>
-        <div style="font-size:12px;color:#6B7280;margin-top:3px;max-width:640px">Renew at least <b>2 months before expiry</b>. 007, HR and the store's directors get WhatsApp, e-mail and app alerts at 60, 30, 14 and 7 days, on the day, then weekly until the new date is entered.</div></div>
-      <div style="display:flex;align-items:flex-end;gap:6px"><label style="font-size:11px;color:#6B7280;text-transform:uppercase;font-weight:600">Company TRN (all stores)
-        <input id="bd-trn" data-testid="bd-trn" value="${_bdEsc(d.trn)}" maxlength="18" style="display:block;margin-top:4px;padding:7px 10px;border:1px solid #D1D5DB;border-radius:8px;font-size:13px;width:170px"></label>
-        <button onclick="_bdSaveTrn()" data-testid="bd-trn-save" style="${_BD_BTN};background:#C04365;color:#fff;border:none">Save</button><span id="bd-trn-status" data-testid="bd-trn-status" style="font-size:11px;min-width:40px"></span></div>
+        <div style="font-size:12px;color:#6B7280;margin-top:3px;max-width:640px">Renew at least <b>2 months before expiry</b>. 007, HR, the renewal team and the store's directors get WhatsApp, e-mail and app alerts at 60, 30, 14 and 7 days, on the day, then weekly until the new date is entered.</div></div>
+      ${_bdTopRight(d)}
     </div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 8px">${chip(c.expired, 'expired', '#FEE2E2', '#991B1B', 'bd-count-expired')}${chip(c.due, 'due within 60 days', '#FEF3C7', '#92400E', 'bd-count-due')}${chip(c.missing, 'not entered', '#F3F4F6', '#6B7280', 'bd-count-missing')}${chip(c.ok, 'up to date', '#DCFCE7', '#166534', 'bd-count-ok')}</div>
+    ${_bdTeamHtml(d)}
     <div style="display:inline-flex;border:1px solid #E5E7EB;border-radius:999px;padding:2px;margin-bottom:8px">${[['table', 'Table', 'fa-table'], ['cal', 'Calendar', 'fa-calendar-alt']].map(([v, l, ic]) => `<button onclick="_bdSetView('${v}')" data-testid="bd-view-${v}" style="${_BD_BTN};padding:5px 14px;border:none;${_bd.view === v ? 'background:#C04365;color:#fff' : 'background:transparent;color:#374151'}"><i class="fas ${ic}" style="margin-right:5px"></i>${l}</button>`).join('')}</div>
     ${_bd.view === 'cal' ? _bdCalHtml(d, false) : `<div style="overflow-x:auto"><table data-testid="bd-table" style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left">
       <th style="${th}">Store</th><th style="${th}">Trade licence</th><th style="${th}">Ejari</th><th style="${th}">Labour card</th><th style="${th}"></th></tr></thead>
       <tbody>${d.branches.map(_bdRow).join('')}</tbody></table></div>`}
-    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
-      <button onclick="_bdPreview()" data-testid="bd-preview-btn" style="${_BD_BTN};background:#fff;color:#1E1B2E;border:1px solid #D1D5DB"><i class="fas fa-eye" style="margin-right:4px"></i>Who gets an alert today?</button>
-      <button onclick="_bdRunNow()" data-testid="bd-run-btn" style="${_BD_BTN};background:#fff;color:#92400E;border:1px solid #F59E0B"><i class="fas fa-paper-plane" style="margin-right:4px"></i>Send today's alerts now</button></div>
-    <div id="bd-preview" data-testid="bd-preview" style="margin-top:10px;font-size:12px"></div></div>`;
+    ${_bdToolsHtml(d)}</div>`;
 }
 
 async function _bdSaveTrn() {
@@ -112,12 +161,13 @@ function _bdSection(b, k) {
   const cur = doc.has_file ? `<a href="#" onclick="_bdViewFile('${id}','${k}');return false" data-testid="bd-f-${k}-view" style="color:#C04365;font-weight:700"><i class="fas fa-paperclip"></i> ${_bdEsc(doc.file_name || 'View copy')}</a> · replace with:` : 'Copy (PDF or photo, under 10 MB):';
   return `<fieldset data-testid="bd-sec-${k}" style="border:1px solid #E5E7EB;border-radius:10px;padding:10px 12px;margin:0 0 10px"><legend style="font-weight:800;font-size:12px;color:#C04365;padding:0 6px">${doc.label}</legend>
     <div style="display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:8px">${_bdInput('Number', `bd-f-${k}-number`, doc.number || '', 'text')}${_bdInput('Issue date', `bd-f-${k}-issue`, doc.issue_date || '', 'date')}${_bdInput('Expiry date', `bd-f-${k}-expiry`, doc.expiry_date || '', 'date')}</div>
+    ${doc.expiry_date ? `<div style="margin-top:8px;font-size:11px;color:#6B7280">Renewal steps for the ${_bdDate(doc.expiry_date)} expiry:<div id="bd-msteps-${k}">${_bdStepsHtml(b, k)}</div></div>` : ''}
     <div style="margin-top:8px;font-size:11px;color:#6B7280;display:flex;align-items:center;gap:8px;flex-wrap:wrap">${cur}<input type="file" id="bd-f-${k}-file" data-testid="bd-f-${k}-file" accept="application/pdf,image/jpeg,image/png,image/webp" style="font-size:11px"></div></fieldset>`;
 }
 
 function _bdOpenEdit(branchId) {
   const b = ((_bd.data || {}).branches || []).find(x => x.branch_id === branchId);
-  if (!b) return;
+  if (!b || !_bd.data.can.edit) return;
   const id = _bdEsc(b.branch_id);
   document.getElementById('bd-modal-host').innerHTML = `<div onclick="if(event.target===this)_bdClose()" style="position:fixed;inset:0;background:rgba(0,0,0,0.4);z-index:9999;display:flex;align-items:center;justify-content:center">
     <div data-testid="bd-modal" style="background:#fff;border-radius:12px;width:660px;max-width:94vw;max-height:92vh;overflow-y:auto;padding:22px;box-shadow:0 12px 32px rgba(0,0,0,0.2)">
@@ -223,7 +273,7 @@ function _bdEventHtml(e) {
   return `<div data-testid="lc-ev-${id}-${e.k}" onclick="_bdOpenEdit('${id}')" title="Click to update after renewal" style="display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:8px;cursor:pointer;background:#FAFAFA;margin-bottom:4px;transition:background-color .15s" onmouseover="this.style.background='#F8E8EC'" onmouseout="this.style.background='#FAFAFA'">
     <div style="font-weight:800;font-size:17px;color:#C04365;min-width:26px;text-align:center">${doc.expiry_date.slice(8, 10)}</div>
     <div style="flex:1;min-width:0"><div style="font-weight:700;font-size:12px;color:#1E1B2E">${_bdEsc(e.b.name)} · ${_bdEsc(doc.label)}</div>
-      <div style="font-size:11px;color:#6B7280">${doc.number ? _bdEsc(doc.number) + ' · ' : ''}${doc.status === 'expired' ? 'expired ' + _bdDate(doc.expiry_date) : 'renew from ' + _bdDate(_bdRenewFrom(doc.expiry_date))}</div></div>${_bdPill(doc)}</div>`;
+      <div style="font-size:11px;color:#6B7280">${doc.number ? _bdEsc(doc.number) + ' · ' : ''}${doc.status === 'expired' ? 'expired ' + _bdDate(doc.expiry_date) : 'renew from ' + _bdDate(_bdRenewFrom(doc.expiry_date))}</div>${_bdStepsHtml(e.b, e.k)}</div>${_bdPill(doc)}</div>`;
 }
 
 function _bdMonthHtml(mk, ev) {
@@ -247,4 +297,68 @@ function _bdCalHtml(d, standalone) {
       <b style="color:#991B1B;font-size:13px"><i class="fas fa-exclamation-triangle" style="margin-right:6px"></i>Overdue — expired, renew now (${overdue.length})</b>
       <div style="margin-top:6px;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:4px">${overdue.map(_bdEventHtml).join('')}</div></div>` : ''}
     <div data-testid="lc-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px">${months.map(mk => _bdMonthHtml(mk, ev)).join('')}</div></div>`;
+}
+
+
+// ── pt.495 downloads · fill-in sheet · settings ──────────────────────────────────────────────────
+async function _bdDownload(kind) {
+  const path = kind === 'template' ? '/branch-docs/template.xlsx' : `/branch-docs/calendar.${kind}?months=${_bd.months}`;
+  try {
+    const r = await fetch(API + path);
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Download failed');
+    const m = (r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = m ? m[1] : 'licence-renewals.' + (kind === 'pdf' ? 'pdf' : 'xlsx');
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (e) { alert(e.message); }
+}
+
+function _bdImportHtml(d) {
+  if (!d.rows.length) return `<div data-testid="bd-import-nochange" style="color:#166534">No changes found — ${d.stores} stores read, everything already matches.</div>`;
+  const fmt = v => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? _bdDate(v) : _bdEsc(v || '—'));
+  const rows = d.rows.map(r => `<tr data-testid="bd-import-row-${_bdEsc(r.branch_id)}" style="border-top:1px solid #F1F5F9"><td style="padding:5px 8px;font-weight:700;vertical-align:top">${_bdEsc(r.store)}</td>
+    <td style="padding:5px 8px">${r.error ? _bdErr(r.error) : r.changes.map(c => `<div>${_bdEsc(c.field)}: <span style="color:#9CA3AF;text-decoration:line-through">${fmt(c.old)}</span> → <b>${fmt(c.new)}</b></div>`).join('')}</td></tr>`).join('');
+  const foot = d.applied
+    ? `<div data-testid="bd-import-done" style="color:#166534;font-weight:700;margin-top:6px"><i class="fas fa-check" style="margin-right:4px"></i>Saved ${d.changed} store${d.changed === 1 ? '' : 's'} (${d.fields} change${d.fields === 1 ? '' : 's'})${d.errors ? ` · ${d.errors} row${d.errors === 1 ? '' : 's'} skipped — fix and upload again` : ''}</div>`
+    : `<div style="display:flex;gap:8px;margin-top:8px">${d.changed ? `<button onclick="_bdImport(true)" data-testid="bd-import-apply" style="${_BD_BTN};background:#C04365;color:#fff;border:none">Save ${d.fields} change${d.fields === 1 ? '' : 's'} for ${d.changed} store${d.changed === 1 ? '' : 's'}</button>` : ''}
+        <button onclick="document.getElementById('bd-preview').innerHTML=''" data-testid="bd-import-cancel" style="${_BD_BTN};background:#fff;color:#374151;border:1px solid #D1D5DB">Cancel</button></div>`;
+  return `<div data-testid="bd-import-preview" style="border:1px solid #E5E7EB;border-radius:10px;padding:10px">
+    <b style="font-size:13px">${d.applied ? 'Fill-in sheet saved' : 'Check these changes before saving'}</b>${d.errors ? ` <span style="color:#B91C1C">· ${d.errors} row${d.errors === 1 ? '' : 's'} with a problem (not saved)</span>` : ''}
+    <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:6px">${rows}</table>${foot}</div>`;
+}
+
+async function _bdImport(apply) {
+  const f = _bd.importFile;
+  if (!f) return;
+  let host = document.getElementById('bd-preview');
+  host.innerHTML = `<span style="color:#6B7280">${apply ? 'Saving…' : 'Reading the sheet…'}</span>`;
+  const fd = new FormData();
+  fd.append('file', f);
+  try {
+    const r = await fetch(API + '/branch-docs/import?apply=' + (apply ? 'true' : 'false'), { method: 'POST', body: fd });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { host.innerHTML = _bdErr(d.detail || 'Could not read the sheet'); return; }
+    if (apply) { _bd.importFile = null; await _bdReload(); host = document.getElementById('bd-preview'); }
+    if (host) host.innerHTML = _bdImportHtml(d);
+  } catch (e) { host.innerHTML = _bdErr(e.message); }
+}
+
+async function _bdSaveSettings(patch) {
+  try {
+    const r = await fetch(API + '/branch-docs/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { alert(d.detail || 'Could not save'); }
+    await _bdReload();
+  } catch (e) { alert(e.message); }
+}
+
+function _bdEditTeam() {
+  const cur = _bd.data.settings.team.map(t => t.employee_id).join(', ');
+  const v = prompt('Renewal team — employee IDs, separated by commas (they can tick renewal steps and edit store details):', cur);
+  if (v === null) return;
+  _bdSaveSettings({ team_ids: v.split(',').map(s => s.trim()).filter(Boolean) });
 }
