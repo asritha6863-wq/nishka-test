@@ -33,7 +33,7 @@ function _bdPill(doc) {
 
 function _bdCell(b, k) {
   const doc = b.docs[k], id = _bdEsc(b.branch_id);
-  const clip = doc.has_file ? ` <a href="#" onclick="_bdViewFile('${id}','${k}');return false" data-testid="bd-file-${id}-${k}" title="${_bdEsc(doc.file_name || 'copy')}" style="color:#C04365"><i class="fas fa-paperclip"></i></a>` : '';
+  const clip = doc.has_file ? ` <a href="#" onclick="_bdViewFile('${id}','${k}');return false" data-testid="bd-file-${id}-${k}" title="${_bdEsc(doc.file_name || 'copy')}" style="color:#C04365;font-size:10px;font-weight:700;text-decoration:underline;margin-left:4px">view copy</a>` : '';
   return `<td data-testid="bd-cell-${id}-${k}" style="padding:8px 10px;vertical-align:top">
     <div style="font-weight:700;font-size:12px;color:#1E1B2E">${_bdEsc(doc.number || '—')}${clip}</div>
     <div style="font-size:11px;color:#6B7280;margin:2px 0">${doc.expiry_date ? 'expires ' + _bdDate(doc.expiry_date) : ''}</div>${_bdPill(doc)}</td>`;

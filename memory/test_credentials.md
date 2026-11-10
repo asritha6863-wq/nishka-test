@@ -1,3 +1,5 @@
+> **pt.492/493 (10/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt492_part_payments.py backend/tests/test_pt493_branch_docs.py -p no:xdist -s` (QA admin 9001 uploads QA-492 reports / temp store QA493, all cleaned). UI seeds: `python3 backend/tests/_pt492_seed.py [--remove]` (QA492-UI-* part-payment rows), `python3 backend/tests/_pt493_seed.py [--remove]` (QA493 STORE). Never change the company TRN (100551630500003) or a real store's licences in tests.
+
 > **pt.489b (10/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt489_scheme_reminders_heads.py -p no:xdist` · `python3 backend/tests/ui_pt489_portal_smoke.py` (QA admin, dismisses every dialog). The reminder template is APPROVED — NEVER POST /api/scheme-reminders/bulk with dry_run:false or click OK on "Remind all overdue" in tests (only SAFETY_MODE stops real customer messages in preview).
 
 
