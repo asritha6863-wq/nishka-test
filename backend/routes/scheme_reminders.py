@@ -173,8 +173,8 @@ async def _run_bulk(job_id: str, docs: list, me: dict):
             failed += 1
             k = "preview — sending switched off" if r.get("suppressed") else str(r.get("error") or "not sent")[:120]
             errors[k] = errors.get(k, 0) + 1
-        if (sent + failed) % 10 == 0:
-            await db[JOBS].update_one({"job_id": job_id}, {"$set": {"sent": sent, "failed": failed, "errors": errors}})
+        if (sent + failed) % 5 == 0:
+            await db[JOBS].update_one({"job_id": job_id}, {"$set": {"sent": sent, "failed": failed, "errors": errors, "heartbeat": _now().isoformat()}})
         await asyncio.sleep(0.25)
     await db[JOBS].update_one({"job_id": job_id}, {"$set": {"sent": sent, "failed": failed, "errors": errors, "status": "done", "finished_at": _now().isoformat()}})
 
@@ -190,7 +190,8 @@ async def bulk_reminders(request: Request, body: dict = Body(default={})):
     fresh_q = {**q, "$or": [{"followup.wa_reminder_at": {"$exists": False}}, {"followup.wa_reminder_at": {"$lt": cutoff}}]}
     eligible = await db[COL].count_documents(fresh_q)
     st = await template_status()
-    out = {"eligible": eligible, "recent_skipped": total - eligible, "max_per_click": BULK_MAX, "template_status": st}
+    last = await db["scheme_upload_batches"].find_one({}, {"_id": 0, "report_as_of": 1}, sort=[("uploaded_at", -1)]) or {}
+    out = {"eligible": eligible, "recent_skipped": total - eligible, "max_per_click": BULK_MAX, "template_status": st, "report_as_of": last.get("report_as_of")}
     if body.get("dry_run", True):
         return {**out, "dry_run": True}
     if st != "approved":
@@ -200,7 +201,7 @@ async def bulk_reminders(request: Request, body: dict = Body(default={})):
     docs = await db[COL].find(fresh_q, FIELDS).sort([("crm.amount_due", -1)]).limit(BULK_MAX).to_list(None)
     job_id = str(uuid.uuid4())
     await db[JOBS].insert_one({"job_id": job_id, "by": str(me.get("employee_id") or ""), "by_name": me.get("name"), "filters": {k: body.get(k) for k in ("branch", "seller", "q")},
-                               "total": len(docs), "sent": 0, "failed": 0, "errors": {}, "status": "running", "started_at": _now().isoformat()})
+                               "total": len(docs), "sent": 0, "failed": 0, "errors": {}, "status": "running", "started_at": _now().isoformat(), "heartbeat": _now().isoformat()})
     asyncio.create_task(_run_bulk(job_id, docs, me))
     return {**out, "dry_run": False, "job_id": job_id, "queued": len(docs)}
 
@@ -211,4 +212,9 @@ async def bulk_job(request: Request, job_id: str):
     j = await db[JOBS].find_one({"job_id": job_id}, {"_id": 0})
     if not j:
         raise HTTPException(status_code=404, detail="Reminder job not found")
+    hb = j.get("heartbeat") or j.get("started_at")
+    if j.get("status") == "running" and hb and _now() - datetime.fromisoformat(hb) > timedelta(seconds=90):
+        # the server restarted mid-run: whoever was reminded keeps wa_reminder_at, so the next click continues with the rest
+        await db[JOBS].update_one({"job_id": job_id}, {"$set": {"status": "interrupted"}})
+        j["status"] = "interrupted"
     return j

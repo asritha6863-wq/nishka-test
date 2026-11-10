@@ -293,19 +293,23 @@ async function _scuRemindAll() {
     if (d.template_status !== 'approved') { alert('The WhatsApp reminder template is ' + String(d.template_status || 'pending').replace('_', ' ') + ' (Meta review usually takes minutes to a day). One-click sending starts as soon as it is approved.'); return; }
     if (!d.eligible) { alert('Nobody to remind — ' + (d.recent_skipped ? d.recent_skipped + ' overdue customer(s) here were already reminded in the last 7 days.' : 'no overdue customer with a mobile number in this list.')); return; }
     var n = Math.min(d.eligible, d.max_per_click);
+    var ageDays = d.report_as_of ? Math.floor((Date.now() - new Date(d.report_as_of).getTime()) / 86400000) : null;
     if (!confirm('Send the WhatsApp payment reminder to ' + n + ' overdue customer' + (n === 1 ? '' : 's') + (_scu.branch ? ' at ' + _scu.branch : '') + ' from Nishka\'s number?' +
+      (ageDays != null && ageDays >= 7 ? '\n\n⚠ The last Installment Report is from ' + _scuDate(d.report_as_of) + ' (' + ageDays + ' days old) — customers who paid since then will get it too. Upload a fresh report first if you can.' : '') +
       (d.recent_skipped ? '\n' + d.recent_skipped + ' reminded in the last 7 days are skipped.' : '') + (d.eligible > n ? '\nMax ' + n + ' per click — click again for the rest.' : ''))) return;
     body.dry_run = false;
     res = await post(body); d = await res.json().catch(function () { return {}; });
     if (!res.ok) { alert((d.detail && (d.detail.message || d.detail)) || 'Reminders were not sent'); return; }
     if (btn) btn.disabled = true;
+    var started = Date.now();
     var poll = async function () {
       var j = await (await fetch(API + '/scheme-reminders/jobs/' + d.job_id)).json().catch(function () { return {}; });
       if (btn) btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> ' + ((j.sent || 0) + (j.failed || 0)) + ' / ' + (j.total || d.queued);
-      if (j.status === 'done') {
+      if (j.status === 'done' || j.status === 'interrupted' || Date.now() - started > 20 * 60000) {
         if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fab fa-whatsapp"></i> Remind all overdue'; }
         var errs = Object.keys(j.errors || {}).map(function (k) { return '· ' + k + ' (' + j.errors[k] + ')'; }).join('\n');
-        alert('WhatsApp reminders: ' + j.sent + ' sent' + (j.failed ? ', ' + j.failed + ' not sent\n' + errs : '') + '.');
+        alert('WhatsApp reminders: ' + (j.sent || 0) + ' sent' + (j.failed ? ', ' + j.failed + ' not sent\n' + errs : '') + '.' +
+          (j.status !== 'done' ? '\nSending stopped before the end — click Remind all overdue again to continue (customers already reminded are skipped).' : ''));
         _scuReload(); return;
       }
       setTimeout(poll, 3000);

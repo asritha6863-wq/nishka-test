@@ -1704,7 +1704,8 @@ async function submitEditEmployee(eid) {
   const assignedBranches = [];
   assignedBranchCbs.forEach(cb => { if(cb.checked) assignedBranches.push(cb.value); });
   body.assigned_branches = assignedBranches;
-  body.assigned_branches_heads_shown = assignedBranchCbs.length > 0;  // pt.489 — head stores were shown ticked in this form
+  // pt.489 — the head stores that were SHOWN ticked in this form; unticking one removes them as its director
+  body.assigned_branches_heads_shown = Array.from(assignedBranchCbs).map(cb => cb.value).filter(v => (window._portalBranches || []).some(b => (b.name || b.branch_id || '').toUpperCase() === v && String(b.director_id || '') === String(eid)));
   const _aiEl = document.getElementById('edit-always_include_in_targets');
   if(_aiEl) body.always_include_in_targets = !!_aiEl.checked;
   const _exEl = document.getElementById('edit-exclude_from_targets');   // pt.302

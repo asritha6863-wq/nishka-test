@@ -1,3 +1,6 @@
+> **pt.489b (10/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt489_scheme_reminders_heads.py -p no:xdist` · `python3 backend/tests/ui_pt489_portal_smoke.py` (QA admin, dismisses every dialog). The reminder template is APPROVED — NEVER POST /api/scheme-reminders/bulk with dry_run:false or click OK on "Remind all overdue" in tests (only SAFETY_MODE stops real customer messages in preview).
+
+
 # Test Credentials
 > **pt.489 (10/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt488_full_check.py` (read-only, QA admin) · `python3 backend/tests/ui_pt488_full_check.py` (temp-assigns 9012 HAMDAN+KARAMA and restores; Send-to-me bell/log cleaned) · `python3 backend/tests/ui_pt489_selfcheck.py` (QA admin, read-only). Afreedy = **178** (not 130). Real WhatsApp delivery is read from Nexus' own report — `backend/tests/_nexus_delivery_report.py` / `_wa_receipts_report.py` (read-only, never send). Never press Save on Set Targets or flip the live missing-alert toggle in tests.
 
