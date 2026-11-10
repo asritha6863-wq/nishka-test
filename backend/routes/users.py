@@ -63,7 +63,7 @@ async def _directory_view(request: Request, users: list) -> list:
     return [u if u.get("employee_id") == me else scrub_profile(u) for u in users]
 from helpers.notifications import create_notification
 from helpers.branch_scope import normalize_branch
-from helpers.transfers import SENIOR_ROLES
+from helpers.transfers import SENIOR_ROLES, fill_blank_heads
 from helpers.privacy import can_view_full_profile, can_view_full_profile_async, scrub_profile
 
 router = APIRouter(prefix="/api", tags=["Users"])
@@ -627,6 +627,8 @@ async def create_user(user_data: UserCreate, request: Request, requested_by: Opt
 
     result = await db.users.insert_one(user_dict)
     _bump_users_cache()
+    for _f in await fill_blank_heads([user_dict.get("employee_id")]):
+        user_dict.update({k: _f[k] for k in ("director_id", "manager_id") if k in _f})
     user_dict["id"] = str(result.inserted_id)
     user_dict.pop("_id", None)
     user_dict.pop("password")
@@ -936,6 +938,7 @@ async def create_employee_full(employee_data: EmployeeCreateFull, request: Reque
     
     result = await db.users.insert_one(employee_dict)
     _bump_users_cache()
+    await fill_blank_heads([employee_dict.get("employee_id")])
     # pt.335 — joiner automation: kit requisition / IT setup ticket from the designation's role profile (fire-and-forget)
     try:
         from helpers.session_auth import current_actor
@@ -3065,6 +3068,7 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
         except Exception as _rge:  # noqa: BLE001
             logger.warning(f"rename-guard failed for {employee_id}: {_rge}")
 
+    await fill_blank_heads([employee_id])
     return {"success": True, "message": "Employee updated successfully", "stale_targets_cleared": stale_cleared,
             "roster_warning": roster_warning, "rename_guard": rename_guard}
 
@@ -3641,6 +3645,7 @@ async def update_user(employee_id: str, update_data: UserUpdate, request: Reques
             await _on_employee_renamed(employee_id, _rename_old_u, _rename_new_u, actor=str((_ra or {}).get("employee_id") or requested_by or ""))
         except Exception as _rge:  # noqa: BLE001
             logger.warning(f"rename-guard failed for {employee_id}: {_rge}")
+    await fill_blank_heads([employee_id])
     updated = await db.users.find_one({"employee_id": employee_id})
     updated["id"] = str(updated["_id"])
     updated.pop("_id")
@@ -4030,7 +4035,7 @@ VALID_PORTAL_MODULES: set[str] = {
     "roster-management", "leave-accrual-run", "branch-locations", "face-approvals",
     "biotime-dashboard", "mobile-checkin-config",
     # Masters / Branches
-    "master-settings", "categories", "branches-admin", "licence-calendar", "bulk-branch-assign", "category-remap",
+    "master-settings", "categories", "branches-admin", "licence-calendar", "category-remap",
     # CRM / Scheme Customers / Walk-in / Tickets / Tasks
     "crm-customers", "crm-admin", "scheme-customers", "walkins-admin",
     "helpdesk-settings", "ticket-visibility", "ticket-categories-mgmt", "ticket-dashboard", "ticket-routing", "escalation-board",

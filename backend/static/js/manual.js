@@ -219,7 +219,7 @@ const MANUAL_SECTIONS = [
       <p><strong>What it is:</strong> managing people — records, positions, targets, reviews and scheduling.</p>
       <ul>
         <li><strong>Employee Management</strong> — staff records (role, branch, contact, work email, DOB). New hires auto-inherit their branch's director.</li>
-        <li><strong>Team Assignment / Bulk Branch Assignment</strong> — set who reports to which director / branch, in bulk.</li>
+        <li><strong>Team Assignment</strong> — set who reports to which director. Staff with no Director / Manager of their own automatically follow their store's heads in <strong>Branches</strong>.</li>
         <li><strong>Sales Targets</strong> — directors set a single monthly Gross-Profit target per branch, then distribute it across the team.</li>
         <li><strong>Performance Reviews / Score Dashboard</strong> — periodic reviews and scores; a director only sees their own branch's roster.</li>
         <li><strong>HR Scheduler</strong> — shifts, weekly-offs, holidays, leave accrual.</li>

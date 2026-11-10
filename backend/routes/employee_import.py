@@ -10,6 +10,7 @@ import re
 
 from database import db
 from helpers.auth import hash_password, default_password_from_dob
+from helpers.transfers import fill_blank_heads
 from helpers.branch_scope import normalize_branch
 from helpers.target_cleanup import remove_current_future_targets
 
@@ -494,6 +495,7 @@ async def import_employees_from_excel(
         "deactivated": deactivated,
         "deactivated_employees": deactivated_employees[:50],
         "targets_removed": targets_removed,
+        "heads_filled": len(await fill_blank_heads()),
         "transfers": [{"employee_id": t["employee_id"], "name": t["name"], "from": t["from"], "to": t["to"],
                        "manager_id": t["set"].get("manager_id"), "director_id": t["set"].get("director_id")} for t in transfers[:50]],
         "errors": errors[:20],  # Limit error list
@@ -578,6 +580,7 @@ async def import_employees_from_url(body: dict):
         "updated": updated,
         "skipped": skipped,
         "targets_removed": targets_removed,
+        "heads_filled": len(await fill_blank_heads()),
         "errors": errors[:20],
         "total_processed": created + updated + skipped,
     }

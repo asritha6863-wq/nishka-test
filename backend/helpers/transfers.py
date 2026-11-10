@@ -24,6 +24,48 @@ def expected_heads(branch: str, employee_id: str, role: str, leaders: dict) -> d
         out["manager_id"] = m if m and m != employee_id else None
     return out
 
+async def fill_blank_heads(employee_ids: Optional[list] = None) -> list:
+    """pt.497 — store staff with no Director / Manager of their own take the store's Branch-Management heads (the store
+    manager reports to the store director). Values already set are never changed; Head Office, leadership, QA skipped."""
+    from datetime import datetime, timezone
+    from helpers.alert_routing import active_ids, branch_leaders
+    blank = [None, ""]
+    q = {"is_active": {"$ne": False}, "status": {"$ne": "inactive"}, "is_test_account": {"$ne": True},
+         "role": {"$nin": list(SENIOR_ROLES)},
+         "$or": [{"director_id": {"$in": blank}}, {"manager_id": {"$in": blank}}]}
+    if employee_ids is not None:
+        q["employee_id"] = {"$in": [str(e) for e in employee_ids if e]}
+    leaders = await branch_leaders(fresh=True)
+    live = await active_ids({v for lead in leaders.values() for v in lead.values()})
+    leaders = {b: {k: (v if v in live else None) for k, v in lead.items()} for b, lead in leaders.items()}
+    filled = []
+    async for u in db.users.find(q, {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "branch": 1, "role": 1,
+                                     "director_id": 1, "manager_id": 1}):
+        store = normalize_branch(u.get("branch_id") or u.get("branch") or "")
+        if not store or store == "HO":
+            continue
+        eid = str(u.get("employee_id") or "")
+        heads = expected_heads(store, eid, (u.get("role") or "").lower(), leaders)
+        if not heads.get("manager_id") and (leaders.get(store) or {}).get("manager") == eid:
+            heads["manager_id"] = heads.get("director_id")
+        setv = {k: v for k, v in heads.items() if v and not str(u.get(k) or "").strip()}
+        if not setv:
+            continue
+        await db.users.update_one({"employee_id": eid}, {"$set": {**setv, "updated_at": datetime.now(timezone.utc).isoformat()}})
+        filled.append({"employee_id": eid, "name": u.get("name") or eid, "store": store, **setv})
+    if filled:
+        from routes.users import _bump_users_cache  # lazy: routes.users imports this module
+        _bump_users_cache()
+        try:
+            from helpers.audit import log_audit
+            await log_audit(employee_id="system", action="heads_auto_filled", details="Filled from store (Branches): " + "; ".join(
+                f"{f['employee_id']} {f['store']} director {f.get('director_id') or '—'} manager {f.get('manager_id') or '—'}" for f in filled[:40]))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"heads auto-fill audit failed: {e}")
+    return filled
+
+
+
 
 async def plan_transfer(existing: dict, new_branch: Optional[str], explicit: Optional[dict] = None) -> Optional[dict]:
     """None when the store did not change (or the person is senior leadership); otherwise what to set.

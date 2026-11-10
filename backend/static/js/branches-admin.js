@@ -1,8 +1,8 @@
 // ==================== BRANCHES ADMIN ====================
 // v213.69 — Lightweight portal CRUD for branches. Lists every branch
 // with Manager + Director assignments and lets SuperAdmins add/edit/
-// delete. Saving Manager or Director also cascades to all staff in
-// that branch (server-side, see PUT /api/branches/{id}?cascade=true).
+// delete. pt.497 — saving Manager or Director changes only the store record;
+// staff with a blank Director / Manager follow the store automatically.
 
 let _brAllUsers = null;
 
@@ -15,7 +15,7 @@ async function renderBranchesAdmin(c) {
           <p style="color:#6B7280;font-size:13px;margin:4px 0 0" data-testid="br-one-list-note">
             <b>One list, one spelling.</b> This is the only place a store is created — Master Settings → Branches, the
             Branch Management module and the app all show this same list. Names are saved in CAPITALS and a second spelling
-            of an existing store is refused (merge it instead). Manager / Director changes cascade to every active staff member.
+            of an existing store is refused (merge it instead). Staff with no Director / Manager of their own follow the store's automatically; staff already assigned keep theirs.
           </p>
         </div>
         <button id="br-add-btn" data-testid="br-add-btn" onclick="_brOpenEdit(null)"
@@ -333,7 +333,7 @@ async function _brSave(isNew) {
     if (isNew && payload.phone) {  // pt.490 — create takes no phone; set it right after
       await fetch(API + '/branches/' + encodeURIComponent(branch_id) + '?cascade=false', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: payload.phone }) });
     }
-    const cas = data.cascade ? ` (cascaded: ${data.cascade.manager_modified} managers + ${data.cascade.director_modified} directors)` : '';
+    const cas = (data.cascade && data.cascade.filled) ? ` (${data.cascade.filled} staff with no Director / Manager now follow their store)` : '';
     const codeMsg = data.code_renamed_from ? ` Code ${data.code_renamed_from} → ${branch_id}.` : '';
     status.innerHTML = '<span style="color:#10B981;font-weight:600">Saved.' + codeMsg + cas + '</span>';
     setTimeout(() => { _brCloseModal(); _brRefresh(); }, 1000);

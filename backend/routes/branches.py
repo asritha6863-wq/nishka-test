@@ -449,12 +449,8 @@ async def absorb_spelling(branch_id: str, body: AbsorbIn):
 
 @router.put("/branches/{branch_id}")
 async def update_branch(branch_id: str, update_data: Dict, cascade: bool = True):
-    """Update a branch master record. When `manager_id` or `director_id`
-    is supplied, the new value is cascaded to every active staff member
-    whose `branch_id` matches — so admins do not need to also run Bulk
-    Branch Assignment for the routine "I set the branch approvers"
-    flow. Pass `?cascade=false` to skip the cascade.
-    """
+    """Update a branch master record. A Manager / Director change never overwrites staff who already have their
+    own; staff with a blank Director / Manager are filled from the store (pt.497). `?cascade=false` skips that fill."""
     # v213.68 — Tolerate any case/whitespace/alias spelling for the URL
     # branch_id ("KARAMA" / "AL Karama" / "al-karama" all find the same
     # masters doc).
@@ -559,68 +555,12 @@ async def update_branch(branch_id: str, update_data: Dict, cascade: bool = True)
     except Exception:
         pass
 
-    # v213.68 — Cascade Manager/Director assignments to all active staff
-    # of this branch. This is what users expect when they fill the Branch
-    # Management approver fields: "I set Sunil Kumar as Barsha manager,
-    # therefore every Barsha staff should report to Sunil Kumar."
-    cascade_summary = {"director_modified": 0, "manager_modified": 0, "skipped_senior": 0}
+    # pt.497 — a Manager / Director change only updates the store record; staff who already have their own keep
+    # them, staff with a blank Director / Manager follow the store's heads (user decision 10/11/2026).
+    cascade_summary = {"filled": 0}
     if cascade and ("manager_id" in update_data or "director_id" in update_data):
-        SENIOR_ROLES = {
-            "director", "cluster_director", "zonal_director",
-            "coo", "md", "chairman", "hr", "superadmin", "hod",
-        }
-        # Build the full set of branch_id variants this branch is known by
-        # so the cascade catches every active staff member regardless of
-        # legacy spelling stored on their user document.
-        existing_meta = existing.get("metadata") or {}
-        stored_branch_id = existing_meta.get("branch_id", "")
-        canonical_value = existing.get("value", "")
-        branch_aliases = {branch_id, stored_branch_id, canonical_value}
-        branch_aliases.discard("")
-
-        from routes.sales_dashboard import BRANCH_CANONICAL_MAP
-        target_canon_key = "".join(ch for ch in canonical_value.upper() if ch.isalnum())
-        for alias, target in BRANCH_CANONICAL_MAP.items():
-            if "".join(ch for ch in target.upper() if ch.isalnum()) == target_canon_key:
-                branch_aliases.add(alias)
-                branch_aliases.add(alias.title())
-
-        staff_query = {
-            "$and": [
-                {"$or": [
-                    {"branch_id": {"$in": list(branch_aliases)}},
-                    {"branch": {"$in": list(branch_aliases)}},
-                ]},
-                {"$or": [
-                    {"status": {"$exists": False}},
-                    {"status": {"$ne": "inactive"}},
-                ]},
-                {"role": {"$nin": list(SENIOR_ROLES)}},
-            ]
-        }
-
-        now_iso = datetime.now(timezone.utc).isoformat()
-
-        if "manager_id" in update_data:
-            new_mgr = (update_data.get("manager_id") or "").strip()
-            if new_mgr:
-                # Don't make someone their own manager.
-                self_excluded = {**staff_query, "employee_id": {"$ne": new_mgr}}
-                r = await db.users.update_many(
-                    self_excluded,
-                    {"$set": {"manager_id": new_mgr, "updated_at": now_iso}},
-                )
-                cascade_summary["manager_modified"] = r.modified_count
-
-        if "director_id" in update_data:
-            new_dir = (update_data.get("director_id") or "").strip()
-            if new_dir:
-                self_excluded = {**staff_query, "employee_id": {"$ne": new_dir}}
-                r = await db.users.update_many(
-                    self_excluded,
-                    {"$set": {"director_id": new_dir, "updated_at": now_iso}},
-                )
-                cascade_summary["director_modified"] = r.modified_count
+        from helpers.transfers import fill_blank_heads
+        cascade_summary["filled"] = len(await fill_blank_heads())
 
     updated = await db.masters.find_one({"item_id": existing["item_id"]}, {"_id": 0})
     out = _master_to_branch(updated)

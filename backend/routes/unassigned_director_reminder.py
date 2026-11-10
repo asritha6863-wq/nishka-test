@@ -79,7 +79,12 @@ def _parse_joining(d) -> datetime | None:
 
 
 async def _scan_stale_unassigned() -> list[dict]:
-    """Return every active salesperson missing `director_id` for >= STALE_DAYS."""
+    """Return every active salesperson missing `director_id` for >= STALE_DAYS whose store has no Director in Branches
+    (pt.497 — staff of a store that has one are filled from it automatically)."""
+    from helpers.alert_routing import active_ids, branch_leaders
+    from helpers.branch_scope import normalize_branch
+    leaders = await branch_leaders()
+    live = await active_ids({lead.get("director") for lead in leaders.values()})
     cursor = db.users.find(
         {
             "$and": [
@@ -89,6 +94,7 @@ async def _scan_stale_unassigned() -> list[dict]:
                     {"director_id": None},
                 ]},
                 {"role": {"$nin": list(SENIOR_ROLES_EXCLUDED)}},
+                {"is_active": {"$ne": False}},
                 {"$or": [
                     {"status": {"$exists": False}},
                     {"status": {"$ne": "inactive"}},
@@ -104,6 +110,8 @@ async def _scan_stale_unassigned() -> list[dict]:
     async for u in cursor:
         role = (u.get("role") or "").lower()
         if role not in SALESPERSON_ROLES and role != "":
+            continue
+        if (leaders.get(normalize_branch(u.get("branch_id") or u.get("branch") or "")) or {}).get("director") in live:
             continue
         jd = _parse_joining(u.get("joining_date"))
         if jd is None:
@@ -152,6 +160,8 @@ async def _record_reminder(branch: str, fire_date: str, n: int, sample_ids: list
 async def fire_reminders(force: bool = False) -> dict:
     """Run the reminder pass. Returns a summary dict."""
     fire_date = _now_uae().strftime("%Y-%m-%d")
+    from helpers.transfers import fill_blank_heads
+    heads_filled = len(await fill_blank_heads())
     stale = await _scan_stale_unassigned()
     by_branch = _group_by_branch(stale)
 
@@ -173,8 +183,8 @@ async def fire_reminders(force: bool = False) -> dict:
         title = f"{len(items)} unassigned salesperson{'s' if len(items) > 1 else ''} in {branch}"
         message = (
             f"{names_preview} in {branch} {'have' if len(items) > 1 else 'has'} "
-            f"no director after {STALE_DAYS}+ days. Tap to assign a director "
-            f"in Bulk Branch Assignment or via Set Sales Targets."
+            f"no director and their store has no Director set in Branches. Set the store's "
+            f"Director in Branches (staff then follow it automatically) or claim them in Set Sales Targets."
         )
 
         # 1. Send to HR + SuperAdmin (rolled-up, branch-level)
@@ -208,6 +218,7 @@ async def fire_reminders(force: bool = False) -> dict:
 
     summary = {
         "fire_date": fire_date,
+        "heads_filled": heads_filled,
         "total_stale_salespeople": len(stale),
         "branches_with_gaps": len(by_branch),
         "branches_notified": notified_branches,
@@ -225,6 +236,8 @@ async def _loop():
     )
     while True:
         try:
+            from helpers.transfers import fill_blank_heads
+            await fill_blank_heads()
             if _enabled:
                 now = _now_uae()
                 if now.hour == FIRE_HOUR_UAE and now.minute >= FIRE_MINUTE_UAE \
