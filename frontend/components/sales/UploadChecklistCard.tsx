@@ -1,5 +1,5 @@
 // pt.488 — Monthly upload checklist: sales files · daily stock · scheme Installment Report · targets — fresh / stale / missing / wrong file.
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../../services/api';
@@ -31,12 +31,18 @@ export const UploadChecklistCard: React.FC<{ employeeId: string; year: number; m
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
 
+  const reqSeq = useRef(0);
+
   useEffect(() => { setYm({ y: year, m: month }); }, [year, month]);
   const load = useCallback(() => {
     if (!employeeId) return;
+    const seq = ++reqSeq.current;
     setLoading(true);
+    setData(null);
     api.get('/upload-checklist', { params: { employee_id: employeeId, year: ym.y, month: ym.m }, timeout: 90000 })
-      .then((r) => setData(r.data)).catch(() => setData(null)).finally(() => setLoading(false));
+      .then((r) => { if (seq === reqSeq.current) setData(r.data); })
+      .catch(() => { if (seq === reqSeq.current) setData(null); })
+      .finally(() => { if (seq === reqSeq.current) setLoading(false); });
   }, [employeeId, ym.y, ym.m]);
   useEffect(() => { load(); }, [load]);
 
@@ -53,10 +59,12 @@ export const UploadChecklistCard: React.FC<{ employeeId: string; year: number; m
         <Text style={s.month} testID="upload-checklist-month">{MONTHS[ym.m - 1]} {ym.y}</Text>
         <TouchableOpacity onPress={() => shift(1)} style={s.nav} testID="upload-checklist-next"><Ionicons name="chevron-forward" size={16} color="#36121B" /></TouchableOpacity>
       </View>
-      {loading && !data ? <ActivityIndicator style={{ marginVertical: 12 }} color="#36121B" /> : (
+      {loading ? <ActivityIndicator style={{ marginVertical: 12 }} color="#36121B" testID="upload-checklist-loading" /> : !data ? (
+        <Text style={s.detail} testID="upload-checklist-error">Could not load the checklist — pull to refresh or try again.</Text>
+      ) : (
         <>
           <Text style={[s.summary, { color: need ? '#991B1B' : '#166534' }]} testID="upload-checklist-summary">
-            {loading ? 'Refreshing…' : need ? `${need} of ${items.length} need attention` : 'Everything is fresh for this month'}
+            {need ? `${need} of ${items.length} need attention` : 'Everything is fresh for this month'}
           </Text>
           {items.map((it) => (
             <View key={it.key}>

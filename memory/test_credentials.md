@@ -1,4 +1,7 @@
 # Test Credentials
+> **pt.489 (10/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt488_full_check.py` (read-only, QA admin) · `python3 backend/tests/ui_pt488_full_check.py` (temp-assigns 9012 HAMDAN+KARAMA and restores; Send-to-me bell/log cleaned) · `python3 backend/tests/ui_pt489_selfcheck.py` (QA admin, read-only). Afreedy = **178** (not 130). Real WhatsApp delivery is read from Nexus' own report — `backend/tests/_nexus_delivery_report.py` / `_wa_receipts_report.py` (read-only, never send). Never press Save on Set Targets or flip the live missing-alert toggle in tests.
+
+
 > **pt.486 (10/11/2026):** `python3 -m pytest backend/tests/test_pt486_branch_targets_parser.py` (offline) · `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt486_scheme_overdue_guard.py` (uploads two tiny QA-486 POS reports as the QA admin — rows `QA486-*`, batches `QA-486 *`, and the `as_of 2026-11-09` trend snapshot they create are removed; never upload a real file in preview) · `python3 backend/tests/_pt486_upload_smoke.py` (year-2031 target workbook, removed) · `python3 backend/tests/ui_pt486_smoke.py` (Expo /sales + Performance Review, portal Sales Dashboard; QA admin only). `scripts/pt486_branch_cleanup.py` is one-shot and already applied — do NOT run `--apply` again blindly. Never restore `scheme_trash` rows with reason "wipe" into `scheme_incentives` (stale due dates → false overdue WhatsApps).
 
 

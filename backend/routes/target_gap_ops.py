@@ -93,7 +93,7 @@ async def missing_targets(year: int, month: int) -> Dict[str, List[dict]]:
 
 
 def _store_line(branch: str, people: List[dict], cap: int = 8) -> str:
-    names = [(p["name"] or "").title() for p in people]
+    names = [(p["name"] or "").strip(" .").title() for p in people]
     more = f" +{len(names) - cap} more" if len(names) > cap else ""
     return f"{branch} {len(names)} ({', '.join(names[:cap])}{more})"
 
@@ -256,13 +256,17 @@ def role_tier(designation: str, role: str) -> tuple:
 
 
 def split_by_weight(total: float, weights: List[float], step: int = 100) -> List[int]:
-    """Shares rounded to `step`; the rounding remainder goes to the biggest weight so the shares add up to the total."""
+    """Shares rounded to `step` (largest-remainder), so equal weights get equal shares wherever possible and they add up to the total."""
     if not weights or total <= 0:
         return [0] * len(weights)
     wsum = sum(weights)
-    vals = [int(round(total * w / wsum / step) * step) for w in weights]
-    vals[max(range(len(weights)), key=lambda i: weights[i])] += int(round(total / step) * step) - sum(vals)
-    return vals
+    units = int(round(total / step))
+    raw = [units * w / wsum for w in weights]
+    vals = [int(r) for r in raw]
+    order = sorted(range(len(weights)), key=lambda i: (-(raw[i] - vals[i]), -weights[i], i))
+    for i in order[:units - sum(vals)]:
+        vals[i] += 1
+    return [v * step for v in vals]
 
 
 async def store_sheet_gp(year: int, month: int) -> Dict[str, float]:

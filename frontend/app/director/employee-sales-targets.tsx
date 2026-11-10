@@ -682,7 +682,7 @@ export default function EmployeeSalesTargets() {
             ref={scrollRef}
             onLayout={(e) => { scrollerYRef.current = e.nativeEvent.layout.y; }}
             style={{ flex: 1 }}
-            contentContainerStyle={{ padding: 14, paddingBottom: 100 }}
+            contentContainerStyle={{ padding: 14, paddingBottom: 260 }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
             keyboardShouldPersistTaps="handled"
           >

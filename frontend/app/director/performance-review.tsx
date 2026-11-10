@@ -17,6 +17,7 @@ import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
+import { DhText } from '../../components/Dirham';
 
 interface CatRow { category: string; sales: number; net?: number; gross?: number; gp: number; gp_pct: number; bills?: number; pieces?: number; gross_wt?: number; }
 interface ReviewRow {
@@ -511,9 +512,7 @@ export default function PerformanceReview() {
                 <Text style={styles.totalsLabel}>
                   TOTAL GP vs GP TARGET{isFiltered ? ' (filtered)' : ''}
                 </Text>
-                <Text style={styles.totalsVal}>
-                  AED {fmt(computedSummary.total_gp)} / {fmt(computedSummary.total_gp_target)}
-                </Text>
+                <DhText style={styles.totalsVal} testID="pr-total-gp" text={`AED ${fmt(computedSummary.total_gp)} / ${fmt(computedSummary.total_gp_target)}`} />
               </View>
               {computedSummary.total_achievement_pct !== null && (
                 <View style={[styles.achievementChip, { backgroundColor:
@@ -558,7 +557,7 @@ export default function PerformanceReview() {
               <View style={styles.schemeBar} testID="pr-scheme-totals" data-testid="pr-scheme-totals">
                 <View style={{ flex: 1 }}>
                   <Text style={styles.schemeBarLabel}>SCHEMES vs SCHEME TARGET{isFiltered ? ' (filtered)' : ''}</Text>
-                  <Text style={styles.schemeBarVal}>AED {fmt(act)}{tgt > 0 ? ` / ${fmt(tgt)}` : ''} <Text style={styles.schemeBarSub}>· {cnt} joined{pend ? ` · ${pend} pending` : ''}</Text></Text>
+                  <Text style={styles.schemeBarVal}><DhText style={styles.schemeBarVal} text={`AED ${fmt(act)}${tgt > 0 ? ` / ${fmt(tgt)}` : ''} `} /><Text style={styles.schemeBarSub}>· {cnt} joined{pend ? ` · ${pend} pending` : ''}</Text></Text>
                 </View>
                 {pct !== null && (
                   <View style={[styles.achievementChip, { backgroundColor: pct >= 95 ? '#DCFCE7' : pct >= 70 ? '#FEF3C7' : '#FEE2E2' }]}>
@@ -579,28 +578,28 @@ export default function PerformanceReview() {
               <View style={styles.incRow}>
                 <View style={[styles.incPill, { borderLeftColor: '#16A34A' }]}>
                   <Text style={styles.incPillLabel}>Take-home (75%)</Text>
-                  <Text style={[styles.incPillVal, { color: '#16A34A' }]} data-testid="pr-inc-total-takehome">AED {fmt(incTotals.take)}</Text>
+                  <DhText style={[styles.incPillVal, { color: '#16A34A' }]} testID="pr-inc-total-takehome" text={`AED ${fmt(incTotals.take)}`} />
                 </View>
                 {isGlobalView && (
                   <>
                     <View style={[styles.incPill, { borderLeftColor: '#2563EB' }]}>
                       <Text style={styles.incPillLabel}>Store Pool (20%)</Text>
-                      <Text style={styles.incPillVal} data-testid="pr-inc-total-store">AED {fmt(incTotals.store)}</Text>
+                      <DhText style={styles.incPillVal} testID="pr-inc-total-store" text={`AED ${fmt(incTotals.store)}`} />
                     </View>
                     <View style={[styles.incPill, { borderLeftColor: '#9333EA' }]}>
                       <Text style={styles.incPillLabel}>HO Pool (5%)</Text>
-                      <Text style={styles.incPillVal} data-testid="pr-inc-total-ho">AED {fmt(incTotals.ho)}</Text>
+                      <DhText style={styles.incPillVal} testID="pr-inc-total-ho" text={`AED ${fmt(incTotals.ho)}`} />
                     </View>
                     <View style={[styles.incPill, { borderLeftColor: '#6B7280' }]}>
                       <Text style={styles.incPillLabel}>Gross (100%)</Text>
-                      <Text style={styles.incPillVal} data-testid="pr-inc-total-gross">AED {fmt(incTotals.gross)}</Text>
+                      <DhText style={styles.incPillVal} testID="pr-inc-total-gross" text={`AED ${fmt(incTotals.gross)}`} />
                     </View>
                   </>
                 )}
                 {incTotals.promo > 0 && (
                   <View style={[styles.incPill, { borderLeftColor: '#D97706', backgroundColor: '#FFFBEB' }]} testID="pr-promo-rollup" data-testid="pr-promo-rollup">
                     <Text style={styles.incPillLabel}>Promo added back</Text>
-                    <Text style={[styles.incPillVal, { color: '#B45309' }]} data-testid="pr-promo-rollup-val">AED {incTotals.promo.toFixed(2)}</Text>
+                    <DhText style={[styles.incPillVal, { color: '#B45309' }]} testID="pr-promo-rollup-val" text={`AED ${incTotals.promo.toFixed(2)}`} />
                   </View>
                 )}
               </View>
@@ -625,7 +624,7 @@ export default function PerformanceReview() {
                     data-testid={`pr-promo-store-${p.branch}`}
                   >
                     <Text style={styles.promoStoreName} numberOfLines={1}>{p.branch}</Text>
-                    <Text style={[styles.promoStoreVal, i === 0 && { color: '#B45309' }]}>AED {fmt(p.promo)}</Text>
+                    <DhText style={[styles.promoStoreVal, i === 0 && { color: '#B45309' }]} text={`AED ${fmt(p.promo)}`} />
                     <Text style={styles.promoStoreMeta}>{p.count} piece{p.count === 1 ? '' : 's'} · tap ›</Text>
                   </TouchableOpacity>
                 ))}
@@ -779,15 +778,14 @@ export default function PerformanceReview() {
                         </View>
                         {r.incentive && (
                           <Text style={styles.rowInc} testID={`pr-inc-${r.salesperson}-${r.branch}`} data-testid={`pr-inc-${r.salesperson}-${r.branch}`}>
-                            💰 Incentive AED {fmt(r.incentive.total_incentive)} <Text style={styles.rowIncPct}>(75%)</Text>
+                            <DhText style={styles.rowInc} text={`💰 Incentive AED ${fmt(r.incentive.total_incentive)} `} /><Text style={styles.rowIncPct}>(75%)</Text>
                           </Text>
                         )}
                         {(r.promo_adjustment || 0) > 0 && (
                           <View style={styles.promoBadge} testID={`pr-promo-${r.salesperson}-${r.branch}`} data-testid={`pr-promo-${r.salesperson}-${r.branch}`}>
                             <Ionicons name="pricetag" size={9} color="#0F766E" />
-                            <Text style={styles.promoText} numberOfLines={1}>
-                              +AED {(r.promo_adjustment || 0).toFixed(2)} promo added back · true GP {fmt(r.true_gp || 0)}
-                            </Text>
+                            <DhText style={styles.promoText} numberOfLines={1}
+                              text={`+AED ${(r.promo_adjustment || 0).toFixed(2)} promo added back · true GP ${fmt(r.true_gp || 0)}`} />
                           </View>
                         )}
                         <View style={styles.billNoteRow} testID={`pr-bills-${r.salesperson}-${r.branch}`} data-testid={`pr-bills-${r.salesperson}-${r.branch}`}>
@@ -858,9 +856,8 @@ export default function PerformanceReview() {
                       return (
                         <View style={styles.schemePill} testID={`pr-scheme-${r.salesperson}-${r.branch}`} data-testid={`pr-scheme-${r.salesperson}-${r.branch}`}>
                           <Ionicons name="wallet-outline" size={10} color="#9D174D" />
-                          <Text style={styles.schemePillText} numberOfLines={1}>
-                            Schemes AED {fmt(sr.actual)}{sr.target > 0 ? ` / ${fmt(sr.target)}` : ''} · {sr.count} joined{sr.pending_count ? ` · ${sr.pending_count} pending` : ''}
-                          </Text>
+                          <DhText style={styles.schemePillText} numberOfLines={1}
+                            text={`Schemes AED ${fmt(sr.actual)}${sr.target > 0 ? ` / ${fmt(sr.target)}` : ''} · ${sr.count} joined${sr.pending_count ? ` · ${sr.pending_count} pending` : ''}`} />
                           {sp !== null ? <Text style={[styles.schemePillPct, { color: stone }]}>{sp}%</Text> : <Text style={[styles.schemePillPct, { color: '#9F7A8C' }]}>no target</Text>}
                         </View>
                       );
@@ -871,8 +868,8 @@ export default function PerformanceReview() {
                     <View style={styles.detail}>
                       <View style={styles.detailMeta}>
                         <Text style={styles.detailMetaItem}>📑 {r.bill_count} net bills{(r.return_count || 0) > 0 ? ` (${r.sale_bill_count ?? r.bill_count} sale − ${r.return_count} return)` : ''} · {fmt(r.pieces ?? 0)} pcs</Text>
-                        <Text style={styles.detailMetaItem}>💵 Sales (net): AED {fmt(r.net_sales ?? r.sales)} <Text style={styles.vatHint}>(incl VAT {fmt(r.sales)})</Text></Text>
-                        <Text style={styles.detailMetaItem}>🎯 GP Gap: <Text style={{ color: r.gap >= 0 ? '#16A34A' : '#DC2626', fontWeight: '700' }}>AED {fmt(Math.abs(r.gap))}{r.gap >= 0 ? ' over' : ' short'}</Text></Text>
+                        <Text style={styles.detailMetaItem}><DhText style={styles.detailMetaItem} text={`💵 Sales (net): AED ${fmt(r.net_sales ?? r.sales)} `} /><Text style={styles.vatHint}>(incl VAT {fmt(r.sales)})</Text></Text>
+                        <Text style={styles.detailMetaItem}>🎯 GP Gap: <DhText style={[styles.detailMetaItem, { color: r.gap >= 0 ? '#16A34A' : '#DC2626', fontWeight: '700' }]} text={`AED ${fmt(Math.abs(r.gap))}${r.gap >= 0 ? ' over' : ' short'}`} /></Text>
                       </View>
                       {(r.history && r.history.length >= 2) ? (
                         <TouchableOpacity
@@ -916,13 +913,12 @@ export default function PerformanceReview() {
                         <View style={styles.incDetail} data-testid={`pr-inc-detail-${r.salesperson}-${r.branch}`}>
                           <Text style={styles.detailHead}>Incentive</Text>
                           <Text style={styles.incDetailMain}>
-                            Take-home (75%): <Text style={{ color: '#16A34A', fontWeight: '800' }}>AED {fmt(r.incentive.total_incentive)}</Text>
+                            Take-home (75%): <DhText style={[styles.incDetailMain, { color: '#16A34A', fontWeight: '800' }]} text={`AED ${fmt(r.incentive.total_incentive)}`} />
                             {!r.incentive.eligible && <Text style={styles.incIneligible}>  · below eligibility floor</Text>}
                           </Text>
                           {isGlobalView && (
-                            <Text style={styles.incDetailSub}>
-                              Gross AED {fmt(r.incentive.gross_incentive)} · Store pool (20%) AED {fmt(r.incentive.store_pool_contribution)} · HO pool (5%) AED {fmt(r.incentive.ho_pool_contribution)}
-                            </Text>
+                            <DhText style={styles.incDetailSub}
+                              text={`Gross AED ${fmt(r.incentive.gross_incentive)} · Store pool (20%) AED ${fmt(r.incentive.store_pool_contribution)} · HO pool (5%) AED ${fmt(r.incentive.ho_pool_contribution)}`} />
                           )}
                           <TouchableOpacity
                             onPress={() => setWhyKey(whyKey === (r.salesperson + '::' + r.branch) ? null : (r.salesperson + '::' + r.branch))}
@@ -946,21 +942,20 @@ export default function PerformanceReview() {
                               ] as [string, number][]).filter(([, v]) => (v || 0) !== 0).map(([label, v]) => (
                                 <View key={label} style={styles.whyRow}>
                                   <Text style={styles.whyLabel}>{label}</Text>
-                                  <Text style={styles.whyVal}>AED {fmt(v)}</Text>
+                                  <DhText style={styles.whyVal} text={`AED ${fmt(v)}`} />
                                 </View>
                               ))}
                               <View style={[styles.whyRow, styles.whyTotalRow]}>
                                 <Text style={styles.whyTotalLabel}>= Gross incentive</Text>
-                                <Text style={styles.whyTotalVal}>AED {fmt(r.incentive.gross_incentive)}</Text>
+                                <DhText style={styles.whyTotalVal} text={`AED ${fmt(r.incentive.gross_incentive)}`} />
                               </View>
                               {(r.incentive.store_pool_contribution > 0 || r.incentive.ho_pool_contribution > 0) && (
-                                <Text style={styles.whyPoolNote}>
-                                  − Store pool ({r.incentive.store_pool_pct ?? 20}%) AED {fmt(r.incentive.store_pool_contribution)}  ·  − HO pool ({r.incentive.ho_pool_pct ?? 5}%) AED {fmt(r.incentive.ho_pool_contribution)}
-                                </Text>
+                                <DhText style={styles.whyPoolNote}
+                                  text={`− Store pool (${r.incentive.store_pool_pct ?? 20}%) AED ${fmt(r.incentive.store_pool_contribution)}  ·  − HO pool (${r.incentive.ho_pool_pct ?? 5}%) AED ${fmt(r.incentive.ho_pool_contribution)}`} />
                               )}
                               <View style={[styles.whyRow, styles.whyTotalRow]}>
                                 <Text style={styles.whyTotalLabel}>→ Take-home (75%)</Text>
-                                <Text style={[styles.whyTotalVal, { color: '#16A34A' }]}>AED {fmt(r.incentive.total_incentive)}</Text>
+                                <DhText style={[styles.whyTotalVal, { color: '#16A34A' }]} text={`AED ${fmt(r.incentive.total_incentive)}`} />
                               </View>
                               {!r.incentive.eligible && (
                                 <Text style={styles.incIneligible}>Below eligibility floor{r.incentive.min_eligibility_pct ? ` (min ${r.incentive.min_eligibility_pct}% achievement)` : ''} — shown for reference.</Text>
@@ -975,7 +970,7 @@ export default function PerformanceReview() {
                           {(r.per_branch || []).map(pb => (
                             <View key={pb.branch} style={styles.catRow} data-testid={`pr-perbranch-${r.salesperson}-${pb.branch}`}>
                               <Text style={styles.catName}>{(pb.branch || '').toUpperCase()}</Text>
-                              <Text style={styles.catSales}>AED {fmt(pb.sales)}</Text>
+                              <DhText style={styles.catSales} text={`AED ${fmt(pb.sales)}`} />
                               <Text style={[styles.catGp, { color: '#16A34A' }]}>GP {fmt(pb.gp)}</Text>
                             </View>
                           ))}
@@ -989,7 +984,7 @@ export default function PerformanceReview() {
                         <View key={c.category} style={styles.catRow} testID={`pr-cat-${r.salesperson}-${c.category}`}>
                           <Text style={styles.catName}>{c.category.toUpperCase()}</Text>
                           <View style={styles.catMid}>
-                            <Text style={styles.catSalesNet}>AED {fmt(net)}</Text>
+                            <DhText style={styles.catSalesNet} text={`AED ${fmt(net)}`} />
                             <Text style={styles.catSubHint}>
                               incl VAT {fmt(c.gross ?? c.sales)}
                               {typeof c.bills === 'number' ? ` · ${c.bills} bill${c.bills === 1 ? '' : 's'}` : ''}
@@ -997,7 +992,7 @@ export default function PerformanceReview() {
                               {(c.category === 'gold' || c.category === 'coins') && c.gross_wt ? ` · ${wt(c.gross_wt)} g` : ''}
                             </Text>
                             {bills > 0 && (
-                              <Text style={styles.catSubHint}>avg/bill AED {fmt(net / bills)}</Text>
+                              <DhText style={styles.catSubHint} text={`avg/bill AED ${fmt(net / bills)}`} />
                             )}
                           </View>
                           <Text style={[styles.catGp, { color: c.gp_pct < 0 ? '#DC2626' : c.gp_pct < 3 ? '#F59E0B' : '#16A34A' }]}>
@@ -1031,19 +1026,18 @@ export default function PerformanceReview() {
               <Text style={styles.modalErr}>Couldn&apos;t load returns. Please try again.</Text>
             ) : (
               <ScrollView style={{ maxHeight: 440 }}>
-                <Text style={styles.modalSub}>
-                  {returnsData?.return_count || 0} returned bill{(returnsData?.return_count || 0) === 1 ? '' : 's'} · AED {fmt(Math.abs(returnsData?.total_amount || 0))} · {MONTHS_FULL[month - 1]} {year}
-                </Text>
+                <DhText style={styles.modalSub}
+                  text={`${returnsData?.return_count || 0} returned bill${(returnsData?.return_count || 0) === 1 ? '' : 's'} · AED ${fmt(Math.abs(returnsData?.total_amount || 0))} · ${MONTHS_FULL[month - 1]} ${year}`} />
                 {(returnsData?.returns || []).map((rt: any, i: number) => (
                   <View key={i} style={styles.retCard} testID={`pr-return-bill-${i}`} data-testid={`pr-return-bill-${i}`}>
                     <View style={styles.retHead}>
                       <Text style={styles.retInv} numberOfLines={1}>{rt.invoice_no}</Text>
-                      <Text style={styles.retAmt}>AED {fmt(Math.abs(rt.amount))}</Text>
+                      <DhText style={styles.retAmt} text={`AED ${fmt(Math.abs(rt.amount))}`} />
                     </View>
                     <Text style={styles.retMeta}>{dmy(rt.date)} · {rt.branch} · {Math.abs(rt.pieces)} pc</Text>
                     {(rt.items || []).map((it: any, j: number) => (
                       <Text key={j} style={styles.retItem}>
-                        • {it.product || it.article_type} <Text style={{ color: '#94A3B8' }}>({it.article_type})</Text> — AED {fmt(Math.abs(it.amount))}
+                        • {it.product || it.article_type} <Text style={{ color: '#94A3B8' }}>({it.article_type})</Text><DhText style={styles.retItem} text={` — AED ${fmt(Math.abs(it.amount))}`} />
                       </Text>
                     ))}
                   </View>
@@ -1117,14 +1111,13 @@ export default function PerformanceReview() {
               <Text style={styles.modalErr}>Couldn&apos;t load pieces. Please try again.</Text>
             ) : (
               <ScrollView style={{ maxHeight: 460 }}>
-                <Text style={styles.modalSub}>
-                  {promoDrillData?.count || 0} zero-making piece{(promoDrillData?.count || 0) === 1 ? '' : 's'} · AED {fmt(promoDrillData?.total_promo || 0)} added back · {MONTHS_FULL[month - 1]} {year}
-                </Text>
+                <DhText style={styles.modalSub}
+                  text={`${promoDrillData?.count || 0} zero-making piece${(promoDrillData?.count || 0) === 1 ? '' : 's'} · AED ${fmt(promoDrillData?.total_promo || 0)} added back · ${MONTHS_FULL[month - 1]} ${year}`} />
                 {(promoDrillData?.pieces || []).map((pc: any, i: number) => (
                   <View key={i} style={styles.promoPieceCard} testID={`pr-promo-piece-${i}`} data-testid={`pr-promo-piece-${i}`}>
                     <View style={styles.retHead}>
                       <Text style={styles.retInv} numberOfLines={1}>{pc.product || pc.article_type} <Text style={{ color: '#94A3B8', fontWeight: '600' }}>({pc.article_type})</Text></Text>
-                      <Text style={styles.promoPieceAmt}>+AED {fmt(pc.promo)}</Text>
+                      <DhText style={styles.promoPieceAmt} text={`+AED ${fmt(pc.promo)}`} />
                     </View>
                     <Text style={styles.retMeta}>
                       {pc.barcode} · {pc.sales_person} · {dmy(pc.date)}
