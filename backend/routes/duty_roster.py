@@ -101,6 +101,9 @@ async def role_of(eid: str) -> dict:
             makers = sorted(set(makers) | {own})
         if des in APPROVER_DESIGNATIONS and own not in approvers:
             approvers = sorted(set(approvers) | {own})
+    # pt.487 — a Store Director's "Assigned Branches" (Employee Management) are their stores here too
+    if role in ("director", "cluster_director", "zonal_director"):
+        approvers = sorted(set(approvers) | {normalize_branch(b) for b in (u.get("assigned_branches") or []) if b and normalize_branch(b) != "HO"})
     # pt.445 — Branch Management: the branch's Manager plans it, its Director approves it (so a new store works at once)
     for b, m in (await _branch_masters()).items():
         if m["manager_id"] == eid and b not in makers:

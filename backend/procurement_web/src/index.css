@@ -10,7 +10,7 @@ html.embed body { background: #FDF5F7; }
 
 .num { @apply font-mono tabular-nums; }
 /* pt.352 — official Dirham sign: digit height, on the baseline, takes the text colour (mask) */
-.dh { display: inline-block; height: .72em; width: .83em; margin-right: .18em; vertical-align: baseline; background-color: currentColor;
+.dh { display: inline-block; height: .78em; width: .9em; margin-right: .18em; vertical-align: baseline; background-color: currentColor;
       -webkit-mask: url('./assets/dirham.png') center / contain no-repeat; mask: url('./assets/dirham.png') center / contain no-repeat; }
 .money { white-space: nowrap; }
 .cur { margin-right: .08em; font-weight: inherit; }

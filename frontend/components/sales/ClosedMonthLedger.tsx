@@ -19,7 +19,7 @@ const tone = (n: number) => (n >= 0.5 ? '#B45309' : n <= -0.5 ? '#DC2626' : '#06
 
 const Signed: React.FC<{ v: number; size?: number; testID?: string }> = ({ v, size = 12, testID }) => (
   <Text style={{ fontSize: size, fontWeight: '800', color: tone(v) }} testID={testID}>
-    {sign(v)}<DirhamSymbol size={size - 2} color={tone(v)} /> {fmt2(v)}
+    {sign(v)}<DirhamSymbol size={size} color={tone(v)} /> {fmt2(v)}
   </Text>
 );
 

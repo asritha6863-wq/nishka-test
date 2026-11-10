@@ -440,6 +440,16 @@ export default function PerformanceReview() {
   );
   const scopeLabel = isGlobalView ? 'all-branches' : 'branch-scoped';
 
+  // pt.488 — a multi-store director opens on their MAIN store; "All my stores" and every other store stay one tap away
+  const didDefaultBranch = React.useRef(false);
+  useEffect(() => {
+    if (didDefaultBranch.current || isGlobalView || rows.length === 0) return;
+    didDefaultBranch.current = true;
+    const key = (s: string) => String(s || '').toUpperCase().replace(/[^A-Z]/g, '').replace(/^AL/, '');
+    const own = branches.find(b => key(b) === key(user?.branch_id || ''));
+    if (branches.length > 1 && own) setBranchFilter(own);
+  }, [rows, isGlobalView]);
+
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
@@ -695,7 +705,7 @@ export default function PerformanceReview() {
                   data-testid="pr-branch-all"
                 >
                   <Text style={[styles.branchChipText, branchFilter === 'all' && styles.branchChipTextActive]}>
-                    All branches · {rows.length}
+                    {isGlobalView ? 'All branches' : 'All my stores'} · {rows.length}
                   </Text>
                 </TouchableOpacity>
                 {branches.map(b => {

@@ -86,7 +86,7 @@ function MyIncentiveForecast({my, avgBill}:{my:any;avgBill:number}) {
       </View>
       <View style={{flexDirection:'row',alignItems:'center',flexWrap:'wrap',marginTop:1}}>
         <Text style={personalStyles.forecastSubline}>to unlock {nextRate} </Text>
-        <DirhamSymbol size={10} color="#92400E" />
+        <DirhamSymbol size={11} color="#92400E" />
         <Text style={personalStyles.forecastSubline}>/gm gold
           {uplift > 0 ? ` (+${uplift.toFixed(2)} from your current ${currRate})` : ''}
         </Text>
@@ -148,8 +148,8 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
       <View style={personalStyles.miniRow}>
         <View style={personalStyles.mini}>
           <Text style={personalStyles.miniLbl}>My Sales</Text>
-          <View style={{flexDirection:'row', alignItems:'center', marginTop:1}}>
-            <DirhamSymbol size={13} color={Colors.primary} />
+          <View style={{flexDirection:'row', alignItems:'baseline', marginTop:1}}>
+            <DirhamSymbol size={14} color={Colors.primary} />
             <Text style={[personalStyles.miniVal,{color:Colors.primary, marginLeft:3}]}> {formatNum(my.total_sales)}</Text>
           </View>
           {/* Two-line breakdown: Gold (GJW + GCGB) vs Diamond (DJW + PTJW
@@ -171,8 +171,8 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
         </View>
         <View style={personalStyles.mini}>
           <Text style={personalStyles.miniLbl}>My GP</Text>
-          <View style={{flexDirection:'row', alignItems:'center', marginTop:1}}>
-            <DirhamSymbol size={13} color={'#2d6a4f'} />
+          <View style={{flexDirection:'row', alignItems:'baseline', marginTop:1}}>
+            <DirhamSymbol size={14} color={'#2d6a4f'} />
             <Text style={[personalStyles.miniVal,{color:'#2d6a4f', marginLeft:3}]}> {formatNum(my.total_profit)}</Text>
           </View>
           {((my.gold_profit || 0) > 0 || (my.diamond_profit || 0) > 0) && (
@@ -239,8 +239,8 @@ function MyPerformanceCard({my, month, specialDuty, history, peerHistory, showPe
           {(myScheme.row.target || 0) > 0 ? (
             <MyTargetProgressRow label="Schemes" actual={myScheme.row.actual||0} target={myScheme.row.target||0} pct={myScheme.row.pct||0} />
           ) : (
-            <View style={{flexDirection:'row', alignItems:'center'}}>
-              <DirhamSymbol size={13} color={'#9D174D'} />
+            <View style={{flexDirection:'row', alignItems:'baseline'}}>
+              <DirhamSymbol size={14} color={'#9D174D'} />
               <Text style={[personalStyles.miniVal,{color:'#9D174D', marginLeft:3}]}> {formatNum(myScheme.row.actual||0)}</Text>
               <Text style={[personalStyles.miniSub, {marginLeft:6}]}>scheme value enrolled · no scheme target yet</Text>
             </View>
@@ -635,7 +635,7 @@ function TrendMiniChart({months, peerMonths, showPeers, onTogglePeers}:{months:a
               </View>
               <Text style={personalStyles.trendBarLabel}>{MONTH_NAMES[m.month].slice(0,3)}</Text>
               {total > 0 ? (
-                <View style={{flexDirection:'row', alignItems:'center', marginTop:1}}>
+                <View style={{flexDirection:'row', alignItems:'baseline', marginTop:1}}>
                   <DirhamSymbol size={9} color={Colors.textSecondary} />
                   <Text style={personalStyles.trendBarValue}> {formatNum(total)}</Text>
                 </View>

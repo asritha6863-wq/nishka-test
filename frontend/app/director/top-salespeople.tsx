@@ -218,7 +218,7 @@ export default function TopSalespeoplePage() {
                   <View style={{ flexDirection: 'row', gap: 14, marginTop: 6, flexWrap: 'wrap' }}>
                     <View style={styles.metric}>
                       <View style={styles.amountRow}>
-                        <DirhamSymbol size={11} color="#0F766E" />
+                        <DirhamSymbol size={13} color="#0F766E" />
                         <Text style={[styles.metricVal, { color: '#0F766E' }]}>
                           {Math.round(r.total_sales).toLocaleString()}
                         </Text>
@@ -227,7 +227,7 @@ export default function TopSalespeoplePage() {
                     </View>
                     <View style={styles.metric}>
                       <View style={styles.amountRow}>
-                        <DirhamSymbol size={11} color="#9D174D" />
+                        <DirhamSymbol size={13} color="#9D174D" />
                         <Text style={[styles.metricVal, { color: '#9D174D' }]}>
                           {Math.round(r.total_gp).toLocaleString()}
                         </Text>
@@ -245,7 +245,7 @@ export default function TopSalespeoplePage() {
                       return (
                         <View style={styles.metric} testID={`top-scheme-${r.employee_id || r.rank}`}>
                           <View style={styles.amountRow}>
-                            <DirhamSymbol size={11} color="#BE185D" />
+                            <DirhamSymbol size={13} color="#BE185D" />
                             <Text style={[styles.metricVal, { color: '#BE185D' }]}>{Math.round(sr.actual).toLocaleString()}</Text>
                           </View>
                           <Text style={styles.metricLabel}>Schemes · {sr.count}{pct !== null ? ` · ${pct}% of target` : ''}</Text>
@@ -293,7 +293,7 @@ const styles = StyleSheet.create({
   metric: { },
   metricVal: { fontSize: 13, fontWeight: '800', color: Colors.textPrimary },
   metricLabel: { fontSize: 10, color: '#6B7280', marginTop: 1 },
-  amountRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  amountRow: { flexDirection: 'row', alignItems: 'baseline', gap: 3 },
 
   footnote: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, padding: 8, backgroundColor: '#F9FAFB', borderRadius: 8 },
   footnoteText: { fontSize: 11, color: '#6B7280', flex: 1 },

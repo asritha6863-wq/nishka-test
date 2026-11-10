@@ -15,6 +15,7 @@ import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
+import { MissingTargetAlertCard } from '../../components/sales/MissingTargetAlertCard';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const HQ_ROLES = ['superadmin', 'coo', 'md', 'chairman', 'hr', 'hod'];
@@ -159,6 +160,9 @@ export default function TargetReminderPage() {
           contentContainerStyle={{ padding: 14, paddingBottom: 80 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
         >
+          {/* pt.488 — HR / owner: the 3rd-of-month WhatsApp to Store Directors */}
+          {(['hr', 'superadmin'].includes(String(user?.role || '').toLowerCase()) || eid === '007') && <MissingTargetAlertCard employeeId={eid} />}
+
           {/* Summary */}
           {reminder && (
             <View style={styles.summaryCard} testID="reminder-summary">

@@ -17,6 +17,7 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api, branchAPI } from '../../services/api';
 import { DirhamSymbol } from '../../components/DirhamSymbol';
+import { DhText } from '../../components/Dirham';
 import { PdfDownloadButton } from '../../components/PdfDownloadButton';
 
 import { BackButton } from '../../components/BackButton';
@@ -37,6 +38,27 @@ const MONTHS = [
   { label: 'December', value: 12 },
 ];
 
+// pt.488 — "All my stores": every store in the director's scope added together
+const ALL_STORES = '__ALL__';
+const SUM_KEYS = ['total_schemes', 'total_value', 'gross_incentive', 'eligible', 'pending', 'deducted', 'net_earned', 'total_sales', 'total_gp'];
+const r2 = (n: number) => Math.round((n || 0) * 100) / 100;
+const gpPct = (gp: number, sales: number) => (sales > 0 ? Math.round((gp / sales) * 10000) / 100 : 0);
+
+function mergeBranchData(list: any[]) {
+  const emp: Record<string, any> = {};
+  list.forEach((d) => (d?.employees || []).forEach((e: any) => {
+    const k = e.employee_id || String(e.employee_name || '').toUpperCase();
+    const cur = emp[k] || { ...e, ...Object.fromEntries(SUM_KEYS.map((n) => [n, 0])) };
+    SUM_KEYS.forEach((n) => { cur[n] = r2(cur[n] + (e[n] || 0)); });
+    emp[k] = cur;
+  }));
+  const totals: any = {};
+  SUM_KEYS.forEach((n) => { totals[n] = r2(list.reduce((sum, d) => sum + (d?.totals?.[n] || 0), 0)); });
+  totals.gp_pct = gpPct(totals.total_gp, totals.total_sales);
+  const employees = Object.values(emp).map((e: any) => ({ ...e, gp_pct: gpPct(e.total_gp, e.total_sales) }));
+  return { branch_id: ALL_STORES, employees, totals };
+}
+
 export default function DirectorSchemePerformancePage() {
   const router = useRouter();
   const { user, isLoading: authLoading } = useAuthStore();
@@ -50,6 +72,7 @@ export default function DirectorSchemePerformancePage() {
   // Filter states
   const [branches, setBranches] = useState<any[]>([]);
   const [selectedBranch, setSelectedBranch] = useState<string>('');
+  const [scoped, setScoped] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState<number>(0);
   const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
   const [fromDate, setFromDate] = useState<string>('');
@@ -76,19 +99,22 @@ export default function DirectorSchemePerformancePage() {
 
   const loadBranches = async () => {
     try {
-      const res = await branchAPI.getAllBranches();
-      const allBranches = (res.data || []).filter((b: any) => {
+      const [res, scopeRes] = await Promise.all([
+        branchAPI.getAllBranches(),
+        api.get(`/branches/my-scope?employee_id=${encodeURIComponent(user?.employee_id || '')}`).catch(() => ({ data: null })),
+      ]);
+      let allBranches = (res.data || []).filter((b: any) => {
         const id = String(b.branch_id || '').toUpperCase().replace(/[^A-Z]/g, '');
         return id !== 'HO' && id !== 'HEADOFFICE';
       });
+      // pt.487 — every store the person is assigned to (Employee Management → Assigned Branches) or directs
+      const scope: string[] | null = scopeRes.data && !scopeRes.data.global ? (scopeRes.data.branches || []) : null;
+      if (scope) allBranches = allBranches.filter((b: any) => scope.includes(String(b.branch_id || '').toUpperCase()));
+      setScoped(!!scope);
       setBranches(allBranches);
-      
-      // Set default branch based on user role
-      if (user?.role === 'director' && user?.branch_id) {
-        setSelectedBranch(user.branch_id);
-      } else if (allBranches.length > 0) {
-        setSelectedBranch(allBranches[0].branch_id);
-      }
+      const own = allBranches.find((b: any) => b.branch_id === user?.branch_id);
+      if (own) setSelectedBranch(own.branch_id);
+      else if (allBranches.length > 0) setSelectedBranch(allBranches[0].branch_id);
     } catch (error) {
       console.error('Error loading branches:', error);
     }
@@ -116,12 +142,14 @@ export default function DirectorSchemePerformancePage() {
         params.append('end_date', endDate.toISOString().split('T')[0]);
       }
 
-      const response = await api.get(`/scheme-incentives/branch-performance/${selectedBranch}?${params.toString()}`);
-      setBranchData(response.data);
+      const ids = selectedBranch === ALL_STORES ? branches.map((b) => b.branch_id) : [selectedBranch];
+      const parts = await Promise.all(ids.map((id) => api.get(`/scheme-incentives/branch-performance/${encodeURIComponent(id)}?${params.toString()}`)));
+      const data = selectedBranch === ALL_STORES ? mergeBranchData(parts.map((p) => p.data)) : parts[0].data;
+      setBranchData(data);
       
       // Sort employees
-      if (response.data?.employees) {
-        const sorted = [...response.data.employees].sort((a, b) => {
+      if (data?.employees) {
+        const sorted = [...data.employees].sort((a, b) => {
           if (sortBy === 'sales') return (b.total_sales || 0) - (a.total_sales || 0);
           if (sortBy === 'gp') return (b.total_gp || 0) - (a.total_gp || 0);
           if (sortBy === 'incentive') return (b.gross_incentive || 0) - (a.gross_incentive || 0);
@@ -154,7 +182,7 @@ export default function DirectorSchemePerformancePage() {
     }
   };
 
-  const canSwitchBranch = ['coo', 'chairman', 'superadmin', 'hr'].includes(user?.role || '');
+  const canSwitchBranch = branches.length > 1;
 
   if (authLoading || (loading && !branchData)) {
     return (
@@ -197,7 +225,7 @@ export default function DirectorSchemePerformancePage() {
               : { start_date: `${selectedYear}-01-01`, end_date: `${selectedYear}-12-31` }),
           }}
           label="PDF"
-          disabled={!selectedBranch || !branchData}
+          disabled={!selectedBranch || !branchData || selectedBranch === ALL_STORES}
           testID="bp-pdf-btn"
         />
       </View>
@@ -207,16 +235,24 @@ export default function DirectorSchemePerformancePage() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[Colors.primary]} />}
         showsVerticalScrollIndicator={false}
       >
-        {/* Branch Filter (for COO/Chairman/SuperAdmin) */}
-        {canSwitchBranch && branches.length > 0 && (
+        {/* Branch Filter — every store in the viewer's scope */}
+        {canSwitchBranch && (
           <View style={styles.filterSection}>
             <Text style={styles.filterLabel}>Branch</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+              <TouchableOpacity
+                style={[styles.chipBtn, selectedBranch === ALL_STORES && styles.chipBtnActive]}
+                onPress={() => setSelectedBranch(ALL_STORES)}
+                testID="bp-branch-all"
+              >
+                <Text style={[styles.chipBtnText, selectedBranch === ALL_STORES && styles.chipBtnTextActive]}>{scoped ? 'All my stores' : 'All stores'}</Text>
+              </TouchableOpacity>
               {branches.map((b) => (
                 <TouchableOpacity
                   key={b.branch_id}
                   style={[styles.chipBtn, selectedBranch === b.branch_id && styles.chipBtnActive]}
                   onPress={() => setSelectedBranch(b.branch_id)}
+                  testID={`bp-branch-${String(b.branch_id).replace(/\s+/g, '-').toLowerCase()}`}
                 >
                   <Text style={[styles.chipBtnText, selectedBranch === b.branch_id && styles.chipBtnTextActive]}>
                     {b.name}
@@ -302,9 +338,12 @@ export default function DirectorSchemePerformancePage() {
           <View style={styles.branchHeader}>
             <Ionicons name="business" size={24} color={Colors.primary} />
             <Text style={styles.branchName}>
-              {branches.find(b => b.branch_id === selectedBranch)?.name || branchData?.branch_name || 'Branch'}
+              {selectedBranch === ALL_STORES ? (scoped ? 'All my stores' : 'All stores') : (branches.find(b => b.branch_id === selectedBranch)?.name || branchData?.branch_name || 'Branch')}
             </Text>
           </View>
+          {selectedBranch === ALL_STORES && (
+            <Text style={styles.branchSubtext} testID="bp-all-stores-list">{branches.map((b) => b.name).join(' · ')} added together</Text>
+          )}
           <Text style={styles.branchSubtext}>
             {employees.length} employees • {selectedMonth > 0 ? MONTHS.find(m => m.value === selectedMonth)?.label : 'All Year'} {selectedYear}
           </Text>
@@ -317,7 +356,7 @@ export default function DirectorSchemePerformancePage() {
             <View style={[styles.summaryCard, { backgroundColor: '#CCFBF1' }]} testID="bp-tile-sales">
               <Text style={styles.summaryLabel}>Total Sales</Text>
               <View style={styles.amountRow}>
-                <DirhamSymbol size={14} color="#0F766E" />
+                <DirhamSymbol size={20} color="#0F766E" />
                 <Text style={[styles.summaryValue, { color: '#0F766E' }]}>
                   {(branchData.totals.total_sales || 0).toLocaleString()}
                 </Text>
@@ -333,7 +372,7 @@ export default function DirectorSchemePerformancePage() {
                 ) : null}
               </Text>
               <View style={styles.amountRow}>
-                <DirhamSymbol size={14} color="#9D174D" />
+                <DirhamSymbol size={20} color="#9D174D" />
                 <Text style={[styles.summaryValue, { color: '#9D174D' }]}>
                   {(branchData.totals.total_gp || 0).toLocaleString()}
                 </Text>
@@ -344,7 +383,7 @@ export default function DirectorSchemePerformancePage() {
             <View style={[styles.summaryCard, { backgroundColor: '#D1FAE5' }]}>
               <Text style={styles.summaryLabel}>Scheme Incentives</Text>
               <View style={styles.amountRow}>
-                <DirhamSymbol size={14} color="#10B981" />
+                <DirhamSymbol size={20} color="#10B981" />
                 <Text style={[styles.summaryValue, { color: '#10B981' }]}>
                   {(branchData.totals.gross_incentive || 0).toLocaleString()}
                 </Text>
@@ -359,7 +398,7 @@ export default function DirectorSchemePerformancePage() {
             <View style={[styles.summaryCard, { backgroundColor: '#FEF3C7' }]}>
               <Text style={styles.summaryLabel}>Scheme Eligible</Text>
               <View style={styles.amountRow}>
-                <DirhamSymbol size={14} color="#F59E0B" />
+                <DirhamSymbol size={20} color="#F59E0B" />
                 <Text style={[styles.summaryValue, { color: '#F59E0B' }]}>
                   {(branchData.totals.eligible || 0).toLocaleString()}
                 </Text>
@@ -368,7 +407,7 @@ export default function DirectorSchemePerformancePage() {
             <View style={[styles.summaryCard, { backgroundColor: '#E0E7FF' }]}>
               <Text style={styles.summaryLabel}>Scheme Net Earned</Text>
               <View style={styles.amountRow}>
-                <DirhamSymbol size={14} color="#6366F1" />
+                <DirhamSymbol size={20} color="#6366F1" />
                 <Text style={[styles.summaryValue, { color: '#6366F1' }]}>
                   {(branchData.totals.net_earned || 0).toLocaleString()}
                 </Text>
@@ -437,7 +476,7 @@ export default function DirectorSchemePerformancePage() {
               <View style={styles.employeeStats}>
                 <View style={styles.statItem}>
                   <View style={styles.amountRow}>
-                    <DirhamSymbol size={12} color="#0F766E" />
+                    <DirhamSymbol size={16} color="#0F766E" style={{ marginRight: 3 }} />
                     <Text style={[styles.statValue, { color: '#0F766E' }]}>
                       {(emp.total_sales || 0).toLocaleString()}
                     </Text>
@@ -446,7 +485,7 @@ export default function DirectorSchemePerformancePage() {
                 </View>
                 <View style={styles.statItem}>
                   <View style={styles.amountRow}>
-                    <DirhamSymbol size={12} color="#9D174D" />
+                    <DirhamSymbol size={16} color="#9D174D" style={{ marginRight: 3 }} />
                     <Text style={[styles.statValue, { color: '#9D174D' }]}>
                       {(emp.total_gp || 0).toLocaleString()}
                     </Text>
@@ -467,7 +506,7 @@ export default function DirectorSchemePerformancePage() {
                   <View style={[styles.employeeStats, { borderTopWidth: 1, borderTopColor: Colors.border, paddingTop: 8, marginTop: 8 }]}>
                     <View style={styles.statItem}>
                       <View style={styles.amountRow}>
-                        <DirhamSymbol size={12} color="#10B981" />
+                        <DirhamSymbol size={16} color="#10B981" style={{ marginRight: 3 }} />
                         <Text style={[styles.statValue, { color: '#10B981' }]}>
                           {(emp.gross_incentive || 0).toLocaleString()}
                         </Text>
@@ -476,7 +515,7 @@ export default function DirectorSchemePerformancePage() {
                     </View>
                     <View style={styles.statItem}>
                       <View style={styles.amountRow}>
-                        <DirhamSymbol size={12} color="#6366F1" />
+                        <DirhamSymbol size={16} color="#6366F1" style={{ marginRight: 3 }} />
                         <Text style={[styles.statValue, { color: '#6366F1' }]}>
                           {(emp.net_earned || 0).toLocaleString()}
                         </Text>
@@ -487,23 +526,17 @@ export default function DirectorSchemePerformancePage() {
                   <View style={styles.statusBreakdown}>
                     {emp.eligible > 0 && (
                       <View style={[styles.statusPill, { backgroundColor: getStatusColor('eligible') + '20' }]}>
-                        <Text style={[styles.statusPillText, { color: getStatusColor('eligible') }]}>
-                          Eligible: {emp.eligible.toLocaleString()} AED
-                        </Text>
+                        <DhText style={[styles.statusPillText, { color: getStatusColor('eligible') }]} text={`Eligible: AED ${emp.eligible.toLocaleString()}`} />
                       </View>
                     )}
                     {emp.pending > 0 && (
                       <View style={[styles.statusPill, { backgroundColor: getStatusColor('pending') + '20' }]}>
-                        <Text style={[styles.statusPillText, { color: getStatusColor('pending') }]}>
-                          Pending: {emp.pending.toLocaleString()} AED
-                        </Text>
+                        <DhText style={[styles.statusPillText, { color: getStatusColor('pending') }]} text={`Pending: AED ${emp.pending.toLocaleString()}`} />
                       </View>
                     )}
                     {emp.deducted > 0 && (
                       <View style={[styles.statusPill, { backgroundColor: '#EF444420' }]}>
-                        <Text style={[styles.statusPillText, { color: '#EF4444' }]}>
-                          Deducted: {emp.deducted.toLocaleString()} AED
-                        </Text>
+                        <DhText style={[styles.statusPillText, { color: '#EF4444' }]} text={`Deducted: AED ${emp.deducted.toLocaleString()}`} />
                       </View>
                     )}
                   </View>
@@ -645,7 +678,7 @@ const styles = StyleSheet.create({
   },
   amountRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'baseline',
   },
   sortSection: {
     marginBottom: 16,

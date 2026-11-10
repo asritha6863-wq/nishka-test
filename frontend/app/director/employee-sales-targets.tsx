@@ -19,6 +19,7 @@ import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
+import { OpeningPackCard, PackStaff } from '../../components/sales/OpeningPackCard';
 import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../../utils/dateFormat';
 
 // Human-friendly role label for the "Set by X (Role)" audit caption.
@@ -117,7 +118,7 @@ interface Suggestion {
 //
 // Hardcoded roles kept as a SAFETY fallback for users who land on the
 // page before their RBAC settings load.
-const FALLBACK_ALLOWED_ROLES = ['director', 'manager', 'coo', 'chairman', 'superadmin', 'md', 'hr'];
+const FALLBACK_ALLOWED_ROLES = ['director', 'cluster_director', 'zonal_director', 'manager', 'coo', 'chairman', 'superadmin', 'md', 'hr'];
 
 const timeAgo = (iso?: string): string => {
   if (!iso) return '';
@@ -906,6 +907,25 @@ export default function EmployeeSalesTargets() {
               </View>
             )}
 
+            {/* pt.488 — Opening pack: store Target-sheet GP shared by role when no staff GP target exists yet */}
+            {canSaveTargets && monthRule.editable && (
+              <OpeningPackCard
+                employeeId={user?.employee_id || ''}
+                year={year}
+                month={month}
+                canEdit={(b) => canEditBranch(b)}
+                onPrefill={(b: string, staff: PackStaff[]) => {
+                  setGpEdits(prev => {
+                    const next = { ...prev };
+                    staff.forEach(st => { next[st.sales_person] = String(st.proposed_gp); });
+                    return next;
+                  });
+                  const hit = salespeople.find(sp => canonBranch(sp.branch) === canonBranch(b));
+                  if (hit) setBranchFilter(hit.branch);
+                }}
+              />
+            )}
+
             {/* Branch summary chips — scoped to user's branches */}
             {branchSummary.length > 0 && (
               <View style={styles.branchChips}>
@@ -1185,17 +1205,15 @@ export default function EmployeeSalesTargets() {
             )}
 
             {/* Scope mode banner */}
-            <View style={[styles.scopeBanner, scopeMode === 'director_id' ? styles.scopeOk : styles.scopeWarn]}>
+            <View style={[styles.scopeBanner, scopeMode !== 'global' ? styles.scopeOk : styles.scopeWarn]}>
               <Ionicons
-                name={scopeMode === 'director_id' ? 'shield-checkmark' : 'information-circle'}
+                name={scopeMode !== 'global' ? 'shield-checkmark' : 'information-circle'}
                 size={13}
-                color={scopeMode === 'director_id' ? '#16A34A' : '#F59E0B'}
+                color={scopeMode !== 'global' ? '#16A34A' : '#F59E0B'}
               />
-              <Text style={[styles.scopeText, { color: scopeMode === 'director_id' ? '#16A34A' : '#92400E' }]}>
-                {scopeMode === 'director_id'
-                  ? `Director-mapped: only salespeople where you are the primary director.`
-                  : scopeMode === 'branch_fallback'
-                  ? `Branch-fallback: assign Director field per salesperson in Employee Management for cleaner ownership.`
+              <Text style={[styles.scopeText, { color: scopeMode !== 'global' ? '#16A34A' : '#92400E' }]} testID="est-scope-text">
+                {scopeMode !== 'global'
+                  ? `Your stores: everyone posted at ${branchSummary.map(b => b.branch.toUpperCase()).join(', ') || 'your branches'} — plus anyone who reports to you.`
                   : `Global access (admin role).`}
               </Text>
             </View>

@@ -96,6 +96,19 @@ async def get_branches(include_inactive: bool = False):
     return data
 
 
+@router.get("/branches/my-scope")
+async def branches_my_scope(employee_id: str = Query(...)):
+    """pt.487 — the stores this person may see (assigned ∪ directed ∪ station fallback); global roles get every active store."""
+    from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+    active = [b for b in await get_branches() if b["branch_id"] and b["branch_id"] != "HO"]
+    allowed = await get_user_allowed_branches(db, employee_id)
+    if allowed is None:
+        return {"global": True, "branches": [b["branch_id"] for b in active]}
+    keys = {normalize_branch(b) for b in allowed}
+    return {"global": False, "branches": [b["branch_id"] for b in active if normalize_branch(b["branch_id"]) in keys or normalize_branch(b["name"]) in keys]}
+
+
+
 @router.get("/branches/unassigned-counts")
 async def branches_unassigned_counts():
     """Per-branch count of ACTIVE non-senior staff who have NO director assigned,

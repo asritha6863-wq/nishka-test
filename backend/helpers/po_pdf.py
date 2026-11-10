@@ -107,7 +107,7 @@ def amount_in_words(total: float, currency: str = "AED") -> str:
 # pt.351 — the ONE official Dirham glyph (source: static/img/dirham_official.png — never redraw it)
 _SYMBOL_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "img", "dirham_inline.png")
 DIRHAM_ASPECT = 1.153      # glyph width / height (trimmed to the ink)
-DIGIT_HEIGHT = 0.70        # Helvetica digit height as a fraction of the font size
+DIGIT_HEIGHT = 0.76        # pt.488 — a touch taller than Helvetica digits (0.70) so the sign never reads smaller
 
 
 def currency_mark(currency: str = "AED", font_size: float = 10.5) -> str:

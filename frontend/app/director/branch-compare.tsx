@@ -187,7 +187,7 @@ export default function BranchComparePage() {
         <View style={styles.cell}>
           {format === 'aed' ? (
             <View style={styles.amountRow}>
-              <DirhamSymbol size={12} color={Colors.textPrimary} />
+              <DirhamSymbol size={14} color={Colors.textPrimary} />
               <Text style={styles.cellVal} testID={`compare-${testIdKey}-left`}>{fmt(leftVal)}</Text>
             </View>
           ) : (
@@ -208,7 +208,7 @@ export default function BranchComparePage() {
         <View style={[styles.cell, { alignItems: 'flex-end' }]}>
           {format === 'aed' ? (
             <View style={styles.amountRow}>
-              <DirhamSymbol size={12} color={Colors.textPrimary} />
+              <DirhamSymbol size={14} color={Colors.textPrimary} />
               <Text style={styles.cellVal} testID={`compare-${testIdKey}-right`}>{fmt(rightVal)}</Text>
             </View>
           ) : (
@@ -461,7 +461,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#F3F4F6' },
   cell: { flex: 1 },
   cellVal: { fontSize: 14, fontWeight: '800', color: Colors.textPrimary },
-  amountRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  amountRow: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
   labelBlock: { width: 110, alignItems: 'center' },
   rowLabel: { fontSize: 11, color: '#6B7280', fontWeight: '600', textTransform: 'uppercase' },
   deltaPill: { flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 4, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 10 },

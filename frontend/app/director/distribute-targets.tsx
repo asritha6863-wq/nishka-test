@@ -38,33 +38,45 @@ export default function DistributeTargets() {
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  // pt.487 — every store in the director's scope (Assigned Branches ∪ directed), not just the stationed one
+  const [stores, setStores] = useState<string[]>([]);
+  const [branch, setBranch] = useState<string>(user?.branch_id || '');
+
+  useEffect(() => {
+    if (!user?.employee_id) return;
+    api.get(`/branches/my-scope?employee_id=${encodeURIComponent(user.employee_id)}`).then((r) => {
+      const list: string[] = r.data?.global ? [] : (r.data?.branches || []);
+      setStores(list);
+      if (list.length && !list.includes(String(user.branch_id || '').toUpperCase())) setBranch(list[0]);
+    }).catch(() => {});
+  }, [user?.employee_id]);
 
   useEffect(() => {
     loadInitialData();
-  }, []);
+  }, [branch]);
 
   useEffect(() => {
-    if (selectedForm && user?.branch_id) {
+    if (selectedForm && branch) {
       loadTargets();
     }
-  }, [selectedForm, selectedMonth, selectedYear]);
+  }, [selectedForm, selectedMonth, selectedYear, branch]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
       await loadInitialData();
-      if (selectedForm && user?.branch_id) await loadTargets();
+      if (selectedForm && branch) await loadTargets();
     } finally {
       setRefreshing(false);
     }
-  }, [selectedForm, user]);
+  }, [selectedForm, user, branch]);
 
   const loadInitialData = async () => {
-    if (!user) return;
+    if (!user || !branch) return;
     try {
       const [formsRes, empRes] = await Promise.all([
         formAPI.getAllForms('published'),
-        api.get(`/users/branch/${user.branch_id}`),
+        api.get(`/users/branch/${branch}`),
       ]);
       setForms(formsRes.data || []);
       setEmployees((empRes.data || []).filter((e: any) => e.role === 'employee'));
@@ -76,10 +88,10 @@ export default function DistributeTargets() {
   };
 
   const loadTargets = async () => {
-    if (!selectedForm || !user?.branch_id) return;
+    if (!selectedForm || !branch) return;
     try {
       const res = await storeTargetAPI.getByBranch(
-        user.branch_id, selectedForm.form_id, selectedMonth, selectedYear
+        branch, selectedForm.form_id, selectedMonth, selectedYear
       );
       setStoreTargets(res.data || []);
 
@@ -147,7 +159,7 @@ export default function DistributeTargets() {
       await employeeTargetAPI.distribute({
         form_id: selectedForm.form_id,
         question_id: storeTarget.question_id,
-        branch_id: user.branch_id,
+        branch_id: branch,
         store_target_id: storeTarget.store_target_id,
         month: selectedMonth,
         year: selectedYear,
@@ -205,6 +217,18 @@ export default function DistributeTargets() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} colors={[Colors.primary]} />}
       >
+        {stores.length > 1 && (
+          <>
+            <Text style={styles.sectionTitle}>Store</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }}>
+              {stores.map((b) => (
+                <TouchableOpacity key={b} style={[styles.chip, branch === b && styles.chipActive]} onPress={() => setBranch(b)} testID={`dt-store-${b.replace(/\s+/g, '-').toLowerCase()}`}>
+                  <Text style={[styles.chipText, branch === b && styles.chipTextActive]}>{b}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </>
+        )}
         {/* Form Selector */}
         <Text style={styles.sectionTitle}>Select Form</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }}>

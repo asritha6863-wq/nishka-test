@@ -340,7 +340,8 @@ async def set_employee_targets_bulk(
         # frontend gate in `employee-sales-targets.tsx`.
         # v213.53 — HR added. 2026-06 — MANAGER added: a store's manager may set
         # targets for their branch's staff (branch-based, same as the director).
-        allowed = {"director", "manager", "coo", "chairman", "md", "superadmin", "hr"}
+        # pt.488 — cluster / zonal Store Directors (e.g. 178) set targets for their stores like a director.
+        allowed = {"director", "cluster_director", "zonal_director", "manager", "coo", "chairman", "md", "superadmin", "hr"}
         if actor_role not in allowed:
             raise HTTPException(
                 status_code=403,
@@ -386,11 +387,12 @@ async def set_employee_targets_bulk(
     # branches, manager = their station branch — matching the roster they see.
     # HQ roles (coo/md/chairman/hr/superadmin) bypass entirely.
     from helpers.branch_scope import get_user_allowed_branches as _guab_lock
-    _allowed_lock = await _guab_lock(db, assigned_by) if actor_role in ("director", "manager") else None
+    _scoped_roles = ("director", "cluster_director", "zonal_director", "manager")
+    _allowed_lock = await _guab_lock(db, assigned_by) if actor_role in _scoped_roles else None
     actor_allowed_keys = {_canon_branch(b) for b in (_allowed_lock or []) if b}
     # Enforce for any branch-scoped director/manager. An empty allowed set
     # (mis-configured user with no branch) then blocks ALL items, never unlocks.
-    enforce_lock = actor_role in ("director", "manager") and _allowed_lock is not None
+    enforce_lock = actor_role in _scoped_roles and _allowed_lock is not None
 
     updated = 0
     consolidated = 0  # count of stale other-branch rows removed (v213.147)
@@ -2605,14 +2607,12 @@ async def get_target_suggestions(
         from helpers.branch_scope import get_user_allowed_branches, normalize_branch, get_directee_names
         allowed = await get_user_allowed_branches(db, employee_id)
         directees = await get_directee_names(db, employee_id) if allowed is not None else set()
-        if directees:
-            # OPTION A — director_id mapping is set up. Only show those salespeople.
-            suggestions = [s for s in suggestions if (s.get("salesperson") or "").upper().strip() in directees]
-            scope_mode = "director_id"
-        elif allowed is not None:
-            allowed_set = set(allowed)
-            suggestions = [s for s in suggestions if normalize_branch(s.get("branch")) in allowed_set]
-            scope_mode = "branch_fallback"
+        if allowed is not None:
+            # pt.487 — every store the person is assigned to / directs, plus anyone who reports to them
+            allowed_set = {normalize_branch(b) for b in allowed}
+            suggestions = [s for s in suggestions if normalize_branch(s.get("branch")) in allowed_set
+                           or (s.get("salesperson") or "").upper().strip() in directees]
+            scope_mode = "branches"
 
     return {
         "year": year,

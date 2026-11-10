@@ -5,8 +5,8 @@ import { Image } from 'react-native';
 export const DIRHAM_ICON = require('../assets/images/dirham.png');
 // Glyph width / height (trimmed to the ink)
 export const DIRHAM_ASPECT = 1.153;
-// Digit height as a fraction of the font size — the sign is exactly as tall as the numbers beside it
-export const DIGIT_HEIGHT = 0.72;
+// pt.488 — sign height as a fraction of the font size: a touch taller than the digits (0.71) so it never reads smaller
+export const DIGIT_HEIGHT = 0.78;
 
 export const dirhamHeight = (fontSize: number) => Math.round(fontSize * DIGIT_HEIGHT * 10) / 10;
 

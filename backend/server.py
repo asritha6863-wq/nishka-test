@@ -114,6 +114,10 @@ app.include_router(payroll.router)
 app.include_router(erp_integration.router)
 app.include_router(sales_entries.router)
 app.include_router(excel_upload.router)
+from routes import target_gap_ops as _target_gap_ops  # noqa: E402  pt.488 — missing-GP-target WhatsApp + opening pack (literal paths, before the main router)
+app.include_router(_target_gap_ops.router)
+from routes import upload_checklist as _upload_checklist  # noqa: E402  pt.488 — monthly upload checklist
+app.include_router(_upload_checklist.router)
 app.include_router(sales_dashboard.router)
 app.include_router(email_service.router)
 app.include_router(performance_reports.router)
@@ -824,6 +828,9 @@ async def _deferred_boot():
             # pt.485 — Duty Roster: Monday 09:00 UAE status digest to HR / owner (which stores published this week)
             from routes.duty_roster_ops import start_roster_digest_scheduler
             start_roster_digest_scheduler()
+            # pt.488 — 3rd of the month 10:00 UAE: WhatsApp each Store Director whose staff GP targets are still empty
+            from routes.target_gap_ops import start_missing_target_scheduler
+            start_missing_target_scheduler()
 
             # pt.432 — mobile punch-in reminders (not punched in N min after shift start · still in M min after shift end)
             from routes.mobile_punch import start_punch_reminder_scheduler

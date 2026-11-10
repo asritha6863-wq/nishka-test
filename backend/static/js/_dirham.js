@@ -1,6 +1,6 @@
 // Global Dirham symbol helpers for the admin portal.
 // The glyph is the ONE official UAE Dirham sign (static/img/dirham_official.png → dirham.png).
-// Sizing rule (pt.351): the sign is exactly as tall as the digits beside it (0.72em) and sits on the baseline.
+// Sizing rule (pt.351): the sign is a touch taller than the digits beside it (0.78em — pt.488, never reads smaller) and sits on the baseline.
 // Usage:
 //   aed(1234.56)              -> '<img ...> 1,234.56'  (returns HTML string for innerHTML)
 //   aedTxt(1234.56)           -> 'AED 1,234.56'        (plain text for Alerts / titles)
@@ -12,7 +12,7 @@
   // Resolve the image URL via the portal assets route
   const ICON_URL = '/api/portal-assets/img/dirham.png';
   // height = digit height of the surrounding font; width keeps the glyph's true 1.153 aspect; currentColor mask → follows the text colour
-  const STYLE = `display:inline-block;height:.72em;width:.83em;vertical-align:baseline;background-color:currentColor;-webkit-mask:url(${ICON_URL}) center/contain no-repeat;mask:url(${ICON_URL}) center/contain no-repeat;`;
+  const STYLE = `display:inline-block;height:.78em;width:.9em;vertical-align:baseline;background-color:currentColor;-webkit-mask:url(${ICON_URL}) center/contain no-repeat;mask:url(${ICON_URL}) center/contain no-repeat;`;
 
   function fmt(n, decimals) {
     if (n === null || n === undefined || isNaN(n)) return '0.00';

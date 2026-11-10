@@ -584,7 +584,7 @@ export default function IncentiveAuditPage() {
               <View style={[styles.summaryCard, { backgroundColor: '#D1FAE5', borderColor: '#A7F3D0' }]}>
                 <Text style={styles.summaryLabel}>Pieces uncredited</Text>
                 <Text style={[styles.summaryValue, { color: '#065F46' }]}>{data.summary.total_pieces_credited}</Text>
-                <Text style={styles.summaryHint}>× <DirhamSymbol size={10} />1/pc slab rate</Text>
+                <Text style={styles.summaryHint}>× <DirhamSymbol size={9} />1/pc slab rate</Text>
               </View>
             </View>
 
@@ -593,7 +593,7 @@ export default function IncentiveAuditPage() {
                 <Ionicons name="pie-chart-outline" size={14} color="#6D28D9" />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.poolNoteText}>
-                    Pool {(100 - (data.direct_share_pct || 75)).toFixed(0)}%: <Text style={{ fontWeight: '800' }}><DirhamSymbol size={12} /> {fmt2(data.summary.total_pool_topup_owed || 0)}</Text> — the retroactive <Text style={{ fontWeight: '700' }}>top-up</Text> portion of this pieces-fix correction, distributed to your configured pool recipients. This is only the back-pay correction — each recipient row below now shows their <Text style={{ fontWeight: '700' }}>FULL monthly pool share</Text> (Pool <DirhamSymbol size={10} /> …), with this top-up <Text style={{ fontWeight: '700' }}>already included</Text> (don&apos;t pay it on top). Full shares also live on Admin Pool Distribution → Payout Sheet. Sellers who aren&apos;t recipients show <DirhamSymbol size={10} />0.
+                    Pool {(100 - (data.direct_share_pct || 75)).toFixed(0)}%: <Text style={{ fontWeight: '800' }}><DirhamSymbol size={11.5} /> {fmt2(data.summary.total_pool_topup_owed || 0)}</Text> — the retroactive <Text style={{ fontWeight: '700' }}>top-up</Text> portion of this pieces-fix correction, distributed to your configured pool recipients. This is only the back-pay correction — each recipient row below now shows their <Text style={{ fontWeight: '700' }}>FULL monthly pool share</Text> (Pool <DirhamSymbol size={11.5} /> …), with this top-up <Text style={{ fontWeight: '700' }}>already included</Text> (don&apos;t pay it on top). Full shares also live on Admin Pool Distribution → Payout Sheet. Sellers who aren&apos;t recipients show <DirhamSymbol size={11.5} />0.
                   </Text>
                   <Text style={styles.grandTotalText} testID="audit-grand-total">
                     = Grand total this month (Direct top-up + Pool top-up): <Text style={{ fontWeight: '900' }}><DirhamSymbol size={12} /> {fmt2(totalOwed + (data.summary.total_pool_topup_owed || 0))}</Text>
@@ -720,13 +720,13 @@ export default function IncentiveAuditPage() {
                           ) : null}
                           {(p.full_pool_share || 0) > 0 ? (
                             <>
-                              <Text style={styles.poolShareVal} testID={`audit-pool-share-${idx}`}>Pool <DirhamSymbol size={10} /> {(p.full_pool_share || 0).toFixed(2)}</Text>
+                              <Text style={styles.poolShareVal} testID={`audit-pool-share-${idx}`}>Pool <DirhamSymbol size={12.5} /> {(p.full_pool_share || 0).toFixed(2)}</Text>
                               {(p.pool_topup_owed || 0) > 0 ? (
-                                <Text style={styles.poolInclNote}>incl. <DirhamSymbol size={8} /> {Math.round(p.pool_topup_owed)} pieces-fix · already in pool</Text>
+                                <Text style={styles.poolInclNote}>incl. <DirhamSymbol size={8.5} /> {Math.round(p.pool_topup_owed)} pieces-fix · already in pool</Text>
                               ) : null}
                             </>
                           ) : ((p.pool_topup_owed || 0) > 0 ? (
-                            <Text style={styles.poolHint}>+ pool top-up <DirhamSymbol size={9} /> {Math.round(p.pool_topup_owed)}</Text>
+                            <Text style={styles.poolHint}>+ pool top-up <DirhamSymbol size={9.5} /> {Math.round(p.pool_topup_owed)}</Text>
                           ) : null)}
                           {p.topup_owed > 0 ? (
                             canSettle ? (
@@ -835,7 +835,7 @@ export default function IncentiveAuditPage() {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.histText}>
                       <Text style={{ fontWeight: '800' }}>{ev.action === 'settle' ? 'Marked PAID' : 'Undone'}</Text>
-                      {' '}· {ev.count} person(s) · <DirhamSymbol size={11} /> {fmt2(ev.total_amount || 0)}
+                      {' '}· {ev.count} person(s) · <DirhamSymbol size={12} /> {fmt2(ev.total_amount || 0)}
                       {ev.branch ? ` · ${ev.branch}` : ''}
                     </Text>
                     <Text style={styles.histMeta}>
@@ -875,28 +875,28 @@ export default function IncentiveAuditPage() {
                   <ScrollView style={{ maxHeight: 340 }}>
                     <View style={styles.bdRow}>
                       <Text style={styles.bdLabel}>Direct incentive (75% take-home)</Text>
-                      <Text style={styles.bdVal}><DirhamSymbol size={13} /> {fmt2(direct)}</Text>
+                      <Text style={styles.bdVal}><DirhamSymbol size={14} /> {fmt2(direct)}</Text>
                     </View>
                     {direct <= 0 ? (
                       <Text style={styles.bdNote}>Not eligible for a direct incentive — achieved {bd.achievement_pct}% (below the target threshold), so earns nothing from own sales.</Text>
                     ) : null}
                     <View style={styles.bdRow}>
                       <Text style={styles.bdLabel}>Pool share</Text>
-                      <Text style={styles.bdVal}><DirhamSymbol size={13} /> {fmt2(pool)}</Text>
+                      <Text style={styles.bdVal}><DirhamSymbol size={14} /> {fmt2(pool)}</Text>
                     </View>
                     {pool > 0 ? (
                       <Text style={styles.bdNote}>
-                        {rec ? <>= {rec.pct}% of the {rec.branch || bd.branch} store pool (≈ <DirhamSymbol size={10} /> {fmt2(rec.pool_total || 0)})</> : 'from the store pool'}
-                        {(bd.pool_topup_owed || 0) > 0 ? <> · incl. <DirhamSymbol size={10} /> {Math.round(bd.pool_topup_owed).toLocaleString('en-US')} pieces-fix back-pay (already counted)</> : null}
+                        {rec ? <>= {rec.pct}% of the {rec.branch || bd.branch} store pool (≈ <DirhamSymbol size={11} /> {fmt2(rec.pool_total || 0)})</> : 'from the store pool'}
+                        {(bd.pool_topup_owed || 0) > 0 ? <> · incl. <DirhamSymbol size={11} /> {Math.round(bd.pool_topup_owed).toLocaleString('en-US')} pieces-fix back-pay (already counted)</> : null}
                       </Text>
                     ) : (
                       <Text style={styles.bdNote}>Not a configured pool recipient this month.</Text>
                     )}
                     <View style={[styles.bdRow, styles.bdTotalRow]}>
                       <Text style={styles.bdTotalLabel}>Total payable</Text>
-                      <Text style={styles.bdTotalVal} testID="audit-breakdown-total"><DirhamSymbol size={15} /> {fmt2(total)}</Text>
+                      <Text style={styles.bdTotalVal} testID="audit-breakdown-total"><DirhamSymbol size={18} /> {fmt2(total)}</Text>
                     </View>
-                    <Text style={styles.bdFoot}>Bills: {bd.total_bills} · pieces: {bd.total_pieces} · GP: <DirhamSymbol size={10} /> {Math.round(bd.total_gp || 0).toLocaleString('en-US')}. The full company Payout Sheet lives in Admin → Pool Distribution.</Text>
+                    <Text style={styles.bdFoot}>Bills: {bd.total_bills} · pieces: {bd.total_pieces} · GP: <DirhamSymbol size={10.5} /> {Math.round(bd.total_gp || 0).toLocaleString('en-US')}. The full company Payout Sheet lives in Admin → Pool Distribution.</Text>
                   </ScrollView>
                   <View style={styles.modalActions}>
                     <TouchableOpacity style={[styles.modalBtn, styles.modalBtnGhost]} onPress={() => { const b = bd.branch; setBreakdownRow(null); setStorePayout(b || null); }} testID="audit-breakdown-store">
@@ -934,7 +934,7 @@ export default function IncentiveAuditPage() {
                 return (
                   <View key={st.branch} style={styles.poolStoreCard} testID={`audit-pool-store-${st.branch}`}>
                     <View style={styles.poolStoreHead}>
-                      <Text style={styles.poolStoreTitle} numberOfLines={1}>{st.branch} · pool <DirhamSymbol size={12} /> {fmt2(st.pool_total || 0)}</Text>
+                      <Text style={styles.poolStoreTitle} numberOfLines={1}>{st.branch} · pool <DirhamSymbol size={12.5} /> {fmt2(st.pool_total || 0)}</Text>
                       {canEditPool && !editing ? (
                         <TouchableOpacity onPress={() => startEditStore(st)} testID={`audit-pool-edit-${st.branch}`} style={styles.poolEditBtn}>
                           <Ionicons name="create-outline" size={13} color={Colors.primary} />
@@ -996,7 +996,7 @@ export default function IncentiveAuditPage() {
               })}
               {poolRecips?.ho ? (
                 <View style={styles.poolStoreCard} testID="audit-pool-store-HO">
-                  <Text style={styles.poolStoreTitle}>Head Office pool · <DirhamSymbol size={12} /> {fmt2(poolRecips.ho.pool_total || 0)}</Text>
+                  <Text style={styles.poolStoreTitle}>Head Office pool · <DirhamSymbol size={12.5} /> {fmt2(poolRecips.ho.pool_total || 0)}</Text>
                   {(poolRecips.ho.recipients || []).map((r: any) => (
                     <View key={r.employee_id} style={styles.poolRecipRow}>
                       <Text style={styles.poolRecipName} numberOfLines={1}>{r.name}</Text>

@@ -18,6 +18,7 @@ import { formatNum, DhValue, SummaryCard, MiniSparkline } from '../../components
 import { KpiCard, MiniMetric, TargetProgressRow, IncentiveForecast, TrendChart, TargetCard, TargetPersonView, BranchCard, RankRow, MultiPicker, CalendarPicker } from '../../components/sales/SalesComponents';
 import { BreakdownModal } from '../../components/sales/BreakdownModal';
 import { VelocityRadarModal, SaveViewDialog, RadarDrillModal, PivotModal } from '../../components/sales/SalesModals';
+import { UploadChecklistCard } from '../../components/sales/UploadChecklistCard';
 
 const MONTH_NAMES = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
 
@@ -713,6 +714,15 @@ export default function SalesTab() {
         </View>
 
         {error ? <Text style={s.errorText}>{error}</Text> : null}
+
+        {/* pt.488 — monthly upload checklist (sales · stock · scheme · targets) for store heads and HO */}
+        {!!user?.employee_id && (user?.role || 'employee') !== 'employee' && (
+          <UploadChecklistCard
+            employeeId={user.employee_id}
+            year={year}
+            month={period === 'month' ? month : (new Date().getMonth() + 1)}
+          />
+        )}
 
         {/* Nishka Branch Target Heatmap — monthly/weekly/daily/weekday/weekend toggle */}
         <NishkaHeatmap

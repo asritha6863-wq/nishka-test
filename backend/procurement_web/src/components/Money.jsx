@@ -1,7 +1,7 @@
 import React from 'react';
 
 /* pt.352 — the ONE official UAE Dirham sign (src/assets/dirham.png ← backend/static/img/dirham_official.png).
- * `.dh` is a currentColor mask: exactly as tall as the digits (0.72em), sits on the baseline, follows the text colour. */
+ * `.dh` is a currentColor mask: a touch taller than the digits (0.78em, pt.488), sits on the baseline, follows the text colour. */
 export const Dh = ({ className = '', testId }) => <span className={`dh ${className}`} role="img" aria-label="AED" data-testid={testId} />;
 
 /* pt.353 — every currency shows its sign, never the code: AED → Dirham logo · INR → ₹ · USD → $ */

@@ -73,8 +73,17 @@ export default function DistributeGP() {
   };
 
   useEffect(() => {
-    api.get('/branches').then((r) => setBranches(r.data || [])).catch(() => {});
-  }, []);
+    // pt.488 — a scoped director sees only their stores (Assigned Branches ∪ directed)
+    Promise.all([
+      api.get('/branches'),
+      api.get(`/branches/my-scope?employee_id=${encodeURIComponent(user?.employee_id || '')}`).catch(() => ({ data: null })),
+    ]).then(([r, sc]) => {
+      const scope: string[] | null = sc.data && !sc.data.global ? (sc.data.branches || []) : null;
+      const list = (r.data || []).filter((b: any) => !scope || scope.includes(String(b.branch_id || '').toUpperCase()));
+      setBranches(list);
+      if (!branch && scope && list.length) setBranch((list.find((b: any) => b.branch_id === user?.branch_id) || list[0]).branch_id);
+    }).catch(() => {});
+  }, [user?.employee_id]);
 
   const loadTeam = useCallback(async () => {
     if (!branch) return;

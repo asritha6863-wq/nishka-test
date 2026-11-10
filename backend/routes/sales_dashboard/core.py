@@ -918,7 +918,7 @@ async def aggregate_salespeople_performance(
     surfaces them under their new store for target-setting. Each entry also carries
     `hr_branch` (the HR posting branch) and `branch_mismatch` (True when a seller's
     invoice branch differs from their HR branch) so the UI can flag people selling
-    away from their posted store. Scoping precedence: directees (name) > allowed
+    away from their posted store. Scope (pt.487): directees (name) ∪ allowed
     branches (by the RESOLVED display branch). Global roles see all.
     """
     import calendar
@@ -1298,13 +1298,15 @@ async def aggregate_salespeople_performance(
             sc["gp"] = round(sc["gp"], 2)
             sc["sales"] = round(sc["sales"], 2)
 
-    def _default_scope(disp_branch: str) -> bool:
-        # Per-person (grid) scope: directee precedence by name, else by home branch.
+    def _default_scope(disp_branch: str, key: str) -> bool:
+        # Per-person (grid) scope = people posted in ANY of the viewer's stores (assigned ∪ directed) PLUS anyone who
+        # reports to them. pt.487: was "directees only" once a director had one directee — Sameer (043) is assigned
+        # AL QUOZ + KARAMA + SAFARI MALL but KARAMA's staff report to 012, so KARAMA never showed for him.
         if _nbr(disp_branch) in _inactive_norm:
             return False
         if branch_norm is not None and _nbr(disp_branch) != branch_norm:
             return False
-        if directees:
+        if key in directees:
             return True
         if allowed_branches is not None and _nbr(disp_branch) not in allowed_branches:
             return False
@@ -1317,12 +1319,10 @@ async def aggregate_salespeople_performance(
         has_sales = key in raw
         if not is_elig and not has_sales:
             continue
-        if directees and key not in directees:
-            continue
         # Row sits under the person's CURRENT Employee-Management (home) branch;
         # sales-only names with no employee record fall back to their primary till.
         disp_branch = override_branch.get(key) or eligible_branch.get(key) or primary_sale_branch.get(key) or ""
-        if not _default_scope(disp_branch):
+        if not _default_scope(disp_branch, key):
             continue
         s = dict(raw[key]) if has_sales else _empty(key)
         s["branch"] = disp_branch
