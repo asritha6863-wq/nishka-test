@@ -23,10 +23,13 @@ async function renderBranchesAdmin(c) {
           <i class="fas fa-plus" style="margin-right:6px"></i>Add Branch
         </button>
       </div>
+      <div id="br-docs-card" data-testid="br-docs-card" style="margin-bottom:18px"></div>
       <div id="br-list" style="display:flex;flex-direction:column;gap:10px"></div>
     </div>
     <div id="br-modal-host"></div>
+    <div id="bd-modal-host"></div>
   `;
+  if (typeof renderBranchDocsCard === 'function') renderBranchDocsCard();  // pt.493 — licences & renewals
   await _brRefresh();
 }
 

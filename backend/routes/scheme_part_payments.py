@@ -12,6 +12,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from database import db
 from helpers.branch_scope import normalize_branch
 from helpers.session_auth import current_actor
+from helpers.wa_text import chunk_texts
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/scheme-part-payments", tags=["Scheme part payments"])
@@ -20,7 +21,6 @@ TOL = 1.0  # fils / rounding (100.98 on a 100 scheme) is not a part payment
 OWNER = "007"
 RUNNING = ("ACTIVE", "OVERDUE")
 ALERT_LOG = "scheme_part_payment_alerts"
-MAX_TEXT = 850
 _BG: set = set()
 
 
@@ -71,14 +71,7 @@ def texts_for(first: str, items: List[dict], report_as_of: Optional[str]) -> Lis
     from routes.scheme_targets import _ddmm
     head = f"Hi {first}. Part payment{'s' if len(items) > 1 else ''} in the scheme report{f' of {_ddmm(report_as_of)}' if report_as_of else ''} (not a whole number of instalments): "
     tail = ". Please check with the store. Nishka One → Scheme Customers → Part payments."
-    out, cur = [], []
-    for ln in (_line(i) for i in items):
-        if cur and len(head) + len(" | ".join(cur + [ln])) + len(tail) > MAX_TEXT:
-            out.append(cur)
-            cur = []
-        cur.append(ln)
-    out.append(cur)
-    return [head + " | ".join(c) + tail for c in out]
+    return chunk_texts(head, [_line(i) for i in items], tail)
 
 
 async def alert_new(batch_id: str, items: List[dict], report_as_of: Optional[str], uploaded_by: str, dry_run: bool = False) -> dict:

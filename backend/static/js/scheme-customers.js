@@ -420,7 +420,7 @@ async function _scuLoadTrend() {
   var palette = ['#9D174D', '#1D4ED8', '#047857', '#B45309', '#6D28D9', '#0E7490', '#BE123C'];
   var html = '<div style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start">' +
     '<div style="flex:2;min-width:360px;height:220px;position:relative"><canvas id="scu-trend-canvas" data-testid="scu-trend-canvas"></canvas></div>' +
-    '<div style="flex:1;min-width:300px"><table data-testid="scu-trend-table" style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:#64748b;text-align:left"><th style="padding:4px 6px">Store</th><th style="padding:4px 6px;text-align:right">Overdue now</th><th style="padding:4px 6px;text-align:right">Recovered (last report)</th><th style="padding:4px 6px;text-align:right">Overdue AED vs previous</th></tr></thead><tbody>';
+    '<div style="flex:1;min-width:300px"><table data-testid="scu-trend-table" style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:#64748b;text-align:left"><th style="position:static;padding:4px 6px">Store</th><th style="position:static;padding:4px 6px;text-align:right">Overdue now</th><th style="position:static;padding:4px 6px;text-align:right">Recovered (last report)</th><th style="position:static;padding:4px 6px;text-align:right">Overdue AED vs previous</th></tr></thead><tbody>';
   series.forEach(function (sr) {
     var pts = sr.points, l = pts[pts.length - 1], prev = pts.length > 1 ? pts[pts.length - 2] : null;
     var delta = prev ? l.overdue_amount - prev.overdue_amount : null;

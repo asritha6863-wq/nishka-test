@@ -255,6 +255,8 @@ app.include_router(scheme_auto_reminders.router)
 app.include_router(customer_wa_history.router)
 from routes import scheme_part_payments  # noqa: E402  — pt.492 part payments (not a whole number of instalments)
 app.include_router(scheme_part_payments.router)
+from routes import branch_docs  # noqa: E402  — pt.493 store licences (Trade licence / Ejari / labour card) + renewal alerts
+app.include_router(branch_docs.router)
 from routes import customer_access  # noqa: E402  — pt.395 store-head view-only customer access · customer-data uploaders
 app.include_router(customer_access.router)
 app.include_router(customer_access.cron_router)
@@ -756,6 +758,8 @@ async def _deferred_boot():
             # pt.261 — HR expiry milestone alerts (09:00 UAE daily, each milestone once)
             from routes.hr_expiry_alerts import start_hr_expiry_scheduler
             start_hr_expiry_scheduler()
+            from routes.branch_docs import start_branch_doc_scheduler  # pt.493 — store licence renewals (09:00 UAE)
+            start_branch_doc_scheduler()
 
             # pt.248 — Weekly Security Digest (Monday 09:00 UAE, polls every minute)
             from routes.security_digest_scheduler import start_security_digest_scheduler
