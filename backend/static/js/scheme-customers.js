@@ -525,8 +525,9 @@ async function _scuUpload() {
         (d.closed ? ' · fund transfer (closed) ' + d.closed : '') + (d.completed ? ' · completed ' + d.completed : '') +
         (d.joining_from ? ' · joined ' + _scuDate(d.joining_from) + ' → ' + _scuDate(d.joining_to) : '') + ' · overdue now ' + (d.overdue || 0) + (d.overdue_three_months_plus ? ' (' + d.overdue_three_months_plus + ' unpaid 3+ months)' : '');
       if (d.unmatched && d.unmatched.length) txt += ' · ⚠ ' + d.unmatched.length + ' seller name(s) not linked: ' + d.unmatched.slice(0, 5).map(function (u) { return u.name; }).join(', ') + (d.unmatched.length > 5 ? '…' : '') + ' — fix in Salesperson Linking and re-upload';
+      if (d.filtered_export && d.warning) txt = '⚠ ' + d.warning + ' — ' + txt;  // pt.486 — Overdue-only export
       if (d.queued) txt += ' · ⏳ large report: ' + (d.changed + d.added) + ' changed rows are still being written in the background (about ' + (d.eta_seconds || 60) + ' s) — this page refreshes itself when that is done';
-      result.className = 'result show success'; result.textContent = txt;
+      result.className = 'result show ' + (d.filtered_export ? 'error' : 'success'); result.textContent = txt;
       if (window.aiUploadSummaryBox) aiUploadSummaryBox(result, 'scheme_report', d.batch_id);  // pt.460 — Claude's plain-English note
       _scu.offset = 0;
       // pt.455 — a queued (large) upload is not in the list / header / KPIs yet: poll until its history row stops

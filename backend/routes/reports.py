@@ -1411,6 +1411,28 @@ def _norm(v) -> str:
     return _re.sub(r"\s+", " ", str(v)).strip().lower()
 
 
+def _target_branch_key(raw) -> str:
+    """pt.486 — header column / monthly-block label → storage key: the canonical store name (lower-case) when the text is
+    a known store spelling, else the cleaned text. 'ALQUOZ', 'Al Quoz' and 'AL QUOZ :' all become 'al quoz'."""
+    n = _norm(raw).rstrip(":").strip()
+    if not n or n == "total":
+        return n
+    from routes.sales_dashboard.core import normalize_branch as _canon
+    return _canon(n).lower()
+
+
+def _is_known_store(key: str) -> bool:
+    from routes.sales_dashboard.core import active_canonical_branches
+    return bool(key) and key.upper() in active_canonical_branches()
+
+
+def _is_block_label(label, branch_cols: dict) -> bool:
+    """A Particulars cell that starts a store's monthly block (header column OR any known store, e.g. an AL QUOZ block
+    under a yearly table whose column is headed 'NEW')."""
+    key = _target_branch_key(label)
+    return bool(key) and key != "total" and (key in branch_cols or _is_known_store(key))
+
+
 def _to_float(v) -> float:
     if v is None or v == "":
         return 0.0
@@ -1469,8 +1491,8 @@ def _parse_nishka_target_sheet(ws, product: str, metric: str) -> dict:
                 header_row = r
                 # Read branches in following columns
                 for cc in range(c + 1, max_col + 1):
-                    name = _norm(ws.cell(r, cc).value)
-                    if not name:
+                    name = _target_branch_key(ws.cell(r, cc).value)
+                    if not name or name in branch_cols:
                         continue
                     branch_cols[name] = cc
                 break
@@ -1479,6 +1501,8 @@ def _parse_nishka_target_sheet(ws, product: str, metric: str) -> dict:
     if not header_row:
         return result
     result["branches"] = list(branch_cols.keys())
+    # pt.486 — comparison / ratio columns ('NEW', 'OLD BARSHA 26', 'PROFIT %') are not stores: never saved as branches
+    result["ignored_columns"] = [b for b in branch_cols if b != "total" and not _is_known_store(b)]
 
     # Yearly category totals (rows header+1 to header+5 usually)
     # Scan down until we hit an empty Particulars cell twice (block end)
@@ -1496,7 +1520,7 @@ def _parse_nishka_target_sheet(ws, product: str, metric: str) -> dict:
         label_s = str(label).strip()
         label_l = _norm(label)
         # Stop if we hit a monthly block marker
-        if ":" in label_s and _norm(label_s.split(":")[0]) in branch_cols:
+        if _is_block_label(label_s, branch_cols):
             break
         category_key = _re.sub(r"[^a-z0-9]+", "_", label_l).strip("_")
         per_branch: dict[str, float] = {}
@@ -1516,8 +1540,8 @@ def _parse_nishka_target_sheet(ws, product: str, metric: str) -> dict:
         v = _norm(ws.cell(r, particulars_col).value)
         if not v:
             continue
-        bn = v.rstrip(":").strip()
-        if bn in branch_cols and bn != "total":
+        bn = _target_branch_key(v)
+        if bn and bn != "total" and (bn in branch_cols or _is_known_store(bn)):
             # Avoid counting the yearly header again by requiring r > header_row + 6
             branch_blocks[bn] = r
 
@@ -1559,7 +1583,7 @@ def _parse_nishka_target_sheet(ws, product: str, metric: str) -> dict:
             label_s = str(label).strip()
             label_l = _norm(label)
             # next branch block start?
-            if _norm(label_s.rstrip(":").strip()) in branch_cols and _norm(label_s.rstrip(":").strip()) != "total" and r > start_row + 1:
+            if r > start_row + 1 and _is_block_label(label_s, branch_cols):
                 break
             # Skip rollup rows like "Total Gold Target / Per Month", "Average per day - Gold",
             # "Weekly Target", "Weekdays Target", "Weekend Target" — handled separately below.
@@ -1601,7 +1625,7 @@ def _parse_nishka_target_sheet(ws, product: str, metric: str) -> dict:
             if label is None:
                 continue
             ll = _norm(label)
-            if _norm(str(label).strip().rstrip(":").strip()) in branch_cols and r > start_row + 1:
+            if r > start_row + 1 and _is_block_label(str(label), branch_cols):
                 break
             for key, field in rollup_labels.items():
                 if ll.startswith(key):
@@ -1657,11 +1681,12 @@ async def upload_nishka_targets_excel(file: UploadFile = File(...)):
         if not summary["year"] and data["year"]:
             summary["year"] = data["year"]
         year = data["year"] or summary["year"] or datetime.utcnow().year
+        ignored = set(data.get("ignored_columns") or [])
 
         # Yearly category totals
         for cat in data["category_totals"]:
             for branch, amount in cat["per_branch"].items():
-                if branch == "total":
+                if branch == "total" or branch in ignored:
                     continue
                 annual_ops.append(UpdateOne(
                     {"year": year, "branch": branch.lower(), "product": product,
@@ -1735,11 +1760,25 @@ async def upload_nishka_targets_excel(file: UploadFile = File(...)):
                         upsert=True,
                     ))
 
+        monthly_branches = sorted(b for b, blk in data["monthly_targets"].items() if b != "total" and (blk.get("categories") or {}))
+        header_stores = [b for b in data["branches"] if b != "total" and b not in ignored]
+        no_monthly = sorted(b for b in header_stores if b not in monthly_branches)
         summary["sheets_processed"].append({
             "sheet": sheet_name, "product": product, "metric": metric,
             "categories": len(data["category_totals"]),
             "branches": len(data["monthly_targets"]),
+            "monthly_branches": [b.upper() for b in monthly_branches],
+            "no_monthly_block": [b.upper() for b in no_monthly],
+            "ignored_columns": [b.upper() for b in sorted(ignored)],
         })
+        # pt.486 — say exactly which store got no monthly figures from a sheet (the AL QUOZ case: yearly column present,
+        # monthly block missing or spelt differently) instead of silently leaving the month at 0
+        for b in no_monthly:
+            summary.setdefault("warnings", []).append(
+                f"{sheet_name}: {b.upper()} has a yearly total but no monthly block — its {metric.upper()} target for every month stays 0 until the sheet carries a '{b.upper()}' block.")
+        if ignored:
+            summary.setdefault("warnings", []).append(
+                f"{sheet_name}: column(s) {', '.join(b.upper() for b in sorted(ignored))} are not stores in Branch Management and were not saved.")
 
     # Execute in two bulk writes — orders of magnitude faster than sequential await
     try:
@@ -1883,7 +1922,7 @@ async def branch_targets_coverage(year: int):
     async for d in db.branch_monthly_targets.find(
         {"year": year}, {"_id": 0, "branch": 1, "metric": 1, "product": 1, "month": 1, "updated_at": 1}
     ):
-        key = (d.get("branch") or "").strip().lower()
+        key = _normalize_branch_name(d.get("branch"))
         if not key:
             continue
         e = loaded.setdefault(key, {"sales": False, "gp": False, "products": set(), "months": set(), "updated_at": ""})
@@ -1909,8 +1948,8 @@ async def branch_targets_coverage(year: int):
         return r
 
     empty = {"sales": False, "gp": False, "products": set(), "months": set(), "updated_at": ""}
-    out = [_row(nm, loaded.get(nm.lower(), empty)) for nm in expected]
-    for key in sorted(set(loaded.keys()) - {nm.lower() for nm in expected}):
+    out = [_row(nm, loaded.get(_normalize_branch_name(nm), empty)) for nm in expected]
+    for key in sorted(set(loaded.keys()) - {_normalize_branch_name(nm) for nm in expected}):
         out.append(_row(key.upper(), loaded[key], unlisted=True))
 
     return {"year": year, "branches": out, "summary": {
@@ -1961,12 +2000,13 @@ def _classify_tier(pct: float) -> str:
 
 
 def _normalize_branch_name(name: str) -> str:
-    """Fold 'AL KARAMA' / 'KARAMA' / 'Karama' to one key 'karama'."""
+    """Fold every spelling to the Branch-Management canonical store name, lower-cased, so targets ('al quoz'),
+    invoices ('AL QUOZ') and scoping agree: 'alquoz' / 'Al Quoz' → 'al quoz', 'SILVER - MUSAFFAH' → 'silver-mussafah'.
+    pt.486 — the old "strip AL" rule turned AL QUOZ into a store called QUOZ on the Sales screen."""
     if not name:
         return ""
-    s = str(name).upper().replace("AL ", "").replace("AL-", "").strip()
-    # Collapse double letters (MUSSAFAH → MUSAFAH, but target uses MUSAFFAH so keep)
-    return s.lower()
+    from routes.sales_dashboard.core import normalize_branch as _canon
+    return _canon(str(name)).lower()
 
 
 @router.get("/branch-targets/achievement")

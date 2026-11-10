@@ -186,6 +186,8 @@ export default function PerformanceReview() {
   // pt.380 — scheme actual / target per salesperson (UPPER name key) from /scheme-targets/month
   const [schemeRows, setSchemeRows] = useState<Record<string, any>>({});
   const [schemeTotals, setSchemeTotals] = useState<any>(null);
+  // pt.486 — the latest scheme upload; `filtered_export` = Overdue-only POS list, so actuals / joined are incomplete
+  const [schemeUpload, setSchemeUpload] = useState<any>(null);
   const [returnsModal, setReturnsModal] = useState<{ sp: string; branch: string } | null>(null);
   const [returnsData, setReturnsData] = useState<any>(null);
   const [returnsLoading, setReturnsLoading] = useState(false);
@@ -288,6 +290,7 @@ export default function PerformanceReview() {
       (schemeRes.data?.rows || []).forEach((r: any) => { sm[(r.name || '').toUpperCase()] = r; });
       setSchemeRows(sm);
       setSchemeTotals(schemeRes.data?.totals || null);
+      setSchemeUpload(schemeRes.data?.last_upload || null);
     } catch (e) {
       console.log('performance-review error', e);
     } finally {
@@ -523,6 +526,15 @@ export default function PerformanceReview() {
           )}
 
           {/* pt.380 — Scheme totals (AED of new monthly instalment value vs scheme targets) for the visible rows */}
+          {schemeUpload?.filtered_export && (
+            <View style={styles.schemeWarn} testID="pr-scheme-upload-warning" data-testid="pr-scheme-upload-warning">
+              <Ionicons name="alert-circle" size={14} color="#B45309" />
+              <Text style={styles.schemeWarnText}>
+                Scheme figures are incomplete: the last Installment Report ({schemeUpload.filename || 'POS export'}
+                {schemeUpload.uploaded_at ? `, ${new Date(schemeUpload.uploaded_at).toLocaleDateString('en-GB')}` : ''}) lists only overdue customers — new and active schemes are not in it. Upload the full Installment Report (all statuses) to refresh these numbers.
+              </Text>
+            </View>
+          )}
           {schemeTotals && (() => {
             const vis = filtered.map(r => schemeRows[(r.salesperson || '').toUpperCase()]).filter(Boolean);
             const act = vis.reduce((s, x) => s + (x.actual || 0), 0);
@@ -1164,6 +1176,8 @@ const styles = StyleSheet.create({
   gpChipVal: { fontSize: 11, fontWeight: '800', color: Colors.textPrimary },
   schemeBar: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 12, marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: '#FDF2F8', borderWidth: 1, borderColor: '#FBCFE8' },
   schemeBarLabel: { fontSize: 9, fontWeight: '800', color: '#9D174D', letterSpacing: 0.6 },
+  schemeWarn: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginHorizontal: 12, marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FCD34D' },
+  schemeWarnText: { flex: 1, fontSize: 11.5, lineHeight: 16, fontWeight: '600', color: '#92400E' },
   schemeBarVal: { fontSize: 14, fontWeight: '800', color: '#831843', marginTop: 2 },
   schemeBarSub: { fontSize: 11, fontWeight: '600', color: '#9F7A8C' },
   schemePill: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: '#FDF2F8', alignSelf: 'stretch' },

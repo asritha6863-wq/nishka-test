@@ -1,4 +1,7 @@
 # Test Credentials
+> **pt.486 (10/11/2026):** `python3 -m pytest backend/tests/test_pt486_branch_targets_parser.py` (offline) · `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt486_scheme_overdue_guard.py` (uploads two tiny QA-486 POS reports as the QA admin — rows `QA486-*`, batches `QA-486 *`, and the `as_of 2026-11-09` trend snapshot they create are removed; never upload a real file in preview) · `python3 backend/tests/_pt486_upload_smoke.py` (year-2031 target workbook, removed) · `python3 backend/tests/ui_pt486_smoke.py` (Expo /sales + Performance Review, portal Sales Dashboard; QA admin only). `scripts/pt486_branch_cleanup.py` is one-shot and already applied — do NOT run `--apply` again blindly. Never restore `scheme_trash` rows with reason "wipe" into `scheme_incentives` (stale due dates → false overdue WhatsApps).
+
+
 > **pt.485 (09/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt485_nudge_digest_alerts.py` — safe on the live DB because QA actors (is_test_account) only reach QA accounts (9011 manager / 9012 director at HAMDAN); cleans `duty_roster_nudges`, `duty_roster_digest_log`, `target_change_alerts` by 9001 and QA-TA-* targets. Never run `/duty-roster/digest/run?dry_run=false` without `only_me=true`, and never nudge as a real HR account in preview.
 
 

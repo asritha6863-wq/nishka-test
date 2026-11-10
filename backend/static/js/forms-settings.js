@@ -1306,6 +1306,8 @@ async function upload(type, prefix) {
       if (skipped) msg += ` · ${skipped} sheet(s) skipped`;
       if (errors) msg += ` · ${errors} warning(s)`;
       msg += `. Targets now visible on the Sales Dashboard.`;
+      const warns = data.warnings || [];  // pt.486 — e.g. "AL QUOZ has a yearly total but no monthly block"
+      if (warns.length) { msg += '\n⚠ ' + warns.join('\n⚠ '); result.className = 'result show error'; result.style.whiteSpace = 'pre-line'; }
       result.textContent = msg;
       if (type === 'targets') loadTargetsLastUpload();
     } else {
@@ -1439,8 +1441,9 @@ async function uploadSchemeReport() {
         + (d.joining_from ? ' · joined ' + fmtD(d.joining_from) + ' → ' + fmtD(d.joining_to) : '')
         + ' · overdue now ' + (d.overdue || 0) + (d.overdue_three_months_plus ? ' (' + d.overdue_three_months_plus + ' unpaid 3+ months)' : '');
       if (d.unmatched && d.unmatched.length) txt += ' · ⚠ ' + d.unmatched.length + ' seller name(s) not linked: ' + d.unmatched.slice(0, 5).map(u => u.name).join(', ') + (d.unmatched.length > 5 ? '…' : '') + ' — fix in Salesperson Linking and re-upload';
+      if (d.filtered_export && d.warning) txt = '⚠ ' + d.warning + ' — ' + txt;  // pt.486 — Overdue-only export
       if (d.queued) txt += ' · ⏳ large report: ' + (d.changed + d.added) + ' changed rows are still being written in the background (about ' + (d.eta_seconds || 60) + ' s) — the "Last upload" line below updates when done';
-      result.className = 'result show success'; result.textContent = txt;
+      result.className = 'result show ' + (d.filtered_export ? 'error' : 'success'); result.textContent = txt;
       loadSchemeLastUpload();
     } else {
       result.className = 'result show error'; result.textContent = 'Error: ' + (d.detail || d.message || 'Upload failed');

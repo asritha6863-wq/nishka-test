@@ -298,8 +298,18 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
     today = _today_uae()
     cut_grace, cut_3m = (today - timedelta(days=OVERDUE_GRACE_DAYS)).isoformat(), (today - timedelta(days=60)).isoformat()
     live = [p["next_payment_date"] for p in parsed if p["pos_status"].upper() in ("ACTIVE", "OVERDUE") and p["next_payment_date"]]
+    # pt.486 — an Overdue-only export (every row Status = Overdue) is the POS "overdue list", not the Installment Report:
+    # it carries no new / active schemes, so Scheme target-vs-actual silently reads 0 for everyone who is paying on time.
+    statuses = {p["pos_status"].upper() for p in parsed}
+    filtered_export = statuses == {"OVERDUE"}
+    filtered_warning = None
+    if filtered_export:
+        filtered_warning = (f"This file lists ONLY overdue customers ({len(parsed)} rows, every Status = Overdue). New and active schemes are "
+                            "not in it, so Scheme targets vs actual and 'joined' counts will NOT update. Export the full Installment Report "
+                            "(all statuses) from the POS and upload that.")
     batch = {"batch_id": batch_id, "filename": filename, "uploaded_by": uploaded_by, "uploaded_at": now, "rows": len(parsed), "skipped": skipped, "file_hash": file_hash,
              "added": added, "updated": updated, "changed": changed, "unchanged": len(unchanged), "pending": pending, "withdrawn": withdrawn, "closed": by_status.get("Fund Transfer", 0),
+             "filtered_export": filtered_export, "warning": filtered_warning,
              "paid_progress": paid_progress, "paid_progress_amount": round(paid_progress_amount, 2), "recovered_from_overdue": recovered_from_overdue,
              "not_in_file": await db[COL].count_documents({"source": "pos_report", "invoice_number": {"$nin": [p["invoice_number"] for p in parsed]}}),
              "completed": by_status.get("Completed", 0), "overdue_pos": by_status.get("Overdue", 0), "by_status": by_status, "by_type": by_type,
@@ -415,6 +425,8 @@ async def list_batches(request: Request, employee_id: str = Query(...), limit: i
     for r in rows:
         if isinstance(r.get("uploaded_at"), datetime):
             r["uploaded_at"] = r["uploaded_at"].isoformat()
+        if not r.get("filtered_export") and {str(k).upper() for k in (r.get("by_status") or {}).keys()} == {"OVERDUE"}:
+            r["filtered_export"] = True  # pt.486 — history rows uploaded before the guard existed
     return {"batches": rows}
 
 
@@ -716,9 +728,17 @@ async def build_month(year: int, month: int, caller: Optional[str], with_suggest
             bt = by_type.setdefault(t, {"count": 0, "amount": 0.0})
             bt["count"] += v["count"]
             bt["amount"] = round(bt["amount"] + v["amount"], 2)
-    last = await db[BATCHES].find_one({}, {"_id": 0, "uploaded_at": 1, "report_as_of": 1, "rows": 1, "filename": 1, "uploaded_by": 1}, sort=[("uploaded_at", -1)])
+    last = await db[BATCHES].find_one({}, {"_id": 0, "uploaded_at": 1, "report_as_of": 1, "rows": 1, "filename": 1, "uploaded_by": 1, "filtered_export": 1, "by_status": 1}, sort=[("uploaded_at", -1)])
     if last and isinstance(last.get("uploaded_at"), datetime):
         last["uploaded_at"] = last["uploaded_at"].isoformat()
+    if last:
+        # pt.486 — an upload history whose latest report is the Overdue-only list (or whose rows are all Overdue) cannot
+        # show new / active schemes: flag it so Performance Review and the Scheme pages say why the actuals read 0
+        _bs = {str(k).upper() for k in (last.pop("by_status", None) or {}).keys()}
+        last["filtered_export"] = bool(last.get("filtered_export")) or (_bs == {"OVERDUE"})
+        if last["filtered_export"]:
+            last["warning"] = (f"The last Installment Report ({last.get('filename') or 'POS export'}) contains ONLY overdue customers — new and active "
+                               "schemes are missing, so actuals and 'joined' counts are incomplete. Upload the full Installment Report (all statuses).")
     unlinked = sorted({r["name"] for r in out_rows if r["unlinked"] and (r["count"] or r["pending_count"])})
     return {"year": year, "month": month, "rows": out_rows, "branches": sorted(branches.values(), key=lambda b: -b["actual"]), "totals": tot,
             "by_type": by_type, "last_upload": last, "unlinked_sellers": unlinked, "basis": "Sum of Inst. Amt. of schemes joined in the month (Pending / Fund Withdraw / Fund Transfer not counted — a scheme closed before 3 or 6 months is deducted from the seller's incentive instead)"}

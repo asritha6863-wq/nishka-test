@@ -62,6 +62,16 @@ def _dyn_maps() -> dict:
         return {}
 
 
+def _core_map() -> dict:
+    """pt.486 — the Sales-dashboard hard-coded spellings (e.g. 'SILVER - MUSAFFAH' → 'SILVER-MUSSAFAH') so scoping, the
+    store picker and the invoice aggregations fold the same spellings to the same store."""
+    try:
+        from routes.sales_dashboard.core import BRANCH_CANONICAL_MAP
+        return BRANCH_CANONICAL_MAP
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def normalize_branch(name: Optional[str]) -> str:
     """Fold any branch name variant to its canonical UPPER-CASE form.
 
@@ -72,12 +82,16 @@ def normalize_branch(name: Optional[str]) -> str:
       "Al Barsha"   -> "BARSHA"
       "Al quoz" / "QUOZ" -> "AL QUOZ"  (pt.445 — a store added in Branch Management, with its aliases, wins over the
                                         generic "strip AL" rule, so one new branch is the same branch everywhere)
+      "SILVER - MUSAFFAH" -> "SILVER-MUSSAFAH"  (pt.486 — the JewelStep export spelling folds to the branch master)
     """
     if not name:
         return ""
     full_upper = str(name).strip().upper()
     if full_upper in _BRANCH_ALIAS_MAP:
         return _BRANCH_ALIAS_MAP[full_upper]
+    core = _core_map()
+    if full_upper in core:
+        return core[full_upper]
     dyn = _dyn_maps()
     learned = dyn.get("learned") or {}
     if full_upper in learned:
@@ -99,6 +113,7 @@ def branch_spellings(name: Optional[str]) -> List[str]:
     canon = normalize_branch(name)
     out = {canon}
     out |= {k for k, v in _BRANCH_ALIAS_MAP.items() if v == canon}
+    out |= {k for k, v in _core_map().items() if v == canon}
     out |= {k for k, v in (_dyn_maps().get("learned") or {}).items() if v == canon}
     return sorted(x for x in out if x)
 

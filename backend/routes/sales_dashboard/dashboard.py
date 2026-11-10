@@ -292,12 +292,35 @@ async def get_performance_dashboard(
         bs["total_gross_wt"] = round(bs["total_gross_wt"], 3)
         bs["total_incentive"] = round(bs["total_incentive"], 2)
         bs["gp_target_amount"] = round(bs["gp_target_amount"], 2)
+        bs["gp_target_source"] = "staff"
         # Sales-based achievement (kept for reference/back-compat)
         bs["achievement_pct"] = round((bs["total_sales"] / bs["target_amount"] * 100) if bs["target_amount"] > 0 else 0, 1)
         # GP-based achievement = branch GP ÷ sum of the branch's salespeople GP-targets.
         # This is what the dashboard now headlines so branch cards match the
         # (GP-based) salesperson rows beneath them.
         bs["gp_achievement_pct"] = round((bs["total_profit"] / bs["gp_target_amount"] * 100) if bs["gp_target_amount"] > 0 else 0, 1)
+
+    # pt.486 — a store whose staff GP targets are not entered yet (BARSHA Nov-2026: only scheme targets were saved;
+    # AL QUOZ: none) used to read "GP Target: AED 0.00 · 0 %". Fall back to the store's own monthly GP target from the
+    # Target sheet and SAY so, so the card is honest and the director knows the staff targets are still missing.
+    _no_staff_gp = [br for br, bs in branch_summary.items() if bs["gp_target_amount"] <= 0]
+    if _no_staff_gp:
+        _store_gp: Dict[str, float] = {}
+        async for t in db["branch_monthly_targets"].find({"year": year, "month": month, "metric": "gp", "category": {"$ne": "__rollup__"}}, {"_id": 0, "branch": 1, "amount": 1}):
+            k = normalize_branch(t.get("branch") or "")
+            _store_gp[k] = _store_gp.get(k, 0.0) + float(t.get("amount") or 0)
+        for br in _no_staff_gp:
+            bs = branch_summary[br]
+            sheet_gp = round(_store_gp.get(normalize_branch(br), 0.0), 2)
+            bs["staff_gp_target_amount"] = 0.0
+            if sheet_gp > 0:
+                bs["gp_target_amount"] = sheet_gp
+                bs["gp_target_source"] = "store_sheet"
+                bs["gp_target_note"] = f"Store target from the Target sheet — staff GP targets for {calendar.month_abbr[month]} {year} are not entered yet"
+                bs["gp_achievement_pct"] = round(bs["total_profit"] / sheet_gp * 100, 1)
+            else:
+                bs["gp_target_source"] = "none"
+                bs["gp_target_note"] = f"No GP target for {calendar.month_abbr[month]} {year} — neither staff targets nor a Target-sheet upload"
 
     return {
         "month": month,

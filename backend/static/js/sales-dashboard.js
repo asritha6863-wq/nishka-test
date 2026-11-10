@@ -448,13 +448,20 @@ async function _nishkaUploadSubmit() {
     if (skipped.length) {
       html += `<div data-testid="nishka-upload-skipped" style="margin-top:8px;padding:8px 10px;background:#FEF3C7;border:1px solid #F59E0B;border-radius:6px;color:#92400E;font-size:12px"><i class="fa fa-exclamation-triangle" style="margin-right:6px"></i><b>${skipped.length} sheet(s) not imported</b> (not recognised as target sheets): ${skipped.join(', ')}.<br/>If any of these were meant to be Sales/GP targets, rename the tab to include the product + "Target" (e.g. "Gold Sales Target").</div>`;
     }
+    // pt.486 — per-sheet store coverage + plain warnings (e.g. "AL QUOZ has a yearly total but no monthly block")
+    const warnings = d.warnings || [];
+    const covered = processed.filter(s => (s.monthly_branches || []).length).map(s => `<b>${s.sheet}</b>: ${(s.monthly_branches || []).join(', ')}`).join('<br/>');
+    if (covered) html += `<div data-testid="nishka-upload-coverage" style="margin-top:8px;font-size:11px;color:#334155;line-height:1.6">Monthly targets loaded for —<br/>${covered}</div>`;
+    if (warnings.length) {
+      html += `<div data-testid="nishka-upload-warnings" style="margin-top:8px;padding:8px 10px;background:#FEE2E2;border:1px solid #FCA5A5;border-radius:6px;color:#991B1B;font-size:12px;line-height:1.6"><i class="fa fa-exclamation-triangle" style="margin-right:6px"></i><b>${warnings.length} thing(s) to check</b><br/>${warnings.map(w => '• ' + w).join('<br/>')}</div>`;
+    }
     status.innerHTML = html;
     // Refresh heatmap
     const month = parseInt(document.getElementById('dash-month').value);
     const year = parseInt(document.getElementById('dash-year').value);
     renderNishkaHeatmap(month, year);
-    // Auto-close only when nothing was skipped — otherwise keep the warning on screen.
-    if (!skipped.length) {
+    // Auto-close only when nothing was skipped / flagged — otherwise keep the warning on screen.
+    if (!skipped.length && !warnings.length) {
       setTimeout(() => { const m = document.getElementById('nishka-upload-modal'); if (m) m.remove(); }, 1500);
     } else {
       btn.disabled = false;
@@ -955,6 +962,10 @@ function renderDashboardContent(data, month, year) {
       html += `<div style="font-size:12px;color:#555;line-height:1.8">`;
       html += `Sales: <strong>AED ${bs.total_sales.toLocaleString(undefined,{minimumFractionDigits:2})}</strong> &bull; Bills: <strong>${bs.total_bills}</strong> &bull; Team: <strong>${bs.salespeople_count}</strong><br>`;
       html += `Gross Profit: <strong style="color:${bs.total_profit>=0?'#2d6a4f':'#e76f51'}">AED ${bs.total_profit.toLocaleString(undefined,{minimumFractionDigits:2})}</strong> / GP Target: <strong>AED ${(bs.gp_target_amount||0).toLocaleString(undefined,{minimumFractionDigits:2})}</strong><br>`;
+      // pt.486 — staff GP targets not entered: the card shows the store's Target-sheet GP (or says there is none) and tells the director
+      if (bs.gp_target_source && bs.gp_target_source !== 'staff' && bs.gp_target_note) {
+        html += `<span data-testid="dash-branch-gp-note-${bs.branch}" style="display:inline-block;margin:2px 0 4px;padding:2px 8px;border-radius:999px;background:${bs.gp_target_source==='store_sheet'?'#FEF3C7':'#FEE2E2'};color:${bs.gp_target_source==='store_sheet'?'#92400E':'#B42318'};font-size:10.5px;font-weight:700;line-height:1.5"><i class="fa fa-exclamation-triangle" style="margin-right:4px"></i>${bs.gp_target_note}</span><br>`;
+      }
       html += `Incentive: <strong style="color:#4361ee">AED ${bs.total_incentive.toLocaleString(undefined,{minimumFractionDigits:2})}</strong>`;
       html += `</div></div>`;
       // Drill-down: salespeople list (hidden by default)

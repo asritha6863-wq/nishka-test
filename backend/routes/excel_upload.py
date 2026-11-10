@@ -2807,8 +2807,10 @@ async def get_date_range():
 @router.get("/branches")
 async def get_branches():
     """Get all unique branches in the sales data (+ every ACTIVE store from Branch Management — pt.446, so a new store is
-    pickable in the Sales Dashboard / targets before its first sales file)."""
-    branches = {str(b).upper() for b in await db[SALES_COLLECTION].distinct("branch") if b}
+    pickable in the Sales Dashboard / targets before its first sales file). pt.486 — every spelling is folded to its
+    canonical store name, so 'SILVER - MUSAFFAH' / 'SILVER-MUSAFFAH' / 'SILVER-MUSSAFAH' list once."""
+    from routes.sales_dashboard.core import normalize_branch as _canon
+    branches = {_canon(str(b)) for b in await db[SALES_COLLECTION].distinct("branch") if b}
     async for m in db.masters.find({"master_type": "branch", "metadata.is_active": {"$ne": False}}, {"_id": 0, "value": 1}):
         v = (m.get("value") or "").strip().upper()
         if v:
