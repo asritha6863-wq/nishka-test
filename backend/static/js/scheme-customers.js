@@ -75,6 +75,13 @@ async function renderSchemeCustomers(c) {
   _scu.offset = 0; _scu.rows = [];
   var d = await _scuFetch();
   if (!d) return;
+  if (d.upload_only) {  // pt.489 — Accounts uploaders: the upload box + history only, no customer data
+    c.innerHTML = '<div data-testid="scu-upload-only-banner" style="display:flex;align-items:center;gap:8px;background:#0F172A;color:#fff;border-radius:10px;padding:9px 14px;margin-bottom:12px;font-size:12.5px"><i class="fas fa-file-arrow-up" style="color:#F59E0B"></i><b>Upload access</b><span style="opacity:.85">You upload the weekly POS Installment Report here. Customer details stay with the stores and head office.</span></div>' +
+      '<div id="scu-fresh" data-testid="scu-fresh"></div><div id="scu-upload-wrap"></div>';
+    _scuRenderFresh(d.upload, true);
+    _scuRenderUpload(d.upload, true);
+    return;
+  }
   c.innerHTML =
     (d.store_head ? '<div data-testid="scu-store-head-banner" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;background:#1A1A2E;color:#fff;border-radius:10px;padding:9px 14px;margin-bottom:12px;font-size:12.5px"><i class="fas fa-store" style="color:#F59E0B"></i><b>Store head view — ' + _scuEsc((d.store_branches || []).join(', ') || 'your store') + '</b><span style="opacity:.85">View-only: pick a filter below (Overdue · Due today · Due in 7 days · Paid since last report · Promise missed …) or search to list your customers. Export downloads only the filtered rows. Report uploads are done by head office.</span></div>' : '') +
     '<div id="scu-fresh" data-testid="scu-fresh"></div>' +
@@ -99,6 +106,7 @@ async function renderSchemeCustomers(c) {
         '<label style="font-size:12px;color:#475569">Sort <select id="scu-sort" data-testid="scu-sort" onchange="_scuSet(\'sort\', this.value)" style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px">' +
           _SCU_SORTS.map(function (s) { return '<option value="' + s[0] + '"' + (s[0] === _scu.sort ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select></label>' +
         '<button onclick="_scuExport()" data-testid="scu-export" title="Exports every customer matching the current filters" style="background:#fff;color:#1A1A2E;border:1.5px solid #e2e8f0;padding:7px 14px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700">Export CSV</button>' +
+        (d.can_log_followup ? '<button onclick="_scuRemindAll()" data-testid="scu-remind-all" title="Sends the WhatsApp payment reminder from Nishka\'s number to every overdue customer in this list (customers reminded in the last 7 days are skipped)" style="background:#25D366;color:#fff;border:0;padding:7px 14px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700"><i class="fab fa-whatsapp"></i> Remind all overdue</button>' : '') +
       '</div>' +
       '<div id="scu-table" style="margin-top:12px"></div>' +
     '</div>';
@@ -249,6 +257,63 @@ function _scuCancelOutcome(inv) {
   if (cell && r) cell.innerHTML = _scuFuText(r);
 }
 
+// pt.489 — one-click WhatsApp payment reminder from Nishka's number (e& Nexus template) + "Remind all overdue"
+function _scuRecent(iso) { return !!iso && (Date.now() - new Date(iso).getTime()) < 7 * 86400000; }
+async function _scuWaSend(inv, force) {
+  var r = _scu.rows.find(function (x) { return x.invoice_number === inv; });
+  var btn = document.querySelector('[data-testid="scu-wa-' + inv + '"]');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Sending'; }
+  var reset = function () { if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fab fa-whatsapp"></i> ' + (r && _scuRecent(r.wa_reminder_at) ? 'Sent ✓' : 'WhatsApp'); } };
+  try {
+    var res = await fetch(API + '/scheme-reminders/' + encodeURIComponent(inv) + '/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force: !!force }) });
+    var d = await res.json().catch(function () { return {}; });
+    if (res.ok) {
+      if (r) {
+        r.wa_reminder_at = d.sent_at; r.followup = r.followup || {};
+        r.followup.count = (r.followup.count || 0) + 1; r.followup.last_at = d.sent_at; r.followup.channel = 'whatsapp'; r.followup.outcome = 'reminder_sent';
+        r.followup.by_name = (typeof currentUser !== 'undefined' && currentUser && currentUser.name) || 'you';
+        var cell = document.getElementById('scu-fu-' + inv); if (cell) cell.innerHTML = _scuFuText(r);
+      }
+      reset(); return;
+    }
+    reset();
+    var det = d.detail || {};
+    if (res.status === 409 && det.code === 'recent') { if (confirm(det.message + '\n\nSend it again now?')) _scuWaSend(inv, true); return; }
+    if (res.status === 409 && det.code === 'template') { if (confirm(det.message + '\n\nOpen your own WhatsApp with the reminder instead?') && r && r.wa_link) _scuContact(inv, 'whatsapp', r.wa_link); return; }
+    alert(typeof det === 'string' ? det : (det.message || 'The reminder was not sent'));
+  } catch (e) { reset(); alert('Could not reach the server — try again.'); }
+}
+async function _scuRemindAll() {
+  var btn = document.querySelector('[data-testid="scu-remind-all"]');
+  var body = { branch: _scu.branch || '', seller: _scu.seller || '', q: _scu.q || '', dry_run: true };
+  var post = function (b) { return fetch(API + '/scheme-reminders/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); };
+  try {
+    var res = await post(body); var d = await res.json().catch(function () { return {}; });
+    if (!res.ok) { alert((d.detail && (d.detail.message || d.detail)) || 'Could not check the list'); return; }
+    if (d.template_status !== 'approved') { alert('The WhatsApp reminder template is ' + String(d.template_status || 'pending').replace('_', ' ') + ' (Meta review usually takes minutes to a day). One-click sending starts as soon as it is approved.'); return; }
+    if (!d.eligible) { alert('Nobody to remind — ' + (d.recent_skipped ? d.recent_skipped + ' overdue customer(s) here were already reminded in the last 7 days.' : 'no overdue customer with a mobile number in this list.')); return; }
+    var n = Math.min(d.eligible, d.max_per_click);
+    if (!confirm('Send the WhatsApp payment reminder to ' + n + ' overdue customer' + (n === 1 ? '' : 's') + (_scu.branch ? ' at ' + _scu.branch : '') + ' from Nishka\'s number?' +
+      (d.recent_skipped ? '\n' + d.recent_skipped + ' reminded in the last 7 days are skipped.' : '') + (d.eligible > n ? '\nMax ' + n + ' per click — click again for the rest.' : ''))) return;
+    body.dry_run = false;
+    res = await post(body); d = await res.json().catch(function () { return {}; });
+    if (!res.ok) { alert((d.detail && (d.detail.message || d.detail)) || 'Reminders were not sent'); return; }
+    if (btn) btn.disabled = true;
+    var poll = async function () {
+      var j = await (await fetch(API + '/scheme-reminders/jobs/' + d.job_id)).json().catch(function () { return {}; });
+      if (btn) btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> ' + ((j.sent || 0) + (j.failed || 0)) + ' / ' + (j.total || d.queued);
+      if (j.status === 'done') {
+        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fab fa-whatsapp"></i> Remind all overdue'; }
+        var errs = Object.keys(j.errors || {}).map(function (k) { return '· ' + k + ' (' + j.errors[k] + ')'; }).join('\n');
+        alert('WhatsApp reminders: ' + j.sent + ' sent' + (j.failed ? ', ' + j.failed + ' not sent\n' + errs : '') + '.');
+        _scuReload(); return;
+      }
+      setTimeout(poll, 3000);
+    };
+    poll();
+  } catch (e) { if (btn) btn.disabled = false; alert('Could not reach the server — try again.'); }
+}
+
 async function _scuLogOutcome(inv, channel, outcome, promised) {
   if (outcome === 'promised' && !promised) return;
   var cell = document.getElementById('scu-fu-' + inv);
@@ -276,7 +341,7 @@ function _scuFuText(r) {
   var fu = r.followup || {};
   if (!fu.count) return '<span style="color:#94A3B8">not contacted</span>';
   var days = fu.last_at ? Math.floor((Date.now() - new Date(fu.last_at).getTime()) / 86400000) : null;
-  var oc = { reached: 'reached', no_answer: 'no answer', promised: 'promised', will_close: 'will close', paid: 'paid', wrong_number: 'wrong number' }[fu.outcome] || '';
+  var oc = { reached: 'reached', no_answer: 'no answer', promised: 'promised', will_close: 'will close', paid: 'paid', wrong_number: 'wrong number', reminder_sent: 'reminder sent' }[fu.outcome] || '';
   var ocCol = fu.outcome === 'no_answer' ? '#6B7280' : fu.outcome === 'will_close' ? '#7F1D1D' : fu.outcome === 'paid' ? '#0369A1' : '#166534';
   var line = '<span style="color:' + (days != null && days < 7 ? '#166534' : '#475569') + '">' + (fu.channel === 'whatsapp' ? 'WhatsApp' : fu.channel === 'visit' ? 'Visit' : 'Call') + ' ' + (days == null ? '' : days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' d ago') + (fu.by_name ? ' · ' + _scuEsc(fu.by_name) : '') + ' · ' + fu.count + '×</span>' +
     (oc && fu.outcome !== 'promised' ? ' <span style="color:' + ocCol + ';font-weight:700">· ' + oc + '</span>' : '');
@@ -635,7 +700,8 @@ function _scuRenderTable(d) {
       '<td style="padding:7px 8px;white-space:nowrap">' + (r.tel || r.wa_link
         ? '<div style="display:flex;gap:4px">' +
           (r.tel ? '<button onclick="_scuContact(\'' + _scuEsc(r.invoice_number) + '\',\'call\',\'' + _scuEsc(r.tel) + '\')" data-testid="scu-call-' + _scuEsc(r.invoice_number) + '" title="Call ' + _scuEsc(r.mobile || '') + '" style="background:#1A1A2E;color:#fff;border:0;padding:4px 10px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700"><i class="fas fa-phone"></i> Call</button>' : '') +
-          (r.wa_link ? '<button onclick="_scuContact(\'' + _scuEsc(r.invoice_number) + '\',\'whatsapp\',\'' + _scuEsc(r.wa_link) + '\')" data-testid="scu-wa-' + _scuEsc(r.invoice_number) + '" title="WhatsApp the instalment reminder" style="background:#25D366;color:#fff;border:0;padding:4px 10px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700"><i class="fab fa-whatsapp"></i> WhatsApp</button>' : '') + '</div>'
+          (r.can_remind ? '<button onclick="_scuWaSend(\'' + _scuEsc(r.invoice_number) + '\', false)" data-testid="scu-wa-' + _scuEsc(r.invoice_number) + '" title="Send the payment reminder from Nishka\'s WhatsApp number in one click" style="background:#25D366;color:#fff;border:0;padding:4px 10px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700"><i class="fab fa-whatsapp"></i> ' + (_scuRecent(r.wa_reminder_at) ? 'Sent ✓' : 'WhatsApp') + '</button>'
+            : r.wa_link ? '<button onclick="_scuContact(\'' + _scuEsc(r.invoice_number) + '\',\'whatsapp\',\'' + _scuEsc(r.wa_link) + '\')" data-testid="scu-wa-' + _scuEsc(r.invoice_number) + '" title="WhatsApp the instalment reminder" style="background:#25D366;color:#fff;border:0;padding:4px 10px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700"><i class="fab fa-whatsapp"></i> WhatsApp</button>' : '') + '</div>'
         : '<span style="color:#94A3B8;font-size:11px">no mobile</span>') +
         '<div id="scu-fu-' + _scuEsc(r.invoice_number) + '" data-testid="scu-fu-' + _scuEsc(r.invoice_number) + '" style="font-size:10.5px;margin-top:3px">' + _scuFuText(r) + '</div></td></tr>';
   });

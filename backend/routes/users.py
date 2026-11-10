@@ -642,6 +642,29 @@ async def create_user(user_data: UserCreate, request: Request, requested_by: Opt
 _NON_INHERIT_DIRECTOR_ROLES = SENIOR_ROLES
 
 
+async def drop_unticked_director_heads(employee_id: str, before: list, after: list, heads_in_form: bool = False) -> list:
+    """pt.489 — unticking a store in Assigned Branches also removes the person as that store's Branch-Management
+    director. `heads_in_form` = the form showed head stores ticked, so a head store missing from `after` was unticked."""
+    def _n(b):
+        return normalize_branch(b) if b else None
+    after_set = {x for x in (_n(b) for b in (after or [])) if x}
+    removed = {x for x in (_n(b) for b in (before or [])) if x} - after_set
+    cleared = []
+    async for m in db.masters.find({"master_type": "branch", "metadata.director_id": employee_id}, {"_id": 0, "item_id": 1, "value": 1, "metadata.branch_id": 1}):
+        names = {x for x in (_n(m.get("value")), _n((m.get("metadata") or {}).get("branch_id"))) if x}
+        if (names & removed) or (heads_in_form and not (names & after_set)):
+            await db.masters.update_one({"item_id": m["item_id"]}, {"$set": {"metadata.director_id": ""}})
+            cleared.append(str(m.get("value") or ""))
+    if cleared:
+        from helpers.branch_sync import sync_branches_from_masters
+        await sync_branches_from_masters()
+        from routes.branches import _bump_branches_cache
+        _bump_branches_cache()
+        await log_audit(employee_id=employee_id, action="store_director_removed",
+                        details=f"{employee_id} unticked {', '.join(cleared)} in Assigned Branches → no longer Branch-Management director there")
+    return cleared
+
+
 async def resolve_branch_director(branch_id: str) -> Optional[str]:
     """employee_id of the director configured on this branch's master
     (metadata.director_id), or None. Matches any branch spelling variant."""
@@ -2940,6 +2963,9 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
                 _seen.add(n)
                 _normed.append(n)
         update_data["assigned_branches"] = _normed
+    _heads_shown = bool(update_data.pop("assigned_branches_heads_shown", False))
+    if isinstance(update_data.get("assigned_branches"), list):
+        await drop_unticked_director_heads(employee_id, existing.get("assigned_branches") or [], update_data["assigned_branches"], _heads_shown)
     
     # pt.104 — a branch change re-inherits that branch's configured director
     # (unless the caller explicitly set director_id in this same update).
@@ -3530,6 +3556,8 @@ async def update_user(employee_id: str, update_data: UserUpdate, request: Reques
     existing = await db.users.find_one({"employee_id": employee_id})
     if not existing:
         raise HTTPException(status_code=404, detail="User not found")
+    if isinstance(update_dict.get("assigned_branches"), list):  # pt.489 — unticked store → no longer its director
+        await drop_unticked_director_heads(employee_id, existing.get("assigned_branches") or [], update_dict["assigned_branches"])
 
     # Protect official name: always compute from name parts, never allow direct override
     if "name" in update_dict:

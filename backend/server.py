@@ -246,6 +246,8 @@ app.include_router(scheme_payouts.router)
 app.include_router(scheme_payouts.cron_router)
 from routes import scheme_crm  # noqa: E402  — pt.385 materialised CRM states · follow-up desk · overdue nudges · store trend
 app.include_router(scheme_crm.router)
+from routes import scheme_reminders  # noqa: E402  — pt.489 one-click WhatsApp payment reminders (Nexus template)
+app.include_router(scheme_reminders.router)
 from routes import customer_access  # noqa: E402  — pt.395 store-head view-only customer access · customer-data uploaders
 app.include_router(customer_access.router)
 app.include_router(customer_access.cron_router)

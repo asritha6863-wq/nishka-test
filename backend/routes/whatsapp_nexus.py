@@ -388,6 +388,11 @@ REQUIRED_TEMPLATES: List[Dict[str, Any]] = [
      "purpose": "Daily walk-in report for one store (store manager / director)",
      "components": [{"type": "BODY", "text": "🔔 Nishka One\n\n*Daily Walk-In Report*\n\n*TODAY ({{1}})*\n{{2}}: {{3}}\n\n*Walk-In & Bill Report*\n*YESTERDAY ({{4}})*\n{{5}}: {{6}}\n\n" + _FOOT,
                      "example": {"body_text": [["15/06/2026", "KARAMA", "194 walk-ins (down vs 356 yesterday)", "14/06/2026", "KARAMA", "356 walk-ins - 221 bills - 62% conv"]]}}]},
+    {"name": "nishka_scheme_due_reminder", "category": "UTILITY", "config_key": None,  # pt.489 — one-click customer payment reminder
+     "purpose": "Scheme customer instalment reminder (Scheme Customers → WhatsApp / Remind all overdue)",
+     "components": [{"type": "BODY", "text": "Dear {{1}},\n\nYour {{2}} instalment of AED {{3}} was due on {{4}}. Please pay at Nishka {{5}} at your earliest convenience.\n\n"
+                                             "If you have already paid, please ignore this message.\n\nThank you for saving with Nishka Jewellery.",
+                     "example": {"body_text": [["Sumesh", "Golden Future", "1,000", "01/10/2026", "Karama"]]}}]},
 ]
 NEXUS_ALIASES: Dict[str, str] = {}
 _WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen"]

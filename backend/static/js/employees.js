@@ -1579,6 +1579,8 @@ async function editEmployee(eid) {
   // form above). HO/Head Office is excluded — directors are never assigned
   // to head office.
   const assignedBranches = (u.assigned_branches || []).map(b => b.toUpperCase());
+  // pt.489 — a store where this person is the Branch-Management director shows ticked; unticking it removes them as director
+  (window._portalBranches || []).forEach(b => { const n = (b.name || b.branch_id || '').toUpperCase(); if (n && String(b.director_id || '') === String(eid) && !assignedBranches.includes(n)) assignedBranches.push(n); });
   const allBranches = (window._portalBranches || [])
     .map(b => (b.name || b.branch_id || '').toUpperCase())
     .filter(b => b && b !== 'HO' && b !== 'HEAD OFFICE');
@@ -1702,7 +1704,7 @@ async function submitEditEmployee(eid) {
   const assignedBranches = [];
   assignedBranchCbs.forEach(cb => { if(cb.checked) assignedBranches.push(cb.value); });
   body.assigned_branches = assignedBranches;
-  // v213.148 — "Always include in targets" override checkbox
+  body.assigned_branches_heads_shown = assignedBranchCbs.length > 0;  // pt.489 — head stores were shown ticked in this form
   const _aiEl = document.getElementById('edit-always_include_in_targets');
   if(_aiEl) body.always_include_in_targets = !!_aiEl.checked;
   const _exEl = document.getElementById('edit-exclude_from_targets');   // pt.302

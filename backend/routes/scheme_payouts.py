@@ -676,6 +676,10 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     from helpers.customer_access import can_upload_customer_data, store_head_branches
     sh = await store_head_branches(my_id)
     store_head = sh is not None
+    if not store_head and not _is_management(me) and await can_upload_customer_data(me):
+        from routes.scheme_crm import followup_scope as _fs0
+        if not (await _fs0(me)).get("ok"):  # pt.489 — Accounts uploaders (Akhil / Bimal): upload box + history only, no customer data
+            return {"upload_only": True, "can_upload": True, "rows": [], "total": 0, "upload": (await scheme_upload_recency(5)) if with_upload else None}
     if store_head:
         allowed = sh
         query["store_branch"] = {"$in": sorted(allowed)}
@@ -685,6 +689,7 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
         allowed = await _allowed_for(me)
         if allowed is not None:
             query["store_branch"] = {"$in": sorted(allowed)}
+    scope_q = dict(query)  # pt.489 — the store picker always lists every store in scope, whichever one is selected
     if branch:
         b = normalize_branch(branch)
         if allowed is not None and b not in allowed:
@@ -785,13 +790,15 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
                     paid_recent = {"from": lastp.get("from"), "to": lastp.get("to"), "amount": round(float(lastp.get("amount_to") or 0) - float(lastp.get("amount_from") or 0), 2) if lastp.get("amount_to") is not None else None,
                                    "report_as_of": lastp.get("report_as_of"), "was_overdue": bool(lastp.get("was_overdue"))}
         rows.append({"paid_recent": paid_recent, "tel": f"tel:{mobile_intl}" if mobile_intl else None, "wa_link": f"https://wa.me/{mobile_intl.lstrip('+')}?text={_q(wa_text)}" if (mobile_intl and wa_text) else None,
+                     "can_remind": bool(mobile_intl and s in ("overdue", "lapsed") and float(crm.get("amount_due") or 0) > 0),  # pt.489 — one-click template reminder
+                     "wa_reminder_at": (lambda v: (v if v.tzinfo else v.replace(tzinfo=timezone.utc)).isoformat() if isinstance(v, datetime) else v)(fup.get("wa_reminder_at")),
                      "followup": {"count": int(fup.get("count") or 0), "last_at": fu_last, "channel": fup.get("channel"), "outcome": fup.get("outcome"), "by_name": fup.get("by_name"), "promised_date": promised,
                                   "promise_missed": bool(promised and promised < t_iso and s in ("overdue", "lapsed", "due_soon")), "note": fup.get("note")},
                      "invoice_number": d["invoice_number"], "customer": d.get("customer_name"), "mobile": mobile_intl or d.get("mobile"), "scheme_type": d.get("scheme_type"), "redemption_on": d.get("redemption_on"),
                      "inst_amount": float(d.get("first_installment_amount") or 0), "paid_n": int(d.get("installments_paid") or 0), "total_n": d.get("installments_total"),
                      "paid_amount": float(d.get("paid_amount") or 0), "balance": float(d.get("balance_amount") or 0), "joined": d.get("invoice_date"), "maturity": d.get("maturity_date"),
                      "next_payment_date": d.get("next_payment_date"), "last_payment_date": d.get("last_installment_date"), "status": d.get("pos_status"), "state": s,
-                     "days_overdue": ev["days_overdue"], "months_missed": (ev["days_overdue"] // 30 + 1) if ev["days_overdue"] else 0, "amount_due": round(float(crm.get("amount_due") or 0), 2), "branch": d.get("store_branch"),
+                     "days_overdue": ev["days_overdue"], "months_missed": int(crm.get("months_missed") or 0) if ev["days_overdue"] else 0, "amount_due": round(float(crm.get("amount_due") or 0), 2), "branch": d.get("store_branch"),
                      "seller": d.get("employee_name") or DIRECT_LABEL, "seller_id": d.get("employee_id"), "direct": not d.get("employee_id") and not d.get("employee_name"),
                      "seller_assigned": bool(d.get("seller_assigned")), "streak": int(crm.get("streak") or 0),
                      "incentive": {"amount": paid["amount"] or ev["amount"], "paid": paid["paid"], "externally": bool(paid["inc"].get("paid_externally")), "clawback_pct": paid["clawback_pct"],
@@ -800,7 +807,13 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     if last and isinstance(last.get("uploaded_at"), datetime):
         last["uploaded_at"] = last["uploaded_at"].isoformat()
     sellers = sorted({(s["_id"]["id"], s["_id"]["name"] or "") async for s in db[COL].aggregate([{"$match": {**query, "employee_id": {"$nin": [None, ""]}}}, {"$group": {"_id": {"id": "$employee_id", "name": "$employee_name"}}}])}, key=lambda x: x[1])
-    branches = sorted(b or "—" for b in await db[COL].distinct("store_branch", query))
+    branch_set = {normalize_branch(b) or "—" for b in await db[COL].distinct("store_branch", scope_q)}
+    if store_head or _is_management(me):  # pt.489 — a new store (Al Quoz) is listed before its first scheme customer
+        async for m in db.masters.find({"master_type": "branch", "metadata.is_active": {"$ne": False}}, {"_id": 0, "value": 1}):
+            b = normalize_branch(str(m.get("value") or ""))
+            if b and b not in ("HO", "HEAD OFFICE") and (allowed is None or b in allowed):
+                branch_set.add(b)
+    branches = sorted(branch_set)
     scope = "store_head" if store_head else ("mine" if not _is_management(me) else ("branches" if allowed else "all"))
     if (store_head or scope == "branches") and not filter_required and offset == 0:  # pt.396 — audit trail for store-level viewers
         from helpers.customer_access import log_customer_access

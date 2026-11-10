@@ -101,6 +101,15 @@ def _installments(v) -> tuple:
         return 0, None
 
 
+def paid_count(paid_amount, inst_amount, total_n, pos_n: int) -> int:
+    """pt.489 — the POS 'No. of Installment' counts instalments that have come DUE; paid = paid amount ÷ instalment."""
+    inst = float(inst_amount or 0)
+    if inst <= 0:
+        return pos_n
+    n = int(float(paid_amount or 0) / inst + 1e-6)
+    return min(n, int(total_n)) if total_n else n
+
+
 def _legacy_status(pos: str) -> str:
     p = (pos or "").strip().upper()
     if p in ("", "ACTIVE", "RUNNING", "LIVE", "OVERDUE"):
@@ -187,7 +196,8 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
         if not inv or not str(rec.get("customer_name") or "").strip():
             skipped += 1
             continue
-        paid_n, total_n = _installments(rec.get("installments"))
+        due_n, total_n = _installments(rec.get("installments"))
+        paid_n = paid_count(_num(rec.get("paid_amount")), _num(rec.get("inst_amount")), total_n, due_n)
         pos_status = str(rec.get("pos_status") or "Active").strip()
         parsed.append({
             "invoice_number": inv,
@@ -210,6 +220,7 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
             "against_invoice_no": str(rec.get("against_invoice_no") or "").strip() or None,
             "account_no": str(rec.get("account_no") or "").strip() or None,
             "installments_paid": paid_n,
+            "installments_due": due_n,
             "installments_total": total_n,
             "days_since_joining": int(_num(rec.get("days"))),
             "extra_bonus": _num(rec.get("extra_bonus")) or None,

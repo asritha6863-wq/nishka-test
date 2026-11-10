@@ -79,7 +79,13 @@ function blSelect(key) {
   const lat = s.pin ? s.pin.latitude : 25.2048, lng = s.pin ? s.pin.longitude : 55.2708, r = s.pin ? (s.pin.radius_meters || 50) : 50;
   if (!_blMap) {
     _blMap = L.map('bl-map').setView([lat, lng], s.pin ? 17 : 10);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(_blMap);
+    // pt.489 — English map: Esri street map (bilingual, English first) + satellite with English place labels (OSM tiles were Arabic-only in the UAE)
+    const esri = (svc) => `https://server.arcgisonline.com/ArcGIS/rest/services/${svc}/MapServer/tile/{z}/{y}/{x}`;
+    const street = L.tileLayer(esri('World_Street_Map'), { maxZoom: 19, attribution: 'Tiles © Esri' });
+    const sat = L.layerGroup([L.tileLayer(esri('World_Imagery'), { maxZoom: 19, attribution: 'Imagery © Esri' }),
+      L.tileLayer(esri('Reference/World_Boundaries_and_Places'), { maxZoom: 19 })]);
+    street.addTo(_blMap);
+    L.control.layers({ 'Street map': street, 'Satellite': sat }, null, { position: 'topright', collapsed: false }).addTo(_blMap);
     _blMarker = L.marker([lat, lng], { draggable: true }).addTo(_blMap);
     _blCircle = L.circle([lat, lng], { radius: r, color: '#2563EB', fillOpacity: 0.12 }).addTo(_blMap);
     _blMarker.on('drag', () => { const p = _blMarker.getLatLng(); _blCircle.setLatLng(p); _blSetInputs(p.lat, p.lng); });
@@ -101,12 +107,25 @@ function blMoveTo(lat, lng, zoom) { _blMarker.setLatLng([lat, lng]); _blCircle.s
 async function blSearch() {
   const q = document.getElementById('bl-search').value.trim(); if (!q) return;
   const box = document.getElementById('bl-results'); box.textContent = 'Searching…';
+  // pt.489 — Photon tolerates spelling mistakes ("MUSSFAH" → Musaffah) and answers in English; Nominatim is the fallback
+  let rows = [];
   try {
-    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=ae&q=${encodeURIComponent(q)}`, { headers: { 'Accept': 'application/json' } });
-    const rows = await r.json();
-    if (!rows.length) { box.textContent = 'Nothing found — try the mall name or the area.'; return; }
-    box.innerHTML = rows.map((x, i) => `<a href="#" data-testid="bl-result-${i}" onclick="blMoveTo(${x.lat},${x.lon},17);return false" style="display:block;padding:4px 0;color:#1d4ed8">${x.display_name}</a>`).join('');
-  } catch (e) { box.textContent = 'Search unavailable right now — drag the pin instead.'; }
+    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lang=en&limit=8&bbox=51.6,22.6,56.4,26.1`);
+    const d = await r.json();
+    rows = (d.features || []).filter(f => (f.properties || {}).countrycode === 'AE').map(f => {
+      const p = f.properties || {};
+      const where = [p.street, p.district || p.locality, p.city, p.state].filter((v, i, a) => v && v !== p.name && a.indexOf(v) === i).join(', ');
+      return { lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], label: (p.name || p.street || q) + (where ? ' — ' + where : '') };
+    }).filter((x, i, a) => a.findIndex(y => y.label === x.label) === i);
+  } catch (e) { rows = []; }
+  if (!rows.length) {
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=ae&accept-language=en&q=${encodeURIComponent(q)}`, { headers: { 'Accept': 'application/json' } });
+      rows = (await r.json()).map(x => ({ lat: x.lat, lon: x.lon, label: x.display_name }));
+    } catch (e) { box.textContent = 'Search unavailable right now — drag the pin instead.'; return; }
+  }
+  if (!rows.length) { box.textContent = 'Nothing found — try the mall name or the area.'; return; }
+  box.innerHTML = rows.map((x, i) => `<a href="#" data-testid="bl-result-${i}" onclick="blMoveTo(${x.lat},${x.lon},17);return false" style="display:block;padding:4px 0;color:#1d4ed8">${String(x.label).replace(/</g, '&lt;')}</a>`).join('');
 }
 
 function blUseMyLocation() {

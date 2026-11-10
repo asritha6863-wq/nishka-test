@@ -46,7 +46,7 @@ def _aware(dt):
 
 
 def _sig(pol: dict) -> str:
-    return f"{pol['lapse_months']}|{pol['full_clawback_below_installments']}|{pol['half_clawback_below_installments']}"
+    return f"{pol['lapse_months']}|{pol['full_clawback_below_installments']}|{pol['half_clawback_below_installments']}|v489b"
 
 
 def _crm_pipeline(pol: dict, today: date) -> list:
@@ -69,7 +69,10 @@ def _crm_pipeline(pol: dict, today: date) -> list:
         {"case": {"$gt": ["$$days", 0]}, "then": "overdue"},
         {"case": {"$and": [{"$ne": ["$$dtd", None]}, {"$gte": ["$$dtd", 0]}, {"$lte": ["$$dtd", 7]}]}, "then": "due_soon"},
     ], "default": "active"}}
-    months = {"$cond": [{"$gt": ["$$days", 0]}, {"$add": [{"$floor": {"$divide": ["$$days", 30]}}, 1]}, 0]}
+    # pt.489 — missed = instalments due (POS count) − instalments paid; older rows without the due count fall back to days late
+    due_n = {"$ifNull": ["$installments_due", 0]}
+    months = {"$cond": [{"$gt": ["$$days", 0]}, {"$cond": [{"$gt": [due_n, 0]}, {"$max": [0, {"$subtract": [due_n, paid]}]},
+                                                          {"$add": [{"$floor": {"$divide": ["$$days", 30]}}, 1]}]}, 0]}
     inst = {"$ifNull": ["$first_installment_amount", 0]}
     bal = {"$ifNull": ["$balance_amount", 0]}
     due_amt = {"$let": {"vars": {"raw": {"$multiply": [inst, "$$months"]}}, "in": {"$cond": [{"$gt": [bal, 0]}, {"$min": ["$$raw", bal]}, "$$raw"]}}}
