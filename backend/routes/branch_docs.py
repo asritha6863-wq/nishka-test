@@ -113,7 +113,13 @@ async def _trn() -> str:
 
 @router.get("")
 async def list_docs(request: Request):
-    _require_admin(request)
+    actor = getattr(request.state, "auth_user", None) or {}
+    try:
+        _require_admin(request)
+    except HTTPException:  # pt.494 — someone given Branches / Licence Calendar in Portal Access may read (not edit)
+        u = await db.users.find_one({"employee_id": str(actor.get("employee_id") or "")}, {"_id": 0, "portal_access": 1}) or {}
+        if not {"branches-admin", "licence-calendar"} & set(u.get("portal_access") or []):
+            raise
     t = _today()
     rows = [_view(m, t) for m in await _stores()]
     count = {s: sum(1 for r in rows for d in r["docs"].values() if d["status"] == s) for s in ("expired", "due", "missing", "ok")}

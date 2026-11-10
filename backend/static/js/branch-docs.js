@@ -3,7 +3,7 @@
 // (number · issue date · expiry date · scanned copy). Renewal alerts start 60 days before expiry and repeat
 // at 30 / 14 / 7 days, on the day, then weekly until the new expiry date is entered.
 
-const _bd = { data: null };
+const _bd = { data: null, view: 'table', months: 12 };
 const _BD_KINDS = ['trade_licence', 'ejari', 'labour_card'];
 const _BD_BTN = 'padding:7px 14px;border-radius:999px;cursor:pointer;font-weight:700;font-size:12px;transition:background-color .15s,transform .15s';
 
@@ -11,18 +11,40 @@ function _bdEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => 
 function _bdDate(iso) { if (!iso) return '—'; const p = String(iso).split('-'); return p[2] + '/' + p[1] + '/' + p[0]; }
 function _bdErr(msg) { return `<span style="color:#B91C1C">${_bdEsc(msg)}</span>`; }
 
-async function renderBranchDocsCard() {
-  const host = document.getElementById('br-docs-card');
+async function renderBranchDocsCard() { await _bdReload(); }
+
+// pt.494 — own sidebar page: the same renewals as a month-by-month calendar
+async function renderLicenceCalendarPage(c) {
+  c.innerHTML = `<div style="padding:24px;max-width:1400px">
+    <h2 style="margin:0 0 4px;font-size:22px;font-weight:800;color:#1E1B2E"><i class="fas fa-calendar-alt" style="color:#C04365;margin-right:8px"></i>Licence Calendar</h2>
+    <p style="margin:0 0 16px;color:#6B7280;font-size:13px">Trade licence, Ejari and labour card expiry dates of every store. Renew at least 2 months before — click a document to update it after renewal.</p>
+    <div id="lc-cal" data-testid="lc-cal"></div></div><div id="bd-modal-host"></div>`;
+  await _bdReload();
+}
+
+function _bdHost() { return document.getElementById('br-docs-card') || document.getElementById('lc-cal'); }
+
+async function _bdReload() {
+  const host = _bdHost();
   if (!host) return;
   host.innerHTML = '<div class="card" style="padding:14px;color:#6B7280">Loading licences…</div>';
   try {
     const r = await fetch(API + '/branch-docs');
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) { host.innerHTML = r.status === 403 ? '' : `<div class="card" style="padding:14px">${_bdErr(d.detail || 'Could not load licences')}</div>`; return; }
+    if (!r.ok) { host.innerHTML = r.status === 403 && host.id === 'br-docs-card' ? '' : `<div class="card" style="padding:14px">${_bdErr(d.detail || 'Could not load licences')}</div>`; return; }
     _bd.data = d;
-    host.innerHTML = _bdCardHtml(d);
+    _bdRender();
   } catch (e) { host.innerHTML = `<div class="card" style="padding:14px">${_bdErr('Could not load licences: ' + e.message)}</div>`; }
 }
+
+function _bdRender() {
+  const card = document.getElementById('br-docs-card'), page = document.getElementById('lc-cal');
+  if (card) card.innerHTML = _bdCardHtml(_bd.data);
+  if (page) page.innerHTML = `<div class="card" style="padding:16px 18px;border:1px solid #E5E7EB;border-radius:12px;background:#fff">${_bdCalHtml(_bd.data, true)}</div>`;
+}
+
+function _bdSetView(v) { _bd.view = v; _bdRender(); }
+function _bdSetMonths(n) { _bd.months = n; _bdRender(); }
 
 function _bdPill(doc) {
   const col = { expired: ['#FEE2E2', '#991B1B'], due: ['#FEF3C7', '#92400E'], ok: ['#DCFCE7', '#166534'], missing: ['#F3F4F6', '#6B7280'] }[doc.status];
@@ -33,7 +55,7 @@ function _bdPill(doc) {
 
 function _bdCell(b, k) {
   const doc = b.docs[k], id = _bdEsc(b.branch_id);
-  const clip = doc.has_file ? ` <a href="#" onclick="_bdViewFile('${id}','${k}');return false" data-testid="bd-file-${id}-${k}" title="${_bdEsc(doc.file_name || 'copy')}" style="color:#C04365;font-size:10px;font-weight:700;text-decoration:underline;margin-left:4px">view copy</a>` : '';
+  const clip = doc.has_file ? ` <a href="#" onclick="_bdViewFile('${id}','${k}');return false" data-testid="bd-file-${id}-${k}" title="${_bdEsc(doc.file_name || 'copy')}" style="color:#C04365;font-size:10px;font-weight:700;text-decoration:underline;margin-left:4px"><i class="fas fa-paperclip" style="margin-right:2px"></i>view copy</a>` : '';
   return `<td data-testid="bd-cell-${id}-${k}" style="padding:8px 10px;vertical-align:top">
     <div style="font-weight:700;font-size:12px;color:#1E1B2E">${_bdEsc(doc.number || '—')}${clip}</div>
     <div style="font-size:11px;color:#6B7280;margin:2px 0">${doc.expiry_date ? 'expires ' + _bdDate(doc.expiry_date) : ''}</div>${_bdPill(doc)}</td>`;
@@ -60,9 +82,10 @@ function _bdCardHtml(d) {
         <button onclick="_bdSaveTrn()" data-testid="bd-trn-save" style="${_BD_BTN};background:#C04365;color:#fff;border:none">Save</button><span id="bd-trn-status" data-testid="bd-trn-status" style="font-size:11px;min-width:40px"></span></div>
     </div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 8px">${chip(c.expired, 'expired', '#FEE2E2', '#991B1B', 'bd-count-expired')}${chip(c.due, 'due within 60 days', '#FEF3C7', '#92400E', 'bd-count-due')}${chip(c.missing, 'not entered', '#F3F4F6', '#6B7280', 'bd-count-missing')}${chip(c.ok, 'up to date', '#DCFCE7', '#166534', 'bd-count-ok')}</div>
-    <div style="overflow-x:auto"><table data-testid="bd-table" style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left">
+    <div style="display:inline-flex;border:1px solid #E5E7EB;border-radius:999px;padding:2px;margin-bottom:8px">${[['table', 'Table', 'fa-table'], ['cal', 'Calendar', 'fa-calendar-alt']].map(([v, l, ic]) => `<button onclick="_bdSetView('${v}')" data-testid="bd-view-${v}" style="${_BD_BTN};padding:5px 14px;border:none;${_bd.view === v ? 'background:#C04365;color:#fff' : 'background:transparent;color:#374151'}"><i class="fas ${ic}" style="margin-right:5px"></i>${l}</button>`).join('')}</div>
+    ${_bd.view === 'cal' ? _bdCalHtml(d, false) : `<div style="overflow-x:auto"><table data-testid="bd-table" style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left">
       <th style="${th}">Store</th><th style="${th}">Trade licence</th><th style="${th}">Ejari</th><th style="${th}">Labour card</th><th style="${th}"></th></tr></thead>
-      <tbody>${d.branches.map(_bdRow).join('')}</tbody></table></div>
+      <tbody>${d.branches.map(_bdRow).join('')}</tbody></table></div>`}
     <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
       <button onclick="_bdPreview()" data-testid="bd-preview-btn" style="${_BD_BTN};background:#fff;color:#1E1B2E;border:1px solid #D1D5DB"><i class="fas fa-eye" style="margin-right:4px"></i>Who gets an alert today?</button>
       <button onclick="_bdRunNow()" data-testid="bd-run-btn" style="${_BD_BTN};background:#fff;color:#92400E;border:1px solid #F59E0B"><i class="fas fa-paper-plane" style="margin-right:4px"></i>Send today's alerts now</button></div>
@@ -131,7 +154,7 @@ async function _bdSave(branchId) {
       if (f) await _bdUpload(branchId, k, f, st);
     }
     _bdClose();
-    renderBranchDocsCard();
+    _bdReload();
   } catch (e) { st.innerHTML = _bdErr(e.message); }
 }
 
@@ -171,4 +194,57 @@ async function _bdRunNow() {
     if (!r.ok) { host.innerHTML = _bdErr(d.detail || 'Could not send'); return; }
     host.innerHTML = d.skipped ? `<div data-testid="bd-run-skipped" style="color:#6B7280">Not sent: ${_bdEsc(d.reason)}</div>` + (d.items ? _bdPlanHtml(d) : '') : _bdPlanHtml(d, d.sent ? 'Sent' : 'Nobody could be reached');
   } catch (e) { host.innerHTML = _bdErr(e.message); }
+}
+
+
+// ── pt.494 calendar ──────────────────────────────────────────────────────────────────────────────
+const _BD_MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function _bdMonthKeys(today, n) {
+  const [y, m] = today.split('-').map(Number), out = [];
+  for (let i = 0; i < n; i++) out.push(`${y + Math.floor((m - 1 + i) / 12)}-${String((m - 1 + i) % 12 + 1).padStart(2, '0')}`);
+  return out;
+}
+
+function _bdEvents(d) {
+  const ev = [];
+  d.branches.forEach(b => _BD_KINDS.forEach(k => { if (b.docs[k].expiry_date) ev.push({ b, k, doc: b.docs[k] }); }));
+  return ev.sort((x, y) => (x.doc.expiry_date < y.doc.expiry_date ? -1 : 1));
+}
+
+function _bdRenewFrom(iso) {
+  const t = new Date(iso + 'T00:00:00Z');
+  t.setUTCDate(t.getUTCDate() - 60);
+  return t.toISOString().slice(0, 10);
+}
+
+function _bdEventHtml(e) {
+  const id = _bdEsc(e.b.branch_id), doc = e.doc;
+  return `<div data-testid="lc-ev-${id}-${e.k}" onclick="_bdOpenEdit('${id}')" title="Click to update after renewal" style="display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:8px;cursor:pointer;background:#FAFAFA;margin-bottom:4px;transition:background-color .15s" onmouseover="this.style.background='#F8E8EC'" onmouseout="this.style.background='#FAFAFA'">
+    <div style="font-weight:800;font-size:17px;color:#C04365;min-width:26px;text-align:center">${doc.expiry_date.slice(8, 10)}</div>
+    <div style="flex:1;min-width:0"><div style="font-weight:700;font-size:12px;color:#1E1B2E">${_bdEsc(e.b.name)} · ${_bdEsc(doc.label)}</div>
+      <div style="font-size:11px;color:#6B7280">${doc.number ? _bdEsc(doc.number) + ' · ' : ''}${doc.status === 'expired' ? 'expired ' + _bdDate(doc.expiry_date) : 'renew from ' + _bdDate(_bdRenewFrom(doc.expiry_date))}</div></div>${_bdPill(doc)}</div>`;
+}
+
+function _bdMonthHtml(mk, ev) {
+  const list = ev.filter(e => e.doc.status !== 'expired' && e.doc.expiry_date.slice(0, 7) === mk), [y, m] = mk.split('-');
+  return `<div data-testid="lc-month-${mk}" style="border:1px solid #E5E7EB;border-radius:10px;padding:10px;background:#fff;min-height:84px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px"><b style="font-size:13px;color:#1E1B2E">${_BD_MON[+m - 1]} ${y}</b>
+      <span data-testid="lc-month-count-${mk}" style="font-size:11px;font-weight:700;color:${list.length ? '#92400E' : '#9CA3AF'}">${list.length ? list.length + ' due' : 'nothing due'}</span></div>${list.map(_bdEventHtml).join('')}</div>`;
+}
+
+function _bdCalHtml(d, standalone) {
+  const months = _bdMonthKeys(d.today, _bd.months), ev = _bdEvents(d), last = months[months.length - 1];
+  const overdue = ev.filter(e => e.doc.status === 'expired'), later = ev.filter(e => e.doc.expiry_date.slice(0, 7) > last).length;
+  const toggle = [6, 12].map(n => `<button onclick="_bdSetMonths(${n})" data-testid="lc-months-${n}" style="${_BD_BTN};padding:5px 14px;border:none;${_bd.months === n ? 'background:#1E1B2E;color:#fff' : 'background:transparent;color:#374151'}">${n} months</button>`).join('');
+  const nm = d.counts.missing;
+  const missing = nm ? ` · <b data-testid="lc-missing">${nm}</b> document${nm > 1 ? 's have' : ' has'} no expiry date yet${standalone ? ` — <a href="#" onclick="navigate('branches-admin');return false" data-testid="lc-go-branches" style="color:#C04365;font-weight:700">add them in Branches</a>` : ''}` : '';
+  return `<div data-testid="lc-calendar">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+      <div style="font-size:12px;color:#6B7280">Expiry dates for the next ${_bd.months} months${later ? ` · ${later} later` : ''}${missing}</div>
+      <div style="display:inline-flex;border:1px solid #E5E7EB;border-radius:999px;padding:2px">${toggle}</div></div>
+    ${overdue.length ? `<div data-testid="lc-overdue" style="border:1px solid #FCA5A5;background:#FEF2F2;border-radius:10px;padding:10px;margin-bottom:10px">
+      <b style="color:#991B1B;font-size:13px"><i class="fas fa-exclamation-triangle" style="margin-right:6px"></i>Overdue — expired, renew now (${overdue.length})</b>
+      <div style="margin-top:6px;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:4px">${overdue.map(_bdEventHtml).join('')}</div></div>` : ''}
+    <div data-testid="lc-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px">${months.map(mk => _bdMonthHtml(mk, ev)).join('')}</div></div>`;
 }

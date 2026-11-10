@@ -4030,7 +4030,7 @@ VALID_PORTAL_MODULES: set[str] = {
     "roster-management", "leave-accrual-run", "branch-locations", "face-approvals",
     "biotime-dashboard", "mobile-checkin-config",
     # Masters / Branches
-    "master-settings", "categories", "branches-admin", "bulk-branch-assign", "category-remap",
+    "master-settings", "categories", "branches-admin", "licence-calendar", "bulk-branch-assign", "category-remap",
     # CRM / Scheme Customers / Walk-in / Tickets / Tasks
     "crm-customers", "crm-admin", "scheme-customers", "walkins-admin",
     "helpdesk-settings", "ticket-visibility", "ticket-categories-mgmt", "ticket-dashboard", "ticket-routing", "escalation-board",
