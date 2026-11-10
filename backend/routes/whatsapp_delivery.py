@@ -74,6 +74,7 @@ async def log_send(phone: str, text: str, res: Dict[str, Any], caller: str, ctx:
         "label": "Profit warnings" if str(ctx.get("kind") or "").startswith("gp_flags") else source_label(src),
         "kind": ctx.get("kind"), "employee_id": str(ctx["employee_id"]) if ctx.get("employee_id") else None,
         "pr_id": ctx.get("pr_id"), "ticket_id": ctx.get("ticket_id"),
+        "by": str(ctx["by"]) if ctx.get("by") else None, "invoice_number": ctx.get("invoice_number"), "contact_id": ctx.get("contact_id"),  # pt.491 — per-customer history
     })
 
 

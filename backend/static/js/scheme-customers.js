@@ -86,6 +86,7 @@ async function renderSchemeCustomers(c) {
     (d.store_head ? '<div data-testid="scu-store-head-banner" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;background:#1A1A2E;color:#fff;border-radius:10px;padding:9px 14px;margin-bottom:12px;font-size:12.5px"><i class="fas fa-store" style="color:#F59E0B"></i><b>Store head view — ' + _scuEsc((d.store_branches || []).join(', ') || 'your store') + '</b><span style="opacity:.85">View-only: pick a filter below (Overdue · Due today · Due in 7 days · Paid since last report · Promise missed …) or search to list your customers. Export downloads only the filtered rows. Report uploads are done by head office.</span></div>' : '') +
     '<div id="scu-fresh" data-testid="scu-fresh"></div>' +
     '<div id="scu-upload-wrap"></div>' +
+    (d.can_auto ? '<div id="scu-auto"></div>' : '') +
     '<div class="card" style="padding:16px 18px" data-testid="scu-summary"><div id="scu-totals"></div><div id="scu-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px"></div>' +
       '<div id="scu-fu-chips" data-testid="scu-fu-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center"></div></div>' +
     '<div class="card" style="padding:14px 18px" data-testid="scu-trend-card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
@@ -189,6 +190,7 @@ function _scuRender(d) {
   _scuRenderFresh(d.upload, d.can_upload);
   _scuRenderUpload(d.upload, d.can_upload);
   _scuRenderSummary(d);
+  if (d.can_auto && !_scu.autoLoaded) _scuLoadAuto();
   var sel = document.getElementById('scu-branch');
   if (sel) sel.innerHTML = '<option value="">All stores</option>' + (d.branches || []).filter(function (b) { return b && b !== '—'; }).map(function (b) { return '<option value="' + _scuEsc(b) + '"' + (b === _scu.branch ? ' selected' : '') + '>' + _scuEsc(b) + '</option>'; }).join('');
   _scuRenderTable(d);
@@ -686,7 +688,7 @@ function _scuRenderSummary(d) {
   var fuEl = document.getElementById('scu-fu-chips');
   if (fuEl) {
     var fc = d.fu_counts || {};
-    var defs = [['paid_recent', 'Paid since last report', '#0F766E'], ['missed', 'Promise missed', '#B42318'], ['promised', 'Promised to pay', '#B45309'], ['no_answer', 'No answer', '#6B7280'], ['uncontacted', 'Overdue · not contacted', '#7F1D1D']];
+    var defs = [['paid_recent', 'Paid since last report', '#0F766E'], ['part_paid', 'Part payments', '#B45309'], ['missed', 'Promise missed', '#B42318'], ['promised', 'Promised to pay', '#B45309'], ['no_answer', 'No answer', '#6B7280'], ['uncontacted', 'Overdue · not contacted', '#7F1D1D']];
     var chip = function (x) {
       var on = _scu.fu === x[0];
       return '<button onclick="_scuSet(\'fu\', _scu.fu === \'' + x[0] + '\' ? \'\' : \'' + x[0] + '\')" data-testid="scu-fu-chip-' + x[0] + '" style="border:1.5px dashed ' + (on ? x[2] : '#e2e8f0') + ';background:' + (on ? x[2] : '#fff') + ';color:' + (on ? '#fff' : '#1A1A2E') + ';padding:3px 10px;border-radius:999px;cursor:pointer;font-size:11.5px;font-weight:700">' + x[1] + ' <span style="opacity:.8;font-weight:600">' + _scuNum(fc[x[0]] || 0) + '</span></button>';
@@ -706,6 +708,29 @@ function _scuRenderSummary(d) {
       return '<button onclick="_scuSet(\'state\',\'' + k + '\')" data-testid="scu-chip-' + k + '" style="border:1.5px solid ' + (on ? col : '#e2e8f0') + ';background:' + (on ? col : '#fff') + ';color:' + (on ? '#fff' : '#1A1A2E') + ';padding:4px 11px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700">' + _scuEsc(label) + ' <span style="opacity:.8;font-weight:600">' + _scuNum(n) + '</span></button>';
     }).join('');
   }
+}
+
+// pt.492 — part payment: not a whole number of instalments (full ones counted, the extra carried forward), staff review
+function _scuPartHtml(r, can) {
+  var p = r && r.part_payment; if (!p) return '';
+  var inv = _scuEsc(r.invoice_number);
+  return '<div data-testid="scu-part-' + inv + '" title="AED ' + _scuNum(r.paid_amount) + ' paid on a AED ' + _scuNum(r.inst_amount) + ' instalment — only full instalments are counted" style="display:inline-block;margin-top:3px;background:#FEF3C7;color:#92400E;border-radius:6px;padding:2px 7px;font-size:10px;font-weight:800;white-space:normal;text-align:left;max-width:180px">Part payment · ' + p.times + '× instalment' +
+    '<div style="font-weight:600">' + p.full + ' counted + AED ' + _scuNum(p.extra) + ' carried forward</div>' +
+    (p.reviewed ? '<div data-testid="scu-part-reviewed-' + inv + '" style="color:#166534;font-weight:700"' + (p.note ? ' title="' + _scuEsc(p.note) + '"' : '') + '><i class="fas fa-check"></i> reviewed by ' + _scuEsc(p.reviewed_by || '') + '</div>'
+      : can ? '<button onclick="_scuPartReview(\'' + inv + '\')" data-testid="scu-part-review-' + inv + '" style="margin-top:2px;background:#fff;color:#92400E;border:1px solid #F59E0B;padding:1px 8px;border-radius:999px;cursor:pointer;font-size:10px;font-weight:700">Mark reviewed</button>'
+      : '<div style="color:#B45309;font-weight:600">waiting for staff review</div>') + '</div>';
+}
+async function _scuPartReview(inv) {
+  var note = prompt('You checked this part payment with the store / customer. Add a short note (optional):', '');
+  if (note === null) return;
+  try {
+    var res = await fetch(API + '/scheme-part-payments/' + encodeURIComponent(inv) + '/review', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: note }) });
+    var d = await res.json().catch(function () { return {}; });
+    if (!res.ok) { alert(d.detail || 'Could not save the review'); return; }
+    var r = _scu.rows.find(function (x) { return x.invoice_number === inv; });
+    if (r) r.part_payment = d.part_payment;
+    var w = document.getElementById('scu-part-wrap-' + inv); if (w) w.innerHTML = _scuPartHtml(r, true);
+  } catch (e) { alert('Could not save the review: ' + e.message); }
 }
 
 function _scuTh(label, sortKey, align) {
@@ -738,7 +763,8 @@ function _scuRenderTable(d) {
         (d.can_assign_seller ? '<div><button onclick="_scuAssignOpen(\'' + _scuEsc(r.invoice_number) + '\')" data-testid="scu-assign-' + _scuEsc(r.invoice_number) + '" style="margin-top:3px;background:#fff;color:#7E22CE;border:1px solid #D8B4FE;padding:2px 9px;border-radius:999px;cursor:pointer;font-size:10.5px;font-weight:700">' + (r.direct ? 'Assign salesperson' : 'Change') + '</button></div>' : '') + '</td>' +
       '<td style="padding:7px 8px;white-space:nowrap">' + _scuDate(r.joined) + '</td>' +
       '<td style="padding:7px 8px;text-align:right;white-space:nowrap"><b>' + r.paid_n + '</b>' + (r.total_n ? ' / ' + r.total_n : '') + '<div style="background:#F1F5F9;border-radius:3px;height:4px;margin-top:3px;overflow:hidden"><div style="width:' + paidPct + '%;height:100%;background:#166534"></div></div>' +
-        (r.paid_recent ? '<div data-testid="scu-paid-recent-' + _scuEsc(r.invoice_number) + '" title="Instalments ' + r.paid_recent.from + ' → ' + r.paid_recent.to + ' in the report of ' + _scuDate(r.paid_recent.report_as_of) + '" style="display:inline-block;margin-top:3px;background:#CCFBF1;color:#0F766E;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:800">+' + Math.max(1, (r.paid_recent.to || 0) - (r.paid_recent.from || 0)) + ' paid' + (r.paid_recent.amount ? ' · AED ' + _scuNum(r.paid_recent.amount) : '') + (r.paid_recent.was_overdue ? ' · was overdue' : '') + '</div>' : '') + '</td>' +
+        (r.paid_recent ? '<div data-testid="scu-paid-recent-' + _scuEsc(r.invoice_number) + '" title="Instalments ' + r.paid_recent.from + ' → ' + r.paid_recent.to + ' in the report of ' + _scuDate(r.paid_recent.report_as_of) + '" style="display:inline-block;margin-top:3px;background:#CCFBF1;color:#0F766E;border-radius:999px;padding:1px 7px;font-size:10px;font-weight:800">+' + Math.max(1, (r.paid_recent.to || 0) - (r.paid_recent.from || 0)) + ' paid' + (r.paid_recent.amount ? ' · AED ' + _scuNum(r.paid_recent.amount) : '') + (r.paid_recent.was_overdue ? ' · was overdue' : '') + '</div>' : '') +
+        '<div id="scu-part-wrap-' + _scuEsc(r.invoice_number) + '">' + _scuPartHtml(r, d.can_log_followup) + '</div></td>' +
       '<td style="padding:7px 8px;text-align:right;white-space:nowrap">' + _scuNum(r.paid_amount) + '</td>' +
       '<td style="padding:7px 8px;text-align:right;white-space:nowrap">' + _scuNum(r.balance) + '</td>' +
       '<td style="padding:7px 8px;white-space:nowrap">' + _scuDate(r.next_payment_date) + (r.days_overdue > 0 ? '<div style="font-size:11px;color:#B42318">' + r.days_overdue + ' d overdue</div>' : '') + '</td>' +
@@ -752,7 +778,8 @@ function _scuRenderTable(d) {
           (r.can_remind ? '<button onclick="_scuWaSend(\'' + _scuEsc(r.invoice_number) + '\', false)" data-testid="scu-wa-' + _scuEsc(r.invoice_number) + '" title="Send the payment reminder from Nishka\'s WhatsApp number in one click" style="background:#25D366;color:#fff;border:0;padding:4px 10px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700"><i class="fab fa-whatsapp"></i> ' + (_scuRecent(r.wa_reminder_at) ? 'Sent ✓' : 'WhatsApp') + '</button>'
             : r.wa_link ? '<button onclick="_scuContact(\'' + _scuEsc(r.invoice_number) + '\',\'whatsapp\',\'' + _scuEsc(r.wa_link) + '\')" data-testid="scu-wa-' + _scuEsc(r.invoice_number) + '" title="WhatsApp the instalment reminder" style="background:#25D366;color:#fff;border:0;padding:4px 10px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700"><i class="fab fa-whatsapp"></i> WhatsApp</button>' : '') + '</div>'
         : '<span style="color:#94A3B8;font-size:11px">no mobile</span>') +
-        '<div id="scu-fu-' + _scuEsc(r.invoice_number) + '" data-testid="scu-fu-' + _scuEsc(r.invoice_number) + '" style="font-size:10.5px;margin-top:3px">' + _scuFuText(r) + '</div></td></tr>';
+        '<div id="scu-fu-' + _scuEsc(r.invoice_number) + '" data-testid="scu-fu-' + _scuEsc(r.invoice_number) + '" style="font-size:10.5px;margin-top:3px">' + _scuFuText(r) + '</div>' +
+        (d.can_log_followup && r.mobile ? '<button onclick="_scuWaHistory(\'' + _scuEsc(r.invoice_number) + '\')" data-testid="scu-wahist-' + _scuEsc(r.invoice_number) + '" title="Every WhatsApp Nishka sent this customer — by hand and automatic" style="margin-top:3px;background:transparent;border:0;color:#128C7E;cursor:pointer;font-size:10.5px;font-weight:700;padding:0"><i class="fas fa-clock-rotate-left"></i> WhatsApp history</button>' : '') + '</td></tr>';
   });
   h += '</tbody></table></div>';
   h += '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:12px;color:#64748b"><span data-testid="scu-count">Showing ' + _scuNum(rows.length) + ' of ' + _scuNum(d.total) + '</span>' +
@@ -839,6 +866,172 @@ async function _scuAssignSave(inv, eid, clear) {
     _scu.board = null;  // leaderboard counts changed
     await _scuReload();
   } catch (e) { if (m) { m.style.color = '#B42318'; m.textContent = e.message; } }
+}
+
+// pt.491 — WhatsApp history of one customer (shared with CRM: waHistoryOpen)
+function _scuWaHistory(inv) {
+  var r = (_scu.rows || []).find(function (x) { return x.invoice_number === inv; }) || {};
+  waHistoryOpen('/customer-wa-history?invoice=' + encodeURIComponent(inv), (r.customer || inv) + (r.scheme_type ? ' · ' + r.scheme_type : ''));
+}
+var _WA_HIST_COL = { sent: '#166534', failed: '#B42318', logged: '#475569' };
+async function waHistoryOpen(path, title) {
+  var old = document.getElementById('wa-hist-modal'); if (old) old.remove();
+  var ov = document.createElement('div');
+  ov.id = 'wa-hist-modal'; ov.setAttribute('data-testid', 'wa-hist-modal');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:10002;background:rgba(15,17,30,0.55);display:flex;align-items:center;justify-content:center;padding:20px';
+  ov.onclick = function (e) { if (e.target === ov) ov.remove(); };
+  ov.innerHTML = '<div style="background:#fff;border-radius:14px;width:min(560px,100%);max-height:86vh;overflow:auto;padding:20px 22px">' +
+    '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><div><div style="font-weight:800;color:#128C7E;font-size:15px"><i class="fab fa-whatsapp"></i> WhatsApp history</div>' +
+    '<div style="font-size:12.5px;color:#475569;margin-top:2px">' + _scuEsc(title || '') + '</div></div>' +
+    '<button onclick="document.getElementById(\'wa-hist-modal\').remove()" data-testid="wa-hist-close" style="background:#F3F4F6;border:0;border-radius:999px;width:28px;height:28px;cursor:pointer;font-size:13px">✕</button></div>' +
+    '<div id="wa-hist-body" data-testid="wa-hist-body" style="margin-top:12px;font-size:12.5px;color:#94A3B8">Loading…</div></div>';
+  document.body.appendChild(ov);
+  var body = document.getElementById('wa-hist-body');
+  try {
+    var res = await fetch(API + path); var d = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
+    if (!(d.items || []).length) { body.innerHTML = '<div data-testid="wa-hist-empty" style="padding:18px;text-align:center;background:#F8FAFC;border-radius:10px;color:#64748b">No WhatsApp sent to ' + _scuEsc(d.phone_masked || 'this customer') + ' from Nishka\'s number yet.</div>'; return; }
+    body.innerHTML = '<div data-testid="wa-hist-summary" style="color:#475569;margin-bottom:8px">' + _scuEsc(d.phone_masked || '') + ' · <b>' + d.count + '</b> message' + (d.count === 1 ? '' : 's') + ' · <b>' + (d.sent_last_7_days || 0) + '</b> in the last 7 days</div>' +
+      d.items.map(function (it, i) {
+        var col = _WA_HIST_COL[it.status] || '#B45309';
+        return '<div data-testid="wa-hist-item-' + i + '" style="border-left:3px solid ' + col + ';background:#F8FAFC;border-radius:8px;padding:8px 10px;margin-bottom:8px">' +
+          '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b style="color:#1A1A2E">' + _scuEsc(it.label) + '</b><span style="color:#64748b;font-size:11.5px">' + _scuWhen(it.at) + '</span></div>' +
+          '<div style="font-size:11.5px;margin-top:2px"><span style="color:' + col + ';font-weight:800">' + _scuEsc(it.status) + '</span> · by ' + _scuEsc(it.by_name || '—') + (it.error ? ' · <span style="color:#B42318">' + _scuEsc(it.error) + '</span>' : '') + '</div>' +
+          (it.text ? '<div style="white-space:pre-wrap;color:#334155;font-size:12px;margin-top:4px">' + _scuEsc(it.text) + '</div>' : '') + '</div>';
+      }).join('');
+  } catch (e) { body.innerHTML = '<div style="color:#B42318">Could not load: ' + _scuEsc(e.message) + '</div>'; }
+}
+
+// pt.491 — Automatic reminders (head office): the switch, the rules, today's list and the monthly director summary
+async function _scuLoadAuto() {
+  var el = document.getElementById('scu-auto'); if (!el) return;
+  _scu.autoLoaded = true;
+  try {
+    var res = await fetch(API + '/scheme-auto/settings'); var a = await res.json().catch(function () { return {}; });
+    if (!res.ok) { el.innerHTML = ''; return; }
+    _scu.auto = a; _scuRenderAuto();
+  } catch (e) { el.innerHTML = ''; }
+}
+function _scuSwitch(on, testid, onclick) {
+  return '<button onclick="' + onclick + '" data-testid="' + testid + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" style="display:inline-flex;align-items:center;gap:8px;background:' + (on ? '#166534' : '#E5E7EB') + ';color:' + (on ? '#fff' : '#334155') + ';border:0;padding:5px 12px 5px 5px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:800;transition:background-color .2s">' +
+    '<span style="width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);display:inline-block;transition:transform .2s;transform:translateX(' + (on ? '2px' : '0') + ')"></span>' + (on ? 'ON' : 'OFF') + '</button>';
+}
+function _scuSel(id, val, opts) { return '<select id="' + id + '" data-testid="' + id + '" style="padding:3px 6px;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;font-weight:700">' + opts.map(function (o) { return '<option value="' + o[0] + '"' + (String(o[0]) === String(val) ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'; }
+function _scuRange(a, b, f) { var o = []; for (var i = a; i <= b; i++) o.push([i, f(i)]); return o; }
+function _scuRenderAuto() {
+  var el = document.getElementById('scu-auto'), a = _scu.auto; if (!el || !a) return;
+  var r = a.rules || {}, lr = a.last_run, ml = a.monthly_last, up = a.upload || {};
+  var missing = (a.store_phones || []).filter(function (s) { return !s.phone; });
+  var ok = function (t) { return '<div style="display:flex;gap:6px;align-items:flex-start"><i class="fas fa-check" style="color:#166534;margin-top:3px"></i><span>' + t + '</span></div>'; };
+  el.innerHTML = '<div class="card" data-testid="scu-auto-card" style="padding:16px 18px;border-left:4px solid ' + (a.enabled ? '#166534' : '#94A3B8') + '">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">' +
+      '<div><div style="font-weight:800;color:#1A1A2E;font-size:15px"><i class="fab fa-whatsapp" style="color:#25D366;margin-right:6px"></i>Automatic WhatsApp reminders <span style="font-size:11px;color:#94A3B8;font-weight:600">(head office)</span></div>' +
+      '<div data-testid="scu-auto-state" style="font-size:12px;color:' + (a.enabled ? '#166534' : '#64748b') + ';margin-top:2px">' + (a.enabled ? 'ON — customers get at most two automatic messages per instalment; after that you follow up by hand from this page.' : 'OFF — nothing goes automatically. Check the list below, then switch it on.') + (a.updated_by_name ? ' · changed by ' + _scuEsc(_scuFirst(a.updated_by_name)) + ' ' + _scuWhen(a.updated_at) : '') + '</div></div>' +
+      _scuSwitch(a.enabled, 'scu-auto-switch', '_scuAutoToggle()') + '</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:12px">' +
+      '<div style="background:#F8FAFC;border-radius:10px;padding:10px 12px;font-size:12.5px;color:#334155"><div style="font-size:10.5px;letter-spacing:1px;font-weight:800;color:#64748b;text-transform:uppercase">1 · Before the due date</div>' +
+        '<div style="margin-top:6px">' + _scuSel('scu-auto-before', a.days_before, _scuRange(1, 7, function (i) { return i + ' day' + (i === 1 ? '' : 's') + ' before'; })) + '</div><div style="margin-top:4px;color:#64748b">Due ' + r.example_due + ' → goes <b data-testid="scu-auto-ex-before">' + r.before + '</b> ("due on…")</div></div>' +
+      '<div style="background:#F8FAFC;border-radius:10px;padding:10px 12px;font-size:12.5px;color:#334155"><div style="font-size:10.5px;letter-spacing:1px;font-weight:800;color:#64748b;text-transform:uppercase">2 · Still unpaid after it</div>' +
+        '<div style="margin-top:6px">' + _scuSel('scu-auto-after', a.days_after, _scuRange(1, 10, function (i) { return 'on day ' + i + ' after'; })) + '</div><div style="margin-top:4px;color:#64748b">Due ' + r.example_due + ' → goes <b data-testid="scu-auto-ex-after">' + r.after + '</b> ("was due on…") if not paid</div></div>' +
+      '<div style="background:#F8FAFC;border-radius:10px;padding:10px 12px;font-size:12.5px;color:#334155"><div style="font-size:10.5px;letter-spacing:1px;font-weight:800;color:#64748b;text-transform:uppercase">Time (UAE)</div>' +
+        '<div style="margin-top:6px">' + _scuSel('scu-auto-hour', a.hour_uae, _scuRange(16, 22, function (i) { return (i > 12 ? i - 12 : i) + ' pm'; })) + '</div><div style="margin-top:4px;color:#64748b">Only once that day\'s Installment Report is uploaded — later upload → right after it; no upload → nothing that day.</div></div>' +
+    '</div>' +
+    '<div style="display:flex;align-items:center;gap:8px;margin-top:8px"><button onclick="_scuAutoSaveRules()" data-testid="scu-auto-save" style="background:#1A1A2E;color:#fff;border:0;padding:6px 14px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700">Save timing</button><span id="scu-auto-msg" data-testid="scu-auto-msg" style="font-size:12px;color:#64748b"></span></div>' +
+    '<div style="display:grid;gap:4px;margin-top:10px;font-size:12px;color:#334155">' +
+      ok('Only <b>Active</b> and <b>Overdue</b> schemes — Closed, Fund Transfer, Withdrawn, Completed and Pending schemes never get a message.') +
+      ok('Each instalment gets the "before" message once and the "still unpaid" message once. Customers you reminded by hand in the last 3 days are skipped.') +
+      ok('Missed evenings are caught up for ' + (a.catch_up_days || 2) + ' days only, at most ' + (a.cap || 400) + ' messages an evening; Overdue-only report exports are never used.') + '</div>' +
+    (missing.length ? '<div data-testid="scu-auto-phones-missing" style="margin-top:10px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;border-radius:8px;padding:8px 10px;font-size:12px"><i class="fas fa-phone-slash" style="margin-right:5px"></i><b>Store phone missing for ' + missing.map(function (s) { return _scuEsc(s.store); }).join(', ') + '.</b> The "before the due date" message tells the customer which number to call, so it cannot go for these stores until the phone is added in <b>Branch Management</b> (the "still unpaid" message goes without it).</div>' : '<div data-testid="scu-auto-phones-ok" style="margin-top:10px;font-size:12px;color:#166534"><i class="fas fa-phone"></i> Every store has a phone number for the messages.</div>') +
+    '<div data-testid="scu-auto-status" style="margin-top:10px;font-size:12px;color:#475569;border-top:1px dashed #E2E8F0;padding-top:8px">' +
+      (a.uploaded_today ? '<span style="color:#166534;font-weight:700">Today\'s report is in</span> (' + _scuWhen(up.uploaded_at) + (up.filtered_export ? ' — <span style="color:#B42318">Overdue-only export, reminders wait for the full report</span>' : '') + ')' : '<span style="color:#B45309;font-weight:700">Today\'s report is not uploaded yet</span> — reminders wait for it') +
+      (lr ? ' · last run ' + _scuEsc(lr.date || '') + ': <b>' + (lr.sent || 0) + '</b> sent' + (lr.failed ? ', ' + lr.failed + ' not sent' : '') + (lr.status === 'running' ? ' (running…)' : '') : ' · never run yet') + '</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button onclick="_scuAutoPreview()" data-testid="scu-auto-preview" style="background:#fff;color:#128C7E;border:1.5px solid #86EFAC;padding:6px 14px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:800"><i class="fas fa-list-check"></i> Preview today\'s list</button></div>' +
+    '<div id="scu-auto-list" data-testid="scu-auto-list" style="margin-top:10px"></div>' +
+    '<div data-testid="scu-monthly-card" style="margin-top:14px;border-top:1px solid #E5E7EB;padding-top:12px">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px"><div><div style="font-weight:800;color:#1A1A2E"><i class="fas fa-chart-pie" style="color:#9D174D;margin-right:6px"></i>Monthly collection summary to store directors</div>' +
+      '<div style="font-size:12px;color:#64748b;margin-top:2px">Each Store Director gets one WhatsApp + in-app note for their stores: instalments due, collected, unpaid and new schemes — the evening the month-end report is uploaded (e.g. 1 December for November).' + (ml ? ' <span data-testid="scu-monthly-last" style="color:#166534">Last: ' + _scuEsc(ml.month) + ' — ' + (ml.status === 'sending' ? 'sending…' : (ml.directors || 0) + ' directors, ' + (ml.whatsapp || 0) + ' WhatsApp') + '</span>' : '') + '</div></div>' +
+      _scuSwitch(a.monthly_enabled, 'scu-monthly-switch', '_scuMonthlyToggle()') + '</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button onclick="_scuMonthlyPreview()" data-testid="scu-monthly-preview" style="background:#fff;color:#9D174D;border:1.5px solid #F9A8D4;padding:5px 12px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:800">Preview last month</button>' +
+      '<button onclick="_scuMonthlySendMe()" data-testid="scu-monthly-send-me" style="background:#fff;color:#475569;border:1.5px solid #E2E8F0;padding:5px 12px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700">Send it to me (test)</button></div>' +
+      '<div id="scu-monthly-box" data-testid="scu-monthly-box" style="margin-top:8px"></div></div>' +
+  '</div>';
+}
+async function _scuAutoPut(body) {
+  var res = await fetch(API + '/scheme-auto/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  var d = await res.json().catch(function () { return {}; });
+  if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
+  _scu.auto = d; _scuRenderAuto(); return d;
+}
+async function _scuAutoToggle() {
+  var a = _scu.auto || {};
+  if (!a.enabled) {
+    var p = null;
+    try { var res = await fetch(API + '/scheme-auto/preview'); p = res.ok ? await res.json() : null; } catch (e) { p = null; }
+    var msg = 'Switch ON the automatic WhatsApp reminders?\n\nFrom the next evening the report is uploaded (' + (a.rules || {}).hour + ' UAE), Active / Overdue customers get:\n• a reminder ' + a.days_before + ' day(s) before the due date\n• a "still unpaid" reminder on day ' + a.days_after + ' after it\n\nAt most two automatic messages per instalment.' +
+      (p ? '\n\nToday that would be ' + p.total + ' customer(s) (' + p.pre + ' before, ' + p.post + ' still unpaid)' + (p.skipped && p.skipped['store phone missing'] ? ' — ' + p.skipped['store phone missing'] + ' wait for a store phone' : '') + '.' : '');
+    if (!confirm(msg)) return;
+  } else if (!confirm('Switch OFF the automatic reminders? Nothing more goes automatically until you switch it back on.')) return;
+  try { await _scuAutoPut({ enabled: !a.enabled }); } catch (e) { alert('Error: ' + e.message); }
+}
+async function _scuAutoSaveRules() {
+  var m = document.getElementById('scu-auto-msg');
+  try {
+    await _scuAutoPut({ days_before: +document.getElementById('scu-auto-before').value, days_after: +document.getElementById('scu-auto-after').value, hour_uae: +document.getElementById('scu-auto-hour').value });
+    m = document.getElementById('scu-auto-msg'); if (m) { m.style.color = '#166534'; m.textContent = 'Saved.'; }
+  } catch (e) { if (m) { m.style.color = '#B42318'; m.textContent = e.message; } }
+}
+async function _scuMonthlyToggle() {
+  var a = _scu.auto || {};
+  if (!confirm((a.monthly_enabled ? 'Switch OFF' : 'Switch ON') + ' the monthly collection summary to store directors?')) return;
+  try { await _scuAutoPut({ monthly_enabled: !a.monthly_enabled }); } catch (e) { alert('Error: ' + e.message); }
+}
+async function _scuAutoPreview() {
+  var box = document.getElementById('scu-auto-list'); if (!box) return;
+  box.innerHTML = '<div style="color:#94A3B8;font-size:12px"><i class="fas fa-spinner fa-spin"></i> Checking today\'s customers…</div>';
+  try {
+    var res = await fetch(API + '/scheme-auto/preview'); var p = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(p.detail || ('HTTP ' + res.status));
+    var sk = Object.keys(p.skipped || {}).map(function (k) { return _scuEsc(k) + ' <b>' + p.skipped[k] + '</b>'; }).join(' · ');
+    var ex = Object.keys(p.excluded_status || {}).map(function (k) { return _scuEsc(k) + ' <b>' + p.excluded_status[k] + '</b>'; }).join(' · ');
+    var h = '<div data-testid="scu-auto-preview-summary" style="font-size:12.5px;color:#1A1A2E"><b>' + p.total + '</b> customer' + (p.total === 1 ? '' : 's') + ' would get an automatic message today: <b>' + p.pre + '</b> before the due date (due ' + _scuDate(p.pre_window[0]) + ' – ' + _scuDate(p.pre_window[1]) + ') · <b>' + p.post + '</b> still unpaid (' + p.post_days[0] + '–' + p.post_days[1] + ' days late)</div>' +
+      '<div style="font-size:11.5px;color:#64748b;margin-top:3px">' + (p.by_store || []).map(function (s) { return _scuEsc(s.store) + ' ' + s.pre + ' + ' + s.post; }).join(' · ') + '</div>' +
+      (sk ? '<div data-testid="scu-auto-preview-skipped" style="font-size:11.5px;color:#B45309;margin-top:3px">Not sent: ' + sk + '</div>' : '') +
+      '<div data-testid="scu-auto-preview-excluded" style="font-size:11.5px;color:#166534;margin-top:3px"><i class="fas fa-shield-halved"></i> Never messaged (closed / fund transfer / completed / pending in the same dates): ' + (ex || 'none') + '</div>';
+    if (p.sample_pre || p.sample_post) h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:8px">' + [['Before the due date', p.sample_pre], ['Still unpaid', p.sample_post]].filter(function (x) { return x[1]; }).map(function (x) { return '<div style="background:#ECFDF5;border-radius:10px;padding:8px 10px;font-size:11.5px;white-space:pre-wrap;color:#14532D"><b>' + x[0] + ' — sample</b>\n' + _scuEsc(x[1]) + '</div>'; }).join('') + '</div>';
+    if ((p.items || []).length) {
+      h += '<div style="overflow:auto;max-height:320px;margin-top:8px"><table data-testid="scu-auto-preview-table" style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:#64748b;text-align:left;position:sticky;top:0;background:#fff"><th style="padding:4px 6px">Customer</th><th style="padding:4px 6px">Store</th><th style="padding:4px 6px">POS status</th><th style="padding:4px 6px">Message</th><th style="padding:4px 6px">Due</th><th style="padding:4px 6px;text-align:right">AED</th></tr></thead><tbody>' +
+        p.items.map(function (it) { return '<tr style="border-top:1px solid #F1F5F9"><td style="padding:4px 6px"><b>' + _scuEsc(it.customer || '') + '</b> <span style="color:#94A3B8">' + _scuEsc(it.invoice_number) + ' · ' + _scuEsc(it.mobile) + '</span></td><td style="padding:4px 6px">' + _scuEsc(it.store) + '</td><td style="padding:4px 6px">' + _scuEsc(it.status || '') + '</td><td style="padding:4px 6px;color:' + (it.kind === 'pre' ? '#B45309' : '#B42318') + ';font-weight:700">' + (it.kind === 'pre' ? 'due in ' + it.days + ' d' : 'still unpaid · ' + it.days + ' d late') + '</td><td style="padding:4px 6px">' + _scuDate(it.due) + '</td><td style="padding:4px 6px;text-align:right">' + _scuNum(it.amount) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+        (p.total > (p.items || []).length ? '<div style="font-size:11px;color:#94A3B8">First ' + p.items.length + ' of ' + p.total + ' shown.</div>' : '');
+    }
+    box.innerHTML = h;
+  } catch (e) { box.innerHTML = '<div style="color:#B42318;font-size:12px">Could not check: ' + _scuEsc(e.message) + '</div>'; }
+}
+function _scuMonthlyRender(d, sentToMe) {
+  var s = d.summary || {}, t = s.total || {};
+  return '<div style="font-size:12.5px;color:#1A1A2E"><b>' + _scuEsc(d.label || '') + '</b>' + (d.report_as_of ? ' · report of ' + _scuDate(d.report_as_of) : '') + ' — all stores: collected <b>AED ' + _scuNum(t.paid_aed) + '</b> of AED ' + _scuNum(t.due_aed) + (t.rate_pct != null ? ' (' + t.rate_pct + '%)' : '') + ' · unpaid ' + _scuNum(t.unpaid_n) + ' (AED ' + _scuNum(t.unpaid_aed) + ') · new ' + _scuNum(t.new_n) + '</div>' +
+    '<table data-testid="scu-monthly-table" style="width:100%;border-collapse:collapse;font-size:12px;margin-top:6px"><thead><tr style="color:#64748b;text-align:left"><th style="padding:4px 6px">Store</th><th style="padding:4px 6px;text-align:right">Due</th><th style="padding:4px 6px;text-align:right">Collected</th><th style="padding:4px 6px;text-align:right">%</th><th style="padding:4px 6px;text-align:right">Unpaid</th><th style="padding:4px 6px;text-align:right">New</th></tr></thead><tbody>' +
+    (s.stores || []).map(function (x) { return '<tr style="border-top:1px solid #F1F5F9"><td style="padding:4px 6px;font-weight:700">' + _scuEsc(x.store) + '</td><td style="padding:4px 6px;text-align:right">' + x.due_n + ' · AED ' + _scuNum(x.due_aed) + '</td><td style="padding:4px 6px;text-align:right;color:#166534">' + x.paid_n + ' · AED ' + _scuNum(x.paid_aed) + '</td><td style="padding:4px 6px;text-align:right;font-weight:800">' + (x.rate_pct == null ? '—' : x.rate_pct + '%') + '</td><td style="padding:4px 6px;text-align:right;color:#B42318">' + x.unpaid_n + ' · AED ' + _scuNum(x.unpaid_aed) + '</td><td style="padding:4px 6px;text-align:right">' + x.new_n + '</td></tr>'; }).join('') + '</tbody></table>' +
+    (sentToMe ? '<div data-testid="scu-monthly-sent-me" style="margin-top:6px;font-size:12px;color:#166534">Sent to you (in-app' + ((d.whatsapp_sent || []).length ? ' + WhatsApp' : '') + ').</div>' :
+      '<div style="margin-top:8px;font-size:12px;color:#475569"><b>Who gets it:</b></div>' + (d.messages || []).map(function (m) { return '<div data-testid="scu-monthly-msg-' + _scuEsc(m.employee_id) + '" style="margin-top:4px;background:#FDF2F8;border-radius:8px;padding:6px 9px;font-size:11.5px;color:#334155"><b>' + _scuEsc(_scuFirst(m.name)) + ' (' + _scuEsc(m.employee_id) + ')</b> · ' + _scuEsc((m.stores || []).join(', ')) + (m.has_mobile ? '' : ' · <span style="color:#B42318">no WhatsApp number</span>') + '<div style="margin-top:3px;white-space:pre-wrap">' + _scuEsc((m.texts || []).join('\n\n')) + '</div></div>'; }).join('') +
+      ((d.no_director || []).length ? '<div style="margin-top:4px;font-size:11.5px;color:#B45309">No Store Director found for ' + _scuEsc(d.no_director.join(', ')) + '.</div>' : ''));
+}
+async function _scuMonthlyPreview() {
+  var box = document.getElementById('scu-monthly-box'); if (!box) return;
+  box.innerHTML = '<div style="color:#94A3B8;font-size:12px"><i class="fas fa-spinner fa-spin"></i> Working out last month\'s collection per store…</div>';
+  try {
+    var res = await fetch(API + '/scheme-auto/monthly/preview'); var d = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
+    box.innerHTML = _scuMonthlyRender(d, false);
+  } catch (e) { box.innerHTML = '<div style="color:#B42318;font-size:12px">Could not load: ' + _scuEsc(e.message) + '</div>'; }
+}
+async function _scuMonthlySendMe() {
+  if (!confirm('Send last month\'s company-wide collection summary to YOU only (in-app + WhatsApp)? Store directors get nothing.')) return;
+  var box = document.getElementById('scu-monthly-box'); if (box) box.innerHTML = '<div style="color:#94A3B8;font-size:12px"><i class="fas fa-spinner fa-spin"></i> Sending to you…</div>';
+  try {
+    var res = await fetch(API + '/scheme-auto/monthly/send-me', { method: 'POST' }); var d = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
+    if (box) box.innerHTML = _scuMonthlyRender(d, true);
+  } catch (e) { if (box) box.innerHTML = '<div style="color:#B42318;font-size:12px">Not sent: ' + _scuEsc(e.message) + '</div>'; }
 }
 
 window.renderSchemeCustomers = renderSchemeCustomers;

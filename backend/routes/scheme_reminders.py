@@ -117,14 +117,15 @@ async def _plan(d: dict, phones: dict, statuses: dict) -> dict:
     return {"kind": kind, "template": SCHEME_DUE_SOON, "values": [first, scheme, f"{float(d.get('first_installment_amount') or 0):,.0f}", due, store, phone]}
 
 
-async def _send_one(d: dict, plan: dict, me: dict) -> dict:
+async def _send_one(d: dict, plan: dict, me: dict, tag: Optional[str] = None) -> dict:
     from routes.whatsapp_delivery import log_send
     from routes.whatsapp_nexus import send_template
     mobile = normalize_phone_intl(d.get("mobile"))
     res = await send_template(mobile, plan["template"], plan["values"])
     text = fill(plan["template"], plan["values"]) if plan["template"] != TEMPLATE else _fill_v1(plan["values"])
     try:
-        await log_send(mobile, text, res, "routes.scheme_reminders", {"module": "routes.scheme_reminders", "kind": f"scheme_{plan['kind']}_reminder"})
+        await log_send(mobile, text, res, "routes.scheme_reminders", {"module": "routes.scheme_reminders", "kind": tag or f"scheme_{plan['kind']}_reminder",
+                                                                       "by": str(me.get("employee_id") or ""), "invoice_number": d.get("invoice_number")})
     except Exception as e:  # noqa: BLE001
         logger.warning("[scheme-reminder] send log failed: %s", e)
     if not res.get("success"):
@@ -133,7 +134,7 @@ async def _send_one(d: dict, plan: dict, me: dict) -> dict:
     by, by_name = str(me.get("employee_id") or ""), str(me.get("name") or "")
     what = f"AED {plan['values'][2]} {'overdue' if plan['kind'] == 'overdue' else 'due ' + plan['values'][3]}"
     await db[FOLLOWUPS].insert_one({"followup_id": str(uuid.uuid4()), "invoice_number": d["invoice_number"], "customer": d.get("customer_name"), "branch": d.get("store_branch"),
-                                    "channel": "whatsapp", "outcome": "reminder_sent", "note": f"WhatsApp reminder sent from Nishka's number · {what}",
+                                    "channel": "whatsapp", "outcome": "reminder_sent", "note": f"{'Automatic ' if tag else ''}WhatsApp reminder sent from Nishka's number · {what}",
                                     "promised_date": None, "by": by, "by_name": by_name, "at": now})
     await db[COL].update_one({"invoice_number": d["invoice_number"]}, {"$set": {"followup.last_at": now, "followup.by": by, "followup.by_name": by_name, "followup.channel": "whatsapp",
                                                                                 "followup.outcome": "reminder_sent", "followup.wa_reminder_at": now}, "$inc": {"followup.count": 1}})

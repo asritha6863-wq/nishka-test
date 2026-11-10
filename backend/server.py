@@ -250,6 +250,11 @@ from routes import scheme_reminders  # noqa: E402  — pt.489 one-click WhatsApp
 app.include_router(scheme_reminders.router)
 from routes import crm_whatsapp  # noqa: E402  — pt.490 CRM WhatsApp buttons send from Nishka's number
 app.include_router(crm_whatsapp.router)
+from routes import scheme_auto_reminders, customer_wa_history  # noqa: E402  — pt.491 automatic reminders + monthly summary · per-customer WhatsApp history
+app.include_router(scheme_auto_reminders.router)
+app.include_router(customer_wa_history.router)
+from routes import scheme_part_payments  # noqa: E402  — pt.492 part payments (not a whole number of instalments)
+app.include_router(scheme_part_payments.router)
 from routes import customer_access  # noqa: E402  — pt.395 store-head view-only customer access · customer-data uploaders
 app.include_router(customer_access.router)
 app.include_router(customer_access.cron_router)
@@ -835,6 +840,8 @@ async def _deferred_boot():
             # pt.488 — 3rd of the month 10:00 UAE: WhatsApp each Store Director whose staff GP targets are still empty
             from routes.target_gap_ops import start_missing_target_scheduler
             start_missing_target_scheduler()
+            from routes.scheme_auto_reminders import start_scheme_auto_scheduler  # pt.491 — 7 pm scheme reminders + monthly collection summary
+            start_scheme_auto_scheduler()
 
             # pt.432 — mobile punch-in reminders (not punched in N min after shift start · still in M min after shift end)
             from routes.mobile_punch import start_punch_reminder_scheduler

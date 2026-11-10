@@ -484,6 +484,9 @@ async def run_overdue_nudges(dry_run: bool = False, by: str = "scheduler", branc
     pol = await ensure_crm_fresh()
     if not pol.get("overdue_nudge_enabled") and not dry_run:
         return {"skipped": True, "reason": "overdue customer nudges are switched off in the scheme policy"}
+    from routes.scheme_auto_reminders import auto_enabled
+    if not dry_run and await auto_enabled():  # pt.491 — the automatic reminders replace this nudge
+        return {"skipped": True, "reason": "the automatic scheme reminders (Scheme Customers) are on"}
     from routes.whatsapp_service import send_whatsapp_text
     every = int(pol.get("overdue_nudge_every_days") or 14)
     since = _now() - timedelta(days=every)

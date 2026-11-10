@@ -251,7 +251,12 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
     added = changed = 0
     paid_progress = recovered_from_overdue = 0  # pt.393 — customers who paid since the previous report (merge, never replace)
     paid_progress_amount = 0.0
+    from routes.scheme_part_payments import new_item as _part_new, schedule_alert as _part_alert
+    part_new: List[dict] = []  # pt.492 — payments that are not a whole number of instalments → 007 + store heads
     for p in parsed:
+        pn = _part_new(p, existing.get(p["invoice_number"]))
+        if pn:
+            part_new.append(pn)
         hit = resolved.get(p["sales_person_raw"]) or {}
         emp_id = str(hit.get("code") or "")
         emp_name = normalize_person_name(hit.get("name") or p["sales_person_raw"])
@@ -322,6 +327,7 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
              "added": added, "updated": updated, "changed": changed, "unchanged": len(unchanged), "pending": pending, "withdrawn": withdrawn, "closed": by_status.get("Fund Transfer", 0),
              "filtered_export": filtered_export, "warning": filtered_warning,
              "paid_progress": paid_progress, "paid_progress_amount": round(paid_progress_amount, 2), "recovered_from_overdue": recovered_from_overdue,
+             "part_payments_new": len(part_new),
              "not_in_file": await db[COL].count_documents({"source": "pos_report", "invoice_number": {"$nin": [p["invoice_number"] for p in parsed]}}),
              "completed": by_status.get("Completed", 0), "overdue_pos": by_status.get("Overdue", 0), "by_status": by_status, "by_type": by_type,
              "unmatched": [{"name": k, "rows": v} for k, v in sorted(unmatched.items(), key=lambda kv: -kv[1])],
@@ -338,6 +344,8 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
         from routes.scheme_crm import refresh_crm, snapshot_trend  # pt.385 — materialised CRM states + weekly store trend
         await refresh_crm()
         await snapshot_trend(as_of)
+        if part_new:
+            _part_alert(batch_id, part_new, as_of, uploaded_by)
 
     # a first-time full export (thousands of changed rows) takes > 60 s on the DB — finish it in the background so the proxy does not time out
     if len(ops) > 600:

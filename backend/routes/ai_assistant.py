@@ -276,6 +276,9 @@ async def _stock_turn(spec: Dict[str, Any], u: Dict[str, Any], allowed, now) -> 
         r = {"branch": b["branch"], "category": c["category"], "level": level, "turn": x.get("turn"), "target": x.get("target"), "gap_pct": x.get("gap_pct"),
              "health": x.get("health"), "sold": _sold(x), "avg_stock": f"{round(float(x.get('avg_stock') or 0), 1)} {x.get('unit') or ''}".strip(),
              "has_stock": x.get("has_stock"), "days": x.get("snapshot_days")}
+        if level == "category" and x.get("current_stock") is not None:  # pt.491 — "stock details" questions
+            r["current_stock"] = f"{round(float(x.get('current_stock') or 0), 1)} {x.get('unit') or ''}".strip()
+            r["stock_as_of"] = ((x.get("series") or [{}])[-1] or {}).get("date")
         if level == "product_type":
             r["product_type"] = x.get("label")
         if karats:
@@ -324,6 +327,9 @@ async def _run(intent: str, spec: Dict[str, Any], u: Dict[str, Any], allowed, qu
         except Exception as e:  # noqa: BLE001
             logger.error("[ai-assistant] stock_turn failed: %s", e)
             return {"intent": "stock_turn", "error": "Could not compute the stock turn just now."}
+    if intent in ("duty_roster", "scheme_collection"):  # pt.491
+        from helpers.ai_store_ops import duty_roster_data, scheme_collection_data
+        return await (duty_roster_data if intent == "duty_roster" else scheme_collection_data)(spec, allowed, now)
     if intent == "general":
         return {"intent": "general", "note": "No business data needed unless an attached_document is present — answer from general knowledge about Nishka One (an HR + sales portal for Nishka Jewellery) and be brief."}
     from routes.ai_search import _run_intent
@@ -335,10 +341,13 @@ async def _run(intent: str, spec: Dict[str, Any], u: Dict[str, Any], allowed, qu
 # ── prompts ──────────────────────────────────────────────────────────
 def _classify_sys() -> str:
     from routes.ai_search import _CLASSIFY_SYS
-    base = _CLASSIFY_SYS.replace('"employee_lookup","unknown"]', '"employee_lookup","scheme_customers","sop_policy","stock_turn","general","unknown"]')
+    base = _CLASSIFY_SYS.replace('"employee_lookup","unknown"]', '"employee_lookup","scheme_customers","scheme_collection","sop_policy","stock_turn","duty_roster","general","unknown"]')
     return base + """
 Additional intents:
 - "scheme_customers": anything about scheme / instalment customers — how many are overdue or due, overdue amount, Direct (no salesperson) schemes, who opened the most schemes this month / the scheme leader, a store's scheme book. Fill branch / month / year when named.
+- "scheme_collection": scheme / instalment COLLECTION for a month — how much was collected vs due, collection %, unpaid instalments, "scheme collection this month / last month", "my collection" / "collection sales" when NO product collection is named (a named jewellery collection such as "Spark of Diwali" is sales_turnover). Fill branch / month / year when named.
+- "duty_roster": who is on duty / working today (or tomorrow / a date → date_ref), how many staff are on the morning or evening shift, who is off or on leave, the store's duty roster. Fill branch when named.
+- Stock questions ("stock details", "how much stock do we have", "current / closing stock", "stock in Karama") are "stock_turn" — its rows carry current_stock.
 - "sop_policy": HR policies, SOPs, procedures, rules ("what is the leave policy", "how do I process a sales return", "dress code", "probation rules").
 - "stock_turn": stock turn / turnover ratio / how fast stock moves / slow or dead stock / turn vs target — for a store, a category (gold jewellery, diamond, coins → segment) or a PRODUCT TYPE ("stock turn for bangles in Karama" → branch Karama, filters {"product_type":"BANGLE"}). Period: date_from/date_to or month when stated, else leave null (last 3 months is assumed). Sales of a product type (how much / how many bangles SOLD) is sales_turnover, not stock_turn.
 - "general": greetings, thanks, what can you do, explanations that need no company data. ALSO use "general" when the conversation has an ATTACHED DOCUMENT (an uploaded report's figures or a morning briefing) and the question is about that document itself ("why did overdue grow?", "which store should I focus on?", "explain the third bullet") — the document is always supplied as DATA.
@@ -350,11 +359,15 @@ def _answer_sys() -> str:
     from routes.ai_search import _ANSWER_SYS
     return _ANSWER_SYS + """
 - For scheme_customers DATA: open with open_total and the overdue count / amount_due, mention direct_no_salesperson when > 0 (one line), then the new_scheme_leaders for "month" as "1. SELLER — N new schemes · AED value", and by_branch lines when more than one store. Use the note when relevant.
+- For scheme_collection DATA: per store one line "STORE — collected AED paid_aed of due_aed (rate_pct%) · paid_n of due_n instalments · unpaid unpaid_n (AED unpaid_aed) · new_n new schemes", then the total when more than one store; say the month label and report_as_of once; mention the running-month note when present.
+- For duty_roster DATA: per store "STORE — on duty N: morning X · evening Y · full day Z · off W · leave L", then the names per shift when the user asks who (or when the store has 12 or fewer staff on duty); for a store with published false give its note. Say the date once.
+- For stock_turn rows with current_stock: when the user asks about stock, give current_stock (with unit, as of stock_as_of) per category first, then the turn.
 - For sop_policy DATA: answer from "matches" only, cite the SOP title (and code) you used, give the steps as a short numbered list when the question is "how do I…"; if matches is empty say it is not documented in the SOP library and whom to ask.
 - For stock_turn DATA: one line per row "STORE · Category › Product type — turn X vs target Y (gap %, health) · sold S · avg stock A" (omit target/gap when null; say "no target set"), karats as a short indented list when present; for category rows mention the slowest_types (and dead_stock when true). Quote the period once. Never recompute a turn.
 - For sales_turnover DATA with group_by "product_type": the keys are product types (Bangle, Necklace …); give pieces and turnover for each; when the user compared two types, answer the comparison directly first. Mention history_note when present.
-- For general DATA: answer briefly and helpfully; you are the Nishka One assistant and can look up sales (by collection, category, product type, supplier, purity …), stock turn, walk-ins, incentives, scheme customers, staff and SOP policies for the asker's stores, up to 24 months back.
+- For general DATA: answer briefly and helpfully; you are the Nishka One assistant and can look up sales (by collection, category, product type, supplier, purity …), current stock and stock turn, walk-ins, today's duty roster (morning / evening staff), scheme collection, incentives, scheme customers, staff and SOP policies for the asker's stores, up to 24 months back.
 - When DATA contains "attached_document" (an uploaded report's stats + note, or a morning briefing with its figures), the user is asking about THAT document: answer from its numbers first, quote the exact figures, and say plainly when the document does not contain what they ask.
+- When DATA contains "out_of_scope": the user asked about asked_branch, which is NOT one of their stores. Start with ONE polite line, e.g. "KARAMA isn't one of your stores, so I can't share its figures — here it is for your stores (BARSHA, HAMDAN):", then answer from DATA, which already covers only your_stores. Never give or guess any figure for asked_branch.
 - You are talking in a running conversation — keep continuity with earlier turns and never repeat the full context."""
 
 
@@ -401,6 +414,8 @@ async def prepare_for_user(u: Dict[str, Any], session_id: str, question: str):
     branches = await _active_branches()
     ctx = (f"Current date: {now.strftime('%d/%m/%Y')} (UAE). Current month={now.month}, year={now.year}. Active branches: {', '.join(branches)}. "
            f"The asker is employee {u['employee_id']} ({u.get('name') or ''}, {u.get('role') or ''}).")
+    if allowed is not None:  # pt.491 — directors: the answer covers exactly their stores, never "other branches are missing"
+        ctx += f" The asker's stores (all data is limited to these): {', '.join(sorted(allowed)) or 'none'}."
     user_msg_id = uuid.uuid4().hex
     await db[MSGS].insert_one({"message_id": user_msg_id, "session_id": session_id, "employee_id": u["employee_id"], "role": "user", "content": q, "created_at": datetime.now(timezone.utc).isoformat()})
     try:
@@ -413,7 +428,14 @@ async def prepare_for_user(u: Dict[str, Any], session_id: str, question: str):
         logger.error("[ai-assistant] classify failed: %s", e)
         spec = {"intent": "unknown"}
     intent = spec.get("intent") or "unknown"
+    out_scope = None
+    asked = normalize_branch(str(spec.get("branch") or "")) if spec.get("branch") else None
+    if asked and allowed is not None and asked not in allowed:  # pt.492 — another store: one polite line, then the asker's own stores
+        out_scope = {"asked_branch": asked, "your_stores": sorted(allowed)}
+        spec = {**spec, "branch": None}
     data = await _run(intent, spec, u, allowed, q)
+    if out_scope:
+        data = {**data, "out_of_scope": out_scope}
     attached = await _load_context(s.get("context"))
     if attached:
         data = {**data, "attached_document": attached}

@@ -53,7 +53,7 @@ async def _send(phone: str, template: str, values: list, kind: str, eid: str, re
     from routes.whatsapp_nexus import send_template
     res = await send_template(phone, template, values)
     try:
-        await log_send(phone, fill(template, values), res, "routes.crm_whatsapp", {"module": "routes.crm_whatsapp", "kind": f"crm_{kind}"})
+        await log_send(phone, fill(template, values), res, "routes.crm_whatsapp", {"module": "routes.crm_whatsapp", "kind": f"crm_{kind}", "by": eid, "contact_id": ref.get("contact_id")})
     except Exception as e:  # noqa: BLE001
         logger.warning("[crm-wa] send log failed: %s", e)
     if res.get("success"):
@@ -150,7 +150,7 @@ async def _send_lead(me: dict, body: dict) -> dict:
         from routes.whatsapp_nexus import send_text
         res = await send_text(phone, text)
         try:
-            await log_send(phone, text, res, "routes.crm_whatsapp", {"module": "routes.crm_whatsapp", "kind": "crm_lead_text"})
+            await log_send(phone, text, res, "routes.crm_whatsapp", {"module": "routes.crm_whatsapp", "kind": "crm_lead_text", "by": eid})
         except Exception:  # noqa: BLE001
             pass
         if res.get("success"):

@@ -1042,6 +1042,7 @@ function crmShowContactModal(editId) {
 
   if (ct) {
     html += '<div id="crm-c-trend" data-testid="crm-c-trend" style="margin-bottom:18px;border:1px solid #EEF2F7;border-radius:10px;padding:12px;min-height:40px"><div style="font-size:12px;color:#999">Loading purchase trend…</div></div>';
+    if (ct.phone && typeof waHistoryOpen === 'function') html += '<button type="button" onclick="waHistoryOpen(\'/customer-wa-history?contact_id=' + encodeURIComponent(ct.contact_id) + '\', \'' + String(ct.name || '').replace(/['"\\<>]/g, '') + '\')" data-testid="crm-c-wa-history" style="margin:-8px 0 16px;background:#F0FDF4;color:#128C7E;border:1px solid #BBF7D0;padding:6px 12px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700"><i class="fab fa-whatsapp"></i> WhatsApp history — every message Nishka sent this customer</button>';
   }
 
   html += '<div style="display:flex;justify-content:flex-end;gap:8px">';

@@ -46,7 +46,7 @@ PAYING = {"ACTIVE", "RUNNING", "LIVE", "OVERDUE"}
 # projection for payout / CRM reads — the full POS row is ~1.2 KB and 4,000+ rows otherwise take ~1 min on a slow DB link
 LEAN = {"_id": 0, "invoice_number": 1, "customer_name": 1, "mobile": 1, "scheme_type": 1, "redemption_on": 1, "first_installment_amount": 1, "installments_paid": 1,
         "installments_total": 1, "paid_amount": 1, "balance_amount": 1, "invoice_date": 1, "maturity_date": 1, "next_payment_date": 1, "last_installment_date": 1,
-        "pos_status": 1, "scheme_status": 1, "store_branch": 1, "employee_name": 1, "employee_id": 1, "sales_person_raw": 1, "incentive": 1, "paid_history": 1, "crm": 1, "followup": 1, "seller_assigned": 1}
+        "pos_status": 1, "scheme_status": 1, "store_branch": 1, "employee_name": 1, "employee_id": 1, "sales_person_raw": 1, "incentive": 1, "paid_history": 1, "crm": 1, "followup": 1, "seller_assigned": 1, "part_review": 1}
 DIRECT_LABEL = "Direct — no salesperson"  # pt.458 — mirrored in routes/scheme_crm.py
 
 POLICY_DEFAULT = {
@@ -599,7 +599,7 @@ def _remind_kind(d: dict):
     from routes.scheme_reminders import kind_of
     return kind_of(d)
 DUE_KINDS = {"due_today": 0, "due_24h": 1, "due_7d": 7}  # pt.395 — days ahead from today (UAE)
-FU_KINDS = ("missed", "promised", "no_answer", "uncontacted", "paid_recent") + tuple(DUE_KINDS)
+FU_KINDS = ("missed", "promised", "no_answer", "uncontacted", "paid_recent", "part_paid") + tuple(DUE_KINDS)
 SORTS = {"due": [("crm.rank", 1), ("crm.days_overdue", -1), ("next_payment_date", 1)], "months_missed": [("crm.months_missed", -1), ("crm.amount_due", -1)],
          "amount_due": [("crm.amount_due", -1), ("crm.days_overdue", -1)], "paid_desc": [("installments_paid", -1), ("paid_amount", -1)], "paid_asc": [("installments_paid", 1), ("paid_amount", 1)],
          "paid_amount": [("paid_amount", -1)], "balance": [("balance_amount", -1)], "next_due": [("next_payment_date", 1)], "customer": [("customer_name", 1)], "joined": [("invoice_date", -1)],
@@ -614,6 +614,9 @@ def _fu_filter(kind: str, today_iso: str, since: Optional[datetime] = None) -> d
     if kind in DUE_KINDS:
         end = (date.fromisoformat(today_iso) + timedelta(days=DUE_KINDS[kind])).isoformat()
         return {"next_payment_date": {"$gte": today_iso, "$lte": end}, "crm.state": {"$in": OPEN_STATES}}
+    if kind == "part_paid":  # pt.492 — paid amount is not a whole number of instalments
+        from routes.scheme_part_payments import mongo_filter
+        return mongo_filter()
     if kind == "paid_recent":
         return {"paid_history": {"$elemMatch": {"at": {"$gte": since}}}} if since else {"_id": None}
     if kind == "promised":
@@ -759,6 +762,7 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
         total = await db[COL].count_documents(f)
         docs = await db[COL].find(f, LEAN).sort((SORTS.get(sort) or SORTS["due"]) + [("invoice_number", 1)]).skip(offset).limit(limit).to_list(None)  # stable pages on ties
     from routes.scheme_crm import _wa_text  # pt.391 — same WhatsApp text as the follow-up desk
+    from routes.scheme_part_payments import row_view as _part_view
     from urllib.parse import quote as _q
     contacts = pol.get("store_contacts") or {}
     rows = []
@@ -794,7 +798,7 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
                 if pat >= since_q:
                     paid_recent = {"from": lastp.get("from"), "to": lastp.get("to"), "amount": round(float(lastp.get("amount_to") or 0) - float(lastp.get("amount_from") or 0), 2) if lastp.get("amount_to") is not None else None,
                                    "report_as_of": lastp.get("report_as_of"), "was_overdue": bool(lastp.get("was_overdue"))}
-        rows.append({"paid_recent": paid_recent, "tel": f"tel:{mobile_intl}" if mobile_intl else None, "wa_link": f"https://wa.me/{mobile_intl.lstrip('+')}?text={_q(wa_text)}" if (mobile_intl and wa_text) else None,
+        rows.append({"paid_recent": paid_recent, "part_payment": _part_view(d), "tel": f"tel:{mobile_intl}" if mobile_intl else None, "wa_link": f"https://wa.me/{mobile_intl.lstrip('+')}?text={_q(wa_text)}" if (mobile_intl and wa_text) else None,
                      "remind_kind": _remind_kind(d),  # pt.489/490 — one-click template reminder: 'overdue' | 'due_soon' | None
                      "can_remind": bool(_remind_kind(d)),
                      "wa_reminder_at": (lambda v: (v if v.tzinfo else v.replace(tzinfo=timezone.utc)).isoformat() if isinstance(v, datetime) else v)(fup.get("wa_reminder_at")),
@@ -831,6 +835,7 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     can_assign = bool(_fs.get("ok")) and _fs.get("mode") in ("management", "store_head")  # pt.458
     base_q = {k: v for k, v in query.items() if k not in ("employee_id", "employee_name", "$or", "$and")} if (store_head or _is_management(me)) else dict(query)
     direct_count = await db[COL].count_documents({**base_q, "employee_id": {"$in": [None, ""]}, "employee_name": {"$in": [None, ""]}})
+    from routes.scheme_auto_reminders import can_edit as _auto_can_edit
     return {"rows": rows, "total": total, "counts": counts, "all": total_all, "today": _iso(today), "report": last, "scope": scope, "totals": totals, "sort": sort if sort in SORTS else "due",
             "store_head": store_head, "filter_required": filter_required, "store_branches": sorted(allowed) if (store_head and allowed) else None,
             "state_labels": STATE_LABEL, "upload": (await scheme_upload_recency(5)) if with_upload else None, "can_log_followup": can_log, "fu": fu, "fu_counts": fu_counts,
@@ -838,6 +843,7 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
             "latest_report": {"as_of": latest_batch.get("report_as_of"), "uploaded_at": since.isoformat() if isinstance(since, datetime) else None, "paid_progress": latest_batch.get("paid_progress"),
                               "paid_progress_amount": latest_batch.get("paid_progress_amount"), "recovered_from_overdue": latest_batch.get("recovered_from_overdue")},
             "can_upload": await can_upload_customer_data(me),
+            "can_auto": _auto_can_edit(me),  # pt.491 — Automatic reminders card
             "my_payout": await my_payout_line(str(me.get("employee_id") or "")) if scope == "mine" else None,
             "branches": branches, "sellers": [{"employee_id": a, "name": b} for a, b in sellers], "policy": {k: pol[k] for k in ("rate_pct", "full_clawback_below_installments", "half_clawback_below_installments", "lapse_months")}}
 
@@ -847,6 +853,9 @@ async def run_customer_nudges(dry_run: bool = False, by: str = "scheduler") -> d
     pol = await load_policy()
     if not pol.get("customer_nudge_enabled") and not dry_run:
         return {"skipped": True, "reason": "customer nudges are switched off in the scheme policy"}
+    from routes.scheme_auto_reminders import auto_enabled
+    if not dry_run and await auto_enabled():  # pt.491 — the automatic reminders replace this nudge
+        return {"skipped": True, "reason": "the automatic scheme reminders (Scheme Customers) are on"}
     from routes.whatsapp_service import send_whatsapp_text
     today = _today_uae()
     due = today + timedelta(days=int(pol["customer_nudge_days_before"]))
