@@ -596,7 +596,10 @@ async def punch_alert(user: dict, att: dict, s: Optional[dict] = None) -> dict:
         lines.append(f"🙍 {name}'s selfie at {when} did not match the registered face.")
     if not lines:
         return out
-    for mgr in await store_managers(branch, exclude=eid):
+    mgrs = await store_managers(branch, exclude=eid)
+    if user.get("is_test_account") and mgrs:  # pt.502 — a QA punch only ever alerts QA accounts
+        mgrs = [u["employee_id"] async for u in db.users.find({"employee_id": {"$in": mgrs}, "is_test_account": True}, {"_id": 0, "employee_id": 1})]
+    for mgr in mgrs:
         try:
             await _notify(mgr, "Punch alert", " ".join(lines) + " Open Attendance → Team to review.", "attendance_punch_alert")
             out["alerted"].append(mgr)

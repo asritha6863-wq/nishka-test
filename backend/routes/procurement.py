@@ -1179,8 +1179,9 @@ _SIMILAR_STOP = {"for", "the", "and", "with", "pcs", "nos", "new", "item", "item
 async def similar_requisitions(request: Request, q: str = "", exclude: str = ""):
     """pt.502 — warn while a new request is filled in: open requests (any store) already carrying the same items.
     q = item descriptions separated by '|'. A line matches when most of its words (3+ letters) appear in an open request's line."""
-    actor, _settings, _caps = await _ctx(request)
+    actor, _settings, caps = await _ctx(request)
     me = str(actor.get("employee_id") or "")
+    scope = _branch_filter(actor, caps)  # the stores this person can already see requests for (procurement / admins: all)
     out, seen = [], set()
     for text in [t.strip() for t in (q or "").split("|") if t.strip()][:10]:
         words = list(dict.fromkeys(w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) >= 3 and w not in _SIMILAR_STOP))[:6]
@@ -1189,6 +1190,8 @@ async def similar_requisitions(request: Request, q: str = "", exclude: str = "")
         need = len(words) if len(words) <= 2 else max(2, -(-len(words) * 3 // 5))
         filt = {"pr_id": {"$ne": exclude}, "lines.description": {"$regex": "|".join(re.escape(w) for w in words), "$options": "i"},
                 "$or": [{"status": {"$in": [*PR_STAGES, "approved", "po_created"]}}, {"status": "draft", "requested_by.employee_id": me}]}
+        if "branch" in scope:
+            filt["$and"] = [{"$or": [{"branch": scope["branch"]}, {"requested_by.employee_id": me}]}]
         async for pr in db.proc_requisitions.find(filt, {"_id": 0, "pr_id": 1, "number": 1, "branch": 1, "status": 1, "lines.description": 1, "lines.qty": 1, "requested_by.name": 1, "created_at": 1, "po_number": 1}).sort("created_at", -1).limit(40):
             if pr["pr_id"] in seen:
                 continue

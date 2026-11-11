@@ -8,3 +8,5 @@
 - Renewal reminders 60/30/15/7 days (+ expiry day, weekly after) until updated — WhatsApp + e-mail + app; coloured countdown on store list + app Home card.
 - Duplicate request warning while filling a new request (open requests with the same items).
 - Face ID login offered after setting a new password (phones).
+
+## DONE 11/11/2026 — see PRD.md pt.502. Owner decisions in the forked session: everyone at another store → accepted + manager approval (not refused); reminders 60/30/14/7 (not 15).
