@@ -855,17 +855,20 @@ async function _esLoadTickBoard(silent) {
 }
 function _esTickBoardHtml(d) {
   const sm = d.summary || {};
-  const allReached = d.report_sent_at && sm.total > 0 && sm.reached === sm.total;
-  const headBg = !d.report_sent_at ? '#F1F5F9' : (allReached ? '#ECFDF5' : (sm.failed ? '#FEF2F2' : '#FFFBEB'));
-  const headFg = !d.report_sent_at ? '#475569' : (allReached ? '#065F46' : (sm.failed ? '#991B1B' : '#92400E'));
+  const last = d.showing_last ? d.last_sent : null; // pt.501 — before today's send the board shows the previous report
+  const isSent = !!(d.report_sent_at || last);
+  const allReached = isSent && sm.total > 0 && sm.reached === sm.total;
+  const headBg = !isSent ? '#F1F5F9' : (allReached ? '#ECFDF5' : (sm.failed ? '#FEF2F2' : '#FFFBEB'));
+  const headFg = !isSent ? '#475569' : (allReached ? '#065F46' : (sm.failed ? '#991B1B' : '#92400E'));
   let title;
   if (!d.whatsapp_enabled) title = 'WhatsApp channel is OFF — no ticks to show';
   else if (d.sending) title = 'Sending today\'s report now…';
+  else if (last) title = 'Report sent ' + (last.sent_label || '') + ' UAE' + (last.sent_by ? ' by ' + last.sent_by : '') + ' · next report (sales of ' + (d.next_report_date || '') + ')' + (d.fire_time_uae ? ' at ' + d.fire_time_uae + ' UAE' : '');
   else if (!d.report_sent_at) title = 'Not sent yet today' + (d.fire_time_uae ? ' · scheduled ' + d.fire_time_uae + ' UAE' : '');
   else title = 'Report sent ' + _esTickTime(d.report_sent_at) + ' UAE' + (d.sent_by ? ' by ' + d.sent_by : '') + (d.send_count > 1 ? ' · ' + d.send_count + ' sends' : '');
   let h = '<div style="border:1px solid #E5E7EB;border-radius:10px;overflow:hidden;background:#fff">'
     + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:' + headBg + ';color:' + headFg + '">'
-    + '<div><div style="font-weight:800;font-size:12px" data-testid="es-tick-title"><i class="fab fa-whatsapp" style="margin-right:6px"></i>Delivery board · ' + d.day + '</div>'
+    + '<div><div style="font-weight:800;font-size:12px" data-testid="es-tick-title"><i class="fab fa-whatsapp" style="margin-right:6px"></i>Daily Sales delivery · sales of ' + (d.report_date || d.day) + '</div>'
     + '<div style="font-size:11px;margin-top:1px" data-testid="es-tick-subtitle">' + title + '</div></div>'
     + '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">'
     + _esTickChip('read', sm.read) + _esTickChip('delivered', sm.delivered) + _esTickChip('sent', sm.sent) + _esTickChip('awaiting', sm.awaiting) + _esTickChip('failed', sm.failed)

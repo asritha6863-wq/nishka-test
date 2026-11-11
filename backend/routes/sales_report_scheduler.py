@@ -57,7 +57,7 @@ HO_EXCLUDE = ["HO", "HEAD OFFICE", "HEADOFFICE"]
 _task = None
 
 
-DELIVERY_STATUS_IDS = {"007", "107"}   # pt.294 — who may see WhatsApp send/read status (+ superadmin role)
+DELIVERY_STATUS_IDS = {"007"}   # pt.294 → pt.501: only 007 (+ superadmin role) see the Daily Sales WhatsApp send/read status
 
 
 def _can_see_delivery(actor) -> bool:
@@ -1140,9 +1140,9 @@ async def tick_board(request: Request):
     the app's Home card; ticks upgrade as ConnectPanels posts receipts."""
     from helpers.session_auth import current_actor, actor_rank
     actor = current_actor(request)
-    # pt.294 — WhatsApp send status is for 007, 107 (Tariq) and the SuperAdmin account ONLY.
+    # pt.294 / pt.501 — WhatsApp send status is for 007 and the SuperAdmin account ONLY.
     if not _can_see_delivery(actor):
-        raise HTTPException(403, "Only 007, Tariq (107) or Super Admin can view the delivery board.")
+        raise HTTPException(403, "Only 007 or Super Admin can view the delivery board.")
     # pt.400 — Permission Center decides: WhatsApp Delivery module revoked → no board
     from helpers.permissions import verify_permission as _rbac_ok
     if not await _rbac_ok(str((actor or {}).get("employee_id") or ""), "whatsapp_delivery", "view"):
@@ -1188,11 +1188,20 @@ async def tick_board(request: Request):
     summary["reached"] = summary["read"] + summary["delivered"]
     ncfg = await get_scheduler(NUDGE_KEY)
     # pt.500 — the card is about the SALES date (yesterday), not today; before today's send the ticks are still the last send's
-    last = None if ran else await db[PUBLISH_COL].find_one({"status": "sent", "day_key": {"$lt": day_key}}, {"_id": 0, "result_day": 1, "day_key": 1, "sent_at": 1}, sort=[("day_key", -1)])
+    last = None if ran else await db[PUBLISH_COL].find_one({"status": "sent", "day_key": {"$lt": day_key}}, {"_id": 0, "result_day": 1, "day_key": 1, "sent_at": 1, "requested_by_name": 1, "send_count": 1}, sort=[("day_key", -1)])
+    # pt.501 — until today's report goes out the card IS the previous report (title, colours, sent time)
+    showing_last = bool(last and last.get("result_day"))
+    try:
+        last_label = datetime.fromisoformat(str(last.get("sent_at"))).strftime("%d/%m %H:%M") if showing_last and last.get("sent_at") else ""   # stored as UAE time
+    except ValueError:
+        last_label = ""
     return {
         "day": _now_uae().strftime("%d/%m/%Y"),
-        "report_date": _ddmmyyyy((pub or {}).get("result_day") or _yesterday_iso()),
-        "last_sent": {"report_date": _ddmmyyyy(last.get("result_day") or ""), "sent_at": last.get("sent_at")} if last and last.get("result_day") else None,
+        "report_date": _ddmmyyyy(last["result_day"]) if showing_last else _ddmmyyyy((pub or {}).get("result_day") or _yesterday_iso()),
+        "next_report_date": _ddmmyyyy((pub or {}).get("result_day") or _yesterday_iso()),
+        "showing_last": showing_last,
+        "last_sent": {"report_date": _ddmmyyyy(last["result_day"]), "sent_at": last.get("sent_at"), "sent_label": last_label,
+                      "sent_by": last.get("requested_by_name"), "send_count": int(last.get("send_count") or 1)} if showing_last else None,
         "whatsapp_enabled": do_whatsapp,
         "enabled": bool(cfg.get("enabled", True)),
         "fire_time_uae": cfg.get("fire_time_uae") or "",
@@ -1616,7 +1625,7 @@ async def read_scorecard_endpoint(request: Request, days: int = 7):
     from helpers.session_auth import current_actor, actor_rank
     actor = current_actor(request)
     if not _can_see_delivery(actor):
-        raise HTTPException(403, "Only 007, Tariq (107) or Super Admin can view the read scorecard.")
+        raise HTTPException(403, "Only 007 or Super Admin can view the read scorecard.")
     return await read_scorecard(max(1, min(int(days or 7), 31)))
 
 
@@ -1674,7 +1683,7 @@ async def nudge_status(request: Request):
     from helpers.session_auth import current_actor, actor_rank
     actor = current_actor(request)
     if not _can_see_delivery(actor):
-        raise HTTPException(403, "Only 007, Tariq (107) or Super Admin can view the nudge status.")
+        raise HTTPException(403, "Only 007 or Super Admin can view the nudge status.")
     cfg = await get_scheduler(NUDGE_KEY)
     day_key = _now_uae().strftime("%Y-%m-%d")
     log = await db[NUDGE_LOG_COL].find_one({"day_key": day_key}, {"_id": 0}) or {}

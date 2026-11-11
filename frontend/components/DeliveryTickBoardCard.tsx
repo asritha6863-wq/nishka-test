@@ -8,7 +8,7 @@ import Colors from '../constants/Colors';
 type Tick = 'read' | 'delivered' | 'sent' | 'awaiting' | 'not_sent' | 'failed' | 'undelivered' | 'rejected';
 interface Row { name: string; employee_id?: string; phone_masked?: string; scope?: string; tick: Tick; at?: string | null; error?: string | null; nudged_at?: string | null; streak?: number; on_time_days?: number; send_days?: number }
 interface Board {
-  day: string; report_date?: string; last_sent?: { report_date: string; sent_at?: string } | null; whatsapp_enabled: boolean; enabled: boolean; fire_time_uae: string; report_sent_at: string | null;
+  day: string; report_date?: string; last_sent?: { report_date: string; sent_at?: string; sent_label?: string; sent_by?: string; send_count?: number } | null; showing_last?: boolean; next_report_date?: string; whatsapp_enabled: boolean; enabled: boolean; fire_time_uae: string; report_sent_at: string | null;
   send_count: number; sent_by?: string | null; sending: boolean; receipts_active: boolean; rows: Row[];
   summary: { total: number; read: number; delivered: number; sent: number; awaiting: number; failed: number; reached: number };
   nudge?: { enabled: boolean; fire_time_uae: string; mode: string; done: boolean; reason?: string | null; ran_at?: string | null; nudged_count: number; can_nudge: boolean;
@@ -62,11 +62,13 @@ export function DeliveryTickBoardCard() {
   if (!data || !data.whatsapp_enabled) return null;
 
   const sm = data.summary;
-  const sent = !!data.report_sent_at;
+  const last = data.showing_last ? data.last_sent : null; // pt.501 — before today's send the card shows the previous report
+  const sent = !!data.report_sent_at || !!last;
   const allReached = sent && sm.total > 0 && sm.reached === sm.total;
   const colors: [string, string] = !sent ? ['#334155', '#475569'] : allReached ? ['#065F46', '#047857'] : sm.failed ? ['#7F1D1D', '#B91C1C'] : ['#92400E', '#B45309'];
   const subtitle = data.sending ? 'Sending now…'
-    : !sent ? `Not sent yet · scheduled ${data.fire_time_uae || '—'} UAE${data.last_sent ? ` · ticks below are the last report (sales of ${data.last_sent.report_date})` : ''}`
+    : last ? `Sent ${last.sent_label || ''} UAE${last.sent_by ? ` by ${shortName(last.sent_by)}` : ''} · next report (sales of ${data.next_report_date}) at ${data.fire_time_uae || '—'} UAE`
+    : !sent ? `Not sent yet · scheduled ${data.fire_time_uae || '—'} UAE`
       : `Sent ${gst(data.report_sent_at)} UAE${data.sent_by ? ` by ${shortName(data.sent_by)}` : ''}${data.send_count > 1 ? ` · ${data.send_count} sends` : ''}`;
   const chips: [string, number][] = [['read', sm.read], ['delivered', sm.delivered], ['sent', sm.sent], ['awaiting', sm.awaiting], ['failed', sm.failed]];
 

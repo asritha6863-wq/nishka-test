@@ -582,7 +582,7 @@ export default function Home() {
           </View>
         )}
 
-        {/* pt.268 — Daily Sales WhatsApp delivery ticks. pt.294: 007, Tariq 107 and the SuperAdmin account ONLY; hides itself on 403 */}
+        {/* pt.268 — Daily Sales WhatsApp delivery ticks. pt.294/pt.501: 007 and the SuperAdmin account ONLY; hides itself on 403 */}
         {deferReady && ownerCards && hasModule('whatsapp-delivery') && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <DeliveryTickBoardCard />
