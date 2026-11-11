@@ -1155,7 +1155,7 @@ function renderDepartmentMasterTab() {
   if(items.length === 0) {
     html += '<div style="text-align:center;padding:30px;color:#999">No departments yet.</div>';
   } else {
-    html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><tr style="background:#FDF2F4"><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">#</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Name</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">HOD</th><th style="padding:10px;text-align:center;font-size:13px;border-bottom:2px solid #F0D4DB">Employees</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Status</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Actions</th></tr>';
+    html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><tr style="background:#FDF2F4"><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">#</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Name</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">HOD</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">HO staff Director</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">HO staff Manager</th><th style="padding:10px;text-align:center;font-size:13px;border-bottom:2px solid #F0D4DB">Employees</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Status</th><th style="padding:10px;text-align:left;font-size:13px;border-bottom:2px solid #F0D4DB">Actions</th></tr>';
     items.forEach((item, i) => {
       const meta = item.metadata || {};
       const hodUser = meta.hod_id ? users.find(u=>u.employee_id===meta.hod_id) : null;
@@ -1165,6 +1165,9 @@ function renderDepartmentMasterTab() {
       html += '<td style="padding:10px;font-size:13px">'+(i+1)+'</td>';
       html += '<td style="padding:10px;font-weight:600;font-size:13px">'+item.value+'</td>';
       html += '<td style="padding:10px;font-size:13px">'+(hodUser ? '<span style="color:#10B981;font-weight:600">'+hodUser.employee_id+' - '+hodUser.name+'</span>' : '<span style="color:#F59E0B">Not Assigned</span>')+'</td>';
+      const fol = _deptFollow(meta, users);
+      html += '<td style="padding:10px;font-size:13px" data-testid="dept-director-'+i+'">'+_deptHeadCell(fol.dir, fol.dirSrc)+'</td>';
+      html += '<td style="padding:10px;font-size:13px" data-testid="dept-manager-'+i+'">'+_deptHeadCell(fol.mgr, fol.mgrSrc)+'</td>';
       html += '<td style="padding:10px;text-align:center;font-size:13px">'+empCount+'</td>';
       html += '<td style="padding:10px;font-size:13px">'+(isActive ? '<span style="color:#10B981;font-weight:600">Active</span>' : '<span style="color:#999">Inactive</span>')+'</td>';
       html += '<td style="padding:10px">';
@@ -1174,8 +1177,24 @@ function renderDepartmentMasterTab() {
     });
     html += '</table></div>';
   }
+  html += '<div style="margin-top:10px;font-size:12px;color:#8A8F98" data-testid="dept-follow-note">Head Office staff with no Director / Manager of their own follow their department: Manager = the Manager picked, else the HOD · Director = the Director picked, else whoever the HOD reports to. Staff already assigned keep theirs.</div>';
   html += '<div id="dept-master-modal"></div>';
   return html;
+}
+
+// pt.498 — who a department's Head Office staff follow (mirrors helpers/transfers.department_heads)
+function _deptFollow(meta, users) {
+  const by = id => id ? (users.find(u => u.employee_id === id) || {employee_id: id, name: ''}) : null;
+  const head = meta.hod_id ? by(meta.hod_id) : null;
+  const dirId = meta.director_id || (head ? (head.director_id || head.manager_id || '') : '');
+  return {
+    mgr: by(meta.manager_id || meta.hod_id || ''), mgrSrc: meta.manager_id ? '' : 'HOD',
+    dir: by(dirId), dirSrc: meta.director_id ? '' : 'HOD reports to',
+  };
+}
+function _deptHeadCell(u, src) {
+  if (!u) return '<span style="color:#F59E0B">Not set</span>';
+  return '<span style="color:#10B981;font-weight:600">'+u.employee_id+' - '+(u.name||'')+'</span>'+(src ? ' <span style="color:#999;font-size:11px">('+src+')</span>' : '');
 }
 
 function showAddDeptMaster() {
@@ -1209,6 +1228,9 @@ function editDeptMaster(itemId) {
   const users = (window._masterUsers || []).filter(u => u.is_active !== false);
   const relevant = users.filter(u => ['chairman','coo','director','manager','hod'].includes(u.role));
   relevant.sort((a,b) => { const order = {chairman:1,coo:2,director:3,manager:4,hod:5}; return (order[a.role]||99)-(order[b.role]||99); });
+  // pt.498 — keep the current HOD selectable whatever their role (IT's HOD is an 'employee'); otherwise Save cleared it
+  const curHod = meta.hod_id && !relevant.some(u => u.employee_id === meta.hod_id) ? users.find(u => u.employee_id === meta.hod_id) : null;
+  if (curHod) relevant.unshift(curHod);
   let hodOpts = '<option value="">-- Not Assigned --</option>';
   const seen = new Set();
   relevant.forEach(u => {
@@ -1221,6 +1243,11 @@ function editDeptMaster(itemId) {
   html += '<h3 style="margin:0 0 16px;color:#C04365">Edit Department</h3>';
   html += '<div class="form-group"><label>Department Name</label><input id="mdept-edit-name" value="'+item.value+'"></div>';
   html += '<div class="form-group"><label>HOD (Head of Department)</label><select id="mdept-edit-hod" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:13px">'+hodOpts+'</select></div>';
+  const people = users.filter(u => !u.is_test_account && u.role !== 'superadmin').sort((a,b) => (a.name||'').localeCompare(b.name||''));
+  const pick = (sel, blankLabel) => '<option value="">'+blankLabel+'</option>' + people.map(u => '<option value="'+u.employee_id+'"'+(u.employee_id===sel?' selected':'')+'>'+(u.name||'')+' ('+u.employee_id+')</option>').join('');
+  html += '<div class="form-group"><label>Director for Head Office staff</label><select id="mdept-edit-director" data-testid="dept-edit-director" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:13px">'+pick(meta.director_id, '-- Whoever the HOD reports to --')+'</select></div>';
+  html += '<div class="form-group"><label>Manager for Head Office staff</label><select id="mdept-edit-manager" data-testid="dept-edit-manager" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:13px">'+pick(meta.manager_id, '-- The HOD --')+'</select></div>';
+  html += '<div style="font-size:12px;color:#8A8F98;margin-top:-4px">Only staff with a blank Director / Manager follow these; anyone already assigned keeps theirs.</div>';
   html += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn btn-outline" onclick="document.getElementById(\'dept-master-modal\').innerHTML=\'\'">Cancel</button>';
   html += '<button class="btn btn-primary" onclick="submitEditDeptMaster(\''+itemId+'\')">Save</button></div></div></div>';
   document.getElementById('dept-master-modal').innerHTML = html;
@@ -1235,11 +1262,12 @@ async function submitEditDeptMaster(itemId) {
   const hodId = document.getElementById('mdept-edit-hod').value;
   if(!name) return alert('Department name required');
   try {
-    const body = {name:name, hod_id:hodId};
+    const body = {name:name, hod_id:hodId, director_id:document.getElementById('mdept-edit-director').value, manager_id:document.getElementById('mdept-edit-manager').value};
     const res = await fetch(API+'/departments/'+deptId+'?updated_by='+currentUser.employee_id, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
     if(res.ok) {
-      alert('Department updated!');
-      const masRes = await fetch(API+'/masters'); _masterData = await masRes.json();
+      const saved = await res.json();
+      alert('Department updated!' + (saved.heads_filled ? ' ' + saved.heads_filled + ' staff with no Director / Manager now follow their department.' : ''));
+      const [masRes, usrRes] = await Promise.all([fetch(API+'/masters'), fetch(API+'/users')]); _masterData = await masRes.json(); if (usrRes.ok) window._masterUsers = await usrRes.json();
       document.getElementById('dept-master-modal').innerHTML = '';
       renderMasterContent();
     } else { const d = await res.json(); alert(d.detail || 'Failed'); }

@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
+import re
 import uuid
 
 from database import db
@@ -22,6 +23,8 @@ class DepartmentUpdate(BaseModel):
     name: Optional[str] = None
     is_active: Optional[bool] = None
     hod_id: Optional[str] = None
+    director_id: Optional[str] = None  # pt.498 — '' clears; HO staff with a blank Director follow it
+    manager_id: Optional[str] = None
 
 
 class Department(BaseModel):
@@ -59,6 +62,8 @@ def _master_to_dept(m: dict) -> dict:
         "department_id": meta.get("department_id", m.get("item_id", "")),
         "name": m.get("value", ""),
         "hod_id": meta.get("hod_id"),
+        "director_id": meta.get("director_id"),
+        "manager_id": meta.get("manager_id"),
         "hod_name": None,
         "is_active": meta.get("is_active", True),
         "created_by": meta.get("created_by", "system"),
@@ -223,6 +228,12 @@ async def update_department(department_id: str, data: DepartmentUpdate, updated_
         set_fields["metadata.is_active"] = data.is_active
     if data.hod_id is not None:
         set_fields["metadata.hod_id"] = data.hod_id if data.hod_id else None
+    for _k in ("director_id", "manager_id"):
+        _v = getattr(data, _k)
+        if _v is not None:
+            if _v and not await db.users.find_one({"employee_id": _v, "is_active": {"$ne": False}}, {"_id": 1}):
+                raise HTTPException(status_code=400, detail=f"Employee {_v} not found or inactive")
+            set_fields[f"metadata.{_k}"] = _v or None
 
     if not set_fields:
         raise HTTPException(status_code=400, detail="No changes provided")
@@ -248,6 +259,12 @@ async def update_department(department_id: str, data: DepartmentUpdate, updated_
         entity_id=department_id,
         details=set_fields,
     )
+    # pt.498 — only blank Director / Manager on this department's Head Office staff are filled; assigned staff keep theirs
+    if any(k in set_fields for k in ("metadata.hod_id", "metadata.director_id", "metadata.manager_id", "value")):
+        from helpers.transfers import fill_blank_heads
+        _rx = {"$regex": rf"^\s*{re.escape(dept['name'])}\s*$", "$options": "i"}
+        _ids = [u["employee_id"] async for u in db.users.find({"department": _rx}, {"_id": 0, "employee_id": 1})]
+        dept["heads_filled"] = len(await fill_blank_heads(_ids)) if _ids else 0
     return dept
 
 
