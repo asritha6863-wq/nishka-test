@@ -84,15 +84,15 @@ async def set_punch_ids(links: List[dict], by: str = "") -> dict:
     done, errors = [], []
     for ln in links:
         eid, pid = str(ln.get("employee_id") or "").strip(), norm_pid(ln.get("punch_id"))
+        pid = "" if pid == "0" else pid
         if not await db.users.find_one({"employee_id": eid}, {"_id": 1}):
             errors.append({"employee_id": eid, "punch_id": pid, "error": "employee not found"})
             continue
-        if pid and pid != "0":
-            other = await punch_id_owner(pid, exclude=eid)
-            if other:
-                await db.users.update_one({"employee_id": other["employee_id"]}, {"$set": {"biometric_id": None}})
+        other = await punch_id_owner(pid, exclude=eid) if pid else None
+        if other:
+            await db.users.update_one({"employee_id": other["employee_id"]}, {"$set": {"biometric_id": None}})
         await db.users.update_one({"employee_id": eid}, {"$set": {"biometric_id": pid or None, "biometric_id_by": by, "biometric_id_at": datetime.now(timezone.utc).isoformat()}})
-        done.append({"employee_id": eid, "punch_id": pid or None})
+        done.append({"employee_id": eid, "punch_id": pid or None, "taken_from": f"{other['employee_id']} {other.get('name') or ''}".strip() if other else None})
     try:
         from routes.users import _bump_users_cache
         _bump_users_cache()
@@ -361,7 +361,7 @@ async def sync(from_day: Optional[str] = None, to_day: Optional[str] = None) -> 
             return {"status": "error", "error": f"{type(e).__name__}: {e}"[:300]}
 
 
-COMMON_NAMES = {"MOHAMMED", "MUHAMMED", "MOHAMED", "MOHAMMAD", "MUHAMMAD", "MOHD", "AHAMMED", "AHMED", "AHAMED", "ABDUL", "SYED", "SAYYED", "KUMAR"}
+COMMON_NAMES = {"MOHAMMED", "MUHAMMED", "MOHAMED", "MOHAMMAD", "MUHAMMAD", "MOHD", "AHAMMED", "AHMED", "AHAMED", "ABDUL", "SYED", "SAYYED", "KUMAR", "HUSSAIN", "FATHIMA"}
 
 
 def _tokens(name: str) -> Set[str]:

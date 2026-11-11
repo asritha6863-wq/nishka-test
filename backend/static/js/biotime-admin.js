@@ -166,7 +166,8 @@ async function _btSendLinks(links) {
 }
 async function _btAfterLink(d) {
   if (!d) return;
-  const err = (d.errors || []).map(e => `${e.punch_id} → ${e.employee_id}: ${e.error}`).join('; ');
+  const err = (d.errors || []).map(e => `${e.punch_id} → ${e.employee_id}: ${e.error}`).join('; ')
+    + (d.linked || []).filter(x => x.taken_from).map(x => ` · Punch ID ${x.punch_id} was taken off ${x.taken_from}`).join('');
   await biotimeStaffCheck();
   const msg = document.getElementById('bt-link-msg');
   if (msg) msg.innerHTML = `<span style="color:#166534;font-weight:700">✓ ${d.linked.length} Punch ID(s) saved · ${d.moved.punches} past punches moved (${d.moved.days} days rebuilt)</span>${err ? ` <span style="color:#B91C1C">${_btEsc(err)}</span>` : ''}`;

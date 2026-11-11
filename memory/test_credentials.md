@@ -1,3 +1,5 @@
+> **pt.504 (11/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt504_punch_ids.py -p no:xdist` (QA 9012/9013 Punch IDs 99012/99013, always cleared). 9 REAL Punch IDs exist (owner-approved) — never unlink them in tests.
+
 > **pt.503 (11/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt503_heartbeat_biotime.py -p no:xdist -k "not sync_now"` (9001 + 9013; inserts/cleans ATT-QA503-HB) · `python3 backend/tests/test_pt503_biotime_pure.py` · Expo machine-line seed `python3 backend/tests/_pt503_seed.py [--remove]` (9013). BioTime creds live only in backend env — never print them.
 
 > **pt.502 (11/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt502_punch_leave_onetap.py -p no:xdist` (QA admin 9001; temporarily sets 9013.manager_id=9011 for the punch-approval flow and restores 017; cleans 9013's punch today, attendance_punch_tokens, QA-TA PR + decide tokens, QA493 seed). UI seed `python3 backend/tests/_pt502_licence_seed.py [--remove]`. Never punch in as real staff or tick real staff punch places in tests.

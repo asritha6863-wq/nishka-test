@@ -235,9 +235,10 @@ async def biotime_punch_ids_import(request: Request, file: UploadFile = File(...
 
 
 @router.get("/biotime/staff-check")
-async def biotime_staff_check():
+async def biotime_staff_check(request: Request):
     """pt.503 — machine staff numbers vs Nishka One: name looks different / number not in Nishka One."""
     from routes.biotime_attendance import staff_check
+    await _require_hr(request)
     try:
         return await staff_check()
     except Exception as e:  # noqa: BLE001
