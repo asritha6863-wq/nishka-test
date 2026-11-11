@@ -1633,7 +1633,7 @@ def read_scorecard_html(sc: dict) -> str:
     """Email-safe HTML block for the Weekly Stock Radar."""
     if not sc.get("receipts_active"):
         return ('<div style="color:#92400E;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;padding:8px 10px;font-size:12px">'
-                'No read data yet — the ConnectPanels delivery webhook isn\'t wired, so read receipts aren\'t flowing. '
+                'No read data yet — e& Nexus is not sending delivered / read updates yet, so read receipts aren\'t flowing. '
                 'Once it is, this table shows who opened the Daily Sales report and how quickly.</div>')
     leaders = sc.get("leaders") or []
     if not leaders or not sc.get("send_days"):
@@ -1728,9 +1728,9 @@ async def recipients_status():
             "ids": cfg.get("delivery_alert_ids") or ["007"],
             "offset_min": int(cfg.get("delivery_alert_offset_min") or 45),
         },
-        "note": ("Delivery ✓✓ / read status appears here once ConnectPanels is configured "
-                 "to POST message-status callbacks to the delivery-webhook URL. Until then, "
-                 "'sent' means Engati accepted the broadcast (not a guarantee it reached the phone)."),
+        "note": ("Delivery ✓✓ / read status appears here once e& Nexus sends message-status "
+                 "updates to our WhatsApp callback URL. Until then, "
+                 "'sent' means WhatsApp accepted the message (not a guarantee it reached the phone)."),
     }
 
 

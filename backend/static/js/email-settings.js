@@ -1325,7 +1325,7 @@ async function _esCheckRecipients() {
     var lastCb = d.webhook_last_callback;
     var cbLine = lastCb
       ? ('Last callback: <b>' + fmtDateTime(lastCb.received_at) + '</b>' + (lastCb.test ? ' (self-test)' : '') + (lastCb.token_ok === false ? ' <span style="color:#DC2626">— rejected: wrong token</span>' : (lastCb.parsed ? ' — parsed ' + lastCb.parsed + ' status(es)' : ' <span style="color:#DC2626">— payload not recognised (see inbox)</span>')))
-      : 'Last callback: <b>never</b> — ConnectPanels has not called this URL yet.';
+      : 'Last callback: <b>never</b> — e&amp; Nexus has not called this URL yet.';
     if (!d.delivery_receipts_active) {
       var steps = (d.webhook_setup_steps || []).map(function (st, i) { return '<li style="margin:2px 0">' + st + '</li>'; }).join('');
       h += '<div data-testid="es-webhook-setup" style="font-size:11px;color:#92400E;background:#FEF3C7;border-radius:6px;padding:8px 10px;margin-bottom:8px">'
@@ -1385,7 +1385,7 @@ function _esCopyWebhookUrl() {
   var el = document.querySelector('[data-testid="es-webhook-url"]');
   var txt = el ? el.textContent.trim() : '';
   if (!txt || txt.indexOf('http') !== 0) { alert('The server has no PUBLIC_BASE_URL set — cannot build the webhook URL.'); return; }
-  (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(function () { alert('Webhook URL copied — paste it into ConnectPanels → Configure → Deployment → WhatsApp → Status Webhook.'); })
+  (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(function () { alert('Webhook URL copied — it is the callback URL of our WhatsApp number on e& Nexus; ask e& Nexus to send message-status (delivered / read) updates to it.'); })
     .catch(function () { prompt('Copy this webhook URL:', txt); });
 }
 async function _esWebhookSelftest() {
@@ -1471,7 +1471,7 @@ async function _esNudge(dryRun) {
     let h = '<div data-testid="es-nudge-result" style="border:1px solid #E5E7EB;border-radius:8px;padding:10px;background:#fff">';
     if (d.skipped) {
       const why = { receipts_inactive: 'Delivery receipts aren\'t flowing yet, so we can\'t tell who has read the report.', report_not_sent: 'Today\'s Daily Sales report hasn\'t gone out yet.', whatsapp_off: 'The Daily Sales WhatsApp channel is off.' }[d.reason] || (d.note || d.reason);
-      h += '<div style="font-size:12px;color:#B45309;background:#FEF3C7;border-radius:6px;padding:8px">⚠ Nudge skipped — ' + why + (d.note && d.reason === 'receipts_inactive' ? ' <span style="color:#92400E">Wire the ConnectPanels status webhook (Check recipients → setup) and it starts working automatically.</span>' : '') + '</div>';
+      h += '<div style="font-size:12px;color:#B45309;background:#FEF3C7;border-radius:6px;padding:8px">⚠ Nudge skipped — ' + why + (d.note && d.reason === 'receipts_inactive' ? ' <span style="color:#92400E">It starts working automatically once e&amp; Nexus sends delivered / read updates for our WhatsApp number.</span>' : '') + '</div>';
     } else {
       const list = dryRun ? (d.would_nudge || []) : (d.nudged || []);
       h += '<div style="font-size:12px;font-weight:700;color:#0F172A;margin-bottom:6px">' + (dryRun ? ('Would nudge ' + list.length + ' leader(s)') : ((d.suppressed ? 'Preview mode — ' : '') + 'Nudged ' + (d.nudged_count || 0) + ' leader(s)')) + ' · report for ' + (d.report_date || '') + '</div>';

@@ -239,7 +239,7 @@ SCHEDULER_DEFAULTS: list = [
         "escalation_enabled": True,        # pt.270 / pt.502 — 21:00 ping to Javeed only with the still-unread names
         "escalation_time_uae": "21:00",
         "escalation_ids": ["007"],
-        "description": "Evening WhatsApp reminder to every Daily Sales recipient whose report still shows no ✓✓ read receipt. One nudge per leader per day. At 21:00 Javeed gets the names of anyone STILL unread. Skips automatically (and says why on the delivery board) while the ConnectPanels delivery webhook is not wired.",
+        "description": "Evening WhatsApp reminder to every Daily Sales recipient whose report still shows no ✓✓ read receipt. One nudge per leader per day. At 21:00 Javeed gets the names of anyone STILL unread. Skips automatically (and says why on the delivery board) while e& Nexus is not yet sending delivered / read updates.",
     },
     {
         "key": "overstock_alerts",

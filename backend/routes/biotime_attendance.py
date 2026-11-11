@@ -243,13 +243,16 @@ async def sync(from_day: Optional[str] = None, to_day: Optional[str] = None) -> 
             return {"status": "error", "error": f"{type(e).__name__}: {e}"[:300]}
 
 
+COMMON_NAMES = {"MOHAMMED", "MUHAMMED", "MOHAMED", "MOHAMMAD", "MUHAMMAD", "MOHD", "AHAMMED", "AHMED", "AHAMED", "ABDUL", "SYED", "SAYYED", "KUMAR"}
+
+
 def _tokens(name: str) -> Set[str]:
-    return {t for t in re.findall(r"[A-Z]+", (name or "").upper()) if len(t) >= 3}
+    return {t for t in re.findall(r"[A-Z]+", (name or "").upper()) if len(t) >= 4 and t not in COMMON_NAMES}
 
 
 def same_person(a: str, b: str) -> bool:
-    a, b = (a or "").strip().upper(), (b or "").strip().upper()
-    return bool(a and b) and (bool(_tokens(a) & _tokens(b)) or a.replace(" ", "")[:4] == b.replace(" ", "")[:4])
+    """A real name part (not Mohammed / Abdul / Kumar …) in common — or one starting the other (Ashiq ≈ Ashique)."""
+    return any(x.startswith(y) or y.startswith(x) for x in _tokens(a) for y in _tokens(b))
 
 
 async def staff_check() -> dict:

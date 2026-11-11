@@ -488,7 +488,7 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
                     </View>
                   );
                 })}
-                <Text style={s.testResultNote}>Live WhatsApp receipts (delivered/read) update automatically when the ConnectPanels delivery webhook is configured.</Text>
+                <Text style={s.testResultNote}>Live WhatsApp receipts (delivered/read) update automatically once e& Nexus sends message-status updates.</Text>
               </View>
             )}
           </View>
@@ -680,11 +680,11 @@ export const DailySummarySettings: React.FC<{ user: any }> = ({ user }) => {
               <Text style={s.testBtnText}>{logLoading ? 'Loading…' : 'Refresh'}</Text>
             </TouchableOpacity>
           </View>
-          <Text style={s.desc}>True delivered / read / failed receipts per recipient, from ConnectPanels&apos; status webhook. Stays empty until the webhook is configured.</Text>
+          <Text style={s.desc}>True delivered / read / failed receipts per recipient, from e& Nexus status updates. Stays empty until e& Nexus sends them.</Text>
           {!log && <Text style={s.note}>Tap Refresh to load the last 7 days of receipts.</Text>}
           {log && !log.has_receipts && (
             <Text style={[s.note, { color: WColors.warning }]} testID="ds-log-empty">
-              No receipts yet. In ConnectPanels → Settings → Webhooks, set the message-status callback to your backend URL +{'\n'}
+              No receipts yet. e& Nexus must send message-status updates to our callback URL +{'\n'}
               {`${log.webhook_path}?token=${log.webhook_token}`}
             </Text>
           )}

@@ -780,9 +780,13 @@ async def get_out_passes(employee_id: str, date: Optional[str] = None):
 # ============ LOCATION HEARTBEAT & AUTO CHECK-OUT ============
 
 @router.post("/attendance/heartbeat")
-async def location_heartbeat(request: LocationHeartbeatRequest):
+async def location_heartbeat(request: LocationHeartbeatRequest, http: Request):
     """Frontend sends GPS heartbeat every 5-10 minutes while checked in.
     If out of geofence for >1 hour (without out-pass), auto check-out."""
+    from helpers.session_auth import actor_id
+    me = actor_id(http)
+    if me and me != str(request.employee_id):  # pt.503 — only your own phone can report your location
+        raise HTTPException(status_code=403, detail="You can only send your own location")
     today = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
     now = datetime.now(UAE_TZ)
     
@@ -794,6 +798,8 @@ async def location_heartbeat(request: LocationHeartbeatRequest):
     })
     if not attendance:
         return {"status": "not_checked_in"}
+    if attendance.get("source") != "mobile":  # pt.503 — a punch-machine day is never closed by the phone's location
+        return {"status": "ok", "geofence": "machine_punch"}
     
     # Check if has active out-pass (skip geofence check)
     if attendance.get("has_active_out_pass"):

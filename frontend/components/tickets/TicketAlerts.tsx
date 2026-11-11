@@ -27,7 +27,7 @@ export function TicketAlerts({ ticketId, showEmpty = false }: { ticketId: string
         <Text style={styles.title}>WhatsApp alerts · {rows.length}</Text>
         <TouchableOpacity onPress={load} testID="ticket-alerts-refresh"><Ionicons name="refresh" size={16} color={WA} /></TouchableOpacity>
       </View>
-      {conn && !conn.connected && <Text style={styles.hint} testID="ticket-alerts-hint">Receipts not connected — delivered / read ticks appear once ConnectPanels posts status callbacks to Nishka One.</Text>}
+      {conn && !conn.connected && <Text style={styles.hint} testID="ticket-alerts-hint">Receipts not connected — delivered / read ticks appear once e& Nexus sends message-status updates to Nishka One.</Text>}
       {!rows.length ? <Text style={styles.empty}>No WhatsApp alerts for this ticket yet.</Text> : rows.map((r) => {
         const t = tickOf(r.tick);
         const open = openId === r.log_id;
