@@ -300,6 +300,8 @@ from routes import procurement_quick_decide  # pt.425 — approver one-tap decid
 app.include_router(procurement_quick_decide.router)
 from routes import punch_approval  # pt.502 — manager punch at another store → one-tap approve / reject by their manager
 app.include_router(punch_approval.router)
+from routes import ticket_quick_decide  # pt.507 — one-tap Approve / Reject of ticket approvals from WhatsApp
+app.include_router(ticket_quick_decide.router)
 from routes import push_web  # pt.425 — browser / phone push subscriptions + storage health
 app.include_router(push_web.router)
 from routes import region_check  # pt.282 — backend ⇄ MongoDB region diagnostics

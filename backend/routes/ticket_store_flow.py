@@ -4,7 +4,10 @@ Staff ticket → store manager → store director (no director → the store's c
 The manager's own ticket (or one he raises for a colleague) → director → department; the director's → department at once.
 On arrival: IT → Mansur, Finance → Bimal, Marketing → Keerthi (e-mail + WhatsApp). Still open 3 days after the director's
 approval (Sundays not counted) → Tharique; after 5 days → Javeed. These replace the Ticket Routing Level 2 / 3 hops for these
-tickets. Updates go to the raiser only. QA test tickets never reach real people."""
+tickets. Updates go to the raiser only. QA test tickets never reach real people.
+pt.507 — departments, first contacts, escalation steps and the Sunday rule are editable in the portal (Store Ticket
+Escalation; admins + 007), stored in `ticket_store_flow_settings`; every approver gets one-tap WhatsApp links."""
+import copy
 import logging
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -22,7 +25,10 @@ DEFAULTS = {
     "categories": ["it_hardware", "finance", "marketing"],
     "arrival_ids": {"it_hardware": ["019"], "finance": ["081"], "marketing": ["064"]},
     "escalation": [{"after_days": 3, "ids": ["107"]}, {"after_days": 5, "ids": ["007"]}],
+    "skip_sundays": True,
 }
+EDITOR_IDS = {"007"}  # pt.507 — plus admins (rank ≥ 1000)
+_LIVE: dict = {}  # last loaded settings (+ names) for the sync plan strip
 SKIP_ROLES = {"coo", "md", "chairman", "superadmin", "hr"}
 DIRECTOR_ROLES = {"director", "cluster_director", "zonal_director"}
 OPEN = ["open", "approved", "assigned", "in_progress", "waiting_user", "escalated"]
@@ -43,27 +49,78 @@ def _dt(v) -> Optional[datetime]:
         return None
 
 
-def work_days(start: datetime, now: datetime) -> int:
-    """Whole days since `start` (UAE calendar dates), Sundays not counted."""
+def work_days(start: datetime, now: datetime, skip_sundays: bool = True) -> int:
+    """Whole days since `start` (UAE calendar dates), Sundays not counted unless skip_sundays is off."""
     d, end, n = (start + UAE).date(), (now + UAE).date(), 0
     while d < end:
         d += timedelta(days=1)
-        n += d.weekday() != 6
+        n += not (skip_sundays and d.weekday() == 6)
     return n
 
 
-def due_on(start: datetime, days: int) -> date:
-    """The UAE date on which `days` non-Sunday days have passed since `start`."""
+def due_on(start: datetime, days: int, skip_sundays: bool = True) -> date:
+    """The UAE date on which `days` counted days have passed since `start`."""
     d, n = (start + UAE).date(), 0
     while n < days:
         d += timedelta(days=1)
-        n += d.weekday() != 6
+        n += not (skip_sundays and d.weekday() == 6)
     return d
 
 
 async def get_settings() -> dict:
+    """Saved settings over the defaults, with `names` {employee_id: name} for everyone named and `meta` (who saved last)."""
     doc = await db[SETTINGS].find_one({"key": "main"}, {"_id": 0}) or {}
-    return {**DEFAULTS, **{k: v for k, v in doc.items() if k in DEFAULTS and v}}
+    s = {k: copy.deepcopy(doc[k] if doc.get(k) is not None else v) for k, v in DEFAULTS.items()}
+    ids = {str(i) for r in s["escalation"] for i in r["ids"]} | {str(i) for v in s["arrival_ids"].values() for i in v}
+    s["names"] = {u["employee_id"]: u.get("name") or u["employee_id"] async for u in db.users.find({"employee_id": {"$in": list(ids)}}, {"_id": 0, "employee_id": 1, "name": 1})}
+    s["meta"] = {k: doc.get(k) for k in ("updated_at", "updated_by", "updated_by_name")}
+    _LIVE.clear()
+    _LIVE.update(s)
+    return s
+
+
+async def can_edit(actor: dict) -> bool:
+    from helpers.session_auth import actor_rank
+    return actor_rank(actor) >= 1000 or str(actor.get("employee_id") or "") in EDITOR_IDS
+
+
+async def save_settings(body: dict, actor: dict) -> dict:
+    """Validate and store the portal's Store Ticket Escalation settings (admins + 007 only)."""
+    from routes.tickets import get_categories_from_db
+    if not await can_edit(actor):
+        raise HTTPException(status_code=403, detail="Only admins and Javeed can change the store ticket escalation settings")
+    known = set((await get_categories_from_db()).keys())
+    cats = [c for c in dict.fromkeys(str(x) for x in body.get("categories") or [])]
+    bad = [c for c in cats if c not in known]
+    if bad:
+        raise HTTPException(status_code=400, detail=f"Unknown ticket category: {', '.join(bad)}")
+
+    async def people(ids, what: str, need: bool) -> List[str]:
+        ids = [i for i in dict.fromkeys(str(x).strip() for x in ids or []) if i]
+        if need and not ids:
+            raise HTTPException(status_code=400, detail=f"{what}: pick at least one person")
+        if len(ids) > 5:
+            raise HTTPException(status_code=400, detail=f"{what}: at most 5 people")
+        found = {u["employee_id"] async for u in db.users.find({"employee_id": {"$in": ids}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1})}
+        missing = [i for i in ids if i not in found]
+        if missing:
+            raise HTTPException(status_code=400, detail=f"{what}: no active employee {', '.join(missing)}")
+        return ids
+    first = {c: await people((body.get("arrival_ids") or {}).get(c), f"First contact for {c}", False) for c in cats}
+    rules, last = [], 0
+    raw_rules = sorted(body.get("escalation") or [], key=lambda r: int(r.get("after_days") or 0))
+    if len(raw_rules) > 4:
+        raise HTTPException(status_code=400, detail="At most 4 escalation steps")
+    for r in raw_rules:
+        d = int(r.get("after_days") or 0)
+        if not 1 <= d <= 30 or d == last:
+            raise HTTPException(status_code=400, detail="Escalation days must be 1–30 and different for every step")
+        rules.append({"after_days": d, "ids": await people(r.get("ids"), f"Escalation after {d} days", True)})
+        last = d
+    doc = {"categories": cats, "arrival_ids": first, "escalation": rules, "skip_sundays": bool(body.get("skip_sundays", True)),
+           "updated_at": _now().isoformat(), "updated_by": str(actor.get("employee_id") or ""), "updated_by_name": actor.get("name") or ""}
+    await db[SETTINGS].update_one({"key": "main"}, {"$set": doc, "$setOnInsert": {"key": "main"}}, upsert=True)
+    return await get_settings()
 
 
 async def _names(ids: List[str]) -> str:
@@ -123,9 +180,8 @@ async def plan(creator: dict, store_id: str, category: str) -> Optional[dict]:
     for st in steps:
         st.update(state="waiting", at=None, by=None, by_name=None, note=None)
     first = [str(x) for x in s["arrival_ids"].get(category) or []]
-    email_plan = [{"after_days": int(r["after_days"]), "ids": list(r["ids"]), "names": await _names(list(r["ids"]))} for r in sorted(s["escalation"], key=lambda r: int(r["after_days"]))]
     return {"steps": steps, "current": 0 if steps else None, "direct": not steps, "raised_by_role": "director" if is_dir else "manager" if is_mgr else "staff",
-            "test": test, "dept_at": None, "emails": [], "first": {"ids": first, "names": await _names(first)}, "email_plan": email_plan}
+            "test": test, "dept_at": None, "emails": [], "first": {"ids": first, "names": await _names(first)}}
 
 
 async def _can_override(actor_id: str) -> bool:
@@ -169,11 +225,11 @@ async def advance(ticket: dict, actor_id: str) -> Optional[dict]:
                                          "performed_by": str(actor_id), "performed_by_name": actor_name, "created_at": now,
                                          "details": f"{step['label']} approval by {actor_name} — now with {nxt['name']} ({nxt['label'].lower()})"})
     try:
-        from routes.ticket_escalation import _ping, _summary, ticket_link, tracker
-        fresh = {**ticket, "pending_approval_by": nxt["employee_id"], "pending_approval_by_name": nxt["name"]}
+        from routes.ticket_escalation import notify_approver, tracker
+        fresh = {**ticket, "pending_approval_by": nxt["employee_id"], "pending_approval_by_name": nxt["name"], "store_flow": {**sf, "current": i + 1}}
         dept = ticket.get("routed_to_department") or "the department"
         lead = f"{ticket.get('created_by_name')} raised '{ticket.get('title')}'. Approved by {actor_name} ({step['label'].lower()}) — it waits for your approval before it goes to {dept}."
-        await _ping(nxt["employee_id"], f"Approval needed · {tid}", lead, f"🎫 Ticket awaiting your approval · {_summary(fresh)} | {lead} | Approve: {ticket_link(tid)}", "ticket_approval_needed", tid)
+        await notify_approver(fresh, nxt["employee_id"], lead=lead)
         await tracker(fresh, f"✅ {tid} approved by {actor_name}", f"{step['label']} approved — now waiting for {nxt['name']} ({nxt['label'].lower()}).", "ticket_approved", whatsapp=False)
     except Exception as e:  # noqa: BLE001
         logger.warning("[store-flow] next-approver ping failed: %s", e)
@@ -191,17 +247,21 @@ async def mark_rejected(ticket: dict, actor_id: str, reason: str) -> None:
 
 
 def plan_steps(ticket: dict, closed: bool) -> list:
-    """Escalation dates for the requester's plan strip (Sundays skipped)."""
+    """Escalation dates for the requester's plan strip, from the live settings (Sundays skipped when set)."""
     sf = ticket.get("store_flow") or {}
     start = _dt(sf.get("dept_at"))
     if not start:
         return []
+    s = _LIVE or DEFAULTS
+    names = s.get("names") or {}
     sent = {e.get("kind") for e in sf.get("emails") or []}
     out = []
-    for r in sf.get("email_plan") or []:
+    for r in sorted(s["escalation"], key=lambda r: int(r["after_days"])):
         d = int(r["after_days"])
         k = f"day{d}"
-        out.append({"key": f"store_{k}", "label": f"Escalated after {d} days", "who": r.get("names"), "days": d, "on": due_on(start, d).strftime("%d/%m/%Y"), "done": k in sent, "skipped": closed and k not in sent})
+        who = ", ".join(names.get(str(i), str(i)) for i in r["ids"])
+        out.append({"key": f"store_{k}", "label": f"Escalated after {d} days", "who": who, "days": d, "on": due_on(start, d, s.get("skip_sundays", True)).strftime("%d/%m/%Y"),
+                    "done": k in sent, "skipped": closed and k not in sent})
     return out
 
 
@@ -288,18 +348,20 @@ async def on_comment(ticket: dict, comment: str, by_id: str, by_name: str) -> Op
 
 
 async def run_store_flow_escalations(force: bool = False, dry_run: bool = False) -> dict:
-    """Hourly (escalation window): still open N days (Sundays not counted) after reaching the department → that day's
-    people get e-mail + WhatsApp + in-app, once; the ticket is marked escalated (Level 2 = day 3, Level 3 = day 5)."""
+    """Hourly (escalation window): still open N days (Sundays skipped when set) after reaching the department → that step's
+    people get e-mail + WhatsApp + in-app, once; the ticket is marked escalated (first step = Level 2, next = Level 3 …)."""
     from routes.ticket_escalation import engine_settings, tracker
     now = _now()
     eng = await engine_settings()
     if not force and not (int(eng["esc_start"]) <= (now + UAE).hour < int(eng["esc_end"])):
         return {"skipped": True, "sent": 0}
-    rules = sorted((await get_settings())["escalation"], key=lambda r: int(r["after_days"]))
+    cfg = await get_settings()
+    rules, skip = sorted(cfg["escalation"], key=lambda r: int(r["after_days"])), cfg["skip_sundays"]
+    sun = "Sundays not counted" if skip else "Sundays counted"
     out, sent = [], 0
     async for t in db.tickets.find({"store_flow.dept_at": {"$ne": None}, "status": {"$in": OPEN}}, {"_id": 0, "attachments": 0}):
         start = _dt(t["store_flow"]["dept_at"])
-        days = work_days(start, now)
+        days = work_days(start, now, skip)
         done = {e.get("kind") for e in t["store_flow"].get("emails") or []}
         for n, r in enumerate(rules):
             kind = f"day{int(r['after_days'])}"
@@ -312,12 +374,12 @@ async def run_store_flow_escalations(force: bool = False, dry_run: bool = False)
             names = await _names(ids)
             store = t.get("store_name") or t.get("store_id")
             holder = t.get("assigned_to_name") or t.get("routed_to_department") or "the department"
-            lead = f"'{t.get('title')}' from {store} is still open {days} days after it reached {holder} ({_when(start)}; Sundays not counted)."
+            lead = f"'{t.get('title')}' from {store} is still open {days} days after it reached {holder} ({_when(start)}; {sun})."
             subj = f"[Nishka One] ⚠ {t['ticket_id']} still open after {days} days · {store} · {t.get('type_name')}"
             rec = await send_alert(t, kind, ids, subj, f"⚠️ Escalated to you · still open after {days} days", lead, lead=lead)
             level = n + 2
             hop = {"level": level, "employee_id": ids[0] if ids else None, "employee_name": names, "escalated_at": now.isoformat(), "after_days": days,
-                   "emergency": bool(t.get("emergency")), "reason": f"Open for {days} days (Sundays not counted) — {names} informed", "notified": rec["pings"]}
+                   "emergency": bool(t.get("emergency")), "reason": f"Open for {days} days ({sun}) — {names} informed", "notified": rec["pings"]}
             await db.tickets.update_one({"ticket_id": t["ticket_id"]}, {"$set": {"status": "escalated", "escalation_level": max(level, int(t.get("escalation_level") or 1)), "escalated_at": now, "updated_at": now},
                                                                         "$push": {"escalation_history": hop}})
             await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": t["ticket_id"], "action": "escalated", "old_value": t.get("status"), "new_value": "escalated",

@@ -173,15 +173,19 @@ async def tracker(ticket: dict, title: str, lead: str, kind: str, whatsapp: bool
     return [await _ping(req, title, lead, wa, kind, tid, whatsapp=whatsapp)] if req else []
 
 
-async def notify_approver(ticket: dict, approver_id: str) -> list:
-    """WhatsApp + in-app to the store manager / HOD whose approval a staff ticket is waiting for."""
+async def notify_approver(ticket: dict, approver_id: str, lead: Optional[str] = None) -> list:
+    """WhatsApp + in-app to whoever a ticket's approval waits for (store manager / director, HOD, payment approver).
+    pt.507 — the WhatsApp carries one-tap Approve / Reject links (single use, 7 days, no sign-in)."""
     if not approver_id or await _qa_to_real(ticket, approver_id):
         return []
     tid = ticket.get("ticket_id")
     sf = ticket.get("store_flow") or {}
     then = f" and then {sf['steps'][-1]['name']} (store director)" if len(sf.get("steps") or []) > 1 and sf["steps"][-1]["employee_id"] != str(approver_id) else ""
-    lead = f"{ticket.get('created_by_name')} raised '{ticket.get('title')}' — it waits for your approval{then} before {ticket.get('routed_to_department') or 'IT'} picks it up."
-    wa = f"🎫 Ticket awaiting your approval · {_summary(ticket)} | {lead} | Approve: {ticket_link(tid)}"
+    lead = lead or f"{ticket.get('created_by_name')} raised '{ticket.get('title')}' — it waits for your approval{then} before {ticket.get('routed_to_department') or 'IT'} picks it up."
+    from routes.ticket_quick_decide import make_links
+    links = await make_links(ticket, str(approver_id))
+    tap = f" | ✅ Approve: {links['approve']} | ❌ Reject: {links['reject']} | Open in the app: {ticket_link(tid)}" if links else f" | Approve: {ticket_link(tid)}"
+    wa = f"🎫 Ticket awaiting your approval · {_summary(ticket)} | {lead}{tap}"
     return [await _ping(approver_id, f"Approval needed · {tid}", lead, wa, "ticket_approval_needed", tid)]
 
 
@@ -346,6 +350,9 @@ def escalation_plan(ticket: dict, routing: Optional[dict]) -> dict:
 
 async def escalation_plan_for(ticket: dict) -> dict:
     routing = await db.ticket_routing_settings.find_one({"category": ticket.get("category")}, {"_id": 0})
+    if ticket.get("store_flow") is not None:
+        from routes.ticket_store_flow import get_settings
+        await get_settings()  # fresh escalation steps / names for the plan strip
     return escalation_plan(ticket, routing)
 
 
@@ -398,6 +405,8 @@ async def escalation_board(request: Request):
         raise HTTPException(status_code=403, detail="Helpdesk is not enabled for you (Permission Center)")
     now = _now()
     s = await engine_settings()
+    from routes.ticket_store_flow import get_settings as _sf_settings
+    await _sf_settings()
     routings = {r["category"]: r async for r in db.ticket_routing_settings.find({}, {"_id": 0})}
     flag = {"$or": [{"emergency": True}, {"escalation_level": {"$gt": 1}}, {"status": "escalated"}, {"sla_breach.at": {"$exists": True}}]}
     proj = {"_id": 0, "attachments": 0, "setup_checklist": 0, "description": 0}
@@ -756,3 +765,35 @@ async def store_flow_run_now(body: RunIn, request: Request):
     await _gate(request)
     from routes.ticket_store_flow import run_store_flow_escalations
     return await run_store_flow_escalations(force=True, dry_run=bool(body.dry_run))
+
+
+async def _store_flow_payload(actor: dict) -> dict:
+    from routes.ticket_store_flow import can_edit, get_settings
+    from routes.tickets import get_categories_from_db
+    s = await get_settings()
+    cats = [{"category_id": k, "name": v.get("name") or k} for k, v in (await get_categories_from_db()).items()]
+    return {"settings": {k: s[k] for k in ("categories", "arrival_ids", "escalation", "skip_sundays")}, "names": s["names"], "meta": s["meta"],
+            "categories": cats, "can_edit": await can_edit(actor)}
+
+
+@router.get("/store-flow/settings")
+async def store_flow_settings(request: Request):
+    """pt.507 — portal 'Store Ticket Escalation': admins, leadership, IT head and routing people can view; admins + 007 edit."""
+    from helpers.session_auth import current_actor
+    actor = dict(current_actor(request) or {})
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    if not await board_access(actor):
+        raise HTTPException(status_code=403, detail="Store ticket escalation settings are for admins, directors and the helpdesk team")
+    return await _store_flow_payload(actor)
+
+
+@router.put("/store-flow/settings")
+async def store_flow_settings_save(body: dict, request: Request):
+    from helpers.session_auth import current_actor
+    from routes.ticket_store_flow import save_settings
+    actor = dict(current_actor(request) or {})
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    await save_settings(body, actor)
+    return await _store_flow_payload(actor)

@@ -1635,6 +1635,12 @@ async def reject_ticket(ticket_id: str, rejected_by: str = "", reason: str = "")
         "details": f"Ticket rejected: {reason}",
         "created_at": now
     })
+    try:  # pt.507 — the person who raised it hears why (WhatsApp + in-app)
+        from routes.ticket_escalation import tracker
+        who = rejecter.get("name", rejected_by) if rejecter else rejected_by
+        await tracker({**ticket, "status": "rejected"}, f"❌ {ticket_id} rejected by {who}", f"Your request '{ticket.get('title')}' was rejected by {who}" + (f": {reason}" if reason else "."), "ticket_rejected", whatsapp=True)
+    except Exception as _te:  # noqa: BLE001
+        logging.warning("[tickets] rejection tracker failed: %s", _te)
     
     return {"success": True, "message": "Ticket rejected"}
 
