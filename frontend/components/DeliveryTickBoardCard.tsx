@@ -8,7 +8,7 @@ import Colors from '../constants/Colors';
 type Tick = 'read' | 'delivered' | 'sent' | 'awaiting' | 'not_sent' | 'failed' | 'undelivered' | 'rejected';
 interface Row { name: string; employee_id?: string; phone_masked?: string; scope?: string; tick: Tick; at?: string | null; error?: string | null; nudged_at?: string | null; streak?: number; on_time_days?: number; send_days?: number }
 interface Board {
-  day: string; whatsapp_enabled: boolean; enabled: boolean; fire_time_uae: string; report_sent_at: string | null;
+  day: string; report_date?: string; last_sent?: { report_date: string; sent_at?: string } | null; whatsapp_enabled: boolean; enabled: boolean; fire_time_uae: string; report_sent_at: string | null;
   send_count: number; sent_by?: string | null; sending: boolean; receipts_active: boolean; rows: Row[];
   summary: { total: number; read: number; delivered: number; sent: number; awaiting: number; failed: number; reached: number };
   nudge?: { enabled: boolean; fire_time_uae: string; mode: string; done: boolean; reason?: string | null; ran_at?: string | null; nudged_count: number; can_nudge: boolean;
@@ -66,7 +66,7 @@ export function DeliveryTickBoardCard() {
   const allReached = sent && sm.total > 0 && sm.reached === sm.total;
   const colors: [string, string] = !sent ? ['#334155', '#475569'] : allReached ? ['#065F46', '#047857'] : sm.failed ? ['#7F1D1D', '#B91C1C'] : ['#92400E', '#B45309'];
   const subtitle = data.sending ? 'Sending now…'
-    : !sent ? `Not sent yet · scheduled ${data.fire_time_uae || '—'} UAE`
+    : !sent ? `Not sent yet · scheduled ${data.fire_time_uae || '—'} UAE${data.last_sent ? ` · ticks below are the last report (sales of ${data.last_sent.report_date})` : ''}`
       : `Sent ${gst(data.report_sent_at)} UAE${data.sent_by ? ` by ${shortName(data.sent_by)}` : ''}${data.send_count > 1 ? ` · ${data.send_count} sends` : ''}`;
   const chips: [string, number][] = [['read', sm.read], ['delivered', sm.delivered], ['sent', sm.sent], ['awaiting', sm.awaiting], ['failed', sm.failed]];
 
@@ -76,7 +76,7 @@ export function DeliveryTickBoardCard() {
         <View style={styles.headerLeft}>
           <View style={styles.headerIcon}><Ionicons name="logo-whatsapp" size={18} color="#fff" /></View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.title}>Daily Sales delivery · {data.day}</Text>
+            <Text style={styles.title} testID="tick-board-title">Daily Sales delivery · sales of {data.report_date || data.day}</Text>
             <Text style={styles.subtitle} testID="tick-board-subtitle">{subtitle}</Text>
           </View>
         </View>

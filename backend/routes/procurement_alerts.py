@@ -89,12 +89,38 @@ def app_url() -> str:
 
 
 def pr_link(pr_id: str, act: str = "") -> str:
-    """pt.425 — alerts open the request inside the app (no portal); `act` pre-opens the Approve / Return / Reject dialog."""
-    return f"{app_url()}/procurement/{pr_id}" + (f"?act={act}" if act else "")
+    """pt.499 — one link for every alert: /api/procurement/open/<id> sends a phone to the app screen (`act` pre-opens the
+    Approve / Return / Reject dialog there) and a computer to the portal's Procurement section (user decision 11/11/2026)."""
+    return f"{_base_url()}/api/procurement/open/{pr_id}" + (f"?act={act}" if act else "")
 
 
 def inbox_link() -> str:
-    return f"{app_url()}/procurement?tab=approvals"
+    return f"{_base_url()}/api/procurement/open/inbox"
+
+
+def quote_scan_link(scan_id: str) -> str:
+    return f"{_base_url()}/api/procurement/open/quote-scan?scan_id={scan_id}"
+
+
+_MOBILE_UA = ("mobi", "android", "iphone", "ipad", "ipod", "windows phone")
+
+
+def open_target(target: str, user_agent: str, act: str = "", scan_id: str = "") -> str:
+    """Where /api/procurement/open/<target> lands: phone → app, computer → portal (embedded Procurement)."""
+    import re
+    from urllib.parse import quote
+    target = target if re.fullmatch(r"[A-Za-z0-9-]{1,64}", target or "") else "inbox"
+    act = act if act in ("approve", "return", "reject") else ""
+    scan_id = scan_id if re.fullmatch(r"[A-Za-z0-9-]{1,64}", scan_id or "") else ""
+    phone = any(k in (user_agent or "").lower() for k in _MOBILE_UA)
+    if phone:
+        if target == "inbox":
+            return f"{app_url()}/procurement?tab=approvals"
+        if target == "quote-scan":
+            return f"{app_url()}/procurement/quote-scan" + (f"?scan_id={scan_id}" if scan_id else "")
+        return f"{app_url()}/procurement/{target}" + (f"?act={act}" if act else "")
+    route = {"inbox": "/approvals", "quote-scan": "/quote-scan" + (f"?scan_id={scan_id}" if scan_id else "")}.get(target, f"/requisitions/{target}")
+    return f"{_base_url()}/api/portal?page=procurement&route={quote(route, safe='/')}"
 
 
 def _first(name: str) -> str:
@@ -239,6 +265,10 @@ async def stage_approvers(stage: str, settings: dict, pr: Optional[dict] = None)
             people = await procurement_team(settings) + await _contacts({"role": "hr"})
         return list({p["employee_id"]: p for p in people}.values())
     if stage == "pending_budget":
+        # pt.499 — department-wise: the requester's department head, fixed on the request at submit (budget_approver_ids)
+        own = [str(x) for x in ((pr or {}).get("budget_approver_ids") or []) if str(x)]
+        if own:
+            return await _contacts({"employee_id": {"$in": own}})
         ids = [str(x) for x in (settings.get("budget_ids") or []) if str(x)]
         people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
         if not people:
@@ -258,6 +288,35 @@ async def stage_approvers(stage: str, settings: dict, pr: Optional[dict] = None)
             people = await _contacts({"employee_id": str(head)}) if head else []
         return people or await _contacts(coos)
     return []
+
+
+async def requester_dept_head(pr: dict, settings: dict) -> Optional[str]:
+    """pt.499 — the requester's department head: Head Office → the HOD on the Departments master for the request's department;
+    a store → the store's Director (Branch Management). Never the requester — then whoever the requester reports to."""
+    requester = str((pr.get("requested_by") or {}).get("employee_id") or "")
+    branch = str(pr.get("branch") or "").upper()
+    if branch == str(settings.get("ho_branch") or "HO").upper():
+        head = await get_department_head(pr.get("department") or "", auto_infer=False)
+    else:
+        h = (await branch_heads()).get(branch) or {}
+        head = h.get("director_id") or h.get("manager_id")
+    u = await db.users.find_one({"employee_id": requester}, {"_id": 0, "director_id": 1, "manager_id": 1}) or {}
+    for cand in (head, u.get("director_id"), u.get("manager_id")):
+        c = str(cand or "").strip()
+        if c and c != requester and await db.users.find_one({"employee_id": c, **_ACTIVE}, {"_id": 1}):
+            return c
+    return None
+
+
+async def po_escalation_people(pr: dict, settings: dict) -> list:
+    """pt.499 — who a 'PO still pending' reminder is copied to after PO_ESCALATE_AFTER_WD: the request's Category Head(s), the
+    requester's department head and the named escalation contacts (Settings aging_cc_ids, default Javeed) — department-wise,
+    so e.g. Vibin only hears about the categories he heads (gold / diamond stock, packaging)."""
+    ids = [str(x) for x in (pr.get("category_owner_ids") or []) if str(x)]
+    head = await requester_dept_head(pr, settings)
+    ids += [head] if head else []
+    ids += [str(x) for x in (settings.get("aging_cc_ids") or ["007"]) if str(x)]
+    return await _contacts({"employee_id": {"$in": list(dict.fromkeys(ids))}}) if ids else []
 
 
 async def procurement_team(settings: dict) -> list:
@@ -581,6 +640,53 @@ async def notify_people(pr: dict, kind: str, people: list, actor: Optional[dict]
                            notif_title=head[:80], notif_type=f"proc_{kind}", exclude_id=str((actor or {}).get("employee_id") or "") or None)
 
 
+async def notify_po_cancelled(po: dict, actor: dict, settings: dict, reason: str = "") -> dict:
+    """pt.499 — a cancelled PO: every colleague told about this request since the PO was raised (PO created / issued / signature /
+    ready-for-PO alerts), the requester and the PO's creator get 'cancelled — ignore the earlier message'; the supplier too when the
+    PO had been sent to them (e-mail and / or WhatsApp). Recorded on the PO."""
+    from routes.email_service import send_email
+    from routes.whatsapp_service import send_whatsapp_text
+    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "history": 0}) or {"pr_id": po.get("pr_id"), "number": po.get("pr_number"), "branch": po.get("branch")}
+    ids = set()
+    async for n in db[NOTIFY_LOG].find({"pr_id": po.get("pr_id"), "at": {"$gte": str(po.get("created_at") or "")}}, {"_id": 0, "recipients.employee_id": 1}):
+        ids.update(str(r.get("employee_id")) for r in n.get("recipients") or [] if r.get("employee_id"))
+    ids.update(str(x) for x in ((po.get("created_by") or {}).get("employee_id"), (pr.get("requested_by") or {}).get("employee_id")) if x)
+    ids -= {"system", "supplier", str(actor.get("employee_id") or "")}
+    people = await _contacts({"employee_id": {"$in": sorted(ids)}}) if ids else []
+    who = actor.get("name") or "Procurement"
+    head = f"❌ PO cancelled · {po.get('number')} · {pr.get('number') or ''}".rstrip(" ·")
+    lead = (f"{who} cancelled purchase order {po.get('number')}" + (f" ({reason.strip()[:120]})" if (reason or "").strip() else "")
+            + ". Please ignore the earlier message about it — nothing will be ordered on this PO.")
+    staff = await _dispatch(kind="po_cancelled", pr=pr, people=people, wa_text=f"{head} | {lead} | Open: {pr_link(pr['pr_id'])}", subject=f"[Nishka One] {head}",
+                            html=_html(head, lead, _pr_rows(pr), "Open requisition", pr_link(pr["pr_id"]), "#C1121F"), settings=settings,
+                            notif_title=head[:80], notif_type="proc_po_cancelled", po=po) if people else []
+    supplier = {}
+    mails = po.get("supplier_emails") or []
+    wa_sent = any(str(r.get("whatsapp") or "") == "sent" for r in po.get("supplier_ack_reminders") or [])
+    if mails or wa_sent:
+        from routes.procurement_po_docs import _supplier_phone
+        co = settings.get("company_name") or "Nishka Jewellery LLC"
+        text = f"{co}: Purchase Order {po.get('number')} ({_money(po.get('total'))}) has been cancelled — please do not supply against it and ignore our earlier message about this PO."
+        to = str(mails[-1].get("to") or "").strip() if mails else ""
+        if to:
+            try:
+                r = await send_email([to], f"Cancelled: Purchase Order {po.get('number')} — {co}", f"<p>Dear supplier,</p><p>{text}</p><p>Regards,<br>{co}</p>")
+            except Exception as e:  # noqa: BLE001
+                r = {"success": False, "error": str(e)}
+            supplier["email"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or 'unknown'}"
+        phone = _supplier_phone(po) if wa_sent else ""
+        if phone:
+            try:
+                r = await send_whatsapp_text(phone, text, context={"module": "routes.procurement_alerts", "kind": "po_cancelled_supplier", "po_id": po.get("po_id")})
+            except Exception as e:  # noqa: BLE001
+                r = {"success": False, "error": str(e)}
+            supplier["whatsapp"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
+    note = "Cancellation notice → " + (", ".join(s["name"] for s in staff) or "no colleagues") + (f" · supplier ({', '.join(f'{k} {v}' for k, v in supplier.items())})" if supplier else "")
+    await db.proc_purchase_orders.update_one({"po_id": po.get("po_id")}, {"$set": {"cancel_notice": {"at": _iso(_now()), "staff": staff, "supplier": supplier}},
+                                                                          "$push": {"history": {"at": _iso(_now()), "by": SYSTEM, "action": "cancel_notice", "note": note}}})
+    return {"staff": staff, "supplier": supplier}
+
+
 async def notify_ready_for_po(pr: dict, actor: Optional[dict], settings: dict) -> list:
     people = await po_team(pr, settings)
     wa = (f"🧾 Ready for purchase order · {pr.get('number')} · {pr.get('branch')} | {_money(pr.get('est_total'))} — fully approved"
@@ -722,14 +828,14 @@ async def _loop():
 # ─────────────────────────────── pt.322 — PO owner reminders ───────────────────────────────
 PO_NUDGE_LOG = "proc_po_nudge_log"
 PO_NUDGE_AFTER_WD = 2        # working days after final approval with no PO
-PO_ESCALATE_AFTER_WD = 4     # … then also copy the HOD Supply Chain + COO
+PO_ESCALATE_AFTER_WD = 4     # … then also copy the Category Head(s), the requester's department head and the escalation contacts
 PO_NUDGE_HOUR_UAE = 9
-PO_ESCALATION_IDS = ("006", "007")
 
 
 async def run_po_owner_reminders(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
     """Every working day from 09:00 UAE: approved purchase requests still without a PO after 2 working days → WhatsApp + in-app to the
-    category's PO owner(s) (else the Procurement team); from 4 working days Vibin (006) and Javeed (007) are copied. Once per request per day."""
+    category's PO owner(s) (else the Procurement team); from 4 working days the Category Head, the requester's department head and the
+    escalation contacts are copied (pt.499 — department-wise, no longer a fixed Vibin + Javeed). Once per request per day."""
     from routes.procurement import get_settings
     settings = await get_settings()
     now = _now()
@@ -753,16 +859,19 @@ async def run_po_owner_reminders(force: bool = False, dry_run: bool = False, req
         owners = await po_team(pr, settings)
         escalate = wd >= PO_ESCALATE_AFTER_WD
         people = list(owners)
+        copied = []
         if escalate:
             seen = {p["employee_id"] for p in people}
-            people += [p for p in await _contacts({"employee_id": {"$in": list(PO_ESCALATION_IDS)}}) if p["employee_id"] not in seen]
+            copied = [p for p in await po_escalation_people(pr, settings) if p["employee_id"] not in seen]
+            people += copied
         if dry_run:
             results.append({**base, "escalated": escalate, "would_notify": [{"employee_id": p["employee_id"], "name": p["name"], "has_mobile": bool(p.get("mobile"))} for p in people]})
             continue
         owner_names = ", ".join(_first(p.get("name")) for p in owners) or "the Procurement team"
+        copied_names = " and ".join(_first(p.get("name")) for p in copied)
         head = f"🧾 PO still pending · {pr.get('number')} · {pr.get('branch')} · {_money(pr.get('est_total'))}"
         lead = (f"Fully approved on {_ddmmyyyy(pr.get('approved_at'))} — {wd:g} working days ago — and no purchase order has been raised yet."
-                + (f" Copied to Vibin and Javeed because it has waited over {PO_ESCALATE_AFTER_WD} working days (PO owner: {owner_names})." if escalate else " Please raise the PO today."))
+                + ((f" Copied to {copied_names} because it has waited over {PO_ESCALATE_AFTER_WD} working days (PO owner: {owner_names})." if copied_names else f" Waiting over {PO_ESCALATE_AFTER_WD} working days (PO owner: {owner_names}).") if escalate else " Please raise the PO today."))
         wa = f"{head} | {lead} | Create the PO: {pr_link(pr['pr_id'])}"
         rows = await _dispatch(kind="po_owner_nudge", pr=pr, people=people, wa_text=wa, subject=f"[Nishka One] {pr.get('number')} approved {wd:g} working days ago — PO not raised",
                                html=_html(head, lead, _pr_rows(pr), "Create purchase order", pr_link(pr["pr_id"]), "#B45309" if not escalate else "#C1121F"), settings=settings,
@@ -770,7 +879,7 @@ async def run_po_owner_reminders(force: bool = False, dry_run: bool = False, req
         await db[PO_NUDGE_LOG].insert_one({"log_id": str(uuid.uuid4()), **base, "day": day, "at": _iso(now), "by": requested_by or "scheduler", "escalated": escalate, "recipients": rows})
         await db.proc_requisitions.update_one({"pr_id": pr["pr_id"]}, {"$set": {"po_nudge": {"at": _iso(now), "working_days": wd, "escalated": escalate, "recipients": [r["employee_id"] for r in rows]}},
                                                                        "$push": {"history": {"at": _iso(now), "by": SYSTEM, "action": "po_nudge",
-                                                                                             "note": f"No PO after {wd:g} working days — reminded {', '.join(r['name'] for r in rows) or 'nobody'}{' (escalated to HOD SCM + COO)' if escalate else ''}"}}})
+                                                                                             "note": f"No PO after {wd:g} working days — reminded {', '.join(r['name'] for r in rows) or 'nobody'}{(' (escalated to ' + copied_names + ')') if copied_names else ''}"}}})
         nudged += 1
         results.append({**base, "escalated": escalate, "nudged": rows})
     return {"day": day, "checked": len(results), "nudged": nudged, "dry_run": dry_run, "results": results, "ran_at": _iso(now),
@@ -780,12 +889,12 @@ async def run_po_owner_reminders(force: bool = False, dry_run: bool = False, req
 # ─────────────────────────────── pt.378 — PO copy missing reminder ───────────────────────────────
 PO_COPY_LOG = "proc_po_copy_nudge_log"
 PO_COPY_AFTER_HOURS = 18     # "the next day": recorded yesterday, nudged from 09:00 UAE today
-PO_COPY_MAX_NUDGES = 3       # then it stops nagging — the 3rd one copies the Procurement HOD
+PO_COPY_MAX_NUDGES = 3       # then it stops nagging — the 3rd one copies the Category Head + requester's department head
 
 
 async def run_po_copy_reminders(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
     """Every day from 09:00 UAE (Mon–Sat): a PO recorded in the ERP (external_po) with NO 'po' attachment since yesterday → WhatsApp + in-app
-    to whoever recorded it. Once per request per day, at most PO_COPY_MAX_NUDGES times; the last one copies the HOD Supply Chain (006)."""
+    to whoever recorded it. Once per request per day, at most PO_COPY_MAX_NUDGES times; the last one copies po_escalation_people (pt.499)."""
     from routes.procurement import get_settings
     settings = await get_settings()
     now = _now()
@@ -817,9 +926,11 @@ async def run_po_copy_reminders(force: bool = False, dry_run: bool = False, requ
         rid = str((ext.get("by") or {}).get("employee_id") or "")
         people = await _contacts({"employee_id": rid}) if rid else []
         final = prior + 1 >= PO_COPY_MAX_NUDGES
-        if final:
+        copied = []
+        if final:  # pt.499 — department-wise (Category Head + requester's department head), no longer always Vibin
             seen = {p["employee_id"] for p in people}
-            people += [p for p in await _contacts({"employee_id": {"$in": [PO_ESCALATION_IDS[0]]}}) if p["employee_id"] not in seen]
+            copied = [p for p in await po_escalation_people(pr, settings) if p["employee_id"] not in seen]
+            people += copied
         if not people:
             results.append({**base, "skipped": "recorder not found / inactive"})
             continue
@@ -827,9 +938,10 @@ async def run_po_copy_reminders(force: bool = False, dry_run: bool = False, requ
             results.append({**base, "would_notify": [{"employee_id": p["employee_id"], "name": p["name"], "has_mobile": bool(p.get("mobile"))} for p in people], "final": final})
             continue
         n = prior + 1
+        copied_names = " and ".join(_first(p.get("name")) for p in copied) or "your heads"
         head = f"📎 PO copy missing · {pr.get('number')} · {ext.get('po_number')}" + (f" · {ext.get('supplier_name')}" if ext.get("supplier_name") else "")
         lead = (f"You recorded PO {ext.get('po_number')} on {_ddmmyyyy(ext.get('at'))} without attaching the PO copy. Reply to this message with a photo or PDF of the PO and it is attached automatically, "
-                f"or open the request and attach it (Attach → PO copy) — Accounts need it for the three-way match before paying." + (f" Reminder #{n} — copied to the HOD Supply Chain; no further reminders after this." if final else f" Reminder #{n} of {PO_COPY_MAX_NUDGES}." if n > 1 else ""))
+                f"or open the request and attach it (Attach → PO copy) — Accounts need it for the three-way match before paying." + (f" Reminder #{n} — copied to {copied_names}; no further reminders after this." if final else f" Reminder #{n} of {PO_COPY_MAX_NUDGES}." if n > 1 else ""))
         wa = f"{head} | {lead} | Or attach it here: {pr_link(pr['pr_id'])}"
         rows = await _dispatch(kind="po_copy_nudge", pr=pr, people=people, wa_text=wa, subject=f"[Nishka One] {pr.get('number')} — PO copy for {ext.get('po_number')} not attached",
                                html=_html(head, lead, _pr_rows(pr) + [("PO", f"{ext.get('po_number')} · {ext.get('supplier_name') or '—'} · {_money(ext.get('total'))}")], "Attach the PO copy", pr_link(pr["pr_id"]), "#B45309" if not final else "#C1121F"),
@@ -1085,6 +1197,13 @@ async def short_link(url: str) -> str:
     code = secrets.token_urlsafe(6)
     await db[SHORT_LINKS].insert_one({"code": code, "url": url, "at": _iso(_now()), "hits": 0})
     return f"{_base_url()}/api/procurement/go/{code}"
+
+
+@links_router.get("/open/{target}")
+async def open_procurement_link(target: str, request: Request, act: str = "", scan_id: str = ""):
+    """pt.499 — every procurement alert link: phone → app screen, computer → portal (public; the landing page asks for login)."""
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(open_target(target, request.headers.get("user-agent") or "", act, scan_id), status_code=302)
 
 
 @links_router.get("/go/{code}")

@@ -44,8 +44,8 @@ export default function PurchaseOrders() {
       </div>
       {tab === 'signatures' ? <SignaturesBoard testId="po-signatures-board" /> : tab === 'confirmation' ? <AckBoard testId="po-ack-board" /> : <Card pad={false} className="rise">
         {loading ? <Spinner /> : (
-          <Table testId="po-table" rows={rows} rowKey={(r) => r.po_id} onRow={(r) => nav(`/purchase-orders/${r.po_id}`)} empty={<Empty title="No purchase orders in this view" hint="Approved requisitions are converted into POs by procurement." />} cols={[
-            { h: 'PO', render: (r) => <><div className="num font-bold">{r.number}</div><div className="text-[11px] text-ink/45 num">from {r.pr_number}</div></> },
+          <Table testId="po-table" rows={rows} rowKey={(r) => r.po_id} onRow={(r) => nav(r.external ? `/requisitions/${r.pr_id}` : `/purchase-orders/${r.po_id}`)} empty={<Empty title="No purchase orders in this view" hint="Approved requisitions are converted into POs by procurement." />} cols={[
+            { h: 'PO', render: (r) => <><div className="num font-bold" data-testid={`po-row-number-${r.po_id}`}>{r.number}{r.external && <span className="pill bg-paper-2 text-ink/60 ml-2 !py-0" data-testid={`po-row-erp-${r.pr_id}`}>accounts system</span>}</div><div className="text-[11px] text-ink/45 num">from {r.pr_number}</div></> },
             { h: 'Supplier', render: (r) => <span className="font-semibold">{r.supplier?.name}</span> },
             { h: 'Deliver to', key: 'branch' },
             { h: 'Expected', render: (r) => <span className={r.expected_delivery && r.expected_delivery < today && ['issued', 'partially_received'].includes(r.status) ? 'text-rust font-bold' : ''}>{fmtDate(r.expected_delivery)}</span> },

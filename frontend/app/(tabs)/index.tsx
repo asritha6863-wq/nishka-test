@@ -281,6 +281,8 @@ const PlatformModuleCard: React.FC<{
 export default function Home() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
+  // pt.500 — Security today, Daily Sales ticks, Escalation board and Leadership alerts: 007 and the SuperAdmin account only
+  const ownerCards = user?.employee_id === '007' || user?.role === 'superadmin';
   const hasPermission = useAuthStore((state) => state.hasPermission);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -567,7 +569,7 @@ export default function Home() {
         )}
 
         {/* pt.249 — Security today (admins / HR / leadership; card hides itself on 403). pt.264: mounts after the tiles */}
-        {deferReady && hasModule('security-log') && (
+        {deferReady && ownerCards && hasModule('security-log') && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <SecurityTodayCard />
           </View>
@@ -581,21 +583,21 @@ export default function Home() {
         )}
 
         {/* pt.268 — Daily Sales WhatsApp delivery ticks. pt.294: 007, Tariq 107 and the SuperAdmin account ONLY; hides itself on 403 */}
-        {deferReady && hasModule('whatsapp-delivery') && (
+        {deferReady && ownerCards && hasModule('whatsapp-delivery') && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <DeliveryTickBoardCard />
           </View>
         )}
 
         {/* pt.325 — Escalation board: emergency + escalated helpdesk tickets. IT team / routing contacts / leadership; hides itself on 403. pt.398: needs the Helpdesk module */}
-        {deferReady && hasModule('tickets') && (
+        {deferReady && ownerCards && hasModule('tickets') && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <EscalationBoardCard />
           </View>
         )}
 
         {/* Leadership Alerts — Gold GP anomalies (leadership roles only). pt.264: mounts after the tiles */}
-        {deferReady && hasModule('profit-warnings') && (
+        {deferReady && ownerCards && hasModule('profit-warnings') && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <LeadershipAlertsCard />
           </View>

@@ -21,6 +21,7 @@ type Scan = {
   currency: string; lines: any[]; subtotal: number | null; vat_amount: number | null; total: number | null; notes: string; confidence: number | null; category_suggest: string; pages_scanned: number;
   direct_po: boolean; default_branch: string; created_at: string; created_by?: { name: string };
   mode?: string; pr_id?: string | null; pr_number?: string | null; po_id?: string | null; po_number?: string | null;
+  already_used?: { pr_id: string; pr_number: string; po_number?: string | null } | null; already_used_text?: string;
 };
 const money = (n: number) => `AED ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const newId = () => Math.random().toString(36).slice(2, 10);
@@ -223,6 +224,11 @@ export default function QuoteScanScreen() {
         ) : scan && (
           <>
             {scan.doc_type && !['quotation', 'proforma'].includes(scan.doc_type) && <Text style={styles.warn} testID="quote-scan-doctype">This looks like a {scan.doc_type.replace('_', ' ')}, not a quotation — check the lines carefully.</Text>}
+            {!!scan.already_used && (
+              <TouchableOpacity onPress={() => router.replace(`/procurement/${scan.already_used!.pr_id}` as any)} testID="quote-scan-already-used">
+                <Text style={styles.warn}>{scan.already_used_text} Tap to open {scan.already_used.pr_number}.</Text>
+              </TouchableOpacity>
+            )}
             <View style={styles.card} testID="quote-scan-supplier">
               <Text style={styles.cardTitle}>Supplier</Text>
               <Text style={styles.label}>Name</Text>
@@ -281,7 +287,7 @@ export default function QuoteScanScreen() {
             </View>
             <View style={[styles.card, { backgroundColor: scan.direct_po ? '#ECFDF5' : '#EFF6FF', borderColor: scan.direct_po ? '#A7F3D0' : '#BFDBFE' }]} testID="quote-scan-mode">
               <Text style={styles.modeTxt}>{scan.direct_po ? 'Admin — the purchase order is created immediately, no approval needed.' : 'Goes through the normal approval chain; the PO is raised automatically once approved.'}</Text>
-              <TouchableOpacity style={[styles.primary, saving && { opacity: 0.6 }]} disabled={saving} onPress={create} testID="quote-scan-create"><Text style={styles.primaryTxt}>{saving ? 'Creating…' : scan.direct_po ? 'Create purchase order' : 'Create & send for approval'}</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.primary, (saving || !!scan.already_used) && { opacity: 0.6 }]} disabled={saving || !!scan.already_used} onPress={create} testID="quote-scan-create"><Text style={styles.primaryTxt}>{saving ? 'Creating…' : scan.direct_po ? 'Create purchase order' : 'Create & send for approval'}</Text></TouchableOpacity>
               <TouchableOpacity style={styles.ghost} disabled={saving} onPress={discard} testID="quote-scan-discard"><Text style={styles.ghostTxt}>Discard scan</Text></TouchableOpacity>
             </View>
           </>

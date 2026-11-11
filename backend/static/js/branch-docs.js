@@ -93,7 +93,7 @@ function _bdRow(b) {
   const id = _bdEsc(b.branch_id);
   return `<tr data-testid="bd-row-${id}" style="border-top:1px solid #F1F5F9">
     <td style="padding:8px 10px;vertical-align:top"><div style="font-weight:800;font-size:13px;color:#1E1B2E">${_bdEsc(b.name)}</div>
-      <div style="font-size:11px;color:#6B7280">${_bdEsc(b.email || 'no e-mail')}<br>${b.phone ? '☎ ' + _bdEsc(b.phone) : 'no phone'}</div></td>
+      <div style="font-size:11px;color:#6B7280">${_bdEsc(b.email || 'no e-mail')}<br>${b.phone ? '☎ ' + _bdEsc(b.phone) : 'no phone'}${b.address ? '<br>' + _bdEsc(b.address) : ''}${b.map_url ? `<br><a href="${_bdEsc(b.map_url)}" target="_blank" rel="noopener" data-testid="bd-map-${_bdEsc(b.branch_id)}" style="color:#C04365;font-weight:700"><i class="fas fa-map-marker-alt"></i> Map</a>` : ''}</div></td>
     ${_BD_KINDS.map(k => _bdCell(b, k)).join('')}
     <td style="padding:8px 10px;vertical-align:top;text-align:right">${_bd.data.can.edit ? `<button onclick="_bdOpenEdit('${id}')" data-testid="bd-edit-${id}" style="${_BD_BTN};background:#fff;color:#C04365;border:1px solid #C04365"><i class="fas fa-pen" style="margin-right:4px"></i>Edit</button>` : ''}</td></tr>`;
 }
@@ -173,7 +173,8 @@ function _bdOpenEdit(branchId) {
     <div data-testid="bd-modal" style="background:#fff;border-radius:12px;width:660px;max-width:94vw;max-height:92vh;overflow-y:auto;padding:22px;box-shadow:0 12px 32px rgba(0,0,0,0.2)">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px"><h3 style="margin:0;font-size:18px;font-weight:800;color:#1E1B2E">Licences · ${_bdEsc(b.name)}</h3>
         <button onclick="_bdClose()" data-testid="bd-close" style="background:none;border:none;font-size:20px;cursor:pointer;color:#6B7280">&times;</button></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">${_bdInput('Store e-mail', 'bd-f-email', b.email, 'email')}${_bdInput('Store phone', 'bd-f-phone', b.phone, 'text')}</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">${_bdInput('Store e-mail', 'bd-f-email', b.email, 'email')}${_bdInput('Store phone', 'bd-f-phone', b.phone, 'text')}</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">${_bdInput('Store address', 'bd-f-address', b.address || '', 'text')}${_bdInput('Map location (Google Maps link)', 'bd-f-map', b.map_url || '', 'text')}</div>
       ${_BD_KINDS.map(k => _bdSection(b, k)).join('')}
       <div id="bd-modal-status" data-testid="bd-modal-status" style="font-size:12px;min-height:16px;margin:6px 0"></div>
       <div style="display:flex;justify-content:flex-end;gap:8px"><button onclick="_bdClose()" data-testid="bd-cancel" style="${_BD_BTN};background:#fff;color:#374151;border:1px solid #D1D5DB">Cancel</button>
@@ -197,7 +198,7 @@ async function _bdSave(branchId) {
   _BD_KINDS.forEach(k => { docs[k] = { number: val(`bd-f-${k}-number`), issue_date: val(`bd-f-${k}-issue`), expiry_date: val(`bd-f-${k}-expiry`) }; });
   st.innerHTML = '<span style="color:#6B7280">Saving…</span>';
   try {
-    const r = await fetch(API + '/branch-docs/' + encodeURIComponent(branchId), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: val('bd-f-email'), phone: val('bd-f-phone'), docs }) });
+    const r = await fetch(API + '/branch-docs/' + encodeURIComponent(branchId), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: val('bd-f-email'), phone: val('bd-f-phone'), address: val('bd-f-address'), map_url: val('bd-f-map'), docs }) });
     if (!r.ok) { st.innerHTML = _bdErr((await r.json().catch(() => ({}))).detail || 'Could not save'); return; }
     for (const k of _BD_KINDS) {
       const f = document.getElementById(`bd-f-${k}-file`).files[0];

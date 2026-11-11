@@ -228,6 +228,31 @@ async def _get_scan(scan_id: str, actor: dict, caps: dict) -> dict:
     return scan
 
 
+async def already_used(ref: str, supplier_name: str = "", supplier_id: str = "") -> Optional[dict]:
+    """pt.499 — the same supplier quotation (quote ref + supplier) is already on a request that wasn't cancelled / rejected (with or
+    without a live PO). Scanning it again is blocked — that is how one VBS quotation became three requests and three POs."""
+    chars = re.sub(r"[^a-z0-9]", "", (ref or "").lower())
+    sup_key = _norm(supplier_name)
+    if len(chars) < 3 or not (sup_key or supplier_id):
+        return None
+    pattern = "^[^a-z0-9]*" + "[^a-z0-9]*".join(re.escape(c) for c in chars) + "[^a-z0-9]*$"
+    async for q in db.proc_quotations.find({"quote_ref": {"$regex": pattern, "$options": "i"}}, {"_id": 0, "pr_id": 1, "supplier_id": 1, "supplier_name": 1, "quote_ref": 1}):
+        if not ((supplier_id and q.get("supplier_id") == supplier_id) or (sup_key and _norm(q.get("supplier_name")) == sup_key)):
+            continue
+        pr = await db.proc_requisitions.find_one({"pr_id": q.get("pr_id"), "status": {"$nin": ["cancelled", "rejected"]}}, {"_id": 0, "pr_id": 1, "number": 1, "status": 1, "po_id": 1})
+        if not pr:
+            continue
+        po = await db.proc_purchase_orders.find_one({"po_id": pr.get("po_id"), "status": {"$ne": "cancelled"}}, {"_id": 0, "po_id": 1, "number": 1, "status": 1}) if pr.get("po_id") else None
+        return {"pr_id": pr["pr_id"], "pr_number": pr.get("number"), "pr_status": pr.get("status"), "po_id": (po or {}).get("po_id"), "po_number": (po or {}).get("number"),
+                "quote_ref": q.get("quote_ref"), "supplier": q.get("supplier_name")}
+    return None
+
+
+def _used_text(u: dict) -> str:
+    return (f"This quotation ({u.get('quote_ref')} · {u.get('supplier')}) is already on {u.get('pr_number')}" + (f" — purchase order {u['po_number']}" if u.get("po_number") else "")
+            + ". Open that request instead; cancel it first if a new one is really needed.")
+
+
 # ─────────────────────────────── endpoints ───────────────────────────────
 @router.post("/quote-scan/upload")
 async def quote_scan_upload(request: Request, file: UploadFile = File(...), via: str = "app"):
@@ -268,7 +293,8 @@ async def get_quote_scan(scan_id: str, request: Request):
     actor, settings, caps = await _ctx(request)
     _gate(caps)
     scan = await _get_scan(scan_id, actor, caps)
-    return {**scan, "direct_po": bool(caps["admin"]), "default_branch": str(actor.get("branch_id") or settings.get("ho_branch") or "HO").upper()}
+    used = await already_used(scan.get("ref_no") or "", (scan.get("supplier") or {}).get("name") or "", (scan.get("supplier_match") or {}).get("supplier_id") or "") if scan.get("status") == "pending" else None
+    return {**scan, "already_used": used, "already_used_text": _used_text(used) if used else "", "direct_po": bool(caps["admin"]), "default_branch": str(actor.get("branch_id") or settings.get("ho_branch") or "HO").upper()}
 
 
 @router.post("/quote-scan/{scan_id}/discard")
@@ -315,6 +341,9 @@ async def create_from_scan(scan_id: str, body: CreateIn, request: Request):
         raise HTTPException(status_code=400, detail=f"This scan is already {scan['status']}" + (f" ({scan.get('po_number') or scan.get('pr_number')})" if scan.get("pr_number") else ""))
     if not body.lines:
         raise HTTPException(status_code=400, detail="Keep at least one line")
+    used = await already_used(body.quote_ref or scan.get("ref_no") or "", body.supplier.name or (scan.get("supplier") or {}).get("name") or "", body.supplier.supplier_id or "")
+    if used:  # pt.499 — never a second request / PO from the same supplier quotation
+        raise HTTPException(status_code=409, detail=_used_text(used))
     # claim the scan first so a double tap / retry can never create two requests
     claimed = await db[SCANS].find_one_and_update({"scan_id": scan_id, "status": "pending"}, {"$set": {"status": "creating", "updated_at": _now()}})
     if not claimed:
@@ -390,6 +419,10 @@ async def auto_po_on_approval(pr: dict, actor: dict, settings: dict) -> Optional
         alerts.kick(alerts.notify_people({**pr, "po_id": po["po_id"], "po_number": po["number"]}, "po_auto_created", [who] if who else [], actor, settings, po["number"]))
         return po
     except Exception as e:  # noqa: BLE001
+        if isinstance(e, HTTPException) and e.status_code == 409:
+            # pt.500 — the same quotation already has a live PO (or one is being raised): never a second PO, nobody is asked to raise one
+            await db.proc_requisitions.update_one({"pr_id": pr["pr_id"]}, {"$push": {"history": _hist({"employee_id": "system", "name": "Nishka One"}, "po_auto_skipped", f"No automatic PO — {str(e.detail)[:200]}")}})
+            return None
         logger.exception("quotescan: auto PO failed for %s", pr.get("number"))
         await db.proc_requisitions.update_one({"pr_id": pr["pr_id"]}, {"$push": {"history": _hist({"employee_id": "system", "name": "Nishka One"}, "po_auto_failed", f"Automatic PO failed ({str(e)[:120]}) — create it from the request")}})
         alerts.kick(alerts.notify_ready_for_po(pr, actor, settings))
@@ -398,7 +431,7 @@ async def auto_po_on_approval(pr: dict, actor: dict, settings: dict) -> Optional
 
 # ─────────────────────────────── WhatsApp hand-off ───────────────────────────────
 def review_link(scan_id: str) -> str:
-    return f"{alerts.app_url()}/procurement/quote-scan?scan_id={scan_id}"
+    return alerts.quote_scan_link(scan_id)
 
 
 async def is_procurement_member(employee_id: str) -> bool:
@@ -424,6 +457,9 @@ async def from_whatsapp(emp: dict, data: bytes, ctype: str, ext: str) -> dict:
     kind = {"quotation": "quotation", "proforma": "proforma invoice", "purchase_order": "purchase order", "invoice": "invoice"}.get(scan["doc_type"], "document")
     direct = await _is_admin(emp["employee_id"])
     tail = "Review it and the PO is created at once" if direct else "Review it and it goes for approval — the PO is raised automatically when approved"
+    used = await already_used(scan.get("ref_no") or "", scan["supplier"].get("name") or "", (scan.get("supplier_match") or {}).get("supplier_id") or "")
+    if used:
+        tail = f"⚠ {_used_text(used)} Review"
     return {"scan": scan, "reply": f"📄 Read your {kind}: {sup} · {len(scan['lines'])} line(s) · {tot}. {tail}: {review_link(scan['scan_id'])}"}
 
 

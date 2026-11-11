@@ -28,7 +28,7 @@ function Bars({ data }) {
 
 export default function Dashboard() {
   const nav = useNavigate();
-  const { me, caps } = useAuth();
+  const { me } = useAuth();
   const { data, loading } = useAsync(() => get('/api/procurement/dashboard'), []);
   if (loading) return <Spinner />;
   const d = data || {};
@@ -62,7 +62,7 @@ export default function Dashboard() {
             </ul>
           )}
         </Card>
-        {(caps.finance || caps.procurement || caps.admin || caps.budget || caps.operations) && <div className="lg:col-span-2"><SpendCard /></div>}
+        {d.spend_view && <div className="lg:col-span-2"><SpendCard /></div>}
         <Card title="Requisition value by store" className="rise rise-2" testId="card-branches">
           {!d.by_branch?.length ? <Empty title="No requisitions yet" /> : (
             <ul className="space-y-2">

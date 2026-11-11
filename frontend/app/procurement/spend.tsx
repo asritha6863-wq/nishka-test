@@ -70,12 +70,12 @@ export default function SpendScreen() {
       {!data && !error ? <ActivityIndicator size="large" color={Colors.primary} style={{ marginTop: 40 }} /> : data && (
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60 }}>
           <View style={styles.totalCard}>
-            <Text style={styles.eyebrow}>APPROVED THIS MONTH{data.scope?.department ? ` · ${data.scope.department} DEPARTMENT` : ''}</Text>
+            <Text style={styles.eyebrow}>APPROVED THIS MONTH{data.scope?.limited ? ' · YOUR CATEGORIES' : ''}</Text>
             <DhText style={styles.total} testID="spend-total" text={money(data.total)} />
             <DhText style={styles.sub} text={`${data.count} request${data.count === 1 ? '' : 's'}${delta != null ? ` · ${delta > 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(0)}% vs ${monthLabel(data.prev_month)} (${money(data.prev_total)})` : data.prev_total === 0 ? ` · nothing approved in ${monthLabel(data.prev_month)}` : ''}`} />
             {data.total_budget > 0 && <DhText style={[styles.sub, data.over_count ? { color: '#B42318', fontWeight: '800' } : null]} testID="spend-budget-total" text={`${money(data.total)} of ${money(data.total_budget)} budget (${data.budget_pct}%)${data.over_count ? ` · ${data.over_count} over budget` : ''}`} />}
             {data.in_approval?.n > 0 && <DhText style={[styles.sub, { color: '#B45309' }]} text={`${money(data.in_approval.value)} in ${data.in_approval.n} request${data.in_approval.n === 1 ? '' : 's'} still in the chain`} />}
-            {!!data.scope?.department && <Text style={[styles.sub, { fontStyle: 'italic' }]} testID="spend-scope">Showing your department only{data.scope.categories?.length ? ' plus the budgets you look after' : ''} — company-wide figures are for Finance.</Text>}
+            {!!data.scope?.limited && <Text style={[styles.sub, { fontStyle: 'italic' }]} testID="spend-scope">Showing only the categories you look after ({(data.scope.category_names || []).join(', ')}) — company-wide figures are for Finance, the Chairman and the MD.</Text>}
           </View>
           {!data.by_category.length && <Text style={[styles.muted, { textAlign: 'center', marginTop: 30 }]} testID="spend-empty">Nothing approved in {monthLabel(month)}.</Text>}
           {data.by_category.map((c: SpendCat) => (

@@ -205,6 +205,7 @@ export default function QuoteScan() {
         <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
           <div className="space-y-4">
             {scan.doc_type && scan.doc_type !== 'quotation' && scan.doc_type !== 'proforma' && <Notice tone="warn" testId="qs-doctype">This looks like a <b>{scan.doc_type.replace('_', ' ')}</b>, not a quotation — check the lines carefully before creating a PO.</Notice>}
+            {scan.already_used && <Notice tone="warn" testId="qs-already-used">{scan.already_used_text} <button className="underline font-semibold" onClick={() => nav(`/requisitions/${scan.already_used.pr_id}`)} data-testid="qs-already-used-open">Open {scan.already_used.pr_number}</button></Notice>}
             <Card title="Supplier" testId="qs-supplier-card">
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Supplier" className="sm:col-span-2" hint={form.supplier_id ? 'Registered supplier' : 'New supplier — will be added to the supplier master'}>
@@ -275,7 +276,7 @@ export default function QuoteScan() {
             <Card testId="qs-actions">
               <Notice tone={caps.admin ? 'success' : 'info'} testId="qs-mode-note">{caps.admin ? <><b>Admin</b> — the purchase order is created immediately, no approval needed.</> : <><Clock3 size={13} className="inline -mt-0.5" /> Goes through the normal approval chain; the PO is raised automatically once approved.</>}</Notice>
               <div className="flex flex-col gap-2 mt-3">
-                <button className="btn-primary w-full" disabled={saving} onClick={create} data-testid="qs-create">{saving ? 'Creating…' : caps.admin ? <><CheckCircle2 size={15} /> Create purchase order</> : <><Send size={15} /> Create & send for approval</>}</button>
+                <button className="btn-primary w-full" disabled={saving || !!scan.already_used} onClick={create} data-testid="qs-create">{saving ? 'Creating…' : caps.admin ? <><CheckCircle2 size={15} /> Create purchase order</> : <><Send size={15} /> Create & send for approval</>}</button>
                 <button className="btn-ghost w-full" disabled={saving} onClick={discard} data-testid="qs-discard">Discard scan</button>
               </div>
             </Card>

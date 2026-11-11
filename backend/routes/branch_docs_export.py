@@ -14,7 +14,8 @@ router = APIRouter(prefix="/api/branch-docs", tags=["Store licences"])
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
-COLS: List[Tuple[str, Tuple[str, ...]]] = [("Branch ID", ("branch_id",)), ("Store", ("name",)), ("Store e-mail", ("email",)), ("Store phone", ("phone",))] + [
+COLS: List[Tuple[str, Tuple[str, ...]]] = [("Branch ID", ("branch_id",)), ("Store", ("name",)), ("Store e-mail", ("email",)), ("Store phone", ("phone",)),
+                                          ("Store address", ("address",)), ("Map location (Google Maps link)", ("map_url",))] + [
     (f"{label} {h}", ("docs", k, f)) for k, label in KINDS.items() for h, f in (("no.", "number"), ("issue date", "issue_date"), ("expiry date", "expiry_date"))]
 
 
@@ -205,13 +206,15 @@ async def template_xlsx(request: Request):
         r = ws.max_row
         _date_formats(ws, r)
         ws.cell(r, 1).fill = ws.cell(r, 2).fill = grey
-    for i in range(1, len(COLS) + 1):
-        ws.column_dimensions[ws.cell(1, i).column_letter].width = 12 if i == 1 else 16
+    for i, (_h, path) in enumerate(COLS, start=1):
+        ws.column_dimensions[ws.cell(1, i).column_letter].width = 12 if i == 1 else 34 if path[0] in ("address", "map_url") else 16
     ws.row_dimensions[1].height = 32
     ws.freeze_panes = "C2"
     how = wb.create_sheet("How to fill")
     for line in ("How to fill this sheet", "", "1. Keep the Branch ID and Store columns exactly as downloaded (grey).",
-                 "2. Type or correct the e-mail, phone, numbers and dates — dates as DD/MM/YYYY (e.g. 25/12/2026).",
+                 "2. Type or correct the e-mail, phone, address, numbers and dates — dates as DD/MM/YYYY (e.g. 25/12/2026).",
+                 "   Map location: paste the store's Google Maps link (Share → Copy link) or coordinates like 25.2048, 55.2708.",
+                 "   Labour card = the store's establishment / labour card.",
                  "3. Leave a cell empty to keep what is already saved.", "4. In Nishka One → Licences & renewals click 'Upload filled sheet',",
                  "   check the list of changes, then click Save.", "", f"Company TRN (same for every store): {snap['trn']}"):
         how.append([line])
@@ -222,7 +225,7 @@ async def template_xlsx(request: Request):
     return _file(buf.getvalue(), XLSX, f"Nishka_store_details_{snap['today']}.xlsx")
 
 
-_LABELS: Dict[str, str] = {"metadata.email": "Store e-mail", "metadata.phone": "Store phone",
+_LABELS: Dict[str, str] = {"metadata.email": "Store e-mail", "metadata.phone": "Store phone", "metadata.address": "Store address", "metadata.map_url": "Map location",
                            **{f"metadata.docs.{k}.{f}": f"{label} {h}" for k, label in KINDS.items()
                               for h, f in (("no.", "number"), ("issue date", "issue_date"), ("expiry date", "expiry_date"))}}
 

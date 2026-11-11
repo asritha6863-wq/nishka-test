@@ -1187,8 +1187,12 @@ async def tick_board(request: Request):
         summary[key] += 1
     summary["reached"] = summary["read"] + summary["delivered"]
     ncfg = await get_scheduler(NUDGE_KEY)
+    # pt.500 — the card is about the SALES date (yesterday), not today; before today's send the ticks are still the last send's
+    last = None if ran else await db[PUBLISH_COL].find_one({"status": "sent", "day_key": {"$lt": day_key}}, {"_id": 0, "result_day": 1, "day_key": 1, "sent_at": 1}, sort=[("day_key", -1)])
     return {
         "day": _now_uae().strftime("%d/%m/%Y"),
+        "report_date": _ddmmyyyy((pub or {}).get("result_day") or _yesterday_iso()),
+        "last_sent": {"report_date": _ddmmyyyy(last.get("result_day") or ""), "sent_at": last.get("sent_at")} if last and last.get("result_day") else None,
         "whatsapp_enabled": do_whatsapp,
         "enabled": bool(cfg.get("enabled", True)),
         "fire_time_uae": cfg.get("fire_time_uae") or "",

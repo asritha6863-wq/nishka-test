@@ -140,7 +140,7 @@ def _view(m: dict, today: date) -> dict:
                    "file_name": f.get("name"), "has_file": bool(f.get("path")), "steps": st, "steps_done": sum(1 for v in st.values() if v),
                    "submitted": bool(st["submitted"]), **doc_state(d, today)}
     return {"branch_id": md.get("branch_id"), "name": normalize_branch(m.get("value") or "") or m.get("value"), "email": md.get("email") or "",
-            "phone": md.get("phone") or "", "docs": docs}
+            "phone": md.get("phone") or "", "address": md.get("address") or "", "map_url": md.get("map_url") or "", "docs": docs}
 
 
 async def _master(branch_id: str) -> dict:
@@ -208,6 +208,16 @@ def build_set(body: dict, md: dict) -> Dict[str, object]:
         st["metadata.email"] = em
     if "phone" in body:
         st["metadata.phone"] = re.sub(r"[^\d+ ]", "", str(body.get("phone") or "")).strip()[:20]
+    if "address" in body:  # pt.500
+        st["metadata.address"] = re.sub(r"\s+", " ", str(body.get("address") or "")).strip()[:300]
+    if "map_url" in body:  # pt.500 — a Google Maps link or "lat, lng" (information only — the punch-in pin is separate)
+        mu = str(body.get("map_url") or "").strip()
+        ll = re.fullmatch(r"(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)", mu)
+        if ll:
+            mu = f"https://maps.google.com/?q={ll.group(1)},{ll.group(2)}"
+        elif mu and not re.fullmatch(r"https?://\S+", mu):
+            raise HTTPException(status_code=400, detail="Map location: paste a Google Maps link or coordinates like 25.2048, 55.2708")
+        st["metadata.map_url"] = mu[:500]
     for k, d in (body.get("docs") or {}).items():
         if k not in KINDS or not isinstance(d, dict):
             raise HTTPException(status_code=400, detail=f"Unknown document '{k}'")

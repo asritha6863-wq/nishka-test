@@ -260,6 +260,8 @@ def _can_act(pr: dict, caps: dict, actor: dict, heads: dict, own: bool = False) 
         return eid in [str(x) for x in (pr.get("category_owner_ids") or [])]
     if st == "pending_issue":
         return c["issuer"] or eid in [str(x) for x in (pr.get("issuer_ids") or [])]
+    if st == "pending_budget" and pr.get("budget_approver_ids"):  # pt.499 — the requester's department head only
+        return eid in [str(x) for x in pr["budget_approver_ids"]]
     return bool({"pending_budget": c["budget"], "pending_operations": c["operations"], "pending_finance": c["finance"], "pending_md": c["md"]}.get(st))
 
 
@@ -281,6 +283,7 @@ def _inbox_filter(caps: dict, actor: dict) -> Optional[dict]:
     ors.append({"status": "pending_tech_validation", "tech_validator_ids": eid})
     ors.append({"status": "pending_category_head", "category_owner_ids": eid})
     ors.append({"status": "pending_issue", "issuer_ids": eid})
+    ors.append({"status": "pending_budget", "budget_approver_ids": eid})  # pt.499
     return {"$or": ors} if ors else None
 
 
@@ -1040,6 +1043,13 @@ def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
     if rtype == "bill" and settings.get("bills_skip_operations"):
         skipped.append("pending_operations")
     money = _money_stages(rtype, settings, _r2(pr.get("est_total")))
+    # pt.499 — Budget is the requester's department head; when that person already approves an earlier step, one approval covers both
+    budget_by = {str(x) for x in (pr.get("budget_approver_ids") or []) if str(x)}
+    earlier = set(lm if "pending_line_manager" in stages else []) | set(store_heads) | set(validators) | set(owners)
+    if "pending_budget" in money and budget_by and budget_by <= earlier:
+        money = [s for s in money if s != "pending_budget"]
+        skipped.append("pending_budget")
+        notes.append("Budget approver (department head) already approves an earlier step — one approval covers both")
     if "pending_md" in money:
         notes.append(f"Total above AED {_r2(settings.get('md_threshold')):,.0f} — Managing Director approval added after Operations")
     stages.extend(money)
@@ -1097,12 +1107,15 @@ async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None)
         if dept_head and str(dept_head) != requester_id and str(dept_head) not in owners:
             owners.append(str(dept_head))
     head_label = "Category Head" if not dept_head else (f"{pr['for_department'].title()} Dept Head" if not (cat or {}).get("owner_ids") else "Category & Dept Heads")
-    pr = {**pr, "category_owner_ids": owners, "line_manager_ids": lm_ids, "tech_validator_ids": validators}
+    budget_head = await alerts.requester_dept_head(pr, settings)  # pt.499 — Budget step is department-wise
+    budget_ids = [budget_head] if budget_head else []
+    pr = {**pr, "category_owner_ids": owners, "line_manager_ids": lm_ids, "tech_validator_ids": validators, "budget_approver_ids": budget_ids}
     stages, skipped, notes = _build_stages(pr, settings, heads)
     notes = extra_notes + notes
     ts = _now()
     upd = {"status": stages[0], "stages": stages, "submitted_at": ts, "stage_entered_at": ts, "updated_at": ts, "skipped_stages": skipped,
            "category_owner_ids": owners, "line_manager_ids": lm_ids, "tech_validator_ids": [v for v in validators if v != requester_id], "dept_head_id": str(dept_head) if dept_head else None, "category_head_label": head_label,
+           "budget_approver_ids": budget_ids,
            "budget": await budget.snapshot(pr, settings),  # pt.285 — over-budget flag travels with the request
            "issuer_ids": sorted({*owners, *[str(x) for x in (settings.get("issue_ids") or [])]}) if pr.get("request_type") == "issue" else []}
     hist = [_hist(actor, "submitted")]
@@ -1136,6 +1149,10 @@ async def list_requisitions(request: Request, status: Optional[str] = None, bran
         filt["approved_at"] = {"$regex": f"^{approved_month}"}
     if q:
         filt["$or"] = [{"number": {"$regex": q, "$options": "i"}}, {"lines.description": {"$regex": q, "$options": "i"}}, {"requested_by.name": {"$regex": q, "$options": "i"}}]
+    if category_id and approved_month and "branch" in filt and not branch:  # pt.500 — spend drill-down: a category viewer sees it in every store
+        vis = _spend_scope(actor, caps, await catalog.list_categories(include_inactive=True), settings)
+        if vis is None or category_id.lower() in vis["categories"]:
+            filt.pop("branch")
     if "branch" in filt and not branch and not caps["all_branches"]:  # pt.427 — plus the requests this person was @mentioned on, whatever the store
         filt.setdefault("$and", []).append({"$or": [{"branch": filt.pop("branch")}, {"watchers": str(actor.get("employee_id") or "")}]})
     rows = await db.proc_requisitions.find(filt, {"_id": 0, "history": 0}).sort("created_at", -1).to_list(max(1, min(limit, 1000)))
@@ -1696,6 +1713,11 @@ async def record_external_po(pr_id: str, request: Request):
     po_number = str(form.get("po_number") or "").strip().upper()
     if not po_number:
         raise HTTPException(status_code=400, detail="PO number is required")
+    if not re.search(r"\d", po_number):  # pt.500 — 'PO' alone was saved once (PR-2026-0087)
+        raise HTTPException(status_code=400, detail="Enter the full PO number from the accounts system (e.g. 26PO00024)")
+    other = await db.proc_requisitions.find_one({"pr_id": {"$ne": pr_id}, "external_po.po_number": po_number, "status": {"$nin": ["cancelled", "rejected"]}}, {"_id": 0, "number": 1})
+    if other:
+        raise HTTPException(status_code=409, detail=f"PO {po_number} is already recorded on {other['number']} — open that request instead")
     supplier_name = str(form.get("supplier_name") or "").strip()
     supplier_id = str(form.get("supplier_id") or "").strip() or None
     quote_id = str(form.get("quote_id") or "").strip() or None
@@ -1966,6 +1988,25 @@ async def list_pos(request: Request, status: Optional[str] = None, supplier_id: 
     rows = await db.proc_purchase_orders.find(filt, {"_id": 0, "history": 0}).sort("created_at", -1).to_list(max(1, min(limit, 1000)))
     for r in rows:
         r["received_pct"] = _receive_pct(r)
+    # pt.500 — POs raised in the accounts / ERP system and recorded on a request show here too (they never had a PO page)
+    st_map = {"po_created": "issued", "goods_received": "received", "invoice_submitted": "received", "closed": "closed", "cancelled": "cancelled", "rejected": "cancelled"}
+    efilt = {**_branch_filter(actor, caps), "external_po.po_number": {"$nin": [None, ""]}, "po_id": None}
+    if branch:
+        efilt["branch"] = branch.upper()
+    for p in await db.proc_requisitions.find(efilt, {"_id": 0, "pr_id": 1, "number": 1, "branch": 1, "status": 1, "external_po": 1, "requested_by": 1}).to_list(1000):
+        e = p["external_po"]
+        r = {"po_id": f"ext-{p['pr_id']}", "external": True, "number": e.get("po_number"), "pr_id": p["pr_id"], "pr_number": p["number"], "branch": p["branch"],
+             "supplier_id": e.get("supplier_id"), "supplier": {"name": e.get("supplier_name") or ""}, "expected_delivery": e.get("expected_delivery"), "total": _r2(e.get("total")),
+             "status": st_map.get(p["status"], "issued"), "created_at": e.get("at") or "", "created_by": e.get("by") or {}, "requested_by": p.get("requested_by") or {}}
+        r["received_pct"] = 100.0 if r["status"] in ("received", "closed") else 0.0
+        if status and r["status"] not in status.split(","):
+            continue
+        if supplier_id and r["supplier_id"] != supplier_id:
+            continue
+        if q and not any(q.lower() in str(x or "").lower() for x in (r["number"], r["supplier"]["name"], r["pr_number"])):
+            continue
+        rows.append(r)
+    rows.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
     return {"purchase_orders": rows}
 
 
@@ -2004,6 +2045,34 @@ async def _make_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, qid: 
     sup = await db.proc_suppliers.find_one({"supplier_id": supplier_id}, {"_id": 0})
     if not sup:
         raise HTTPException(status_code=404, detail="Supplier not found")
+    dup = await _live_po_for_quote(pr_id, sup["supplier_id"], (quote or {}).get("quote_ref") or "")
+    if dup:  # pt.500 — one supplier quotation, one live PO (VBS quote → PO-0001/0002/0003)
+        raise HTTPException(status_code=409, detail=f"Purchase order {dup['number']} (from {dup.get('pr_number')}) already uses this quotation ({dup.get('ref_no')}) — cancel that PO first if a second order is really needed")
+    # pt.500 — claim the request first so a double tap / the auto-PO racing a manual one can never raise two POs
+    stale = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+    claim = await db.proc_requisitions.update_one({"pr_id": pr_id, "status": "approved", "po_id": None, "$or": [{"po_claim_at": None}, {"po_claim_at": {"$lt": stale}}]},
+                                                  {"$set": {"po_claim_at": _now()}})
+    if not claim.modified_count:
+        raise HTTPException(status_code=409, detail="A purchase order already exists or is being created for this request — refresh in a moment")
+    try:
+        return await _insert_po(pr, body, actor, settings, quote, sup)
+    except Exception:
+        await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$unset": {"po_claim_at": ""}})
+        raise
+
+
+async def _live_po_for_quote(pr_id: str, supplier_id: str, ref: str) -> Optional[dict]:
+    chars = re.sub(r"[^a-z0-9]", "", (ref or "").lower())
+    if len(chars) < 3:
+        return None
+    async for po in db.proc_purchase_orders.find({"supplier_id": supplier_id, "status": {"$ne": "cancelled"}, "pr_id": {"$ne": pr_id}}, {"_id": 0, "number": 1, "pr_number": 1, "ref_no": 1}):
+        if re.sub(r"[^a-z0-9]", "", (po.get("ref_no") or "").lower()) == chars:
+            return po
+    return None
+
+
+async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quote: Optional[dict], sup: dict) -> dict:
+    pr_id = pr["pr_id"]
     qprice = {ln["line_id"]: ln for ln in (quote or {}).get("lines", [])}
     lines, subtotal = [], 0.0
     for ln in pr["lines"]:
@@ -2031,7 +2100,7 @@ async def _make_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, qid: 
         "ref_no": (quote or {}).get("quote_ref") or "", "ref_date": (quote or {}).get("quote_date") or None, "version": 0,
     }
     await db.proc_purchase_orders.insert_one(po)
-    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "po_created", "po_id": po["po_id"], "po_number": po["number"], "updated_at": _now()}, "$push": {"history": _hist(actor, "po_created", po["number"])}})
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "po_created", "po_id": po["po_id"], "po_number": po["number"], "updated_at": _now()}, "$unset": {"po_claim_at": ""}, "$push": {"history": _hist(actor, "po_created", po["number"])}})
     await _audit(actor, "po_created", "purchase_order", po["po_id"], po["number"], f"{sup['name']} · AED {po['total']:,.2f}", pr["branch"])
     await _sync_linked_ticket({**pr, "status": "po_created", "po_id": po["po_id"], "po_number": po["number"]}, "po_created", actor, f"{sup['name']} · AED {po['total']:,.2f}")
     alerts.kick(po_docs.check_and_nudge(po, settings, actor))  # pt.343 — signers without an uploaded signature are nudged right away
@@ -2156,6 +2225,7 @@ async def cancel_po(po_id: str, body: ActionIn, request: Request):
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"status": "cancelled", "updated_at": _now()}, "$push": {"history": _hist(actor, "cancelled", body.note)}})
     await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$set": {"status": "approved", "po_id": None, "po_number": None, "updated_at": _now()}, "$push": {"history": _hist(actor, "po_cancelled", po["number"])}})
     await _audit(actor, "po_cancelled", "purchase_order", po_id, po["number"], body.note, po["branch"])
+    alerts.kick(alerts.notify_po_cancelled(po, actor, settings, body.note or ""))  # pt.499 — 'cancelled — ignore the earlier message'
     return await get_po(po_id, request)
 
 
@@ -2988,37 +3058,50 @@ async def approvals_inbox(request: Request):
             "count": len(prs) + len(invoices) + len(pos_to_issue) + len(to_convert) + len(lifecycle)}
 
 
-def _spend_scope(actor: dict, caps: dict, cats: list) -> Optional[dict]:
-    """pt.355 — who sees company-wide spend / budgets. Full view: admins, COO/MD, Finance (cap or department), budget owners,
-    Operations Head, Supply-Chain / Procurement department. Everyone else (e.g. a department buyer who is a category
-    validator) sees only their OWN department's spend plus the budget of the categories they own / validate / issue POs for."""
+SPEND_VIEWERS_DEFAULT = {"marketing": {"departments": ["MARKETING"]}}  # pt.500 — extra viewers per category (Settings spend_viewers)
+
+
+def _spend_scope(actor: dict, caps: dict, cats: list, settings: Optional[dict] = None) -> Optional[dict]:
+    """pt.500 — company-wide spend / budgets: SuperAdmin (incl. 007), the Finance & Accounts department / Finance team, Chairman, MD.
+    Everyone else sees only the categories they head, raise POs for or validate, plus the named viewers of a category
+    (Settings spend_viewers: {category_id: {ids, departments}} — default Marketing → MARKETING department)."""
     dept = (actor.get("department") or "").upper()
-    if caps["admin"] or caps["coo"] or caps["finance"] or caps["budget"] or caps["operations"] or any(k in dept for k in ("FINANCE", "ACCOUNT", "SUPPLY", "PROCUREMENT", "PURCHAS")):
+    role = (actor.get("role") or "").lower()
+    if caps["admin"] or caps["own"]["finance"] or caps["own"]["md"] or role in ("chairman", "md") or "FINANCE" in dept or "ACCOUNT" in dept:
         return None
     eid = str(actor.get("employee_id") or "")
-    mine = sorted({c["category_id"] for c in cats if eid in [str(x) for x in (c.get("owner_ids") or []) + (c.get("validator_ids") or []) + (c.get("po_issuer_ids") or [])]})
-    return {"department": dept or "UNASSIGNED", "categories": mine}
+    viewers = (settings or {}).get("spend_viewers") or SPEND_VIEWERS_DEFAULT
+    mine = []
+    for c in cats:
+        v = viewers.get(c["category_id"]) or {}
+        people = [str(x) for x in (c.get("owner_ids") or []) + (c.get("validator_ids") or []) + (c.get("po_issuer_ids") or []) + (v.get("ids") or [])]
+        if eid in people or any(str(d).upper() in dept for d in v.get("departments") or [] if str(d).strip() and dept):
+            mine.append(c)
+    return {"department": None, "limited": True, "categories": sorted(c["category_id"] for c in mine), "category_names": [c["name"] for c in mine]}
+
+
+def _cat_in(categories: list) -> dict:
+    return {"$expr": {"$in": [{"$ifNull": ["$category_id", "other"]}, categories]}}
 
 
 @router.get("/spend")
 async def spend_by_category(request: Request, month: Optional[str] = None):
     """pt.284 — approved spend (purchase + bill requests that passed final approval in `month`) by category × department.
-    pt.355 — department-scoped for non-finance users (see _spend_scope)."""
+    pt.500 — Finance / Chairman / MD / SuperAdmin see everything; others only the categories they look after (see _spend_scope)."""
     actor, settings, caps = await _ctx(request)
-    if not (caps["finance"] or caps["procurement"] or caps["admin"] or caps["budget"] or caps["operations"]):
-        raise HTTPException(status_code=403, detail="Finance, procurement and approvers can see spend")
+    cats = await catalog.list_categories(include_inactive=True)
+    vis = _spend_scope(actor, caps, cats, settings)
+    if vis and not vis["categories"]:
+        raise HTTPException(status_code=403, detail="Spend is shown to Finance, the Chairman, the MD and the heads of each category")
     today = datetime.now(timezone.utc)
     if not (month and re.match(r"^\d{4}-(0[1-9]|1[0-2])$", month)):
         month = today.strftime("%Y-%m")
     y, m = int(month[:4]), int(month[5:7])
     prev = f"{y - 1}-12" if m == 1 else f"{y}-{m - 1:02d}"
-    scope = _branch_filter(actor, caps)
-    cats = await catalog.list_categories(include_inactive=True)
-    vis = _spend_scope(actor, caps, cats)
+    # a category viewer sees that category across every store
+    scope = _cat_in(vis["categories"]) if vis else _branch_filter(actor, caps)
     dept_expr = {"$let": {"vars": {"fd": {"$ifNull": ["$for_department", ""]}, "rd": {"$ifNull": ["$department", ""]}},
                           "in": {"$cond": [{"$ne": ["$$fd", ""]}, "$$fd", {"$cond": [{"$ne": ["$$rd", ""]}, "$$rd", "UNASSIGNED"]}]}}}
-    if vis:
-        scope = {**scope, "$expr": {"$or": [{"$eq": [{"$toUpper": dept_expr}, vis["department"]]}, {"$in": [{"$ifNull": ["$category_id", "other"]}, vis["categories"]]}]}}
     base = {**scope, "request_type": {"$in": ["purchase", "bill"]}, "status": {"$in": ["approved", "po_created", "invoice_created", "closed"]}}
     rows = await db.proc_requisitions.aggregate([
         {"$match": {**base, "approved_at": {"$regex": f"^{month}"}}},
@@ -3056,7 +3139,7 @@ async def spend_by_category(request: Request, month: Optional[str] = None):
     total_budget = _r2(sum(b["amount"] or 0 for b in budgets.values()))
     pipeline_open = await db.proc_requisitions.aggregate([{"$match": {**scope, "request_type": {"$in": ["purchase", "bill"]}, "status": {"$in": list(PR_STAGES)}}}, {"$group": {"_id": None, "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}]).to_list(1)
     return {"month": month, "prev_month": prev, "total": total, "count": sum(c["n"] for c in by_cat.values()),
-            "scope": vis or {"department": None, "categories": None},
+            "scope": vis or {"department": None, "limited": False, "categories": None},
             "total_budget": total_budget, "budget_pct": round(total / total_budget * 100) if total_budget else None, "over_count": sum(1 for c in by_cat.values() if c["over"]),
             "prev_total": _r2(prev_total[0]["value"]) if prev_total else 0.0, "prev_count": prev_total[0]["n"] if prev_total else 0,
             "in_approval": {"value": _r2(pipeline_open[0]["value"]) if pipeline_open else 0.0, "n": pipeline_open[0]["n"] if pipeline_open else 0},
@@ -3075,16 +3158,22 @@ async def dashboard(request: Request):
     inv_unpaid = await db.proc_invoices.aggregate([{"$match": {**scope, "status": "approved"}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": "$total"}}}]).to_list(1)
     today = datetime.now(timezone.utc).date().isoformat()
     overdue = await db.proc_purchase_orders.count_documents({**scope, "status": {"$in": ["issued", "partially_received"]}, "expected_delivery": {"$lt": today, "$ne": None}})
+    # pt.500 — company-wide spend charts only for the full-view people; a category viewer sees their categories only
+    vis = _spend_scope(actor, caps, await catalog.list_categories(include_inactive=True), settings)
+    pr_spend_scope, po_spend_scope = scope, scope
+    if vis and caps["all_branches"]:
+        pr_spend_scope = {**scope, **_cat_in(vis["categories"])}
+        po_spend_scope = {**scope, "pr_id": {"$in": [p["pr_id"] async for p in db.proc_requisitions.find(_cat_in(vis["categories"]), {"_id": 0, "pr_id": 1})]}}
     spend = await db.proc_purchase_orders.aggregate([
-        {"$match": {**scope, "status": {"$nin": ["draft", "cancelled"]}}},
+        {"$match": {**po_spend_scope, "status": {"$nin": ["draft", "cancelled"]}}},
         {"$group": {"_id": {"$substr": ["$created_at", 0, 7]}, "value": {"$sum": "$total"}, "n": {"$sum": 1}}}, {"$sort": {"_id": -1}}, {"$limit": 6},
     ]).to_list(6)
     top_suppliers = await db.proc_purchase_orders.aggregate([
-        {"$match": {**scope, "status": {"$nin": ["draft", "cancelled"]}}},
+        {"$match": {**po_spend_scope, "status": {"$nin": ["draft", "cancelled"]}}},
         {"$group": {"_id": "$supplier.name", "value": {"$sum": "$total"}, "n": {"$sum": 1}}}, {"$sort": {"value": -1}}, {"$limit": 5},
     ]).to_list(5)
     by_branch = await db.proc_requisitions.aggregate([
-        {"$match": {**scope, "status": {"$nin": ["cancelled", "rejected"]}}},
+        {"$match": {**pr_spend_scope, "status": {"$nin": ["cancelled", "rejected"]}}},
         {"$group": {"_id": "$branch", "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}, {"$sort": {"value": -1}},
     ]).to_list(20)
     recent = await db.proc_audit.find({} if caps["all_branches"] else {"$or": [scope, {"branch": ""}]}, {"_id": 0}).sort("at", -1).to_list(12)
@@ -3109,6 +3198,7 @@ async def dashboard(request: Request):
         "top_suppliers": [{"name": s["_id"], "value": _r2(s["value"]), "n": s["n"]} for s in top_suppliers],
         "by_branch": [{"branch": b["_id"], "value": _r2(b["value"]), "n": b["n"]} for b in by_branch],
         "recent": recent, "inbox_count": inbox["count"], "caps": caps,
+        "spend_view": vis is None or bool(vis["categories"]), "spend_scope": vis or {"department": None, "limited": False, "categories": None},
     }
 
 

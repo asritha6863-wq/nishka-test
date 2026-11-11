@@ -111,15 +111,15 @@ async def _ctx(request: Request):
 async def get_budgets(request: Request, month: Optional[str] = None):
     """Budgets + this month's approved spend per category (company + per store)."""
     actor, settings, caps = await _ctx(request)
-    if not (caps["finance"] or caps["procurement"] or caps["admin"] or caps["budget"] or caps["operations"]):
-        raise HTTPException(status_code=403, detail="Finance, procurement and approvers can see budgets")
+    cats = await catalog.list_categories(include_inactive=True)
+    from routes.procurement import _spend_scope
+    vis = _spend_scope(actor, caps, cats, settings)
+    if vis and not vis["categories"]:
+        raise HTTPException(status_code=403, detail="Budgets are shown to Finance, the Chairman, the MD and the heads of each category")
     month = month if month and re.match(r"^\d{4}-(0[1-9]|1[0-2])$", month) else current_month()
     budgets = budgets_of(settings)
     spent = await spent_matrix(month)
-    cats = await catalog.list_categories(include_inactive=True)
-    from routes.procurement import _spend_scope
-    vis = _spend_scope(actor, caps, cats)
-    if vis:  # pt.355 — department users only see the budgets of the categories they own / validate
+    if vis:  # pt.500 — category viewers only see the budgets of the categories they look after
         cats = [c for c in cats if c["category_id"] in vis["categories"]]
     rows = []
     for c in cats:
@@ -129,7 +129,7 @@ async def get_budgets(request: Request, month: Optional[str] = None):
                      "spent": s["company"], "spent_branches": s["branches"],
                      "remaining": _r2(b["amount"] - s["company"]) if b["amount"] else None, "pct": round(s["company"] / b["amount"] * 100) if b["amount"] else None})
     return {"month": month, "can_edit": bool(caps["finance"] or caps["admin"]), "rows": rows, "total_budget": _r2(sum(r["amount"] or 0 for r in rows)),
-            "scope": vis or {"department": None, "categories": None},
+            "scope": vis or {"department": None, "limited": False, "categories": None},
             "total_spent": _r2(sum(r["spent"] for r in rows if r["amount"])), "branches": sorted({b for r in rows for b in r["branches"]} | {b for r in rows for b in r["spent_branches"]})}
 
 
