@@ -154,6 +154,8 @@ export function OptionsPanel({ d, reload }) {
   const [editor, setEditor] = useState(false);
   const [alt, setAlt] = useState(false);
   const [pick, setPick] = useState({ flight: null, hotel: null });
+  const [bf, setBf] = useState(!!d.hotel?.breakfast_needed);
+  const [req, setReq] = useState(d.hotel?.requests || '');
   const [busy, setBusy] = useState(false);
   const can = d.can || {};
   const opts = d.options || { flight: [], hotel: [] };
@@ -187,6 +189,7 @@ export function OptionsPanel({ d, reload }) {
       {sel && (
         <div className="mt-3 rounded-xl bg-paper-2/70 p-3 text-[13px]" data-testid="selection-summary">
           <b>Selected</b> <Money v={sel.total} cur={sel.currency} /> {sel.currency !== 'AED' && <span className="text-ink/50">(≈ <Money v={d.selection_total_aed} /> · {d.fx_text})</span>} by {sel.by?.name}{sel.on_behalf ? ' (travel desk, on behalf)' : ''}{sel.via === 'quick_confirm' ? <span data-testid="selection-via-link"> · confirmed from the WhatsApp / e-mail link</span> : ''} · {fmtDateTime(sel.at)}
+          {sel.hotel_prefs && <div className="text-ink/60 mt-1" data-testid="selection-hotel-prefs">Hotel: {[sel.hotel_prefs.breakfast === true ? 'breakfast wanted' : sel.hotel_prefs.breakfast === false ? 'room only' : '', sel.hotel_prefs.requests].filter(Boolean).join(' · ')}</div>}
           {sel.reapproval_reasons?.length > 0 && <div className="text-amber mt-1" data-testid="selection-reapproval-reasons">⚠ Needs the Operations Head: {sel.reapproval_reasons.join('; ')}</div>}
           {sel.reapproved && <div className="text-moss mt-1">✓ re-approved by {sel.reapproved.by?.name}{sel.reapproved.comment ? ` — ${sel.reapproved.comment}` : ''}</div>}
         </div>
@@ -204,7 +207,9 @@ export function OptionsPanel({ d, reload }) {
       {can.select && has && (
         <div className="flex flex-wrap items-center justify-end gap-3 mt-4">
           {total > 0 && <span className="text-[13px]">Your pick: <b><Money v={total} cur={d.currency} /></b></span>}
-          <button className="btn-primary" disabled={busy || (needF && !pick.flight) || (needH && !pick.hotel)} onClick={() => select({ flight_option_id: pick.flight, hotel_option_id: pick.hotel })} data-testid="options-select-btn">Select these options</button>
+          {needH && <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={bf} onChange={(e) => setBf(e.target.checked)} data-testid="options-hotel-breakfast" /> Add breakfast</label>}
+          {needH && <Input className="!w-72" value={req} onChange={(e) => setReq(e.target.value)} placeholder="Requests for the hotel (early check-in…)" data-testid="options-hotel-requests" />}
+          <button className="btn-primary" disabled={busy || (needF && !pick.flight) || (needH && !pick.hotel)} onClick={() => select({ flight_option_id: pick.flight, hotel_option_id: pick.hotel, ...(needH ? { hotel_breakfast: bf, hotel_requests: req } : {}) })} data-testid="options-select-btn">Select these options</button>
         </div>
       )}
       {editor && <OptionsEditorModal open onClose={() => setEditor(false)} d={d} onSaved={reload} />}

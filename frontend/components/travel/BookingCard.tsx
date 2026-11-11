@@ -2,13 +2,12 @@
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, TextInput, Share } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import * as DocumentPicker from 'expo-document-picker';
 import Colors from '../../constants/Colors';
 import { api, openAuthedUrl } from '../../services/api';
-import { st, notify, openFile, postFile, apiBase, Amt, CurText, Pill, KV, Chips, ddmmyyyy, dateTime, TRAVEL_BLUE } from './shared';
+import { st, notify, openFile, postFile, apiBase, Amt, CurText, Pill, KV, Chips, ddmmyyyy, dateTime, AttachButtons, Snap, TRAVEL_BLUE } from './shared';
 
 const CHANGE_TYPES = [{ key: 'date_change', label: 'Date change' }, { key: 'name_correction', label: 'Name correction' }, { key: 'cancellation', label: 'Cancellation' }, { key: 'other', label: 'Other' }];
-const FILE_LABEL: Record<string, string> = { voucher: 'Hotel voucher', attachment: 'Attachment', vendor_invoice: 'Vendor invoice', other: 'Document' };
+const FILE_LABEL: Record<string, string> = { voucher: 'Hotel voucher', attachment: 'Attachment', vendor_invoice: 'Vendor invoice', other: 'Document', hotel_reply: 'Hotel reply', payment_proof: 'Payment proof' };
 const BILL_COLOR: Record<string, string> = { submitted: '#7C3AED', returned: '#D97706', paid: '#16A34A' };
 
 function RaiseChange({ d, reload }: { d: any; reload: () => void }) {
@@ -43,14 +42,10 @@ export function BookingCard({ d, reload }: { d: any; reload: () => void }) {
   const changes: any[] = d.changes || [];
   const b = d.bill;
   if (!bk && !files.length && !changes.length && !b && !can.attach && !can.raise_change) return null;
-  const attach = async () => {
-    try {
-      const r = await DocumentPicker.getDocumentAsync({ type: ['application/pdf', 'image/*'], multiple: false, copyToCacheDirectory: true });
-      if (r.canceled || !r.assets?.[0]) return;
-      setBusy(true);
-      await postFile(`/travel/requests/${d.trip_id}/files?kind=attachment`, r.assets[0].uri, r.assets[0].name, r.assets[0].mimeType || 'application/pdf');
-      reload();
-    } catch (e: any) { notify('Upload failed', e?.response?.data?.detail || 'Could not upload'); } finally { setBusy(false); }
+  const attach = async (sn: Snap) => {
+    setBusy(true);
+    try { await postFile(`/travel/requests/${d.trip_id}/files?kind=attachment`, sn.uri, sn.name, sn.type); reload(); }
+    catch (e: any) { notify('Upload failed', e?.response?.data?.detail || e?.message || 'Could not upload'); } finally { setBusy(false); }
   };
   const share = async () => { try { await Share.share({ message: d.itinerary, title: `Itinerary ${d.number}` }); } catch { /* cancelled */ } };
   return (
@@ -80,7 +75,7 @@ export function BookingCard({ d, reload }: { d: any; reload: () => void }) {
               <Ionicons name={f.kind === 'voucher' ? 'bed-outline' : 'document-attach-outline'} size={18} color={TRAVEL_BLUE} /><View style={{ flex: 1, marginLeft: 8 }}><Text style={{ fontSize: 13, color: Colors.textPrimary }}>{FILE_LABEL[f.kind] || f.kind} · {f.name}</Text><Text style={st.hint}>{f.uploaded_by?.name} · {ddmmyyyy(f.at)}{f.note ? ` · ${f.note}` : ''}</Text></View><Ionicons name="download-outline" size={16} color={Colors.textSecondary} />
             </TouchableOpacity>
           ))}
-          {can.attach && <TouchableOpacity style={st.btnGhost} onPress={attach} disabled={busy} testID="trip-attach"><Ionicons name="cloud-upload-outline" size={16} color={TRAVEL_BLUE} /><Text style={st.btnGhostTxt}>{busy ? 'Uploading…' : 'Attach invitation / agenda (PDF or photo)'}</Text></TouchableOpacity>}
+          {can.attach && <><Text style={st.label}>Attach invitation / agenda / any document</Text><AttachButtons onPick={attach} busy={busy} testID="trip-attach" label="File" /></>}
         </View>
       )}
 

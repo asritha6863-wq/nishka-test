@@ -42,7 +42,7 @@ function TravelerLine({ t, d, reload }: { t: any; d: any; reload: () => void }) 
   const [lbl, color] = LINE[t.status] || [t.status, '#6B7280'];
   const curStep = t.status === 'pending' ? (t.chain || []).find((c: any) => c.status === 'pending' && t.approver_ids?.includes(c.employee_id)) : null;
   const lineLbl = curStep ? `awaiting ${curStep.label.toLowerCase()}` : lbl;
-  const ground = d.travel_mode === 'ground';
+  const ground = d.travel_mode === 'ground' || d.travel_mode === 'hotel';   // pt.510 — hotel-only stays need no passport block
   const canEscalate = can.escalate_lines?.includes(eid);
   const [escalating, setEscalating] = useState(false);
   const escalate = async () => {
@@ -75,7 +75,7 @@ function TravelerLine({ t, d, reload }: { t: any; d: any; reload: () => void }) 
               </Text>
             </React.Fragment>
           ))}
-          <Ionicons name="chevron-forward" size={11} color="#9CA3AF" /><Text style={{ fontSize: 11.5, color: Colors.textSecondary }}>{ground ? 'Accounts (claim)' : 'Operations Head'}</Text>
+          <Ionicons name="chevron-forward" size={11} color="#9CA3AF" /><Text style={{ fontSize: 11.5, color: Colors.textSecondary }}>{d.travel_mode === 'ground' ? 'Accounts (claim)' : 'Operations Head'}</Text>
         </View>
       )}
       {curStep?.escalated_at && <View style={st.warn} testID={`traveler-escalated-${eid}`}><Text style={st.warnTxt}>Escalated to the Operations Head by {curStep.escalated_by?.name} · {dateTime(curStep.escalated_at)} — the Operations Head can decide this line directly.</Text></View>}

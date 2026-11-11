@@ -5,11 +5,11 @@ import { post, del, uploadForm } from '../../api';
 import { Modal, Field, Input, Select, Textarea, useToast } from '../../ui';
 import { fmtDateTime } from '../../format';
 import { Money, Cur } from '../../components/Money';
-import { openTravelFile } from '../shared';
+import { openTravelFile, DOC_ACCEPT, fileProblem } from '../shared';
 import { Row } from './common';
 import { TicketReader, TicketPaste } from './DeskAssist';
 
-const KINDS = { attachment: 'Attachment (invitation, agenda…)', eticket: 'E-ticket (one traveler)', voucher: 'Hotel voucher (shared)', vendor_invoice: 'Vendor invoice', other: 'Other' };
+const KINDS = { attachment: 'Attachment (invitation, agenda…)', eticket: 'E-ticket (one traveler)', voucher: 'Hotel voucher (shared)', vendor_invoice: 'Vendor invoice', hotel_reply: 'Hotel reply / quote', other: 'Other' };
 
 export function BookModal({ open, onClose, d, onSaved }) {
   const toast = useToast();
@@ -139,11 +139,13 @@ export function Documents({ d, reload }) {
   const onFile = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const bad = fileProblem(file);
+    if (bad) { toast(bad, 'error'); e.target.value = ''; return; }
     setBusy(true);
     try {
       await uploadForm(`/api/travel/requests/${d.trip_id}/files?kind=${kind}${kind === 'eticket' ? `&traveler=${who}` : ''}`, {}, file);
       toast('Uploaded', 'success'); reload();
-    } catch (err) { toast(err.detail || 'Upload failed', 'error'); } finally { setBusy(false); e.target.value = ''; }
+    } catch (err) { toast(`Upload failed — ${err.detail || err.message || 'please try again'}`, 'error'); } finally { setBusy(false); e.target.value = ''; }
   };
   const remove = async (f) => { if (!window.confirm(`Remove ${f.name}?`)) return; try { await del(`/api/travel/files/${f.file_id}`); reload(); } catch (err) { toast(err.detail || 'Could not remove', 'error'); } };
   const files = d.files || [];
@@ -155,7 +157,7 @@ export function Documents({ d, reload }) {
           <div className="flex flex-wrap items-center gap-2">
             <Select value={kind} onChange={(e) => setKind(e.target.value)} className="!w-auto" data-testid="doc-kind">{allowed.map((k) => <option key={k} value={k}>{KINDS[k]}</option>)}</Select>
             {kind === 'eticket' && <Select value={who} onChange={(e) => setWho(e.target.value)} className="!w-auto" data-testid="doc-traveler">{d.travelers.filter((t) => t.status !== 'removed').map((t) => <option key={t.employee_id} value={t.employee_id}>{t.name}</option>)}</Select>}
-            <input ref={ref} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic" className="hidden" onChange={onFile} data-testid="doc-file-input" />
+            <input ref={ref} type="file" accept={DOC_ACCEPT} className="hidden" onChange={onFile} data-testid="doc-file-input" />
             <button className="btn-primary btn-sm" onClick={() => ref.current?.click()} disabled={busy} data-testid="doc-upload-btn"><Upload size={13} /> {busy ? 'Uploading…' : 'Upload'}</button>
           </div>
         )}

@@ -5,11 +5,11 @@ import { useRouter } from 'expo-router';
 import { api } from '../../services/api';
 import { Colors } from '../../constants/Colors';
 
-interface Row { form_id: string; title: string; total: number; filled: number; pct: number; end_date?: string | null; overdue: boolean }
+interface Row { form_id: string; title: string; total: number; filled: number; pct: number; end_date?: string | null; overdue: boolean; scope?: 'all' | 'mine' }
 
 const dmy = (s?: string | null) => { if (!s) return ''; const d = new Date(s); return isNaN(d.getTime()) ? '' : `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`; };
 
-/** pt.479 — home-screen card for HR: "Form X: 12/83 filled" while a published form is open. */
+/** pt.479 — home-screen card "Form X: 12/83 filled". pt.509 — HR / owner see all; others only forms routed through them (their staff's count). */
 export const FormProgressHomeCard: React.FC = () => {
   const router = useRouter();
   const [rows, setRows] = useState<Row[]>([]);
@@ -20,12 +20,12 @@ export const FormProgressHomeCard: React.FC = () => {
   return (
     <View style={st.wrap} testID="form-progress-home-card">
       {rows.slice(0, 3).map((r) => (
-        <TouchableOpacity key={r.form_id} style={st.card} onPress={() => router.push('/modules/hr-hub?tab=forms')} testID={`form-progress-home-${r.form_id}`}>
+        <TouchableOpacity key={r.form_id} style={st.card} onPress={() => router.push(r.scope === 'mine' ? '/hr/route-approvals' : '/modules/hr-hub?tab=forms')} testID={`form-progress-home-${r.form_id}`}>
           <View style={st.icon}><Ionicons name="clipboard-outline" size={18} color={Colors.primary} /></View>
           <View style={{ flex: 1 }}>
             <Text style={st.title} numberOfLines={1}>{r.title}</Text>
             <View style={st.bar}><View style={[st.fill, { width: `${r.pct}%` as any, backgroundColor: r.pct >= 100 ? '#10B981' : r.overdue ? '#DC2626' : Colors.primary }]} /></View>
-            <Text style={st.sub}>{r.filled}/{r.total} filled · {r.pct}%{r.end_date ? ` · ${r.overdue ? 'was due' : 'due'} ${dmy(r.end_date)}` : ''}</Text>
+            <Text style={st.sub}>{r.filled}/{r.total} {r.scope === 'mine' ? 'of your staff ' : ''}filled · {r.pct}%{r.end_date ? ` · ${r.overdue ? 'was due' : 'due'} ${dmy(r.end_date)}` : ''}</Text>
           </View>
           <Text style={st.big}>{r.filled}<Text style={st.of}>/{r.total}</Text></Text>
         </TouchableOpacity>

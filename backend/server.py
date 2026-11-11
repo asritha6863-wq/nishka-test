@@ -78,6 +78,8 @@ app.include_router(departments.router)
 app.include_router(designations.router)
 from routes import form_recall as _form_recall  # pt.482 — recall (keep/reopen/reset) + HR send-back; registered BEFORE forms.router
 app.include_router(_form_recall.router)
+from routes import form_private_answers as _form_private_answers  # pt.509 — sealed answers (007 only); BEFORE forms.router (/forms/{form_id})
+app.include_router(_form_private_answers.router)
 app.include_router(forms.router)
 from routes import form_routes as _form_routes  # pt.479 — review routes ("the chain")
 app.include_router(_form_routes.router)
@@ -296,6 +298,8 @@ from routes import travel_desk_tools  # pt.372 — desk booking helpers: quote r
 app.include_router(travel_desk_tools.router)
 from routes import travel_quick_confirm  # pt.376 — requester one-tap confirm link (public page, hashed single-use token)
 app.include_router(travel_quick_confirm.router)
+from routes import travel_hotel  # pt.509 — hotel booking loop: ask hotels → hotel reply link → options → booking request → Accounts pay → confirmation
+app.include_router(travel_hotel.router)
 from routes import procurement_quick_decide  # pt.425 — approver one-tap decide link from the approval alert
 app.include_router(procurement_quick_decide.router)
 from routes import punch_approval  # pt.502 — manager punch at another store → one-tap approve / reject by their manager

@@ -1,10 +1,10 @@
 /** pt.353 — flight & hotel options from the travel desk: compare, select, or ask for alternatives (requester) */
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
+import { View, Text, TouchableOpacity, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
-import { st, notify, Amt, CurText, Pill, CommentSheet, ddmmyyyy, dateTime, CABIN, TRAVEL_BLUE } from './shared';
+import { st, notify, Amt, CurText, Pill, CommentSheet, Toggle, ddmmyyyy, dateTime, CABIN, TRAVEL_BLUE } from './shared';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -31,7 +31,8 @@ function OptionCard({ o, kind, cur, selected, picked, canPick, onPick, testID }:
         </View>
       ) : (
         <View style={{ gap: 2 }}>
-          <Text style={st.hint}>{o.address}{o.distance ? ` · ${o.distance}` : ''}</Text>
+          {!!(o.address || o.distance) && <Text style={st.hint}>{o.address}{o.distance ? ` · ${o.distance}` : ''}</Text>}
+          {(o.breakfast || !!o.cancellation || !!o.availability) && <Text style={st.hint} testID={`${testID}-terms`}>{[o.availability, o.breakfast ? 'breakfast included' : '', o.cancellation].filter(Boolean).join(' · ')}</Text>}
           <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 4, flexWrap: 'wrap' }}><Text style={st.hint}>{o.room_type || 'room'} ·</Text><Amt v={o.rate_per_night} cur={cur} size={11} bold={false} color={Colors.textSecondary} /><Text style={st.hint}>/night × {o.nights} night(s) × {o.rooms} room(s) · taxes</Text><Amt v={o.taxes} cur={cur} size={11} bold={false} color={Colors.textSecondary} /></View>
         </View>
       )}
@@ -48,6 +49,8 @@ export function OptionsPicker({ d, reload }: { d: any; reload: () => void }) {
   const [pick, setPick] = useState<{ flight: string | null; hotel: string | null }>({ flight: null, hotel: null });
   const [alt, setAlt] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [bf, setBf] = useState<boolean>(!!d.hotel?.breakfast_needed);
+  const [req, setReq] = useState<string>(d.hotel?.requests || '');
   const can = d.can || {};
   const opts = d.options || { flight: [], hotel: [] };
   const sel = d.selection;
@@ -58,7 +61,7 @@ export function OptionsPicker({ d, reload }: { d: any; reload: () => void }) {
   const total = (fl.find((o) => o.option_id === pick.flight)?.total || 0) + (ho.find((o) => o.option_id === pick.hotel)?.total || 0);
   const select = async () => {
     setBusy(true);
-    try { const r = await api.post(`/travel/requests/${d.trip_id}/select`, { flight_option_id: pick.flight, hotel_option_id: pick.hotel }); notify('Selected', r.data.status === 'pending_reapproval' ? 'Selected — above the limit, so the Operations Head must re-approve' : 'Option selected — the travel desk will book it'); reload(); }
+    try { const r = await api.post(`/travel/requests/${d.trip_id}/select`, { flight_option_id: pick.flight, hotel_option_id: pick.hotel, ...(needH ? { hotel_breakfast: bf, hotel_requests: req } : {}) }); notify('Selected', r.data.status === 'pending_reapproval' ? 'Selected — above the limit, so the Operations Head must re-approve' : 'Option selected — the travel desk will book it'); reload(); }
     catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not select'); } finally { setBusy(false); }
   };
   return (
@@ -70,6 +73,7 @@ export function OptionsPicker({ d, reload }: { d: any; reload: () => void }) {
         <View style={[st.info, { backgroundColor: '#F0FDF4', borderColor: '#BBF7D0' }]} testID="selection-summary">
           <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}><Text style={[st.infoTxt, { color: '#14532D' }]}>Selected</Text><Amt v={sel.total} cur={sel.currency} size={14} color="#14532D" />{sel.currency !== 'AED' && <><Text style={[st.hint, { color: '#166534' }]}>≈</Text><Amt v={d.selection_total_aed} size={12} bold={false} color="#166534" /></>}</View>
           <Text style={[st.hint, { color: '#166534' }]}>by {sel.by?.name}{sel.on_behalf ? ' (travel desk, on behalf)' : ''}{sel.via === 'quick_confirm' ? ' · confirmed from the WhatsApp / e-mail link' : ''} · {dateTime(sel.at)}</Text>
+          {!!sel.hotel_prefs && <Text style={[st.hint, { color: '#166534' }]} testID="selection-hotel-prefs">Hotel: {[sel.hotel_prefs.breakfast === true ? 'breakfast wanted' : sel.hotel_prefs.breakfast === false ? 'room only' : '', sel.hotel_prefs.requests].filter(Boolean).join(' · ')}</Text>}
           {sel.reapproval_reasons?.length > 0 && <CurText text={`⚠ Needs the Operations Head: ${sel.reapproval_reasons.join('; ')}`} style={{ fontSize: 12.5, color: '#B45309', fontWeight: '600' }} testID="selection-reapproval-reasons" />}
           {sel.reapproved && <Text style={{ fontSize: 12.5, color: '#15803D', fontWeight: '600' }}>✓ re-approved by {sel.reapproved.by?.name}{sel.reapproved.comment ? ` — ${sel.reapproved.comment}` : ''}</Text>}
         </View>
@@ -80,6 +84,12 @@ export function OptionsPicker({ d, reload }: { d: any; reload: () => void }) {
       {ho.length > 0 && <><Text style={st.label}>Hotel</Text>{ho.map((o) => <OptionCard key={o.option_id} o={o} kind="hotel" cur={d.currency} selected={sel?.hotel_option_id === o.option_id} picked={pick.hotel === o.option_id} canPick={!!can.select} onPick={() => setPick((p) => ({ ...p, hotel: o.option_id }))} testID={`hotel-option-${o.option_id}`} />)}</>}
       {can.select && (
         <View style={{ gap: 8 }}>
+          {needH && (
+            <View style={{ gap: 6 }} testID="options-hotel-prefs">
+              <Toggle label="Add breakfast" value={bf} onChange={setBf} testID="options-hotel-breakfast" />
+              <TextInput style={st.input} value={req} onChangeText={setReq} placeholder="Requests for the hotel (early check-in, late check-out…)" placeholderTextColor={Colors.textDisabled} testID="options-hotel-requests" />
+            </View>
+          )}
           {total > 0 && <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, justifyContent: 'flex-end' }}><Text style={{ fontSize: 13, color: Colors.textSecondary }}>Your pick:</Text><Amt v={total} cur={d.currency} size={15} testID="options-pick-total" /></View>}
           <TouchableOpacity style={[st.btn, (busy || (needF && !pick.flight) || (needH && !pick.hotel)) && { opacity: 0.5 }]} disabled={busy || (needF && !pick.flight) || (needH && !pick.hotel)} onPress={select} testID="options-select-btn"><Ionicons name="checkmark-circle-outline" size={18} color="#fff" /><Text style={st.btnTxt}>{busy ? 'Selecting…' : 'Select these options'}</Text></TouchableOpacity>
         </View>

@@ -19,6 +19,7 @@ import { PolicyCard } from '../../components/travel/PolicyCard';
 import { ClaimsCard } from '../../components/travel/ClaimsCard';
 import { BillsCard } from '../../components/travel/BillsCard';
 import { NudgeLog } from '../../components/travel/NudgeLog';
+import { HotelProgress, HotelAsk, HotelBooking } from '../../components/travel/hotel/HotelPanel';
 
 export default function TravelRequestScreen() {
   const router = useRouter();
@@ -40,7 +41,7 @@ export default function TravelRequestScreen() {
         <BackButton testID="trip-back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/travel' as any))} />
         <View style={{ flex: 1 }}>
           <Text style={st.headerTitle} testID="trip-number">{d?.number || 'Travel request'}</Text>
-          <Text style={st.headerSub} numberOfLines={1}>{d ? `${d.travel_mode === 'ground' ? 'Local travel' : d.request_type === 'group' ? 'Group' : 'Individual'} · ${routeText(d)}` : ' '}</Text>
+          <Text style={st.headerSub} numberOfLines={1}>{d ? `${d.travel_mode === 'ground' ? 'Local travel' : d.travel_mode === 'hotel' ? 'Hotel booking' : d.request_type === 'group' ? 'Group' : 'Individual'} · ${routeText(d)}` : ' '}</Text>
         </View>
       </View>
       {err ? (
@@ -50,6 +51,9 @@ export default function TravelRequestScreen() {
           <TripSummary d={d} />
           <DecisionBar d={d} reload={load} />
           <PolicyCard d={d} />
+          <HotelProgress d={d} />
+          <HotelAsk d={d} reload={load} />
+          <HotelBooking d={d} reload={load} />
           <DeskPanel d={d} me={me} reload={load} />
           <DeskTools d={d} reload={load} />
           <OptionsPicker d={d} reload={load} />
@@ -59,7 +63,7 @@ export default function TravelRequestScreen() {
           <ClaimsCard d={d} reload={load} />
           <NudgeLog d={d} />
           <Timeline d={d} />
-          {d.travel_mode !== 'ground' && <Text style={{ fontSize: 11, color: Colors.textSecondary, textAlign: 'center' }}>Passport and ID numbers are encrypted; other travelers see them masked.</Text>}
+          {d.travel_mode === 'air' && <Text style={{ fontSize: 11, color: Colors.textSecondary, textAlign: 'center' }}>Passport and ID numbers are encrypted; other travelers see them masked.</Text>}
         </ScrollView>
       )}
     </SafeAreaView>

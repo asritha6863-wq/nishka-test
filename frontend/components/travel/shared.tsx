@@ -12,10 +12,12 @@ export const STATUS_LABEL: Record<string, string> = {
   draft: 'Draft', pending_line_manager: 'Pending line manager', pending_operations_head: 'Pending Operations Head', sent_back: 'Sent back', rejected: 'Rejected',
   with_travel_desk: 'With travel desk', options_sent: 'Options sent — choose', option_selected: 'Option selected', pending_reapproval: 'Pending re-approval', booked: 'Booked',
   bill_submitted: 'Bill with Accounts', paid: 'Paid · closed', cancelled: 'Cancelled', approved: 'Approved — travel & claim',
+  hotel_requested: 'Booking request with the hotel', hotel_confirmed: 'Hotel confirmed — Accounts to pay', payment_sent: 'Paid — awaiting hotel confirmation',
 };
 export const STATUS_COLOR: Record<string, string> = {
   draft: '#6B7280', pending_line_manager: '#0369A1', pending_operations_head: '#B45309', sent_back: '#D97706', rejected: '#DC2626', with_travel_desk: '#0369A1', options_sent: '#D97706',
   option_selected: '#16A34A', pending_reapproval: '#B45309', booked: '#16A34A', bill_submitted: '#7C3AED', paid: '#111827', cancelled: '#6B7280', approved: '#16A34A',
+  hotel_requested: '#0369A1', hotel_confirmed: '#7C3AED', payment_sent: '#B45309',
 };
 export const CABIN: Record<string, string> = { economy: 'Economy', premium_economy: 'Premium economy', business: 'Business', first: 'First' };
 
@@ -81,16 +83,62 @@ export const CurText = ({ text, style, testID }: { text: any; style?: any; testI
   );
 };
 
-/** Upload one file (web File / native uri) as multipart `file` */
-export async function postFile(path: string, uri: string, name: string, type: string, extra?: Record<string, string>) {
+export type Snap = { uri: string; name: string; type: string };
+
+/** pt.509 — multipart POST: text fields + an optional file (web File / native uri) as `file` */
+export async function postForm(path: string, fields: Record<string, any>, snap?: Snap | null) {
   const fd = new FormData();
-  if (Platform.OS === 'web') { const blob = await (await fetch(uri)).blob(); fd.append('file', new File([blob], name, { type: type || blob.type || 'application/octet-stream' })); }
-  else fd.append('file', { uri, name, type: type || 'application/octet-stream' } as any);
-  Object.entries(extra || {}).forEach(([k, v]) => fd.append(k, v));
+  if (snap) {
+    if (Platform.OS === 'web') { const blob = await (await fetch(snap.uri)).blob(); fd.append('file', new File([blob], snap.name, { type: snap.type || blob.type || 'application/octet-stream' })); }
+    else fd.append('file', { uri: snap.uri, name: snap.name, type: snap.type || 'application/octet-stream' } as any);
+  }
+  Object.entries(fields || {}).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') fd.append(k, String(v)); });
   return (await api.post(path, fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000, transformRequest: (d: any) => d })).data;
 }
 
-export type Snap = { uri: string; name: string; type: string };
+/** Upload one file (web File / native uri) as multipart `file` */
+export async function postFile(path: string, uri: string, name: string, type: string, extra?: Record<string, string>) {
+  return postForm(path, extra || {}, { uri, name, type });
+}
+
+const MIME_EXT: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif', 'message/rfc822': 'eml',
+  'application/vnd.ms-outlook': 'msg', 'application/msword': 'doc', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx', 'application/vnd.ms-excel': 'xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx', 'text/plain': 'txt' };
+const withExt = (name: string, type: string) => (/\.[a-z0-9]{2,5}$/i.test(name) ? name : `${name}.${MIME_EXT[type] || 'jpg'}`);
+
+/** pt.509 — attach any document: a file (PDF, Word, Excel, e-mail…), a photo from the gallery, or the camera. Names always carry an extension. */
+export async function pickDoc(source: 'file' | 'photo' | 'camera'): Promise<Snap | null> {
+  if (source === 'camera') return snapPhoto();
+  if (source === 'photo' && Platform.OS !== 'web') {
+    const ImagePicker = await import('expo-image-picker');
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) { notify('Photos', 'Allow access to your photos to attach one.'); return null; }
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.7 });
+    if (r.canceled || !r.assets?.[0]) return null;
+    const a = r.assets[0]; const type = a.mimeType || 'image/jpeg';
+    return { uri: a.uri, name: withExt((a as any).fileName || `photo_${Date.now()}`, type), type };
+  }
+  const DocumentPicker = await import('expo-document-picker');
+  const r = await DocumentPicker.getDocumentAsync({ type: source === 'photo' ? 'image/*' : '*/*', multiple: false, copyToCacheDirectory: true });
+  if (r.canceled || !r.assets?.[0]) return null;
+  const a = r.assets[0]; const type = a.mimeType || 'application/octet-stream';
+  return { uri: a.uri, name: withExt(a.name || `file_${Date.now()}`, type), type };
+}
+
+/** File · Photo · Camera buttons — every travel upload uses these (the old picker only allowed PDF / images from Files, so phone gallery photos and e-mails could not be attached). */
+export function AttachButtons({ onPick, busy, testID, label = 'Choose file' }: { onPick: (s: Snap) => void; busy?: boolean; testID: string; label?: string }) {
+  const go = async (src: 'file' | 'photo' | 'camera') => { try { const sn = await pickDoc(src); if (sn) onPick(sn); } catch (e: any) { notify('Attach', e?.message || 'Could not open the picker'); } };
+  const opts: [string, any, string][] = [['file', 'document-attach-outline', busy ? 'Uploading…' : label], ['photo', 'images-outline', 'Photo'], ['camera', 'camera-outline', 'Camera']];
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }} testID={testID}>
+      {opts.map(([k, icon, l]) => (
+        <TouchableOpacity key={k} style={[st.btnGhost, { flexGrow: 1, opacity: busy ? 0.6 : 1 }]} onPress={() => go(k as any)} disabled={busy} testID={`${testID}-${k}`}>
+          <Ionicons name={icon} size={15} color={TRAVEL_BLUE} /><Text style={st.btnGhostTxt}>{l}</Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+}
 /** pt.368 — take a receipt photo: native camera on the phone app; on the web (PWA on a phone) a file input with `capture` opens the camera directly. */
 export async function snapPhoto(): Promise<Snap | null> {
   if (Platform.OS === 'web') {

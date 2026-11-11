@@ -56,7 +56,7 @@ export default function TravelSettings() {
         per_diem_daily: Object.fromEntries(CUR.map((c) => [c, Number(f.per_diem_daily[c] || 0)])),
         fx_per_aed: { INR: Number(f.fx_per_aed.INR || 0), USD: Number(f._usd_aed) > 0 ? 1 / Number(f._usd_aed) : 0 },
         option_mode: f.option_mode, quote_validity_days: Number(f.quote_validity_days), sla_approver_hours: Number(f.sla_approver_hours), sla_desk_hours: Number(f.sla_desk_hours), passport_warn_months: Number(f.passport_warn_months), min_advance_days: Number(f.min_advance_days), passport_nudge_repeat_days: Number(f.passport_nudge_repeat_days || 7), passport_nudge_enabled: !!f.passport_nudge_enabled,
-        class_by_grade: f.class_by_grade, desk_contact: f.desk_contact, emergency_contact: f.emergency_contact || '', vendors: f.vendors, desk_links: (f.desk_links || []).filter((l) => l.name && l.url), desk_links_enabled: f.desk_links_enabled || [], ...(Array.isArray(f.portal_catalog) ? { portal_catalog: f.portal_catalog } : {}), fare_watch_pct: Number(f.fare_watch_pct ?? 25), delegates: f.delegates, notify_whatsapp: !!f.notify_whatsapp, notify_email: !!f.notify_email, quick_confirm_enabled: f.quick_confirm_enabled !== false,
+        class_by_grade: f.class_by_grade, desk_contact: f.desk_contact, hotel_accounts_email: f.hotel_accounts_email || '', emergency_contact: f.emergency_contact || '', vendors: f.vendors, desk_links: (f.desk_links || []).filter((l) => l.name && l.url), desk_links_enabled: f.desk_links_enabled || [], ...(Array.isArray(f.portal_catalog) ? { portal_catalog: f.portal_catalog } : {}), fare_watch_pct: Number(f.fare_watch_pct ?? 25), delegates: f.delegates, notify_whatsapp: !!f.notify_whatsapp, notify_email: !!f.notify_email, quick_confirm_enabled: f.quick_confirm_enabled !== false,
         policy_rules: (f.rules || []).map((r) => ({ key: r.key, enabled: r.enabled !== false, action: r.action, params: r.param ? { [r.param.name]: r.params?.[r.param.name] } : {} })),
         digest_enabled: f.digest_enabled !== false, digest_recipient_ids: ids(f._digest), digest_day: Number(f.digest_day || 1), digest_hour_uae: Number(f.digest_hour_uae ?? 9), desk_auto_assign: f.desk_auto_assign !== false };
       await put('/api/travel/settings', body);
@@ -85,6 +85,7 @@ export default function TravelSettings() {
             {people('_acc', 'Accounts — bill verification')}
             {people('_fin', 'Finance head (sees bills, clears payment)')}
             <Field label="Travel desk contact shown on itineraries"><Input value={f.desk_contact || ''} onChange={set('desk_contact')} disabled={ro} placeholder="Amina · +971 …" data-testid="ts-desk-contact" /></Field>
+            <Field label="Nishka Accounts e-mail for hotel bills" hint="Copied on hotel booking requests; hotels billing after the stay send their invoice here. Blank = the Accounts people above."><Input value={f.hotel_accounts_email || ''} onChange={set('hotel_accounts_email')} disabled={ro} placeholder="accounts@nishkajewellery.com" data-testid="ts-hotel-accounts-email" /></Field>
           </div>
         </Card>
         <Card title="Limits, currencies & modes" testId="ts-limits">

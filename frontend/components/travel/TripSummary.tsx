@@ -17,12 +17,13 @@ export function TripSummary({ d }: { d: any }) {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <StatusPill status={d.status} testID="trip-status" />
           {ground && <Pill text={`🚕 ${GROUND_MODE[d.ground_mode] || 'Local travel'}`} color="#0F766E" testID="trip-ground" />}
+          {d.travel_mode === 'hotel' && <Pill text="🏨 Hotel booking" color="#C04365" testID="trip-hotel-mode" />}
           {d.sla?.limit_hours != null && <Pill text={`${d.sla.breached ? '⏳ ' : ''}${hoursText(d.sla.hours)} at this step`} color={d.sla.breached ? '#DC2626' : '#6B7280'} testID="trip-sla" />}
           {d.urgent && <Pill text="⚡ urgent" color="#DC2626" testID="trip-urgent" />}
           {d.request_type === 'group' && <Pill text={`${active.length} travelers`} testID="trip-group" />}
         </View>
         <Text style={{ fontSize: 16, fontWeight: '800', color: Colors.textPrimary }} testID="trip-route">{routeText(d)}</Text>
-        <Text style={{ fontSize: 12.5, color: Colors.textSecondary }}>{ground ? (d.within_city ? 'Within the city' : 'Local travel') : TRIP[d.trip_type] || d.trip_type} · {ddmmyyyy(d.depart_date)}{d.return_date && d.return_date !== d.depart_date ? ` – ${ddmmyyyy(d.return_date)}` : ''}{d.time_window ? ` · ${d.time_window}` : ''} · requested by {d.requested_by?.name}</Text>
+        <Text style={{ fontSize: 12.5, color: Colors.textSecondary }}>{ground ? (d.within_city ? 'Within the city' : 'Local travel') : d.travel_mode === 'hotel' ? `Stay · ${d.hotel?.nights || 0} night(s)` : TRIP[d.trip_type] || d.trip_type} · {ddmmyyyy(d.depart_date)}{d.return_date && d.return_date !== d.depart_date ? ` – ${ddmmyyyy(d.return_date)}` : ''}{d.time_window ? ` · ${d.time_window}` : ''} · requested by {d.requested_by?.name}</Text>
         <Text style={{ fontSize: 12, color: Colors.textSecondary }}>Next: <Text style={{ fontWeight: '800', color: Colors.textPrimary }}>{d.next_by}</Text></Text>
         {ground && d.status === 'approved' && <View style={st.info} testID="trip-ground-approved"><Text style={st.infoTxt}>Approved. Arrange the {(GROUND_MODE[d.ground_mode] || 'taxi').toLowerCase()} yourself; after the trip claim the fare below with the receipts — Accounts settles it.</Text></View>}
         {d.warnings?.length > 0 && (
@@ -42,9 +43,9 @@ export function TripSummary({ d }: { d: any }) {
         <KV k="Currency" v={<View style={{ gap: 2 }}><CurName cur={d.currency} testID="trip-currency" />{d.currency !== 'AED' && <CurText text={d.fx_text} style={st.hint} />}</View>} />
         {d.budget_estimate != null && <KV k={ground ? 'Estimated fare' : 'Estimated budget'} v={<Amt v={d.budget_estimate} cur={d.currency} size={13} testID="trip-budget" />} />}
         {ground ? <KV k="How" v={`${GROUND_MODE[d.ground_mode] || d.ground_mode} · you pay and claim the fare with receipts`} /> : <>
-        <KV k="Flight" v={<View style={{ gap: 3 }}><Part status={d.flight?.status} label="Flight" />{d.flight?.required && <Text style={st.v}>{CABIN[d.flight.cabin_class] || d.flight.cabin_class}{d.allowed_cabin && d.flight.cabin_class !== d.allowed_cabin ? ` (grade allows ${CABIN[d.allowed_cabin]})` : ''}{d.flight.preferred_airline ? ` · ${d.flight.preferred_airline}` : ''}{d.flight.baggage ? ` · ${d.flight.baggage}` : ''}</Text>}</View>} />
-        <KV k="Hotel" v={<View style={{ gap: 3 }}><Part status={d.hotel?.status} label="Hotel" />{d.hotel?.required && <Text style={st.v}>{d.hotel.city} · {ddmmyyyy(d.hotel.check_in)} → {ddmmyyyy(d.hotel.check_out)} · {d.hotel.nights} night(s){d.hotel.room_type ? ` · ${d.hotel.room_type}` : ''}{d.hotel.sharing_ok ? ' · sharing OK' : ''}{d.hotel.area ? ` · near ${d.hotel.area}` : ''}{d.hotel.preferred_hotel ? ` · ${d.hotel.preferred_hotel}` : ''}</Text>}</View>} />
-        <KV k="Transport" v={d.other?.transfer_needed ? 'Airport transfer / local transport needed' : 'No transfer needed'} />
+        {d.travel_mode !== 'hotel' && <KV k="Flight" v={<View style={{ gap: 3 }}><Part status={d.flight?.status} label="Flight" />{d.flight?.required && <Text style={st.v}>{CABIN[d.flight.cabin_class] || d.flight.cabin_class}{d.allowed_cabin && d.flight.cabin_class !== d.allowed_cabin ? ` (grade allows ${CABIN[d.allowed_cabin]})` : ''}{d.flight.preferred_airline ? ` · ${d.flight.preferred_airline}` : ''}{d.flight.baggage ? ` · ${d.flight.baggage}` : ''}</Text>}</View>} />}
+        <KV k="Hotel" v={<View style={{ gap: 3 }}><Part status={d.hotel?.status} label="Hotel" />{d.hotel?.required && <Text style={st.v}>{d.hotel.city} · {ddmmyyyy(d.hotel.check_in)} → {ddmmyyyy(d.hotel.check_out)} · {d.hotel.nights} night(s){d.hotel.room_type ? ` · ${d.hotel.room_type}` : ''}{d.hotel.sharing_ok ? ' · sharing OK' : ''}{d.hotel.area ? ` · near ${d.hotel.area}` : ''}{d.hotel.preferred_hotel ? ` · ${d.hotel.preferred_hotel}` : ''}{d.hotel.breakfast_needed ? ' · breakfast needed' : ''}{d.hotel.requests ? ` · “${d.hotel.requests}”` : ''}</Text>}</View>} />
+        {d.travel_mode !== 'hotel' && <KV k="Transport" v={d.other?.transfer_needed ? 'Airport transfer / local transport needed' : 'No transfer needed'} />}
         </>}
         {(d.advance_total > 0 || d.per_diem_total > 0) && <KV k="Advance · per diem" v={<View style={{ flexDirection: 'row', gap: 8, alignItems: 'baseline' }}><Amt v={d.advance_total} cur={d.currency} size={13} /><Text style={st.hint}>·</Text><Amt v={d.per_diem_total} cur={d.currency} size={13} /></View>} />}
         <KV k="Notes" v={d.other?.notes} />

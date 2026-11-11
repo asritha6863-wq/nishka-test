@@ -101,6 +101,7 @@ _PUBLIC_PREFIXES = (
     "/api/auth/not-me/",  # pt.408 — "This wasn't me" page from the sign-in e-mail (token in URL, single-use)
     "/api/procurement/po-ack/",  # pt.345 — supplier PO acknowledgement page (token in URL)
     "/api/procurement/grn-proof/",  # pt.436 — supplier proof-of-delivery PDF (hashed token in URL, 90 days)
+    "/api/travel/hotel-reply/",  # pt.509 — hotel answers the room enquiry / confirms the booking / sends the voucher (hashed token in URL, single-use per step, 14 days)
     "/api/travel/confirm/",  # pt.376 — requester one-tap confirm page for a single-quote recommendation (hashed token in URL, single-use)
     "/api/attendance/punch-decide/",  # pt.502 — manager one-tap approve / reject of a punch at another store (hashed token, single-use)
     "/api/procurement/decide/",  # pt.425 — approver one-tap decide page from the approval alert (hashed token in URL, single-use)

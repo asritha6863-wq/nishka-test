@@ -72,6 +72,7 @@ export default function TravelHome() {
             <TouchableOpacity style={[st.btn, { flex: 1 }]} onPress={() => router.push('/travel/new' as any)} testID="travel-new-btn"><Ionicons name="airplane-outline" size={18} color="#fff" /><Text style={st.btnTxt}>New travel request</Text></TouchableOpacity>
             <TouchableOpacity style={[st.btn, { flex: 1, backgroundColor: '#0F766E' }]} onPress={() => router.push('/travel/new?mode=ground' as any)} testID="travel-new-ground-btn"><Ionicons name="car-outline" size={18} color="#fff" /><Text style={st.btnTxt}>Local travel</Text></TouchableOpacity>
           </View>
+          <TouchableOpacity style={[st.btn, { backgroundColor: '#C04365' }]} onPress={() => router.push('/travel/new?mode=hotel' as any)} testID="travel-new-hotel-btn"><Ionicons name="bed-outline" size={18} color="#fff" /><Text style={st.btnTxt}>Hotel booking (stay only)</Text></TouchableOpacity>
           {me?.profile_missing?.length > 0 && (
             <TouchableOpacity style={st.warn} onPress={() => router.push('/travel/profile' as any)} testID="travel-profile-warning">
               <Text style={st.warnTxt}>Your traveler profile is incomplete ({me.profile_missing.map((m: string) => m.replace(/_/g, ' ')).join(', ')}). Tap to fill it once — it auto-fills every request.</Text>

@@ -364,6 +364,11 @@ async def inbound_quote(request: Request):
         await db["travel_inbound_log"].insert_one({**log, "status": "closed_trip"})
         return {"matched": True, "number": number, "stored": False, "reason": f"trip is {doc.get('status')}"}
     txt, imgs, used = _email_inputs(mail)
+    if doc.get("hotel_rfq") or doc.get("hotel_booking"):  # pt.509 — replies to the hotel room-enquiry / booking / payment mails
+        from routes.travel_hotel import inbound_hotel_reply
+        res = await inbound_hotel_reply(doc, mail, txt, imgs, s, log)
+        if res is not None:
+            return res
     if _looks_like_ticket(mail, doc):  # pt.427 — the agency's e-ticket / confirmation reply
         res = await _capture_ticket(doc, mail, txt, imgs, used, s, log)
         if res is not None:

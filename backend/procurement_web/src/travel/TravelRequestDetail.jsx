@@ -14,6 +14,7 @@ import { OptionsPanel } from './parts/Options';
 import { DeskToolsCard } from './parts/DeskTools';
 import { BookingPanel, Documents } from './parts/Booking';
 import { BillPanel } from './parts/Bill';
+import { HotelProgress, HotelAskPanel, HotelBookingPanel } from './parts/Hotel';
 import { CommentModal, Row, Who } from './parts/common';
 
 const POL = { flag: { label: 'flag', cls: 'bg-amber-soft text-amber' }, ops: { label: 'needs Ops Head', cls: 'bg-brand-soft text-brand-deep' }, block: { label: 'blocked', cls: 'bg-rust-soft text-rust' } };
@@ -64,7 +65,9 @@ const ACTION = { created: 'Created', submitted: 'Submitted', edited: 'Edited', l
   options_sent: 'Options sent', option_selected: 'Option selected', option_selected_on_behalf: 'Option selected by the desk', reapproved: 'Selection re-approved', selection_declined: 'Selection declined', alternatives_requested: 'Alternatives requested', booked: 'Booking recorded',
   file_added: 'Document added', file_removed: 'Document removed', details_confirmed: 'Passport details confirmed', change_recorded: 'Change recorded', change_requested: 'Change requested', cancelled: 'Cancelled', bill_submitted: 'Bill submitted', bill_returned: 'Bill returned', bill_paid: 'Bill paid', closed: 'Closed',
   claim_submitted: 'Expense claim submitted', claim_approved: 'Expense claim approved', claim_returned: 'Expense claim returned', claim_rejected: 'Expense claim rejected', claim_settled: 'Expense claim paid', trip_pack: 'Trip pack downloaded', profile_synced: 'Passport details synced',
-  escalated: 'Escalated to the Operations Head', chain_fix_requested: 'HR asked to fix the approval chain' };
+  escalated: 'Escalated to the Operations Head', chain_fix_requested: 'HR asked to fix the approval chain',
+  hotel_rfq_sent: 'Hotels asked for rates', hotel_replied: 'Hotel replied', hotel_booking_requested: 'Booking request sent to the hotel', hotel_confirmed: 'Hotel confirmed', hotel_declined: 'Hotel could not confirm',
+  hotel_paid: 'Accounts paid the hotel', hotel_email: 'Hotel e-mail received' };
 
 export default function TravelRequestDetail() {
   const { id } = useParams();
@@ -79,7 +82,7 @@ export default function TravelRequestDetail() {
   return (
     <>
       <button className="btn-ghost btn-sm mb-3" onClick={() => nav(-1)} data-testid="trip-back"><ArrowLeft size={13} /> Back</button>
-      <PageHeader eyebrow={`Travel · ${ground ? `local travel · ${GROUND_MODE[d.ground_mode] || ''}` : d.request_type === 'group' ? 'group request' : 'individual request'}`} title={<span className="num">{d.number}</span>}
+      <PageHeader eyebrow={`Travel · ${ground ? `local travel · ${GROUND_MODE[d.ground_mode] || ''}` : d.travel_mode === 'hotel' ? 'hotel booking' : d.request_type === 'group' ? 'group request' : 'individual request'}`} title={<span className="num">{d.number}</span>}
         sub={<span>{route(d)} · {fmtDate(d.depart_date)}{d.return_date ? ` – ${fmtDate(d.return_date)}` : ''} · {d.reason_label} · requested by {d.requested_by?.name}</span>}
         actions={<div className="flex flex-wrap items-center gap-2">{d.can?.trip_pack && <button className="btn-primary btn-sm" onClick={() => openTravelExport(`/api/travel/requests/${d.trip_id}/trip-pack.pdf`)} data-testid="trip-pack-btn"><FileDown size={13} /> Trip pack (PDF)</button>}<TBadge status={d.status} testId="trip-status" /><SlaPill sla={d.sla} />{d.urgent && <span className="pill bg-rust-soft text-rust" data-testid="trip-urgent"><Zap size={11} /> urgent</span>}{d.request_type === 'group' && <span className="pill bg-brand-soft text-brand-deep"><Users size={11} /> {active.length} travelers</span>}<span className="text-[12px] text-ink/50">next: <b>{d.next_by}</b></span></div>} />
       {d.warnings?.length > 0 && <div className="mb-4"><Notice tone="warn" testId="trip-warnings">{d.warnings.map((w, i) => <div key={i}>{w}</div>)}</Notice></div>}
@@ -105,8 +108,8 @@ export default function TravelRequestDetail() {
                 {ground && <Row k="How" v={`${GROUND_MODE[d.ground_mode] || d.ground_mode} · traveler pays and claims the fare with receipts`} />}
               </div>
               {!ground && <div>
-                <Row k="Flight" v={<span><PartPill status={d.flight?.status} label="Flight" /> {d.flight?.required ? <>{CABIN[d.flight.cabin_class]}{d.allowed_cabin && d.flight.cabin_class !== d.allowed_cabin ? <span className="text-amber"> (grade allows {CABIN[d.allowed_cabin]})</span> : ''}{d.flight.preferred_airline ? ` · ${d.flight.preferred_airline}` : ''}{d.flight.baggage ? ` · ${d.flight.baggage}` : ''}</> : null}</span>} />
-                <Row k="Hotel" v={<span><PartPill status={d.hotel?.status} label="Hotel" /> {d.hotel?.required ? <>{d.hotel.city} · {fmtDate(d.hotel.check_in)} → {fmtDate(d.hotel.check_out)} · {d.hotel.nights} night(s){d.hotel.room_type ? ` · ${d.hotel.room_type}` : ''}{d.hotel.sharing_ok ? ' · sharing OK' : ''}{d.hotel.area ? ` · near ${d.hotel.area}` : ''}{d.hotel.preferred_hotel ? ` · ${d.hotel.preferred_hotel}` : ''}</> : null}</span>} />
+                {d.travel_mode !== 'hotel' && <Row k="Flight" v={<span><PartPill status={d.flight?.status} label="Flight" /> {d.flight?.required ? <>{CABIN[d.flight.cabin_class]}{d.allowed_cabin && d.flight.cabin_class !== d.allowed_cabin ? <span className="text-amber"> (grade allows {CABIN[d.allowed_cabin]})</span> : ''}{d.flight.preferred_airline ? ` · ${d.flight.preferred_airline}` : ''}{d.flight.baggage ? ` · ${d.flight.baggage}` : ''}</> : null}</span>} />}
+                <Row k="Hotel" v={<span><PartPill status={d.hotel?.status} label="Hotel" /> {d.hotel?.required ? <>{d.hotel.city} · {fmtDate(d.hotel.check_in)} → {fmtDate(d.hotel.check_out)} · {d.hotel.nights} night(s){d.hotel.room_type ? ` · ${d.hotel.room_type}` : ''}{d.hotel.sharing_ok ? ' · sharing OK' : ''}{d.hotel.area ? ` · near ${d.hotel.area}` : ''}{d.hotel.preferred_hotel ? ` · ${d.hotel.preferred_hotel}` : ''}{d.hotel.breakfast_needed ? ' · breakfast needed' : ''}{d.hotel.requests ? ` · “${d.hotel.requests}”` : ''}</> : null}</span>} />
                 <Row k="Transport" v={d.other?.transfer_needed ? 'Airport transfer / local transport needed' : 'No transfer needed'} />
                 {(d.advance_total > 0 || d.per_diem_total > 0) && <Row k="Advance · per diem" v={<span><Money v={d.advance_total} cur={d.currency} /> · <Money v={d.per_diem_total} cur={d.currency} /></span>} />}
                 {d.other?.notes && <Row k="Notes" v={d.other.notes} />}
@@ -118,8 +121,11 @@ export default function TravelRequestDetail() {
             <h3 className="section-title mb-2">Travelers · {active.length}</h3>
             <TravelerCards d={dd} reload={reload} />
           </div>
+          <HotelProgress d={dd} />
           <DeskToolsCard d={dd} reload={reload} />
+          <HotelAskPanel d={dd} reload={reload} />
           <OptionsPanel d={dd} reload={reload} />
+          <HotelBookingPanel d={dd} reload={reload} />
           <BookingPanel d={dd} reload={reload} />
           <Documents d={dd} reload={reload} />
           <BillPanel d={dd} reload={reload} />

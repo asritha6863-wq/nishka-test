@@ -184,22 +184,43 @@ async def apply_route_to_pending(form_id: str, request: Request):
 
 @router.get("/forms/active-progress")
 async def active_forms_progress(request: Request):
-    """pt.479 — home-screen card for HR: every published form with an open assignment → filled / total."""
-    from helpers.session_auth import require_actor_permission
-    await require_actor_permission(request, "hr_forms", "view")
+    """pt.479 — home card "Form X: 12/83 filled". pt.509 — HR / SuperAdmin / the owner (007) see every open form; anyone else only forms
+    routed THROUGH them (a review step resolves to them), counting only the staff whose route passes them. Direct-to-HR forms: HR / owner only."""
+    from helpers.session_auth import current_actor
+    from routes.form_routes import resolve_step
+    eid = str(current_actor(request).get("employee_id") or "")
+    if not eid:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    me = await db.users.find_one({"employee_id": eid}, {"_id": 0, "role": 1}) or {}
+    see_all = me.get("role") in ("hr", "superadmin") or eid == "007"
+    staff = me.get("role") in ("employee", "staff")
     now = datetime.utcnow()
     out = []
     async for a in db.form_assignments.find({"status": "active"}, {"_id": 0, "assignment_id": 1, "form_id": 1, "assigned_to": 1, "end_date": 1, "start_date": 1}).sort("created_at", -1):
         end = a.get("end_date")
         if isinstance(end, datetime) and end < now - timedelta(days=7):
             continue  # closed more than a week ago — off the home screen
-        form = await db.forms.find_one({"form_id": a["form_id"], "status": "published"}, {"_id": 0, "form_id": 1, "title": 1})
+        form = await db.forms.find_one({"form_id": a["form_id"], "status": "published"}, {"_id": 0, "form_id": 1, "title": 1, "review_route": 1})
         if not form:
             continue
+        steps = (form.get("review_route") or {}).get("steps") or []
+        if not see_all and not any(s.get("type") == "person" and s.get("employee_id") == eid or (s.get("type") not in ("person", "hr") and not staff) for s in steps):
+            continue
         ids = a.get("assigned_to") if isinstance(a.get("assigned_to"), list) else []
-        real = [u["employee_id"] async for u in db.users.find({"employee_id": {"$in": ids}, "is_test_account": {"$ne": True}, "is_test": {"$ne": True}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1})]
+        users = await db.users.find({"employee_id": {"$in": ids}, "is_test_account": {"$ne": True}, "is_test": {"$ne": True}, "is_active": {"$ne": False}}, {"_id": 0, "password_hash": 0}).to_list(5000)
+        if not see_all:
+            mine = []
+            for u in users:
+                for s in steps:
+                    if eid in (await resolve_step(s, u))[0]:
+                        mine.append(u)
+                        break
+            users = mine
+            if not users:
+                continue
+        real = [u["employee_id"] for u in users]
         filled = len(set(await db.responses.distinct("employee_id", {"form_id": a["form_id"], "assignment_id": a["assignment_id"], "responder_role": "employee"})) & set(real))
-        out.append({"form_id": form["form_id"], "title": form["title"], "assignment_id": a["assignment_id"], "total": len(real), "filled": filled,
+        out.append({"form_id": form["form_id"], "title": form["title"], "assignment_id": a["assignment_id"], "total": len(real), "filled": filled, "scope": "all" if see_all else "mine",
                     "pct": round(100 * filled / len(real)) if real else 0, "end_date": end, "overdue": bool(isinstance(end, datetime) and end < now)})
     return out
 
@@ -429,10 +450,6 @@ async def get_assigned_forms(employee_id: str):
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
-    user_role = user.get("role", "employee")
-    user_department = user.get("department", "")
-    user_branch = user.get("branch_id", "")
-    
     # Find all active assignments that include this employee
     assignments = await db.form_assignments.find({
         "status": "active"
@@ -442,33 +459,12 @@ async def get_assigned_forms(employee_id: str):
     
     for assignment in assignments:
         assigned_to = assignment.get("assigned_to", [])
-        target_departments = assignment.get("target_departments", [])
-        target_roles = assignment.get("target_roles", [])
-        target_branches = assignment.get("target_branches", [])
-        
-        # Check if user is in the assigned list
-        is_assigned = False
-        
+        # pt.509 — only the people the form was published to (the targets were resolved into this list at publish time);
+        # a director / manager who merely works at a targeted store or holds a targeted role is NOT asked to fill it
         if isinstance(assigned_to, list):
-            if employee_id in assigned_to or "all" in assigned_to:
-                is_assigned = True
-        elif assigned_to == "all" or assigned_to == employee_id:
-            is_assigned = True
-        
-        # Also check by department if target_departments is specified
-        if target_departments and user_department:
-            if user_department in target_departments:
-                is_assigned = True
-        
-        # Also check by role if target_roles is specified
-        if target_roles and user_role:
-            if user_role in target_roles:
-                is_assigned = True
-        
-        # Also check by branch if target_branches is specified
-        if target_branches and user_branch:
-            if user_branch in target_branches:
-                is_assigned = True
+            is_assigned = employee_id in assigned_to or "all" in assigned_to
+        else:
+            is_assigned = assigned_to in ("all", employee_id)
         
         if not is_assigned:
             continue

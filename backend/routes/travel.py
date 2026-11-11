@@ -27,7 +27,7 @@ COUNTRY_CURRENCY = {"UAE": "AED", "India": "INR"}
 REASONS = {"client_meeting": "Client meeting", "site_visit": "Site visit", "purchase": "Purchase", "audit": "Audit", "training": "Training", "conference": "Conference",
            "internal_meeting": "Internal meeting", "other": "Other"}
 TRIP_TYPES = {"one_way": "One-way", "return": "Return", "multi_city": "Multi-city"}
-TRAVEL_MODES = {"air": "Air travel", "ground": "Local / ground travel"}
+TRAVEL_MODES = {"air": "Air travel", "ground": "Local / ground travel", "hotel": "Hotel booking"}
 GROUND_MODES = {"taxi": "Taxi", "company_car": "Company car", "rental": "Rental car", "train": "Train", "bus": "Bus / metro", "other": "Other"}
 CABINS = {"economy": "Economy", "premium_economy": "Premium economy", "business": "Business", "first": "First"}
 CABIN_RANK = {"economy": 0, "premium_economy": 1, "business": 2, "first": 3}
@@ -37,13 +37,16 @@ STATUSES = {
     "option_selected": "Option selected", "pending_reapproval": "Pending re-approval", "booked": "Booked, documents uploaded",
     "bill_submitted": "Bill submitted", "paid": "Paid, trip closed", "cancelled": "Cancelled",
     "approved": "Approved — travel & claim fares",
+    # pt.509 — hotel booking: the desk e-mails the hotel → hotel confirms → Accounts pay → hotel's booking confirmation closes it
+    "hotel_requested": "Booking request sent to the hotel", "hotel_confirmed": "Hotel confirmed — Accounts to pay", "payment_sent": "Paid — waiting for the hotel's booking confirmation",
 }
 NEXT_BY = {"draft": "Requester", "pending_line_manager": "Line approvers (manager → store director / HOD)", "pending_operations_head": "Operations Head", "sent_back": "Requester",
            "rejected": "—", "with_travel_desk": "Travel Desk", "options_sent": "Requester", "option_selected": "Travel Desk",
            "pending_reapproval": "Operations Head", "booked": "Travel Desk (submit bill)", "bill_submitted": "Accounts", "paid": "—",
-           "cancelled": "Travel Desk (refund / penalty)", "approved": "Traveler (claim the fares with receipts after the trip)"}
+           "cancelled": "Travel Desk (refund / penalty)", "approved": "Traveler (claim the fares with receipts after the trip)",
+           "hotel_requested": "Hotel (reply to the booking e-mail) · Travel desk", "hotel_confirmed": "Accounts (pay the hotel)", "payment_sent": "Hotel (booking confirmation) · Travel desk"}
 APPROVAL_STAGES = ("pending_line_manager", "pending_operations_head", "pending_reapproval")
-DESK_ACTIVE = ("with_travel_desk", "options_sent", "option_selected", "pending_reapproval", "booked")
+DESK_ACTIVE = ("with_travel_desk", "options_sent", "option_selected", "pending_reapproval", "booked", "hotel_requested", "hotel_confirmed", "payment_sent")
 LIVE = APPROVAL_STAGES + DESK_ACTIVE + ("bill_submitted", "approved")
 EDITABLE = ("draft", "sent_back")
 PII_FIELDS = ("passport_number", "visa_number", "emirates_id", "aadhaar", "pan")
@@ -70,6 +73,7 @@ DEFAULT_SETTINGS = {
     "fare_watch_pct": 25,       # pt.373 — flag a typed fare more than N % above what we paid last time on the route & cabin (0 = off)
     "portal_catalog": None,     # pt.375 — agency / airline portals the admin can switch on; None → PORTAL_DEFAULTS (admins add their own in Settings)
     "quick_confirm_enabled": True,   # pt.376 — single-quote recommendations carry a one-tap confirm link (WhatsApp / e-mail) for the requester
+    "hotel_accounts_email": "",      # pt.509 — Accounts mailbox copied on hotel booking / payment mails (blank → the Accounts team's own e-mails)
 }
 PORTAL_DEFAULTS = [   # pt.373/375 — seed of the portal catalog (settings.portal_catalog); edited from Travel → Settings → Desk quick links
     {"key": "tbo", "name": "TBO Holidays", "kind": "other", "url": "https://www.tbo.com/"},
@@ -493,6 +497,7 @@ class SettingsIn(BaseModel):
     notify_whatsapp: Optional[bool] = None
     notify_email: Optional[bool] = None
     quick_confirm_enabled: Optional[bool] = None
+    hotel_accounts_email: Optional[str] = None
 
 
 async def _people(ids: list) -> list:
@@ -575,6 +580,12 @@ async def write_settings(body: SettingsIn, request: Request):
         upd["class_by_grade"] = {**s["class_by_grade"], **cg}
     if body.desk_contact is not None:
         upd["desk_contact"] = str(body.desk_contact).strip()[:160]
+    if body.hotel_accounts_email is not None:
+        ems = [e.strip().lower() for e in re.split(r"[,;\s]+", body.hotel_accounts_email) if e.strip()]
+        bad = [e for e in ems if not re.fullmatch(r"[\w.+-]+@[\w-]+\.[\w.-]+", e)]
+        if bad:
+            raise HTTPException(status_code=400, detail=f"Not a valid e-mail: {', '.join(bad)}")
+        upd["hotel_accounts_email"] = ", ".join(dict.fromkeys(ems))[:300]
     if body.emergency_contact is not None:
         upd["emergency_contact"] = str(body.emergency_contact).strip()[:200]
     if body.policy_rules is not None:  # pt.355 — [{key, enabled, action, params}]
@@ -730,6 +741,8 @@ class RequestIn(BaseModel):
     room_type: Optional[str] = ""
     sharing_ok: Optional[bool] = False
     preferred_hotel: Optional[str] = ""
+    breakfast_needed: Optional[bool] = False   # pt.510 — guest preference sent to the hotels
+    hotel_requests: Optional[str] = ""         # pt.510 — early check-in, late check-out, quiet room…
     transfer_needed: Optional[bool] = False
     notes: Optional[str] = ""
     budget_estimate: Optional[float] = None
@@ -1008,6 +1021,8 @@ def _legs(raw: list) -> List[dict]:
 def _route_text(doc: dict) -> str:
     if doc.get("travel_mode") == "ground" and doc.get("within_city"):
         return f"Within {doc.get('from_city')}"
+    if doc.get("travel_mode") == "hotel":
+        return f"Hotel · {(doc.get('hotel') or {}).get('city') or doc.get('to_city')}"
     legs = doc.get("multi_city") or []
     if doc.get("trip_type") == "multi_city" and legs:
         return " → ".join([legs[0]["from_city"]] + [lg["to_city"] for lg in legs])
@@ -1045,6 +1060,18 @@ async def _build_request(body: RequestIn, actor: dict, caps: dict, s: dict, exis
         body.depart_date, body.return_date = legs[0]["date"], legs[-1]["date"]
     if ground and body.within_city and (body.from_city or "").strip():
         body.to_city = body.to_city or body.from_city
+    hotel_mode = body.travel_mode == "hotel"   # pt.509 — hotel booking only: the stay dates are the trip dates
+    if hotel_mode:
+        city, ci0, co0 = (body.hotel_city or body.to_city or "").strip(), _parse_date(body.check_in), _parse_date(body.check_out)
+        if not city:
+            raise HTTPException(status_code=400, detail="Hotel city is required")
+        if not ci0 or not co0:
+            raise HTTPException(status_code=400, detail="Check-in and check-out dates are required")
+        if co0 <= ci0:
+            raise HTTPException(status_code=400, detail="Check-out must be after check-in")
+        body.from_city = body.to_city = body.hotel_city = city
+        body.depart_date, body.return_date, body.check_in, body.check_out = ci0, co0, ci0, co0
+        body.flight_required, body.hotel_required, body.transfer_needed, trip_type = False, True, False, "return"
     if not (body.from_city or "").strip() or not (body.to_city or "").strip():
         raise HTTPException(status_code=400, detail="From and To city are required")
     dep = _parse_date(body.depart_date)
@@ -1070,7 +1097,7 @@ async def _build_request(body: RequestIn, actor: dict, caps: dict, s: dict, exis
                                             "selection": None, "booking": None, "bill": None, "changes": [], "possible_group": []}
     doc.update({
         "request_type": "group" if len(ids) > 1 else "individual",
-        "travel_mode": "ground" if ground else "air", "ground_mode": (body.ground_mode if body.ground_mode in GROUND_MODES else "taxi") if ground else None, "within_city": bool(body.within_city) if ground else False,
+        "travel_mode": "ground" if ground else "hotel" if hotel_mode else "air", "ground_mode": (body.ground_mode if body.ground_mode in GROUND_MODES else "taxi") if ground else None, "within_city": bool(body.within_city) if ground else False,
         "reason_category": body.reason_category, "reason_label": REASONS[body.reason_category], "reason": body.reason.strip()[:1000],
         "cost_center": str(body.cost_center or "").strip()[:80], "project": str(body.project or "").strip()[:120],
         "from_city": body.from_city.strip()[:80], "from_airport": str(body.from_airport or "").strip().upper()[:8], "to_city": body.to_city.strip()[:80], "to_airport": str(body.to_airport or "").strip().upper()[:8],
@@ -1081,6 +1108,7 @@ async def _build_request(body: RequestIn, actor: dict, caps: dict, s: dict, exis
                    "status": ((existing or {}).get("flight") or {}).get("status") if existing and (existing.get("status") not in EDITABLE) else ("pending" if flight_required else "not_required")},
         "hotel": {"required": hotel_required, "city": str(body.hotel_city or body.to_city or "").strip()[:80], "check_in": ci if hotel_required else None, "check_out": co if hotel_required else None, "nights": nights,
                   "area": str(body.hotel_area or "").strip()[:160], "room_type": str(body.room_type or "").strip()[:60], "sharing_ok": bool(body.sharing_ok), "preferred_hotel": str(body.preferred_hotel or "").strip()[:120],
+                  "breakfast_needed": bool(body.breakfast_needed), "requests": str(body.hotel_requests or "").strip()[:300],
                   "status": ((existing or {}).get("hotel") or {}).get("status") if existing and (existing.get("status") not in EDITABLE) else ("pending" if hotel_required else "not_required")},
         "other": {"transfer_needed": bool(body.transfer_needed) and not ground, "notes": str(body.notes or "").strip()[:1000]},
         "budget_estimate": _r2(body.budget_estimate) if body.budget_estimate not in (None, "") else None,
@@ -1091,7 +1119,7 @@ async def _build_request(body: RequestIn, actor: dict, caps: dict, s: dict, exis
     prev_lines = {t["employee_id"]: t for t in (existing or {}).get("travelers") or []}
     doc["travelers"] = [await _build_line(t, i, doc, actor, caps, s, prev_lines.get(str(t.employee_id).strip())) for i, t in enumerate(body.travelers)]
     warnings = []
-    if ground:
+    if ground or hotel_mode:
         # pt.364 — no passport step, no flight / hotel; the traveler pays and claims the fare with receipts after the trip
         for t in doc["travelers"]:
             t.update({"missing": [], "passport_warning": None, "confirmed": True, "confirmed_at": t.get("confirmed_at") or _now()})
@@ -1134,7 +1162,7 @@ async def _submit(doc: dict, actor: dict, s: dict) -> dict:
     that stage. pt.355 — policy rules run first: block → 400, ops → straight to the Operations Head, flag → warnings."""
     from helpers import travel_policy
     ground = doc.get("travel_mode") == "ground"
-    pol = {"blocked": [], "flags": [], "ops": [], "ops_required": False} if ground else await travel_policy.evaluate_submit(doc, s)
+    pol = {"blocked": [], "flags": [], "ops": [], "ops_required": False} if ground or doc.get("travel_mode") == "hotel" else await travel_policy.evaluate_submit(doc, s)
     if pol["blocked"]:
         raise HTTPException(status_code=400, detail="Travel policy: " + " · ".join(pol["blocked"]))
     doc["policy"] = pol
@@ -1241,6 +1269,8 @@ def _can(doc: dict, actor: dict, caps: dict, s: dict) -> dict:
     decide_lines = [t["employee_id"] for t in _active_lines(doc) if t["status"] == "pending" and _can_act_for(actor, caps, t.get("approver_ids") or [], s)] if st == "pending_line_manager" else []
     ops_turn = st in ("pending_operations_head", "pending_reapproval") and _can_act_for(actor, caps, s["operations_head_ids"], s)
     desk = caps["desk"] or caps["admin"]
+    hotel = doc.get("travel_mode") == "hotel"
+    pm = (doc.get("hotel_booking") or {}).get("payment_mode") or "prepaid"   # pt.510 — prepaid · bill_after · pay_at_checkin
     return {
         "edit": (is_req or caps["admin"]) and st in EDITABLE,
         "submit": (is_req or caps["admin"]) and st in EDITABLE,
@@ -1248,22 +1278,27 @@ def _can(doc: dict, actor: dict, caps: dict, s: dict) -> dict:
         "decide_lines": decide_lines, "decide_ops": ops_turn,
         "escalate_lines": [t["employee_id"] for t in _active_lines(doc) if (is_req or t["employee_id"] == eid or caps["admin"]) and _escalatable(doc, t, s)],
         "remove_traveler": (ops_turn or bool(decide_lines) or ((is_req or caps["admin"]) and st in APPROVAL_STAGES[:2])) and len(_active_lines(doc)) > 1,
-        "confirm_lines": (my_lines + ([t["employee_id"] for t in _active_lines(doc) if t["employee_id"] not in my_lines] if caps["pii"] else []) if st in LIVE or st in EDITABLE else []) if not ground else [],
+        "confirm_lines": (my_lines + ([t["employee_id"] for t in _active_lines(doc) if t["employee_id"] not in my_lines] if caps["pii"] else []) if st in LIVE or st in EDITABLE else []) if not (ground or hotel) else [],
         "select": (is_req or caps["admin"] or desk) and st == "options_sent",
         "select_on_behalf": desk and st == "options_sent",
         "request_alternatives": (is_req or caps["admin"]) and st in ("options_sent", "option_selected"),
         "desk": desk and st in DESK_ACTIVE, "options": desk and st in ("with_travel_desk", "options_sent"),
-        "book": desk and st in ("option_selected", "booked", "with_travel_desk", "options_sent"),
+        "book": desk and st in (("payment_sent", "booked") if hotel else ("option_selected", "booked", "with_travel_desk", "options_sent")),
+        "hotel_send": desk and hotel and st in ("option_selected", "hotel_requested"),
+        "hotel_reply": desk and hotel and st in ("hotel_requested", "payment_sent"),
+        "hotel_pay": (caps["accounts"] or caps["admin"]) and hotel and st == "hotel_confirmed",
+        "hotel_ask": desk and bool((doc.get("hotel") or {}).get("required")) and st in ("with_travel_desk", "options_sent"),
+        "hotel_send_options": desk and hotel and st in ("with_travel_desk", "options_sent") and any(h.get("status") == "replied" for h in (doc.get("hotel_rfq") or {}).get("hotels") or []),
         "upload_docs": desk and st in DESK_ACTIVE + ("bill_submitted", "cancelled"),
         "changes": desk and st in ("booked", "bill_submitted", "cancelled", "paid"),
         "raise_change": (is_req or bool(my_lines)) and st in ("booked", "bill_submitted"),
         "cancel": desk and st in DESK_ACTIVE,
-        "submit_bill": desk and st in ("booked", "cancelled") and (not doc.get("bill") or (doc.get("bill") or {}).get("status") == "returned"),
+        "submit_bill": desk and (not hotel or pm == "bill_after") and st in ("booked", "cancelled") and (not doc.get("bill") or (doc.get("bill") or {}).get("status") == "returned"),
         "accounts_decide": (caps["accounts"] or caps["admin"]) and st == "bill_submitted",
         "attach": (is_req or desk) and st not in ("paid", "rejected"),
         "reveal_pii": caps["pii"],
         "trip_pack": bool(doc.get("booking")),
-        "claim": bool(my_lines) and st in (("approved", "paid") if ground else ("booked", "bill_submitted", "paid")),
+        "claim": bool(my_lines) and (not hotel or pm == "pay_at_checkin") and st in (("approved", "paid") if ground else ("booked", "bill_submitted", "paid")),
         "nudge_log": caps["manage"] or caps["accounts"],
     }
 
@@ -1275,6 +1310,13 @@ async def _public(doc: dict, actor: dict, caps: dict, s: dict, files: Optional[l
     out["travelers"] = []
     if not caps["view_all"]:
         out.pop("quote_inbox", None)
+        out.pop("hotel_rfq", None)  # pt.509 — hotel e-mails / enquiry internals stay with the desk; the requester sees the options
+        if out.get("hotel_booking"):
+            hb = out["hotel_booking"]
+            pick = lambda v, ks: {k: v.get(k) for k in ks} if v else None  # noqa: E731
+            out["hotel_booking"] = {"hotel": {"name": (hb.get("hotel") or {}).get("name")}, "requested_at": hb.get("requested_at"), "payment_mode": hb.get("payment_mode") or "prepaid", "declined": pick(hb.get("declined"), ("at", "note")),
+                                    "confirm": pick(hb.get("confirm"), ("at", "amount", "currency", "confirmation_no")), "payment": pick(hb.get("payment"), ("at", "amount", "currency", "paid_on")),
+                                    "final": pick(hb.get("final"), ("at", "confirmation_no"))}
         out.pop("ticket_inbox", None)  # pt.427 — agency e-ticket mails are the desk's until confirmed
         files = [f for f in files if not f.get("pending_review")]
     for t in doc.get("travelers") or []:
@@ -1283,7 +1325,7 @@ async def _public(doc: dict, actor: dict, caps: dict, s: dict, files: Optional[l
         if not reveal:
             docs = [d for d in docs if d["kind"] == "eticket"]
         out["travelers"].append({**{k: v for k, v in t.items() if k != "profile"}, "profile": _pub_profile(t.get("profile") or {}, reveal), "documents": docs, "is_me": t["employee_id"] == eid})
-    out["files"] = [_file_pub(f) for f in files if f.get("kind") in ("voucher", "attachment", "vendor_invoice", "other") and (f.get("kind") != "vendor_invoice" or caps["view_all"] or eid == doc["requested_by"]["employee_id"])]
+    out["files"] = [_file_pub(f) for f in files if f.get("kind") in ("voucher", "attachment", "vendor_invoice", "other", "hotel_reply", "payment_proof") and (f.get("kind") != "vendor_invoice" or caps["view_all"] or eid == doc["requested_by"]["employee_id"])]
     out["status_label"] = STATUSES.get(doc.get("status"), doc.get("status"))
     out["next_by"] = NEXT_BY.get(doc.get("status"), "")
     out["sla"] = _sla(doc, s)

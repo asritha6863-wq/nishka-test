@@ -2,11 +2,10 @@
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import * as DocumentPicker from 'expo-document-picker';
 import Colors from '../../../constants/Colors';
 import { api } from '../../../services/api';
 import { DateInput } from '../../DateInput';
-import { st, notify, postFile, Chips, Field, Row, CommentSheet, TRAVEL_BLUE } from '../shared';
+import { st, notify, postFile, Chips, Field, Row, CommentSheet, AttachButtons, Snap, TRAVEL_BLUE } from '../shared';
 import { OptionsEditor } from './OptionsEditor';
 import { BookingSheet, BillSheet } from './BookingBillSheets';
 
@@ -20,26 +19,27 @@ const Btn = ({ icon, label, onPress, ghost, danger, testID, disabled }: { icon: 
 );
 
 function Uploader({ d, reload }: { d: any; reload: () => void }) {
-  const [kind, setKind] = useState<'eticket' | 'voucher' | 'vendor_invoice' | 'other'>('eticket');
+  const hotelOnly = d.travel_mode === 'hotel';
+  const [kind, setKind] = useState<string>(hotelOnly ? 'voucher' : 'eticket');
   const [eid, setEid] = useState<string>((d.travelers || []).find((t: any) => t.status !== 'removed')?.employee_id || '');
   const [busy, setBusy] = useState(false);
   const lines = (d.travelers || []).filter((t: any) => t.status !== 'removed');
-  const pick = async () => {
+  const kinds = [...(hotelOnly ? [] : [{ key: 'eticket', label: 'E-ticket' }]), { key: 'voucher', label: 'Hotel voucher' }, { key: 'hotel_reply', label: 'Hotel reply' }, { key: 'vendor_invoice', label: 'Vendor invoice' }, { key: 'other', label: 'Other' }];
+  const upload = async (sn: Snap) => {
+    setBusy(true);
     try {
-      const r = await DocumentPicker.getDocumentAsync({ type: ['application/pdf', 'image/*'], multiple: false, copyToCacheDirectory: true });
-      if (r.canceled || !r.assets?.[0]) return;
-      setBusy(true);
       const q = `kind=${kind}` + (kind === 'eticket' ? `&traveler=${eid}` : '');
-      await postFile(`/travel/requests/${d.trip_id}/files?${q}`, r.assets[0].uri, r.assets[0].name, r.assets[0].mimeType || 'application/pdf');
+      await postFile(`/travel/requests/${d.trip_id}/files?${q}`, sn.uri, sn.name, sn.type);
       notify('Uploaded', kind === 'eticket' ? 'E-ticket shared with the traveler' : 'Document uploaded'); reload();
-    } catch (e: any) { notify('Upload failed', e?.response?.data?.detail || 'Could not upload'); } finally { setBusy(false); }
+    } catch (e: any) { notify('Upload failed', e?.response?.data?.detail || e?.message || 'Could not upload'); } finally { setBusy(false); }
   };
   return (
     <View style={{ gap: 8, borderWidth: 1, borderColor: Colors.border, borderRadius: 12, padding: 10 }} testID="desk-uploader">
       <Text style={st.label}>Upload document</Text>
-      <Chips options={[{ key: 'eticket', label: 'E-ticket' }, { key: 'voucher', label: 'Hotel voucher' }, { key: 'vendor_invoice', label: 'Vendor invoice' }, { key: 'other', label: 'Other' }]} value={kind} onChange={(k) => setKind(k as any)} testID="desk-upload-kind" />
+      <Chips options={kinds} value={kind} onChange={setKind} testID="desk-upload-kind" />
       {kind === 'eticket' && lines.length > 1 && <Chips options={lines.map((t: any) => ({ key: t.employee_id, label: t.name.split(' ')[0] }))} value={eid} onChange={setEid} testID="desk-upload-traveler" />}
-      <TouchableOpacity style={st.btnGhost} onPress={pick} disabled={busy} testID="desk-upload-pick"><Ionicons name="cloud-upload-outline" size={16} color={TRAVEL_BLUE} /><Text style={st.btnGhostTxt}>{busy ? 'Uploading…' : 'Choose PDF / photo & upload'}</Text></TouchableOpacity>
+      <AttachButtons onPick={upload} busy={busy} testID="desk-upload-pick" label="File" />
+      <Text style={st.hint}>PDF, photo, Word / Excel or the e-mail itself (.eml / .msg) · up to 20 MB</Text>
     </View>
   );
 }
@@ -112,7 +112,7 @@ export function DeskPanel({ d, me, reload }: { d: any; me: any; reload: () => vo
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {can.options && <Btn icon="list-outline" label={d.options?.sent_at ? 'Resend options' : 'Enter options'} onPress={() => setSheet('options')} testID="desk-options-btn" />}
           {can.book && <Btn icon="airplane-outline" label={d.booking ? 'Update booking' : 'Record booking'} onPress={() => setSheet('book')} ghost={!!d.booking} testID="desk-book-btn" disabled={d.status === 'pending_reapproval'} />}
-          {can.upload_docs && <Btn icon="cloud-upload-outline" label={upload ? 'Hide upload' : 'Upload e-ticket / voucher'} onPress={() => setUpload((s) => !s)} ghost testID="desk-upload-btn" />}
+          {can.upload_docs && <Btn icon="cloud-upload-outline" label={upload ? 'Hide upload' : d.travel_mode === 'hotel' ? 'Upload voucher / document' : 'Upload e-ticket / voucher'} onPress={() => setUpload((s) => !s)} ghost testID="desk-upload-btn" />}
           {(can.changes || can.cancel) && <Btn icon="swap-vertical-outline" label={change ? 'Hide change' : can.cancel ? 'Change / cancel' : 'Record change'} onPress={() => setChange((s) => !s)} ghost testID="desk-change-btn" />}
           {can.submit_bill && <Btn icon="receipt-outline" label={d.bill?.status === 'returned' ? 'Resubmit bill' : 'Bill to Accounts'} onPress={() => setSheet('bill')} testID="desk-bill-btn" />}
         </View>

@@ -24,10 +24,14 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/travel", tags=["Travel desk"])
 
 FILE_KINDS = {"passport": "Passport copy", "visa": "Visa copy", "id": "ID copy", "attachment": "Attachment", "eticket": "E-ticket", "voucher": "Hotel voucher",
-              "vendor_invoice": "Vendor invoice", "other": "Other"}
-FILE_EXT = {"pdf", "jpg", "jpeg", "png", "webp", "heic"}
-FILE_MAX_MB = 10
-DESK_KINDS = ("eticket", "voucher", "vendor_invoice", "other")
+              "vendor_invoice": "Vendor invoice", "other": "Other", "hotel_reply": "Hotel reply", "payment_proof": "Payment proof"}
+# pt.509 — hotel replies often come as e-mails / Word files; phone photos can be large
+FILE_EXT = {"pdf", "jpg", "jpeg", "png", "webp", "heic", "heif", "eml", "msg", "doc", "docx", "xls", "xlsx", "txt"}
+FILE_MAX_MB = 20
+MIME_EXT = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif",
+            "message/rfc822": "eml", "application/vnd.ms-outlook": "msg", "application/msword": "doc", "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+            "application/vnd.ms-excel": "xls", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx", "text/plain": "txt"}
+DESK_KINDS = ("eticket", "voucher", "vendor_invoice", "other", "hotel_reply")
 PII_KINDS = ("passport", "visa", "id")
 
 
@@ -291,6 +295,13 @@ class HotelOptionIn(BaseModel):
     valid_until: Optional[str] = None
     note: Optional[str] = ""
     recommended: Optional[bool] = False
+    map_link: Optional[str] = ""        # pt.509 — location pin (Google Maps)
+    availability: Optional[str] = ""    # pt.509 — rooms available / sold out / on request
+    email: Optional[str] = ""           # pt.509 — hotel reservations e-mail (booking request goes here)
+    rfq_id: Optional[str] = None        # pt.509 — the hotel enquiry this option came from (its reply link / e-mail thread)
+    breakfast: Optional[bool] = False
+    cancellation: Optional[str] = ""
+    accounts_email: Optional[str] = ""  # pt.510 — the hotel's own accounts / billing e-mail (copied on the booking)
 
 
 class OptionsIn(BaseModel):
@@ -310,10 +321,16 @@ def _valid_until(v, s) -> str:
 
 @router.put("/requests/{trip_id}/options")
 async def put_options(trip_id: str, body: OptionsIn, request: Request):
-    from routes import travel_notify as tn
     actor, s, caps = await _ctx(request)
     _desk_only(caps)
     doc = await _get(trip_id, actor, caps, s)
+    await apply_options(doc, body, actor, s, caps)
+    return await _public(doc, actor, caps, s)
+
+
+async def apply_options(doc: dict, body: OptionsIn, actor: dict, s: dict, caps: dict) -> dict:
+    """Shared by the desk's Options editor and pt.509 hotel replies (auto-sent once every asked hotel answered). Mutates + saves `doc`."""
+    from routes import travel_notify as tn
     if doc["status"] not in ("with_travel_desk", "options_sent", "option_selected"):
         raise HTTPException(status_code=400, detail=f"Options can be sent while the request is with the travel desk (now: {STATUSES[doc['status']]})")
     mode = body.mode if body.mode in ("three", "single") else (doc.get("option_mode") or s["option_mode"])
@@ -342,7 +359,10 @@ async def put_options(trip_id: str, body: OptionsIn, request: Request):
         total = _r2(o.total) if o.total not in (None, 0) else _r2(rate * nights * rooms + tax)
         ho.append({"option_id": o.option_id or str(uuid.uuid4())[:8], "name": o.name.strip()[:120], "address": str(o.address or "").strip()[:240], "distance": str(o.distance or "").strip()[:120],
                    "room_type": str(o.room_type or "").strip()[:60], "rate_per_night": rate, "nights": nights, "rooms": rooms, "taxes": tax, "total": total,
-                   "valid_until": _valid_until(o.valid_until, s), "note": str(o.note or "").strip()[:300], "recommended": bool(o.recommended)})
+                   "valid_until": _valid_until(o.valid_until, s), "note": str(o.note or "").strip()[:300], "recommended": bool(o.recommended),
+                   "map_link": str(o.map_link or "").strip()[:500], "availability": str(o.availability or "").strip()[:80], "email": str(o.email or "").strip()[:120],
+                   "rfq_id": o.rfq_id or None, "breakfast": bool(o.breakfast), "cancellation": str(o.cancellation or "").strip()[:200],
+                   "accounts_email": str(o.accounts_email or "").strip().lower()[:120]})
     if not fl and not ho:
         raise HTTPException(status_code=400, detail="Add at least one flight or hotel option")
     doc["options"] = {"flight": fl, "hotel": ho, "sent_by": _who(actor), "sent_at": _now(), "message": str(body.message or "").strip()[:500]}
@@ -367,7 +387,7 @@ async def put_options(trip_id: str, body: OptionsIn, request: Request):
     tn.kick(tn.on_status(doc, actor, s, "options_sent", body.message or "", extra={"confirm_link": qc["link"]} if qc else None))
     from routes.travel_desk_tools import fare_watch_after_options
     tn.kick(fare_watch_after_options(doc, actor, s))
-    return await _public(doc, actor, caps, s)
+    return doc
 
 
 class SelectIn(BaseModel):
@@ -376,6 +396,8 @@ class SelectIn(BaseModel):
     on_behalf: Optional[bool] = False
     cheapest: Optional[bool] = False
     comment: Optional[str] = ""
+    hotel_breakfast: Optional[bool] = None   # pt.510 — requester's choice while picking the hotel
+    hotel_requests: Optional[str] = None
 
 
 def _policy_check(doc: dict, fo: Optional[dict], ho: Optional[dict], s: dict) -> dict:
@@ -384,7 +406,8 @@ def _policy_check(doc: dict, fo: Optional[dict], ho: Optional[dict], s: dict) ->
     return travel_policy.evaluate_select(doc, fo, ho, s)
 
 
-async def apply_selection(doc: dict, fo: Optional[dict], ho: Optional[dict], actor: dict, s: dict, on_behalf: bool = False, comment: str = "", via: Optional[str] = None) -> dict:
+async def apply_selection(doc: dict, fo: Optional[dict], ho: Optional[dict], actor: dict, s: dict, on_behalf: bool = False, comment: str = "", via: Optional[str] = None,
+                          hotel_prefs: Optional[dict] = None) -> dict:
     """Shared by the app / portal Select and the pt.376 WhatsApp quick-confirm link: quote validity + policy → selection written, desk / Ops told."""
     from routes import travel_notify as tn
     opts = doc.get("options") or {}
@@ -404,10 +427,11 @@ async def apply_selection(doc: dict, fo: Optional[dict], ho: Optional[dict], act
     reasons = pol["ops"]
     doc["selection"] = {"flight_option_id": (fo or {}).get("option_id"), "hotel_option_id": (ho or {}).get("option_id"), "total": total, "currency": doc.get("currency"),
                         "total_aed": to_aed(total, doc.get("currency"), s), "by": _who(actor), "at": _now(), "on_behalf": on_behalf, "comment": str(comment or "").strip()[:300],
-                        "reapproval_reasons": reasons, "policy_flags": pol["flags"], "via": via}
+                        "reapproval_reasons": reasons, "policy_flags": pol["flags"], "via": via, "hotel_prefs": hotel_prefs if ho else None}
     doc["status"] = "pending_reapproval" if reasons else "option_selected"
     doc["stage_since"] = _now()
-    doc["history"].append(_hist(actor, "option_selected" + ("_on_behalf" if on_behalf else ""), f"{doc['currency']} {total:,.2f}" + (" · via WhatsApp / e-mail link" if via == "quick_confirm" else "") + (f" · re-approval: {'; '.join(reasons)}" if reasons else "") + (f" · flags: {'; '.join(pol['flags'])}" if pol["flags"] else "")))
+    doc["history"].append(_hist(actor, "option_selected" + ("_on_behalf" if on_behalf else ""), f"{doc['currency']} {total:,.2f}" + (" · via WhatsApp / e-mail link" if via == "quick_confirm" else "") + (f" · re-approval: {'; '.join(reasons)}" if reasons else "") + (f" · flags: {'; '.join(pol['flags'])}" if pol["flags"] else "")
+                                + (f" · hotel: {'breakfast wanted' if (hotel_prefs or {}).get('breakfast') else 'room only' if (hotel_prefs or {}).get('breakfast') is False else ''}{' · ' if (hotel_prefs or {}).get('breakfast') is not None and (hotel_prefs or {}).get('requests') else ''}{(hotel_prefs or {}).get('requests') or ''}" if ho and hotel_prefs else "")))
     await _save(doc)
     await audit(actor, "option_selected", doc, f"{doc['currency']} {total:,.2f}{' (on behalf)' if on_behalf else ''}{' · one-tap confirm link' if via == 'quick_confirm' else ''}")
     if reasons:
@@ -435,7 +459,8 @@ async def select_option(trip_id: str, body: SelectIn, request: Request):
     else:
         fo = next((o for o in fls if o["option_id"] == body.flight_option_id), None) if body.flight_option_id else None
         ho = next((o for o in hos if o["option_id"] == body.hotel_option_id), None) if body.hotel_option_id else None
-    await apply_selection(doc, fo, ho, actor, s, on_behalf=on_behalf, comment=body.comment or "")
+    prefs = {"breakfast": body.hotel_breakfast, "requests": str(body.hotel_requests or "").strip()[:300]} if ho and (body.hotel_breakfast is not None or (body.hotel_requests or "").strip()) else None
+    await apply_selection(doc, fo, ho, actor, s, on_behalf=on_behalf, comment=body.comment or "", hotel_prefs=prefs)
     return await _public(doc, actor, caps, s)
 
 
@@ -503,8 +528,10 @@ async def book(trip_id: str, body: BookIn, request: Request):
 async def apply_booking(doc: dict, body: BookIn, actor: dict, s: dict, caps: dict, source: str = "") -> dict:
     """pt.427 — shared by the desk's Book form and the agency e-ticket capture (auto-book / one-tap confirm). Mutates + saves `doc`."""
     from routes import travel_notify as tn
-    if doc["status"] not in ("option_selected", "booked", "with_travel_desk", "options_sent"):
-        raise HTTPException(status_code=400, detail=f"Booking is recorded after an option is selected (now: {STATUSES[doc['status']]})")
+    hotel_mode = doc.get("travel_mode") == "hotel"
+    direct = (doc.get("hotel_booking") or {}).get("payment_mode") in ("bill_after", "pay_at_checkin")   # pt.510 — no Accounts payment before the stay
+    if doc["status"] not in ((("payment_sent", "booked") + (("hotel_requested",) if direct else ())) if hotel_mode else ("option_selected", "booked", "with_travel_desk", "options_sent")):
+        raise HTTPException(status_code=400, detail=f"{'A hotel booking is confirmed after Accounts pay the hotel' if hotel_mode else 'Booking is recorded after an option is selected'} (now: {STATUSES[doc['status']]})")
     if doc["status"] == "pending_reapproval":
         raise HTTPException(status_code=400, detail="Wait for the Operations Head to re-approve the selection")
     incomplete = [t["name"] for t in _active_lines(doc) if t.get("missing")]
@@ -541,15 +568,21 @@ async def apply_booking(doc: dict, body: BookIn, actor: dict, s: dict, caps: dic
     parts_done = all((doc.get(p) or {}).get("status") in ("booked", "not_required") for p in ("flight", "hotel"))
     was = doc["status"]
     if parts_done:
-        doc["status"] = "booked"
+        # pt.509 — a hotel booking already paid by Accounts closes on the hotel's confirmation
+        doc["status"] = "paid" if hotel_mode and (doc.get("bill") or {}).get("status") == "paid" else "booked"
         doc["stage_since"] = _now()
+        if doc["status"] == "paid":
+            doc["paid_at"] = doc.get("paid_at") or _now()
     doc["history"].append(_hist(actor, "booked", " · ".join(x for x in [f"flight PNR {bk['flight']['pnr']}" if body.flight else "", f"hotel {bk['hotel']['confirmation_no']}" if body.hotel else "", source] if x)))
     _auto_handler(doc, actor, caps)
     await _save(doc)
     await check_desk_load(s)
     await audit(actor, "booked", doc, f"{doc['currency']} {bk['actual_total']:,.2f}" + (f" · {source}" if source else ""))
-    if parts_done and was != "booked":
+    if parts_done and was not in ("booked", "paid"):
         tn.kick(tn.on_status(doc, actor, s, "booked", body.note or ""))
+        if hotel_mode:
+            from routes.travel_hotel import tell_accounts_booked
+            tn.kick(tell_accounts_booked(doc, s))
     return doc
 
 
@@ -609,20 +642,24 @@ async def add_change(trip_id: str, body: ChangeIn, request: Request):
 # ─────────────────────────────── files ───────────────────────────────
 async def _store(path_prefix: str, file: UploadFile) -> tuple:
     ext = (file.filename or "").rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else ""
+    if ext not in FILE_EXT:  # pt.509 — phones often send names without (or with an odd) extension → trust the content type
+        ext = MIME_EXT.get((file.content_type or "").split(";")[0].strip().lower(), ext)
     if ext not in FILE_EXT:
-        raise HTTPException(status_code=400, detail="Allowed: PDF, JPG, PNG, WEBP or HEIC")
+        raise HTTPException(status_code=400, detail="Allowed: PDF, photo (JPG / PNG / WEBP / HEIC), e-mail (.eml / .msg), Word, Excel or text file")
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="Empty file")
     if len(data) > FILE_MAX_MB * 1024 * 1024:
         raise HTTPException(status_code=413, detail=f"File is larger than {FILE_MAX_MB} MB")
     file_id = str(uuid.uuid4())
-    ctype = file.content_type or mimetypes.guess_type(file.filename or "")[0] or "application/octet-stream"
+    ctype = file.content_type if file.content_type and file.content_type != "application/octet-stream" else (mimetypes.guess_type(f"file.{ext}")[0] or "application/octet-stream")
     path = f"{object_storage.APP_NAME}/travel/{path_prefix}/{file_id}.{ext}"
     stored = await run_in_threadpool(object_storage.put_object, path, data, ctype)
     if not stored:
         raise HTTPException(status_code=503, detail="File storage is unavailable right now — please try again shortly")
-    return {"file_id": file_id, "name": (file.filename or f"file.{ext}")[:140], "size": len(data), "content_type": ctype, "storage_path": stored.get("path") or path, "at": _now(), "deleted": False}, data
+    name = file.filename or f"file.{ext}"
+    name = name if name.lower().endswith(f".{ext}") or (ext == "jpg" and name.lower().endswith(".jpeg")) else f"{name}.{ext}"
+    return {"file_id": file_id, "name": name[-140:], "size": len(data), "content_type": ctype, "storage_path": stored.get("path") or path, "at": _now(), "deleted": False}, data
 
 
 @router.post("/profile/files")
@@ -858,7 +895,12 @@ async def accounts_queue(request: Request, status: str = "all", limit: int = 300
     for r in rows:
         if r["status"] == "bill_submitted":
             totals[r["bill"]["currency"]] = _r2(totals.get(r["bill"]["currency"], 0) + _r2(r["bill"]["total"]))
-    return {"bills": rows, "unpaid_count": sum(1 for r in rows if r["status"] == "bill_submitted"), "unpaid_totals": totals,
+    hotels = []  # pt.509 — hotel-only bookings the hotel confirmed: Accounts pay them straight from the request
+    async for r in db[REQ].find({"status": "hotel_confirmed"}, {"_id": 0, "history": 0}).sort("stage_since", 1).limit(200):
+        hb = r.get("hotel_booking") or {}
+        c = hb.get("confirm") or {}
+        hotels.append({**_summary(r, s), "hotel": (hb.get("hotel") or {}).get("name"), "amount": c.get("amount"), "currency": r.get("currency"), "pay_by": c.get("pay_by"), "confirmed_at": c.get("at")})
+    return {"bills": rows, "hotels_to_pay": hotels, "unpaid_count": sum(1 for r in rows if r["status"] == "bill_submitted"), "unpaid_totals": totals,
             "unpaid_total_aed": _r2(sum(_r2(r["bill"]["total_aed"]) for r in rows if r["status"] == "bill_submitted")), "fx_text": {c: fx_rate_text(c, s) for c in CURRENCIES}}
 
 

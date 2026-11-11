@@ -18,6 +18,7 @@ import { PushAlertsCard } from '../../components/PushAlertsCard';
 import { AppUpdateBanner } from '../../components/home/AppUpdateBanner';
 import { FormProgressHomeCard } from '../../components/forms/FormProgressHomeCard';
 import { RouteQueueHomeCard } from '../../components/forms/RouteQueueHomeCard';
+import { PrivateAnswersHomeCard } from '../../components/forms/PrivateAnswersHomeCard';
 import { useNotificationStore } from '../../store/notificationStore';
 import { useTaskBadgeStore } from '../../store/taskBadgeStore';
 import { useModulesStore } from '../../store/modulesStore';
@@ -613,7 +614,8 @@ export default function Home() {
 
         {/* Quick Stats - HR/SuperAdmin only */}
         <RouteQueueHomeCard employeeId={user?.employee_id} />
-        {(['hr', 'superadmin'].includes(user?.role || '') || hasPermission('hr_forms', 'view')) && <FormProgressHomeCard />}
+        {!!user?.employee_id && <PrivateAnswersHomeCard />}
+        {!['employee', 'staff'].includes(user?.role || '') && <FormProgressHomeCard />}
         {['hr', 'superadmin'].includes(user?.role || '') && hasModule('hrms') && hrDashboard && (
           <View style={styles.quickStats}>
             <TouchableOpacity style={styles.quickStatItem} onPress={() => router.push('/hr/users')} data-testid="hr-stat-employees">

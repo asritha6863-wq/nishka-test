@@ -19,7 +19,7 @@ type Trav = Person & { profile: Profile; source?: string; missing?: string[]; op
 
 const In = (props: any) => <TextInput {...props} style={st.input} placeholderTextColor={Colors.textDisabled} />;
 const BLANK = { reason_category: 'client_meeting', reason: '', cost_center: '', project: '', from_city: '', from_airport: '', to_city: '', to_airport: '', trip_type: 'return', depart_date: '', return_date: '', time_window: '',
-  currency: 'AED', flight_required: true, cabin_class: 'economy', preferred_airline: '', baggage: '', hotel_required: false, hotel_city: '', check_in: '', check_out: '', hotel_area: '', room_type: '', sharing_ok: false, preferred_hotel: '',
+  currency: 'AED', flight_required: true, cabin_class: 'economy', preferred_airline: '', baggage: '', hotel_required: false, hotel_city: '', check_in: '', check_out: '', hotel_area: '', room_type: '', sharing_ok: false, preferred_hotel: '', breakfast_needed: false, hotel_requests: '',
   transfer_needed: false, notes: '', budget_estimate: '', urgent: false, travel_mode: 'air', ground_mode: 'taxi', within_city: false, link_to: null as string | null, multi_city: [] as Leg[],
   purchase_supplier: '', purchase_value: '' };
 
@@ -30,9 +30,11 @@ export default function NewTravelRequest() {
   const [travelers, setTravelers] = useState<Trav[]>([]);
   const [pick, setPick] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [f, setF] = useState<any>({ ...BLANK, travel_mode: mode === 'ground' ? 'ground' : 'air' });
+  const [f, setF] = useState<any>({ ...BLANK, travel_mode: mode === 'ground' ? 'ground' : mode === 'hotel' ? 'hotel' : 'air', hotel_required: mode === 'hotel' });
   const set = (k: string) => (v: any) => setF((s: any) => ({ ...s, [k]: v }));
   const ground = f.travel_mode === 'ground';
+  const hotelOnly = f.travel_mode === 'hotel';   // pt.509 — stay only: no flight, no passport block
+  const noPass = ground || hotelOnly;
 
   const loadTraveler = async (p: Person): Promise<Trav> => {
     try { const r = await api.get(`/travel/profile/${p.employee_id}`); return { ...p, grade: r.data.grade, department: r.data.department, designation: r.data.designation, profile: { ...EMPTY_PROFILE, ...(r.data.profile || {}) }, source: r.data.source, missing: r.data.missing || [], open: false }; }
@@ -46,7 +48,7 @@ export default function NewTravelRequest() {
         if (edit) {
           const d = (await api.get(`/travel/requests/${edit}`)).data;
           setF({ reason_category: d.reason_category, reason: d.reason, cost_center: d.cost_center || '', project: d.project || '', from_city: d.from_city, from_airport: d.from_airport || '', to_city: d.to_city, to_airport: d.to_airport || '', trip_type: d.trip_type, depart_date: d.depart_date || '', return_date: d.return_date || '', time_window: d.time_window || '',
-            currency: d.currency, flight_required: !!d.flight?.required, cabin_class: d.flight?.cabin_class || 'economy', preferred_airline: d.flight?.preferred_airline || '', baggage: d.flight?.baggage || '', hotel_required: !!d.hotel?.required, hotel_city: d.hotel?.city || '', check_in: d.hotel?.check_in || '', check_out: d.hotel?.check_out || '', hotel_area: d.hotel?.area || '', room_type: d.hotel?.room_type || '', sharing_ok: !!d.hotel?.sharing_ok, preferred_hotel: d.hotel?.preferred_hotel || '',
+            currency: d.currency, flight_required: !!d.flight?.required, cabin_class: d.flight?.cabin_class || 'economy', preferred_airline: d.flight?.preferred_airline || '', baggage: d.flight?.baggage || '', hotel_required: !!d.hotel?.required, hotel_city: d.hotel?.city || '', check_in: d.hotel?.check_in || '', check_out: d.hotel?.check_out || '', hotel_area: d.hotel?.area || '', room_type: d.hotel?.room_type || '', sharing_ok: !!d.hotel?.sharing_ok, preferred_hotel: d.hotel?.preferred_hotel || '', breakfast_needed: !!d.hotel?.breakfast_needed, hotel_requests: d.hotel?.requests || '',
             transfer_needed: !!d.other?.transfer_needed, notes: d.other?.notes || '', budget_estimate: d.budget_estimate != null ? String(d.budget_estimate) : '', urgent: !!d.urgent,
             purchase_supplier: d.purchase?.supplier || '', purchase_value: d.purchase?.value != null ? String(d.purchase.value) : '',
             travel_mode: d.travel_mode || 'air', ground_mode: d.ground_mode || 'taxi', within_city: !!d.within_city, link_to: d.linked_trip_id || null, multi_city: (d.multi_city || []).map((l: any) => ({ from_city: l.from_city || '', from_airport: l.from_airport || '', to_city: l.to_city || '', to_airport: l.to_airport || '', date: l.date || '' })) });
@@ -68,8 +70,12 @@ export default function NewTravelRequest() {
     if (!travelers.length) { notify('Error', 'Add at least one traveler'); return; }
     if (f.reason.trim().length < 5) { notify('Error', 'Describe the reason for travel'); return; }
     if (f.reason_category === 'purchase' && f.purchase_supplier.trim().length < 2) { notify('Error', 'Purchase trips need the supplier / vendor you are buying from'); return; }
-    const multi = !ground && f.trip_type === 'multi_city';
-    if (multi) {
+    const multi = !ground && !hotelOnly && f.trip_type === 'multi_city';
+    if (hotelOnly) {
+      if (!f.hotel_city.trim()) { notify('Error', 'Hotel city is required'); return; }
+      if (!f.check_in || !f.check_out) { notify('Error', 'Check-in and check-out dates are required'); return; }
+      if (f.check_out <= f.check_in) { notify('Error', 'Check-out must be after check-in'); return; }
+    } else if (multi) {
       const legs = f.multi_city || [];
       if (legs.length < 2) { notify('Error', 'A multi-city trip needs at least 2 legs — tap “Add leg”'); return; }
       const bad = legs.findIndex((l: Leg) => !l.from_city.trim() || !l.to_city.trim() || !l.date);
@@ -83,8 +89,9 @@ export default function NewTravelRequest() {
     setSaving(true);
     try {
       const body = { ...f, budget_estimate: f.budget_estimate === '' ? null : Number(f.budget_estimate), purchase_value: f.purchase_value === '' ? null : Number(f.purchase_value), request_type: travelers.length > 1 ? 'group' : 'individual', submit: !asDraft,
-        trip_type: ground ? (f.return_date ? 'return' : 'one_way') : f.trip_type, to_city: ground && f.within_city ? f.from_city : f.to_city, flight_required: !ground && f.flight_required, hotel_required: !ground && f.hotel_required,
-        travelers: travelers.map((t) => ({ employee_id: t.employee_id, ...(!ground && (t.employee_id === me?.employee_id || me?.caps?.pii) ? cleanProfile(t.profile) : {}), return_date: t.return_date || null, hotel_note: t.hotel_note || '', advance_amount: Number(t.advance_amount || 0), per_diem_days: Number(t.per_diem_days || 0) })) };
+        trip_type: ground ? (f.return_date ? 'return' : 'one_way') : hotelOnly ? 'return' : f.trip_type, to_city: hotelOnly ? f.hotel_city : ground && f.within_city ? f.from_city : f.to_city, flight_required: !noPass && f.flight_required, hotel_required: hotelOnly || (!ground && f.hotel_required),
+        ...(hotelOnly ? { from_city: f.hotel_city, depart_date: f.check_in, return_date: f.check_out, multi_city: [], transfer_needed: false } : {}),
+        travelers: travelers.map((t) => ({ employee_id: t.employee_id, ...(!noPass && (t.employee_id === me?.employee_id || me?.caps?.pii) ? cleanProfile(t.profile) : {}), return_date: t.return_date || null, hotel_note: t.hotel_note || '', advance_amount: Number(t.advance_amount || 0), per_diem_days: Number(t.per_diem_days || 0) })) };
       const r = edit ? await api.put(`/travel/requests/${edit}`, body) : await api.post('/travel/requests', body);
       notify(asDraft ? 'Draft saved' : 'Submitted', asDraft ? `${r.data.number} saved as a draft.` : `${r.data.number} sent for approval${r.data.warnings?.length ? `\n\n${r.data.warnings.join('\n')}` : ''}`);
       if (edit && router.canGoBack()) router.back(); else router.replace(`/travel/${r.data.trip_id}` as any);
@@ -94,15 +101,15 @@ export default function NewTravelRequest() {
   if (!me) return <SafeAreaView style={st.container}><ActivityIndicator color={TRAVEL_BLUE} style={{ marginTop: 40 }} /></SafeAreaView>;
   const allowed = me.allowed_cabin || 'economy';
   const reasons = me.reasons || [];
-  const multi = !ground && f.trip_type === 'multi_city';
+  const multi = !ground && !hotelOnly && f.trip_type === 'multi_city';
   return (
     <SafeAreaView style={st.container} testID="travel-new">
-      <View style={st.header}><BackButton testID="travel-new-back" /><View style={{ flex: 1 }}><Text style={st.headerTitle}>{edit ? 'Edit' : 'New'} {ground ? 'local travel' : 'travel'} request</Text><Text style={st.headerSub}>{ground ? 'Taxi · intercity · within a city — manager and store head / HOD approve, you pay and claim the fare with receipts' : 'One request for everyone travelling together · approved, booked and billed as one trip'}</Text></View></View>
+      <View style={st.header}><BackButton testID="travel-new-back" /><View style={{ flex: 1 }}><Text style={st.headerTitle}>{edit ? 'Edit' : 'New'} {ground ? 'local travel request' : hotelOnly ? 'hotel booking' : 'travel request'}</Text><Text style={st.headerSub}>{ground ? 'Taxi · intercity · within a city — manager and store head / HOD approve, you pay and claim the fare with receipts' : hotelOnly ? 'Stay only · same approvals as air travel · the travel desk asks the hotels, you pick, Accounts pay' : 'One request for everyone travelling together · approved, booked and billed as one trip'}</Text></View></View>
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 80, gap: 12 }} keyboardShouldPersistTaps="handled">
         {!edit && (
           <View style={{ flexDirection: 'row', gap: 8 }} testID="travel-mode-switch">
-            {[['air', 'airplane-outline', 'Air travel'], ['ground', 'car-outline', 'Local travel']].map(([k, icon, label]) => (
-              <TouchableOpacity key={k} onPress={() => set('travel_mode')(k)} style={[st.chip, { flex: 1, flexDirection: 'row', justifyContent: 'center', gap: 6, paddingVertical: 10 }, f.travel_mode === k && st.chipOn]} testID={`travel-mode-${k}`}>
+            {[['air', 'airplane-outline', 'Air travel'], ['ground', 'car-outline', 'Local travel'], ['hotel', 'bed-outline', 'Hotel only']].map(([k, icon, label]) => (
+              <TouchableOpacity key={k} onPress={() => setF((s: any) => ({ ...s, travel_mode: k, hotel_required: k === 'hotel' ? true : s.hotel_required }))} style={[st.chip, { flex: 1, flexDirection: 'row', justifyContent: 'center', gap: 6, paddingVertical: 10 }, f.travel_mode === k && st.chipOn]} testID={`travel-mode-${k}`}>
                 <Ionicons name={icon as any} size={16} color={f.travel_mode === k ? '#fff' : TRAVEL_BLUE} /><Text style={{ fontWeight: '800', fontSize: 13, color: f.travel_mode === k ? '#fff' : TRAVEL_BLUE }}>{label}</Text>
               </TouchableOpacity>
             ))}
@@ -121,28 +128,28 @@ export default function NewTravelRequest() {
                   <View style={{ flex: 1 }}><Text style={{ fontWeight: '800', fontSize: 14, color: Colors.textPrimary }}>{t.name}{isMe ? ' (me)' : ''}</Text><Text style={{ fontSize: 11.5, color: Colors.textSecondary }}>{[t.employee_id, t.department, t.designation, t.grade && `grade ${t.grade}`].filter(Boolean).join(' · ')}</Text></View>
                   {travelers.length > 1 && <TouchableOpacity onPress={() => setTravelers((ts) => ts.filter((_, j) => j !== i))} testID={`traveler-remove-${t.employee_id}`}><Ionicons name="close-circle" size={22} color={Colors.textSecondary} /></TouchableOpacity>}
                 </View>
-                {!ground && t.missing && (t.missing.length ? <Text style={{ fontSize: 12, color: '#B45309', fontWeight: '700' }}>Passport details incomplete ({t.missing.map((m) => m.replace(/_/g, ' ')).join(', ')}){!canEdit ? ' — they will be asked to confirm' : ''}</Text>
+                {!noPass && t.missing && (t.missing.length ? <Text style={{ fontSize: 12, color: '#B45309', fontWeight: '700' }}>Passport details incomplete ({t.missing.map((m) => m.replace(/_/g, ' ')).join(', ')}){!canEdit ? ' — they will be asked to confirm' : ''}</Text>
                   : <Text style={{ fontSize: 12, color: '#16A34A', fontWeight: '700' }}>Passport details on file ✓{!isMe ? ' — they confirm after you submit' : ''}</Text>)}
-                {!ground && canEdit && <TouchableOpacity onPress={() => upd(i, { open: !t.open })} testID={`traveler-toggle-${t.employee_id}`}><Text style={{ color: TRAVEL_BLUE, fontWeight: '700', fontSize: 12.5 }}>{t.open ? 'Hide' : 'Check / edit'} passport details</Text></TouchableOpacity>}
-                {!ground && t.open && canEdit && <ProfileForm p={t.profile} onChange={(p) => upd(i, { profile: p })} compact testID={`tv-${t.employee_id}`} />}
-                {!ground && <Row>
+                {!noPass && canEdit && <TouchableOpacity onPress={() => upd(i, { open: !t.open })} testID={`traveler-toggle-${t.employee_id}`}><Text style={{ color: TRAVEL_BLUE, fontWeight: '700', fontSize: 12.5 }}>{t.open ? 'Hide' : 'Check / edit'} passport details</Text></TouchableOpacity>}
+                {!noPass && t.open && canEdit && <ProfileForm p={t.profile} onChange={(p) => upd(i, { profile: p })} compact testID={`tv-${t.employee_id}`} />}
+                {!noPass && <Row>
                   <Field label="Advance" hint={<CurText text={`${f.currency}, if needed`} style={st.hint} />}><In value={t.advance_amount || ''} onChangeText={(v: string) => upd(i, { advance_amount: v })} keyboardType="decimal-pad" placeholder="0" testID={`traveler-advance-${t.employee_id}`} /></Field>
                   <Field label="Per diem days"><In value={t.per_diem_days || ''} onChangeText={(v: string) => upd(i, { per_diem_days: v })} keyboardType="decimal-pad" placeholder="0" testID={`traveler-perdiem-${t.employee_id}`} /></Field>
                 </Row>}
-                {!ground && travelers.length > 1 && <Row>
+                {!noPass && travelers.length > 1 && <Row>
                   <Field label="Different return (exception)"><DateInput style={st.input} value={t.return_date || ''} onChangeISO={(v) => upd(i, { return_date: v })} placeholderTextColor={Colors.textDisabled} testID={`traveler-return-${t.employee_id}`} /></Field>
                   <Field label="Hotel exception"><In value={t.hotel_note || ''} onChangeText={(v: string) => upd(i, { hotel_note: v })} placeholder="e.g. no hotel needed" /></Field>
                 </Row>}
               </View>
             );
           })}
-          <ChainPreview ids={travelers.map((t) => t.employee_id)} mode={f.travel_mode} />
+          <ChainPreview ids={travelers.map((t) => t.employee_id)} mode={hotelOnly ? 'air' : f.travel_mode} />
         </View>
 
         {ground && <GroundFields f={f} set={set} me={me} />}
 
         <View style={st.card}>
-          <Text style={st.section}>{ground ? 'Purpose' : 'Trip'}</Text>
+          <Text style={st.section}>{ground || hotelOnly ? 'Purpose' : 'Trip'}</Text>
           <Field label="Reason for travel" required><Chips options={reasons} value={f.reason_category} onChange={set('reason_category')} testID="reason" /></Field>
           {f.reason_category === 'purchase' && (
             <View style={[st.info, { gap: 8 }]} testID="purchase-fields">
@@ -155,7 +162,7 @@ export default function NewTravelRequest() {
           )}
           <Field label="Short description" required><In value={f.reason} onChangeText={set('reason')} placeholder={ground ? 'Stock transfer to the Abu Dhabi store, client visit…' : 'Client meeting with …, purpose, agenda'} multiline testID="travel-reason" /></Field>
           <Row><Field label="Cost center"><In value={f.cost_center} onChangeText={set('cost_center')} placeholder="e.g. SCM-HO" testID="travel-cost-center" /></Field><Field label="Project / client"><In value={f.project} onChangeText={set('project')} testID="travel-project" /></Field></Row>
-          {!ground && <>
+          {!ground && !hotelOnly && <>
             <Field label="Trip type"><Chips options={me.trip_types || []} value={f.trip_type} onChange={setTripType} testID="trip-type" /></Field>
             {multi ? <LegsEditor legs={f.multi_city || []} onChange={set('multi_city')} /> : <>
               <Row><Field label="From city" required><In value={f.from_city} onChangeText={set('from_city')} placeholder="Dubai" testID="travel-from-city" /></Field><Field label="Airport"><In value={f.from_airport} onChangeText={set('from_airport')} placeholder="DXB" autoCapitalize="characters" testID="travel-from-airport" /></Field></Row>
@@ -178,7 +185,7 @@ export default function NewTravelRequest() {
           </Field>}
         </View>
 
-        {!ground && <View style={st.card}>
+        {!ground && !hotelOnly && <View style={st.card}>
           <Text style={st.section}>Flight</Text>
           <Toggle label="Flight needed" value={f.flight_required} onChange={set('flight_required')} testID="travel-flight-required" />
           {f.flight_required && <>
@@ -189,21 +196,23 @@ export default function NewTravelRequest() {
 
         {!ground && <View style={st.card}>
           <Text style={st.section}>Accommodation</Text>
-          <Toggle label="Hotel needed" value={f.hotel_required} onChange={(v) => setF((s: any) => ({ ...s, hotel_required: v, hotel_city: s.hotel_city || (s.trip_type === 'multi_city' ? s.multi_city?.[0]?.to_city : s.to_city) || '', check_in: s.check_in || (s.trip_type === 'multi_city' ? s.multi_city?.[0]?.date : s.depart_date) || '', check_out: s.check_out || (s.trip_type === 'multi_city' ? s.multi_city?.[s.multi_city.length - 1]?.date : s.return_date) || '' }))} testID="travel-hotel-required" />
-          {f.hotel_required && <>
-            <Row><Field label="City"><In value={f.hotel_city} onChangeText={set('hotel_city')} testID="travel-hotel-city" /></Field><Field label="Near (office / client site)"><In value={f.hotel_area} onChangeText={set('hotel_area')} testID="travel-hotel-area" /></Field></Row>
+          {!hotelOnly && <Toggle label="Hotel needed" value={f.hotel_required} onChange={(v) => setF((s: any) => ({ ...s, hotel_required: v, hotel_city: s.hotel_city || (s.trip_type === 'multi_city' ? s.multi_city?.[0]?.to_city : s.to_city) || '', check_in: s.check_in || (s.trip_type === 'multi_city' ? s.multi_city?.[0]?.date : s.depart_date) || '', check_out: s.check_out || (s.trip_type === 'multi_city' ? s.multi_city?.[s.multi_city.length - 1]?.date : s.return_date) || '' }))} testID="travel-hotel-required" />}
+          {(f.hotel_required || hotelOnly) && <>
+            <Row><Field label="City" required={hotelOnly}><In value={f.hotel_city} onChangeText={set('hotel_city')} testID="travel-hotel-city" /></Field><Field label="Near (office / client site)"><In value={f.hotel_area} onChangeText={set('hotel_area')} testID="travel-hotel-area" /></Field></Row>
             <Row>
-              <Field label="Check-in"><DateInput style={st.input} value={f.check_in} onChangeISO={set('check_in')} placeholderTextColor={Colors.textDisabled} testID="travel-check-in" /></Field>
-              <Field label="Check-out"><DateInput style={st.input} value={f.check_out} onChangeISO={set('check_out')} placeholderTextColor={Colors.textDisabled} testID="travel-check-out" /></Field>
+              <Field label="Check-in" required={hotelOnly}><DateInput style={st.input} value={f.check_in} onChangeISO={set('check_in')} placeholderTextColor={Colors.textDisabled} testID="travel-check-in" /></Field>
+              <Field label="Check-out" required={hotelOnly}><DateInput style={st.input} value={f.check_out} onChangeISO={set('check_out')} placeholderTextColor={Colors.textDisabled} testID="travel-check-out" /></Field>
             </Row>
             <Row><Field label="Room type"><In value={f.room_type} onChangeText={set('room_type')} placeholder="single / twin" testID="travel-room-type" /></Field><Field label="Preferred hotel"><In value={f.preferred_hotel} onChangeText={set('preferred_hotel')} placeholder="company-preferred or open" /></Field></Row>
             <Toggle label="Sharing allowed" value={f.sharing_ok} onChange={set('sharing_ok')} testID="travel-sharing" />
+            <Toggle label="Breakfast needed" value={f.breakfast_needed} onChange={set('breakfast_needed')} testID="travel-breakfast" />
+            <Field label="Requests for the hotel" hint="Sent to the hotels with the enquiry"><In value={f.hotel_requests} onChangeText={set('hotel_requests')} placeholder="early check-in, late check-out, quiet room…" testID="travel-hotel-requests" /></Field>
           </>}
         </View>}
 
         <View style={st.card}>
           <Text style={st.section}>Other</Text>
-          {!ground && <Toggle label="Airport transfer / local transport needed" value={f.transfer_needed} onChange={set('transfer_needed')} testID="travel-transfer" />}
+          {!noPass && <Toggle label="Airport transfer / local transport needed" value={f.transfer_needed} onChange={set('transfer_needed')} testID="travel-transfer" />}
           <Toggle label="Urgent travel (fast-track — shows first in every queue)" value={f.urgent} onChange={set('urgent')} testID="travel-urgent" />
           {!ground && <Field label="Estimated budget (optional)" hint={<CurText text={`in ${f.currency}`} style={st.hint} />}><In value={f.budget_estimate} onChangeText={set('budget_estimate')} keyboardType="decimal-pad" placeholder="0" testID="travel-budget" /></Field>}
           <Field label={ground ? 'Notes for the approvers / Accounts' : 'Notes for the travel desk'}><In value={f.notes} onChangeText={set('notes')} multiline placeholder={ground ? 'e.g. carrying stock, two drop-offs' : 'invitation letter / agenda can be attached after submitting'} testID="travel-notes" /></Field>

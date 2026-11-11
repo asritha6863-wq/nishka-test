@@ -31,7 +31,15 @@ export const TSTATUS = {
   bill_submitted: { label: 'Bill submitted', cls: 'bg-amber-soft text-amber' },
   paid: { label: 'Paid · closed', cls: 'bg-ink text-white' },
   cancelled: { label: 'Cancelled', cls: 'bg-ink/5 text-ink/60' },
+  hotel_requested: { label: 'Booking request with the hotel', cls: 'bg-sky-soft text-sky' },
+  hotel_confirmed: { label: 'Hotel confirmed — Accounts to pay', cls: 'bg-brand-soft text-brand-deep' },
+  payment_sent: { label: 'Paid — awaiting hotel confirmation', cls: 'bg-amber-soft text-amber' },
 };
+
+/* pt.510 — every travel upload takes the same documents the server accepts (phones send photos, e-mails, Word / Excel too) */
+export const DOC_ACCEPT = '.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.eml,.msg,.doc,.docx,.xls,.xlsx,.txt,application/pdf,image/*,message/rfc822';
+export const DOC_MAX_MB = 20;
+export const fileProblem = (file) => (!file ? 'No file chosen' : !file.size ? 'That file is empty' : file.size > DOC_MAX_MB * 1024 * 1024 ? `${file.name} is larger than ${DOC_MAX_MB} MB` : '');
 export const tstatus = (s) => TSTATUS[s] || { label: String(s || '—').replace(/_/g, ' '), cls: 'bg-ink/5 text-ink/60' };
 export const TBadge = ({ status, testId }) => <span className={`pill ${tstatus(status).cls}`} data-testid={testId || `tbadge-${status}`}>{tstatus(status).label}</span>;
 

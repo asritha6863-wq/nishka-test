@@ -37,6 +37,20 @@ export default function TravelAccounts() {
             <View><Text style={st.label}>Unpaid · consolidated</Text><Amt v={d.unpaid_total_aed || 0} size={20} testID="travel-accounts-unpaid-aed" /></View>
             {Object.entries(d.unpaid_totals || {}).filter(([c]) => c !== 'AED').map(([c, v]) => <View key={c}><Text style={st.label}>Unpaid · {c}</Text><Amt v={v} cur={c} size={16} /></View>)}
           </View>}
+          {(d?.hotels_to_pay || []).length > 0 && (
+            <View style={[st.card, { borderLeftWidth: 4, borderLeftColor: '#7C3AED' }]} testID="travel-hotels-to-pay">
+              <Text style={[st.section, { color: '#7C3AED' }]}>Hotels to pay · {d.hotels_to_pay.length}</Text>
+              {d.hotels_to_pay.map((r: any) => (
+                <TouchableOpacity key={r.trip_id} style={st.row} onPress={() => router.push(`/travel/${r.trip_id}` as any)} testID={`travel-hotel-pay-${r.number}`}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontWeight: '800', fontSize: 13.5, color: Colors.textPrimary }}>{r.hotel} <Text style={{ color: Colors.textSecondary, fontWeight: '600', fontSize: 12 }}>· {r.number}</Text></Text>
+                    <Text style={st.hint}>{(r.travelers || []).filter((t: any) => t.status !== 'removed').map((t: any) => t.name).join(', ')} · {ddmmyyyy(r.depart_date)} – {ddmmyyyy(r.return_date)}{r.pay_by ? ` · pay by ${ddmmyyyy(r.pay_by)}` : ''}</Text>
+                  </View>
+                  <Amt v={r.amount} cur={r.currency || 'AED'} size={14} />
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
           <Chips options={TABS} value={tab} onChange={setTab} testID="travel-accounts-tabs" />
           {!d ? <ActivityIndicator color={TRAVEL_BLUE} style={{ marginTop: 30 }} /> : bills.length === 0 ? <Text style={{ color: Colors.textSecondary, fontSize: 13, textAlign: 'center', marginTop: 24 }} testID="travel-accounts-empty">No bills here.</Text>
             : bills.map((r: any) => (

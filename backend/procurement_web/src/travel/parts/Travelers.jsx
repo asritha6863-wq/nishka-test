@@ -110,7 +110,7 @@ export function TravelerCards({ d, reload }) {
           )}
           {(t.decisions?.length > 1 ? t.decisions : t.decision ? [t.decision] : []).map((dec, i) => <div key={i} className="text-[11.5px] text-ink/60 mt-1">{dec.action} by {dec.by?.name} · {fmtDate(dec.at)}{dec.comment ? ` — ${dec.comment}` : ''}</div>)}
           {t.status === 'pending' && t.approver_ids?.length > 0 && <div className="text-[11.5px] text-ink/50 mt-1">waiting for {(t.chain || []).find((c) => c.status === 'pending' && t.approver_ids.includes(c.employee_id))?.label?.toLowerCase() || 'line manager'} {d.approver_people?.filter((p) => t.approver_ids.includes(p.employee_id)).map((p) => p.name).join(', ') || t.approver_ids.join(', ')}</div>}
-          {d.travel_mode !== 'ground' && <Passport t={t} trip={d} />}
+          {!['ground', 'hotel'].includes(d.travel_mode) && <Passport t={t} trip={d} />}
           <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-[12.5px]">
             {t.exceptions?.return_date && <span>Returns <b>{fmtDate(t.exceptions.return_date)}</b> (exception)</span>}
             {t.exceptions?.hotel_note && <span>Hotel: <b>{t.exceptions.hotel_note}</b></span>}
