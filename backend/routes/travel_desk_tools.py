@@ -638,7 +638,7 @@ def _links(doc: dict, s: dict) -> list:
     out = []
     enabled = set(s.get("desk_links_enabled") or [])
     for l in BUILTIN_LINKS + [{**l, "suggested": True} for l in portal_catalog(s) if l["key"] in enabled] + [{"key": f"custom-{i}", "name": v.get("name"), "kind": v.get("kind") or "other", "url": v.get("url"), "custom": True} for i, v in enumerate(s.get("desk_links") or []) if v.get("name") and v.get("url")]:
-        if l["kind"] == "flight" and doc.get("travel_mode") == "ground":
+        if l["kind"] == "flight" and doc.get("travel_mode") in ("ground", "hotel"):
             continue
         if l["kind"] == "hotel" and not ho.get("required"):
             continue
@@ -753,7 +753,8 @@ async def _checklist(doc: dict, s: dict) -> dict:
     files = await db[FILES].find({"trip_id": doc["trip_id"], "deleted": {"$ne": True}, "kind": {"$in": ["passport", "visa"]}}, {"_id": 0, "employee_id": 1, "kind": 1}).to_list(200)
     items = []
     add = lambda key, label, status, detail="", who=None: items.append({"key": key, "label": label, "status": status, "detail": detail, "traveler": who})  # noqa: E731
-    for t in _active_lines(doc):
+    stay_only = doc.get("travel_mode") == "hotel"   # pt.510 — a hotel-only stay needs no passport / visa / flight checks
+    for t in [] if stay_only else _active_lines(doc):
         p = _dec_profile(t.get("profile") or {})
         who = t["name"]
         miss = _missing(t.get("profile") or {})
@@ -780,7 +781,8 @@ async def _checklist(doc: dict, s: dict) -> dict:
     cap = float((s.get("hotel_cap_per_night") or {}).get(cur) or 0)
     if opts.get("flight") or opts.get("hotel"):
         over = [o.get("airline") for o in opts.get("flight") or [] if CABIN_RANK.get(o.get("cabin_class"), 0) > CABIN_RANK.get(allowed, 0)]
-        add("options:cabin", f"Flight options within {CABINS[allowed]} class", "warn" if over else "ok", f"above class: {', '.join(over)}" if over else "all options within the allowed class")
+        if not stay_only:
+            add("options:cabin", f"Flight options within {CABINS[allowed]} class", "warn" if over else "ok", f"above class: {', '.join(over)}" if over else "all options within the allowed class")
         if cap and opts.get("hotel"):
             hi = [o.get("name") for o in opts["hotel"] if _r2(o.get("rate_per_night")) > cap]
             add("options:hotel_cap", f"Hotel rates within {cur} {cap:,.0f}/night", "warn" if hi else "ok", f"above cap: {', '.join(hi)}" if hi else "all hotel options within the cap")

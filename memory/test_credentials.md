@@ -1,3 +1,5 @@
+> **pt.510 (11/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt510_hotel_modes.py backend/tests/test_pt510_hotel_extra.py -p no:xdist` (QA admin 9001 only; hotel-only QA trips TR-QA510-* for QA-STAFF 9013 seeded by `python3 backend/tests/_pt510_hotel_seed.py <n>` — ALWAYS `--remove` afterwards). UI: `python3 tests/ui_pt510_portal.py`, `python3 tests/ui_pt510_expo.py`. Hotel e-mails are suppressed in preview (SAFETY_MODE). Never sign in as 165 / 187 / 007 for travel tests.
+
 > **pt.507 (11/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt507_onetap_settings.py backend/tests/test_pt506_store_flow.py -p no:xdist` · `python3 tests/ui_pt507_portal.py` · `python3 tests/ui_pt507_extra.py` (QA 9001/9011/9012/9013). Tests insert their own `ticket_decide_tokens` rows (hash via `routes.ticket_quick_decide._hash` with backend .env loaded). ALWAYS delete `ticket_store_flow_settings` afterwards (no doc = the owner's defaults) and restore `ticket_counters` TKT-2026 seq (26).
 
 

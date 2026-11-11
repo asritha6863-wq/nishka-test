@@ -132,10 +132,11 @@ export function Documents({ d, reload }) {
   const toast = useToast();
   const ref = useRef();
   const can = d.can || {};
-  const [kind, setKind] = useState(can.upload_docs ? 'eticket' : 'attachment');
+  const stay = d.travel_mode === 'hotel';   // pt.510 — hotel-only: no e-tickets, the voucher is the usual upload
+  const [kind, setKind] = useState(can.upload_docs ? (stay ? 'voucher' : 'eticket') : 'attachment');
   const [who, setWho] = useState(d.travelers.find((t) => t.status !== 'removed')?.employee_id || '');
   const [busy, setBusy] = useState(false);
-  const allowed = Object.keys(KINDS).filter((k) => (k === 'attachment' ? can.attach : can.upload_docs));
+  const allowed = Object.keys(KINDS).filter((k) => (k === 'attachment' ? can.attach : can.upload_docs) && !(stay && k === 'eticket'));
   const onFile = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;

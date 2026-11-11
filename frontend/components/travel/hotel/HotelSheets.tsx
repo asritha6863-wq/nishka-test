@@ -11,7 +11,7 @@ export type Stage = 'rates' | 'booking' | 'final';
 export const PAY_MODES: Record<string, string> = { prepaid: 'Accounts pay before arrival', bill_after: 'Hotel bills us after the stay', pay_at_checkin: 'Employee pays at check-in' };
 export const payMode = (d: any) => (d.hotel_booking?.payment_mode && PAY_MODES[d.hotel_booking.payment_mode] ? d.hotel_booking.payment_mode : 'prepaid');
 const TITLE: Record<Stage, string> = { rates: "Record the hotel's rate", booking: "Record the hotel's confirmation", final: 'Record the booking confirmation' };
-const In = (p: any) => <TextInput {...p} style={[st.input, p.multiline && { minHeight: 60, textAlignVertical: 'top' }]} placeholderTextColor={Colors.textDisabled} />;
+const In = (p: any) => <TextInput {...p} value={p.value ?? ''} style={[st.input, p.multiline && { minHeight: 60, textAlignVertical: 'top' }]} placeholderTextColor={Colors.textDisabled} />;
 const dec = (set: (v: string) => void) => (v: string) => set(v.replace(/[^\d.]/g, ''));
 
 function Sheet({ title, onClose, children, testID }: { title: string; onClose: () => void; children: React.ReactNode; testID: string }) {

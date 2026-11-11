@@ -22,11 +22,13 @@ export const prefsText = (d) => {
 };
 
 async function copyLink(d, stage, rfqId, toast) {
+  let r;
+  try { r = await post(`/api/travel/requests/${d.trip_id}/hotel/link`, { stage, rfq_id: rfqId }); }
+  catch (e) { toast(e.detail || 'Could not create the link', 'error'); return; }
   try {
-    const r = await post(`/api/travel/requests/${d.trip_id}/hotel/link`, { stage, rfq_id: rfqId });
-    await navigator.clipboard?.writeText(r.text);
+    await navigator.clipboard.writeText(r.text);
     toast(`Link copied — paste it into WhatsApp for ${r.hotel}. The e-mailed link for this step stops working.`, 'success');
-  } catch (e) { toast(e.detail || 'Could not create the link', 'error'); }
+  } catch { window.prompt(`Copy this link for ${r.hotel} (the e-mailed link for this step stops working):`, r.text); }
 }
 
 function FileField({ file, setFile, label, testId }) {
