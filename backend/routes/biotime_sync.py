@@ -5,7 +5,7 @@ BioTime 9.5 Integration Service
 - Mobile check-in toggle per employee
 - Background sync every 10 minutes
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime, timezone, timedelta
@@ -154,7 +154,7 @@ async def biotime_status():
         "biotime_url": BIOTIME_URL if BIOTIME_URL else None,
         "last_sync": sync_state,
         "last_attempt": last_attempt,  # pt.503 — every run (this server or production) with its error, if any
-        "waiting_numbers": await db.biotime_punches.distinct("employee_id", {"matched": False}),
+        "waiting_numbers": await db.biotime_punches.distinct("emp_code", {"employee_id": None}),
         "terminal_mapping": terminal_map,
         "today_biotime_records": biotime_count,
         "mobile_checkin_enabled_employees": mobile_enabled,
@@ -172,6 +172,66 @@ async def trigger_sync(from_date: Optional[str] = None):
         if (datetime.now(UAE_TZ).date() - d).days > 62:
             raise HTTPException(status_code=400, detail="from_date can be at most 62 days back")
     return await sync_biotime_transactions(from_date)
+
+
+async def _require_hr(request: Request) -> str:
+    from helpers.session_auth import actor_id
+    from routes.mobile_punch import can_edit
+    me = actor_id(request)
+    if not me or not await can_edit(me):
+        raise HTTPException(status_code=403, detail="Only HR / admins can change Punch IDs")
+    return me
+
+
+class PunchIdLinks(BaseModel):
+    links: List[dict]
+
+
+@router.post("/biotime/punch-ids")
+async def biotime_set_punch_ids(body: PunchIdLinks, request: Request):
+    """pt.504 — HR links machine numbers to people: [{employee_id, punch_id}] ('' clears). Past punches move at once."""
+    from routes.biotime_attendance import set_punch_ids
+    if not body.links or len(body.links) > 500:
+        raise HTTPException(status_code=400, detail="Send 1–500 links")
+    return await set_punch_ids(body.links, by=await _require_hr(request))
+
+
+async def _sheet(file: UploadFile):
+    from routes.biotime_attendance import read_sheet
+    content = await file.read()
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File too large (max 5 MB)")
+    try:
+        return read_sheet(content, file.filename or "")
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"Could not read the sheet: {e}"[:200])
+
+
+@router.post("/biotime/punch-ids/preview")
+async def biotime_punch_ids_preview(request: Request, file: UploadFile = File(...), employee_col: Optional[int] = Form(None), punch_col: Optional[int] = Form(None)):
+    """pt.504 — HRMS Excel/CSV (employee ID + punch ID columns) → what would be linked. Nothing is saved."""
+    from routes.biotime_attendance import guess_columns, sheet_links
+    await _require_hr(request)
+    header, rows = await _sheet(file)
+    ge, gp = guess_columns(header)
+    ec, pc = (employee_col if employee_col is not None else ge), (punch_col if punch_col is not None else gp)
+    links = await sheet_links(header, rows, ec, pc) if ec is not None and pc is not None and ec != pc else []
+    return {"columns": header, "employee_col": ec, "punch_col": pc, "rows": len(rows), "links": links,
+            "ok": sum(x["status"] == "ok" for x in links), "unknown_employee": sum(x["status"] == "unknown_employee" for x in links)}
+
+
+@router.post("/biotime/punch-ids/import")
+async def biotime_punch_ids_import(request: Request, file: UploadFile = File(...), employee_col: int = Form(...), punch_col: int = Form(...)):
+    from routes.biotime_attendance import sheet_links, set_punch_ids
+    me = await _require_hr(request)
+    header, rows = await _sheet(file)
+    if employee_col == punch_col or max(employee_col, punch_col) >= len(header):
+        raise HTTPException(status_code=400, detail="Pick two different columns")
+    links = [x for x in await sheet_links(header, rows, employee_col, punch_col) if x["status"] == "ok"]
+    if not links:
+        raise HTTPException(status_code=400, detail="No rows with a known employee ID and a punch ID")
+    res = await set_punch_ids(links, by=me)
+    return {**res, "imported": len(links)}
 
 
 @router.get("/biotime/staff-check")

@@ -877,6 +877,7 @@ async function viewEmployee(eid) {
       ['Locker Number', u.locker_number],
       ['Uniform Size', u.uniform_size],
       ['Access Card No.', u.access_card_number],
+      ['Punch ID (BioTime)', u.biometric_id],
     ]);
 
     // Emergency Contact
@@ -1035,7 +1036,7 @@ function showCreateEmployeeForm() {
   // Company Assets
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Company Assets</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Laptop Serial No.</label><input id="emp-company_laptop"></div><div class="form-group"><label>Phone IMEI</label><input id="emp-company_phone"></div><div class="form-group"><label>Locker Number</label><input id="emp-locker_number"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Uniform Size</label><select id="emp-uniform_size"><option value="">--</option>'+_unif.map(s=>'<option>'+s+'</option>').join('')+'</select></div><div class="form-group"><label>Access Card No.</label><input id="emp-access_card_number"></div><div class="form-group"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Uniform Size</label><select id="emp-uniform_size"><option value="">--</option>'+_unif.map(s=>'<option>'+s+'</option>').join('')+'</select></div><div class="form-group"><label>Access Card No.</label><input id="emp-access_card_number"></div><div class="form-group"><label>Punch ID (BioTime)</label><input id="emp-biometric_id" data-testid="emp-biometric-id" placeholder="number on the punch machine"></div></div>';
   
   // Emergency Contact
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Emergency Contact</h4>';
@@ -1272,7 +1273,7 @@ async function confirmEmpMerge(eid, dup){
 }
 
 async function submitCreateEmployee() {
-  const fields = ['employee_id','password','first_name','middle_name','last_name','work_email','personal_email','mobile_number','official_mobile','personal_mobile','alternate_phone','date_of_birth','gender','nationality','religion','mother_tongue','blood_group','marital_status','role','designation','date_of_joining','branch_id','department','employment_type','grade','section','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','employment_category','probation_end_date','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','payment_mode','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','medical_insurance_number','insurance_provider','insurance_card_expiry','company_laptop','company_phone','locker_number','uniform_size','access_card_number','emergency_contact_name','emergency_contact_relationship','emergency_contact_phone'];
+  const fields = ['employee_id','password','first_name','middle_name','last_name','work_email','personal_email','mobile_number','official_mobile','personal_mobile','alternate_phone','date_of_birth','gender','nationality','religion','mother_tongue','blood_group','marital_status','role','designation','date_of_joining','branch_id','department','employment_type','grade','section','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','employment_category','probation_end_date','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','payment_mode','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','medical_insurance_number','insurance_provider','insurance_card_expiry','company_laptop','company_phone','locker_number','uniform_size','access_card_number','biometric_id','emergency_contact_name','emergency_contact_relationship','emergency_contact_phone'];
   const body = {};
   fields.forEach(f => {
     const el = document.getElementById('emp-'+f);
@@ -1561,7 +1562,7 @@ async function editEmployee(eid) {
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Company Assets</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Laptop Serial No.</label><input id="edit-company_laptop" value="'+(u.company_laptop||'')+'"></div><div class="form-group"><label>Phone IMEI</label><input id="edit-company_phone" value="'+(u.company_phone||'')+'"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Locker Number</label><input id="edit-locker_number" value="'+(u.locker_number||'')+'"></div><div class="form-group"><label>Uniform Size</label><select id="edit-uniform_size"><option value="">--</option>'+((mGet('uniform_size').length?mGet('uniform_size'):['XS','S','M','L','XL','XXL','XXXL'])).map(s=>'<option value="'+s+'"'+((u.uniform_size||'').toUpperCase()===String(s).toUpperCase()?' selected':'')+'>'+s+'</option>').join('')+'</select></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Access Card No.</label><input id="edit-access_card_number" value="'+(u.access_card_number||'')+'"></div><div class="form-group"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Access Card No.</label><input id="edit-access_card_number" value="'+(u.access_card_number||'')+'"></div><div class="form-group"><label>Punch ID (BioTime)</label><input id="edit-biometric_id" data-testid="edit-biometric-id" placeholder="number on the punch machine" value="'+(u.biometric_id||'')+'"></div></div>';
   
   // Reporting
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Reporting Hierarchy</h4>';
@@ -1661,7 +1662,7 @@ async function submitEditEmployee(eid) {
     } catch(e) { alert('Picture upload error: '+e.message); }
   }
   
-  const fields = ['first_name','middle_name','last_name','work_email','personal_email','designation','role','branch_id','department','mobile_number','official_mobile','personal_mobile','date_of_birth','gender','nationality','blood_group','address','religion','mother_tongue','marital_status','alternate_phone','date_of_joining','employment_type','grade','section','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','visa_type','employment_category','probation_end_date','labour_id','labour_card_expiry','emergency_contact_name','emergency_contact_number','emergency_contact_relationship','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','payment_mode','medical_insurance_number','insurance_provider','insurance_card_expiry','coverage_type','company_laptop','company_phone','locker_number','uniform_size','access_card_number','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3'];
+  const fields = ['first_name','middle_name','last_name','work_email','personal_email','designation','role','branch_id','department','mobile_number','official_mobile','personal_mobile','date_of_birth','gender','nationality','blood_group','address','religion','mother_tongue','marital_status','alternate_phone','date_of_joining','employment_type','grade','section','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','visa_type','employment_category','probation_end_date','labour_id','labour_card_expiry','emergency_contact_name','emergency_contact_number','emergency_contact_relationship','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','payment_mode','medical_insurance_number','insurance_provider','insurance_card_expiry','coverage_type','company_laptop','company_phone','locker_number','uniform_size','access_card_number','biometric_id','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3'];
   const body = {};
   fields.forEach(f => {
     const el = document.getElementById('edit-'+f);

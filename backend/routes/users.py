@@ -797,6 +797,12 @@ async def create_employee_full(employee_data: EmployeeCreateFull, request: Reque
     existing_user = await db.users.find_one({"employee_id": employee_data.employee_id})
     if existing_user:
         raise HTTPException(status_code=400, detail="Employee ID already exists")
+    if getattr(employee_data, "biometric_id", None):  # pt.504 — Punch ID (BioTime machine number) is one per person
+        from routes.biotime_attendance import check_punch_id
+        try:
+            employee_data.biometric_id = await check_punch_id(employee_data.biometric_id, employee_data.employee_id)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     
     employee_dict = employee_data.dict()
     _raise_kit = employee_dict.pop("raise_joiner_kit", True)
@@ -937,6 +943,11 @@ async def create_employee_full(employee_data: EmployeeCreateFull, request: Reque
     await auto_fill_branch_director(employee_dict)
     
     result = await db.users.insert_one(employee_dict)
+    try:  # pt.504 — machine punches already waiting for this person (same number / Punch ID) move to them
+        from routes.biotime_attendance import remap_soon
+        remap_soon()
+    except Exception:  # noqa: BLE001
+        pass
     _bump_users_cache()
     await fill_blank_heads([employee_dict.get("employee_id")])
     # pt.335 — joiner automation: kit requisition / IT setup ticket from the designation's role profile (fire-and-forget)
@@ -2997,6 +3008,15 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
         if _legacy:
             update_data["mobile_number"] = _legacy
 
+    _pid_changed = False
+    if "biometric_id" in update_data:  # pt.504 — Punch ID (BioTime machine number), one per person
+        from routes.biotime_attendance import check_punch_id, norm_pid
+        try:
+            update_data["biometric_id"] = await check_punch_id(update_data.get("biometric_id"), employee_id)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        _pid_changed = norm_pid(existing.get("biometric_id")) != norm_pid(update_data["biometric_id"])
+
     update_data["updated_at"] = datetime.utcnow().isoformat()
     
     await db.users.update_one(
@@ -3004,6 +3024,9 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
         {"$set": update_data}
     )
     _bump_users_cache()
+    if _pid_changed:
+        from routes.biotime_attendance import remap_soon
+        remap_soon()
 
     # pt.278 — audit the "Always include in Sales Targets" override: it silently puts a
     # person onto every Set-Targets roster (Shanbacker/IT was left ON by a test session

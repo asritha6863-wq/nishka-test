@@ -44,18 +44,18 @@ async function renderBiotimeDashboard(container) {
     </div>`;
     html += '</div>';
     if ((status.waiting_numbers || []).length) {
-      html += `<div data-testid="bt-waiting-numbers" style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:10px;padding:10px 14px;margin-bottom:16px;font-size:12.5px;color:#9A3412">⏳ Punches waiting for machine numbers that are not in Nishka One yet: <b>${status.waiting_numbers.join(', ')}</b> — add these staff (same employee ID as the machine) and their punches are applied on the next sync.</div>`;
+      html += `<div data-testid="bt-waiting-numbers" style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:10px;padding:10px 14px;margin-bottom:16px;font-size:12.5px;color:#9A3412">⏳ Punches waiting for machine numbers linked to nobody yet: <b>${status.waiting_numbers.join(', ')}</b> — give the person this Punch ID (Punch IDs / staff check, or their profile) and the punches move to them.</div>`;
     }
 
     // Sync Now + Live Transactions buttons
     html += '<div style="display:flex;gap:12px;margin-bottom:24px">';
     html += '<button onclick="biotimeSyncNow()" style="background:#1d4ed8;color:#fff;border:none;padding:10px 24px;border-radius:8px;cursor:pointer;font-weight:600">Sync Now</button>';
     html += '<button onclick="biotimeFetchLive()" style="background:#059669;color:#fff;border:none;padding:10px 24px;border-radius:8px;cursor:pointer;font-weight:600">View Live Transactions</button>';
-    html += '<button data-testid="bt-staff-check-btn" onclick="biotimeStaffCheck()" style="background:#C04365;color:#fff;border:none;padding:10px 24px;border-radius:8px;cursor:pointer;font-weight:600">Check staff numbers</button>';
+    html += '<button data-testid="bt-staff-check-btn" onclick="biotimeStaffCheck()" style="background:#C04365;color:#fff;border:none;padding:10px 24px;border-radius:8px;cursor:pointer;font-weight:600">Punch IDs / staff check</button>';
     html += '<span style="display:inline-flex;gap:6px;align-items:center;font-size:12px;color:#6b7280">Re-read from <input type="date" id="bt-from-date" data-testid="bt-from-date" style="padding:6px;border:1px solid #e5e7eb;border-radius:6px"><button data-testid="bt-resync-btn" onclick="biotimeSyncNow(document.getElementById(\'bt-from-date\').value)" style="background:#fff;border:1px solid #1d4ed8;color:#1d4ed8;padding:7px 12px;border-radius:8px;cursor:pointer;font-weight:600">Re-sync</button></span>';
     html += '</div>';
     html += '<div id="bt-staff-check" data-testid="bt-staff-check"></div>';
-    html += '<div style="font-size:12px;color:#6b7280;margin:-12px 0 20px">Machine punches sync every 10 minutes. The earliest punch-in and the latest punch-out of the machine or the app count; a check-out before 05:00 belongs to the previous day\'s shift. Machine number = Nishka One employee ID (36 → 036).</div>';
+    html += '<div style="font-size:12px;color:#6b7280;margin:-12px 0 20px">Machine punches sync every 10 minutes. The earliest punch-in and the latest punch-out of the machine or the app count; a check-out before 05:00 belongs to the previous day\'s shift. Each person\'s Punch ID (the number on the machine) decides whose punches they are; without one, the machine number = the same employee ID (36 → 036).</div>';
 
     // Terminal Mapping
     html += '<div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:20px;margin-bottom:24px">';
@@ -118,29 +118,110 @@ async function biotimeSyncNow(fromDate) {
   }
 }
 
-// pt.503 — machine staff numbers vs Nishka One names (HR corrects the employee IDs in Nishka One)
+// pt.504 — Punch IDs: the number on the machine per person (employee IDs stay as they are), like the HRMS does
+const _BT_LBL = { name_differs: ['Name differs', '#FEF3C7', '#92400E'], missing: ['Not linked', '#FEE2E2', '#991B1B'], linked: ['Punch ID set', '#DCFCE7', '#166534'] };
+function _btEsc(x) { return String(x == null ? '' : x).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
 async function biotimeStaffCheck() {
   const host = document.getElementById('bt-staff-check');
   host.innerHTML = '<p style="color:#1d4ed8">Reading the staff list from BioTime…</p>';
   try {
     const r = await fetch('/api/biotime/staff-check');
     const d = await r.json();
-    if (!r.ok) { host.innerHTML = `<p style="color:#B91C1C">${d.detail || 'BioTime did not answer'}</p>`; return; }
+    if (!r.ok) { host.innerHTML = `<p style="color:#B91C1C">${_btEsc(d.detail || 'BioTime did not answer')}</p>`; return; }
+    window._btCheck = d;
     const bad = d.rows.filter(x => x.status !== 'ok');
-    const lbl = { name_differs: ['Name differs', '#FEF3C7', '#92400E'], missing: ['Not in Nishka One', '#FEE2E2', '#991B1B'] };
-    let h = `<div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px 20px;margin-bottom:24px"><h3 style="margin:0 0 4px">Staff number check</h3>
-      <p data-testid="bt-staff-check-summary" style="font-size:12.5px;color:#6b7280;margin:0 0 10px">${d.total} people on the machines · <b style="color:#92400E">${d.name_differs} name differs</b> · <b style="color:#991B1B">${d.missing} not in Nishka One</b>. Punches are filed under the machine number — fix the employee ID / add the person in Nishka One so they land on the right person.</p>`;
-    if (!bad.length) h += '<p style="color:#166534;font-weight:700">✓ Every machine number matches a Nishka One person with the same name.</p>';
+    let h = `<div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px 20px;margin-bottom:24px"><h3 style="margin:0 0 4px">Punch IDs (number on the machine)</h3>
+      <p data-testid="bt-staff-check-summary" style="font-size:12.5px;color:#6b7280;margin:0 0 10px">${d.total} people on the machines · <b style="color:#166534">${d.linked} Punch ID set</b> · <b style="color:#92400E">${d.name_differs} name differs</b> · <b style="color:#991B1B">${d.missing} not linked</b>. Employee IDs stay as they are — a Punch ID tells Nishka One whose punches these are, and past punches move straight away.</p>
+      ${d.sure_suggestions ? `<button data-testid="bt-link-all" onclick="biotimeLinkAll()" style="background:#166534;color:#fff;border:0;padding:8px 16px;border-radius:8px;font-weight:700;cursor:pointer;margin-bottom:10px">Link all ${d.sure_suggestions} clear matches</button>` : ''}
+      <div id="bt-link-msg" data-testid="bt-link-msg" style="font-size:12.5px;margin-bottom:8px"></div>`;
+    if (!bad.length) h += '<p style="color:#166534;font-weight:700">✓ Every machine number lands on the right person.</p>';
     else {
-      h += '<table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr style="background:#f9fafb"><th style="padding:6px 10px;text-align:left">Machine no.</th><th style="padding:6px 10px;text-align:left">Name on machine</th><th style="padding:6px 10px;text-align:left">Nishka One ' + 'ID → name</th><th style="padding:6px 10px;text-align:left">Check</th></tr></thead><tbody>';
+      h += '<table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr style="background:#f9fafb"><th style="padding:6px 10px;text-align:left">Punch ID</th><th style="padding:6px 10px;text-align:left">Name on machine</th><th style="padding:6px 10px;text-align:left">Punches go to</th><th style="padding:6px 10px;text-align:left">Suggestion</th><th style="padding:6px 10px;text-align:left">Link to employee ID</th></tr></thead><tbody>';
       bad.forEach(x => {
-        const [t, bg, fg] = lbl[x.status];
-        h += `<tr data-testid="bt-staff-row-${x.machine_no}"><td style="padding:6px 10px;border-top:1px solid #f3f4f6;font-weight:700">${x.machine_no}</td><td style="padding:6px 10px;border-top:1px solid #f3f4f6">${x.machine_name || '—'}</td><td style="padding:6px 10px;border-top:1px solid #f3f4f6">${x.employee_id} → ${x.nishka_name || '<i>nobody</i>'}${x.inactive ? ' (inactive)' : ''}</td><td style="padding:6px 10px;border-top:1px solid #f3f4f6"><span style="background:${bg};color:${fg};font-weight:800;font-size:11px;border-radius:999px;padding:2px 9px">${t}</span></td></tr>`;
+        const [t, bg, fg] = _BT_LBL[x.status];
+        const sg = x.suggestion;
+        const sgTxt = sg ? `${_btEsc(sg.employee_id)} ${_btEsc(sg.name)}${sg.active ? '' : ' <i>(inactive)</i>'} <span style="font-size:10px;font-weight:800;color:${sg.sure ? '#166534' : '#92400E'}">${sg.sure ? 'CLEAR' : 'GUESS — check'}</span>` : '<span style="color:#9ca3af">—</span>';
+        const no = _btEsc(x.machine_no);
+        h += `<tr data-testid="bt-staff-row-${no}"><td style="padding:6px 10px;border-top:1px solid #f3f4f6;font-weight:700">${no}</td><td style="padding:6px 10px;border-top:1px solid #f3f4f6">${_btEsc(x.machine_name) || '—'}</td>
+          <td style="padding:6px 10px;border-top:1px solid #f3f4f6">${x.employee_id ? _btEsc(x.employee_id) + ' ' + _btEsc(x.nishka_name || '') + (x.inactive ? ' (inactive)' : '') : '<i>nobody — waiting</i>'} <span style="background:${bg};color:${fg};font-weight:800;font-size:10px;border-radius:999px;padding:2px 8px">${t}</span></td>
+          <td style="padding:6px 10px;border-top:1px solid #f3f4f6">${sgTxt}</td>
+          <td style="padding:6px 10px;border-top:1px solid #f3f4f6;white-space:nowrap"><input id="bt-link-input-${no}" data-testid="bt-link-input-${no}" value="${x.status === 'linked' ? _btEsc(x.employee_id) : (sg ? _btEsc(sg.employee_id) : '')}" placeholder="e.g. 125" style="width:70px;padding:4px 6px;border:1px solid #e5e7eb;border-radius:6px">
+            <button data-testid="bt-link-${no}" onclick="biotimeLinkOne('${no}')" style="background:#C04365;color:#fff;border:0;padding:5px 10px;border-radius:6px;font-weight:700;cursor:pointer">Link</button>
+            ${x.status === 'linked' ? `<button data-testid="bt-unlink-${no}" onclick="biotimeUnlink('${no}','${_btEsc(x.employee_id)}')" style="background:#fff;color:#6b7280;border:1px solid #e5e7eb;padding:5px 8px;border-radius:6px;cursor:pointer">Unlink</button>` : ''}</td></tr>`;
       });
       h += '</tbody></table>';
     }
-    host.innerHTML = h + '</div>';
-  } catch (e) { host.innerHTML = '<p style="color:#B91C1C">Error: ' + e.message + '</p>'; }
+    host.innerHTML = h + '</div>' + _btUploadCard();
+  } catch (e) { host.innerHTML = '<p style="color:#B91C1C">Error: ' + _btEsc(e.message) + '</p>'; }
+}
+
+async function _btSendLinks(links) {
+  const msg = document.getElementById('bt-link-msg');
+  if (msg) msg.textContent = 'Saving and moving past punches…';
+  const r = await fetch('/api/biotime/punch-ids', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ links }) });
+  const d = await r.json();
+  if (!r.ok) { if (msg) msg.innerHTML = `<span style="color:#B91C1C">${_btEsc(d.detail || 'Could not save')}</span>`; return null; }
+  return d;
+}
+async function _btAfterLink(d) {
+  if (!d) return;
+  const err = (d.errors || []).map(e => `${e.punch_id} → ${e.employee_id}: ${e.error}`).join('; ');
+  await biotimeStaffCheck();
+  const msg = document.getElementById('bt-link-msg');
+  if (msg) msg.innerHTML = `<span style="color:#166534;font-weight:700">✓ ${d.linked.length} Punch ID(s) saved · ${d.moved.punches} past punches moved (${d.moved.days} days rebuilt)</span>${err ? ` <span style="color:#B91C1C">${_btEsc(err)}</span>` : ''}`;
+}
+async function biotimeLinkOne(no) {
+  const eid = (document.getElementById('bt-link-input-' + no).value || '').trim();
+  if (!eid) { alert('Type the employee ID first'); return; }
+  await _btAfterLink(await _btSendLinks([{ employee_id: eid, punch_id: no }]));
+}
+async function biotimeUnlink(no, eid) {
+  if (!confirm(`Remove Punch ID ${no} from ${eid}?`)) return;
+  await _btAfterLink(await _btSendLinks([{ employee_id: eid, punch_id: '' }]));
+}
+async function biotimeLinkAll() {
+  const rows = ((window._btCheck || {}).rows || []).filter(x => x.suggestion && x.suggestion.sure);
+  if (!rows.length || !confirm(`Link ${rows.length} clear matches?\n\n` + rows.map(x => `${x.machine_no} ${x.machine_name} → ${x.suggestion.employee_id} ${x.suggestion.name}`).join('\n'))) return;
+  await _btAfterLink(await _btSendLinks(rows.map(x => ({ employee_id: x.suggestion.employee_id, punch_id: x.machine_no }))));
+}
+
+function _btUploadCard() {
+  return `<div data-testid="bt-pid-upload" style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px 20px;margin-bottom:24px"><h3 style="margin:0 0 4px">Upload Punch IDs from the HRMS</h3>
+    <p style="font-size:12.5px;color:#6b7280;margin:0 0 10px">Excel or CSV with an <b>employee ID</b> column and a <b>punch / biometric ID</b> column. You see what will be linked before anything is saved.</p>
+    <input type="file" id="bt-pid-file" data-testid="bt-pid-file" accept=".xlsx,.xls,.csv"> <button data-testid="bt-pid-preview" onclick="biotimePidPreview()" style="background:#1d4ed8;color:#fff;border:0;padding:7px 14px;border-radius:8px;font-weight:700;cursor:pointer">Preview</button>
+    <div id="bt-pid-result" data-testid="bt-pid-result" style="margin-top:10px"></div></div>`;
+}
+async function biotimePidPreview(ec, pc) {
+  const f = document.getElementById('bt-pid-file').files[0], out = document.getElementById('bt-pid-result');
+  if (!f) { alert('Choose the HRMS file first'); return; }
+  const fd = new FormData(); fd.append('file', f);
+  if (ec != null) fd.append('employee_col', ec);
+  if (pc != null) fd.append('punch_col', pc);
+  out.innerHTML = 'Reading…';
+  const r = await fetch('/api/biotime/punch-ids/preview', { method: 'POST', body: fd });
+  const d = await r.json();
+  if (!r.ok) { out.innerHTML = `<span style="color:#B91C1C">${_btEsc(d.detail || 'Could not read')}</span>`; return; }
+  const opts = sel => d.columns.map((c, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${_btEsc(c || 'column ' + (i + 1))}</option>`).join('');
+  let h = `<div style="font-size:12.5px;margin-bottom:8px">Employee ID column <select id="bt-pid-ec" data-testid="bt-pid-ec" onchange="biotimePidPreview(+this.value, +document.getElementById('bt-pid-pc').value)">${opts(d.employee_col)}</select>
+    · Punch ID column <select id="bt-pid-pc" data-testid="bt-pid-pc" onchange="biotimePidPreview(+document.getElementById('bt-pid-ec').value, +this.value)">${opts(d.punch_col)}</select></div>
+    <div data-testid="bt-pid-summary" style="font-size:12.5px;margin-bottom:6px">${d.rows} rows · <b style="color:#166534">${d.ok} ready to link</b> · <b style="color:#991B1B">${d.unknown_employee} employee ID not in Nishka One</b></div>`;
+  h += '<div style="max-height:260px;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><tr style="background:#f9fafb"><th style="text-align:left;padding:4px 8px">Employee</th><th style="text-align:left;padding:4px 8px">Punch ID</th><th style="text-align:left;padding:4px 8px">Name on machine</th><th style="text-align:left;padding:4px 8px"></th></tr>' +
+    d.links.slice(0, 300).map(x => `<tr><td style="padding:3px 8px;border-top:1px solid #f3f4f6">${_btEsc(x.employee_id)} ${_btEsc(x.nishka_name || '')}</td><td style="padding:3px 8px;border-top:1px solid #f3f4f6">${_btEsc(x.punch_id)}</td><td style="padding:3px 8px;border-top:1px solid #f3f4f6">${_btEsc(x.machine_name || '')}</td><td style="padding:3px 8px;border-top:1px solid #f3f4f6;color:${x.status === 'ok' ? '#166534' : '#B91C1C'}">${x.status === 'ok' ? '✓' : x.status === 'unknown_employee' ? 'not in Nishka One' : 'no punch ID'}</td></tr>`).join('') + '</table></div>';
+  if (d.ok) h += `<button data-testid="bt-pid-import" onclick="biotimePidImport()" style="margin-top:10px;background:#166534;color:#fff;border:0;padding:8px 16px;border-radius:8px;font-weight:700;cursor:pointer">Link ${d.ok} Punch IDs</button>`;
+  out.innerHTML = h;
+}
+async function biotimePidImport() {
+  const f = document.getElementById('bt-pid-file').files[0], out = document.getElementById('bt-pid-result');
+  const fd = new FormData(); fd.append('file', f);
+  fd.append('employee_col', document.getElementById('bt-pid-ec').value); fd.append('punch_col', document.getElementById('bt-pid-pc').value);
+  out.innerHTML = 'Linking and moving past punches…';
+  const r = await fetch('/api/biotime/punch-ids/import', { method: 'POST', body: fd });
+  const d = await r.json();
+  if (!r.ok) { out.innerHTML = `<span style="color:#B91C1C">${_btEsc(d.detail || 'Import failed')}</span>`; return; }
+  await biotimeStaffCheck();
+  const res = document.getElementById('bt-pid-result');
+  if (res) res.innerHTML = `<span data-testid="bt-pid-done" style="color:#166534;font-weight:700">✓ ${d.imported} Punch IDs linked · ${d.moved.punches} past punches moved (${d.moved.days} days rebuilt)</span>`;
 }
 
 async function biotimeFetchLive() {
