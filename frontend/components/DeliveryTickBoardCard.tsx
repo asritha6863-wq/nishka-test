@@ -137,7 +137,7 @@ export function DeliveryTickBoardCard() {
 
       {!data.receipts_active && (
         <Text style={styles.note} testID="tick-board-webhook-note">
-          Grey ✓ = accepted by Engati only. Real ✓✓ delivered / <Text style={{ color: '#0EA5E9', fontWeight: '700' }}>✓✓ read</Text> ticks appear once the ConnectPanels status webhook is wired (Portal → Email Settings → Daily Sales → Check recipients).
+          Grey ✓ = accepted by WhatsApp (e& Nexus). Real ✓✓ delivered / <Text style={{ color: '#0EA5E9', fontWeight: '700' }}>✓✓ read</Text> ticks appear once e& Nexus switches on message-status updates (delivered / read) for our WhatsApp number.
         </Text>
       )}
     </View>

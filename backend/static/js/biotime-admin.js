@@ -35,18 +35,27 @@ async function renderBiotimeDashboard(container) {
 
     const lastSync = status.last_sync;
     const syncTime = lastSync ? fmtDateTimeGST(lastSync.last_sync_time) : 'Never';
+    const la = status.last_attempt;  // pt.503 — every run, with the reason when it failed
     html += `<div style="background:#faf5ff;border:1px solid #e9d5ff;border-radius:12px;padding:16px">
       <div style="font-size:12px;color:#7c3aed;text-transform:uppercase;font-weight:600">Last Sync</div>
       <div style="font-size:18px;font-weight:700;color:#6b21a8;margin-top:4px">${syncTime}</div>
-      <div style="font-size:11px;color:#666;margin-top:4px">Synced: ${lastSync ? lastSync.records_synced : 0} | Skipped: ${lastSync ? lastSync.records_skipped : 0}</div>
+      <div style="font-size:11px;color:#666;margin-top:4px">New punches: ${lastSync ? lastSync.records_synced : 0} | Already in: ${lastSync ? lastSync.records_skipped : 0}</div>
+      ${la ? `<div data-testid="bt-last-attempt" style="font-size:11px;margin-top:6px;color:${la.status === 'success' ? '#166534' : '#B91C1C'}">Last run ${fmtDateTimeGST(la.at)} · ${la.status === 'success' ? '✓ OK' : '✕ ' + (la.error || la.status)}</div>` : ''}
     </div>`;
     html += '</div>';
+    if ((status.waiting_numbers || []).length) {
+      html += `<div data-testid="bt-waiting-numbers" style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:10px;padding:10px 14px;margin-bottom:16px;font-size:12.5px;color:#9A3412">⏳ Punches waiting for machine numbers that are not in Nishka One yet: <b>${status.waiting_numbers.join(', ')}</b> — add these staff (same employee ID as the machine) and their punches are applied on the next sync.</div>`;
+    }
 
     // Sync Now + Live Transactions buttons
     html += '<div style="display:flex;gap:12px;margin-bottom:24px">';
     html += '<button onclick="biotimeSyncNow()" style="background:#1d4ed8;color:#fff;border:none;padding:10px 24px;border-radius:8px;cursor:pointer;font-weight:600">Sync Now</button>';
     html += '<button onclick="biotimeFetchLive()" style="background:#059669;color:#fff;border:none;padding:10px 24px;border-radius:8px;cursor:pointer;font-weight:600">View Live Transactions</button>';
+    html += '<button data-testid="bt-staff-check-btn" onclick="biotimeStaffCheck()" style="background:#C04365;color:#fff;border:none;padding:10px 24px;border-radius:8px;cursor:pointer;font-weight:600">Check staff numbers</button>';
+    html += '<span style="display:inline-flex;gap:6px;align-items:center;font-size:12px;color:#6b7280">Re-read from <input type="date" id="bt-from-date" data-testid="bt-from-date" style="padding:6px;border:1px solid #e5e7eb;border-radius:6px"><button data-testid="bt-resync-btn" onclick="biotimeSyncNow(document.getElementById(\'bt-from-date\').value)" style="background:#fff;border:1px solid #1d4ed8;color:#1d4ed8;padding:7px 12px;border-radius:8px;cursor:pointer;font-weight:600">Re-sync</button></span>';
     html += '</div>';
+    html += '<div id="bt-staff-check" data-testid="bt-staff-check"></div>';
+    html += '<div style="font-size:12px;color:#6b7280;margin:-12px 0 20px">Machine punches sync every 10 minutes. The earliest punch-in and the latest punch-out of the machine or the app count; a check-out before 05:00 belongs to the previous day\'s shift. Machine number = Nishka One employee ID (36 → 036).</div>';
 
     // Terminal Mapping
     html += '<div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:20px;margin-bottom:24px">';
@@ -68,7 +77,7 @@ async function renderBiotimeDashboard(container) {
     html += '<div id="biotime-live-area"></div>';
     if (history.records.length > 0) {
       html += '<table style="width:100%;border-collapse:collapse;font-size:13px">';
-      html += '<thead><tr style="background:#f9fafb"><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Employee</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Check In</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Check Out</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Branch</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Terminal</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Hours</th></tr></thead>';
+      html += '<thead><tr style="background:#f9fafb"><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Employee</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Check In</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Check Out</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Branch</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Terminal</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Hours</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Machine punches</th></tr></thead>';
       html += '<tbody>';
       for (const rec of history.records) {
         html += `<tr>
@@ -78,6 +87,7 @@ async function renderBiotimeDashboard(container) {
           <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6">${rec.branch || '--'}</td>
           <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6;font-size:11px;color:#666">${rec.terminal || '--'}</td>
           <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6">${rec.hours != null ? rec.hours + 'h' : '--'}</td>
+          <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6;font-size:11px;color:#666">${rec.punches || '--'}</td>
         </tr>`;
       }
       html += '</tbody></table>';
@@ -92,18 +102,45 @@ async function renderBiotimeDashboard(container) {
   }
 }
 
-async function biotimeSyncNow() {
+async function biotimeSyncNow(fromDate) {
   try {
     const btn = event.target;
     btn.textContent = 'Syncing...';
     btn.disabled = true;
-    const resp = await fetch('/api/biotime/sync-now', { method: 'POST' });
+    const resp = await fetch('/api/biotime/sync-now' + (fromDate ? '?from_date=' + encodeURIComponent(fromDate) : ''), { method: 'POST' });
     const data = await resp.json();
-    alert(`Sync complete!\nSynced: ${data.synced}\nSkipped: ${data.skipped}`);
+    if (!resp.ok || data.status === 'error') { alert('Sync error: ' + (data.detail || data.error || resp.status)); navigate('biotime-dashboard'); return; }
+    const ch = data.days_changed || {};
+    alert(`Sync complete!\nPunches read: ${data.fetched || 0} · new: ${data.new_punches || 0}\nDays created: ${ch.created || 0} · updated: ${ch.updated || 0}`);
     navigate('biotime-dashboard');
   } catch(e) {
     alert('Sync error: ' + e.message);
   }
+}
+
+// pt.503 — machine staff numbers vs Nishka One names (HR corrects the employee IDs in Nishka One)
+async function biotimeStaffCheck() {
+  const host = document.getElementById('bt-staff-check');
+  host.innerHTML = '<p style="color:#1d4ed8">Reading the staff list from BioTime…</p>';
+  try {
+    const r = await fetch('/api/biotime/staff-check');
+    const d = await r.json();
+    if (!r.ok) { host.innerHTML = `<p style="color:#B91C1C">${d.detail || 'BioTime did not answer'}</p>`; return; }
+    const bad = d.rows.filter(x => x.status !== 'ok');
+    const lbl = { name_differs: ['Name differs', '#FEF3C7', '#92400E'], missing: ['Not in Nishka One', '#FEE2E2', '#991B1B'] };
+    let h = `<div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px 20px;margin-bottom:24px"><h3 style="margin:0 0 4px">Staff number check</h3>
+      <p data-testid="bt-staff-check-summary" style="font-size:12.5px;color:#6b7280;margin:0 0 10px">${d.total} people on the machines · <b style="color:#92400E">${d.name_differs} name differs</b> · <b style="color:#991B1B">${d.missing} not in Nishka One</b>. Punches are filed under the machine number — fix the employee ID / add the person in Nishka One so they land on the right person.</p>`;
+    if (!bad.length) h += '<p style="color:#166534;font-weight:700">✓ Every machine number matches a Nishka One person with the same name.</p>';
+    else {
+      h += '<table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr style="background:#f9fafb"><th style="padding:6px 10px;text-align:left">Machine no.</th><th style="padding:6px 10px;text-align:left">Name on machine</th><th style="padding:6px 10px;text-align:left">Nishka One ' + 'ID → name</th><th style="padding:6px 10px;text-align:left">Check</th></tr></thead><tbody>';
+      bad.forEach(x => {
+        const [t, bg, fg] = lbl[x.status];
+        h += `<tr data-testid="bt-staff-row-${x.machine_no}"><td style="padding:6px 10px;border-top:1px solid #f3f4f6;font-weight:700">${x.machine_no}</td><td style="padding:6px 10px;border-top:1px solid #f3f4f6">${x.machine_name || '—'}</td><td style="padding:6px 10px;border-top:1px solid #f3f4f6">${x.employee_id} → ${x.nishka_name || '<i>nobody</i>'}${x.inactive ? ' (inactive)' : ''}</td><td style="padding:6px 10px;border-top:1px solid #f3f4f6"><span style="background:${bg};color:${fg};font-weight:800;font-size:11px;border-radius:999px;padding:2px 9px">${t}</span></td></tr>`;
+      });
+      h += '</tbody></table>';
+    }
+    host.innerHTML = h + '</div>';
+  } catch (e) { host.innerHTML = '<p style="color:#B91C1C">Error: ' + e.message + '</p>'; }
 }
 
 async function biotimeFetchLive() {

@@ -2334,8 +2334,8 @@ def _ci_uae(att: dict) -> Optional[datetime]:
         except ValueError:
             return None
     if ci.tzinfo is None:
-        # BioTime punches are stored as UAE wall-clock; mobile check-ins as UTC
-        return ci.replace(tzinfo=UAE) if (att.get("source") == "biotime") else ci.replace(tzinfo=timezone.utc).astimezone(UAE)
+        # pt.503 — every check-in (machine or app) is stored as UTC; Mongo returns it without a zone
+        return ci.replace(tzinfo=timezone.utc).astimezone(UAE)
     return ci.astimezone(UAE)
 
 
@@ -2364,7 +2364,7 @@ async def attendance_match(branch: str, day: str) -> dict:
         att = atts.get(eid)
         ci = _ci_uae(att) if att else None
         base = {"employee_id": eid, "name": st.get("name") or eid, "designation": st.get("designation") or "", "code": code, "duty": _code_label(code, shifts), "check_in": ci.strftime("%H:%M") if ci else None,
-                "source": (att or {}).get("source") or ("mobile" if att else None),
+                "source": (att or {}).get("source") or ("mobile" if att else None), "machine": bool((att or {}).get("machine_punches")),  # pt.503
                 # pt.432 — geofence outcome of a mobile punch (away_from_store / store_pin_missing / other_store = flagged)
                 "geo_status": (att or {}).get("geo_status"), "geo_flag": bool(att and att.get("geo_status") and att.get("geo_status") != "within_range"),
                 "geo_distance_m": (att or {}).get("geo_distance_m")}

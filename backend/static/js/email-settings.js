@@ -893,7 +893,7 @@ function _esTickBoardHtml(d) {
     h += '</div>';
     h += _esTickNudgeLine(d);
     if (!d.receipts_active) {
-      h += '<div data-testid="es-tick-webhook-note" style="font-size:10.5px;color:#92400E;background:#FFFBEB;padding:6px 12px;border-top:1px solid #FDE68A">Grey ✓ = accepted by Engati only. Real ✓✓ delivered / <span style="color:#0EA5E9;font-weight:700">✓✓ read</span> ticks appear once the ConnectPanels status webhook is wired — press <b>Check recipients</b> for the setup steps.</div>';
+      h += '<div data-testid="es-tick-webhook-note" style="font-size:10.5px;color:#92400E;background:#FFFBEB;padding:6px 12px;border-top:1px solid #FDE68A">Grey ✓ = accepted by WhatsApp (e&amp; Nexus). Real ✓✓ delivered / <span style="color:#0EA5E9;font-weight:700">✓✓ read</span> ticks appear once e&amp; Nexus switches on message-status updates (delivered / read) for our WhatsApp number — they already send us replies on the same link.</div>';
     }
   }
   h += '</div>';

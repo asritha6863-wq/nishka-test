@@ -299,6 +299,14 @@ export default function AttendanceHub() {
               </Text>
             </View>
           )}
+          {!!todayStatus?.machine_punches?.length && (
+            <View style={[styles.errorBanner, { backgroundColor: '#EFF6FF' }]} testID="punch-machine-line">
+              <Ionicons name="finger-print-outline" size={16} color="#1D4ED8" />
+              <Text style={[styles.errorText, { color: '#1E40AF' }]}>
+                {`Punch machine${todayStatus.machine_branch ? ` (${todayStatus.machine_branch})` : ''}: ${todayStatus.machine_punches.map((p: any) => `${p.at} ${p.state}`).join(' · ')}`}
+              </Text>
+            </View>
+          )}
           {todayStatus?.punch_approval?.status === 'rejected' && !todayStatus?.check_in_time && (
             <View style={[styles.errorBanner, { backgroundColor: '#FEF2F2' }]} testID="punch-rejected-banner">
               <Ionicons name="close-circle-outline" size={16} color="#B91C1C" />

@@ -24,15 +24,6 @@ BIOTIME_URL = os.environ.get("BIOTIME_URL", "")
 BIOTIME_USERNAME = os.environ.get("BIOTIME_USERNAME", "")
 BIOTIME_PASSWORD = os.environ.get("BIOTIME_PASSWORD", "")
 
-# Default terminal-to-branch mapping
-DEFAULT_TERMINAL_MAP = {
-    "Abudhabi": "MUSAFFAH",
-    "Abudhabi Hamdan": "HAMDAN",
-    "Office": "HO",
-    "HO": "HO",
-    "KARAMA SHOP": "KARAMA",
-    "BARSHA": "BARSHA",
-}
 
 
 # ============ PYDANTIC MODELS ============
@@ -109,220 +100,17 @@ async def fetch_biotime_employees(token: str, page: int = 1, page_size: int = 20
 # ============ TERMINAL MAPPING ============
 
 async def get_terminal_map():
-    """Get terminal alias → branch name mapping from DB, falling back to defaults."""
-    mappings = {}
-    async for m in db.biotime_terminal_map.find({}, {"_id": 0}):
-        mappings[m["terminal_alias"]] = m["branch_name"]
-    if not mappings:
-        return dict(DEFAULT_TERMINAL_MAP)
-    return mappings
+    """Terminal alias → store: the built-in list (every machine on the account) with the portal's edits on top."""
+    from routes.biotime_attendance import terminal_map
+    return await terminal_map()
 
 
 # ============ SYNC ENGINE ============
 
-async def sync_biotime_transactions():
-    """Main sync function - pulls new transactions and creates/updates attendance records."""
-    if not BIOTIME_URL:
-        logger.info("BioTime URL not configured, skipping sync")
-        return {"status": "skipped", "reason": "no_config"}
-
-    token = await get_biotime_token()
-    if not token:
-        logger.error("BioTime authentication failed")
-        return {"status": "error", "reason": "auth_failed"}
-
-    # Get last sync timestamp
-    sync_state = await db.biotime_sync_state.find_one({"key": "last_sync"}, {"_id": 0})
-    last_sync_id = (sync_state or {}).get("last_transaction_id", 0)
-
-    now_uae = datetime.now(UAE_TZ)
-    today_str = now_uae.strftime("%Y-%m-%d")
-
-    # Fetch today's transactions (BioTime punch_time is in local UAE time)
-    start_time = today_str + " 00:00:00"
-    end_time = (now_uae + timedelta(days=1)).strftime("%Y-%m-%d") + " 00:00:00"
-
-    terminal_map = await get_terminal_map()
-    total_synced = 0
-    total_skipped = 0
-    page = 1
-
-    while True:
-        data = await fetch_biotime_transactions(token, start_time, end_time, page=page, page_size=200)
-        if not data:
-            break
-
-        transactions = data.get("data", data.get("results", []))
-        if not transactions:
-            break
-
-        for txn in transactions:
-            txn_id = txn.get("id", 0)
-            if txn_id <= last_sync_id:
-                total_skipped += 1
-                continue
-
-            emp_code = str(txn.get("emp_code", "")).strip()
-            if not emp_code:
-                continue
-
-            # Zero-pad to 3 digits to match Nishka One format (e.g., "18" -> "018")
-            # But only if it's numeric and < 3 digits
-            if emp_code.isdigit() and len(emp_code) < 3:
-                emp_code_padded = emp_code.zfill(3)
-            else:
-                emp_code_padded = emp_code
-
-            punch_time_str = txn.get("punch_time", "")
-            punch_state = int(txn.get("punch_state", -1))  # 0=Check In, 1=Check Out
-            terminal_alias = txn.get("terminal_alias", "")
-            verify_type = txn.get("verify_type_display", "")
-
-            # Parse punch time (BioTime stores in local UAE time)
-            try:
-                punch_dt = datetime.strptime(punch_time_str, "%Y-%m-%d %H:%M:%S")
-                punch_dt = punch_dt.replace(tzinfo=UAE_TZ)
-            except (ValueError, TypeError):
-                continue
-
-            punch_date = punch_dt.strftime("%Y-%m-%d")
-            branch = terminal_map.get(terminal_alias, terminal_alias)
-
-            # Check if employee exists in Nishka One
-            user = await db.users.find_one(
-                {"employee_id": {"$in": [emp_code, emp_code_padded]}},
-                {"_id": 0, "employee_id": 1, "name": 1}
-            )
-            nishka_emp_id = user["employee_id"] if user else emp_code_padded
-
-            # Find or create attendance record for this date
-            existing = await db.attendance.find_one({
-                "employee_id": nishka_emp_id,
-                "date": punch_date,
-            })
-
-            if punch_state == 0:  # Check In
-                if existing:
-                    # Only update if no check-in yet or this is earlier
-                    if not existing.get("check_in_time"):
-                        await db.attendance.update_one(
-                            {"_id": existing["_id"]},
-                            {"$set": {
-                                "check_in_time": punch_dt,
-                                "location": branch,
-                                "geo_branch": branch,
-                                "geo_status": "biotime",
-                                "source": "biotime",
-                                "biotime_terminal": terminal_alias,
-                                "biotime_verify": verify_type,
-                                "status": "present",
-                                "updated_at": now_uae,
-                            }}
-                        )
-                        total_synced += 1
-                    else:
-                        total_skipped += 1
-                else:
-                    import uuid
-                    att_id = f"ATT-{punch_date.replace('-','')}-{uuid.uuid4().hex[:6].upper()}"
-                    await db.attendance.insert_one({
-                        "attendance_id": att_id,
-                        "employee_id": nishka_emp_id,
-                        "date": punch_date,
-                        "check_in_time": punch_dt,
-                        "check_out_time": None,
-                        "location": branch,
-                        "status": "present",
-                        "working_hours": None,
-                        "geo_branch": branch,
-                        "geo_status": "biotime",
-                        "source": "biotime",
-                        "biotime_terminal": terminal_alias,
-                        "biotime_verify": verify_type,
-                        "notes": None,
-                        "face_match": None,
-                        "auto_checked_out": False,
-                        "created_at": now_uae,
-                        "updated_at": now_uae,
-                    })
-                    total_synced += 1
-
-            elif punch_state == 1:  # Check Out
-                if existing and existing.get("check_in_time"):
-                    ci_time = existing["check_in_time"]
-                    if ci_time.tzinfo is None:
-                        ci_time = ci_time.replace(tzinfo=timezone.utc)
-                    hours = round((punch_dt - ci_time.astimezone(UAE_TZ)).total_seconds() / 3600, 2)
-                    if hours < 0:
-                        hours = 0
-
-                    await db.attendance.update_one(
-                        {"_id": existing["_id"]},
-                        {"$set": {
-                            "check_out_time": punch_dt,
-                            "working_hours": hours,
-                            "source": existing.get("source", "biotime"),
-                            "biotime_checkout_terminal": terminal_alias,
-                            "updated_at": now_uae,
-                        }}
-                    )
-                    total_synced += 1
-                elif existing:
-                    total_skipped += 1
-                else:
-                    # Check-out without check-in - create record with just check-out
-                    import uuid
-                    att_id = f"ATT-{punch_date.replace('-','')}-{uuid.uuid4().hex[:6].upper()}"
-                    await db.attendance.insert_one({
-                        "attendance_id": att_id,
-                        "employee_id": nishka_emp_id,
-                        "date": punch_date,
-                        "check_in_time": None,
-                        "check_out_time": punch_dt,
-                        "location": branch,
-                        "status": "present",
-                        "working_hours": None,
-                        "geo_branch": branch,
-                        "geo_status": "biotime",
-                        "source": "biotime",
-                        "biotime_terminal": terminal_alias,
-                        "notes": "Check-out without check-in (BioTime)",
-                        "auto_checked_out": False,
-                        "created_at": now_uae,
-                        "updated_at": now_uae,
-                    })
-                    total_synced += 1
-
-            # Track highest transaction ID
-            if txn_id > last_sync_id:
-                last_sync_id = txn_id
-
-        # Check for next page
-        next_url = data.get("next")
-        if not next_url:
-            break
-        page += 1
-
-    # Save sync state
-    await db.biotime_sync_state.update_one(
-        {"key": "last_sync"},
-        {"$set": {
-            "key": "last_sync",
-            "last_transaction_id": last_sync_id,
-            "last_sync_time": now_uae.isoformat(),
-            "records_synced": total_synced,
-            "records_skipped": total_skipped,
-        }},
-        upsert=True,
-    )
-
-    logger.info(f"BioTime sync complete: {total_synced} synced, {total_skipped} skipped")
-    return {
-        "status": "success",
-        "synced": total_synced,
-        "skipped": total_skipped,
-        "last_transaction_id": last_sync_id,
-    }
+async def sync_biotime_transactions(from_day: Optional[str] = None):
+    """pt.503 — machine punches → attendance (earliest in / latest out of machine + app); see routes/biotime_attendance.py."""
+    from routes.biotime_attendance import sync
+    return await sync(from_day)
 
 
 # ============ BACKGROUND SYNC TASK ============
@@ -330,6 +118,8 @@ async def sync_biotime_transactions():
 async def biotime_sync_loop():
     """Background loop that syncs every 10 minutes."""
     logger.info("BioTime Sync: Background loop started (every 10 minutes)")
+    from routes.biotime_attendance import ensure_indexes
+    await ensure_indexes()
     while True:
         try:
             result = await sync_biotime_transactions()
@@ -345,14 +135,12 @@ async def biotime_sync_loop():
 async def biotime_status():
     """Get BioTime integration status and last sync info."""
     sync_state = await db.biotime_sync_state.find_one({"key": "last_sync"}, {"_id": 0})
+    last_attempt = await db.biotime_sync_state.find_one({"key": "last_attempt"}, {"_id": 0})
     terminal_map = await get_terminal_map()
 
     # Count today's BioTime records
     today = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
-    biotime_count = await db.attendance.count_documents({
-        "date": today,
-        "source": "biotime",
-    })
+    biotime_count = await db.attendance.count_documents({"date": today, "machine_punches.0": {"$exists": True}})
 
     # Count mobile check-in enabled employees (pt.432 — effective: all staff minus blocked, or the per-person flag)
     from routes.mobile_punch import get_settings as _mp_settings
@@ -365,6 +153,8 @@ async def biotime_status():
         "configured": bool(BIOTIME_URL),
         "biotime_url": BIOTIME_URL if BIOTIME_URL else None,
         "last_sync": sync_state,
+        "last_attempt": last_attempt,  # pt.503 — every run (this server or production) with its error, if any
+        "waiting_numbers": await db.biotime_punches.distinct("employee_id", {"matched": False}),
         "terminal_mapping": terminal_map,
         "today_biotime_records": biotime_count,
         "mobile_checkin_enabled_employees": mobile_enabled,
@@ -372,10 +162,26 @@ async def biotime_status():
 
 
 @router.post("/biotime/sync-now")
-async def trigger_sync():
-    """Manually trigger BioTime sync."""
-    result = await sync_biotime_transactions()
-    return result
+async def trigger_sync(from_date: Optional[str] = None):
+    """Manually trigger BioTime sync. pt.503 — from_date=YYYY-MM-DD re-reads older days (max 62 days back)."""
+    if from_date:
+        try:
+            d = datetime.strptime(from_date, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="from_date must be YYYY-MM-DD")
+        if (datetime.now(UAE_TZ).date() - d).days > 62:
+            raise HTTPException(status_code=400, detail="from_date can be at most 62 days back")
+    return await sync_biotime_transactions(from_date)
+
+
+@router.get("/biotime/staff-check")
+async def biotime_staff_check():
+    """pt.503 — machine staff numbers vs Nishka One: name looks different / number not in Nishka One."""
+    from routes.biotime_attendance import staff_check
+    try:
+        return await staff_check()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"BioTime did not answer: {e}"[:200])
 
 
 @router.get("/biotime/terminal-mapping")
@@ -422,6 +228,7 @@ async def get_today_transactions():
     if not data:
         raise HTTPException(status_code=500, detail="Failed to fetch transactions")
 
+    from routes.biotime_attendance import branch_for
     terminal_map = await get_terminal_map()
     transactions = data.get("data", data.get("results", []))
     result = []
@@ -431,9 +238,9 @@ async def get_today_transactions():
             "emp_code": emp_code,
             "name": txn.get("first_name", ""),
             "punch_time": txn.get("punch_time", ""),
-            "punch_state": "Check In" if txn.get("punch_state") == 0 else "Check Out",
+            "punch_state": "Check Out" if str(txn.get("punch_state")).strip() == "1" else "Check In",
             "terminal": txn.get("terminal_alias", ""),
-            "branch": terminal_map.get(txn.get("terminal_alias", ""), txn.get("terminal_alias", "")),
+            "branch": branch_for(txn.get("terminal_alias", ""), terminal_map),
             "verify_type": txn.get("verify_type_display", ""),
         })
 
@@ -543,7 +350,7 @@ async def get_sync_history():
     today = datetime.now(UAE_TZ).strftime("%Y-%m-%d")
     records = []
     async for rec in db.attendance.find(
-        {"date": today, "source": "biotime"},
+        {"date": today, "machine_punches.0": {"$exists": True}},
         {"_id": 0}
     ).sort("check_in_time", 1):
         ci = rec.get("check_in_time")
@@ -557,8 +364,9 @@ async def get_sync_history():
             "date": rec.get("date"),
             "check_in": ci.strftime("%I:%M %p") if ci else None,
             "check_out": co.strftime("%I:%M %p") if co else None,
-            "branch": rec.get("geo_branch"),
+            "branch": rec.get("machine_branch") or rec.get("geo_branch"),
             "terminal": rec.get("biotime_terminal"),
+            "punches": " · ".join(f"{p['at']} {p['state']}" for p in rec.get("machine_punches") or []),
             "hours": rec.get("working_hours"),
             "source": rec.get("source", "unknown"),
         })

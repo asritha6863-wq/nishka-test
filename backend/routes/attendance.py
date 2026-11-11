@@ -370,8 +370,10 @@ async def get_today_attendance(employee_id: str):
         }
     
     # Convert datetime objects to ISO strings in UAE timezone
-    for field in ("check_in_time", "check_out_time", "created_at", "updated_at"):
-        record[field] = _to_uae_iso(record.get(field))
+    for field in ("check_in_time", "check_out_time", "created_at", "updated_at", "machine_in", "machine_out", "app_in", "app_out",
+                  "merged_in", "merged_out", "machine_synced_at"):
+        if field in record:
+            record[field] = _to_uae_iso(record.get(field))
     
     return record
 
@@ -797,17 +799,24 @@ async def location_heartbeat(request: LocationHeartbeatRequest):
     if attendance.get("has_active_out_pass"):
         return {"status": "out_pass_active", "geofence": "skipped"}
     
-    # Check geofence
-    user = await db.users.find_one({"employee_id": request.employee_id}, {"_id": 0, "assigned_branches": 1})
-    assigned = (user or {}).get("assigned_branches", [])
+    # Check geofence — pt.503: against the person's own punch-in places (home store + ticked / assigned stores) AND the store
+    # they actually punched in at today (it used to look at the assigned stores only, so HO staff always looked "away")
+    from routes.mobile_punch import punch_places, _bkey
+    user = await db.users.find_one({"employee_id": request.employee_id}, {"_id": 0, "branch_id": 1, "branch": 1, "assigned_branches": 1, "punch_stores": 1})
+    places = {_bkey(b) for b in punch_places(user or {})}
+    if attendance.get("geo_branch"):
+        places.add(_bkey(attendance["geo_branch"]))
     nearest_dist = float('inf')
     matched_branch = None
-    branch_query = {"branch_name": {"$in": [b.upper() for b in assigned]}} if assigned else {}
-    async for br_loc in db.branch_locations.find(branch_query, {"_id": 0}):
+    async for br_loc in db.branch_locations.find({}, {"_id": 0}):
+        if _bkey(br_loc.get("branch_name")) not in places:
+            continue
         dist = haversine_distance(request.latitude, request.longitude, br_loc["latitude"], br_loc["longitude"])
         if dist < nearest_dist:
             nearest_dist = dist
             matched_branch = br_loc
+    if not matched_branch:  # none of their stores has a GPS pin — nothing to check against, never auto punch-out
+        return {"status": "ok", "geofence": "no_pin"}
     
     radius = matched_branch.get("radius_meters", 50) if matched_branch else 50
     within = matched_branch and nearest_dist <= radius
@@ -834,9 +843,9 @@ async def location_heartbeat(request: LocationHeartbeatRequest):
             )
             return {"status": "warning", "geofence": "out_of_range", "message": "You are outside the geofence. Return within 1 hour or you will be auto checked-out."}
         else:
-            # Check if out for >1 hour
+            # Check if out for >1 hour — pt.503: Mongo hands back UTC without a zone (it was read as UAE time → 4 h too long)
             if first_out.tzinfo is None:
-                first_out = first_out.replace(tzinfo=UAE_TZ)
+                first_out = first_out.replace(tzinfo=timezone.utc)
             minutes_out = (now - first_out).total_seconds() / 60
             if minutes_out >= 60:
                 # AUTO CHECK-OUT

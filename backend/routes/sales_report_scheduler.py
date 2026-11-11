@@ -452,7 +452,7 @@ async def _run_delivery_audit(force: bool = False) -> dict:
         if not force:
             await _mark_delivery_audited(day_key, "receipts_inactive")
         return {"audited": True, "receipts_active": False, "flagged": [], "alerted": False,
-                "note": "Delivery receipts aren't flowing yet — configure the ConnectPanels webhook (shown in Check recipients) to enable this alert."}
+                "note": "Delivery receipts aren't flowing yet — e& Nexus must switch on message-status updates (delivered / read) for our WhatsApp number to enable this alert."}
 
     recips = await _resolve_scoped_recipients(cfg)
     since = await _today_fire_since()
@@ -1303,7 +1303,7 @@ async def _run_read_nudge(force: bool = False, dry_run: bool = False, resend: bo
         if not force:
             await _mark_nudge(day_key, "receipts_inactive")
         return {"skipped": True, "reason": "receipts_inactive", "receipts_active": False,
-                "note": "Delivery receipts aren't flowing yet, so we can't tell who has read the report. Wire the ConnectPanels status webhook (Check recipients → setup) and the nudge starts working automatically."}
+                "note": "Delivery receipts aren't flowing yet, so we can't tell who has read the report. Once e& Nexus switches on message-status updates (delivered / read) for our WhatsApp number the nudge starts working automatically."}
 
     _do_wa, rows, _since = await _recipient_delivery_rows(sales_cfg)
     mode = cfg.get("nudge_mode") or "not_read"
