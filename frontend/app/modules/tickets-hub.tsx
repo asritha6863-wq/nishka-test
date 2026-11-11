@@ -373,7 +373,7 @@ export default function TicketsHubPage() {
       <View style={styles.header}>
         <BackButton />
         <Text style={styles.headerTitle}>Support Tickets</Text>
-        <TouchableOpacity onPress={() => router.push('/tickets/create')} style={styles.addButton}>
+        <TouchableOpacity onPress={() => router.push('/tickets/create')} style={styles.addButton} testID="tickets-hub-add-btn">
           <Ionicons name="add-circle-outline" size={24} color={Colors.primary} />
         </TouchableOpacity>
       </View>

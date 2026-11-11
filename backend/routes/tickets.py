@@ -712,7 +712,6 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         if priority in ("medium", "low"):
             priority = "high"
     
-    ticket_number = await generate_ticket_number()
     now = datetime.now(timezone.utc)
     
     # Get department routing based on category
@@ -845,6 +844,7 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
             assigned_to, assigned_to_name, initial_status = pm_details["owner"]["employee_id"], pm_details["owner"].get("name") or "", "assigned"
             pm_details["approved_at"], pm_details["approved_by"] = now.isoformat(), created_by
     
+    ticket_number = await generate_ticket_number()  # pt.506 — only after every check passed (a 400 must not burn a number)
     ticket_doc = {
         "ticket_id": ticket_number,
         "ticket_number": ticket_number,
@@ -1499,6 +1499,11 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
     
     approver = await db.users.find_one({"employee_id": approved_by}, {"_id": 0})
     now = datetime.now(timezone.utc)
+    # pt.329 — payment-mode corrections: only the named approver (or admin / COO) may approve (checked before any chain step is written)
+    from routes.ticket_payment import is_pm, can_approve
+    pm = is_pm(ticket)
+    if pm and not await can_approve(ticket, approved_by):
+        raise HTTPException(status_code=403, detail=f"Only {ticket.get('pending_approval_by_name') or 'the named approver'} can approve this payment-mode correction")
     # pt.506 — store IT / Finance chain: store manager → store director; only the last approval hands it to the department
     from routes.ticket_store_flow import advance as store_flow_advance, on_arrival
     step = await store_flow_advance(ticket, approved_by)
@@ -1515,12 +1520,7 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
         assigned_to = routing["level_1"]["employee_id"]
         assigned_to_name = routing["level_1"].get("employee_name", "")
         new_status = "assigned"
-    # pt.329 — payment-mode corrections: only the named approver (or admin / COO) may approve; the fixed owner takes it
-    from routes.ticket_payment import is_pm, can_approve
-    pm = is_pm(ticket)
-    if pm:
-        if not await can_approve(ticket, approved_by):
-            raise HTTPException(status_code=403, detail=f"Only {ticket.get('pending_approval_by_name') or 'the named approver'} can approve this payment-mode correction")
+    if pm:  # the fixed owner takes it
         owner = (ticket.get("payment_correction") or {}).get("owner") or {}
         if owner.get("employee_id"):
             assigned_to, assigned_to_name, new_status = owner["employee_id"], owner.get("name") or "", "assigned"
@@ -2276,9 +2276,12 @@ async def _save_attachment(ticket_id: str, filename: str, content_type: str, con
 async def upload_ticket_attachment_base64(
     ticket_id: str,
     uploaded_by: str,
-    attachment: Base64AttachmentUpload
+    attachment: Base64AttachmentUpload,
+    request: Request,
 ):
     """Upload an attachment to a ticket using base64 encoding (for web compatibility)"""
+    from helpers.session_auth import current_actor
+    uploaded_by = str(current_actor(request).get("employee_id") or uploaded_by)  # pt.506 — the signed-in person, not the query string
     if not await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 1}):
         raise HTTPException(status_code=404, detail="Ticket not found")
     try:
@@ -2295,9 +2298,12 @@ async def upload_ticket_attachment_base64(
 async def upload_ticket_attachment(
     ticket_id: str,
     uploaded_by: str,
+    request: Request,
     file: UploadFile = File(...)
 ):
     """Upload an attachment to a ticket"""
+    from helpers.session_auth import current_actor
+    uploaded_by = str(current_actor(request).get("employee_id") or uploaded_by)
     if not await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 1}):
         raise HTTPException(status_code=404, detail="Ticket not found")
     return await _save_attachment(ticket_id, file.filename, file.content_type, await file.read(), uploaded_by)

@@ -143,9 +143,16 @@ async def _ping(eid: str, title: str, message: str, wa: str, notif_type: str, ti
     return row
 
 
+async def _qa_to_real(ticket: dict, eid: str) -> bool:
+    """pt.506 — a QA test account's ticket never reaches a real person's phone or bell."""
+    ids = [str(ticket.get("created_by") or ""), str(eid)]
+    flags = {u["employee_id"]: bool(u.get("is_test_account")) async for u in db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "is_test_account": 1})}
+    return flags.get(ids[0], False) and not flags.get(ids[1], False)
+
+
 async def notify_assigned(ticket: dict, assignee_id: str, approved_by_name: str = "") -> list:
     """WhatsApp + in-app to the Level-1 assignee the moment a ticket lands on them (created by a manager, or approved)."""
-    if not assignee_id:
+    if not assignee_id or await _qa_to_real(ticket, assignee_id):
         return []
     tid = ticket.get("ticket_id")
     due = f" Resolve within {EMERGENCY_HOURS} h (by {_ddmm(ticket.get('emergency_due'))})." if ticket.get("emergency") else ""
@@ -168,7 +175,7 @@ async def tracker(ticket: dict, title: str, lead: str, kind: str, whatsapp: bool
 
 async def notify_approver(ticket: dict, approver_id: str) -> list:
     """WhatsApp + in-app to the store manager / HOD whose approval a staff ticket is waiting for."""
-    if not approver_id:
+    if not approver_id or await _qa_to_real(ticket, approver_id):
         return []
     tid = ticket.get("ticket_id")
     sf = ticket.get("store_flow") or {}

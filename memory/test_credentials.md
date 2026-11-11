@@ -1,3 +1,6 @@
+> **pt.506 (11/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt506_store_flow.py -p no:xdist` (QA 9013 staff / 9011 manager / 9012 director at HAMDAN + 9001 admin; QA-506 tickets deleted with activity/notifications/whatsapp log; ticket_counters TKT-2026 seq restored — real max is TKT-2026-00026). UI: `python3 tests/ui_pt506_smoke.py`, `python3 tests/ui_pt506_portal.py`. Never approve or edit real tickets; TKT-2026-00026 is read-only (its photo was lost on the old /tmp storage).
+
+
 > **pt.505 (11/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt505_attendance_board.py -p no:xdist` (read-only; 9001 all stores, 9011 HAMDAN only, 9013 → 403; Bushra 165's all-store access checked via `board_scope`, never log in as her).
 
 
