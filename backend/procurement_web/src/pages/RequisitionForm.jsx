@@ -7,6 +7,7 @@ import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice } from '../ui';
 import { money, TYPES } from '../format';
 import { Dh } from '../components/Money.jsx';
+import DuplicateWarning from '../components/DuplicateWarning.jsx';
 
 /* pt.333 — "For whom": pick an active colleague (IT's setup & hand-over ticket is opened in their name) */
 function PersonPicker({ value, onChange, testId = 'pr-for' }) {
@@ -369,6 +370,7 @@ export default function RequisitionForm() {
                 </div>
               ))}
             </div>
+            {!isBill && <DuplicateWarning texts={form.lines.map((l) => l.description)} exclude={id} />}
           </Card>
 
           <Card title={`Attachments · ${files.length}`} className="rise rise-3" testId="pr-form-attachments" right={<button className="btn-ghost btn-sm" disabled={files.length >= MAX_FILES} onClick={() => fileRef.current?.click()} data-testid="pr-attach-btn"><Paperclip size={14} /> Attach bill / photo</button>}>

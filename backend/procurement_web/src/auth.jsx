@@ -1,12 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { api, get, post, setUnauthorizedHandler, tokenStore, EMBED, postToPortal } from './api';
+import { api, get, post, setUnauthorizedHandler, tokenStore, meCache, EMBED, postToPortal, goToPortalShell } from './api';
 
 const AuthCtx = createContext(null);
+const ME_TIMEOUT_MS = 20000;
+
+const withTimeout = (p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej({ detail: 'The server is taking longer than usual. Tap Retry.' }), ME_TIMEOUT_MS))]);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(tokenStore.getUser());
-  const [me, setMe] = useState(null);
-  const [loading, setLoading] = useState(!!tokenStore.get());
+  // pt.502 — the last profile we saw for this person opens the screens at once (no "Signing you in…" wait); refreshed below
+  const [me, setMe] = useState(() => (tokenStore.get() ? meCache.get(tokenStore.getUser()?.employee_id) : null));
+  const [loading, setLoading] = useState(!!tokenStore.get() && !me);
   const [authError, setAuthError] = useState('');
 
   const logout = useCallback(async (silent = false) => {
@@ -26,21 +30,25 @@ export function AuthProvider({ children }) {
   const refreshMe = useCallback(async () => {
     const m = await get('/api/procurement/me');
     setMe(m);
+    meCache.set(tokenStore.getUser()?.employee_id, m);
     return m;
   }, []);
 
   const boot = useCallback(() => {
     if (!tokenStore.get()) { setLoading(false); return; }
-    setLoading(true);
-    if (EMBED && !user) setUser(tokenStore.getUser());
-    refreshMe()
-      .then(() => setAuthError(''))
+    const u = tokenStore.getUser();
+    if (u) setUser(u);
+    const cached = meCache.get(u?.employee_id);
+    if (cached) setMe(cached);
+    setLoading(!cached);
+    setAuthError('');
+    withTimeout(refreshMe())
       .catch((e) => {
-        if (!EMBED || e?.status === 401) logout(true);
-        else setAuthError(e?.detail || 'The server did not respond. Please try again.');
+        if (e?.status === 401) { logout(true); return; }
+        if (!cached) setAuthError(e?.detail || 'The server did not respond. Please try again.');
       })
       .finally(() => setLoading(false));
-  }, [refreshMe, logout, user]);
+  }, [refreshMe, logout]);
 
   useEffect(() => { boot(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -48,6 +56,7 @@ export function AuthProvider({ children }) {
     const data = await api('/api/login', { method: 'POST', body: { employee_id: employee_id.trim(), password }, auth: false });
     tokenStore.set(data.access_token);
     tokenStore.setUser(data.user);
+    if (goToPortalShell(data.user)) return data;
     setUser(data.user);
     await refreshMe();
     return data;

@@ -447,6 +447,27 @@ async def fire(force: bool = False, by: str = "scheduler") -> dict:
     return {"sent": reached, "results": results, **_public(plan)}
 
 
+@router.get("/my-due")
+async def my_due(request: Request):
+    """pt.502 — Home card: store documents expiring within 60 days (or already expired) for the stores this person is reminded about
+    (007 / renewal team / Email-Settings recipients / HR & leadership → every store; a store director → their stores)."""
+    from routes.sales_dashboard.targets import branch_directors
+    actor = getattr(request.state, "auth_user", None) or {}
+    eid = str(actor.get("employee_id") or "")
+    cfg = await get_scheduler(SCHED_KEY)
+    roles = {str(r).lower() for r in (cfg.get("recipient_roles") or []) if r}
+    every = eid in {OWNER, *[str(x) for x in (cfg.get("recipient_employee_ids") or [])], *(await get_doc_settings())["team_ids"]} or _is_admin(actor) or (actor.get("role") or "").lower() in roles
+    today, items = _today(), []
+    for m in await _stores():
+        v = _view(m, today)
+        due = [(k, d) for k, d in v["docs"].items() if d["days_left"] is not None and d["days_left"] <= LEAD_DAYS]
+        if not due or not (every or eid in [str(x) for x in await branch_directors(v["name"])]):
+            continue
+        items += [{"store": v["name"], "branch_id": v["branch_id"], "kind": k, "label": d["label"], "number": d["number"], "expiry_date": d["expiry_date"],
+                   "days_left": d["days_left"], "submitted": d["submitted"]} for k, d in due]
+    return {"items": sorted(items, key=lambda i: (i["days_left"], i["store"])), "all_stores": every, "stages": list(STAGES[:-1])}
+
+
 @router.get("/alerts/preview")
 async def alerts_preview(request: Request):
     _require_admin(request)

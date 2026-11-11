@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Routes, Route, Navigate, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { LayoutDashboard, ClipboardList, Inbox, Building2, FileText, PackageCheck, Receipt, Boxes, Settings as SettingsIcon, BookOpen, History, LogOut, Menu, ShieldAlert, PauseCircle, PenLine } from 'lucide-react';
 import { useAuth } from './auth';
-import { get, EMBED, postToPortal } from './api';
+import { get, EMBED, postToPortal, currentModule } from './api';
 import { Spinner } from './ui';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
@@ -208,7 +208,7 @@ function EmbedGate({ error, onRetry }) {
         <div className="mx-auto w-11 h-11 rounded-2xl bg-brand-soft text-brand flex items-center justify-center mb-3"><ShieldAlert size={22} /></div>
         <div className="section-title mb-1">Procurement</div>
         <h2 className="text-lg font-extrabold">{error ? "Couldn't load your procurement profile" : 'Your Nishka One session has ended'}</h2>
-        <p className="text-ink/60 mt-2 text-[13px]" data-testid="embed-gate-msg">{error || 'Sign in to the Nishka One portal again to continue.'}</p>
+        <p className="text-ink/60 mt-2 text-[13px]" data-testid="embed-gate-msg">{error || 'Sign in to Nishka One again to continue.'}</p>
         {error && <button className="btn-primary mt-5" onClick={onRetry} data-testid="embed-retry-btn">Retry</button>}
       </div>
     </div>
@@ -217,7 +217,8 @@ function EmbedGate({ error, onRetry }) {
 
 export default function App() {
   const { user, me, loading, authError, retry } = useAuth();
-  if (loading) return <div className="h-full flex items-center justify-center"><Spinner label="Signing you in…" /></div>;
-  if (!user || !me) return EMBED ? <EmbedGate error={authError} onRetry={retry} /> : <Login />;
+  // pt.502 — never a second "Signing you in…" screen: the session is the Nishka One one; this only shows the first time
+  if (loading) return <div className="h-full flex items-center justify-center" data-testid="proc-opening"><Spinner label={currentModule() === 'travel' ? 'Opening Travel…' : 'Opening Procurement…'} /></div>;
+  if (!user || !me) return EMBED || authError ? <EmbedGate error={authError} onRetry={retry} /> : <Login />;
   return <TravelProvider><Shell /></TravelProvider>;
 }

@@ -46,6 +46,31 @@ export async function getEnabledEmployeeId(): Promise<string | null> {
   try { return await SecureStore.getItemAsync(BIO_EMP); } catch { return null; }
 }
 
+// Offer to enable biometric quick-login (native only) — after a sign-in and after setting a new password (pt.502).
+export async function offerEnableBiometric(employeeId: string, after: 'login' | 'password' = 'login'): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    const { Alert } = require('react-native');
+    const { registerTrustedDevice } = require('./device');
+    const supported = await isBiometricSupported();
+    const already = await isBiometricEnabled();
+    if (already) { try { await registerTrustedDevice(employeeId); } catch {} return; }
+    if (!supported) return;
+    const label = await getBiometryLabel();
+    await new Promise<void>((resolve) => {
+      Alert.alert(
+        `Enable ${label} login?`,
+        after === 'password' ? `Your new password is saved. Use ${label} to sign in next time instead of typing it.` : `Sign in faster next time using ${label} on this device.`,
+        [
+          { text: 'Not now', style: 'cancel', onPress: () => resolve() },
+          { text: 'Enable', onPress: async () => { try { const ok = await enableBiometric(employeeId); if (ok) await registerTrustedDevice(employeeId); } catch {} resolve(); } },
+        ],
+        { cancelable: true, onDismiss: () => resolve() }
+      );
+    });
+  } catch {}
+}
+
 // Prompt biometrics, then persist the employee_id securely on success.
 export async function enableBiometric(employeeId: string): Promise<boolean> {
   if (!(await isBiometricSupported()) || !SecureStore) return false;

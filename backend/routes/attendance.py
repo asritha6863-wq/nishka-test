@@ -21,8 +21,31 @@ UAE_TZ = timezone(timedelta(hours=4))
 
 FACE_MATCH_THRESHOLD = 0.6  # Euclidean distance threshold for face match
 # pt.432 — labels for the geofence outcome stored on each mobile punch (see routes/mobile_punch.py)
-GEO_LABEL_PT432 = {"within_range": "At the store", "away_from_store": "Away from the store", "store_pin_missing": "Store GPS pin missing",
-                   "other_store": "At another store"}
+from routes.mobile_punch import GEO_LABEL as GEO_LABEL_PT432  # noqa: E402 — one label table (pt.502 adds the approval states)
+
+
+async def _week_off_balance(employee_id: str) -> dict:
+    """pt.502 — week offs earned by working a full week without an off (duty-roster comp-off ledger). Kept until taken, but only
+    within the calendar year — anything unused lapses on 31/12."""
+    year = str(datetime.now(UAE_TZ).year)
+    out = {"used": 0, "total": 0, "kind": "week_off", "lapses_on": f"31/12/{year}"}
+    try:
+        from routes.duty_roster import role_of, _staff, _comp_ledger
+        from helpers.branch_scope import normalize_branch
+        b = normalize_branch((await role_of(employee_id))["branch"] or "")
+        me = next((x for x in await _staff(b) if x["employee_id"] == employee_id), None) if b else None
+        if not me:
+            return out
+        items = [x for x in ((await _comp_ledger(b, [me])).get(employee_id) or {}).get("items", []) if str(x.get("owed_date") or "")[:4] == year]
+        out.update(total=len(items), used=sum(1 for x in items if x["status"] != "open"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[leave] week-off balance for %s failed: %s", employee_id, e)
+    return out
+
+
+async def _shown_balance(employee_id: str, full: dict) -> dict:
+    """pt.502 — staff see only Annual Leave and Week Off (sick / emergency / unpaid stay on the request form)."""
+    return {"annual": full["annual"], "week_off": await _week_off_balance(employee_id)}
 
 
 async def _resolve_employee_contacts(employee_id: str) -> dict:
@@ -212,6 +235,7 @@ async def check_in(request: CheckInRequest):
         "selfie_image": request.selfie_image,
         "auto_checked_out": False,
         "source": "mobile",
+        "punch_approval": None,
     }
     
     if existing:
@@ -233,6 +257,17 @@ async def check_in(request: CheckInRequest):
         })
         await db.attendance.insert_one(attendance_data)
     
+    # pt.502 — at a store outside their punch-in places: accepted, their own manager approves on WhatsApp
+    if geo_status == "pending_approval":
+        from routes.punch_approval import request_approval
+        _pa = await request_approval(user_doc, attendance_id, matched_branch["branch_name"], check_in_time.strftime("%d/%m/%Y %H:%M"))
+        if _pa:
+            attendance_data["punch_approval"] = _pa
+            await db.attendance.update_one({"attendance_id": attendance_id}, {"$set": {"punch_approval": _pa}})
+        else:  # nobody to ask → flagged for HR like before
+            geo_status = attendance_data["geo_status"] = "other_store"
+            await db.attendance.update_one({"attendance_id": attendance_id}, {"$set": {"geo_status": geo_status}})
+    
     # pt.433 — late vs rostered shift / flagged location / face mismatch → WhatsApp + bell to the store manager(s), now
     _alert = {}
     try:
@@ -253,6 +288,7 @@ async def check_in(request: CheckInRequest):
         "geo_distance_m": geo_distance,
         "geo_branch": matched_branch["branch_name"],
         "face_match": face_match,
+        "punch_approval": attendance_data.get("punch_approval"),
         "late_min": _alert.get("late_min", 0),
         "shift_start": _alert.get("shift_start"),
         "manager_alerted": bool(_alert.get("alerted")),
@@ -994,7 +1030,7 @@ async def get_my_leave_requests(
     return {
         "employee_id": employee_id,
         "requests": requests,
-        "leave_balance": leave_summary,
+        "leave_balance": await _shown_balance(employee_id, leave_summary),
         "year": year or current_year
     }
 
@@ -1297,5 +1333,5 @@ async def get_attendance_summary(
             "total_working_hours": round(total_hours, 2),
             "average_hours": round(total_hours / present_days, 2) if present_days > 0 else 0
         },
-        "leave_balance": leave_balance
+        "leave_balance": await _shown_balance(employee_id, leave_balance)
     }

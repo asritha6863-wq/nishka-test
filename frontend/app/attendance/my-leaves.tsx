@@ -23,6 +23,7 @@ const LEAVE_TYPE_COLORS: Record<string, string> = {
   sick: '#EF4444',
   emergency: '#F59E0B',
   unpaid: '#6B7280',
+  week_off: '#0F766E',
 };
 
 const LEAVE_TYPE_LABELS: Record<string, string> = {
@@ -30,6 +31,7 @@ const LEAVE_TYPE_LABELS: Record<string, string> = {
   sick: 'Sick Leave',
   emergency: 'Emergency Leave',
   unpaid: 'Unpaid Leave',
+  week_off: 'Week Off',
 };
 
 const STATUS_STYLES: Record<string, { bg: string; text: string }> = {
@@ -155,11 +157,11 @@ export default function MyLeaves() {
             <Text style={styles.balanceTitle}>Leave Balance</Text>
             <View style={styles.balanceGrid}>
               {Object.entries(leaveBalance).map(([type, balance]: [string, any]) => (
-                <View key={type} style={styles.balanceItem}>
+                <View key={type} style={styles.balanceItem} testID={`my-leaves-balance-${type}`}>
                   <View style={[styles.balanceDot, { backgroundColor: LEAVE_TYPE_COLORS[type] || '#6B7280' }]} />
-                  <Text style={styles.balanceType}>{type.charAt(0).toUpperCase() + type.slice(1)}</Text>
+                  <Text style={styles.balanceType}>{LEAVE_TYPE_LABELS[type] || type}</Text>
                   <Text style={styles.balanceValue}>
-                    {balance.used}/{balance.total === 999 ? '∞' : balance.total}
+                    {type === 'week_off' ? `${balance.total - balance.used} to take` : `${balance.used}/${balance.total}`}
                   </Text>
                 </View>
               ))}

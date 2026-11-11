@@ -1172,6 +1172,39 @@ async def list_requisitions(request: Request, status: Optional[str] = None, bran
     return {"requisitions": rows}
 
 
+_SIMILAR_STOP = {"for", "the", "and", "with", "pcs", "nos", "new", "item", "items", "per", "each", "from", "store", "please"}
+
+
+@router.get("/requisitions/similar")
+async def similar_requisitions(request: Request, q: str = "", exclude: str = ""):
+    """pt.502 — warn while a new request is filled in: open requests (any store) already carrying the same items.
+    q = item descriptions separated by '|'. A line matches when most of its words (3+ letters) appear in an open request's line."""
+    actor, _settings, _caps = await _ctx(request)
+    me = str(actor.get("employee_id") or "")
+    out, seen = [], set()
+    for text in [t.strip() for t in (q or "").split("|") if t.strip()][:10]:
+        words = list(dict.fromkeys(w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) >= 3 and w not in _SIMILAR_STOP))[:6]
+        if not words:
+            continue
+        need = len(words) if len(words) <= 2 else max(2, -(-len(words) * 3 // 5))
+        filt = {"pr_id": {"$ne": exclude}, "lines.description": {"$regex": "|".join(re.escape(w) for w in words), "$options": "i"},
+                "$or": [{"status": {"$in": [*PR_STAGES, "approved", "po_created"]}}, {"status": "draft", "requested_by.employee_id": me}]}
+        async for pr in db.proc_requisitions.find(filt, {"_id": 0, "pr_id": 1, "number": 1, "branch": 1, "status": 1, "lines.description": 1, "lines.qty": 1, "requested_by.name": 1, "created_at": 1, "po_number": 1}).sort("created_at", -1).limit(40):
+            if pr["pr_id"] in seen:
+                continue
+            for ln in pr.get("lines") or []:
+                desc = str(ln.get("description") or "")
+                if sum(1 for w in words if w in desc.lower()) >= need:
+                    seen.add(pr["pr_id"])
+                    out.append({"pr_id": pr["pr_id"], "number": pr["number"], "branch": pr.get("branch"), "status": pr["status"],
+                                "status_label": _stage_label(pr["status"]) if pr["status"] in PR_STAGES else {"approved": "Approved — PO pending", "po_created": f"PO {pr.get('po_number') or ''} raised", "draft": "Your draft"}.get(pr["status"], pr["status"]),
+                                "item": desc, "qty": ln.get("qty"), "you_typed": text, "requested_by": ((pr.get("requested_by") or {}).get("name") or "").split(" ")[0].title(),
+                                "created_at": pr.get("created_at")})
+                    break
+    return {"matches": out[:8]}
+
+
+
 # ─────────────────────────────── pt.279 — "Hold reorders" notes from Stock Turn ───────────────────────────────
 HOLDS = "proc_reorder_holds"
 

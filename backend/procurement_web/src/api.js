@@ -7,8 +7,19 @@ export const EMBED = (() => {
   } catch { return true; }
 })();
 
-const TOKEN_KEY = EMBED ? 'portal_token' : 'nishka_proc_token';
-const USER_KEY = EMBED ? 'portal_user' : 'nishka_proc_user';
+// pt.502 — ONE Nishka One sign-in: standalone or embedded, these screens use the portal's own session (same origin).
+const TOKEN_KEY = 'portal_token';
+const USER_KEY = 'portal_user';
+const ME_KEY = 'proc_me_cache';
+try {  // carry over a session signed in on the old standalone page
+  const oldTok = localStorage.getItem('nishka_proc_token');
+  if (oldTok && !localStorage.getItem(TOKEN_KEY)) {
+    localStorage.setItem(TOKEN_KEY, oldTok);
+    const oldUser = localStorage.getItem('nishka_proc_user');
+    if (oldUser) localStorage.setItem(USER_KEY, oldUser);
+  }
+  localStorage.removeItem('nishka_proc_token'); localStorage.removeItem('nishka_proc_user');
+} catch { /* ignore */ }
 
 export const API_BASE = window.location.origin;
 
@@ -20,10 +31,40 @@ export function postToPortal(msg) {
 export const tokenStore = {
   get: () => localStorage.getItem(TOKEN_KEY),
   set: (t) => localStorage.setItem(TOKEN_KEY, t),
-  clear: () => { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY); },
+  clear: () => { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY); localStorage.removeItem(ME_KEY); },
   getUser: () => { try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch { return null; } },
   setUser: (u) => localStorage.setItem(USER_KEY, JSON.stringify(u)),
 };
+
+// pt.502 — last /api/procurement/me per person: the screens open at once and refresh it in the background
+export const meCache = {
+  get: (eid) => { try { const c = JSON.parse(localStorage.getItem(ME_KEY) || 'null'); return c && eid && String(c.eid) === String(eid) ? c.me : null; } catch { return null; } },
+  set: (eid, me) => { try { if (eid) localStorage.setItem(ME_KEY, JSON.stringify({ eid: String(eid), me })); } catch { /* ignore */ } },
+};
+
+// pt.502 — same rule as the portal's canSeeModule(): may this person open the module inside the Nishka One portal?
+const PORTAL_ROLES = ['hr', 'coo', 'chairman', 'superadmin', 'it', 'md', 'director'];
+export function portalShows(u, mod) {
+  if (!u) return false;
+  if (u.is_admin === true) return true;
+  const list = Array.isArray(u.portal_access) ? u.portal_access : [];
+  if (list.length) return list.includes(mod);
+  return PORTAL_ROLES.includes(u.role) && u.role !== 'director';
+}
+export const currentModule = () => (/^\/api\/procurement-portal\/travel(\/|$)/.test(window.location.pathname) ? 'travel' : 'procurement');
+export function portalUrl(mod = currentModule()) {
+  const route = window.location.pathname.replace(/^\/api\/procurement-portal/, '') || '/';
+  const qs = new URLSearchParams(window.location.search);
+  qs.delete('embed');
+  const full = route + (qs.toString() ? `?${qs.toString()}` : '');
+  return `/api/portal?page=${mod}&route=${encodeURIComponent(full)}`;
+}
+// Signed in and allowed in the portal → show these screens inside the Nishka One portal shell instead of a separate page.
+export function goToPortalShell(u = tokenStore.getUser()) {
+  if (EMBED || !tokenStore.get() || !portalShows(u, currentModule())) return false;
+  window.location.replace(portalUrl());
+  return true;
+}
 
 export class ApiError extends Error {
   constructor(status, detail, code) { super(detail || `HTTP ${status}`); this.status = status; this.detail = detail; this.code = code; }

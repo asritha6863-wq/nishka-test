@@ -28,7 +28,7 @@ DEFAULTS = {
     "announced_at": None, "announced_count": 0, "enabled_at": None, "enabled_by": None,
 }
 GEO_LABEL = {"within_range": "At the store", "away_from_store": "Away from the store", "store_pin_missing": "Store GPS pin missing",
-             "other_store": "At another store"}
+             "other_store": "At another store", "pending_approval": "Other store — waiting for approval", "other_store_approved": "Other store — approved"}
 
 
 def _now_iso() -> str:
@@ -66,6 +66,15 @@ def home_stores(user: dict) -> List[str]:
     return stores
 
 
+def punch_places(user: dict) -> List[str]:
+    """pt.502 — where this person may punch in: their own store + the stores HR ticked (users.punch_stores); nothing ticked →
+    own store + assigned stores (as before)."""
+    home = normalize_branch(user.get("branch_id") or user.get("branch") or "")
+    extra = [normalize_branch(b) for b in (user.get("punch_stores") or []) if b]
+    base = extra if user.get("punch_stores") else home_stores(user)
+    return list(dict.fromkeys([b for b in [home, *base] if b]))
+
+
 async def may_punch(user: dict, s: Optional[dict] = None) -> tuple:
     """Everyone when `all_staff` is on (minus the per-person block and the HO-only scope), else the old per-person flag."""
     s = s or await get_settings()
@@ -97,15 +106,26 @@ async def evaluate_geo(user: dict, lat: float, lng: float, s: Optional[dict] = N
     no pin for the person's store(s) → `missing_pin` rule."""
     s = s or await get_settings()
     pins = {_bkey(p.get("branch_name")): p async for p in db.branch_locations.find({}, {"_id": 0})}
-    mine = home_stores(user)
+    mine = punch_places(user)
     mine_keys = {_bkey(b) for b in mine}
     my_pins = [pins[k] for k in mine_keys if k in pins]
+
+    def _other_store() -> Optional[dict]:
+        # pt.502 — inside a pinned store that is NOT one of their places: the punch is accepted and waits for their manager's OK
+        for okey, p in pins.items():
+            if okey in mine_keys:
+                continue
+            d = _dist(lat, lng, p["latitude"], p["longitude"])
+            r = float(p.get("radius_meters") or 50)
+            if d <= r:
+                return {"ok": True, "geo_status": "pending_approval", "branch": normalize_branch(p.get("branch_name")), "distance_m": round(d, 1), "radius_m": r, "detail": ""}
+        return None
+
     if not my_pins:
         store = mine[0] if mine else "your store"
-        for p in pins.values():  # standing inside some other pinned store still counts
-            d = _dist(lat, lng, p["latitude"], p["longitude"])
-            if d <= float(p.get("radius_meters") or 50):
-                return {"ok": True, "geo_status": "other_store", "branch": normalize_branch(p.get("branch_name")), "distance_m": round(d, 1), "radius_m": float(p.get("radius_meters") or 50), "detail": ""}
+        other = _other_store()
+        if other:
+            return other
         if s.get("missing_pin") == "block":
             return {"ok": False, "geo_status": "store_pin_missing", "branch": store, "distance_m": None, "radius_m": None,
                     "detail": f"{store} has no GPS pin yet — mobile punch-in opens once HR sets it in Branch Locations. Please use the machine today."}
@@ -119,12 +139,9 @@ async def evaluate_geo(user: dict, lat: float, lng: float, s: Optional[dict] = N
     name = normalize_branch(best.get("branch_name"))
     if best_d <= radius:
         return {"ok": True, "geo_status": "within_range", "branch": name, "distance_m": round(best_d, 1), "radius_m": radius, "detail": ""}
-    for okey, p in pins.items():
-        if okey in mine_keys:
-            continue
-        d = _dist(lat, lng, p["latitude"], p["longitude"])
-        if d <= float(p.get("radius_meters") or 50):
-            return {"ok": True, "geo_status": "other_store", "branch": normalize_branch(p.get("branch_name")), "distance_m": round(d, 1), "radius_m": float(p.get("radius_meters") or 50), "detail": ""}
+    other = _other_store()
+    if other:
+        return other
     if s.get("geo_mode") == "flag":
         return {"ok": True, "geo_status": "away_from_store", "branch": name, "distance_m": round(best_d, 1), "radius_m": radius, "detail": ""}
     return {"ok": False, "geo_status": "away_from_store", "branch": name, "distance_m": round(best_d, 1), "radius_m": radius,
@@ -223,6 +240,34 @@ class PersonIn(BaseModel):
     blocked: bool
 
 
+class PlacesIn(BaseModel):
+    employee_id: str
+    target_employee_id: str
+    stores: List[str] = []
+
+
+@router.post("/mobile-settings/punch-places")
+async def set_punch_places(body: PlacesIn):
+    """pt.502 — HR ticks the stores a person may punch in at (their own store always counts). Empty list → back to the default."""
+    if not await can_edit(body.employee_id):
+        raise HTTPException(403, "Only HR or the owner can change punch-in places")
+    u = await db.users.find_one({"employee_id": body.target_employee_id}, {"_id": 0, "password": 0})
+    if not u:
+        raise HTTPException(404, "Employee not found")
+    from routes.branches import get_branches
+    known = {_bkey(b.get("name")): normalize_branch(b.get("name")) for b in await get_branches() if b.get("name")}
+    known.setdefault("HO", "HO")
+    picked = []
+    for b in body.stores:
+        k = _bkey(b)
+        if k not in known:
+            raise HTTPException(400, f"Unknown store: {b}")
+        picked.append(known[k])
+    picked = list(dict.fromkeys(picked))
+    await db.users.update_one({"employee_id": body.target_employee_id}, {"$set": {"punch_stores": picked, "punch_stores_by": body.employee_id, "punch_stores_at": _now_iso()}})
+    return {"employee_id": body.target_employee_id, "punch_stores": picked, "places": punch_places({**u, "punch_stores": picked})}
+
+
 @router.post("/mobile-settings/person")
 async def set_person(body: PersonIn):
     """Per-person exception while `all_staff` is on (blocked → back to the machine)."""
@@ -290,7 +335,7 @@ async def mobile_rules(employee_id: str):
         raise HTTPException(404, "Employee not found")
     s = await get_settings()
     ok, reason = await may_punch(u, s)
-    stores = home_stores(u)
+    stores = punch_places(u)
     pins = {_bkey(p.get("branch_name")): p async for p in db.branch_locations.find({"branch_name": {"$exists": True}}, {"_id": 0})}
     pinned = [b for b in stores if _bkey(b) in pins]
     reg = await db.face_registrations.find_one({"employee_id": employee_id, "status": "approved"}, {"_id": 0, "employee_id": 1})
@@ -302,6 +347,7 @@ async def mobile_rules(employee_id: str):
         hint = reason
     elif pinned:
         hint = f"Punch in within {int(radius)} m of {' / '.join(pinned)}" + (" · selfie" if selfie else "") + (" · punches away from the store are flagged to your manager" if s.get("geo_mode") == "flag" else "")
+        hint += " · at any other store your manager approves it on WhatsApp"
     elif s.get("missing_pin") == "block":
         hint = f"{stores[0] if stores else 'Your store'} has no GPS pin yet — use the machine until HR sets it"
     else:
@@ -537,7 +583,7 @@ async def punch_alert(user: dict, att: dict, s: Optional[dict] = None) -> dict:
         out["alerts"].append("late")
         lines.append(f"⏰ {name} punched in at {when} for the {out['shift_start']} shift at {branch} (+{out['late_min']} min).")
     gs = att.get("geo_status")
-    if s.get("alert_geo", True) and gs and gs != "within_range":
+    if s.get("alert_geo", True) and gs and gs not in ("within_range", "pending_approval"):  # pt.502 — the approver already got the one-tap link
         out["alerts"].append(gs)
         if gs == "away_from_store":
             lines.append(f"📍 {name} punched in at {when} {int(att.get('geo_distance_m') or 0)} m away from {branch}.")
@@ -616,7 +662,8 @@ async def punch_review(employee_id: str = Query(...), date: Optional[str] = None
         rows.append({"attendance_id": a.get("attendance_id"), "employee_id": a.get("employee_id"), "branch": a.get("geo_branch") or a.get("location"),
                      "check_in": _hm_uae(a.get("check_in_time")), "check_out": _hm_uae(a.get("check_out_time")), "geo_status": a.get("geo_status"), "geo_label": GEO_LABEL.get(a.get("geo_status") or "", a.get("geo_status")),
                      "geo_distance_m": a.get("geo_distance_m"), "face_match": a.get("face_match"), "late_min": a.get("late_min") or 0, "shift_start": a.get("shift_start"),
-                     "selfie_thumb": thumb, "flags": _flags(a), "review": a.get("review"), "alerted": a.get("manager_alerted") or []})
+                     "selfie_thumb": thumb, "flags": _flags(a), "review": a.get("review"), "alerted": a.get("manager_alerted") or [],
+                     "punch_approval": a.get("punch_approval")})
     for aid, thumb in pending_thumbs:
         await db.attendance.update_one({"attendance_id": aid}, {"$set": {"selfie_thumb": thumb}})
     names = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": [r["employee_id"] for r in rows]}}, {"_id": 0, "employee_id": 1, "name": 1, "designation": 1})}

@@ -290,6 +290,8 @@ textarea:not([id*="email"]) {
   <div class="content" id="content">
     <!-- Pages loaded here -->
   </div>
+  <!-- pt.502 — Procurement & Travel stay loaded here between page switches (no reload, no second sign-in screen) -->
+  <div class="content" id="embed-keep" data-testid="embed-keep" style="display:none"></div>
 </div>
 
 </div> <!-- End main-app -->
@@ -1305,6 +1307,7 @@ function checkAuth() {
   }
   document.getElementById('login-screen').style.display = 'flex';
   document.getElementById('main-app').style.display = 'none';
+  if (typeof _keepReset === 'function') _keepReset();  // pt.502 — a new sign-in must not see the previous person's frames
   _showIdleBanner();
   return false;
 }
@@ -1720,10 +1723,40 @@ function navigateProcurement(route) {
   }
   navigate('procurement');
 }
+// pt.502 — one frame per module, created once and kept alive (hidden) while other pages are open
+const _keepFrames = {};
+function _keepFrame(mod, route) {
+  const host = document.getElementById('embed-keep');
+  let f = _keepFrames[mod];
+  if (f && f.isConnected) {
+    if (f.contentWindow) f.contentWindow.postMessage({ type: 'proc:navigate', route: route }, window.location.origin);
+    return f;
+  }
+  f = document.createElement('iframe');
+  f.id = mod === 'travel' ? 'travel-frame' : 'proc-frame';
+  f.setAttribute('data-testid', mod === 'travel' ? 'travel-frame' : 'procurement-frame');
+  f.title = mod === 'travel' ? 'Travel' : 'Procurement';
+  f.src = '/api/procurement-portal' + (route === '/' ? '/' : route) + (route.indexOf('?') >= 0 ? '&embed=1' : '?embed=1');
+  f.style.cssText = 'display:block;width:100%;height:calc(100vh - 104px);border:0;border-radius:14px;background:#FDF5F7';
+  host.appendChild(f);
+  _keepFrames[mod] = f;
+  return f;
+}
+function _keepShow(page) {
+  const on = page === 'procurement' || page === 'travel';
+  const host = document.getElementById('embed-keep'), content = document.getElementById('content');
+  if (host) host.style.display = on ? '' : 'none';
+  if (content) content.style.display = on ? 'none' : '';
+  Object.keys(_keepFrames).forEach(function (k) { if (_keepFrames[k]) _keepFrames[k].style.display = k === page ? 'block' : 'none'; });
+}
+function _keepReset() {
+  Object.keys(_keepFrames).forEach(function (k) { if (_keepFrames[k]) _keepFrames[k].remove(); delete _keepFrames[k]; });
+  _keepShow('');
+}
 function renderProcurement(c) {
-  const src = '/api/procurement-portal' + (_procRoute === '/' ? '/' : _procRoute) + (_procRoute.indexOf('?') >= 0 ? '&embed=1' : '?embed=1');
-  c.innerHTML = '<iframe id="proc-frame" data-testid="procurement-frame" title="Procurement" src="' + src + '" ' +
-    'style="display:block;width:100%;height:calc(100vh - 104px);border:0;border-radius:14px;background:#FDF5F7"></iframe>';
+  c.innerHTML = '';
+  _keepFrame('procurement', _procRoute);
+  _keepShow('procurement');
   _procSyncActive(_procRoute);
 }
 function _procSyncActive(route) {
@@ -1798,9 +1831,9 @@ function navigateTravel(route) {
   navigate('travel');
 }
 function renderTravel(c) {
-  const src = '/api/procurement-portal' + _travelRoute + (_travelRoute.indexOf('?') >= 0 ? '&embed=1' : '?embed=1');
-  c.innerHTML = '<iframe id="travel-frame" data-testid="travel-frame" title="Travel" src="' + src + '" ' +
-    'style="display:block;width:100%;height:calc(100vh - 104px);border:0;border-radius:14px;background:#FDF5F7"></iframe>';
+  c.innerHTML = '';
+  _keepFrame('travel', _travelRoute);
+  _keepShow('travel');
   _travelSyncActive(_travelRoute);
 }
 function _travelSyncActive(route) {
@@ -1822,8 +1855,9 @@ function _travelSyncActive(route) {
 window.addEventListener('message', function (ev) {
   if (ev.origin !== window.location.origin || !ev.data || ev.data.source !== 'nishka-procurement') return;
   const d = ev.data;
-  if (d.type === 'proc:route' && currentPage === 'travel') { _travelRoute = d.route || '/travel'; _travelSyncActive(_travelRoute); }
-  else if (d.type === 'proc:route') { _procRoute = d.route || '/'; _procSyncActive(_procRoute); }
+  const fromTravel = _keepFrames.travel && ev.source === _keepFrames.travel.contentWindow;
+  if (d.type === 'proc:route' && fromTravel) { _travelRoute = d.route || '/travel'; if (currentPage === 'travel') _travelSyncActive(_travelRoute); }
+  else if (d.type === 'proc:route') { _procRoute = d.route || '/'; if (currentPage === 'procurement') _procSyncActive(_procRoute); }
   else if (d.type === 'proc:inbox') { _procSetInboxBadge(d.count); }
   else if (d.type === 'proc:unauthorized') { _sessionExpired('token_expired'); }
 });
@@ -1845,6 +1879,7 @@ async function renderPage(page) {
   const root = document.getElementById('content');
   if (!root) { console.error('[portal renderPage] #content element missing'); return; }
   const _myToken = ++_renderToken;  // claim this render; stale async writes will bail
+  _keepShow(page);  // pt.502 — Procurement / Travel frames stay alive behind other pages
   // pt.494 — each render owns a fresh box inside #content: a slow previous page that finishes late
   // writes into its own (now detached) box instead of over the page the user moved to.
   const c = document.createElement('div');

@@ -1423,7 +1423,7 @@ class NudgeNowBody(BaseModel):
 
 
 # ── pt.270 — 21:00 escalation to Tariq/Javeed + weekly read scorecard ─────────
-ESCALATION_DEFAULT_IDS = ["107", "007"]   # Tariq, Javeed
+ESCALATION_DEFAULT_IDS = ["007"]   # pt.502 — Javeed only (Tariq stopped 11/11/2026)
 
 
 def _escalation_due(cfg: dict, now: datetime) -> bool:

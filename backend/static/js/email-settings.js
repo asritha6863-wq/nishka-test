@@ -588,8 +588,8 @@ function _esRenderSchedulers() {
             </label>
             <input id="es-esc-time-${s.key}" data-testid="es-esc-time" type="time" value="${s.escalation_time_uae || '21:00'}" style="width:110px;${inp}" />
             <span style="font-size:11px;color:#6B7280">ping employee IDs</span>
-            <input id="es-esc-ids-${s.key}" data-testid="es-esc-ids" value="${(s.escalation_ids || ['107','007']).join(', ')}" placeholder="107, 007" style="${inp};width:160px" />
-            <span style="font-size:10px;color:#9CA3AF">WhatsApp to Tariq (#107) &amp; Javeed (#007) with the names still unread after the nudge — only when someone is still unread.</span>
+            <input id="es-esc-ids-${s.key}" data-testid="es-esc-ids" value="${(s.escalation_ids || ['007']).join(', ')}" placeholder="007" style="${inp};width:160px" />
+            <span style="font-size:10px;color:#9CA3AF">WhatsApp to Javeed (#007) with the names still unread after the nudge — only when someone is still unread.</span>
           </div>
         </div>
       `;

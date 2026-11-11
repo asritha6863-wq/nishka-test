@@ -16,6 +16,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { EmployeePicker, Person } from '../../components/EmployeePicker';
 import { api } from '../../services/api';
+import { DuplicateRequestWarning } from '../../components/procurement/DuplicateRequestWarning';
 
 interface Line { description: string; brand?: string; model?: string; qty: string; unit: string; price: string; item_id?: string | null }
 interface Category { category_id: string; name: string; color: string; default_type: string; owner_ids: string[]; owners: { name: string }[] }
@@ -516,6 +517,7 @@ export default function NewRequisition() {
                 {!isBill && <Text style={styles.lineTotal}>{money((Number(l.qty) || 0) * (Number(l.price) || 0))}</Text>}
               </View>
             ))}
+            {!isBill && <DuplicateRequestWarning texts={lines.map((l) => l.description)} />}
             {lines.length < MAX_LINES && (
               <TouchableOpacity style={styles.addLine} onPress={() => setLines((ls) => [...ls, blankLine()])} testID="pr-add-line">
                 <Ionicons name="add-circle-outline" size={16} color={Colors.primary} />

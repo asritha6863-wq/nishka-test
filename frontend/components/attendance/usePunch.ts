@@ -3,8 +3,7 @@ import { Platform } from 'react-native';
 import { attendanceAPI } from '../../services/api';
 import { getFreshLocation, getCurrentLocation } from '../LocationGate';
 
-declare const faceapi: any;
-const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model';
+import { loadFaceModels } from '../../utils/faceApi';
 
 export type SelfieStep = 'camera' | 'matching' | 'done';
 
@@ -52,12 +51,8 @@ export function usePunch({ employeeId, enabled, disabledReason, needSelfie, onDo
     setSelfieStep('matching');
     try {
       const video = selfieVideoRef.current;
-      if (!video || typeof faceapi === 'undefined') throw new Error('Camera not ready');
-      if (!faceapi.nets.ssdMobilenetv1.isLoaded) {
-        await faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL);
-        await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
-        await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
-      }
+      if (!video) throw new Error('Camera not ready');
+      const faceapi = await loadFaceModels();
       const detection = await faceapi.detectSingleFace(video).withFaceLandmarks().withFaceDescriptor();
       if (!detection) { setActionError('No face detected. Please look at the camera and try again.'); setSelfieStep('camera'); return; }
       const canvas = document.createElement('canvas');

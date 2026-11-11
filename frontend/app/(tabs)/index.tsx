@@ -36,6 +36,7 @@ import { PunchCard } from '../../components/PunchCard';
 import { MyDutyCard } from '../../components/MyDutyCard';
 import { MyAssetsCard } from '../../components/assets/MyAssetsCard';
 import { SignaturesPendingCard } from '../../components/SignaturesPendingCard';
+import { LicenceRenewalsCard } from '../../components/home/LicenceRenewalsCard';
 import { SpendCard } from '../../components/SpendCard';
 
 // Module definitions for the Nishka One platform dashboard
@@ -551,6 +552,13 @@ export default function Home() {
         {deferReady && !!user?.employee_id && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <SignaturesPendingCard employeeId={String(user.employee_id)} />
+          </View>
+        )}
+
+        {/* pt.502 — store licences expiring within 60 days (007 / renewal team / HR / store directors; hides itself when empty) */}
+        {deferReady && !!user?.employee_id && (
+          <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
+            <LicenceRenewalsCard />
           </View>
         )}
 

@@ -77,7 +77,7 @@ async def _sales_report(cfg: dict) -> dict:
 
 async def _sales_report_nudge(cfg: dict, base: Optional[dict] = None) -> dict:
     base = base or await _sales_report(await get_scheduler("sales_report"))
-    esc = await _people(cfg.get("escalation_ids") or ["107", "007"])
+    esc = await _people(cfg.get("escalation_ids") or ["007"])
     return {"people": [p for p in base["people"] if p["has_phone"]], "channels": ["whatsapp"], "escalation": esc,
             "note": "Today's Daily Sales WhatsApp recipients who still have no read receipt at nudge time; the 21:00 escalation goes to the IDs shown."}
 

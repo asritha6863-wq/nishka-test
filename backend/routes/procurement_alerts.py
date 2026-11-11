@@ -464,6 +464,25 @@ def approver_messages(pr: dict, stage: str, actor: Optional[dict], reason: str) 
     return wa, subject, html
 
 
+async def one_tap(pr: dict, stage: str, p: dict, wa: str, html: str, app_link: str) -> tuple:
+    """pt.425 / pt.502 — the approver's own one-tap Approve / Reject page (no sign-in, 48 h, single use) leads the message;
+    the app link stays as 'full details'. E-mail gets Approve / Reject buttons (both open the confirm page — nothing happens on a click alone)."""
+    from routes.procurement_quick_decide import make_decide_link
+    link = await make_decide_link(pr, stage, str(p.get("employee_id")))
+    if not link:
+        return wa, html
+    taps = f"✅ Approve: {link}?a=approve · ❌ Reject (short reason): {link}?a=reject (one tap, no sign-in, 48 h)"
+    if app_link in wa:
+        wa = wa.replace(app_link, f"{taps} · full details {app_link}", 1)
+    else:
+        wa += f" | {taps}"
+    btn = "display:inline-block;padding:11px 22px;border-radius:999px;color:#fff;font-weight:800;text-decoration:none;font-size:14px;margin:0 8px 8px 0"
+    buttons = (f"<div style='margin:16px 0 4px'><a href='{link}?a=approve' style='{btn};background:#0F766E' data-testid='mail-one-tap-approve'>✓ Approve</a>"
+               f"<a href='{link}?a=reject' style='{btn};background:#B91C1C' data-testid='mail-one-tap-reject'>✕ Reject</a></div>"
+               "<p style='margin:0;font-size:12px;color:#6B7280'>No sign-in needed — Approve opens a one-tap confirm, Reject asks for a short reason. Valid 48 hours, for you only.</p>")
+    return wa, html.replace("</div></div></body>", buttons + "</div></div></body>", 1)
+
+
 def _step_of(pr: dict) -> str:
     """'step 3 of 6' for the current stage of a submitted request."""
     stages = [s for s in (pr.get("stages") or []) if s not in (pr.get("skipped_stages") or [])]
@@ -584,13 +603,7 @@ async def notify_stage(pr: dict, stage: str, actor: Optional[dict], settings: di
     wa, subject, html = approver_messages(pr, stage, actor, reason)
 
     async def _personal(p: dict) -> tuple:
-        # pt.425 — each approver gets their own 48-hour one-tap decide link (no sign-in) next to the app link
-        from routes.procurement_quick_decide import make_decide_link
-        link = await make_decide_link(pr, stage, str(p.get("employee_id")))
-        if not link:
-            return wa, html
-        return (wa + f" | Decide in one tap (48 h, no sign-in): {link}",
-                html.replace("</div></div></body>", f"<p style='margin:14px 0 0;font-size:13px;color:#4B5563'>In a hurry? <a href='{link}' style='color:#C04365;font-weight:700'>Decide in one tap</a> — valid 48 hours, for you only.</p></div></div></body>", 1))
+        return await one_tap(pr, stage, p, wa, html, pr_link(pr["pr_id"], "approve"))
     return await _dispatch(kind="approval_needed", pr=pr, people=people, wa_text=wa, subject=subject, html=html, settings=settings,
                            notif_title=f"Approval needed · {pr.get('number')}", notif_type="proc_approval_needed",
                            exclude_id=str((actor or {}).get("employee_id") or "") or None, stage=stage, personalize=_personal)
@@ -749,9 +762,15 @@ async def run_aging_check(force: bool = False, dry_run: bool = False, requested_
                             "would_cc": [{"employee_id": p["employee_id"], "name": p["name"]} for p in cc], "requester": requester and {"employee_id": requester["employee_id"], "name": requester["name"]}})
             continue
         wa, subject, html = aging_messages(pr, info, limit, n, cc_names)
-        all_rows = await _dispatch(kind="aging_approver", pr=pr, people=approvers + cc, wa_text=wa, subject=subject, html=html, settings=settings,
-                                   notif_title=f"⏳ {pr.get('number')} waiting {info['aging_days']:g} working days" + (f" · reminder #{n}" if n > 1 else ""), notif_type="proc_aging")
         appr_ids = {p["employee_id"] for p in approvers}
+
+        async def _aging_personal(p: dict, _pr=pr, _wa=wa, _html=html, _ids=appr_ids) -> tuple:  # pt.502 — approvers can decide straight from the reminder
+            if p.get("employee_id") not in _ids:
+                return _wa, _html
+            return await one_tap(_pr, _pr["status"], p, _wa, _html, pr_link(_pr["pr_id"]))
+        all_rows = await _dispatch(kind="aging_approver", pr=pr, people=approvers + cc, wa_text=wa, subject=subject, html=html, settings=settings,
+                                   notif_title=f"⏳ {pr.get('number')} waiting {info['aging_days']:g} working days" + (f" · reminder #{n}" if n > 1 else ""), notif_type="proc_aging",
+                                   personalize=_aging_personal)
         rows, cc_rows = [r for r in all_rows if r["employee_id"] in appr_ids], [r for r in all_rows if r["employee_id"] not in appr_ids]
         req_rows = []
         if requester:

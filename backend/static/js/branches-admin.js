@@ -55,6 +55,7 @@ async function _brRefresh() {
   const branches = await r.json();
   let _unassigned = {};
   try { const ur = await fetch(API + '/branches/unassigned-counts'); if (ur.ok) _unassigned = await ur.json(); } catch (e) { /* badge is best-effort */ }
+  const _renew = await _brNextRenewals();
   const _brCanon = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
   let h = '';
@@ -69,7 +70,7 @@ async function _brRefresh() {
     h += `
       <div class="card" data-testid="br-row-${b.branch_id}" style="padding:14px;border:1px solid #E5E7EB;border-radius:10px;background:#FFFFFF;display:flex;justify-content:space-between;align-items:flex-start;gap:14px">
         <div style="flex:1;min-width:0">
-          <div style="font-size:16px;font-weight:800;color:#1E1B2E;letter-spacing:0.3px">${(b.name || b.branch_id || '').toUpperCase()}${unBadge}</div>
+          <div style="font-size:16px;font-weight:800;color:#1E1B2E;letter-spacing:0.3px">${(b.name || b.branch_id || '').toUpperCase()}${unBadge}${_brRenewPill(b, _renew)}</div>
           <div style="font-size:11px;color:#9CA3AF;font-family:monospace;margin-top:2px">${b.branch_id} · ${b.location || '—'}${b.phone ? ' · ☎ ' + b.phone : ''}${(b.aliases || []).length ? ' · also spelt ' + b.aliases.join(', ') : ''}</div>`;
     h += `
           <div style="display:flex;gap:18px;margin-top:10px;flex-wrap:wrap">
@@ -118,6 +119,29 @@ async function _brRefresh() {
 }
 
 let _brAllBranches = [];
+
+// pt.502 — each store's NEXT licence expiry (trade licence / Ejari / labour card) as a coloured countdown on its card
+async function _brNextRenewals() {
+  const out = {};
+  try {
+    const r = await fetch(API + '/branch-docs');
+    if (!r.ok) return null;
+    ((await r.json()).branches || []).forEach(b => {
+      const docs = Object.values(b.docs || {}).filter(d => d.days_left !== null && d.days_left !== undefined).sort((a, c) => a.days_left - c.days_left);
+      out[_brCanonKey(b.branch_id)] = docs[0] || null;
+    });
+  } catch (e) { return null; }
+  return out;
+}
+function _brRenewPill(b, renew) {
+  if (!renew) return '';
+  const d = renew[_brCanonKey(b.branch_id)], id = _brCanonKey(b.branch_id);
+  if (!d) return `<span data-testid="br-renew-${id}" title="No licence expiry dates entered yet — Licences & renewals above" style="display:inline-block;margin-left:8px;background:#F3F4F6;color:#6B7280;font-size:10px;font-weight:800;border-radius:999px;padding:3px 9px;vertical-align:middle">licence dates not entered</span>`;
+  const n = d.days_left;
+  const [bg, fg] = n <= 7 ? ['#FEE2E2', '#991B1B'] : n <= 30 ? ['#FFEDD5', '#9A3412'] : n <= 60 ? ['#FEF3C7', '#92400E'] : ['#DCFCE7', '#166534'];
+  const txt = n < 0 ? `${d.label} expired ${-n} d ago` : n === 0 ? `${d.label} expires today` : `${d.label} · ${n} day${n === 1 ? '' : 's'} left`;
+  return `<span data-testid="br-renew-${id}" data-days="${n}" title="Next renewal: ${d.label} expires ${String(d.expiry_date || '').split('-').reverse().join('/')}" style="display:inline-block;margin-left:8px;background:${bg};color:${fg};font-size:10px;font-weight:800;border-radius:999px;padding:3px 9px;vertical-align:middle;letter-spacing:0">${txt}</span>`;
+}
 
 // pt.446/451 — where a store from this list is used + which stores still need a GPS pin (shown under the list everywhere the list appears)
 async function _brRenderReach(host, branches) {

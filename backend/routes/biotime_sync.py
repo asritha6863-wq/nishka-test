@@ -514,12 +514,14 @@ async def bulk_toggle_mobile_checkin(item: BulkMobileToggle):
 @router.get("/biotime/mobile-checkin-list")
 async def get_mobile_checkin_list():
     """Get all employees with their (effective) mobile check-in status."""
-    from routes.mobile_punch import get_settings as _mp_settings, may_punch
+    from routes.mobile_punch import get_settings as _mp_settings, may_punch, punch_places
+    from routes.branches import get_branches
+    from helpers.branch_scope import normalize_branch
     s = await _mp_settings()
     employees = []
     async for user in db.users.find(
         {"is_active": {"$ne": False}},
-        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch": 1, "branch_id": 1, "assigned_branches": 1, "allow_mobile_checkin": 1, "mobile_checkin_blocked": 1, "is_active": 1}
+        {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch": 1, "branch_id": 1, "assigned_branches": 1, "allow_mobile_checkin": 1, "mobile_checkin_blocked": 1, "is_active": 1, "punch_stores": 1}
     ).sort("employee_id", 1):
         ok, _ = await may_punch(user, s)
         employees.append({
@@ -529,8 +531,10 @@ async def get_mobile_checkin_list():
             "branch": user.get("branch") or user.get("branch_id") or "",
             "allow_mobile": ok,
             "blocked": bool(user.get("mobile_checkin_blocked")),
+            "punch_places": punch_places(user), "punch_stores": user.get("punch_stores") or [],  # pt.502
         })
-    return {"employees": employees, "all_staff": bool(s.get("all_staff"))}
+    stores = sorted({normalize_branch(b.get("name")) for b in await get_branches() if b.get("name")} | {"HO"})
+    return {"employees": employees, "all_staff": bool(s.get("all_staff")), "stores": stores}
 
 
 @router.get("/biotime/sync-history")

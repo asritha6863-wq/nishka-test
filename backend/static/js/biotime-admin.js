@@ -166,7 +166,7 @@ async function addTerminalMapping() {
 // pt.433 — Punch review tab: the day's mobile punches as a strip of selfie cards with flags; HR approves or queries in one tap
 function mpShowTab(tab) { renderMobileCheckinConfig(document.getElementById('content'), tab); }
 
-const _PR_FLAG = { late: ['⏰ late', '#FEE2E2', '#991B1B'], away_from_store: ['📍 away from store', '#FEF3C7', '#92400E'], store_pin_missing: ['📍 store pin missing', '#FEF3C7', '#92400E'], other_store: ['📍 other store', '#E0E7FF', '#3730A3'], face_mismatch: ['🙍 face mismatch', '#FEE2E2', '#991B1B'], no_selfie: ['no selfie', '#F1F5F9', '#475569'] };
+const _PR_FLAG = { late: ['⏰ late', '#FEE2E2', '#991B1B'], away_from_store: ['📍 away from store', '#FEF3C7', '#92400E'], store_pin_missing: ['📍 store pin missing', '#FEF3C7', '#92400E'], other_store: ['📍 other store', '#E0E7FF', '#3730A3'], pending_approval: ['⏳ other store · waiting for manager', '#FEF3C7', '#92400E'], other_store_approved: ['✓ other store · manager approved', '#DCFCE7', '#166534'], face_mismatch: ['🙍 face mismatch', '#FEE2E2', '#991B1B'], no_selfie: ['no selfie', '#F1F5F9', '#475569'] };
 
 async function renderPunchReview(c, date, store) {
   const today = new Date(Date.now() + 4 * 3600 * 1000).toISOString().slice(0, 10);
@@ -195,6 +195,7 @@ async function renderPunchReview(c, date, store) {
             <div style="font-size:12px;color:#334155">${x.branch || '—'} · in <b>${x.check_in || '—'}</b>${x.check_out ? ` · out <b>${x.check_out}</b>` : ''}${x.shift_start ? ` · shift ${x.shift_start}` : ''}</div>
             <div style="display:flex;flex-wrap:wrap;gap:4px">${(x.flags || []).map(f => { const m = _PR_FLAG[f] || [f, '#F1F5F9', '#475569']; const extra = f === 'late' ? ` +${x.late_min} min` : f === 'away_from_store' && x.geo_distance_m ? ` ${Math.round(x.geo_distance_m)} m` : ''; return `<span style="background:${m[1]};color:${m[2]};border-radius:6px;padding:1px 7px;font-size:11px;font-weight:700">${m[0]}${extra}</span>`; }).join('') || '<span style="background:#DCFCE7;color:#166534;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:700">✓ clean</span>'}</div>
             ${x.alerted && x.alerted.length ? `<div style="font-size:10.5px;color:#9ca3af">manager alerted: ${x.alerted.join(', ')}</div>` : ''}
+            ${x.punch_approval ? `<div data-testid="pr-approval-${x.attendance_id}" style="font-size:10.5px;color:#6b7280">${x.punch_approval.status === 'pending' ? 'waiting for ' + (x.punch_approval.approver_name || x.punch_approval.approver_id) + ' (WhatsApp one-tap)' : (x.punch_approval.status === 'approved' ? 'approved' : 'rejected') + ' by ' + (x.punch_approval.decided_by_name || '') + (x.punch_approval.note ? ' — ' + x.punch_approval.note : '')}</div>` : ''}
             <div style="margin-top:auto">${rv ? `<div data-testid="pr-state-${x.attendance_id}" style="font-size:12px;color:${rv.status === 'approved' ? '#166534' : '#B45309'};font-weight:700">${rv.status === 'approved' ? '✓ Approved' : '? Queried'} by ${rv.by_name}${rv.note ? ` — ${rv.note}` : ''} <a href="#" data-testid="pr-clear-${x.attendance_id}" onclick="prAct('${x.attendance_id}','clear');return false" style="color:#6b7280;font-weight:400;margin-left:6px">undo</a></div>`
               : `<div style="display:flex;gap:6px"><button data-testid="pr-approve-${x.attendance_id}" onclick="prAct('${x.attendance_id}','approve')" style="flex:1;background:#DCFCE7;color:#166534;border:0;padding:7px;border-radius:8px;font-weight:700;cursor:pointer;font-size:12px">✓ Approve</button><button data-testid="pr-query-${x.attendance_id}" onclick="prAct('${x.attendance_id}','query')" style="flex:1;background:#FEF3C7;color:#92400E;border:0;padding:7px;border-radius:8px;font-weight:700;cursor:pointer;font-size:12px">? Query</button></div>`}</div>
           </div></div>`;
@@ -353,7 +354,7 @@ async function renderMobileCheckinConfig(container, tab) {
     // Employee Table
     html += '<div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden">';
     html += '<table style="width:100%;border-collapse:collapse" id="mobile-checkin-table">';
-    html += '<thead><tr style="background:#f9fafb"><th style="padding:10px 16px;text-align:left;border-bottom:2px solid #e5e7eb">ID</th><th style="padding:10px 16px;text-align:left;border-bottom:2px solid #e5e7eb">Name</th><th style="padding:10px 16px;text-align:left;border-bottom:2px solid #e5e7eb">Role</th><th style="padding:10px 16px;text-align:left;border-bottom:2px solid #e5e7eb">Branch</th><th style="padding:10px 16px;text-align:center;border-bottom:2px solid #e5e7eb">Mobile Check-in</th></tr></thead>';
+    html += '<thead><tr style="background:#f9fafb"><th style="padding:10px 16px;text-align:left;border-bottom:2px solid #e5e7eb">ID</th><th style="padding:10px 16px;text-align:left;border-bottom:2px solid #e5e7eb">Name</th><th style="padding:10px 16px;text-align:left;border-bottom:2px solid #e5e7eb">Role</th><th style="padding:10px 16px;text-align:left;border-bottom:2px solid #e5e7eb">Branch</th><th style="padding:10px 16px;text-align:left;border-bottom:2px solid #e5e7eb">Punch-in places</th><th style="padding:10px 16px;text-align:center;border-bottom:2px solid #e5e7eb">Mobile Check-in</th></tr></thead>';
     html += '<tbody>';
     for (const emp of employees) {
       const isOn = emp.allow_mobile;
@@ -365,17 +366,48 @@ async function renderMobileCheckinConfig(container, tab) {
         <td style="padding:8px 16px;border-bottom:1px solid #f3f4f6">${emp.name}</td>
         <td style="padding:8px 16px;border-bottom:1px solid #f3f4f6;text-transform:capitalize">${emp.role || '--'}</td>
         <td style="padding:8px 16px;border-bottom:1px solid #f3f4f6">${emp.branch || '--'}</td>
+        <td data-testid="mp-places-cell-${emp.employee_id}" style="padding:8px 16px;border-bottom:1px solid #f3f4f6;font-size:12px">${(emp.punch_places || []).join(' · ') || '--'}${(emp.punch_stores || []).length ? ' <span style="color:#6366F1;font-size:10px;font-weight:700">ticked by HR</span>' : ''}
+          ${rules && rules.can_edit ? `<a href="#" data-testid="mp-places-${emp.employee_id}" onclick="mpPlacesOpen('${emp.employee_id}');return false" style="color:#C04365;font-weight:700;margin-left:6px">change</a>` : ''}</td>
         <td style="padding:8px 16px;border-bottom:1px solid #f3f4f6;text-align:center">
           <button data-testid="mp-toggle-${emp.employee_id}" onclick="toggleMobileCheckin('${emp.employee_id}', ${!isOn})" style="background:${toggleBg};color:${toggleColor};border:2px solid ${toggleColor};padding:4px 16px;border-radius:20px;cursor:pointer;font-weight:600;font-size:12px;min-width:80px">${isOn ? 'ENABLED' : offLabel}</button>
         </td>
       </tr>`;
     }
-    html += '</tbody></table></div>';
+    html += '</tbody></table></div><div id="mp-places-host"></div>';
+    window._mpPlaces = { employees, stores: data.stores || [] };
 
     c.innerHTML = html;
   } catch(e) {
     c.innerHTML = '<p style="color:red">Error: ' + e.message + '</p>';
   }
+}
+
+// pt.502 — HR ticks the stores a person may punch in at; anywhere else is accepted but waits for their manager's one-tap OK
+function mpPlacesOpen(eid) {
+  const d = window._mpPlaces || {}, emp = (d.employees || []).find(e => e.employee_id === eid);
+  if (!emp) return;
+  const home = String(emp.branch || '').toUpperCase(), ticked = new Set(emp.punch_stores || []);
+  const boxes = (d.stores || []).map(s => `<label style="display:flex;gap:6px;align-items:center;font-size:13px;padding:3px 0"><input type="checkbox" class="mp-place-box" value="${s}" data-testid="mp-place-${s.replace(/[^A-Za-z0-9]/g, '')}" ${ticked.has(s) || s === home ? 'checked' : ''} ${s === home ? 'disabled' : ''}> ${s}${s === home ? ' <span style="color:#6b7280;font-size:11px">(own store, always)</span>' : ''}</label>`).join('');
+  document.getElementById('mp-places-host').innerHTML = `<div onclick="if(event.target===this)mpPlacesClose()" style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:9999;display:flex;align-items:center;justify-content:center">
+    <div data-testid="mp-places-modal" style="background:#fff;border-radius:12px;width:420px;max-width:92vw;max-height:85vh;overflow:auto;padding:20px">
+      <h3 style="margin:0 0 4px;font-size:17px">Punch-in places · ${emp.name}</h3>
+      <p style="font-size:12px;color:#6b7280;margin:0 0 10px">Tick every store ${String(emp.name || '').split(' ')[0]} may punch in at. A punch at any other store is still accepted, but waits for their manager to approve it on WhatsApp. Nothing ticked = own store + assigned stores.</p>
+      <div style="columns:2;margin-bottom:12px">${boxes}</div>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button data-testid="mp-places-cancel" onclick="mpPlacesClose()" style="padding:8px 16px;border:1px solid #e5e7eb;background:#fff;border-radius:8px;cursor:pointer">Cancel</button>
+      <button data-testid="mp-places-save" onclick="mpPlacesSave('${eid}')" style="padding:8px 18px;background:#C04365;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer">Save</button></div>
+      <div id="mp-places-msg" data-testid="mp-places-msg" style="font-size:12px;margin-top:8px"></div></div></div>`;
+}
+function mpPlacesClose() { const h = document.getElementById('mp-places-host'); if (h) h.innerHTML = ''; }
+async function mpPlacesSave(eid) {
+  const stores = [...document.querySelectorAll('.mp-place-box:checked:not(:disabled)')].map(b => b.value);
+  const msg = document.getElementById('mp-places-msg');
+  msg.textContent = 'Saving…';
+  try {
+    const r = await fetch('/api/attendance/mobile-settings/punch-places', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: _mpEid(), target_employee_id: eid, stores }) });
+    const d = await r.json();
+    if (!r.ok) { msg.innerHTML = `<span style="color:#B91C1C">${d.detail || 'Could not save'}</span>`; return; }
+    mpPlacesClose(); navigate('mobile-checkin-config');
+  } catch (e) { msg.textContent = 'Error: ' + e.message; }
 }
 
 function filterMobileList() {

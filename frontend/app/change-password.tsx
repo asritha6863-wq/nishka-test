@@ -6,6 +6,7 @@ import { BackButton } from '../components/BackButton';
 import { PasswordInput } from '../components/PasswordInput';
 import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
+import { offerEnableBiometric } from '../services/biometric';
 
 export default function ChangePassword() {
   const user = useAuthStore((state) => state.user);
@@ -48,6 +49,7 @@ export default function ChangePassword() {
         current_password: currentPassword,
         new_password: newPassword,
       });
+      if (user?.employee_id) await offerEnableBiometric(user.employee_id, 'password');
       Alert.alert('Success', 'Password changed successfully', [
         { text: 'OK', onPress: () => router.back() }
       ]);

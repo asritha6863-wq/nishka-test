@@ -11,9 +11,9 @@ import { useAuthStore } from '../../store/authStore';
 
 import { BackButton } from '../../components/BackButton';
 
-declare const faceapi: any;
+import { loadFaceModels } from '../../utils/faceApi';
 
-const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model';
+let faceapi: any;
 
 type Step = 'loading' | 'ready' | 'detecting' | 'blink_check' | 'capturing' | 'preview' | 'submitting' | 'done' | 'error';
 
@@ -59,20 +59,8 @@ export default function FaceRegisterScreen() {
 
     const loadModels = async () => {
       try {
-        // Wait for face-api.js to be available from CDN
-        let attempts = 0;
-        while (typeof faceapi === 'undefined' && attempts < 30) {
-          await new Promise(r => setTimeout(r, 500));
-          attempts++;
-        }
-        if (typeof faceapi === 'undefined') {
-          throw new Error('Face detection library not loaded');
-        }
-
         setMessage('Loading face detection models...');
-        await faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL);
-        await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
-        await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+        faceapi = await loadFaceModels();
         setStep('ready');
         setMessage('Models loaded. Tap "Start Camera" to begin.');
       } catch (e: any) {
@@ -219,6 +207,12 @@ export default function FaceRegisterScreen() {
   };
 
   const retryCapture = () => {
+    if (!faceapi) {  // pt.502 — the library itself failed to download: fetch it again
+      setStep('loading'); setError(''); setMessage('Loading face detection models...');
+      loadFaceModels().then((fa) => { faceapi = fa; setStep('ready'); setMessage('Models loaded. Tap "Start Camera" to begin.'); })
+        .catch((e: any) => { setStep('error'); setError(e?.message || 'Failed to load face detection'); });
+      return;
+    }
     setCapturedImage(null);
     setCapturedDescriptor(null);
     blinkCountRef.current = 0;

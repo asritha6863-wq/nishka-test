@@ -102,6 +102,7 @@ _PUBLIC_PREFIXES = (
     "/api/procurement/po-ack/",  # pt.345 — supplier PO acknowledgement page (token in URL)
     "/api/procurement/grn-proof/",  # pt.436 — supplier proof-of-delivery PDF (hashed token in URL, 90 days)
     "/api/travel/confirm/",  # pt.376 — requester one-tap confirm page for a single-quote recommendation (hashed token in URL, single-use)
+    "/api/attendance/punch-decide/",  # pt.502 — manager one-tap approve / reject of a punch at another store (hashed token, single-use)
     "/api/procurement/decide/",  # pt.425 — approver one-tap decide page from the approval alert (hashed token in URL, single-use)
     "/api/sales-report/file/",
     "/api/sales-dashboard/v2/stock-velocity-radar/views/by-token/",

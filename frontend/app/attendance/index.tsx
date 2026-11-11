@@ -24,16 +24,26 @@ import { BackButton } from '../../components/BackButton';
 
 const LEAVE_TYPE_COLORS: Record<string, string> = {
   annual: '#3B82F6',
-  sick: '#EF4444',
-  emergency: '#F59E0B',
-  unpaid: '#6B7280',
+  week_off: '#0F766E',
 };
 
 const LEAVE_TYPE_LABELS: Record<string, string> = {
   annual: 'Annual Leave',
-  sick: 'Sick Leave',
-  emergency: 'Emergency Leave',
-  unpaid: 'Unpaid Leave',
+  week_off: 'Week Off',
+};
+
+// pt.502 — week offs earned by working a full week; unused ones lapse at year end
+const remainingText = (type: string, b: any) =>
+  type === 'week_off' ? `${b.total - b.used} to take · earned this year, lapses ${b.lapses_on || '31/12'}` : `${b.total - b.used} remaining`;
+
+const geoText = (t: any) => {
+  const pa = t.punch_approval;
+  if (t.geo_status === 'pending_approval') return `Punched in at ${t.geo_branch} — waiting for ${pa?.approver_name ? pa.approver_name.split(' ')[0] : 'your manager'} to approve (not one of your punch-in places)`;
+  if (t.geo_status === 'other_store_approved') return `Punched in at ${t.geo_branch} — approved by ${pa?.decided_by_name || 'your manager'}`;
+  if (t.geo_status === 'within_range') return `Punched in at ${t.geo_branch}`;
+  if (t.geo_status === 'other_store') return `Punched in at ${t.geo_branch} (another store)`;
+  if (t.geo_status === 'store_pin_missing') return `Punched in — ${t.geo_branch} has no GPS pin yet, so this punch is marked for HR`;
+  return `Punched in ${Math.round(t.geo_distance_m || 0)} m away from ${t.geo_branch} — your manager can see this`;
 };
 
 export default function AttendanceHub() {
@@ -285,7 +295,15 @@ export default function AttendanceHub() {
             <View style={[styles.errorBanner, { backgroundColor: todayStatus.geo_status === 'within_range' ? '#ECFDF5' : '#FEF3C7' }]} testID="punch-geo-flag">
               <Ionicons name={todayStatus.geo_status === 'within_range' ? 'checkmark-circle-outline' : 'alert-circle-outline'} size={16} color={todayStatus.geo_status === 'within_range' ? '#047857' : '#92400E'} />
               <Text style={[styles.errorText, { color: todayStatus.geo_status === 'within_range' ? '#065F46' : '#92400E' }]}>
-                {todayStatus.geo_status === 'within_range' ? `Punched in at ${todayStatus.geo_branch}` : todayStatus.geo_status === 'other_store' ? `Punched in at ${todayStatus.geo_branch} (another store)` : todayStatus.geo_status === 'store_pin_missing' ? `Punched in — ${todayStatus.geo_branch} has no GPS pin yet, so this punch is marked for HR` : `Punched in ${Math.round(todayStatus.geo_distance_m || 0)} m away from ${todayStatus.geo_branch} — your manager can see this`}
+                {geoText(todayStatus)}
+              </Text>
+            </View>
+          )}
+          {todayStatus?.punch_approval?.status === 'rejected' && !todayStatus?.check_in_time && (
+            <View style={[styles.errorBanner, { backgroundColor: '#FEF2F2' }]} testID="punch-rejected-banner">
+              <Ionicons name="close-circle-outline" size={16} color="#B91C1C" />
+              <Text style={[styles.errorText, { color: '#991B1B' }]}>
+                {`Your punch at ${todayStatus.punch_approval.store} was rejected by ${todayStatus.punch_approval.decided_by_name || 'your manager'}${todayStatus.punch_approval.note ? `: ${todayStatus.punch_approval.note}` : ''}. Please punch in at one of your own stores.`}
               </Text>
             </View>
           )}
@@ -394,17 +412,15 @@ export default function AttendanceHub() {
             <Text style={styles.sectionTitle}>Leave Balance</Text>
             <View style={styles.leaveBalanceGrid} data-testid="leave-balance-grid">
               {Object.entries(summary.leave_balance).map(([type, balance]: [string, any]) => (
-                <View key={type} style={styles.leaveBalanceCard}>
+                <View key={type} style={styles.leaveBalanceCard} testID={`leave-balance-${type}`}>
                   <View style={[styles.leaveTypeIndicator, { backgroundColor: LEAVE_TYPE_COLORS[type] || '#6B7280' }]} />
                   <Text style={styles.leaveTypeName}>{LEAVE_TYPE_LABELS[type] || type}</Text>
                   <View style={styles.leaveBalanceNumbers}>
                     <Text style={styles.leaveUsed}>{balance.used}</Text>
                     <Text style={styles.leaveSlash}>/</Text>
-                    <Text style={styles.leaveTotal}>{balance.total === 999 ? '∞' : balance.total}</Text>
+                    <Text style={styles.leaveTotal}>{balance.total}</Text>
                   </View>
-                  <Text style={styles.leaveRemaining}>
-                    {balance.total === 999 ? 'Unlimited' : `${balance.total - balance.used} remaining`}
-                  </Text>
+                  <Text style={styles.leaveRemaining}>{remainingText(type, balance)}</Text>
                 </View>
               ))}
             </View>

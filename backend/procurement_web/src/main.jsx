@@ -4,7 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import { AuthProvider } from './auth';
 import { ToastProvider } from './ui';
-import { EMBED, tokenStore } from './api';
+import { EMBED, tokenStore, goToPortalShell } from './api';
 import './index.css';
 
 if (EMBED) {
@@ -43,6 +43,7 @@ class ErrorBoundary extends React.Component {
   }
 }
 
+function start() {
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ErrorBoundary>
@@ -56,3 +57,6 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     </ErrorBoundary>
   </React.StrictMode>
 );
+}
+
+if (!goToPortalShell()) start();
