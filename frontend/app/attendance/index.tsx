@@ -56,6 +56,7 @@ export default function AttendanceHub() {
   const [pendingLeaves, setPendingLeaves] = useState<any[]>([]);
   const [faceStatus, setFaceStatus] = useState<any>(null);
   const [punchRules, setPunchRules] = useState<any>(null); // pt.432 — mobile punch-in rules for this person
+  const [boardAllowed, setBoardAllowed] = useState(false); // pt.505 — Staff Attendance board
   const [outPassActive, setOutPassActive] = useState(false);
   const [goingOut, setGoingOut] = useState(false);
   const [returningIn, setReturningIn] = useState(false);
@@ -80,6 +81,7 @@ export default function AttendanceHub() {
       setSummary(summaryRes.data);
       setFaceStatus(faceRes.data);
       setPunchRules(rulesRes?.data || null);
+      attendanceAPI.getBoardAccess(user.employee_id).then((r) => setBoardAllowed(!!r.data?.allowed)).catch(() => setBoardAllowed(false));
       
       // Check for active out-pass
       const passes = outPassRes.data?.passes || [];
@@ -510,6 +512,19 @@ export default function AttendanceHub() {
                 {faceStatus?.status === 'approved' ? 'Face OK' : faceStatus?.status === 'pending' ? 'Face Pending' : 'Register Face'}
               </Text>
             </TouchableOpacity>
+
+            {boardAllowed && (
+              <TouchableOpacity
+                style={styles.quickActionCard}
+                onPress={() => router.push('/attendance/board' as any)}
+                testID="staff-board-btn"
+              >
+                <View style={[styles.quickActionIcon, { backgroundColor: '#DCFCE7' }]}>
+                  <Ionicons name="people-circle-outline" size={24} color="#047857" />
+                </View>
+                <Text style={styles.quickActionTitle}>Staff Attendance</Text>
+              </TouchableOpacity>
+            )}
 
             {isManager && (
               <TouchableOpacity

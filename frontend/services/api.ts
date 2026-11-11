@@ -643,6 +643,10 @@ export const attendanceAPI = {
   },
   getTeamAttendance: (manager_id: string) =>
     api.get(`/attendance/team/${manager_id}`),
+  // pt.505 — Staff attendance board (owner / HR / Bushra: all stores; managers: own stores)
+  getBoardAccess: (employee_id: string) => api.get('/attendance/board/access', { params: { employee_id } }),
+  getBoard: (employee_id: string, date?: string, branch?: string) =>
+    api.get('/attendance/board', { params: { employee_id, date, branch: branch || undefined } }),
   getSummary: (employee_id: string, month?: number, year?: number) => {
     const params = new URLSearchParams();
     if (month) params.append('month', String(month));

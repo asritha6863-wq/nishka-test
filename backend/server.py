@@ -304,6 +304,8 @@ from routes import push_web  # pt.425 — browser / phone push subscriptions + s
 app.include_router(push_web.router)
 from routes import region_check  # pt.282 — backend ⇄ MongoDB region diagnostics
 app.include_router(region_check.router)
+from routes import attendance_board  # pt.505 — Today's Attendance board (all stores, machine + app punches, Excel)
+app.include_router(attendance_board.router)
 
 # pt.273 — Procurement portal SPA · pt.438 — lives INSIDE the backend (backend/procurement_web) and is compiled by the backend
 # (build.sh at deploy, helpers/proc_web_build at start-up when missing / stale); served under /api/procurement-portal so it shares the JWT.

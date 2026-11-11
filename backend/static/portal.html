@@ -799,6 +799,7 @@ function renderSidebar() {
   if (canSeeDashboard()) {
     html += '<div class="nav-item" data-nav="dashboard" data-testid="nav-dashboard" onclick="navigate(\'dashboard\')">Dashboard</div>';
   }
+  html += '<div id="nav-att-board-slot"></div>';  // pt.505 — Staff Attendance (shown when /attendance/board/access allows)
   // BUG FIX (v208 — 15/05/2026): These 5 HR/People items used to be hardcoded
   // as "baseline navigation everyone needs". That broke the explicit "Pick
   // which portal modules this user can see — empty list = no portal access"
@@ -926,6 +927,7 @@ function renderSidebar() {
     _add('category-remap', 'Category Re-map', {style: 'font-weight:600;color:#DC2626'});
   }
   document.getElementById('sidebar-items').innerHTML = html;
+  if (typeof _loadAttBoardNav === 'function') _loadAttBoardNav(); else window.addEventListener('load', function () { if (typeof _loadAttBoardNav === 'function') _loadAttBoardNav(); });
   _loadSecurityNavBadge();
   _procLoadSidebarMeta();
   // pt.126.14 — remember the first module this user can open so login / refresh
@@ -1871,7 +1873,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',manual:'Manual / Help',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-pool':'Pool Distribution','incentive-calculator':'Incentive Calculator','incentive-exemptions':'Zero-Making Exemptions','sales-analysis':'Sales Analysis','target-audit':'Target Audit Log','stock-turn':'Stock Turn','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','escalation-board':'Escalation Board','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','branches-admin':'Branches','licence-calendar':'Licence Calendar','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','nexus-settings':'Messaging Provider — e& Nexus','ai-assistant':'Nishka AI Assistant','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','scheme-customers':'Scheme Customers','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration','trusted-devices-admin':'Trusted Devices','category-remap':'Category Re-map','security-log':'Security Log','procurement':'Procurement','it-assets':'IT Assets',travel:'Travel','branch-locations':'Store GPS pins','mobile-checkin-config':'Mobile Check-in Config'};
+  const titles = {dashboard:'Dashboard',manual:'Manual / Help',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-pool':'Pool Distribution','incentive-calculator':'Incentive Calculator','incentive-exemptions':'Zero-Making Exemptions','sales-analysis':'Sales Analysis','target-audit':'Target Audit Log','stock-turn':'Stock Turn','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','escalation-board':'Escalation Board','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','branches-admin':'Branches','licence-calendar':'Licence Calendar','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','nexus-settings':'Messaging Provider — e& Nexus','ai-assistant':'Nishka AI Assistant','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','scheme-customers':'Scheme Customers','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration','trusted-devices-admin':'Trusted Devices','category-remap':'Category Re-map','security-log':'Security Log','procurement':'Procurement','it-assets':'IT Assets',travel:'Travel','branch-locations':'Store GPS pins','mobile-checkin-config':'Mobile Check-in Config','attendance-board':'Staff Attendance'};
   return titles[page] || page;
 }
 
@@ -2022,6 +2024,7 @@ async function renderPage(page) {
     case 'face-approvals': await renderFaceApprovals(c); break;
     case 'biotime-dashboard': await renderBiotimeDashboard(c); break;
     case 'mobile-checkin-config': await renderMobileCheckinConfig(c); break;
+    case 'attendance-board': if (await _ensure('renderAttendanceBoard', 'attendance-board.js')) await _safeCall('Staff Attendance', () => renderAttendanceBoard(c)); break;
     case 'leave-accrual-run': await renderLeaveAccrualRun(c); break;
     case 'payroll-settings': await renderPayrollSettings(c); break;
     case 'salary-grades': await renderSalaryGrades(c); break;
@@ -2664,6 +2667,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/scheme-customers.js"></script>
 <script src="/api/portal-assets/attendance-settings.js"></script>
 <script src="/api/portal-assets/duty-roster.js"></script>
+<script src="/api/portal-assets/attendance-board.js"></script>
 <script src="/api/portal-assets/payroll.js"></script>
 <script src="/api/portal-assets/incentive-calculator.js"></script>
 <script src="/api/portal-assets/sales-analysis.js"></script>
