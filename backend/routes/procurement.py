@@ -2007,7 +2007,7 @@ async def list_pos(request: Request, status: Optional[str] = None, supplier_id: 
             continue
         rows.append(r)
     rows.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
-    return {"purchase_orders": rows}
+    return {"purchase_orders": rows[:max(1, min(limit, 1000))]}
 
 
 def _receive_pct(po: dict) -> float:

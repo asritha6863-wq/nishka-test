@@ -22,3 +22,5 @@
 - Spend / budget visibility per category: all = 007, superadmin, Finance & Accounts dept, Chairman (001), MD (002);
   others = categories they head / PO-own / validate + named viewers (Settings, per category): diamond 114, gold 058,
   packaging 016, uniforms 110, marketing → MARKETING dept staff. Vibin via owner of packaging/gold/diamond.
+
+## pt.500 DONE (11/11/2026) — see PRD.md top entry. Pending owner decisions: cancel duplicate PR-2026-0150? correct PR-2026-0087 ERP PO number "PO" → 26PO00024?
