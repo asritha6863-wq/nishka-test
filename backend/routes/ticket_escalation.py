@@ -158,15 +158,12 @@ async def notify_assigned(ticket: dict, assignee_id: str, approved_by_name: str 
 
 
 async def tracker(ticket: dict, title: str, lead: str, kind: str, whatsapp: bool) -> list:
-    """pt.336 — request tracker: the requester (WhatsApp at the big moments, in-app otherwise) + the person the ticket is FOR (in-app)."""
+    """pt.336 — request tracker: the requester (WhatsApp at the big moments, in-app otherwise). pt.506 — a ticket raised
+    FOR a colleague updates only the person who raised it."""
     tid = ticket.get("ticket_id")
     req = str(ticket.get("created_by") or "")
-    fe = str((ticket.get("for_employee") or {}).get("employee_id") or "")
     wa = f"{title} · {_summary(ticket)} | {lead} | Open: {ticket_link(tid)}"
-    rows = [await _ping(req, title, lead, wa, kind, tid, whatsapp=whatsapp)] if req else []
-    if fe and fe != req:
-        rows.append(await _ping(fe, title, lead, wa, kind, tid, whatsapp=False))
-    return rows
+    return [await _ping(req, title, lead, wa, kind, tid, whatsapp=whatsapp)] if req else []
 
 
 async def notify_approver(ticket: dict, approver_id: str) -> list:
@@ -174,7 +171,9 @@ async def notify_approver(ticket: dict, approver_id: str) -> list:
     if not approver_id:
         return []
     tid = ticket.get("ticket_id")
-    lead = f"{ticket.get('created_by_name')} raised '{ticket.get('title')}' — it waits for your approval before IT picks it up."
+    sf = ticket.get("store_flow") or {}
+    then = f" and then {sf['steps'][-1]['name']} (store director)" if len(sf.get("steps") or []) > 1 and sf["steps"][-1]["employee_id"] != str(approver_id) else ""
+    lead = f"{ticket.get('created_by_name')} raised '{ticket.get('title')}' — it waits for your approval{then} before {ticket.get('routed_to_department') or 'IT'} picks it up."
     wa = f"🎫 Ticket awaiting your approval · {_summary(ticket)} | {lead} | Approve: {ticket_link(tid)}"
     return [await _ping(approver_id, f"Approval needed · {tid}", lead, wa, "ticket_approval_needed", tid)]
 
@@ -191,7 +190,7 @@ async def run_ticket_escalations(force: bool = False, dry_run: bool = False, req
     results, escalated = [], 0
     async for t in db.tickets.find({"status": {"$in": OPEN_FOR_ESCALATION}}, {"_id": 0, "attachments": 0, "setup_checklist": 0}):
         routing = routings.get(t.get("category"))
-        if not routing:
+        if not routing or t.get("store_flow") is not None:  # pt.506 — store chain tickets escalate via ticket_store_flow
             continue
         lvl2, lvl3 = routing.get("level_2") or {}, routing.get("level_3") or {}
         em = bool(t.get("emergency"))
@@ -313,19 +312,26 @@ def escalation_plan(ticket: dict, routing: Optional[dict]) -> dict:
     l1 = (routing.get("level_1") or {}).get("employee_name") or ticket.get("assigned_to_name") or "IT"
     if ticket.get("status") == "pending_approval":
         who = ticket.get("pending_approval_by_name") or "your manager"
-        return {"emergency": em, "steps": [], "sentence": f"Waiting for {who}'s approval — the IT clock starts the moment it is approved."}
+        sf = ticket.get("store_flow") or {}
+        rest = [s["name"] for s in (sf.get("steps") or [])[(sf.get("current") or 0) + 1:]]
+        dept = ticket.get("routed_to_department") or "IT"
+        return {"emergency": em, "steps": [], "sentence": f"Waiting for {who}'s approval" + (f", then {', '.join(rest)}" if rest else "") + f" — the {dept} clock starts the moment it is approved."}
     start = clock_start(ticket)
     lvl = int(ticket.get("escalation_level") or 1)
     closed = ticket.get("status") in CLOSED_STATES
     due = _dt(ticket.get("emergency_due")) if em else _dt(ticket.get("sla_resolution_due"))
     steps = [{"key": "resolve", "label": "Resolve within 1 day" if em else "Target resolution", "who": ticket.get("assigned_to_name") or l1, "at": due.isoformat() if due else None, "ddmm": _ddmm(due) if due else "", "done": closed}]
     ed = emergency_days(routing)
-    for n, key in ((2, "level_2"), (3, "level_3")):
-        p = routing.get(key) or {}
-        days = ed[f"{key}_days"] if em else int(p.get("escalate_after_days") or 0)
-        if p.get("employee_id") and days and start:
-            on = start + timedelta(days=days)
-            steps.append({"key": key, "label": f"Level {n} informed", "who": p.get("employee_name"), "days": days, "on": _ddmm_date(on), "done": lvl >= n, "skipped": closed and lvl < n})
+    if ticket.get("store_flow") is not None:  # pt.506 — store chain: Tharique day 3 · Javeed day 5 (Sundays skipped)
+        from routes.ticket_store_flow import plan_steps
+        steps += plan_steps(ticket, closed)
+    else:
+        for n, key in ((2, "level_2"), (3, "level_3")):
+            p = routing.get(key) or {}
+            days = ed[f"{key}_days"] if em else int(p.get("escalate_after_days") or 0)
+            if p.get("employee_id") and days and start:
+                on = start + timedelta(days=days)
+                steps.append({"key": key, "label": f"Level {n} informed", "who": p.get("employee_name"), "days": days, "on": _ddmm_date(on), "done": lvl >= n, "skipped": closed and lvl < n})
     parts = [f"{steps[0]['who']} resolves by {steps[0]['ddmm']}" if steps[0]["ddmm"] else f"{steps[0]['who']} is on it"]
     parts += [f"{s['who']} informed {s['on']}" for s in steps[1:]]
     return {"emergency": em, "steps": steps, "sentence": " · ".join(parts) + (" if still open" if len(steps) > 1 and not closed else "")}
@@ -501,7 +507,8 @@ async def _loop():
     while True:
         from routes.ticket_jobs import run_confirmation_nudges, run_daily_plans, run_monthly_scorecards, run_sla_checks
         from routes.ticket_payment import run_pm_register
-        for job in (run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register):
+        from routes.ticket_store_flow import run_store_flow_escalations
+        for job in (run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register, run_store_flow_escalations):
             try:
                 res = await job()
                 hits = {k: res[k] for k in ("escalated", "nudged", "sent", "auto_closed", "breached", "copied") if res.get(k)}
@@ -735,3 +742,10 @@ async def escalation_run_now(body: RunIn, request: Request):
 async def nudges_run_now(body: RunIn, request: Request):
     actor = await _gate(request)
     return await run_reply_nudges(force=True, dry_run=bool(body.dry_run), requested_by=str(actor.get("employee_id") or ""))
+
+
+@router.post("/store-flow/run-now")
+async def store_flow_run_now(body: RunIn, request: Request):
+    await _gate(request)
+    from routes.ticket_store_flow import run_store_flow_escalations
+    return await run_store_flow_escalations(force=True, dry_run=bool(body.dry_run))

@@ -44,7 +44,15 @@ async def build_timeline(t: dict) -> dict:
     who_for = f" for {fe.get('name')}" if fe.get("name") and fe.get("employee_id") != t.get("created_by") else ""
     steps.append(_step("raised", "Request raised", "done", t.get("created_at"), t.get("created_by_name"), f"{t.get('type_name') or t.get('title') or ''}{who_for} · {t.get('store_name') or t.get('store_id') or ''}".strip(" ·")))
     # manager approval
-    if status == "pending_approval":
+    sf = t.get("store_flow")
+    if sf is not None:  # pt.506 — store IT / Finance chain: store manager → store director
+        if not sf.get("steps"):
+            steps.append(_step("approval", "Store approval", "skipped", None, "", "Not needed — raised by the store director"))
+        for i, st in enumerate(sf.get("steps") or []):
+            state = {"approved": "done", "rejected": "failed"}.get(st.get("state")) or ("current" if status == "pending_approval" and sf.get("current") == i else "skipped" if status in ("rejected", "cancelled") else "todo")
+            det = {"done": "Approved", "failed": "Rejected" + (f" — {st.get('note')}" if st.get("note") else ""), "current": f"Waiting for {_first(st.get('name'))} to approve"}.get(state, "")
+            steps.append(_step(f"approval_{st.get('role')}", f"{st.get('label')} approval", state, st.get("at"), st.get("by_name") or st.get("name"), det))
+    elif status == "pending_approval":
         steps.append(_step("approval", "Store manager approval", "current", None, t.get("pending_approval_by_name"), f"Waiting for {t.get('pending_approval_by_name') or 'the store manager'} to approve"))
     elif status == "rejected" and not t.get("assigned_at"):  # reject stamps approved_by/at with the rejecter — never reached IT
         steps.append(_step("approval", "Store manager approval", "failed", t.get("approved_at") or t.get("updated_at"), t.get("approved_by_name") or t.get("pending_approval_by_name"), "Rejected" + (f" — {t.get('resolution_notes')}" if t.get("resolution_notes") else "")))
@@ -57,12 +65,12 @@ async def build_timeline(t: dict) -> dict:
     # with IT
     if t.get("assigned_at") or t.get("assigned_to"):
         lvl = int(t.get("escalation_level") or 1)
-        det = f"Level {lvl}" + (f" · escalated" if lvl > 1 else "")
+        det = f"Level {lvl}" + (" · escalated" if lvl > 1 else "")
         steps.append(_step("assigned", f"With {t.get('routed_to_department') or 'IT'}", "done", t.get("assigned_at"), t.get("assigned_to_name"), det))
     elif status in ("open", "approved"):
-        steps.append(_step("assigned", "With IT", "current", None, "", "Waiting to be picked up"))
+        steps.append(_step("assigned", f"With {t.get('routed_to_department') or 'IT'}", "current", None, "", "Waiting to be picked up"))
     else:
-        steps.append(_step("assigned", "With IT", "todo"))
+        steps.append(_step("assigned", f"With {t.get('routed_to_department') or 'IT'}", "todo"))
     # IT decision (hardware) — spare reserved / handed, repair, buy
     lp = t.get("linked_pr") or {}
     pr_open = bool(lp.get("pr_id")) and lp.get("status") not in ("cancelled", "rejected")

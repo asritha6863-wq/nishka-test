@@ -333,7 +333,7 @@ async def run_sla_checks(force: bool = False, dry_run: bool = False, requested_b
             continue
         l2 = (routings.get(t.get("category")) or {}).get("level_2") or {}
         l2_id = str(l2.get("employee_id") or "")
-        if not l2_id or l2_id == str(t.get("assigned_to") or ""):
+        if not l2_id or l2_id == str(t.get("assigned_to") or "") or t.get("store_flow") is not None:  # pt.506 — store chain has its own escalation
             results.append({**base, "action": "none", "note": "no distinct Level 2 for this category"})
             continue
         if dry_run:

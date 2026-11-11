@@ -11,7 +11,6 @@ import {
   Modal,
   RefreshControl,
   Platform,
-  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -23,7 +22,8 @@ import { ReopenPanel } from '../../components/tickets/ReopenPanel';
 import { BackButton } from '../../components/BackButton';
 import { Chip } from '../../components/Chip';
 import { useAuthStore } from '../../store/authStore';
-import { ticketAPI, api, authedUrl } from '../../services/api';
+import { ticketAPI, api } from '../../services/api';
+import { TicketAttachments } from '../../components/tickets/TicketAttachments';
 import { TicketAssetsCard } from '../../components/assets/TicketAssetsCard';
 import { SetupChecklist } from '../../components/tickets/SetupChecklist';
 import { SetupHandover } from '../../components/tickets/SetupHandover';
@@ -132,6 +132,7 @@ interface Ticket {
   payment_correction?: any;
   fixed_owner?: boolean;
   pending_approval_by?: string | null;
+  store_flow?: any;
   confirm_mode?: string;
   store_feedback?: string;
   store_rating?: number;
@@ -260,7 +261,9 @@ export default function TicketDetailPage() {
   const isAdminLike = ['superadmin', 'coo'].includes(user?.role || '') || !!user?.is_admin;
   // pt.329 — payment-mode corrections: only the named approver (or admin / COO) approves; fixed owner; no generic resolve / assign
   const isPm = !!ticket?.payment_correction;
-  const canApprove = isPm ? (ticket?.pending_approval_by === user?.employee_id || isAdminLike) : hasPermission('helpdesk_pending', 'approve');
+  // pt.506 — store IT / Finance / Marketing chain (manager → director): only the approver whose turn it is (or admin / COO)
+  const isChain = isPm || !!ticket?.store_flow;
+  const canApprove = isChain ? (ticket?.pending_approval_by === user?.employee_id || isAdminLike || user?.employee_id === '007') : hasPermission('helpdesk_pending', 'approve');
   const canAssign = hasPermission('helpdesk_it_queue', 'assign');
   const canResolve = (ticket?.assigned_to === user?.employee_id || hasPermission('helpdesk_it_queue', 'assign')) && ticket?.created_by !== user?.employee_id;
   const canConfirm = ticket?.created_by === user?.employee_id || ['director', 'coo', 'superadmin'].includes(user?.role || '');
@@ -324,11 +327,11 @@ export default function TicketDetailPage() {
   const handleApprove = async () => {
     setActionLoading(true);
     try {
-      await ticketAPI.approve(ticket_id!, user!.employee_id);
-      Alert.alert('Success', 'Ticket approved');
+      const r = await ticketAPI.approve(ticket_id!, user!.employee_id);
+      notify('Approved', r?.data?.message || 'Ticket approved');
       loadTicket();
     } catch (error: any) {
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to approve ticket');
+      notify('Error', error.response?.data?.detail || 'Failed to approve ticket');
     } finally {
       setActionLoading(false);
     }
@@ -984,45 +987,14 @@ export default function TicketDetailPage() {
               </View>
             )}
 
-            {/* Attachments Section */}
-            {ticket.attachments && ticket.attachments.length > 0 && (
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Attachments ({ticket.attachments.length})</Text>
-                <View style={styles.attachmentsList}>
-                  {ticket.attachments.map((attachment: any, index: number) => (
-                    <View key={attachment.attachment_id || index} style={styles.attachmentCard}>
-                      <View style={styles.attachmentIcon}>
-                        <Ionicons 
-                          name={attachment.content_type?.startsWith('image/') ? 'image-outline' : 'document-text-outline'} 
-                          size={24} 
-                          color={Colors.primary} 
-                        />
-                      </View>
-                      <View style={styles.attachmentInfo}>
-                        <Text style={styles.attachmentName} numberOfLines={1}>{attachment.filename}</Text>
-                        <Text style={styles.attachmentMeta}>
-                          {attachment.size ? `${(attachment.size / 1024).toFixed(1)} KB` : ''} • Uploaded {getTimeAgo(attachment.uploaded_at)}
-                        </Text>
-                      </View>
-                      <TouchableOpacity 
-                        style={styles.downloadBtn}
-                        onPress={() => {
-                          // Open download URL in browser
-                          const downloadUrl = authedUrl(`${api.defaults.baseURL?.replace('/api', '')}/api/tickets/${ticket.ticket_id}/attachments/${attachment.attachment_id}`);
-                          if (Platform.OS === 'web') {
-                            window.open(downloadUrl, '_blank');
-                          } else {
-                            Linking.openURL(downloadUrl);
-                          }
-                        }}
-                      >
-                        <Ionicons name="download-outline" size={20} color={Colors.primary} />
-                      </TouchableOpacity>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            )}
+            {/* Attachments Section — pt.506 viewer + attach more */}
+            <TicketAttachments
+              ticketId={ticket.ticket_id}
+              attachments={ticket.attachments || []}
+              uploaderId={user.employee_id}
+              canAdd={!['closed', 'rejected', 'cancelled'].includes(ticket.status) && (ticket.created_by === user.employee_id || ticket.assigned_to === user.employee_id || ticket.pending_approval_by === user.employee_id || isAdminLike || isITSide)}
+              onAdded={loadTicket}
+            />
           </View>
         )}
 

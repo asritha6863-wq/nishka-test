@@ -408,6 +408,7 @@ async function renderTicketRouting(c) {
     
     let html = '<div class="card"><h3>Ticket Routing & Escalation Settings</h3>';
     html += '<p style="color:#666;margin-bottom:20px">Configure who receives tickets for each category. Level 1 is pinged (WhatsApp + in-app) the moment a ticket is assigned or approved; Level 2 / Level 3 are informed automatically when the ticket is still open after the day counts below.</p>';
+    html += '<div style="font-size:12.5px;color:#334155;background:#FFF7ED;border:1px solid #FED7AA;border-radius:8px;padding:10px 12px;margin-bottom:16px" data-testid="store-flow-rule">🏬 <b>Store IT / Finance / Marketing tickets</b> (incl. JewelStep stock &amp; payment corrections): store staff → Store manager → Store director (no director → cluster director) → department. On arrival IT → Mansur, Finance → Bimal, Marketing → Keerthi (e-mail + WhatsApp); still open 3 days after the director\'s approval → Tharique, 5 days → Javeed (Sundays not counted). These replace Level 2 / 3 below for store tickets. Updates go only to the person who raised the ticket.</div>';
     html += '<div id="engine-settings-box" data-testid="engine-settings-box"></div>';
     
     html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:20px;text-align:center">';

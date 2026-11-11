@@ -297,7 +297,9 @@ export default function CreateTicketPage() {
   };
 
   const goBack = () => {
-    if (step === 3) {
+    if (createdTicketId) { // pt.506 — after creating, one tap leaves the form (the steps are not screens to walk back through)
+      if (router.canGoBack()) router.back(); else router.replace('/modules/tickets-hub');
+    } else if (step === 3) {
       setStep(2);
     } else if (step === 2) {
       setStep(1);
@@ -465,18 +467,18 @@ export default function CreateTicketPage() {
       <View style={styles.header}>
         <BackButton onPress={goBack} />
         <Text style={styles.headerTitle}>
-          {step === 1 ? 'Select Category' : step === 2 ? 'Select Issue Type' : 'Ticket Details'}
+          {createdTicketId ? 'Ticket Created' : step === 1 ? 'Select Category' : step === 2 ? 'Select Issue Type' : 'Ticket Details'}
         </Text>
         <View style={{ width: 40 }} />
       </View>
 
       {/* Progress */}
-      <View style={styles.progressContainer}>
+      {!createdTicketId && <View style={styles.progressContainer}>
         <View style={styles.progressBar}>
           <View style={[styles.progressFill, { width: `${(step / 3) * 100}%` }]} />
         </View>
         <Text style={styles.progressText}>Step {step} of 3</Text>
-      </View>
+      </View>}
 
       <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 100 }}>
         {/* Success Screen */}

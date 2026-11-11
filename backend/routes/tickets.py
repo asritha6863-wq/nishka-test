@@ -1,20 +1,15 @@
 from fastapi import APIRouter, HTTPException, UploadFile, File, Request
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timedelta, timezone
-from bson import ObjectId
 import uuid
 import logging
 
 from database import db
 from helpers.permissions import get_user_permissions
-from helpers.serialize import serialize_doc
 from helpers.notifications import create_notification
-from helpers.audit import log_audit
 from helpers.org import get_department_head, get_branches_led_by, ACTIVE_FILTER, ticket_departments_for
 import base64
-import os
 from pathlib import Path
 
 router = APIRouter(prefix="/api", tags=["Tickets"])
@@ -817,6 +812,22 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         if not ticket.device_name:
             ticket.device_name = DEVICE_KINDS[device_kind]
         hardware_decision = {"decision": "buy", "label": HARDWARE_DECISIONS["buy"], "note": "New device request — buy by default (IT may change to Reuse spare)", "by": "system", "by_name": "Nishka One", "at": now}
+    # pt.506 — store IT / Finance tickets: staff → store manager → store director → department (director's own: straight through)
+    from routes.ticket_store_flow import plan as store_flow_plan, on_arrival
+    from helpers.branch_scope import normalize_branch
+    store_flow = await store_flow_plan(creator, ticket.store_id, ticket.category)
+    if store_flow is not None:
+        if for_employee and normalize_branch(for_employee.get("store_id") or "") != normalize_branch(ticket.store_id or ""):
+            raise HTTPException(status_code=400, detail=f"Pick a staff member of {store_name} — {for_employee['name']} works at {for_employee.get('store_id') or 'another store'}")
+        needs_approval = bool(store_flow["steps"])
+        pending_approval_by, pending_approval_by_name = (store_flow["steps"][0]["employee_id"], store_flow["steps"][0]["name"]) if needs_approval else (None, None)
+        if pm_details and needs_approval:
+            last = store_flow["steps"][-1]
+            pm_details["approver"] = {"employee_id": last["employee_id"], "name": last["name"], "role_label": last["label"]}
+            pm_details["approval_rule"] = " → ".join(f"{s['label']} ({s['name'].split()[0].title()})" for s in store_flow["steps"]) + " approve"
+        elif pm_details:
+            pm_details["approver"] = {"employee_id": created_by, "name": creator.get("name", created_by), "role_label": "Store director"}
+            pm_details["approval_rule"] = "Raised by the store director — no approval needed"
     if needs_approval:
         # Ticket needs approval before going to assignee
         initial_status = "pending_approval"
@@ -830,6 +841,9 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
             initial_status = "assigned"
         else:
             initial_status = "open"
+        if pm_details and (pm_details.get("owner") or {}).get("employee_id"):  # pt.506 — director's own payment correction → fixed owner
+            assigned_to, assigned_to_name, initial_status = pm_details["owner"]["employee_id"], pm_details["owner"].get("name") or "", "assigned"
+            pm_details["approved_at"], pm_details["approved_by"] = now.isoformat(), created_by
     
     ticket_doc = {
         "ticket_id": ticket_number,
@@ -907,9 +921,16 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         "emergency": emergency,
         "emergency_due": (now + timedelta(hours=EMERGENCY_HOURS)).isoformat() if emergency else None,
     }
+    if store_flow is not None:
+        ticket_doc["store_flow"] = store_flow
     
     await db.tickets.insert_one(ticket_doc)
     ticket_doc.pop("_id", None)
+    if store_flow is not None and store_flow["direct"]:
+        try:
+            await on_arrival(ticket_number)
+        except Exception as _me:  # noqa: BLE001
+            logging.warning("[tickets] store-flow arrival e-mail failed: %s", _me)
     # pt.324 — tell the assignee (or the approver) straight away: WhatsApp + in-app
     try:
         if assigned_to:
@@ -1293,6 +1314,11 @@ async def get_ticket(ticket_id: str, request: Request):
     _actor = dict(current_actor(request) or {})
     _viewer = str(_actor.get("employee_id") or "")
     ticket["escalation_plan"] = await escalation_plan_for(ticket)
+    for _a in ticket.get("attachments") or []:  # pt.506 — files kept on the old server disk were lost on restart
+        if _a.get("attachment_id"):
+            _a["missing"] = not _a.get("storage_path") and not (_a.get("file_path") and Path(_a["file_path"]).exists())
+            _a.pop("file_path", None)
+            _a.pop("storage_path", None)
     ticket["reopen"] = await reopen_state(ticket, _viewer)
     ticket["confirmation"] = await confirmation_state(ticket)
     from routes.ticket_jobs import sla_state
@@ -1473,6 +1499,11 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
     
     approver = await db.users.find_one({"employee_id": approved_by}, {"_id": 0})
     now = datetime.now(timezone.utc)
+    # pt.506 — store IT / Finance chain: store manager → store director; only the last approval hands it to the department
+    from routes.ticket_store_flow import advance as store_flow_advance, on_arrival
+    step = await store_flow_advance(ticket, approved_by)
+    if step and not step["done"]:
+        return {"success": True, "message": step["message"], "next_approver": step["next"]}
     
     # After approval, auto-assign to configured routing Level 1 assignee
     routing = await db.ticket_routing_settings.find_one({"category": ticket.get("category")}, {"_id": 0})
@@ -1534,7 +1565,8 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
     if not pm:
         try:
             from routes.ticket_escalation import tracker
-            nxt = f"now with IT ({assigned_to_name})" if assigned_to else "now in the IT queue"
+            _dept = ticket.get("routed_to_department") or "IT"
+            nxt = f"now with {_dept} ({assigned_to_name})" if assigned_to else f"now in the {_dept} queue"
             what = (" to check for a spare device or raise the purchase" if ticket.get("type_code") == DEVICE_REQUEST_CODE else "")
             await tracker({**ticket, **update_fields}, f"✅ {ticket_id} approved by {update_fields['approved_by_name']}", f"Your request was approved by {update_fields['approved_by_name']} — {nxt}{what}.", "ticket_approved", whatsapp=False)
         except Exception as _te:  # noqa: BLE001
@@ -1552,6 +1584,11 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
         "details": f"Ticket approved by {approver.get('name', approved_by) if approver else approved_by}" + (f" and assigned to {assigned_to_name}" if assigned_to else ""),
         "created_at": now
     })
+    if step:
+        try:
+            await on_arrival(ticket_id)
+        except Exception as _me:  # noqa: BLE001
+            logging.warning("[tickets] store-flow arrival e-mail failed: %s", _me)
     
     return {"success": True, "message": "Ticket approved" + (f" and assigned to {assigned_to_name}" if assigned_to else "")}
 
@@ -1570,6 +1607,8 @@ async def reject_ticket(ticket_id: str, rejected_by: str = "", reason: str = "")
     
     rejecter = await db.users.find_one({"employee_id": rejected_by}, {"_id": 0})
     now = datetime.now(timezone.utc)
+    from routes.ticket_store_flow import mark_rejected  # pt.506 — only the approver whose turn it is (or admin)
+    await mark_rejected(ticket, rejected_by, reason)
     
     await db.tickets.update_one(
         {"ticket_id": ticket_id},
@@ -2009,6 +2048,12 @@ async def add_ticket_comment(ticket_id: str, comment: TicketComment, created_by:
         "details": f"Added {'internal ' if comment.is_internal else ''}comment",
         "created_at": now
     })
+    if ticket.get("store_flow") and not comment.is_internal:  # pt.506 — the department hears about new information by e-mail
+        try:
+            from routes.ticket_store_flow import on_comment
+            await on_comment(ticket, comment.comment, created_by, comment_doc["created_by_name"])
+        except Exception as _me:  # noqa: BLE001
+            logging.warning("[tickets] store-flow comment e-mail failed: %s", _me)
     
     return {"success": True, "comment": comment_doc}
 
@@ -2193,14 +2238,39 @@ async def get_it_engineers():
     
     return engineers
 
-# File upload directory
-UPLOAD_DIR = Path("/tmp/ticket_attachments")
-UPLOAD_DIR.mkdir(exist_ok=True)
-
 class Base64AttachmentUpload(BaseModel):
     filename: str
     content_type: str
     base64_data: str
+
+ALLOWED_ATTACHMENT_TYPES = [
+    "image/jpeg", "image/png", "image/gif", "image/webp",
+    "application/pdf",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+]
+
+
+async def _save_attachment(ticket_id: str, filename: str, content_type: str, content: bytes, uploaded_by: str) -> dict:
+    """pt.506 — attachments live in object storage (database fallback), not on the server disk that is wiped on every deploy."""
+    from starlette.concurrency import run_in_threadpool
+    from helpers.object_storage import put_object, APP_NAME
+    if content_type not in ALLOWED_ATTACHMENT_TYPES:
+        raise HTTPException(status_code=400, detail=f"File type {content_type} not allowed")
+    att_id = f"ATT-{uuid.uuid4().hex[:8].upper()}"
+    file_ext = filename.split('.')[-1] if '.' in filename else 'bin'
+    path = f"{APP_NAME}/tickets/{ticket_id}/{att_id}.{file_ext}"
+    stored = await run_in_threadpool(put_object, path, content, content_type)
+    if not stored:
+        raise HTTPException(status_code=503, detail="File storage is unavailable — please try again in a minute")
+    att_record = {"attachment_id": att_id, "filename": filename, "storage_path": path, "content_type": content_type, "size": len(content),
+                  "uploaded_by": uploaded_by, "uploaded_at": datetime.now(timezone.utc).isoformat()}
+    await db.tickets.update_one({"ticket_id": ticket_id}, {"$push": {"attachments": att_record}})
+    await db.ticket_activity.insert_one({"log_id": f"LOG-{uuid.uuid4().hex[:8].upper()}", "ticket_id": ticket_id, "action": "attachment_added",
+                                         "details": f"Attached file: {filename}", "performed_by": uploaded_by, "created_at": datetime.now(timezone.utc).isoformat()})
+    return {"success": True, "message": "Attachment uploaded successfully",
+            "attachment": {k: att_record[k] for k in ("attachment_id", "filename", "content_type", "size")}}
+
 
 @router.post("/tickets/{ticket_id}/attachments/base64")
 async def upload_ticket_attachment_base64(
@@ -2209,83 +2279,17 @@ async def upload_ticket_attachment_base64(
     attachment: Base64AttachmentUpload
 ):
     """Upload an attachment to a ticket using base64 encoding (for web compatibility)"""
-    import base64
-    
-    # Verify ticket exists
-    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
-    if not ticket:
+    if not await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 1}):
         raise HTTPException(status_code=404, detail="Ticket not found")
-    
-    # Validate file type
-    allowed_types = [
-        "image/jpeg", "image/png", "image/gif", "image/webp",
-        "application/pdf",
-        "application/msword",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    ]
-    
-    if attachment.content_type not in allowed_types:
-        raise HTTPException(status_code=400, detail=f"File type {attachment.content_type} not allowed")
-    
-    # Decode base64
     try:
-        # Remove data URL prefix if present
         base64_data = attachment.base64_data
         if ',' in base64_data:
             base64_data = base64_data.split(',')[1]
         content = base64.b64decode(base64_data)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Invalid base64 data: {str(e)}")
-    
-    # Generate unique filename
-    file_ext = attachment.filename.split('.')[-1] if '.' in attachment.filename else 'bin'
-    unique_filename = f"{ticket_id}_{uuid.uuid4().hex[:8]}.{file_ext}"
-    file_path = UPLOAD_DIR / unique_filename
-    
-    # Save file
-    try:
-        with open(file_path, "wb") as f:
-            f.write(content)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to save file: {str(e)}")
-    
-    # Create attachment record
-    att_record = {
-        "attachment_id": f"ATT-{uuid.uuid4().hex[:8].upper()}",
-        "filename": attachment.filename,
-        "file_path": str(file_path),
-        "content_type": attachment.content_type,
-        "size": len(content),
-        "uploaded_by": uploaded_by,
-        "uploaded_at": datetime.now(timezone.utc).isoformat()
-    }
-    
-    # Update ticket with new attachment
-    await db.tickets.update_one(
-        {"ticket_id": ticket_id},
-        {"$push": {"attachments": att_record}}
-    )
-    
-    # Add activity log
-    await db.ticket_activity.insert_one({
-        "log_id": f"LOG-{uuid.uuid4().hex[:8].upper()}",
-        "ticket_id": ticket_id,
-        "action": "attachment_added",
-        "details": f"Attached file: {attachment.filename}",
-        "performed_by": uploaded_by,
-        "created_at": datetime.now(timezone.utc).isoformat()
-    })
-    
-    return {
-        "success": True,
-        "message": "Attachment uploaded successfully",
-        "attachment": {
-            "attachment_id": att_record["attachment_id"],
-            "filename": att_record["filename"],
-            "content_type": att_record["content_type"],
-            "size": att_record["size"]
-        }
-    }
+    return await _save_attachment(ticket_id, attachment.filename, attachment.content_type, content, uploaded_by)
+
 
 @router.post("/tickets/{ticket_id}/attachments")
 async def upload_ticket_attachment(
@@ -2294,103 +2298,36 @@ async def upload_ticket_attachment(
     file: UploadFile = File(...)
 ):
     """Upload an attachment to a ticket"""
-    # Verify ticket exists
-    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
-    if not ticket:
+    if not await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 1}):
         raise HTTPException(status_code=404, detail="Ticket not found")
-    
-    # Validate file type
-    allowed_types = [
-        "image/jpeg", "image/png", "image/gif", "image/webp",
-        "application/pdf",
-        "application/msword",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    ]
-    
-    if file.content_type not in allowed_types:
-        raise HTTPException(status_code=400, detail=f"File type {file.content_type} not allowed")
-    
-    # Generate unique filename
-    file_ext = file.filename.split('.')[-1] if '.' in file.filename else 'bin'
-    unique_filename = f"{ticket_id}_{uuid.uuid4().hex[:8]}.{file_ext}"
-    file_path = UPLOAD_DIR / unique_filename
-    
-    # Save file
-    try:
-        content = await file.read()
-        with open(file_path, "wb") as f:
-            f.write(content)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to save file: {str(e)}")
-    
-    # Create attachment record
-    attachment = {
-        "attachment_id": f"ATT-{uuid.uuid4().hex[:8].upper()}",
-        "filename": file.filename,
-        "file_path": str(file_path),
-        "content_type": file.content_type,
-        "size": len(content),
-        "uploaded_by": uploaded_by,
-        "uploaded_at": datetime.now(timezone.utc).isoformat()
-    }
-    
-    # Update ticket with new attachment
-    await db.tickets.update_one(
-        {"ticket_id": ticket_id},
-        {"$push": {"attachments": attachment}}
-    )
-    
-    # Add activity log
-    await db.ticket_activity.insert_one({
-        "log_id": f"LOG-{uuid.uuid4().hex[:8].upper()}",
-        "ticket_id": ticket_id,
-        "action": "attachment_added",
-        "details": f"Attached file: {file.filename}",
-        "performed_by": uploaded_by,
-        "created_at": datetime.now(timezone.utc).isoformat()
-    })
-    
-    return {
-        "success": True,
-        "message": "Attachment uploaded successfully",
-        "attachment": {
-            "attachment_id": attachment["attachment_id"],
-            "filename": attachment["filename"],
-            "content_type": attachment["content_type"],
-            "size": attachment["size"]
-        }
-    }
+    return await _save_attachment(ticket_id, file.filename, file.content_type, await file.read(), uploaded_by)
+
 
 @router.get("/tickets/{ticket_id}/attachments/{attachment_id}")
-async def get_ticket_attachment(ticket_id: str, attachment_id: str):
-    """Download a ticket attachment"""
-    ticket = await db.tickets.find_one({"ticket_id": ticket_id})
+async def get_ticket_attachment(ticket_id: str, attachment_id: str, download: bool = False):
+    """Open a ticket attachment in the browser (inline) — ?download=1 saves it instead."""
+    ticket = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0, "attachments": 1})
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
-    
-    # Find the attachment
-    attachment = None
-    for att in (ticket.get("attachments") or []):
-        if att.get("attachment_id") == attachment_id:
-            attachment = att
-            break
-    
+    attachment = next((a for a in (ticket.get("attachments") or []) if a.get("attachment_id") == attachment_id), None)
     if not attachment:
         raise HTTPException(status_code=404, detail="Attachment not found")
-    
-    file_path = Path(attachment["file_path"])
-    if not file_path.exists():
-        raise HTTPException(status_code=404, detail="Attachment file not found")
-    
-    def iter_file():
-        with open(file_path, "rb") as f:
-            yield from f
-    
-    return StreamingResponse(
-        iter_file(),
-        media_type=attachment["content_type"],
-        headers={"Content-Disposition": f'attachment; filename="{attachment["filename"]}"'}
-    )
+    content = None
+    if attachment.get("storage_path"):
+        from starlette.concurrency import run_in_threadpool
+        from helpers.object_storage import get_object
+        got = await run_in_threadpool(get_object, attachment["storage_path"])
+        content = got[0] if got else None
+    elif attachment.get("file_path") and Path(attachment["file_path"]).exists():
+        content = Path(attachment["file_path"]).read_bytes()
+    from urllib.parse import quote
+    from html import escape
+    from starlette.responses import HTMLResponse, Response
+    if content is None:  # opened in a browser tab — a readable page, not JSON
+        return HTMLResponse(status_code=404, content=f"<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>File not available</title></head><body style='font-family:Arial,sans-serif;padding:32px;color:#1E293B'><h2 style='color:#C04365'>This file is no longer available</h2><p>{escape(attachment.get('filename') or 'The file')} was saved before the storage fix and was lost when the server restarted.</p><p>Please attach it again on ticket {escape(ticket_id)}.</p></body></html>")
+    disp = "attachment" if download else "inline"
+    return Response(content=content, media_type=attachment["content_type"],
+                    headers={"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(attachment['filename'])}", "Cache-Control": "private, max-age=300"})
 
 
 # ============ Sales Targets API ============
