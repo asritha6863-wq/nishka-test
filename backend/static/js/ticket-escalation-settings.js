@@ -40,7 +40,7 @@ function _tesChips(scope, key, ids) {
       + (edit ? '<button onclick="_tesRemove(\'' + scope + '\',\'' + key + '\',\'' + eid + '\')" data-testid="tes-chip-remove-' + scope + '-' + key + '-' + eid + '" style="border:0;background:none;color:#C04365;cursor:pointer;font-size:14px;line-height:1;padding:0">×</button>' : '') + '</span>';
   }).join(' ');
   if (!ids || !ids.length) h = '<span style="font-size:12.5px;color:#B45309">Nobody yet</span>';
-  if (edit) h += ' <input list="tes-people" placeholder="+ add person (ID or name)" data-testid="tes-add-' + scope + '-' + key + '" onchange="_tesAdd(\'' + scope + '\',\'' + key + '\',this)" style="padding:5px 8px;border:1px solid #ddd;border-radius:999px;font-size:12.5px;min-width:200px">';
+  if (edit) h += ' <input list="tes-people" placeholder="+ add person" data-testid="tes-add-' + scope + '-' + key + '" onchange="_tesAdd(\'' + scope + '\',\'' + key + '\',this)" style="padding:5px 8px;border:1px solid #ddd;border-radius:999px;font-size:12.5px;min-width:200px">';
   return '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">' + h + '</div>';
 }
 
@@ -90,7 +90,7 @@ function _tesRender(c) {
   var h = '<div class="card" data-testid="tes-page"><h3 style="margin-bottom:4px">Store ticket approvals &amp; escalation</h3>';
   h += '<p style="color:#666;font-size:13px;margin:0 0 14px">Store staff → Store manager → Store director (no director → cluster director) → department. Every approver gets one-tap <b>Approve / Reject</b> links on WhatsApp (single use, 7 days; reject needs a reason). Updates go only to the person who raised the ticket. Changes apply straight away.</p>';
   if (!_tes.can_edit) h += '<div data-testid="tes-readonly" style="font-size:12.5px;background:#F1F5F9;border-radius:8px;padding:8px 12px;margin-bottom:14px;color:#475569">View only — only admins and Javeed can change these settings.</div>';
-  h += '<h4 style="margin:16px 0 8px">1 · Departments that use the store approval chain</h4>' + _tesCatsHtml();
+  h += '<h4 style="margin:16px 0 8px">1 · Departments that use the store approval chain</h4><div id="tes-cats">' + _tesCatsHtml() + '</div>';
   h += '<h4 style="margin:20px 0 4px">2 · First contact when the ticket reaches the department</h4><div style="font-size:12px;color:#666;margin-bottom:4px">E-mail + WhatsApp. The ticket itself is assigned to Level 1 in Ticket Routing.</div><div id="tes-first">' + _tesFirstHtml() + '</div>';
   h += '<h4 style="margin:20px 0 4px">3 · Escalation if still open</h4><div style="font-size:12px;color:#666;margin-bottom:4px">E-mail + WhatsApp + app; the ticket is marked Escalated. Replaces Level 2 / 3 of Ticket Routing for store tickets.</div><div id="tes-esc">' + _tesEscHtml() + '</div>';
   h += '<h4 style="margin:20px 0 8px">4 · Counting days</h4><label style="font-size:13px;display:flex;align-items:center;gap:8px"><input type="checkbox" data-testid="tes-skip-sundays"' + (_tesWork.skip_sundays ? ' checked' : '') + (_tes.can_edit ? '' : ' disabled') + ' onchange="_tesWork.skip_sundays=this.checked;_tesRefresh()"> Don\'t count Sundays</label>';
@@ -101,9 +101,12 @@ function _tesRender(c) {
   c.innerHTML = h;
 }
 
-function _tesRefresh() {
-  var page = document.querySelector('[data-testid="tes-page"]');
-  if (page) _tesRender(page.parentNode);
+function _tesRefresh() {  // only the edited sections — the Save row must survive an input's blur → change → refresh
+  var sec = { 'tes-cats': _tesCatsHtml, 'tes-first': _tesFirstHtml, 'tes-esc': _tesEscHtml, 'tes-preview': _tesPreview };
+  if (!document.getElementById('tes-cats')) { var page = document.querySelector('[data-testid="tes-page"]'); if (page) _tesRender(page.parentNode); return; }
+  Object.keys(sec).forEach(function (id) { var el = document.getElementById(id); if (el) el.innerHTML = sec[id](); });
+  var sun = document.querySelector('[data-testid="tes-skip-sundays"]');
+  if (sun) sun.checked = !!_tesWork.skip_sundays;
 }
 function _tesToggleCat(id, on) {
   var i = _tesWork.categories.indexOf(id);
@@ -152,7 +155,8 @@ async function _tesSave() {
     var d = await r.json();
     if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
     _tesSet(d);
-    _tesRefresh();
+    var page = document.querySelector('[data-testid="tes-page"]');
+    if (page) _tesRender(page.parentNode);
     _tesMsg('Saved — new tickets and the hourly escalation check use these settings now.');
   } catch (e) { _tesMsg('Not saved: ' + e.message, true); }
 }

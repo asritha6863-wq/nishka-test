@@ -1,3 +1,6 @@
+> **pt.507 (11/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt507_onetap_settings.py backend/tests/test_pt506_store_flow.py -p no:xdist` · `python3 tests/ui_pt507_portal.py` · `python3 tests/ui_pt507_extra.py` (QA 9001/9011/9012/9013). Tests insert their own `ticket_decide_tokens` rows (hash via `routes.ticket_quick_decide._hash` with backend .env loaded). ALWAYS delete `ticket_store_flow_settings` afterwards (no doc = the owner's defaults) and restore `ticket_counters` TKT-2026 seq (26).
+
+
 > **pt.506 (11/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt506_store_flow.py -p no:xdist` (QA 9013 staff / 9011 manager / 9012 director at HAMDAN + 9001 admin; QA-506 tickets deleted with activity/notifications/whatsapp log; ticket_counters TKT-2026 seq restored — real max is TKT-2026-00026). UI: `python3 tests/ui_pt506_smoke.py`, `python3 tests/ui_pt506_portal.py`. Never approve or edit real tickets; TKT-2026-00026 is read-only (its photo was lost on the old /tmp storage).
 
 

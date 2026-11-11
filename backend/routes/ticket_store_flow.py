@@ -90,13 +90,23 @@ async def save_settings(body: dict, actor: dict) -> dict:
     if not await can_edit(actor):
         raise HTTPException(status_code=403, detail="Only admins and Javeed can change the store ticket escalation settings")
     known = set((await get_categories_from_db()).keys())
-    cats = [c for c in dict.fromkeys(str(x) for x in body.get("categories") or [])]
+
+    def lst(v, what: str) -> list:
+        if v is None:
+            return []
+        if not isinstance(v, list):
+            raise HTTPException(status_code=400, detail=f"{what} must be a list")
+        return v
+    cats = [c for c in dict.fromkeys(str(x) for x in lst(body.get("categories"), "categories"))]
     bad = [c for c in cats if c not in known]
     if bad:
         raise HTTPException(status_code=400, detail=f"Unknown ticket category: {', '.join(bad)}")
+    arrival = body.get("arrival_ids") or {}
+    if not isinstance(arrival, dict):
+        raise HTTPException(status_code=400, detail="arrival_ids must be {category: [employee ids]}")
 
     async def people(ids, what: str, need: bool) -> List[str]:
-        ids = [i for i in dict.fromkeys(str(x).strip() for x in ids or []) if i]
+        ids = [i for i in dict.fromkeys(str(x).strip() for x in lst(ids, what)) if i]
         if need and not ids:
             raise HTTPException(status_code=400, detail=f"{what}: pick at least one person")
         if len(ids) > 5:
@@ -106,13 +116,19 @@ async def save_settings(body: dict, actor: dict) -> dict:
         if missing:
             raise HTTPException(status_code=400, detail=f"{what}: no active employee {', '.join(missing)}")
         return ids
-    first = {c: await people((body.get("arrival_ids") or {}).get(c), f"First contact for {c}", False) for c in cats}
+
+    def days_of(r) -> int:
+        try:
+            return int(r.get("after_days"))
+        except (AttributeError, TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Every escalation step needs a whole number of days")
+    first = {c: await people(arrival.get(c), f"First contact for {c}", False) for c in cats}
     rules, last = [], 0
-    raw_rules = sorted(body.get("escalation") or [], key=lambda r: int(r.get("after_days") or 0))
+    raw_rules = sorted(lst(body.get("escalation"), "escalation"), key=days_of)
     if len(raw_rules) > 4:
         raise HTTPException(status_code=400, detail="At most 4 escalation steps")
     for r in raw_rules:
-        d = int(r.get("after_days") or 0)
+        d = days_of(r)
         if not 1 <= d <= 30 or d == last:
             raise HTTPException(status_code=400, detail="Escalation days must be 1–30 and different for every step")
         rules.append({"after_days": d, "ids": await people(r.get("ids"), f"Escalation after {d} days", True)})

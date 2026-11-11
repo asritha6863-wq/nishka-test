@@ -22,6 +22,7 @@ router = APIRouter(prefix="/api/ticket-decide", tags=["Ticket quick decide"])
 TOKENS = "ticket_decide_tokens"
 DAYS = 7
 HEAD = "Nishka One · Helpdesk"
+_indexed = False
 
 
 def _hash(raw: str) -> str:
@@ -36,6 +37,11 @@ def _url(raw: str) -> str:
     return f"{_base()}/api/ticket-decide/{raw}"
 
 
+def _rel(raw: str) -> str:
+    """Links inside the page stay on the host that served it."""
+    return f"/api/ticket-decide/{raw}"
+
+
 async def make_links(ticket: dict, approver_id: str) -> Optional[dict]:
     """A fresh link for this approver (older unused ones for the same ticket are retired)."""
     if not approver_id or not _base() or not ticket.get("ticket_id"):
@@ -44,12 +50,17 @@ async def make_links(ticket: dict, approver_id: str) -> Optional[dict]:
     raw = secrets.token_urlsafe(24)
     tid = ticket["ticket_id"]
     await db[TOKENS].update_many({"ticket_id": tid, "employee_id": approver_id, "used_at": None}, {"$set": {"used_at": now, "superseded": True}})
+    exp = now + timedelta(days=DAYS)
     await db[TOKENS].insert_one({"token_hash": _hash(raw), "ticket_id": tid, "employee_id": approver_id, "created_at": now,
-                                 "expires_at": now + timedelta(days=DAYS), "used_at": None})
-    try:
-        await db[TOKENS].create_index("expires_at", expireAfterSeconds=0)
-    except Exception:  # noqa: BLE001
-        pass
+                                 "expires_at": exp, "purge_at": exp + timedelta(days=30), "used_at": None})  # kept a month past expiry → 'expired' page, not 'not valid'
+    global _indexed
+    if not _indexed:
+        try:
+            await db[TOKENS].create_index("purge_at", expireAfterSeconds=0)
+            await db[TOKENS].create_index("token_hash")
+            _indexed = True
+        except Exception:  # noqa: BLE001
+            pass
     return {"approve": _url(raw) + "?a=approve", "reject": _url(raw) + "?a=reject"}
 
 
@@ -103,17 +114,17 @@ def _form(token: str, rec: dict, t: dict, who: str, mode: str = "", error: str =
     err = f"<div class='note' style='border-left-color:#B91C1C;background:#FEF2F2' data-testid='tdecide-error'>{html.escape(error)}</div>" if error else ""
     head = (f"<h1>Approve {html.escape(t['ticket_id'])}?</h1><dl>{dl}</dl>{desc_html}"
             f"<p class='muted'>Deciding as <b>{html.escape(who)}</b> · this link works once and expires {_hhmm(rec['expires_at'])} GST.</p>{err}")
-    action = html.escape(_url(token))
+    action = html.escape(_rel(token))
     need = "<p id='decide-need-note' class='bad' style='display:none;font-size:13px;font-weight:700' data-testid='tdecide-need-note'>Please type a short reason first.</p>"
     if mode == "reject":
         form = (f"<form method='post' action='{action}' data-testid='tdecide-form'><div class='lbl'>Reason for rejecting (required — the person who raised it sees it)</div>"
                 f"<textarea name='note' autofocus placeholder='e.g. Already fixed / raise it under Finance / not needed' data-testid='tdecide-note'>{html.escape(note)}</textarea>{need}"
                 f"<button class='rej' name='action' value='reject' data-need-note='1' data-testid='tdecide-reject'>✕ Reject with this reason</button></form>"
-                f"<a class='alt' href='{html.escape(_url(token) + '?a=approve')}' data-testid='tdecide-switch-approve'>Approve instead</a>")
+                f"<a class='alt' href='{html.escape(_rel(token) + '?a=approve')}' data-testid='tdecide-switch-approve'>Approve instead</a>")
     else:
         form = (f"<form method='post' action='{action}' data-testid='tdecide-form'>"
                 f"<button class='ok' name='action' value='approve' data-testid='tdecide-approve'>✓ Approve</button></form>"
-                f"<a class='alt' style='color:#B91C1C' href='{html.escape(_url(token) + '?a=reject')}' data-testid='tdecide-switch-reject'>✕ Reject instead</a>")
+                f"<a class='alt' style='color:#B91C1C' href='{html.escape(_rel(token) + '?a=reject')}' data-testid='tdecide-switch-reject'>✕ Reject instead</a>")
     return _page(f"{'Reject' if mode == 'reject' else 'Approve'} · {t['ticket_id']}", head + form + _app_link(t["ticket_id"]) + _NEED_NOTE_JS, 400 if error else 200, head=HEAD)
 
 
@@ -126,6 +137,11 @@ async def _load(token: str) -> tuple:
 async def _name(eid: str) -> str:
     u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "name": 1}) or {}
     return u.get("name") or eid
+
+
+def _not_recorded(token: str, rec: dict, t: dict, why: str) -> HTMLResponse:
+    back = f"<a class='alt' href='{html.escape(_rel(token))}' data-testid='tdecide-retry'>← Back and try again</a>"
+    return _page("Could not record", f"<h1 class='bad'>Could not record your decision</h1><p data-testid='tdecide-error'>{html.escape(why)}</p>{back}{_app_link(t['ticket_id'])}", 400, head=HEAD)
 
 
 @router.get("/{token}", response_class=HTMLResponse)
@@ -164,8 +180,11 @@ async def ticket_decide(token: str, request: Request, action: str = Form(...), n
         res = await (approve_ticket(rec["ticket_id"], approved_by=rec["employee_id"]) if action == "approve" else reject_ticket(rec["ticket_id"], rejected_by=rec["employee_id"], reason=note))
     except HTTPException as e:
         await db[TOKENS].update_one({"_id": rec["_id"]}, {"$set": {"used_at": None, "last_error": str(e.detail)[:200]}})  # nothing changed — give the link back
-        back = f"<a class='alt' href='{html.escape(_url(token))}' data-testid='tdecide-retry'>← Back and try again</a>"
-        return _page("Could not record", f"<h1 class='bad'>Could not record your decision</h1><p data-testid='tdecide-error'>{html.escape(str(e.detail))}</p>{back}{_app_link(t['ticket_id'])}", 400, head=HEAD)
+        return _not_recorded(token, rec, t, str(e.detail))
+    except Exception as e:  # noqa: BLE001
+        logger.exception("[ticket-decide] %s failed for %s", action, rec["ticket_id"])
+        await db[TOKENS].update_one({"_id": rec["_id"]}, {"$set": {"used_at": None, "last_error": str(e)[:200]}})
+        return _not_recorded(token, rec, t, "Something went wrong — nothing was changed. Please try again.")
     await db.ticket_activity.insert_one({"log_id": f"LOG-{secrets.token_hex(4).upper()}", "ticket_id": t["ticket_id"], "action": "decided_from_whatsapp", "performed_by": rec["employee_id"],
                                          "performed_by_name": who, "details": f"{'Approved' if action == 'approve' else 'Rejected'} from the WhatsApp one-tap link", "created_at": now})
     tid = html.escape(t["ticket_id"])
