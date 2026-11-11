@@ -289,6 +289,17 @@ export default function TicketsHubPage() {
     
     return (
       <View style={styles.dashboardContent}>
+        {/* pt.508 — Approval speed (store managers, directors, admins) */}
+        {user && (['manager', 'director', 'cluster_director', 'zonal_director', 'coo', 'md', 'chairman', 'superadmin'].includes(String(user.role || '').toLowerCase()) || (user as any).is_admin || user.employee_id === '007') && (
+          <TouchableOpacity style={styles.speedEntry} onPress={() => router.push('/tickets/approval-speed')} testID="approval-speed-entry">
+            <Ionicons name="speedometer-outline" size={22} color={Colors.primary} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.speedTitle}>Approval speed</Text>
+              <Text style={styles.speedSub}>How long store tickets wait at the manager and director — slowest first</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
+          </TouchableOpacity>
+        )}
         {/* Stats Grid - Clickable for priority filtering */}
         <View style={styles.statsGrid}>
           <TouchableOpacity 
@@ -673,6 +684,9 @@ const styles = StyleSheet.create({
   dashboardContent: {
     padding: 16,
   },
+  speedEntry: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#fff', borderRadius: 14, padding: 14, borderWidth: 1, borderColor: Colors.border, marginBottom: 14 },
+  speedTitle: { fontSize: 15, fontWeight: '700', color: Colors.textPrimary },
+  speedSub: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },
   statsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',

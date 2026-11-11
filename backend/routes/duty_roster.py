@@ -342,6 +342,16 @@ async def _wa(eid: str, text: str, kind: str) -> None:
         logger.warning("[duty-roster] whatsapp to %s failed: %s", eid, e)
 
 
+async def _ask(kind: str, ref: str, approver: str, title: str, body: str, sub: str = "", ref_type: str = "duty_roster", notif: str = "duty_roster_approval") -> None:
+    """pt.508 — approval requests go through the approval engine: WhatsApp once (24 h one-tap link), e-mail buttons, e-mail reminders."""
+    try:
+        from routes import approval_engine
+        s = await get_settings()
+        await approval_engine.request(kind, ref, approver, head=title, lead=body, notif_type=notif, reference_type=ref_type, reference_id=ref, sub=sub, whatsapp=s.get("notify_whatsapp", True))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[duty-roster] approval request to %s failed: %s", approver, e)
+
+
 async def _notify(eid: str, title: str, body: str, kind: str, wa: bool = True) -> None:
     try:
         from helpers.notifications import create_notification
@@ -1401,7 +1411,7 @@ async def submit_roster(roster_id: str, body: ActIn):
         await db[ROSTERS].update_one({"roster_id": roster_id}, {"$set": {"revision.status": "pending_director", "revision.submitted_at": _now(), "revision.submitted_by": body.employee_id, "revision.submitted_by_name": r["name"], "revision.changed_cells": len(diff)}})
         approvers = [a for a in await _approver_ids(doc["branch"], r["settings"]) if a != body.employee_id]
         for a in approvers:
-            await _notify(a, "Duty roster edited — approve the changes", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])}: {len(diff)} duty change(s) by {r['name']} (edit #{int(doc.get('edit_count') or 0) + 1}). Staff keep the current week until you approve. Open the app → Duty Roster → Approvals (or Portal → Duty Roster).", "duty_roster_approval")
+            await _ask("roster", roster_id, a, "Duty roster edited — approve the changes", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])}: {len(diff)} duty change(s) by {r['name']} (edit #{int(doc.get('edit_count') or 0) + 1}). Staff keep the current week until you approve.", sub="rev", ref_type="duty_roster")
         return {"status": "published", "revision": "pending_director", "changed_cells": len(diff), "notified": approvers}
     if doc["status"] not in ("draft", "rejected"):
         raise HTTPException(400, "Already " + doc["status"].replace("_", " "))
@@ -1413,7 +1423,7 @@ async def submit_roster(roster_id: str, body: ActIn):
     await db[ROSTERS].update_one({"roster_id": roster_id}, {"$set": {"status": "pending_director", "submitted_at": _now(), "submitted_by": body.employee_id, "rejected_reason": None}})
     approvers = [a for a in await _approver_ids(doc["branch"], r["settings"]) if a != body.employee_id]
     for a in approvers:
-        await _notify(a, "Duty roster awaiting your approval", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])} by {r['name']} ({len(doc.get('entries') or {})} staff). Open the app → Duty Roster → Approvals (or Portal → Duty Roster).", "duty_roster_approval")
+        await _ask("roster", roster_id, a, "Duty roster awaiting your approval", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])} by {r['name']} ({len(doc.get('entries') or {})} staff).", ref_type="duty_roster")
     return {"status": "pending_director", "notified": approvers}
 
 
@@ -1586,7 +1596,7 @@ async def request_change(roster_id: str, body: ChangeIn):
     await db[CHANGES].insert_one(dict(ch))
     approvers = [a for a in await _approver_ids(doc["branch"], s) if a != body.employee_id]
     for a in approvers:
-        await _notify(a, "Duty roster change needs your approval", f"{doc['branch']}: {len(items)} change(s) by {r['name']} — e.g. {items[0]['name']} {_nice(items[0]['date'])}: {items[0]['reason'][:60]}. Open the app → Duty Roster → Approvals.", "duty_roster_approval")
+        await _ask("roster_change", ch["change_id"], a, "Duty roster change needs your approval", f"{doc['branch']}: {len(items)} change(s) by {r['name']} — e.g. {items[0]['name']} {_nice(items[0]['date'])}: {items[0]['reason'][:60]}.", ref_type="duty_roster_change")
     return {"change_id": ch["change_id"], "status": ch["status"], "items": len(items)}
 
 
@@ -2128,7 +2138,7 @@ async def accept_swap(swap_id: str, body: ActIn):
     if not managers:  # the manager is a party to the swap → the Store Director decides
         managers = [m for m in ((s.get("store_roles") or {}).get(sw["branch"], {}).get("approvers") or []) if m not in (sw["requester"], sw["colleague"])] or sorted(OWNER_IDS - {"superadmin"})
     for m in managers:
-        await _notify(m, "Shift swap needs your approval", f"{sw['branch']}: {sw['requester_name']} ↔ {sw['colleague_name']} on {_nice(sw['my_date'])}" + (f" / {_nice(sw['their_date'])}" if sw["their_date"] != sw["my_date"] else "") + (f" — {sw['reason']}" if sw.get("reason") else "") + ". Approve in the app → Duty Roster → Approvals (or Portal → Duty Roster → Approvals).", "duty_swap_approval")
+        await _ask("roster_swap", swap_id, m, "Shift swap needs your approval", f"{sw['branch']}: {sw['requester_name']} ↔ {sw['colleague_name']} on {_nice(sw['my_date'])}" + (f" / {_nice(sw['their_date'])}" if sw["their_date"] != sw["my_date"] else "") + (f" — {sw['reason']}" if sw.get("reason") else "") + ".", ref_type="duty_roster_swap", notif="duty_swap_approval")
     await _notify(sw["requester"], "Swap accepted by colleague", f"{sw['colleague_name']} agreed — waiting for the store manager's approval.", "duty_swap", wa=False)
     return {"status": "pending_manager", "managers_notified": len(managers)}
 
@@ -2582,14 +2592,10 @@ async def swap_housekeeping(settings: Optional[dict] = None, now: Optional[datet
         if now - base_dt < timedelta(hours=hours):
             continue
         when = f"{_nice(sw['my_date'])}" + (f" / {_nice(sw['their_date'])}" if sw["their_date"] != sw["my_date"] else "")
-        if sw["status"] == "pending_colleague":
-            await _notify(sw["colleague"], "Reminder — shift swap waiting for you", f"{sw['requester_name']} is still waiting for your answer on the swap for {when}. Accept or decline in the app → My Duty.", "duty_swap")
-        else:
-            managers = [m for m in await _store_makers(sw["branch"], s) if m not in (sw["requester"], sw["colleague"])]
-            if not managers:
-                managers = [m for m in ((s.get("store_roles") or {}).get(sw["branch"], {}).get("approvers") or []) if m not in (sw["requester"], sw["colleague"])] or sorted(OWNER_IDS - {"superadmin"})
-            for m in managers:
-                await _notify(m, "Reminder — shift swap awaiting approval", f"{sw['branch']}: {sw['requester_name']} ↔ {sw['colleague_name']} for {when} has been waiting {int((now - base_dt).total_seconds() // 3600)} h. Portal → Duty Roster → Shift swaps.", "duty_swap_approval")
+        if sw["status"] == "pending_colleague":  # pt.508 — reminders never go on WhatsApp (in-app only)
+            await _notify(sw["colleague"], "Reminder — shift swap waiting for you", f"{sw['requester_name']} is still waiting for your answer on the swap for {when}. Accept or decline in the app → My Duty.", "duty_swap", wa=False)
+        else:  # pt.508 — the approver's reminder is the approval engine's 48 h e-mail
+            continue
         await db[SWAPS].update_one({"swap_id": sw["swap_id"]}, {"$set": {"last_nudged_at": _now()}, "$inc": {"nudges": 1}})
         out["nudged"] += 1
     return out

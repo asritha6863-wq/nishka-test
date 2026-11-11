@@ -302,6 +302,10 @@ from routes import punch_approval  # pt.502 — manager punch at another store �
 app.include_router(punch_approval.router)
 from routes import ticket_quick_decide  # pt.507 — one-tap Approve / Reject of ticket approvals from WhatsApp
 app.include_router(ticket_quick_decide.router)
+from routes import approval_engine  # pt.508 — one approval engine: WhatsApp once (24 h) + e-mail buttons (48 h) + e-mail reminders
+app.include_router(approval_engine.router)
+from routes import ticket_approval_speed  # pt.508 — Helpdesk approval speed (manager / director steps, slowest first)
+app.include_router(ticket_approval_speed.router)
 from routes import push_web  # pt.425 — browser / phone push subscriptions + storage health
 app.include_router(push_web.router)
 from routes import region_check  # pt.282 — backend ⇄ MongoDB region diagnostics

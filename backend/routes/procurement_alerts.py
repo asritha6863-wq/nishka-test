@@ -468,10 +468,11 @@ async def one_tap(pr: dict, stage: str, p: dict, wa: str, html: str, app_link: s
     """pt.425 / pt.502 — the approver's own one-tap Approve / Reject page (no sign-in, 48 h, single use) leads the message;
     the app link stays as 'full details'. E-mail gets Approve / Reject buttons (both open the confirm page — nothing happens on a click alone)."""
     from routes.procurement_quick_decide import make_decide_link
-    link = await make_decide_link(pr, stage, str(p.get("employee_id")))
-    if not link:
+    link = await make_decide_link(pr, stage, str(p.get("employee_id")), "email")
+    wl = await make_decide_link(pr, stage, str(p.get("employee_id")), "whatsapp")
+    if not link or not wl:
         return wa, html
-    taps = f"✅ Approve: {link}?a=approve · ❌ Reject (short reason): {link}?a=reject (one tap, no sign-in, 48 h)"
+    taps = f"✅ Approve: {wl}?a=approve · ❌ Reject (short reason): {wl}?a=reject (one tap, no sign-in, 24 h)"
     if app_link in wa:
         wa = wa.replace(app_link, f"{taps} · full details {app_link}", 1)
     else:
@@ -544,13 +545,13 @@ def aging_messages(pr: dict, info: dict, limit: float, n: int = 1, cc_names: Opt
 # ─────────────────────────────── dispatch ───────────────────────────────
 async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject: str, html: str, settings: dict,
                     notif_title: str, notif_type: str, exclude_id: Optional[str] = None, stage: str = "", po: Optional[dict] = None,
-                    ref: Optional[tuple] = None, inapp_only: bool = False, notif_message: str = "", personalize=None, email: bool = True) -> list:
+                    ref: Optional[tuple] = None, inapp_only: bool = False, notif_message: str = "", personalize=None, email: bool = True, whatsapp: bool = True) -> list:
     """ref=(reference_type, reference_id) overrides the in-app link target (holds / digests aren't PR- or PO-bound).
     inapp_only (pt.336) — quiet hop: in-app note only, no WhatsApp / e-mail. notif_message overrides the in-app body (default = head).
     personalize(person) -> (wa_text, html) (pt.425) — per-recipient text, e.g. the approver's own one-tap decide link. email=False skips e-mail."""
     from routes.whatsapp_service import send_whatsapp_text
     from routes.email_service import send_email
-    use_wa = settings.get("notify_whatsapp", True) and not inapp_only
+    use_wa = settings.get("notify_whatsapp", True) and not inapp_only and whatsapp
     use_em = settings.get("notify_email", True) and not inapp_only and email
     rows, seen = [], set()
     for p in people:
@@ -734,6 +735,9 @@ async def run_aging_check(force: bool = False, dry_run: bool = False, requested_
     if not settings.get("aging_enabled", True) and not force:
         return {"skipped": True, "reason": "disabled", "limit_working_days": limit}
     now = _now()
+    uae = now + UAE
+    if not force and (uae.weekday() == 6 or not 9 <= uae.hour < 18):  # pt.508 — reminders 09:00–18:00 UAE, never on Sundays
+        return {"skipped": True, "reason": "outside 09:00–18:00 UAE / Sunday", "limit_working_days": limit}
     checked, results = 0, []
     async for pr in db.proc_requisitions.find({"status": {"$in": list(STAGES)}}, {"_id": 0}):
         checked += 1
@@ -770,7 +774,7 @@ async def run_aging_check(force: bool = False, dry_run: bool = False, requested_
             return await one_tap(_pr, _pr["status"], p, _wa, _html, pr_link(_pr["pr_id"]))
         all_rows = await _dispatch(kind="aging_approver", pr=pr, people=approvers + cc, wa_text=wa, subject=subject, html=html, settings=settings,
                                    notif_title=f"⏳ {pr.get('number')} waiting {info['aging_days']:g} working days" + (f" · reminder #{n}" if n > 1 else ""), notif_type="proc_aging",
-                                   personalize=_aging_personal)
+                                   personalize=_aging_personal, whatsapp=False)  # pt.508 — reminders by e-mail (+ bell) only
         rows, cc_rows = [r for r in all_rows if r["employee_id"] in appr_ids], [r for r in all_rows if r["employee_id"] not in appr_ids]
         req_rows = []
         if requester:
@@ -778,7 +782,7 @@ async def run_aging_check(force: bool = False, dry_run: bool = False, requested_
                    f"We have reminded {', '.join(r['name'].split()[0].title() for r in rows) or 'the approvers'}" + (f" (reminder #{n}, copied to {', '.join(cc_names)})" if cc_names else "") + f". | Track it: {pr_link(pr['pr_id'])}")
             req_rows = await _dispatch(kind="aging_requester", pr=pr, people=[requester], wa_text=rwa, subject=f"[Nishka One] ⏳ {pr.get('number')} still waiting at {STAGE_LABEL.get(pr['status'])}",
                                        html=_html(f"{pr.get('number')} is still waiting", f"It has been {info['aging_days']:g} working days at {STAGE_LABEL.get(pr['status'])}. The approver(s) have been reminded" + (f" (reminder #{n}, copied to {', '.join(cc_names)})" if cc_names else "") + ".", _pr_rows(pr), "Track requisition", pr_link(pr["pr_id"]), "#B45309"),
-                                       settings=settings, notif_title=f"⏳ {pr.get('number')} still waiting", notif_type="proc_aging_requester")
+                                       settings=settings, notif_title=f"⏳ {pr.get('number')} still waiting", notif_type="proc_aging_requester", whatsapp=False)
         prev = pr.get("aging_alert") or {}
         alert = {"stage": pr["status"], "since": info["stage_since"], "at": _iso(now), "days": info["aging_days"], "by": requested_by or "scheduler",
                  "recipients": [r["employee_id"] for r in all_rows], "count": n, "first_at": (prev.get("first_at") or prev.get("at")) if info["nudge_count"] else _iso(now), "cc": [p["employee_id"] for p in cc]}

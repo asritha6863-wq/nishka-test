@@ -2,7 +2,6 @@
 (approver SLA, travel-desk SLA, quote expiry, passport expiry for upcoming trips, trip close-out)."""
 import asyncio
 import logging
-import os
 import uuid
 from datetime import datetime, timezone, timedelta, date
 from typing import Optional
@@ -10,8 +9,8 @@ from typing import Optional
 from database import db
 from helpers.notifications import create_bulk_notifications
 from routes.procurement_alerts import _contacts, _base_url, app_url, kick  # noqa: F401 — shared contact lookup / fire-and-forget
-from routes.travel import (REQ, SETTINGS_COLL, STATUSES, LIVE, APPROVAL_STAGES, CURRENCY_LABEL, CABINS, _active_lines, _now as _iso_now, _sla, ddmmyyyy, _d,
-                           _r2, _hist, audit, get_settings, _dec_profile, _passport_warning, _current_step, _hours_since, NEVER)
+from routes.travel import (REQ, SETTINGS_COLL, STATUSES, LIVE, CABINS, _active_lines, _now as _iso_now, ddmmyyyy, _d,
+                           _r2, _hist, get_settings, _dec_profile, _passport_warning, _hours_since, NEVER)
 
 logger = logging.getLogger(__name__)
 NOTIFY_LOG = "travel_notify_log"
@@ -130,6 +129,24 @@ async def send_plain(*, kind: str, people_rows: list, head: str, lead: str, wa_t
     return rows
 
 
+async def _ask(kind: str, doc: dict, ids: list, head: str, lead: str, s: dict, *, sub: str = "", exclude_id: Optional[str] = None, ref: Optional[str] = None,
+               notif_type: str = "travel_approval_needed", ref_type: str = "travel_request") -> list:
+    """pt.508 — approval requests go through the approval engine: WhatsApp once (24 h one-tap link), e-mail with Approve /
+    Reject buttons (48 h), e-mail reminders every 48 h — the in-app bell opens the trip as before."""
+    from routes import approval_engine
+    rows = []
+    for eid in dict.fromkeys(str(x) for x in ids or [] if str(x)):
+        if eid == exclude_id:
+            continue
+        try:
+            rows.append(await approval_engine.request(kind, ref or doc["trip_id"], eid, head=head, lead=lead, notif_type=notif_type, reference_type=ref_type,
+                                                      reference_id=ref or doc["trip_id"], sub=sub, whatsapp=s.get("notify_whatsapp", True), email=s.get("notify_email", True)))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[travel-notify] approval request %s → %s failed: %s", kind, eid, e)
+    await db[NOTIFY_LOG].insert_one({"log_id": str(uuid.uuid4()), "trip_id": doc.get("trip_id"), "number": doc.get("number"), "kind": f"approval_{kind}", "at": _iso_now(), "recipients": rows, "message": lead, "subject": head})
+    return rows
+
+
 def _req_id(doc: dict) -> str:
     return str((doc.get("requested_by") or {}).get("employee_id") or "")
 
@@ -150,13 +167,11 @@ async def on_submitted(doc: dict, actor: dict, s: dict):
     if doc["status"] == "pending_line_manager":
         for lm in sorted({a for t in _active_lines(doc) if t["status"] == "pending" for a in (t.get("approver_ids") or [])}):
             names = ", ".join(t["name"] for t in _active_lines(doc) if t["status"] == "pending" and lm in (t.get("approver_ids") or []))
-            await dispatch(kind="approval_needed", doc=doc, people_rows=await people([lm]), head=f"✈️ Travel approval needed · {num}",
-                           lead=f"{who} raised a travel request for {names}. Please approve, send back or reject your team member's line.", link=app_link(doc["trip_id"]), s=s,
-                           notif_type="travel_approval_needed", exclude_id=aid, cta="Decide now")
+            await _ask("travel_lines", doc, [lm], f"✈️ Travel approval needed · {num} · {_route(doc)}",
+                       f"{who} raised a travel request for {names}. Approve or reject here, or open the app to send it back.", s, exclude_id=aid)
     elif doc["status"] == "pending_operations_head":
-        await dispatch(kind="ops_needed", doc=doc, people_rows=await people(s["operations_head_ids"]), head=f"✈️ Travel approval needed · {num}",
-                       lead=f"{n} traveler(s) · line managers approved. Operations Head approval is the last step before the travel desk.", link=app_link(doc["trip_id"]), s=s,
-                       notif_type="travel_approval_needed", exclude_id=aid, cta="Decide now")
+        await _ask("travel_ops", doc, s["operations_head_ids"], f"✈️ Travel approval needed · {num} · {_route(doc)}",
+                   f"{n} traveler(s) · line managers approved. Operations Head approval is the last step before the travel desk.", s, sub="pending_operations_head", exclude_id=aid)
     elif doc["status"] == "with_travel_desk":
         await _to_desk(doc, actor, s, "")
     # every traveler other than the requester hears about the trip and is asked to confirm the passport block
@@ -171,9 +186,8 @@ async def on_line_step(doc: dict, line: dict, nxt: dict, actor: dict, s: dict):
     """pt.362 — a line manager approved; the next approver in the chain (store director / HOD) is asked to decide."""
     num, aid = doc.get("number"), str(actor.get("employee_id") or "")
     who = (actor.get("name") or "").split(" ")[0]
-    await dispatch(kind="approval_needed", doc=doc, people_rows=await people([nxt["employee_id"]]), head=f"✈️ Travel approval needed · {num}",
-                   lead=f"{who} (line manager) approved {line['name']}'s travel. As {nxt['label'].lower()} you are the next step before the Operations Head — please approve, send back or reject.",
-                   link=app_link(doc["trip_id"]), s=s, notif_type="travel_approval_needed", exclude_id=aid, cta="Decide now")
+    await _ask("travel_lines", doc, [nxt["employee_id"]], f"✈️ Travel approval needed · {num} · {_route(doc)}",
+               f"{who} (line manager) approved {line['name']}'s travel. As {nxt['label'].lower()} you are the next step before the Operations Head.", s, exclude_id=aid)
 
 
 async def _to_desk(doc: dict, actor: Optional[dict], s: dict, note: str):
@@ -200,7 +214,7 @@ async def on_status(doc: dict, actor: Optional[dict], s: dict, event: str, note:
         ids = sorted({a for t in _active_lines(doc) for a in (t.get("approver_ids") or [])} | set(s["operations_head_ids"]))
         await dispatch(kind=event, doc=doc, people_rows=await people(ids), head=f"🚫 Travel request withdrawn · {num}", lead=f"The requester withdrew it{q}. No action needed.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_withdrawn", exclude_id=aid, inapp_only=True)
     elif event == "ops_needed":
-        await dispatch(kind=event, doc=doc, people_rows=await people(s["operations_head_ids"]), head=f"✈️ Travel approval needed · {num}", lead=f"{len(_active_lines(doc))} traveler(s) · line managers approved. Your approval sends it to the travel desk.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_approval_needed", exclude_id=aid, cta="Decide now")
+        await _ask("travel_ops", doc, s["operations_head_ids"], f"✈️ Travel approval needed · {num} · {_route(doc)}", f"{len(_active_lines(doc))} traveler(s) · line managers approved. Your approval sends it to the travel desk.", s, sub="pending_operations_head", exclude_id=aid)
     elif event == "to_desk":
         await _to_desk(doc, actor, s, note)
     elif event == "options_sent":
@@ -215,7 +229,7 @@ async def on_status(doc: dict, actor: Optional[dict], s: dict, event: str, note:
     elif event == "selected_on_behalf":
         await dispatch(kind=event, doc=doc, people_rows=await _requester(doc), head=f"ℹ️ Option chosen for you · {num}", lead=f"The travel desk picked the lowest-cost option ({_money((doc.get('selection') or {}).get('total'), doc.get('currency'))}){q}. Reply in the app if you want alternatives before the quote expires.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_selected", exclude_id=aid)
     elif event == "reapproval_needed":
-        await dispatch(kind=event, doc=doc, people_rows=await people(s["operations_head_ids"]), head=f"⚠️ Travel re-approval needed · {num}", lead=f"The selected option totals {_money((doc.get('selection') or {}).get('total'), doc.get('currency'))}{q}. Approve or decline the selection.", link=app_link(doc["trip_id"]), s=s, notif_type="travel_approval_needed", exclude_id=aid, cta="Decide now", tone="#B45309")
+        await _ask("travel_ops", doc, s["operations_head_ids"], f"⚠️ Travel re-approval needed · {num} · {_route(doc)}", f"The selected option totals {_money((doc.get('selection') or {}).get('total'), doc.get('currency'))}{q}. Approve or decline the selection.", s, sub="pending_reapproval", exclude_id=aid)
     elif event == "selection_approved":
         await dispatch(kind=event, doc=doc, people_rows=await people(s["travel_desk_ids"]) + await _requester(doc), head=f"✅ Selection approved · {num}", lead=f"The Operations Head approved the selected option{q}. Travel desk: please book.", link=portal_link(doc["trip_id"]), s=s, notif_type="travel_selected", exclude_id=aid, tone="#0F766E")
     elif event == "selection_declined":
@@ -318,9 +332,9 @@ async def on_claim(c: dict, doc: dict, actor: dict, s: dict, event: str, note: s
     amt = _money(c.get("total"), c.get("currency"))
     net = _money(c.get("net_payable"), c.get("currency"))
     if event == "submitted":
-        await dispatch(kind="claim_submitted", doc=doc, people_rows=await people(c.get("approver_ids") or []), head=f"🧾 Expense claim · {c['number']}",
-                       lead=f"{c['name']} claimed {amt} for trip {doc.get('number')} ({doc.get('to_city')}) · advance deducted → net {net}. Please approve, return or reject.", link=app_link(doc["trip_id"]), s=s,
-                       notif_type="travel_claim", exclude_id=aid, cta="Review claim", tone="#7C3AED")
+        await _ask("travel_claim", doc, c.get("approver_ids") or [], f"🧾 Expense claim · {c['number']} · {c['name']}",
+                   f"{c['name']} claimed {amt} for trip {doc.get('number')} ({doc.get('to_city')}) · advance deducted → net {net}. Approve or reject here, or return it from the app.", s,
+                   exclude_id=aid, ref=c["claim_id"], notif_type="travel_claim", ref_type="travel_claim")
     elif event == "approved":
         await dispatch(kind="claim_approved", doc=doc, people_rows=await people(s["accounts_ids"] + s["finance_head_ids"]), head=f"✅ Expense claim approved · {c['number']}",
                        lead=f"{who} approved {c['name']}'s claim of {amt} (net payable {net}){q}. Please settle and record the payment reference.", link=portal_link(doc["trip_id"]), s=s,
@@ -417,112 +431,13 @@ async def run_finance_digest(force: bool = False, dry_run: bool = False, month: 
 
 
 # ─────────────────────────────── pt.364 — 09:00 approver digest (replaces per-trip repeat reminders) ───────────────────────────────
-async def digest_waiting(s: dict) -> dict:
-    """Everything waiting on each approver right now: {approver_id: [{number, trip_id, traveler, step, waited_h, over_sla, requester, ...}]}."""
-    sla = float(s["sla_approver_hours"])
-    by_approver: dict = {}
-    async for doc in db[REQ].find({"status": {"$in": list(APPROVAL_STAGES)}}, {"_id": 0, "history": 0}):
-        st = doc["status"]
-        if st == "pending_line_manager":
-            for t in _active_lines(doc):
-                if t.get("status") != "pending":
-                    continue
-                step = _current_step(t)
-                waited = _hours_since((step or {}).get("since") or doc.get("stage_since"))
-                for a in t.get("approver_ids") or []:
-                    by_approver.setdefault(a, []).append({"number": doc["number"], "trip_id": doc["trip_id"], "traveler": t["name"], "traveler_id": t["employee_id"], "step": ((step or {}).get("label") or "Line manager").lower(),
-                                                          "waited_h": round(waited, 1), "over_sla": waited > sla, "requester": (doc.get("requested_by") or {}).get("name"), "requester_id": _req_id(doc),
-                                                          "route": _route(doc), "escalated": bool((step or {}).get("escalated_at")), "ground": doc.get("travel_mode") == "ground", "step_ref": (t["employee_id"], (step or {}).get("employee_id"))})
-        else:
-            waited = _hours_since(doc.get("stage_since"))
-            for a in s["operations_head_ids"]:
-                by_approver.setdefault(a, []).append({"number": doc["number"], "trip_id": doc["trip_id"], "traveler": ", ".join(t["name"] for t in _active_lines(doc)), "traveler_id": None, "step": STATUSES[st].lower(),
-                                                      "waited_h": round(waited, 1), "over_sla": waited > sla, "requester": (doc.get("requested_by") or {}).get("name"), "requester_id": _req_id(doc),
-                                                      "route": _route(doc), "escalated": False, "ground": doc.get("travel_mode") == "ground", "step_ref": None})
-    return by_approver
-
-
-def _digest_lines(items: list) -> str:
-    items = sorted(items, key=lambda x: -x["waited_h"])
-    return "\n".join(f"• {x['number']} · {x['traveler']} · {x['route']} · {x['step']} step · {x['waited_h']:.0f} h{' ⏳ over SLA' if x['over_sla'] else ''}{' · 🚨 escalated' if x['escalated'] else ''}" for x in items)
-
-
 async def run_approver_digest(force: bool = False, dry_run: bool = False) -> dict:
     """pt.364 — once a day at `approver_digest_hour_uae` (09:00): ONE WhatsApp + e-mail + in-app per approver listing every travel line waiting
     on them (with hours waited); requesters whose request is over the SLA get one line-up too. Each included step counts as a reminder
-    (`reminder_count`, feeds the "Ask the Operations Head to step in" button). Replaces the per-trip repeat reminders."""
-    s = await get_settings()
-    now_uae = datetime.now(timezone.utc) + UAE
-    today = now_uae.date().isoformat()
-    if not force:
-        if str(os.environ.get("SAFETY_MODE", "")).lower() == "true":
-            return {"skipped": "preview pod (SAFETY_MODE) — the production backend sends the digest"}  # shared DB: don't claim the day here
-        if now_uae.hour < int(s.get("approver_digest_hour_uae") or 9):
-            return {"skipped": f"waits for {int(s.get('approver_digest_hour_uae') or 9):02d}:00 UAE"}
-        if s.get("approver_digest_last_date") == today:
-            return {"skipped": f"already sent today ({today})"}
-    waiting = await digest_waiting(s)
-    out = {"date": today, "approvers": 0, "lines": 0, "requesters": 0, "details": []}
-    if not waiting:
-        if not dry_run:
-            await db[SETTINGS_COLL].update_one({"key": "main"}, {"$set": {"approver_digest_last_date": today, "approver_digest_last_run": _iso_now(), "approver_digest_last_result": out}}, upsert=True)
-        return out
-    link = f"{app_url()}/travel"
-    sla = int(s["sla_approver_hours"])
-    for aid, items in waiting.items():
-        rows = await people([aid])
-        n_over = len([x for x in items if x["over_sla"]])
-        head = f"⏳ Travel approvals waiting on you · {len(items)}" + (f" ({n_over} over the {sla} h SLA)" if n_over else "")
-        body = _digest_lines(items)
-        lead = f"Good morning. {len(items)} travel line(s) are waiting for your decision:\n{body}\nPlease approve, send back or reject in the app."
-        out["approvers"] += 1
-        out["lines"] += len(items)
-        out["details"].append({"kind": "approver_digest", "to": aid, "numbers": sorted({x["number"] for x in items}), "lines": len(items), "over_sla": n_over})
-        if dry_run:
-            continue
-        html_rows = [(x["number"], f"{x['traveler']} · {x['route']} · {x['step']} step · {x['waited_h']:.0f} h" + (" ⏳ over SLA" if x["over_sla"] else "")) for x in sorted(items, key=lambda x: -x["waited_h"])]
-        await send_plain(kind="approver_digest", people_rows=rows, head=head, lead=lead, wa_text=f"{head}\n{body}\nOpen: {link}", html=_html(head, "Everything waiting for your decision this morning.", html_rows, "Open Travel", link, "#B45309"),
-                         s=s, notif_type="travel_reminder", ref_type="travel_digest", ref_id=today, log={"trip_ids": sorted({x["trip_id"] for x in items}), "number": f"approver-digest-{today}", "employee_id": aid})
-    # requesters: one line-up of their requests that are over the SLA
-    by_req: dict = {}
-    for items in waiting.values():
-        for x in items:
-            if x["over_sla"] and x["requester_id"] and x["requester_id"] not in waiting:
-                by_req.setdefault(x["requester_id"], []).append(x)
-    for rid, items in by_req.items():
-        names = {}
-        for x in items:
-            for a, its in waiting.items():
-                if x in its:
-                    names.setdefault(x["number"], set()).add(a)
-        people_names = {p["employee_id"]: (p.get("name") or "").split(" ")[0] for p in await people(sorted({a for v in names.values() for a in v}))}
-        body = "\n".join(f"• {x['number']} · {x['traveler']} · waiting {x['waited_h']:.0f} h with {', '.join(people_names.get(a, a) for a in sorted(names.get(x['number'], [])))} ({x['step']})" for x in sorted(items, key=lambda x: -x["waited_h"]))
-        head = f"⏳ Your travel request{'s are' if len(items) > 1 else ' is'} waiting · over the {sla} h SLA"
-        lead = f"{body}\nThe approvers were reminded this morning. After two reminders you can ask the Operations Head to step in from the request page."
-        out["requesters"] += 1
-        out["details"].append({"kind": "approver_digest_requester", "to": rid, "numbers": sorted({x["number"] for x in items})})
-        if dry_run:
-            continue
-        await send_plain(kind="approver_digest_requester", people_rows=await people([rid]), head=head, lead=lead, wa_text=f"{head}\n{body}\nOpen: {link}", html=_html(head, "Where your requests are stuck.", [(x["number"], f"{x['traveler']} · {x['step']} · {x['waited_h']:.0f} h") for x in items], "Open Travel", link, "#B45309"),
-                         s=s, notif_type="travel_reminder", ref_type="travel_digest", ref_id=today, log={"trip_ids": sorted({x["trip_id"] for x in items}), "number": f"approver-digest-{today}", "employee_id": rid})
-    if not dry_run:
-        # every included step / stage counts as one reminder
-        stamp = _iso_now()
-        async for doc in db[REQ].find({"status": {"$in": list(APPROVAL_STAGES)}}, {"_id": 0, "trip_id": 1, "status": 1, "travelers": 1, "reminders": 1}):
-            upd = {}
-            if doc["status"] == "pending_line_manager":
-                for i, t in enumerate(doc.get("travelers") or []):
-                    step = _current_step(t) if t.get("status") == "pending" else None
-                    if step is not None:
-                        j = (t.get("chain") or []).index(step)
-                        upd[f"travelers.{i}.chain.{j}.reminder_count"] = int(step.get("reminder_count") or 0) + 1
-                        upd[f"travelers.{i}.chain.{j}.reminded_at"] = stamp
-            else:
-                upd = {"reminders.approver_at": stamp, "reminders.approver_count": int((doc.get("reminders") or {}).get("approver_count") or 0) + 1}
-            if upd:
-                await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$set": upd})
-        await db[SETTINGS_COLL].update_one({"key": "main"}, {"$set": {"approver_digest_last_date": today, "approver_digest_last_run": _iso_now(), "approver_digest_last_result": {k: v for k, v in out.items() if k != "details"}}}, upsert=True)
-    return out
+    (`reminder_count`, feeds the "Ask the Operations Head to step in" button). Replaces the per-trip repeat reminders.
+    pt.508 — retired: approvers now get the approval engine's e-mail reminder every 48 h (no WhatsApp digests); each one
+    still counts as a reminder for the "Ask the Operations Head to step in" button."""
+    return {"skipped": "retired (pt.508) — approval reminders are the approval engine's 48 h e-mails", "approvers": 0, "lines": 0, "requesters": 0}
 
 
 # ─────────────────────────────── hourly reminders ───────────────────────────────

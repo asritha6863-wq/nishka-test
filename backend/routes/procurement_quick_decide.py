@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/procurement", tags=["Procurement quick decide"])
 TOKENS = "proc_decide_tokens"
 HOURS = 48
+WA_HOURS = 24  # pt.508
 UAE = timedelta(hours=4)
 
 
@@ -45,14 +46,16 @@ def _hhmm(dt) -> str:
     return (_utc(dt) + UAE).strftime("%d/%m/%Y %H:%M")
 
 
-async def make_decide_link(pr: dict, stage: str, employee_id: str) -> Optional[str]:
+async def make_decide_link(pr: dict, stage: str, employee_id: str, channel: str = "email") -> Optional[str]:
+    """pt.508 — WhatsApp links live 24 h, e-mail links 48 h; a new link retires only the older one on the same channel."""
     if not employee_id or not _base():
         return None
     now = datetime.now(timezone.utc)
     raw = secrets.token_urlsafe(24)
-    await db[TOKENS].update_many({"pr_id": pr["pr_id"], "employee_id": employee_id, "used_at": None}, {"$set": {"used_at": now, "superseded": True}})
-    await db[TOKENS].insert_one({"token_hash": _hash(raw), "pr_id": pr["pr_id"], "number": pr.get("number"), "stage": stage, "employee_id": employee_id,
-                                 "created_at": now, "expires_at": now + timedelta(hours=HOURS), "used_at": None})
+    hours = WA_HOURS if channel == "whatsapp" else HOURS
+    await db[TOKENS].update_many({"pr_id": pr["pr_id"], "employee_id": employee_id, "used_at": None, "channel": {"$in": [channel, None]}}, {"$set": {"used_at": now, "superseded": True}})
+    await db[TOKENS].insert_one({"token_hash": _hash(raw), "pr_id": pr["pr_id"], "number": pr.get("number"), "stage": stage, "employee_id": employee_id, "channel": channel,
+                                 "hours": hours, "created_at": now, "expires_at": now + timedelta(hours=hours), "used_at": None})
     try:
         await db[TOKENS].create_index("expires_at", expireAfterSeconds=0)
     except Exception:  # noqa: BLE001
@@ -101,7 +104,7 @@ def _closed(state: str, rec: dict, pr: Optional[dict]) -> HTMLResponse:
     if state == "superseded":
         return _page("Newer link sent", f"<h1 class='bad'>This link was replaced</h1><p>A newer alert for <b>{num}</b> carries a fresh link — please use the latest message or open the app.</p>{app}", 410)
     if state == "expired":
-        return _page("Link expired", f"<h1 class='bad'>This link has expired</h1><p>One-tap links last {HOURS} hours. Open the request in the app to decide.</p>{app}", 410)
+        return _page("Link expired", f"<h1 class='bad'>This link has expired</h1><p>One-tap links last {rec.get('hours') or HOURS} hours. Open the request in the app to decide.</p>{app}", 410)
     if state == "moved":
         st = pr.get("status") or ""
         label = _stage_label(st) if st in PR_STAGES else {"approved": "fully approved", "rejected": "rejected", "draft": "back with the requester", "cancelled": "cancelled"}.get(st, st.replace("_", " "))

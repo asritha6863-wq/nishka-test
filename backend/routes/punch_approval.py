@@ -1,13 +1,14 @@
 """pt.502 — anyone punching in at a store that is NOT one of their punch-in places: the punch is saved as pending and their own
 manager gets a WhatsApp + bell with a one-tap Approve / Reject page (no sign-in, single use, 48 h, reject needs a reason).
+pt.508 — new requests go through routes.approval_engine (WhatsApp once 24 h, e-mail buttons 48 h, e-mail reminders); the
+/punch-decide/ pages below only serve links sent before that.
 Approve → the punch stands ("other store — approved"); reject → the punch is cancelled and the person is told why."""
 import hashlib
 import hmac
 import html
 import logging
 import os
-import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Form
@@ -46,29 +47,46 @@ async def approver_for(user: dict) -> Optional[dict]:
 
 
 async def request_approval(user: dict, attendance_id: str, store: str, when: str) -> Optional[dict]:
-    """Store the pending approval on the punch and message the approver. Returns the approval block (or None — nobody to ask)."""
-    from routes.duty_roster import _notify
+    """Store the pending approval on the punch and ask the approver (pt.508 engine: WhatsApp once with a 24 h one-tap link,
+    e-mail with Approve / Reject buttons, e-mail reminders every 48 h). Returns the approval block (or None — nobody to ask)."""
     ap = await approver_for(user)
     if not ap:
         return None
     now = datetime.now(timezone.utc)
-    raw = secrets.token_urlsafe(24)
-    await db[TOKENS].insert_one({"token_hash": _hash(raw), "attendance_id": attendance_id, "employee_id": user.get("employee_id"), "approver_id": ap["employee_id"],
-                                 "store": store, "created_at": now, "expires_at": now + timedelta(hours=HOURS), "used_at": None})
-    try:
-        await db[TOKENS].create_index("expires_at", expireAfterSeconds=0)
-    except Exception:  # noqa: BLE001
-        pass
     block = {"status": "pending", "store": store, "approver_id": ap["employee_id"], "approver_name": ap.get("name"), "requested_at": now.isoformat()}
     name = user.get("name") or user.get("employee_id")
-    link = f"{_base()}/api/attendance/punch-decide/{raw}"
     try:
-        await _notify(ap["employee_id"], f"Approve punch-in · {name}",
-                      f"{name} punched in at {when} at {store}, which is not one of their punch-in places. Approve or reject in one tap (no sign-in, 48 h): {link}",
-                      "attendance_punch_approval")
+        from routes import approval_engine
+        await db.attendance.update_one({"attendance_id": attendance_id}, {"$set": {"punch_approval": block}})
+        await approval_engine.request("punch", attendance_id, ap["employee_id"], head=f"Approve punch-in · {name}",
+                                      lead=f"{name} punched in at {when} at {store}, which is not one of their punch-in places.",
+                                      notif_type="attendance_punch_approval", reference_type="attendance", reference_id=attendance_id)
     except Exception as e:  # noqa: BLE001
         logger.warning("[punch-approval] notify %s failed: %s", ap["employee_id"], e)
     return block
+
+
+async def decide(att: dict, approver_id: str, action: str, note: str) -> str:
+    """Approve → the punch stands ("other store — approved"); reject → the punch is cancelled and the person is told why."""
+    from routes.duty_roster import _notify
+    now = datetime.now(timezone.utc)
+    pa = att.get("punch_approval") or {}
+    store = pa.get("store") or ""
+    ap = await db.users.find_one({"employee_id": approver_id}, {"_id": 0, "name": 1}) or {}
+    ap_name = ap.get("name") or approver_id
+    decided = {"punch_approval.status": "approved" if action == "approve" else "rejected", "punch_approval.decided_at": now.isoformat(),
+               "punch_approval.decided_by": approver_id, "punch_approval.decided_by_name": ap_name, "punch_approval.note": note}
+    if action == "approve":
+        await db.attendance.update_one({"attendance_id": att["attendance_id"]}, {"$set": {**decided, "geo_status": "other_store_approved"}})
+        msg = f"{ap_name.split()[0].title()} approved your punch-in at {store} ({_when(att)})."
+    else:
+        await db.attendance.update_one({"attendance_id": att["attendance_id"]}, {"$set": {**decided, "status": "punch_rejected", "rejected_check_in_time": att.get("check_in_time"), "check_in_time": None}})
+        msg = f"{ap_name.split()[0].title()} rejected your punch-in at {store} ({_when(att)}): {note}. Please punch in at one of your own stores."
+    try:
+        await _notify(att["employee_id"], "Punch-in approved" if action == "approve" else "Punch-in rejected", msg, "attendance_punch_decision")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[punch-approval] notify employee failed: %s", e)
+    return msg
 
 
 def _state(rec: dict, att: Optional[dict]) -> str:
@@ -119,7 +137,6 @@ async def punch_decide_page(token: str):
 
 @router.post("/punch-decide/{token}", response_class=HTMLResponse)
 async def punch_decide(token: str, action: str = Form(...), note: str = Form("")):
-    from routes.duty_roster import _notify
     rec = await db[TOKENS].find_one({"token_hash": _hash(token)})
     if not rec:
         return _closed("gone")
@@ -138,18 +155,7 @@ async def punch_decide(token: str, action: str = Form(...), note: str = Form("")
         return _closed("used")
     ap = await db.users.find_one({"employee_id": rec["approver_id"]}, {"_id": 0, "name": 1}) or {}
     ap_name = ap.get("name") or rec["approver_id"]
-    decided = {"punch_approval.status": "approved" if action == "approve" else "rejected", "punch_approval.decided_at": now.isoformat(),
-               "punch_approval.decided_by": rec["approver_id"], "punch_approval.decided_by_name": ap_name, "punch_approval.note": note}
-    if action == "approve":
-        await db.attendance.update_one({"attendance_id": rec["attendance_id"]}, {"$set": {**decided, "geo_status": "other_store_approved"}})
-        msg = f"{ap_name.split()[0].title()} approved your punch-in at {rec['store']} ({_when(att)})."
-    else:
-        await db.attendance.update_one({"attendance_id": rec["attendance_id"]}, {"$set": {**decided, "status": "punch_rejected", "rejected_check_in_time": att.get("check_in_time"), "check_in_time": None}})
-        msg = f"{ap_name.split()[0].title()} rejected your punch-in at {rec['store']} ({_when(att)}): {note}. Please punch in at one of your own stores."
-    try:
-        await _notify(rec["employee_id"], "Punch-in approved" if action == "approve" else "Punch-in rejected", msg, "attendance_punch_decision")
-    except Exception as e:  # noqa: BLE001
-        logger.warning("[punch-approval] notify employee failed: %s", e)
+    msg = await decide(att, rec["approver_id"], action, note)
     head = "✓ Punch approved" if action == "approve" else "✕ Punch rejected"
     return _page(head, f"<h1 class='{'good' if action == 'approve' else 'bad'}'>{head}</h1><p data-testid='punch-decide-done'>{html.escape(msg)}</p>"
                        f"<p class='muted'>Recorded at {_hhmm(now)} GST under {html.escape(ap_name)}.</p>", head=HEAD)

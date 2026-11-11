@@ -4,7 +4,7 @@ Handles employee check-in/out, leave requests, approvals,
 geo-attendance (GPS), and facial recognition
 """
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from typing import Optional, List, Literal
 from datetime import datetime, timezone, timedelta
 from database import db
@@ -954,18 +954,16 @@ async def create_leave_request(request: LeaveRequest):
     
     await db.leave_requests.insert_one(leave_record)
 
-    # Notify the approver of the new request (email + WhatsApp + push) — non-blocking
+    # Notify the approver (pt.508 — WhatsApp once with one-tap links, e-mail with Approve / Reject buttons, e-mail reminders every 48 h)
     if approver_id:
-        approver = await db.users.find_one({"employee_id": approver_id}, {"_id": 0, "name": 1})
-        await _safe_send_leave_notification("new_leave_request", approver_id, {
-            "employee_name": employee.get("name") or request.employee_id,
-            "approver_name": (approver or {}).get("name") or "there",
-            "leave_type": request.leave_type,
-            "from_date": request.start_date,
-            "to_date": request.end_date,
-            "days": str(days_count),
-            "reason": request.reason or "—",
-        })
+        try:
+            from routes import approval_engine
+            nm = employee.get("name") or request.employee_id
+            await approval_engine.request("leave", leave_id, str(approver_id), head=f"🌴 Leave request · {nm} · {request.start_date} → {request.end_date}",
+                                          lead=f"{nm} asks for {days_count} day(s) of {str(request.leave_type).replace('_', ' ')} leave" + (f": {request.reason}" if request.reason else "."),
+                                          notif_type="leave_approval_needed", reference_type="leave", reference_id=leave_id)
+        except Exception as e:  # noqa: BLE001 — never fail the request because of the alert
+            logger.warning(f"[leave-notify] approver alert failed: {e}")
 
     return {
         "message": "Leave request submitted successfully",

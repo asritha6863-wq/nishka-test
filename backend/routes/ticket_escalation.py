@@ -174,19 +174,18 @@ async def tracker(ticket: dict, title: str, lead: str, kind: str, whatsapp: bool
 
 
 async def notify_approver(ticket: dict, approver_id: str, lead: Optional[str] = None) -> list:
-    """WhatsApp + in-app to whoever a ticket's approval waits for (store manager / director, HOD, payment approver).
-    pt.507 — the WhatsApp carries one-tap Approve / Reject links (single use, 7 days, no sign-in)."""
+    """Whoever a ticket's approval waits for (store manager / director, HOD, payment approver). pt.508 — through the approval
+    engine: WhatsApp once with one-tap links (24 h), e-mail with Approve / Reject buttons (48 h), e-mail reminders every 48 h."""
     if not approver_id or await _qa_to_real(ticket, approver_id):
         return []
     tid = ticket.get("ticket_id")
     sf = ticket.get("store_flow") or {}
     then = f" and then {sf['steps'][-1]['name']} (store director)" if len(sf.get("steps") or []) > 1 and sf["steps"][-1]["employee_id"] != str(approver_id) else ""
     lead = lead or f"{ticket.get('created_by_name')} raised '{ticket.get('title')}' — it waits for your approval{then} before {ticket.get('routed_to_department') or 'IT'} picks it up."
-    from routes.ticket_quick_decide import make_links
-    links = await make_links(ticket, str(approver_id))
-    tap = f" | ✅ Approve: {links['approve']} | ❌ Reject: {links['reject']} | Open in the app: {ticket_link(tid)}" if links else f" | Approve: {ticket_link(tid)}"
-    wa = f"🎫 Ticket awaiting your approval · {_summary(ticket)} | {lead}{tap}"
-    return [await _ping(approver_id, f"Approval needed · {tid}", lead, wa, "ticket_approval_needed", tid)]
+    from routes import approval_engine
+    row = await approval_engine.request("ticket", tid, str(approver_id), head=f"🎫 Ticket awaiting your approval · {_summary(ticket)}", lead=lead,
+                                        notif_type="ticket_approval_needed", reference_type="ticket", reference_id=tid)
+    return [row]
 
 
 async def run_ticket_escalations(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
@@ -524,7 +523,8 @@ async def _loop():
         from routes.ticket_jobs import run_confirmation_nudges, run_daily_plans, run_monthly_scorecards, run_sla_checks
         from routes.ticket_payment import run_pm_register
         from routes.ticket_store_flow import run_store_flow_escalations
-        for job in (run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register, run_store_flow_escalations):
+        from routes.approval_engine import run_reminders as run_approval_reminders  # pt.508 — e-mail-only approval reminders, every module
+        for job in (run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register, run_store_flow_escalations, run_approval_reminders):
             try:
                 res = await job()
                 hits = {k: res[k] for k in ("escalated", "nudged", "sent", "auto_closed", "breached", "copied") if res.get(k)}

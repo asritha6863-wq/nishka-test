@@ -105,6 +105,7 @@ _PUBLIC_PREFIXES = (
     "/api/attendance/punch-decide/",  # pt.502 — manager one-tap approve / reject of a punch at another store (hashed token, single-use)
     "/api/procurement/decide/",  # pt.425 — approver one-tap decide page from the approval alert (hashed token in URL, single-use)
     "/api/ticket-decide/",  # pt.507 — ticket approver one-tap Approve / Reject from WhatsApp (hashed token in URL, single-use, 7 days)
+    "/api/approve/",  # pt.508 — every module's one-tap Approve / Reject (hashed token, single-use, WhatsApp 24 h / e-mail 48 h)
     "/api/sales-report/file/",
     "/api/sales-dashboard/v2/stock-velocity-radar/views/by-token/",
 )
