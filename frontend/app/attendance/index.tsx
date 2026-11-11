@@ -530,7 +530,7 @@ export default function AttendanceHub() {
               <TouchableOpacity
                 style={styles.quickActionCard}
                 onPress={() => router.push('/attendance/team' as any)}
-                data-testid="team-attendance-btn"
+                testID="team-attendance-btn"
               >
                 <View style={[styles.quickActionIcon, { backgroundColor: '#FCE7F3' }]}>
                   <Ionicons name="people-outline" size={24} color="#DB2777" />

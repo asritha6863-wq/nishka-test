@@ -92,7 +92,7 @@ export default function StaffAttendanceBoard() {
         {data?.branches?.length > 1 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
             {['', ...data.branches].map((b: string) => (
-              <TouchableOpacity key={b || 'all'} onPress={() => setStore(b)} style={[s.chip, store === b && s.chipOn]} testID={`board-store-${b || 'all'}`}>
+              <TouchableOpacity key={b || 'all'} onPress={() => setStore(b)} style={[s.chip, store === b && s.chipOn]} testID={`board-store-${(b || 'all').replace(/[^A-Za-z0-9]/g, '')}`}>
                 <Text style={[s.chipText, store === b && s.chipTextOn]}>{b || (data.view_all ? 'All stores' : 'All my stores')}</Text>
               </TouchableOpacity>
             ))}
@@ -120,7 +120,7 @@ export default function StaffAttendanceBoard() {
           <Text style={s.empty} testID="board-empty">Nobody matches this filter.</Text>
         ) : groups.map(([b, rows]) => (
           <View key={b} style={s.group} testID={`board-group-${b.replace(/[^A-Za-z0-9]/g, '')}`}>
-            <Text style={s.groupTitle}>{b} <Text style={s.groupSub}>· {stats[b]?.in || 0} of {stats[b]?.total || rows.length} in{stats[b]?.late ? ` · ${stats[b].late} late` : ''}{stats[b]?.not_in ? ` · ${stats[b].not_in} not in yet` : ''}</Text></Text>
+            <Text style={s.groupTitle}>{b} <Text style={s.groupSub}>· {stats[b]?.in || 0} of {stats[b]?.total || rows.length} in{stats[b]?.late ? ` · ${stats[b].late} late` : ''}{stats[b]?.not_in ? ` · ${stats[b].not_in} not in yet` : ''}{stats[b]?.absent ? ` · ${stats[b].absent} absent` : ''}</Text></Text>
             {!stats[b]?.rostered && b !== 'HO' ? <Text style={s.noRoster}>No published duty roster for this day — lateness not checked</Text> : null}
             {rows.map((x: any) => <BoardRow key={x.employee_id} x={x} />)}
           </View>
