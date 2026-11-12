@@ -130,11 +130,11 @@ async def hotel_scorecard(months: int = 6) -> dict:
     out.sort(key=lambda r: (-r["booked"], -(r["win_pct"] or 0), r["reply_hours"] if r["reply_hours"] is not None else 9999, r["name"].lower()))
     timed = [r for r in out if r["reply_hours"] is not None]
     raced = [r for r in out if r["races"]]
-    rated = [r for r in out if r["stars_n"]]
+    rated = [r for r in out if r["stars_n"] and r["stars_avg"] >= 4]   # favourite only from good ratings, weighted towards more ratings
     return {"months": months, "since": since[:10], "trips": trips, "rows": out,
             "fastest": min(timed, key=lambda r: r["reply_hours"])["key"] if timed else None,
             "cheapest": max(raced, key=lambda r: (r["win_pct"], r["races"]))["key"] if raced else None,
-            "best_rated": max(rated, key=lambda r: (r["stars_avg"], r["stars_n"]))["key"] if rated else None}
+            "best_rated": max(rated, key=lambda r: ((r["stars_avg"] * r["stars_n"] + 8) / (r["stars_n"] + 2), r["stars_n"]))["key"] if rated else None}
 
 
 async def _add_ratings(out: list, since: str):

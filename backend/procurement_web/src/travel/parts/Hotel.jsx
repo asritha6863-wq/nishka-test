@@ -405,7 +405,7 @@ export function StayCard({ d }) {
   const co = c.checkout;
   return (
     <div className="card p-4 border-l-4 border-l-sky" data-testid="stay-card">
-      <h3 className="section-title mb-1 flex items-center gap-1.5"><BedDouble size={14} /> Your stay · {c.hotel.name}</h3>
+      <h3 className="section-title mb-1 flex items-center gap-1.5"><BedDouble size={14} /> {c.is_guest ? 'Your stay' : 'Stay'} · {c.hotel.name}</h3>
       {c.hotel.address && <div className="text-[12.5px] text-ink/65 flex items-center gap-1"><MapPin size={12} /> {c.hotel.address}</div>}
       <div className="text-[12.5px] text-ink/60" data-testid="stay-dates">Check-in {fmtDate(c.hotel.check_in)} · check-out {fmtDate(c.hotel.check_out)} by {c.checkout_time}</div>
       <div className="flex flex-wrap gap-2 mt-2">

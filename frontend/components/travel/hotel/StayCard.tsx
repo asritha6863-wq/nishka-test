@@ -71,7 +71,7 @@ export function StayCard({ d }: { d: any }) {
   };
   return (
     <View style={[st.card, { gap: 8, borderLeftWidth: 4, borderLeftColor: TRAVEL_BLUE }]} testID="stay-card">
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Ionicons name="bed-outline" size={16} color={TRAVEL_BLUE} /><Text style={[st.section, { marginBottom: 0, flexShrink: 1 }]}>Your stay · {c.hotel.name}</Text></View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Ionicons name="bed-outline" size={16} color={TRAVEL_BLUE} /><Text style={[st.section, { marginBottom: 0, flexShrink: 1 }]}>{c.is_guest ? 'Your stay' : 'Stay'} · {c.hotel.name}</Text></View>
       {!!c.hotel.address && <Text style={st.hint}>📍 {c.hotel.address}</Text>}
       <Text style={st.hint} testID="stay-dates">Check-in {ddmmyyyy(c.hotel.check_in)} · check-out {ddmmyyyy(c.hotel.check_out)} by {c.checkout_time}</Text>
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>

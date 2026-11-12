@@ -24,6 +24,7 @@ RATINGS = "travel_hotel_ratings"
 RTOKENS = "travel_rating_tokens"
 RATE_DAYS = 21
 DEFAULT_CHECKOUT = "12:00 noon (please confirm at the front desk)"
+CHECKOUT_LAST_HOUR = 13   # no 'check-out today' WhatsApp after 13:59 UAE — the guest has usually left
 
 
 def _check_out(doc: dict) -> Optional[str]:
@@ -109,7 +110,11 @@ async def send_checkout(doc: dict, s: dict, by: Optional[dict] = None, dry_run: 
     key = await _hotel_key(doc, info)
     rows = []
     for g in guests:   # each guest gets their own rating link
-        text = checkout_text(doc, info, time_txt, await _rating_link(doc, g, info, key))
+        try:
+            text = checkout_text(doc, info, time_txt, await _rating_link(doc, g, info, key))
+        except Exception as e:  # noqa: BLE001 — one guest's link failing must not re-message the others next hour
+            logger.error("[travel-checkout] %s rating link for %s failed: %s", doc.get("number"), g.get("employee_id"), e)
+            continue
         rows += await tn.send_plain(kind="hotel_checkout", people_rows=[g], head=f"🧳 Check-out today · {info['name']}", lead=f"Check-out by {time_txt} · {_paid_line(doc, info)}",
                                     wa_text=text, html="", s=s, notif_type="travel_checkout", ref_type="travel_request", ref_id=doc["trip_id"], email=False,
                                     log={"trip_id": doc["trip_id"], "number": doc.get("number")})
@@ -122,7 +127,7 @@ async def send_checkout(doc: dict, s: dict, by: Optional[dict] = None, dry_run: 
 async def run_checkout_reminders(s: dict, force: bool = False, dry_run: bool = False) -> dict:
     from routes.email_service import _is_preview_pod
     now = _today()
-    if not force and (not s.get("checkout_reminder_enabled", True) or not int(s.get("checkout_reminder_hour") or 9) <= now.hour <= LAST_HOUR or _is_preview_pod()):
+    if not force and (not s.get("checkout_reminder_enabled", True) or not int(s.get("checkout_reminder_hour") or 9) <= now.hour <= max(CHECKOUT_LAST_HOUR, int(s.get("checkout_reminder_hour") or 9)) or _is_preview_pod()):
         return {"skipped": True}
     today = now.date().isoformat()
     out = {"due": 0, "sent": 0, "numbers": []}
@@ -230,7 +235,9 @@ async def _resolve_rating(raw: str):
     if exp < datetime.now(timezone.utc):
         return rec, None, "expired"
     doc = await db[REQ].find_one({"trip_id": rec["trip_id"]}, {"_id": 0})
-    return rec, doc, "ok" if doc else "invalid"
+    if not doc or not _eligible(doc):
+        return rec, doc, "invalid"
+    return rec, doc, "ok" if _can_rate_now(doc) else "early"
 
 
 def _rating_form(rec: dict, prev: Optional[dict], err: str = "") -> str:
@@ -243,12 +250,19 @@ def _rating_form(rec: dict, prev: Optional[dict], err: str = "") -> str:
             "<button type='submit' data-testid='rating-submit'>Send rating</button></form>")
 
 
+def _closed_rating(state: str, doc: Optional[dict]) -> HTMLResponse:
+    if state == "early":
+        return _page("Rating link", f"<h1>Rate after your stay</h1><p>This link opens on your check-out day ({html.escape(ddmmyyyy(_check_out(doc)))}).</p>", 425)
+    if state == "expired":
+        return _page("Rating link", "<h1>This link has expired</h1><p>Rate the hotel from the trip in Nishka One instead.</p>", 410)
+    return _page("Rating link", "<h1>Link not valid</h1><p>Please use the latest WhatsApp from Nishka One.</p>", 404)
+
+
 @router.get("/stay-rating/{token}", response_class=HTMLResponse)
 async def rating_page(token: str):
     rec, doc, state = await _resolve_rating(token)
     if state != "ok":
-        return _page("Rating link", "<h1>This link has expired</h1><p>Rate the hotel from the trip in Nishka One instead.</p>" if state == "expired"
-                     else "<h1>Link not valid</h1><p>Please use the latest WhatsApp from Nishka One.</p>", 410 if state == "expired" else 404)
+        return _closed_rating(state, doc)
     prev = await db[RATINGS].find_one({"trip_id": rec["trip_id"], "employee_id": rec["employee_id"]}, {"_id": 0})
     return _page(f"Rate {rec.get('hotel_name')}", _rating_form(rec, prev))
 
@@ -257,7 +271,7 @@ async def rating_page(token: str):
 async def rating_submit(token: str, request: Request):
     rec, doc, state = await _resolve_rating(token)
     if state != "ok":
-        return _page("Rating link", "<h1>This link has expired</h1>" if state == "expired" else "<h1>Link not valid</h1>", 410 if state == "expired" else 404)
+        return _closed_rating(state, doc)
     form = await request.form()
     try:
         stars = int(str(form.get("stars") or "0"))
