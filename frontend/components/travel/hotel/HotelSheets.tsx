@@ -11,10 +11,10 @@ export type Stage = 'rates' | 'booking' | 'final';
 export const PAY_MODES: Record<string, string> = { prepaid: 'Accounts pay before arrival', bill_after: 'Hotel bills us after the stay', pay_at_checkin: 'Employee pays at check-in' };
 export const payMode = (d: any) => (d.hotel_booking?.payment_mode && PAY_MODES[d.hotel_booking.payment_mode] ? d.hotel_booking.payment_mode : 'prepaid');
 const TITLE: Record<Stage, string> = { rates: "Record the hotel's rate", booking: "Record the hotel's confirmation", final: 'Record the booking confirmation' };
-const In = (p: any) => <TextInput {...p} value={p.value ?? ''} style={[st.input, p.multiline && { minHeight: 60, textAlignVertical: 'top' }]} placeholderTextColor={Colors.textDisabled} />;
+export const In = (p: any) => <TextInput {...p} value={p.value ?? ''} style={[st.input, p.multiline && { minHeight: 60, textAlignVertical: 'top' }]} placeholderTextColor={Colors.textDisabled} />;
 const dec = (set: (v: string) => void) => (v: string) => set(v.replace(/[^\d.]/g, ''));
 
-function Sheet({ title, onClose, children, testID }: { title: string; onClose: () => void; children: React.ReactNode; testID: string }) {
+export function Sheet({ title, onClose, children, testID }: { title: string; onClose: () => void; children: React.ReactNode; testID: string }) {
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
       <View style={st.overlay}>
@@ -54,7 +54,7 @@ export function RecordSheet({ d, stage, rfqId, hotel, onClose, onDone }: { d: an
   const set = (k: string) => (v: any) => setF((s: any) => ({ ...s, [k]: v }));
   const save = async () => {
     const fields: any = { stage, rfq_id: rfqId, note: f.note, contact: f.contact };
-    if (stage === 'rates') Object.assign(fields, { available: f.available ? 'yes' : 'no', room_type: f.room_type, rate_per_night: f.rate_per_night, rooms: f.rooms, taxes: f.taxes, total: f.total, breakfast: f.breakfast ? 'yes' : '', cancellation: f.cancellation, valid_until: f.valid_until, address: f.address, accounts_email: f.accounts_email });
+    if (stage === 'rates') Object.assign(fields, { available: f.available ? 'yes' : 'no', room_type: f.room_type, rate_per_night: f.rate_per_night, rooms: f.rooms, taxes: f.taxes, total: f.total, breakfast: f.breakfast ? 'yes' : '', cancellation: f.cancellation, valid_until: f.valid_until, address: f.address, accounts_email: f.accounts_email, map_link: f.map_link });
     if (stage === 'booking') Object.assign(fields, { decision: f.decision, amount: f.amount, confirmation_no: f.confirmation_no, pay_by: f.pay_by, payment_details: f.payment_details });
     if (stage === 'final') Object.assign(fields, { confirmation_no: f.confirmation_no });
     setBusy(true);
@@ -80,6 +80,8 @@ export function RecordSheet({ d, stage, rfqId, hotel, onClose, onDone }: { d: an
           <Field label="Cancellation policy"><In value={f.cancellation} onChangeText={set('cancellation')} testID="hotel-rec-cancellation" /></Field>
           <Field label="Rate valid until"><DateInput style={st.input} value={f.valid_until || ''} onChangeISO={set('valid_until')} placeholderTextColor={Colors.textDisabled} testID="hotel-rec-valid" /></Field>
           <Field label="Hotel accounts e-mail (optional)" hint="Copied on the booking if we pick this hotel"><In value={f.accounts_email} onChangeText={(v: string) => set('accounts_email')(v.trim())} autoCapitalize="none" keyboardType="email-address" placeholder="accounts@hotel.com" testID="hotel-rec-accounts-email" /></Field>
+          <Field label="Address"><In value={f.address} onChangeText={set('address')} testID="hotel-rec-address" /></Field>
+          <Field label="Google Maps link" hint="Sent to the guest the day before check-in"><In value={f.map_link} onChangeText={(v: string) => set('map_link')(v.trim())} autoCapitalize="none" placeholder="https://maps.app.goo.gl/…" testID="hotel-rec-map" /></Field>
         </>}
       </>}
       {stage === 'booking' && <>

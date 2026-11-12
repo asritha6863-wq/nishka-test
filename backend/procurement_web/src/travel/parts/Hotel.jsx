@@ -2,12 +2,13 @@
    · send the options · requester picks · booking request to the front desk with the hotel's accounts copied · who pays (Accounts before arrival /
    hotel bills after the stay / employee pays at check-in) · hotel confirms · Accounts pay · voucher */
 import React, { useEffect, useState } from 'react';
-import { BedDouble, Mail, Link2, Send, CreditCard, Paperclip } from 'lucide-react';
+import { BedDouble, Mail, Link2, Send, CreditCard, Paperclip, MessageCircle } from 'lucide-react';
 import { get, post, uploadForm } from '../../api';
 import { Modal, Field, Input, Select, Textarea, useToast } from '../../ui';
 import { fmtDate, fmtDateTime } from '../../format';
 import { Money, Cur } from '../../components/Money';
 import { openTravelFile, DOC_ACCEPT, fileProblem, first } from '../shared';
+import { hrs } from '../TravelHotels';
 
 export const PAY_MODES = { prepaid: 'Accounts pay before arrival', bill_after: 'Hotel bills us after the stay', pay_at_checkin: 'Employee pays at check-in' };
 const PAY_HINT = { prepaid: 'The hotel replies with the amount and bank details → Accounts pay → the hotel sends the voucher.', bill_after: 'The hotel confirms now; after check-out it e-mails the bill straight to Accounts.', pay_at_checkin: 'The hotel confirms now; the employee pays at the hotel and claims it back.' };
@@ -74,7 +75,7 @@ function RecordModal({ d, stage, rfqId, hotel, onClose, onDone }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const save = async () => {
     const fields = { stage, rfq_id: rfqId, note: f.note, contact: f.contact };
-    if (stage === 'rates') Object.assign(fields, { available: f.available, room_type: f.room_type, rate_per_night: f.rate_per_night, rooms: f.rooms, taxes: f.taxes, total: f.total, breakfast: f.breakfast ? 'yes' : '', cancellation: f.cancellation, valid_until: f.valid_until, address: f.address, accounts_email: (f.accounts_email || '').trim() });
+    if (stage === 'rates') Object.assign(fields, { available: f.available, room_type: f.room_type, rate_per_night: f.rate_per_night, rooms: f.rooms, taxes: f.taxes, total: f.total, breakfast: f.breakfast ? 'yes' : '', cancellation: f.cancellation, valid_until: f.valid_until, address: f.address, accounts_email: (f.accounts_email || '').trim(), map_link: (f.map_link || '').trim() });
     if (stage === 'booking') Object.assign(fields, { decision: f.decision, amount: f.amount, confirmation_no: f.confirmation_no, pay_by: f.pay_by, payment_details: f.payment_details });
     if (stage === 'final') fields.confirmation_no = f.confirmation_no;
     setBusy(true);
@@ -97,6 +98,8 @@ function RecordModal({ d, stage, rfqId, hotel, onClose, onDone }) {
             <Field label="Rate valid until"><Input type="date" value={f.valid_until || ''} onChange={set('valid_until')} data-testid="hotel-rec-valid" /></Field>
             <Field label="Cancellation policy" className="sm:col-span-2"><Input value={f.cancellation || ''} onChange={set('cancellation')} data-testid="hotel-rec-cancellation" /></Field>
             <Field label="Hotel accounts e-mail (optional)" hint="Copied on the booking if this hotel is picked"><Input type="email" value={f.accounts_email || ''} onChange={set('accounts_email')} placeholder="accounts@hotel.com" data-testid="hotel-rec-accounts-email" /></Field>
+            <Field label="Address"><Input value={f.address || ''} onChange={set('address')} data-testid="hotel-rec-address" /></Field>
+            <Field label="Google Maps link" hint="Sent to the guest the day before check-in"><Input value={f.map_link || ''} onChange={set('map_link')} placeholder="https://maps.app.goo.gl/…" data-testid="hotel-rec-map" /></Field>
             <label className="flex items-center gap-2 text-[13px] font-semibold mt-6"><input type="checkbox" checked={!!f.breakfast} onChange={set('breakfast')} data-testid="hotel-rec-breakfast" /> Breakfast included</label>
           </>}
         </>}
@@ -185,14 +188,14 @@ function AskForm({ d, reload }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const count = d.hotel_rfq?.hotels?.length || 0;
-  useEffect(() => {
+  useEffect(() => {   // pt.511 — the hotel list (same city first) with each hotel's reply speed / rate / bookings
     const asked = new Set((d.hotel_rfq?.hotels || []).map((h) => h.email));
-    get('/api/travel/vendors').then((r) => setSaved((r?.vendors || []).filter((v) => v.type === 'hotel' && v.email && !asked.has(String(v.email).toLowerCase())))).catch(() => setSaved([]));
+    get(`/api/travel/hotels?city=${encodeURIComponent(d.hotel?.city || d.to_city || '')}`).then((r) => setSaved((r?.hotels || []).filter((v) => v.email && !asked.has(v.email)).slice(0, 12))).catch(() => setSaved([]));
   }, [count]);
   const toggle = (n) => setPicked((p) => (p.includes(n) ? p.filter((x) => x !== n) : p.length >= 3 ? p : [...p, n]));
   const setRow = (i, k, v) => setRows((x) => x.map((y, j) => (j === i ? { ...y, [k]: v } : y)));
   const send = async () => {
-    const hotels = [...saved.filter((v) => picked.includes(v.name)).map((v) => ({ name: v.name, email: v.email })), ...rows.filter((r) => r.name.trim() || r.email.trim())];
+    const hotels = [...saved.filter((v) => picked.includes(v.name)).map((v) => ({ name: v.name, email: v.email })), ...rows.filter((r) => r.name.trim() || r.email.trim())];  // pt.511 — saved list
     if (!hotels.length) { toast('Pick a saved hotel or type a hotel name and its front desk e-mail', 'error'); return; }
     setBusy(true);
     try { await post(`/api/travel/requests/${d.trip_id}/hotel/ask`, { hotels, note }); setPicked([]); setRows([{ name: '', email: '' }]); setNote(''); toast(`Enquiry e-mailed from Nishka One to ${hotels.length} hotel(s)`, 'success'); reload(); }
@@ -201,8 +204,13 @@ function AskForm({ d, reload }) {
   return (
     <div className="space-y-2 mt-2" data-testid="hotel-ask-form">
       {saved.length > 0 && <>
-        <div className="label">Saved hotels (Travel settings → Agencies)</div>
-        <div className="flex flex-wrap gap-1.5">{saved.map((v) => <button key={v.name} onClick={() => toggle(v.name)} className={`pill cursor-pointer ${picked.includes(v.name) ? 'bg-brand text-white' : 'bg-ink/5 text-ink/70'}`} data-testid={`hotel-saved-${v.name}`}>{v.name}</button>)}</div>
+        <div className="label">Saved hotels · same city first (Travel → Hotels)</div>
+        <div className="flex flex-wrap gap-1.5">{saved.map((v) => (
+          <button key={v.email} onClick={() => toggle(v.name)} className={`rounded-xl px-3 py-1.5 text-left text-[12px] cursor-pointer border ${picked.includes(v.name) ? 'bg-brand text-white border-brand' : 'bg-white text-ink/80 border-ink/10'}`} data-testid={`hotel-saved-${v.name}`}>
+            <b>{v.name}</b>{v.city ? <span className="opacity-60"> · {v.city}</span> : null}
+            {v.score && <div className={`text-[10.5px] ${picked.includes(v.name) ? 'text-white/80' : 'text-ink/50'}`} data-testid={`hotel-saved-${v.name}-score`}>{[v.score.reply_hours != null && `replies ~${hrs(v.score.reply_hours)}`, v.score.avg_rate && `avg ${v.score.currency} ${Math.round(v.score.avg_rate)}/night`, v.score.booked && `booked ${v.score.booked}×`].filter(Boolean).join(' · ') || `asked ${v.score.asked}×`}</div>}
+          </button>
+        ))}</div>
       </>}
       <div className="label">Other hotels</div>
       {rows.map((r, i) => (
@@ -320,6 +328,32 @@ export function HotelBookingPanel({ d, reload }) {
       {d.status === 'payment_sent' && <div className="text-[12px] text-ink/55 mt-2">Waiting for {name}'s booking confirmation — the hotel got the payment details and a link to send it.</div>}
       {rec && <RecordModal d={d} stage={rec} hotel={name} onClose={() => setRec(null)} onDone={reload} />}
       {pay && <PayModal d={d} onClose={() => setPay(false)} onDone={reload} />}
+    </div>
+  );
+}
+
+/* pt.511 — check-in WhatsApp the day before (10:00 UAE): when it goes, what it says, send it now */
+export function CheckinCard({ d }) {
+  const toast = useToast();
+  const [c, setC] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const booked = !!d.booking?.hotel && ['booked', 'bill_submitted', 'paid'].includes(d.status);
+  const load = () => get(`/api/travel/requests/${d.trip_id}/checkin-reminder`).then(setC).catch(() => setC(null));
+  useEffect(() => { if (booked) load(); }, [booked, d.status]);  // eslint-disable-line react-hooks/exhaustive-deps
+  if (!booked || !c?.eligible) return null;
+  const send = async () => {
+    setBusy(true);
+    try { const r = await post(`/api/travel/requests/${d.trip_id}/checkin-reminder`, {}); toast(`Check-in WhatsApp sent to ${r.sent.map((x) => x.name).join(', ') || 'nobody'}`, 'success'); load(); }
+    catch (e) { toast(e.detail || 'Could not send', 'error'); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card p-4 border-l-4 border-l-moss" data-testid="checkin-card">
+      <h3 className="section-title mb-1 flex items-center gap-1.5"><MessageCircle size={14} /> Check-in WhatsApp</h3>
+      <div className="text-[12.5px] text-ink/60" data-testid="checkin-when">
+        {c.sent ? `Sent ${fmtDateTime(c.sent.at)} to ${(c.sent.to || []).map((t) => `${t.name} (${t.whatsapp || '—'})`).join(', ')}` : !c.enabled ? 'Switched off in Travel settings' : `Goes at ${String(c.hour).padStart(2, '0')}:00 UAE on ${fmtDate(c.due_on)} to ${(c.to || []).map((t) => t.name).join(', ') || 'the guests'}`}
+      </div>
+      {c.text && <pre className="mt-2 rounded-lg bg-moss-soft/40 p-3 text-[12px] whitespace-pre-wrap font-sans" data-testid="checkin-text">{c.text}</pre>}
+      {c.can_send && <div className="flex justify-end mt-2"><button className="btn-ghost btn-sm" onClick={send} disabled={busy} data-testid="checkin-send"><MessageCircle size={13} /> {busy ? 'Sending…' : c.sent ? 'Send again now' : 'Send now'}</button></div>}
     </div>
   );
 }

@@ -86,12 +86,12 @@ async def dispatch(*, kind: str, doc: dict, people_rows: list, head: str, lead: 
 
 
 async def send_plain(*, kind: str, people_rows: list, head: str, lead: str, wa_text: str, html: str, s: dict, notif_type: str, ref_type: str, ref_id: Optional[str],
-                     exclude_id: Optional[str] = None, inapp_only: bool = False, log: Optional[dict] = None) -> list:
+                     exclude_id: Optional[str] = None, inapp_only: bool = False, log: Optional[dict] = None, email: bool = True) -> list:
     """WhatsApp + e-mail + in-app to each person (deduped), then one travel_notify_log row. `log` adds trip_id / number / trip_ids / employee_id."""
     from routes.whatsapp_service import send_whatsapp_text
     from routes.email_service import send_email
     use_wa = s.get("notify_whatsapp", True) and not inapp_only
-    use_em = s.get("notify_email", True) and not inapp_only
+    use_em = s.get("notify_email", True) and not inapp_only and email
     subject = f"[Nishka One] {head}"
     log = log or {}
     rows, seen = [], set()
@@ -484,6 +484,11 @@ async def run_travel_reminders(force: bool = False, dry_run: bool = False) -> di
                 out["closed"] += 1
         if upd and not dry_run:
             await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$set": upd})
+    try:
+        from routes.travel_hotels import run_checkin_reminders
+        out["checkin_reminders"] = await run_checkin_reminders(s, force=False, dry_run=dry_run)  # pt.511 — 10:00 UAE day-before check-in WhatsApp
+    except Exception as e:  # noqa: BLE001
+        logger.error("[travel-checkin] hourly run failed: %s", e)
     try:
         from routes.travel_claims import run_bill_nudges
         out["bill_nudges"] = await run_bill_nudges(s, force=force, dry_run=dry_run)  # pt.371 — evening nudge: bills attached, claim not filed

@@ -14,7 +14,7 @@ import { OptionsPanel } from './parts/Options';
 import { DeskToolsCard } from './parts/DeskTools';
 import { BookingPanel, Documents } from './parts/Booking';
 import { BillPanel } from './parts/Bill';
-import { HotelProgress, HotelAskPanel, HotelBookingPanel } from './parts/Hotel';
+import { HotelProgress, HotelAskPanel, HotelBookingPanel, CheckinCard } from './parts/Hotel';
 import { CommentModal, Row, Who } from './parts/common';
 
 const POL = { flag: { label: 'flag', cls: 'bg-amber-soft text-amber' }, ops: { label: 'needs Ops Head', cls: 'bg-brand-soft text-brand-deep' }, block: { label: 'blocked', cls: 'bg-rust-soft text-rust' } };
@@ -126,6 +126,7 @@ export default function TravelRequestDetail() {
           <HotelAskPanel d={dd} reload={reload} />
           <OptionsPanel d={dd} reload={reload} />
           <HotelBookingPanel d={dd} reload={reload} />
+          <CheckinCard d={dd} />
           <BookingPanel d={dd} reload={reload} />
           <Documents d={dd} reload={reload} />
           <BillPanel d={dd} reload={reload} />

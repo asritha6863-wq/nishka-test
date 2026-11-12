@@ -300,6 +300,9 @@ from routes import travel_quick_confirm  # pt.376 — requester one-tap confirm 
 app.include_router(travel_quick_confirm.router)
 from routes import travel_hotel  # pt.509 — hotel booking loop: ask hotels → hotel reply link → options → booking request → Accounts pay → confirmation
 app.include_router(travel_hotel.router)
+from routes import travel_hotels, travel_hotel_inbox  # pt.511 — hotel list + scorecard + check-in WhatsApp · hotel replies read from the mailbox (MS Graph)
+app.include_router(travel_hotels.router)
+app.include_router(travel_hotel_inbox.router)
 from routes import procurement_quick_decide  # pt.425 — approver one-tap decide link from the approval alert
 app.include_router(procurement_quick_decide.router)
 from routes import punch_approval  # pt.502 — manager punch at another store → one-tap approve / reject by their manager
@@ -466,6 +469,8 @@ _SAFETY_ALLOW_LIST_SUBSTRINGS = [
     "/api/form-routes/delegations/",
     # pt.484 — form delete is SOFT (full copy kept in forms_trash) and HR / SuperAdmin / COO only
     "/api/forms/",
+    # pt.511 — removing a saved hotel is SOFT (copy kept in travel_hotels_trash), travel desk / Ops Head / admins only
+    "/api/travel/hotels/",
 ]
 
 # Specific destructive POST endpoints (bulk Excel uploads) that we also block
@@ -785,6 +790,8 @@ async def _deferred_boot():
             # pt.251 — travel "ends today" nudge (09:00 UAE) + keep-warm self-ping / dashboard pre-warm
             from routes.security_digest_scheduler import start_travel_nudge_scheduler
             start_travel_nudge_scheduler()
+            from routes.travel_hotel_inbox import start_hotel_inbox_poller  # pt.511 — every 3 min once the Microsoft codes are set
+            start_hotel_inbox_poller()
             from routes.keep_warm import start_keep_warm_scheduler
             start_keep_warm_scheduler()
             from routes.whatsapp_nexus import start_nexus_watch_scheduler  # pt.465 — template approvals + auto "Nexus only"

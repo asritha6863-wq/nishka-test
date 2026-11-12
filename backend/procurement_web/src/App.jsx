@@ -33,7 +33,8 @@ import TravelSettings from './travel/TravelSettings';
 import TravelCalendar from './travel/TravelCalendar';
 import TravelReports from './travel/TravelReports';
 import InboundGuide from './travel/InboundGuide';
-import { Plane, CalendarDays, BarChart3, ScanLine } from 'lucide-react';
+import TravelHotels from './travel/TravelHotels';
+import { Plane, CalendarDays, BarChart3, ScanLine, BedDouble } from 'lucide-react';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -57,6 +58,7 @@ const TRAVEL_NAV = [
   { to: '/travel/calendar', label: 'Trip calendar', icon: CalendarDays },
   { to: '/travel/accounts', label: 'Travel bills', icon: Receipt, tcaps: ['accounts', 'admin', 'desk', 'ops_head'] },
   { to: '/travel/reports', label: 'Travel spend', icon: BarChart3, tcaps: ['accounts', 'admin', 'desk', 'ops_head'] },
+  { to: '/travel/hotels', label: 'Hotels', icon: BedDouble, tcaps: ['accounts', 'admin', 'desk', 'ops_head'] },
   { to: '/travel/settings', label: 'Travel settings', icon: SettingsIcon, tcaps: ['admin', 'ops_head', 'desk', 'accounts'] },
 ];
 
@@ -192,6 +194,7 @@ function Shell() {
           <Route path="/travel/accounts" element={<TravelAccounts />} />
           <Route path="/travel/calendar" element={<TravelCalendar />} />
           <Route path="/travel/reports" element={<TravelReports />} />
+          <Route path="/travel/hotels" element={<TravelHotels />} />
           <Route path="/travel/settings" element={<TravelSettings />} />
           <Route path="/travel/settings/inbound-guide" element={<InboundGuide />} />
           <Route path="*" element={<Navigate to="/" replace />} />

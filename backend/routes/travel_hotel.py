@@ -312,6 +312,9 @@ async def ask_hotels(trip_id: str, body: AskIn, request: Request):
     await _save(doc)
     await audit(actor, "hotel_rfq_sent", doc, " · ".join(f"{h['name']} {h['email_status']}" for h in new))
     await _log_mail(doc, "hotel_rfq", sent, "Room availability & rate")
+    from routes.travel_hotels import remember_hotel   # pt.511 — every asked hotel joins the desk's hotel list
+    for h in new:
+        await remember_hotel(h["name"], h["email"], city=_city(doc), asked=True)
     return await _public(doc, actor, caps, s)
 
 
@@ -332,8 +335,14 @@ def read_rates(f, doc: dict) -> dict:
     total = _num(_txt(f, "total", 20)) or _r2(rate * nights * rooms + taxes)
     out.update({"room_type": _txt(f, "room_type", 80) or _stay(doc).get("room_type") or "", "rate_per_night": rate, "rooms": max(1, rooms), "nights": nights, "taxes": taxes, "total": total,
                 "breakfast": _txt(f, "breakfast", 5).lower() in ("on", "yes", "true", "1"), "cancellation": _txt(f, "cancellation", 200), "valid_until": _parse_date(_txt(f, "valid_until", 20)),
-                "address": _txt(f, "address", 200), "accounts_email": acc})
+                "address": _txt(f, "address", 200), "accounts_email": acc, "map_link": _map(_txt(f, "map_link", 500))})
     return out
+
+
+def _map(v: str) -> str:
+    if v and not re.match(r"^https?://\S+$", v, re.I):
+        raise ValueError("The map link must start with http:// or https://")
+    return v
 
 
 def _option(h: dict, doc: dict) -> dict:
@@ -370,6 +379,8 @@ async def apply_rates(doc: dict, rfq_id: str, r: dict, by: dict, via: str, s: di
                                           "note": summary, "files": [{"file_id": f["file_id"], "name": f["name"]} for f in files], "status": "new"}], "$slice": -20}
     await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$set": upd, "$push": push}, array_filters=[{"h.rfq_id": rfq_id}])
     await audit(by, "hotel_replied", doc, f"{h['name']} · {summary} · via {via}")
+    from routes.travel_hotels import remember_hotel
+    await remember_hotel(h["name"], h["email"], city=_city(doc), accounts_email=r.get("accounts_email") or "", address=r.get("address") or "", map_link=r.get("map_link") or "")
     fresh = await _reload(doc)
     pending = [x["name"] for x in fresh["hotel_rfq"]["hotels"] if x["status"] == "asked"]
     auto = await _maybe_auto_send(fresh, s)
@@ -391,8 +402,12 @@ async def apply_rates(doc: dict, rfq_id: str, r: dict, by: dict, via: str, s: di
 
 async def send_hotel_options(doc: dict, hotels: list, actor: dict, s: dict, caps: dict, message: str = "") -> dict:
     from routes.travel_desk import apply_options, OptionsIn, HotelOptionIn
+    from routes.travel_hotels import saved_hotel
     hs = sorted(hotels, key=lambda h: _r2((h.get("reply") or {}).get("total")))[:3]
-    opts = [HotelOptionIn(**_option(h, doc)) for h in hs]
+    rows = [_option(h, doc) for h in hs]
+    for o in rows:   # pt.511 — the hotel list remembers the accounts e-mail from an earlier booking
+        o["accounts_email"] = o["accounts_email"] or (await saved_hotel(o["email"])).get("accounts_email") or ""
+    opts = [HotelOptionIn(**o) for o in rows]
     return await apply_options(doc, OptionsIn(mode="single" if len(opts) == 1 else "three", hotel=opts, message=message), actor, s, caps)
 
 
@@ -481,7 +496,8 @@ async def hotel_booking_request(trip_id: str, body: BookReqIn, request: Request)
     em = (body.email or "").strip().lower() or ho.get("email") or (rh or {}).get("email") or ""
     if not _email_ok(em):
         raise HTTPException(status_code=400, detail=f"Type {ho['name']}'s front desk / reservations e-mail")
-    acc_em = (body.accounts_email or "").strip().lower() or ho.get("accounts_email") or (((rh or {}).get("reply") or {}).get("accounts_email")) or ""
+    from routes.travel_hotels import saved_hotel, remember_hotel
+    acc_em = (body.accounts_email or "").strip().lower() or ho.get("accounts_email") or (((rh or {}).get("reply") or {}).get("accounts_email")) or (await saved_hotel(em)).get("accounts_email") or ""
     if acc_em and not _email_ok(acc_em):
         raise HTTPException(status_code=400, detail=f"{ho['name']}'s accounts e-mail is not valid")
     pm = body.payment_mode if body.payment_mode in PAY_MODES else "prepaid"
@@ -505,6 +521,7 @@ async def hotel_booking_request(trip_id: str, body: BookReqIn, request: Request)
     await _save(doc)
     await audit(actor, "hotel_booking_requested", doc, f"{ho['name']} · {pm} · {status}")
     await _log_mail(doc, "hotel_booking_request", [{"vendor": ho["name"], "email": em, "email_status": status, "cc": cc}], subject)
+    await remember_hotel(ho["name"], em, city=_city(doc), accounts_email=acc_em, address=ho.get("address") or "", booked=True)
     from routes import travel_notify as tn
     tn.kick(_tell(doc, [str(doc["requested_by"]["employee_id"])], f"📨 Booking request sent to {ho['name']} · {doc['number']}", REQ_TOLD[pm], s, "hotel_booking_requested", inapp_only=True))
     return await _public(doc, actor, caps, s)
@@ -845,6 +862,7 @@ def _form_html(rec: dict, doc: dict, s: dict, error: str = "", values: Optional[
                 + _input("valid_until", "Rate valid until", values, kind="date")
                 + _input("address", "Hotel address / area", values)
                 + _input("accounts_email", "Your accounts / billing e-mail (optional)", values, hint="If we book with you, your accounts team is copied on the booking", ph="accounts@hotel.com")
+                + _input("map_link", "Google Maps link of the hotel (optional)", values, hint="We send it to the guest the day before check-in", ph="https://maps.app.goo.gl/…")
                 + f"<label for='note'>Notes</label><textarea id='note' name='note' data-testid='hotel-form-note'>{_v(values, 'note')}</textarea>"
                 + _input("contact", "Your name", values) + _file_input("Attach your quotation (optional)")
                 + "<button type='submit' data-testid='hotel-form-submit'>Send reply to Nishka Jewellery</button></form>")

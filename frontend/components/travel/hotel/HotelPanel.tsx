@@ -6,7 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import Colors from '../../../constants/Colors';
 import { api } from '../../../services/api';
-import { st, notify, Amt, Pill, Chips, ddmmyyyy, dateTime, openFile, TRAVEL_BLUE } from '../shared';
+import { st, notify, Amt, Pill, Chips, ddmmyyyy, dateTime, openFile, hoursText, TRAVEL_BLUE } from '../shared';
 import { RecordSheet, PaySheet, Stage, PAY_MODES, payMode } from './HotelSheets';
 
 const HOTEL_PINK = '#C04365';
@@ -17,6 +17,7 @@ const stepOf = (d: any, last: number) => {
   if (['booked', 'paid', 'bill_submitted'].includes(s) && d.booking?.hotel) return last;
   return ({ payment_sent: 5, hotel_confirmed: 4, hotel_requested: 3, option_selected: 2, pending_reapproval: 2, options_sent: 1, with_travel_desk: 0 } as any)[s] ?? -1;
 };
+export const scoreLine = (sc: any) => [sc.reply_hours != null && `replies ~${hoursText(sc.reply_hours)}`, sc.avg_rate && `avg ${sc.currency} ${Math.round(sc.avg_rate)}/night`, sc.booked && `booked ${sc.booked}×`].filter(Boolean).join(' · ') || `asked ${sc.asked}×`;
 const prefsText = (d: any) => {
   const p = d.selection?.hotel_prefs || {};
   const bf = p.breakfast ?? (d.hotel?.breakfast_needed ? true : null);
@@ -96,7 +97,7 @@ function AskForm({ d, reload }: { d: any; reload: () => void }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const asked = new Set(((d.hotel_rfq?.hotels) || []).map((h: any) => h.email));
-  useEffect(() => { api.get('/travel/vendors').then((r) => setSaved((r.data?.vendors || []).filter((v: any) => v.type === 'hotel' && v.email && !asked.has(String(v.email).toLowerCase())))).catch(() => setSaved([])); }, [d.hotel_rfq?.hotels?.length]);
+  useEffect(() => { api.get(`/travel/hotels?city=${encodeURIComponent(d.hotel?.city || d.to_city || '')}`).then((r) => setSaved((r.data?.hotels || []).filter((v: any) => v.email && !asked.has(v.email)).slice(0, 12))).catch(() => setSaved([])); }, [d.hotel_rfq?.hotels?.length]);   // pt.511 — saved hotels, same city first
   const toggle = (n: string) => setPicked((p) => (p.includes(n) ? p.filter((x) => x !== n) : p.length >= 3 ? p : [...p, n]));
   const send = async () => {
     const hotels = [...saved.filter((v) => picked.includes(v.name)).map((v) => ({ name: v.name, email: v.email })), ...rows.filter((r) => r.name.trim() || r.email.trim())];
@@ -108,9 +109,14 @@ function AskForm({ d, reload }: { d: any; reload: () => void }) {
   return (
     <View style={{ gap: 8 }} testID="hotel-ask-form">
       {saved.length > 0 && <>
-        <Text style={st.label}>Saved hotels (Travel → Agencies)</Text>
+        <Text style={st.label}>Saved hotels · same city first (Travel → Hotels)</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-          {saved.map((v) => <TouchableOpacity key={v.name} onPress={() => toggle(v.name)} style={[st.chip, picked.includes(v.name) && st.chipOn]} testID={`hotel-saved-${v.name}`}><Text style={[st.chipTxt, picked.includes(v.name) && { color: '#fff' }]}>{v.name}</Text></TouchableOpacity>)}
+          {saved.map((v) => (
+            <TouchableOpacity key={v.email} onPress={() => toggle(v.name)} style={[st.chip, { borderRadius: 12, paddingVertical: 6 }, picked.includes(v.name) && st.chipOn]} testID={`hotel-saved-${v.name}`}>
+              <Text style={[st.chipTxt, picked.includes(v.name) && { color: '#fff' }]}>{v.name}{v.city ? ` · ${v.city}` : ''}</Text>
+              {!!v.score && <Text style={{ fontSize: 10.5, color: picked.includes(v.name) ? '#ffffffcc' : Colors.textSecondary }} testID={`hotel-saved-${v.name}-score`}>{scoreLine(v.score)}</Text>}
+            </TouchableOpacity>
+          ))}
         </View>
       </>}
       <Text style={st.label}>Other hotels</Text>

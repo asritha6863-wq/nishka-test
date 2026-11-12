@@ -1,7 +1,7 @@
 /* pt.353 — shared bits for the Travel section: /api/travel/me context, status pills, small helpers */
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { Plane, ClipboardList, Receipt, Settings as SettingsIcon, CalendarDays, BarChart3 } from 'lucide-react';
+import { Plane, ClipboardList, Receipt, Settings as SettingsIcon, CalendarDays, BarChart3, BedDouble } from 'lucide-react';
 import { get, post, API_BASE } from '../api';
 import { EMBED } from '../api';
 
@@ -73,6 +73,7 @@ const SUB = [
   { to: '/travel/calendar', label: 'Calendar', icon: CalendarDays },
   { to: '/travel/accounts', label: 'Bills & Accounts', icon: Receipt, caps: ['accounts', 'admin', 'desk', 'ops_head'] },
   { to: '/travel/reports', label: 'Spend', icon: BarChart3, caps: ['accounts', 'admin', 'desk', 'ops_head'] },
+  { to: '/travel/hotels', label: 'Hotels', icon: BedDouble, caps: ['accounts', 'admin', 'desk', 'ops_head'] },
   { to: '/travel/settings', label: 'Settings', icon: SettingsIcon, caps: ['admin', 'ops_head', 'desk', 'accounts'] },
 ];
 
