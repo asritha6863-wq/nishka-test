@@ -1,3 +1,6 @@
+> **pt.513 (12/11/2026):** Microsoft Graph codes are set (MS_GRAPH_*). Read-only check: `python3 backend/tests/_pt513_graph_probe.py`. Never call `POST /api/travel/hotel-inbox/check` from preview — shared LIVE DB, it would claim real hotel mails.
+
+
 > **pt.512 (12/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt512_stay.py -p no:xdist` and separately `... backend/tests/test_pt512_stay_extra.py` (one file per process — each owns an asyncio loop; extra logs in as QA-STAFF 9013 for the guest rating flow). QA hotels e-mails contain 'qa512'; tests clean ratings / rating tokens / QA trips.
 
 > **pt.511 (12/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt511_hotels.py backend/tests/test_pt511_hotels_extra.py -p no:xdist` (QA admin 9001; QA trips via `_pt510_hotel_seed.py`, QA hotels e-mails contain 'qa511' — tests clean `travel_hotels`, `travel_hotels_trash`, `travel_inbox_seen` msg_id 'qa511*'). UI: `python3 tests/ui_pt511_portal.py`, `python3 tests/ui_pt511_expo.py` (seed `backend/tests/_pt511_ui_seed.py`). Microsoft Graph codes not set yet → inbox shows 'not connected'.
