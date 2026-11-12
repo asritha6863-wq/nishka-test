@@ -24,6 +24,7 @@ EMAIL_RX = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 URL_RX = re.compile(r"^https?://\S+$", re.I)
 BOOKED = ("booked", "bill_submitted", "paid")
 UAE = timedelta(hours=4)
+LAST_HOUR = 21   # no check-in WhatsApp after 21:59 UAE
 _indexed = False
 
 
@@ -130,7 +131,7 @@ async def hotel_scorecard(months: int = 6) -> dict:
     raced = [r for r in out if r["races"]]
     return {"months": months, "since": since[:10], "trips": trips, "rows": out,
             "fastest": min(timed, key=lambda r: r["reply_hours"])["key"] if timed else None,
-            "cheapest": max(raced, key=lambda r: (r["win_pct"], -(r["avg_rate"] or 0)))["key"] if raced else None}
+            "cheapest": max(raced, key=lambda r: (r["win_pct"], r["races"]))["key"] if raced else None}
 
 
 def _can_see(caps: dict):
@@ -266,7 +267,7 @@ async def stay_info(doc: dict) -> dict:
     address = bh.get("address") or opt.get("address") or reply.get("address") or saved.get("address") or ""
     link = map_url(reply.get("map_link") or "") or saved.get("map_link") or ""
     if not link and name:
-        link = "https://www.google.com/maps/search/?api=1&query=" + quote_plus(", ".join(x for x in (name, address, city) if x))
+        link = "https://www.google.com/maps/search/?api=1&query=" + quote_plus(", ".join(x for x in (name, address, "" if city.lower() in address.lower() else city) if x))
     h = doc.get("hotel") or {}
     prefs = (doc.get("selection") or {}).get("hotel_prefs") or {}
     breakfast = bool(opt.get("breakfast") or reply.get("breakfast"))
@@ -299,6 +300,11 @@ def _due(doc: dict, s: dict) -> dict:
     return {"check_in": ci.isoformat() if ci else None, "due_on": day.isoformat() if day else None, "hour": int(s.get("checkin_reminder_hour") or 10)}
 
 
+def _stay_key(doc: dict) -> str:
+    bh = (doc.get("booking") or {}).get("hotel") or {}
+    return f"{_check_in(doc)}|{(bh.get('name') or '').lower()}|{bh.get('confirmation_no') or ''}"
+
+
 def _eligible(doc: dict) -> bool:
     return doc.get("status") in BOOKED and bool((doc.get("booking") or {}).get("hotel")) and (doc.get("hotel") or {}).get("status") != "cancelled"
 
@@ -313,7 +319,7 @@ async def send_checkin(doc: dict, s: dict, by: Optional[dict] = None, dry_run: b
     rows = await tn.send_plain(kind="hotel_checkin", people_rows=guests, head=f"🏨 Check-in tomorrow · {info['name']}", lead=f"{info['name']} · confirmation {info['confirmation_no'] or '—'} · {info['who_pays']}",
                                wa_text=text, html="", s=s, notif_type="travel_checkin", ref_type="travel_request", ref_id=doc["trip_id"], email=False,
                                log={"trip_id": doc["trip_id"], "number": doc.get("number")})
-    stamp = {"at": _now(), "by": _who(by) if by else None, "to": [{"name": r.get("name"), "whatsapp": r.get("whatsapp")} for r in rows]}
+    stamp = {"at": _now(), "by": _who(by) if by else None, "to": [{"name": r.get("name"), "whatsapp": r.get("whatsapp")} for r in rows], "for": _stay_key(doc)}
     await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$set": {"reminders.checkin_at": stamp["at"], "reminders.checkin": stamp},
                                                            "$push": {"history": _hist(by, "checkin_reminder", f"Check-in WhatsApp to {', '.join(r.get('name') or '' for r in rows) or 'nobody'}")}})
     return {"text": text, "sent": rows, "at": stamp["at"]}
@@ -322,12 +328,15 @@ async def send_checkin(doc: dict, s: dict, by: Optional[dict] = None, dry_run: b
 async def run_checkin_reminders(s: dict, force: bool = False, dry_run: bool = False) -> dict:
     from routes.email_service import _is_preview_pod
     now = datetime.now(timezone.utc) + UAE
-    if not force and (not s.get("checkin_reminder_enabled", True) or now.hour < int(s.get("checkin_reminder_hour") or 10) or _is_preview_pod()):
+    if not force and (not s.get("checkin_reminder_enabled", True) or not int(s.get("checkin_reminder_hour") or 10) <= now.hour <= LAST_HOUR or _is_preview_pod()):
         return {"skipped": True}
-    tomorrow = (now.date() + timedelta(days=1)).isoformat()
+    # tomorrow's check-ins; a stay booked after yesterday's cut-off for today still gets it this morning · re-sent when the hotel / date changed
+    days = {(now.date() + timedelta(days=1)).isoformat(), now.date().isoformat()}
     out = {"due": 0, "sent": 0, "numbers": []}
-    async for doc in db[REQ].find({"status": {"$in": list(BOOKED)}, "booking.hotel": {"$ne": None}, "reminders.checkin_at": {"$exists": False}}, {"_id": 0}):
-        if not _eligible(doc) or _check_in(doc) != tomorrow:
+    async for doc in db[REQ].find({"status": {"$in": list(BOOKED)}, "booking.hotel": {"$ne": None}}, {"_id": 0}):
+        if not _eligible(doc) or _check_in(doc) not in days or ((doc.get("reminders") or {}).get("checkin") or {}).get("for") == _stay_key(doc):
+            continue
+        if (doc.get("reminders") or {}).get("checkin_at") and not ((doc.get("reminders") or {}).get("checkin") or {}).get("for"):
             continue
         out["due"] += 1
         out["numbers"].append(doc.get("number"))

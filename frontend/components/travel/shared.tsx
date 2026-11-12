@@ -193,6 +193,8 @@ export function CommentSheet({ visible, title, hint, need = false, submitLabel =
 }
 
 export const hoursText = (h?: number | null) => (h == null ? '—' : h < 48 ? `${Math.round(h)} h` : `${(h / 24).toFixed(1)} d`);
+/** pt.511 — reply times under an hour in minutes (same as the portal) */
+export const replyTime = (h?: number | null) => (h == null ? '—' : h < 1 ? `${Math.round(h * 60)} min` : hoursText(h));
 export const PART_LABEL: Record<string, string> = { not_required: 'not needed', pending: 'pending', options_sent: 'options sent', booked: 'booked' };
 export const PART_COLOR: Record<string, string> = { not_required: '#9CA3AF', pending: '#D97706', options_sent: '#0369A1', booked: '#16A34A' };
 export const routeText = (r: any) => r?.route || `${r.from_city}${r.from_airport ? ` (${r.from_airport})` : ''} → ${r.to_city}${r.to_airport ? ` (${r.to_airport})` : ''}`;

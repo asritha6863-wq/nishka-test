@@ -6,7 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import Colors from '../../../constants/Colors';
 import { api } from '../../../services/api';
-import { st, notify, Amt, Pill, Chips, ddmmyyyy, dateTime, openFile, hoursText, TRAVEL_BLUE } from '../shared';
+import { st, notify, Amt, Pill, Chips, ddmmyyyy, dateTime, openFile, replyTime, TRAVEL_BLUE } from '../shared';
 import { RecordSheet, PaySheet, Stage, PAY_MODES, payMode } from './HotelSheets';
 
 const HOTEL_PINK = '#C04365';
@@ -17,7 +17,7 @@ const stepOf = (d: any, last: number) => {
   if (['booked', 'paid', 'bill_submitted'].includes(s) && d.booking?.hotel) return last;
   return ({ payment_sent: 5, hotel_confirmed: 4, hotel_requested: 3, option_selected: 2, pending_reapproval: 2, options_sent: 1, with_travel_desk: 0 } as any)[s] ?? -1;
 };
-export const scoreLine = (sc: any) => [sc.reply_hours != null && `replies ~${hoursText(sc.reply_hours)}`, sc.avg_rate && `avg ${sc.currency} ${Math.round(sc.avg_rate)}/night`, sc.booked && `booked ${sc.booked}×`].filter(Boolean).join(' · ') || `asked ${sc.asked}×`;
+export const scoreLine = (sc: any) => [sc.reply_hours != null && `replies ~${replyTime(sc.reply_hours)}`, sc.avg_rate && `avg ${sc.currency} ${Math.round(sc.avg_rate)}/night`, sc.booked && `booked ${sc.booked}×`].filter(Boolean).join(' · ') || `asked ${sc.asked}×`;
 const prefsText = (d: any) => {
   const p = d.selection?.hotel_prefs || {};
   const bf = p.breakfast ?? (d.hotel?.breakfast_needed ? true : null);

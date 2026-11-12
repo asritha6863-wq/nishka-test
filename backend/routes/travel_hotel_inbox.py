@@ -123,6 +123,30 @@ async def _handle(client: httpx.AsyncClient, mb: str, m: dict, s: dict) -> dict:
     return {"status": "matched" if res else "unmatched_hotel", "number": doc.get("number"), **(res or {})}
 
 
+async def _process(client: httpx.AsyncClient, mb: str, m: dict, s: dict, out: dict) -> dict:
+    try:
+        r = await _handle(client, mb, m, s)
+    except Exception as e:  # noqa: BLE001
+        logger.error("[hotel-inbox] message %s failed: %s", m.get("id", "")[-12:], e)
+        out["errors"] += 1
+        return {"status": "error", "error": str(e)[:200]}
+    out["matched" if r["status"] == "matched" else "ignored"] += 1
+    return r
+
+
+async def _retry_failed(client: httpx.AsyncClient, mb: str, s: dict, out: dict):
+    """A mail that failed (reader / attachment hiccup) is fetched again on the next passes — up to 3 attempts."""
+    for row in await db[SEEN].find({"result.status": "error", "attempts": {"$lt": 3}}, {"_id": 0, "msg_id": 1}).to_list(10):
+        try:
+            m = await _get(client, f"/users/{mb}/messages/{row['msg_id']}", params={"$select": "id,receivedDateTime,subject,from,body,hasAttachments"},
+                           headers={"Prefer": 'IdType="ImmutableId", outlook.body-content-type="text"'})
+        except Exception as e:  # noqa: BLE001
+            await db[SEEN].update_one({"msg_id": row["msg_id"]}, {"$inc": {"attempts": 1}, "$set": {"result.error": str(e)[:200]}})
+            continue
+        r = await _process(client, mb, m, s, out)
+        await db[SEEN].update_one({"msg_id": row["msg_id"]}, {"$set": {"result": r, "retried_at": _now()}, "$inc": {"attempts": 1}})
+
+
 async def poll_once(manual: bool = False) -> dict:
     """One pass over the inbox since the cursor; safe to call from two pods (each message is claimed once)."""
     if not configured():
@@ -153,15 +177,10 @@ async def poll_once(manual: bool = False) -> dict:
                                                        "sender": (((m.get("from") or {}).get("emailAddress") or {}).get("address") or "")[:160]})
                         except DuplicateKeyError:
                             continue
-                        try:
-                            r = await _handle(client, mb, m, s)
-                        except Exception as e:  # noqa: BLE001
-                            logger.error("[hotel-inbox] message %s failed: %s", m.get("id", "")[-12:], e)
-                            r = {"status": "error", "error": str(e)[:200]}
-                            out["errors"] += 1
-                        out["matched" if r["status"] == "matched" else "ignored"] += 1 if r["status"] != "error" else 0
-                        await db[SEEN].update_one({"msg_id": m["id"]}, {"$set": {"result": r}})
+                        r = await _process(client, mb, m, s, out)
+                        await db[SEEN].update_one({"msg_id": m["id"]}, {"$set": {"result": r}, "$inc": {"attempts": 1}})
                     url = page.get("@odata.nextLink")
+                await _retry_failed(client, mb, s, out)
             await db[STATE].update_one({"key": "hotel_inbox"}, {"$set": {"cursor": newest, "last_run": _now(), "last_ok": _now(), "last_error": None, "mailbox": mb,
                                                                          "last_result": out, "manual": manual}}, upsert=True)
         except Exception as e:  # noqa: BLE001 — cursor not advanced; next pass retries

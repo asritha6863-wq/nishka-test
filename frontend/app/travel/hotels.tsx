@@ -7,7 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
-import { st, Chips, Pill, notify, confirmAsk, hoursText, ddmmyyyy, dateTime, TRAVEL_BLUE } from '../../components/travel/shared';
+import { st, Chips, Pill, notify, confirmAsk, replyTime, ddmmyyyy, dateTime, TRAVEL_BLUE } from '../../components/travel/shared';
 import { HotelEditSheet } from '../../components/travel/hotel/HotelEditSheet';
 
 const MONTHS = [{ key: '3', label: '3 months' }, { key: '6', label: '6 months' }, { key: '12', label: '12 months' }];
@@ -62,7 +62,7 @@ function HotelRow({ h, d, canEdit, onEdit, onRemove }: { h: any; d: any; canEdit
       {(!!h.address || !!h.map_link) && <Text style={st.hint} onPress={h.map_link ? () => Linking.openURL(h.map_link) : undefined}>📍 {h.address}{h.map_link ? ' · open map' : ''}</Text>}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
         <Stat label="Asked" value={`${sc.asked || 0}`} sub={sc.last_asked ? `last ${ddmmyyyy(sc.last_asked.slice(0, 10))}` : 'not in window'} />
-        <Stat label="Replies in" value={hoursText(sc.reply_hours)} sub={sc.reply_rate != null ? `${sc.reply_rate}% answered` : '—'} testID={`hotel-row-${key}-reply`} />
+        <Stat label="Replies in" value={replyTime(sc.reply_hours)} sub={sc.reply_rate != null ? `${sc.reply_rate}% answered` : '—'} testID={`hotel-row-${key}-reply`} />
         <Stat label="Avg / night" value={sc.avg_rate ? `${sc.currency} ${Math.round(sc.avg_rate)}` : '—'} sub={sc.offered ? `${sc.offered} offer(s)` : 'no offer yet'} testID={`hotel-row-${key}-rate`} />
         <Stat label="Cheapest" value={sc.win_pct != null ? `${sc.win_pct}%` : '—'} sub={sc.races ? `${sc.wins} of ${sc.races} trips` : 'no comparison'} />
         <Stat label="Booked" value={`${sc.booked || 0}`} sub={sc.picked ? `picked ${sc.picked}×` : 'not picked yet'} testID={`hotel-row-${key}-booked`} />

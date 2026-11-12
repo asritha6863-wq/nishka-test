@@ -1,6 +1,6 @@
 /* pt.511 — Hotels: every hotel the desk asked / booked (front desk + accounts e-mail, phone, address, map pin) with its scorecard
    (reply speed, reply rate, average rate, cheapest on the trip, picked / booked) and the hotel-inbox reader status. */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BedDouble, Plus, Mail, MapPin, Zap, Tag, RefreshCw, Pencil, Trash2 } from 'lucide-react';
 import { get, post, put, del } from '../api';
 import { Card, PageHeader, Spinner, Empty, Field, Input, Select, Textarea, Modal, Notice, useAsync, useToast } from '../ui';
@@ -111,7 +111,9 @@ function HotelRow({ h, d, canEdit, onEdit, onRemove }) {
 export default function TravelHotels() {
   const toast = useToast();
   const [months, setMonths] = useState('6');
+  const [cityIn, setCityIn] = useState('');
   const [city, setCity] = useState('');
+  useEffect(() => { const t = setTimeout(() => setCity(cityIn.trim()), 450); return () => clearTimeout(t); }, [cityIn]);
   const [q, setQ] = useState('');
   const [edit, setEdit] = useState(null);
   const { data: d, loading, reload } = useAsync(() => get(`/api/travel/hotels?months=${months}&city=${encodeURIComponent(city)}`), [months, city]);
@@ -131,7 +133,7 @@ export default function TravelHotels() {
       <Card className="mb-5" testId="hotel-filters">
         <div className="grid sm:grid-cols-3 gap-3">
           <Field label="Scorecard window"><Select value={months} onChange={(e) => setMonths(e.target.value)} data-testid="hotel-months"><option value="3">Last 3 months</option><option value="6">Last 6 months</option><option value="12">Last 12 months</option></Select></Field>
-          <Field label="City first"><Input value={city} onChange={(e) => setCity(e.target.value)} placeholder="MUMBAI" data-testid="hotel-city" /></Field>
+          <Field label="City first"><Input value={cityIn} onChange={(e) => setCityIn(e.target.value)} placeholder="MUMBAI" data-testid="hotel-city" /></Field>
           <Field label="Search"><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="name or e-mail" data-testid="hotel-search" /></Field>
         </div>
       </Card>
