@@ -32,7 +32,7 @@ function PortalAdd({ onAdd, existing = [] }) {
 
 const CUR = ['AED', 'INR', 'USD'];
 const ids = (arr) => (arr || []).map((p) => String(p.employee_id || '').trim()).filter(Boolean);
-const PEOPLE_KEY = { _ops: 'operations_head_ids', _desk: 'travel_desk_ids', _acc: 'accounts_ids', _fin: 'finance_head_ids', _digest: 'digest_recipient_ids' };
+const PEOPLE_KEY = { _ops: 'operations_head_ids', _desk: 'travel_desk_ids', _acc: 'accounts_ids', _fin: 'finance_head_ids', _digest: 'digest_recipient_ids', _hotelalert: 'hotel_reply_alert_ids' };
 const peopleOf = (data, k) => (data.people?.[PEOPLE_KEY[k]] || []).map((p) => ({ ...p }));
 
 export default function TravelSettings() {
@@ -43,7 +43,7 @@ export default function TravelSettings() {
   const [busy, setBusy] = useState(false);
   const [digest, setDigest] = useState(null);
   const [digestBusy, setDigestBusy] = useState(false);
-  useEffect(() => { if (data) setF({ ...data, _ops: peopleOf(data, '_ops'), _desk: peopleOf(data, '_desk'), _acc: peopleOf(data, '_acc'), _fin: peopleOf(data, '_fin'), _digest: peopleOf(data, '_digest'), _usd_aed: data.fx_per_aed?.USD ? (1 / data.fx_per_aed.USD).toFixed(4) : '3.67', rules: (data.policy_rules_effective || []).map((r) => ({ ...r })) }); }, [data]);
+  useEffect(() => { if (data) setF({ ...data, _ops: peopleOf(data, '_ops'), _desk: peopleOf(data, '_desk'), _acc: peopleOf(data, '_acc'), _fin: peopleOf(data, '_fin'), _digest: peopleOf(data, '_digest'), _hotelalert: peopleOf(data, '_hotelalert'), _usd_aed: data.fx_per_aed?.USD ? (1 / data.fx_per_aed.USD).toFixed(4) : '3.67', rules: (data.policy_rules_effective || []).map((r) => ({ ...r })) }); }, [data]);
   if (loading || !f) return <Spinner />;
   const ro = !data.can_edit;
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
@@ -58,7 +58,7 @@ export default function TravelSettings() {
         option_mode: f.option_mode, quote_validity_days: Number(f.quote_validity_days), sla_approver_hours: Number(f.sla_approver_hours), sla_desk_hours: Number(f.sla_desk_hours), passport_warn_months: Number(f.passport_warn_months), min_advance_days: Number(f.min_advance_days), passport_nudge_repeat_days: Number(f.passport_nudge_repeat_days || 7), passport_nudge_enabled: !!f.passport_nudge_enabled,
         class_by_grade: f.class_by_grade, desk_contact: f.desk_contact, hotel_accounts_email: f.hotel_accounts_email || '', checkin_reminder_enabled: f.checkin_reminder_enabled !== false, checkin_reminder_hour: Number(f.checkin_reminder_hour || 10), checkout_reminder_enabled: f.checkout_reminder_enabled !== false, checkout_reminder_hour: Number(f.checkout_reminder_hour || 9), emergency_contact: f.emergency_contact || '', vendors: f.vendors, desk_links: (f.desk_links || []).filter((l) => l.name && l.url), desk_links_enabled: f.desk_links_enabled || [], ...(Array.isArray(f.portal_catalog) ? { portal_catalog: f.portal_catalog } : {}), fare_watch_pct: Number(f.fare_watch_pct ?? 25), delegates: f.delegates, notify_whatsapp: !!f.notify_whatsapp, notify_email: !!f.notify_email, quick_confirm_enabled: f.quick_confirm_enabled !== false,
         policy_rules: (f.rules || []).map((r) => ({ key: r.key, enabled: r.enabled !== false, action: r.action, params: r.param ? { [r.param.name]: r.params?.[r.param.name] } : {} })),
-        digest_enabled: f.digest_enabled !== false, digest_recipient_ids: ids(f._digest), digest_day: Number(f.digest_day || 1), digest_hour_uae: Number(f.digest_hour_uae ?? 9), desk_auto_assign: f.desk_auto_assign !== false };
+        digest_enabled: f.digest_enabled !== false, digest_recipient_ids: ids(f._digest), hotel_reply_alert_ids: ids(f._hotelalert), digest_day: Number(f.digest_day || 1), digest_hour_uae: Number(f.digest_hour_uae ?? 9), desk_auto_assign: f.desk_auto_assign !== false };
       await put('/api/travel/settings', body);
       toast('Travel settings saved', 'success'); reload(); reloadMe();
     } catch (e) { toast(e.detail || 'Could not save', 'error'); } finally { setBusy(false); }
@@ -83,6 +83,7 @@ export default function TravelSettings() {
             {people('_desk', 'Travel desk (one queue for UAE + India)')}
             <Field label="Desk workload" hint="A trip that reaches the desk is handed to the member with the fewest active trips (ties → fewest urgent → order above). Anyone can still Take or hand it over."><label className="flex items-center gap-2 input"><input type="checkbox" checked={f.desk_auto_assign !== false} onChange={set('desk_auto_assign')} disabled={ro} data-testid="ts-desk-auto-assign" /> Auto-assign new desk trips to the lightest-loaded member</label></Field>
             {people('_acc', 'Accounts — bill verification')}
+            {people('_hotelalert', 'Hotel reply WhatsApp', "WhatsApp the moment a hotel's rate or booking reply arrives (e-mail or the hotel's link form). The trip's desk handler gets it too.")}
             {people('_fin', 'Finance head (sees bills, clears payment)')}
             <Field label="Travel desk contact shown on itineraries"><Input value={f.desk_contact || ''} onChange={set('desk_contact')} disabled={ro} placeholder="Amina · +971 …" data-testid="ts-desk-contact" /></Field>
             <Field label="Check-in WhatsApp to the guests (day before)" hint="Hotel, address, map pin, confirmation and who pays"><div className="flex gap-2"><Select value={f.checkin_reminder_enabled === false ? 'off' : 'on'} onChange={(e) => setF({ ...f, checkin_reminder_enabled: e.target.value === 'on' })} disabled={ro} data-testid="ts-checkin-enabled"><option value="on">On</option><option value="off">Off</option></Select><Select value={String(f.checkin_reminder_hour || 10)} onChange={set('checkin_reminder_hour')} disabled={ro || f.checkin_reminder_enabled === false} data-testid="ts-checkin-hour">{[8, 9, 10, 11, 12, 14, 16, 18, 20].map((h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00 UAE</option>)}</Select></div></Field>

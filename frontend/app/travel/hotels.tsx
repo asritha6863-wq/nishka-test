@@ -33,6 +33,31 @@ function InboxLine() {
       </View>
       <Text style={st.hint}>{d.configured ? `${d.auto ? `Every ${d.every_min} min` : 'Automatic on the live app'} · last check ${d.last_run ? dateTime(d.last_run) : 'not yet'}` : 'IT adds the 3 Microsoft codes; until then forward hotel e-mails as today.'}</Text>
       {!!d.last_error && <Text style={[st.hint, { color: '#B91C1C' }]} testID="hotel-inbox-error">Last error: {d.last_error}</Text>}
+      {d.configured && <LockLine lock={d.lock} onDone={load} />}
+    </View>
+  );
+}
+
+const LOCK_TXT: Record<string, string> = {
+  locked: 'Locked to the Nishka One mailbox only',
+  open: 'Not locked yet — can also open other company inboxes (steps on the web Hotels page)',
+  own_blocked: "Can't open the Nishka One mailbox right now — wait up to 2 h after a Microsoft change",
+  unknown: 'Lock not confirmed — no other inbox to test against',
+};
+
+function LockLine({ lock, onDone }: { lock: any; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const ok = lock?.state === 'locked';
+  const check = async () => {
+    setBusy(true);
+    try { const r = await api.post('/travel/hotel-inbox/lock-check'); notify('Mailbox lock', LOCK_TXT[r.data.state]); onDone(); }
+    catch (e: any) { notify('Could not check', err(e)); } finally { setBusy(false); }
+  };
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }} testID="mailbox-lock">
+      <Ionicons name={ok ? 'lock-closed' : 'lock-open-outline'} size={14} color={ok ? '#16A34A' : lock ? '#B91C1C' : '#9CA3AF'} />
+      <Text style={[st.hint, { flex: 1, color: ok ? '#16A34A' : lock ? '#B91C1C' : Colors.textSecondary }]} testID="mailbox-lock-state">{lock ? LOCK_TXT[lock.state] : 'Mailbox lock not checked yet'}</Text>
+      <TouchableOpacity style={st.btnGhost} onPress={check} disabled={busy} testID="mailbox-lock-check"><Text style={st.btnGhostTxt}>{busy ? 'Checking…' : 'Check lock'}</Text></TouchableOpacity>
     </View>
   );
 }

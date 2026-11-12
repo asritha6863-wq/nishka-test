@@ -4,6 +4,7 @@ booked on a live trip goes through the same reader as a forwarded mail (`inbound
 mails are attached for the desk. Read-only — nothing is moved or marked; each message id is processed once (unique index)."""
 import asyncio
 import base64
+import json
 import logging
 import os
 import re
@@ -14,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pymongo.errors import DuplicateKeyError
 
 from database import db
+from helpers.org import ACTIVE_FILTER
 from routes.travel import REQ, _ctx, _now, get_settings
 
 logger = logging.getLogger(__name__)
@@ -200,9 +202,77 @@ async def _loop():
                 res = await poll_once()
                 if res.get("matched") or res.get("error"):
                     logger.info("[hotel-inbox] %s", res)
+                lk = ((await db[STATE].find_one({"key": "hotel_inbox"}, {"_id": 0, "lock": 1}) or {}).get("lock") or {})
+                if not lk.get("checked_at") or datetime.now(timezone.utc) - datetime.fromisoformat(lk["checked_at"]) > timedelta(hours=24):
+                    await lock_check()
         except Exception as e:  # noqa: BLE001
             logger.error("[hotel-inbox] loop error: %s", e)
         await asyncio.sleep(POLL_SEC)
+
+
+# ─────────────── pt.513 — is the app locked to the Nishka One mailbox? (Exchange RBAC for Applications) ───────────────
+LOCK_SCOPE = "Nishka One mailbox only"
+
+
+def _claims(tok: str) -> dict:
+    try:
+        p = tok.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _mask(e: str) -> str:
+    u, _, d = e.partition("@")
+    return f"{u[:1]}***@{d}"
+
+
+def lock_commands(app_id: str, sp_oid: str, mb: str) -> list:
+    """The Exchange Online PowerShell lines that limit this app to the one mailbox (pasted by the owner / IT)."""
+    return ["Connect-ExchangeOnline",
+            f'New-ServicePrincipal -AppId {app_id} -ObjectId {sp_oid or "<enterprise-app-object-id>"} -DisplayName "Nishka One mail reader"',
+            f"New-ManagementScope -Name \"{LOCK_SCOPE}\" -RecipientRestrictionFilter \"PrimarySmtpAddress -eq '{mb}'\"",
+            f'New-ManagementRoleAssignment -App {app_id} -Role "Application Mail.Read" -CustomResourceScope "{LOCK_SCOPE}"',
+            f"Test-ServicePrincipalAuthorization -Identity {app_id} -Resource {mb}"]
+
+
+async def _can_read(client: httpx.AsyncClient, addr: str) -> int:
+    r = await client.get(f"{GRAPH}/users/{addr}/mailFolders/inbox/messages", params={"$top": "1", "$select": "id"},
+                         headers={"Authorization": f"Bearer {await _access_token(client)}", "Accept": "application/json"})
+    return r.status_code
+
+
+async def _other_mailboxes(mb: str) -> list:
+    dom = mb.split("@")[-1]
+    rx = {"$regex": f"@{re.escape(dom)}$", "$options": "i"}
+    out = []
+    async for u in db.users.find({"$or": [{"work_email": rx}, {"email": rx}], **ACTIVE_FILTER}, {"_id": 0, "work_email": 1, "email": 1}).sort("employee_id", 1).limit(40):
+        for e in (u.get("work_email"), u.get("email")):
+            e = (e or "").strip().lower()
+            if e.endswith("@" + dom) and e != mb and e not in out:
+                out.append(e)
+    return out
+
+
+async def lock_check() -> dict:
+    """Read-only: can the app open the Nishka One inbox, and is another company inbox refused? Only the HTTP status is looked at — no mail is read."""
+    mb = (await _mailbox()).lower()
+    others = await _other_mailboxes(mb)
+    _token["value"] = None   # a fresh token, so a Microsoft change made a moment ago is seen
+    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
+        cl = _claims(await _access_token(client))
+        own, other = await _can_read(client, mb), None
+        for e in others[:6]:
+            code = await _can_read(client, e)
+            if code != 404:
+                other = {"address": _mask(e), "status": code}
+                break
+    state = "own_blocked" if own != 200 else "unknown" if not other or other["status"] not in (200, 401, 403) else "open" if other["status"] == 200 else "locked"
+    app_id = cl.get("appid") or _cfg()["client"]
+    lock = {"state": state, "checked_at": _now(), "mailbox": mb, "own_status": own, "other": other, "app_id": app_id, "sp_oid": cl.get("oid") or "",
+            "entra_mail_roles": sorted(r for r in cl.get("roles") or [] if r.startswith("Mail.")), "commands": lock_commands(app_id, cl.get("oid") or "", mb)}
+    await db[STATE].update_one({"key": "hotel_inbox"}, {"$set": {"lock": lock}}, upsert=True)
+    return lock
 
 
 def start_hotel_inbox_poller():
@@ -218,7 +288,21 @@ async def inbox_status(request: Request):
     st = await db[STATE].find_one({"key": "hotel_inbox"}, {"_id": 0}) or {}
     recent = await db[SEEN].find({"result.status": {"$in": ["matched", "unmatched_hotel", "error"]}}, {"_id": 0, "msg_id": 0}).sort("at", -1).to_list(8)
     return {"configured": configured(), "mailbox": await _mailbox(), "auto": configured() and not _is_preview_pod(), "every_min": POLL_SEC // 60,
-            "last_run": st.get("last_run"), "last_ok": st.get("last_ok"), "last_error": st.get("last_error"), "last_result": st.get("last_result"), "recent": recent}
+            "last_run": st.get("last_run"), "last_ok": st.get("last_ok"), "last_error": st.get("last_error"), "last_result": st.get("last_result"), "recent": recent,
+            "lock": st.get("lock")}
+
+
+@router.post("/hotel-inbox/lock-check")
+async def inbox_lock_check(request: Request):
+    actor, s, caps = await _ctx(request)
+    if not (caps["desk"] or caps["admin"]):
+        raise HTTPException(status_code=403, detail="Only the travel desk or admins can check the mailbox lock")
+    if not configured():
+        raise HTTPException(status_code=400, detail="The Nishka One mailbox is not connected yet — IT adds the 3 Microsoft codes first")
+    try:
+        return await lock_check()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"Could not check the lock — {str(e)[:200]}")
 
 
 @router.post("/hotel-inbox/check")

@@ -101,6 +101,11 @@ def _desk_ids(doc: dict, s: dict) -> list:
     return [h] if h else list(s.get("travel_desk_ids") or [])
 
 
+def _reply_ids(doc: dict, s: dict) -> list:
+    """pt.513 — a hotel's reply: the trip's desk people + the 'hotel reply WhatsApp' list (Travel → Settings)."""
+    return list(dict.fromkeys(_desk_ids(doc, s) + [str(x) for x in s.get("hotel_reply_alert_ids") or []]))
+
+
 def _pm(doc: dict) -> str:
     pm = (doc.get("hotel_booking") or {}).get("payment_mode")
     return pm if pm in PAY_MODES else "prepaid"
@@ -395,7 +400,7 @@ async def apply_rates(doc: dict, rfq_id: str, r: dict, by: dict, via: str, s: di
         tail = " All hotels answered — check and send the options to the requester." if any(x["status"] == "replied" for x in fresh["hotel_rfq"]["hotels"]) else " No hotel has rooms — ask other hotels."
     else:
         tail = " The rate is under Options → Quotes received."
-    tn.kick(_tell(fresh, _desk_ids(fresh, s), f"🏨 {h['name']} replied · {doc['number']}", f"{summary[0].upper()}{summary[1:]}.{tail}", s, "hotel_replied", cta="Open request"))
+    tn.kick(_tell(fresh, _reply_ids(fresh, s) if via in ("email", "link") else _desk_ids(fresh, s), f"🏨 {h['name']} replied · {doc['number']}", f"{summary[0].upper()}{summary[1:]}.{tail}", s, "hotel_replied", cta="Open request"))
     doc.clear()
     doc.update(fresh)
     return h
@@ -990,7 +995,7 @@ async def inbound_hotel_reply(doc: dict, mail: dict, txt: str, imgs: list, s: di
                                                                "$set": {"updated_at": _now()}})
         await db["travel_inbound_log"].insert_one({**log, "status": "hotel_reply", "stage": entry["stage"]})
         tn_lead = "Record the hotel's confirmation (amount to pay) on the request." if st == "hotel_requested" else "Record the booking confirmation number on the request."
-        await _tell(doc, _desk_ids(doc, s), f"📨 {booked.get('name')} replied by e-mail · {doc['number']}", f"{tn_lead} The mail and its attachments are attached there.", s, "hotel_email")
+        await _tell(doc, _reply_ids(doc, s), f"📨 {booked.get('name')} replied by e-mail · {doc['number']}", f"{tn_lead} The mail and its attachments are attached there.", s, "hotel_email")
         return {"matched": True, "number": doc.get("number"), "hotel_stage": entry["stage"], "files": len(files)}
     h = next((x for x in hs if (ref and x["rfq_id"] == ref) or (sender and x["email"] == sender)), None)
     if not h:
@@ -1015,5 +1020,5 @@ async def inbound_hotel_reply(doc: dict, mail: dict, txt: str, imgs: list, s: di
             return {"matched": True, "number": doc.get("number"), "hotel_rates": True, "rfq_id": h["rfq_id"]}
     await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$push": {"history": _hist(by, "hotel_email", (mail.get("subject") or "")[:120])}, "$set": {"updated_at": _now()}})
     await db["travel_inbound_log"].insert_one({**log, "status": "hotel_email", "rfq_id": h["rfq_id"]})
-    await _tell(doc, _desk_ids(doc, s), f"📨 {h['name']} replied by e-mail · {doc['number']}", "The mail is attached to the request — record the hotel's answer there.", s, "hotel_email", inapp_only=True)
+    await _tell(doc, _reply_ids(doc, s), f"📨 {h['name']} replied by e-mail · {doc['number']}", "The mail is attached to the request — record the hotel's answer there.", s, "hotel_email")
     return {"matched": True, "number": doc.get("number"), "hotel_email": True, "files": len(files)}

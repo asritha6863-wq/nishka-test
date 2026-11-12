@@ -78,6 +78,7 @@ DEFAULT_SETTINGS = {
     "checkin_reminder_hour": 10,        # UAE hour
     "checkout_reminder_enabled": True,  # pt.512 — check-out morning WhatsApp + 1-tap rating link
     "checkout_reminder_hour": 9,        # UAE hour
+    "hotel_reply_alert_ids": ["165", "187"],   # pt.513 — WhatsApp the moment a hotel's rate / booking reply arrives (+ the trip's desk handler)
 }
 PORTAL_DEFAULTS = [   # pt.373/375 — seed of the portal catalog (settings.portal_catalog); edited from Travel → Settings → Desk quick links
     {"key": "tbo", "name": "TBO Holidays", "kind": "other", "url": "https://www.tbo.com/"},
@@ -506,6 +507,7 @@ class SettingsIn(BaseModel):
     checkin_reminder_hour: Optional[int] = None
     checkout_reminder_enabled: Optional[bool] = None
     checkout_reminder_hour: Optional[int] = None
+    hotel_reply_alert_ids: Optional[List[str]] = None
 
 
 async def _people(ids: list) -> list:
@@ -528,7 +530,8 @@ async def read_settings(request: Request):
     from helpers import travel_policy
     out = _settings_view(s)
     out["people"] = {k: await _people(s[k]) for k in ("operations_head_ids", "travel_desk_ids", "accounts_ids", "finance_head_ids")}
-    out["people"]["digest_recipient_ids"] = await _people(s.get("digest_recipient_ids") or [])
+    for k in ("digest_recipient_ids", "hotel_reply_alert_ids"):
+        out["people"][k] = await _people(s.get(k) or [])
     out["policy_rules_effective"] = travel_policy.rules_of(s)
     out["policy_actions"] = [{"key": k, "label": v} for k, v in travel_policy.ACTION_LABEL.items()]
     out["can_edit"] = bool(caps["admin"] or caps["ops_head"])
@@ -627,13 +630,16 @@ async def write_settings(body: SettingsIn, request: Request):
                 params[p["name"]] = val if p["type"] == "money" else int(val)
             rules.append({"key": k, "enabled": bool(r.get("enabled", True)), "action": action, "params": params})
         upd["policy_rules"] = rules
-    if body.digest_recipient_ids is not None:
-        ids = [str(x).strip() for x in body.digest_recipient_ids if str(x).strip()]
+    for k in ("digest_recipient_ids", "hotel_reply_alert_ids"):
+        v = getattr(body, k)
+        if v is None:
+            continue
+        ids = list(dict.fromkeys(str(x).strip() for x in v if str(x).strip()))
         found = {u["employee_id"] async for u in db.users.find({"employee_id": {"$in": ids}, **ACTIVE_FILTER}, {"_id": 0, "employee_id": 1})}
         bad = [i for i in ids if i not in found]
         if bad:
             raise HTTPException(status_code=400, detail=f"Unknown or inactive employee ID(s): {', '.join(bad)}")
-        upd["digest_recipient_ids"] = ids
+        upd[k] = ids
     if body.vendors is not None:
         upd["vendors"] = [{"name": str(v.get("name") or "").strip()[:120], "type": str(v.get("type") or "agency")[:20], "contact": str(v.get("contact") or "").strip()[:160],
                            "country": str(v.get("country") or "")[:10]} for v in body.vendors if str(v.get("name") or "").strip()][:100]

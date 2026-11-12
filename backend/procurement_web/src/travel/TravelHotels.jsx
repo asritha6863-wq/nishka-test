@@ -7,6 +7,7 @@ import { Card, PageHeader, Spinner, Empty, Field, Input, Select, Textarea, Modal
 import { fmtDate, fmtDateTime } from '../format';
 import { Money } from '../components/Money';
 import { TravelSubnav } from './shared';
+import { MailboxLock } from './parts/MailboxLock';
 
 export const hrs = (h) => (h == null ? '—' : h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${Math.round(h)} h` : `${(h / 24).toFixed(1)} d`);
 const BLANK = { name: '', email: '', city: '', accounts_email: '', phone: '', address: '', map_link: '', checkout_time: '', notes: '' };
@@ -40,6 +41,7 @@ function InboxCard() {
         </div>
         {d.configured && <button className="btn-ghost btn-sm" onClick={check} disabled={busy} data-testid="hotel-inbox-check"><RefreshCw size={13} /> {busy ? 'Checking…' : 'Check now'}</button>}
       </div>
+      {d.configured && <MailboxLock lock={d.lock} onDone={reload} />}
     </Card>
   );
 }
