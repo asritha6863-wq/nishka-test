@@ -1,3 +1,6 @@
+> **pt.513b (12/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt513_hotel_alerts.py` (TR-QA510-* trips; sets hotel_reply_alert_ids to QA ids during the run and RESTORES ['165','187'] — verify after an aborted run). UI smoke `python3 tests/ui_pt513.py`. `POST /api/travel/hotel-inbox/lock-check` is read-only and safe on preview.
+
+
 > **pt.513 (12/11/2026):** Microsoft Graph codes are set (MS_GRAPH_*). Read-only check: `python3 backend/tests/_pt513_graph_probe.py`. Never call `POST /api/travel/hotel-inbox/check` from preview — shared LIVE DB, it would claim real hotel mails.
 
 
