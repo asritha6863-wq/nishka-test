@@ -56,17 +56,20 @@ function HotelRow({ h, d, canEdit, onEdit, onRemove }: { h: any; d: any; canEdit
         {!!h.city && <Pill text={h.city} color="#64748B" />}
         {key === d.fastest && <Pill text="fastest reply" color="#0369A1" testID={`hotel-row-${key}-fastest`} />}
         {key === d.cheapest && <Pill text="cheapest" color="#15803D" testID={`hotel-row-${key}-cheapest`} />}
+        {key === d.best_rated && <Pill text="staff favourite" color="#B45309" testID={`hotel-row-${key}-best-rated`} />}
         {!h.hotel_id && <Pill text={h.source === 'settings' ? 'from settings' : 'not saved yet'} color="#B45309" />}
       </View>
       <Text style={st.hint}>Front desk {h.email}{h.accounts_email ? ` · accounts ${h.accounts_email}` : ''}{h.phone ? ` · ${h.phone}` : ''}</Text>
       {(!!h.address || !!h.map_link) && <Text style={st.hint} onPress={h.map_link ? () => Linking.openURL(h.map_link) : undefined}>📍 {h.address}{h.map_link ? ' · open map' : ''}</Text>}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+        <Stat label="Guests rate" value={sc.stars_n ? `${sc.stars_avg} ★` : '—'} sub={sc.stars_n ? `${sc.stars_n} rating(s)` : 'not rated yet'} testID={`hotel-row-${key}-stars`} />
         <Stat label="Asked" value={`${sc.asked || 0}`} sub={sc.last_asked ? `last ${ddmmyyyy(sc.last_asked.slice(0, 10))}` : 'not in window'} />
         <Stat label="Replies in" value={replyTime(sc.reply_hours)} sub={sc.reply_rate != null ? `${sc.reply_rate}% answered` : '—'} testID={`hotel-row-${key}-reply`} />
         <Stat label="Avg / night" value={sc.avg_rate ? `${sc.currency} ${Math.round(sc.avg_rate)}` : '—'} sub={sc.offered ? `${sc.offered} offer(s)` : 'no offer yet'} testID={`hotel-row-${key}-rate`} />
         <Stat label="Cheapest" value={sc.win_pct != null ? `${sc.win_pct}%` : '—'} sub={sc.races ? `${sc.wins} of ${sc.races} trips` : 'no comparison'} />
         <Stat label="Booked" value={`${sc.booked || 0}`} sub={sc.picked ? `picked ${sc.picked}×` : 'not picked yet'} testID={`hotel-row-${key}-booked`} />
       </View>
+      {(sc.comments || []).map((c: any, i: number) => <Text key={i} style={st.hint} testID={`hotel-row-${key}-comment-${i}`}>{'★'.repeat(c.stars)} “{c.comment}” — {c.name}</Text>)}
       {canEdit && (
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <TouchableOpacity style={[st.btnGhost, { flex: 1 }]} onPress={onEdit} testID={`hotel-row-${key}-edit`}><Text style={st.btnGhostTxt}>{h.hotel_id ? 'Edit contacts' : 'Save to the list'}</Text></TouchableOpacity>

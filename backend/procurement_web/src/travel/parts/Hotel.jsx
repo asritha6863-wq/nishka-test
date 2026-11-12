@@ -2,7 +2,7 @@
    · send the options · requester picks · booking request to the front desk with the hotel's accounts copied · who pays (Accounts before arrival /
    hotel bills after the stay / employee pays at check-in) · hotel confirms · Accounts pay · voucher */
 import React, { useEffect, useState } from 'react';
-import { BedDouble, Mail, Link2, Send, CreditCard, Paperclip, MessageCircle } from 'lucide-react';
+import { BedDouble, Mail, Link2, Send, CreditCard, Paperclip, MessageCircle, MapPin, Share2, Star } from 'lucide-react';
 import { get, post, uploadForm } from '../../api';
 import { Modal, Field, Input, Select, Textarea, useToast } from '../../ui';
 import { fmtDate, fmtDateTime } from '../../format';
@@ -75,7 +75,7 @@ function RecordModal({ d, stage, rfqId, hotel, onClose, onDone }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const save = async () => {
     const fields = { stage, rfq_id: rfqId, note: f.note, contact: f.contact };
-    if (stage === 'rates') Object.assign(fields, { available: f.available, room_type: f.room_type, rate_per_night: f.rate_per_night, rooms: f.rooms, taxes: f.taxes, total: f.total, breakfast: f.breakfast ? 'yes' : '', cancellation: f.cancellation, valid_until: f.valid_until, address: f.address, accounts_email: (f.accounts_email || '').trim(), map_link: (f.map_link || '').trim() });
+    if (stage === 'rates') Object.assign(fields, { available: f.available, room_type: f.room_type, rate_per_night: f.rate_per_night, rooms: f.rooms, taxes: f.taxes, total: f.total, breakfast: f.breakfast ? 'yes' : '', cancellation: f.cancellation, valid_until: f.valid_until, address: f.address, accounts_email: (f.accounts_email || '').trim(), map_link: (f.map_link || '').trim(), checkout_time: f.checkout_time });
     if (stage === 'booking') Object.assign(fields, { decision: f.decision, amount: f.amount, confirmation_no: f.confirmation_no, pay_by: f.pay_by, payment_details: f.payment_details });
     if (stage === 'final') fields.confirmation_no = f.confirmation_no;
     setBusy(true);
@@ -100,6 +100,7 @@ function RecordModal({ d, stage, rfqId, hotel, onClose, onDone }) {
             <Field label="Hotel accounts e-mail (optional)" hint="Copied on the booking if this hotel is picked"><Input type="email" value={f.accounts_email || ''} onChange={set('accounts_email')} placeholder="accounts@hotel.com" data-testid="hotel-rec-accounts-email" /></Field>
             <Field label="Address"><Input value={f.address || ''} onChange={set('address')} data-testid="hotel-rec-address" /></Field>
             <Field label="Google Maps link" hint="Sent to the guest the day before check-in"><Input value={f.map_link || ''} onChange={set('map_link')} placeholder="https://maps.app.goo.gl/…" data-testid="hotel-rec-map" /></Field>
+            <Field label="Check-out time"><Input value={f.checkout_time || ''} onChange={set('checkout_time')} placeholder="12:00" data-testid="hotel-rec-checkout-time" /></Field>
             <label className="flex items-center gap-2 text-[13px] font-semibold mt-6"><input type="checkbox" checked={!!f.breakfast} onChange={set('breakfast')} data-testid="hotel-rec-breakfast" /> Breakfast included</label>
           </>}
         </>}
@@ -354,6 +355,81 @@ export function CheckinCard({ d }) {
       </div>
       {c.text && <pre className="mt-2 rounded-lg bg-moss-soft/40 p-3 text-[12px] whitespace-pre-wrap font-sans" data-testid="checkin-text">{c.text}</pre>}
       {c.can_send && <div className="flex justify-end mt-2"><button className="btn-ghost btn-sm" onClick={send} disabled={busy} data-testid="checkin-send"><MessageCircle size={13} /> {busy ? 'Sending…' : c.sent ? 'Send again now' : 'Send now'}</button></div>}
+    </div>
+  );
+}
+
+/* pt.512 — the booked stay: share card (hotel, address, map, dates) · 1–5 star rating from check-out day · desk: check-out WhatsApp + ratings */
+function Stars({ value, onPick, size = 22, testId }) {
+  return <div className="flex gap-0.5" data-testid={testId}>{[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" onClick={onPick ? () => onPick(n) : undefined} className={onPick ? 'cursor-pointer' : 'cursor-default'} data-testid={testId ? `${testId}-${n}` : undefined}><Star size={size} className={n <= value ? 'text-amber fill-current' : 'text-ink/20'} /></button>)}</div>;
+}
+
+function RateBox({ d, mine, onDone }) {
+  const toast = useToast();
+  const [stars, setStars] = useState(mine?.stars || 0);
+  const [comment, setComment] = useState(mine?.comment || '');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!stars) { toast('Tap 1 to 5 stars first', 'error'); return; }
+    setBusy(true);
+    try { await post(`/api/travel/requests/${d.trip_id}/rating`, { stars, comment }); toast('Thanks — your rating is saved', 'success'); onDone(); }
+    catch (e) { toast(e.detail || 'Could not save', 'error'); } finally { setBusy(false); }
+  };
+  return (
+    <div className="rounded-xl border border-ink/10 p-3 mt-3" data-testid="stay-rate">
+      <div className="text-[13px] font-bold mb-1">{mine ? 'Your rating' : 'How was the hotel?'}</div>
+      <Stars value={stars} onPick={setStars} testId="stay-rate-stars" />
+      <Textarea className="mt-2" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Anything the desk should know? (optional)" data-testid="stay-rate-comment" />
+      <div className="flex justify-end mt-2"><button className="btn-primary btn-sm" onClick={save} disabled={busy} data-testid="stay-rate-save">{busy ? 'Saving…' : mine ? 'Update rating' : 'Send rating'}</button></div>
+    </div>
+  );
+}
+
+export function StayCard({ d }) {
+  const toast = useToast();
+  const [c, setC] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const booked = !!d.booking?.hotel && ['booked', 'bill_submitted', 'paid'].includes(d.status);
+  const load = () => get(`/api/travel/requests/${d.trip_id}/stay`).then(setC).catch(() => setC(null));
+  useEffect(() => { if (booked) load(); }, [booked, d.status]);  // eslint-disable-line react-hooks/exhaustive-deps
+  if (!booked || !c?.eligible) return null;
+  const share = async () => {
+    try { if (navigator.share) { await navigator.share({ title: c.hotel.name, text: c.share_text }); return; } } catch { return; }
+    try { await navigator.clipboard.writeText(c.share_text); toast('Hotel details copied — paste them anywhere', 'success'); } catch { window.prompt('Copy the hotel details:', c.share_text); }
+  };
+  const sendOut = async () => {
+    setBusy(true);
+    try { const r = await post(`/api/travel/requests/${d.trip_id}/checkout-reminder`, {}); toast(`Check-out WhatsApp sent to ${r.sent.map((x) => x.name).join(', ') || 'nobody'}`, 'success'); load(); }
+    catch (e) { toast(e.detail || 'Could not send', 'error'); } finally { setBusy(false); }
+  };
+  const co = c.checkout;
+  return (
+    <div className="card p-4 border-l-4 border-l-sky" data-testid="stay-card">
+      <h3 className="section-title mb-1 flex items-center gap-1.5"><BedDouble size={14} /> Your stay · {c.hotel.name}</h3>
+      {c.hotel.address && <div className="text-[12.5px] text-ink/65 flex items-center gap-1"><MapPin size={12} /> {c.hotel.address}</div>}
+      <div className="text-[12.5px] text-ink/60" data-testid="stay-dates">Check-in {fmtDate(c.hotel.check_in)} · check-out {fmtDate(c.hotel.check_out)} by {c.checkout_time}</div>
+      <div className="flex flex-wrap gap-2 mt-2">
+        <a className="btn-ghost btn-sm" href={c.hotel.map_link} target="_blank" rel="noreferrer" data-testid="stay-map"><MapPin size={12} /> Open map</a>
+        <button className="btn-ghost btn-sm" onClick={share} data-testid="stay-share"><Share2 size={12} /> Share hotel details</button>
+        <a className="btn-ghost btn-sm" href={`https://wa.me/?text=${encodeURIComponent(c.share_text)}`} target="_blank" rel="noreferrer" data-testid="stay-share-whatsapp"><MessageCircle size={12} /> WhatsApp</a>
+      </div>
+      <div className="text-[11px] text-ink/45 mt-1">Shares the hotel, address, map pin and dates only — fine to forward to family or a driver.</div>
+      {c.can_rate && <RateBox d={d} mine={c.my_rating} onDone={load} />}
+      {!c.can_rate && c.my_rating && <div className="mt-2 flex items-center gap-2 text-[12.5px]" data-testid="stay-my-rating">Your rating <Stars value={c.my_rating.stars} size={14} /></div>}
+      {(c.ratings || []).length > 0 && (
+        <div className="mt-3 space-y-1" data-testid="stay-ratings">
+          <div className="label">Guests' ratings</div>
+          {c.ratings.map((r) => <div key={r.employee_id} className="text-[12.5px] flex items-center gap-2 flex-wrap"><Stars value={r.stars} size={13} /> <b>{r.name}</b>{r.comment && <span className="text-ink/60">“{r.comment}”</span>}</div>)}
+        </div>
+      )}
+      {co && (
+        <div className="mt-3 pt-3 border-t border-ink/10" data-testid="checkout-card">
+          <div className="text-[13px] font-bold flex items-center gap-1.5"><MessageCircle size={13} /> Check-out WhatsApp + rating link</div>
+          <div className="text-[12.5px] text-ink/60" data-testid="checkout-when">{co.sent ? `Sent ${fmtDateTime(co.sent.at)} to ${(co.sent.to || []).map((t) => `${t.name} (${t.whatsapp || '—'})`).join(', ')}` : !co.enabled ? 'Switched off in Travel settings' : `Goes at ${String(co.hour).padStart(2, '0')}:00 UAE on ${fmtDate(co.due_on)} to ${(co.to || []).map((t) => t.name).join(', ') || 'the guests'}`}</div>
+          {co.text && <pre className="mt-2 rounded-lg bg-sky-soft/40 p-3 text-[12px] whitespace-pre-wrap font-sans" data-testid="checkout-text">{co.text}</pre>}
+          <div className="flex justify-end mt-2"><button className="btn-ghost btn-sm" onClick={sendOut} disabled={busy} data-testid="checkout-send"><MessageCircle size={13} /> {busy ? 'Sending…' : co.sent ? 'Send again now' : 'Send now'}</button></div>
+        </div>
+      )}
     </div>
   );
 }

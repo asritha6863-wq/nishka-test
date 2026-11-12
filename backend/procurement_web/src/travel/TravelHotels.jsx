@@ -1,7 +1,7 @@
 /* pt.511 — Hotels: every hotel the desk asked / booked (front desk + accounts e-mail, phone, address, map pin) with its scorecard
    (reply speed, reply rate, average rate, cheapest on the trip, picked / booked) and the hotel-inbox reader status. */
 import React, { useEffect, useState } from 'react';
-import { BedDouble, Plus, Mail, MapPin, Zap, Tag, RefreshCw, Pencil, Trash2 } from 'lucide-react';
+import { BedDouble, Plus, Mail, MapPin, Zap, Tag, RefreshCw, Pencil, Trash2, Star } from 'lucide-react';
 import { get, post, put, del } from '../api';
 import { Card, PageHeader, Spinner, Empty, Field, Input, Select, Textarea, Modal, Notice, useAsync, useToast } from '../ui';
 import { fmtDate, fmtDateTime } from '../format';
@@ -9,7 +9,7 @@ import { Money } from '../components/Money';
 import { TravelSubnav } from './shared';
 
 export const hrs = (h) => (h == null ? '—' : h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${Math.round(h)} h` : `${(h / 24).toFixed(1)} d`);
-const BLANK = { name: '', email: '', city: '', accounts_email: '', phone: '', address: '', map_link: '', notes: '' };
+const BLANK = { name: '', email: '', city: '', accounts_email: '', phone: '', address: '', map_link: '', checkout_time: '', notes: '' };
 
 function InboxCard() {
   const toast = useToast();
@@ -63,7 +63,8 @@ function HotelModal({ hotel, onClose, onDone }) {
         <Field label="Accounts e-mail"><Input type="email" value={f.accounts_email} onChange={set('accounts_email')} data-testid="hotel-edit-accounts-email" /></Field>
         <Field label="Phone"><Input value={f.phone} onChange={set('phone')} data-testid="hotel-edit-phone" /></Field>
         <Field label="Google Maps link" hint="Sent to the guest the day before check-in"><Input value={f.map_link} onChange={set('map_link')} placeholder="https://maps.app.goo.gl/…" data-testid="hotel-edit-map" /></Field>
-        <Field label="Address" className="sm:col-span-2"><Input value={f.address} onChange={set('address')} data-testid="hotel-edit-address" /></Field>
+        <Field label="Check-out time"><Input value={f.checkout_time} onChange={set('checkout_time')} placeholder="12:00" data-testid="hotel-edit-checkout-time" /></Field>
+        <Field label="Address"><Input value={f.address} onChange={set('address')} data-testid="hotel-edit-address" /></Field>
         <Field label="Notes" className="sm:col-span-2"><Textarea value={f.notes} onChange={set('notes')} placeholder="corporate rate code, contact person…" data-testid="hotel-edit-notes" /></Field>
       </div>
       <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save} disabled={busy} data-testid="hotel-edit-save">{busy ? 'Saving…' : 'Save hotel'}</button></div>
@@ -84,11 +85,13 @@ function HotelRow({ h, d, canEdit, onEdit, onRemove }) {
             {h.city && <span className="pill bg-ink/5 text-ink/60">{h.city}</span>}
             {key === d.fastest && <span className="pill bg-sky-soft text-sky" data-testid={`hotel-row-${key}-fastest`}><Zap size={11} /> fastest reply</span>}
             {key === d.cheapest && <span className="pill bg-moss-soft text-moss" data-testid={`hotel-row-${key}-cheapest`}><Tag size={11} /> cheapest</span>}
+            {key === d.best_rated && <span className="pill bg-amber-soft text-amber" data-testid={`hotel-row-${key}-best-rated`}><Star size={11} /> staff favourite</span>}
             {!h.hotel_id && <span className="pill bg-amber-soft text-amber">{h.source === 'settings' ? 'from Travel settings' : 'not saved yet'}</span>}
           </div>
           <div className="text-[12px] text-ink/60 mt-1">Front desk {h.email}{h.accounts_email ? ` · accounts ${h.accounts_email}` : ''}{h.phone ? ` · ${h.phone}` : ''}</div>
           {(h.address || h.map_link) && <div className="text-[12px] text-ink/60 flex items-center gap-1"><MapPin size={12} /> {h.address}{h.map_link && <a href={h.map_link} target="_blank" rel="noreferrer" className="text-brand-deep font-bold ml-1">map</a>}</div>}
           {h.notes && <div className="text-[11.5px] text-ink/50 italic">{h.notes}</div>}
+          {(sc?.comments || []).map((c, i) => <div key={i} className="text-[11.5px] text-ink/60" data-testid={`hotel-row-${key}-comment-${i}`}>{'★'.repeat(c.stars)} “{c.comment}” — {c.name}</div>)}
         </div>
         {canEdit && (
           <div className="flex gap-1.5">
@@ -97,7 +100,8 @@ function HotelRow({ h, d, canEdit, onEdit, onRemove }) {
           </div>
         )}
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-3 text-[12px]" data-testid={`hotel-row-${key}-score`}>
+      <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 mt-3 text-[12px]" data-testid={`hotel-row-${key}-score`}>
+        <div><div className="label !mb-0">Guests rate it</div><b className="text-[14px]" data-testid={`hotel-row-${key}-stars`}>{sc?.stars_n ? `${sc.stars_avg} ★` : '—'}</b><div className="text-ink/45">{sc?.stars_n ? `${sc.stars_n} rating(s)` : 'not rated yet'}</div></div>
         <div><div className="label !mb-0">Asked</div><b className="text-[14px]">{sc?.asked || 0}</b><div className="text-ink/45">{sc?.last_asked ? `last ${fmtDate(sc.last_asked)}` : 'not in this window'}</div></div>
         <div><div className="label !mb-0">Replies in</div><b className="text-[14px]" data-testid={`hotel-row-${key}-reply`}>{hrs(sc?.reply_hours)}</b><div className="text-ink/45">{sc?.reply_rate != null ? `${sc.reply_rate}% answered` : '—'}</div></div>
         <div><div className="label !mb-0">Avg rate / night</div><b className="text-[14px]" data-testid={`hotel-row-${key}-rate`}>{sc?.avg_rate ? <Money v={sc.avg_rate} cur={sc.currency} /> : '—'}</b><div className="text-ink/45">{sc?.offered ? `${sc.offered} offer(s)` : 'no offer yet'}</div></div>
@@ -120,6 +124,7 @@ export default function TravelHotels() {
   const rows = (d?.hotels || []).filter((h) => !q || `${h.name} ${h.email} ${h.city}`.toLowerCase().includes(q.toLowerCase()));
   const fastest = d?.hotels?.find((h) => h.email === d.fastest);
   const cheapest = d?.hotels?.find((h) => h.email === d.cheapest);
+  const liked = d?.hotels?.find((h) => h.email === d.best_rated);
   const remove = async (h) => {
     if (!window.confirm(`Remove ${h.name} from the hotel list? Past trips keep their records.`)) return;
     try { await del(`/api/travel/hotels/${h.hotel_id}`); toast(`${h.name} removed`, 'success'); reload(); } catch (e) { toast(e.detail || 'Could not remove', 'error'); }
@@ -139,8 +144,9 @@ export default function TravelHotels() {
       </Card>
       {loading && !d ? <Spinner /> : (
         <>
-          <div className="grid sm:grid-cols-2 gap-3 mb-5">
+          <div className="grid sm:grid-cols-3 gap-3 mb-5">
             <div className="card p-4 border-l-4 border-l-sky" data-testid="hotel-fastest"><div className="label">Fastest reply</div><b>{fastest ? fastest.name : 'Not enough data yet'}</b><div className="text-[12px] text-ink/55">{fastest ? `replies in ~${hrs(fastest.score.reply_hours)} (median of ${fastest.score.reply_n})` : 'Shows once hotels have replied'}</div></div>
+            <div className="card p-4 border-l-4 border-l-amber" data-testid="hotel-best-rated"><div className="label">Staff favourite</div><b>{liked ? liked.name : 'No ratings yet'}</b><div className="text-[12px] text-ink/55">{liked ? `${liked.score.stars_avg} ★ from ${liked.score.stars_n} guest rating(s)` : 'Guests rate the hotel from the check-out WhatsApp'}</div></div>
             <div className="card p-4 border-l-4 border-l-moss" data-testid="hotel-cheapest"><div className="label">Cheapest</div><b>{cheapest ? cheapest.name : 'Not enough data yet'}</b><div className="text-[12px] text-ink/55">{cheapest ? `lowest total on ${cheapest.score.win_pct}% of the trips it was compared` : 'Shows once two hotels quote on the same trip'}</div></div>
           </div>
           <div className="text-[12px] text-ink/50 mb-2" data-testid="hotel-summary">{d.hotels.length} hotel(s) · {d.trips} trip(s) with hotel enquiries since {fmtDate(d.since)}</div>

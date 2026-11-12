@@ -21,6 +21,7 @@ import { BillsCard } from '../../components/travel/BillsCard';
 import { NudgeLog } from '../../components/travel/NudgeLog';
 import { HotelProgress, HotelAsk, HotelBooking } from '../../components/travel/hotel/HotelPanel';
 import { CheckinCard } from '../../components/travel/hotel/CheckinCard';
+import { StayCard } from '../../components/travel/hotel/StayCard';
 
 export default function TravelRequestScreen() {
   const router = useRouter();
@@ -60,6 +61,7 @@ export default function TravelRequestScreen() {
           <OptionsPicker d={d} reload={load} />
           <TravelerLines d={d} reload={load} />
           <BookingCard d={d} reload={load} />
+          <StayCard d={d} />
           <CheckinCard d={d} />
           <BillsCard d={d} reload={load} />
           <ClaimsCard d={d} reload={load} />

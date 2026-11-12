@@ -487,6 +487,8 @@ async def run_travel_reminders(force: bool = False, dry_run: bool = False) -> di
     try:
         from routes.travel_hotels import run_checkin_reminders
         out["checkin_reminders"] = await run_checkin_reminders(s, force=False, dry_run=dry_run)  # pt.511 — 10:00 UAE day-before check-in WhatsApp
+        from routes.travel_hotel_stay import run_checkout_reminders
+        out["checkout_reminders"] = await run_checkout_reminders(s, force=False, dry_run=dry_run)  # pt.512 — 09:00 UAE check-out morning + rating link
     except Exception as e:  # noqa: BLE001
         logger.error("[travel-checkin] hourly run failed: %s", e)
     try:

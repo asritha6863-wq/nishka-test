@@ -45,7 +45,7 @@ async def _index():
 
 
 async def remember_hotel(name: str, email: str, *, city: str = "", accounts_email: str = "", phone: str = "", address: str = "", map_link: str = "",
-                         asked: bool = False, booked: bool = False):
+                         checkout_time: str = "", asked: bool = False, booked: bool = False):
     """Upsert by front desk e-mail; the desk's own edits (name, city) are kept, new details from replies / bookings fill in."""
     em, name = _clean(email, 160).lower(), _clean(name, 120)
     if not name or not EMAIL_RX.fullmatch(em):
@@ -54,7 +54,7 @@ async def remember_hotel(name: str, email: str, *, city: str = "", accounts_emai
         await _index()
         now = _now()
         upd = {"updated_at": now, **({"last_asked_at": now} if asked else {}), **({"last_booked_at": now} if booked else {})}
-        for k, v in (("accounts_email", _clean(accounts_email, 160).lower()), ("phone", _clean(phone, 40)), ("address", _clean(address)), ("map_link", map_url(map_link))):
+        for k, v in (("accounts_email", _clean(accounts_email, 160).lower()), ("phone", _clean(phone, 40)), ("address", _clean(address)), ("map_link", map_url(map_link)), ("checkout_time", _clean(checkout_time, 30))):
             if v:
                 upd[k] = v
         await db[HOTELS].update_one({"email": em}, {"$set": upd, "$setOnInsert": {"hotel_id": uuid.uuid4().hex[:10], "email": em, "name": name, "city": _clean(city, 60).upper(),
@@ -126,12 +126,37 @@ async def hotel_scorecard(months: int = 6) -> dict:
                     "avg_rate": _r2(sum(r["rates"][cur]) / len(r["rates"][cur])) if cur else None, "currency": cur,
                     "win_pct": round(100 * r["wins"] / r["races"]) if r["races"] else None,
                     "confirm_hours": round(statistics.median(r["confirm_h"]), 1) if r["confirm_h"] else None})
+    await _add_ratings(out, since)
     out.sort(key=lambda r: (-r["booked"], -(r["win_pct"] or 0), r["reply_hours"] if r["reply_hours"] is not None else 9999, r["name"].lower()))
     timed = [r for r in out if r["reply_hours"] is not None]
     raced = [r for r in out if r["races"]]
+    rated = [r for r in out if r["stars_n"]]
     return {"months": months, "since": since[:10], "trips": trips, "rows": out,
             "fastest": min(timed, key=lambda r: r["reply_hours"])["key"] if timed else None,
-            "cheapest": max(raced, key=lambda r: (r["win_pct"], r["races"]))["key"] if raced else None}
+            "cheapest": max(raced, key=lambda r: (r["win_pct"], r["races"]))["key"] if raced else None,
+            "best_rated": max(rated, key=lambda r: (r["stars_avg"], r["stars_n"]))["key"] if rated else None}
+
+
+async def _add_ratings(out: list, since: str):
+    """pt.512 — guests' 1–5 star ratings (+ latest comments) on each hotel row; a rated hotel never asked through the loop gets its own row."""
+    from routes.travel_hotel_stay import ratings_by_hotel
+    by_key, by_name = {r["key"]: r for r in out}, {r["name"].lower(): r for r in out}
+    for r in out:
+        r.update({"stars_avg": None, "stars_n": 0, "comments": []})
+    for k, x in (await ratings_by_hotel(since)).items():
+        row = by_key.get(k) or by_name.get((x["name"] or "").lower())
+        if not row:
+            if k.startswith("name:"):
+                continue
+            row = {"key": k, "name": x["name"], "email": k, "city": x["city"], "asked": 0, "answered": 0, "offered": 0, "races": 0, "wins": 0, "picked": 0, "booked": 0,
+                   "booking_declined": 0, "last_asked": None, "reply_rate": None, "reply_hours": None, "reply_n": 0, "avg_rate": None, "currency": None, "win_pct": None,
+                   "confirm_hours": None, "stars_avg": None, "stars_n": 0, "comments": []}
+            out.append(row)
+            by_key[k] = row
+        allx = row["stars_n"] * (row["stars_avg"] or 0) + sum(x["stars"])
+        row["stars_n"] += len(x["stars"])
+        row["stars_avg"] = round(allx / row["stars_n"], 1)
+        row["comments"] = (row["comments"] + x["comments"])[:3]
 
 
 def _can_see(caps: dict):
@@ -166,11 +191,12 @@ async def list_hotels(request: Request, city: str = "", months: int = 6):
     c = _clean(city, 60).upper()
     hotels = [{"hotel_id": h.get("hotel_id"), "name": h.get("name"), "city": h.get("city") or "", "email": h.get("email"), "accounts_email": h.get("accounts_email") or "",
                "phone": h.get("phone") or "", "address": h.get("address") or "", "map_link": h.get("map_link") or "", "notes": h.get("notes") or "", "source": h.get("source"),
+               "checkout_time": h.get("checkout_time") or "",
                "last_asked_at": h.get("last_asked_at"), "last_booked_at": h.get("last_booked_at"), "same_city": bool(c and (h.get("city") or "").upper() == c),
                "score": by_key.get(h.get("email"))} for h in saved]
     hotels.sort(key=lambda h: (not h["same_city"], -((h["score"] or {}).get("booked") or 0), -((h["score"] or {}).get("win_pct") or 0),
                                (h["score"] or {}).get("reply_hours") if (h["score"] or {}).get("reply_hours") is not None else 9999, (h["name"] or "").lower()))
-    return {"hotels": hotels, "months": score["months"], "since": score["since"], "trips": score["trips"], "fastest": score["fastest"], "cheapest": score["cheapest"],
+    return {"hotels": hotels, "months": score["months"], "since": score["since"], "trips": score["trips"], "fastest": score["fastest"], "cheapest": score["cheapest"], "best_rated": score["best_rated"],
             "can_edit": bool(caps["desk"] or caps["admin"] or caps["ops_head"])}
 
 
@@ -183,6 +209,7 @@ class HotelIn(BaseModel):
     address: Optional[str] = ""
     map_link: Optional[str] = ""
     notes: Optional[str] = ""
+    checkout_time: Optional[str] = ""
 
 
 def _fields(body: HotelIn) -> dict:
@@ -196,7 +223,7 @@ def _fields(body: HotelIn) -> dict:
     if _clean(body.map_link, 500) and not map_url(body.map_link):
         raise HTTPException(status_code=400, detail="The map link must start with http:// or https://")
     return {"name": _clean(body.name, 120), "email": em, "city": _clean(body.city, 60).upper(), "accounts_email": acc, "phone": _clean(body.phone, 40),
-            "address": _clean(body.address), "map_link": map_url(body.map_link), "notes": _clean(body.notes, 300)}
+            "address": _clean(body.address), "map_link": map_url(body.map_link), "notes": _clean(body.notes, 300), "checkout_time": _clean(body.checkout_time, 30)}
 
 
 @router.post("/hotels")

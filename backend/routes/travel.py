@@ -76,6 +76,8 @@ DEFAULT_SETTINGS = {
     "hotel_accounts_email": "",      # pt.509 — Accounts mailbox copied on hotel booking / payment mails (blank → the Accounts team's own e-mails)
     "checkin_reminder_enabled": True,   # pt.511 — WhatsApp to the guests the day before check-in
     "checkin_reminder_hour": 10,        # UAE hour
+    "checkout_reminder_enabled": True,  # pt.512 — check-out morning WhatsApp + 1-tap rating link
+    "checkout_reminder_hour": 9,        # UAE hour
 }
 PORTAL_DEFAULTS = [   # pt.373/375 — seed of the portal catalog (settings.portal_catalog); edited from Travel → Settings → Desk quick links
     {"key": "tbo", "name": "TBO Holidays", "kind": "other", "url": "https://www.tbo.com/"},
@@ -502,6 +504,8 @@ class SettingsIn(BaseModel):
     hotel_accounts_email: Optional[str] = None
     checkin_reminder_enabled: Optional[bool] = None
     checkin_reminder_hour: Optional[int] = None
+    checkout_reminder_enabled: Optional[bool] = None
+    checkout_reminder_hour: Optional[int] = None
 
 
 async def _people(ids: list) -> list:
@@ -594,6 +598,10 @@ async def write_settings(body: SettingsIn, request: Request):
         if not 6 <= int(body.checkin_reminder_hour) <= 21:
             raise HTTPException(status_code=400, detail="Check-in WhatsApp hour must be between 06 and 21 (UAE)")
         upd["checkin_reminder_hour"] = int(body.checkin_reminder_hour)
+    if body.checkout_reminder_hour is not None:
+        if not 6 <= int(body.checkout_reminder_hour) <= 21:
+            raise HTTPException(status_code=400, detail="Check-out WhatsApp hour must be between 06 and 21 (UAE)")
+        upd["checkout_reminder_hour"] = int(body.checkout_reminder_hour)
     if body.emergency_contact is not None:
         upd["emergency_contact"] = str(body.emergency_contact).strip()[:200]
     if body.policy_rules is not None:  # pt.355 — [{key, enabled, action, params}]
@@ -636,7 +644,7 @@ async def write_settings(body: SettingsIn, request: Request):
             if f and t and f != t:
                 dl.append({"for": f, "to": t, "until": _parse_date(d.get("until"))})
         upd["delegates"] = dl[:50]
-    for k in ("notify_whatsapp", "notify_email", "passport_nudge_enabled", "digest_enabled", "desk_auto_assign", "quick_confirm_enabled", "checkin_reminder_enabled"):
+    for k in ("notify_whatsapp", "notify_email", "passport_nudge_enabled", "digest_enabled", "desk_auto_assign", "quick_confirm_enabled", "checkin_reminder_enabled", "checkout_reminder_enabled"):
         v = getattr(body, k)
         if v is not None:
             upd[k] = bool(v)

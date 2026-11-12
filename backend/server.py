@@ -303,6 +303,8 @@ app.include_router(travel_hotel.router)
 from routes import travel_hotels, travel_hotel_inbox  # pt.511 — hotel list + scorecard + check-in WhatsApp · hotel replies read from the mailbox (MS Graph)
 app.include_router(travel_hotels.router)
 app.include_router(travel_hotel_inbox.router)
+from routes import travel_hotel_stay  # pt.512 — check-out WhatsApp + 1-tap hotel rating + share card
+app.include_router(travel_hotel_stay.router)
 from routes import procurement_quick_decide  # pt.425 — approver one-tap decide link from the approval alert
 app.include_router(procurement_quick_decide.router)
 from routes import punch_approval  # pt.502 — manager punch at another store → one-tap approve / reject by their manager

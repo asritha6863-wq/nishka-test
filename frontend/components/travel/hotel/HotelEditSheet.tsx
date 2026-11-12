@@ -5,7 +5,7 @@ import { api } from '../../../services/api';
 import { st, notify, Field } from '../shared';
 import { Sheet, In } from './HotelSheets';
 
-const KEYS = ['name', 'city', 'email', 'accounts_email', 'phone', 'address', 'map_link', 'notes'];
+const KEYS = ['name', 'city', 'email', 'accounts_email', 'phone', 'address', 'map_link', 'checkout_time', 'notes'];
 
 export function HotelEditSheet({ hotel, onClose, onDone }: { hotel: any; onClose: () => void; onDone: () => void }) {
   const [f, setF] = useState<any>(Object.fromEntries(KEYS.map((k) => [k, hotel?.[k] || ''])));
@@ -25,6 +25,7 @@ export function HotelEditSheet({ hotel, onClose, onDone }: { hotel: any; onClose
       <Field label="Phone"><In value={f.phone} onChangeText={set('phone')} keyboardType="phone-pad" testID="hotel-edit-phone" /></Field>
       <Field label="Address"><In value={f.address} onChangeText={set('address')} testID="hotel-edit-address" /></Field>
       <Field label="Google Maps link" hint="Sent to the guest the day before check-in"><In value={f.map_link} onChangeText={set('map_link', true)} autoCapitalize="none" placeholder="https://maps.app.goo.gl/…" testID="hotel-edit-map" /></Field>
+      <Field label="Check-out time"><In value={f.checkout_time} onChangeText={set('checkout_time')} placeholder="12:00" testID="hotel-edit-checkout-time" /></Field>
       <Field label="Notes"><In value={f.notes} onChangeText={set('notes')} multiline placeholder="corporate rate code, contact person…" testID="hotel-edit-notes" /></Field>
       <TouchableOpacity style={[st.btn, busy && { opacity: 0.6 }]} onPress={save} disabled={busy} testID="hotel-edit-save"><Text style={st.btnTxt}>{busy ? 'Saving…' : 'Save hotel'}</Text></TouchableOpacity>
     </Sheet>

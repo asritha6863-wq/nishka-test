@@ -335,7 +335,7 @@ def read_rates(f, doc: dict) -> dict:
     total = _num(_txt(f, "total", 20)) or _r2(rate * nights * rooms + taxes)
     out.update({"room_type": _txt(f, "room_type", 80) or _stay(doc).get("room_type") or "", "rate_per_night": rate, "rooms": max(1, rooms), "nights": nights, "taxes": taxes, "total": total,
                 "breakfast": _txt(f, "breakfast", 5).lower() in ("on", "yes", "true", "1"), "cancellation": _txt(f, "cancellation", 200), "valid_until": _parse_date(_txt(f, "valid_until", 20)),
-                "address": _txt(f, "address", 200), "accounts_email": acc, "map_link": _map(_txt(f, "map_link", 500))})
+                "address": _txt(f, "address", 200), "accounts_email": acc, "map_link": _map(_txt(f, "map_link", 500)), "checkout_time": _txt(f, "checkout_time", 30)})
     return out
 
 
@@ -380,7 +380,8 @@ async def apply_rates(doc: dict, rfq_id: str, r: dict, by: dict, via: str, s: di
     await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$set": upd, "$push": push}, array_filters=[{"h.rfq_id": rfq_id}])
     await audit(by, "hotel_replied", doc, f"{h['name']} · {summary} · via {via}")
     from routes.travel_hotels import remember_hotel
-    await remember_hotel(h["name"], h["email"], city=_city(doc), accounts_email=r.get("accounts_email") or "", address=r.get("address") or "", map_link=r.get("map_link") or "")
+    await remember_hotel(h["name"], h["email"], city=_city(doc), accounts_email=r.get("accounts_email") or "", address=r.get("address") or "", map_link=r.get("map_link") or "",
+                         checkout_time=r.get("checkout_time") or "")
     fresh = await _reload(doc)
     pending = [x["name"] for x in fresh["hotel_rfq"]["hotels"] if x["status"] == "asked"]
     auto = await _maybe_auto_send(fresh, s)
@@ -863,6 +864,7 @@ def _form_html(rec: dict, doc: dict, s: dict, error: str = "", values: Optional[
                 + _input("address", "Hotel address / area", values)
                 + _input("accounts_email", "Your accounts / billing e-mail (optional)", values, hint="If we book with you, your accounts team is copied on the booking", ph="accounts@hotel.com")
                 + _input("map_link", "Google Maps link of the hotel (optional)", values, hint="We send it to the guest the day before check-in", ph="https://maps.app.goo.gl/…")
+                + _input("checkout_time", "Check-out time", values, ph="12:00")
                 + f"<label for='note'>Notes</label><textarea id='note' name='note' data-testid='hotel-form-note'>{_v(values, 'note')}</textarea>"
                 + _input("contact", "Your name", values) + _file_input("Attach your quotation (optional)")
                 + "<button type='submit' data-testid='hotel-form-submit'>Send reply to Nishka Jewellery</button></form>")
