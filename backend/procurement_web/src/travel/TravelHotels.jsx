@@ -19,7 +19,7 @@ function InboxCard() {
   if (!d) return null;
   const check = async () => {
     setBusy(true);
-    try { const r = await post('/api/travel/hotel-inbox/check', {}); toast(r.error ? `Could not read the mailbox — ${r.error}` : `${r.checked} new mail(s) checked · ${r.matched} hotel reply(ies) added`, r.error ? 'error' : 'success'); reload(); }
+    try { const r = await post('/api/travel/hotel-inbox/check', {}); toast(r.error ? `Could not read the mailbox — ${r.error}` : `${r.checked} new mail(s) checked · ${r.matched} hotel / agency reply(ies) added`, r.error ? 'error' : 'success'); reload(); }
     catch (e) { toast(e.detail || 'Could not check the mailbox', 'error'); } finally { setBusy(false); }
   };
   return (
@@ -27,7 +27,7 @@ function InboxCard() {
       <div className="flex items-start gap-3 flex-wrap">
         <Mail size={18} className={d.configured ? 'text-moss mt-0.5' : 'text-ink/40 mt-0.5'} />
         <div className="flex-1 min-w-[240px]">
-          <div className="font-bold text-[14px]" data-testid="hotel-inbox-state">{d.configured ? `Reading hotel replies from ${d.mailbox}` : `Hotel replies to ${d.mailbox || 'the Nishka One mailbox'} — not connected yet`}</div>
+          <div className="font-bold text-[14px]" data-testid="hotel-inbox-state">{d.configured ? `Reading hotel & agency replies from ${d.mailbox}` : `Hotel replies to ${d.mailbox || 'the Nishka One mailbox'} — not connected yet`}</div>
           <div className="text-[12.5px] text-ink/55 mt-0.5">
             {d.configured ? <>{d.auto ? `Checked every ${d.every_min} minutes` : 'Automatic checks run on the live app only'} · last check {d.last_run ? fmtDateTime(d.last_run) : 'not yet'}{d.last_result ? ` · ${d.last_result.matched} reply(ies) added last time` : ''}</>
               : 'Your IT team adds the 3 Microsoft codes (Mail.Read app). Until then, forward hotel e-mails to the inbound address as today.'}

@@ -21,14 +21,14 @@ function InboxLine() {
   if (!d) return null;
   const check = async () => {
     setBusy(true);
-    try { const r = await api.post('/travel/hotel-inbox/check'); notify('Mailbox checked', r.data.error ? r.data.error : `${r.data.checked} new mail(s) · ${r.data.matched} hotel reply(ies) added`); load(); }
+    try { const r = await api.post('/travel/hotel-inbox/check'); notify('Mailbox checked', r.data.error ? r.data.error : `${r.data.checked} new mail(s) · ${r.data.matched} hotel / agency reply(ies) added`); load(); }
     catch (e: any) { notify('Could not check', err(e)); } finally { setBusy(false); }
   };
   return (
     <View style={[st.card, { gap: 4 }]} testID="hotel-inbox-card">
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Ionicons name="mail-outline" size={18} color={d.configured ? '#16A34A' : '#9CA3AF'} />
-        <Text style={{ flex: 1, fontSize: 13.5, fontWeight: '800', color: Colors.textPrimary }} testID="hotel-inbox-state">{d.configured ? `Reading hotel replies from ${d.mailbox}` : 'Mailbox reading not connected yet'}</Text>
+        <Text style={{ flex: 1, fontSize: 13.5, fontWeight: '800', color: Colors.textPrimary }} testID="hotel-inbox-state">{d.configured ? `Reading hotel & agency replies from ${d.mailbox}` : 'Mailbox reading not connected yet'}</Text>
         {d.configured && <TouchableOpacity style={st.btnGhost} onPress={check} disabled={busy} testID="hotel-inbox-check"><Text style={st.btnGhostTxt}>{busy ? 'Checking…' : 'Check now'}</Text></TouchableOpacity>}
       </View>
       <Text style={st.hint}>{d.configured ? `${d.auto ? `Every ${d.every_min} min` : 'Automatic on the live app'} · last check ${d.last_run ? dateTime(d.last_run) : 'not yet'}` : 'IT adds the 3 Microsoft codes; until then forward hotel e-mails as today.'}</Text>

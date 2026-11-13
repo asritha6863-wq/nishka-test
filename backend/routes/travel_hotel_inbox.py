@@ -103,7 +103,7 @@ async def _find_trip(subject: str, text: str, sender: str):
 
 
 async def _handle(client: httpx.AsyncClient, mb: str, m: dict, s: dict) -> dict:
-    from routes.travel_desk_tools import _email_inputs
+    from routes.travel_desk_tools import _email_inputs, route_agency_mail
     from routes.travel_hotel import inbound_hotel_reply
     subject = m.get("subject") or ""
     frm = (m.get("from") or {}).get("emailAddress") or {}
@@ -112,17 +112,50 @@ async def _handle(client: httpx.AsyncClient, mb: str, m: dict, s: dict) -> dict:
         return {"status": "skipped", "reason": "auto-reply / bounce / own mail"}
     text = ((m.get("body") or {}).get("content") or "")[:20000]
     doc = await _find_trip(subject, text, sender)
+    how, saved = "hotel", False
+    if not doc:
+        doc, how, saved = await _agency_trip(subject, text, sender, mb, s)
     if not doc:
         return {"status": "ignored"}
     if doc.get("status") in ("rejected", "withdrawn", "cancelled", "paid"):
         return {"status": "closed_trip", "number": doc.get("number")}
     mail = {"subject": subject, "sender": f"{frm.get('name') or ''} <{sender}>".strip(), "text": text,
             "attachments": await _attachments(client, mb, m["id"]) if m.get("hasAttachments") else []}
+    if how != "hotel":   # pt.513 — travel agency quote / e-ticket
+        res = await route_agency_mail(mail, s, doc=doc, log_extra={"log_id": m["id"][-24:], "source": "graph", "matched_by": how}, from_agency=saved)
+        kind = ("agency_ticket" if res.get("ticket") else "agency_quote" if res.get("inbox_id")
+                else "hotel" if res.get("hotel_email") or res.get("hotel_rates") or res.get("hotel_stage") else None)
+        return {"status": "matched" if kind else "ignored", "kind": kind, "number": doc.get("number"),
+                **{k: v for k, v in res.items() if k in ("reason", "pnr", "auto_booked", "flight", "files", "inbox_id")}}
     txt, imgs, _ = _email_inputs(mail)
     log = {"log_id": m["id"][-24:], "at": _now(), "subject": subject[:200], "sender": mail["sender"][:160], "attachments": [a["name"] for a in mail["attachments"]][:10],
            "number": doc.get("number"), "trip_id": doc["trip_id"], "source": "graph"}
     res = await inbound_hotel_reply(doc, mail, txt, imgs, s, log)
     return {"status": "matched" if res else "unmatched_hotel", "number": doc.get("number"), **(res or {})}
+
+
+FWD_RX = re.compile(r"^\s*(re:\s*)*(fwd?|fw)\s*:", re.I)
+AGENCY_OPEN = ("with_travel_desk", "options_sent", "option_selected", "pending_reapproval", "booked")
+
+
+async def _agency_trip(subject: str, text: str, sender: str, mb: str, s: dict) -> tuple:
+    """pt.513 — (trip, how, from_saved_agency). A trip number in the mail wins (our own staff only when they forward);
+    else a saved agency address → its most recent open trip it was asked about (RFQ or booking request)."""
+    from routes.travel_desk_tools import TRIP_RX, agency_key
+    vendors = s.get("vendors") or []
+    key, _ = agency_key(sender, vendors)
+    saved = key in {v.get("name") for v in vendors if v.get("name")}
+    internal = sender.endswith("@" + mb.split("@")[-1])
+    hit = TRIP_RX.search(subject) or TRIP_RX.search(text[:6000])
+    if hit:
+        if internal and not FWD_RX.search(subject):
+            return None, None, False
+        doc = await db[REQ].find_one({"number": hit.group(0).upper()}, {"_id": 0})
+        return (doc, "trip_number", saved) if doc else (None, None, False)
+    if not saved or internal:
+        return None, None, False
+    doc = await db[REQ].find_one({"status": {"$in": list(AGENCY_OPEN)}, "$or": [{"rfq_sent.vendors": key}, {"booking_orders.vendor": key}]}, {"_id": 0}, sort=[("updated_at", -1)])
+    return (doc, "agency_address", True) if doc else (None, None, False)
 
 
 async def _process(client: httpx.AsyncClient, mb: str, m: dict, s: dict, out: dict) -> dict:

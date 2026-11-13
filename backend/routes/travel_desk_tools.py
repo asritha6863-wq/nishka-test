@@ -342,18 +342,24 @@ async def _inbound_payload(request: Request) -> dict:
 @router.post("/inbound-quote")
 async def inbound_quote(request: Request):
     """Inbound-mail hook (Mailgun / SendGrid Inbound Parse / Power Automate): the desk forwards an agency reply → options land on the trip as a 'quote received'."""
-    from routes import travel_notify as tn
     from routes.travel import get_settings
     secret = os.environ.get("TRAVEL_INBOUND_SECRET") or ""
     given = request.headers.get("x-inbound-secret") or request.query_params.get("secret") or ""
     if not secret or given != secret:
         raise HTTPException(status_code=401, detail="Bad or missing X-Inbound-Secret")
     mail = await _inbound_payload(request)
-    s = await get_settings()
+    return await route_agency_mail(mail, await get_settings())
+
+
+async def route_agency_mail(mail: dict, s: dict, doc: Optional[dict] = None, log_extra: Optional[dict] = None, from_agency: bool = True) -> dict:
+    """An agency / forwarded travel e-mail → hotel reply, e-ticket or quote on its trip. Shared by the inbound hook and the Nishka One mailbox reader (pt.513).
+    from_agency=False (a mail that only quotes a trip number) is dropped when nothing travel-like is found in it."""
+    from routes import travel_notify as tn
+    from routes.travel_hotel import _reply_ids
     m = TRIP_RX.search(mail["subject"] or "") or TRIP_RX.search(mail["text"] or "")
-    number = m.group(0).upper() if m else None
-    doc = await db[REQ].find_one({"number": number}, {"_id": 0}) if number else None
-    log = {"log_id": str(uuid.uuid4()), "at": _now(), "subject": (mail["subject"] or "")[:200], "sender": (mail["sender"] or "")[:160], "attachments": [a["name"] for a in mail["attachments"]][:10], "number": number, "trip_id": doc["trip_id"] if doc else None}
+    number = (doc or {}).get("number") or (m.group(0).upper() if m else None)
+    doc = doc or (await db[REQ].find_one({"number": number}, {"_id": 0}) if number else None)
+    log = {"log_id": str(uuid.uuid4()), "at": _now(), "subject": (mail["subject"] or "")[:200], "sender": (mail["sender"] or "")[:160], "attachments": [a["name"] for a in mail["attachments"]][:10], "number": number, "trip_id": doc["trip_id"] if doc else None, **(log_extra or {})}
     if not doc:
         await db["travel_inbound_log"].insert_one({**log, "status": "unmatched"})
         desk = await tn.people(s.get("travel_desk_ids") or [])
@@ -375,13 +381,15 @@ async def inbound_quote(request: Request):
             return res
     data = await _llm_json(_QUOTE_SYS, f"{_trip_ctx(doc)}\n\nQUOTE (forwarded e-mail):\n{txt or '(see attached image)'}", imgs, "inbound", "quote", doc["trip_id"])
     q = _quote_normalize(doc, data)
+    if not from_agency and not q["flight"] and not q["hotel"]:
+        await db["travel_inbound_log"].insert_one({**log, "status": "no_options"})
+        return {"matched": True, "number": number, "stored": False, "reason": "no flight or hotel options in the mail"}
     files = [f for f in [await _store_quote_file(doc["trip_id"], a, mail["sender"]) for a in used[:5]] if f]
     entry = {"inbox_id": str(uuid.uuid4())[:8], "at": _now(), "sender": (mail["sender"] or "")[:160], "subject": (mail["subject"] or "")[:200], "flight": q["flight"], "hotel": q["hotel"], "currency": q["currency"],
              "currency_differs": q["currency_differs"], "confidence": q["confidence"], "note": q["note"], "files": [{"file_id": f["file_id"], "name": f["name"]} for f in files], "status": "new"}
     await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$push": {"quote_inbox": {"$each": [entry], "$slice": -20}, "history": _hist({"employee_id": "inbound", "name": "Agency e-mail"}, "quote_received", f"{len(q['flight'])} flight · {len(q['hotel'])} hotel · {entry['sender'][:40]}")}, "$set": {"updated_at": _now()}})
     await db["travel_inbound_log"].insert_one({**log, "status": "stored", "inbox_id": entry["inbox_id"], "flight": len(q["flight"]), "hotel": len(q["hotel"])})
-    handler = (doc.get("desk_handler") or {}).get("employee_id")
-    people = await tn.people([handler] if handler else (s.get("travel_desk_ids") or []))
+    people = await tn.people(_reply_ids(doc, s))
     tn.kick(tn.dispatch(kind="quote_received", doc=doc, people_rows=people, head=f"📨 Quote received · {doc['number']}", lead=f"{len(q['flight'])} flight and {len(q['hotel'])} hotel option(s) read from '{(mail['subject'] or 'e-mail')[:60]}'. Open the Options editor → Quotes received → Use.",
                         link=tn.portal_link(doc["trip_id"]), s=s, notif_type="travel_quote_received"))
     return {"matched": True, "number": number, "stored": True, "inbox_id": entry["inbox_id"], "flight": len(q["flight"]), "hotel": len(q["hotel"]), "files": len(files), "note": q["note"]}
@@ -1193,6 +1201,7 @@ async def _store_ticket_files(doc: dict, used: list, sender: str) -> list:
 
 async def _capture_ticket(doc: dict, mail: dict, txt: str, imgs: list, used: list, s: dict, log: dict) -> Optional[dict]:
     from routes import travel_notify as tn
+    from routes.travel_hotel import _reply_ids
     parsed = await _ticket_parse(doc, txt, imgs, "inbound")
     if parsed.get("kind") not in ("eticket", "voucher") and not parsed.get("pnr") and not (parsed.get("hotel") or {}).get("confirmation_no"):
         return None  # not a ticket after all → quote path
@@ -1207,8 +1216,7 @@ async def _capture_ticket(doc: dict, mail: dict, txt: str, imgs: list, used: lis
     complete = _ticket_complete(doc, parsed)
     await db[REQ].update_one({"trip_id": doc["trip_id"]}, {"$push": {"ticket_inbox": {"$each": [entry], "$slice": -10}, "history": _hist(_inbound_actor(), "ticket_received", f"{parsed.get('pnr') or 'no PNR'} · {len(files)} file(s) · from {(mail.get('sender') or '?')[:60]}")}, "$set": {"updated_at": _now()}})
     await db["travel_inbound_log"].insert_one({**log, "status": "ticket_stored", "inbox_id": entry["inbox_id"], "pnr": parsed.get("pnr"), "files": len(files), "complete": complete})
-    handler = (doc.get("desk_handler") or {}).get("employee_id")
-    desk = await tn.people([handler] if handler else (s.get("travel_desk_ids") or []))
+    desk = await tn.people(_reply_ids(doc, s))
     if complete:
         fresh = await db[REQ].find_one({"trip_id": doc["trip_id"]}, {"_id": 0})
         try:
