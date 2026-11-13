@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/whatsapp/delivery", tags=["whatsapp-delivery"])
 
 SEND_LOG = "whatsapp_send_log"
-BOARD_IDS = {"007", "107"}           # pt.294 — leaders who may see WhatsApp delivery status (+ SuperAdmin role, + IT dept)
+BOARD_IDS = {"007"}                  # pt.516 — WhatsApp delivery status: 007 + the SuperAdmin role ONLY
 AWAIT_AFTER_H = 2                    # connected but no receipt after this → "awaiting"
 SOURCE_LABELS = {
     "routes.procurement_alerts": "Procurement", "routes.procurement_setup": "Procurement", "routes.ticket_setup": "Helpdesk", "routes.tickets": "Helpdesk",
@@ -165,18 +165,19 @@ def _decorate(rows: List[dict], idx: Dict[str, dict]) -> None:
 BAD = ("failed", "undelivered", "rejected", "awaiting")
 
 
+def can_see_delivery(actor: Optional[dict]) -> bool:
+    """pt.516 — the only people who may see WhatsApp sent / delivered / read status: 007 and the SuperAdmin role."""
+    a = actor or {}
+    return str(a.get("employee_id") or "") in BOARD_IDS or str(a.get("role") or "").lower() == "superadmin"
+
+
 async def _can_see(request: Request) -> dict:
     from helpers.session_auth import current_actor
     actor = dict(current_actor(request) or {})
     if not actor:
         raise HTTPException(status_code=401, detail="Please sign in to continue")
-    eid = str(actor.get("employee_id") or "")
-    me = await db.users.find_one({"employee_id": eid}, {"_id": 0, "department": 1, "name": 1, "role": 1}) or {}
-    dept = str(me.get("department") or actor.get("department") or "").upper()
-    ok = (actor.get("role") or me.get("role") or "").lower() == "superadmin" or eid in BOARD_IDS or dept.startswith("IT")
-    if not ok:
-        raise HTTPException(status_code=403, detail="WhatsApp delivery status is for the IT team and leadership")
-    actor["department"] = dept
+    if not can_see_delivery(actor):
+        raise HTTPException(status_code=403, detail="WhatsApp delivery status is only for 007 and Super Admin")
     return actor
 
 
@@ -255,34 +256,14 @@ async def board(request: Request, days: int = 7, source: str = "", q: str = "", 
 
 @router.get("/for")
 async def sends_for(request: Request, ref_type: str, ref_id: str):
-    """Sends behind one ticket / purchase request. Ticket: IT team / assignee / requester / board viewers. PR: board viewers + procurement caps."""
-    from helpers.session_auth import current_actor
-    actor = dict(current_actor(request) or {})
-    if not actor:
-        raise HTTPException(status_code=401, detail="Please sign in to continue")
-    eid = str(actor.get("employee_id") or "")
-    allowed = False
-    try:
-        await _can_see(request)
-        allowed = True
-    except HTTPException:
-        pass
+    """Sends behind one ticket / purchase request — pt.516: 007 and Super Admin only."""
+    await _can_see(request)
     if ref_type == "ticket":
-        t = await db.tickets.find_one({"ticket_id": ref_id}, {"_id": 0, "created_by": 1, "assigned_to": 1})
-        if not t:
-            raise HTTPException(status_code=404, detail="Ticket not found")
-        allowed = allowed or eid in (t.get("created_by"), t.get("assigned_to"))
         flt = {"ticket_id": ref_id}
     elif ref_type == "pr":
-        pr = await db.proc_requisitions.find_one({"pr_id": ref_id}, {"_id": 0, "requested_by.employee_id": 1})
-        if not pr:
-            raise HTTPException(status_code=404, detail="Request not found")
-        allowed = allowed or (pr.get("requested_by") or {}).get("employee_id") == eid
         flt = {"pr_id": ref_id}
     else:
         raise HTTPException(status_code=400, detail="ref_type must be ticket or pr")
-    if not allowed:
-        raise HTTPException(status_code=403, detail="Not allowed to see the alerts for this record")
     rows = await db[SEND_LOG].find(flt, {"_id": 0}).sort("sent_at", -1).to_list(100)
     conn = await receipts_connected()
     rows = await ticks_for(rows, conn["connected"])
@@ -292,9 +273,9 @@ async def sends_for(request: Request, ref_type: str, ref_id: str):
 
 # ───────────────────────────── pt.318 — 11:00 UAE flagged-numbers digest ─────────────────────────────
 async def digest_recipients() -> List[dict]:
-    """Active IT department staff + the leaders who can open the board (007 / 107)."""
+    """pt.516 — only the people who may see delivery status: 007 + SuperAdmin role."""
     from routes.procurement_alerts import _contacts
-    return await _contacts({"$or": [{"department": {"$regex": "^IT", "$options": "i"}}, {"employee_id": {"$in": sorted(BOARD_IDS)}}]})
+    return await _contacts({"$or": [{"role": "superadmin"}, {"employee_id": {"$in": sorted(BOARD_IDS)}}]})
 
 
 async def flagged_now(days: int = DIGEST_DAYS) -> List[dict]:

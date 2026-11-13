@@ -22,6 +22,7 @@ import { EscalationPlanStrip } from '../../components/tickets/EscalationPlanStri
 import { PaymentCorrectionForm, emptyPaymentCorrection, paymentCorrectionMissing, PaymentCorrectionValue } from '../../components/tickets/PaymentCorrectionForm';
 import { BackButton } from '../../components/BackButton';
 import { EmployeePicker, Person } from '../../components/EmployeePicker';
+import { KycRequestForm, emptyKyc, kycMissing, KycValue } from '../../components/tickets/KycRequestForm';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
@@ -37,6 +38,8 @@ interface TicketType {
   sla_hours: number;
   category?: string;
   category_name?: string;
+  for_whom_required?: boolean; // pt.516 — mistakes · cash/card corrections · laptop & system needs: the staff member must be picked
+  mistake?: boolean;
 }
 
 interface Category {
@@ -80,7 +83,10 @@ export default function CreateTicketPage() {
   const me: Person | null = user ? { employee_id: user.employee_id, name: user.name, designation: (user as any).designation, branch_id: user.branch_id } : null;
   const [forEmployee, setForEmployee] = useState<Person | null>(null);
   const [deviceKind, setDeviceKind] = useState('');
-  useEffect(() => { if (isDeviceReq && !forEmployee && me) setForEmployee(me); }, [isDeviceReq]); // eslint-disable-line react-hooks/exhaustive-deps
+  const needsFor = !!selectedType?.for_whom_required;
+  const isKyc = selectedType?.code === 'ITH019'; // pt.516 — Marketing customer-details request
+  const [kyc, setKyc] = useState<KycValue>(emptyKyc());
+  const canKyc = !!user && (String((user as any).department || '').toUpperCase().includes('MARKETING') || user.role === 'superadmin' || ['064', '005', '007'].includes(user.employee_id) || !!(user as any).is_test_account);
   const canFlagEmergency = !!user?.role && ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'coo', 'md', 'chairman', 'superadmin', 'hr'].includes(user.role);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [createdTicketId, setCreatedTicketId] = useState<string | null>(null);
@@ -311,7 +317,14 @@ export default function CreateTicketPage() {
 
   const submitTicket = async () => {
     setFormError('');
-    if (isPm) {
+    if (needsFor && !forEmployee) {
+      setFormError(`Pick the staff member this ticket is for — “${selectedType?.name}” cannot be raised without choosing who it concerns.`);
+      return;
+    }
+    if (isKyc) {
+      const missing = [...kycMissing(kyc), ...(!storeId ? ['Store'] : [])];
+      if (missing.length) { setFormError(`Please fill in: ${missing.join(', ')}`); return; }
+    } else if (isPm) {
       const missing = [...paymentCorrectionMissing(pm), ...(!storeId ? ['Store'] : [])];
       if (missing.length) { setFormError(`Please fill in: ${missing.join(', ')}`); return; }
     } else if (isDeviceReq) {
@@ -339,7 +352,8 @@ export default function CreateTicketPage() {
         device_name: deviceName || null,
         emergency: canFlagEmergency && emergency && !isPm,
         payment_correction: isPm ? { invoice_no: pm.invoice_no.trim(), invoice_date: pm.invoice_date, amount: Number(pm.amount), wrong_mode: pm.wrong_mode, correct_mode: pm.correct_mode, reason: pm.reason.trim() } : undefined,
-        for_employee: forEmployee && !isPm ? { employee_id: forEmployee.employee_id } : undefined,
+        for_employee: forEmployee && !isKyc ? { employee_id: forEmployee.employee_id } : undefined,
+        kyc_request: isKyc ? kyc : undefined,
         device_kind: isDeviceReq ? deviceKind : undefined,
       });
       
@@ -559,7 +573,7 @@ export default function CreateTicketPage() {
             
             <Text style={styles.stepTitle}>Select the specific issue</Text>
             
-            {categories[selectedCategory].types.map((type) => (
+            {categories[selectedCategory].types.filter((type) => type.code !== 'ITH019' || canKyc).map((type) => (
               <TouchableOpacity
                 key={type.code}
                 style={styles.typeCard}
@@ -623,12 +637,17 @@ export default function CreateTicketPage() {
                 <Text style={styles.fieldHint} testID="ticket-device-hint">Your store manager approves the need → IT checks it (spare device or buy) → it goes to Procurement as a purchase request in your name → when it arrives IT sets it up and hands it over to the person below.</Text>
               </View>
             )}
-            {!isPm && (
-              <EmployeePicker value={forEmployee} onChange={setForEmployee} me={me} required={isDeviceReq} testID="ticket-for"
-                label={isDeviceReq ? 'For whom' : 'For whom (optional)'} hint={isDeviceReq ? 'Who will use the device — defaults to you. Pick a colleague to request it for them.' : 'Leave as is when the issue is yours; pick a colleague when you are raising it for them.'} />
+            {isKyc && <KycRequestForm value={kyc} onChange={setKyc} stores={stores} />}
+            {!isKyc && (
+              <EmployeePicker value={forEmployee} onChange={setForEmployee} me={me} required={needsFor} testID="ticket-for"
+                label={selectedType.mistake ? 'Staff member concerned' : needsFor ? 'For whom' : 'For whom (optional)'}
+                hint={selectedType.mistake ? 'Required — pick the staff member who made the entry (it counts in the mistakes report). Use “For me” only if it was you.'
+                  : isDeviceReq ? 'Required — who will use the device. Tap “For me” if it is for you.'
+                    : needsFor ? 'Required — pick the staff member this is for. Tap “For me” if it is for you.'
+                      : 'Leave as is when the issue is yours; pick a colleague when you are raising it for them.'} />
             )}
             {/* Form Fields */}
-            {!isPm && <View style={styles.formSection}>
+            {!isPm && !isKyc && <View style={styles.formSection}>
               <Text style={styles.fieldLabel}>{isDeviceReq ? 'Title (optional — filled in for you)' : 'Title *'}</Text>
               <TextInput
                 style={styles.input}
@@ -639,7 +658,7 @@ export default function CreateTicketPage() {
               />
             </View>}
 
-            {!isPm && <View style={styles.formSection}>
+            {!isPm && !isKyc && <View style={styles.formSection}>
               <Text style={styles.fieldLabel}>{isDeviceReq ? 'Why is it needed? (optional)' : 'Description *'}</Text>
               <TextInput
                 style={[styles.input, styles.textArea]}

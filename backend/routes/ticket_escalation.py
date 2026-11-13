@@ -180,7 +180,7 @@ async def notify_approver(ticket: dict, approver_id: str, lead: Optional[str] = 
         return []
     tid = ticket.get("ticket_id")
     sf = ticket.get("store_flow") or {}
-    then = f" and then {sf['steps'][-1]['name']} (store director)" if len(sf.get("steps") or []) > 1 and sf["steps"][-1]["employee_id"] != str(approver_id) else ""
+    then = f" and then {sf['steps'][-1]['name']} ({str(sf['steps'][-1].get('label') or 'store director').lower()})" if len(sf.get("steps") or []) > 1 and sf["steps"][-1]["employee_id"] != str(approver_id) else ""
     lead = lead or f"{ticket.get('created_by_name')} raised '{ticket.get('title')}' — it waits for your approval{then} before {ticket.get('routed_to_department') or 'IT'} picks it up."
     from routes import approval_engine
     row = await approval_engine.request("ticket", tid, str(approver_id), head=f"🎫 Ticket awaiting your approval · {_summary(ticket)}", lead=lead,

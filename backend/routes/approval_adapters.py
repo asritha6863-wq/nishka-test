@@ -371,3 +371,32 @@ async def _p_no(att, sub, eid, reason):
 
 
 register(Adapter("punch", "Punch-in approval", _p_load, _p_wait, _p_sum, _p_ok, _p_no, head="Nishka One · Attendance"))
+
+
+
+# ───────────────────────── pt.516 — purchase-order approval boxes (sub = 'r<round>') ─────────────────────────
+async def _po_load(ref, sub):
+    return await db.proc_purchase_orders.find_one({"po_id": ref}, {"_id": 0, "history": 0})
+
+
+async def _po_wait(po, sub, eid):
+    from routes.procurement_po_approval import waiting_for
+    return waiting_for(po, sub, eid)
+
+
+async def _po_sum(po, sub):
+    from routes.procurement_po_approval import summary
+    return await summary(po)
+
+
+async def _po_ok(po, sub, eid):
+    from routes.procurement_po_approval import decide
+    return await decide(po, eid, "approve", "", "link")
+
+
+async def _po_no(po, sub, eid, reason):
+    from routes.procurement_po_approval import decide
+    return await decide(po, eid, "reject", reason, "link")
+
+
+register(Adapter("po", "Purchase order approval", _po_load, _po_wait, _po_sum, _po_ok, _po_no, head="Nishka One · Procurement"))

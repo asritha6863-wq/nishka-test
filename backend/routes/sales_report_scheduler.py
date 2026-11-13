@@ -215,22 +215,50 @@ async def _resolve_scoped_recipients(cfg: dict) -> list:
     for e in (cfg.get("recipients") or []):
         if isinstance(e, str) and "@" in e:
             _add(e.strip(), None, [])
-    # Manual WhatsApp overrides → whole-company.
-    for p in (cfg.get("whatsapp_recipients") or []):
-        ph = normalize_phone_intl(p)
-        if ph:
-            _add(None, ph, [])
+    async def _branches_for(u: dict):
+        """None = whole company · [] = nothing to send · [...] = only these ACTIVE stores.
+        pt.293 — a store Director/Manager named in Branch Management gets ONLY the store(s) they lead there."""
+        if (u.get("role") or "").lower() in _GLOBAL_VIEW_ROLES:
+            return None
+        led = await stores_led_by(u.get("employee_id"))
+        allowed = sorted(led) if led else await get_user_allowed_branches(db, u.get("employee_id"))
+        if allowed is None:
+            return None
+        return [b for b in allowed if _nbr(b) not in inactive_norm]
 
     eids = [str(x).strip() for x in (cfg.get("recipient_employee_ids") or []) if str(x).strip()]
     roles = [str(x).strip().lower() for x in (cfg.get("recipient_roles") or []) if str(x).strip()]
+    proj = {"_id": 0, "employee_id": 1, "role": 1, "branch": 1, "name": 1,
+            "email": 1, "work_email": 1, "mobile_number": 1, "is_active": 1}
+    # Manual WhatsApp overrides → whole-company — pt.516: unless the number is a staff member's
+    # (e.g. a store director) → that person's own store(s) only; already a named recipient → skipped.
+    from helpers.email_settings import BLOCKED_REPORT_PHONES
+    manual = [ph for ph in (normalize_phone_intl(p) for p in (cfg.get("whatsapp_recipients") or [])) if ph and ph not in BLOCKED_REPORT_PHONES]
+    owners: dict = {}
+    if manual:
+        async for u in db.users.find({"is_active": {"$ne": False}, "mobile_number": {"$nin": [None, ""]}}, proj):
+            ph = normalize_phone_intl(u.get("mobile_number"))
+            if ph in manual:
+                owners.setdefault(ph, u)
+    for ph in manual:
+        u = owners.get(ph)
+        if not u:
+            _add(None, ph, [])
+            continue
+        if u.get("employee_id") in eids or (u.get("role") or "").lower() in roles:
+            continue
+        br = await _branches_for(u)
+        if br is None or br:
+            _add(None, ph, br or [], name=u.get("name"), employee_id=u.get("employee_id"))
+        else:
+            logger.warning(f"[sales-report] skipping manual number of {u.get('employee_id')}: no active store in scope")
+
     if eids or roles:
         ors: list = []
         if eids:
             ors.append({"employee_id": {"$in": eids}})
         if roles:
             ors.append({"role": {"$in": roles}})
-        proj = {"_id": 0, "employee_id": 1, "role": 1, "branch": 1, "name": 1,
-                "email": 1, "work_email": 1, "mobile_number": 1, "is_active": 1}
         async for u in db.users.find({"$or": ors}, proj):
             if u.get("is_active") is False:
                 continue
@@ -239,34 +267,15 @@ async def _resolve_scoped_recipients(cfg: dict) -> list:
             if email and "@" not in email:
                 email = None
             phone = normalize_phone_intl(u.get("mobile_number"))
-            uname = u.get("name")
             if not email and not phone:
                 continue
-            # pt.293 — a store Director/Manager named in Branch Management gets ONLY
-            # the store(s) they lead there (043 → SAFARI MALL, 057 → MUSAFFAH), never
-            # the wider assigned_branches list. Leaders of no store keep today's logic.
-            led = await stores_led_by(eid)
-            allowed = None if (u.get("role") or "").lower() in _GLOBAL_VIEW_ROLES else (
-                ["_led_"] if led else await get_user_allowed_branches(db, eid))
-            if led and allowed is not None:
-                live = [b for b in sorted(led) if _nbr(b) not in inactive_norm]
-                if live:
-                    _add(email, phone, live, name=uname, employee_id=eid)
-                else:
-                    logger.warning(f"[sales-report] skipping {eid}: the store(s) they lead are switched OFF")
-                continue
-            if allowed is None:
-                _add(email, phone, [], name=uname, employee_id=eid)           # global view → whole company
-            elif allowed:
-                live = [b for b in allowed if _nbr(b) not in inactive_norm]
-                if live:
-                    _add(email, phone, live, name=uname, employee_id=eid)     # store director/manager → their ACTIVE store(s)
-                else:
-                    logger.warning(
-                        f"[sales-report] skipping {eid}: all assigned branches are switched OFF")
+            br = await _branches_for(u)
+            if br is None:
+                _add(email, phone, [], name=u.get("name"), employee_id=eid)       # global view → whole company
+            elif br:
+                _add(email, phone, br, name=u.get("name"), employee_id=eid)       # store director/manager → their ACTIVE store(s)
             else:
-                logger.warning(
-                    f"[sales-report] skipping {eid}: branch-restricted role with no resolvable branch")
+                logger.warning(f"[sales-report] skipping {eid}: branch-restricted role with no active store in scope")
     return out
 
 
@@ -1066,11 +1075,14 @@ class DeliveryAuditBody(BaseModel):
 
 
 @router.post("/delivery-audit")
-async def delivery_audit(body: DeliveryAuditBody | None = None):
+async def delivery_audit(request: Request, body: DeliveryAuditBody | None = None):
     """Run the WhatsApp delivery watch now — flags recipients who haven't
     confirmed receiving today's report and (on production) pings the alert
     recipients. `force` (default true) bypasses the once/day + offset gates so
     leadership can check on-demand from the portal."""
+    from helpers.session_auth import current_actor
+    if not _can_see_delivery(current_actor(request)):  # pt.516
+        raise HTTPException(403, "Only 007 or Super Admin can view the WhatsApp delivery status.")
     force = True if (body is None or body.force is None) else bool(body.force)
     return await _run_delivery_audit(force=force)
 
@@ -1392,6 +1404,9 @@ async def my_read_streak(request: Request):
     if not actor:
         raise HTTPException(401, "Sign in required")
     eid = str(actor.get("employee_id") or "")
+    from routes.whatsapp_engati import real_read_count
+    if (await real_read_count(30)) == 0:  # pt.516 — hidden until e& Nexus really sends read ticks (blue ✓✓)
+        return {"recipient": False, "reason": "read_ticks_inactive"}
     sc = await read_scorecard_cached(7)
     me = next((l for l in sc.get("leaders") or [] if str(l.get("employee_id") or "") == eid), None)
     if not me:
@@ -1693,13 +1708,16 @@ async def nudge_status(request: Request):
 
 
 @router.get("/recipients-status")
-async def recipients_status():
+async def recipients_status(request: Request):
     """Per-recipient send + TRUE WhatsApp delivery status for the Daily Sales
     Report. Lets leadership confirm each person (especially a newly-added one like
     Vibin) is actually RECEIVING it — not just 'accepted' by Engati. Delivery
     status upgrades (sent → delivered → read) once ConnectPanels posts callbacks
     to our delivery-webhook."""
     from routes.whatsapp_engati import get_engati_config
+    from helpers.session_auth import current_actor
+    if not _can_see_delivery(current_actor(request)):  # pt.516
+        raise HTTPException(403, "Only 007 or Super Admin can view the WhatsApp delivery status.")
     cfg = await get_scheduler("sales_report")
     do_whatsapp, rows, _since = await _recipient_delivery_rows(cfg)
     for r in rows:

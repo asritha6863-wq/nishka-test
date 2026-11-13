@@ -286,12 +286,13 @@ def repeat_rule(s: dict) -> dict:
 async def cashier_counts(since: datetime, cashier: Optional[str] = None) -> dict:
     """{cashier_id: {cashier_id, cashier, store_id, store, count, amount, late, tickets[], last_at}} for corrections raised since `since` (rejected / cancelled ignored)."""
     q = {"type_code": PM_CODE, "created_at": {"$gte": since}, "status": {"$nin": ["rejected", "cancelled"]}}
-    if cashier:
-        q["created_by"] = str(cashier)
+    if cashier:  # pt.516 — the cashier is the staff member picked on the ticket (older tickets: the person who raised it)
+        q["$or"] = [{"for_employee.employee_id": str(cashier)}, {"for_employee.employee_id": {"$in": [None, ""]}, "created_by": str(cashier)}]
     out: dict = {}
-    async for t in db.tickets.find(q, {"_id": 0, "ticket_id": 1, "created_by": 1, "created_by_name": 1, "store_id": 1, "store_name": 1, "created_at": 1, "payment_correction.amount": 1, "payment_correction.tier": 1}).sort("created_at", 1):
-        cid = str(t.get("created_by") or "")
-        d = out.setdefault(cid, {"cashier_id": cid, "cashier": t.get("created_by_name") or cid, "store_id": str(t.get("store_id") or "").upper(), "store": t.get("store_name") or t.get("store_id"), "count": 0, "amount": 0.0, "late": 0, "tickets": [], "last_at": None, "last_ddmm": ""})
+    async for t in db.tickets.find(q, {"_id": 0, "ticket_id": 1, "created_by": 1, "created_by_name": 1, "for_employee": 1, "store_id": 1, "store_name": 1, "created_at": 1, "payment_correction.amount": 1, "payment_correction.tier": 1}).sort("created_at", 1):
+        fe = t.get("for_employee") or {}
+        cid = str(fe.get("employee_id") or t.get("created_by") or "")
+        d = out.setdefault(cid, {"cashier_id": cid, "cashier": (fe.get("name") if fe.get("employee_id") else None) or t.get("created_by_name") or cid, "store_id": str(t.get("store_id") or "").upper(), "store": t.get("store_name") or t.get("store_id"), "count": 0, "amount": 0.0, "late": 0, "tickets": [], "last_at": None, "last_ddmm": ""})
         pc = t.get("payment_correction") or {}
         d["count"] += 1
         d["amount"] = round(d["amount"] + float(pc.get("amount") or 0), 2)
@@ -306,7 +307,7 @@ async def check_repeat_offender(ticket: dict) -> Optional[dict]:
     Store Head) + Finance, WhatsApp + in-app, once per cashier per window."""
     s = await engine_settings()
     rule = repeat_rule(s)
-    cid, tid = str(ticket.get("created_by") or ""), ticket["ticket_id"]
+    cid, tid = str((ticket.get("for_employee") or {}).get("employee_id") or ticket.get("created_by") or ""), ticket["ticket_id"]
     now = _now()
     since = now - timedelta(days=rule["window_days"])
     c = (await cashier_counts(since, cid)).get(cid)

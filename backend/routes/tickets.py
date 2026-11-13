@@ -41,7 +41,8 @@ DEFAULT_TICKET_CATEGORIES = {
             {"code": "ITH999", "name": "Other IT issue (specify)", "priority": "medium", "sla_hours": 24},
             {"code": "ITH016", "name": "ERP / JewelStep data issue (stock mismatch, wrong entry)", "priority": "high", "sla_hours": 6},
             {"code": "ITH017", "name": "JewelStep payment-mode correction (wrong Cash / Card / Tabby…)", "priority": "high", "sla_hours": 6, "structured": "payment_mode"},
-            {"code": "ITH018", "name": "Request new laptop / mobile / device", "priority": "medium", "sla_hours": 48, "structured": "device_request"}
+            {"code": "ITH018", "name": "Request new laptop / mobile / device", "priority": "medium", "sla_hours": 48, "structured": "device_request"},
+            {"code": "ITH019", "name": "Customer details (KYC) data request — Marketing", "priority": "medium", "sla_hours": 48, "structured": "kyc_request"}
         ]
     },
     "operations": {
@@ -287,10 +288,30 @@ DEVICE_REQUEST_TYPE = {"code": DEVICE_REQUEST_CODE, "name": "Request new laptop 
 
 
 async def ensure_device_request_type() -> None:
-    """Idempotent: the device-request type lives under IT & Hardware (live DBs seeded before pt.333)."""
-    cat = await db.ticket_categories.find_one({"category_id": "it_hardware"}, {"_id": 0, "types.code": 1})
-    if cat and DEVICE_REQUEST_CODE not in {t.get("code") for t in (cat.get("types") or [])}:
-        await db.ticket_categories.update_one({"category_id": "it_hardware"}, {"$push": {"types": DEVICE_REQUEST_TYPE}, "$set": {"updated_at": datetime.now(timezone.utc).isoformat()}})
+    """Idempotent: the device-request (pt.333) and KYC (pt.516) types live under IT & Hardware."""
+    from routes.ticket_kyc_flow import KYC_TYPE
+    for typ in (DEVICE_REQUEST_TYPE, KYC_TYPE):
+        cat = await db.ticket_categories.find_one({"category_id": "it_hardware"}, {"_id": 0, "types.code": 1})
+        if cat and typ["code"] not in {t.get("code") for t in (cat.get("types") or [])}:
+            await db.ticket_categories.update_one({"category_id": "it_hardware"}, {"$push": {"types": typ}, "$set": {"updated_at": datetime.now(timezone.utc).isoformat()}})
+
+
+# pt.516 — "for whom" is compulsory on these types (mistakes · cash/card corrections · laptop / system needs); mistakes feed the report
+FOR_WHOM_REQUIRED_CODES = {"ITH014", "ITH015", "ITH016", "ITH017", "ITH018", "FIN001", "FIN003"}
+MISTAKE_CODES = {"ITH016", "ITH017", "FIN001", "FIN003"}
+
+
+def type_flags(t: dict) -> dict:
+    """{for_whom_required, mistake} — a type's own flag wins over the defaults above."""
+    code = t.get("code")
+    fw, mk = t.get("for_whom_required"), t.get("mistake")
+    return {"for_whom_required": bool(code in FOR_WHOM_REQUIRED_CODES if fw is None else fw), "mistake": bool(code in MISTAKE_CODES if mk is None else mk)}
+
+
+def _with_flags(categories: Dict[str, Any]) -> Dict[str, Any]:
+    for c in categories.values():
+        c["types"] = [{**t, **type_flags(t)} for t in c.get("types") or []]
+    return categories
 
 
 async def resolve_for_employee(raw: Optional[dict], fallback_id: str = "") -> Optional[dict]:
@@ -318,6 +339,7 @@ class TicketCreate(BaseModel):
     payment_correction: Optional[dict] = None  # pt.329 — ITH017 structured form {invoice_no, invoice_date, amount, wrong_mode, correct_mode, reason}
     for_employee: Optional[dict] = None   # pt.333 — {employee_id} the ticket / device is for (defaults to the creator)
     device_kind: Optional[str] = None     # pt.333 — ITH018: laptop | mobile | tablet | printer | pos | other
+    kyc_request: Optional[dict] = None    # pt.516 — ITH019 {purpose, fields[], stores[], date_from, date_to, needed_by}
 
 class TicketUpdate(BaseModel):
     title: Optional[str] = None
@@ -356,14 +378,13 @@ async def generate_ticket_number():
 
 @router.get("/ticket-categories")
 async def get_ticket_categories():
-    """Get all ticket categories with their types from database"""
-    categories = await get_categories_from_db()
-    return categories
+    """Get all ticket categories with their types from database (pt.516 — each type carries for_whom_required / mistake)"""
+    return _with_flags(await get_categories_from_db())
 
 @router.get("/ticket-types")
 async def get_ticket_types(category: Optional[str] = None):
     """Get ticket types, optionally filtered by category"""
-    categories = await get_categories_from_db()
+    categories = _with_flags(await get_categories_from_db())
     if category and category in categories:
         return categories[category]["types"]
     
@@ -796,8 +817,11 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
             ticket.title = pm_title(pm_details)
         if len((ticket.description or "").strip()) < 4:
             ticket.description = pm_description(pm_details, creator.get("name", created_by))
-    # pt.333 — who the ticket is for (device requests default to the creator) + device request defaults
-    for_employee = await resolve_for_employee(ticket.for_employee, created_by if ticket.type_code == DEVICE_REQUEST_CODE else "")
+    # pt.516 — mistakes / cash-card corrections / laptop & system needs: the creator (even a manager / director) must pick the staff member
+    if type_flags(type_info)["for_whom_required"] and not str((ticket.for_employee or {}).get("employee_id") or "").strip():
+        raise HTTPException(status_code=400, detail=f"Pick the staff member this ticket is for — “{type_info['name']}” cannot be raised without choosing who it concerns")
+    # pt.333 — who the ticket is for + device request defaults
+    for_employee = await resolve_for_employee(ticket.for_employee)
     device_kind, hardware_decision = None, None
     if ticket.type_code == DEVICE_REQUEST_CODE:
         device_kind = (ticket.device_kind or "").strip().lower()
@@ -813,9 +837,18 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         hardware_decision = {"decision": "buy", "label": HARDWARE_DECISIONS["buy"], "note": "New device request — buy by default (IT may change to Reuse spare)", "by": "system", "by_name": "Nishka One", "at": now}
     # pt.506 — store IT / Finance tickets: staff → store manager → store director → department (director's own: straight through)
     from routes.ticket_store_flow import plan as store_flow_plan, on_arrival
+    from routes.ticket_kyc_flow import KYC_CODE, kyc_plan, kyc_text
     from helpers.branch_scope import normalize_branch
-    store_flow = await store_flow_plan(creator, ticket.store_id, ticket.category)
-    if store_flow is not None:
+    if ticket.type_code == KYC_CODE:  # pt.516 — Marketing → Kirti → Nithin → 007 → IT (Mansoor)
+        store_flow = await kyc_plan(creator)
+        ticket.title, ticket.description, kyc_details = kyc_text(ticket.kyc_request, creator)
+    else:
+        kyc_details = None
+        store_flow = await store_flow_plan(creator, ticket.store_id, ticket.category)
+    if store_flow is not None and store_flow.get("kind") == "kyc":
+        needs_approval = bool(store_flow["steps"])
+        pending_approval_by, pending_approval_by_name = (store_flow["steps"][0]["employee_id"], store_flow["steps"][0]["name"]) if needs_approval else (None, None)
+    elif store_flow is not None:
         if for_employee and normalize_branch(for_employee.get("store_id") or "") != normalize_branch(ticket.store_id or ""):
             raise HTTPException(status_code=400, detail=f"Pick a staff member of {store_name} — {for_employee['name']} works at {for_employee.get('store_id') or 'another store'}")
         needs_approval = bool(store_flow["steps"])
@@ -872,6 +905,8 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         "device_kind": device_kind,
         "device_kind_label": DEVICE_KINDS.get(device_kind) if device_kind else None,
         "hardware_decision": hardware_decision,
+        "kyc_request": kyc_details,
+        "mistake": type_flags(type_info)["mistake"],
         
         # People
         "created_by": created_by,
@@ -1484,6 +1519,19 @@ async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
     
     return counts
 
+async def _guard_decider(ticket: dict, actor_id: str, verb: str) -> None:
+    """pt.516 — outside the store / KYC chains only the named approver decides (admins and 007 on behalf); nobody approves their own ticket."""
+    if (ticket.get("store_flow") or {}).get("steps"):
+        return  # the chain checks whose turn it is
+    from routes.ticket_store_flow import _can_override
+    pend = str(ticket.get("pending_approval_by") or "")
+    override = await _can_override(actor_id)
+    if str(actor_id) == str(ticket.get("created_by") or "") and not override:
+        raise HTTPException(status_code=403, detail=f"You cannot {verb} your own ticket — it waits for {ticket.get('pending_approval_by_name') or 'your approver'}")
+    if pend and str(actor_id) != pend and not override:
+        raise HTTPException(status_code=403, detail=f"Waiting for {ticket.get('pending_approval_by_name') or pend} to {verb} this ticket")
+
+
 @router.post("/tickets/{ticket_id}/approve")
 async def approve_ticket(ticket_id: str, approved_by: str = ""):
     """Manager/Director/HOD approves the ticket, then auto-routes to configured assignee"""
@@ -1504,6 +1552,7 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
     pm = is_pm(ticket)
     if pm and not await can_approve(ticket, approved_by):
         raise HTTPException(status_code=403, detail=f"Only {ticket.get('pending_approval_by_name') or 'the named approver'} can approve this payment-mode correction")
+    await _guard_decider(ticket, approved_by, "approve")
     # pt.506 — store IT / Finance chain: store manager → store director; only the last approval hands it to the department
     from routes.ticket_store_flow import advance as store_flow_advance, on_arrival
     step = await store_flow_advance(ticket, approved_by)
@@ -1607,6 +1656,7 @@ async def reject_ticket(ticket_id: str, rejected_by: str = "", reason: str = "")
     
     rejecter = await db.users.find_one({"employee_id": rejected_by}, {"_id": 0})
     now = datetime.now(timezone.utc)
+    await _guard_decider(ticket, rejected_by, "reject")
     from routes.ticket_store_flow import mark_rejected  # pt.506 — only the approver whose turn it is (or admin)
     await mark_rejected(ticket, rejected_by, reason)
     

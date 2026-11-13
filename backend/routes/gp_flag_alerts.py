@@ -349,10 +349,10 @@ async def run_now(request: Request, dry_run: bool = Query(True), year: Optional[
 
 @router.get("/log")
 async def alert_log(request: Request, limit: int = Query(20, ge=1, le=100)):
-    from routes.whatsapp_delivery import _connection_block
+    from routes.whatsapp_delivery import _connection_block, can_see_delivery, receipts_connected
     actor = await _manager(request)
     items = await db[LOG].find({}, {"_id": 0}, sort=[("at", -1)]).to_list(limit)
-    conn = await _attach_ticks(items)
+    conn = await _attach_ticks(items) if can_see_delivery(actor) else await receipts_connected()  # pt.516
     return {"items": items, "connection": await _connection_block(conn, actor)}
 
 

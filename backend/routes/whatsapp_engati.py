@@ -671,6 +671,12 @@ async def real_receipts_count(days: int = 30) -> int:
     return await db[DELIVERY_RECEIPTS_COLLECTION].count_documents({**_REAL_RECEIPT_Q, "received_at": {"$gte": since}})
 
 
+async def real_read_count(days: int = 30) -> int:
+    """pt.516 — provider 'read' callbacks (blue ✓✓) that actually arrived."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    return await db[DELIVERY_RECEIPTS_COLLECTION].count_documents({**_REAL_RECEIPT_Q, "status": "read", "received_at": {"$gte": since}})
+
+
 async def last_real_receipt_at() -> Optional[str]:
     doc = await db[DELIVERY_RECEIPTS_COLLECTION].find_one(_REAL_RECEIPT_Q, {"_id": 0, "received_at": 1}, sort=[("received_at", -1)])
     return (doc or {}).get("received_at")

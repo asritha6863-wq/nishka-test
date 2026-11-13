@@ -19,6 +19,7 @@ import { Chip } from '../../components/Chip';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
+import { MistakesEntry } from '../../components/tickets/MistakesEntry';
 
 // Tab configuration - filtered by sub-module RBAC permissions
 const TAB_DEFINITIONS = [
@@ -300,6 +301,7 @@ export default function TicketsHubPage() {
             <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
           </TouchableOpacity>
         )}
+        <MistakesEntry />
         {/* Stats Grid - Clickable for priority filtering */}
         <View style={styles.statsGrid}>
           <TouchableOpacity 

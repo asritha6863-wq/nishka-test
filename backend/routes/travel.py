@@ -973,7 +973,7 @@ async def escalate_line(trip_id: str, eid: str, request: Request):
 @router.get("/requests/{trip_id}/nudges")
 async def nudge_log(trip_id: str, request: Request):
     """pt.364 — "Nudges sent" panel: reminders, digests, escalations and HR chain-fix asks behind one trip, with WhatsApp ticks (travel desk / Ops Head / Accounts / admin)."""
-    from routes.whatsapp_delivery import ticks_for, receipts_connected
+    from routes.whatsapp_delivery import ticks_for, receipts_connected, can_see_delivery
     actor, s, caps = await _ctx(request)
     doc = await _get(trip_id, actor, caps, s)
     if not (caps["manage"] or caps["accounts"]):
@@ -983,7 +983,7 @@ async def nudge_log(trip_id: str, request: Request):
     eids = sorted({r.get("employee_id") for lg in rows for r in (lg.get("recipients") or []) if r.get("employee_id")})
     since = min((lg["at"] for lg in rows), default=None)
     sends = []
-    if eids and since:
+    if eids and since and can_see_delivery(actor):  # pt.516 — ticks for 007 + SuperAdmin only
         sends = await db.whatsapp_send_log.find({"source": "routes.travel_notify", "employee_id": {"$in": eids}, "sent_at": {"$gte": since[:19]}}, {"_id": 0}).to_list(500)
         conn = await receipts_connected()
         sends = await ticks_for(sends, conn["connected"])

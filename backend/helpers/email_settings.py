@@ -460,6 +460,9 @@ async def get_recent_log(limit: int = 50) -> list:
 import re as _re
 
 
+BLOCKED_REPORT_PHONES = {"+971503674916"}  # pt.516 — owner: never send scheduled reports to this manual number
+
+
 def normalize_phone_intl(raw, default_cc: str = "971"):
     """Best-effort normalise a stored phone number to E.164-ish (+<cc><number>).
 
@@ -543,7 +546,7 @@ async def resolve_targets(cfg: dict) -> dict:
                 resolved_phones.append(ph)
 
     manual = [normalize_phone_intl(p) for p in (cfg.get("whatsapp_recipients") or [])]
-    manual = [p for p in manual if p]
+    manual = [p for p in manual if p and p not in BLOCKED_REPORT_PHONES]
     # Manual override wins when present; else use resolved employee/role phones.
     phones = manual if manual else resolved_phones
 

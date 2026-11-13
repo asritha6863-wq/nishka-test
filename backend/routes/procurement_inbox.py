@@ -1,0 +1,256 @@
+"""pt.516 — supplier replies to a purchase order, read from the Nishka One mailbox (same Microsoft Graph app as the travel inbox).
+Every 3 minutes the inbox is listed since the last cursor. A mail from outside the company that names a PO number (PO-YYYY-NNNN) is
+read — only the new part of the mail (Graph `uniqueBody`, the quoted thread is dropped). The AI reads every reply (confirmation /
+query / other + promised delivery date + one-line summary); keywords are only the fallback when the AI is unavailable.
+A confirmation or query is recorded on the PO exactly like the one-tap page and the buyer side (PO creator, requester, Vibin, the PO
+team) gets WhatsApp + e-mail. Read-only — nothing is moved or marked; each message is processed once (unique index)."""
+import asyncio
+import json
+import logging
+import re
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+from pymongo.errors import DuplicateKeyError
+
+from database import db
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/procurement", tags=["Procurement supplier inbox"])
+
+STATE = "proc_inbox_state"
+SEEN = "proc_inbox_seen"
+POLL_SEC = 180
+OPEN = ("issued", "partially_received")
+PO_RX = re.compile(r"\bP\.?O\.?[\s#:\-–]*(20\d{2})[\s\-–/]+(\d{1,6})\b", re.I)
+CONFIRM_RX = re.compile(r"\b(confirm(ed|s|ing)?|accept(ed|ing)?|acknowledg(e|ed|ing)|noted|well received|received (the|your)?\s*(po|order|purchase order)|"
+                        r"will (deliver|dispatch|supply|arrange|send)|go ahead|proceed(ing)?|order is (ok|fine)|ok(ay)?)\b", re.I)
+QUERY_RX = re.compile(r"(\?|\b(query|queries|clarif\w*|question|unable|cannot|can ?not|can't|not (possible|available|accept\w*|confirm\w*)|out of stock|"
+                      r"revis\w*|chang(e|es|ed)|amend\w*|discrepanc\w*|mismatch|delay\w*|postpone\w*|kindly (check|advise|share)|please (check|advise|share|clarify)|"
+                      r"price|rate|incorrect|wrong|issue|problem)\b)", re.I)
+DATE_RX = re.compile(r"\b(\d{1,2})[/.\-](\d{1,2})[/.\-](20\d{2}|\d{2})\b")
+QUOTE_CUT = re.compile(r"(\n\s*(from:|sent:|-{2,}\s*original message|on .{4,80} wrote:|_{5,}|get outlook for)|\n>)", re.I)
+AI_SYSTEM = ("You read a supplier's e-mail reply to a purchase order from Nishka Jewellery (UAE). Reply with ONE JSON object only: "
+             '{"intent": "confirm" | "query" | "other", "delivery_date": "YYYY-MM-DD" or null, "summary": "one short sentence in English"}. '
+             "confirm = the supplier accepts / confirms / acknowledges the order (possibly with a delivery date or a small note). "
+             "query = they ask a question, raise a problem, cannot supply, or want a change of price, quantity, item or date. "
+             "other = not about accepting the order (newsletter, invoice or statement only, auto-reply, thank-you without accepting).")
+_lock = asyncio.Lock()
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def po_numbers(text: str) -> list:
+    out = []
+    for y, n in PO_RX.findall(text or ""):
+        num = f"PO-{y}-{int(n):04d}"
+        if num not in out:
+            out.append(num)
+    return out
+
+
+def new_part(text: str) -> str:
+    """The supplier's own words: drop the quoted thread / signature tail a mail client appends."""
+    t = (text or "").replace("\r", "")
+    m = QUOTE_CUT.search(t)
+    return re.sub(r"[ \t]+", " ", t[:m.start()] if m else t).strip()[:4000]
+
+
+def _date_in(text: str) -> Optional[str]:
+    today = (_now() + timedelta(hours=4)).date()
+    for d, m, y in DATE_RX.findall(text or ""):
+        try:
+            v = datetime(int(y) + (2000 if len(y) == 2 else 0), int(m), int(d)).date()
+        except ValueError:
+            continue
+        if v >= today:
+            return v.isoformat()
+    return None
+
+
+def by_keywords(text: str) -> Optional[str]:
+    c, q = bool(CONFIRM_RX.search(text or "")), bool(QUERY_RX.search(text or ""))
+    if c and not q:
+        return "confirm"
+    if q and not c:
+        return "query"
+    return None
+
+
+async def by_ai(po: dict, subject: str, text: str) -> dict:
+    from emergentintegrations.llm.chat import UserMessage
+    from helpers.ai_models import text_chat
+    today = (_now() + timedelta(hours=4)).date().isoformat()
+    chat = text_chat(f"po-reply-{uuid.uuid4()}", AI_SYSTEM)
+    raw = await chat.send_message(UserMessage(text=f"Purchase order {po.get('number')} · expected delivery {po.get('expected_delivery') or 'not set'} · today {today}.\n"
+                                                    f"Subject: {subject}\n\nSupplier wrote:\n{text[:3500]}"))
+    m = re.search(r"\{.*\}", str(raw or ""), re.S)
+    data = json.loads(m.group(0)) if m else {}
+    intent = str(data.get("intent") or "other").lower()
+    dd = str(data.get("delivery_date") or "")[:10]
+    return {"intent": intent if intent in ("confirm", "query", "other") else "other", "delivery_date": dd if re.fullmatch(r"\d{4}-\d{2}-\d{2}", dd) and dd >= today else None,
+            "summary": str(data.get("summary") or "")[:300]}
+
+
+async def classify(po: dict, subject: str, text: str) -> dict:
+    """{intent, delivery_date, summary, how} — the PO number picks the PO, the AI reads every reply; keywords only if the AI is down."""
+    if not text.strip():
+        return {"intent": "other", "delivery_date": None, "summary": "", "how": "empty"}
+    try:
+        r = await by_ai(po, subject, text)
+        return {**r, "summary": r["summary"] or text[:300], "how": "ai"}
+    except Exception as e:  # noqa: BLE001 — AI down: clear keywords decide, anything else goes to a person as a query
+        logger.warning("[po-inbox] AI reader failed: %s", e)
+        kw = by_keywords(text) or "query"
+        return {"intent": kw, "delivery_date": _date_in(text) if kw == "confirm" else None, "summary": text[:300], "how": "keywords"}
+
+
+async def handle_mail(mail: dict, own_domain: str = "") -> dict:
+    """mail = {subject, sender, sender_name, text}. Records the reply on the PO it names."""
+    from routes.procurement_po_docs import apply_supplier_ack
+    from routes.travel_hotel_inbox import SKIP_RX, SKIP_SENDER
+    subject, sender = mail.get("subject") or "", (mail.get("sender") or "").lower()
+    if SKIP_RX.search(subject.strip()) or SKIP_SENDER.search(sender) or (own_domain and sender.endswith("@" + own_domain)):
+        return {"status": "skipped", "reason": "auto-reply / bounce / company mail"}
+    text = new_part(mail.get("text") or "")
+    nums = po_numbers(subject) or po_numbers(text)
+    if not nums:
+        return {"status": "ignored"}
+    po = await db.proc_purchase_orders.find_one({"number": {"$in": nums}}, {"_id": 0, "history": 0})
+    if not po:
+        return {"status": "unknown_po", "numbers": nums}
+    if po.get("status") not in OPEN:
+        return {"status": "closed_po", "number": po.get("number"), "po_status": po.get("status")}
+    c = await classify(po, subject, text)
+    base = {"number": po["number"], "po_id": po["po_id"], "intent": c["intent"], "how": c["how"], "delivery_date": c["delivery_date"], "summary": c["summary"][:200]}
+    name = (mail.get("sender_name") or sender.split("@")[0] or "Supplier")[:80]
+    if c["intent"] == "other":
+        from routes.procurement import _hist
+        await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"history": _hist({"employee_id": "supplier", "name": name}, "supplier_email", f"E-mail from {sender} (not a confirmation or query): {c['summary'][:200]}")}})
+        return {"status": "noted", **base}
+    note = c["summary"] if c["intent"] == "query" or c["how"] == "ai" else ""
+    await apply_supplier_ack(po, c["intent"], name, c["delivery_date"] or (str(po.get("expected_delivery") or "")[:10] or None), note[:500], source="email", to=sender)
+    return {"status": "recorded", **base}
+
+
+async def poll_once(manual: bool = False) -> dict:
+    """One pass over the Nishka One inbox since the cursor; safe on two pods (each message is claimed once)."""
+    from routes.travel_hotel_inbox import _get, _mailbox, configured
+    if not configured():
+        return {"configured": False}
+    if _lock.locked():
+        return {"busy": True}
+    async with _lock:
+        mb = await _mailbox()
+        own = mb.split("@")[-1].lower() if "@" in mb else ""
+        st = await db[STATE].find_one({"key": "po_replies"}, {"_id": 0}) or {}
+        since = st.get("cursor") or (_now() - timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        out = {"checked": 0, "recorded": 0, "ignored": 0, "errors": 0, "since": since}
+        newest = since
+        await db[SEEN].create_index("msg_id", unique=True)
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(45.0, connect=10.0)) as client:
+                url, params, pages = f"/users/{mb}/mailFolders/inbox/messages", {
+                    "$filter": f"receivedDateTime gt {since}", "$orderby": "receivedDateTime asc", "$top": "50",
+                    "$select": "id,receivedDateTime,subject,from,uniqueBody,body"}, 0
+                while url and pages < 6:
+                    page = await _get(client, url, params=params, headers={"Prefer": 'IdType="ImmutableId", outlook.body-content-type="text"'})
+                    params, pages = None, pages + 1
+                    for m in page.get("value") or []:
+                        out["checked"] += 1
+                        newest = max(newest, m.get("receivedDateTime") or newest)
+                        frm = (m.get("from") or {}).get("emailAddress") or {}
+                        subject = m.get("subject") or ""
+                        body = ((m.get("uniqueBody") or {}).get("content") or (m.get("body") or {}).get("content") or "")
+                        if not (po_numbers(subject) or po_numbers(body[:6000])):
+                            out["ignored"] += 1
+                            continue
+                        try:
+                            await db[SEEN].insert_one({"msg_id": m["id"], "at": _now().isoformat(), "received": m.get("receivedDateTime"), "subject": subject[:200], "sender": (frm.get("address") or "")[:160]})
+                        except DuplicateKeyError:
+                            continue
+                        try:
+                            r = await handle_mail({"subject": subject, "sender": frm.get("address") or "", "sender_name": frm.get("name") or "", "text": body[:20000]}, own)
+                        except Exception as e:  # noqa: BLE001
+                            logger.error("[po-inbox] message %s failed: %s", m.get("id", "")[-12:], e)
+                            r = {"status": "error", "error": str(e)[:200]}
+                            out["errors"] += 1
+                        if r.get("status") != "error":
+                            out["recorded" if r.get("status") == "recorded" else "ignored"] += 1
+                        await db[SEEN].update_one({"msg_id": m["id"]}, {"$set": {"result": r}})
+                    url = page.get("@odata.nextLink")
+            await db[STATE].update_one({"key": "po_replies"}, {"$set": {"cursor": newest, "last_run": _now().isoformat(), "last_ok": _now().isoformat(), "last_error": None, "mailbox": mb,
+                                                                        "last_result": out, "manual": manual}}, upsert=True)
+        except Exception as e:  # noqa: BLE001 — cursor not advanced; the next pass retries
+            logger.error("[po-inbox] poll failed: %s", e)
+            await db[STATE].update_one({"key": "po_replies"}, {"$set": {"last_run": _now().isoformat(), "last_error": str(e)[:300], "mailbox": mb}}, upsert=True)
+            out["error"] = str(e)[:300]
+        return out
+
+
+async def _loop():
+    from routes.email_service import _is_preview_pod
+    from routes.travel_hotel_inbox import configured
+    await asyncio.sleep(90)
+    logger.info("[po-inbox] poller started (every %ss, configured=%s)", POLL_SEC, configured())
+    while True:
+        try:
+            if configured() and not _is_preview_pod():
+                res = await poll_once()
+                if res.get("recorded") or res.get("error"):
+                    logger.info("[po-inbox] %s", res)
+        except Exception as e:  # noqa: BLE001
+            logger.error("[po-inbox] loop error: %s", e)
+        await asyncio.sleep(POLL_SEC)
+
+
+def start_po_reply_poller():
+    asyncio.ensure_future(_loop())
+
+
+async def _gate(request: Request) -> dict:
+    from routes.procurement import _ctx
+    actor, settings, caps = await _ctx(request)
+    if not (caps["procurement"] or caps["admin"] or caps["coo"]):
+        raise HTTPException(status_code=403, detail="Procurement, Vibin, 007 or admins only")
+    return actor
+
+
+@router.get("/supplier-inbox")
+async def supplier_inbox_status(request: Request):
+    from routes.email_service import _is_preview_pod
+    from routes.travel_hotel_inbox import _mailbox, configured
+    await _gate(request)
+    st = await db[STATE].find_one({"key": "po_replies"}, {"_id": 0}) or {}
+    recent = await db[SEEN].find({}, {"_id": 0, "msg_id": 0}).sort("at", -1).to_list(15)
+    return {"configured": configured(), "mailbox": await _mailbox(), "auto": configured() and not _is_preview_pod(), "every_min": POLL_SEC // 60,
+            "last_run": st.get("last_run"), "last_ok": st.get("last_ok"), "last_error": st.get("last_error"), "last_result": st.get("last_result"), "recent": recent}
+
+
+@router.post("/supplier-inbox/check")
+async def supplier_inbox_check(request: Request):
+    from routes.travel_hotel_inbox import configured
+    await _gate(request)
+    if not configured():
+        raise HTTPException(status_code=400, detail="The Nishka One mailbox is not connected yet — IT adds the 3 Microsoft codes first")
+    return await poll_once(manual=True)
+
+
+class ClassifyIn(BaseModel):
+    text: str
+    subject: Optional[str] = ""
+    number: Optional[str] = ""
+
+
+@router.post("/supplier-inbox/classify")
+async def supplier_inbox_classify(body: ClassifyIn, request: Request):
+    """Dry run of the reader on a pasted reply — nothing is recorded."""
+    await _gate(request)
+    text = new_part(body.text)
+    return {"text_read": text, "po_numbers": po_numbers(f"{body.subject}\n{body.text}"), **await classify({"number": body.number or "PO", "expected_delivery": None}, body.subject or "", text)}

@@ -21,6 +21,19 @@ export default function Approvals() {
       <PageHeader eyebrow="Inbox" title="Approvals & actions" sub={empty ? 'You are all caught up.' : `${d.count} item(s) need your decision${agingN ? ` · ${agingN} aging` : ''}`} />
       {agingN > 0 && <div className="mb-4"><Notice tone="warn" testId="inbox-aging-notice">{agingN} requisition{agingN === 1 ? ' has' : 's have'} been waiting more than the allowed working days — they are listed first.</Notice></div>}
       {empty && <Card><Empty title="Nothing waiting for you" hint="Only the steps that are yours show here — requisitions, PO / delivery / invoice / payment steps, invoices and POs that need your action." /></Card>}
+      {d.pos_to_approve?.length > 0 && (
+        <Card title={`Purchase orders awaiting your approval · ${d.pos_to_approve.length}`} pad={false} className="mb-4 rise" testId="inbox-po-approvals" right={<span className="text-[11.5px] text-ink/45">open one to approve or reject — it goes to the supplier after the last box</span>}>
+          <Table testId="inbox-po-approve" rows={d.pos_to_approve} rowKey={(r) => r.po_id} onRow={(r) => nav(`/purchase-orders/${r.po_id}`)} cols={[
+            { h: 'PO', render: (r) => <><span className="num font-bold" data-testid={`inbox-po-approve-${r.number}`}>{r.number}</span><div className="text-[11px] text-ink/45 num">{r.pr_number}</div></> },
+            { h: 'Supplier', render: (r) => r.supplier?.name },
+            { h: 'Store', key: 'branch' },
+            { h: 'Your box', render: (r) => <span className="pill bg-amber-soft text-amber">{r.my_label}</span> },
+            { h: 'Prepared by', render: (r) => r.prepared_by },
+            { h: 'Asked', render: (r) => fmtDateTime(r.asked_at) },
+            { h: 'Total', right: true, render: (r) => money(r.total) },
+          ]} />
+        </Card>
+      )}
       {d.requisitions?.length > 0 && (
         <Card title={`Requisitions awaiting your approval · ${d.requisitions.length}`} pad={false} className="mb-4 rise" testId="inbox-requisitions">
           <Table testId="inbox-pr" rows={d.requisitions} rowKey={(r) => r.pr_id} onRow={(r) => nav(`/requisitions/${r.pr_id}`)} cols={[

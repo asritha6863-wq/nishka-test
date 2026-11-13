@@ -1457,8 +1457,8 @@ async def get_requisition(pr_id: str, request: Request):
     pr["notifications"] = await db[alerts.NOTIFY_LOG].find({"pr_id": pr_id}, {"_id": 0, "message": 0}).sort("at", -1).to_list(12)
     # pt.317 — WhatsApp delivery ticks per recipient (send log paired with provider receipts), matched to the alert by time
     try:
-        from routes.whatsapp_delivery import ticks_by_employee, receipts_connected
-        ticks = await ticks_by_employee(pr_id)
+        from routes.whatsapp_delivery import ticks_by_employee, receipts_connected, can_see_delivery
+        ticks = await ticks_by_employee(pr_id) if can_see_delivery(actor) else {}  # pt.516 — 007 + SuperAdmin only
         if ticks:
             for n in pr["notifications"]:
                 for rc in n.get("recipients") or []:
@@ -2191,6 +2191,8 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
     await _audit(actor, "po_created", "purchase_order", po["po_id"], po["number"], f"{sup['name']} · AED {po['total']:,.2f}", pr["branch"])
     await _sync_linked_ticket({**pr, "status": "po_created", "po_id": po["po_id"], "po_number": po["number"]}, "po_created", actor, f"{sup['name']} · AED {po['total']:,.2f}")
     alerts.kick(po_docs.check_and_nudge(po, settings, actor))  # pt.343 — signers without an uploaded signature are nudged right away
+    from routes import procurement_po_approval as po_approval
+    alerts.kick(po_approval.start(po, actor, settings))  # pt.516 — straight to the first approver (Checked and Verified by)
     return po
 
 
@@ -2212,7 +2214,8 @@ async def _get_po(po_id: str, actor: dict, caps: dict) -> dict:
     if not po:
         raise HTTPException(status_code=404, detail="Purchase order not found")
     scope = await _po_scope_filter(actor, caps)
-    if scope is not None and not await db.proc_purchase_orders.find_one({"po_id": po_id, **scope}, {"_id": 1}):
+    in_chain = str(actor.get("employee_id") or "") in {str(s.get("employee_id") or "") for s in (po.get("approval") or {}).get("steps") or []}  # pt.516 — PO approvers
+    if scope is not None and not in_chain and not await db.proc_purchase_orders.find_one({"po_id": po_id, **scope}, {"_id": 1}):
         raise HTTPException(status_code=403, detail="Only the requester, the approvers and the PO team can open this purchase order")
     return po
 
@@ -2280,6 +2283,9 @@ async def get_po(po_id: str, request: Request):
     for ln in po.get("lines") or []:
         ln["asset"] = line_is_asset(ln, po["asset_kind"])
     po["can_email"] = po["status"] in po_docs.EMAILABLE and po["can_manage"]
+    po["can_send_supplier"] = po["status"] in po_docs.EMAILABLE and (po["can_manage"] or caps["coo"])  # pt.516 — WhatsApp / share: + Vibin, 007
+    from routes import procurement_po_approval as po_approval
+    po["approval_state"] = await po_approval.state_for(po, actor, po["can_manage"])  # pt.516 — Checked → Approved boxes approve before Issue
     po["audit"] = await po_amount_audit(po)  # pt.352 — amounts vs the selected quotation / approved estimate (warning only)
     po["supplier_ack_state"] = po_docs.ack_state(po, settings=settings)  # pt.352 — confirmation request · reminders · next auto reminder (pt.436 chase mode)
     po["can_remind_supplier"] = po["supplier_ack_state"]["status"] == "awaiting" and po["supplier_ack_state"]["can_remind"] and po["can_email"]
@@ -2298,6 +2304,8 @@ async def issue_po(po_id: str, body: ActionIn, request: Request):
         raise HTTPException(status_code=403, detail="Only procurement, the person who raised this PO or the category's PO owner can issue it")
     if po["status"] != "draft":
         raise HTTPException(status_code=400, detail="Only draft purchase orders can be issued")
+    from routes import procurement_po_approval as po_approval
+    po_approval.require_approved(po)  # pt.516 — every approver in the chain first
     po_docs.require_signatures(await po_docs.signature_status(po), "issued")  # pt.343 — no blank signature boxes on an issued PO
     audit = await po_amount_audit(po)  # pt.352 — deviation from the quotation / approved estimate is recorded, never blocks
     sets = {"status": "issued", "issued_at": _now(), "issued_by": _who(actor), "updated_at": _now()}
@@ -2451,6 +2459,11 @@ async def po_print_details(po_id: str, body: PrintDetailsIn, request: Request):
     if po["status"] != "draft":
         upd["version"] = int(po.get("version") or 0) + 1
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": upd, "$push": {"history": _hist(actor, "print_details", "PO print details updated" + (f" ({'; '.join(notes)})" if notes else "") + (f" → version {upd['version']}" if "version" in upd else ""))}})
+    if po["status"] == "draft" and (po.get("approval") or {}).get("status") in ("pending", "approved"):  # pt.516 — an edited PO is approved again from the first box
+        sig = lambda ls: [(l.get("description") or "", l.get("brand") or "", l.get("model") or "", bool(l.get("is_asset"))) for l in ls]  # noqa: E731
+        if any((sig(v) != sig(po.get("lines") or [])) if k == "lines" else (v or None) != (po.get(k) or None) for k, v in upd.items() if k not in ("updated_at", "version")):
+            from routes import procurement_po_approval as po_approval
+            await po_approval.start(await db.proc_purchase_orders.find_one({"po_id": po_id}, {"_id": 0, "history": 0}), actor, settings)
     return _clean(await db.proc_purchase_orders.find_one({"po_id": po_id}, {"_id": 0}))
 
 
@@ -3140,13 +3153,16 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
     inbox = [{**_row(p), "lines_brief": "; ".join(f"{l.get('description')} × {float(l.get('qty') or 0):g}{(' ' + l['unit']) if l.get('unit') else ''}" for l in (p.get("lines") or [])[:4])
               + (f" (+{len(p['lines']) - 4} more)" if len(p.get("lines") or []) > 4 else ""), "justification": p.get("justification") or "",
               "requested_by_id": (p.get("requested_by") or {}).get("employee_id")} for p in inbox_rows[:limit]]
+    from routes import procurement_po_approval as po_approval
+    pos_mine = await po_approval.mine(eid)  # pt.516 — PO approval boxes waiting on me count in the Approvals badge
     return {
-        "has_data": bool(open_rows or recent or inbox_rows or counts),
+        "has_data": bool(open_rows or recent or inbox_rows or counts or pos_mine),
         "can_raise": can_raise, "can_scan_quote": bool(caps["quote_scanner"]), "scan_direct_po": bool(caps["admin"]), "branches": branches, "all_branches": caps["all_branches"],
         "open": [_row(p) for p in open_rows], "recent": [_row(p) for p in recent],
         "counts": {"draft": counts.get("draft", 0), "pending": sum(counts.get(s, 0) for s in PR_STAGES), "approved": counts.get("approved", 0),
                    "po_created": counts.get("po_created", 0) + counts.get("invoice_created", 0) + counts.get("issued", 0), "rejected": counts.get("rejected", 0), "total_open": sum(counts.get(s, 0) for s in PR_OPEN)},
-        "inbox_count": len(inbox_rows), "inbox": inbox, "can_approve": bool(_inbox_filter(caps, actor)), "scope": "stores" if scope is not mine else "mine",
+        "inbox_count": len(inbox_rows) + len(pos_mine), "inbox": inbox, "can_approve": bool(_inbox_filter(caps, actor)) or bool(pos_mine), "scope": "stores" if scope is not mine else "mine",
+        "pos_to_approve_count": len(pos_mine),  # pt.516
         "portal_route": "/api/portal?page=procurement&route=/requisitions",
     }
 
@@ -3196,8 +3212,10 @@ async def approvals_inbox(request: Request):
             p.update({"stage_label": _stage_label(p["status"]), "waiting_on": [{"employee_id": x.get("employee_id"), "name": x.get("name")} for x in people][:4], **alerts.aging_info(p, settings)})
             on_behalf.append(p)
         on_behalf.sort(key=lambda p: (not p["is_aging"], -p["aging_days"]))
-    return {"requisitions": prs, "invoices": invoices, "pos_to_issue": pos_to_issue, "to_convert": to_convert, "lifecycle": lifecycle, "on_behalf": on_behalf,
-            "count": len(prs) + len(invoices) + len(pos_to_issue) + len(to_convert) + len(lifecycle)}
+    from routes import procurement_po_approval as po_approval
+    pos_to_approve = await po_approval.mine(str(actor.get("employee_id") or ""))  # pt.516 — POs whose approval box is this person's turn
+    return {"requisitions": prs, "invoices": invoices, "pos_to_issue": pos_to_issue, "to_convert": to_convert, "lifecycle": lifecycle, "on_behalf": on_behalf, "pos_to_approve": pos_to_approve,
+            "count": len(prs) + len(invoices) + len(pos_to_issue) + len(to_convert) + len(lifecycle) + len(pos_to_approve)}
 
 
 SPEND_VIEWERS_DEFAULT = {"marketing": {"departments": ["MARKETING"]}}  # pt.500 — extra viewers per category (Settings spend_viewers)

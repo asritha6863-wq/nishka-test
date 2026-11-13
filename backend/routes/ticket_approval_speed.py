@@ -76,7 +76,7 @@ async def approval_speed(request: Request, days: int = Query(30)):
         raise HTTPException(status_code=403, detail="Approval speed is for store managers, directors and admins")
     now = datetime.now(timezone.utc)
     since = now - timedelta(days=days)
-    q = {"store_flow.steps.0": {"$exists": True}, "created_at": {"$gte": since}}
+    q = {"store_flow.steps.0": {"$exists": True}, "store_flow.kind": {"$ne": "kyc"}, "created_at": {"$gte": since}}
     stores, rows = {}, []
     async for t in db.tickets.find(q, {"_id": 0, "ticket_id": 1, "title": 1, "store_id": 1, "store_name": 1, "created_by_name": 1, "created_at": 1, "status": 1,
                                        "type_name": 1, "store_flow": 1}):

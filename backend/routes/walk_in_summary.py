@@ -20,7 +20,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 from pymongo.errors import DuplicateKeyError
 
@@ -1454,7 +1454,7 @@ async def test_whatsapp_endpoint(employee_id: str = Query(...), branch: str = Qu
 
 @router.get("/test-whatsapp/status")
 async def test_whatsapp_status_endpoint(
-    employee_id: str = Query(...), branch: Optional[str] = None, since: Optional[str] = None
+    request: Request, employee_id: str = Query(...), branch: Optional[str] = None, since: Optional[str] = None
 ):
     """TRUE delivery status for the last manual send/test. Re-resolves recipients
     server-side (full phones never leave the server) and returns each one's best
@@ -1464,7 +1464,11 @@ async def test_whatsapp_status_endpoint(
     by Engati but no delivered/read/failed receipt yet (or the webhook isn't
     wired)."""
     from helpers.email_settings import normalize_phone_intl
+    from helpers.session_auth import current_actor
+    from routes.whatsapp_delivery import can_see_delivery
     from routes.whatsapp_engati import latest_status_for_phone
+    if not can_see_delivery(current_actor(request)):  # pt.516 — delivery status: 007 + SuperAdmin only
+        raise HTTPException(403, "WhatsApp delivery status is only for 007 and Super Admin.")
 
     role = await _get_role(employee_id)
     settings = await get_summary_settings()

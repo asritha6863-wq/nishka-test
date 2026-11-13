@@ -26,11 +26,9 @@ export function MyReadStreakCard() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  if (!d || !d.recipient) return null;
+  if (!d || !d.recipient || !d.receipts_active) return null;  // pt.516 — hidden until e& Nexus sends read ticks
   const t = d.today || { sent: false, tick: 'not_sent', read: false, on_time: false };
-  const badge = !d.receipts_active
-    ? { txt: 'Read tracking starts once the WhatsApp webhook is live', color: '#92400E', bg: '#FFFBEB', icon: 'time-outline' as const }
-    : !t.sent ? { txt: 'Today\'s report not sent yet', color: '#475569', bg: '#F1F5F9', icon: 'hourglass-outline' as const }
+  const badge = !t.sent ? { txt: 'Today\'s report not sent yet', color: '#475569', bg: '#F1F5F9', icon: 'hourglass-outline' as const }
       : t.on_time ? { txt: `Read on time today ✓ ${gst(t.at)}`, color: '#065F46', bg: '#ECFDF5', icon: 'checkmark-done-circle' as const }
         : t.read ? { txt: `Read today at ${gst(t.at)} (after ${d.cutoff_hhmm || '19:00'})`, color: '#1D4ED8', bg: '#EFF6FF', icon: 'checkmark-done-outline' as const }
           : { txt: `Not opened yet — read before ${d.cutoff_hhmm || '19:00'} to keep your streak`, color: '#92400E', bg: '#FFFBEB', icon: 'alert-circle-outline' as const };

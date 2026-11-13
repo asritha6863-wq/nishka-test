@@ -112,7 +112,10 @@ async def update_settings(patch: SettingsPatch, request: Request):
         from helpers.session_auth import current_actor, actor_rank
         if actor_rank(current_actor(request) or {}) < 1000:
             raise HTTPException(status_code=403, detail="Only Super Admin can change who may send the Daily Sales report.")
+    from helpers.email_settings import BLOCKED_REPORT_PHONES, normalize_phone_intl
     for s in (payload.get("schedulers") or []):
+        if s.get("whatsapp_recipients") is not None:  # pt.516 — blocked manual numbers never come back
+            s["whatsapp_recipients"] = [p for p in s["whatsapp_recipients"] if normalize_phone_intl(p) not in BLOCKED_REPORT_PHONES]
         if s.get("upload_nudge_minutes") is not None:
             s["upload_nudge_minutes"] = max(5, min(240, int(s["upload_nudge_minutes"])))
     # Drop the masked password if the UI re-sent it as bullets — caller

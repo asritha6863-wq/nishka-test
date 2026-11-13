@@ -212,6 +212,9 @@ from routes import procurement_suppliers_import  # pt.378 — supplier master im
 app.include_router(procurement_suppliers_import.router)
 from routes import procurement_po_docs  # pt.343 — PO logo, signature readiness, e-mail PO to supplier, supplier PO history
 app.include_router(procurement_po_docs.router)
+from routes import procurement_po_approval, procurement_inbox  # pt.516 — PO approval boxes · supplier e-mail replies read from the mailbox
+app.include_router(procurement_po_approval.router)
+app.include_router(procurement_inbox.router)
 from routes import procurement_payreq  # pt.443 — ask Accounts to pay (advance / balance / full) from the PO
 app.include_router(procurement_payreq.router)
 from routes import account_unlock  # pt.345 — self-unlock with a code, admin one-tap unlock links
@@ -315,6 +318,8 @@ from routes import approval_engine  # pt.508 — one approval engine: WhatsApp o
 app.include_router(approval_engine.router)
 from routes import ticket_approval_speed  # pt.508 — Helpdesk approval speed (manager / director steps, slowest first)
 app.include_router(ticket_approval_speed.router)
+from routes import ticket_mistakes  # pt.516 — Helpdesk "who made the most mistakes" report
+app.include_router(ticket_mistakes.router)
 from routes import push_web  # pt.425 — browser / phone push subscriptions + storage health
 app.include_router(push_web.router)
 from routes import region_check  # pt.282 — backend ⇄ MongoDB region diagnostics
@@ -794,6 +799,8 @@ async def _deferred_boot():
             start_travel_nudge_scheduler()
             from routes.travel_hotel_inbox import start_hotel_inbox_poller  # pt.511 — every 3 min once the Microsoft codes are set
             start_hotel_inbox_poller()
+            from routes.procurement_inbox import start_po_reply_poller  # pt.516 — supplier PO replies (confirmed / query) from the same mailbox
+            start_po_reply_poller()
             from routes.keep_warm import start_keep_warm_scheduler
             start_keep_warm_scheduler()
             from routes.whatsapp_nexus import start_nexus_watch_scheduler  # pt.465 — template approvals + auto "Nexus only"

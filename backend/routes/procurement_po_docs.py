@@ -397,7 +397,7 @@ def _supplier_html(po: dict, settings: dict, actor: dict, note: str, cc_names: L
                     for i, l in enumerate(po.get("lines") or [], 1))
     extra = f"<p style='margin:0 0 14px;font-size:14px;color:#374151;white-space:pre-line'>{note.strip()}</p>" if (note or "").strip() else ""
     cta = (f"<p style='margin:18px 0 6px'><a href='{ack_link}' style='display:inline-block;background:#0F766E;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:999px;font-size:14px'>✓ Confirm receipt of this PO</a></p>"
-           f"<p style='margin:0 0 14px;font-size:12px;color:#6B7280'>One tap, no login — the delivery date is pre-filled; change it or raise a query on the same page. Link valid 45 days.</p>") if ack_link else ""
+           f"<p style='margin:0 0 14px;font-size:12px;color:#6B7280'>One tap, no login — the delivery date is pre-filled; change it or raise a query on the same page. Link valid 7 days.</p>") if ack_link else ""
     return f"""<html><body style="margin:0;background:#F6F7F9;font-family:Segoe UI,Arial,sans-serif;color:#111827">
   <div style="max-width:620px;margin:24px auto;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #E5E7EB">
     <div style="background:#D83A5D;color:#fff;padding:14px 20px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700">{co} · Purchase order</div>
@@ -474,7 +474,12 @@ async def issue_and_email(po_id: str, body: EmailIn, request: Request):
         return {"ok": False, "issued_now": False, "status": "not_sent", "error": f"“{to}” is not a valid e-mail address", "po": await get_po(po_id, request)}
     issued_now = False
     if po["status"] == "draft":
-        await issue_po(po_id, ActionIn(note="Issued together with the e-mail to the supplier"), request)
+        try:
+            await issue_po(po_id, ActionIn(note="Issued together with the e-mail to the supplier"), request)
+        except HTTPException as e:  # pt.516 — still waiting for an approver / signature: nothing issued, say why
+            if e.status_code != 400:
+                raise
+            return {"ok": False, "issued_now": False, "status": "not_sent", "error": e.detail, "po": await get_po(po_id, request)}
         issued_now = True
     try:
         res = await email_po_to_supplier(po_id, body, request)
@@ -494,7 +499,7 @@ from fastapi import Form  # noqa: E402
 from fastapi.responses import HTMLResponse  # noqa: E402
 
 ACK_TOKENS = "proc_po_ack_tokens"
-ACK_TTL = timedelta(days=45)
+ACK_TTL = timedelta(days=7)  # pt.516 — owner: the supplier's secure PO / PDF link works 7 days
 ACK_REMIND_AFTER_WD = 2      # pt.352 — working days without a confirmation before the request is re-sent
 ACK_REMIND_HOUR_UAE = 9
 
@@ -536,7 +541,7 @@ async def _ack_lookup(token: str):
     return (rec, po), None
 
 
-def _ack_form(po: dict, msg: str = "", err: str = "") -> str:
+def _ack_form(po: dict, msg: str = "", err: str = "", pdf: str = "") -> str:
     ack = po.get("supplier_ack") or {}
     closed = po.get("status") in ("cancelled", "closed", "received")
     rows = "".join(f"<tr><td>{i}</td><td>{_html.escape(l.get('description') or '')}{(' · ' + _html.escape(l['brand'])) if l.get('brand') else ''}</td><td class='r'>{float(l.get('qty') or 0):g} {_html.escape(l.get('unit') or '')}</td><td class='r'>{alerts._money(l.get('total'))}</td></tr>"
@@ -549,6 +554,8 @@ def _ack_form(po: dict, msg: str = "", err: str = "") -> str:
     head = (f"<h1>Purchase Order {_html.escape(po.get('number') or '')}</h1><p class='muted'>To {_html.escape((po.get('supplier') or {}).get('name') or '')} · deliver to {_html.escape(po.get('branch') or '')}"
             f"{(' · expected ' + alerts._ddmmyyyy(po.get('expected_delivery'))) if po.get('expected_delivery') else ''} · {_html.escape(po.get('payment_terms') or '')}</p>")
     table = f"<table><tr><th>#</th><th>Item</th><th class='r'>Qty</th><th class='r'>Amount</th></tr>{rows}<tr><td colspan='3' class='r'><b>Total incl. VAT</b></td><td class='r'><b>{alerts._money(po.get('total'))}</b></td></tr></table>"
+    if pdf:  # pt.516 — the PO PDF behind the same link
+        table += f"<p><a href='{_html.escape(pdf)}' target='_blank' rel='noopener' style='color:#C04365;font-weight:700' data-testid='ack-pdf'>⬇ Download the purchase order (PDF)</a></p>"
     if closed:
         return head + table + state + f"<p class='muted'>This order is {_html.escape(po.get('status') or '')} — no confirmation is needed.</p>"
     # pt.352 — ONE tap: the big button confirms with the pre-filled name + delivery date; details are editable under "Change"
@@ -575,12 +582,11 @@ async def po_ack_page(token: str):
     if err_page:
         return err_page
     rec, po = found
-    return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po))
+    return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, pdf=_pdf_href(token, po)))
 
 
 @router.post("/po-ack/{token}", response_class=HTMLResponse)
 async def po_ack_submit(token: str, request: Request, action: str = Form("confirm"), name: str = Form(""), delivery_date: str = Form(""), note: str = Form("")):
-    from routes.procurement import _audit, _hist, _now, get_settings
     found, err_page = await _ack_lookup(token)
     if err_page:
         return err_page
@@ -601,11 +607,42 @@ async def po_ack_submit(token: str, request: Request, action: str = Form("confir
                 return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="Please pick a valid delivery date."))
             if delivery_date < (datetime.now(timezone.utc) + timedelta(hours=4)).date().isoformat():
                 return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="The delivery date cannot be in the past — open “change” and pick a new one."))
-    now = _now()
     ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
+    fresh = await apply_supplier_ack(po, action, name, delivery_date if action == "confirm" else None, note, source="link", ip=ip, to=rec.get("to") or "")
+    return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(fresh, msg="Thank you — your confirmation has been recorded and the buyer has been told." if action == "confirm" else "Thank you — your query has been sent to Nishka Procurement.", pdf=_pdf_href(token, po)))
+
+
+def _pdf_href(token: str, po: dict) -> str:
+    """Relative link (from /po-ack/{token}) to the PO PDF behind the same token."""
+    return f"{token}/{re.sub(r'[^A-Za-z0-9._-]', '_', po.get('number') or 'PO')}.pdf"
+
+
+async def ack_people(po: dict, settings: dict) -> list:
+    """pt.516 — who hears that the supplier confirmed / raised a query: the PO creator, the requester, Vibin (Settings po_ack_notify_ids,
+    default 006) and the category's PO owners / procurement team — de-duplicated."""
+    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1, "number": 1, "branch": 1}) or {}
+    ids = [str((po.get(k) or {}).get("employee_id") or "") for k in ("created_by", "requested_by")] + [str(x) for x in (settings.get("po_ack_notify_ids") or ["006"])]
+    people = await alerts._contacts({"employee_id": {"$in": [i for i in dict.fromkeys(ids) if i and i != "system"]}}) + await alerts.po_team(pr, settings)
+    seen, out = set(), []
+    for p in people:
+        if p.get("employee_id") and p["employee_id"] not in seen:
+            seen.add(p["employee_id"])
+            out.append(p)
+    from routes.procurement_po_approval import _is_test
+    if await _is_test(po):  # QA purchase orders only ever reach QA accounts
+        qa = {u["employee_id"] async for u in db.users.find({"employee_id": {"$in": list(seen)}, "is_test_account": True}, {"_id": 0, "employee_id": 1})}
+        out = [p for p in out if p["employee_id"] in qa]
+    return out
+
+
+async def apply_supplier_ack(po: dict, action: str, name: str, delivery_date: Optional[str], note: str, *, source: str = "link", ip: str = "", to: str = "") -> dict:
+    """Record a supplier confirmation / query on the PO (one-tap page or an e-mail reply) and tell the buyer side by WhatsApp + e-mail."""
+    from routes.procurement import _audit, _hist, _now, get_settings
+    now = _now()
     sup_name = (po.get("supplier") or {}).get("name") or "Supplier"
     actor = {"employee_id": "supplier", "name": f"{name} · {sup_name}"}
-    ack = {"status": "confirmed" if action == "confirm" else "query", "name": name, "delivery_date": delivery_date if action == "confirm" else None, "note": note, "at": now, "ip": ip, "to": rec.get("to")}
+    via = " (by e-mail reply)" if source == "email" else ""
+    ack = {"status": "confirmed" if action == "confirm" else "query", "name": name, "delivery_date": delivery_date if action == "confirm" else None, "note": note, "at": now, "ip": ip, "to": to, "source": source}
     sets = {"supplier_ack": ack, "updated_at": now}
     hist = []
     old = str(po.get("expected_delivery") or "")[:10]
@@ -613,28 +650,26 @@ async def po_ack_submit(token: str, request: Request, action: str = Form("confir
         when = f" · delivery {alerts._ddmmyyyy(delivery_date)}" if delivery_date else " · no delivery date given"
         if delivery_date and delivery_date != old:
             sets["expected_delivery"] = delivery_date
-            hist.append(_hist(actor, "supplier_confirmed", f"Order confirmed{when}" + (f" (was {alerts._ddmmyyyy(old)})" if old else " (expected date was blank)") + (f" · {note}" if note else "")))
+            hist.append(_hist(actor, "supplier_confirmed", f"Order confirmed{via}{when}" + (f" (was {alerts._ddmmyyyy(old)})" if old else " (expected date was blank)") + (f" · {note}" if note else "")))
         else:
-            hist.append(_hist(actor, "supplier_confirmed", f"Order confirmed{when}" + (f" · {note}" if note else "")))
+            hist.append(_hist(actor, "supplier_confirmed", f"Order confirmed{via}{when}" + (f" · {note}" if note else "")))
     else:
-        hist.append(_hist(actor, "supplier_query", note))
+        hist.append(_hist(actor, "supplier_query", f"{note}{via}"))
     await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$set": sets, "$push": {"history": {"$each": hist}, "supplier_ack_history": ack}})
-    await _audit(actor, "po_supplier_confirmed" if action == "confirm" else "po_supplier_query", "purchase_order", po["po_id"], po.get("number", ""), note or delivery_date, po.get("branch", ""))
-    # tell the buyer side: PO creator + category PO owners / procurement team
+    await _audit(actor, "po_supplier_confirmed" if action == "confirm" else "po_supplier_query", "purchase_order", po["po_id"], po.get("number", ""), (note or delivery_date or "") + via, po.get("branch", ""))
     try:
         settings = await get_settings()
-        pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1, "number": 1, "branch": 1}) or {}
-        creator = str((po.get("created_by") or {}).get("employee_id") or "")
-        people = (await alerts._contacts({"employee_id": creator}) if creator else []) + await alerts.po_team(pr, settings)
+        people = await ack_people(po, settings)
         pseudo_pr = {"pr_id": po.get("pr_id"), "number": po.get("pr_number"), "branch": po.get("branch"), "status": po.get("status")}
         link = f"{alerts._base_url()}/api/portal?page=procurement&route=/purchase-orders/{po['po_id']}"
+        how = " by e-mail" if source == "email" else ""
         if action == "confirm":
             head = f"✅ Supplier confirmed · {po.get('number')} · {sup_name}"
-            lead = f"{name} confirmed the order; " + (f"delivery promised {alerts._ddmmyyyy(delivery_date)}" if delivery_date else "no delivery date given") + (f" (expected date updated from {alerts._ddmmyyyy(old)})" if old and delivery_date and delivery_date != old else "") + (f". Note: {note}" if note else ".")
+            lead = f"{name} confirmed the order{how}; " + (f"delivery promised {alerts._ddmmyyyy(delivery_date)}" if delivery_date else "no delivery date given") + (f" (expected date updated from {alerts._ddmmyyyy(old)})" if old and delivery_date and delivery_date != old else "") + (f". Note: {note}" if note else ".")
             tone = "#0F766E"
         else:
             head = f"❓ Supplier query · {po.get('number')} · {sup_name}"
-            lead = f"{name} raised a query on the order: {note}"
+            lead = f"{name} raised a query on the order{how}: {note}"
             tone = "#B45309"
         rows = [("Purchase order", po.get("number", "")), ("Supplier", sup_name), ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get("total"))), ("Delivery", alerts._ddmmyyyy(delivery_date) if action == "confirm" and delivery_date else "—")]
         await alerts._dispatch(kind="supplier_ack" if action == "confirm" else "supplier_query", pr=pseudo_pr, people=people, wa_text=f"{head} | {lead} | Open: {link}",
@@ -642,8 +677,74 @@ async def po_ack_submit(token: str, request: Request, action: str = Form("confir
                                notif_title=head[:80], notif_type="proc_supplier_ack" if action == "confirm" else "proc_supplier_query", stage=po.get("status"), po=po, notif_message=lead)
     except Exception as e:  # noqa: BLE001
         logger.warning("[po-ack] notify failed: %s", e)
-    fresh = await db.proc_purchase_orders.find_one({"po_id": po["po_id"]}, {"_id": 0, "history": 0})
-    return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(fresh, msg="Thank you — your confirmation has been recorded and the buyer has been told." if action == "confirm" else "Thank you — your query has been sent to Nishka Procurement."))
+    return await db.proc_purchase_orders.find_one({"po_id": po["po_id"]}, {"_id": 0, "history": 0})
+
+
+@router.get("/po-ack/{token}/{fname}")
+async def po_ack_pdf(token: str, fname: str):
+    """pt.516 — the PO PDF behind the supplier's link (WhatsApp message / confirmation page); no login, same 7-day token."""
+    from helpers.po_pdf import build_po_pdf
+    from routes.procurement import get_settings, po_pdf_context
+    if not fname.lower().endswith(".pdf"):
+        raise HTTPException(status_code=404, detail="Not found")
+    found, err_page = await _ack_lookup(token)
+    if err_page:
+        return err_page
+    _, po = found
+    pdf = build_po_pdf(await po_pdf_context(po, await get_settings()))
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{po.get("number") or "PO"}.pdf"', "Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer"})
+
+
+class WhatsAppIn(BaseModel):
+    phone: Optional[str] = None
+    mode: str = "link"   # link = wa.me message with PDF link · share = the phone's share sheet with the PDF file
+
+
+def _wa_supplier_text(po: dict, settings: dict, actor: dict, ack_link: str, pdf_link: str, mailbox: str) -> str:
+    co = settings.get("company_name") or "Nishka Jewellery LLC"
+    sup = po.get("supplier") or {}
+    exp = f", expected delivery {alerts._ddmmyyyy(po.get('expected_delivery'))}" if po.get("expected_delivery") else ""
+    return (f"Dear {sup.get('contact_person') or sup.get('name') or 'Supplier'},\n"
+            f"Please find our Purchase Order *{po.get('number')}* from {co} — {alerts._money(po.get('total'))} incl. VAT, deliver to {po.get('branch')}{exp}.\n"
+            f"PO (PDF, link valid {ACK_TTL.days} days): {pdf_link}\n"
+            f"*Please confirm by e-mail* to {mailbox or 'our procurement e-mail'} quoting {po.get('number')} — reply \"confirmed\" with your delivery date, or write your query.\n"
+            f"Or confirm in one tap (no login): {ack_link}\n"
+            f"Regards,\n{actor.get('name') or 'Procurement'}\n{co}")
+
+
+@router.post("/purchase-orders/{po_id}/whatsapp-supplier")
+async def whatsapp_po_to_supplier(po_id: str, body: WhatsAppIn, request: Request):
+    """pt.516 — "Send to supplier" on WhatsApp: a ready message (PO number, PDF link, "please confirm by e-mail", one-tap confirm link) that opens
+    in the sender's own WhatsApp (wa.me), or the text + PDF for the phone's share sheet. Recorded on the PO; the supplier's e-mail reply is read
+    by the procurement inbox watcher."""
+    from urllib.parse import quote
+    from routes.procurement import _audit, _ctx, _get_po, _hist, _now, _who, can_manage_po, get_po
+    from routes.procurement_grnproof import _digits_phone
+    from routes.travel_hotel_inbox import _mailbox
+    actor, settings, caps = await _ctx(request)
+    po = await _get_po(po_id, actor, caps)
+    if not (await can_manage_po(po, actor, caps) or caps["coo"]):
+        raise HTTPException(status_code=403, detail="Only procurement, Vibin, 007, the person who raised this PO or the category's PO owner can send it to the supplier")
+    if po["status"] == "draft":
+        raise HTTPException(status_code=400, detail="Issue the purchase order first (after every approval) — only issued POs go to the supplier")
+    if po["status"] not in EMAILABLE:
+        raise HTTPException(status_code=400, detail=f"A {po['status']} purchase order cannot be sent to the supplier")
+    require_signatures(await signature_status(po), "sent")
+    sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1}) or {}
+    phone = _digits_phone(body.phone or "") if (body.phone or "").strip() else _supplier_phone(po, sup)
+    mode = "share" if body.mode == "share" else "link"
+    ack_link = await mint_ack_link(po, f"whatsapp:{phone}" if phone else "whatsapp")
+    pdf_link = f"{ack_link}/{_pdf_href('', po).lstrip('/')}"
+    mailbox = await _mailbox()
+    text = _wa_supplier_text(po, settings, actor, ack_link, pdf_link, mailbox)
+    wa_url = f"https://wa.me/{phone}?text={quote(text)}" if phone else f"https://wa.me/?text={quote(text)}"
+    rec = {"at": _now(), "by": _who(actor), "phone": phone or None, "mode": mode, "version": int(po.get("version") or 0)}
+    note = (f"PO {'shared' if mode == 'share' else 'sent'} to {(po.get('supplier') or {}).get('name') or 'the supplier'} on WhatsApp" + (f" (+{phone})" if phone else " (contact picked in WhatsApp)")
+            + f" — PDF + one-tap confirmation link; asked to confirm by e-mail to {mailbox or 'procurement'}")
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"supplier_whatsapps": rec, "history": _hist(actor, "whatsapp_supplier", note)}, "$set": {"whatsapp_sent_at": rec["at"], "updated_at": _now()}})
+    await _audit(actor, "po_whatsapp_supplier", "purchase_order", po_id, po["number"], f"{mode} · +{phone}" if phone else mode, po.get("branch", ""))
+    return {"ok": True, "mode": mode, "wa_url": wa_url, "text": text, "pdf_link": pdf_link, "ack_link": ack_link, "phone": phone or None, "mailbox": mailbox,
+            "filename": f"{po['number']}.pdf", "record": rec, "po": await get_po(po_id, request)}
 
 
 # ─────────────────────────────── pt.352 — confirmation reminders to the supplier · pt.436 — WhatsApp chase ───────────────────────────────
@@ -666,19 +767,20 @@ def ack_state(po: dict, now: Optional[datetime] = None, settings: Optional[dict]
     """Where the supplier confirmation stands: not requested · awaiting (with reminder count / next auto reminder) · confirmed · query."""
     ack = po.get("supplier_ack") or {}
     mails = po.get("supplier_emails") or []
+    sends = sorted(mails + (po.get("supplier_whatsapps") or []), key=lambda r: str(r.get("at") or ""))  # pt.516 — WhatsApp sends count too
     reminders = po.get("supplier_ack_reminders") or []
     auto = [r for r in reminders if r.get("auto")]
     mx = ack_max(settings)
     mode = str((settings or {}).get("ack_chase_mode") or "three")
     esc = po.get("supplier_ack_escalated") or None
     base = {"reminders": len(reminders), "auto_reminders": len(auto), "max": mx, "mode": mode, "after_working_days": ACK_REMIND_AFTER_WD,
-            "requested_at": mails[0]["at"] if mails else None, "to": (mails[-1].get("to") if mails else None), "phone": _supplier_phone(po) or None,
+            "requested_at": sends[0]["at"] if sends else None, "to": (mails[-1].get("to") if mails else None), "phone": _supplier_phone(po) or None,
             "next_due_at": None, "due": False, "can_remind": False, "escalated": esc}
-    if not mails:
+    if not sends:
         return {**base, "requested": False, "status": "not_requested"}
     if ack.get("status"):
         return {**base, "requested": True, "status": ack["status"]}
-    last_at = max([mails[-1]["at"]] + [r["at"] for r in reminders])
+    last_at = max([sends[-1]["at"]] + [r["at"] for r in reminders])
     now = now or alerts._now()
     last = alerts._parse(last_at) or now
     waiting = alerts.working_seconds(last, now) / 86400.0
@@ -691,7 +793,7 @@ def ack_state(po: dict, now: Optional[datetime] = None, settings: Optional[dict]
 
 def _chase_text(po: dict, settings: dict, n: int, link: str) -> str:
     co = settings.get("company_name") or "Nishka Jewellery LLC"
-    mails = po.get("supplier_emails") or []
+    mails = sorted((po.get("supplier_emails") or []) + (po.get("supplier_whatsapps") or []), key=lambda r: str(r.get("at") or ""))
     sent_on = alerts._ddmmyyyy(mails[0]["at"]) if mails else ""
     return (f"Reminder {n} from {co}: Purchase Order {po.get('number')} ({alerts._money(po.get('total'))}" + (f", sent {sent_on}" if sent_on else "") + ") is still awaiting your confirmation. "
             f"Please confirm receipt and your delivery date in one tap (no login): {link}")
@@ -786,7 +888,7 @@ async def run_supplier_ack_reminders(force: bool = False, dry_run: bool = False,
     day = now_uae.date().isoformat()
     mx = ack_max(settings)
     results, sent, escalated = [], 0, 0
-    async for po in db.proc_purchase_orders.find({"status": {"$in": list(EMAILABLE)}, "supplier_emails.0": {"$exists": True}}, {"_id": 0, "history": 0}):
+    async for po in db.proc_purchase_orders.find({"status": {"$in": list(EMAILABLE)}, "$or": [{"supplier_emails.0": {"$exists": True}}, {"supplier_whatsapps.0": {"$exists": True}}]}, {"_id": 0, "history": 0}):
         st = ack_state(po, now, settings)
         if st["status"] != "awaiting":
             continue
@@ -830,7 +932,7 @@ async def ack_chase_awaiting(request: Request):
     actor, settings, caps = await _ctx(request)
     if not (caps["admin"] or caps["procurement"] or caps["finance"] or caps["manager"]):
         raise HTTPException(status_code=403, detail="Procurement, finance, admins or store managers only")
-    filt = {**_branch_filter(actor, caps), "status": {"$in": list(EMAILABLE)}, "supplier_emails.0": {"$exists": True}}
+    filt = {"$and": [_branch_filter(actor, caps), {"status": {"$in": list(EMAILABLE)}}, {"$or": [{"supplier_emails.0": {"$exists": True}}, {"supplier_whatsapps.0": {"$exists": True}}]}]}
     now = alerts._now()
     awaiting, responded = [], []
     for po in await db.proc_purchase_orders.find(filt, {"_id": 0, "history": 0}).sort("updated_at", -1).to_list(600):

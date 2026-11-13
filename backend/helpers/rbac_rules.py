@@ -36,9 +36,8 @@ async def data_driven_rbac(user: dict, base: Dict[str, List[str]]) -> Dict[str, 
         out["assets"] = _keep_or_view(base, "assets") if _asset_caps(user)["view_all"] else []
     except Exception:  # noqa: BLE001
         pass
-    # WhatsApp delivery board: IT department + 007 / 107 + SuperAdmin
-    out["whatsapp_delivery"] = _keep_or_view(base, "whatsapp_delivery") if (
-        role == "superadmin" or eid in ("007", "107") or dept.startswith("IT")) else []
+    # WhatsApp delivery board: pt.516 — 007 + SuperAdmin only
+    out["whatsapp_delivery"] = _keep_or_view(base, "whatsapp_delivery") if (role == "superadmin" or eid == "007") else []
     # Compare Branches is an allow-list (007, 107, Chairman, SuperAdmin) — can only take away
     if not can_compare_branches(user):
         out["branch_compare"] = []
