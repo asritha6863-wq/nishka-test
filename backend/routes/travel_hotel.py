@@ -160,10 +160,11 @@ async def _desk_cc(doc: dict, actor: dict) -> list:
     return [p["email"].lower() for p in await tn.people(list(dict.fromkeys(ids))) if p.get("email")]
 
 
-async def _make_link(doc: dict, stage: str, key: str, hotel: str) -> str:
+async def _make_link(doc: dict, stage: str, key: str, hotel: str, keep_old: bool = False) -> str:
     raw = secrets.token_urlsafe(24)
     now = datetime.now(timezone.utc)
-    await db[TOKENS].update_many({"trip_id": doc["trip_id"], "stage": stage, "rfq_id": key, "used_at": None}, {"$set": {"used_at": now, "superseded": True}})
+    if not keep_old:   # pt.514 — a reminder e-mail adds a link; the first e-mail's link keeps working
+        await db[TOKENS].update_many({"trip_id": doc["trip_id"], "stage": stage, "rfq_id": key, "used_at": None}, {"$set": {"used_at": now, "superseded": True}})
     await db[TOKENS].insert_one({"token_hash": _hash(raw), "trip_id": doc["trip_id"], "number": doc.get("number"), "stage": stage, "rfq_id": key, "hotel": hotel,
                                  "created_at": now, "expires_at": now + timedelta(days=LINK_DAYS), "purge_at": now + timedelta(days=LINK_DAYS + 60), "used_at": None})
     try:

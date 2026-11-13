@@ -416,7 +416,9 @@ async def auto_po_on_approval(pr: dict, actor: dict, settings: dict) -> Optional
         await db.proc_requisitions.update_one({"pr_id": pr["pr_id"]}, {"$push": {"history": _hist({"employee_id": "system", "name": "Nishka One"}, "po_auto_created", f"{po['number']} raised automatically from the scanned quotation")}})
         await db[SCANS].update_one({"pr_id": pr["pr_id"]}, {"$set": {"po_id": po["po_id"], "po_number": po["number"], "mode": "po_created", "updated_at": _now()}})
         who = await alerts.requester_contact(pr)
-        alerts.kick(alerts.notify_people({**pr, "po_id": po["po_id"], "po_number": po["number"]}, "po_auto_created", [who] if who else [], actor, settings, po["number"]))
+        issuers = await alerts._contacts({"employee_id": {"$in": await alerts.po_issuer_ids_for(pr.get("category_id"))}})   # pt.514 — the category's PO owner issues it
+        people = list({p["employee_id"]: p for p in ([who] if who else []) + issuers}.values())
+        alerts.kick(alerts.notify_people({**pr, "po_id": po["po_id"], "po_number": po["number"]}, "po_auto_created", people, actor, settings, po["number"]))
         return po
     except Exception as e:  # noqa: BLE001
         if isinstance(e, HTTPException) and e.status_code == 409:

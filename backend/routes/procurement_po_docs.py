@@ -419,11 +419,11 @@ async def email_po_to_supplier(po_id: str, body: EmailIn, request: Request):
     """One tap: the PO PDF goes to the supplier's e-mail; the sender and the category's PO owners / Procurement team are copied."""
     from helpers.po_pdf import build_po_pdf
     from routes.email_service import send_email_with_attachments
-    from routes.procurement import _audit, _ctx, _get_po, _hist, _now, _who, get_po, po_pdf_context
+    from routes.procurement import _audit, _ctx, _get_po, _hist, _now, _who, can_manage_po, get_po, po_pdf_context
     actor, settings, caps = await _ctx(request)
     po = await _get_po(po_id, actor, caps)
-    if not (caps["procurement"] or caps["admin"] or str((po.get("created_by") or {}).get("employee_id")) == str(actor.get("employee_id"))):
-        raise HTTPException(status_code=403, detail="Only procurement or the person who raised this PO can e-mail it to the supplier")
+    if not await can_manage_po(po, actor, caps):
+        raise HTTPException(status_code=403, detail="Only procurement, the person who raised this PO or the category's PO owner can e-mail it to the supplier")
     if po["status"] == "draft":
         raise HTTPException(status_code=400, detail="Issue the purchase order first — only issued POs are sent to the supplier")
     if po["status"] not in EMAILABLE:

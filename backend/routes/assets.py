@@ -34,10 +34,11 @@ ASSET_TYPES = {
     "pos": {"label": "POS terminal", "prefix": "POS", "life": 4},
     "network": {"label": "Network device", "prefix": "NET", "life": 5},
     "license": {"label": "Software licence / subscription", "prefix": "LIC", "life": 1},  # Microsoft 365, antivirus… renewal date = warranty_until
+    "furniture": {"label": "Furniture & fixtures", "prefix": "FUR", "life": 7},   # pt.515 — from furniture POs marked as company assets
     "other": {"label": "Other", "prefix": "AST", "life": 3},
 }
 # pt.309 — depreciation % per year by type (straight-line default; reducing-balance optional). Admin-editable in Settings.
-DEFAULT_DEP_RATES = {"laptop": 33.33, "desktop": 25.0, "monitor": 20.0, "mobile": 50.0, "sim": 0.0, "tablet": 33.33, "camera": 25.0, "printer": 20.0, "pos": 25.0, "network": 20.0, "license": 100.0, "other": 33.33}
+DEFAULT_DEP_RATES = {"laptop": 33.33, "desktop": 25.0, "monitor": 20.0, "mobile": 50.0, "sim": 0.0, "tablet": 33.33, "camera": 25.0, "printer": 20.0, "pos": 25.0, "network": 20.0, "license": 100.0, "furniture": 14.29, "other": 33.33}
 DEP_METHODS = ("straight_line", "reducing_balance")
 TYPE_ALIASES = {"notebook": "laptop", "macbook": "laptop", "pc": "desktop", "computer": "desktop", "cpu": "desktop", "screen": "monitor", "display": "monitor",
                 "phone": "mobile", "smartphone": "mobile", "iphone": "mobile", "ipad": "tablet", "cctv": "camera", "scanner": "printer", "router": "network",
@@ -1462,24 +1463,24 @@ async def delete_asset_file(asset_id: str, file_id: str, request: Request):
 
 
 # ─────────────────────────────── Procurement hook ───────────────────────────────
-async def create_assets_from_grn(pr: dict, po: dict, grn: dict, actor: dict) -> List[dict]:
-    """IT & Electronics goods received → one asset per unit lands in stock with its PR / PO / supplier / cost."""
+async def create_assets_from_grn(pr: dict, po: dict, grn: dict, actor: dict, asset_type: Optional[str] = None) -> List[dict]:
+    """IT & Electronics goods (pt.515: and furniture lines marked as assets) received → one asset per unit lands in stock with its PR / PO / supplier / cost."""
     created = []
     for gl in grn.get("lines") or []:
         qty = int(float(gl.get("received_qty") or 0))
         if qty <= 0:
             continue
-        t = detect_type(gl.get("description") or "")
+        t = asset_type or detect_type(gl.get("description") or "")
         for _ in range(min(qty, 50)):
             tag = await next_tag(t)
             ts = _now()
             doc = {"asset_id": str(uuid.uuid4()), "tag": tag, "type": t, "brand": "", "model": (gl.get("description") or "")[:80], "serial": "", "imei": "", "sim_number": "", "phone_number": "", "specs": "", "condition": "new",
-                   "branch": str(po.get("branch") or pr.get("branch") or "").upper(), "location": "IT store", "status": "in_stock", "assigned_to": None, "assigned_at": None, "acknowledged_at": None, "pending_handover": None,
+                   "branch": str(po.get("branch") or pr.get("branch") or "").upper(), "location": "Store" if t == "furniture" else "IT store", "status": "in_stock", "assigned_to": None, "assigned_at": None, "acknowledged_at": None, "pending_handover": None,
                    "purchase": {"date": (grn.get("received_at") or ts)[:10], "cost": _r2(gl.get("unit_price")), "supplier": (po.get("supplier") or {}).get("name") or grn.get("supplier_name") or "", "invoice_no": "",
                                 "po_number": po.get("number") or "", "pr_number": pr.get("number") or "", "warranty_until": None, "grn_number": grn.get("number")},
                    "useful_life_years": None, "notes": f"Received via {grn.get('number')} against {po.get('number')} for {pr.get('number')}" + (f" (Helpdesk {pr.get('ticket_number')})" if pr.get("ticket_number") else ""),
                    "ticket_id": pr.get("ticket_id"), "pr_id": pr.get("pr_id"), "created_at": ts, "updated_at": ts, "created_by": _who(actor),
                    "history": [_hist(actor, "received", f"Goods receipt {grn.get('number')} · {po.get('number')} · {(po.get('supplier') or {}).get('name') or ''}")]}
             await db.it_assets.insert_one(doc)
-            created.append({"asset_id": doc["asset_id"], "tag": tag, "type": t})
+            created.append({"asset_id": doc["asset_id"], "tag": tag, "type": t, "line_id": gl.get("line_id")})
     return created

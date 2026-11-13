@@ -273,6 +273,9 @@ async def stage_approvers(stage: str, settings: dict, pr: Optional[dict] = None)
         people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
         if not people:
             people = await _contacts({"$or": [{"designation": {"$regex": "BUDGET", "$options": "i"}}, {"department": {"$regex": "BUDGET", "$options": "i"}}]})
+        if not people:   # pt.514 — never every COO / director at once: the Operations approver(s) first
+            ops = [str(x) for x in (settings.get("operations_ids") or []) if str(x)]
+            people = await _contacts({"employee_id": {"$in": ops}}) if ops else []
         return people or await _contacts(coos)
     if stage == "pending_operations":
         ids = [str(x) for x in (settings.get("operations_ids") or []) if str(x)]
@@ -776,13 +779,7 @@ async def run_aging_check(force: bool = False, dry_run: bool = False, requested_
                                    notif_title=f"⏳ {pr.get('number')} waiting {info['aging_days']:g} working days" + (f" · reminder #{n}" if n > 1 else ""), notif_type="proc_aging",
                                    personalize=_aging_personal, whatsapp=False)  # pt.508 — reminders by e-mail (+ bell) only
         rows, cc_rows = [r for r in all_rows if r["employee_id"] in appr_ids], [r for r in all_rows if r["employee_id"] not in appr_ids]
-        req_rows = []
-        if requester:
-            rwa = (f"⏳ Your requisition {pr.get('number')} ({pr.get('branch')}) has waited {info['aging_days']:g} working days at {STAGE_LABEL.get(pr['status'])}. | "
-                   f"We have reminded {', '.join(r['name'].split()[0].title() for r in rows) or 'the approvers'}" + (f" (reminder #{n}, copied to {', '.join(cc_names)})" if cc_names else "") + f". | Track it: {pr_link(pr['pr_id'])}")
-            req_rows = await _dispatch(kind="aging_requester", pr=pr, people=[requester], wa_text=rwa, subject=f"[Nishka One] ⏳ {pr.get('number')} still waiting at {STAGE_LABEL.get(pr['status'])}",
-                                       html=_html(f"{pr.get('number')} is still waiting", f"It has been {info['aging_days']:g} working days at {STAGE_LABEL.get(pr['status'])}. The approver(s) have been reminded" + (f" (reminder #{n}, copied to {', '.join(cc_names)})" if cc_names else "") + ".", _pr_rows(pr), "Track requisition", pr_link(pr["pr_id"]), "#B45309"),
-                                       settings=settings, notif_title=f"⏳ {pr.get('number')} still waiting", notif_type="proc_aging_requester", whatsapp=False)
+        req_rows = []   # pt.514 — requesters hear only approvals and 'PO created', never 'still waiting' reminders
         prev = pr.get("aging_alert") or {}
         alert = {"stage": pr["status"], "since": info["stage_since"], "at": _iso(now), "days": info["aging_days"], "by": requested_by or "scheduler",
                  "recipients": [r["employee_id"] for r in all_rows], "count": n, "first_at": (prev.get("first_at") or prev.get("at")) if info["nudge_count"] else _iso(now), "cc": [p["employee_id"] for p in cc]}
@@ -882,11 +879,7 @@ async def run_po_owner_reminders(force: bool = False, dry_run: bool = False, req
         owners = await po_team(pr, settings)
         escalate = wd >= PO_ESCALATE_AFTER_WD
         people = list(owners)
-        copied = []
-        if escalate:
-            seen = {p["employee_id"] for p in people}
-            copied = [p for p in await po_escalation_people(pr, settings) if p["employee_id"] not in seen]
-            people += copied
+        copied = []   # pt.514 — owner: "only the person who raises that PO" — no more copies to the Category Head / department head / Javeed
         if dry_run:
             results.append({**base, "escalated": escalate, "would_notify": [{"employee_id": p["employee_id"], "name": p["name"], "has_mobile": bool(p.get("mobile"))} for p in people]})
             continue

@@ -409,6 +409,49 @@ def _branch_filter(actor: dict, caps: dict, extra: Optional[dict] = None) -> dic
     return q
 
 
+PR_PEOPLE_KEYS = ("line_manager_ids", "category_owner_ids", "tech_validator_ids", "budget_approver_ids", "issuer_ids", "watchers")
+
+
+async def _visible_scope(actor: dict, caps: dict) -> Optional[dict]:
+    """pt.514 — which requests a person sees (owner: "requester, his approvers and the PO team"). None = all (admins, procurement,
+    finance, COOs…). Everyone else: requests they raised / are for / approved / are named on, their PO-owner categories, and every
+    request of a store they head — no longer every request of their own store (Jeby no longer sees Bimal's laptop)."""
+    if caps["all_branches"]:
+        return None
+    eid = str(actor.get("employee_id") or "")
+    ors = [{"requested_by.employee_id": eid}, {"created_by.employee_id": eid}, {"for_employee.employee_id": eid}, {"approvals.by.employee_id": eid}]
+    ors += [{k: eid} for k in PR_PEOPLE_KEYS]
+    cats = await _po_category_ids(eid)
+    if cats:
+        ors.append({"category_id": {"$in": cats}})
+    if actor.get("headed_branches"):
+        ors.append({"branch": {"$in": list(actor["headed_branches"])}})
+    if caps["issuer"]:
+        ors.append({"request_type": "issue"})
+    return {"$or": ors}
+
+
+def _sees_pr(pr: dict, actor: dict, caps: dict, po_issuers: list, cats: Optional[list] = None) -> bool:
+    if caps["all_branches"]:
+        return True
+    eid = str(actor.get("employee_id") or "")
+    named = {str(x) for k in PR_PEOPLE_KEYS for x in (pr.get(k) or [])} | {str(x) for x in po_issuers}
+    who = {str((pr.get(k) or {}).get("employee_id") or "") for k in ("requested_by", "created_by", "for_employee")}
+    who |= {str((a.get("by") or {}).get("employee_id") or "") for a in pr.get("approvals") or []}
+    return bool(eid in named or eid in who or str(pr.get("branch") or "").upper() in set(actor.get("headed_branches") or [])
+                or (caps["issuer"] and pr.get("request_type") == "issue") or (cats and pr.get("category_id") in cats))
+
+
+async def can_manage_po(po: dict, actor: dict, caps: dict) -> bool:
+    """pt.514 — who edits / issues / e-mails a PO: procurement & admins, the person who raised it or its request, and the
+    category's named PO owners (e.g. Sinan for Packaging & Display)."""
+    eid = str(actor.get("employee_id") or "")
+    if caps["procurement"] or caps["admin"] or eid in {str((po.get(k) or {}).get("employee_id") or "") for k in ("created_by", "requested_by")}:
+        return True
+    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1}) or {}
+    return eid in await alerts.po_issuer_ids_for(pr.get("category_id"))
+
+
 async def _audit(actor: dict, action: str, entity_type: str, entity_id: str, number: str = "", note: str = "", branch: str = ""):
     await db.proc_audit.insert_one({
         "audit_id": str(uuid.uuid4()), "at": _now(), "by": _who(actor), "action": action,
@@ -1032,7 +1075,10 @@ def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
     validators = [str(x) for x in (pr.get("tech_validator_ids") or []) if str(x) and str(x) != requester]
     if validators:
         stages.append("pending_tech_validation")  # pt.313 — e.g. IT assistant checks specs / stock, records a recommendation
-    if owners:
+    if owners and "pending_line_manager" in stages and not validators and set(owners) <= set(lm):
+        skipped.append("pending_category_head")   # pt.514 — e.g. Vibin is Sinan's manager AND the Packaging head: he approves once
+        notes.append("Line Manager is also the Category Head — one approval covers both")
+    elif owners:
         stages.append("pending_category_head")
     elif pr.get("category_owner_ids"):
         skipped.append("pending_category_head")
@@ -1130,7 +1176,8 @@ async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None)
 async def list_requisitions(request: Request, status: Optional[str] = None, branch: Optional[str] = None, mine: bool = False, q: Optional[str] = None, limit: int = 200,
                             category_id: Optional[str] = None, department: Optional[str] = None, approved_month: Optional[str] = None, request_type: Optional[str] = None):
     actor, settings, caps = await _ctx(request)
-    filt = _branch_filter(actor, caps)
+    filt = {}
+    scope = await _visible_scope(actor, caps)   # pt.514 — requester, approvers, PO team, store heads
     if status:
         filt["status"] = {"$in": status.split(",")}
     if branch:
@@ -1144,17 +1191,17 @@ async def list_requisitions(request: Request, status: Optional[str] = None, bran
         filt["request_type"] = {"$in": request_type.split(",")}
     if department:
         d = department.upper()
-        filt["$and"] = [{"$or": [{"for_department": d}, {"for_department": {"$in": ["", None]}, "department": d}]}] if d != "UNASSIGNED" else [{"for_department": {"$in": ["", None]}, "department": {"$in": ["", None]}}]
+        filt.setdefault("$and", []).append({"$or": [{"for_department": d}, {"for_department": {"$in": ["", None]}, "department": d}]} if d != "UNASSIGNED" else {"for_department": {"$in": ["", None]}, "department": {"$in": ["", None]}})
     if approved_month and re.match(r"^\d{4}-(0[1-9]|1[0-2])$", approved_month):
         filt["approved_at"] = {"$regex": f"^{approved_month}"}
     if q:
         filt["$or"] = [{"number": {"$regex": q, "$options": "i"}}, {"lines.description": {"$regex": q, "$options": "i"}}, {"requested_by.name": {"$regex": q, "$options": "i"}}]
-    if category_id and approved_month and "branch" in filt and not branch:  # pt.500 — spend drill-down: a category viewer sees it in every store
+    if category_id and approved_month and scope is not None and not branch:  # pt.500 — spend drill-down: a category viewer sees it in every store
         vis = _spend_scope(actor, caps, await catalog.list_categories(include_inactive=True), settings)
         if vis is None or category_id.lower() in vis["categories"]:
-            filt.pop("branch")
-    if "branch" in filt and not branch and not caps["all_branches"]:  # pt.427 — plus the requests this person was @mentioned on, whatever the store
-        filt.setdefault("$and", []).append({"$or": [{"branch": filt.pop("branch")}, {"watchers": str(actor.get("employee_id") or "")}]})
+            scope = None
+    if scope is not None:
+        filt.setdefault("$and", []).append(scope)
     rows = await db.proc_requisitions.find(filt, {"_id": 0, "history": 0}).sort("created_at", -1).to_list(max(1, min(limit, 1000)))
     heads = await alerts.branch_heads()
     me = str(actor.get("employee_id") or "")
@@ -1374,12 +1421,8 @@ async def _get_pr(pr_id: str, actor: dict, caps: dict) -> dict:
     if not pr:
         raise HTTPException(status_code=404, detail="Requisition not found")
     pr["po_issuer_ids"] = await alerts.po_issuer_ids_for(pr.get("category_id"))   # pt.320 — category's named PO owners (live, not snapshotted)
-    if not caps["all_branches"]:
-        allowed = {str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b}
-        eid = str(actor.get("employee_id"))
-        # pt.307 — Category Heads, Line Managers and (pt.320) the category's PO owners see the requests they approve / source, whatever the store
-        if pr["branch"] not in allowed and pr["requested_by"]["employee_id"] != eid and eid not in [str(x) for x in (pr.get("category_owner_ids") or []) + (pr.get("line_manager_ids") or []) + pr["po_issuer_ids"] + list(pr.get("watchers") or [])]:  # pt.427 — @mentioned people (watchers) may read
-            raise HTTPException(status_code=403, detail="This requisition belongs to another store")
+    if not _sees_pr(pr, actor, caps, pr["po_issuer_ids"], await _po_category_ids(str(actor.get("employee_id") or "")) if not caps["all_branches"] else None):
+        raise HTTPException(status_code=403, detail="Only the requester, the approvers and the PO team can open this request")
     return pr
 
 
@@ -1534,9 +1577,10 @@ async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings:
     nxt = _next_stage(pr, settings, stage)
     # pt.306 — one person holding CONSECUTIVE stages (e.g. Line Manager + Budget + Finance) approves once
     cleared = [stage]
-    if caps and not caps.get("admin") and stage != "pending_issue":
+    if caps and stage != "pending_issue":
         heads = await alerts.branch_heads()
-        while nxt in PR_STAGES and nxt != "pending_issue" and _can_act({**pr, "status": nxt}, caps, actor, heads):
+        own = bool(caps.get("admin"))   # pt.514 — an admin's approval also clears the next steps that are really HIS (e.g. Javeed: Budget → Operations)
+        while nxt in PR_STAGES and nxt != "pending_issue" and _can_act({**pr, "status": nxt}, caps, actor, heads, own=own):
             if nxt == "pending_finance" and snap and snap.get("over") and not (note or "").strip():
                 break  # over budget: Finance must write the override note explicitly
             cleared.append(nxt)
@@ -1574,7 +1618,11 @@ async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings:
     await _sync_linked_ticket(fresh, "stage", actor, note or "")
     if nxt in PR_STAGES:
         alerts.kick(alerts.notify_stage(fresh, nxt, actor, settings, reason="forwarded"))
-        alerts.kick(alerts.notify_requester(fresh, "approved_stage", actor, settings, note or ""))
+        last = (pr.get("approvals") or [{}])[-1]   # pt.514 — the same approver clicking several steps in a row → the requester hears once
+        same_run = (last.get("action") == "approved" and str((last.get("by") or {}).get("employee_id")) == str(actor.get("employee_id"))
+                    and (datetime.now(timezone.utc) - datetime.fromisoformat(str(last.get("at")).replace("Z", "+00:00"))).total_seconds() < 600) if last.get("at") else False
+        if not same_run:
+            alerts.kick(alerts.notify_requester(fresh, "approved_stage", actor, settings, note or ""))
     elif nxt == "invoice_created":
         alerts.kick(alerts.notify_requester(fresh, "bill_approved", actor, settings, note or ""))
     elif nxt == "issued":
@@ -2012,7 +2060,10 @@ def _po_status_from_lines(po: dict) -> str:
 @router.get("/purchase-orders")
 async def list_pos(request: Request, status: Optional[str] = None, supplier_id: Optional[str] = None, branch: Optional[str] = None, q: Optional[str] = None, limit: int = 200):
     actor, settings, caps = await _ctx(request)
-    filt = _branch_filter(actor, caps)
+    filt = {}
+    scope = await _po_scope_filter(actor, caps)   # pt.514
+    if scope is not None:
+        filt["$and"] = [scope]
     if status:
         filt["status"] = {"$in": status.split(",")}
     if supplier_id:
@@ -2143,14 +2194,26 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
     return po
 
 
+async def _po_scope_filter(actor: dict, caps: dict) -> Optional[dict]:
+    """pt.514 — POs follow their request's visibility (+ the PO's creator / issuer and the heads of its cost-centre store)."""
+    scope = await _visible_scope(actor, caps)
+    if scope is None:
+        return None
+    eid = str(actor.get("employee_id") or "")
+    pr_ids = await db.proc_requisitions.distinct("pr_id", scope)
+    ors = [{"pr_id": {"$in": pr_ids}}, {"requested_by.employee_id": eid}, {"created_by.employee_id": eid}, {"issued_by.employee_id": eid}]
+    if actor.get("headed_branches"):
+        ors.append({"branch": {"$in": list(actor["headed_branches"])}})
+    return {"$or": ors}
+
+
 async def _get_po(po_id: str, actor: dict, caps: dict) -> dict:
     po = await db.proc_purchase_orders.find_one({"po_id": po_id}, {"_id": 0})
     if not po:
         raise HTTPException(status_code=404, detail="Purchase order not found")
-    if not caps["all_branches"]:
-        allowed = {str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b}
-        if po["branch"] not in allowed:
-            raise HTTPException(status_code=403, detail="This purchase order belongs to another store")
+    scope = await _po_scope_filter(actor, caps)
+    if scope is not None and not await db.proc_purchase_orders.find_one({"po_id": po_id, **scope}, {"_id": 1}):
+        raise HTTPException(status_code=403, detail="Only the requester, the approvers and the PO team can open this purchase order")
     return po
 
 
@@ -2212,7 +2275,11 @@ async def get_po(po_id: str, request: Request):
     po["delivery"] = alerts.delivery_state(po, lead=alerts.lead_days(settings))
     po["notifications"] = await db[alerts.NOTIFY_LOG].find({"po_id": po_id}, {"_id": 0, "message": 0}).sort("at", -1).to_list(12)
     po["signatures"] = await po_docs.signature_status(po)  # pt.343 — who signs + whether every box has an uploaded signature
-    po["can_email"] = po["status"] in po_docs.EMAILABLE and (caps["procurement"] or caps["admin"] or str((po.get("created_by") or {}).get("employee_id")) == str(actor.get("employee_id")))
+    po["can_manage"] = await can_manage_po(po, actor, caps)   # pt.514 — edit / cost center / issue (category PO owner too)
+    po["asset_kind"] = asset_kind(await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1}) or {})   # pt.515
+    for ln in po.get("lines") or []:
+        ln["asset"] = line_is_asset(ln, po["asset_kind"])
+    po["can_email"] = po["status"] in po_docs.EMAILABLE and po["can_manage"]
     po["audit"] = await po_amount_audit(po)  # pt.352 — amounts vs the selected quotation / approved estimate (warning only)
     po["supplier_ack_state"] = po_docs.ack_state(po, settings=settings)  # pt.352 — confirmation request · reminders · next auto reminder (pt.436 chase mode)
     po["can_remind_supplier"] = po["supplier_ack_state"]["status"] == "awaiting" and po["supplier_ack_state"]["can_remind"] and po["can_email"]
@@ -2227,8 +2294,8 @@ async def get_po(po_id: str, request: Request):
 async def issue_po(po_id: str, body: ActionIn, request: Request):
     actor, settings, caps = await _ctx(request)
     po = await _get_po(po_id, actor, caps)
-    if not (caps["procurement"] or str((po.get("created_by") or {}).get("employee_id")) == str(actor.get("employee_id"))):
-        raise HTTPException(status_code=403, detail="Only procurement or the person who raised this PO can issue it")
+    if not await can_manage_po(po, actor, caps):
+        raise HTTPException(status_code=403, detail="Only procurement, the person who raised this PO or the category's PO owner can issue it")
     if po["status"] != "draft":
         raise HTTPException(status_code=400, detail="Only draft purchase orders can be issued")
     po_docs.require_signatures(await po_docs.signature_status(po), "issued")  # pt.343 — no blank signature boxes on an issued PO
@@ -2278,7 +2345,7 @@ async def close_po(po_id: str, body: ActionIn, request: Request):
     await _audit(actor, "po_closed", "purchase_order", po_id, po["number"], body.note or "", po["branch"])
     _pr_c = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0})
     if _pr_c and _pr_c.get("ticket_id") and not _pr_c.get("ticket_closed_at"):
-        has_assets = await db.it_assets.count_documents({"ticket_id": _pr_c["ticket_id"], "status": "in_stock"}) > 0
+        has_assets = await db.it_assets.count_documents({"ticket_id": _pr_c["ticket_id"], "status": "in_stock", "type": {"$ne": "furniture"}}) > 0
         await _sync_linked_ticket(_pr_c, "ready" if has_assets else "delivered", actor, body.note or "")
         await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$set": {"ticket_closed_at": _now()}})
     return await get_po(po_id, request)
@@ -2311,6 +2378,22 @@ class PrintLine(BaseModel):
     brand: Optional[str] = ""
     model: Optional[str] = None   # pt.350
     description: Optional[str] = None
+    is_asset: Optional[bool] = None   # pt.515 — company asset (IT / furniture POs only)
+
+
+ASSET_KINDS = {"it": "IT & electronics", "furniture": "Furniture & fixtures"}
+
+
+def asset_kind(pr: dict) -> Optional[str]:
+    """pt.515 — only IT goods and furniture can be company assets; display props, packaging, services… never."""
+    cid = str((pr or {}).get("category_id") or "").lower()
+    return cid if cid in ASSET_KINDS else None
+
+
+def line_is_asset(ln: dict, kind: Optional[str]) -> bool:
+    if not kind:
+        return False
+    return bool(ln["is_asset"]) if ln.get("is_asset") is not None else kind == "it"   # IT lines default to assets (pt.308)
 
 
 class PrintDetailsIn(BaseModel):
@@ -2319,6 +2402,7 @@ class PrintDetailsIn(BaseModel):
     credit_days: Optional[int] = None
     ref_no: Optional[str] = None
     ref_date: Optional[str] = None
+    branch: Optional[str] = None   # pt.514 — cost center: HO can order for any store
 
 
 @router.put("/purchase-orders/{po_id}/print-details")
@@ -2326,19 +2410,34 @@ async def po_print_details(po_id: str, body: PrintDetailsIn, request: Request):
     """pt.342 — brand per line, valid-till, credit period, quotation reference for the PDF. Editing an ISSUED PO bumps the version number."""
     actor, settings, caps = await _ctx(request)
     po = await _get_po(po_id, actor, caps)
-    if not (caps["procurement"] or caps["admin"] or str((po.get("created_by") or {}).get("employee_id")) == str(actor.get("employee_id"))):
-        raise HTTPException(status_code=403, detail="Only procurement or the person who raised this PO can edit its print details")
+    if not await can_manage_po(po, actor, caps):
+        raise HTTPException(status_code=403, detail="Only procurement, the person who raised this PO or the category's PO owner can edit it")
     if po["status"] in ("cancelled", "closed"):
         raise HTTPException(status_code=400, detail=f"A {po['status']} purchase order cannot be edited")
     upd = {"updated_at": _now()}
+    notes = []
+    if body.branch is not None and body.branch.strip().upper() != str(po.get("branch") or "").upper():
+        b = await db.branches.find_one({"$or": [{"branch_id": body.branch.strip().upper()}, {"name": body.branch.strip().upper()}]}, {"_id": 0, "branch_id": 1, "name": 1})
+        if not b:
+            raise HTTPException(status_code=400, detail=f"Unknown store / cost center '{body.branch}'")
+        upd["branch"] = str(b.get("name") or b.get("branch_id")).upper()
+        notes.append(f"cost center {po.get('branch')} → {upd['branch']}")
     if body.lines is not None:
         by_id = {l.line_id: l for l in body.lines}
+        kind = asset_kind(await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1}) or {})
+        if not kind and any(e.is_asset for e in body.lines):
+            raise HTTPException(status_code=400, detail="Only IT or furniture items can be marked as company assets — display items, packaging and services are not assets")
         lines = []
         for ln in po["lines"]:
             e = by_id.get(ln["line_id"])
             if e:
                 ln = {**ln, "brand": (e.brand or "").strip()[:60], **({"model": (e.model or "").strip()[:80]} if e.model is not None else {}),
                       **({"description": e.description.strip()[:200]} if e.description and e.description.strip() else {})}
+                if kind and e.is_asset is not None and bool(e.is_asset) != line_is_asset(ln, kind):
+                    if ln.get("asset_tags"):
+                        raise HTTPException(status_code=400, detail=f"'{ln.get('description')}' already has asset tags — change it in the asset register")
+                    ln["is_asset"] = bool(e.is_asset)
+                    notes.append(f"{ln.get('description')}: {'company asset' if e.is_asset else 'not an asset'}")
             lines.append(ln)
         upd["lines"] = lines
     for k in ("valid_till", "ref_no", "ref_date"):
@@ -2351,7 +2450,7 @@ async def po_print_details(po_id: str, body: PrintDetailsIn, request: Request):
         upd["credit_days"] = body.credit_days
     if po["status"] != "draft":
         upd["version"] = int(po.get("version") or 0) + 1
-    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": upd, "$push": {"history": _hist(actor, "print_details", "PO print details updated" + (f" → version {upd['version']}" if "version" in upd else ""))}})
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": upd, "$push": {"history": _hist(actor, "print_details", "PO print details updated" + (f" ({'; '.join(notes)})" if notes else "") + (f" → version {upd['version']}" if "version" in upd else ""))}})
     return _clean(await db.proc_purchase_orders.find_one({"po_id": po_id}, {"_id": 0}))
 
 
@@ -2389,7 +2488,9 @@ async def _signers_for(po: dict, pr: dict) -> list:
     def _from(a):
         return {"employee_id": str((a.get("by") or {}).get("employee_id") or ""), "name": (a.get("by") or {}).get("name") or ""} if a else None
 
-    prepared = {"employee_id": str((po.get("created_by") or {}).get("employee_id") or ""), "name": (po.get("created_by") or {}).get("name") or ""}
+    rq = po.get("requested_by") or {}   # pt.514 — Prepared by = the person who raised the request (owner: "requested by only is the prepared by")
+    prep = rq if rq.get("employee_id") and str(rq.get("employee_id")) != "system" else (po.get("created_by") or {})
+    prepared = {"employee_id": str(prep.get("employee_id") or ""), "name": prep.get("name") or ""}
     checked = await _user(cat.get("po_checked_by_id")) or _from(by_stage.get("pending_category_head")) or _from(by_stage.get("pending_validation")) or _from(by_stage.get("admin_direct"))  # pt.435 — direct POs: the admin checks too
     approved = await _user(cat.get("po_approved_by_id")) or _from(by_stage.get("pending_md")) or _from(by_stage.get("pending_operations")) or _from(approvals[-1] if approvals else None)
     out = []
@@ -2406,7 +2507,7 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
     from fastapi.concurrency import run_in_threadpool
     from helpers import object_storage
     from helpers.po_pdf import amount_in_words
-    pr = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0, "approvals": 1, "category_id": 1, "number": 1}) or {}
+    pr = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0, "approvals": 1, "category_id": 1, "number": 1, "category_name": 1}) or {}
     co_name = settings.get("company_name") or "Nishka Jewellery LLC"
     co_addr = settings.get("company_address") or ""
     co = {"name": co_name, "address_lines": _addr_lines(co_addr), "phone": settings.get("company_phone") or "", "trn": settings.get("company_trn") or ""}
@@ -2437,7 +2538,8 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
                "credit_days": int(credit or 0), "currency": po.get("currency") or settings.get("currency") or "AED"},
         "supplier": {"name": sup.get("name") or "", "address_lines": [x for x in [str(sup.get("address") or "").strip(), str(sup.get("address2") or "").strip()] if x] or _addr_lines(sup.get("address") or ""),
                      "contact_person": sup.get("contact_person") or "", "email": sup.get("email") or "", "phones": phones, "trn": sup.get("trn") or "", "website": sup.get("website") or ""},
-        "lines": [{"item": ln.get("description") or "", "model": ln.get("model") or "", "brand": ln.get("brand") or "", "unit_price": ln.get("unit_price"), "qty": ln.get("qty"), "amount": ln.get("total")} for ln in po.get("lines") or []],
+        "lines": [{"item": ln.get("description") or "", "model": ln.get("model") or "", "brand": ln.get("brand") or "", "unit_price": ln.get("unit_price"), "qty": ln.get("qty"), "amount": ln.get("total"),
+                   "asset": line_is_asset(ln, asset_kind(pr)), "asset_tags": ln.get("asset_tags") or []} for ln in po.get("lines") or []],
         "subtotal": po.get("subtotal"), "vat_pct": po.get("vat_pct"), "vat": po.get("vat_amount"), "total": po.get("total"), "words": amount_in_words(po.get("total") or 0, po.get("currency") or "AED"),
         "terms": list(settings.get("po_terms") or PO_TERMS_DEFAULT), "ref_no": po.get("ref_no") or "", "ref_date": _fmt_date(po.get("ref_date")) if po.get("ref_date") else "",
         "signers": signers, "pr_number": pr.get("number") or po.get("pr_number"),
@@ -2531,19 +2633,23 @@ async def create_grn(po_id: str, body: GRNIn, request: Request):
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"lines": po["lines"], "status": new_status, "updated_at": _now()}, "$push": {"history": _hist(actor, "grn_posted", f"{grn['number']} · {sum(l['received_qty'] for l in grn_lines):g} units")}})
     await _audit(actor, "grn_posted", "grn", grn["grn_id"], grn["number"], f"{po['number']} · {po['supplier']['name']}", po["branch"])
     _pr_g = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0})
-    # pt.308 — IT & Electronics goods become assets in stock (one per unit) carrying PR / PO / supplier / cost
-    if _pr_g and (_pr_g.get("category_id") == "it" or "IT" in str(_pr_g.get("category_name") or "").upper().split("&")[0]):
+    # pt.308/515 — IT goods and furniture lines marked as company assets become assets in stock (one per unit) carrying PR / PO / supplier / cost
+    kind = asset_kind(_pr_g or {})
+    asset_lines = {ln["line_id"] for ln in po["lines"] if line_is_asset(ln, kind)}
+    if _pr_g and asset_lines:
         from routes.assets import create_assets_from_grn
-        made = await create_assets_from_grn(_pr_g, po, grn, actor)
+        made = await create_assets_from_grn(_pr_g, po, {**grn, "lines": [gl for gl in grn_lines if gl["line_id"] in asset_lines]}, actor, asset_type="furniture" if kind == "furniture" else None)
         if made:
             await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$push": {"history": _hist(actor, "assets_created", ", ".join(m["tag"] for m in made)), "assets": {"$each": made}}})
+            for lid in {m["line_id"] for m in made}:
+                await db.proc_purchase_orders.update_one({"po_id": po_id, "lines.line_id": lid}, {"$push": {"lines.$.asset_tags": {"$each": [m["tag"] for m in made if m["line_id"] == lid]}}})
     if new_status == "received" and _pr_g and _pr_g.get("status") == "po_created":
         await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$set": {"status": "goods_received", "goods_received": {"by": _who(actor), "at": _now(), "grn": grn["number"], "note": body.notes or ""}, "updated_at": _now()},
                                                                         "$push": {"history": _hist(actor, "goods_received", f"{grn['number']} — fully received")}})
         _pr_g = {**_pr_g, "status": "goods_received"}
     if new_status == "received" and _pr_g and _pr_g.get("ticket_id") and not _pr_g.get("ticket_closed_at"):
         # pt.305/308 — fully delivered → asset-backed tickets wait for collection + receipt confirmation; others close
-        has_assets = await db.it_assets.count_documents({"ticket_id": _pr_g["ticket_id"], "status": "in_stock"}) > 0
+        has_assets = await db.it_assets.count_documents({"ticket_id": _pr_g["ticket_id"], "status": "in_stock", "type": {"$ne": "furniture"}}) > 0
         await _sync_linked_ticket(_pr_g, "ready" if has_assets else "delivered", actor, grn["number"])
         await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$set": {"ticket_closed_at": _now()}})
     if body.signature:  # pt.436 — the receiver signed on the pad: stamped proof PDF + (optionally) proof of delivery to the supplier

@@ -8,16 +8,17 @@ import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Modal, Tex
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatNum, DhValue, SummaryCard, MiniSparkline } from './salesShared';
 import { isoToDisplayDate } from '../../utils/dateFormat';
+import { RadarExportBar, TrendPill, DrillLevelPath } from './RadarExport';
 
 // ───────────────────────── Stock Velocity Radar ─────────────────────────
 export function VelocityRadarModal({
   showVelocityRadar, setShowVelocityRadar, radarData, selectedArticles,
   setShowSaveDialog, savedViews, applySavedView, shareSavedView, deleteSavedView,
-  radarTab, setRadarTab, radarLoading, setRadarDrill,
+  radarTab, setRadarTab, radarLoading, setRadarDrill, radarSort, setRadarSort, onRadarDownload,
 }: any) {
   return (
       <Modal visible={showVelocityRadar} animationType="slide" onRequestClose={() => setShowVelocityRadar(false)}>
-        <View style={{flex:1,backgroundColor:'#FFFFFF'}} data-testid="velocity-radar-modal">
+        <View style={{flex:1,backgroundColor:'#FFFFFF'}} testID="velocity-radar-modal">
           <View style={{paddingTop:Platform.OS==='ios'?50:24,paddingHorizontal:16,paddingBottom:10,borderBottomWidth:1,borderBottomColor:'#F1F5F9'}}>
             <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}>
               <View style={{flex:1}}>
@@ -120,6 +121,10 @@ export function VelocityRadarModal({
               {radarTab === 'slow'    && '🟡 Never broke through (max single-month pcs <10) — return / exchange negotiation candidates.'}
               {radarTab === 'gem'     && '🟢 Rising star — recent 3-mo avg ≥1.5× prior avg — worth re-ordering more aggressively.'}
             </Text>
+            {onRadarDownload && (
+              <RadarExportBar sort={radarSort} setSort={setRadarSort} onDownload={(f: string) => onRadarDownload(f)} testPrefix="velocity-radar"
+                note="Download = every supplier › product › category › sub-category › collection › make in one file, sorted as chosen." />
+            )}
           </View>
           {radarLoading ? (
             <View style={{flex:1,justifyContent:'center',alignItems:'center'}}>
@@ -139,7 +144,7 @@ export function VelocityRadarModal({
                     onPress={() => setRadarDrill(r)}
                     activeOpacity={0.7}
                     style={{backgroundColor:'#FFFFFF',borderRadius:10,padding:12,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6',borderLeftWidth:4,borderLeftColor:tierColor}}
-                    data-testid={`velocity-row-${radarTab}-${i}`}
+                    testID={`velocity-row-${radarTab}-${i}`}
                   >
                     <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start'}}>
                       <View style={{flex:1}}>
@@ -152,7 +157,7 @@ export function VelocityRadarModal({
                         <Text style={{fontSize:13,fontWeight:'700',color:tierColor}}>
                           {arrow} {r.trend_pct >= 0 ? '+' : ''}{r.trend_pct.toFixed(0)}%
                         </Text>
-                        <Text style={{fontSize:10,color:'#94A3B8',marginTop:2}}>Tap for categories ›</Text>
+                        <Text style={{fontSize:10,color:'#94A3B8',marginTop:2}}>Tap for products ›</Text>
                       </View>
                     </View>
                     <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:8,paddingTop:8,borderTopWidth:1,borderTopColor:'#F1F5F9'}}>
@@ -260,6 +265,7 @@ export function SaveViewDialog({
 // ───────────────────────── Velocity Radar drill (hierarchical) ─────────────────────────
 export function RadarDrillModal({
   radarDrill, setRadarDrill, radarDrillData, radarDrillStack, setRadarDrillStack, radarDrillLoading,
+  radarSort, setRadarSort, onRadarDownload,
 }: any) {
   return (
       <Modal visible={!!radarDrill} animationType="slide" onRequestClose={() => setRadarDrill(null)} transparent={false}>
@@ -268,14 +274,19 @@ export function RadarDrillModal({
           const tierColor = r.tier === 'fading' ? '#B91C1C' : r.tier === 'slow' ? '#B45309' : '#15803D';
           const arrow = r.tier === 'fading' ? '▼' : r.tier === 'gem' ? '▲' : '·';
           const d = radarDrillData;
+          // pt.515 — fixed order: Supplier › Product › Category › Sub-category › Collection › Make
           const LEVEL_LABELS: Record<string, string> = {
             product: 'Products sold',
             category: 'Categories',
             sub_category: 'Sub-categories',
             collection_drill: 'Collections',
+            make: 'Make collections',
           };
           const sectionLabel = LEVEL_LABELS[d?.breakdown_by || 'product'] || 'Products sold';
-          const isLeaf = (d?.breakdown_by === 'collection_drill');
+          const isLeaf = (d?.breakdown_by === 'make');
+          const byTrend = (g: any) => (g.movement === 'New' ? 1e9 : g.trend_pct == null ? -1e9 : g.trend_pct);
+          const groups = [...(d?.groups || [])].sort((a: any, b: any) => radarSort === 'trend'
+            ? (byTrend(b) - byTrend(a)) || (b.pcs - a.pcs) : (b.pcs - a.pcs) || (b.amount - a.amount));
           const goBack = () => {
             if (radarDrillStack.length > 0) {
               setRadarDrillStack(prev => prev.slice(0, -1));
@@ -308,11 +319,20 @@ export function RadarDrillModal({
                     <Text style={{color:'#7E1B27',fontSize:13,fontWeight:'700'}}>Close</Text>
                   </TouchableOpacity>
                 </View>
-                <Text style={{fontSize:11,color:'#64748B',marginTop:4,marginLeft:30}} numberOfLines={2}>
+                <Text style={{fontSize:11,color:'#64748B',marginTop:4,marginLeft:30}} numberOfLines={2} testID="velocity-drill-breadcrumbs">
                   {breadcrumbs.join(' › ')}
                 </Text>
+                <DrillLevelPath depth={radarDrillStack.length + 1} />
+                <RadarExportBar sort={radarSort} setSort={setRadarSort} testPrefix="velocity-drill"
+                  onDownload={onRadarDownload ? (f: string) => onRadarDownload(f, r.supplier) : null}
+                  note={onRadarDownload ? `Download = ${r.supplier} with every level in one file.` : ''} />
                 {radarDrillStack.length === 0 && (
-                  <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginTop:10,paddingTop:10,borderTopWidth:1,borderTopColor:'#E5E7EB'}}>
+                  <Text style={{fontSize:10,color:'#94A3B8',marginTop:8}} testID="velocity-drill-flag">
+                    Radar flagged: collection {r.collection || '—'} · make {r.sub_brand || '—'}
+                  </Text>
+                )}
+                {radarDrillStack.length === 0 && (
+                  <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginTop:6,paddingTop:8,borderTopWidth:1,borderTopColor:'#E5E7EB'}}>
                     <View>
                       <Text style={{fontSize:10,color:'#94A3B8'}}>Prior 3-mo</Text>
                       <Text style={{fontSize:13,fontWeight:'700',color:'#1A1A2E'}}>{(r.prior_avg_pcs||0).toFixed(1)} pcs/mo</Text>
@@ -347,9 +367,12 @@ export function RadarDrillModal({
                     <SummaryCard color="#7E1B27" label={sectionLabel.split(' ')[0].toUpperCase()} value={String(d.totals?.group_count||0)} />
                   </View>
 
-                  <Text style={{fontSize:11,color:'#64748B',marginBottom:8,marginLeft:2}}>
-                    Window: {isoToDisplayDate(d.window?.from)} → {isoToDisplayDate(d.window?.to)}
-                  </Text>
+                  <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:8,marginLeft:2}}>
+                    <Text style={{fontSize:11,color:'#64748B'}}>
+                      Window: {isoToDisplayDate(d.window?.from)} → {isoToDisplayDate(d.window?.to)}
+                    </Text>
+                    <TrendPill g={d.totals} testID="velocity-drill-total-trend" />
+                  </View>
 
                   <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'baseline',marginBottom:8,marginLeft:2}}>
                     <Text style={{fontSize:13,fontWeight:'800',color:'#1A1A2E'}}>{sectionLabel}</Text>
@@ -358,12 +381,12 @@ export function RadarDrillModal({
                     )}
                   </View>
 
-                  {(d.groups||[]).length === 0 ? (
+                  {groups.length === 0 ? (
                     <View style={{padding:20,alignItems:'center'}}>
                       <Text style={{fontSize:12,color:'#94A3B8'}}>No {sectionLabel.toLowerCase()} for this scope.</Text>
                     </View>
                   ) : (
-                    (d.groups||[]).map((g: any, i: number) => {
+                    groups.map((g: any, i: number) => {
                       const RowComp: any = isLeaf ? View : TouchableOpacity;
                       const rowProps = isLeaf ? {} : {onPress: () => drillInto(g), activeOpacity: 0.7};
                       return (
@@ -371,7 +394,7 @@ export function RadarDrillModal({
                           key={`${d.breakdown_by}-${g.label}-${i}`}
                           {...rowProps}
                           style={{backgroundColor:'#FFFFFF',borderRadius:10,padding:12,marginBottom:8,borderWidth:1,borderColor:'#F3F4F6',borderLeftWidth:3,borderLeftColor:'#1565C0'}}
-                          data-testid={`velocity-drill-row-${i}`}
+                          testID={`velocity-drill-row-${i}`}
                         >
                           <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'flex-start'}}>
                             <View style={{flex:1,marginRight:8}}>
@@ -386,6 +409,7 @@ export function RadarDrillModal({
                             <View style={{alignItems:'flex-end'}}>
                               <Text style={{fontSize:13,fontWeight:'800',color:'#1565C0'}}>{g.share_pct.toFixed(1)}%</Text>
                               <Text style={{fontSize:10,color:'#94A3B8',marginTop:1}}>of total {isLeaf ? 'sales' : 'pieces'}</Text>
+                              <TrendPill g={g} testID={`velocity-drill-trend-${i}`} />
                             </View>
                           </View>
                           <View style={{flexDirection:'row',justifyContent:'space-between',marginTop:8,paddingTop:8,borderTopWidth:1,borderTopColor:'#F1F5F9'}}>

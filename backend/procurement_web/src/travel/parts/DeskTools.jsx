@@ -8,6 +8,7 @@ import { fmtDate, fmtDateTime } from '../../format';
 import { Money } from '../../components/Money';
 import { FareMemoryPicker } from './DeskAssist';
 import { QuoteCompareModal, sendPicked } from './QuoteCompare';
+import { BestPickCard } from './BestPick';
 
 const ST = { ok: { Icon: CheckCircle2, cls: 'text-moss' }, warn: { Icon: AlertTriangle, cls: 'text-amber' }, fail: { Icon: XCircle, cls: 'text-rust' }, info: { Icon: Info, cls: 'text-ink/40' } };
 
@@ -111,6 +112,7 @@ export function DeskToolsCard({ d, reload }) {
     <div className="card p-4 border-l-4 border-l-brand/60" data-testid="desk-tools">
       <h3 className="section-title mb-3">Desk tools</h3>
       <div className="space-y-3">
+        <BestPickCard ctx={ctx} />
         {ctx.links.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 text-[12.5px]" data-testid="desk-links">
             <Link2 size={14} className="text-ink/60" /><b>Search</b>

@@ -8,7 +8,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { useModulesStore } from '../../store/modulesStore';
-import { api, authedUrl } from '../../services/api';
+import { api, authedUrl, openAuthedUrl } from '../../services/api';
 import { NishkaHeatmap } from '../../components/NishkaHeatmap';
 import { BranchYearTargets } from '../../components/BranchYearTargets';
 import { formatDateDDMMYYYY, isoToDisplayDate } from '../../utils/dateFormat';
@@ -262,6 +262,23 @@ export default function SalesTab() {
   const [radarDrillData, setRadarDrillData] = useState<any>(null);    // current level payload
   const [radarDrillLoading, setRadarDrillLoading] = useState(false);
   const [radarDrillStack, setRadarDrillStack] = useState<Array<{breakdown_by: string; label: string}>>([]);
+  const [radarSort, setRadarSort] = useState<'pcs'|'trend'>('pcs');   // pt.515 — units sold | trend (fast → slow)
+
+  // pt.515 — the radar filter as query params (radar, drill and the tree download all use the same scope)
+  const radarScope = (qs: URLSearchParams) => {
+    if (selectedBranches.length) qs.set('branches', selectedBranches.join(','));
+    if (selectedArticles.length) qs.set('article_type', selectedArticles.join(','));
+    if (selectedPurities.length) qs.set('purities', selectedPurities.join(','));
+    if (period === 'custom' && fromDate) qs.set('from_date', fromDate);
+    if (period === 'custom' && toDate) qs.set('to_date', toDate);
+    return qs;
+  };
+  const downloadRadarTree = (format: string, supplier?: string) => {
+    const qs = radarScope(new URLSearchParams({ employee_id: user?.employee_id || '', months: '6', format, sort: radarSort }));
+    if (supplier) qs.set('supplier', supplier);
+    const base = ((api.defaults as any).baseURL || '').replace(/\/$/, '');
+    openAuthedUrl(`${base}/sales-dashboard/v2/stock-velocity-radar/tree-export?${qs.toString()}`);
+  };
 
   // v213.87 — "💾 Save this view" — bookmark the current radar filter combo
   // as a named view. Loaded on first modal open, refreshed after save/delete.
@@ -437,8 +454,9 @@ export default function SalesTab() {
       if (radarDrillStack.length !== 0) setRadarDrillStack([]);
       return;
     }
-    const chain = ['product', 'category', 'sub_category', 'collection_drill'];
-    const breakdown_by = chain[radarDrillStack.length] || 'collection_drill';
+    // pt.515 — Supplier › Product › Category › Sub-category › Collection › Make (sub-brand); the radar row only picks the supplier
+    const chain = ['product', 'category', 'sub_category', 'collection_drill', 'make'];
+    const breakdown_by = chain[radarDrillStack.length] || 'make';
     const filters: Record<string, string> = {};
     radarDrillStack.forEach((s) => {
       // `breakdown_by` of the stack entry tells us which filter key to set;
@@ -449,22 +467,13 @@ export default function SalesTab() {
     });
     setRadarDrillLoading(true);
     setRadarDrillData(null);
-    const qs = new URLSearchParams({
+    const qs = radarScope(new URLSearchParams({
       employee_id: user?.employee_id || '',
       supplier: radarDrill.supplier,
-      sub_brand: radarDrill.sub_brand || '',
-      collection: radarDrill.collection || '',
       months: '6',
       breakdown_by,
       ...filters,
-    });
-    // v213.85/86 — Mirror the parent radar's active filter so drill
-    // totals reconcile with the parent counts.
-    if (selectedBranches.length) qs.set('branches', selectedBranches.join(','));
-    if (selectedArticles.length) qs.set('article_type', selectedArticles.join(','));
-    if (selectedPurities.length) qs.set('purities', selectedPurities.join(','));
-    if (period === 'custom' && fromDate) qs.set('from_date', fromDate);
-    if (period === 'custom' && toDate) qs.set('to_date', toDate);
+    }));
     api.get(`/sales-dashboard/v2/stock-velocity-radar/detail?${qs.toString()}`)
       .then(r => setRadarDrillData(r.data))
       .catch(() => setRadarDrillData({error: 'Failed to load drill-down'}))
@@ -1207,6 +1216,9 @@ export default function SalesTab() {
         setRadarTab={setRadarTab}
         radarLoading={radarLoading}
         setRadarDrill={setRadarDrill}
+        radarSort={radarSort}
+        setRadarSort={setRadarSort}
+        onRadarDownload={canExport ? downloadRadarTree : null}
       />
 
       {/* v213.87 — Save-view dialog. Lets the user name the current
@@ -1246,6 +1258,9 @@ export default function SalesTab() {
         radarDrillStack={radarDrillStack}
         setRadarDrillStack={setRadarDrillStack}
         radarDrillLoading={radarDrillLoading}
+        radarSort={radarSort}
+        setRadarSort={setRadarSort}
+        onRadarDownload={canExport ? downloadRadarTree : null}
       />
 
       {/* Multi-Select Branch Picker */}

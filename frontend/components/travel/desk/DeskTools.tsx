@@ -9,6 +9,7 @@ import Colors from '../../../constants/Colors';
 import { api } from '../../../services/api';
 import { st, notify, confirmAsk, dateTime, Chips, TRAVEL_BLUE } from '../shared';
 import { useDeskContext, FareMemory, openLink } from './DeskAssist';
+import { BestPick } from './BestPick';
 
 const ST_ICON: Record<string, { name: any; color: string }> = { ok: { name: 'checkmark-circle', color: '#15803D' }, warn: { name: 'alert-circle', color: '#B45309' }, fail: { name: 'close-circle', color: '#B91C1C' }, info: { name: 'information-circle-outline', color: '#9CA3AF' } };
 
@@ -200,6 +201,7 @@ export function DeskTools({ d, reload }: { d: any; reload: () => void }) {
   return (
     <View style={[st.card, { borderLeftWidth: 4, borderLeftColor: TRAVEL_BLUE, gap: 10 }]} testID="desk-tools">
       <Text style={st.section}>Desk tools</Text>
+      <BestPick ctx={ctx} />
       {ctx.links?.length > 0 && <View style={{ gap: 4 }} testID="desk-links">
         <Text style={st.label}>Search · pre-filled with route, dates, {ctx.policy?.travelers} pax</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>

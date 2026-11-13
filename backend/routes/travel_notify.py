@@ -492,6 +492,11 @@ async def run_travel_reminders(force: bool = False, dry_run: bool = False) -> di
     except Exception as e:  # noqa: BLE001
         logger.error("[travel-checkin] hourly run failed: %s", e)
     try:
+        from routes.travel_reply_watch import run_reply_nudges
+        out["reply_nudges"] = await run_reply_nudges(s, dry_run=dry_run)  # pt.515 — hotel / agency silent for N office hours
+    except Exception as e:  # noqa: BLE001
+        logger.error("[travel-reply-watch] hourly run failed: %s", e)
+    try:
         from routes.travel_claims import run_bill_nudges
         out["bill_nudges"] = await run_bill_nudges(s, force=force, dry_run=dry_run)  # pt.371 — evening nudge: bills attached, claim not filed
     except Exception as e:  # noqa: BLE001

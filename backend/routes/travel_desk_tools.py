@@ -234,12 +234,13 @@ def _trip_ctx(doc: dict) -> str:
 _QUOTE_SYS = ("You convert travel-agency quotes (e-mails, PDFs, screenshots) into structured flight and hotel OPTIONS for a corporate travel desk. "
               "Reply with ONE JSON object only, no prose: "
               '{"currency": "AED"|"INR"|"USD"|<ISO>|null, "flight": [{"airline": str, "flight_numbers": str, "depart_at": "DD/MM HH:MM", "arrive_at": "DD/MM HH:MM", '
-              '"return_depart_at": str|null, "return_arrive_at": str|null, "cabin_class": "economy"|"premium_economy"|"business"|"first", "fare_per_person": number|null, '
+              '"return_depart_at": str|null, "return_arrive_at": str|null, "duration_min": int|null, "stops": int|null, "cabin_class": "economy"|"premium_economy"|"business"|"first", "fare_per_person": number|null, '
               '"taxes": number|null, "total": number|null, "baggage": str|null, "rules": str|null, "valid_until": "YYYY-MM-DD"|null, "itinerary": str|null, "note": str|null}], '
               '"hotel": [{"name": str, "address": str|null, "distance": str|null, "room_type": str|null, "rate_per_night": number|null, "nights": int|null, "rooms": int|null, '
               '"taxes": number|null, "total": number|null, "valid_until": "YYYY-MM-DD"|null, "note": str|null}], "confidence": 0..1, "note": str}. '
               "Up to 3 flight and 3 hotel options. fare_per_person = base fare for ONE passenger; taxes = taxes/fees for ALL passengers if stated that way; total = quoted total for the party. "
               "If the quote lists a single all-in price per person, put it in fare_per_person and leave taxes null. Dates without a year belong to the trip dates given. "
+              "duration_min = the outbound journey time in minutes as stated in the quote (e.g. '3h 25m' → 205), else null; stops = outbound stops (0 = non-stop), else null. "
               "Dirham / Dhs / DH / AED → AED, ₹ / Rs → INR, $ → USD. Missing fields → null. If nothing looks like a quote, return empty lists and explain in note.")
 
 
@@ -256,7 +257,8 @@ def _quote_normalize(doc: dict, data: dict) -> dict:
         fl.append({"airline": str(o.get("airline")).strip()[:80], "flight_numbers": str(o.get("flight_numbers") or "").strip()[:80], "depart_at": str(o.get("depart_at") or "").strip()[:40],
                    "arrive_at": str(o.get("arrive_at") or "").strip()[:40], "return_depart_at": str(o.get("return_depart_at") or "").strip()[:40], "return_arrive_at": str(o.get("return_arrive_at") or "").strip()[:40],
                    "cabin_class": _cabin(o.get("cabin_class")), "fare_per_person": fare, "taxes": taxes, "total": total, "baggage": str(o.get("baggage") or "").strip()[:80],
-                   "rules": str(o.get("rules") or "").strip()[:200], "valid_until": _parse_date(o.get("valid_until")), "itinerary": str(o.get("itinerary") or "").strip()[:600], "note": str(o.get("note") or "").strip()[:200]})
+                   "rules": str(o.get("rules") or "").strip()[:200], "valid_until": _parse_date(o.get("valid_until")), "itinerary": str(o.get("itinerary") or "").strip()[:600], "note": str(o.get("note") or "").strip()[:200],
+                   "duration_min": int(_num(o.get("duration_min")) or 0) or None, "stops": int(_num(o.get("stops"))) if _num(o.get("stops")) is not None else None})   # pt.515 — Best pick
     for o in (data.get("hotel") or [])[:3]:
         if not isinstance(o, dict) or not str(o.get("name") or "").strip():
             continue
@@ -824,7 +826,9 @@ async def desk_context(trip_id: str, request: Request):
     by_key = {r["key"]: r for r in score["rows"]}
     vendors = [v for v in (s.get("vendors") or []) if v.get("name")]
     entries = [{**e, "agency": by_key.get(agency_key(e.get("sender"), vendors)[0]) or {"key": agency_key(e.get("sender"), vendors)[0], "name": agency_key(e.get("sender"), vendors)[1], "rank": None, "quotes": 0}} for e in reversed(inbox)][:10]
-    return {"policy": _policy(doc, s), "links": _links(doc, s), "fare_memory": await _fare_memory(doc, s), "checklist": await _checklist(doc, s),
+    from routes.travel_reply_watch import best_picks, waiting_summary
+    return {"best_pick": await best_picks(doc, s), "waiting": waiting_summary(doc, s), "reply_nudge_hours": float(s.get("reply_nudge_hours") or 3),   # pt.515
+            "policy": _policy(doc, s), "links": _links(doc, s), "fare_memory": await _fare_memory(doc, s), "checklist": await _checklist(doc, s),
             "can_edit": bool(caps["desk"] or caps["admin"]), "vendors": [v["name"] for v in vendors],
             "quote_inbox": {"new": sum(1 for e in inbox if e.get("status") == "new"), "total": len(inbox), "entries": entries}, "agency_scorecard": score}
 

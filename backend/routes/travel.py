@@ -79,6 +79,8 @@ DEFAULT_SETTINGS = {
     "checkout_reminder_enabled": True,  # pt.512 — check-out morning WhatsApp + 1-tap rating link
     "checkout_reminder_hour": 9,        # UAE hour
     "hotel_reply_alert_ids": ["165", "187"],   # pt.513 — WhatsApp the moment a hotel's rate / booking reply arrives (+ the trip's desk handler)
+    "reply_nudge_enabled": True,        # pt.514 — hotel / agency silent for N office hours → WhatsApp the desk + polite reminder e-mail
+    "reply_nudge_hours": 3,             # office hours (09:00–19:00 UAE)
 }
 PORTAL_DEFAULTS = [   # pt.373/375 — seed of the portal catalog (settings.portal_catalog); edited from Travel → Settings → Desk quick links
     {"key": "tbo", "name": "TBO Holidays", "kind": "other", "url": "https://www.tbo.com/"},
@@ -508,6 +510,8 @@ class SettingsIn(BaseModel):
     checkout_reminder_enabled: Optional[bool] = None
     checkout_reminder_hour: Optional[int] = None
     hotel_reply_alert_ids: Optional[List[str]] = None
+    reply_nudge_enabled: Optional[bool] = None
+    reply_nudge_hours: Optional[int] = None
 
 
 async def _people(ids: list) -> list:
@@ -576,7 +580,7 @@ async def write_settings(body: SettingsIn, request: Request):
         if body.option_mode not in ("three", "single"):
             raise HTTPException(status_code=400, detail="Option mode must be 'three' or 'single'")
         upd["option_mode"] = body.option_mode
-    for k, lo, hi in (("quote_validity_days", 1, 30), ("sla_approver_hours", 1, 240), ("sla_desk_hours", 1, 240), ("passport_warn_months", 1, 12), ("min_advance_days", 0, 60), ("passport_nudge_repeat_days", 1, 60), ("digest_day", 1, 28), ("digest_hour_uae", 0, 23)):
+    for k, lo, hi in (("quote_validity_days", 1, 30), ("sla_approver_hours", 1, 240), ("sla_desk_hours", 1, 240), ("passport_warn_months", 1, 12), ("min_advance_days", 0, 60), ("passport_nudge_repeat_days", 1, 60), ("digest_day", 1, 28), ("digest_hour_uae", 0, 23), ("reply_nudge_hours", 1, 10)):
         v = getattr(body, k)
         if v is not None:
             if not lo <= int(v) <= hi:
@@ -650,7 +654,7 @@ async def write_settings(body: SettingsIn, request: Request):
             if f and t and f != t:
                 dl.append({"for": f, "to": t, "until": _parse_date(d.get("until"))})
         upd["delegates"] = dl[:50]
-    for k in ("notify_whatsapp", "notify_email", "passport_nudge_enabled", "digest_enabled", "desk_auto_assign", "quick_confirm_enabled", "checkin_reminder_enabled", "checkout_reminder_enabled"):
+    for k in ("notify_whatsapp", "notify_email", "passport_nudge_enabled", "digest_enabled", "desk_auto_assign", "quick_confirm_enabled", "checkin_reminder_enabled", "checkout_reminder_enabled", "reply_nudge_enabled"):
         v = getattr(body, k)
         if v is not None:
             upd[k] = bool(v)
@@ -974,7 +978,7 @@ async def nudge_log(trip_id: str, request: Request):
     doc = await _get(trip_id, actor, caps, s)
     if not (caps["manage"] or caps["accounts"]):
         raise HTTPException(status_code=403, detail="The nudge log is for the travel desk, the Operations Head and Accounts")
-    kinds = ("approver_reminder", "approver_reminder_requester", "approver_digest", "approver_digest_requester", "escalation", "chain_fix", "desk_reminder", "quote_expiry", "passport_nudge", "approval_needed", "ops_needed")
+    kinds = ("approver_reminder", "approver_reminder_requester", "approver_digest", "approver_digest_requester", "escalation", "chain_fix", "desk_reminder", "quote_expiry", "passport_nudge", "approval_needed", "ops_needed", "reply_nudge")
     rows = await db.travel_notify_log.find({"$or": [{"trip_id": doc["trip_id"]}, {"trip_ids": doc["trip_id"]}], "kind": {"$in": list(kinds)}}, {"_id": 0}).sort("at", -1).to_list(200)
     eids = sorted({r.get("employee_id") for lg in rows for r in (lg.get("recipients") or []) if r.get("employee_id")})
     since = min((lg["at"] for lg in rows), default=None)
@@ -992,7 +996,8 @@ async def nudge_log(trip_id: str, request: Request):
             r["tick"] = tick_for(r.get("employee_id"), lg["kind"], lg["at"]) if r.get("whatsapp") == "sent" else None
     return {"rows": rows, "kinds": {"approver_reminder": "Approver reminder", "approver_reminder_requester": "Requester copy", "approver_digest": "Morning digest", "approver_digest_requester": "Requester digest",
                                      "escalation": "Escalated to the Operations Head", "chain_fix": "HR asked to fix the chain", "desk_reminder": "Travel desk reminder", "quote_expiry": "Quote expiry alert",
-                                     "passport_nudge": "Passport / visa nudge", "approval_needed": "Approval request", "ops_needed": "Operations Head asked"}}
+                                     "passport_nudge": "Passport / visa nudge", "approval_needed": "Approval request", "ops_needed": "Operations Head asked",
+                                     "reply_nudge": "No reply from a hotel / agency"}}
 
 
 async def _build_line(ti: TravelerIn, idx: int, trip: dict, actor: dict, caps: dict, s: dict, prev: Optional[dict]) -> dict:

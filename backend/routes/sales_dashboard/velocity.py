@@ -4,6 +4,7 @@ routes/sales_dashboard.py (package split, v213.117). Logic unchanged;
 shared names (router, constants, helpers, imports) come from `.core`."""
 from .core import *  # noqa: F401,F403
 from .purity_pivot import get_stock_detail  # noqa: F401
+from .velocity_tree import month_window, sort_key, trend_of  # noqa: E402  pt.515
 
 
 @router.get("/v2/stock-velocity-radar")
@@ -378,9 +379,10 @@ async def stock_velocity_radar_detail(
     # can render them with one generic component.
     breakdown_by: str = Query(
         "product",
-        description="What to group the result rows by: product | category | sub_category | collection_drill. "
-                    "Drives the hierarchical drill — Product → Category → Sub-Category → Collection.",
+        description="What to group the result rows by: product | category | sub_category | collection_drill | make. "
+                    "pt.515 — drill order Supplier → Product → Category → Sub-Category → Collection → Make (sub-brand).",
     ),
+    sort: str = Query("pcs", description="pt.515 — pcs (units sold) | trend (fast to slow moving)"),
     product: Optional[str] = Query(None, description="Filter to a specific product (used when drilling down past Level-1)"),
     category: Optional[str] = Query(None, description="Filter to a specific category (Level-3+)"),
     sub_category: Optional[str] = Query(None, description="Filter to a specific sub-category (Level-4 only)"),
@@ -433,30 +435,10 @@ async def stock_velocity_radar_detail(
 
     Branch-scope privacy inherits from `get_user_allowed_branches`.
     """
-    import calendar
-    from datetime import date as _date
     from helpers.branch_scope import get_user_allowed_branches
 
-    # Same window math as the parent radar — keep both endpoints in lock-step
-    today = _date.today()
-    month_starts: list[str] = []
-    y, m = today.year, today.month
-    for _ in range(months):
-        month_starts.append(f"{y:04d}-{m:02d}")
-        m -= 1
-        if m == 0:
-            m = 12
-            y -= 1
-    month_starts.reverse()
-    date_from = f"{month_starts[0]}-01"
-    last_year, last_month = map(int, month_starts[-1].split("-"))
-    last_day = calendar.monthrange(last_year, last_month)[1]
-    date_to = f"{month_starts[-1]}-{last_day:02d}"
-    # v213.85 — Honour the same date overrides as the parent radar.
-    if from_date:
-        date_from = from_date[:10]
-    if to_date:
-        date_to = to_date[:10]
+    # Same window math as the parent radar (pt.515: custom ranges re-bucket the months too, so the trend halves line up)
+    date_from, date_to, month_starts = month_window(months, from_date, to_date)
 
     if article_type:
         at_list = [t.strip().upper() for t in article_type.split(",") if t.strip()]
@@ -529,23 +511,15 @@ async def stock_velocity_radar_detail(
     # Map breakdown_by → MongoDB field name and the secondary label we
     # want to show alongside (e.g. for products, show the category as
     # a small caption underneath the product name).
+    # pt.515 — one row per value (no secondary split: a product sold in two categories used to show twice, and the
+    # collection level repeated the make) — the next level of the drill shows that split instead.
     bd = (breakdown_by or "product").lower()
-    if bd == "product":
-        primary_field = "product"
-        secondary_field = "category"
-    elif bd == "category":
-        primary_field = "category"
-        secondary_field = None
-    elif bd == "sub_category":
-        primary_field = "sub_category"
-        secondary_field = "category"
-    elif bd == "collection_drill":
-        primary_field = "collection"
-        secondary_field = "sub_brand"
-    else:
+    primary_field = {"product": "product", "category": "category", "sub_category": "sub_category", "collection_drill": "collection", "make": "sub_brand"}.get(bd)
+    secondary_field = None
+    if not primary_field:
         raise HTTPException(
             status_code=400,
-            detail=f"Invalid breakdown_by={breakdown_by!r}. Must be one of: product, category, sub_category, collection_drill.",
+            detail=f"Invalid breakdown_by={breakdown_by!r}. Must be one of: product, category, sub_category, collection_drill, make.",
         )
 
     # Aggregate by (primary, secondary, month) in a single round-trip so
@@ -598,6 +572,10 @@ async def stock_velocity_radar_detail(
     total_pcs = sum(b["pcs"] for b in buckets.values())
     total_amount = sum(b["net_amount"] for b in buckets.values())
     total_items = sum(b["items"] for b in buckets.values())
+    all_monthly: dict = {}
+    for b in buckets.values():
+        for mo, v in b["monthly"].items():
+            all_monthly.setdefault(mo, {"pcs": 0})["pcs"] += v.get("pcs", 0)
 
     groups = []
     for b in buckets.values():
@@ -610,6 +588,7 @@ async def stock_velocity_radar_detail(
             "amount": amt_i,
             "items": int(b["items"]),
             "share_pct": round((pcs_i / total_pcs * 100), 1) if total_pcs else 0.0,
+            **trend_of(b["monthly"], month_starts),
             "monthly": [
                 {"month": mo,
                  "pcs": (b["monthly"].get(mo) or {}).get("pcs", 0),
@@ -617,10 +596,12 @@ async def stock_velocity_radar_detail(
                 for mo in month_starts
             ],
         })
-    groups.sort(key=lambda x: x["pcs"], reverse=True)
+    sort = "trend" if (sort or "").lower() == "trend" else "pcs"
+    groups.sort(key=sort_key(sort), reverse=True)
 
     return {
         "window": {"months": months, "from": date_from, "to": date_to},
+        "sort": sort,
         "supplier": supplier,
         "sub_brand": sub_brand,
         "collection": collection,
@@ -632,12 +613,14 @@ async def stock_velocity_radar_detail(
             "product": product,
             "category": category,
             "sub_category": sub_category,
+            "collection": collection,
         },
         "totals": {
             "pcs": int(total_pcs),
             "amount": round(total_amount, 2),
             "items": int(total_items),
             "group_count": len(groups),
+            **trend_of(all_monthly, month_starts),   # pt.515 — the whole scope's trend (e.g. the supplier) for the header
         },
         "groups": groups,
     }

@@ -25,6 +25,8 @@ GRAPH = "https://graph.microsoft.com/v1.0"
 STATE = "travel_inbox_state"
 SEEN = "travel_inbox_seen"
 POLL_SEC = 180
+NUDGE_EVERY_SEC = 900
+_NUDGE_RUN = {"at": datetime(2000, 1, 1, tzinfo=timezone.utc)}
 MAX_ATTACH = 10 * 1024 * 1024
 LIVE_HOTEL = ("with_travel_desk", "options_sent", "option_selected", "hotel_requested", "hotel_confirmed", "payment_sent", "booked")
 SKIP_RX = re.compile(r"^(undeliverable|delivery status notification|mail delivery failed|automatic reply|auto(matic)?[- ]?reply|out of (the )?office|returned mail)", re.I)
@@ -238,6 +240,13 @@ async def _loop():
                 lk = ((await db[STATE].find_one({"key": "hotel_inbox"}, {"_id": 0, "lock": 1}) or {}).get("lock") or {})
                 if not lk.get("checked_at") or datetime.now(timezone.utc) - datetime.fromisoformat(lk["checked_at"]) > timedelta(hours=24):
                     await lock_check()
+            if not _is_preview_pod() and (datetime.now(timezone.utc) - _NUDGE_RUN["at"]).total_seconds() >= NUDGE_EVERY_SEC:
+                _NUDGE_RUN["at"] = datetime.now(timezone.utc)   # pt.515 — reply watch right after the fresh replies were read
+                from routes.travel import get_settings
+                from routes.travel_reply_watch import run_reply_nudges
+                res = await run_reply_nudges(await get_settings())
+                if res.get("trips"):
+                    logger.info("[travel-reply-watch] %s", res)
         except Exception as e:  # noqa: BLE001
             logger.error("[hotel-inbox] loop error: %s", e)
         await asyncio.sleep(POLL_SEC)

@@ -12,7 +12,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
-from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 PINK = colors.HexColor("#D83A5D")
 GREY = colors.HexColor("#D8D8D8")
@@ -144,7 +144,20 @@ def build_po_pdf(ctx: dict) -> bytes:
     """ctx keys: print_date, company{name, address_lines[], phone, trn}, deliver_to{name, address, phone, trn}, invoice_to{…},
     po{number, date, valid_till, version, credit_days, currency}, supplier{name, address_lines[], contact_person, email, phones[], trn, website},
     lines[{item, model, brand, unit_price, qty, amount}], subtotal, vat_pct, vat, total, words, terms[], ref_no, ref_date,
-    signers[{label, name, image(bytes|None)}]"""
+    signers[{label, name, image(bytes|None)}]
+    pt.514 — a PO that spills onto page 2 is rebuilt tighter so it fits one page; if it still doesn't, the REF + signature
+    block moves to page 2 as one piece (never split)."""
+    pdf, pages = _build(ctx, compact=False)
+    if pages > 1:
+        pdf2, pages2 = _build(ctx, compact=True)
+        if pages2 < pages:
+            pdf = pdf2
+    return pdf
+
+
+def _build(ctx: dict, compact: bool) -> tuple:
+    gap = 3 if compact else 6
+    pad = 2 if compact else 4
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=24, bottomMargin=22,
                             title=f"Purchase Order {ctx['po']['number']}", author=ctx["company"].get("name") or "Nishka Jewellery LLC")
@@ -157,7 +170,7 @@ def build_po_pdf(ctx: dict) -> bytes:
     right = _logo_cell(ctx)
     head = Table([[left, right]], colWidths=[CONTENT_W - 150, 150])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("ALIGN", (1, 0), (1, 0), "RIGHT"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
-    el += [head, Spacer(1, 8)]
+    el += [head, Spacer(1, gap + 2)]
     # ── pink band ──
     band = Table([[Paragraph("PURCHASE ORDER", _band)]], colWidths=[CONTENT_W], rowHeights=[22])
     band.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), PINK), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
@@ -205,7 +218,7 @@ def build_po_pdf(ctx: dict) -> bytes:
         ("SPAN", (0, 0), (1, 0)), ("BACKGROUND", (0, 0), (-1, 0), GREY), ("GRID", (0, 0), (-1, -1), 0.75, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4), ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
     ]))
-    el += [sup, Spacer(1, 8)]
+    el += [sup, Spacer(1, gap + 2)]
     # ── line items ──
     widths = [36, 194, 80, 70, 60, 75]
     mark = currency_mark(cur, _body.fontSize)          # pt.350 — the Dirham sign instead of "AED"
@@ -215,6 +228,8 @@ def build_po_pdf(ctx: dict) -> bytes:
         item = f"<b>{_esc(ln.get('item'))}</b>"
         if ln.get("model"):   # pt.350 — model number under the item name
             item += f"<br/><font size=9.5>Model: {_esc(ln['model'])}</font>"
+        if ln.get("asset"):   # pt.515 — company asset (IT / furniture); tags once the goods are received
+            item += f"<br/><font size=9.5 color='#D83A5D'>Company asset{': ' + _esc(', '.join(ln.get('asset_tags') or [])) if ln.get('asset_tags') else ' — tag on receipt'}</font>"
         rows.append([Paragraph(str(n), _body_c), Paragraph(item, _body), Paragraph(_esc(ln.get("brand") or ""), _body_c),
                      Paragraph(_money(ln.get("unit_price")), _body_r), Paragraph(_qty(ln.get("qty")), _body_r), Paragraph(_money(ln.get("amount")), _body_r)])
     n_lines = len(rows) - 1
@@ -224,7 +239,7 @@ def build_po_pdf(ctx: dict) -> bytes:
     t = Table(rows, colWidths=widths, repeatRows=1)
     st = [
         ("BACKGROUND", (0, 0), (-1, 0), GREY), ("GRID", (0, 0), (-1, n_lines), 0.75, LINE), ("BOX", (0, 0), (-1, -1), 0.75, LINE),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), pad), ("BOTTOMPADDING", (0, 0), (-1, -1), pad + 1),
         ("LEFTPADDING", (0, 0), (-1, -1), 5), ("RIGHTPADDING", (0, 0), (-1, -1), 5),
     ]
     if n_lines:
@@ -233,34 +248,31 @@ def build_po_pdf(ctx: dict) -> bytes:
         st += [("SPAN", (0, r), (4, r)), ("LINEBELOW", (0, r), (-1, r), 0.75, LINE), ("LINEBEFORE", (5, r), (5, r), 0.75, LINE)]
     st.append(("BACKGROUND", (0, n_lines + 3), (-1, n_lines + 3), GREY))
     t.setStyle(TableStyle(st))
-    el += [t, Spacer(1, 6)]
+    el += [t, Spacer(1, gap)]
     # ── amount in words ──
     words = Table([[Paragraph(_esc(ctx.get("words")), _words)]], colWidths=[CONTENT_W])
-    words.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.75, LINE), ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
-    el += [words, Spacer(1, 6)]
+    words.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.75, LINE), ("TOPPADDING", (0, 0), (-1, -1), pad + 1), ("BOTTOMPADDING", (0, 0), (-1, -1), pad + 2)]))
+    el += [words, Spacer(1, gap)]
     # ── payment terms ──
     terms = [Paragraph(f"{k}. {_esc(x)}", _small) for k, x in enumerate(ctx.get("terms") or [], 1)]
     tt = Table([[Paragraph("Payment terms &amp; other remarks:", _bold)], [terms or Paragraph("—", _small)]], colWidths=[CONTENT_W])
     tt.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), GREY), ("BOX", (0, 0), (-1, -1), 0.75, LINE), ("LINEBELOW", (0, 0), (-1, 0), 0.75, LINE),
                             ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4), ("LEFTPADDING", (0, 0), (-1, -1), 6)]))
-    el += [tt, Spacer(1, 6)]
-    # ── reference ──
-    el.append(Paragraph(f"<b>REF #:</b> {_esc(ctx.get('ref_no') or '')}", _body))
-    el.append(Paragraph(f"<b>DATE:</b> {_esc(ctx.get('ref_date') or '')}", _body))
-    el.append(Spacer(1, 6))
-    # ── signatures ──
+    el += [tt, Spacer(1, gap)]
+    # ── reference + signatures: kept together on one page ──
+    ref = [Paragraph(f"<b>REF #:</b> {_esc(ctx.get('ref_no') or '')}", _body), Paragraph(f"<b>DATE:</b> {_esc(ctx.get('ref_date') or '')}", _body), Spacer(1, gap)]
     signers = list(ctx.get("signers") or [])[:3]
     while len(signers) < 3:
         signers.append({"label": "", "name": ""})
     third = CONTENT_W / 3
     sig = Table([[Paragraph(_esc(x.get("label")), _bold_c) for x in signers],
                  [_sig_image(x.get("image")) for x in signers],
-                 [Paragraph(_esc(x.get("name") or ""), _body_c) for x in signers]], colWidths=[third] * 3, rowHeights=[19, 52, 19])
+                 [Paragraph(_esc(x.get("name") or ""), _body_c) for x in signers]], colWidths=[third] * 3, rowHeights=[19, 46 if compact else 52, 19])
     sig.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), GREY), ("BOX", (0, 0), (-1, -1), 0.75, LINE), ("LINEBELOW", (0, 0), (-1, 0), 0.75, LINE),
         ("LINEBEFORE", (1, 0), (1, -1), 0.75, LINE), ("LINEBEFORE", (2, 0), (2, -1), 0.75, LINE),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("ALIGN", (0, 1), (-1, 1), "CENTER"),
     ]))
-    el.append(sig)
+    el.append(KeepTogether(ref + [sig]))
     doc.build(el)
-    return buf.getvalue()
+    return buf.getvalue(), doc.page
