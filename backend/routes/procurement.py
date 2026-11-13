@@ -2269,28 +2269,31 @@ async def po_amount_audit(po: dict, pr: Optional[dict] = None) -> dict:
 async def get_po(po_id: str, request: Request):
     actor, settings, caps = await _ctx(request)
     po = await _get_po(po_id, actor, caps)
-    po["grns"] = await db.proc_grns.find({"po_id": po_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
-    po["invoices"] = await db.proc_invoices.find({"po_id": po_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    from routes import procurement_payreq as payreq  # pt.443 — payment requests to Accounts
+    # pt.516 — the independent lookups run together (each is a round trip to the database)
+    po["grns"], po["invoices"], po["notifications"], po["signatures"], po["can_manage"], pr_cat, po["audit"], po["payments"] = await asyncio.gather(
+        db.proc_grns.find({"po_id": po_id}, {"_id": 0}).sort("created_at", -1).to_list(100),
+        db.proc_invoices.find({"po_id": po_id}, {"_id": 0}).sort("created_at", -1).to_list(100),
+        db[alerts.NOTIFY_LOG].find({"po_id": po_id}, {"_id": 0, "message": 0}).sort("at", -1).to_list(12),  # pt.277 — the reminders actually sent for this PO
+        po_docs.signature_status(po),  # pt.343 — who signs + whether every box has an uploaded signature
+        can_manage_po(po, actor, caps),  # pt.514 — edit / cost center / issue (category PO owner too)
+        db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1}),
+        po_amount_audit(po),  # pt.352 — amounts vs the selected quotation / approved estimate (warning only)
+        payreq.for_po(po))
     po["received_pct"] = _receive_pct(po)
     po["can_receive"] = po["status"] in ("issued", "partially_received") and (caps["procurement"] or caps["manager"] or caps["admin"])
     po["can_invoice"] = po["status"] in ("issued", "partially_received", "received") and (caps["procurement"] or caps["finance"])
     # pt.277 — delivery reminder state + the reminders actually sent for this PO
     po["delivery"] = alerts.delivery_state(po, lead=alerts.lead_days(settings))
-    po["notifications"] = await db[alerts.NOTIFY_LOG].find({"po_id": po_id}, {"_id": 0, "message": 0}).sort("at", -1).to_list(12)
-    po["signatures"] = await po_docs.signature_status(po)  # pt.343 — who signs + whether every box has an uploaded signature
-    po["can_manage"] = await can_manage_po(po, actor, caps)   # pt.514 — edit / cost center / issue (category PO owner too)
-    po["asset_kind"] = asset_kind(await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1}) or {})   # pt.515
+    po["asset_kind"] = asset_kind(pr_cat or {})   # pt.515
     for ln in po.get("lines") or []:
         ln["asset"] = line_is_asset(ln, po["asset_kind"])
     po["can_email"] = po["status"] in po_docs.EMAILABLE and po["can_manage"]
     po["can_send_supplier"] = po["status"] in po_docs.EMAILABLE and (po["can_manage"] or caps["coo"])  # pt.516 — WhatsApp / share: + Vibin, 007
     from routes import procurement_po_approval as po_approval
     po["approval_state"] = await po_approval.state_for(po, actor, po["can_manage"])  # pt.516 — Checked → Approved boxes approve before Issue
-    po["audit"] = await po_amount_audit(po)  # pt.352 — amounts vs the selected quotation / approved estimate (warning only)
     po["supplier_ack_state"] = po_docs.ack_state(po, settings=settings)  # pt.352 — confirmation request · reminders · next auto reminder (pt.436 chase mode)
     po["can_remind_supplier"] = po["supplier_ack_state"]["status"] == "awaiting" and po["supplier_ack_state"]["can_remind"] and po["can_email"]
-    from routes import procurement_payreq as payreq  # pt.443 — payment requests to Accounts
-    po["payments"] = await payreq.for_po(po)
     po["can_request_payment"] = po["status"] in payreq.PAYABLE_PO and (caps["procurement"] or caps["admin"]) and po["payments"]["remaining"] > 0
     po["can_mark_paid"] = bool(caps["finance"] or caps["admin"])
     return po

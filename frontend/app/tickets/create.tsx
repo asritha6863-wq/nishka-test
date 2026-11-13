@@ -510,7 +510,7 @@ export default function CreateTicketPage() {
                 <TouchableOpacity
                   style={{ flex: 1, backgroundColor: Colors.primary, paddingVertical: 14, borderRadius: 10, alignItems: 'center' }}
                   onPress={() => router.replace(`/tickets/${createdTicketId}`)}
-                  data-testid="view-created-ticket-btn"
+                  testID="view-created-ticket-btn"
                 >
                   <Text style={{ color: '#fff', fontWeight: '600', fontSize: 15 }}>View Ticket</Text>
                 </TouchableOpacity>
@@ -527,7 +527,7 @@ export default function CreateTicketPage() {
                     setDeviceName('');
                     setAttachments([]);
                   }}
-                  data-testid="create-another-ticket-btn"
+                  testID="create-another-ticket-btn"
                 >
                   <Text style={{ color: Colors.textPrimary, fontWeight: '600', fontSize: 15 }}>Create Another</Text>
                 </TouchableOpacity>
@@ -546,7 +546,7 @@ export default function CreateTicketPage() {
                   key={key}
                   style={styles.categoryCard}
                   onPress={() => selectCategory(key)}
-                  data-testid={`category-${key}`}
+                  testID={`category-${key}`}
                 >
                   <View style={[styles.categoryIcon, { backgroundColor: `${cat.color}20` }]}>
                     <Ionicons name={cat.icon as any} size={28} color={cat.color} />
@@ -578,7 +578,7 @@ export default function CreateTicketPage() {
                 key={type.code}
                 style={styles.typeCard}
                 onPress={() => selectType(type)}
-                data-testid={`type-${type.code}`}
+                testID={`type-${type.code}`}
               >
                 <View style={styles.typeInfo}>
                   <Text style={styles.typeName}>{type.name}</Text>
@@ -655,6 +655,7 @@ export default function CreateTicketPage() {
                 onChangeText={setTitle}
                 placeholder="Brief description of the issue"
                 placeholderTextColor={Colors.textDisabled}
+                testID="ticket-title-input"
               />
             </View>}
 
@@ -669,6 +670,7 @@ export default function CreateTicketPage() {
                 multiline
                 numberOfLines={5}
                 textAlignVertical="top"
+                testID="ticket-description-input"
               />
             </View>}
 
@@ -700,6 +702,7 @@ export default function CreateTicketPage() {
                       key={store.branch_id}
                       style={[styles.storeChip, storeId === store.branch_id && styles.storeChipActive]}
                       onPress={() => setStoreId(store.branch_id)}
+                      testID={`ticket-store-${store.branch_id}`}
                     >
                       <Text style={[styles.storeChipText, storeId === store.branch_id && styles.storeChipTextActive]}>
                         {store.name}
@@ -784,7 +787,7 @@ export default function CreateTicketPage() {
 
             {/* Error Banner */}
             {formError ? (
-              <View style={styles.errorBanner}>
+              <View style={styles.errorBanner} testID="ticket-form-error">
                 <Ionicons name="alert-circle" size={18} color="#EF4444" />
                 <Text style={styles.errorText}>{formError}</Text>
               </View>
@@ -795,6 +798,7 @@ export default function CreateTicketPage() {
               style={[styles.submitButton, submitting && styles.submitButtonDisabled]}
               onPress={submitTicket}
               disabled={submitting}
+              testID="ticket-submit-btn"
             >
               {submitting ? (
                 <ActivityIndicator size="small" color="#fff" />

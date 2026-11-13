@@ -184,9 +184,8 @@ async def start(po: dict, actor: dict, settings: dict) -> dict:
     chain = " → ".join(f"{s['name'] or 'not mapped'} ({s['label']})" for s in steps)
     await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$set": {"approval": ap, "updated_at": _now()}, "$push": {"history": _hist(actor, "approval_requested", f"Sent for approval{f' (round {rnd})' if rnd > 1 else ''}: {chain}")}})
     await _audit(actor, "po_approval_requested", "purchase_order", po["po_id"], po.get("number", ""), chain, po.get("branch", ""))
-    po = {**po, "approval": ap}
-    ask = await _ask(po, settings)
-    return {"approval": ap, "asked": ask}
+    alerts.kick(_ask({**po, "approval": ap}, settings))  # WhatsApp + e-mail with the PDF in the background — the tap answers at once
+    return {"approval": ap, "asked": {"queued": True, "employee_id": (steps[0] if steps else {}).get("employee_id")}}
 
 
 async def _tell_buyer(po: dict, settings: dict, head: str, lead: str, tone: str, kind: str) -> None:
@@ -238,16 +237,13 @@ async def decide(po: dict, actor_id: str, action: str, note: str = "", via: str 
     fresh = await db.proc_purchase_orders.find_one({"po_id": po["po_id"]}, {"_id": 0, "history": 0})
     settings = await get_settings()
     sup = (po.get("supplier") or {}).get("name") or "the supplier"
-    try:
-        if action == "reject":
-            await _tell_buyer(fresh, settings, f"✕ PO rejected · {po.get('number')} · {sup}", f"{who} rejected {po.get('number')} ({step['label']}): {note}. Fix it and send it for approval again.", "#B91C1C", "po_approval_rejected")
-            return f"{po.get('number')} rejected — the preparer sees your reason."
-        if last:
-            await _tell_buyer(fresh, settings, f"✅ PO approved · {po.get('number')} · {sup}", f"Every approver has approved {po.get('number')} (last: {who}). It can now be issued and sent to {sup} — e-mail or WhatsApp from the PO page.", "#0F766E", "po_approval_done")
-            return f"{po.get('number')} approved — fully approved, ready to issue and send to {sup}."
-        await _ask(fresh, settings)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("[po-approval] notify after %s failed: %s", action, e)
+    if action == "reject":  # notifications go out in the background — the tap answers at once
+        alerts.kick(_tell_buyer(fresh, settings, f"✕ PO rejected · {po.get('number')} · {sup}", f"{who} rejected {po.get('number')} ({step['label']}): {note}. Fix it and send it for approval again.", "#B91C1C", "po_approval_rejected"))
+        return f"{po.get('number')} rejected — the preparer sees your reason."
+    if last:
+        alerts.kick(_tell_buyer(fresh, settings, f"✅ PO approved · {po.get('number')} · {sup}", f"Every approver has approved {po.get('number')} (last: {who}). It can now be issued and sent to {sup} — e-mail or WhatsApp from the PO page.", "#0F766E", "po_approval_done"))
+        return f"{po.get('number')} approved — fully approved, ready to issue and send to {sup}."
+    alerts.kick(_ask(fresh, settings))
     nxt = current_step(fresh) or {}
     return f"{po.get('number')} approved — now with {nxt.get('name') or 'the next approver'} ({nxt.get('label') or ''})."
 
