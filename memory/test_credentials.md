@@ -1,3 +1,6 @@
+> **pt.516 (13/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt516_po_approval_tickets.py -p no:xdist -s` (self-cleaning). Expo UI: `python3 backend/tests/_pt516_po_seed.py` → as 9011 POST `/api/procurement/purchase-orders/<po_id>/approval/request` → `python3 tests/ui_pt516_expo.py` (~3.5 min, run in background; QA 9001/9011/9012/9013) → ALWAYS `_pt516_po_seed.py --remove` + delete QA516 tickets (see `_cleanup_tickets` in the pytest file) + `ticket_counters` TKT-2026 seq back to 28. ITH016–ITH019 live in category `it_hardware`.
+
+
 > **pt.515 (13/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt515_procurement_ast.py -p no:xdist` · `... test_pt515_travel_reply_watch.py` · `... test_pt515_sales_radar.py` (one file per pytest process; wait for /api/health 200 first — editing anything under /app/backend reloads uvicorn). Seeds: `backend/tests/_pt515_asset_seed.py [--remove]` (QA515 furniture + packaging POs by 9001; remove restores GRN-2026 / FUR counters), `backend/tests/_pt515_travel_seed.py [--remove]` (TR-QA515-01, handler 9001). The travel test sets hotel_reply_alert_ids to ['9001'] and RESTORES ['165','187']. UI: `python3 tests/ui_pt515_portal.py` (needs /tmp/ast_ids.txt = last line of the asset seed + the travel seed), `python3 tests/ui_pt515_expo.py`. Never edit / issue / e-mail the real PO-2026-0004.
 
 
