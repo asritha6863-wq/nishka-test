@@ -41,8 +41,8 @@ def _esc(s) -> str:
     return str(s if s is not None else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def _kv(label: str, value, style=_body) -> Paragraph:
-    return Paragraph(f"<b>{_esc(label)}:</b> {_esc(value)}", style)
+def _kv(S: dict, label: str, value) -> Paragraph:
+    return Paragraph(f"<b>{_esc(label)}:</b> {_esc(value)}", S["body"])
 
 
 def _money(v) -> str:
@@ -145,34 +145,47 @@ def build_po_pdf(ctx: dict) -> bytes:
     po{number, date, valid_till, version, credit_days, currency}, supplier{name, address_lines[], contact_person, email, phones[], trn, website},
     lines[{item, model, brand, unit_price, qty, amount}], subtotal, vat_pct, vat, total, words, terms[], ref_no, ref_date,
     signers[{label, name, image(bytes|None)}]
-    pt.514 — a PO that spills onto page 2 is rebuilt tighter so it fits one page; if it still doesn't, the REF + signature
-    block moves to page 2 as one piece (never split)."""
-    pdf, pages = _build(ctx, compact=False)
-    if pages > 1:
-        pdf2, pages2 = _build(ctx, compact=True)
-        if pages2 < pages:
-            pdf = pdf2
+    pt.514/515 — a PO that spills onto page 2 is rebuilt tighter (less spacing, then smaller type, down to 75 %) until it fits one
+    page; if it never does, the roomiest version is used and the REF + signature block moves to page 2 as one piece (never split)."""
+    pdf, pages = _build(ctx, 1.0, compact=False)
+    for f in COMPACT_STEPS:
+        if pages == 1:
+            break
+        pdf2, pages2 = _build(ctx, f, compact=True)
+        if pages2 == 1:
+            pdf, pages = pdf2, 1
     return pdf
 
 
-def _build(ctx: dict, compact: bool) -> tuple:
+COMPACT_STEPS = (1.0, 0.92, 0.86, 0.8, 0.75)
+
+
+def _styles(f: float) -> dict:
+    def sc(name, base):
+        return ParagraphStyle(f"{name}_{f}", parent=base, fontSize=base.fontSize * f, leading=base.leading * f)
+    return {k: (sc(k, v) if f != 1.0 else v) for k, v in {"body": _body, "body_c": _body_c, "body_r": _body_r, "bold": _bold, "bold_c": _bold_c, "bold_r": _bold_r,
+                                                          "small": _small, "band": _band, "company": _company, "words": _words}.items()}
+
+
+def _build(ctx: dict, f: float, compact: bool) -> tuple:
+    S = _styles(f)
     gap = 3 if compact else 6
     pad = 2 if compact else 4
     buf = BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=24, bottomMargin=22,
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=24 if not compact else 18, bottomMargin=22 if not compact else 16,
                             title=f"Purchase Order {ctx['po']['number']}", author=ctx["company"].get("name") or "Nishka Jewellery LLC")
     el: List = []
     co = ctx["company"]
     # ── header: date + company (left) · wordmark (right) ──
-    left = [Paragraph(f"<b>DATE:</b> {_esc(ctx.get('print_date'))}", _body), Spacer(1, 4), Paragraph(_esc(co.get("name")), _company)]
+    left = [Paragraph(f"<b>DATE:</b> {_esc(ctx.get('print_date'))}", S["body"]), Spacer(1, 4), Paragraph(_esc(co.get("name")), S["company"])]
     for ln in co.get("address_lines") or []:
-        left.append(Paragraph(_esc(ln), _body))
+        left.append(Paragraph(_esc(ln), S["body"]))
     right = _logo_cell(ctx)
     head = Table([[left, right]], colWidths=[CONTENT_W - 150, 150])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("ALIGN", (1, 0), (1, 0), "RIGHT"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
     el += [head, Spacer(1, gap + 2)]
     # ── pink band ──
-    band = Table([[Paragraph("PURCHASE ORDER", _band)]], colWidths=[CONTENT_W], rowHeights=[22])
+    band = Table([[Paragraph("PURCHASE ORDER", S["band"])]], colWidths=[CONTENT_W], rowHeights=[22 * f])
     band.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), PINK), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
     el.append(band)
     # ── Delivery to / Invoice to ──
@@ -180,15 +193,15 @@ def _build(ctx: dict, compact: bool) -> tuple:
     d, i = ctx["deliver_to"], ctx["invoice_to"]
     po = ctx["po"]
     def _block(x: dict) -> list:   # pt.350 — blank phone / TRN lines are left out instead of printing "Phone:" with nothing
-        cell = [_kv("Cost center name", x.get("name")), _kv("Address", x.get("address"))]
+        cell = [_kv(S, "Cost center name", x.get("name")), _kv(S, "Address", x.get("address"))]
         if x.get("phone"):
-            cell.append(_kv("Phone", x["phone"]))
+            cell.append(_kv(S, "Phone", x["phone"]))
         if x.get("trn"):
-            cell.append(_kv("TRN", x["trn"]))
+            cell.append(_kv(S, "TRN", x["trn"]))
         return cell
     dcell = _block(d)
-    icell = _block(i) + [_kv("PO number", po.get("number"))]
-    blocks = Table([[Paragraph("Delivery to:", _bold), Paragraph("Invoice to:", _bold)], [dcell, icell]], colWidths=[half, half])
+    icell = _block(i) + [_kv(S, "PO number", po.get("number"))]
+    blocks = Table([[Paragraph("Delivery to:", S["bold"]), Paragraph("Invoice to:", S["bold"])], [dcell, icell]], colWidths=[half, half])
     blocks.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), GREY), ("GRID", (0, 0), (-1, -1), 0.75, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4), ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
@@ -196,24 +209,24 @@ def _build(ctx: dict, compact: bool) -> tuple:
     el.append(blocks)
     # ── Supplier information ──
     s = ctx["supplier"]
-    scell = [_kv("Supplier name", s.get("name"))]
+    scell = [_kv(S, "Supplier name", s.get("name"))]
     addr_lines = [str(x).strip() for x in (s.get("address_lines") or []) if str(x or "").strip()]
     if addr_lines:   # pt.350 — line 1 after the label, line 2 (area / city / country) underneath
-        scell.append(Paragraph(f"<b>Address:</b> {_esc(addr_lines[0])}" + "".join(f"<br/>{_esc(x)}" for x in addr_lines[1:]), _body))
+        scell.append(Paragraph(f"<b>Address:</b> {_esc(addr_lines[0])}" + "".join(f"<br/>{_esc(x)}" for x in addr_lines[1:]), S["body"]))
     if s.get("contact_person"):
-        scell.append(_kv("Contact person", s["contact_person"]))
+        scell.append(_kv(S, "Contact person", s["contact_person"]))
     if s.get("email"):
-        scell.append(_kv("Email", s["email"]))
+        scell.append(_kv(S, "Email", s["email"]))
     if s.get("phones"):
-        scell.append(_kv("Phone" if len(s["phones"]) == 1 else "Phones", " · ".join(s["phones"])))
+        scell.append(_kv(S, "Phone" if len(s["phones"]) == 1 else "Phones", " · ".join(s["phones"])))
     if s.get("trn"):
-        scell.append(_kv("TRN", s["trn"]))
+        scell.append(_kv(S, "TRN", s["trn"]))
     if s.get("website"):
-        scell.append(_kv("Website", s["website"]))
+        scell.append(_kv(S, "Website", s["website"]))
     cur = po.get("currency") or "AED"
-    pcell = [_kv("PO number", po.get("number")), _kv("PO date", po.get("date")), _kv("Valid till", po.get("valid_till") or ""), _kv("Version number", po.get("version", 0)),
-             _kv("Credit period in days", po.get("credit_days", 0)), Paragraph(f"<b>PO currency:</b> {_esc(cur)} {currency_mark(cur, _body.fontSize) if str(cur).upper() == 'AED' else ''}", _body)]
-    sup = Table([[Paragraph("Supplier information:", _bold), ""], [scell, pcell]], colWidths=[half, half])
+    pcell = [_kv(S, "PO number", po.get("number")), _kv(S, "PO date", po.get("date")), _kv(S, "Valid till", po.get("valid_till") or ""), _kv(S, "Version number", po.get("version", 0)),
+             _kv(S, "Credit period in days", po.get("credit_days", 0)), Paragraph(f"<b>PO currency:</b> {_esc(cur)} {currency_mark(cur, S['body'].fontSize) if str(cur).upper() == 'AED' else ''}", S["body"])]
+    sup = Table([[Paragraph("Supplier information:", S["bold"]), ""], [scell, pcell]], colWidths=[half, half])
     sup.setStyle(TableStyle([
         ("SPAN", (0, 0), (1, 0)), ("BACKGROUND", (0, 0), (-1, 0), GREY), ("GRID", (0, 0), (-1, -1), 0.75, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4), ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
@@ -221,21 +234,21 @@ def _build(ctx: dict, compact: bool) -> tuple:
     el += [sup, Spacer(1, gap + 2)]
     # ── line items ──
     widths = [36, 194, 80, 70, 60, 75]
-    mark = currency_mark(cur, _body.fontSize)          # pt.350 — the Dirham sign instead of "AED"
-    rows = [[Paragraph("SI<br/>NO", _bold_c), Paragraph("Item", _bold_c), Paragraph("Brand name", _bold_c), Paragraph(f"Price/Unit<br/>({mark})", _bold_c), Paragraph("Quantity", _bold_c), Paragraph(f"Amount<br/>({mark})", _bold_c)]]
+    mark = currency_mark(cur, S["body"].fontSize)          # pt.350 — the Dirham sign instead of "AED"
+    rows = [[Paragraph("SI<br/>NO", S["bold_c"]), Paragraph("Item", S["bold_c"]), Paragraph("Brand name", S["bold_c"]), Paragraph(f"Price/Unit<br/>({mark})", S["bold_c"]), Paragraph("Quantity", S["bold_c"]), Paragraph(f"Amount<br/>({mark})", S["bold_c"])]]
     lines = list(ctx.get("lines") or [])
     for n, ln in enumerate(lines, 1):
         item = f"<b>{_esc(ln.get('item'))}</b>"
         if ln.get("model"):   # pt.350 — model number under the item name
-            item += f"<br/><font size=9.5>Model: {_esc(ln['model'])}</font>"
+            item += f"<br/><font size={9.5 * f:.1f}>Model: {_esc(ln['model'])}</font>"
         if ln.get("asset"):   # pt.515 — company asset (IT / furniture); tags once the goods are received
-            item += f"<br/><font size=9.5 color='#D83A5D'>Company asset{': ' + _esc(', '.join(ln.get('asset_tags') or [])) if ln.get('asset_tags') else ' — tag on receipt'}</font>"
-        rows.append([Paragraph(str(n), _body_c), Paragraph(item, _body), Paragraph(_esc(ln.get("brand") or ""), _body_c),
-                     Paragraph(_money(ln.get("unit_price")), _body_r), Paragraph(_qty(ln.get("qty")), _body_r), Paragraph(_money(ln.get("amount")), _body_r)])
+            item += f"<br/><font size={9.5 * f:.1f} color='#D83A5D'>Company asset{': ' + _esc(', '.join(ln.get('asset_tags') or [])) if ln.get('asset_tags') else ' — tag on receipt'}</font>"
+        rows.append([Paragraph(str(n), S["body_c"]), Paragraph(item, S["body"]), Paragraph(_esc(ln.get("brand") or ""), S["body_c"]),
+                     Paragraph(_money(ln.get("unit_price")), S["body_r"]), Paragraph(_qty(ln.get("qty")), S["body_r"]), Paragraph(_money(ln.get("amount")), S["body_r"])])
     n_lines = len(rows) - 1
-    rows.append([Paragraph("Total", _body_r), "", "", "", "", Paragraph(f"{mark} {_money(ctx.get('subtotal'))}", _body_r)])
-    rows.append([Paragraph(f"Vat @ {float(ctx.get('vat_pct') or 0):g}%", _body_r), "", "", "", "", Paragraph(f"{mark} {_money(ctx.get('vat'))}", _body_r)])
-    rows.append([Paragraph("Total Amount Include Vat", _bold_r), "", "", "", "", Paragraph(f"{mark} {_money(ctx.get('total'))}", _bold_r)])
+    rows.append([Paragraph("Total", S["body_r"]), "", "", "", "", Paragraph(f"{mark} {_money(ctx.get('subtotal'))}", S["body_r"])])
+    rows.append([Paragraph(f"Vat @ {float(ctx.get('vat_pct') or 0):g}%", S["body_r"]), "", "", "", "", Paragraph(f"{mark} {_money(ctx.get('vat'))}", S["body_r"])])
+    rows.append([Paragraph("Total Amount Include Vat", S["bold_r"]), "", "", "", "", Paragraph(f"{mark} {_money(ctx.get('total'))}", S["bold_r"])])
     t = Table(rows, colWidths=widths, repeatRows=1)
     st = [
         ("BACKGROUND", (0, 0), (-1, 0), GREY), ("GRID", (0, 0), (-1, n_lines), 0.75, LINE), ("BOX", (0, 0), (-1, -1), 0.75, LINE),
@@ -250,24 +263,24 @@ def _build(ctx: dict, compact: bool) -> tuple:
     t.setStyle(TableStyle(st))
     el += [t, Spacer(1, gap)]
     # ── amount in words ──
-    words = Table([[Paragraph(_esc(ctx.get("words")), _words)]], colWidths=[CONTENT_W])
+    words = Table([[Paragraph(_esc(ctx.get("words")), S["words"])]], colWidths=[CONTENT_W])
     words.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.75, LINE), ("TOPPADDING", (0, 0), (-1, -1), pad + 1), ("BOTTOMPADDING", (0, 0), (-1, -1), pad + 2)]))
     el += [words, Spacer(1, gap)]
     # ── payment terms ──
-    terms = [Paragraph(f"{k}. {_esc(x)}", _small) for k, x in enumerate(ctx.get("terms") or [], 1)]
-    tt = Table([[Paragraph("Payment terms &amp; other remarks:", _bold)], [terms or Paragraph("—", _small)]], colWidths=[CONTENT_W])
+    terms = [Paragraph(f"{k}. {_esc(x)}", S["small"]) for k, x in enumerate(ctx.get("terms") or [], 1)]
+    tt = Table([[Paragraph("Payment terms &amp; other remarks:", S["bold"])], [terms or Paragraph("—", S["small"])]], colWidths=[CONTENT_W])
     tt.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), GREY), ("BOX", (0, 0), (-1, -1), 0.75, LINE), ("LINEBELOW", (0, 0), (-1, 0), 0.75, LINE),
                             ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4), ("LEFTPADDING", (0, 0), (-1, -1), 6)]))
     el += [tt, Spacer(1, gap)]
     # ── reference + signatures: kept together on one page ──
-    ref = [Paragraph(f"<b>REF #:</b> {_esc(ctx.get('ref_no') or '')}", _body), Paragraph(f"<b>DATE:</b> {_esc(ctx.get('ref_date') or '')}", _body), Spacer(1, gap)]
+    ref = [Paragraph(f"<b>REF #:</b> {_esc(ctx.get('ref_no') or '')}", S["body"]), Paragraph(f"<b>DATE:</b> {_esc(ctx.get('ref_date') or '')}", S["body"]), Spacer(1, gap)]
     signers = list(ctx.get("signers") or [])[:3]
     while len(signers) < 3:
         signers.append({"label": "", "name": ""})
     third = CONTENT_W / 3
-    sig = Table([[Paragraph(_esc(x.get("label")), _bold_c) for x in signers],
+    sig = Table([[Paragraph(_esc(x.get("label")), S["bold_c"]) for x in signers],
                  [_sig_image(x.get("image")) for x in signers],
-                 [Paragraph(_esc(x.get("name") or ""), _body_c) for x in signers]], colWidths=[third] * 3, rowHeights=[19, 46 if compact else 52, 19])
+                 [Paragraph(_esc(x.get("name") or ""), S["body_c"]) for x in signers]], colWidths=[third] * 3, rowHeights=[19 * f, 46 if compact else 52, 19 * f])
     sig.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), GREY), ("BOX", (0, 0), (-1, -1), 0.75, LINE), ("LINEBELOW", (0, 0), (-1, 0), 0.75, LINE),
         ("LINEBEFORE", (1, 0), (1, -1), 0.75, LINE), ("LINEBEFORE", (2, 0), (2, -1), 0.75, LINE),

@@ -1,3 +1,6 @@
+> **pt.515 (13/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt515_procurement_ast.py -p no:xdist` · `... test_pt515_travel_reply_watch.py` · `... test_pt515_sales_radar.py` (one file per pytest process; wait for /api/health 200 first — editing anything under /app/backend reloads uvicorn). Seeds: `backend/tests/_pt515_asset_seed.py [--remove]` (QA515 furniture + packaging POs by 9001; remove restores GRN-2026 / FUR counters), `backend/tests/_pt515_travel_seed.py [--remove]` (TR-QA515-01, handler 9001). The travel test sets hotel_reply_alert_ids to ['9001'] and RESTORES ['165','187']. UI: `python3 tests/ui_pt515_portal.py` (needs /tmp/ast_ids.txt = last line of the asset seed + the travel seed), `python3 tests/ui_pt515_expo.py`. Never edit / issue / e-mail the real PO-2026-0004.
+
+
 > **pt.513c (13/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt513c_agency_mail.py` (in-process, throwaway trips TR-9999-05131/2/3, LLM + notifications monkeypatched). Graph read-only status: `python3 backend/tests/_pt513_graph_status.py [address]`.
 
 
