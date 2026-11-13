@@ -1,3 +1,6 @@
+> **pt.513c (13/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt513c_agency_mail.py` (in-process, throwaway trips TR-9999-05131/2/3, LLM + notifications monkeypatched). Graph read-only status: `python3 backend/tests/_pt513_graph_status.py [address]`.
+
+
 > **pt.513b (12/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt513_hotel_alerts.py` (TR-QA510-* trips; sets hotel_reply_alert_ids to QA ids during the run and RESTORES ['165','187'] — verify after an aborted run). UI smoke `python3 tests/ui_pt513.py`. `POST /api/travel/hotel-inbox/lock-check` is read-only and safe on preview.
 
 

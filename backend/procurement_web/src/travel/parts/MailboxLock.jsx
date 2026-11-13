@@ -10,6 +10,7 @@ const TEXT = {
   open: (l) => `Not locked yet — the app can also open other company inboxes (tested ${l.other?.address})`,
   own_blocked: (l) => `The app can't open ${l.mailbox} right now — after a Microsoft change wait up to 2 hours, then check again`,
   unknown: () => 'Lock not confirmed — no other company inbox to test against',
+  error: () => "Microsoft didn't answer properly — usually it is still applying a change (up to 2 hours). Check again later",
 };
 
 export function MailboxLock({ lock, onDone }) {

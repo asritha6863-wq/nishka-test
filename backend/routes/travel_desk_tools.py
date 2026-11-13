@@ -351,11 +351,12 @@ async def inbound_quote(request: Request):
     return await route_agency_mail(mail, await get_settings())
 
 
-async def route_agency_mail(mail: dict, s: dict, doc: Optional[dict] = None, log_extra: Optional[dict] = None, from_agency: bool = True) -> dict:
+async def route_agency_mail(mail: dict, s: dict, doc: Optional[dict] = None, log_extra: Optional[dict] = None, from_agency: bool = True, drop_empty: Optional[bool] = None) -> dict:
     """An agency / forwarded travel e-mail → hotel reply, e-ticket or quote on its trip. Shared by the inbound hook and the Nishka One mailbox reader (pt.513).
-    from_agency=False (a mail that only quotes a trip number) is dropped when nothing travel-like is found in it."""
+    from_agency=False → the mail must itself look like a ticket; drop_empty (default: not from_agency) → a mail with no flight / hotel options is not stored."""
     from routes import travel_notify as tn
     from routes.travel_hotel import _reply_ids
+    drop_empty = (not from_agency) if drop_empty is None else drop_empty
     m = TRIP_RX.search(mail["subject"] or "") or TRIP_RX.search(mail["text"] or "")
     number = (doc or {}).get("number") or (m.group(0).upper() if m else None)
     doc = doc or (await db[REQ].find_one({"number": number}, {"_id": 0}) if number else None)
@@ -375,13 +376,13 @@ async def route_agency_mail(mail: dict, s: dict, doc: Optional[dict] = None, log
         res = await inbound_hotel_reply(doc, mail, txt, imgs, s, log)
         if res is not None:
             return res
-    if _looks_like_ticket(mail, doc):  # pt.427 — the agency's e-ticket / confirmation reply
+    if _looks_like_ticket(mail, doc, strict=not from_agency):  # pt.427 — the agency's e-ticket / confirmation reply
         res = await _capture_ticket(doc, mail, txt, imgs, used, s, log)
         if res is not None:
             return res
     data = await _llm_json(_QUOTE_SYS, f"{_trip_ctx(doc)}\n\nQUOTE (forwarded e-mail):\n{txt or '(see attached image)'}", imgs, "inbound", "quote", doc["trip_id"])
     q = _quote_normalize(doc, data)
-    if not from_agency and not q["flight"] and not q["hotel"]:
+    if drop_empty and not q["flight"] and not q["hotel"]:
         await db["travel_inbound_log"].insert_one({**log, "status": "no_options"})
         return {"matched": True, "number": number, "stored": False, "reason": "no flight or hotel options in the mail"}
     files = [f for f in [await _store_quote_file(doc["trip_id"], a, mail["sender"]) for a in used[:5]] if f]
@@ -1158,10 +1159,12 @@ async def save_vendors(body: VendorsIn, request: Request):
 TICKET_RX = re.compile(r"e-?ticket|ticket(s)?\s+(attached|issued|confirmed)|\bPNR\b|booking\s+(confirmation|confirmed|reference)|itinerary\s+receipt|confirmation\s+(no|number)|\bticketed\b|hotel\s+voucher", re.I)
 
 
-def _looks_like_ticket(mail: dict, doc: dict) -> bool:
+def _looks_like_ticket(mail: dict, doc: dict, strict: bool = False) -> bool:
     blob = f"{mail.get('subject') or ''}\n{(mail.get('text') or '')[:4000]}\n" + " ".join(a.get("name") or "" for a in mail.get("attachments") or [])
     if TICKET_RX.search(blob):
         return True
+    if strict:   # pt.513 — a sender that is not a saved agency must say it is a ticket
+        return False
     # we asked this agency to book → treat its reply as a ticket first; the reader falls back to a quote when it is not one
     return bool(doc.get("booking_orders")) and doc.get("status") in ("option_selected", "booked", "with_travel_desk", "options_sent")
 

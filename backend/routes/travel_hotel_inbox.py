@@ -122,7 +122,7 @@ async def _handle(client: httpx.AsyncClient, mb: str, m: dict, s: dict) -> dict:
     mail = {"subject": subject, "sender": f"{frm.get('name') or ''} <{sender}>".strip(), "text": text,
             "attachments": await _attachments(client, mb, m["id"]) if m.get("hasAttachments") else []}
     if how != "hotel":   # pt.513 — travel agency quote / e-ticket
-        res = await route_agency_mail(mail, s, doc=doc, log_extra={"log_id": m["id"][-24:], "source": "graph", "matched_by": how}, from_agency=saved)
+        res = await route_agency_mail(mail, s, doc=doc, log_extra={"log_id": m["id"][-24:], "source": "graph", "matched_by": how}, from_agency=saved, drop_empty=True)
         kind = ("agency_ticket" if res.get("ticket") else "agency_quote" if res.get("inbox_id")
                 else "hotel" if res.get("hotel_email") or res.get("hotel_rates") or res.get("hotel_stage") else None)
         return {"status": "matched" if kind else "ignored", "kind": kind, "number": doc.get("number"),
@@ -300,7 +300,9 @@ async def lock_check() -> dict:
             if code != 404:
                 other = {"address": _mask(e), "status": code}
                 break
-    state = "own_blocked" if own != 200 else "unknown" if not other or other["status"] not in (200, 401, 403) else "open" if other["status"] == 200 else "locked"
+    codes = [own] + ([other["status"]] if other else [])
+    state = ("error" if any(c >= 500 or c == 429 for c in codes) else "own_blocked" if own != 200
+             else "unknown" if not other or other["status"] not in (200, 401, 403) else "open" if other["status"] == 200 else "locked")
     app_id = cl.get("appid") or _cfg()["client"]
     lock = {"state": state, "checked_at": _now(), "mailbox": mb, "own_status": own, "other": other, "app_id": app_id, "sp_oid": cl.get("oid") or "",
             "entra_mail_roles": sorted(r for r in cl.get("roles") or [] if r.startswith("Mail.")), "commands": lock_commands(app_id, cl.get("oid") or "", mb)}

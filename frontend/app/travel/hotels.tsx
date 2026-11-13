@@ -43,6 +43,7 @@ const LOCK_TXT: Record<string, string> = {
   open: 'Not locked yet — can also open other company inboxes (steps on the web Hotels page)',
   own_blocked: "Can't open the Nishka One mailbox right now — wait up to 2 h after a Microsoft change",
   unknown: 'Lock not confirmed — no other inbox to test against',
+  error: "Microsoft didn't answer properly — usually still applying a change (up to 2 h). Check again later",
 };
 
 function LockLine({ lock, onDone }: { lock: any; onDone: () => void }) {
