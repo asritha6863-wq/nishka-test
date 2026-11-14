@@ -8,6 +8,7 @@ When the PO is fully paid its approved supplier invoices are settled (bill clear
 import html as _html
 import logging
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -526,3 +527,95 @@ async def list_all(request: Request, status: str = "open", limit: int = 200):
     rows = [_clean(r) async for r in db[COLL].find(q, {"history": 0, "asked": 0}).sort("requested_at", -1).limit(max(1, min(limit, 1000)))]
     return {"rows": rows, "can_pay": pay, "can_approve": ok, "approver_names": await _names(approver_ids(settings)), "payer_names": await _names(payer_ids(settings)),
             "open_total": _r2(sum(r["amount"] for r in rows if r["status"] in OPEN))}
+
+
+# ───────────────────────── pt.518 — reminders: every 3 working days (Mon–Sat), 09:00–19:00 UAE, e-mail only ─────────────────────────
+REMIND_WD = 3
+REMIND_WINDOW = (9, 19)
+
+
+def _uae(dt) -> datetime:
+    d = datetime.fromisoformat(str(dt).replace("Z", "+00:00")) if not isinstance(dt, datetime) else dt
+    d = d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    return d.astimezone(timezone(timedelta(hours=4)))
+
+
+def working_days_since(start, now) -> int:
+    """Mon–Sat days after `start`'s UAE date up to and including `now`'s UAE date (Sunday off)."""
+    d, end, n = _uae(start).date(), _uae(now).date(), 0
+    while d < end:
+        d += timedelta(days=1)
+        n += d.weekday() != 6
+    return n
+
+
+def in_remind_window(now) -> bool:
+    u = _uae(now)
+    return u.weekday() != 6 and REMIND_WINDOW[0] <= u.hour < REMIND_WINDOW[1]
+
+
+async def run_payment_reminders(force: bool = False, dry_run: bool = False, now=None, req_ids: Optional[list] = None) -> dict:
+    """Hourly from the procurement scheduler: a request waiting 3+ working days for the Finance head's approval (or, once approved, for
+    Accounts to pay) → e-mail to them with the buyer copied; again every 3 working days while it waits. Only 09:00–19:00 UAE, never Sunday."""
+    from routes import approval_engine
+    from routes.procurement import get_settings
+    now = now or datetime.now(timezone.utc)
+    if not force and not in_remind_window(now):
+        return {"skipped": "outside 09:00–19:00 UAE / Sunday", "sent": 0}
+    settings, out, sent = await get_settings(), [], 0
+    q = {"status": {"$in": list(OPEN)}, **({"req_id": {"$in": list(req_ids)}} if req_ids else {})}
+    async for rec in db[COLL].find(q, {"_id": 0, "history": 0, "asked": 0, "notified": 0}):
+        stage = rec["status"]
+        start = rec.get("requested_at") if stage == "requested" else rec.get("approved_at")
+        last = ((rec.get("last_reminder") or {}).get(stage) or {}).get("at")
+        waited = working_days_since(start, now) if start else 0
+        if waited < REMIND_WD or (last and working_days_since(last, now) < REMIND_WD):
+            continue
+        po = await db.proc_purchase_orders.find_one({"po_id": rec["po_id"]}, {"_id": 0, "history": 0})
+        if not po:
+            continue
+        ids = (rec.get("approver_ids") or approver_ids(settings)) if stage == "requested" else payer_ids(settings)
+        to = await _people(ids, po)
+        cc = [p for p in await _people([str((rec.get("requested_by") or {}).get("employee_id") or "")], po) if p.get("email") and p["employee_id"] not in ids]
+        n = len([x for x in rec.get("reminders") or [] if x.get("stage") == stage]) + 1
+        row = {"req_id": rec["req_id"], "number": rec["number"], "stage": stage, "n": n, "waited_wd": waited, "to": [p["employee_id"] for p in to], "cc": [p["employee_id"] for p in cc]}
+        if dry_run:
+            out.append(row)
+            continue
+        who = alerts._first((rec.get("requested_by") or {}).get("name") or "") or "Procurement"
+        what = "waiting for your approval" if stage == "requested" else "approved and waiting for payment"
+        head = f"⏳ Reminder #{n} · Supplier payment {what} · {rec['number']}"
+        lead = (f"{rec['number']} — the {_kind_text(rec)} of {alerts._money(rec['amount'])} to {po['supplier']['name']} for {po['number']} has been {what} for {waited} working days."
+                + (" Please approve or reject it." if stage == "requested" else " Once paid, open the PO and press “Mark paid” with the bank reference."))
+        status = {}
+        for p in [x for x in to if x.get("email")]:
+            html = alerts._html(head.replace("⏳ ", ""), lead, _rows(po, rec, who), "Open the purchase order", alerts.po_link(po["po_id"]), "#B45309")
+            if stage == "requested":
+                link = await approval_engine._link(KIND, rec["req_id"], "", p["employee_id"], "email")
+                html = html.replace("</body>", f"<div style='max-width:560px;margin:0 auto 24px;padding:0 20px'>{approval_engine._buttons(link)}</div></body>")
+            from routes.email_service import send_email_with_attachments
+            try:
+                res = await send_email_with_attachments([p["email"]], f"[Nishka One] {head} — {po['number']} · {po['supplier']['name']}", html, [], cc=[c["email"] for c in cc] or None)
+            except Exception as e:  # noqa: BLE001
+                res = {"success": False, "error": str(e)}
+            status[p["employee_id"]] = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else f"failed: {res.get('error') or 'unknown'}"
+        row["email"] = status or "nobody to e-mail"
+        row["at"] = now.isoformat()
+        await db[COLL].update_one({"req_id": rec["req_id"]}, {"$set": {f"last_reminder.{stage}": {"at": row["at"], "n": n}}, "$push": {"reminders": {k: row[k] for k in ("stage", "n", "at", "to", "cc", "email", "waited_wd")}}})
+        out.append(row)
+        sent += 1
+    return {"sent": sent, "dry_run": dry_run, "results": out}
+
+
+class RunIn(BaseModel):
+    dry_run: Optional[bool] = True
+
+
+@router.post("/payment-requests/run-reminders")
+async def run_reminders_now(body: RunIn, request: Request):
+    """Admins: run the payment reminders now (dry run by default — shows who would be e-mailed)."""
+    from routes.procurement import _ctx
+    actor, settings, caps = await _ctx(request)
+    if not caps["admin"]:
+        raise HTTPException(status_code=403, detail="Admins only")
+    return await run_payment_reminders(force=True, dry_run=body.dry_run is not False)

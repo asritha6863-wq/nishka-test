@@ -31,7 +31,7 @@ export default function ProcurementHome() {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>((['overview', 'requests', 'approvals'].includes(String(tabParam)) ? tabParam : 'overview') as Tab);
   useEffect(() => { if (tabParam && ['overview', 'requests', 'approvals'].includes(String(tabParam))) setTab(tabParam as Tab); }, [tabParam]);
-  const [summary, setSummary] = useState<{ can_raise?: boolean; can_scan_quote?: boolean; inbox_count?: number } | null>(null);
+  const [summary, setSummary] = useState<{ can_raise?: boolean; can_scan_quote?: boolean; inbox_count?: number; can_payments_board?: boolean } | null>(null);
   const loadSummary = useCallback(async () => { try { setSummary((await api.get('/procurement/my-summary', { timeout: 20000 })).data); } catch { setSummary(null); } }, []);
   useFocusEffect(useCallback(() => { loadSummary(); }, [loadSummary]));
 
@@ -65,6 +65,15 @@ export default function ProcurementHome() {
       {tab === 'overview' && (
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }}>
           <MyRequisitionsCard />
+          {summary?.can_payments_board && (
+            <TouchableOpacity style={styles.card} onPress={() => router.push('/procurement/payments-board')} testID="procurement-payments-board">
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Ionicons name="wallet-outline" size={20} color={Colors.primary} />
+                <View style={{ flex: 1 }}><Text style={styles.cardTitle}>Paid vs unpaid</Text><Text style={styles.note}>Advances paid, balances due and invoices waiting — by supplier</Text></View>
+                <Ionicons name="chevron-forward" size={16} color={Colors.textSecondary} />
+              </View>
+            </TouchableOpacity>
+          )}
           <AckChaseCard />
           <SpendCard />
           <Text style={styles.note} testID="procurement-note">

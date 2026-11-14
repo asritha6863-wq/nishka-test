@@ -17,6 +17,7 @@ import PurchaseOrderDetail from './pages/PurchaseOrderDetail';
 import QuoteScan from './pages/QuoteScan';
 import Grns from './pages/Grns';
 import Invoices from './pages/Invoices';
+import PaymentsBoard from './pages/PaymentsBoard';
 import InvoiceDetail from './pages/InvoiceDetail';
 import Inventory from './pages/Inventory';
 import Settings from './pages/Settings';
@@ -34,7 +35,7 @@ import TravelCalendar from './travel/TravelCalendar';
 import TravelReports from './travel/TravelReports';
 import InboundGuide from './travel/InboundGuide';
 import TravelHotels from './travel/TravelHotels';
-import { Plane, CalendarDays, BarChart3, ScanLine, BedDouble } from 'lucide-react';
+import { Plane, CalendarDays, BarChart3, ScanLine, BedDouble, Wallet } from 'lucide-react';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -44,6 +45,7 @@ const NAV = [
   { to: '/quote-scan', label: 'Scan quotation → PO', icon: ScanLine, caps: ['quote_scanner'] },
   { to: '/grns', label: 'Goods Receipts', icon: PackageCheck },
   { to: '/invoices', label: 'Supplier Invoices', icon: Receipt },
+  { to: '/payments-board', label: 'Paid vs unpaid', icon: Wallet, caps: ['__board'], show: (me) => !!me?.can_payments_board },
   { to: '/suppliers', label: 'Suppliers', icon: Building2 },
   { to: '/inventory', label: 'Inventory', icon: Boxes },
   { to: '/holds', label: 'Reorder Holds', icon: PauseCircle, caps: ['admin', 'procurement', 'finance'] },
@@ -179,6 +181,7 @@ function Shell() {
           <Route path="/quote-scan" element={<QuoteScan />} />
           <Route path="/grns" element={<Grns />} />
           <Route path="/invoices" element={<Invoices />} />
+          <Route path="/payments-board" element={<PaymentsBoard />} />
           <Route path="/invoices/:id" element={<InvoiceDetail />} />
           <Route path="/suppliers" element={<Suppliers />} />
           <Route path="/suppliers/:id" element={<SupplierDetail />} />

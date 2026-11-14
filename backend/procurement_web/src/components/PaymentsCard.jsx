@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { Wallet, CheckCircle2, Paperclip, Undo2, ThumbsUp, XCircle } from 'lucide-react';
-import { post, upload, openFile } from '../api';
+import { Wallet, CheckCircle2, Paperclip, Undo2, ThumbsUp, XCircle, FileText, Send } from 'lucide-react';
+import { post, upload, openFile, openPdf } from '../api';
 import { Card, Modal, Field, Input, Textarea, Select, Notice, Badge, useToast } from '../ui';
 import { money, fmtDateTime } from '../format';
 
@@ -54,7 +54,7 @@ function PayRow({ r, p, busy, canApprove, canPay, canRequest, onApprove, onRejec
 }
 
 /** pt.443 / pt.517 — payments on a purchase order: buyer asks (advance / balance after the invoice is approved) → Finance head approves → Accounts pays → supplier + buyer told. */
-export function PaymentsCard({ po, canRequest, canApprove, canPay, onChange }) {
+export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement, onChange }) {
   const toast = useToast();
   const p = po.payments || { rows: [], total: po.total, requested: 0, paid: 0, remaining: po.total };
   const [modal, setModal] = useState(null); // 'request' | {pay: row} | {reject: row}
@@ -75,6 +75,8 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, onChange }) {
   const approve = (r) => run(() => post(`/api/procurement/payment-requests/${r.req_id}/approve`, {}));
   const reject = () => run(() => post(`/api/procurement/payment-requests/${modal.reject.req_id}/reject`, { note: reason }));
   const markPaid = () => run(() => post(`/api/procurement/payment-requests/${modal.pay.req_id}/paid`, { payment_ref: pay.payment_ref, note: pay.note, file_id: pay.file?.file_id || undefined }));
+  const sendStatement = () => { if (window.confirm(`E-mail the payment statement for ${po.number} to ${po.supplier?.name} (PDF attached) and send a WhatsApp note?`)) run(() => post(`/api/procurement/purchase-orders/${po.po_id}/payment-statement/send`, {})); };
+  const lastSt = (po.payment_statements || []).slice(-1)[0];
   const withdraw = (r) => { if (window.confirm(`Withdraw ${r.number}?`)) run(() => post(`/api/procurement/payment-requests/${r.req_id}/cancel`, {}), `${r.number} withdrawn`); };
 
   return (
@@ -94,6 +96,14 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, onChange }) {
             {p.rows.map((r) => <PayRow key={r.req_id} r={r} p={p} busy={busy} canApprove={canApprove} canPay={canPay} canRequest={canRequest} onApprove={approve}
               onReject={(x) => { setErr(''); setReason(''); setModal({ reject: x }); }} onPay={(x) => { setErr(''); setPay({ payment_ref: '', note: '', file: null }); setModal({ pay: x }); }} onWithdraw={withdraw} />)}
           </ul>
+        )}
+        {p.paid > 0 && (
+          <div className="mt-3 pt-3 border-t border-line flex items-center gap-2 flex-wrap text-[12px]" data-testid="po-statement">
+            <span className="font-semibold">Payment statement</span>
+            <button className="btn-ghost !py-1 !px-2.5 text-[12px]" onClick={() => openPdf(`/api/procurement/purchase-orders/${po.po_id}/payment-statement.pdf`)} data-testid="po-statement-pdf"><FileText size={13} /> PDF</button>
+            {canStatement && <button className="btn-dark !py-1 !px-2.5 text-[12px]" disabled={busy} onClick={sendStatement} data-testid="po-statement-send"><Send size={13} /> Send to supplier</button>}
+            {lastSt && <span className="text-ink/55" data-testid="po-statement-last">last sent {fmtDateTime(lastSt.at)} to {lastSt.to} · e-mail {lastSt.email} · WhatsApp {lastSt.whatsapp}</span>}
+          </div>
         )}
       </Card>
 

@@ -217,6 +217,8 @@ app.include_router(procurement_po_approval.router)
 app.include_router(procurement_inbox.router)
 from routes import procurement_payreq  # pt.443 — ask Accounts to pay (advance / balance / full) from the PO
 app.include_router(procurement_payreq.router)
+from routes import procurement_payments_board  # pt.518 — paid vs unpaid board + supplier payment statement
+app.include_router(procurement_payments_board.router)
 from routes import account_unlock  # pt.345 — self-unlock with a code, admin one-tap unlock links
 app.include_router(account_unlock.router)
 from routes import not_me  # pt.408 — "This wasn't me — sign out all devices" link in the sign-in e-mail

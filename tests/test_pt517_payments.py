@@ -42,7 +42,8 @@ def seeded():
     DB.proc_audit.delete_many({"entity_id": INV})
     DB.proc_notify_log.delete_many({"po_id": {"$in": pos}})
     DB.notifications.delete_many({"$or": [{"reference_id": {"$in": pos}}, {"title": {"$regex": "PO-2099-9516|PAYRQ-2026"}, "recipient_employee_id": {"$in": ["9001", "9011", "9012", "9013"]}}]})
-    DB.proc_counters.update_one({"key": "PAYRQ-2026"}, {"$set": {"seq": ST["ctr"]}})
+    if not DB.proc_payment_requests.find_one({"number": {"$gt": f"PAYRQ-2026-{int(ST['ctr']):04d}"}}):  # never rewind past a real request
+        DB.proc_counters.update_one({"key": "PAYRQ-2026"}, {"$set": {"seq": ST["ctr"]}})
     subprocess.run([sys.executable, SEED, "--remove"], capture_output=True, text=True, timeout=120)
     print("cleaned", len(reqs), "payment requests")
 

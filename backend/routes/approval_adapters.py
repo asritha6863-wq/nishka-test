@@ -429,4 +429,4 @@ async def _pay_no(rec, sub, eid, reason):
     return await decide(rec, eid, "reject", reason, "link")
 
 
-register(Adapter("payreq", "Supplier payment approval", _pay_load, _pay_wait, _pay_sum, _pay_ok, _pay_no, head="Nishka One · Procurement"))
+register(Adapter("payreq", "Supplier payment approval", _pay_load, _pay_wait, _pay_sum, _pay_ok, _pay_no, head="Nishka One · Procurement", remind=False))

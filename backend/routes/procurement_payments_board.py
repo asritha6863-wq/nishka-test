@@ -1,0 +1,178 @@
+"""pt.518 — (1) Paid vs unpaid board for Accounts, grouped by supplier: advances paid, other payments, balance due, payments waiting for
+approval / to be paid, supplier invoices waiting. (2) Supplier payment statement per PO: PDF of every payment made + balance left,
+e-mailed to the supplier (PDF attached) with a WhatsApp note from the company number (no links)."""
+import html as _html
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import Response
+from pydantic import BaseModel
+
+from database import db
+from routes import procurement_alerts as alerts
+from routes import procurement_payreq as payreq
+
+router = APIRouter(prefix="/api/procurement", tags=["procurement-payments-board"])
+INV_WAITING = ("matched", "mismatch", "approved")
+
+
+def can_board(actor: dict, caps: dict, settings: dict) -> bool:
+    return bool(payreq.can_pay(actor, caps, settings) or payreq.can_approve(actor, caps, settings) or caps["procurement"] or caps["admin"])
+
+
+def _r2(v) -> float:
+    return round(float(v or 0) + 1e-9, 2)
+
+
+@router.get("/payments/board")
+async def payments_board(request: Request, show: str = "open"):
+    """show=open → suppliers with a balance due or anything waiting · show=all → every supplier with an issued PO."""
+    from routes.procurement import _ctx
+    actor, settings, caps = await _ctx(request)
+    if not can_board(actor, caps, settings):
+        raise HTTPException(status_code=403, detail="The payments board is for Accounts, the Finance head, procurement and admins")
+    pos = [p async for p in db.proc_purchase_orders.find({"status": {"$in": list(payreq.PAYABLE_PO)}}, {"_id": 0, "po_id": 1, "number": 1, "supplier": 1, "supplier_id": 1,
+                                                                                                         "branch": 1, "total": 1, "status": 1, "issued_at": 1, "created_at": 1, "pr_id": 1})]
+    ids = [p["po_id"] for p in pos]
+    reqs, invs = {}, {}
+    async for r in db.proc_payment_requests.find({"po_id": {"$in": ids}}, {"_id": 0, "po_id": 1, "kind": 1, "amount": 1, "status": 1}):
+        reqs.setdefault(r["po_id"], []).append(r)
+    loose = []
+    async for i in db.proc_invoices.find({"$or": [{"po_id": {"$in": ids}}, {"po_id": {"$in": [None, ""]}, "status": {"$in": list(INV_WAITING)}}]},
+                                         {"_id": 0, "inv_id": 1, "po_id": 1, "number": 1, "status": 1, "total": 1, "supplier_name": 1, "supplier_id": 1, "branch": 1}):
+        (invs.setdefault(i["po_id"], []) if i.get("po_id") else loose).append(i)
+    groups = {}
+
+    def _g(sid, name):
+        key = sid or (name or "—").strip().upper()
+        return groups.setdefault(key, {"supplier_id": sid, "supplier": name or "—", "pos": [], "po_count": 0, "po_value": 0.0, "advances_paid": 0.0, "other_paid": 0.0, "paid": 0.0,
+                                       "balance_due": 0.0, "awaiting_approval": 0.0, "to_pay": 0.0, "invoices_waiting": 0, "invoices_waiting_amount": 0.0})
+
+    for p in pos:
+        rs, iv = reqs.get(p["po_id"], []), invs.get(p["po_id"], [])
+        adv = _r2(sum(r["amount"] for r in rs if r["status"] == "paid" and r["kind"] == "advance"))
+        other = _r2(sum(r["amount"] for r in rs if r["status"] == "paid" and r["kind"] != "advance"))
+        inv_paid = _r2(sum(i.get("total") or 0 for i in iv if i["status"] == "paid"))
+        paid = max(_r2(adv + other), inv_paid)  # older POs were settled straight on the invoice
+        if inv_paid > adv + other:
+            other = _r2(paid - adv)
+        total = _r2(p.get("total"))
+        wait_inv = [i for i in iv if i["status"] in INV_WAITING]
+        row = {"po_id": p["po_id"], "number": p["number"], "branch": p.get("branch"), "status": p["status"], "pr_id": p.get("pr_id"), "total": total, "advances_paid": adv, "other_paid": other,
+               "paid": paid, "balance_due": _r2(max(0.0, total - paid)), "awaiting_approval": _r2(sum(r["amount"] for r in rs if r["status"] == "requested")),
+               "to_pay": _r2(sum(r["amount"] for r in rs if r["status"] == "approved")), "invoices_waiting": len(wait_inv),
+               "invoices_waiting_amount": _r2(sum(i.get("total") or 0 for i in wait_inv)), "issued_at": p.get("issued_at") or p.get("created_at")}
+        g = _g(p.get("supplier_id"), (p.get("supplier") or {}).get("name"))
+        g["pos"].append(row)
+        for k in ("advances_paid", "other_paid", "paid", "balance_due", "awaiting_approval", "to_pay", "invoices_waiting_amount"):
+            g[k] = _r2(g[k] + row[k])
+        g["invoices_waiting"] += row["invoices_waiting"]
+        g["po_count"] += 1
+        g["po_value"] = _r2(g["po_value"] + total)
+    for i in loose:  # bills without a PO still count as invoices waiting for that supplier
+        g = _g(i.get("supplier_id"), i.get("supplier_name"))
+        g["invoices_waiting"] += 1
+        g["invoices_waiting_amount"] = _r2(g["invoices_waiting_amount"] + _r2(i.get("total")))
+    rows = list(groups.values())
+    if show != "all":
+        rows = [g for g in rows if g["balance_due"] > 0.009 or g["awaiting_approval"] or g["to_pay"] or g["invoices_waiting"]]
+    for g in rows:
+        g["pos"].sort(key=lambda r: (-r["balance_due"], r["number"]))
+    rows.sort(key=lambda g: (-g["balance_due"], g["supplier"]))
+    keys = ("po_value", "advances_paid", "other_paid", "paid", "balance_due", "awaiting_approval", "to_pay", "invoices_waiting_amount")
+    totals = {k: _r2(sum(g[k] for g in rows)) for k in keys}
+    totals.update(suppliers=len(rows), po_count=sum(g["po_count"] for g in rows), invoices_waiting=sum(g["invoices_waiting"] for g in rows))
+    return {"rows": rows, "totals": totals, "show": show, "approver_names": await payreq._names(payreq.approver_ids(settings)), "payer_names": await payreq._names(payreq.payer_ids(settings))}
+
+
+# ───────────────────────── supplier payment statement ─────────────────────────
+async def _statement(po: dict, settings: dict, actor: dict) -> tuple:
+    from helpers.payment_statement_pdf import build_statement_pdf
+    from routes.procurement import po_pdf_context
+    base = await po_pdf_context(po, settings)
+    paid = [r async for r in db.proc_payment_requests.find({"po_id": po["po_id"], "status": "paid"}, {"_id": 0}).sort("paid_at", 1)]
+    total = _r2(po.get("total"))
+    done = _r2(sum(r["amount"] for r in paid))
+    ctx = {"print_date": base["print_date"], "company": base["company"], "logo": base["logo"], "supplier": base["supplier"], "prepared_by": actor.get("name") or "",
+           "po": {**base["po"], "payment_terms": po.get("payment_terms") or "", "total": total},
+           "payments": [{"date": alerts._ddmmyyyy(r.get("paid_at")), "number": r["number"], "kind": payreq.KINDS[r["kind"]] + (f" {payreq._pct(r)}%" if r.get("pct") else ""),
+                         "bank_ref": r.get("payment_ref") or "", "amount": r["amount"]} for r in paid],
+           "paid": done, "balance": _r2(max(0.0, total - done))}
+    return build_statement_pdf(ctx), ctx
+
+
+@router.get("/purchase-orders/{po_id}/payment-statement.pdf")
+async def statement_pdf(po_id: str, request: Request):
+    from routes.procurement import _ctx, _get_po
+    actor, settings, caps = await _ctx(request)
+    po = await _get_po(po_id, actor, caps)
+    pdf, _ = await _statement(po, settings, actor)
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="Payment-statement-{po["number"]}.pdf"'})
+
+
+class StatementIn(BaseModel):
+    email: Optional[str] = None
+    phone: Optional[str] = None
+
+
+def _statement_mail(po: dict, ctx: dict, settings: dict) -> str:
+    co = _html.escape(settings.get("company_name") or "Nishka Jewellery LLC")
+    sup = po.get("supplier") or {}
+    bal = f"Balance still due: <b>{alerts._money(ctx['balance'])}</b>." if ctx["balance"] > 0.009 else "The PO is now <b>fully paid</b>."
+    return f"""<html><body style="margin:0;background:#F6F7F9;font-family:Segoe UI,Arial,sans-serif;color:#111827">
+  <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #E5E7EB">
+    <div style="background:#D83A5D;color:#fff;padding:14px 20px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700">{co} · Payment statement</div>
+    <div style="padding:20px;font-size:14px">
+      <p style="margin:0 0 10px">Dear {_html.escape(sup.get('contact_person') or sup.get('name') or 'Supplier')},</p>
+      <p style="margin:0 0 10px">Please find attached the payment statement for our Purchase Order <b>{_html.escape(po['number'])}</b> (PO value {alerts._money(ctx['po']['total'])}):
+         {len(ctx['payments'])} payment{'s' if len(ctx['payments']) != 1 else ''} made, total <b>{alerts._money(ctx['paid'])}</b>. {bal}</p>
+      <p style="margin:0 0 10px;font-size:13px">For any question, simply reply to this e-mail quoting {_html.escape(po['number'])}.</p>
+      <p style="margin:14px 0 0;font-size:13px">Regards,<br/>{_html.escape(ctx.get('prepared_by') or 'Procurement')}<br/>{co}</p>
+    </div></div></body></html>"""
+
+
+@router.post("/purchase-orders/{po_id}/payment-statement/send")
+async def send_statement(po_id: str, body: StatementIn, request: Request):
+    """E-mail the statement PDF to the supplier + a WhatsApp note from the company number ("sent to your e-mail", no links). Recorded on the PO."""
+    from routes.email_service import send_email_with_attachments
+    from routes.procurement import _audit, _ctx, _get_po, _hist, _now, _who, can_manage_po, get_po
+    from routes.procurement_grnproof import _digits_phone
+    from routes.procurement_po_docs import _nexus_send, _supplier_phone
+    actor, settings, caps = await _ctx(request)
+    po = await _get_po(po_id, actor, caps)
+    if not (await can_manage_po(po, actor, caps) or caps["procurement"] or caps["admin"] or payreq.can_pay(actor, caps, settings)):
+        raise HTTPException(status_code=403, detail="Only the person who raised this PO, procurement, Accounts or an admin can send the payment statement")
+    pdf, ctx = await _statement(po, settings, actor)
+    if not ctx["payments"]:
+        raise HTTPException(status_code=400, detail="No payment has been made on this PO yet — nothing to put on the statement")
+    sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "email": 1}) or {}
+    mails = po.get("supplier_emails") or []
+    to = str(body.email or (mails[-1].get("to") if mails else "") or (po.get("supplier") or {}).get("email") or sup.get("email") or "").strip()
+    if not to or "@" not in to:
+        raise HTTPException(status_code=400, detail="Add the supplier's e-mail (on the supplier or in the box) — the statement goes by e-mail")
+    phone = _digits_phone(body.phone or "") if (body.phone or "").strip() else _supplier_phone(po, sup)
+    test = await payreq._is_test(po)
+    rec = {"at": _now(), "by": _who(actor), "to": to, "phone": phone or None, "paid": ctx["paid"], "balance": ctx["balance"], "payments": len(ctx["payments"])}
+    if test:
+        rec["email"] = "skipped (QA PO)"
+    else:
+        try:
+            r = await send_email_with_attachments([to], f"Payment statement — Purchase Order {po['number']} — {settings.get('company_name') or 'Nishka Jewellery LLC'}",
+                                                  _statement_mail(po, ctx, settings), [(f"Payment-statement-{po['number']}.pdf", pdf, "application/pdf")])
+        except Exception as e:  # noqa: BLE001
+            r = {"success": False, "error": str(e)}
+        rec["email"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or 'unknown'}"
+        if rec["email"].startswith("failed"):
+            raise HTTPException(status_code=502, detail=f"The e-mail to {to} could not be sent — {rec['email'][8:]}")
+    if phone:
+        co = settings.get("company_name") or "Nishka Jewellery LLC"
+        name = (po.get("supplier") or {}).get("contact_person") or (po.get("supplier") or {}).get("name") or "Supplier"
+        text = (f"Dear {name}, the payment statement for our Purchase Order *{po['number']}* has been sent to your e-mail {to}: {alerts._money(ctx['paid'])} paid, "
+                + (f"balance {alerts._money(ctx['balance'])}." if ctx["balance"] > 0.009 else "the PO is fully paid.") + f" Regards, {actor.get('name') or 'Procurement'} · {co}")
+        rec["whatsapp"] = await _nexus_send(po, phone, text)
+    else:
+        rec["whatsapp"] = "no number on record"
+    note = f"Payment statement ({len(ctx['payments'])} payment(s), paid {alerts._money(ctx['paid'])}, balance {alerts._money(ctx['balance'])}) → {to}: e-mail {rec['email']} · WhatsApp {rec['whatsapp']}"
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"payment_statements": rec, "history": _hist(actor, "payment_statement_sent", note)}, "$set": {"updated_at": _now()}})
+    await _audit(actor, "payment_statement_sent", "purchase_order", po_id, po["number"], note, po.get("branch", ""))
+    return {"ok": True, "record": rec, "message": f"Statement e-mailed to {to} ({rec['email']}) · WhatsApp {rec['whatsapp']}", "po": await get_po(po_id, request)}

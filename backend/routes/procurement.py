@@ -685,6 +685,11 @@ async def _it_head(eid: str) -> bool:
     return await is_it_head(eid)
 
 
+def _board_ok(actor: dict, caps: dict, settings: dict) -> bool:
+    from routes.procurement_payments_board import can_board
+    return can_board(actor, caps, settings)
+
+
 @router.get("/me")
 async def me(request: Request):
     actor, settings, caps = await _ctx(request)
@@ -694,6 +699,7 @@ async def me(request: Request):
         "assigned_branches": actor.get("assigned_branches") or [], "headed_branches": actor.get("headed_branches") or [], "caps": caps,
         # pt.318 — IT head(s) may open Settings just for the setup-checklist templates
         "can_edit_setup_templates": bool(caps["admin"] or await _it_head(str(actor.get("employee_id") or ""))),
+        "can_payments_board": _board_ok(actor, caps, settings),  # pt.518 — Paid vs unpaid board
         # pt.322 — categories whose PO this person raises → "Reorder stock" shortcut
         "po_categories": [{"category_id": c["category_id"], "name": c["name"], "color": c.get("color")} async for c in
                           db.proc_categories.find({"po_issuer_ids": str(actor.get("employee_id") or ""), "is_active": {"$ne": False}}, {"_id": 0, "category_id": 1, "name": 1, "color": 1})],
@@ -2301,6 +2307,7 @@ async def get_po(po_id: str, request: Request):
     po["can_request_payment"] = po["status"] in payreq.PAYABLE_PO and (caps["procurement"] or caps["admin"] or po["can_manage"]) and po["payments"]["remaining"] > 0
     po["can_approve_payment"] = payreq.can_approve(actor, caps, settings)  # pt.517 — Finance head (or admin on behalf)
     po["can_mark_paid"] = payreq.can_pay(actor, caps, settings)  # pt.517 — Accounts (Bimal), finance, admin
+    po["can_send_statement"] = bool(po["can_manage"] or caps["procurement"] or caps["admin"] or po["can_mark_paid"]) and po["payments"]["paid"] > 0  # pt.518
     return po
 
 
@@ -3173,7 +3180,7 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
     pos_mine = pos_mine + pay["to_approve"] + pay["to_pay"]
     return {
         "has_data": bool(open_rows or recent or inbox_rows or counts or pos_mine),
-        "can_raise": can_raise, "can_scan_quote": bool(caps["quote_scanner"]), "scan_direct_po": bool(caps["admin"]), "branches": branches, "all_branches": caps["all_branches"],
+        "can_raise": can_raise, "can_scan_quote": bool(caps["quote_scanner"]), "scan_direct_po": bool(caps["admin"]), "can_payments_board": _board_ok(actor, caps, settings), "branches": branches, "all_branches": caps["all_branches"],
         "open": [_row(p) for p in open_rows], "recent": [_row(p) for p in recent],
         "counts": {"draft": counts.get("draft", 0), "pending": sum(counts.get(s, 0) for s in PR_STAGES), "approved": counts.get("approved", 0),
                    "po_created": counts.get("po_created", 0) + counts.get("invoice_created", 0) + counts.get("issued", 0), "rejected": counts.get("rejected", 0), "total_open": sum(counts.get(s, 0) for s in PR_OPEN)},

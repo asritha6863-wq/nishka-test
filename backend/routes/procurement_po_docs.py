@@ -731,19 +731,40 @@ async def whatsapp_po_to_supplier(po_id: str, body: WhatsAppIn, request: Request
     require_signatures(await signature_status(po), "sent")
     sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "email": 1}) or {}
     phone = _digits_phone(body.phone or "") if (body.phone or "").strip() else _supplier_phone(po, sup)
-    mode = "share" if body.mode == "share" else "link"
+    mode = body.mode if body.mode in ("send", "share") else "link"
+    if mode == "send" and not phone:
+        raise HTTPException(status_code=400, detail="Add the supplier's WhatsApp number (on the supplier or in the box) to send from the company WhatsApp")
     mails = po.get("supplier_emails") or []
     to = str((mails[-1].get("to") if mails else "") or (po.get("supplier") or {}).get("email") or sup.get("email") or "").strip()
     mailbox = await _mailbox()
     text = _wa_supplier_text(po, settings, actor, to, bool(mails))
     wa_url = f"https://wa.me/{phone}?text={quote(text)}" if phone else f"https://wa.me/?text={quote(text)}"
     rec = {"at": _now(), "by": _who(actor), "phone": phone or None, "mode": mode, "version": int(po.get("version") or 0)}
-    note = (f"PO {'shared' if mode == 'share' else 'note sent'} to {(po.get('supplier') or {}).get('name') or 'the supplier'} on WhatsApp" + (f" (+{phone})" if phone else " (contact picked in WhatsApp)")
+    if mode == "send":  # pt.518 — one tap: straight from the company WhatsApp number (e& Nexus), nothing opens on the sender's phone
+        rec["status"] = await _nexus_send(po, phone, text)
+        if rec["status"].startswith("failed"):
+            raise HTTPException(status_code=502, detail=f"WhatsApp could not send to +{phone} — {rec['status'][8:] or 'unknown error'}. Check the number, or use the e-mail.")
+    how = {"send": f"sent from the company WhatsApp ({rec.get('status')})", "share": "shared from the phone", "link": "note opened in the sender's WhatsApp"}[mode]
+    note = (f"PO {how} to {(po.get('supplier') or {}).get('name') or 'the supplier'}" + (f" (+{phone})" if phone else " (contact picked in WhatsApp)")
             + f" — told the PO is in his e-mail{(' ' + to) if to else ''}; asked to confirm through the e-mail")
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"supplier_whatsapps": rec, "history": _hist(actor, "whatsapp_supplier", note)}, "$set": {"whatsapp_sent_at": rec["at"], "updated_at": _now()}})
     await _audit(actor, "po_whatsapp_supplier", "purchase_order", po_id, po["number"], f"{mode} · +{phone}" if phone else mode, po.get("branch", ""))
-    return {"ok": True, "mode": mode, "wa_url": wa_url, "text": text, "phone": phone or None, "to": to or None, "emailed": bool(mails), "mailbox": mailbox,
-            "filename": f"{po['number']}.pdf", "record": rec, "po": await get_po(po_id, request)}
+    msg = (f"Sent on WhatsApp to +{phone} from the company number" if rec.get("status") == "sent" else f"WhatsApp to +{phone}: {rec.get('status')}") if mode == "send" else ""
+    return {"ok": True, "mode": mode, "wa_url": wa_url, "text": text, "phone": phone or None, "to": to or None, "emailed": bool(mails), "mailbox": mailbox, "status": rec.get("status"),
+            "message": msg, "filename": f"{po['number']}.pdf", "record": rec, "po": await get_po(po_id, request)}
+
+
+async def _nexus_send(po: dict, phone: str, text: str) -> str:
+    """Company WhatsApp (e& Nexus template text) — QA POs never reach a real number."""
+    from routes.procurement_po_approval import _is_test
+    from routes.whatsapp_service import send_whatsapp_text
+    if await _is_test(po):
+        return "skipped (QA PO)"
+    try:
+        r = await send_whatsapp_text(phone, " ".join(text.split("\n")), context={"module": "routes.procurement_po_docs", "kind": "po_to_supplier", "po_id": po["po_id"]})
+    except Exception as e:  # noqa: BLE001
+        r = {"success": False, "error": str(e)}
+    return "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
 
 
 # ─────────────────────────────── pt.352 — confirmation reminders to the supplier · pt.436 — WhatsApp chase ───────────────────────────────

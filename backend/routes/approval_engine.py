@@ -43,6 +43,7 @@ class Adapter:
     reject: Callable[[dict, str, str, str], Awaitable[str]]  # (item, sub, approver, reason) → message
     head: str = "Nishka One · Approvals"
     on_reminded: Optional[Callable[[dict, str, str], Awaitable[None]]] = None
+    remind: bool = True  # pt.517 — False when the module sends its own reminders (supplier payments: every 3 working days)
 
 
 ADAPTERS: dict = {}
@@ -203,6 +204,8 @@ async def run_reminders(force: bool = False, dry_run: bool = False) -> dict:
             closed += 1
             if not dry_run:
                 await db[REQS].update_one({"key": r["key"]}, {"$set": {"open": False, "closed_at": now}})
+            continue
+        if not a.remind:
             continue
         last = _utc(r.get("email_at") or r.get("asked_at") or r.get("first_at"))
         if now - last < timedelta(hours=REMIND_HOURS):

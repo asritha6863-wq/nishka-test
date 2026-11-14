@@ -840,6 +840,10 @@ async def _loop():
                 tres = await run_travel_reminders()
                 if any(v for k, v in tres.items() if k != "skipped"):
                     logger.info("[travel-reminders] %s", tres)
+                from routes.procurement_payreq import run_payment_reminders  # pt.518 — supplier payments waiting 3+ working days
+                pyres = await run_payment_reminders()
+                if pyres.get("sent"):
+                    logger.info("[proc-payments] e-mailed %s payment reminder(s)", pyres["sent"])
         except Exception as e:  # noqa: BLE001
             logger.error("[proc-aging] loop error: %s", e)
         await asyncio.sleep(3600)
