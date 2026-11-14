@@ -1673,6 +1673,42 @@ async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings:
             alerts.kick(alerts.notify_ready_for_po(fresh, actor, settings))
 
 
+@router.post("/requisitions/{pr_id}/add-cluster-step")
+async def add_cluster_step(pr_id: str, request: Request, note: str = ""):
+    """pt.521 — a request raised before the Cluster Head step: put the Store Head's manager back into its chain (SuperAdmin / 007).
+    If the request is already past that point it goes back to him; he gets the usual WhatsApp + e-mail with one-tap links."""
+    actor, settings, caps = await _ctx(request)
+    if not (str(actor.get("employee_id")) == "007" or str(actor.get("role") or "").lower() == "superadmin"):
+        raise HTTPException(status_code=403, detail="Only SuperAdmin or 007 can change an approval chain")
+    pr = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
+    if not pr:
+        raise HTTPException(status_code=404, detail="Requisition not found")
+    if pr.get("status") not in PR_STAGES:
+        raise HTTPException(status_code=400, detail="This requisition is not awaiting approval")
+    stages = list(pr.get("stages") or [])
+    if "pending_cluster_head" in stages:
+        raise HTTPException(status_code=400, detail="This request already has a Cluster Head step")
+    ids = await _cluster_head_ids(pr, await alerts.branch_heads(), settings)
+    if not ids:
+        raise HTTPException(status_code=400, detail="No Cluster Head for this request — the Store Head's manager is not on record, or is the Operations Head")
+    at = stages.index("pending_store_head") + 1 if "pending_store_head" in stages else 0
+    stages.insert(at, "pending_cluster_head")
+    back = pr["status"] in stages and stages.index(pr["status"]) > at
+    who = await db.users.find_one({"employee_id": ids[0]}, {"_id": 0, "name": 1}) or {}
+    ts = _now()
+    upd = {"stages": stages, "cluster_head_ids": ids, "updated_at": ts, **({"status": "pending_cluster_head", "stage_entered_at": ts} if back else {})}
+    msg = f"Cluster Head step added — {who.get('name') or ids[0]} ({ids[0]}) approves after the Store Head" + (f", sent back from {_stage_label(pr['status'])}" if back else "") + (f". {note.strip()}" if note.strip() else "")
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": upd, "$push": {"history": _hist(actor, "chain_changed", msg)}})
+    await _audit(actor, "pr_chain_changed", "requisition", pr_id, pr.get("number") or "", msg, pr.get("branch") or "")
+    notified = []
+    if back:
+        fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
+        last = next((a for a in reversed(pr.get("approvals") or []) if a.get("action") == "approved"), None)
+        fwd = (last or {}).get("by") or None
+        notified = await alerts.notify_stage(fresh, "pending_cluster_head", fwd, settings, reason="forwarded" if fwd else "submitted")
+    return {"number": pr.get("number"), "status": upd.get("status", pr["status"]), "stages": stages, "cluster_head_ids": ids, "note": msg, "notified": notified}
+
+
 @router.post("/requisitions/{pr_id}/approve")
 async def approve_requisition(pr_id: str, body: ActionIn, request: Request):
     actor, settings, caps = await _ctx(request)

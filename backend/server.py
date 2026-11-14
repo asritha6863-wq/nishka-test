@@ -130,6 +130,8 @@ app.include_router(salesperson_aliases.router)
 from routes import alert_routing_preview
 app.include_router(alert_routing_preview.router)
 app.include_router(gp_distribution.router)
+from routes import approval_digest as _approval_digest  # pt.521 — morning approvals WhatsApp
+app.include_router(_approval_digest.router)
 app.include_router(crm.router)
 app.include_router(security.router)
 app.include_router(crm_meta.router)
@@ -835,6 +837,7 @@ async def _deferred_boot():
             # Start BioTime sync scheduler (every 10 minutes)
             from routes.biotime_sync import biotime_sync_loop
             asyncio.create_task(biotime_sync_loop())
+            asyncio.create_task(_approval_digest.digest_loop())  # pt.521 — 10:00 UAE, Mon–Sat
 
             # Start Scheduled Sales Reports scheduler (polls every minute)
             from routes.scheduled_reports import start_scheduler as start_scheduled_reports
