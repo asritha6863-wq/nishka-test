@@ -1263,9 +1263,9 @@ async def send_approver_test(settings: dict, actor: dict) -> dict:
     for p in {x["employee_id"]: x for x in people}.values():
         role = " + ".join(dict.fromkeys(roles.get(p["employee_id"], [])))
         lead = (f"Hi {p['name'].split()[0].title()}, you are set up as {role} in the purchase-requisition chain "
-                f"(Requester → Store Head → Budget Controller → Operations Head → Finance → PO). From now on you will get a WhatsApp + e-mail like this one whenever a "
-                f"requisition needs your action, when a PR is stuck for 2 working days, and for PO deliveries due / overdue. Approve, return or reject from the "
-                f"app Home card or the portal inbox. This is a one-time test sent by {actor.get('name') or actor.get('employee_id')}.")
+                f"(Requester → Store Head → Cluster Head → Budget Controller → Operations Head → Finance → PO). From now on you will get a WhatsApp + e-mail like this one whenever a "
+                f"requisition needs your action, when a PR is stuck for 2 working days, and for PO deliveries due / overdue. Please approve through the e-mail or open the portal "
+                f"(app Home card or the portal inbox). This is a one-time test sent by {actor.get('name') or actor.get('employee_id')}.")
         wa = f"{head} | {lead} | Inbox: {_base_url()}/api/portal?page=procurement&route=/approvals"
         html = _html(head, lead, [("Your role", role), ("Sent by", actor.get("name") or "")], "Open approvals inbox", f"{_base_url()}/api/portal?page=procurement&route=/approvals", "#15803D")
         rows += await _dispatch(kind="approver_test", pr={"pr_id": None, "number": "TEST", "branch": ""}, people=[p], wa_text=wa, subject=f"[Nishka One] {head}", html=html,

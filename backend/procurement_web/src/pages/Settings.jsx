@@ -46,12 +46,12 @@ const fourOn = (c) => (c.po_four_signers ?? c.category_id === 'marketing');
 /* pt.519 — 4 signature boxes on the PO PDF (Prepared · Line Manager · Director · Owner) — SuperAdmin / 007 only */
 function FourSigners({ edit, setEdit, users, canFour }) {
   const on = fourOn(edit);
-  const pick = (k, label, auto, tid) => <Field label={label}><Select value={edit[k] || ''} disabled={!canFour || !on} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} data-testid={tid}><option value="">{auto}</option>{users.map((u) => <option key={u.employee_id} value={u.employee_id}>{u.employee_id} · {u.name}</option>)}</Select></Field>;
+  const pick = (k, label, auto, tid) => <Field label={label}><Select value={edit[k] || ''} disabled={!canFour || !on || !users.length} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} data-testid={tid}><option value="">{users.length ? auto : 'Loading people…'}</option>{users.map((u) => <option key={u.employee_id} value={u.employee_id}>{u.employee_id} · {u.name}</option>)}</Select></Field>;
   return (
     <div className="rounded-xl bg-paper p-3" data-testid="settings-category-four-signers">
       <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={on} disabled={!canFour} onChange={(e) => setEdit({ ...edit, po_four_signers: e.target.checked })} data-testid="settings-category-four-toggle" /> 4 signatures on the PO PDF</label>
       <p className="text-[12px] text-ink/55 mt-1 mb-2">Prepared by (creator) → <b>Manager</b> → <b>Director</b> → <b>Owner</b>. Leave a box on automatic to use the creator's own manager / director from Employee Management, and 007 as the owner.{!canFour && ' Only SuperAdmin or 007 can change this.'}</p>
-      {on && <div className="grid sm:grid-cols-3 gap-3">
+      {on && <div className="grid gap-3">
         {pick('po_line_manager_id', 'Manager', "Automatic — creator's manager", 'settings-category-four-manager')}
         {pick('po_director_id', 'Director', "Automatic — creator's director", 'settings-category-four-director')}
         {pick('po_owner_id', 'Owner', 'Automatic — 007', 'settings-category-four-owner')}
@@ -119,14 +119,14 @@ function CategoriesCard({ users, canManage }) {
               {(edit.po_issuer_ids || []).map((id) => <span key={id} className="pill bg-brand text-white !py-1 !pl-3" data-testid={`settings-category-po-chip-${id}`}>{byId[id]?.name || id} <span className="opacity-60 num">{id}</span><button onClick={() => setEdit({ ...edit, po_issuer_ids: edit.po_issuer_ids.filter((x) => x !== id) })} className="ml-1 rounded-full hover:bg-white/20 p-0.5" aria-label="Remove"><X size={12} /></button></span>)}</div>
             <Select value="" onChange={(e) => e.target.value && setEdit({ ...edit, po_issuer_ids: [...(edit.po_issuer_ids || []), e.target.value] })} data-testid="settings-category-po-select"><option value="">Add a PO owner…</option>{users.filter((u) => !(edit.po_issuer_ids || []).includes(u.employee_id)).map((u) => <option key={u.employee_id} value={u.employee_id}>{u.employee_id} · {u.name} — {(u.role || '').replace(/_/g, ' ')}{u.department ? ` · ${u.department}` : ''}</option>)}</Select>
           </div>
-          <div data-testid="settings-category-po-signers">
+          {!fourOn(edit) && <div data-testid="settings-category-po-signers">
             <div className="label">PO PDF signature boxes (pt.342)</div>
             <p className="text-[12px] text-ink/55 mb-2">By default <b>Checked and Verified by</b> is the Category Head who approved (else the Technical Validator) and <b>Approved by</b> is the Operations Head (or the MD when that step applied). Name someone here to print a fixed person for this category instead.</p>
             <div className="grid sm:grid-cols-2 gap-3">
               <Field label="Checked and Verified by"><Select value={edit.po_checked_by_id || ''} onChange={(e) => setEdit({ ...edit, po_checked_by_id: e.target.value })} data-testid="settings-category-po-checked"><option value="">Automatic — from the approval chain</option>{users.map((u) => <option key={u.employee_id} value={u.employee_id}>{u.employee_id} · {u.name}</option>)}</Select></Field>
               <Field label="Approved by"><Select value={edit.po_approved_by_id || ''} onChange={(e) => setEdit({ ...edit, po_approved_by_id: e.target.value })} data-testid="settings-category-po-approved"><option value="">Automatic — Operations Head / MD</option>{users.map((u) => <option key={u.employee_id} value={u.employee_id}>{u.employee_id} · {u.name}</option>)}</Select></Field>
             </div>
-          </div>
+          </div>}
           {edit.category_id && <FourSigners edit={edit} setEdit={setEdit} users={users} canFour={canFour} />}
           {edit.category_id && <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={edit.is_active !== false} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} data-testid="settings-category-active" /> Shown to requesters</label>}
           <div className="flex justify-end gap-2 pt-2"><button className="btn-ghost" onClick={() => setEdit(null)} data-testid="settings-category-back">Back</button><button className="btn-primary" disabled={busy || !edit.name.trim()} onClick={save} data-testid="settings-category-save"><Save size={15} /> Save</button></div>

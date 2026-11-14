@@ -1102,9 +1102,11 @@ def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
             notes.append("Store Head raised this request — Store Head step skipped (never routed down to the store manager); goes straight to the next approver")
         else:
             notes.append(f"No Store Head configured for {pr.get('branch')} — Store Head step skipped")
-    cluster = [str(x) for x in (pr.get("cluster_head_ids") or []) if str(x) and str(x) != requester and str(x) not in store_heads and str(x) not in lm]
+    cluster = [str(x) for x in (pr.get("cluster_head_ids") or []) if str(x) and str(x) != requester and str(x) not in store_heads and str(x) not in lm and str(x) not in owners]
     if cluster:
         stages.append("pending_cluster_head")  # the Store Head's own manager (cluster head) before the money steps
+    elif str(pr.get("branch") or "").upper() != ho and ("pending_store_head" in stages or alerts.store_head_self_raised(pr, heads)):
+        notes.append("Cluster Head step skipped — the Store Head's manager is not on record, is the Operations Head, or already approves another step")
     validators = [str(x) for x in (pr.get("tech_validator_ids") or []) if str(x) and str(x) != requester]
     if validators:
         stages.append("pending_tech_validation")  # pt.313 — e.g. IT assistant checks specs / stock, records a recommendation
