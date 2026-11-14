@@ -264,7 +264,7 @@ export default function PurchaseOrderDetail() {
               { h: 'Total', right: true, render: (i) => money(i.total) },
             ]} />
           </Card>
-          <PaymentsCard po={po} canRequest={!!po.can_request_payment} canPay={!!po.can_mark_paid} onChange={reload} />
+          <PaymentsCard po={po} canRequest={!!po.can_request_payment} canApprove={!!po.can_approve_payment} canPay={!!po.can_mark_paid} onChange={reload} />
         </div>
         <div className="space-y-4">
           <PoApprovalCard po={po} onChanged={reload} />

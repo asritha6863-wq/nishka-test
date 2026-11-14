@@ -18,18 +18,21 @@ const TABS = [
 const KIND = { advance: 'Advance', balance: 'Balance', full: 'Full payment' };
 
 function PaymentRequests({ nav }) {
-  const { data, loading } = useAsync(() => get('/api/procurement/payment-requests?status=requested'), []);
+  const { data, loading } = useAsync(() => get('/api/procurement/payment-requests?status=open'), []);
   if (loading) return <Spinner />;
   const rows = data?.rows || [];
+  const approver = data?.approver_names?.join(', ') || 'the Finance head';
+  const payer = data?.payer_names?.join(', ') || 'Accounts';
   return (
     <Card pad={false} className="rise" testId="payreq-card">
-      <div className="px-4 py-3 border-b border-line text-[12.5px] text-ink/60 flex items-center gap-2"><Wallet size={14} /> Procurement asks for these payments before or after delivery. Open the PO and press <b>Mark paid</b> once the transfer is done{rows.length ? <> — <b className="num text-ink" data-testid="payreq-open-total">{money(data.open_total)}</b> waiting</> : ''}.</div>
-      <Table testId="payreq-table" rows={rows} rowKey={(r) => r.req_id} onRow={(r) => nav(`/purchase-orders/${r.po_id}`)} empty={<Empty title="Nothing waiting for payment" hint="Procurement raises a request from the purchase order page (“Ask Accounts to pay”)." />} cols={[
+      <div className="px-4 py-3 border-b border-line text-[12.5px] text-ink/60 flex items-center gap-2"><Wallet size={14} /> The buyer asks (advance, or the balance once the invoice is approved) → {approver} approves → {payer} pays and presses <b>Mark paid</b> on the PO with the bank reference{rows.length ? <> — <b className="num text-ink" data-testid="payreq-open-total">{money(data.open_total)}</b> open</> : ''}.</div>
+      <Table testId="payreq-table" rows={rows} rowKey={(r) => r.req_id} onRow={(r) => nav(`/purchase-orders/${r.po_id}`)} empty={<Empty title="Nothing waiting for payment" hint="The buyer raises a request from the purchase order page (“Ask for payment”)." />} cols={[
         { h: 'Request', render: (r) => <><div className="num font-bold">{r.number}</div><div className="text-[11px] text-ink/45">{fmtDateTime(r.requested_at)}</div></> },
         { h: 'Supplier', render: (r) => <span className="font-semibold">{r.supplier_name}</span> },
         { h: 'PO', render: (r) => <span className="num">{r.po_number}</span> },
         { h: 'Store', key: 'branch' },
         { h: 'Type', render: (r) => <Badge status="pending_finance">{KIND[r.kind]}{r.pct ? ` ${String(r.pct).replace(/\.0+$/, '')}%` : ''}</Badge> },
+        { h: 'Status', render: (r) => <span data-testid={`payreq-status-${r.number}`}>{r.status === 'approved' ? <Badge status="approved">approved — to pay</Badge> : <Badge status="pending_finance">waiting for {approver}</Badge>}</span> },
         { h: 'Asked by', render: (r) => <>{r.requested_by?.name}{r.note ? <div className="text-[11px] text-ink/50 max-w-[260px] truncate" title={r.note}>{r.note}</div> : null}</> },
         { h: 'Amount', right: true, render: (r) => <b className="num">{money(r.amount)}</b> },
       ]} />
@@ -42,7 +45,7 @@ export default function Invoices() {
   const [sp, setSp] = useSearchParams();
   const tab = sp.get('tab') || (sp.get('status') === 'approved' ? 'approved' : 'review');
   const { data, loading } = useAsync(() => get('/api/procurement/invoices?limit=500'), []);
-  const { data: pr } = useAsync(() => get('/api/procurement/payment-requests?status=requested').catch(() => null), []);
+  const { data: pr } = useAsync(() => get('/api/procurement/payment-requests?status=open').catch(() => null), []);
   const rows = useMemo(() => { const t = TABS.find((x) => x.value === tab); const r = data?.invoices || []; return t?.statuses ? r.filter((x) => t.statuses.includes(x.status)) : r; }, [data, tab]);
   const counts = useMemo(() => Object.fromEntries(TABS.map((t) => [t.value, t.value === 'payments' ? (pr?.rows || []).length : (data?.invoices || []).filter((x) => !t.statuses || t.statuses.includes(x.status)).length])), [data, pr]);
   const today = new Date().toISOString().slice(0, 10);

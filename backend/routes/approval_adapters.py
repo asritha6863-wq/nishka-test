@@ -400,3 +400,33 @@ async def _po_no(po, sub, eid, reason):
 
 
 register(Adapter("po", "Purchase order approval", _po_load, _po_wait, _po_sum, _po_ok, _po_no, head="Nishka One · Procurement"))
+
+
+
+# ───────────────────────── pt.517 — supplier payment requests: Finance head approval (ref = req_id) ─────────────────────────
+async def _pay_load(ref, sub):
+    return await db.proc_payment_requests.find_one({"req_id": ref}, {"_id": 0})
+
+
+async def _pay_wait(rec, sub, eid):
+    from routes.procurement import get_settings
+    from routes.procurement_payreq import waiting_for
+    return waiting_for(rec, eid, await get_settings())
+
+
+async def _pay_sum(rec, sub):
+    from routes.procurement_payreq import summary
+    return await summary(rec)
+
+
+async def _pay_ok(rec, sub, eid):
+    from routes.procurement_payreq import decide
+    return await decide(rec, eid, "approve", "", "link")
+
+
+async def _pay_no(rec, sub, eid, reason):
+    from routes.procurement_payreq import decide
+    return await decide(rec, eid, "reject", reason, "link")
+
+
+register(Adapter("payreq", "Supplier payment approval", _pay_load, _pay_wait, _pay_sum, _pay_ok, _pay_no, head="Nishka One · Procurement"))

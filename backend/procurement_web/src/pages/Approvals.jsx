@@ -34,6 +34,20 @@ export default function Approvals() {
           ]} />
         </Card>
       )}
+      {[['payments_to_approve', 'Supplier payments awaiting your approval', 'inbox-pay-approve', 'open the PO to approve or reject — Accounts pays after you approve'],
+        ['payments_to_pay', 'Approved supplier payments to make', 'inbox-pay-make', 'pay, then open the PO → Mark paid with the bank reference']].map(([k, title, tid, hint]) => d[k]?.length > 0 && (
+        <Card key={k} title={`${title} · ${d[k].length}`} pad={false} className="mb-4 rise" testId={tid} right={<span className="text-[11.5px] text-ink/45">{hint}</span>}>
+          <Table testId={`${tid}-table`} rows={d[k]} rowKey={(r) => r.req_id} onRow={(r) => nav(`/purchase-orders/${r.po_id}`)} cols={[
+            { h: 'Request', render: (r) => <><span className="num font-bold" data-testid={`${tid}-${r.number}`}>{r.number}</span><div className="text-[11px] text-ink/45 num">{r.po_number}</div></> },
+            { h: 'Supplier', key: 'supplier_name' },
+            { h: 'Store', key: 'branch' },
+            { h: 'Type', render: (r) => <span className="pill bg-amber-soft text-amber">{{ advance: 'Advance', balance: 'Balance', full: 'Full payment' }[r.kind]}{r.pct ? ` ${String(r.pct).replace(/\.0+$/, '')}%` : ''}</span> },
+            { h: 'Asked by', render: (r) => <>{r.requested_by?.name}{r.approved_by ? <div className="text-[11px] text-ink/45">approved by {r.approved_by.name}</div> : null}</> },
+            { h: 'Asked', render: (r) => fmtDateTime(r.requested_at) },
+            { h: 'Amount', right: true, render: (r) => <b className="num">{money(r.amount)}</b> },
+          ]} />
+        </Card>
+      ))}
       {d.requisitions?.length > 0 && (
         <Card title={`Requisitions awaiting your approval · ${d.requisitions.length}`} pad={false} className="mb-4 rise" testId="inbox-requisitions">
           <Table testId="inbox-pr" rows={d.requisitions} rowKey={(r) => r.pr_id} onRow={(r) => nav(`/requisitions/${r.pr_id}`)} cols={[

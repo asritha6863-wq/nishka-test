@@ -16,13 +16,14 @@ import { api } from '../../services/api';
 import { Row, InboxRow, InboxItem, RequisitionRow, ActionModal, useRequisitionAction, openRequest, DONE_STATES, money, byName } from '../../components/procurement/shared';
 import { DhText } from '../../components/Dirham';
 import { PoApprovals, PoToApprove } from '../../components/procurement/PoApprovals';
+import { PaymentApprovals, PayReq } from '../../components/procurement/PaymentApprovals';
 
 type Tab = 'overview' | 'requests' | 'approvals';
 const FILTERS: [string, string][] = [['open', 'Open'], ['pending', 'Awaiting approval'], ['done', 'Approved & ordered'], ['draft', 'Drafts'], ['closed', 'Rejected / closed'], ['mine', 'Mine']];
 const PENDING = (s: string) => s.startsWith('pending_');
 const matches = (r: Row, f: string) => f === 'open' ? !['rejected', 'cancelled', 'closed'].includes(r.status) : f === 'pending' ? PENDING(r.status) : f === 'done' ? DONE_STATES.includes(r.status) : f === 'draft' ? r.status === 'draft' : f === 'closed' ? ['rejected', 'cancelled', 'closed'].includes(r.status) : f === 'mine' ? r.is_mine : true;
 
-type Inbox = { requisitions: InboxRow[]; invoices: any[]; pos_to_issue: any[]; to_convert: Row[]; lifecycle: (Row & { next_action: string; status_label: string })[]; on_behalf: (Row & { waiting_on?: { name: string }[] })[]; pos_to_approve?: PoToApprove[]; count: number };
+type Inbox = { requisitions: InboxRow[]; invoices: any[]; pos_to_issue: any[]; to_convert: Row[]; lifecycle: (Row & { next_action: string; status_label: string })[]; on_behalf: (Row & { waiting_on?: { name: string }[] })[]; pos_to_approve?: PoToApprove[]; payments_to_approve?: PayReq[]; payments_to_pay?: PayReq[]; count: number };
 const NEXT_LABEL: Record<string, string> = { goods_received: 'Confirm goods received', invoice_submitted: 'Record the supplier invoice', bill_cleared: 'Clear the bill' };
 
 export default function ProcurementHome() {
@@ -144,6 +145,7 @@ function ApprovalsTab({ onChanged }: { onChanged: () => void }) {
       {d && (
         <>
           <PoApprovals rows={d.pos_to_approve || []} onDone={async () => { await load(); onChanged(); }} />
+          <PaymentApprovals toApprove={d.payments_to_approve || []} toPay={d.payments_to_pay || []} onDone={async () => { await load(); onChanged(); }} />
           <View style={[styles.card, { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]} testID="procurement-inbox">
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Ionicons name="alert-circle" size={16} color="#92400E" />

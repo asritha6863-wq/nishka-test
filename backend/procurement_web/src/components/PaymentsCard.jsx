@@ -1,106 +1,134 @@
 import React, { useRef, useState } from 'react';
-import { Wallet, CheckCircle2, Paperclip, Undo2 } from 'lucide-react';
-import { post, upload } from '../api';
+import { Wallet, CheckCircle2, Paperclip, Undo2, ThumbsUp, XCircle } from 'lucide-react';
+import { post, upload, openFile } from '../api';
 import { Card, Modal, Field, Input, Textarea, Select, Notice, Badge, useToast } from '../ui';
 import { money, fmtDateTime } from '../format';
 
 const KIND = { advance: 'Advance', balance: 'Balance', full: 'Full payment' };
+const pct = (r) => (r.pct ? ` ${String(r.pct).replace(/\.0+$/, '')}%` : '');
+const first = (n) => String(n || '').split(' ')[0];
+const STATE = {
+  requested: ['pending_finance', (p) => `waiting for ${p.approver_names?.join(', ') || 'Finance head'}'s approval`],
+  approved: ['approved', (p) => `approved — ${p.payer_names?.join(', ') || 'Accounts'} to pay`],
+  paid: ['paid', () => 'paid'], rejected: ['rejected', () => 'rejected'], cancelled: ['cancelled', () => 'withdrawn'],
+};
 
-/** pt.443 — "Ask Accounts to pay" on a purchase order + the list of requests (requested / paid / withdrawn). */
-export function PaymentsCard({ po, canRequest, canPay, onChange }) {
+function FilePick({ file, onFile, busy, label, testId }) {
+  const ref = useRef(null);
+  return (
+    <div className="mt-3 flex items-center gap-2 text-[12.5px]">
+      <input ref={ref} type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => { onFile(e.target.files?.[0]); if (ref.current) ref.current.value = ''; }} data-testid={`${testId}-input`} />
+      <button className="btn-ghost !py-1.5 !px-3 text-[12px]" disabled={busy} onClick={() => ref.current?.click()} data-testid={`${testId}-btn`}><Paperclip size={13} /> {file ? 'Replace document' : label}</button>
+      {file && <span className="text-ink/60" data-testid={`${testId}-name`}>{file.name}</span>}
+    </div>
+  );
+}
+
+function PayRow({ r, p, busy, canApprove, canPay, canRequest, onApprove, onReject, onPay, onWithdraw }) {
+  const [badge, text] = STATE[r.status] || ['cancelled', () => r.status];
+  const sn = r.supplier_notice;
+  return (
+    <li className="rounded-lg border border-line px-3 py-2 text-[12.5px]" data-testid={`po-pay-row-${r.number}`}>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div><span className="num font-bold">{r.number}</span> · {KIND[r.kind]}{pct(r)} · <b className="num">{money(r.amount)}</b> <Badge status={badge}><span data-testid={`po-pay-status-${r.number}`}>{text(p)}</span></Badge></div>
+        <div className="flex gap-1 flex-wrap">
+          {r.status === 'requested' && canApprove && <>
+            <button className="btn-success !py-1 !px-2.5 text-[12px]" disabled={busy} onClick={() => onApprove(r)} data-testid={`po-pay-approve-${r.number}`}><ThumbsUp size={13} /> Approve</button>
+            <button className="btn-danger !py-1 !px-2.5 text-[12px]" disabled={busy} onClick={() => onReject(r)} data-testid={`po-pay-reject-${r.number}`}><XCircle size={13} /> Reject</button>
+          </>}
+          {r.status === 'approved' && canPay && <button className="btn-success !py-1 !px-2.5 text-[12px]" disabled={busy} onClick={() => onPay(r)} data-testid={`po-pay-mark-${r.number}`}><CheckCircle2 size={13} /> Mark paid</button>}
+          {['requested', 'approved'].includes(r.status) && (canRequest || canPay) && <button className="btn-ghost !py-1 !px-2 text-[12px]" disabled={busy} onClick={() => onWithdraw(r)} data-testid={`po-pay-withdraw-${r.number}`}><Undo2 size={13} /> Withdraw</button>}
+        </div>
+      </div>
+      <div className="text-ink/55 mt-1">
+        Asked by {r.requested_by?.name} · {fmtDateTime(r.requested_at)}{r.note ? ` · ${r.note}` : ''}
+        {r.file ? <> · <button className="underline" onClick={() => openFile(r.file.file_id)} data-testid={`po-pay-file-${r.number}`}><Paperclip size={11} className="inline" /> {r.file.name}</button></> : ''}
+        {r.approved_by && <span className="text-moss"> · approved by {r.approved_by.name} {fmtDateTime(r.approved_at)}</span>}
+        {r.status === 'rejected' && <span className="text-rust" data-testid={`po-pay-reason-${r.number}`}> · rejected by {r.rejected_by?.name}: {r.decision_note}</span>}
+        {r.status === 'paid' && <span className="text-green"> · paid {fmtDateTime(r.paid_at)} by {r.paid_by?.name} · ref <span className="num">{r.payment_ref}</span></span>}
+        {r.slip && <> · <button className="underline" onClick={() => openFile(r.slip.file_id)} data-testid={`po-pay-slip-${r.number}`}><Paperclip size={11} className="inline" /> slip</button></>}
+        {sn && <span data-testid={`po-pay-supplier-${r.number}`}> · supplier told (WhatsApp {sn.whatsapp} · e-mail {sn.email})</span>}
+      </div>
+    </li>
+  );
+}
+
+/** pt.443 / pt.517 — payments on a purchase order: buyer asks (advance / balance after the invoice is approved) → Finance head approves → Accounts pays → supplier + buyer told. */
+export function PaymentsCard({ po, canRequest, canApprove, canPay, onChange }) {
   const toast = useToast();
   const p = po.payments || { rows: [], total: po.total, requested: 0, paid: 0, remaining: po.total };
-  const [modal, setModal] = useState(null); // 'request' | {pay: row}
+  const [modal, setModal] = useState(null); // 'request' | {pay: row} | {reject: row}
   const [form, setForm] = useState({ kind: 'advance', pct: '50', amount: '', note: '', file: null });
-  const [pay, setPay] = useState({ payment_ref: '', note: '' });
+  const [pay, setPay] = useState({ payment_ref: '', note: '', file: null });
+  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const fileRef = useRef(null);
+  const approver = p.approver_names?.join(', ') || 'the Finance head';
+  const payer = p.payer_names?.join(', ') || 'Accounts';
+  const balanceNow = p.balance_ready && p.remaining > 0;
 
-  const openRequest = () => { setErr(''); setForm({ kind: p.requested || p.paid ? 'balance' : 'advance', pct: '50', amount: '', note: '', file: null }); setModal('request'); };
+  const run = async (fn, okMsg) => { setBusy(true); setErr(''); try { const r = await fn(); toast(r?.message || okMsg, 'success'); setModal(null); await onChange?.(); } catch (e) { setErr(e.detail || 'Something went wrong'); toast(e.detail || 'Something went wrong', 'error'); } finally { setBusy(false); } };
+  const pick = async (f, set) => { if (!f) return; setBusy(true); setErr(''); try { const r = await upload('/api/procurement/attachments', f); set(r); } catch (e) { setErr(e.detail || e.message || 'Upload failed'); } finally { setBusy(false); } };
+  const openRequest = (kind) => { setErr(''); setForm({ kind, pct: '50', amount: '', note: '', file: null }); setModal('request'); };
   const preview = form.kind === 'advance' ? (form.pct ? Number(p.total) * Number(form.pct) / 100 : Number(form.amount || 0)) : form.kind === 'balance' ? (form.amount ? Number(form.amount) : p.remaining) : p.total;
-  const attach = async (files) => {
-    const f = files?.[0]; if (fileRef.current) fileRef.current.value = ''; if (!f) return;
-    setBusy(true); setErr('');
-    try { const r = await upload('/api/procurement/attachments', f); setForm((x) => ({ ...x, file: r })); }
-    catch (e) { setErr(e.detail || e.message || 'Upload failed'); } finally { setBusy(false); }
-  };
-  const submit = async () => {
-    setBusy(true); setErr('');
-    try {
-      const r = await post(`/api/procurement/purchase-orders/${po.po_id}/payment-requests`, { kind: form.kind, pct: form.kind === 'advance' && form.pct ? Number(form.pct) : undefined, amount: form.amount ? Number(form.amount) : undefined, note: form.note || undefined, file_id: form.file?.file_id || undefined });
-      toast(r.message, 'success'); setModal(null); await onChange?.();
-    } catch (e) { setErr(e.detail || 'Could not send the request'); } finally { setBusy(false); }
-  };
-  const markPaid = async () => {
-    setBusy(true); setErr('');
-    try { const r = await post(`/api/procurement/payment-requests/${modal.pay.req_id}/paid`, pay); toast(r.message, 'success'); setModal(null); setPay({ payment_ref: '', note: '' }); await onChange?.(); }
-    catch (e) { setErr(e.detail || 'Could not mark as paid'); } finally { setBusy(false); }
-  };
-  const withdraw = async (row) => {
-    if (!window.confirm(`Withdraw ${row.number}? Accounts will no longer see it.`)) return;
-    setBusy(true);
-    try { await post(`/api/procurement/payment-requests/${row.req_id}/cancel`, {}); toast(`${row.number} withdrawn`, 'success'); await onChange?.(); }
-    catch (e) { toast(e.detail || 'Could not withdraw', 'error'); } finally { setBusy(false); }
-  };
+  const submit = () => run(() => post(`/api/procurement/purchase-orders/${po.po_id}/payment-requests`, { kind: form.kind, pct: form.kind === 'advance' && form.pct ? Number(form.pct) : undefined, amount: form.amount ? Number(form.amount) : undefined, note: form.note || undefined, file_id: form.file?.file_id || undefined }));
+  const approve = (r) => run(() => post(`/api/procurement/payment-requests/${r.req_id}/approve`, {}));
+  const reject = () => run(() => post(`/api/procurement/payment-requests/${modal.reject.req_id}/reject`, { note: reason }));
+  const markPaid = () => run(() => post(`/api/procurement/payment-requests/${modal.pay.req_id}/paid`, { payment_ref: pay.payment_ref, note: pay.note, file_id: pay.file?.file_id || undefined }));
+  const withdraw = (r) => { if (window.confirm(`Withdraw ${r.number}?`)) run(() => post(`/api/procurement/payment-requests/${r.req_id}/cancel`, {}), `${r.number} withdrawn`); };
 
   return (
     <>
       <Card title={`Payments · ${p.rows.length}`} className="rise rise-2" testId="po-payments"
-        right={canRequest && <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={openRequest} disabled={busy} data-testid="po-pay-request-btn"><Wallet size={14} /> Ask Accounts to pay</button>}>
+        right={canRequest && p.remaining > 0 && (balanceNow
+          ? <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={() => openRequest('balance')} disabled={busy} data-testid="po-pay-balance-btn"><Wallet size={14} /> Ask for balance</button>
+          : <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={() => openRequest('advance')} disabled={busy} data-testid="po-pay-request-btn"><Wallet size={14} /> Ask for payment</button>)}>
         <div className="grid grid-cols-3 gap-2 text-[12px] mb-3" data-testid="po-pay-summary">
           <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Paid</div><div className="num font-bold text-green" data-testid="po-pay-paid">{money(p.paid)}</div></div>
           <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Requested</div><div className="num font-bold text-amber" data-testid="po-pay-requested">{money(p.requested)}</div></div>
           <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Still unpaid</div><div className="num font-bold" data-testid="po-pay-remaining">{money(p.remaining)}</div></div>
         </div>
-        {p.rows.length === 0 ? <div className="text-[12.5px] text-ink/50" data-testid="po-pay-empty">{canRequest ? 'Nothing asked from Accounts yet — use “Ask Accounts to pay” for an advance or the full amount.' : 'No payment requested yet.'}</div> : (
+        <div className="text-[11.5px] text-ink/50 mb-2" data-testid="po-pay-flow">Ask → {approver} approves → {payer} pays and records the bank reference → the supplier and the buyer are told. The balance can be asked once the supplier's invoice is approved.</div>
+        {p.rows.length === 0 ? <div className="text-[12.5px] text-ink/50" data-testid="po-pay-empty">{canRequest ? 'Nothing asked yet — use “Ask for payment” for the advance (e.g. 50%).' : 'No payment requested yet.'}</div> : (
           <ul className="space-y-2">
-            {p.rows.map((r) => (
-              <li key={r.req_id} className="rounded-lg border border-line px-3 py-2 text-[12.5px]" data-testid={`po-pay-row-${r.number}`}>
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div><span className="num font-bold">{r.number}</span> · {KIND[r.kind]}{r.pct ? ` ${String(r.pct).replace(/\.0+$/, '')}%` : ''} · <b className="num">{money(r.amount)}</b> <Badge status={r.status === 'requested' ? 'pending_finance' : r.status === 'paid' ? 'paid' : 'cancelled'}>{r.status === 'requested' ? 'waiting for Accounts' : r.status === 'cancelled' ? 'withdrawn' : 'paid'}</Badge></div>
-                  <div className="flex gap-1">
-                    {r.status === 'requested' && canPay && <button className="btn-success !py-1 !px-2.5 text-[12px]" disabled={busy} onClick={() => { setErr(''); setPay({ payment_ref: '', note: '' }); setModal({ pay: r }); }} data-testid={`po-pay-mark-${r.number}`}><CheckCircle2 size={13} /> Mark paid</button>}
-                    {r.status === 'requested' && (canRequest || canPay) && <button className="btn-ghost !py-1 !px-2 text-[12px]" disabled={busy} onClick={() => withdraw(r)} data-testid={`po-pay-withdraw-${r.number}`}><Undo2 size={13} /> Withdraw</button>}
-                  </div>
-                </div>
-                <div className="text-ink/55 mt-1">
-                  Asked by {r.requested_by?.name} · {fmtDateTime(r.requested_at)}{r.note ? ` · ${r.note}` : ''}{r.file ? <> · <Paperclip size={11} className="inline" /> {r.file.name}</> : ''}
-                  {r.status === 'paid' && <span className="text-green"> · paid {fmtDateTime(r.paid_at)} by {r.paid_by?.name} · ref <span className="num">{r.payment_ref}</span></span>}
-                  {r.notified?.length ? <span data-testid={`po-pay-notified-${r.number}`}> · told {r.notified.map((n) => `${n.name?.split(' ')[0]} (WA ${n.whatsapp || '—'} · mail ${n.email || '—'})`).join(', ')}</span> : null}
-                </div>
-              </li>
-            ))}
+            {p.rows.map((r) => <PayRow key={r.req_id} r={r} p={p} busy={busy} canApprove={canApprove} canPay={canPay} canRequest={canRequest} onApprove={approve}
+              onReject={(x) => { setErr(''); setReason(''); setModal({ reject: x }); }} onPay={(x) => { setErr(''); setPay({ payment_ref: '', note: '', file: null }); setModal({ pay: x }); }} onWithdraw={withdraw} />)}
           </ul>
         )}
       </Card>
 
-      <Modal open={modal === 'request'} onClose={() => setModal(null)} width="max-w-md" title={`Ask Accounts to pay · ${po.number}`} testId="po-pay-modal">
+      <Modal open={modal === 'request'} onClose={() => setModal(null)} width="max-w-md" title={`Ask for a payment · ${po.number}`} testId="po-pay-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="po-pay-error">{err}</Notice></div>}
-        <Notice tone="info">Accounts (the Finance team in Settings) gets a WhatsApp and an e-mail with the PO PDF{form.file ? ' and the attached document' : ''}. PO total <b className="num">{money(p.total)}</b>, still unpaid <b className="num">{money(p.remaining)}</b>.</Notice>
+        <Notice tone="info">{approver} approves it first (WhatsApp + e-mail with the PO PDF), then {payer} pays. PO total <b className="num">{money(p.total)}</b>, still unpaid <b className="num">{money(p.remaining)}</b>{po.payment_terms ? <> · terms: {po.payment_terms}</> : null}.</Notice>
         <div className="grid grid-cols-2 gap-3 mt-3">
           <Field label="What to pay"><Select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value, amount: '' })} data-testid="po-pay-kind">
-            <option value="advance">Advance (part of the PO)</option><option value="balance">Balance (what is left)</option>{!(p.requested || p.paid) && <option value="full">Full PO amount</option>}
+            <option value="advance">Advance (part of the PO)</option>{p.balance_ready && <option value="balance">Balance (what is left)</option>}{!(p.requested || p.paid) && <option value="full">Full PO amount</option>}
           </Select></Field>
           {form.kind === 'advance' && <Field label="Advance %"><Input type="number" min="1" max="100" value={form.pct} onChange={(e) => setForm({ ...form, pct: e.target.value, amount: '' })} data-testid="po-pay-pct" /></Field>}
           {form.kind !== 'full' && <Field label={form.kind === 'advance' ? 'or exact amount (AED)' : 'Amount (AED, blank = all that is left)'}><Input type="number" min="0" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value, pct: form.kind === 'advance' && e.target.value ? '' : form.pct })} data-testid="po-pay-amount" /></Field>}
         </div>
-        <div className="text-[13px] mt-2">Accounts will be asked to pay <b className="num" data-testid="po-pay-preview">{money(preview)}</b> to {po.supplier?.name}.</div>
-        <Field label="Note for Accounts (optional)" className="mt-3"><Textarea value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="e.g. 50% advance as per proforma PI-1042, bank details on the proforma" data-testid="po-pay-note" /></Field>
-        <div className="mt-3 flex items-center gap-2 text-[12.5px]">
-          <input ref={fileRef} type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => attach(e.target.files)} data-testid="po-pay-file-input" />
-          <button className="btn-ghost !py-1.5 !px-3 text-[12px]" disabled={busy} onClick={() => fileRef.current?.click()} data-testid="po-pay-attach-btn"><Paperclip size={13} /> {form.file ? 'Replace document' : 'Attach proforma / bank details'}</button>
-          {form.file && <span className="text-ink/60" data-testid="po-pay-file-name">{form.file.name}</span>}
-        </div>
+        {!p.balance_ready && <div className="text-[11.5px] text-ink/50 mt-2" data-testid="po-pay-balance-hint">“Balance” appears once the supplier's invoice for this PO is approved.</div>}
+        <div className="text-[13px] mt-2">{approver} will be asked to approve <b className="num" data-testid="po-pay-preview">{money(preview)}</b> to {po.supplier?.name}.</div>
+        <Field label="Note (optional)" className="mt-3"><Textarea value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="e.g. 50% advance as per proforma PI-1042, bank details on the proforma" data-testid="po-pay-note" /></Field>
+        <FilePick file={form.file} onFile={(f) => pick(f, (r) => setForm((x) => ({ ...x, file: r })))} busy={busy} label="Attach proforma / bank details" testId="po-pay-attach" />
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className="btn-dark" disabled={busy || !(preview > 0)} onClick={submit} data-testid="po-pay-send"><Wallet size={15} /> Send to Accounts</button></div>
+          <button className="btn-dark" disabled={busy || !(preview > 0)} onClick={submit} data-testid="po-pay-send"><Wallet size={15} /> Send for approval</button></div>
+      </Modal>
+
+      <Modal open={!!modal?.reject} onClose={() => setModal(null)} width="max-w-md" title={modal?.reject ? `Reject ${modal.reject.number}` : ''} testId="po-pay-reject-modal">
+        {err && <div className="mb-3"><Notice tone="error">{err}</Notice></div>}
+        {modal?.reject && <Notice tone="info">{KIND[modal.reject.kind]}{pct(modal.reject)} <b className="num">{money(modal.reject.amount)}</b> to {po.supplier?.name} goes back to {first(modal.reject.requested_by?.name)} with your reason.</Notice>}
+        <Field label="Reason" className="mt-3"><Textarea value={reason} onChange={(e) => setReason(e.target.value)} data-testid="po-pay-reject-note" autoFocus /></Field>
+        <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)} data-testid="po-pay-reject-cancel">Back</button>
+          <button className="btn-danger" disabled={busy || reason.trim().length < 3} onClick={reject} data-testid="po-pay-reject-confirm"><XCircle size={15} /> Reject</button></div>
       </Modal>
 
       <Modal open={!!modal?.pay} onClose={() => setModal(null)} width="max-w-md" title={modal?.pay ? `Mark ${modal.pay.number} as paid` : ''} testId="po-paid-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="po-paid-error">{err}</Notice></div>}
-        {modal?.pay && <Notice tone="info">{KIND[modal.pay.kind]} <b className="num">{money(modal.pay.amount)}</b> to {po.supplier?.name}. The buyer and {modal.pay.requested_by?.name?.split(' ')[0]} are told on WhatsApp once you confirm.</Notice>}
-        <Field label="Bank / transfer reference" className="mt-3"><Input value={pay.payment_ref} onChange={(e) => setPay({ ...pay, payment_ref: e.target.value })} placeholder="e.g. TT 2026-10-28 ENBD 48213" data-testid="po-paid-ref" autoFocus /></Field>
+        {modal?.pay && <Notice tone="info">{KIND[modal.pay.kind]}{pct(modal.pay)} <b className="num">{money(modal.pay.amount)}</b> to {po.supplier?.name}. Once you confirm, {first(modal.pay.requested_by?.name)} and the supplier are told on WhatsApp and e-mail (the slip, if attached, goes to the supplier).</Notice>}
+        <Field label="Bank / transfer reference" className="mt-3"><Input value={pay.payment_ref} onChange={(e) => setPay({ ...pay, payment_ref: e.target.value })} placeholder="e.g. TT 2026-11-14 ENBD 48213" data-testid="po-paid-ref" autoFocus /></Field>
         <Field label="Note (optional)" className="mt-3"><Input value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} data-testid="po-paid-note" /></Field>
+        <FilePick file={pay.file} onFile={(f) => pick(f, (r) => setPay((x) => ({ ...x, file: r })))} busy={busy} label="Attach transfer slip (optional)" testId="po-paid-slip" />
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
           <button className="btn-success" disabled={busy || !pay.payment_ref.trim()} onClick={markPaid} data-testid="po-paid-confirm"><CheckCircle2 size={15} /> Confirm paid</button></div>
       </Modal>

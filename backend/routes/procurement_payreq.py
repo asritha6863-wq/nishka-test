@@ -1,6 +1,11 @@
-"""pt.443 — Payment requests on a purchase order: procurement asks Accounts (the Finance team in Settings) to pay an
-advance / the balance / the full amount before or after delivery. Accounts gets WhatsApp + e-mail (PO PDF + proforma
-attached) + in-app; when Accounts marks it paid, the buyer and the person who raised the request are told."""
+"""pt.443 / pt.517 — Payment requests on a purchase order.
+The buyer (whoever raised the PO, the category's PO owner, procurement) asks for an advance (e.g. 50 % once the PO is with the
+supplier), the balance (only once the supplier's invoice for the PO is approved) or the full amount
+→ the Finance head approves (Settings `pay_approver_ids`, default Tharique 107 — WhatsApp one-tap + e-mail with the PO PDF + bell)
+→ Accounts pays (Settings `payer_ids`, default Bimal 081 — WhatsApp + e-mail with the PO PDF + proforma) and records the bank
+reference (+ optional transfer slip) → the supplier (WhatsApp note, no links + e-mail with the slip) and the buyer are told.
+When the PO is fully paid its approved supplier invoices are settled (bill cleared → the request closes). QA POs never reach real people."""
+import html as _html
 import logging
 import uuid
 from typing import Optional
@@ -16,8 +21,11 @@ from routes import procurement_alerts as alerts
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/procurement", tags=["procurement-payments"])
 COLL = "proc_payment_requests"
+KIND = "payreq"  # approval-engine adapter (routes/approval_adapters.py)
 KINDS = {"advance": "Advance", "balance": "Balance", "full": "Full payment"}
 PAYABLE_PO = ("issued", "partially_received", "received", "closed")
+OPEN = ("requested", "approved")
+STATUS_TEXT = {"requested": "waiting for approval", "approved": "approved — waiting for payment", "paid": "paid", "rejected": "rejected", "cancelled": "withdrawn"}
 
 
 class PayReqIn(BaseModel):
@@ -32,6 +40,7 @@ class PaidIn(BaseModel):
     payment_ref: Optional[str] = ""
     paid_at: Optional[str] = None
     note: Optional[str] = ""
+    file_id: Optional[str] = None  # pt.517 — transfer slip (optional), e-mailed to the supplier
 
 
 class NoteIn(BaseModel):
@@ -47,105 +56,339 @@ def _clean(r: dict) -> dict:
     return r
 
 
-async def for_po(po: dict) -> dict:
+def _pct(rec: dict) -> str:
+    return str(rec["pct"]).rstrip("0").rstrip(".") if rec.get("pct") else ""
+
+
+def _kind_text(rec: dict) -> str:
+    """'50% advance' · 'balance' · 'full payment' — for messages."""
+    if rec["kind"] == "advance":
+        return f"{_pct(rec)}% advance" if rec.get("pct") else "advance"
+    return KINDS[rec["kind"]].lower()
+
+
+def approver_ids(settings: dict) -> list:
+    return [str(x) for x in (settings.get("pay_approver_ids") or settings.get("finance_ids") or [])]
+
+
+def payer_ids(settings: dict) -> list:
+    return [str(x) for x in (settings.get("payer_ids") or settings.get("finance_ids") or [])]
+
+
+def can_approve(actor: dict, caps: dict, settings: dict) -> bool:
+    return bool(caps["admin"] or str(actor.get("employee_id")) in approver_ids(settings))
+
+
+def can_pay(actor: dict, caps: dict, settings: dict) -> bool:
+    return bool(caps["admin"] or caps["finance"] or str(actor.get("employee_id")) in payer_ids(settings))
+
+
+async def _names(ids: list) -> list:
+    rows = {str(u["employee_id"]): u.get("name") or "" async for u in db.users.find({"employee_id": {"$in": list(ids)}}, {"_id": 0, "employee_id": 1, "name": 1})}
+    return [alerts._first(rows.get(i) or i) for i in ids]
+
+
+async def _is_test(po: dict) -> bool:
+    from routes.procurement_po_approval import _is_test as po_is_test
+    return await po_is_test(po)
+
+
+async def _people(ids: list, po: dict) -> list:
+    """Contacts for these ids — only QA accounts when the PO belongs to a QA account."""
+    ids = [str(i) for i in ids if i and str(i) != "system"]
+    people = await alerts._contacts({"employee_id": {"$in": ids}}) if ids else []
+    if people and await _is_test(po):
+        qa = {str(u["employee_id"]) async for u in db.users.find({"employee_id": {"$in": [p["employee_id"] for p in people]}, "is_test_account": True}, {"_id": 0, "employee_id": 1})}
+        people = [p for p in people if p["employee_id"] in qa]
+    return people
+
+
+def _pr_of(po: dict) -> dict:
+    return {"pr_id": po.get("pr_id"), "number": po.get("pr_number"), "branch": po.get("branch")}
+
+
+async def for_po(po: dict, settings: Optional[dict] = None) -> dict:
     """List + money summary used by GET /purchase-orders/{id} and the PO page card."""
     rows = [_clean(r) async for r in db[COLL].find({"po_id": po["po_id"]}).sort("requested_at", 1)]
     total = _r2(po.get("total"))
-    requested = _r2(sum(r["amount"] for r in rows if r["status"] == "requested"))
+    requested = _r2(sum(r["amount"] for r in rows if r["status"] in OPEN))
     paid = _r2(sum(r["amount"] for r in rows if r["status"] == "paid"))
-    return {"rows": rows, "total": total, "requested": requested, "paid": paid, "remaining": _r2(max(0.0, total - requested - paid))}
+    inv = await db.proc_invoices.find_one({"po_id": po["po_id"], "status": {"$in": ["approved", "paid"]}}, {"_id": 0, "number": 1})
+    out = {"rows": rows, "total": total, "requested": requested, "paid": paid, "remaining": _r2(max(0.0, total - requested - paid)), "balance_ready": bool(inv)}
+    if settings is not None:
+        out["approver_names"] = await _names(approver_ids(settings))
+        out["payer_names"] = await _names(payer_ids(settings))
+    return out
 
 
-def _wa_request(po: dict, rec: dict, who: str) -> str:
-    link = alerts.po_link(po["po_id"])
-    return (f"💳 Payment request {rec['number']} — {KINDS[rec['kind']]} AED {alerts._money(rec['amount'])}"
-            f"{' (' + str(rec['pct']).rstrip('0').rstrip('.') + '% of PO)' if rec.get('pct') else ''} | {po['number']} · {po['supplier']['name']} · PO total AED {alerts._money(po.get('total'))}"
-            f" | Raised by {who}{' — ' + rec['note'] if rec.get('note') else ''} | Mark it paid with the reference: {link}")
-
-
-def _html_request(po: dict, rec: dict, who: str, settings: dict) -> str:
-    rows = [("Payment request", rec["number"]), ("Type", KINDS[rec["kind"]] + (f" · {str(rec['pct']).rstrip('0').rstrip('.')}% of the PO" if rec.get("pct") else "")),
-            ("Amount", f"AED {alerts._money(rec['amount'])}"), ("Purchase order", f"{po['number']} · total AED {alerts._money(po.get('total'))}"),
-            ("Supplier", po["supplier"]["name"]), ("Store", po.get("branch", "")), ("Raised by", who), ("Note", rec.get("note") or "—")]
-    lead = "Procurement asks Accounts to make this payment. The PO PDF" + (" and the supplier's document are" if rec.get("file") else " is") + " attached — once paid, open the PO and press “Mark paid” with the bank reference."
-    return alerts._html(f"Payment request · {po['number']}", lead, rows, "Open the purchase order", alerts.po_link(po["po_id"]))
-
-
-async def _finance_people(settings: dict) -> list:
-    ids = [str(x) for x in (settings.get("finance_ids") or [])]
-    people = await alerts._contacts({"employee_id": {"$in": ids}}) if ids else []
-    if not people:
-        raise HTTPException(status_code=400, detail="No Finance team is named in Procurement → Settings — add Accounts there first")
-    return people
+# ───────────────────────── messages ─────────────────────────
+def _rows(po: dict, rec: dict, who: str) -> list:
+    return [("Payment request", rec["number"]), ("Type", KINDS[rec["kind"]] + (f" · {_pct(rec)}% of the PO" if rec.get("pct") else "")),
+            ("Amount", f"{alerts._money(rec['amount'])}"), ("Purchase order", f"{po['number']} · total {alerts._money(po.get('total'))}"),
+            ("Supplier", po["supplier"]["name"]), ("Payment terms", po.get("payment_terms") or "—"), ("Store", po.get("branch", "")), ("Raised by", who), ("Note", rec.get("note") or "—")]
 
 
 async def _attach(rec: dict, po: dict, settings: dict) -> list:
     from helpers.po_pdf import build_po_pdf
     from routes.procurement import po_pdf_context
     out = [(f"{po['number']}.pdf", build_po_pdf(await po_pdf_context(po, settings)), "application/pdf")]
-    f = rec.get("file")
-    if f:
-        try:
-            res = await run_in_threadpool(object_storage.get_object, f["storage_path"])
-            if res:
-                out.append((f["name"], res[0], f.get("content_type") or res[1]))
-        except Exception as e:  # noqa: BLE001
-            logger.warning("[payreq] proforma attachment skipped: %s", e)
+    out += await _file_bytes(rec.get("file"))
     return out
 
 
-async def _notify_finance(po: dict, rec: dict, actor: dict, settings: dict) -> list:
+async def _file_bytes(f: Optional[dict]) -> list:
+    if not f:
+        return []
+    try:
+        res = await run_in_threadpool(object_storage.get_object, f["storage_path"])
+        if res:
+            return [(f["name"], res[0], f.get("content_type") or res[1])]
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[payreq] attachment skipped: %s", e)
+    return []
+
+
+async def _mail(people: list, subject: str, html: str, attachments: list) -> dict:
     from routes.email_service import send_email_with_attachments
-    people = await _finance_people(settings)
-    who = alerts._first((actor or {}).get("name") or "") or "Procurement"
-    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "history": 0, "lines": 0}) or {"pr_id": po.get("pr_id"), "number": po.get("pr_number"), "branch": po.get("branch")}
-    wa = _wa_request(po, rec, who)
-    rows = await alerts._dispatch(kind="payment_request", pr=pr, people=people, wa_text=wa, subject="", html="", settings=settings, email=False,
-                                  notif_title=f"Payment request {rec['number']} · {po['number']}", notif_type="procurement", po=po,
-                                  notif_message=f"{KINDS[rec['kind']]} AED {alerts._money(rec['amount'])} to {po['supplier']['name']} — raised by {who}")
-    if settings.get("notify_email", True):
-        emails = [p["email"] for p in people if p.get("email")]
-        if emails:
-            try:
-                res = await send_email_with_attachments(emails, f"Payment request {rec['number']} — {po['number']} · {po['supplier']['name']} · AED {alerts._money(rec['amount'])}",
-                                                        _html_request(po, rec, who, settings), await _attach(rec, po, settings))
-            except Exception as e:  # noqa: BLE001
-                res = {"success": False, "error": str(e)}
-            st = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else f"failed: {res.get('error') or 'unknown'}"
-            for r in rows:
-                if r["employee_id"] in {p["employee_id"] for p in people if p.get("email")}:
-                    r["email"] = st
+    out = {}
+    emails = [p["email"] for p in people if p.get("email")]
+    if not emails:
+        return out
+    try:
+        res = await send_email_with_attachments(emails, subject, html, attachments)
+    except Exception as e:  # noqa: BLE001
+        res = {"success": False, "error": str(e)}
+    st = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else f"failed: {res.get('error') or 'unknown'}"
+    return {p["employee_id"]: st for p in people if p.get("email")}
+
+
+async def _ask_approver(po: dict, rec: dict, settings: dict) -> list:
+    """Finance head: WhatsApp one-tap Approve / Reject (approval engine) + e-mail with the PO PDF / proforma and the buttons + bell."""
+    from routes import approval_engine
+    who = alerts._first((rec.get("requested_by") or {}).get("name") or "") or "Procurement"
+    head = f"💳 Payment to approve · {rec['number']} · {po['supplier']['name']}"
+    lead = (f"{who} asks to pay the {_kind_text(rec)} of {alerts._money(rec['amount'])} to {po['supplier']['name']} for {po['number']} "
+            f"(PO total {alerts._money(po.get('total'))}). Once you approve, Accounts ({', '.join(await _names(payer_ids(settings)))}) pays.")
+    out = []
+    for p in await _people(rec.get("approver_ids") or approver_ids(settings), po):
+        row = await approval_engine.request(KIND, rec["req_id"], p["employee_id"], head=head, lead=lead, notif_type="proc_payment_approval", reference_type="purchase_order",
+                                            reference_id=po["po_id"], whatsapp=bool(settings.get("notify_whatsapp", True)), email=False)
+        if settings.get("notify_email", True) and p.get("email"):
+            link = await approval_engine._link(KIND, rec["req_id"], "", p["employee_id"], "email")
+            html = alerts._html(f"Payment to approve · {po['number']}", lead, _rows(po, rec, who), "Open the purchase order", alerts.po_link(po["po_id"])).replace(
+                "</body>", f"<div style='max-width:560px;margin:0 auto 24px;padding:0 20px'>{approval_engine._buttons(link)}</div></body>")
+            row["email"] = (await _mail([p], f"[Nishka One] Approve payment {rec['number']} — {po['number']} · {po['supplier']['name']} · {alerts._money(rec['amount'])}",
+                                        html, await _attach(rec, po, settings))).get(p["employee_id"])
+        out.append(row)
+    await db[COLL].update_one({"req_id": rec["req_id"]}, {"$set": {"asked": out}})
+    return out
+
+
+async def _ask_payer(po: dict, rec: dict, settings: dict) -> list:
+    """Accounts: WhatsApp + e-mail (PO PDF + proforma) + bell — pay and record the bank reference."""
+    who = alerts._first((rec.get("requested_by") or {}).get("name") or "") or "Procurement"
+    ok_by = alerts._first((rec.get("approved_by") or {}).get("name") or "")
+    people = await _people(payer_ids(settings), po)
+    wa = (f"💳 Please pay {rec['number']} — {_kind_text(rec)} {alerts._money(rec['amount'])} to {po['supplier']['name']} for {po['number']} "
+          f"(PO total {alerts._money(po.get('total'))}) | Approved by {ok_by} · raised by {who}{' — ' + rec['note'] if rec.get('note') else ''} "
+          f"| After paying, record the bank reference: {alerts.po_link(po['po_id'])}")
+    rows = await alerts._dispatch(kind="payment_request", pr=_pr_of(po), people=people, wa_text=wa, subject="", html="", settings=settings, email=False,
+                                  notif_title=f"Payment to make · {rec['number']} · {po['number']}", notif_type="procurement", po=po,
+                                  notif_message=f"{KINDS[rec['kind']]} {alerts._money(rec['amount'])} to {po['supplier']['name']} — approved by {ok_by}") if people else []
+    if settings.get("notify_email", True) and people:
+        lead = f"{ok_by} approved this payment. The PO PDF{' and the supplier’s document are' if rec.get('file') else ' is'} attached — once paid, open the PO and press “Mark paid” with the bank reference (the transfer slip is optional and goes to the supplier)."
+        st = await _mail(people, f"Payment request {rec['number']} — {po['number']} · {po['supplier']['name']} · {alerts._money(rec['amount'])}",
+                         alerts._html(f"Payment to make · {po['number']}", lead, _rows(po, rec, who), "Open the purchase order", alerts.po_link(po["po_id"])), await _attach(rec, po, settings))
+        for r in rows:
+            r["email"] = st.get(r["employee_id"], r.get("email"))
+    await db[COLL].update_one({"req_id": rec["req_id"]}, {"$set": {"notified": rows}})
     return rows
 
 
+async def _tell_buyer(po: dict, rec: dict, settings: dict, head: str, lead: str, tone: str, kind: str, exclude: str = "") -> list:
+    ids = [str((rec.get("requested_by") or {}).get("employee_id") or ""), str((po.get("created_by") or {}).get("employee_id") or "")]
+    people = await _people(list(dict.fromkeys(i for i in ids if i)), po)
+    if not people:
+        return []
+    rows = [("Payment request", rec["number"]), ("Amount", f"{alerts._money(rec['amount'])}"), ("Supplier", po["supplier"]["name"]), ("Purchase order", po["number"])]
+    return await alerts._dispatch(kind=kind, pr=_pr_of(po), people=people, wa_text=f"{head} | {lead} | {alerts.po_link(po['po_id'])}", subject=f"[Nishka One] {head}",
+                                  html=alerts._html(head, lead, rows, "Open the purchase order", alerts.po_link(po["po_id"]), tone), settings=settings,
+                                  notif_title=head[:80], notif_type="procurement", po=po, exclude_id=exclude or None, notif_message=lead)
+
+
+def _supplier_mail_html(po: dict, rec: dict, settings: dict, remaining: float) -> str:
+    co = _html.escape(settings.get("company_name") or "Nishka Jewellery LLC")
+    sup = po.get("supplier") or {}
+    td = "padding:6px 10px;border-bottom:1px solid #eee;font-size:13px"
+    rows = [("Purchase order", po.get("number")), ("Payment", f"{KINDS[rec['kind']]}{f' ({_pct(rec)}% of the PO)' if rec.get('pct') else ''}"),
+            ("Amount paid", f"{alerts._money(rec['amount'])}"), ("Paid on", alerts._ddmmyyyy(rec.get("paid_at"))), ("Bank reference", rec.get("payment_ref")),
+            ("PO total", f"{alerts._money(po.get('total'))}"), ("Balance still due", f"{alerts._money(remaining)}" if remaining > 0.009 else "Nothing — the PO is fully paid")]
+    trs = "".join(f"<tr><td style='{td};color:#6B7280'>{k}</td><td style='{td};font-weight:600'>{_html.escape(str(v or '—'))}</td></tr>" for k, v in rows)
+    slip = "<p style='margin:12px 0 0;font-size:13px'>The bank transfer slip is attached.</p>" if rec.get("slip") else ""
+    return f"""<html><body style="margin:0;background:#F6F7F9;font-family:Segoe UI,Arial,sans-serif;color:#111827">
+  <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #E5E7EB">
+    <div style="background:#2E7D32;color:#fff;padding:14px 20px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700">{co} · Payment advice</div>
+    <div style="padding:20px">
+      <p style="margin:0 0 10px;font-size:14px">Dear {_html.escape(sup.get('contact_person') or sup.get('name') or 'Supplier')},</p>
+      <p style="margin:0 0 12px;font-size:14px">We have paid the {_html.escape(_kind_text(rec))} for our Purchase Order <b>{_html.escape(po.get('number') or '')}</b>.</p>
+      <table style="border-collapse:collapse;width:100%">{trs}</table>{slip}
+      <p style="margin:16px 0 0;font-size:13px">For any question about this payment, simply reply to this e-mail quoting {_html.escape(po.get('number') or '')}.</p>
+      <p style="margin:14px 0 0;font-size:13px">Regards,<br/>Accounts · {co}</p>
+    </div></div></body></html>"""
+
+
+async def _tell_supplier(po: dict, rec: dict, settings: dict) -> dict:
+    """WhatsApp note (no links) + payment-advice e-mail (slip attached) to the supplier on record."""
+    from routes.email_service import send_email_with_attachments
+    from routes.procurement import _hist, _now
+    from routes.procurement_po_docs import _supplier_phone
+    from routes.whatsapp_service import send_whatsapp_text
+    out = {"at": _now(), "whatsapp": "skipped", "email": "skipped"}
+    if await _is_test(po):
+        out.update(whatsapp="skipped (QA PO)", email="skipped (QA PO)")
+    else:
+        sup_doc = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "email": 1}) or {}
+        mails = po.get("supplier_emails") or []
+        to = str((mails[-1].get("to") if mails else "") or (po.get("supplier") or {}).get("email") or sup_doc.get("email") or "").strip()
+        phone = _supplier_phone(po, sup_doc)
+        remaining = _r2(max(0.0, _r2(po.get("total")) - _r2(sum([r["amount"] async for r in db[COLL].find({"po_id": po["po_id"], "status": "paid"}, {"_id": 0, "amount": 1})]))))
+        co = settings.get("company_name") or "Nishka Jewellery LLC"
+        sup = po.get("supplier") or {}
+        if phone:
+            text = (f"Dear {sup.get('contact_person') or sup.get('name') or 'Supplier'}, {co} has paid the {_kind_text(rec)} of {alerts._money(rec['amount'])} "
+                    f"for Purchase Order {po.get('number')} on {alerts._ddmmyyyy(rec.get('paid_at'))} (bank reference {rec.get('payment_ref')}). "
+                    + (f"Balance still due: {alerts._money(remaining)}. " if remaining > 0.009 else "The PO is now fully paid. ")
+                    + ("The payment details have been sent to your e-mail." if to else "Thank you."))
+            try:
+                r = await send_whatsapp_text(phone, text, context={"module": "routes.procurement_payreq", "kind": "payment_made_supplier", "po_id": po["po_id"]})
+            except Exception as e:  # noqa: BLE001
+                r = {"success": False, "error": str(e)}
+            out["whatsapp"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
+            out["phone"] = phone
+        else:
+            out["whatsapp"] = "no number on record"
+        if to:
+            try:
+                r = await send_email_with_attachments([to], f"Payment made — Purchase Order {po.get('number')} · {alerts._money(rec['amount'])} — {co}",
+                                                      _supplier_mail_html(po, rec, settings, remaining), await _file_bytes(rec.get("slip")))
+            except Exception as e:  # noqa: BLE001
+                r = {"success": False, "error": str(e)}
+            out["email"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or 'unknown'}"
+            out["to"] = to
+        else:
+            out["email"] = "no e-mail on record"
+    note = f"{rec['number']} payment advice → supplier: WhatsApp {out['whatsapp']} · e-mail {out['email']}"
+    await db[COLL].update_one({"req_id": rec["req_id"]}, {"$set": {"supplier_notice": out}})
+    await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"history": _hist(alerts.SYSTEM, "payment_advice_supplier", note)}})
+    return out
+
+
+async def _after_paid(po: dict, rec: dict, settings: dict, actor: dict) -> None:
+    who = alerts._first((actor or {}).get("name") or "") or "Accounts"
+    try:
+        await _tell_buyer(po, rec, settings, f"✅ Paid · {po['number']} · {KINDS[rec['kind']]} {alerts._money(rec['amount'])}",
+                          f"{who} (Accounts) paid the {_kind_text(rec)} of {alerts._money(rec['amount'])} to {po['supplier']['name']} · ref {rec['payment_ref']}"
+                          f"{' — ' + rec['paid_note'] if rec.get('paid_note') else ''}. The supplier has been told.", "#2E7D32", "payment_made", exclude=str(actor.get("employee_id") or ""))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[payreq] buyer notice failed: %s", e)
+    try:
+        await _tell_supplier(po, rec, settings)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[payreq] supplier notice failed: %s", e)
+
+
+# ───────────────────────── decisions ─────────────────────────
+async def decide(rec: dict, actor_id: str, action: str, note: str = "", via: str = "app", admin: bool = False) -> str:
+    """Finance head approves / rejects (007 / SuperAdmin / admins on behalf, recorded). Returns a one-line message."""
+    from routes.procurement import _audit, _hist, _now, get_settings
+    from routes.procurement_po_approval import can_override
+    settings = await get_settings()
+    eid, note = str(actor_id), (note or "").strip()[:500]
+    if rec["status"] != "requested":
+        raise HTTPException(status_code=400, detail=f"{rec['number']} is already {STATUS_TEXT.get(rec['status'], rec['status'])}")
+    allowed = rec.get("approver_ids") or approver_ids(settings)
+    behalf = eid not in allowed
+    if behalf and not (admin or await can_override(eid)):
+        raise HTTPException(status_code=403, detail=f"Waiting for {', '.join(await _names(allowed)) or 'the Finance head'} to approve {rec['number']}")
+    if action == "reject" and len(note) < 3:
+        raise HTTPException(status_code=400, detail="A short reason is required to reject")
+    me = (await db.users.find_one({"employee_id": eid}, {"_id": 0, "name": 1}) or {}).get("name") or eid
+    by = {"employee_id": eid, "name": me + (" (on behalf)" if behalf else "")}
+    new, now = ("approved" if action == "approve" else "rejected"), _now()
+    res = await db[COLL].update_one({"req_id": rec["req_id"], "status": "requested"}, {"$set": {"status": new, f"{new}_by": by, f"{new}_at": now, "decision_note": note, "decided_via": via},
+                                                                                       "$push": {"history": _hist(by, new, note or f"via {via}")}})
+    if not res.modified_count:
+        raise HTTPException(status_code=409, detail="Someone already decided this payment — refresh the PO")
+    label = f"{rec['number']} · {KINDS[rec['kind']]} {alerts._money(rec['amount'])}"
+    text = f"{label} {new} by {me}{' (on behalf)' if behalf else ''}{' — ' + note if note else ''} (via {via})"
+    await db.proc_purchase_orders.update_one({"po_id": rec["po_id"]}, {"$push": {"history": _hist(by, f"payment_{new}", text)}, "$set": {"updated_at": now}})
+    await _audit(by, f"payment_{new}", "purchase_order", rec["po_id"], rec.get("po_number", ""), text, rec.get("branch", ""))
+    fresh = await _get_req(rec["req_id"])
+    po = await db.proc_purchase_orders.find_one({"po_id": rec["po_id"]}, {"_id": 0, "history": 0})
+    if action == "approve":
+        payers = ", ".join(await _names(payer_ids(settings))) or "Accounts"
+        alerts.kick(_ask_payer(po, fresh, settings))
+        alerts.kick(_tell_buyer(po, fresh, settings, f"👍 Payment approved · {po['number']} · {alerts._money(rec['amount'])}",
+                                f"{alerts._first(me)} approved the {_kind_text(rec)} of {alerts._money(rec['amount'])} to {po['supplier']['name']} — now with {payers} (Accounts) for payment.",
+                                "#0F766E", "payment_approved", exclude=eid))
+        return f"{rec['number']} approved — {payers} (Accounts) has been asked to pay {alerts._money(rec['amount'])}."
+    alerts.kick(_tell_buyer(po, fresh, settings, f"✕ Payment rejected · {po['number']} · {alerts._money(rec['amount'])}",
+                            f"{alerts._first(me)} rejected the {_kind_text(rec)} of {alerts._money(rec['amount'])} to {po['supplier']['name']}: {note}. Ask again once it is sorted.",
+                            "#B91C1C", "payment_rejected", exclude=eid))
+    return f"{rec['number']} rejected — {alerts._first((rec.get('requested_by') or {}).get('name') or '') or 'the requester'} sees your reason."
+
+
+def waiting_for(rec: dict, eid: str, settings: dict) -> bool:
+    return rec.get("status") == "requested" and str(eid) in (rec.get("approver_ids") or approver_ids(settings))
+
+
+async def summary(rec: dict) -> dict:
+    po = await db.proc_purchase_orders.find_one({"po_id": rec["po_id"]}, {"_id": 0, "history": 0}) or {"po_id": rec["po_id"], "number": rec.get("po_number"), "supplier": {"name": rec.get("supplier_name")}}
+    paid = _r2(sum([r["amount"] async for r in db[COLL].find({"po_id": rec["po_id"], "status": "paid"}, {"_id": 0, "amount": 1})]))
+    rows = _rows(po, rec, (rec.get("requested_by") or {}).get("name") or "") + [("Paid so far", f"{alerts._money(paid)}")]
+    return {"title": rec["number"], "rows": rows, "details": "", "link": alerts.po_link(rec["po_id"]), "test": await _is_test(po)}
+
+
+async def mine(actor: dict, caps: dict, settings: dict) -> dict:
+    """Approvals inbox: payments waiting for MY approval (Finance head) / for me to pay (Accounts)."""
+    eid = str(actor.get("employee_id") or "")
+    keep = {"_id": 0, "history": 0, "asked": 0, "notified": 0}
+    to_approve = [r async for r in db[COLL].find({"status": "requested"}, keep).sort("requested_at", 1) if eid in (r.get("approver_ids") or approver_ids(settings))]
+    to_pay = [r async for r in db[COLL].find({"status": "approved"}, keep).sort("approved_at", 1)] if eid in payer_ids(settings) or caps["own"]["finance"] else []
+    return {"to_approve": to_approve, "to_pay": to_pay}
+
+
+# ───────────────────────── endpoints ─────────────────────────
 @router.get("/purchase-orders/{po_id}/payment-requests")
 async def list_payment_requests(po_id: str, request: Request):
     from routes.procurement import _ctx, _get_po
     actor, settings, caps = await _ctx(request)
     po = await _get_po(po_id, actor, caps)
-    return await for_po(po)
+    return await for_po(po, settings)
 
 
 @router.post("/purchase-orders/{po_id}/payment-requests")
 async def create_payment_request(po_id: str, body: PayReqIn, request: Request):
-    from routes.procurement import _audit, _ctx, _get_po, _hist, _now, _who, next_number
+    from routes.procurement import _audit, _ctx, _get_po, _hist, _now, _who, can_manage_po, next_number
     actor, settings, caps = await _ctx(request)
-    if not (caps["procurement"] or caps["admin"]):
-        raise HTTPException(status_code=403, detail="Only the procurement team or an admin can ask Accounts for a payment")
     po = await _get_po(po_id, actor, caps)
+    if not (caps["procurement"] or caps["admin"] or await can_manage_po(po, actor, caps)):
+        raise HTTPException(status_code=403, detail="Only the person who raised this PO, the category's PO owner, procurement or an admin can ask for a payment")
     if po["status"] not in PAYABLE_PO:
         raise HTTPException(status_code=400, detail="Payments can only be requested on an issued purchase order")
     if body.kind not in KINDS:
         raise HTTPException(status_code=400, detail="Payment type must be advance, balance or full")
-    summary = await for_po(po)
-    remaining = summary["remaining"]
+    summary_ = await for_po(po)
+    remaining = summary_["remaining"]
     if remaining <= 0:
         raise HTTPException(status_code=400, detail="The whole PO amount is already requested or paid")
+    if body.kind == "balance" and not summary_["balance_ready"]:
+        raise HTTPException(status_code=400, detail="The balance can be asked once the supplier's invoice for this PO is approved")
     pct = None
     if body.kind == "advance":
         if body.pct is not None and body.pct > 0:
             pct = _r2(body.pct)
-            amount = _r2(summary["total"] * pct / 100)
+            amount = _r2(summary_["total"] * pct / 100)
         elif body.amount is not None and body.amount > 0:
             amount = _r2(body.amount)
         else:
@@ -153,13 +396,16 @@ async def create_payment_request(po_id: str, body: PayReqIn, request: Request):
     elif body.kind == "balance":
         amount = _r2(body.amount) if body.amount is not None and body.amount > 0 else remaining
     else:
-        if summary["requested"] or summary["paid"]:
+        if summary_["requested"] or summary_["paid"]:
             raise HTTPException(status_code=400, detail="A full payment is only possible when nothing has been requested yet — ask for the balance instead")
-        amount = summary["total"]
+        amount = summary_["total"]
     if amount <= 0:
         raise HTTPException(status_code=400, detail="The amount must be more than zero")
     if amount > remaining + 0.01:
-        raise HTTPException(status_code=400, detail=f"AED {alerts._money(amount)} is more than what is left on this PO (AED {alerts._money(remaining)})")
+        raise HTTPException(status_code=400, detail=f"{alerts._money(amount)} is more than what is left on this PO ({alerts._money(remaining)})")
+    approvers = approver_ids(settings)
+    if not approvers:
+        raise HTTPException(status_code=400, detail="No payment approver is named in Procurement → Settings — add the Finance head there first")
     file = None
     if body.file_id:
         file = await db.proc_files.find_one({"file_id": body.file_id, "deleted": {"$ne": True}}, {"_id": 0, "file_id": 1, "name": 1, "storage_path": 1, "content_type": 1, "size": 1})
@@ -167,16 +413,17 @@ async def create_payment_request(po_id: str, body: PayReqIn, request: Request):
             raise HTTPException(status_code=404, detail="The attached document was not found — upload it again")
     rec = {"req_id": str(uuid.uuid4()), "number": await next_number("PAYRQ"), "po_id": po_id, "po_number": po["number"], "pr_id": po.get("pr_id"), "pr_number": po.get("pr_number"),
            "supplier_id": po.get("supplier_id"), "supplier_name": po["supplier"]["name"], "branch": po.get("branch"), "kind": body.kind, "pct": pct, "amount": amount,
-           "po_total": summary["total"], "currency": po.get("currency", "AED"), "note": (body.note or "").strip()[:500], "file": file, "status": "requested",
-           "requested_by": _who(actor), "requested_at": _now(), "paid_by": None, "paid_at": None, "payment_ref": "", "history": [_hist(actor, "requested", f"{KINDS[body.kind]} AED {alerts._money(amount)}")]}
-    await db[COLL].insert_one(rec)
-    label = f"{rec['number']} · {KINDS[body.kind]} AED {alerts._money(amount)}" + (f" ({str(pct).rstrip('0').rstrip('.')}%)" if pct else "")
-    rows = await _notify_finance(po, rec, actor, settings)
-    await db[COLL].update_one({"req_id": rec["req_id"]}, {"$set": {"notified": rows}})
-    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"history": _hist(actor, "payment_requested", f"{label} → Accounts ({', '.join(alerts._first(r.get('name')) for r in rows)})")}, "$set": {"updated_at": _now()}})
+           "po_total": summary_["total"], "currency": po.get("currency", "AED"), "note": (body.note or "").strip()[:500], "file": file, "status": "requested",
+           "approver_ids": approvers, "requested_by": _who(actor), "requested_at": _now(), "approved_by": None, "approved_at": None, "paid_by": None, "paid_at": None,
+           "payment_ref": "", "history": [_hist(actor, "requested", f"{KINDS[body.kind]} {alerts._money(amount)}")]}
+    await db[COLL].insert_one(dict(rec))
+    names = ", ".join(await _names(approvers))
+    label = f"{rec['number']} · {KINDS[body.kind]} {alerts._money(amount)}" + (f" ({_pct(rec)}%)" if pct else "")
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"history": _hist(actor, "payment_requested", f"{label} → {names} for approval")}, "$set": {"updated_at": _now()}})
     await _audit(actor, "payment_requested", "purchase_order", po_id, po["number"], label, po.get("branch", ""))
-    return {"ok": True, "request": _clean(rec), "notified": rows, "payments": await for_po(po),
-            "message": f"{label} sent to Accounts — {', '.join(alerts._first(r.get('name')) for r in rows) or 'nobody reachable'}"}
+    alerts.kick(_ask_approver(po, rec, settings))  # WhatsApp one-tap + e-mail with the PDF in the background — the tap answers at once
+    return {"ok": True, "request": _clean(rec), "payments": await for_po(po, settings),
+            "message": f"{label} sent to {names} for approval — then {', '.join(await _names(payer_ids(settings))) or 'Accounts'} pays"}
 
 
 async def _get_req(req_id: str) -> dict:
@@ -186,39 +433,65 @@ async def _get_req(req_id: str) -> dict:
     return rec
 
 
+async def _decide_endpoint(req_id: str, request: Request, action: str, note: str) -> dict:
+    from routes.procurement import _ctx, _get_po
+    actor, settings, caps = await _ctx(request)
+    rec = await _get_req(req_id)
+    po = await _get_po(rec["po_id"], actor, caps)
+    msg = await decide(rec, str(actor.get("employee_id") or ""), action, note, "app", admin=bool(caps["admin"]))
+    return {"ok": True, "message": msg, "request": await _get_req(req_id), "payments": await for_po(po, settings)}
+
+
+@router.post("/payment-requests/{req_id}/approve")
+async def approve_request(req_id: str, body: NoteIn, request: Request):
+    return await _decide_endpoint(req_id, request, "approve", body.note or "")
+
+
+@router.post("/payment-requests/{req_id}/reject")
+async def reject_request(req_id: str, body: NoteIn, request: Request):
+    return await _decide_endpoint(req_id, request, "reject", body.note or "")
+
+
 @router.post("/payment-requests/{req_id}/paid")
 async def mark_paid(req_id: str, body: PaidIn, request: Request):
-    from routes.procurement import _audit, _ctx, _get_po, _hist, _now, _who
+    from routes.procurement import _audit, _ctx, _get_po, _hist, _now, _who, settle_invoice
     actor, settings, caps = await _ctx(request)
-    if not (caps["finance"] or caps["admin"]):
-        raise HTTPException(status_code=403, detail="Only Accounts (Finance team) or an admin can mark a payment as made")
+    if not can_pay(actor, caps, settings):
+        raise HTTPException(status_code=403, detail="Only Accounts or an admin can record a payment")
     rec = await _get_req(req_id)
-    if rec["status"] != "requested":
-        raise HTTPException(status_code=400, detail=f"This request is already {rec['status']}")
+    if rec["status"] == "requested":
+        raise HTTPException(status_code=400, detail=f"{rec['number']} still waits for {', '.join(await _names(rec.get('approver_ids') or approver_ids(settings))) or 'the Finance head'}'s approval")
+    if rec["status"] != "approved":
+        raise HTTPException(status_code=400, detail=f"This request is already {STATUS_TEXT.get(rec['status'], rec['status'])}")
     po = await _get_po(rec["po_id"], actor, caps)
     ref = (body.payment_ref or "").strip()[:120]
     if not ref:
         raise HTTPException(status_code=400, detail="Enter the bank / transfer reference")
+    slip = None
+    if body.file_id:
+        slip = await db.proc_files.find_one({"file_id": body.file_id, "deleted": {"$ne": True}}, {"_id": 0, "file_id": 1, "name": 1, "storage_path": 1, "content_type": 1, "size": 1})
+        if not slip:
+            raise HTTPException(status_code=404, detail="The transfer slip was not found — upload it again")
     paid_at = (body.paid_at or "").strip() or _now()
-    await db[COLL].update_one({"req_id": req_id}, {"$set": {"status": "paid", "paid_by": _who(actor), "paid_at": paid_at, "payment_ref": ref, "paid_note": (body.note or "").strip()[:300]},
-                                                  "$push": {"history": _hist(actor, "paid", ref)}})
-    label = f"{rec['number']} · {KINDS[rec['kind']]} AED {alerts._money(rec['amount'])} paid · ref {ref}"
+    res = await db[COLL].update_one({"req_id": req_id, "status": "approved"}, {"$set": {"status": "paid", "paid_by": _who(actor), "paid_at": paid_at, "payment_ref": ref,
+                                                                                         "paid_note": (body.note or "").strip()[:300], "slip": slip},
+                                                                                "$push": {"history": _hist(actor, "paid", ref)}})
+    if not res.modified_count:
+        raise HTTPException(status_code=409, detail="This payment was just recorded by someone else — refresh the PO")
+    label = f"{rec['number']} · {KINDS[rec['kind']]} {alerts._money(rec['amount'])} paid · ref {ref}"
     await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"history": _hist(actor, "payment_made", label)}, "$set": {"updated_at": _now()}})
     await _audit(actor, "payment_made", "purchase_order", po["po_id"], po["number"], label, po.get("branch", ""))
-    # tell the buyer (PO creator) and whoever raised the request
-    ids = {str((rec.get("requested_by") or {}).get("employee_id") or ""), str((po.get("created_by") or {}).get("employee_id") or "")} - {""}
-    people = await alerts._contacts({"employee_id": {"$in": list(ids)}}) if ids else []
-    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "history": 0, "lines": 0}) or {"pr_id": po.get("pr_id"), "number": po.get("pr_number"), "branch": po.get("branch")}
-    who = alerts._first((actor or {}).get("name") or "") or "Accounts"
-    wa = (f"✅ Paid — {KINDS[rec['kind']]} AED {alerts._money(rec['amount'])} to {po['supplier']['name']} for {po['number']} | Ref {ref} · by {who}"
-          f"{' — ' + body.note.strip() if (body.note or '').strip() else ''} | {alerts.po_link(po['po_id'])}")
-    html = alerts._html(f"Payment made · {po['number']}", f"{who} (Accounts) has paid the supplier.",
-                        [("Payment request", rec["number"]), ("Type", KINDS[rec["kind"]]), ("Amount", f"AED {alerts._money(rec['amount'])}"), ("Supplier", po["supplier"]["name"]),
-                         ("Purchase order", po["number"]), ("Reference", ref), ("Note", (body.note or "").strip() or "—")], "Open the purchase order", alerts.po_link(po["po_id"]), tone="#2E7D32")
-    rows = await alerts._dispatch(kind="payment_made", pr=pr, people=people, wa_text=wa, subject=f"Paid — {po['number']} · {KINDS[rec['kind']]} AED {alerts._money(rec['amount'])}", html=html,
-                                  settings=settings, notif_title=f"Payment made · {po['number']}", notif_type="procurement", po=po, exclude_id=str(actor.get("employee_id")),
-                                  notif_message=f"{KINDS[rec['kind']]} AED {alerts._money(rec['amount'])} paid to {po['supplier']['name']} · ref {ref}") if people else []
-    return {"ok": True, "request": await _get_req(req_id), "notified": rows, "payments": await for_po(po), "message": f"Marked paid · {', '.join(alerts._first(r.get('name')) for r in rows) or 'nobody else to tell'} informed"}
+    payments = await for_po(po, settings)
+    settled = []
+    if payments["paid"] >= payments["total"] - 0.01:  # fully paid → the approved supplier invoices are settled (bill cleared → request closed)
+        async for inv in db.proc_invoices.find({"po_id": po["po_id"], "status": "approved"}, {"_id": 0}):
+            await settle_invoice(inv, actor, settings, ref, paid_at, f"Paid through {rec['number']}")
+            settled.append(inv["number"])
+    fresh = await _get_req(req_id)
+    alerts.kick(_after_paid(po, fresh, settings, actor))
+    buyer = alerts._first((rec.get("requested_by") or {}).get("name") or "") or "the buyer"
+    return {"ok": True, "request": fresh, "payments": payments, "settled_invoices": settled,
+            "message": f"Marked paid — {buyer} and {po['supplier']['name']} are being told (WhatsApp + e-mail)" + (f" · invoice {', '.join(settled)} settled" if settled else "")}
 
 
 @router.post("/payment-requests/{req_id}/cancel")
@@ -226,28 +499,30 @@ async def cancel_request(req_id: str, body: NoteIn, request: Request):
     from routes.procurement import _audit, _ctx, _get_po, _hist, _now
     actor, settings, caps = await _ctx(request)
     rec = await _get_req(req_id)
-    mine = str((rec.get("requested_by") or {}).get("employee_id")) == str(actor.get("employee_id"))
-    if not (caps["procurement"] or caps["admin"] or caps["finance"] or mine):
+    mine_ = str((rec.get("requested_by") or {}).get("employee_id")) == str(actor.get("employee_id"))
+    if not (caps["procurement"] or caps["admin"] or can_pay(actor, caps, settings) or mine_):
         raise HTTPException(status_code=403, detail="Only procurement, Accounts or the person who raised it can withdraw a payment request")
-    if rec["status"] != "requested":
-        raise HTTPException(status_code=400, detail=f"This request is already {rec['status']}")
+    if rec["status"] not in OPEN:
+        raise HTTPException(status_code=400, detail=f"This request is already {STATUS_TEXT.get(rec['status'], rec['status'])}")
     po = await _get_po(rec["po_id"], actor, caps)
     note = (body.note or "").strip()[:300]
     await db[COLL].update_one({"req_id": req_id}, {"$set": {"status": "cancelled", "cancelled_at": _now(), "cancel_note": note}, "$push": {"history": _hist(actor, "cancelled", note)}})
     await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"history": _hist(actor, "payment_request_withdrawn", f"{rec['number']}{' — ' + note if note else ''}")}, "$set": {"updated_at": _now()}})
     await _audit(actor, "payment_request_withdrawn", "purchase_order", po["po_id"], po["number"], rec["number"], po.get("branch", ""))
-    return {"ok": True, "request": await _get_req(req_id), "payments": await for_po(po)}
+    return {"ok": True, "request": await _get_req(req_id), "payments": await for_po(po, settings)}
 
 
 @router.get("/payment-requests")
-async def list_all(request: Request, status: str = "requested", limit: int = 200):
-    """Accounts' worklist (Supplier invoices page) — finance / procurement / admin; store heads see their own stores."""
+async def list_all(request: Request, status: str = "open", limit: int = 200):
+    """Accounts' worklist (Supplier invoices page) — finance / payers / approvers / procurement / admin; store heads see their own stores."""
     from routes.procurement import _ctx
     actor, settings, caps = await _ctx(request)
-    if not (caps["finance"] or caps["procurement"] or caps["admin"] or caps["manager"]):
+    pay, ok = can_pay(actor, caps, settings), can_approve(actor, caps, settings)
+    if not (pay or ok or caps["procurement"] or caps["manager"]):
         raise HTTPException(status_code=403, detail="Payment requests are for Accounts and procurement")
-    q = {} if status == "all" else {"status": status}
-    if not caps["all_branches"]:
+    q = {} if status == "all" else {"status": {"$in": list(OPEN)}} if status == "open" else {"status": status}
+    if not (caps["all_branches"] or pay or ok):
         q["branch"] = {"$in": [str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b]}
-    rows = [_clean(r) async for r in db[COLL].find(q).sort("requested_at", -1).limit(max(1, min(limit, 1000)))]
-    return {"rows": rows, "can_pay": bool(caps["finance"] or caps["admin"]), "open_total": _r2(sum(r["amount"] for r in rows if r["status"] == "requested"))}
+    rows = [_clean(r) async for r in db[COLL].find(q, {"history": 0, "asked": 0}).sort("requested_at", -1).limit(max(1, min(limit, 1000)))]
+    return {"rows": rows, "can_pay": pay, "can_approve": ok, "approver_names": await _names(approver_ids(settings)), "payer_names": await _names(payer_ids(settings)),
+            "open_total": _r2(sum(r["amount"] for r in rows if r["status"] in OPEN))}

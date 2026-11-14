@@ -700,23 +700,22 @@ class WhatsAppIn(BaseModel):
     mode: str = "link"   # link = wa.me message with PDF link · share = the phone's share sheet with the PDF file
 
 
-def _wa_supplier_text(po: dict, settings: dict, actor: dict, ack_link: str, pdf_link: str, mailbox: str) -> str:
+def _wa_supplier_text(po: dict, settings: dict, actor: dict, to: str, emailed: bool) -> str:
+    """pt.517 — a short note only (no links — the supplier is outside Nishka One): the PO is in his e-mail, confirm by e-mail."""
     co = settings.get("company_name") or "Nishka Jewellery LLC"
     sup = po.get("supplier") or {}
-    exp = f", expected delivery {alerts._ddmmyyyy(po.get('expected_delivery'))}" if po.get("expected_delivery") else ""
+    mail = f"to your e-mail {to}" if to else "to your e-mail"
     return (f"Dear {sup.get('contact_person') or sup.get('name') or 'Supplier'},\n"
-            f"Please find our Purchase Order *{po.get('number')}* from {co} — {alerts._money(po.get('total'))} incl. VAT, deliver to {po.get('branch')}{exp}.\n"
-            f"PO (PDF, link valid {ACK_TTL.days} days): {pdf_link}\n"
-            f"*Please confirm by e-mail* to {mailbox or 'our procurement e-mail'} quoting {po.get('number')} — reply \"confirmed\" with your delivery date, or write your query.\n"
-            f"Or confirm in one tap (no login): {ack_link}\n"
+            f"Our Purchase Order *{po.get('number')}* ({alerts._money(po.get('total'))} incl. VAT) {'has been sent' if emailed else 'is being sent'} {mail}.\n"
+            f"Please check the e-mail and confirm the order through the e-mail — reply quoting {po.get('number')} with your delivery date, or write your query.\n"
             f"Regards,\n{actor.get('name') or 'Procurement'}\n{co}")
 
 
 @router.post("/purchase-orders/{po_id}/whatsapp-supplier")
 async def whatsapp_po_to_supplier(po_id: str, body: WhatsAppIn, request: Request):
-    """pt.516 — "Send to supplier" on WhatsApp: a ready message (PO number, PDF link, "please confirm by e-mail", one-tap confirm link) that opens
-    in the sender's own WhatsApp (wa.me), or the text + PDF for the phone's share sheet. Recorded on the PO; the supplier's e-mail reply is read
-    by the procurement inbox watcher."""
+    """pt.516 / pt.517 — "Send to supplier" on WhatsApp: a short note ("your PO has been sent to your e-mail — please confirm through the
+    e-mail", no links) that opens in the sender's own WhatsApp (wa.me), or the note + PDF for the phone's share sheet. Recorded on the PO;
+    the supplier's e-mail reply is read by the procurement inbox watcher."""
     from urllib.parse import quote
     from routes.procurement import _audit, _ctx, _get_po, _hist, _now, _who, can_manage_po, get_po
     from routes.procurement_grnproof import _digits_phone
@@ -730,20 +729,20 @@ async def whatsapp_po_to_supplier(po_id: str, body: WhatsAppIn, request: Request
     if po["status"] not in EMAILABLE:
         raise HTTPException(status_code=400, detail=f"A {po['status']} purchase order cannot be sent to the supplier")
     require_signatures(await signature_status(po), "sent")
-    sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1}) or {}
+    sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "email": 1}) or {}
     phone = _digits_phone(body.phone or "") if (body.phone or "").strip() else _supplier_phone(po, sup)
     mode = "share" if body.mode == "share" else "link"
-    ack_link = await mint_ack_link(po, f"whatsapp:{phone}" if phone else "whatsapp")
-    pdf_link = f"{ack_link}/{_pdf_href('', po).lstrip('/')}"
+    mails = po.get("supplier_emails") or []
+    to = str((mails[-1].get("to") if mails else "") or (po.get("supplier") or {}).get("email") or sup.get("email") or "").strip()
     mailbox = await _mailbox()
-    text = _wa_supplier_text(po, settings, actor, ack_link, pdf_link, mailbox)
+    text = _wa_supplier_text(po, settings, actor, to, bool(mails))
     wa_url = f"https://wa.me/{phone}?text={quote(text)}" if phone else f"https://wa.me/?text={quote(text)}"
     rec = {"at": _now(), "by": _who(actor), "phone": phone or None, "mode": mode, "version": int(po.get("version") or 0)}
-    note = (f"PO {'shared' if mode == 'share' else 'sent'} to {(po.get('supplier') or {}).get('name') or 'the supplier'} on WhatsApp" + (f" (+{phone})" if phone else " (contact picked in WhatsApp)")
-            + f" — PDF + one-tap confirmation link; asked to confirm by e-mail to {mailbox or 'procurement'}")
+    note = (f"PO {'shared' if mode == 'share' else 'note sent'} to {(po.get('supplier') or {}).get('name') or 'the supplier'} on WhatsApp" + (f" (+{phone})" if phone else " (contact picked in WhatsApp)")
+            + f" — told the PO is in his e-mail{(' ' + to) if to else ''}; asked to confirm through the e-mail")
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"supplier_whatsapps": rec, "history": _hist(actor, "whatsapp_supplier", note)}, "$set": {"whatsapp_sent_at": rec["at"], "updated_at": _now()}})
     await _audit(actor, "po_whatsapp_supplier", "purchase_order", po_id, po["number"], f"{mode} · +{phone}" if phone else mode, po.get("branch", ""))
-    return {"ok": True, "mode": mode, "wa_url": wa_url, "text": text, "pdf_link": pdf_link, "ack_link": ack_link, "phone": phone or None, "mailbox": mailbox,
+    return {"ok": True, "mode": mode, "wa_url": wa_url, "text": text, "phone": phone or None, "to": to or None, "emailed": bool(mails), "mailbox": mailbox,
             "filename": f"{po['number']}.pdf", "record": rec, "po": await get_po(po_id, request)}
 
 
@@ -791,12 +790,13 @@ def ack_state(po: dict, now: Optional[datetime] = None, settings: Optional[dict]
             "next_due_at": None if (exhausted or not open_po) else alerts._iso(alerts._next_working_instant(last, ACK_REMIND_AFTER_WD))}
 
 
-def _chase_text(po: dict, settings: dict, n: int, link: str) -> str:
+def _chase_text(po: dict, settings: dict, n: int, to: str = "") -> str:
+    """pt.517 — WhatsApp reminder without links: the PO is in the supplier's e-mail, please confirm through the e-mail."""
     co = settings.get("company_name") or "Nishka Jewellery LLC"
     mails = sorted((po.get("supplier_emails") or []) + (po.get("supplier_whatsapps") or []), key=lambda r: str(r.get("at") or ""))
     sent_on = alerts._ddmmyyyy(mails[0]["at"]) if mails else ""
     return (f"Reminder {n} from {co}: Purchase Order {po.get('number')} ({alerts._money(po.get('total'))}" + (f", sent {sent_on}" if sent_on else "") + ") is still awaiting your confirmation. "
-            f"Please confirm receipt and your delivery date in one tap (no login): {link}")
+            f"It was sent to your e-mail{(' ' + to) if to else ''} — please confirm the order through the e-mail (reply quoting {po.get('number')} with your delivery date).")
 
 
 async def send_ack_reminder(po: dict, settings: dict, actor: Optional[dict] = None, by: str = "system", auto: bool = False) -> dict:
@@ -827,7 +827,7 @@ async def send_ack_reminder(po: dict, settings: dict, actor: Optional[dict] = No
         email_status = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else f"failed: {res.get('error') or 'unknown'}"
     if use_wa:
         try:
-            r = await send_whatsapp_text(phone, _chase_text(po, settings, n, link), context={"module": "routes.procurement_po_docs", "kind": "supplier_ack_chase", "po_id": po["po_id"]})
+            r = await send_whatsapp_text(phone, _chase_text(po, settings, n, to), context={"module": "routes.procurement_po_docs", "kind": "supplier_ack_chase", "po_id": po["po_id"]})
         except Exception as e:  # noqa: BLE001
             r = {"success": False, "error": str(e)}
         wa_status = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"

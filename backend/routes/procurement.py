@@ -45,6 +45,8 @@ DEFAULT_SETTINGS = {
     "procurement_ids": [],
     "quote_scanner_ids": [],  # pt.441 — may scan quotations → purchase request (normal approvals), no PO powers
     "finance_ids": [],
+    "pay_approver_ids": ["107"],  # pt.517 — approves every supplier payment request (Finance head Tharique)
+    "payer_ids": ["081"],  # pt.517 — pays an approved request and records the bank reference (Accounts, Bimal)
     "budget_ids": [],
     "operations_ids": [],
     "coo_threshold": 50000.0,
@@ -479,6 +481,8 @@ class SettingsUpdate(BaseModel):
     procurement_ids: Optional[List[str]] = None
     quote_scanner_ids: Optional[List[str]] = None  # pt.441
     finance_ids: Optional[List[str]] = None
+    pay_approver_ids: Optional[List[str]] = None  # pt.517
+    payer_ids: Optional[List[str]] = None  # pt.517
     budget_ids: Optional[List[str]] = None
     operations_ids: Optional[List[str]] = None
     coo_threshold: Optional[float] = None
@@ -2279,7 +2283,7 @@ async def get_po(po_id: str, request: Request):
         can_manage_po(po, actor, caps),  # pt.514 — edit / cost center / issue (category PO owner too)
         db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1}),
         po_amount_audit(po),  # pt.352 — amounts vs the selected quotation / approved estimate (warning only)
-        payreq.for_po(po))
+        payreq.for_po(po, settings))
     po["received_pct"] = _receive_pct(po)
     po["can_receive"] = po["status"] in ("issued", "partially_received") and (caps["procurement"] or caps["manager"] or caps["admin"])
     po["can_invoice"] = po["status"] in ("issued", "partially_received", "received") and (caps["procurement"] or caps["finance"])
@@ -2294,8 +2298,9 @@ async def get_po(po_id: str, request: Request):
     po["approval_state"] = await po_approval.state_for(po, actor, po["can_manage"])  # pt.516 — Checked → Approved boxes approve before Issue
     po["supplier_ack_state"] = po_docs.ack_state(po, settings=settings)  # pt.352 — confirmation request · reminders · next auto reminder (pt.436 chase mode)
     po["can_remind_supplier"] = po["supplier_ack_state"]["status"] == "awaiting" and po["supplier_ack_state"]["can_remind"] and po["can_email"]
-    po["can_request_payment"] = po["status"] in payreq.PAYABLE_PO and (caps["procurement"] or caps["admin"]) and po["payments"]["remaining"] > 0
-    po["can_mark_paid"] = bool(caps["finance"] or caps["admin"])
+    po["can_request_payment"] = po["status"] in payreq.PAYABLE_PO and (caps["procurement"] or caps["admin"] or po["can_manage"]) and po["payments"]["remaining"] > 0
+    po["can_approve_payment"] = payreq.can_approve(actor, caps, settings)  # pt.517 — Finance head (or admin on behalf)
+    po["can_mark_paid"] = payreq.can_pay(actor, caps, settings)  # pt.517 — Accounts (Bimal), finance, admin
     return po
 
 
@@ -2856,22 +2861,27 @@ async def pay_invoice(inv_id: str, body: PayIn, request: Request):
     inv = await _get_inv(inv_id, actor, caps)
     if inv["status"] != "approved":
         raise HTTPException(status_code=400, detail="Only approved invoices can be paid")
-    paid_at = body.paid_at or _now()
-    await db.proc_invoices.update_one({"inv_id": inv_id}, {"$set": {"status": "paid", "paid_at": paid_at, "paid_by": _who(actor), "payment_ref": body.payment_ref or "", "updated_at": _now()}, "$push": {"history": _hist(actor, "paid", body.payment_ref or body.note or "")}})
+    await settle_invoice(inv, actor, settings, body.payment_ref or "", body.paid_at or _now(), body.note or "")
+    return await get_invoice(inv_id, request)
+
+
+async def settle_invoice(inv: dict, actor: dict, settings: dict, payment_ref: str, paid_at: str, note: str = "") -> None:
+    """Invoice → paid; pt.313 bill cleared → the purchase request closes. Also used when a PO's last payment request is paid (pt.517)."""
+    inv_id = inv["inv_id"]
+    await db.proc_invoices.update_one({"inv_id": inv_id}, {"$set": {"status": "paid", "paid_at": paid_at, "paid_by": _who(actor), "payment_ref": payment_ref, "updated_at": _now()}, "$push": {"history": _hist(actor, "paid", payment_ref or note)}})
     # pt.313 — bill cleared → the purchase request closes; a bill-type request is marked cleared
     pr_q = {"$or": [{"inv_id": inv_id}, {"po_id": inv.get("po_id")}]} if inv.get("po_id") else {"inv_id": inv_id}
     pr_b = await db.proc_requisitions.find_one({**pr_q, "status": {"$in": ("po_created", "goods_received", "invoice_submitted", "invoice_created")}}, {"_id": 0, "pr_id": 1, "status": 1, "request_type": 1})
     if pr_b:
         done = "bill_cleared" if pr_b.get("request_type") == "bill" else "closed"
-        hist = [_hist(actor, "bill_cleared", f"{inv['number']} paid · {body.payment_ref or ''}".strip())]
+        hist = [_hist(actor, "bill_cleared", f"{inv['number']} paid · {payment_ref}".strip())]
         if done == "closed":
             hist.append({"at": _now(), "by": {"employee_id": "system", "name": "Nishka One"}, "action": "closed", "note": "Bill cleared by Accounts — request closed"})
-        await db.proc_requisitions.update_one({"pr_id": pr_b["pr_id"]}, {"$set": {"status": done, "bill_cleared": {"payment_ref": body.payment_ref or "", "amount": inv["total"], "paid_on": paid_at, "by": _who(actor), "at": _now(), "note": body.note or ""}, "closed_at": _now() if done == "closed" else None, "updated_at": _now()}, "$push": {"history": {"$each": hist}}})
+        await db.proc_requisitions.update_one({"pr_id": pr_b["pr_id"]}, {"$set": {"status": done, "bill_cleared": {"payment_ref": payment_ref, "amount": inv["total"], "paid_on": paid_at, "by": _who(actor), "at": _now(), "note": note}, "closed_at": _now() if done == "closed" else None, "updated_at": _now()}, "$push": {"history": {"$each": hist}}})
         fresh_b = await db.proc_requisitions.find_one({"pr_id": pr_b["pr_id"]}, {"_id": 0})
-        await _sync_linked_ticket(fresh_b, "closed", actor, body.payment_ref or "")
-        alerts.kick(alerts.notify_requester(fresh_b, "bill_cleared", actor, settings, body.payment_ref or ""))
-    await _audit(actor, "invoice_paid", "invoice", inv_id, inv["number"], f"AED {inv['total']:,.2f} · {body.payment_ref or ''}", inv["branch"])
-    return await get_invoice(inv_id, request)
+        await _sync_linked_ticket(fresh_b, "closed", actor, payment_ref)
+        alerts.kick(alerts.notify_requester(fresh_b, "bill_cleared", actor, settings, payment_ref))
+    await _audit(actor, "invoice_paid", "invoice", inv_id, inv["number"], f"AED {inv['total']:,.2f} · {payment_ref}", inv["branch"])
 
 
 # ─────────────────────────────── inventory ───────────────────────────────
@@ -3158,6 +3168,9 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
               "requested_by_id": (p.get("requested_by") or {}).get("employee_id")} for p in inbox_rows[:limit]]
     from routes import procurement_po_approval as po_approval
     pos_mine = await po_approval.mine(eid)  # pt.516 — PO approval boxes waiting on me count in the Approvals badge
+    from routes import procurement_payreq as payreq
+    pay = await payreq.mine(actor, caps, settings)  # pt.517
+    pos_mine = pos_mine + pay["to_approve"] + pay["to_pay"]
     return {
         "has_data": bool(open_rows or recent or inbox_rows or counts or pos_mine),
         "can_raise": can_raise, "can_scan_quote": bool(caps["quote_scanner"]), "scan_direct_po": bool(caps["admin"]), "branches": branches, "all_branches": caps["all_branches"],
@@ -3217,8 +3230,11 @@ async def approvals_inbox(request: Request):
         on_behalf.sort(key=lambda p: (not p["is_aging"], -p["aging_days"]))
     from routes import procurement_po_approval as po_approval
     pos_to_approve = await po_approval.mine(str(actor.get("employee_id") or ""))  # pt.516 — POs whose approval box is this person's turn
+    from routes import procurement_payreq as payreq
+    pay = await payreq.mine(actor, caps, settings)  # pt.517 — supplier payments waiting for my approval / for me to pay
     return {"requisitions": prs, "invoices": invoices, "pos_to_issue": pos_to_issue, "to_convert": to_convert, "lifecycle": lifecycle, "on_behalf": on_behalf, "pos_to_approve": pos_to_approve,
-            "count": len(prs) + len(invoices) + len(pos_to_issue) + len(to_convert) + len(lifecycle) + len(pos_to_approve)}
+            "payments_to_approve": pay["to_approve"], "payments_to_pay": pay["to_pay"],
+            "count": len(prs) + len(invoices) + len(pos_to_issue) + len(to_convert) + len(lifecycle) + len(pos_to_approve) + len(pay["to_approve"]) + len(pay["to_pay"])}
 
 
 SPEND_VIEWERS_DEFAULT = {"marketing": {"departments": ["MARKETING"]}}  # pt.500 — extra viewers per category (Settings spend_viewers)
