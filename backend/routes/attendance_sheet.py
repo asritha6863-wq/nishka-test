@@ -76,7 +76,7 @@ async def employees(branch: Optional[str] = None) -> List[dict]:
     out = []
     async for u in db.users.find({"is_active": {"$ne": False}, "is_test_account": {"$ne": True}, "role": {"$ne": "superadmin"}},
                                  {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "biometric_id": 1, "date_of_joining": 1}):
-        b = normalize_branch(u.get("branch_id") or "") or "—"
+        b = normalize_branch(u.get("branch_id") or "") or "No branch"
         if branch and branch != "ALL" and b != normalize_branch(branch):
             continue
         out.append({"employee_id": u["employee_id"], "name": u.get("name") or "", "designation": u.get("designation") or "", "branch": b,
@@ -86,7 +86,12 @@ async def employees(branch: Optional[str] = None) -> List[dict]:
 
 
 async def codes_for(emps: List[dict], days: List[str]) -> Dict[str, Dict[str, dict]]:
-    """{employee_id: {day: {c, a, n?, e?, i?, o?, h?, w?}}} — c = code shown, a = the automatic code."""
+    """{employee_id: {day: {c, a, n?, e?, i?, o?, h?, w?}}} — c = code shown, a = the automatic code.
+    Worked out over whole Mon–Sun weeks so a store employee with no roster / fixed weekly off gets one assumed week off per week."""
+    want = set(days)
+    lo, hi = date.fromisoformat(days[0]), date.fromisoformat(days[-1])
+    lo, hi = lo - timedelta(days=lo.weekday()), hi + timedelta(days=6 - hi.weekday())
+    days = [(lo + timedelta(days=i)).isoformat() for i in range((hi - lo).days + 1)]
     eids, today = [e["employee_id"] for e in emps], _today()
     att: Dict[str, Dict[str, dict]] = {}
     async for a in db.attendance.find({"employee_id": {"$in": eids}, "date": {"$gte": days[0], "$lte": days[-1]}},
@@ -140,13 +145,22 @@ async def codes_for(emps: List[dict], days: List[str]) -> Dict[str, Dict[str, di
                 if r == "LEAVE":
                     cell["w"] = "Roster says leave — no approved leave request"
             cell["a"] = code
-            ed = (edits.get(eid) or {}).get(d)
+            row[d] = cell
+        if emp["branch"] != "HO" and not fixed.get(eid):  # retail: 1 day off a week — without a roster / fixed day, the first absence is that week's off
+            for w in range(0, len(days), 7):
+                week = days[w:w + 7]
+                if any((roster.get(eid) or {}).get(d) for d in week) or any(row[d]["a"] == "WO" for d in week):
+                    continue
+                first = next((d for d in week if row[d]["a"] == "A"), None)
+                if first:
+                    row[first].update({"a": "WO", "w": "Assumed week off — no duty roster or fixed weekly off set"})
+        for d in days:
+            cell, ed = row[d], (edits.get(eid) or {}).get(d)
             if ed:
                 cell.update({"c": ed["code"], "e": 1, "n": ed.get("note") or "", "by": ed.get("by_name") or ""})
             else:
-                cell["c"] = code
-            row[d] = cell
-        out[eid] = row
+                cell["c"] = cell["a"]
+        out[eid] = {d: row[d] for d in days if d in want}
     return out
 
 
@@ -157,6 +171,7 @@ def totals(row: Dict[str, dict]) -> dict:
             t[cell["c"]] += 1
     t["paid_days"] = sum(t[k] for k in PAID_FULL) + 0.5 * t["HD"]
     t["unpaid_days"] = sum(t[k] for k in UNPAID_FULL) + 0.5 * t["HD"]
+    t["not_employed"] = sum(1 for cell in row.values() if cell["c"] == "-")  # before the joining date
     return t
 
 
@@ -174,11 +189,14 @@ async def _lock(month: str) -> dict:
 
 async def build(month: str, branch: Optional[str] = None) -> dict:
     days = _month_days(month)
-    emps = await employees(branch)
+    every = await employees()
+    emps = [e for e in every if not branch or branch == "ALL" or e["branch"] == normalize_branch(branch)]
     grid = await codes_for(emps, days) if emps else {}
-    rows = [{**e, "cells": grid[e["employee_id"]], "totals": totals(grid[e["employee_id"]])} for e in emps]
-    return {"month": month, "days": days, "rows": rows, "codes": CODES, "lock": await _lock(month),
-            "branches": sorted({e["branch"] for e in await employees()})}
+    rows = []
+    for e in emps:
+        t = totals(grid[e["employee_id"]])
+        rows.append({**e, "cells": grid[e["employee_id"]], "totals": t, "no_punch": not (t["P"] or t["HD"]) and any(c["a"] == "A" for c in grid[e["employee_id"]].values())})
+    return {"month": month, "days": days, "rows": rows, "codes": CODES, "lock": await _lock(month), "branches": sorted({e["branch"] for e in every})}
 
 
 @router.get("")

@@ -62,7 +62,8 @@ function asLockArea() {
 async function asLock(locked) {
   const st = window._as;
   if (locked && !confirm(`Lock ${st.month}? Nobody can change its days until Super Admin or 007 unlocks it.`)) return;
-  const note = locked ? '' : (prompt('Reason for unlocking (optional):') || '');
+  const note = locked ? '' : prompt('Reason for unlocking (optional):');
+  if (note === null) return;
   const r = await fetch('/api/attendance-sheet/lock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ month: st.month, locked, note }) });
   const d = await r.json();
   if (!r.ok) { alert(d.detail || 'Could not change the lock'); return; }
@@ -94,7 +95,10 @@ function asRender() {
   const th = 'position:sticky;top:0;background:#f9fafb;z-index:2;padding:6px 4px;border-bottom:2px solid #e5e7eb;font-size:11px;white-space:nowrap';
   const s1 = 'position:sticky;left:0;background:#fff;z-index:1', s2 = 'position:sticky;left:52px;background:#fff;z-index:1';
   const dows = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
-  let h = `<div style="font-size:13px;margin-bottom:8px" data-testid="as-count"><b>${rows.length}</b> employees${rows.length !== d.rows.length ? ` (of ${d.rows.length})` : ''}</div>`;
+  const absentees = rows.filter(r => r.totals.A > 0).length, noPunch = rows.filter(r => r.no_punch).length;
+  let h = `<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-bottom:8px" data-testid="as-count"><span><b>${rows.length}</b> employees${rows.length !== d.rows.length ? ` (of ${d.rows.length})` : ''}</span>
+    ${absentees ? `<span style="color:#991B1B" data-testid="as-absent-count"><b>${absentees}</b> with absences — review before salary</span>` : ''}
+    ${noPunch ? `<span style="color:#B45309" data-testid="as-nopunch-count">⚠ <b>${noPunch}</b> with no punch at all this month — check their Punch ID</span>` : ''}</div>`;
   h += '<div style="overflow:auto;max-height:70vh;border:1px solid #e5e7eb;border-radius:10px"><table style="border-collapse:separate;border-spacing:0;font-size:12px" data-testid="as-table"><thead><tr>';
   h += `<th style="${th};${s1};z-index:3;min-width:52px;text-align:left">ID</th><th style="${th};${s2};z-index:3;min-width:190px;text-align:left">Name · Punch ID · Branch</th>`;
   for (const x of d.days) { const wd = new Date(x + 'T00:00:00Z').getUTCDay(); h += `<th style="${th};min-width:30px;${wd === 0 ? 'color:#b91c1c' : ''}">${+x.slice(8)}<div style="font-weight:400;color:#9ca3af">${dows[wd]}</div></th>`; }
@@ -102,7 +106,7 @@ function asRender() {
   h += `<th style="${th};background:#DCFCE7">Paid</th><th style="${th};background:#FEE2E2">Unpaid</th></tr></thead><tbody>`;
   for (const r of rows) {
     h += `<tr data-testid="as-row-${_asEsc(r.employee_id)}"><td style="${s1};padding:4px 6px;border-bottom:1px solid #f3f4f6;font-weight:600">${_asEsc(r.employee_id)}</td>
-      <td style="${s2};padding:4px 6px;border-bottom:1px solid #f3f4f6;white-space:nowrap">${_asEsc(r.name)}<div style="font-size:10px;color:#9ca3af">${r.punch_id && r.punch_id !== r.employee_id ? 'Punch ' + _asEsc(r.punch_id) + ' · ' : ''}${_asEsc(r.branch)}</div></td>`;
+      <td style="${s2};padding:4px 6px;border-bottom:1px solid #f3f4f6;white-space:nowrap">${_asEsc(r.name)}${r.no_punch ? ' <span title="No punch at all this month — check the Punch ID" style="color:#B45309">⚠</span>' : ''}<div style="font-size:10px;color:#9ca3af">${r.punch_id && r.punch_id !== r.employee_id ? 'Punch ' + _asEsc(r.punch_id) + ' · ' : ''}${_asEsc(r.branch)}</div></td>`;
     for (const x of d.days) {
       const c = r.cells[x] || { c: '' };
       const dot = c.e ? '<span style="position:absolute;top:1px;right:2px;width:5px;height:5px;border-radius:50%;background:#7C3AED"></span>' : '';

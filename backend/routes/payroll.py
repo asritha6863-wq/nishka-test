@@ -431,6 +431,7 @@ async def generate_payroll(data: PayrollGenerate):
     employee_salaries = await db.employee_salaries.find({}, {"_id": 0}).to_list(5000)
     from routes.attendance_sheet import month_totals
     sheet = await month_totals(year, month)  # pt.523 — HR's monthly attendance sheet decides present / absent / leave days
+    warnings = []
 
     now = datetime.now(timezone.utc)
     run_id = f"RUN-{uuid.uuid4().hex[:8].upper()}"
@@ -519,7 +520,9 @@ async def generate_payroll(data: PayrollGenerate):
         if t:  # pt.523 — the attendance sheet (punches + leave + week offs + HR edits) replaces the raw counts
             present_days = t["P"] + 0.5 * t["HD"]
             leave_days = t["AL"] + t["SL"] + t["OL"]
-            unpaid_days = t["unpaid_days"]
+            unpaid_days = t["unpaid_days"] + t["not_employed"]  # days before joining are not paid either
+            if t["A"] >= 3 or not (t["P"] or t["HD"]):
+                warnings.append({"employee_id": emp_id, "name": emp.get("name", ""), "absent": t["A"], "present": t["P"]})
 
         # Get active advances
         active_advances = await db.advances.find({
@@ -550,7 +553,7 @@ async def generate_payroll(data: PayrollGenerate):
         # Unpaid leave deduction
         unpaid_deduction = round(daily_rate * unpaid_days, 2)
         if unpaid_deduction > 0:
-            deductions.append({"name": "Absent / unpaid leave deduction" if t else "Unpaid Leave Deduction", "days": unpaid_days, "amount": unpaid_deduction})
+            deductions.append({"name": "Absent / unpaid leave / before joining" if t else "Unpaid Leave Deduction", "days": unpaid_days, "amount": unpaid_deduction})
 
         # Advance/Loan deduction
         if advance_deduction > 0:
@@ -574,7 +577,7 @@ async def generate_payroll(data: PayrollGenerate):
             "present_days": present_days,
             "leave_days": leave_days,
             "unpaid_leave_days": unpaid_days,
-            "attendance_sheet": ({k: t[k] for k in ("P", "HD", "A", "WO", "H", "AL", "SL", "UL", "OL", "paid_days", "unpaid_days")} if t else None),
+            "attendance_sheet": ({k: t[k] for k in ("P", "HD", "A", "WO", "H", "AL", "SL", "UL", "OL", "paid_days", "unpaid_days", "not_employed")} if t else None),
             "holidays_worked": holidays_worked,
             "overtime_hours": round(total_overtime_hours, 2),
             "earnings": earnings,
@@ -621,7 +624,8 @@ async def generate_payroll(data: PayrollGenerate):
     return {
         "success": True,
         "message": f"Payroll generated for {calendar.month_name[month]} {year}",
-        "run": run
+        "run": run,
+        "attendance_warnings": warnings,  # pt.523 — 3+ absences or no punches on the attendance sheet: HR should review before approving
     }
 
 

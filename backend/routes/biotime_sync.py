@@ -418,6 +418,7 @@ async def get_mobile_checkin_list():
 async def biotime_day(request: Request, date: Optional[str] = None):
     """pt.523 — one day's punches (machine + app) with name and Punch ID, plus who was expected but has no punch."""
     from routes.attendance_sheet import codes_for, employees
+    from helpers.branch_scope import normalize_branch
     await _require_hr(request)
     day = date or datetime.now(UAE_TZ).strftime("%Y-%m-%d")
     try:
@@ -442,11 +443,12 @@ async def biotime_day(request: Request, date: Optional[str] = None):
             u = await db.users.find_one({"employee_id": rec["employee_id"]}, {"_id": 0, "name": 1, "is_test_account": 1, "biometric_id": 1, "branch_id": 1})
             if not u or u.get("is_test_account"):
                 continue
-            e = {"name": u.get("name"), "punch_id": u.get("biometric_id"), "branch": u.get("branch_id")}
+            e = {"name": u.get("name"), "punch_id": u.get("biometric_id"), "branch": normalize_branch(u.get("branch_id") or "")}
+        uae_in, uae_out = [(v.replace(tzinfo=timezone.utc) if v.tzinfo is None else v).astimezone(UAE_TZ) if v else None for v in (rec.get("check_in_time"), rec.get("check_out_time"))]
         records.append({"employee_id": rec["employee_id"], "name": e.get("name") or "", "punch_id": e.get("punch_id"), "home_branch": e.get("branch"),
                         "check_in": t(rec.get("check_in_time")), "check_out": t(rec.get("check_out_time")),
-                        "in_sort": rec["check_in_time"].strftime("%H%M%S") if rec.get("check_in_time") else "",
-                        "out_sort": rec["check_out_time"].strftime("%Y%m%d%H%M%S") if rec.get("check_out_time") else "",
+                        "in_sort": uae_in.strftime("%Y%m%d%H%M%S") if uae_in else "",
+                        "out_sort": uae_out.strftime("%Y%m%d%H%M%S") if uae_out else "",
                         "branch": rec.get("machine_branch") or rec.get("geo_branch"), "terminal": rec.get("biotime_terminal"),
                         "punches": " · ".join(f"{p['at']} {p['state']}" for p in rec.get("machine_punches") or []),
                         "hours": rec.get("working_hours"), "source": rec.get("source") or "unknown"})
