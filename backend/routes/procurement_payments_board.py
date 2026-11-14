@@ -129,7 +129,10 @@ async def payments_calendar(request: Request, weeks: int = 12):
         received = _day(grn.get(p["po_id"]))
         expected = _day(p.get("expected_delivery"))
         delivery, basis = (received, "delivered") if received else (expected, "expected") if expected else (None, None)
-        credit = int(p["credit_days"]) if p.get("credit_days") is not None else _credit_days(p.get("payment_terms") or "")
+        try:
+            credit = int(float(p["credit_days"]))
+        except (KeyError, TypeError, ValueError):
+            credit = _credit_days(p.get("payment_terms") or "")
         item = {**r, "supplier": (p.get("supplier") or {}).get("name") or "—", "supplier_id": p.get("supplier_id"), "delivery_date": delivery.isoformat() if delivery else None,
                 "delivery_basis": basis, "credit_days": credit, "payment_terms": p.get("payment_terms") or "", "due_date": None}
         if not delivery:

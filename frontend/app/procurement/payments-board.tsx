@@ -60,7 +60,7 @@ export default function PaymentsBoardScreen() {
       <View style={s.tabs} testID="payments-board-tabs">{([['supplier', 'By supplier'], ['calendar', 'Calendar']] as const).map(([k, l]) => (
         <TouchableOpacity key={k} style={[s.tab, view === k && s.tabOn]} onPress={() => setView(k)} testID={`payments-board-tab-${k}`}><Text style={[s.tabTxt, view === k && s.tabTxtOn]}>{l}</Text></TouchableOpacity>))}</View>
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 10 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} tintColor={Colors.primary} />}>
-        {view === 'calendar' ? <PaymentsCalendar key={refreshing ? 'r' : 'c'} /> : !d ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 30 }} /> : err ? <Text style={s.err} testID="payments-board-error">{err}</Text> : <>
+        {view === 'calendar' ? <PaymentsCalendar key={refreshing ? 'r' : 'c'} /> : err ? <Text style={s.err} testID="payments-board-error">{err}</Text> : !d ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 30 }} /> : <>
           <View style={s.totals} testID="payments-board-totals">
             <Line label="Advances paid" v={t.advances_paid} tone="#0F766E" />
             <Line label="Paid in total" v={t.paid} tone="#0F766E" />

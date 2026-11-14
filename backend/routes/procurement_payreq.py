@@ -224,7 +224,7 @@ async def _tell_buyer(po: dict, rec: dict, settings: dict, head: str, lead: str,
     return out
 
 
-def _supplier_mail_html(po: dict, rec: dict, settings: dict, remaining: float) -> str:
+def _supplier_mail_html(po: dict, rec: dict, settings: dict, remaining: float, slip_attached: bool) -> str:
     co = _html.escape(settings.get("company_name") or "Nishka Jewellery LLC")
     sup = po.get("supplier") or {}
     td = "padding:6px 10px;border-bottom:1px solid #eee;font-size:13px"
@@ -232,7 +232,7 @@ def _supplier_mail_html(po: dict, rec: dict, settings: dict, remaining: float) -
             ("Amount paid", f"{alerts._money(rec['amount'])}"), ("Paid on", alerts._ddmmyyyy(rec.get("paid_at"))), ("Bank reference", rec.get("payment_ref")),
             ("PO total", f"{alerts._money(po.get('total'))}"), ("Balance still due", f"{alerts._money(remaining)}" if remaining > 0.009 else "Nothing — the PO is fully paid")]
     trs = "".join(f"<tr><td style='{td};color:#6B7280'>{k}</td><td style='{td};font-weight:600'>{_html.escape(str(v or '—'))}</td></tr>" for k, v in rows)
-    slip = "<p style='margin:12px 0 0;font-size:13px'>The bank transfer slip is attached.</p>" if rec.get("slip") else ""
+    slip = "<p style='margin:12px 0 0;font-size:13px'>The bank transfer slip is attached.</p>" if slip_attached else ""
     return f"""<html><body style="margin:0;background:#F6F7F9;font-family:Segoe UI,Arial,sans-serif;color:#111827">
   <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #E5E7EB">
     <div style="background:#2E7D32;color:#fff;padding:14px 20px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700">{co} · Payment advice</div>
@@ -276,9 +276,10 @@ async def _tell_supplier(po: dict, rec: dict, settings: dict) -> dict:
         else:
             out["whatsapp"] = "no number on record"
         if to:
+            atts = await _file_bytes(rec.get("slip"))
             try:
                 r = await send_email_with_attachments([to], f"Payment made — Purchase Order {po.get('number')} · {alerts._money(rec['amount'])} — {co}",
-                                                      _supplier_mail_html(po, rec, settings, remaining), await _file_bytes(rec.get("slip")))
+                                                      _supplier_mail_html(po, rec, settings, remaining, bool(atts)), atts)
             except Exception as e:  # noqa: BLE001
                 r = {"success": False, "error": str(e)}
             out["email"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or 'unknown'}"

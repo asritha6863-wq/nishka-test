@@ -279,10 +279,11 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
     while len(signers) < cols:
         signers.append({"label": "", "name": ""})
     third = CONTENT_W / cols
-    sig = Table([[Paragraph(_esc(x.get("label")), S["bold_c"]) for x in signers],
+    lab = ParagraphStyle(f"sig4_{f}", parent=S["bold_c"], fontSize=8.5 * f, leading=11 * f) if cols == 4 else S["bold_c"]  # one line per label in 4 boxes
+    sig = Table([[Paragraph(_esc(x.get("label")), lab) for x in signers],
                  [_sig_image(x.get("image")) for x in signers],
                  [Paragraph(_esc(x.get("name") or ""), S["body_c"]) for x in signers]], colWidths=[third] * cols,
-                rowHeights=[(28 if cols == 4 else 19) * f, 46 if compact else 52, 19 * f])
+                rowHeights=[19 * f, 46 if compact else 52, 19 * f])
     sig.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), GREY), ("BOX", (0, 0), (-1, -1), 0.75, LINE), ("LINEBELOW", (0, 0), (-1, 0), 0.75, LINE),
         *[("LINEBEFORE", (c, 0), (c, -1), 0.75, LINE) for c in range(1, cols)],

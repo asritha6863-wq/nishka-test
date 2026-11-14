@@ -43,6 +43,7 @@ AI_SYSTEM = ("You read a supplier's e-mail reply to a purchase order from Nishka
 _lock = asyncio.Lock()
 # pt.519 — a supplier replying "statement" gets the payment statement PDF by e-mail (own supplier address / company domain only)
 STATEMENT_RX = re.compile(r"\bstatements?\b|\bsoa\b", re.I)
+SENDING_RX = re.compile(r"\b(attached|attaching|enclosed|herewith|find\s+(the\s+)?(attached|enclosed|below)|our\s+(statement|soa)|statement\s+(is\s+)?(attached|enclosed|below))\b", re.I)
 ASK_RX = re.compile(r"\b(send|share|resend|need|require|request|provide|kindly|please|pls|want|forward|copy)\b", re.I)
 FREE_MAIL = {"gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "ymail.com", "hotmail.com", "outlook.com", "live.com", "msn.com", "icloud.com", "me.com", "aol.com",
              "rediffmail.com", "proton.me", "protonmail.com", "gmx.com", "mail.com", "zoho.com"}
@@ -123,7 +124,7 @@ async def classify(po: dict, subject: str, text: str) -> dict:
 def wants_statement(text: str) -> bool:
     """The first lines of the supplier's own words ask for a statement ("statement", "pls send SOA", "kindly share the statement")."""
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()][:2]
-    return any(STATEMENT_RX.search(ln) and (len(ln) <= 60 or ASK_RX.search(ln)) for ln in lines)
+    return any(STATEMENT_RX.search(ln) and not SENDING_RX.search(ln) and (len(ln) <= 60 or ASK_RX.search(ln)) for ln in lines)
 
 
 def sender_matches(sender: str, addresses: list) -> bool:
@@ -137,11 +138,11 @@ async def _statement_for(po: dict, sender: str, name: str) -> dict:
     from routes.procurement import _hist, get_settings
     from routes.procurement_payments_board import deliver_statement, supplier_addresses
     base = {"number": po["number"], "po_id": po["po_id"], "to": sender}
+    cutoff = (_now() - timedelta(hours=STATEMENT_COOLDOWN_H)).isoformat()
     if not sender_matches(sender, await supplier_addresses(po)):
-        await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"history": _hist({"employee_id": "supplier", "name": name}, "statement_refused",
+        await db.proc_purchase_orders.update_one({"po_id": po["po_id"], "history": {"$not": {"$elemMatch": {"action": "statement_refused", "at": {"$gt": cutoff}}}}}, {"$push": {"history": _hist({"employee_id": "supplier", "name": name}, "statement_refused",
                                                  f"{sender} asked for the payment statement — not sent: the address is not the supplier's on record")}})
         return {"status": "statement_refused", **base}
-    cutoff = (_now() - timedelta(hours=STATEMENT_COOLDOWN_H)).isoformat()
     if any(r.get("source") == "email_reply" and r.get("to") == sender and str(r.get("at") or "") > cutoff for r in po.get("payment_statements") or []):
         return {"status": "statement_recent", **base}
     rec = await deliver_statement(po, await get_settings(), {"employee_id": "system", "name": "Accounts"}, sender, None, source="email_reply")
@@ -172,18 +173,21 @@ async def handle_mail(mail: dict, own_domain: str = "") -> dict:
         return {"status": "skipped", "reason": "auto-reply / bounce / company mail"}
     text = new_part(mail.get("text") or "")
     nums = po_numbers(subject) or po_numbers(text)
-    if wants_statement(text):
-        return await handle_statement(nums, sender, (mail.get("sender_name") or sender.split("@")[0] or "Supplier")[:80])
+    name = (mail.get("sender_name") or sender.split("@")[0] or "Supplier")[:80]
+    st = await handle_statement(nums, sender, name) if wants_statement(text) else None
     if not nums:
-        return {"status": "ignored"}
+        return st or {"status": "ignored"}
     po = await db.proc_purchase_orders.find_one({"number": {"$in": nums}}, {"_id": 0, "history": 0})
     if not po:
-        return {"status": "unknown_po", "numbers": nums}
+        return st or {"status": "unknown_po", "numbers": nums}
     if po.get("status") not in OPEN:
-        return {"status": "closed_po", "number": po.get("number"), "po_status": po.get("status")}
+        return st or {"status": "closed_po", "number": po.get("number"), "po_status": po.get("status")}
     c = await classify(po, subject, text)
     base = {"number": po["number"], "po_id": po["po_id"], "intent": c["intent"], "how": c["how"], "delivery_date": c["delivery_date"], "summary": c["summary"][:200]}
-    name = (mail.get("sender_name") or sender.split("@")[0] or "Supplier")[:80]
+    if st:  # the statement request is already on the PO; a confirmation / query in the same mail is still recorded
+        if c["intent"] == "other":
+            return st
+        base["statement"] = st
     if c["intent"] == "other":
         from routes.procurement import _hist
         await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"history": _hist({"employee_id": "supplier", "name": name}, "supplier_email", f"E-mail from {sender} (not a confirmation or query): {c['summary'][:200]}")}})

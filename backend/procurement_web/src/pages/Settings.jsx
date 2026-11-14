@@ -129,7 +129,7 @@ function CategoriesCard({ users, canManage }) {
           </div>
           {edit.category_id && <FourSigners edit={edit} setEdit={setEdit} users={users} canFour={canFour} />}
           {edit.category_id && <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={edit.is_active !== false} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} data-testid="settings-category-active" /> Shown to requesters</label>}
-          <div className="flex justify-end gap-2 pt-2"><button className="btn-ghost" onClick={() => setEdit(null)}>Back</button><button className="btn-primary" disabled={busy || !edit.name.trim()} onClick={save} data-testid="settings-category-save"><Save size={15} /> Save</button></div>
+          <div className="flex justify-end gap-2 pt-2"><button className="btn-ghost" onClick={() => setEdit(null)} data-testid="settings-category-back">Back</button><button className="btn-primary" disabled={busy || !edit.name.trim()} onClick={save} data-testid="settings-category-save"><Save size={15} /> Save</button></div>
         </div>}
       </Modal>
     </Card>
