@@ -192,7 +192,7 @@ async def _ask_payer(po: dict, rec: dict, settings: dict) -> list:
     people = await _people(payer_ids(settings), po)
     wa = (f"💳 {ok_by} has approved, please proceed with payment · {rec['number']} — {_kind_text(rec)} {alerts._money(rec['amount'])} to {po['supplier']['name']} for {po['number']} "
           f"(PO total {alerts._money(po.get('total'))}) · raised by {who}{' — ' + rec['note'] if rec.get('note') else ''} "
-          f"| After paying, mark it paid with the bank reference and attach the payment slip: {alerts.po_link(po['po_id'])}")
+          f"| Please make the payment and mark it paid through the portal (bank reference + payment slip): {alerts.po_link(po['po_id'])}")
     rows = await alerts._dispatch(kind="payment_request", pr=_pr_of(po), people=people, wa_text=wa, subject="", html="", settings=settings, email=False,
                                   notif_title=f"{ok_by} approved — please pay {rec['number']} · {po['number']}", notif_type="procurement", po=po,
                                   notif_message=f"{KINDS[rec['kind']]} {alerts._money(rec['amount'])} to {po['supplier']['name']} — approved by {ok_by}. Attach the payment slip when you mark it paid.") if people else []

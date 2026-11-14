@@ -160,7 +160,7 @@ async def request(kind: str, ref: str, approver_id: str, *, head: str, lead: str
     if whatsapp and not prev.get("wa_at"):
         if p.get("mobile"):
             wl = await _link(kind, ref, sub, eid, "whatsapp")
-            wa = f"{head} | {lead} | ✅ Approve: {wl}?a=approve | ❌ Reject: {wl}?a=reject (one tap, no sign-in, {WA_HOURS} h)" + (f" | Open in the app: {s['link']}" if s.get("link") else "")
+            wa = f"{head} | {lead} | Please approve through the e-mail or open the portal. | ✅ Approve: {wl}?a=approve | ❌ Reject: {wl}?a=reject (one tap, no sign-in, {WA_HOURS} h)" + (f" | Open in the app: {s['link']}" if s.get("link") else "")
             try:
                 from routes.whatsapp_service import send_whatsapp_text
                 r = await send_whatsapp_text(p["mobile"], wa.replace("\n", " "), context={"module": "routes.approval_engine", "kind": notif_type, "employee_id": eid, "ref": ref})

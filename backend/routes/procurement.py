@@ -104,14 +104,14 @@ COO_ROLES = {"coo", "chairman", "md"}
 #   issue    : Store Head → [Category Head] → HO store issues (pending_issue) → issued
 # pt.305 — "pending_line_manager": the requester's own manager / HOD approves the NEED first (plain employees only;
 #   skipped when the requester is management or when that manager IS the Store Head of the request's store).
-PR_STAGES = ("pending_line_manager", "pending_store_head", "pending_tech_validation", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_md", "pending_issue")
+PR_STAGES = ("pending_line_manager", "pending_store_head", "pending_cluster_head", "pending_tech_validation", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_md", "pending_issue")
 # pt.313 — the request keeps moving in the SAME record after approval: PO → goods → invoice → bill cleared → closed
 POST_APPROVAL = ("approved", "po_created", "goods_received", "invoice_submitted", "bill_cleared")
 DEFAULT_PURCHASE_STAGES = ("pending_store_head", "pending_budget", "pending_operations", "pending_finance")
 REQUEST_TYPES = ("purchase", "issue", "bill")
 TYPE_LABELS = {"purchase": "Purchase", "issue": "Issue from HO store", "bill": "Bill / expense approval"}
 LEGACY_STAGE_MAP = {"pending_procurement": "pending_store_head", "pending_coo": "pending_operations"}
-STAGE_LABELS = {"pending_line_manager": "Line Manager / HOD approval", "pending_store_head": "Store Head approval", "pending_tech_validation": "Technical validation", "pending_category_head": "Category Head approval", "pending_budget": "Budget Controller approval",
+STAGE_LABELS = {"pending_line_manager": "Line Manager / HOD approval", "pending_store_head": "Store Head approval", "pending_cluster_head": "Cluster Head approval", "pending_tech_validation": "Technical validation", "pending_category_head": "Category Head approval", "pending_budget": "Budget Controller approval",
                 "pending_operations": "Operations Head approval", "pending_finance": "Finance approval", "pending_md": "Managing Director approval", "pending_issue": "HO store issue",
                 "pending_procurement": "Procurement review", "pending_coo": "COO approval"}
 PR_OPEN = ("draft", *PR_STAGES, *POST_APPROVAL, "invoice_created", "issued")
@@ -170,7 +170,7 @@ def _money_stages(request_type: str, settings: dict, est_total: float = 0.0) -> 
 
 def _type_stages(request_type: str, settings: dict, with_category: bool, with_line_manager: bool = False, with_validation: bool = False, est_total: float = 0.0) -> list:
     """Nominal stage list for a request type (Store Head presence is decided per branch at submit)."""
-    st = (["pending_line_manager"] if with_line_manager else []) + ["pending_store_head"]
+    st = (["pending_line_manager"] if with_line_manager else []) + ["pending_store_head", "pending_cluster_head"]
     if with_validation:
         st.append("pending_tech_validation")
     if with_category:
@@ -256,6 +256,8 @@ def _can_act(pr: dict, caps: dict, actor: dict, heads: dict, own: bool = False) 
         return eid in [str(x) for x in (pr.get("line_manager_ids") or [])]
     if st == "pending_store_head":
         return eid in alerts.store_head_ids(pr, heads)
+    if st == "pending_cluster_head":
+        return eid in [str(x) for x in (pr.get("cluster_head_ids") or [])]
     if st == "pending_tech_validation":
         return eid in [str(x) for x in (pr.get("tech_validator_ids") or [])]
     if st == "pending_category_head":
@@ -282,6 +284,7 @@ def _inbox_filter(caps: dict, actor: dict) -> Optional[dict]:
     if actor.get("headed_branches"):
         ors.append({"status": "pending_store_head", "branch": {"$in": list(actor["headed_branches"])}})
     ors.append({"status": "pending_line_manager", "line_manager_ids": eid})
+    ors.append({"status": "pending_cluster_head", "cluster_head_ids": eid})
     ors.append({"status": "pending_tech_validation", "tech_validator_ids": eid})
     ors.append({"status": "pending_category_head", "category_owner_ids": eid})
     ors.append({"status": "pending_issue", "issuer_ids": eid})
@@ -330,6 +333,22 @@ async def _line_manager_ids(requester_id: str) -> list:
     from helpers.org import get_department_head
     head = await get_department_head(u.get("department") or "")
     return [str(head)] if head and str(head) != str(requester_id) else []
+
+
+async def _cluster_head_ids(pr: dict, heads: dict, settings: dict) -> list:
+    """Store requests: the Store Head's own manager (e.g. Shinoj → Sameer) approves after him, before the Operations Head. None at HO."""
+    if str(pr.get("branch") or "").upper() == str(settings.get("ho_branch") or "HO").upper():
+        return []
+    requester = str((pr.get("requested_by") or {}).get("employee_id") or "")
+    base = (alerts.store_head_ids(pr, heads) or [None])[0] or (requester if alerts.store_head_self_raised(pr, heads) else None)
+    if not base:
+        return []
+    mid = str(((await db.users.find_one({"employee_id": base}, {"_id": 0, "manager_id": 1})) or {}).get("manager_id") or "").strip()
+    ops = {str(x) for x in (settings.get("operations_ids") or [])}
+    m = await db.users.find_one({"employee_id": mid, **ACTIVE_FILTER}, {"_id": 0, "role": 1}) if mid and mid not in ({base, requester} | ops) else None
+    if not m or (not ops and (m.get("role") or "").lower() in COO_ROLES):
+        return []
+    return [mid]
 
 
 async def _sync_linked_ticket(pr: dict, event: str, actor: dict, note: str = "") -> None:
@@ -706,7 +725,7 @@ async def me(request: Request):
         "settings": {k: settings[k] for k in ("coo_threshold", "vat_pct", "currency", "price_tolerance_pct", "aging_working_days", "ho_branch", "bills_skip_operations", "stage_order", "md_threshold", "purchase_finance_stage", "skip_store_head_ho", "admin_inbox_own_only", "auto_setup_tickets")},
         "chain": [{"key": s, "label": STAGE_LABELS[s]} for s in _type_stages("purchase", settings, with_category=False)],
         # pt.283/313 — chain preview per request type (optional steps appear only when the category has a validator / owner, the total is above the MD threshold…)
-        "chains": {t: [{"key": s, "label": STAGE_LABELS[s], "optional": s in ("pending_category_head", "pending_line_manager", "pending_tech_validation", "pending_md", "pending_store_head")} for s in _type_stages(t, settings, with_category=True, with_line_manager=True, with_validation=True, est_total=(_r2(settings.get("md_threshold")) or 0) + 1)] for t in REQUEST_TYPES},
+        "chains": {t: [{"key": s, "label": STAGE_LABELS[s], "optional": s in ("pending_category_head", "pending_line_manager", "pending_tech_validation", "pending_md", "pending_store_head", "pending_cluster_head")} for s in _type_stages(t, settings, with_category=True, with_line_manager=True, with_validation=True, est_total=(_r2(settings.get("md_threshold")) or 0) + 1)] for t in REQUEST_TYPES},
         "request_types": [{"key": t, "label": TYPE_LABELS[t]} for t in REQUEST_TYPES],
         # pt.305 — who approves MY need first (empty for management)
         "line_manager": await _line_manager_people(str(actor.get("employee_id") or "")),
@@ -774,7 +793,8 @@ async def lookups(request: Request):
     users = await db.users.find({"is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1, "department": 1}).sort("name", 1).to_list(1000)
     # pt.283 — categories (with owners), departments people can request FOR, the HO store
     settings = await get_settings()
-    departments = sorted({str(u.get("department") or "").strip().upper() for u in users if (u.get("department") or "").strip()})
+    departments = sorted({str(u.get("department") or "").strip().upper() for u in users if (u.get("department") or "").strip()}
+                         | {str(d.get("name") or "").strip().upper() async for d in db.departments.find({"is_active": {"$ne": False}}, {"_id": 0, "name": 1}) if (d.get("name") or "").strip()})
     # pt.284 — who heads each department (explicit HOD on the master, else senior-most member) → Department Head rule
     from helpers.org import build_department_head_map
     head_map = await build_department_head_map()
@@ -1082,6 +1102,9 @@ def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
             notes.append("Store Head raised this request — Store Head step skipped (never routed down to the store manager); goes straight to the next approver")
         else:
             notes.append(f"No Store Head configured for {pr.get('branch')} — Store Head step skipped")
+    cluster = [str(x) for x in (pr.get("cluster_head_ids") or []) if str(x) and str(x) != requester and str(x) not in store_heads and str(x) not in lm]
+    if cluster:
+        stages.append("pending_cluster_head")  # the Store Head's own manager (cluster head) before the money steps
     validators = [str(x) for x in (pr.get("tech_validator_ids") or []) if str(x) and str(x) != requester]
     if validators:
         stages.append("pending_tech_validation")  # pt.313 — e.g. IT assistant checks specs / stock, records a recommendation
@@ -1101,7 +1124,7 @@ def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
     money = _money_stages(rtype, settings, _r2(pr.get("est_total")))
     # pt.499 — Budget is the requester's department head; when that person already approves an earlier step, one approval covers both
     budget_by = {str(x) for x in (pr.get("budget_approver_ids") or []) if str(x)}
-    earlier = set(lm if "pending_line_manager" in stages else []) | set(store_heads) | set(validators) | set(owners)
+    earlier = set(lm if "pending_line_manager" in stages else []) | set(store_heads) | set(cluster) | set(validators) | set(owners)
     if "pending_budget" in money and budget_by and budget_by <= earlier:
         money = [s for s in money if s != "pending_budget"]
         skipped.append("pending_budget")
@@ -1136,7 +1159,7 @@ def _stage_label(stage: str) -> str:
 async def _after_submit(pr: dict, actor: dict, settings: dict, reason: str = "submitted") -> None:
     """Approvers of the first stage are told; pt.332 — when the Store Head raised it himself (step skipped) the person above him gets an FYI."""
     await alerts.notify_stage(pr, pr["status"], actor, settings, reason=reason)
-    if pr["status"] in PR_STAGES and alerts.store_head_self_raised(pr, await alerts.branch_heads()):
+    if pr["status"] in PR_STAGES and "pending_cluster_head" not in (pr.get("stages") or []) and alerts.store_head_self_raised(pr, await alerts.branch_heads()):
         await alerts.notify_store_head_fyi(pr, actor, settings)
 
 
@@ -1165,13 +1188,14 @@ async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None)
     head_label = "Category Head" if not dept_head else (f"{pr['for_department'].title()} Dept Head" if not (cat or {}).get("owner_ids") else "Category & Dept Heads")
     budget_head = await alerts.requester_dept_head(pr, settings)  # pt.499 — Budget step is department-wise
     budget_ids = [budget_head] if budget_head else []
-    pr = {**pr, "category_owner_ids": owners, "line_manager_ids": lm_ids, "tech_validator_ids": validators, "budget_approver_ids": budget_ids}
+    cluster_ids = await _cluster_head_ids(pr, heads, settings)
+    pr = {**pr, "category_owner_ids": owners, "line_manager_ids": lm_ids, "tech_validator_ids": validators, "budget_approver_ids": budget_ids, "cluster_head_ids": cluster_ids}
     stages, skipped, notes = _build_stages(pr, settings, heads)
     notes = extra_notes + notes
     ts = _now()
     upd = {"status": stages[0], "stages": stages, "submitted_at": ts, "stage_entered_at": ts, "updated_at": ts, "skipped_stages": skipped,
            "category_owner_ids": owners, "line_manager_ids": lm_ids, "tech_validator_ids": [v for v in validators if v != requester_id], "dept_head_id": str(dept_head) if dept_head else None, "category_head_label": head_label,
-           "budget_approver_ids": budget_ids,
+           "budget_approver_ids": budget_ids, "cluster_head_ids": cluster_ids if "pending_cluster_head" in stages else [],
            "budget": await budget.snapshot(pr, settings),  # pt.285 — over-budget flag travels with the request
            "issuer_ids": sorted({*owners, *[str(x) for x in (settings.get("issue_ids") or [])]}) if pr.get("request_type") == "issue" else []}
     hist = [_hist(actor, "submitted")]
@@ -2533,7 +2557,7 @@ async def _signers_for(po: dict, pr: dict) -> list:
     if four_signers_on(cat):
         creator = await db.users.find_one({"employee_id": prepared["employee_id"]}, {"_id": 0, "manager_id": 1, "director_id": 1}) or {}
         boxes = (("Prepared by", prepared),
-                 ("Checked by (Line Manager)", await _user(cat.get("po_line_manager_id") or creator.get("manager_id"))),
+                 ("Checked by (Manager)", await _user(cat.get("po_line_manager_id") or creator.get("manager_id"))),
                  ("Verified by (Director)", await _user(cat.get("po_director_id") or creator.get("director_id"))),
                  ("Approved by (Owner)", await _user(cat.get("po_owner_id") or FOUR_SIGN_DEFAULT_OWNER)))
     else:
@@ -3103,7 +3127,7 @@ async def _access_sets() -> dict:
 
 
 # ─────────────────────────────── approvals inbox / dashboard / audit ───────────────────────────────
-_STEP_LABELS = {"draft": "Submitted", "pending_line_manager": "Line Manager", "pending_store_head": "Store Head", "pending_tech_validation": "Tech check", "pending_category_head": "Category Head", "pending_budget": "Budget", "pending_operations": "Operations",
+_STEP_LABELS = {"draft": "Submitted", "pending_line_manager": "Line Manager", "pending_store_head": "Store Head", "pending_cluster_head": "Cluster Head", "pending_tech_validation": "Tech check", "pending_category_head": "Category Head", "pending_budget": "Budget", "pending_operations": "Operations",
                 "pending_finance": "Finance", "pending_md": "MD", "pending_issue": "HO store", "approved": "Approved", "po_created": "PO created", "goods_received": "Goods received", "invoice_submitted": "Invoice", "bill_cleared": "Bill cleared", "closed": "Closed",
                 "invoice_created": "Bill approved", "issued": "Issued", "pending_procurement": "Procurement", "pending_coo": "COO"}
 _TERMINAL = {"purchase": ["approved", "po_created", "goods_received", "invoice_submitted", "bill_cleared", "closed"], "bill": ["invoice_created", "bill_cleared"], "issue": ["issued"]}

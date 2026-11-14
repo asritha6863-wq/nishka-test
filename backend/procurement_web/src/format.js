@@ -26,6 +26,7 @@ export const STATUS = {
   draft: { label: 'Draft', cls: 'bg-ink/5 text-ink/60' },
   pending_line_manager: { label: 'Line Manager / HOD', cls: 'bg-sky-soft text-sky' },
   pending_store_head: { label: 'Store Head approval', cls: 'bg-sky-soft text-sky' },
+  pending_cluster_head: { label: 'Cluster Head approval', cls: 'bg-sky-soft text-sky' },
   pending_tech_validation: { label: 'Technical validation', cls: 'bg-sky-soft text-sky' },
   pending_category_head: { label: 'Category Head', cls: 'bg-sky-soft text-sky' },
   pending_budget: { label: 'Budget Controller', cls: 'bg-amber-soft text-amber' },
@@ -54,7 +55,7 @@ export const STATUS = {
 };
 export const statusOf = (s) => STATUS[s] || { label: String(s || '—').replace(/_/g, ' '), cls: 'bg-ink/5 text-ink/60' };
 
-export const OPEN_STAGES = ['pending_line_manager', 'pending_store_head', 'pending_tech_validation', 'pending_category_head', 'pending_budget', 'pending_operations', 'pending_finance', 'pending_md', 'pending_issue', 'pending_procurement', 'pending_coo'];
+export const OPEN_STAGES = ['pending_line_manager', 'pending_store_head', 'pending_cluster_head', 'pending_tech_validation', 'pending_category_head', 'pending_budget', 'pending_operations', 'pending_finance', 'pending_md', 'pending_issue', 'pending_procurement', 'pending_coo'];
 // pt.314 — the request keeps moving in the SAME ticket after approval
 export const POST_APPROVAL = ['approved', 'po_created', 'goods_received', 'invoice_submitted', 'bill_cleared'];
 export const IN_PROGRESS = [...POST_APPROVAL, 'invoice_created', 'issued'];

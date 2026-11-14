@@ -37,6 +37,8 @@ GOLD_STOCK_KEYWORDS = ["gold", "silver", "platinum", "jewellery", "jewelry", "ba
                        "22k", "18k", "21k", "916", "karat", "mangalsutra", "anklet", "nose pin", "findings", "clasp", "solder", "alloy", "gold stock", "silver stock"]
 DIAMOND_STOCK_KEYWORDS = ["diamond", "dmd", "diamonds", "solitaire", "carat", "ct", "stone", "gemstone", "gemstones", "uncut", "polki", "cz", "precious stone", "loose diamond",
                           "diamond stock", "diamond jewellery", "diamond ring", "diamond necklace", "diamond pendant", "diamond earring", "diamond bangle", "diamond bracelet"]
+PROJECT_KEYWORDS = ["project", "fit-out", "fitout", "fit out", "new store", "store opening", "interior", "joinery", "renovation"]
+
 SEED_CATEGORIES = [
     {"category_id": "it", "name": "IT & Electronics", "icon": "laptop", "color": "#0F6E9E", "default_type": "purchase",
      "keywords": ["laptop", "computer", "desktop", "printer", "toner", "cartridge", "mouse", "keyboard", "monitor", "scanner", "barcode", "pos", "cable", "hdmi", "usb", "router", "wifi", "ups", "cctv", "camera", "phone", "mobile", "tablet", "software", "licence", "license", "hard disk", "ssd", "ram", "charger", "adapter", "sim", "headset", "speaker", "projector", "server"],
@@ -55,8 +57,8 @@ SEED_CATEGORIES = [
      "keywords": ["repair", "maintenance", "ac", "air condition", "a/c", "light", "bulb", "led", "tube light", "lock", "safe", "plumbing", "paint", "painting", "electrician", "carpenter", "glass", "door", "signage", "generator", "fire extinguisher", "alarm", "pest control", "civil work", "tiles", "false ceiling", "shutter"]},
     {"category_id": "cleaning", "name": "Cleaning & Pantry", "icon": "sparkles", "color": "#15803D", "default_type": "purchase",
      "keywords": ["cleaning", "tissue", "detergent", "soap", "sanitizer", "sanitiser", "mop", "broom", "dustbin", "garbage bag", "bin liner", "water", "tea", "coffee", "sugar", "milk", "cups", "paper cup", "pantry", "snacks", "biscuit", "dates", "air freshener", "hand wash", "toilet roll", "wipes", "gloves", "sponge", "brush", "floor cleaner", "glass cleaner"]},
-    {"category_id": "furniture", "name": "Furniture & Fixtures", "icon": "armchair", "color": "#92400E", "default_type": "purchase",
-     "keywords": ["chair", "table", "desk", "cabinet", "shelf", "shelving", "counter", "showcase", "sofa", "mirror", "carpet", "curtain", "fixture", "stool", "locker", "rack", "drawer", "partition", "workstation"]},
+    {"category_id": "furniture", "name": "Projects & Furniture", "icon": "armchair", "color": "#92400E", "default_type": "purchase",
+     "keywords": ["chair", "table", "desk", "cabinet", "shelf", "shelving", "counter", "showcase", "sofa", "mirror", "carpet", "curtain", "fixture", "stool", "locker", "rack", "drawer", "partition", "workstation"] + PROJECT_KEYWORDS},
     {"category_id": "services", "name": "Services & Subscriptions", "icon": "briefcase", "color": "#1D4ED8", "default_type": "bill",
      "keywords": ["subscription", "courier", "internet", "telephone", "du", "etisalat", "insurance", "licence renewal", "license renewal", "trade license", "audit", "consultant", "legal", "training", "transport", "delivery", "amc", "maintenance contract", "software subscription", "domain", "hosting", "cloud", "saas", "visa", "typing", "attestation", "translation", "security guard", "valet", "parking", "dewa", "sewa", "addc", "utility", "rent", "membership"]},
     # pt.321 — stock split so the gold buyer and the diamond buyer each get only their own requests

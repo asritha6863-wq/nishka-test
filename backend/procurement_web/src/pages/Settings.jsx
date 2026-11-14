@@ -50,9 +50,9 @@ function FourSigners({ edit, setEdit, users, canFour }) {
   return (
     <div className="rounded-xl bg-paper p-3" data-testid="settings-category-four-signers">
       <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={on} disabled={!canFour} onChange={(e) => setEdit({ ...edit, po_four_signers: e.target.checked })} data-testid="settings-category-four-toggle" /> 4 signatures on the PO PDF</label>
-      <p className="text-[12px] text-ink/55 mt-1 mb-2">Prepared by (creator) → <b>Line Manager</b> → <b>Director</b> → <b>Owner</b>. Leave a box on automatic to use the creator's own manager / director from Employee Management, and 007 as the owner.{!canFour && ' Only SuperAdmin or 007 can change this.'}</p>
+      <p className="text-[12px] text-ink/55 mt-1 mb-2">Prepared by (creator) → <b>Manager</b> → <b>Director</b> → <b>Owner</b>. Leave a box on automatic to use the creator's own manager / director from Employee Management, and 007 as the owner.{!canFour && ' Only SuperAdmin or 007 can change this.'}</p>
       {on && <div className="grid sm:grid-cols-3 gap-3">
-        {pick('po_line_manager_id', 'Line Manager', "Automatic — creator's manager", 'settings-category-four-manager')}
+        {pick('po_line_manager_id', 'Manager', "Automatic — creator's manager", 'settings-category-four-manager')}
         {pick('po_director_id', 'Director', "Automatic — creator's director", 'settings-category-four-director')}
         {pick('po_owner_id', 'Owner', 'Automatic — 007', 'settings-category-four-owner')}
       </div>}
@@ -89,7 +89,7 @@ function CategoriesCard({ users, canManage }) {
               <div className="flex flex-wrap items-center gap-2 text-[13px]"><b>{c.name}</b><span className={`pill !py-0 ${TYPES[c.default_type]?.cls || ''}`}>{TYPES[c.default_type]?.short || c.default_type}</span>{c.is_active === false && <span className="pill bg-ink/5 text-ink/50 !py-0">hidden</span>}</div>
               {(c.validators || []).length > 0 && <div className="text-[12px] mt-0.5" data-testid={`settings-category-validators-${c.category_id}`}>Technical Validator: <b>{c.validators.map((o) => `${o.name} (${o.employee_id})`).join(', ')}</b></div>}
               <div className="text-[12px] mt-0.5" data-testid={`settings-category-owners-${c.category_id}`}>{(c.owners || []).length ? <>Category Head: <b>{c.owners.map((o) => `${o.name} (${o.employee_id})`).join(', ')}</b>{c.owner_auto && <span className="text-ink/45"> · auto-detected</span>}</> : <span className="text-ink/45">No Category Head — goes straight to Budget</span>}</div>
-              {fourOn(c) && <div className="text-[12px] mt-0.5 text-brand font-semibold" data-testid={`settings-category-four-${c.category_id}`}>4 signatures on the PO: Prepared · Line Manager · Director · Owner</div>}
+              {fourOn(c) && <div className="text-[12px] mt-0.5 text-brand font-semibold" data-testid={`settings-category-four-${c.category_id}`}>4 signatures on the PO: Prepared · Manager · Director · Owner</div>}
               <div className="text-[12px] mt-0.5" data-testid={`settings-category-po-${c.category_id}`}>{(c.po_issuers || []).length ? <>Raises the PO: <b>{c.po_issuers.map((o) => `${o.name} (${o.employee_id})`).join(', ')}</b></> : <span className="text-ink/45">Raises the PO: Procurement team (default)</span>}</div>
               <div className="text-[11px] text-ink/45 truncate mt-0.5">{(c.keywords || []).slice(0, 14).join(' · ')}{(c.keywords || []).length > 14 ? ` · +${c.keywords.length - 14} more` : ''}</div>
             </div>

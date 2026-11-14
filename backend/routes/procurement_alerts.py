@@ -36,8 +36,8 @@ UAE = timedelta(hours=4)
 NOTIFY_LOG = "proc_notify_log"
 AGING_LOG = "proc_aging_log"
 COO_ROLES = {"coo", "chairman", "md"}
-STAGES = ("pending_line_manager", "pending_store_head", "pending_tech_validation", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_md", "pending_issue")
-STAGE_LABEL = {"pending_line_manager": "Line Manager / HOD approval", "pending_store_head": "Store Head approval", "pending_category_head": "Category Head approval", "pending_tech_validation": "Technical validation", "pending_md": "Managing Director approval", "pending_budget": "Budget Controller approval",
+STAGES = ("pending_line_manager", "pending_store_head", "pending_cluster_head", "pending_tech_validation", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_md", "pending_issue")
+STAGE_LABEL = {"pending_line_manager": "Line Manager / HOD approval", "pending_store_head": "Store Head approval", "pending_cluster_head": "Cluster Head approval", "pending_category_head": "Category Head approval", "pending_tech_validation": "Technical validation", "pending_md": "Managing Director approval", "pending_budget": "Budget Controller approval",
                "pending_operations": "Operations Head approval", "pending_finance": "Finance approval", "pending_issue": "HO store issue",
                "pending_procurement": "Procurement review", "pending_coo": "COO approval"}
 SYSTEM = {"employee_id": "system", "name": "Nishka One"}
@@ -245,6 +245,9 @@ async def stage_approvers(stage: str, settings: dict, pr: Optional[dict] = None)
         return await _contacts({"employee_id": {"$in": ids}}) if ids else []
     if stage == "pending_store_head":
         ids = store_head_ids(pr or {}, await branch_heads())
+        return await _contacts({"employee_id": {"$in": ids}}) if ids else []
+    if stage == "pending_cluster_head":  # the Store Head's own manager
+        ids = [str(x) for x in ((pr or {}).get("cluster_head_ids") or []) if str(x)]
         return await _contacts({"employee_id": {"$in": ids}}) if ids else []
     if stage == "pending_category_head":
         ids = [str(x) for x in ((pr or {}).get("category_owner_ids") or []) if str(x)]
@@ -461,9 +464,9 @@ def approver_messages(pr: dict, stage: str, actor: Optional[dict], reason: str) 
           + (f" · {pr['category_name']}" if pr.get("category_name") else "")
           + (f" · needed by {_ddmmyyyy(pr['needed_by'])}" if pr.get("needed_by") else "")
           + (f" | ⚠ OVER BUDGET — {pr['budget']['headline']}" if (pr.get("budget") or {}).get("over") else "")
-          + f" | Items: {_lines_brief(pr)} | {via}. Waiting for your {label}. | Review & approve: {pr_link(pr['pr_id'], 'approve')}")
+          + f" | Items: {_lines_brief(pr)} | {via}. Waiting for your {label}. Please approve through the e-mail or open the portal. | Review & approve: {pr_link(pr['pr_id'], 'approve')}")
     subject = f"[Nishka One] Approval needed · {pr.get('number')} · {pr.get('branch')} · {_money(pr.get('est_total'))}"
-    html = _html(f"{pr.get('number')} needs your {label}", f"{via}. Open the requisition to approve, return it for changes, or reject it.", _pr_rows(pr), "Review & approve", pr_link(pr["pr_id"], "approve"))
+    html = _html(f"{pr.get('number')} needs your {label}", f"{via}. Please approve through this e-mail or open the portal — you can also return it for changes or reject it.", _pr_rows(pr), "Review & approve", pr_link(pr["pr_id"], "approve"))
     return wa, subject, html
 
 
