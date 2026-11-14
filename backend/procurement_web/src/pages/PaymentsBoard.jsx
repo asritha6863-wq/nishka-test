@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { get } from '../api';
 import { Card, PageHeader, Spinner, Stat, Empty, Notice, useAsync } from '../ui';
-import { money } from '../format';
+import { money, moneyText } from '../format';
 
 /** pt.518 — Paid vs unpaid, grouped by supplier: advances paid · other payments · balance due · waiting for approval / payment · invoices waiting. */
 const COLS = [
@@ -45,7 +45,7 @@ export default function PaymentsBoard() {
             <Stat label="Advances paid" value={money(t.advances_paid)} testId="board-total-advances" />
             <Stat label="Paid in total" value={money(t.paid)} tone="moss" testId="board-total-paid" />
             <Stat label="Balance due" value={money(t.balance_due)} tone="rust" testId="board-total-balance" />
-            <Stat label="Waiting approval / to pay" value={money((t.awaiting_approval || 0) + (t.to_pay || 0))} sub={`${money(t.awaiting_approval)} approval · ${money(t.to_pay)} to pay`} tone="amber" testId="board-total-waiting" />
+            <Stat label="Waiting approval / to pay" value={money((t.awaiting_approval || 0) + (t.to_pay || 0))} sub={`${moneyText(t.awaiting_approval)} approval · ${moneyText(t.to_pay)} to pay`} tone="amber" testId="board-total-waiting" />
             <Stat label="Invoices waiting" value={money(t.invoices_waiting_amount)} sub={`${t.invoices_waiting || 0} invoice${t.invoices_waiting === 1 ? '' : 's'}`} testId="board-total-invoices" />
           </div>
           <Card pad={false} className="rise rise-2" testId="board-card">

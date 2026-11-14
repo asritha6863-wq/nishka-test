@@ -1,3 +1,6 @@
+> **pt.518 (14/11/2026):** REAL payment requests now exist (PAYRQ-2026-0001, PO-2026-0004 Voshka) — never act on them in tests. `RUN_LIVE_DATA=1 python3 -m pytest tests/test_pt518_payments_extras.py -p no:xdist -s` (draws + clears QA signatures; reminders run with `req_ids=[QA]` only). UI seed `python3 tests/_pt517_ui_seed.py` now draws QA signatures and does NOT touch Settings payer_ids; `--remove` clears signatures and rewinds the PAYRQ counter only when no real request came after.
+
+
 > **pt.517 (14/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest tests/test_pt517_payments.py -p no:xdist -s` (QA PO PO-2099-9516 via `_pt516_po_seed.py`; 9001 approves / pays on behalf; self-cleaning, PAYRQ-2026 counter restored to 0). UI: `python3 tests/_pt517_ui_seed.py` (3 PAYRQ rows, TEMPORARILY adds 9011 to procurement settings `payer_ids`) → `tests/ui_pt517_portal.py` then `tests/ui_pt517_expo.py` → ALWAYS `python3 tests/_pt517_ui_seed.py --remove` (restores payer_ids — the live doc has NO payer_ids key = default ['081']). Never sign in as 016 / 107 / 081.
 
 

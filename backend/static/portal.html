@@ -1695,6 +1695,7 @@ const PROC_SECTIONS = [
   {route: '/quote-scan', label: 'Scan quotation → PO', caps: 'quote_scanner'},  // pt.442 — procurement team + named quote scanners
   {route: '/grns', label: 'Goods Receipts'},
   {route: '/invoices', label: 'Supplier Invoices'},
+  {route: '/payments-board', label: 'Paid vs unpaid', flag: 'can_payments_board'},  // pt.518 — Accounts / Finance head / procurement / admins
   {route: '/suppliers', label: 'Suppliers'},
   {route: '/inventory', label: 'Inventory'},
   {route: '/holds', label: 'Reorder Holds', caps: true},
@@ -1710,7 +1711,7 @@ function _procGroupHtml() {
   h += '<div class="sub-menu" id="menu-procurement">';
   PROC_SECTIONS.forEach(function (s) {
     const id = 'proc-sub-' + (s.route === '/' ? 'dashboard' : s.route.slice(1));
-    const hide = s.caps ? ' style="display:none"' : '';
+    const hide = (s.caps || s.flag) ? ' style="display:none"' : '';
     const badge = s.route === '/approvals' ? ' <span id="proc-inbox-badge" data-testid="proc-inbox-badge" style="display:none;background:#DC2626;color:#fff;font-size:11px;font-weight:700;border-radius:999px;padding:1px 7px;margin-left:6px"></span>' : '';
     h += '<div class="sub-item" id="' + id + '" data-testid="' + id + '" data-proc-route="' + s.route + '" onclick="navigateProcurement(\'' + s.route + '\')"' + hide + '>' + s.label + badge + '</div>';
   });
@@ -1795,6 +1796,10 @@ function _procLoadSidebarMeta() {
     PROC_SECTIONS.filter(function (s) { return typeof s.caps === 'string'; }).forEach(function (s) {
       const el = document.getElementById('proc-sub-' + s.route.slice(1));
       if (el) el.style.display = caps[s.caps] ? '' : 'none';
+    });
+    PROC_SECTIONS.filter(function (s) { return s.flag; }).forEach(function (s) {  // pt.518 — sections gated by a /procurement/me flag
+      const el = document.getElementById('proc-sub-' + s.route.slice(1));
+      if (el) el.style.display = me && me[s.flag] ? '' : 'none';
     });
   }).catch(function () {});
   fetch(API + '/procurement/approvals/inbox').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
