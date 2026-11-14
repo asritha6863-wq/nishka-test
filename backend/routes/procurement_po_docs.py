@@ -226,7 +226,8 @@ async def _likely_signers(settings: dict) -> dict:
         add(eid, "Operations Head")
     for eid in settings.get("md_ids") or []:
         add(eid, "Managing Director")
-    async for c in db.proc_categories.find({"is_active": {"$ne": False}}, {"_id": 0, "name": 1, "owner_ids": 1, "validator_ids": 1, "po_issuer_ids": 1, "po_checked_by_id": 1, "po_approved_by_id": 1}):
+    async for c in db.proc_categories.find({"is_active": {"$ne": False}}, {"_id": 0, "name": 1, "owner_ids": 1, "validator_ids": 1, "po_issuer_ids": 1, "po_checked_by_id": 1, "po_approved_by_id": 1,
+                                                                           "po_line_manager_id": 1, "po_director_id": 1, "po_owner_id": 1}):
         nm = str(c.get("name") or "").split(" (")[0]
         for eid in c.get("owner_ids") or []:
             add(eid, f"Category Head · {nm}")
@@ -236,6 +237,9 @@ async def _likely_signers(settings: dict) -> dict:
             add(eid, f"Raises POs · {nm}")
         add(c.get("po_checked_by_id"), f"Checked by · {nm}")
         add(c.get("po_approved_by_id"), f"Approved by · {nm}")
+        add(c.get("po_line_manager_id"), f"Line Manager box · {nm}")
+        add(c.get("po_director_id"), f"Director box · {nm}")
+        add(c.get("po_owner_id"), f"Owner box · {nm}")
     async for po in db.proc_purchase_orders.find({}, {"_id": 0, "created_by": 1}):
         add((po.get("created_by") or {}).get("employee_id"), "Raised a PO")
     async for u in db.users.find({"is_active": {"$ne": False}, "role": {"$in": list(alerts.COO_ROLES)}}, {"_id": 0, "employee_id": 1}):

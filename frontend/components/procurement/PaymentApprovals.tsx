@@ -1,4 +1,4 @@
-/** pt.517 — supplier payments on POs: Finance head approves / rejects (reason) · Accounts records the payment (bank reference). Slip upload: portal. */
+/** pt.517 / pt.519 — supplier payments on POs: Finance head approves / rejects (reason) · Accounts records the payment (bank reference + payment slip, required). */
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Modal, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -6,6 +6,7 @@ import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 import { DhText } from '../Dirham';
 import { ddmmyyyy } from './shared';
+import { pickDoc, postFile, Snap } from '../travel/shared';
 
 const money = (n: number) => `AED ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; // exact amount for approve / pay
 
@@ -29,6 +30,8 @@ export function PaymentApprovals({ toApprove, toPay, onDone }: { toApprove: PayR
   const [sheet, setSheet] = useState<{ mode: 'reject' | 'pay'; r: PayReq } | null>(null);
   const [text, setText] = useState('');
   const [note, setNote] = useState('');
+  const [slip, setSlip] = useState<{ file_id: string; name: string } | null>(null);
+  const [uploading, setUploading] = useState(false);
   if (!toApprove.length && !toPay.length && !msg) return null;
   const call = async (r: PayReq, path: string, body: object) => {
     setBusy(r.req_id); setMsg('');
@@ -36,7 +39,15 @@ export function PaymentApprovals({ toApprove, toPay, onDone }: { toApprove: PayR
     catch (e: any) { setMsg(e?.response?.data?.detail || 'Could not save'); }
     finally { setBusy(''); }
   };
-  const open = (mode: 'reject' | 'pay', r: PayReq) => { setText(''); setNote(''); setSheet({ mode, r }); };
+  const open = (mode: 'reject' | 'pay', r: PayReq) => { setText(''); setNote(''); setSlip(null); setSheet({ mode, r }); };
+  const attach = async (source: 'file' | 'photo' | 'camera') => {
+    const snap: Snap | null = await pickDoc(source);
+    if (!snap) return;
+    setUploading(true); setMsg('');
+    try { const r = await postFile('/procurement/attachments', snap.uri, snap.name, snap.type); setSlip({ file_id: r.file_id, name: r.name || snap.name }); }
+    catch (e: any) { setMsg(e?.response?.data?.detail || 'Could not upload the slip'); }
+    finally { setUploading(false); }
+  };
   const row = (r: PayReq, pay: boolean) => (
     <View key={r.req_id} style={s.item} testID={`pay-${pay ? 'make' : 'approve'}-${r.number}`}>
       <View style={s.top}><Text style={s.num}>{r.number}</Text><Text style={s.tag}>{kindText(r)}</Text><DhText style={s.amt} text={money(r.amount)} /></View>
@@ -50,7 +61,7 @@ export function PaymentApprovals({ toApprove, toPay, onDone }: { toApprove: PayR
       </View>
     </View>
   );
-  const ok = sheet?.mode === 'pay' ? text.trim().length > 0 : text.trim().length >= 3;
+  const ok = sheet?.mode === 'pay' ? text.trim().length > 0 && !!slip : text.trim().length >= 3;
   return (
     <View style={s.card} testID="pay-approvals">
       {toApprove.length > 0 && <Text style={s.title}>{toApprove.length} supplier payment{toApprove.length === 1 ? '' : 's'} waiting for your approval</Text>}
@@ -62,13 +73,24 @@ export function PaymentApprovals({ toApprove, toPay, onDone }: { toApprove: PayR
         <View style={s.bg}>
           <View style={s.modal} testID={sheet?.mode === 'pay' ? 'pay-mark-modal' : 'pay-reject-modal'}>
             <Text style={s.title}>{sheet?.mode === 'pay' ? `Mark ${sheet?.r.number} as paid` : `Reject ${sheet?.r.number}`}</Text>
-            <Text style={s.sub}>{sheet?.mode === 'pay' ? `${sheet && kindText(sheet.r)} to ${sheet?.r.supplier_name}. The buyer and the supplier are told on WhatsApp and e-mail. To attach the transfer slip, use the portal.` : `It goes back to ${sheet?.r.requested_by?.name || 'the buyer'} with your reason.`}</Text>
+            <Text style={s.sub}>{sheet?.mode === 'pay' ? `${sheet && kindText(sheet.r)} to ${sheet?.r.supplier_name}. Attach the payment slip — the buyer and the supplier are told on WhatsApp and e-mail, with the slip attached.` : `It goes back to ${sheet?.r.requested_by?.name || 'the buyer'} with your reason.`}</Text>
             <TextInput style={s.input} value={text} onChangeText={setText} placeholder={sheet?.mode === 'pay' ? 'Bank / transfer reference (required)' : 'Reason (required)'} placeholderTextColor="#9CA3AF" multiline={sheet?.mode !== 'pay'} testID={sheet?.mode === 'pay' ? 'pay-mark-ref' : 'pay-reject-note'} />
             {sheet?.mode === 'pay' && <TextInput style={[s.input, { minHeight: 44 }]} value={note} onChangeText={setNote} placeholder="Note (optional)" placeholderTextColor="#9CA3AF" testID="pay-mark-note" />}
+            {sheet?.mode === 'pay' && (
+              <View style={{ marginTop: 10 }} testID="pay-mark-slip">
+                <Text style={s.slipLbl}>Payment slip (required)</Text>
+                {slip ? <Text style={s.slipName} testID="pay-mark-slip-name" numberOfLines={1}>{slip.name}</Text> : <Text style={s.slipNeed} testID="pay-mark-slip-required">Attach the PDF or a photo of the transfer before confirming.</Text>}
+                <View style={s.btns}>
+                  <Btn label={slip ? 'Replace file' : 'PDF / file'} icon="document-attach-outline" tone="plain" busy={uploading} disabled={uploading || !!busy} onPress={() => attach('file')} testID="pay-mark-slip-file" />
+                  <Btn label="Photo" icon="image-outline" tone="plain" disabled={uploading || !!busy} onPress={() => attach('photo')} testID="pay-mark-slip-photo" />
+                  <Btn label="Camera" icon="camera-outline" tone="plain" disabled={uploading || !!busy} onPress={() => attach('camera')} testID="pay-mark-slip-camera" />
+                </View>
+              </View>
+            )}
             <View style={s.btns}>
               <Btn label="Back" icon="arrow-back" tone="plain" onPress={() => setSheet(null)} testID="pay-sheet-cancel" />
               <Btn label={sheet?.mode === 'pay' ? 'Confirm paid' : 'Reject'} icon={sheet?.mode === 'pay' ? 'checkmark-done' : 'close'} tone={sheet?.mode === 'pay' ? 'ok' : 'bad'} busy={!!busy} disabled={!ok || !!busy}
-                onPress={() => sheet && (sheet.mode === 'pay' ? call(sheet.r, 'paid', { payment_ref: text.trim(), note: note.trim() || undefined }) : call(sheet.r, 'reject', { note: text.trim() }))} testID="pay-sheet-confirm" />
+                onPress={() => sheet && (sheet.mode === 'pay' ? call(sheet.r, 'paid', { payment_ref: text.trim(), note: note.trim() || undefined, file_id: slip?.file_id }) : call(sheet.r, 'reject', { note: text.trim() }))} testID="pay-sheet-confirm" />
             </View>
           </View>
         </View>
@@ -93,5 +115,8 @@ const s = StyleSheet.create({
   btnTxt: { fontSize: 12.5, fontWeight: '800', color: Colors.textPrimary },
   bg: { flex: 1, backgroundColor: 'rgba(17,24,39,0.55)', justifyContent: 'center', padding: 18 },
   modal: { backgroundColor: '#fff', borderRadius: 14, padding: 16, maxWidth: 520, width: '100%', alignSelf: 'center' },
+  slipLbl: { fontSize: 12, fontWeight: '800', color: Colors.textPrimary },
+  slipName: { fontSize: 12, color: '#0F766E', fontWeight: '700', marginTop: 3 },
+  slipNeed: { fontSize: 11.5, color: '#B91C1C', marginTop: 3 },
   input: { borderWidth: 1, borderColor: Colors.border, borderRadius: 10, padding: 10, minHeight: 60, fontSize: 13, color: Colors.textPrimary, textAlignVertical: 'top', marginTop: 10 },
 });

@@ -41,15 +41,38 @@ function LogoBox({ logo, canManage, onChanged }) {
 }
 
 /* pt.283 — request categories: owners (Category Head step), keywords (auto-suggest), default request type */
+const fourOn = (c) => (c.po_four_signers ?? c.category_id === 'marketing');
+
+/* pt.519 — 4 signature boxes on the PO PDF (Prepared · Line Manager · Director · Owner) — SuperAdmin / 007 only */
+function FourSigners({ edit, setEdit, users, canFour }) {
+  const on = fourOn(edit);
+  const pick = (k, label, auto, tid) => <Field label={label}><Select value={edit[k] || ''} disabled={!canFour || !on} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} data-testid={tid}><option value="">{auto}</option>{users.map((u) => <option key={u.employee_id} value={u.employee_id}>{u.employee_id} · {u.name}</option>)}</Select></Field>;
+  return (
+    <div className="rounded-xl bg-paper p-3" data-testid="settings-category-four-signers">
+      <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={on} disabled={!canFour} onChange={(e) => setEdit({ ...edit, po_four_signers: e.target.checked })} data-testid="settings-category-four-toggle" /> 4 signatures on the PO PDF</label>
+      <p className="text-[12px] text-ink/55 mt-1 mb-2">Prepared by (creator) → <b>Line Manager</b> → <b>Director</b> → <b>Owner</b>. Leave a box on automatic to use the creator's own manager / director from Employee Management, and 007 as the owner.{!canFour && ' Only SuperAdmin or 007 can change this.'}</p>
+      {on && <div className="grid sm:grid-cols-3 gap-3">
+        {pick('po_line_manager_id', 'Line Manager', "Automatic — creator's manager", 'settings-category-four-manager')}
+        {pick('po_director_id', 'Director', "Automatic — creator's director", 'settings-category-four-director')}
+        {pick('po_owner_id', 'Owner', 'Automatic — 007', 'settings-category-four-owner')}
+      </div>}
+    </div>
+  );
+}
+
 function CategoriesCard({ users, canManage }) {
   const toast = useToast();
+  const { user, me } = useAuth();
+  const who = me || user || {};
+  const canFour = String(who.employee_id || '') === '007' || String(who.role || '').toLowerCase() === 'superadmin';
   const { data, loading, reload } = useAsync(() => get('/api/procurement/categories?include_inactive=true'), []);
   const [edit, setEdit] = useState(null); // {category_id?, name, keywords, owner_ids, default_type, is_active}
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
-      const body = { name: edit.name, keywords: String(edit.keywords || '').split(',').map((k) => k.trim()).filter(Boolean), owner_ids: edit.owner_ids, validator_ids: edit.validator_ids || [], po_issuer_ids: edit.po_issuer_ids || [], po_checked_by_id: edit.po_checked_by_id || '', po_approved_by_id: edit.po_approved_by_id || '', default_type: edit.default_type, is_active: edit.is_active !== false };
+      const body = { name: edit.name, keywords: String(edit.keywords || '').split(',').map((k) => k.trim()).filter(Boolean), owner_ids: edit.owner_ids, validator_ids: edit.validator_ids || [], po_issuer_ids: edit.po_issuer_ids || [], po_checked_by_id: edit.po_checked_by_id || '', po_approved_by_id: edit.po_approved_by_id || '', default_type: edit.default_type, is_active: edit.is_active !== false,
+        ...(canFour ? { po_four_signers: fourOn(edit), po_line_manager_id: edit.po_line_manager_id || '', po_director_id: edit.po_director_id || '', po_owner_id: edit.po_owner_id || '' } : {}) };
       if (edit.category_id) await put(`/api/procurement/categories/${edit.category_id}`, body); else await post('/api/procurement/categories', body);
       toast(edit.category_id ? 'Category updated' : 'Category added', 'success'); setEdit(null); await reload();
     } catch (e) { toast(e.detail || 'Save failed', 'error'); } finally { setBusy(false); }
@@ -66,6 +89,7 @@ function CategoriesCard({ users, canManage }) {
               <div className="flex flex-wrap items-center gap-2 text-[13px]"><b>{c.name}</b><span className={`pill !py-0 ${TYPES[c.default_type]?.cls || ''}`}>{TYPES[c.default_type]?.short || c.default_type}</span>{c.is_active === false && <span className="pill bg-ink/5 text-ink/50 !py-0">hidden</span>}</div>
               {(c.validators || []).length > 0 && <div className="text-[12px] mt-0.5" data-testid={`settings-category-validators-${c.category_id}`}>Technical Validator: <b>{c.validators.map((o) => `${o.name} (${o.employee_id})`).join(', ')}</b></div>}
               <div className="text-[12px] mt-0.5" data-testid={`settings-category-owners-${c.category_id}`}>{(c.owners || []).length ? <>Category Head: <b>{c.owners.map((o) => `${o.name} (${o.employee_id})`).join(', ')}</b>{c.owner_auto && <span className="text-ink/45"> · auto-detected</span>}</> : <span className="text-ink/45">No Category Head — goes straight to Budget</span>}</div>
+              {fourOn(c) && <div className="text-[12px] mt-0.5 text-brand font-semibold" data-testid={`settings-category-four-${c.category_id}`}>4 signatures on the PO: Prepared · Line Manager · Director · Owner</div>}
               <div className="text-[12px] mt-0.5" data-testid={`settings-category-po-${c.category_id}`}>{(c.po_issuers || []).length ? <>Raises the PO: <b>{c.po_issuers.map((o) => `${o.name} (${o.employee_id})`).join(', ')}</b></> : <span className="text-ink/45">Raises the PO: Procurement team (default)</span>}</div>
               <div className="text-[11px] text-ink/45 truncate mt-0.5">{(c.keywords || []).slice(0, 14).join(' · ')}{(c.keywords || []).length > 14 ? ` · +${c.keywords.length - 14} more` : ''}</div>
             </div>
@@ -103,6 +127,7 @@ function CategoriesCard({ users, canManage }) {
               <Field label="Approved by"><Select value={edit.po_approved_by_id || ''} onChange={(e) => setEdit({ ...edit, po_approved_by_id: e.target.value })} data-testid="settings-category-po-approved"><option value="">Automatic — Operations Head / MD</option>{users.map((u) => <option key={u.employee_id} value={u.employee_id}>{u.employee_id} · {u.name}</option>)}</Select></Field>
             </div>
           </div>
+          {edit.category_id && <FourSigners edit={edit} setEdit={setEdit} users={users} canFour={canFour} />}
           {edit.category_id && <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={edit.is_active !== false} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} data-testid="settings-category-active" /> Shown to requesters</label>}
           <div className="flex justify-end gap-2 pt-2"><button className="btn-ghost" onClick={() => setEdit(null)}>Back</button><button className="btn-primary" disabled={busy || !edit.name.trim()} onClick={save} data-testid="settings-category-save"><Save size={15} /> Save</button></div>
         </div>}
@@ -208,7 +233,7 @@ export default function Settings() {
             <People label="Operations Head(s)" ids={form.operations_ids} onChange={(v) => setForm({ ...form, operations_ids: v })} users={users} disabled={ro} testId="settings-operations" hint="Defaults to the COO role when empty." />
             <People label="Finance approvers" ids={form.finance_ids} onChange={(v) => setForm({ ...form, finance_ids: v })} users={users} disabled={ro} testId="settings-finance" hint="HODs of a FINANCE / ACCOUNTS department are also finance approvers. Finance / Accounts clears the bill at the end of every purchase." />
             <People label="Supplier payment approver (Finance head)" ids={form.pay_approver_ids} onChange={(v) => setForm({ ...form, pay_approver_ids: v })} users={users} disabled={ro} testId="settings-pay-approvers" empty="Nobody named — the Finance approvers above approve supplier payments" hint="Approves every advance / balance the buyer asks for on a PO (WhatsApp one-tap + e-mail with the PO PDF)." />
-            <People label="Supplier payment maker (Accounts)" ids={form.payer_ids} onChange={(v) => setForm({ ...form, payer_ids: v })} users={users} disabled={ro} testId="settings-payers" empty="Nobody named — the Finance approvers above pay" hint="Pays an approved request and records the bank reference (+ optional slip) — the supplier and the buyer are then told on WhatsApp and e-mail." />
+            <People label="Supplier payment maker (Accounts)" ids={form.payer_ids} onChange={(v) => setForm({ ...form, payer_ids: v })} users={users} disabled={ro} testId="settings-payers" empty="Nobody named — the Finance approvers above pay" hint="Gets an e-mail + WhatsApp once the Finance head approves; pays, records the bank reference and attaches the payment slip (required) — the supplier and the buyer are then told, slip attached." />
 
             <div className="rounded-xl bg-paper p-3 space-y-3" data-testid="settings-md-block">
               <People label="Managing Director (final approval above the threshold)" ids={form.md_ids} onChange={(v) => setForm({ ...form, md_ids: v })} users={users} disabled={ro} testId="settings-md" empty="Nobody named — the MD role acts (else COO / Chairman)." hint="Not every request goes to the MD — only purchases and bills whose total is above the threshold below." />

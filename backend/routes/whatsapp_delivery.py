@@ -91,13 +91,13 @@ async def _phone_index(phones: List[str], eids: Optional[List[str]] = None) -> D
     out: Dict[str, dict] = {}
     want = set(phones)
     want_eids = {str(e) for e in (eids or []) if e}
-    async for u in db.users.find({}, {"_id": 0, "employee_id": 1, "name": 1, "official_mobile": 1, "mobile_number": 1, "personal_mobile": 1, "mobile": 1, "department": 1}):
+    async for u in db.users.find({}, {"_id": 0, "employee_id": 1, "name": 1, "official_mobile": 1, "mobile_number": 1, "personal_mobile": 1, "mobile": 1, "department": 1, "nationality": 1}):
         if str(u.get("employee_id") or "") in want_eids:
             out["#" + str(u["employee_id"])] = {"employee_id": u.get("employee_id"), "name": u.get("name"), "department": u.get("department")}
         for raw in (u.get("official_mobile"), u.get("mobile_number"), u.get("personal_mobile"), u.get("mobile")):
             if not raw:
                 continue
-            ph = _norm(normalize_phone_intl(raw) or raw)
+            ph = _norm(normalize_phone_intl(raw, nationality=u.get("nationality")) or raw)
             if ph in want and ph not in out:
                 out[ph] = {"employee_id": u.get("employee_id"), "name": u.get("name"), "department": u.get("department")}
     return out

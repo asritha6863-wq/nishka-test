@@ -40,11 +40,22 @@ def seeded():
     DB.notifications.delete_many({"$or": [{"reference_id": {"$in": pos}}, {"title": {"$regex": "PO-2099-9516|PAYRQ-2026"}, "recipient_employee_id": {"$in": ["9001", "9011", "9012", "9013"]}}]})
     if not DB.proc_payment_requests.find_one({"number": {"$gt": f"PAYRQ-2026-{int(ST['ctr']):04d}"}}):  # never rewind past a real request
         DB.proc_counters.update_one({"key": "PAYRQ-2026"}, {"$set": {"seq": ST["ctr"]}})
+    DB.proc_files.delete_many({"name": "qa-slip.png", "uploaded_by.employee_id": "9001"})  # pt.519 QA slips
     subprocess.run([sys.executable, SEED, "--remove"], capture_output=True, text=True, timeout=120)
 
 
 def S(e):
     return ST["s"][e]
+
+
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cf000000020001e221bc330000000049454e44ae426082")
+
+
+def _slip():
+    """pt.519 — the payment slip is required to mark a payment paid."""
+    r = S("9001").post(f"{API}/attachments", files={"file": ("qa-slip.png", PNG, "image/png")}, timeout=90)
+    assert r.status_code == 200, r.text
+    return r.json()["file_id"]
 
 
 def _py(code: str) -> list:
@@ -74,7 +85,7 @@ def test_02_statement_needs_a_payment_then_board():
     rec = S("9011").post(f"{API}/purchase-orders/{ST['inbox_po_id']}/payment-requests", json={"kind": "advance", "pct": 50}, timeout=90).json()["request"]
     ST["adv"] = rec["req_id"]
     assert S("9001").post(f"{API}/payment-requests/{rec['req_id']}/approve", json={}, timeout=90).status_code == 200
-    assert S("9001").post(f"{API}/payment-requests/{rec['req_id']}/paid", json={"payment_ref": "QA518-TT1"}, timeout=90).status_code == 200
+    assert S("9001").post(f"{API}/payment-requests/{rec['req_id']}/paid", json={"payment_ref": "QA518-TT1", "file_id": _slip()}, timeout=90).status_code == 200
     rec2 = S("9011").post(f"{API}/purchase-orders/{ST['inbox_po_id']}/payment-requests", json={"kind": "advance", "amount": 40}, timeout=90).json()["request"]
     ST["open"] = rec2["req_id"]
     assert S("9013").get(f"{API}/payments/board", timeout=60).status_code == 403

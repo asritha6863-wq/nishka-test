@@ -21,6 +21,21 @@ async def get_whatsapp_config() -> Optional[Dict[str, Any]]:
         return None
     return config
 
+async def _to_e164(raw: str, ctx: Dict[str, Any]) -> str:
+    """pt.519 — numbers saved without a country code: 9-digit UAE (50xxxxxxx) → +971, 10-digit home mobile → code from the staff member's nationality."""
+    from helpers.email_settings import normalize_phone_intl
+    s = str(raw or "").strip()
+    digits = "".join(ch for ch in s if ch.isdigit())
+    if not s or s.startswith("+") or s.startswith("00") or not digits:
+        return raw
+    if len(digits) == 10 and not digits.startswith("0"):
+        q = {"employee_id": str(ctx["employee_id"])} if ctx.get("employee_id") else {"$or": [{k: s} for k in ("official_mobile", "personal_mobile", "mobile_number", "mobile")]}
+        u = await db.users.find_one(q, {"_id": 0, "nationality": 1})
+        nat = (u or {}).get("nationality")
+        return normalize_phone_intl(s, nationality=nat) if nat else raw
+    return normalize_phone_intl(s) or raw
+
+
 async def send_whatsapp_text(
     recipient_phone: str,
     message_text: str,
@@ -38,6 +53,7 @@ async def send_whatsapp_text(
     except Exception:  # noqa: BLE001
         pass
     ctx = context or {}
+    recipient_phone = await _to_e164(recipient_phone, ctx)
     if ctx.get("employee_id"):  # pt.427 — the person's own alert preferences (approvals / OTPs are never muted)
         try:
             from helpers.alert_prefs import allowed

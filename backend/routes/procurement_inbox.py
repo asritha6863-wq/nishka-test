@@ -3,7 +3,8 @@ Every 3 minutes the inbox is listed since the last cursor. A mail from outside t
 read — only the new part of the mail (Graph `uniqueBody`, the quoted thread is dropped). The AI reads every reply (confirmation /
 query / other + promised delivery date + one-line summary); keywords are only the fallback when the AI is unavailable.
 A confirmation or query is recorded on the PO exactly like the one-tap page and the buyer side (PO creator, requester, Vibin, the PO
-team) gets WhatsApp + e-mail. Read-only — nothing is moved or marked; each message is processed once (unique index)."""
+team) gets WhatsApp + e-mail. pt.519 — a reply asking for a "statement" gets the payment statement PDF back by e-mail (supplier's own
+address / company domain only, once per 6 h). Read-only — nothing is moved or marked; each message is processed once (unique index)."""
 import asyncio
 import json
 import logging
@@ -40,6 +41,14 @@ AI_SYSTEM = ("You read a supplier's e-mail reply to a purchase order from Nishka
              "query = they ask a question, raise a problem, cannot supply, or want a change of price, quantity, item or date. "
              "other = not about accepting the order (newsletter, invoice or statement only, auto-reply, thank-you without accepting).")
 _lock = asyncio.Lock()
+# pt.519 — a supplier replying "statement" gets the payment statement PDF by e-mail (own supplier address / company domain only)
+STATEMENT_RX = re.compile(r"\bstatements?\b|\bsoa\b", re.I)
+ASK_RX = re.compile(r"\b(send|share|resend|need|require|request|provide|kindly|please|pls|want|forward|copy)\b", re.I)
+FREE_MAIL = {"gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "ymail.com", "hotmail.com", "outlook.com", "live.com", "msn.com", "icloud.com", "me.com", "aol.com",
+             "rediffmail.com", "proton.me", "protonmail.com", "gmx.com", "mail.com", "zoho.com"}
+STATEMENT_COOLDOWN_H = 6
+STATEMENT_MAX_POS = 5
+PAYABLE = ("issued", "partially_received", "received", "closed")
 
 
 def _now() -> datetime:
@@ -111,6 +120,49 @@ async def classify(po: dict, subject: str, text: str) -> dict:
         return {"intent": kw, "delivery_date": _date_in(text) if kw == "confirm" else None, "summary": text[:300], "how": "keywords"}
 
 
+def wants_statement(text: str) -> bool:
+    """The first lines of the supplier's own words ask for a statement ("statement", "pls send SOA", "kindly share the statement")."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()][:2]
+    return any(STATEMENT_RX.search(ln) and (len(ln) <= 60 or ASK_RX.search(ln)) for ln in lines)
+
+
+def sender_matches(sender: str, addresses: list) -> bool:
+    """Exact address on record, or the same company domain (never a free-mail domain like gmail.com)."""
+    sender = (sender or "").strip().lower()
+    dom = sender.rsplit("@", 1)[-1]
+    return sender in addresses or (dom not in FREE_MAIL and any(a.rsplit("@", 1)[-1] == dom for a in addresses))
+
+
+async def _statement_for(po: dict, sender: str, name: str) -> dict:
+    from routes.procurement import _hist, get_settings
+    from routes.procurement_payments_board import deliver_statement, supplier_addresses
+    base = {"number": po["number"], "po_id": po["po_id"], "to": sender}
+    if not sender_matches(sender, await supplier_addresses(po)):
+        await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"history": _hist({"employee_id": "supplier", "name": name}, "statement_refused",
+                                                 f"{sender} asked for the payment statement — not sent: the address is not the supplier's on record")}})
+        return {"status": "statement_refused", **base}
+    cutoff = (_now() - timedelta(hours=STATEMENT_COOLDOWN_H)).isoformat()
+    if any(r.get("source") == "email_reply" and r.get("to") == sender and str(r.get("at") or "") > cutoff for r in po.get("payment_statements") or []):
+        return {"status": "statement_recent", **base}
+    rec = await deliver_statement(po, await get_settings(), {"employee_id": "system", "name": "Accounts"}, sender, None, source="email_reply")
+    return {"status": "statement_sent", "email": rec["email"], **base}
+
+
+async def handle_statement(nums: list, sender: str, name: str) -> dict:
+    """Statement for the PO(s) named in the mail — else the sender's supplier's most recent POs that have payments."""
+    from routes.procurement_payments_board import supplier_addresses
+    if nums:
+        pos = await db.proc_purchase_orders.find({"number": {"$in": nums}, "status": {"$in": list(PAYABLE)}}, {"_id": 0, "history": 0}).to_list(STATEMENT_MAX_POS)
+    else:
+        paid_po = await db.proc_payment_requests.distinct("po_id", {"status": "paid"})
+        cands = await db.proc_purchase_orders.find({"po_id": {"$in": paid_po}, "status": {"$in": list(PAYABLE)}}, {"_id": 0, "history": 0}).sort("issued_at", -1).to_list(500)
+        pos = [p for p in cands if sender_matches(sender, await supplier_addresses(p))][:STATEMENT_MAX_POS]
+    if not pos:
+        return {"status": "statement_none", "numbers": nums, "to": sender}
+    rows = [await _statement_for(p, sender, name) for p in pos]
+    return {"status": "statement_sent" if any(r["status"] == "statement_sent" for r in rows) else rows[0]["status"], "statements": rows}
+
+
 async def handle_mail(mail: dict, own_domain: str = "") -> dict:
     """mail = {subject, sender, sender_name, text}. Records the reply on the PO it names."""
     from routes.procurement_po_docs import apply_supplier_ack
@@ -120,6 +172,8 @@ async def handle_mail(mail: dict, own_domain: str = "") -> dict:
         return {"status": "skipped", "reason": "auto-reply / bounce / company mail"}
     text = new_part(mail.get("text") or "")
     nums = po_numbers(subject) or po_numbers(text)
+    if wants_statement(text):
+        return await handle_statement(nums, sender, (mail.get("sender_name") or sender.split("@")[0] or "Supplier")[:80])
     if not nums:
         return {"status": "ignored"}
     po = await db.proc_purchase_orders.find_one({"number": {"$in": nums}}, {"_id": 0, "history": 0})
@@ -168,7 +222,7 @@ async def poll_once(manual: bool = False) -> dict:
                         frm = (m.get("from") or {}).get("emailAddress") or {}
                         subject = m.get("subject") or ""
                         body = ((m.get("uniqueBody") or {}).get("content") or (m.get("body") or {}).get("content") or "")
-                        if not (po_numbers(subject) or po_numbers(body[:6000])):
+                        if not (po_numbers(subject) or po_numbers(body[:6000]) or wants_statement(new_part(body))):
                             out["ignored"] += 1
                             continue
                         try:
@@ -182,7 +236,7 @@ async def poll_once(manual: bool = False) -> dict:
                             r = {"status": "error", "error": str(e)[:200]}
                             out["errors"] += 1
                         if r.get("status") != "error":
-                            out["recorded" if r.get("status") == "recorded" else "ignored"] += 1
+                            out["recorded" if r.get("status") in ("recorded", "statement_sent") else "ignored"] += 1
                         await db[SEEN].update_one({"msg_id": m["id"]}, {"$set": {"result": r}})
                     url = page.get("@odata.nextLink")
             await db[STATE].update_one({"key": "po_replies"}, {"$set": {"cursor": newest, "last_run": _now().isoformat(), "last_ok": _now().isoformat(), "last_error": None, "mailbox": mb,
@@ -253,4 +307,4 @@ async def supplier_inbox_classify(body: ClassifyIn, request: Request):
     """Dry run of the reader on a pasted reply — nothing is recorded."""
     await _gate(request)
     text = new_part(body.text)
-    return {"text_read": text, "po_numbers": po_numbers(f"{body.subject}\n{body.text}"), **await classify({"number": body.number or "PO", "expected_delivery": None}, body.subject or "", text)}
+    return {"text_read": text, "po_numbers": po_numbers(f"{body.subject}\n{body.text}"), "statement_request": wants_statement(text), **await classify({"number": body.number or "PO", "expected_delivery": None}, body.subject or "", text)}

@@ -64,9 +64,9 @@ export function SignatureCard({ employeeId, canEdit = true, poId, onSaved }: { e
 
   return (
     <View style={styles.card} testID="signature-card">
-      <Text style={styles.hint}>Draw your signature on the screen, or upload a photo of it signed on white paper (the background is made transparent automatically). It prints in the <Text style={{ fontWeight: '800' }}>Prepared / Checked / Approved by</Text> box on purchase-order PDFs that name you.</Text>
+      {canEdit && <Text style={styles.hint}>Draw your signature on the screen, or upload a photo of it signed on white paper (the background is made transparent automatically). It prints in the <Text style={{ fontWeight: '800' }}>Prepared / Checked / Approved by</Text> box on purchase-order PDFs that name you.</Text>}
       <View style={styles.preview} testID="signature-preview">
-        {loading ? <ActivityIndicator color={Colors.primary} /> : src ? <Image source={{ uri: src }} style={styles.img} resizeMode="contain" testID="signature-image" /> : <Text style={styles.none} testID="signature-none">No signature yet — your box stays blank for a wet signature.</Text>}
+        {loading ? <ActivityIndicator color={Colors.primary} /> : src ? <Image source={{ uri: src }} style={styles.img} resizeMode="contain" testID="signature-image" /> : <Text style={styles.none} testID="signature-none">{canEdit ? 'No signature yet — your box stays blank for a wet signature.' : 'No signature on file.'}</Text>}
       </View>
       {canEdit && (
         <View style={styles.row}>

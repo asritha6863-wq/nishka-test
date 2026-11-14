@@ -90,7 +90,7 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
           <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Requested</div><div className="num font-bold text-amber" data-testid="po-pay-requested">{money(p.requested)}</div></div>
           <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Still unpaid</div><div className="num font-bold" data-testid="po-pay-remaining">{money(p.remaining)}</div></div>
         </div>
-        <div className="text-[11.5px] text-ink/50 mb-2" data-testid="po-pay-flow">Ask → {approver} approves → {payer} pays and records the bank reference → the supplier and the buyer are told. The balance can be asked once the supplier's invoice is approved.</div>
+        <div className="text-[11.5px] text-ink/50 mb-2" data-testid="po-pay-flow">Ask → {approver} approves → {payer} pays, records the bank reference and attaches the payment slip → the supplier and the buyer are told (slip attached). The balance can be asked once the supplier's invoice is approved.</div>
         {p.rows.length === 0 ? <div className="text-[12.5px] text-ink/50" data-testid="po-pay-empty">{canRequest ? 'Nothing asked yet — use “Ask for payment” for the advance (e.g. 50%).' : 'No payment requested yet.'}</div> : (
           <ul className="space-y-2">
             {p.rows.map((r) => <PayRow key={r.req_id} r={r} p={p} busy={busy} canApprove={canApprove} canPay={canPay} canRequest={canRequest} onApprove={approve}
@@ -135,12 +135,13 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
 
       <Modal open={!!modal?.pay} onClose={() => setModal(null)} width="max-w-md" title={modal?.pay ? `Mark ${modal.pay.number} as paid` : ''} testId="po-paid-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="po-paid-error">{err}</Notice></div>}
-        {modal?.pay && <Notice tone="info">{KIND[modal.pay.kind]}{pct(modal.pay)} <b className="num">{money(modal.pay.amount)}</b> to {po.supplier?.name}. Once you confirm, {first(modal.pay.requested_by?.name)} and the supplier are told on WhatsApp and e-mail (the slip, if attached, goes to the supplier).</Notice>}
+        {modal?.pay && <Notice tone="info">{KIND[modal.pay.kind]}{pct(modal.pay)} <b className="num">{money(modal.pay.amount)}</b> to {po.supplier?.name}. Once you confirm, {first(modal.pay.requested_by?.name)} and the supplier are told on WhatsApp and e-mail, with the payment slip attached.</Notice>}
         <Field label="Bank / transfer reference" className="mt-3"><Input value={pay.payment_ref} onChange={(e) => setPay({ ...pay, payment_ref: e.target.value })} placeholder="e.g. TT 2026-11-14 ENBD 48213" data-testid="po-paid-ref" autoFocus /></Field>
         <Field label="Note (optional)" className="mt-3"><Input value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} data-testid="po-paid-note" /></Field>
-        <FilePick file={pay.file} onFile={(f) => pick(f, (r) => setPay((x) => ({ ...x, file: r })))} busy={busy} label="Attach transfer slip (optional)" testId="po-paid-slip" />
+        <FilePick file={pay.file} onFile={(f) => pick(f, (r) => setPay((x) => ({ ...x, file: r })))} busy={busy} label="Attach payment slip (required)" testId="po-paid-slip" />
+        {!pay.file && <div className="text-[11.5px] text-rust mt-1" data-testid="po-paid-slip-required">The payment slip (PDF or photo) is required before you can confirm.</div>}
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className="btn-success" disabled={busy || !pay.payment_ref.trim()} onClick={markPaid} data-testid="po-paid-confirm"><CheckCircle2 size={15} /> Confirm paid</button></div>
+          <button className="btn-success" disabled={busy || !pay.payment_ref.trim() || !pay.file} onClick={markPaid} data-testid="po-paid-confirm"><CheckCircle2 size={15} /> Confirm paid</button></div>
       </Modal>
     </>
   );

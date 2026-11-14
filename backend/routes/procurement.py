@@ -2500,10 +2500,21 @@ def _short_name(name: str) -> str:
     return " ".join(parts[:2]).upper() if parts else ""
 
 
+FOUR_SIGN_FIELDS = ("po_line_manager_id", "po_director_id", "po_owner_id")
+FOUR_SIGN_DEFAULT_OWNER = "007"
+
+
+def four_signers_on(cat: dict) -> bool:
+    """pt.519 — Marketing POs carry 4 signatures (Prepared → Line Manager → Director → Owner) unless SuperAdmin / 007 switch it off."""
+    v = cat.get("po_four_signers")
+    return bool(v) if v is not None else cat.get("category_id") == "marketing"
+
+
 async def _signers_for(po: dict, pr: dict) -> list:
     """Prepared by = who created the PO · Checked = category override → Category Head approval → Tech validator ·
-    Approved = category override → MD → Operations → the last approval in the chain."""
-    cat = await db.proc_categories.find_one({"category_id": pr.get("category_id") or ""}, {"_id": 0, "po_checked_by_id": 1, "po_approved_by_id": 1}) or {}
+    Approved = category override → MD → Operations → the last approval in the chain.
+    pt.519 — 4-signature categories: Prepared by · Line Manager (creator's manager) · Director (creator's director) · Owner (007); each box can be fixed per category."""
+    cat = await db.proc_categories.find_one({"category_id": pr.get("category_id") or ""}, {"_id": 0, "category_id": 1, "po_checked_by_id": 1, "po_approved_by_id": 1, "po_four_signers": 1, **{k: 1 for k in FOUR_SIGN_FIELDS}}) or {}
     approvals = [a for a in (pr.get("approvals") or []) if (a.get("action") or "approved") in ("approved", "approve")]
     by_stage = {a.get("stage"): a for a in approvals}
 
@@ -2519,10 +2530,18 @@ async def _signers_for(po: dict, pr: dict) -> list:
     rq = po.get("requested_by") or {}   # pt.514 — Prepared by = the person who raised the request (owner: "requested by only is the prepared by")
     prep = rq if rq.get("employee_id") and str(rq.get("employee_id")) != "system" else (po.get("created_by") or {})
     prepared = {"employee_id": str(prep.get("employee_id") or ""), "name": prep.get("name") or ""}
-    checked = await _user(cat.get("po_checked_by_id")) or _from(by_stage.get("pending_category_head")) or _from(by_stage.get("pending_validation")) or _from(by_stage.get("admin_direct"))  # pt.435 — direct POs: the admin checks too
-    approved = await _user(cat.get("po_approved_by_id")) or _from(by_stage.get("pending_md")) or _from(by_stage.get("pending_operations")) or _from(approvals[-1] if approvals else None)
+    if four_signers_on(cat):
+        creator = await db.users.find_one({"employee_id": prepared["employee_id"]}, {"_id": 0, "manager_id": 1, "director_id": 1}) or {}
+        boxes = (("Prepared by", prepared),
+                 ("Checked by (Line Manager)", await _user(cat.get("po_line_manager_id") or creator.get("manager_id"))),
+                 ("Verified by (Director)", await _user(cat.get("po_director_id") or creator.get("director_id"))),
+                 ("Approved by (Owner)", await _user(cat.get("po_owner_id") or FOUR_SIGN_DEFAULT_OWNER)))
+    else:
+        checked = await _user(cat.get("po_checked_by_id")) or _from(by_stage.get("pending_category_head")) or _from(by_stage.get("pending_validation")) or _from(by_stage.get("admin_direct"))  # pt.435 — direct POs: the admin checks too
+        approved = await _user(cat.get("po_approved_by_id")) or _from(by_stage.get("pending_md")) or _from(by_stage.get("pending_operations")) or _from(approvals[-1] if approvals else None)
+        boxes = (("Prepared by", prepared), ("Checked and Verified by", checked), ("Approved by", approved))
     out = []
-    for label, who in (("Prepared by", prepared), ("Checked and Verified by", checked), ("Approved by", approved)):
+    for label, who in boxes:
         who = dict(who or {})
         if who.get("employee_id") and "signature" not in who:
             who["signature"] = ((await _user(who["employee_id"])) or {}).get("signature")

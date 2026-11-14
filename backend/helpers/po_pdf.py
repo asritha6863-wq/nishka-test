@@ -274,16 +274,18 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
     el += [tt, Spacer(1, gap)]
     # ── reference + signatures: kept together on one page ──
     ref = [Paragraph(f"<b>REF #:</b> {_esc(ctx.get('ref_no') or '')}", S["body"]), Paragraph(f"<b>DATE:</b> {_esc(ctx.get('ref_date') or '')}", S["body"]), Spacer(1, gap)]
-    signers = list(ctx.get("signers") or [])[:3]
-    while len(signers) < 3:
+    signers = list(ctx.get("signers") or [])[:4]
+    cols = 4 if len(signers) == 4 else 3   # pt.519 — Marketing POs carry 4 boxes
+    while len(signers) < cols:
         signers.append({"label": "", "name": ""})
-    third = CONTENT_W / 3
+    third = CONTENT_W / cols
     sig = Table([[Paragraph(_esc(x.get("label")), S["bold_c"]) for x in signers],
                  [_sig_image(x.get("image")) for x in signers],
-                 [Paragraph(_esc(x.get("name") or ""), S["body_c"]) for x in signers]], colWidths=[third] * 3, rowHeights=[19 * f, 46 if compact else 52, 19 * f])
+                 [Paragraph(_esc(x.get("name") or ""), S["body_c"]) for x in signers]], colWidths=[third] * cols,
+                rowHeights=[(28 if cols == 4 else 19) * f, 46 if compact else 52, 19 * f])
     sig.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), GREY), ("BOX", (0, 0), (-1, -1), 0.75, LINE), ("LINEBELOW", (0, 0), (-1, 0), 0.75, LINE),
-        ("LINEBEFORE", (1, 0), (1, -1), 0.75, LINE), ("LINEBEFORE", (2, 0), (2, -1), 0.75, LINE),
+        *[("LINEBEFORE", (c, 0), (c, -1), 0.75, LINE) for c in range(1, cols)],
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("ALIGN", (0, 1), (-1, 1), "CENTER"),
     ]))
     el.append(KeepTogether(ref + [sig]))

@@ -46,6 +46,7 @@ const NAV = [
   { to: '/grns', label: 'Goods Receipts', icon: PackageCheck },
   { to: '/invoices', label: 'Supplier Invoices', icon: Receipt },
   { to: '/payments-board', label: 'Paid vs unpaid', icon: Wallet, caps: ['__board'], show: (me) => !!me?.can_payments_board },
+  { to: '/payments-calendar', label: 'Payment calendar', icon: CalendarDays, caps: ['__board'], show: (me) => !!me?.can_payments_board },
   { to: '/suppliers', label: 'Suppliers', icon: Building2 },
   { to: '/inventory', label: 'Inventory', icon: Boxes },
   { to: '/holds', label: 'Reorder Holds', icon: PauseCircle, caps: ['admin', 'procurement', 'finance'] },
@@ -182,6 +183,7 @@ function Shell() {
           <Route path="/grns" element={<Grns />} />
           <Route path="/invoices" element={<Invoices />} />
           <Route path="/payments-board" element={<PaymentsBoard />} />
+          <Route path="/payments-calendar" element={<PaymentsBoard />} />
           <Route path="/invoices/:id" element={<InvoiceDetail />} />
           <Route path="/suppliers" element={<Suppliers />} />
           <Route path="/suppliers/:id" element={<SupplierDetail />} />

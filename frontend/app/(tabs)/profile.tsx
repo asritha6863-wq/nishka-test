@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -29,6 +29,12 @@ export default function Profile() {
   const [displayNameInput, setDisplayNameInput] = useState(user?.display_name || '');
   const [savingName, setSavingName] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+
+  // pt.519 — the cached login payload carries no photo; fetch it when the screen opens
+  useEffect(() => {
+    if (!user?.employee_id) return;
+    api.get(`/users/${user.employee_id}`).then(r => { if (r.data?.profile_picture) setProfilePic(r.data.profile_picture); }).catch(() => {});
+  }, [user?.employee_id]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);

@@ -166,6 +166,10 @@ class CategoryIn(BaseModel):
     po_issuer_ids: Optional[List[str]] = None  # pt.320 — who raises the PO for this category (empty → Procurement team)
     po_checked_by_id: Optional[str] = None  # pt.342 — fixed "Checked and Verified by" on the PO PDF ("" → from the approval chain)
     po_approved_by_id: Optional[str] = None  # pt.342 — fixed "Approved by" on the PO PDF
+    po_four_signers: Optional[bool] = None    # pt.519 — 4 boxes: Prepared · Line Manager · Director · Owner (SuperAdmin / 007 only)
+    po_line_manager_id: Optional[str] = None  # "" → the creator's manager
+    po_director_id: Optional[str] = None      # "" → the creator's director
+    po_owner_id: Optional[str] = None         # "" → 007
     default_type: Optional[str] = None
     icon: Optional[str] = None
     color: Optional[str] = None
@@ -218,9 +222,20 @@ async def update_category(category_id: str, body: CategoryIn, request: Request):
     actor, settings, caps = await _ctx(request)
     if not (caps["admin"] or caps["procurement"]):
         raise HTTPException(status_code=403, detail="Only procurement or admin can edit categories")
-    if not await db[CATEGORIES].find_one({"category_id": category_id}):
+    existing = await db[CATEGORIES].find_one({"category_id": category_id}, {"_id": 0})
+    if not existing:
         raise HTTPException(status_code=404, detail="Category not found")
-    upd = {"name": body.name.strip(), "updated_at": _now(), "updated_by": actor.get("employee_id")}
+    from routes.procurement import FOUR_SIGN_FIELDS, four_signers_on
+    four = {}
+    if body.po_four_signers is not None and bool(body.po_four_signers) != four_signers_on(existing):
+        four["po_four_signers"] = bool(body.po_four_signers)
+    for k in FOUR_SIGN_FIELDS:
+        v = getattr(body, k)
+        if v is not None and str(v or "") != str(existing.get(k) or ""):
+            four[k] = str(v or "")
+    if four and not (str(actor.get("employee_id")) == "007" or str(actor.get("role") or "").lower() == "superadmin"):
+        raise HTTPException(status_code=403, detail="Only SuperAdmin or 007 can change the 4-signature PO setting")
+    upd = {"name": body.name.strip(), "updated_at": _now(), "updated_by": actor.get("employee_id"), **four}
     if body.keywords is not None:
         upd["keywords"] = [k.strip().lower() for k in body.keywords if k.strip()]
     if body.owner_ids is not None:

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { get } from '../api';
-import { Card, PageHeader, Spinner, Stat, Empty, Notice, useAsync } from '../ui';
+import { Card, PageHeader, Spinner, Stat, Empty, Notice, Tabs, useAsync } from '../ui';
+import { PaymentsCalendar } from '../components/PaymentsCalendar';
 import { money, moneyText } from '../format';
 
 /** pt.518 — Paid vs unpaid, grouped by supplier: advances paid · other payments · balance due · waiting for approval / payment · invoices waiting. */
@@ -31,6 +32,18 @@ function SupplierRow({ g, i, nav }) {
 }
 
 export default function PaymentsBoard() {
+  const nav = useNavigate();
+  const view = useLocation().pathname.startsWith('/payments-calendar') ? 'calendar' : 'supplier';
+  const pickView = (v) => nav(v === 'calendar' ? '/payments-calendar' : '/payments-board');
+  return (
+    <>
+      <Tabs tabs={[{ value: 'supplier', label: 'By supplier' }, { value: 'calendar', label: 'Payment calendar' }]} value={view} onChange={pickView} testId="board-view" />
+      {view === 'calendar' ? <><PageHeader eyebrow="Payables" title="Supplier payment calendar" sub="Balances falling due week by week — delivery date + credit days — for cash-flow planning." /><PaymentsCalendar /></> : <BySupplier />}
+    </>
+  );
+}
+
+function BySupplier() {
   const nav = useNavigate();
   const [show, setShow] = useState('open');
   const { data, loading, error } = useAsync(() => get(`/api/procurement/payments/board?show=${show}`), [show]);

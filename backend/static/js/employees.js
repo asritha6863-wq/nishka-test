@@ -665,6 +665,16 @@ async function _empHydrateActions(){
   } catch(e) {}
 }
 
+// pt.519 — photo (data URI) or the initial; signature image needs the ?_tk= download token (an <img> cannot send the Bearer header)
+function _empAvatar(u, size, font, tid) {
+  const box = 'width:'+size+'px;height:'+size+'px;border-radius:50%;background:rgba(255,255,255,0.2);display:flex;align-items:center;justify-content:center;font-size:'+font+'px;font-weight:700;color:#fff;overflow:hidden;flex-shrink:0';
+  const inner = u.profile_picture ? '<img src="'+u.profile_picture+'" alt="photo" style="width:100%;height:100%;object-fit:cover">' : ((u.name||'?').charAt(0).toUpperCase());
+  return '<div data-testid="'+tid+'" style="'+box+'">'+inner+'</div>';
+}
+function _empSigImg(eid, v) {
+  return '<img data-testid="emp-signature-img" src="'+authUrl(API+'/users/'+encodeURIComponent(eid)+'/signature?v='+encodeURIComponent(v||Date.now()))+'" style="max-width:100%;max-height:100%" alt="signature">';
+}
+
 async function viewEmployeeQuick(eid) {
   try {
     const res = await fetch(API+'/users/'+eid);
@@ -676,8 +686,8 @@ async function viewEmployeeQuick(eid) {
     let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:1000;overflow-y:auto;padding:20px" onclick="if(event.target===this)closeEmployeeModal()">';
     html += '<div style="max-width:560px;margin:40px auto;background:#fff;border-radius:12px;overflow:hidden" data-testid="emp-quick-card">';
     html += '<div style="background:linear-gradient(135deg,#C04365,#8B1A3A);padding:24px 28px;color:#fff;display:flex;justify-content:space-between;align-items:flex-start">';
-    html += '<div style="display:flex;align-items:center;gap:14px"><div style="width:56px;height:56px;border-radius:50%;background:rgba(255,255,255,0.2);display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:700">'+((u.name||'?').charAt(0).toUpperCase())+'</div>';
-    html += '<div><h2 style="margin:0;font-size:20px;font-weight:700">'+(u.name||'Unknown')+'</h2><div style="margin-top:3px;opacity:0.9;font-size:13px">#'+(u.employee_id||eid)+' · '+String(u.role||'employee').toUpperCase()+'</div></div></div>';
+    html += '<div style="display:flex;align-items:center;gap:14px">'+_empAvatar(u, 56, 24, 'emp-quick-avatar');
+    html += '<div><h2 style="margin:0;font-size:20px;font-weight:700">'+(u.name||'Unknown')+'</h2><div style="margin-top:3px;opacity:0.9;font-size:13px" data-testid="emp-quick-id">Employee ID '+(u.employee_id||eid)+' · '+String(u.role||'employee').toUpperCase()+'</div></div></div>';
     html += '<button style="background:none;border:none;color:#fff;font-size:24px;cursor:pointer;padding:0 4px" onclick="closeEmployeeModal()">&times;</button></div>';
     html += '<div style="padding:20px 28px"><div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px 16px">';
     html += row('Designation', u.designation) + row('Department', u.department) + row('Branch', brName) + row('Status', isActive ? '<span style="color:#10B981;font-weight:600">Active</span>' : '<span style="color:#EF4444;font-weight:600">Disabled</span>');
@@ -692,6 +702,7 @@ async function viewEmployeeQuick(eid) {
 async function viewEmployee(eid) {
   if(!_empCanViewFull()) return viewEmployeeQuick(eid);
   try {
+    if (_dlStale()) await _refreshDownloadToken();  // pt.519 — signature <img> needs a live ?_tk=
     const res = await fetch(API+'/users/'+eid);
     const u = await res.json();
     if(u && u.restricted) return viewEmployeeQuick(eid);
@@ -712,9 +723,9 @@ async function viewEmployee(eid) {
     html += '<div style="background:linear-gradient(135deg,#C04365,#8B1A3A);padding:28px 32px;color:#fff">';
     html += '<div style="display:flex;justify-content:space-between;align-items:flex-start">';
     html += '<div><div style="display:flex;align-items:center;gap:14px">';
-    html += '<div style="width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,0.2);display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700;color:#fff">'+(u.name?u.name.charAt(0).toUpperCase():'?')+'</div>';
+    html += _empAvatar(u, 64, 28, 'emp-view-avatar');
     html += '<div><h2 style="margin:0;font-size:22px;font-weight:700">'+u.name+'</h2>';
-    html += '<div style="margin-top:4px;opacity:0.9;font-size:13px">'+u.employee_id+'</div></div></div>';
+    html += '<div style="margin-top:4px;opacity:0.9;font-size:13px" data-testid="emp-view-id">Employee ID '+u.employee_id+'</div></div></div>';
     html += '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">';
     html += '<span style="background:rgba(255,255,255,0.2);padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600">'+u.role.toUpperCase()+'</span>';
     if(u.designation) html += '<span style="background:rgba(255,255,255,0.15);padding:4px 12px;border-radius:20px;font-size:12px">'+u.designation+'</span>';
@@ -745,6 +756,11 @@ async function viewEmployee(eid) {
       ['Official Mobile', u.official_mobile],
       ['Personal Mobile', u.personal_mobile],
     ]);
+
+    // pt.519 — signature printed on purchase orders
+    html += '<div style="margin-bottom:24px"><h4 style="color:#C04365;margin:0 0 12px;font-size:14px;text-transform:uppercase;letter-spacing:0.5px;border-bottom:2px solid #F8E8EC;padding-bottom:6px">Signature (purchase orders)</h4>'
+      + '<div data-testid="emp-view-signature" style="width:220px;height:80px;border:1px dashed #D1D5DB;border-radius:8px;background:#FAFAFA;display:flex;align-items:center;justify-content:center;overflow:hidden">'
+      + (u.signature && u.signature.path ? _empSigImg(u.employee_id, u.signature.at) : '<span style="font-size:12px;color:#9CA3AF">No signature on file</span>') + '</div></div>';
 
     // Employment
     html += section('Employment Details', [
@@ -1129,10 +1145,10 @@ function _empCodeEditRow(eid, name, u){
       + '</div>';
   }
   const input = canChange
-    ? '<input id="edit-employee_id" value="'+_empEsc(eid)+'" data-original-code="'+_empEsc(eid)+'" autocomplete="off" oninput="this.value=this.value.replace(/[^0-9]/g,\'\').slice(0,4)" style="flex:1;font-weight:700;border-color:#C04365" data-testid="edit-employee-code-display">'
-    : '<input value="'+_empEsc(eid)+'" readonly style="flex:1;background:#F7F7F9;color:#555;font-weight:700" data-testid="edit-employee-code-display">';
-  return '<div class="form-row"><div class="form-group"><label>Employee Code *</label>'
-    + '<div style="display:flex;gap:8px;align-items:center">'+input+btn+'</div>'
+    ? '<input id="edit-employee_id" value="'+_empEsc(eid)+'" data-original-code="'+_empEsc(eid)+'" autocomplete="off" oninput="this.value=this.value.replace(/[^0-9]/g,\'\').slice(0,4)" style="flex:0 0 110px;min-width:110px;font-weight:700;font-size:15px;border-color:#C04365" data-testid="edit-employee-code-display">'
+    : '<input value="'+_empEsc(eid)+'" readonly style="flex:0 0 110px;min-width:110px;background:#F7F7F9;color:#555;font-weight:700;font-size:15px" data-testid="edit-employee-code-display">';
+  return '<div class="form-row"><div class="form-group" style="flex:1 1 100%"><label>Employee Code *</label>'
+    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+input+btn+'</div>'
     + note + '</div><div class="form-group"></div></div>';
 }
 function changeEmpCodePrompt(eid, name){
@@ -1376,6 +1392,7 @@ async function submitCreateEmployee() {
 
 async function editEmployee(eid) {
   if(!_empCanViewFull()){ alert('Full employee records can be opened by HR (JIJI), 007, SuperAdmin — or anyone given "Edit" on Employee Management in Portal Access.'); return; }
+  if (_dlStale()) await _refreshDownloadToken();  // pt.519
   const res = await fetch(API+'/employees/'+eid+'/full');
   const u = await res.json().catch(function () { return null; });
   // pt.266 — a 403/404 used to open a blank "Edit: undefined" form; say why instead.
@@ -1412,7 +1429,7 @@ async function editEmployee(eid) {
   // pt.342 — signature printed in this person's box on purchase-order PDFs
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Signature (purchase orders)</h4>';
   html += '<div style="display:flex;align-items:center;gap:16px;margin-bottom:12px" data-testid="edit-signature-block">';
-  html += '<div id="edit-sig-preview" data-testid="edit-signature-preview" style="width:180px;height:70px;border:1px dashed #D1D5DB;border-radius:8px;background:#FAFAFA;display:flex;align-items:center;justify-content:center;overflow:hidden">' + (u.signature && u.signature.path ? '<img src="'+API+'/users/'+encodeURIComponent(u.employee_id)+'/signature?v='+encodeURIComponent(u.signature.at||'')+'" style="max-width:100%;max-height:100%" alt="signature">' : '<span style="font-size:11px;color:#9CA3AF">none</span>') + '</div>';
+  html += '<div id="edit-sig-preview" data-testid="edit-signature-preview" style="width:180px;height:70px;border:1px dashed #D1D5DB;border-radius:8px;background:#FAFAFA;display:flex;align-items:center;justify-content:center;overflow:hidden">' + (u.signature && u.signature.path ? _empSigImg(u.employee_id, u.signature.at) : '<span style="font-size:11px;color:#9CA3AF">none</span>') + '</div>';
   html += '<div><button type="button" class="btn" onclick="openSignaturePad(\''+u.employee_id+'\')" data-testid="edit-signature-draw" style="background:#C04365;color:#fff;padding:5px 12px;font-size:12px;margin-bottom:6px"><i class="fas fa-pen-nib" style="margin-right:4px"></i>Draw signature</button><br><input type="file" id="edit-signature-input" accept="image/png,image/jpeg,image/webp" onchange="uploadEmployeeSignature(this, \''+u.employee_id+'\')" style="font-size:12px" data-testid="edit-signature-input"><p style="font-size:11px;color:#999;margin:4px 0 0">Draw with the mouse / finger, or upload PNG / JPG (max 2 MB). White background becomes transparent.' + (u.signature && u.signature.path ? ' <a href="#" onclick="removeEmployeeSignature(\''+u.employee_id+'\');return false" style="color:#DC2626" data-testid="edit-signature-remove">Remove</a>' : '') + '</p></div>';
   html += '</div>';
   
@@ -3225,7 +3242,7 @@ async function uploadEmployeeSignature(input, eid, onDone) {
     const res = await fetch(API + '/users/' + encodeURIComponent(eid) + '/signature', { method: 'POST', body: fd });
     const d = await res.json().catch(function () { return {}; });
     if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
-    if (box) box.innerHTML = '<img src="' + API + '/users/' + encodeURIComponent(eid) + '/signature?v=' + Date.now() + '" style="max-width:100%;max-height:100%" alt="signature">';
+    if (box) box.innerHTML = _empSigImg(eid);
     if (typeof showToast === 'function') showToast('Signature saved', 'success');
     if (typeof onDone === 'function') onDone();
   } catch (e) { alert('Could not upload the signature: ' + e.message); if (box) box.innerHTML = '<span style="font-size:11px;color:#9CA3AF">none</span>'; }
@@ -3304,7 +3321,7 @@ function openSignaturePad(eid, onDone, who) {
       const res = await fetch(API + '/users/' + encodeURIComponent(eid) + '/signature/draw', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ strokes: strokes, width: w, height: h }) });
       const d = await res.json().catch(function () { return {}; });
       if (!res.ok) throw new Error(d.detail || ('HTTP ' + res.status));
-      if (box) box.innerHTML = '<img src="' + API + '/users/' + encodeURIComponent(eid) + '/signature?v=' + Date.now() + '" style="max-width:100%;max-height:100%" alt="signature">';
+      if (box) box.innerHTML = _empSigImg(eid);
       if (typeof showToast === 'function') showToast('Signature saved', 'success');
       ov.remove();
       if (typeof onDone === 'function') onDone();

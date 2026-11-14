@@ -41,7 +41,7 @@ class PaidIn(BaseModel):
     payment_ref: Optional[str] = ""
     paid_at: Optional[str] = None
     note: Optional[str] = ""
-    file_id: Optional[str] = None  # pt.517 — transfer slip (optional), e-mailed to the supplier
+    file_id: Optional[str] = None  # pt.519 — payment slip (required), e-mailed to the buyer and the supplier
 
 
 class NoteIn(BaseModel):
@@ -188,33 +188,40 @@ async def _ask_approver(po: dict, rec: dict, settings: dict) -> list:
 async def _ask_payer(po: dict, rec: dict, settings: dict) -> list:
     """Accounts: WhatsApp + e-mail (PO PDF + proforma) + bell — pay and record the bank reference."""
     who = alerts._first((rec.get("requested_by") or {}).get("name") or "") or "Procurement"
-    ok_by = alerts._first((rec.get("approved_by") or {}).get("name") or "")
+    ok_by = alerts._first((rec.get("approved_by") or {}).get("name") or "") or "The Finance head"
     people = await _people(payer_ids(settings), po)
-    wa = (f"💳 Please pay {rec['number']} — {_kind_text(rec)} {alerts._money(rec['amount'])} to {po['supplier']['name']} for {po['number']} "
-          f"(PO total {alerts._money(po.get('total'))}) | Approved by {ok_by} · raised by {who}{' — ' + rec['note'] if rec.get('note') else ''} "
-          f"| After paying, record the bank reference: {alerts.po_link(po['po_id'])}")
+    wa = (f"💳 {ok_by} has approved, please proceed with payment · {rec['number']} — {_kind_text(rec)} {alerts._money(rec['amount'])} to {po['supplier']['name']} for {po['number']} "
+          f"(PO total {alerts._money(po.get('total'))}) · raised by {who}{' — ' + rec['note'] if rec.get('note') else ''} "
+          f"| After paying, mark it paid with the bank reference and attach the payment slip: {alerts.po_link(po['po_id'])}")
     rows = await alerts._dispatch(kind="payment_request", pr=_pr_of(po), people=people, wa_text=wa, subject="", html="", settings=settings, email=False,
-                                  notif_title=f"Payment to make · {rec['number']} · {po['number']}", notif_type="procurement", po=po,
-                                  notif_message=f"{KINDS[rec['kind']]} {alerts._money(rec['amount'])} to {po['supplier']['name']} — approved by {ok_by}") if people else []
+                                  notif_title=f"{ok_by} approved — please pay {rec['number']} · {po['number']}", notif_type="procurement", po=po,
+                                  notif_message=f"{KINDS[rec['kind']]} {alerts._money(rec['amount'])} to {po['supplier']['name']} — approved by {ok_by}. Attach the payment slip when you mark it paid.") if people else []
     if settings.get("notify_email", True) and people:
-        lead = f"{ok_by} approved this payment. The PO PDF{' and the supplier’s document are' if rec.get('file') else ' is'} attached — once paid, open the PO and press “Mark paid” with the bank reference (the transfer slip is optional and goes to the supplier)."
-        st = await _mail(people, f"Payment request {rec['number']} — {po['number']} · {po['supplier']['name']} · {alerts._money(rec['amount'])}",
-                         alerts._html(f"Payment to make · {po['number']}", lead, _rows(po, rec, who), "Open the purchase order", alerts.po_link(po["po_id"])), await _attach(rec, po, settings))
+        lead = (f"{ok_by} has approved, please proceed with payment. The PO PDF{' and the supplier’s document are' if rec.get('file') else ' is'} attached. Once paid, open the PO, press “Mark paid”, "
+                f"enter the bank reference and attach the payment slip (PDF or photo — required). Only then are {who} and {po['supplier']['name']} told, with the slip attached.")
+        st = await _mail(people, f"{ok_by} has approved, please proceed with payment — {rec['number']} · {po['number']} · {po['supplier']['name']} · {alerts._money(rec['amount'])}",
+                         alerts._html(f"Approved — please proceed with payment · {po['number']}", lead, _rows(po, rec, who), "Open the purchase order", alerts.po_link(po["po_id"])), await _attach(rec, po, settings))
         for r in rows:
             r["email"] = st.get(r["employee_id"], r.get("email"))
     await db[COLL].update_one({"req_id": rec["req_id"]}, {"$set": {"notified": rows}})
     return rows
 
 
-async def _tell_buyer(po: dict, rec: dict, settings: dict, head: str, lead: str, tone: str, kind: str, exclude: str = "") -> list:
+async def _tell_buyer(po: dict, rec: dict, settings: dict, head: str, lead: str, tone: str, kind: str, exclude: str = "", attachments: Optional[list] = None) -> list:
     ids = [str((rec.get("requested_by") or {}).get("employee_id") or ""), str((po.get("created_by") or {}).get("employee_id") or "")]
     people = await _people(list(dict.fromkeys(i for i in ids if i)), po)
     if not people:
         return []
     rows = [("Payment request", rec["number"]), ("Amount", f"{alerts._money(rec['amount'])}"), ("Supplier", po["supplier"]["name"]), ("Purchase order", po["number"])]
-    return await alerts._dispatch(kind=kind, pr=_pr_of(po), people=people, wa_text=f"{head} | {lead} | {alerts.po_link(po['po_id'])}", subject=f"[Nishka One] {head}",
-                                  html=alerts._html(head, lead, rows, "Open the purchase order", alerts.po_link(po["po_id"]), tone), settings=settings,
-                                  notif_title=head[:80], notif_type="procurement", po=po, exclude_id=exclude or None, notif_message=lead)
+    html = alerts._html(head, lead, rows, "Open the purchase order", alerts.po_link(po["po_id"]), tone)
+    out = await alerts._dispatch(kind=kind, pr=_pr_of(po), people=people, wa_text=f"{head} | {lead} | {alerts.po_link(po['po_id'])}", subject=f"[Nishka One] {head}",
+                                 html=html, settings=settings, notif_title=head[:80], notif_type="procurement", po=po, exclude_id=exclude or None, notif_message=lead,
+                                 email=not attachments)
+    if attachments and settings.get("notify_email", True):  # pt.519 — the paid notice carries the payment slip
+        st = await _mail([p for p in people if p["employee_id"] != exclude], f"[Nishka One] {head}", html, attachments)
+        for r in out:
+            r["email"] = st.get(r["employee_id"], r.get("email"))
+    return out
 
 
 def _supplier_mail_html(po: dict, rec: dict, settings: dict, remaining: float) -> str:
@@ -289,7 +296,8 @@ async def _after_paid(po: dict, rec: dict, settings: dict, actor: dict) -> None:
     try:
         await _tell_buyer(po, rec, settings, f"✅ Paid · {po['number']} · {KINDS[rec['kind']]} {alerts._money(rec['amount'])}",
                           f"{who} (Accounts) paid the {_kind_text(rec)} of {alerts._money(rec['amount'])} to {po['supplier']['name']} · ref {rec['payment_ref']}"
-                          f"{' — ' + rec['paid_note'] if rec.get('paid_note') else ''}. The supplier has been told.", "#2E7D32", "payment_made", exclude=str(actor.get("employee_id") or ""))
+                          f"{' — ' + rec['paid_note'] if rec.get('paid_note') else ''}. The payment slip is attached to the e-mail and the supplier has been told.", "#2E7D32", "payment_made",
+                          exclude=str(actor.get("employee_id") or ""), attachments=await _file_bytes(rec.get("slip")))
     except Exception as e:  # noqa: BLE001
         logger.warning("[payreq] buyer notice failed: %s", e)
     try:
@@ -468,11 +476,11 @@ async def mark_paid(req_id: str, body: PaidIn, request: Request):
     ref = (body.payment_ref or "").strip()[:120]
     if not ref:
         raise HTTPException(status_code=400, detail="Enter the bank / transfer reference")
-    slip = None
-    if body.file_id:
-        slip = await db.proc_files.find_one({"file_id": body.file_id, "deleted": {"$ne": True}}, {"_id": 0, "file_id": 1, "name": 1, "storage_path": 1, "content_type": 1, "size": 1})
-        if not slip:
-            raise HTTPException(status_code=404, detail="The transfer slip was not found — upload it again")
+    if not body.file_id:  # pt.519 — the payment slip is required; it goes to the buyer and the supplier
+        raise HTTPException(status_code=400, detail="Attach the payment slip (PDF or photo of the transfer) before marking it paid")
+    slip = await db.proc_files.find_one({"file_id": body.file_id, "deleted": {"$ne": True}}, {"_id": 0, "file_id": 1, "name": 1, "storage_path": 1, "content_type": 1, "size": 1})
+    if not slip:
+        raise HTTPException(status_code=404, detail="The payment slip was not found — upload it again")
     paid_at = (body.paid_at or "").strip() or _now()
     res = await db[COLL].update_one({"req_id": req_id, "status": "approved"}, {"$set": {"status": "paid", "paid_by": _who(actor), "paid_at": paid_at, "payment_ref": ref,
                                                                                          "paid_note": (body.note or "").strip()[:300], "slip": slip},

@@ -463,7 +463,15 @@ import re as _re
 BLOCKED_REPORT_PHONES = {"+971503674916"}  # pt.516 — owner: never send scheduled reports to this manual number
 
 
-def normalize_phone_intl(raw, default_cc: str = "971"):
+_NATIONALITY_CC = {"india": "91", "philippin": "63", "filipino": "63", "nepal": "977", "pakistan": "92", "bangladesh": "880", "sri lanka": "94", "egypt": "20"}
+
+
+def cc_for_nationality(nationality):
+    n = str(nationality or "").lower()
+    return next((cc for k, cc in _NATIONALITY_CC.items() if k in n), None)
+
+
+def normalize_phone_intl(raw, default_cc: str = "971", nationality=None):
     """Best-effort normalise a stored phone number to E.164-ish (+<cc><number>).
 
     Stored Nishka mobiles are messy (e.g. '564562916', '0505397202',
@@ -497,6 +505,10 @@ def normalize_phone_intl(raw, default_cc: str = "971"):
     # already carries some country code
     if len(digits) >= 11:
         return "+" + digits
+    # pt.519 — 10-digit home-country mobile saved without its code (e.g. Indian 9207592729) → code from nationality
+    nat_cc = cc_for_nationality(nationality)
+    if len(digits) == 10 and nat_cc:
+        return "+" + nat_cc + digits
     # ambiguous → best-effort: prefix the default country code
     return "+" + default_cc + digits
 

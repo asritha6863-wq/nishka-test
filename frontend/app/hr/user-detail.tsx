@@ -10,6 +10,7 @@ import {
   SafeAreaView,
   Modal,
   TextInput,
+  Image,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,6 +21,7 @@ import { api } from '../../services/api';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { SearchableDropdown } from '../../components/SearchableDropdown';
+import { SignatureCard } from '../../components/SignatureCard';
 import { Platform } from 'react-native';
 
 // Phone country codes with digit limits
@@ -526,15 +528,19 @@ export default function UserDetailPage() {
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         {/* Profile Card */}
         <View style={styles.profileCard}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>
-              {(userDetails.first_name || userDetails.name || '?')[0].toUpperCase()}
-              {(userDetails.last_name || '')[0]?.toUpperCase() || ''}
-            </Text>
+          <View style={[styles.avatar, { overflow: 'hidden' }]} testID="user-detail-avatar">
+            {(userDetails as any).profile_picture ? (
+              <Image source={{ uri: (userDetails as any).profile_picture }} style={{ width: '100%', height: '100%' }} testID="user-detail-photo" />
+            ) : (
+              <Text style={styles.avatarText}>
+                {(userDetails.first_name || userDetails.name || '?')[0].toUpperCase()}
+                {(userDetails.last_name || '')[0]?.toUpperCase() || ''}
+              </Text>
+            )}
           </View>
           <Text style={styles.profileName}>{userDetails.name}</Text>
           <Text style={styles.profileRole}>{userDetails.designation || userDetails.role}</Text>
-          <Text style={styles.profileId}>{userDetails.employee_id}</Text>
+          <Text style={styles.profileId} testID="user-detail-employee-id">Employee ID {userDetails.employee_id}</Text>
           <View style={[styles.statusBadge, { 
             backgroundColor: userDetails.status === 'active' ? Colors.success + '20' : Colors.error + '20' 
           }]}>
@@ -593,6 +599,12 @@ export default function UserDetailPage() {
         ))}
 
         {/* Document Information — private */}
+        {!restricted && (
+          <View style={styles.section} testID="user-detail-signature">
+            <Text style={styles.sectionTitle}>Signature (purchase orders)</Text>
+            <SignatureCard employeeId={String(employeeId)} canEdit={false} />
+          </View>
+        )}
         {!restricted && renderSection('Documents', 'document-outline', (
           <>
             {renderField('Passport Number', userDetails.passport_number)}

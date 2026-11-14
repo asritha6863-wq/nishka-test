@@ -9,6 +9,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { DhText } from '../../components/Dirham';
 import { openRequest } from '../../components/procurement/shared';
+import { PaymentsCalendar } from '../../components/procurement/PaymentsCalendar';
 
 const money = (n: number) => `AED ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 type Po = { po_id: string; number: string; branch?: string; pr_id?: string; total: number; advances_paid: number; paid: number; balance_due: number; awaiting_approval: number; to_pay: number; invoices_waiting: number };
@@ -46,6 +47,7 @@ export default function PaymentsBoardScreen() {
   const [d, setD] = useState<Board | null>(null);
   const [err, setErr] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [view, setView] = useState<'supplier' | 'calendar'>('supplier');
   const load = useCallback(async () => {
     try { setD((await api.get('/procurement/payments/board', { timeout: 30000 })).data); setErr(''); }
     catch (e: any) { setErr(e?.response?.data?.detail || 'Could not load the board'); setD({ rows: [], totals: {} }); }
@@ -54,9 +56,11 @@ export default function PaymentsBoardScreen() {
   const t = d?.totals || {};
   return (
     <SafeAreaView style={s.container} testID="payments-board-screen">
-      <View style={s.header}><BackButton testID="payments-board-back" /><View style={{ flex: 1 }}><Text style={s.title}>Paid vs unpaid</Text><Text style={s.sub}>Issued POs by supplier · advances, balances, invoices</Text></View></View>
+      <View style={s.header}><BackButton testID="payments-board-back" /><View style={{ flex: 1 }}><Text style={s.title}>{view === 'calendar' ? 'Payment calendar' : 'Paid vs unpaid'}</Text><Text style={s.sub}>{view === 'calendar' ? 'Balances due week by week · delivery + credit days' : 'Issued POs by supplier · advances, balances, invoices'}</Text></View></View>
+      <View style={s.tabs} testID="payments-board-tabs">{([['supplier', 'By supplier'], ['calendar', 'Calendar']] as const).map(([k, l]) => (
+        <TouchableOpacity key={k} style={[s.tab, view === k && s.tabOn]} onPress={() => setView(k)} testID={`payments-board-tab-${k}`}><Text style={[s.tabTxt, view === k && s.tabTxtOn]}>{l}</Text></TouchableOpacity>))}</View>
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 10 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} tintColor={Colors.primary} />}>
-        {!d ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 30 }} /> : err ? <Text style={s.err} testID="payments-board-error">{err}</Text> : <>
+        {view === 'calendar' ? <PaymentsCalendar key={refreshing ? 'r' : 'c'} /> : !d ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 30 }} /> : err ? <Text style={s.err} testID="payments-board-error">{err}</Text> : <>
           <View style={s.totals} testID="payments-board-totals">
             <Line label="Advances paid" v={t.advances_paid} tone="#0F766E" />
             <Line label="Paid in total" v={t.paid} tone="#0F766E" />
@@ -77,6 +81,11 @@ const s = StyleSheet.create({
   title: { fontSize: 18, fontWeight: '800', color: Colors.textPrimary },
   sub: { fontSize: 11.5, color: Colors.textSecondary },
   err: { color: '#B91C1C', fontWeight: '700', marginTop: 20 },
+  tabs: { flexDirection: 'row', gap: 6, paddingHorizontal: 14, paddingTop: 10 },
+  tab: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 18, borderWidth: 1, borderColor: Colors.border, backgroundColor: '#fff' },
+  tabOn: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  tabTxt: { fontSize: 12.5, fontWeight: '700', color: Colors.textPrimary },
+  tabTxtOn: { color: '#fff' },
   totals: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: Colors.border, padding: 12, gap: 2 },
   card: { backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: Colors.border, padding: 12 },
   top: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
