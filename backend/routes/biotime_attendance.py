@@ -35,8 +35,24 @@ DEFAULT_TERMINAL_MAP = {
 }
 
 
+NOT_SET = ("BioTime is not connected on this server — {missing} missing. Add them in Render → nishka-backend → Environment "
+           "(exact names, no spaces), press Save Changes and wait for the restart.")
+
+
 def _cfg() -> Tuple[str, str, str]:
-    return (os.environ.get("BIOTIME_URL") or "").rstrip("/"), os.environ.get("BIOTIME_USERNAME") or "", os.environ.get("BIOTIME_PASSWORD") or ""
+    url = (os.environ.get("BIOTIME_URL") or "").strip().rstrip("/")
+    if url and not url.lower().startswith(("http://", "https://")):
+        url = "http://" + url  # pasted without the protocol
+    return url, (os.environ.get("BIOTIME_USERNAME") or "").strip(), (os.environ.get("BIOTIME_PASSWORD") or "").strip()
+
+
+def missing_cfg() -> List[str]:
+    return [k for k, v in zip(("BIOTIME_URL", "BIOTIME_USERNAME", "BIOTIME_PASSWORD"), _cfg()) if not v]
+
+
+def not_set_msg() -> str:
+    m = missing_cfg()
+    return NOT_SET.format(missing=", ".join(m) + (" is" if len(m) == 1 else " are"))
 
 
 def employee_id_for(code) -> str:
@@ -325,9 +341,10 @@ async def _record(state: dict):
 async def sync(from_day: Optional[str] = None, to_day: Optional[str] = None) -> dict:
     """Pull the machine punches for [from_day, to_day) (default: the last 2 days, or since the 1st of the month on the very first
     run), store the new ones and rebuild the affected days. Every attempt is written to biotime_sync_state 'last_attempt'."""
-    url = _cfg()[0]
-    if not url:
-        return {"status": "skipped", "reason": "BIOTIME_URL not set on this server"}
+    if missing_cfg():
+        err = not_set_msg()
+        await _record({"at": datetime.now(timezone.utc).isoformat(), "server": socket.gethostname()[:40], "status": "error", "error": err})
+        return {"status": "error", "error": err}
     async with _lock:
         now_uae = datetime.now(UAE)
         started = datetime.now(timezone.utc)

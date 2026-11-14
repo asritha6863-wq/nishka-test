@@ -19,7 +19,7 @@ async function renderBiotimeDashboard(container) {
     html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:24px">';
     html += `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:16px">
       <div style="font-size:12px;color:#15803d;text-transform:uppercase;font-weight:600">Connection</div>
-      <div style="font-size:24px;font-weight:700;color:#166534;margin-top:4px">${status.configured ? 'Active' : 'Not Configured'}</div>
+      <div style="font-size:24px;font-weight:700;color:${status.configured ? '#166534' : '#B91C1C'};margin-top:4px" data-testid="bt-connection">${status.configured ? 'Active' : 'Not Configured'}</div>
       <div style="font-size:11px;color:#666;margin-top:4px">${status.biotime_url || 'N/A'}</div>
     </div>`;
     html += `<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:16px">
@@ -43,6 +43,9 @@ async function renderBiotimeDashboard(container) {
       ${la ? `<div data-testid="bt-last-attempt" style="font-size:11px;margin-top:6px;color:${la.status === 'success' ? '#166534' : '#B91C1C'}">Last run ${fmtDateTimeGST(la.at)} · ${la.status === 'success' ? '✓ OK' : '✕ ' + (la.error || la.status)}</div>` : ''}
     </div>`;
     html += '</div>';
+    if (!status.configured) {
+      html += `<div data-testid="bt-not-configured" style="background:#FEF2F2;border:1px solid #FECACA;border-radius:10px;padding:12px 16px;margin-bottom:16px;font-size:13px;color:#991B1B"><b>Not connected on this server.</b> ${_btEsc(status.not_configured_reason || '')}<br>Missing: <b>${_btEsc((status.missing_settings || []).join(', '))}</b>. Until then nothing is read from the machines — Sync / Re-sync / staff check stay blocked.</div>`;
+    }
     if ((status.waiting_numbers || []).length) {
       html += `<div data-testid="bt-waiting-numbers" style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:10px;padding:10px 14px;margin-bottom:16px;font-size:12.5px;color:#9A3412">⏳ Punches waiting for machine numbers linked to nobody yet: <b>${status.waiting_numbers.join(', ')}</b> — give the person this Punch ID (Punch IDs / staff check, or their profile) and the punches move to them.</div>`;
     }
@@ -110,6 +113,7 @@ async function biotimeSyncNow(fromDate) {
     const resp = await fetch('/api/biotime/sync-now' + (fromDate ? '?from_date=' + encodeURIComponent(fromDate) : ''), { method: 'POST' });
     const data = await resp.json();
     if (!resp.ok || data.status === 'error') { alert('Sync error: ' + (data.detail || data.error || resp.status)); navigate('biotime-dashboard'); return; }
+    if (data.status === 'skipped') { alert('Not synced: ' + (data.reason || 'skipped')); navigate('biotime-dashboard'); return; }
     const ch = data.days_changed || {};
     alert(`Sync complete!\nPunches read: ${data.fetched || 0} · new: ${data.new_punches || 0}\nDays created: ${ch.created || 0} · updated: ${ch.updated || 0}`);
     navigate('biotime-dashboard');

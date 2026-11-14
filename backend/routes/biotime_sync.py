@@ -11,7 +11,6 @@ from typing import Optional, List
 from datetime import datetime, timezone, timedelta
 from database import db
 import httpx
-import os
 import asyncio
 import logging
 
@@ -20,9 +19,14 @@ logger = logging.getLogger("routes.biotime_sync")
 
 UAE_TZ = timezone(timedelta(hours=4))
 
-BIOTIME_URL = os.environ.get("BIOTIME_URL", "")
-BIOTIME_USERNAME = os.environ.get("BIOTIME_USERNAME", "")
-BIOTIME_PASSWORD = os.environ.get("BIOTIME_PASSWORD", "")
+from routes.biotime_attendance import _cfg, missing_cfg, not_set_msg
+
+BIOTIME_URL, BIOTIME_USERNAME, BIOTIME_PASSWORD = _cfg()
+
+
+def _need_cfg() -> None:
+    if missing_cfg():
+        raise HTTPException(status_code=400, detail=not_set_msg())
 
 
 
@@ -150,7 +154,9 @@ async def biotime_status():
         mobile_enabled = await db.users.count_documents({"allow_mobile_checkin": True})
 
     return {
-        "configured": bool(BIOTIME_URL),
+        "configured": not missing_cfg(),
+        "missing_settings": missing_cfg(),
+        "not_configured_reason": not_set_msg() if missing_cfg() else None,
         "biotime_url": BIOTIME_URL if BIOTIME_URL else None,
         "last_sync": sync_state,
         "last_attempt": last_attempt,  # pt.503 — every run (this server or production) with its error, if any
@@ -164,6 +170,7 @@ async def biotime_status():
 @router.post("/biotime/sync-now")
 async def trigger_sync(from_date: Optional[str] = None):
     """Manually trigger BioTime sync. pt.503 — from_date=YYYY-MM-DD re-reads older days (max 62 days back)."""
+    _need_cfg()
     if from_date:
         try:
             d = datetime.strptime(from_date, "%Y-%m-%d").date()
@@ -239,6 +246,7 @@ async def biotime_staff_check(request: Request):
     """pt.503 — machine staff numbers vs Nishka One: name looks different / number not in Nishka One."""
     from routes.biotime_attendance import staff_check
     await _require_hr(request)
+    _need_cfg()
     try:
         return await staff_check()
     except Exception as e:  # noqa: BLE001
@@ -277,6 +285,7 @@ async def delete_terminal_mapping(alias: str):
 @router.get("/biotime/today-transactions")
 async def get_today_transactions():
     """Fetch today's live transactions from BioTime (not from DB, directly from BioTime API)."""
+    _need_cfg()
     token = await get_biotime_token()
     if not token:
         raise HTTPException(status_code=500, detail="Could not authenticate with BioTime")
