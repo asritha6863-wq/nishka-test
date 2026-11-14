@@ -5,7 +5,9 @@ import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 import { DhText } from '../Dirham';
-import { money, ddmmyyyy } from './shared';
+import { ddmmyyyy } from './shared';
+
+const money = (n: number) => `AED ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; // exact amount for approve / pay
 
 export type PayReq = { req_id: string; number: string; po_number: string; supplier_name: string; branch?: string; kind: 'advance' | 'balance' | 'full'; pct?: number | null; amount: number; note?: string; requested_by?: { name?: string }; requested_at?: string; approved_by?: { name?: string } | null };
 const KIND = { advance: 'Advance', balance: 'Balance', full: 'Full payment' };
@@ -27,7 +29,7 @@ export function PaymentApprovals({ toApprove, toPay, onDone }: { toApprove: PayR
   const [sheet, setSheet] = useState<{ mode: 'reject' | 'pay'; r: PayReq } | null>(null);
   const [text, setText] = useState('');
   const [note, setNote] = useState('');
-  if (!toApprove.length && !toPay.length) return null;
+  if (!toApprove.length && !toPay.length && !msg) return null;
   const call = async (r: PayReq, path: string, body: object) => {
     setBusy(r.req_id); setMsg('');
     try { const res = await api.post(`/procurement/payment-requests/${r.req_id}/${path}`, body, { timeout: 60000 }); setMsg(res.data?.message || 'Done'); setSheet(null); onDone(); }

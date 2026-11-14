@@ -1,3 +1,6 @@
+> **pt.517 (14/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest tests/test_pt517_payments.py -p no:xdist -s` (QA PO PO-2099-9516 via `_pt516_po_seed.py`; 9001 approves / pays on behalf; self-cleaning, PAYRQ-2026 counter restored to 0). UI: `python3 tests/_pt517_ui_seed.py` (3 PAYRQ rows, TEMPORARILY adds 9011 to procurement settings `payer_ids`) → `tests/ui_pt517_portal.py` then `tests/ui_pt517_expo.py` → ALWAYS `python3 tests/_pt517_ui_seed.py --remove` (restores payer_ids — the live doc has NO payer_ids key = default ['081']). Never sign in as 016 / 107 / 081.
+
+
 > **pt.516 (13/11/2026):** `RUN_LIVE_DATA=1 python3 -m pytest backend/tests/test_pt516_po_approval_tickets.py -p no:xdist -s` (self-cleaning). Expo UI: `python3 backend/tests/_pt516_po_seed.py` → as 9011 POST `/api/procurement/purchase-orders/<po_id>/approval/request` → `python3 tests/ui_pt516_expo.py` (~3.5 min, run in background; QA 9001/9011/9012/9013) → ALWAYS `_pt516_po_seed.py --remove` + delete QA516 tickets (see `_cleanup_tickets` in the pytest file) + `ticket_counters` TKT-2026 seq back to 28. ITH016–ITH019 live in category `it_hardware`.
 
 
