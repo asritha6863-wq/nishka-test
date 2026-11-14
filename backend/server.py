@@ -132,6 +132,8 @@ app.include_router(alert_routing_preview.router)
 app.include_router(gp_distribution.router)
 from routes import approval_digest as _approval_digest  # pt.521 — morning approvals WhatsApp
 app.include_router(_approval_digest.router)
+from routes import attendance_sheet as _attendance_sheet  # pt.523 — monthly attendance sheet for salary
+app.include_router(_attendance_sheet.router)
 app.include_router(crm.router)
 app.include_router(security.router)
 app.include_router(crm_meta.router)

@@ -1,0 +1,296 @@
+"""pt.523 — Monthly attendance sheet for salary: one row per employee, one cell per day of the month.
+Each day is worked out automatically — machine / app punch → P, approved leave → AL / SL / UL / OL, holiday → H, duty-roster
+or fixed weekly off (HO: the Weekly Off rule) → WO, otherwise a past day is A — and HR / Super Admin / 007 can change any day
+(kept with who / when / why). HR locks the month when salary is done; only Super Admin / 007 unlock it. Payroll Processing reads
+the same totals (paid days, absences, unpaid leave). Also feeds the BioTime day view ("who hasn't punched in")."""
+import calendar
+import io
+from datetime import date, datetime, timedelta, timezone
+from typing import Dict, List, Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from database import db
+from helpers.branch_scope import normalize_branch
+from helpers.permissions import is_full_access
+from helpers.session_auth import current_actor
+
+router = APIRouter(prefix="/api/attendance-sheet", tags=["Attendance sheet"])
+EDITS, LOCKS = "attendance_sheet_edits", "attendance_sheet_locks"
+UAE = timezone(timedelta(hours=4))
+CODES = {"P": "Present", "HD": "Half day", "A": "Absent", "WO": "Week off", "H": "Holiday", "AL": "Annual leave",
+         "SL": "Sick leave", "UL": "Unpaid leave", "OL": "Other paid leave"}
+PAID_FULL, UNPAID_FULL = {"P", "WO", "H", "AL", "SL", "OL"}, {"A", "UL"}
+LEAVE_CODE = {"annual": "AL", "sick": "SL", "unpaid": "UL"}
+DOW = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+COLORS = {"P": "DCFCE7", "HD": "FEF9C3", "A": "FEE2E2", "WO": "E0E7FF", "H": "F3E8FF", "AL": "CFFAFE", "SL": "FFEDD5", "UL": "FECACA", "OL": "E0F2FE"}
+
+
+def _today() -> str:
+    return datetime.now(UAE).date().isoformat()
+
+
+def _hhmm(v) -> Optional[str]:
+    if not v:
+        return None
+    if isinstance(v, str):
+        try:
+            v = datetime.strptime(v[:19], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return None
+    if v.tzinfo is None:
+        v = v.replace(tzinfo=timezone.utc)
+    return v.astimezone(UAE).strftime("%H:%M")
+
+
+def _month_days(month: str) -> List[str]:
+    try:
+        y, m = (int(x) for x in month.split("-"))
+        n = calendar.monthrange(y, m)[1]
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=400, detail="month must look like 2026-11")
+    return [date(y, m, d).isoformat() for d in range(1, n + 1)]
+
+
+def _expand(start: str, end: str, days: List[str]) -> List[str]:
+    return [d for d in days if str(start)[:10] <= d <= str(end)[:10]]
+
+
+def _rights(actor: dict) -> dict:
+    eid, role = str(actor.get("employee_id") or ""), (actor.get("role") or "").strip().lower()
+    top = is_full_access(eid, role)
+    return {"can_edit": top or role == "hr", "can_unlock": top}
+
+
+async def _who(request: Request) -> dict:
+    actor = current_actor(request) or {}
+    r = _rights(actor)
+    if not r["can_edit"]:
+        raise HTTPException(status_code=403, detail="Only HR, Super Admin and 007 can open the attendance sheet")
+    return {**actor, **r}
+
+
+async def employees(branch: Optional[str] = None) -> List[dict]:
+    out = []
+    async for u in db.users.find({"is_active": {"$ne": False}, "is_test_account": {"$ne": True}, "role": {"$ne": "superadmin"}},
+                                 {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "biometric_id": 1, "date_of_joining": 1}):
+        b = normalize_branch(u.get("branch_id") or "") or "—"
+        if branch and branch != "ALL" and b != normalize_branch(branch):
+            continue
+        out.append({"employee_id": u["employee_id"], "name": u.get("name") or "", "designation": u.get("designation") or "", "branch": b,
+                    "punch_id": str(u.get("biometric_id") or "").strip() or None, "joined": str(u.get("date_of_joining") or "")[:10] or None})
+    out.sort(key=lambda x: (x["branch"], x["name"]))
+    return out
+
+
+async def codes_for(emps: List[dict], days: List[str]) -> Dict[str, Dict[str, dict]]:
+    """{employee_id: {day: {c, a, n?, e?, i?, o?, h?, w?}}} — c = code shown, a = the automatic code."""
+    eids, today = [e["employee_id"] for e in emps], _today()
+    att: Dict[str, Dict[str, dict]] = {}
+    async for a in db.attendance.find({"employee_id": {"$in": eids}, "date": {"$gte": days[0], "$lte": days[-1]}},
+                                      {"_id": 0, "employee_id": 1, "date": 1, "check_in_time": 1, "check_out_time": 1, "working_hours": 1, "status": 1}):
+        if a.get("check_in_time") or a.get("check_out_time") or a.get("status") == "present":
+            att.setdefault(a["employee_id"], {})[a["date"]] = a
+    leave: Dict[str, Dict[str, str]] = {}
+    async for lr in db.leave_requests.find({"employee_id": {"$in": eids}, "status": "approved", "start_date": {"$lte": days[-1]}, "end_date": {"$gte": days[0]}},
+                                           {"_id": 0, "employee_id": 1, "start_date": 1, "end_date": 1, "leave_type": 1}):
+        for d in _expand(lr["start_date"], lr["end_date"], days):
+            leave.setdefault(lr["employee_id"], {})[d] = LEAVE_CODE.get(str(lr.get("leave_type") or "").lower(), "OL")
+    holidays = {h["date"]: h.get("name") or "Holiday" async for h in db.holidays.find({"date": {"$gte": days[0], "$lte": days[-1]}, "is_active": {"$ne": False}}, {"_id": 0, "date": 1, "name": 1})}
+    roster: Dict[str, Dict[str, str]] = {}
+    async for r in db.duty_rosters.find({"status": "published", "date_from": {"$lte": days[-1]}, "date_to": {"$gte": days[0]}}, {"_id": 0, "entries": 1, "published_at": 1}).sort("published_at", 1):
+        for eid, row in (r.get("entries") or {}).items():
+            for d, code in (row or {}).items():
+                if days[0] <= d <= days[-1]:
+                    roster.setdefault(eid, {})[d] = code
+    fixed = {w["employee_id"]: w["dow"] async for w in db.duty_roster_weekly_off.find({"employee_id": {"$in": eids}, "dow": {"$ne": None}}, {"_id": 0, "employee_id": 1, "dow": 1})}
+    ho_off = {(r.get("fixed_day") or "")[:3].lower() async for r in db.weekly_off_rules.find({"applies_to": "ho", "is_active": {"$ne": False}}, {"_id": 0, "fixed_day": 1}) if r.get("fixed_day")}
+    edits: Dict[str, Dict[str, dict]] = {}
+    async for e in db[EDITS].find({"employee_id": {"$in": eids}, "date": {"$gte": days[0], "$lte": days[-1]}}, {"_id": 0, "employee_id": 1, "date": 1, "code": 1, "note": 1, "by_name": 1, "at": 1}):
+        edits.setdefault(e["employee_id"], {})[e["date"]] = e
+    out: Dict[str, Dict[str, dict]] = {}
+    for emp in emps:
+        eid, row = emp["employee_id"], {}
+        for d in days:
+            dow = DOW[date.fromisoformat(d).weekday()]
+            r = (roster.get(eid) or {}).get(d)
+            off = r == "OFF" if r else (fixed.get(eid) == dow if emp["branch"] != "HO" else dow in ho_off)
+            cell: dict = {}
+            a = (att.get(eid) or {}).get(d)
+            if emp.get("joined") and d < emp["joined"]:
+                code = "-"
+            elif a:
+                code = "P"
+                cell.update({k: v for k, v in (("i", _hhmm(a.get("check_in_time"))), ("o", _hhmm(a.get("check_out_time"))), ("h", a.get("working_hours"))) if v})
+                why = "approved leave" if (leave.get(eid) or {}).get(d) else holidays.get(d) if d in holidays else "week off" if off else None
+                if why:
+                    cell["w"] = f"Worked on {why}"
+            elif (leave.get(eid) or {}).get(d):
+                code = leave[eid][d]
+            elif d in holidays:
+                code, cell["w"] = "H", holidays[d]
+            elif off:
+                code = "WO"
+            elif d >= today:
+                code = ""
+            else:
+                code = "A"
+                if r == "LEAVE":
+                    cell["w"] = "Roster says leave — no approved leave request"
+            cell["a"] = code
+            ed = (edits.get(eid) or {}).get(d)
+            if ed:
+                cell.update({"c": ed["code"], "e": 1, "n": ed.get("note") or "", "by": ed.get("by_name") or ""})
+            else:
+                cell["c"] = code
+            row[d] = cell
+        out[eid] = row
+    return out
+
+
+def totals(row: Dict[str, dict]) -> dict:
+    t = {k: 0 for k in CODES}
+    for cell in row.values():
+        if cell["c"] in t:
+            t[cell["c"]] += 1
+    t["paid_days"] = sum(t[k] for k in PAID_FULL) + 0.5 * t["HD"]
+    t["unpaid_days"] = sum(t[k] for k in UNPAID_FULL) + 0.5 * t["HD"]
+    return t
+
+
+async def month_totals(year: int, month: int) -> Dict[str, dict]:
+    """Payroll: {employee_id: totals} for the month."""
+    days = _month_days(f"{year}-{month:02d}")
+    emps = await employees()
+    grid = await codes_for(emps, days)
+    return {e["employee_id"]: totals(grid[e["employee_id"]]) for e in emps}
+
+
+async def _lock(month: str) -> dict:
+    return await db[LOCKS].find_one({"month": month}, {"_id": 0}) or {"month": month, "locked": False}
+
+
+async def build(month: str, branch: Optional[str] = None) -> dict:
+    days = _month_days(month)
+    emps = await employees(branch)
+    grid = await codes_for(emps, days) if emps else {}
+    rows = [{**e, "cells": grid[e["employee_id"]], "totals": totals(grid[e["employee_id"]])} for e in emps]
+    return {"month": month, "days": days, "rows": rows, "codes": CODES, "lock": await _lock(month),
+            "branches": sorted({e["branch"] for e in await employees()})}
+
+
+@router.get("")
+async def get_sheet(request: Request, month: str, branch: Optional[str] = None):
+    who = await _who(request)
+    return {**await build(month, branch), "can_edit": who["can_edit"], "can_unlock": who["can_unlock"]}
+
+
+class CellIn(BaseModel):
+    employee_id: str
+    date: str
+    code: str = ""   # "" → back to automatic
+    note: str = ""
+
+
+@router.put("/cell")
+async def set_cell(body: CellIn, request: Request):
+    who = await _who(request)
+    code = body.code.strip().upper()
+    if code and code not in CODES:
+        raise HTTPException(status_code=400, detail=f"Unknown code {code}")
+    month = body.date[:7]
+    days = _month_days(month)
+    if body.date not in days:
+        raise HTTPException(status_code=400, detail="date must be YYYY-MM-DD")
+    if (await _lock(month)).get("locked"):
+        raise HTTPException(status_code=423, detail="This month is locked — Super Admin or 007 must unlock it first")
+    emp = next((e for e in await employees() if e["employee_id"] == body.employee_id), None)
+    if not emp:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    now = datetime.now(timezone.utc).isoformat()
+    by = {"employee_id": who.get("employee_id"), "name": who.get("name") or who.get("employee_id")}
+    old = await db[EDITS].find_one({"employee_id": body.employee_id, "date": body.date}, {"_id": 0, "code": 1})
+    hist = {"from": (old or {}).get("code"), "to": code or "auto", "note": body.note.strip()[:200], "by": by, "at": now}
+    if code:
+        await db[EDITS].update_one({"employee_id": body.employee_id, "date": body.date},
+                                   {"$set": {"code": code, "note": body.note.strip()[:200], "by": by["employee_id"], "by_name": by["name"], "at": now},
+                                    "$push": {"history": hist}}, upsert=True)
+    else:
+        await db[EDITS].delete_one({"employee_id": body.employee_id, "date": body.date})
+        await db.attendance_sheet_edit_log.insert_one({"employee_id": body.employee_id, "date": body.date, **hist})
+    grid = await codes_for([emp], days)
+    return {"employee_id": body.employee_id, "date": body.date, "cell": grid[emp["employee_id"]][body.date], "totals": totals(grid[emp["employee_id"]])}
+
+
+class LockIn(BaseModel):
+    month: str
+    locked: bool
+    note: str = ""
+
+
+@router.post("/lock")
+async def lock_month(body: LockIn, request: Request):
+    who = await _who(request)
+    _month_days(body.month)
+    if not body.locked and not who["can_unlock"]:
+        raise HTTPException(status_code=403, detail="Only Super Admin or 007 can unlock a month")
+    now = datetime.now(timezone.utc).isoformat()
+    by = who.get("name") or who.get("employee_id")
+    await db[LOCKS].update_one({"month": body.month}, {"$set": {"month": body.month, "locked": body.locked, "by": who.get("employee_id"), "by_name": by, "at": now},
+                                                     "$push": {"history": {"locked": body.locked, "by": by, "at": now, "note": body.note.strip()[:200]}}}, upsert=True)
+    return await _lock(body.month)
+
+
+def _match(row: dict, q: str, code: str, day: str) -> bool:
+    q = q.strip().lower()
+    if q and not any(q in str(row.get(k) or "").lower() for k in ("employee_id", "name", "punch_id", "designation")):
+        return False
+    if code:
+        cells = [row["cells"][day]] if day in row["cells"] else row["cells"].values()
+        return any(c["c"] == code for c in cells)
+    return True
+
+
+@router.get("/export")
+async def export_sheet(request: Request, month: str, branch: Optional[str] = None, q: str = "", code: str = "", day: str = ""):
+    await _who(request)
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    s = await build(month, branch)
+    rows = [r for r in s["rows"] if _match(r, q, code.upper(), day)]
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Attendance"
+    y, m = (int(x) for x in month.split("-"))
+    ws.append([f"Attendance sheet · {calendar.month_name[m]} {y} · {branch or 'All branches'}" + (" · LOCKED" if s["lock"].get("locked") else "")])
+    ws["A1"].font = Font(bold=True, size=13)
+    tot_keys = list(CODES) + ["paid_days", "unpaid_days"]
+    head = ["Emp ID", "Name", "Punch ID", "Branch", "Designation"] + [f"{int(d[8:])} {DOW[date.fromisoformat(d).weekday()][:2].title()}" for d in s["days"]] + \
+           [k if k in CODES else ("Paid days" if k == "paid_days" else "Unpaid days") for k in tot_keys]
+    ws.append(head)
+    for c in ws[2]:
+        c.font, c.alignment = Font(bold=True), Alignment(horizontal="center", wrap_text=True)
+    for r in rows:
+        ws.append([r["employee_id"], r["name"], r["punch_id"] or r["employee_id"], r["branch"], r["designation"]] + [r["cells"][d]["c"] for d in s["days"]] + [r["totals"][k] for k in tot_keys])
+        for i, d in enumerate(s["days"]):
+            cell = ws.cell(row=ws.max_row, column=6 + i)
+            cell.alignment = Alignment(horizontal="center")
+            if cell.value in COLORS:
+                cell.fill = PatternFill("solid", fgColor=COLORS[cell.value])
+    ws.freeze_panes = "F3"
+    for i, w in enumerate([8, 28, 9, 13, 22], 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    for i in range(6, 6 + len(s["days"]) + len(tot_keys)):
+        ws.column_dimensions[get_column_letter(i)].width = 5.5
+    lg = wb.create_sheet("Legend")
+    lg.append(["Code", "Meaning", "Counts as"])
+    for k, v in CODES.items():
+        lg.append([k, v, "paid" if k in PAID_FULL else "unpaid" if k in UNPAID_FULL else "half paid / half unpaid"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    name = f"attendance-{month}-{(branch or 'all').replace(' ', '-').lower()}.xlsx"
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{name}"'})

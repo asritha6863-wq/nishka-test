@@ -756,6 +756,7 @@ function canAccessPortal(user) {
 function canSeeModule(moduleKey) {
   if (!currentUser) return false;
   if (currentUser.is_admin === true) return true;
+  if (moduleKey === 'attendance-sheet') return ['hr', 'superadmin'].includes(currentUser.role) || currentUser.employee_id === '007';  // pt.523 — HR / Super Admin / 007
   // v213.103 (01/06/2026): An explicit per-user `portal_access` whitelist is
   // now AUTHORITATIVE. When an admin has picked specific modules for a user
   // (even a senior role like HR/COO), that user sees ONLY those modules — this
@@ -860,6 +861,7 @@ function renderSidebar() {
       {key: 'mobile-checkin-config', label: 'Mobile Check-in Config'},
     ]);
     _addGroup('payroll', 'Payroll', [
+      {key: 'attendance-sheet', label: 'Monthly Attendance Sheet'},
       {key: 'payroll-settings', label: 'Payroll Settings'},
       {key: 'salary-grades', label: 'Salary Grades'},
       {key: 'employee-salary', label: 'Employee Salary'},
@@ -2037,6 +2039,7 @@ async function renderPage(page) {
     case 'attendance-board': if (await _ensure('renderAttendanceBoard', 'attendance-board.js')) await _safeCall('Staff Attendance', () => renderAttendanceBoard(c)); break;
     case 'leave-accrual-run': await renderLeaveAccrualRun(c); break;
     case 'payroll-settings': await renderPayrollSettings(c); break;
+    case 'attendance-sheet': await renderAttendanceSheet(c); break;
     case 'salary-grades': await renderSalaryGrades(c); break;
     case 'employee-salary': await renderEmployeeSalary(c); break;
     case 'advances': await renderAdvances(c); break;
@@ -2705,6 +2708,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/category-remap.js"></script>
 <script src="/api/portal-assets/geo-face-admin.js"></script>
 <script src="/api/portal-assets/biotime-admin.js"></script>
+<script src="/api/portal-assets/attendance-sheet.js"></script>
 <script src="/api/portal-assets/screenshot-guard.js"></script>
 <script src="/api/portal-assets/security-log.js"></script>
 <script src="/api/portal-assets/joiner-kits.js"></script>

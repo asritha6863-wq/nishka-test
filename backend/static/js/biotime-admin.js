@@ -58,7 +58,7 @@ async function renderBiotimeDashboard(container) {
     html += '<span style="display:inline-flex;gap:6px;align-items:center;font-size:12px;color:#6b7280">Re-read from <input type="date" id="bt-from-date" data-testid="bt-from-date" style="padding:6px;border:1px solid #e5e7eb;border-radius:6px"><button data-testid="bt-resync-btn" onclick="biotimeSyncNow(document.getElementById(\'bt-from-date\').value)" style="background:#fff;border:1px solid #1d4ed8;color:#1d4ed8;padding:7px 12px;border-radius:8px;cursor:pointer;font-weight:600">Re-sync</button></span>';
     html += '</div>';
     html += '<div id="bt-staff-check" data-testid="bt-staff-check"></div>';
-    html += '<div style="font-size:12px;color:#6b7280;margin:-12px 0 20px">Machine punches sync every 10 minutes. The earliest punch-in and the latest punch-out of the machine or the app count; a check-out before 05:00 belongs to the previous day\'s shift. Each person\'s Punch ID (the number on the machine) decides whose punches they are; without one, the machine number = the same employee ID (36 → 036).</div>';
+    html += '<div style="font-size:12px;color:#6b7280;margin:-12px 0 20px">Machine punches sync every hour (press Sync Now for an immediate read). The earliest punch-in and the latest punch-out of the machine or the app count; a check-out before 05:00 belongs to the previous day\'s shift. Each person\'s Punch ID (the number on the machine) decides whose punches they are; without one, the machine number = the same employee ID (36 → 036).</div>';
 
     // Terminal Mapping
     html += '<div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:20px;margin-bottom:24px">';
@@ -74,32 +74,12 @@ async function renderBiotimeDashboard(container) {
     html += '<div style="margin-top:12px"><button onclick="addTerminalMapping()" style="background:#6366f1;color:#fff;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;font-size:13px">+ Add Mapping</button></div>';
     html += '</div>';
 
-    // Today's Synced Records
-    html += '<div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:20px;margin-bottom:24px">';
-    html += '<h3 style="margin-bottom:12px">Today\'s Synced Attendance (' + history.count + ' records)</h3>';
+    // pt.523 — one day's punches with name + Punch ID, search / sort / branch / Excel, and who hasn't punched in
     html += '<div id="biotime-live-area"></div>';
-    if (history.records.length > 0) {
-      html += '<table style="width:100%;border-collapse:collapse;font-size:13px">';
-      html += '<thead><tr style="background:#f9fafb"><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Employee</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Check In</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Check Out</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Branch</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Terminal</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Hours</th><th style="padding:8px 12px;text-align:left;border-bottom:2px solid #e5e7eb">Machine punches</th></tr></thead>';
-      html += '<tbody>';
-      for (const rec of history.records) {
-        html += `<tr>
-          <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6;font-weight:600">${rec.employee_id}</td>
-          <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6">${rec.check_in || '--'}</td>
-          <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6">${rec.check_out || '--'}</td>
-          <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6">${rec.branch || '--'}</td>
-          <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6;font-size:11px;color:#666">${rec.terminal || '--'}</td>
-          <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6">${rec.hours != null ? rec.hours + 'h' : '--'}</td>
-          <td style="padding:6px 12px;border-bottom:1px solid #f3f4f6;font-size:11px;color:#666">${rec.punches || '--'}</td>
-        </tr>`;
-      }
-      html += '</tbody></table>';
-    } else {
-      html += '<p style="color:#666;text-align:center;padding:20px">No BioTime records synced today yet.</p>';
-    }
-    html += '</div>';
+    html += '<div id="bt-day" data-testid="bt-day" style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:20px;margin-bottom:24px"></div>';
 
     c.innerHTML = html;
+    btDayInit();
   } catch(e) {
     c.innerHTML = '<p style="color:red">Error loading BioTime status: ' + e.message + '</p>';
   }
@@ -556,4 +536,112 @@ async function toggleMobileCheckin(employeeId, allowMobile) {
   } catch(e) {
     alert('Error: ' + e.message);
   }
+}
+
+// ───────── pt.523 — BioTime day view: name + Punch ID, date / search / branch / sort, Excel, who hasn't punched in ─────────
+window._btDay = window._btDay || { date: '', q: '', branch: '', sort: 'in', dir: 1, data: null };
+
+function btDayInit() {
+  const box = document.getElementById('bt-day');
+  if (!box) return;
+  const st = window._btDay;
+  const inp = 'padding:7px 10px;border:1px solid #d1d5db;border-radius:8px;font-size:13px';
+  box.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px">
+      <h3 style="margin:0 12px 0 0" data-testid="bt-day-title">Synced attendance</h3>
+      <input type="date" id="bt-day-date" data-testid="bt-day-date" value="${_btEsc(st.date)}" style="${inp}" onchange="btLoadDay(this.value)">
+      <button data-testid="bt-day-today" onclick="btLoadDay('')" style="${inp};background:#f9fafb;cursor:pointer">Today</button>
+      <input id="bt-day-search" data-testid="bt-day-search" placeholder="Search name, employee ID or Punch ID" value="${_btEsc(st.q)}" style="${inp};min-width:260px" oninput="window._btDay.q=this.value;btRenderDay()">
+      <select id="bt-day-branch" data-testid="bt-day-branch" style="${inp}" onchange="window._btDay.branch=this.value;btRenderDay()"><option value="">All branches</option></select>
+      <button data-testid="bt-day-export" onclick="btDayExport()" style="${inp};background:#166534;color:#fff;border-color:#166534;cursor:pointer">Download to Excel</button>
+    </div><div id="bt-day-body"><p style="color:#666">Loading…</p></div>`;
+  btLoadDay(st.date);
+}
+
+async function btLoadDay(date) {
+  const st = window._btDay;
+  if (date !== undefined) st.date = date;
+  const body = document.getElementById('bt-day-body');
+  if (!body) return;
+  body.innerHTML = '<p style="color:#666">Loading…</p>';
+  try {
+    const r = await fetch('/api/biotime/day' + (st.date ? '?date=' + encodeURIComponent(st.date) : ''));
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    st.data = d; st.date = d.date;
+    const di = document.getElementById('bt-day-date'); if (di) di.value = d.date;
+    const sel = document.getElementById('bt-day-branch');
+    if (sel) sel.innerHTML = '<option value="">All branches</option>' + (d.branches || []).map(b => `<option ${b === st.branch ? 'selected' : ''}>${_btEsc(b)}</option>`).join('');
+    btRenderDay();
+  } catch (e) { body.innerHTML = '<p style="color:#b91c1c" data-testid="bt-day-error">Could not load the day: ' + _btEsc(e.message) + '</p>'; }
+}
+
+const _BT_COLS = [['id', 'Emp ID'], ['name', 'Name'], ['punch', 'Punch ID'], ['in', 'Check In'], ['out', 'Check Out'], ['hours', 'Hours'], ['branch', 'Branch'], ['terminal', 'Terminal'], ['punches', 'Machine punches'], ['source', 'Source']];
+function _btVal(r, k) {
+  return { id: r.employee_id, name: (r.name || '').toLowerCase(), punch: r.punch_id || r.employee_id, in: r.in_sort || '~', out: r.out_sort || '~', hours: r.hours == null ? -1 : r.hours,
+           branch: r.branch || r.home_branch || '', terminal: r.terminal || '', punches: r.punches || '', source: r.source || '' }[k];
+}
+function _btMatch(r) {
+  const st = window._btDay, q = (st.q || '').trim().toLowerCase();
+  if (st.branch && r.branch !== st.branch && r.home_branch !== st.branch) return false;
+  return !q || [r.employee_id, r.name, r.punch_id].some(v => String(v || '').toLowerCase().includes(q));
+}
+function btDayRows() {
+  const st = window._btDay, d = st.data || { records: [], not_punched: [] };
+  const rows = d.records.filter(_btMatch).sort((a, b) => { const x = _btVal(a, st.sort), y = _btVal(b, st.sort); return (x > y ? 1 : x < y ? -1 : 0) * st.dir; });
+  const missing = d.not_punched.filter(_btMatch).sort((a, b) => (a.branch + a.name).localeCompare(b.branch + b.name));
+  return { rows, missing };
+}
+function btDaySort(k) { const st = window._btDay; st.dir = st.sort === k ? -st.dir : 1; st.sort = k; btRenderDay(); }
+function _btPid(r) {
+  return r.punch_id && r.punch_id !== r.employee_id ? `<b title="Machine number linked to this employee">${_btEsc(r.punch_id)}</b>` : `<span style="color:#9ca3af" title="No Punch ID set — the machine number is the employee ID">= ID</span>`;
+}
+function btRenderDay() {
+  const body = document.getElementById('bt-day-body');
+  const st = window._btDay, d = st.data;
+  if (!body || !d) return;
+  const { rows, missing } = btDayRows();
+  const td = 'padding:6px 10px;border-bottom:1px solid #f3f4f6';
+  const th = 'padding:8px 10px;text-align:left;border-bottom:2px solid #e5e7eb;cursor:pointer;white-space:nowrap;user-select:none';
+  const away = Object.entries(d.away || {}).map(([k, n]) => `${n} ${k}`).join(' · ');
+  let h = `<div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-bottom:10px" data-testid="bt-day-summary"><span><b>${rows.length}</b> punched${rows.length !== d.records.length ? ` (of ${d.records.length})` : ''}</span><span style="color:#b91c1c"><b>${missing.length}</b> not punched in</span>${away ? `<span style="color:#6b7280">Away: ${_btEsc(away)}</span>` : ''}</div>`;
+  if (rows.length) {
+    h += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="bt-day-table"><thead><tr style="background:#f9fafb">';
+    for (const [k, label] of _BT_COLS) h += `<th style="${th}" onclick="btDaySort('${k}')" data-testid="bt-day-sort-${k}">${label}${st.sort === k ? (st.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
+    h += '</tr></thead><tbody>';
+    for (const r of rows) {
+      h += `<tr data-testid="bt-day-row-${_btEsc(r.employee_id)}"><td style="${td};font-weight:600">${_btEsc(r.employee_id)}</td><td style="${td}">${_btEsc(r.name)}</td><td style="${td}">${_btPid(r)}</td>
+        <td style="${td}">${r.check_in || '--'}</td><td style="${td}">${r.check_out || '--'}</td><td style="${td}">${r.hours != null ? r.hours + 'h' : '--'}</td>
+        <td style="${td}">${_btEsc(r.branch || '--')}${r.home_branch && r.branch && r.home_branch !== r.branch ? `<div style="font-size:11px;color:#9ca3af">home ${_btEsc(r.home_branch)}</div>` : ''}</td>
+        <td style="${td};font-size:11px;color:#666">${_btEsc(r.terminal || '--')}</td><td style="${td};font-size:11px;color:#666">${_btEsc(r.punches || '--')}</td><td style="${td};font-size:11px;color:#666">${_btEsc(r.source)}</td></tr>`;
+    }
+    h += '</tbody></table></div>';
+  } else {
+    h += `<p style="color:#666;text-align:center;padding:20px" data-testid="bt-day-empty">No punches ${st.q || st.branch ? 'match the search / branch' : 'synced for this day yet'}.</p>`;
+  }
+  h += `<h4 style="margin:22px 0 8px;color:#991B1B" data-testid="bt-day-missing-title">Hasn't punched in (${missing.length})</h4>`;
+  if (missing.length) {
+    h += '<p style="font-size:12px;color:#6b7280;margin:0 0 8px">Expected at work that day (not on week off, leave or a holiday) but no machine or app punch.</p>';
+    h += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="bt-day-missing"><thead><tr style="background:#FEF2F2"><th style="' + th + '">Emp ID</th><th style="' + th + '">Name</th><th style="' + th + '">Punch ID</th><th style="' + th + '">Branch</th><th style="' + th + '">Designation</th></tr></thead><tbody>';
+    for (const r of missing) h += `<tr data-testid="bt-day-missing-${_btEsc(r.employee_id)}"><td style="${td};font-weight:600">${_btEsc(r.employee_id)}</td><td style="${td}">${_btEsc(r.name)}</td><td style="${td}">${_btPid(r)}</td><td style="${td}">${_btEsc(r.branch)}</td><td style="${td};color:#6b7280">${_btEsc(r.designation)}</td></tr>`;
+    h += '</tbody></table></div>';
+  } else {
+    h += '<p style="color:#166534;font-size:13px">Everyone expected that day has punched.</p>';
+  }
+  body.innerHTML = h;
+}
+function btDayExport() {
+  const st = window._btDay;
+  if (!st.data) return;
+  const { rows, missing } = btDayRows();
+  const q = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const lines = [['Date', st.data.date].map(q).join(','), ['Branch', st.branch || 'All branches'].map(q).join(','), '',
+    ['Emp ID', 'Name', 'Punch ID', 'Check In', 'Check Out', 'Hours', 'Branch', 'Home branch', 'Terminal', 'Machine punches', 'Source'].map(q).join(',')];
+  for (const r of rows) lines.push([r.employee_id, r.name, r.punch_id || r.employee_id, r.check_in, r.check_out, r.hours, r.branch, r.home_branch, r.terminal, r.punches, r.source].map(q).join(','));
+  lines.push('', q("Hasn't punched in"), ['Emp ID', 'Name', 'Punch ID', 'Branch', 'Designation'].map(q).join(','));
+  for (const r of missing) lines.push([r.employee_id, r.name, r.punch_id || r.employee_id, r.branch, r.designation].map(q).join(','));
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `attendance-${st.data.date}${st.branch ? '-' + st.branch.replace(/\s+/g, '-').toLowerCase() : ''}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
 }

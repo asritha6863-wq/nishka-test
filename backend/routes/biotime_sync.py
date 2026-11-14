@@ -3,7 +3,7 @@ BioTime 9.5 Integration Service
 - Syncs attendance transactions from BioTime punching machines
 - Terminal-to-branch mapping
 - Mobile check-in toggle per employee
-- Background sync every 10 minutes
+- Background sync every hour (pt.523)
 """
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
@@ -120,8 +120,8 @@ async def sync_biotime_transactions(from_day: Optional[str] = None):
 # ============ BACKGROUND SYNC TASK ============
 
 async def biotime_sync_loop():
-    """Background loop that syncs every 10 minutes."""
-    logger.info("BioTime Sync: Background loop started (every 10 minutes)")
+    """Background loop that syncs every hour (pt.523 — was 10 minutes)."""
+    logger.info("BioTime Sync: Background loop started (every hour)")
     from routes.biotime_attendance import ensure_indexes
     await ensure_indexes()
     while True:
@@ -130,7 +130,7 @@ async def biotime_sync_loop():
             logger.info(f"BioTime Sync: {result}")
         except Exception as e:
             logger.error(f"BioTime Sync error: {e}")
-        await asyncio.sleep(600)  # 10 minutes
+        await asyncio.sleep(3600)  # 1 hour
 
 
 # ============ API ENDPOINTS ============
@@ -412,6 +412,55 @@ async def get_mobile_checkin_list():
         })
     stores = sorted({normalize_branch(b.get("name")) for b in await get_branches() if b.get("name")} | {"HO"})
     return {"employees": employees, "all_staff": bool(s.get("all_staff")), "stores": stores}
+
+
+@router.get("/biotime/day")
+async def biotime_day(request: Request, date: Optional[str] = None):
+    """pt.523 — one day's punches (machine + app) with name and Punch ID, plus who was expected but has no punch."""
+    from routes.attendance_sheet import codes_for, employees
+    await _require_hr(request)
+    day = date or datetime.now(UAE_TZ).strftime("%Y-%m-%d")
+    try:
+        datetime.strptime(day, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="date must be YYYY-MM-DD")
+    emps = await employees()
+    by_id = {e["employee_id"]: e for e in emps}
+
+    def t(v):
+        if not v:
+            return None
+        if v.tzinfo is None:
+            v = v.replace(tzinfo=timezone.utc)
+        return v.astimezone(UAE_TZ).strftime("%I:%M %p")
+    records = []
+    async for rec in db.attendance.find({"date": day, "$or": [{"check_in_time": {"$ne": None}}, {"check_out_time": {"$ne": None}}]},
+                                        {"_id": 0, "employee_id": 1, "check_in_time": 1, "check_out_time": 1, "working_hours": 1, "machine_punches": 1,
+                                         "machine_branch": 1, "geo_branch": 1, "biotime_terminal": 1, "source": 1}).sort("check_in_time", 1):
+        e = by_id.get(rec["employee_id"])
+        if not e:
+            u = await db.users.find_one({"employee_id": rec["employee_id"]}, {"_id": 0, "name": 1, "is_test_account": 1, "biometric_id": 1, "branch_id": 1})
+            if not u or u.get("is_test_account"):
+                continue
+            e = {"name": u.get("name"), "punch_id": u.get("biometric_id"), "branch": u.get("branch_id")}
+        records.append({"employee_id": rec["employee_id"], "name": e.get("name") or "", "punch_id": e.get("punch_id"), "home_branch": e.get("branch"),
+                        "check_in": t(rec.get("check_in_time")), "check_out": t(rec.get("check_out_time")),
+                        "in_sort": rec["check_in_time"].strftime("%H%M%S") if rec.get("check_in_time") else "",
+                        "out_sort": rec["check_out_time"].strftime("%Y%m%d%H%M%S") if rec.get("check_out_time") else "",
+                        "branch": rec.get("machine_branch") or rec.get("geo_branch"), "terminal": rec.get("biotime_terminal"),
+                        "punches": " · ".join(f"{p['at']} {p['state']}" for p in rec.get("machine_punches") or []),
+                        "hours": rec.get("working_hours"), "source": rec.get("source") or "unknown"})
+    grid = await codes_for(emps, [day]) if emps else {}
+    future = day > datetime.now(UAE_TZ).strftime("%Y-%m-%d")
+    not_punched, away = [], {}
+    for e in emps:
+        c = grid[e["employee_id"]][day]["c"]
+        if c in ("A", "") and not future:
+            not_punched.append({"employee_id": e["employee_id"], "name": e["name"], "punch_id": e["punch_id"], "branch": e["branch"], "designation": e["designation"]})
+        elif c not in ("P", "HD", "A", "", "-"):
+            away[c] = away.get(c, 0) + 1
+    return {"date": day, "count": len(records), "records": records, "not_punched": not_punched, "away": away,
+            "branches": sorted({e["branch"] for e in emps})}
 
 
 @router.get("/biotime/sync-history")
