@@ -18,7 +18,9 @@ from helpers.permissions import is_full_access
 from helpers.session_auth import current_actor
 
 router = APIRouter(prefix="/api/attendance-sheet", tags=["Attendance sheet"])
-EDITS, LOCKS = "attendance_sheet_edits", "attendance_sheet_locks"
+EDITS, LOCKS, SETTINGS = "attendance_sheet_edits", "attendance_sheet_locks", "attendance_sheet_settings"
+LATE_DEFAULTS = {"ho_start": "09:00", "store_start": "10:00", "dept_starts": {}, "employee_starts": {}, "monthly_allowance_min": 0,
+                 "half_day_on": True, "half_day_every": 3}  # owner's rule: every 3rd counted late = half day
 UAE = timezone(timedelta(hours=4))
 CODES = {"P": "Present", "HD": "Half day", "A": "Absent", "WO": "Week off", "H": "Holiday", "AL": "Annual leave",
          "SL": "Sick leave", "UL": "Unpaid leave", "OL": "Other paid leave"}
@@ -75,14 +77,32 @@ async def _who(request: Request) -> dict:
 async def employees(branch: Optional[str] = None) -> List[dict]:
     out = []
     async for u in db.users.find({"is_active": {"$ne": False}, "is_test_account": {"$ne": True}, "role": {"$ne": "superadmin"}},
-                                 {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "biometric_id": 1, "date_of_joining": 1}):
+                                 {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "biometric_id": 1, "date_of_joining": 1,
+                                  "department": 1, "attendance_exempt": 1}):
         b = normalize_branch(u.get("branch_id") or "") or "No branch"
         if branch and branch != "ALL" and b != normalize_branch(branch):
             continue
         out.append({"employee_id": u["employee_id"], "name": u.get("name") or "", "designation": u.get("designation") or "", "branch": b,
-                    "punch_id": str(u.get("biometric_id") or "").strip() or None, "joined": str(u.get("date_of_joining") or "")[:10] or None})
+                    "punch_id": str(u.get("biometric_id") or "").strip() or None, "joined": str(u.get("date_of_joining") or "")[:10] or None,
+                    "department": str(u.get("department") or "").strip().upper(), "exempt": u.get("attendance_exempt") is True})
     out.sort(key=lambda x: (x["branch"], x["name"]))
     return out
+
+
+async def late_settings() -> dict:
+    s = await db[SETTINGS].find_one({"key": "late"}, {"_id": 0}) or {}
+    return {**LATE_DEFAULTS, **{k: v for k, v in s.items() if k in LATE_DEFAULTS and v is not None}}
+
+
+def _mins(hhmm: str) -> int:
+    h, m = (int(x) for x in str(hhmm)[:5].split(":"))
+    return h * 60 + m
+
+
+def _start_for(emp: dict, roster_code: Optional[str], st: dict, shift_start: dict) -> str:
+    """Expected start: the person's own time > their roster shift > their department's time > HO / store default."""
+    return (st["employee_starts"].get(emp["employee_id"]) or (shift_start.get(roster_code) if roster_code else None)
+            or st["dept_starts"].get(emp.get("department") or "") or (st["ho_start"] if emp["branch"] == "HO" else st["store_start"]))
 
 
 async def codes_for(emps: List[dict], days: List[str]) -> Dict[str, Dict[str, dict]]:
@@ -115,6 +135,8 @@ async def codes_for(emps: List[dict], days: List[str]) -> Dict[str, Dict[str, di
     edits: Dict[str, Dict[str, dict]] = {}
     async for e in db[EDITS].find({"employee_id": {"$in": eids}, "date": {"$gte": days[0], "$lte": days[-1]}}, {"_id": 0, "employee_id": 1, "date": 1, "code": 1, "note": 1, "by_name": 1, "at": 1}):
         edits.setdefault(e["employee_id"], {})[e["date"]] = e
+    st = await late_settings()
+    shift_start = {s["shift_id"]: (s.get("slots") or [{}])[0].get("start") async for s in db.shifts.find({}, {"_id": 0, "shift_id": 1, "slots": 1}) if (s.get("slots") or [{}])[0].get("start")}
     out: Dict[str, Dict[str, dict]] = {}
     for emp in emps:
         eid, row = emp["employee_id"], {}
@@ -132,12 +154,17 @@ async def codes_for(emps: List[dict], days: List[str]) -> Dict[str, Dict[str, di
                 why = "approved leave" if (leave.get(eid) or {}).get(d) else holidays.get(d) if d in holidays else "week off" if off else None
                 if why:
                     cell["w"] = f"Worked on {why}"
+                start = _start_for(emp, r, st, shift_start)
+                if cell.get("i") and not emp.get("exempt") and not why and _mins(cell["i"]) > _mins(start):
+                    cell.update({"l": _mins(cell["i"]) - _mins(start), "s": start})
             elif (leave.get(eid) or {}).get(d):
                 code = leave[eid][d]
             elif d in holidays:
                 code, cell["w"] = "H", holidays[d]
             elif off:
                 code = "WO"
+            elif emp.get("exempt") and d <= today:
+                code, cell["w"] = "P", "No punch needed"
             elif d >= today:
                 code = ""
             else:
@@ -154,6 +181,20 @@ async def codes_for(emps: List[dict], days: List[str]) -> Dict[str, Dict[str, di
                 first = next((d for d in week if row[d]["a"] == "A"), None)
                 if first:
                     row[first].update({"a": "WO", "w": "Assumed week off — no duty roster or fixed weekly off set"})
+        used: Dict[str, int] = {}
+        counted: Dict[str, int] = {}
+        for d in days:  # monthly late allowance, then every Nth counted late → half day (when switched on)
+            cell = row[d]
+            if cell["a"] != "P" or not cell.get("l"):
+                continue
+            m = d[:7]
+            used[m] = used.get(m, 0) + cell["l"]
+            if used[m] > int(st["monthly_allowance_min"] or 0):
+                cell["lc"] = 1
+                counted[m] = counted.get(m, 0) + 1
+                every = int(st["half_day_every"] or 0)
+                if st["half_day_on"] and every and counted[m] % every == 0:
+                    cell.update({"a": "HD", "w": f"Late no. {counted[m]} this month → half day"})
         for d in days:
             cell, ed = row[d], (edits.get(eid) or {}).get(d)
             if ed:
@@ -172,6 +213,9 @@ def totals(row: Dict[str, dict]) -> dict:
     t["paid_days"] = sum(t[k] for k in PAID_FULL) + 0.5 * t["HD"]
     t["unpaid_days"] = sum(t[k] for k in UNPAID_FULL) + 0.5 * t["HD"]
     t["not_employed"] = sum(1 for cell in row.values() if cell["c"] == "-")  # before the joining date
+    late = [cell for cell in row.values() if cell.get("l") and cell["c"] in ("P", "HD")]
+    t["late_days"], t["late_min"], t["late_counted"] = len(late), sum(cell["l"] for cell in late), sum(1 for cell in late if cell.get("lc"))
+    t["late_hd"] = sum(1 for cell in late if cell["a"] == "HD" and cell["c"] == "HD")  # half days made by the late rule (kept by HR)
     return t
 
 
@@ -195,8 +239,9 @@ async def build(month: str, branch: Optional[str] = None) -> dict:
     rows = []
     for e in emps:
         t = totals(grid[e["employee_id"]])
-        rows.append({**e, "cells": grid[e["employee_id"]], "totals": t, "no_punch": not (t["P"] or t["HD"]) and any(c["a"] == "A" for c in grid[e["employee_id"]].values())})
-    return {"month": month, "days": days, "rows": rows, "codes": CODES, "lock": await _lock(month), "branches": sorted({e["branch"] for e in every})}
+        rows.append({**e, "cells": grid[e["employee_id"]], "totals": t, "no_punch": not e["exempt"] and not (t["P"] or t["HD"]) and any(c["a"] == "A" for c in grid[e["employee_id"]].values())})
+    return {"month": month, "days": days, "rows": rows, "codes": CODES, "lock": await _lock(month), "branches": sorted({e["branch"] for e in every}),
+            "late_settings": await late_settings()}
 
 
 @router.get("")
@@ -285,9 +330,9 @@ async def export_sheet(request: Request, month: str, branch: Optional[str] = Non
     y, m = (int(x) for x in month.split("-"))
     ws.append([f"Attendance sheet · {calendar.month_name[m]} {y} · {branch or 'All branches'}" + (" · LOCKED" if s["lock"].get("locked") else "")])
     ws["A1"].font = Font(bold=True, size=13)
-    tot_keys = list(CODES) + ["paid_days", "unpaid_days"]
+    tot_keys = list(CODES) + ["paid_days", "unpaid_days", "late_days", "late_min", "late_hd"]
     head = ["Emp ID", "Name", "Punch ID", "Branch", "Designation"] + [f"{int(d[8:])} {DOW[date.fromisoformat(d).weekday()][:2].title()}" for d in s["days"]] + \
-           [k if k in CODES else ("Paid days" if k == "paid_days" else "Unpaid days") for k in tot_keys]
+           [k if k in CODES else {"paid_days": "Paid days", "unpaid_days": "Unpaid days", "late_days": "Late days", "late_min": "Late min", "late_hd": "Late half days"}[k] for k in tot_keys]
     ws.append(head)
     for c in ws[2]:
         c.font, c.alignment = Font(bold=True), Alignment(horizontal="center", wrap_text=True)
@@ -312,3 +357,61 @@ async def export_sheet(request: Request, month: str, branch: Optional[str] = Non
     buf.seek(0)
     name = f"attendance-{month}-{(branch or 'all').replace(' ', '-').lower()}.xlsx"
     return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+class LateIn(BaseModel):
+    ho_start: str = "09:00"
+    store_start: str = "10:00"
+    dept_starts: Dict[str, str] = {}
+    employee_starts: Dict[str, str] = {}
+    monthly_allowance_min: int = 0
+    half_day_on: bool = False
+    half_day_every: int = 3
+
+
+@router.get("/settings")
+async def get_late_settings(request: Request):
+    await _who(request)
+    return await late_settings()
+
+
+@router.put("/settings")
+async def put_late_settings(body: LateIn, request: Request):
+    """Start times for late check-ins (HO / stores / department / person), monthly late allowance and the 'every Nth late = half day' rule."""
+    who = await _who(request)
+    def ok(t):
+        try:
+            return f"{_mins(t) // 60:02d}:{_mins(t) % 60:02d}" if 0 <= _mins(t) < 24 * 60 else None
+        except (ValueError, TypeError):
+            return None
+    vals = {"ho_start": ok(body.ho_start), "store_start": ok(body.store_start)}
+    if not all(vals.values()):
+        raise HTTPException(status_code=400, detail="Start times must look like 09:00")
+    dept = {str(k).strip().upper(): ok(v) for k, v in body.dept_starts.items() if str(k).strip()}
+    emp = {str(k).strip(): ok(v) for k, v in body.employee_starts.items() if str(k).strip()}
+    if not all(dept.values()) or not all(emp.values()):
+        raise HTTPException(status_code=400, detail="Every start time must look like 09:00")
+    if body.monthly_allowance_min < 0 or not 0 < body.half_day_every <= 31:
+        raise HTTPException(status_code=400, detail="Allowance must be 0 or more and 'every N lates' between 1 and 31")
+    doc = {**vals, "dept_starts": dept, "employee_starts": emp, "monthly_allowance_min": body.monthly_allowance_min,
+           "half_day_on": body.half_day_on, "half_day_every": body.half_day_every,
+           "updated_by": who.get("name") or who.get("employee_id"), "updated_at": datetime.now(timezone.utc).isoformat()}
+    await db[SETTINGS].update_one({"key": "late"}, {"$set": doc}, upsert=True)
+    return await late_settings()
+
+
+class ExemptIn(BaseModel):
+    employee_id: str
+    exempt: bool
+
+
+@router.put("/exempt")
+async def set_exempt(body: ExemptIn, request: Request):
+    """'No punch needed' (owners / partners): their working days count as present without a punch."""
+    who = await _who(request)
+    r = await db.users.update_one({"employee_id": body.employee_id}, {"$set": {"attendance_exempt": body.exempt}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    await db.audit_log.insert_one({"action": "attendance_exempt", "employee_id": body.employee_id, "value": body.exempt,
+                                    "by": who.get("employee_id"), "at": datetime.now(timezone.utc).isoformat()})
+    return {"employee_id": body.employee_id, "exempt": body.exempt}

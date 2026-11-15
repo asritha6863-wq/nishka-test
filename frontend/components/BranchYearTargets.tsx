@@ -48,7 +48,7 @@ const tierColor = (tier: string, pct: number) => {
 const fmt = (n: number) =>
   new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 }).format(n || 0);
 
-export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateTo }: { year: number; month: number; focus?: 'mtd' | 'ytd' | 'both'; dateFrom?: string; dateTo?: string }) {
+export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateTo, branches = [] }: { year: number; month: number; focus?: 'mtd' | 'ytd' | 'both'; dateFrom?: string; dateTo?: string; branches?: string[] }) {
   const user = useAuthStore((s) => s.user);
   const [data, setData] = useState<ComprehensiveData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -57,6 +57,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
   const usingCustomRange = !!(dateFrom && dateTo);
   const [mathOpen, setMathOpen] = useState(false);
   const [dayFilter, setDayFilter] = useState<'all' | 'weekends' | 'weekdays'>('all');
+  const branchKey = branches.join(',');
 
   useEffect(() => {
     let mounted = true;
@@ -66,7 +67,8 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
         const eid = user?.employee_id ? `&employee_id=${encodeURIComponent(user.employee_id)}` : '';
         const range = usingCustomRange ? `&date_from=${dateFrom}&date_to=${dateTo}` : '';
         const dfp = dayFilter !== 'all' ? `&day_filter=${dayFilter}` : '';
-        const res = await api.get(`/branch-targets/comprehensive?year=${year}&month=${month}${eid}${range}${dfp}`);
+        const bq = branchKey ? `&branch=${encodeURIComponent(branchKey)}` : '';
+        const res = await api.get(`/branch-targets/comprehensive?year=${year}&month=${month}${eid}${range}${dfp}${bq}`);
         if (mounted) setData(res.data);
       } catch (e) {
         console.log('BranchYearTargets load error', e);
@@ -75,7 +77,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
       }
     })();
     return () => { mounted = false; };
-  }, [year, month, user, dateFrom, dateTo, usingCustomRange, dayFilter]);
+  }, [year, month, user, dateFrom, dateTo, usingCustomRange, dayFilter, branchKey]);
 
   if (loading) {
     return (

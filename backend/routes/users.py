@@ -21,7 +21,7 @@ from helpers.session_auth import current_actor, actor_id, actor_rank, actor_outr
 _PRIVILEGED_EMPLOYEE_FIELDS = {
     "is_admin", "role", "portal_access", "portal_branches", "crm_view_all", "crm_branches",
     "password", "employee_id", "must_change_password", "is_active", "salesperson_codes",
-    "assigned_branches", "always_include_in_targets", "exclude_from_targets",
+    "assigned_branches", "always_include_in_targets", "exclude_from_targets", "attendance_exempt",
 }
 _PII_VIEW_ROLES = {"hr", "coo", "chairman", "md"}
 
@@ -395,6 +395,7 @@ class EmployeeCreateFull(BaseModel):
     uniform_size: Optional[str] = None
     access_card_number: Optional[str] = None
     biometric_id: Optional[str] = None
+    attendance_exempt: Optional[bool] = None  # pt.524 — "No punch needed"
     
     # === DOCUMENTS (Base64 or URLs) ===
     passport_copy: Optional[str] = None
@@ -2873,6 +2874,11 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
     update_data.pop("employee_id", None)
     update_data.pop("session_epoch", None)
     await _gate_employee_write(request, employee_id, update_data)
+    if update_data.get("is_active") is False or str(update_data.get("status") or "").lower() in ("inactive", "resigned", "terminated"):
+        if existing.get("is_active") is not False:  # pt.524 — safety lock, max 5 switched off a day
+            from helpers.deactivation_guard import guard_deactivations
+            await guard_deactivations([employee_id])
+            update_data.setdefault("deactivated_at", datetime.utcnow().isoformat())
 
     # v213.148 — "Always include in targets" HR override → store a real boolean.
     if "always_include_in_targets" in update_data:
@@ -2888,6 +2894,9 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
         )
         if update_data["exclude_from_targets"]:
             update_data["always_include_in_targets"] = False
+    if "attendance_exempt" in update_data:  # pt.524 — "No punch needed" (owners / partners): days count as present
+        _v = update_data["attendance_exempt"]
+        update_data["attendance_exempt"] = _v is True or str(_v).strip().lower() in ("true", "1", "yes", "on")
     
     # Validate phone numbers
     phone_errors = validate_all_phones(update_data)
@@ -3541,6 +3550,11 @@ async def bulk_assign_by_branch(req: BulkAssignByBranchRequest, request: Request
 async def update_user(employee_id: str, update_data: UserUpdate, request: Request, requested_by: Optional[str] = None):
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
     await _gate_employee_write(request, employee_id, update_dict)
+    if update_dict.get("is_active") is False:  # pt.524 — safety lock, max 5 switched off a day
+        if await db.users.find_one({"employee_id": employee_id, "is_active": {"$ne": False}}, {"_id": 1}):
+            from helpers.deactivation_guard import guard_deactivations
+            await guard_deactivations([employee_id])
+            update_dict.setdefault("deactivated_at", datetime.utcnow().isoformat())
 
     # pt.403 — normalise branch codes (alias map) and de-duplicate, same as /employees/{id}/full
     if isinstance(update_dict.get("assigned_branches"), list):
@@ -3965,6 +3979,9 @@ async def direct_profile_update(employee_id: str, changes: dict):
 async def deactivate_user(employee_id: str, request: Request, requested_by: Optional[str] = None):
     """Deactivate a user (soft delete - sets is_active to false)"""
     await require_actor_permission(request, "employees", "update")
+    from helpers.deactivation_guard import guard_deactivations  # pt.524 — max 5 switched off a day
+    if await db.users.find_one({"employee_id": employee_id, "is_active": {"$ne": False}}, {"_id": 1}):
+        await guard_deactivations([employee_id])
     
     # Soft delete - set is_active to false instead of deleting
     result = await db.users.update_one(

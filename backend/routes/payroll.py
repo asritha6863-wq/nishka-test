@@ -551,9 +551,13 @@ async def generate_payroll(data: PayrollGenerate):
         # Deductions
         deductions = []
         # Unpaid leave deduction
-        unpaid_deduction = round(daily_rate * unpaid_days, 2)
+        late_days_cut = 0.5 * t.get("late_hd", 0) if t else 0  # pt.525 — every 3rd late = half day, shown as its own line
+        if late_days_cut:
+            deductions.append({"name": f"Late arrivals ({t['late_counted']} lates → {t['late_hd']} half day{'s' if t['late_hd'] != 1 else ''})",
+                               "days": late_days_cut, "amount": round(daily_rate * late_days_cut, 2)})
+        unpaid_deduction = round(daily_rate * (unpaid_days - late_days_cut), 2)
         if unpaid_deduction > 0:
-            deductions.append({"name": "Absent / unpaid leave / before joining" if t else "Unpaid Leave Deduction", "days": unpaid_days, "amount": unpaid_deduction})
+            deductions.append({"name": "Absent / unpaid leave / before joining" if t else "Unpaid Leave Deduction", "days": unpaid_days - late_days_cut, "amount": unpaid_deduction})
 
         # Advance/Loan deduction
         if advance_deduction > 0:
@@ -577,7 +581,7 @@ async def generate_payroll(data: PayrollGenerate):
             "present_days": present_days,
             "leave_days": leave_days,
             "unpaid_leave_days": unpaid_days,
-            "attendance_sheet": ({k: t[k] for k in ("P", "HD", "A", "WO", "H", "AL", "SL", "UL", "OL", "paid_days", "unpaid_days", "not_employed")} if t else None),
+            "attendance_sheet": ({k: t[k] for k in ("P", "HD", "A", "WO", "H", "AL", "SL", "UL", "OL", "paid_days", "unpaid_days", "not_employed", "late_days", "late_counted", "late_hd")} if t else None),
             "holidays_worked": holidays_worked,
             "overtime_hours": round(total_overtime_hours, 2),
             "earnings": earnings,

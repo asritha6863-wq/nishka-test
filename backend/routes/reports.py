@@ -2009,6 +2009,10 @@ def _normalize_branch_name(name: str) -> str:
     return _canon(str(name)).lower()
 
 
+def _picked_branches(branch: Optional[str]) -> set:
+    return {_normalize_branch_name(x) for x in (branch or "").split(",") if x.strip() and x.strip().upper() != "ALL"}
+
+
 @router.get("/branch-targets/achievement")
 async def branch_target_achievement(
     year: int,
@@ -2018,6 +2022,7 @@ async def branch_target_achievement(
     employee_id: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    branch: Optional[str] = None,
 ):
     """Compute per-branch target achievement for a given month / date range.
 
@@ -2220,6 +2225,9 @@ async def branch_target_achievement(
         if allowed is not None:
             allowed_lower = {a.lower() for a in allowed}
             branches_out = [b for b in branches_out if b["branch"] in allowed_lower]
+    picked = _picked_branches(branch)
+    if picked:
+        branches_out = [b for b in branches_out if b["branch"] in picked]
 
     return {
         "year": year,
@@ -2271,6 +2279,7 @@ async def branch_targets_comprehensive(
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     day_filter: str = "all",
+    branch: Optional[str] = None,
 ):
     """One-shot endpoint powering the Sales Dashboard cards.
     Returns BOTH `sales` and `gp` actual-vs-target for:
@@ -2560,6 +2569,10 @@ async def branch_targets_comprehensive(
         if allowed is not None:
             allowed_lower = {a.lower() for a in allowed}
             branches_out = [b for b in branches_out if b["branch"] in allowed_lower]
+    picked = _picked_branches(branch)  # the Sales screen's branch filter — show only the chosen store(s)
+    if picked:
+        allowed_lower = picked if allowed_lower is None else allowed_lower & picked
+        branches_out = [b for b in branches_out if b["branch"] in allowed_lower]
 
     # Roll-up totals across all branches (scoped if applicable)
     def _scoped(by_branch: Dict[str, float]) -> Dict[str, float]:

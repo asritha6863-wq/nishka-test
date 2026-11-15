@@ -134,6 +134,8 @@ from routes import approval_digest as _approval_digest  # pt.521 — morning app
 app.include_router(_approval_digest.router)
 from routes import attendance_sheet as _attendance_sheet  # pt.523 — monthly attendance sheet for salary
 app.include_router(_attendance_sheet.router)
+from routes import missed_punch_alert as _missed_punch  # pt.524 — Monday 10:30 missing punch-ins WhatsApp
+app.include_router(_missed_punch.router)
 app.include_router(crm.router)
 app.include_router(security.router)
 app.include_router(crm_meta.router)
@@ -840,6 +842,7 @@ async def _deferred_boot():
             from routes.biotime_sync import biotime_sync_loop
             asyncio.create_task(biotime_sync_loop())
             asyncio.create_task(_approval_digest.digest_loop())  # pt.521 — 10:00 UAE, Mon–Sat
+            asyncio.create_task(_missed_punch.weekly_loop())  # pt.524 — Monday 10:30 UAE
 
             # Start Scheduled Sales Reports scheduler (polls every minute)
             from routes.scheduled_reports import start_scheduler as start_scheduled_reports

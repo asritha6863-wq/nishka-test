@@ -894,6 +894,7 @@ async function viewEmployee(eid) {
       ['Uniform Size', u.uniform_size],
       ['Access Card No.', u.access_card_number],
       ['Punch ID (BioTime)', u.biometric_id],
+      ['No punch needed', u.attendance_exempt ? 'Yes — days count as present' : ''],
     ]);
 
     // Emergency Contact
@@ -1053,6 +1054,7 @@ function showCreateEmployeeForm() {
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Company Assets</h4>';
   html += '<div class="form-row"><div class="form-group"><label>Laptop Serial No.</label><input id="emp-company_laptop"></div><div class="form-group"><label>Phone IMEI</label><input id="emp-company_phone"></div><div class="form-group"><label>Locker Number</label><input id="emp-locker_number"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Uniform Size</label><select id="emp-uniform_size"><option value="">--</option>'+_unif.map(s=>'<option>'+s+'</option>').join('')+'</select></div><div class="form-group"><label>Access Card No.</label><input id="emp-access_card_number"></div><div class="form-group"><label>Punch ID (BioTime)</label><input id="emp-biometric_id" data-testid="emp-biometric-id" placeholder="number on the punch machine"></div></div>';
+  html += '<div class="form-row"><div class="form-group" style="flex:1"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500"><input type="checkbox" id="emp-attendance_exempt" data-testid="emp-attendance-exempt" style="width:18px;height:18px;cursor:pointer"> No punch needed (owner / partner) — working days count as present on the attendance sheet</label></div></div>';
   
   // Emergency Contact
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Emergency Contact</h4>';
@@ -1301,6 +1303,7 @@ async function submitCreateEmployee() {
       body[f] = val;
     }
   });
+  if (document.getElementById('emp-attendance_exempt')?.checked) body.attendance_exempt = true;  // pt.524
   // UAE Address (structured)
   const uae_fields = ['house_no','building','street','area','emirate','postal_code'];
   const uae_address = {};
@@ -1580,6 +1583,7 @@ async function editEmployee(eid) {
   html += '<div class="form-row"><div class="form-group"><label>Laptop Serial No.</label><input id="edit-company_laptop" value="'+(u.company_laptop||'')+'"></div><div class="form-group"><label>Phone IMEI</label><input id="edit-company_phone" value="'+(u.company_phone||'')+'"></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Locker Number</label><input id="edit-locker_number" value="'+(u.locker_number||'')+'"></div><div class="form-group"><label>Uniform Size</label><select id="edit-uniform_size"><option value="">--</option>'+((mGet('uniform_size').length?mGet('uniform_size'):['XS','S','M','L','XL','XXL','XXXL'])).map(s=>'<option value="'+s+'"'+((u.uniform_size||'').toUpperCase()===String(s).toUpperCase()?' selected':'')+'>'+s+'</option>').join('')+'</select></div></div>';
   html += '<div class="form-row"><div class="form-group"><label>Access Card No.</label><input id="edit-access_card_number" value="'+(u.access_card_number||'')+'"></div><div class="form-group"><label>Punch ID (BioTime)</label><input id="edit-biometric_id" data-testid="edit-biometric-id" placeholder="number on the punch machine" value="'+(u.biometric_id||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group" style="flex:1"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500"><input type="checkbox" id="edit-attendance_exempt" data-testid="edit-attendance-exempt"'+(u.attendance_exempt?' checked':'')+' style="width:18px;height:18px;cursor:pointer"> No punch needed (owner / partner) — working days count as present on the attendance sheet</label></div></div>';
   
   // Reporting
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Reporting Hierarchy</h4>';
@@ -1726,6 +1730,8 @@ async function submitEditEmployee(eid) {
   body.assigned_branches_heads_shown = Array.from(assignedBranchCbs).map(cb => cb.value).filter(v => (window._portalBranches || []).some(b => (b.name || b.branch_id || '').toUpperCase() === v && String(b.director_id || '') === String(eid)));
   const _aiEl = document.getElementById('edit-always_include_in_targets');
   if(_aiEl) body.always_include_in_targets = !!_aiEl.checked;
+  const _axEl = document.getElementById('edit-attendance_exempt');
+  if(_axEl) body.attendance_exempt = !!_axEl.checked;
   const _exEl = document.getElementById('edit-exclude_from_targets');   // pt.302
   if(_exEl) { body.exclude_from_targets = !!_exEl.checked; if(_exEl.checked) body.always_include_in_targets = false; }
   // pt.279 — roster sanity: ticking the override for an HO / non-sales person needs an explicit OK
@@ -2749,7 +2755,7 @@ function showImportEmployeeModal() {
         <button onclick="document.getElementById('import-modal').remove()" style="border:none;background:none;font-size:22px;cursor:pointer;color:#999">&times;</button>
       </div>
       <div style="background:#FEF3C7;border:1px solid #F59E0B;border-radius:8px;padding:12px;margin-bottom:20px;font-size:13px;color:#92400E">
-        <strong>Note:</strong> Recognised columns: Employee ID, Employee Name, Designation, Department, Section, Branch, DOJ, <strong>Date of Birth</strong>, Email, PREFIX + mobile no, Gender, Nationality, Passport/Emirates ID, BloodGroup, <strong>marital status</strong>, Religion. Existing employees are updated, new ones created. Dates must be DD/MM/YYYY.
+        <strong>Note:</strong> Recognised columns: Employee ID, Employee Name, Designation, Department, Section, Branch, DOJ, <strong>Date of Birth</strong>, Email, PREFIX + mobile no, Gender, Nationality, Passport/Emirates ID, BloodGroup, <strong>marital status</strong>, Religion. Choose below what the file is for. Dates must be DD/MM/YYYY.
       </div>
       <div style="margin-bottom:16px">
         <label style="display:block;font-weight:600;margin-bottom:6px;color:#333">Select Excel File (.xlsx)</label>
@@ -2759,18 +2765,23 @@ function showImportEmployeeModal() {
         <label style="display:block;font-weight:600;margin-bottom:6px;color:#333">File Password <span style="font-weight:400;color:#999">(only if the Excel is password-protected)</span></label>
         <input type="password" id="import-file-password" placeholder="Leave blank if the file is not protected" style="width:100%;padding:8px 12px;border:1px solid #D1D5DB;border-radius:6px" />
       </div>
-      <div style="margin-bottom:16px">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-          <input type="checkbox" id="import-inactive" style="width:18px;height:18px;accent-color:#C04365" />
-          <span style="font-size:14px;color:#333">Mark all imported employees as <strong>Inactive/Resigned</strong></span>
+      <div style="margin-bottom:16px" data-testid="import-mode-box">
+        <label style="display:block;font-weight:600;margin-bottom:8px;color:#333">What is in this file?</label>
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin-bottom:8px">
+          <input type="radio" name="import-mode" value="new_only" data-testid="import-mode-new_only" checked style="width:16px;height:16px;accent-color:#C04365;margin-top:2px" />
+          <span style="font-size:14px;color:#333"><strong>New staff only</strong> — add employees not yet in the system<br/><small style="color:#666;font-size:11px">Anyone already in Nishka One is skipped and left exactly as it is.</small></span>
         </label>
-      </div>
-      <div style="margin-bottom:16px">
-        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer">
-          <input type="checkbox" id="import-deactivate-missing" style="width:18px;height:18px;accent-color:#C04365;margin-top:2px" />
-          <span style="font-size:14px;color:#333">This is the full <strong>Active List</strong> — mark employees <strong>not in this file</strong> as Resigned
-            <br/><small style="color:#666;font-size:11px">Reconciles resigned staff automatically. SuperAdmin &amp; owner (007) are never touched.</small>
-          </span>
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin-bottom:8px">
+          <input type="radio" name="import-mode" value="update" data-testid="import-mode-update"  style="width:16px;height:16px;accent-color:#C04365;margin-top:2px" />
+          <span style="font-size:14px;color:#333">New staff + <strong>update</strong> existing employees<br/><small style="color:#666;font-size:11px">Existing employees get the values from the sheet; nobody is switched off.</small></span>
+        </label>
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin-bottom:8px">
+          <input type="radio" name="import-mode" value="resigned" data-testid="import-mode-resigned"  style="width:16px;height:16px;accent-color:#C04365;margin-top:2px" />
+          <span style="font-size:14px;color:#333"><strong>Resigned list</strong> — mark the people in this file as resigned<br/><small style="color:#666;font-size:11px">Safety lock: at most 5 people can be switched off in one day.</small></span>
+        </label>
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin-bottom:8px">
+          <input type="radio" name="import-mode" value="active_list" data-testid="import-mode-active_list"  style="width:16px;height:16px;accent-color:#C04365;margin-top:2px" />
+          <span style="font-size:14px;color:#333">Full <strong>Active List</strong> — mark everyone NOT in this file as resigned<br/><small style="color:#666;font-size:11px">Only for a complete staff list. Safety lock: refused if more than 5 people would be switched off in a day. SuperAdmin &amp; 007 are never touched.</small></span>
         </label>
       </div>
       <div style="margin-bottom:20px">
@@ -2801,8 +2812,8 @@ async function executeImport() {
   const file = fileInput.files[0];
   if (!file) { alert('Please select an Excel file'); return; }
 
-  const markInactive = document.getElementById('import-inactive').checked;
-  const deactivateMissing = document.getElementById('import-deactivate-missing').checked;
+  const mode = (document.querySelector('input[name="import-mode"]:checked') || {}).value || 'new_only';  // pt.524
+  const markInactive = mode === 'resigned', deactivateMissing = mode === 'active_list', onlyNew = mode === 'new_only';
   const defaultPwd = document.getElementById('import-password').value || '1';
   const filePwd = (document.getElementById('import-file-password').value || '').trim();
   const btn = document.getElementById('import-btn');
@@ -2819,7 +2830,7 @@ async function executeImport() {
     const formData = new FormData();
     formData.append('file', file);
 
-    const url = API + '/employees/import-excel?mark_as_inactive=' + markInactive + '&deactivate_missing=' + deactivateMissing + '&default_password=' + encodeURIComponent(defaultPwd) + (filePwd ? '&file_password=' + encodeURIComponent(filePwd) : '');
+    const url = API + '/employees/import-excel?mark_as_inactive=' + markInactive + '&deactivate_missing=' + deactivateMissing + '&only_new=' + onlyNew + '&default_password=' + encodeURIComponent(defaultPwd) + (filePwd ? '&file_password=' + encodeURIComponent(filePwd) : '');
     document.getElementById('import-bar').style.width = '60%';
 
     const res = await fetch(url, { method: 'POST', body: formData });
@@ -2837,7 +2848,7 @@ async function executeImport() {
         '<div style="margin-top:6px;font-size:13px;color:#333">' +
         '<span style="color:#10B981;font-weight:600">' + data.created + '</span> created, ' +
         '<span style="color:#3B82F6;font-weight:600">' + data.updated + '</span> updated, ' +
-        '<span style="color:#9CA3AF">' + data.skipped + '</span> skipped' +
+        '<span style="color:#9CA3AF">' + data.skipped + '</span> skipped' + (data.existing_skipped ? ' (' + data.existing_skipped + ' already in the system, left untouched)' : '') +
         (data.deactivated ? ', <span style="color:#DC2626;font-weight:600">' + data.deactivated + '</span> marked resigned' : '') +
         '</div>' + errHtml + '</div>';
       result.style.display = 'block';

@@ -252,7 +252,7 @@ def parse_excel_row(headers, row_values, is_resigned=False):
             role = "chairman"
         elif 'managing director' in d_lower or d_lower.startswith('md'):
             role = "md"
-        elif 'coo' in d_lower:
+        elif re.search(r'\bcoo\b', d_lower):  # pt.524 — not "COORDINATOR"
             role = "coo"
         elif 'director' in d_lower:
             role = "director"
@@ -260,7 +260,7 @@ def parse_excel_row(headers, row_values, is_resigned=False):
             role = "hod"
         elif 'manager' in d_lower or 'store head' in d_lower:
             role = "manager"
-        elif 'hod' in d_lower:
+        elif re.search(r'\bhod\b', d_lower):
             role = "hod"
 
     # Emails
@@ -367,6 +367,7 @@ async def import_employees_from_excel(
     default_password: str = Query("test123", description="Default password for new employees"),
     file_password: Optional[str] = Query(None, description="Password to open a protected/encrypted Excel file"),
     deactivate_missing: bool = Query(False, description="Mark active employees NOT present in this file as resigned/inactive (active-list reconciliation)"),
+    only_new: bool = Query(False, description="pt.524 — add only employees not already in the system; existing ones are left untouched"),
 ):
     """Import employees from Excel file. Updates existing, creates new."""
     if not file.filename.endswith(('.xlsx', '.xls')):
@@ -374,6 +375,24 @@ async def import_employees_from_excel(
 
     contents = await file.read()
     headers, data_rows = read_excel_to_rows(contents, file_password=file_password)
+
+    # pt.524 — safety lock: work out who this upload would switch off BEFORE writing anything (max 5 a day)
+    from helpers.deactivation_guard import guard_deactivations
+    file_ids = []
+    for rv in data_rows:
+        try:
+            _e = parse_excel_row(headers, rv, is_resigned=mark_as_inactive)
+        except Exception:  # noqa: BLE001 — bad rows are reported by the main loop
+            _e = None
+        if _e:
+            file_ids.append(_e["employee_id"])
+    active_now = set(await db.users.distinct("employee_id", {"is_active": {"$ne": False}}))
+    to_off = [i for i in file_ids if i in active_now] if mark_as_inactive else []
+    if deactivate_missing and not mark_as_inactive and file_ids:
+        to_off += sorted(active_now - set(PROTECTED_EMPLOYEE_IDS) - set(file_ids))
+    if not only_new:
+        await guard_deactivations(to_off)
+    existing_skipped = 0
 
     created = 0
     updated = 0
@@ -396,6 +415,10 @@ async def import_employees_from_excel(
             # Check if employee exists
             existing = await db.users.find_one({"employee_id": emp_id})
 
+            if existing and only_new:  # pt.524 — "new staff only": existing employees are never touched
+                existing_skipped += 1
+                skipped += 1
+                continue
             if existing:
                 # Update existing - don't overwrite password or certain admin fields
                 employee.pop("role", None)  # Don't change role on update
@@ -451,7 +474,7 @@ async def import_employees_from_excel(
     # System / owner logins are always protected.
     deactivated = 0
     deactivated_employees = []
-    if deactivate_missing and not mark_as_inactive and seen_ids:
+    if deactivate_missing and not mark_as_inactive and seen_ids and not only_new:
         protected = set(PROTECTED_EMPLOYEE_IDS) | seen_ids
         async for u in db.users.find(
             {"is_active": {"$ne": False}, "employee_id": {"$nin": list(protected)}},
@@ -485,6 +508,7 @@ async def import_employees_from_excel(
         "success": True,
         "message": (
             f"Import complete: {created} created, {updated} updated, {skipped} skipped"
+            + (f" ({existing_skipped} already in the system, left untouched)" if only_new else "")
             + (f", {deactivated} marked resigned" if deactivate_missing else "")
             + (f", {targets_removed} GP target(s) removed" if targets_removed else "")
             + (f", {len(transfers)} transfer(s) re-pointed to the new store's heads" if transfers else "")
@@ -492,6 +516,7 @@ async def import_employees_from_excel(
         "created": created,
         "updated": updated,
         "skipped": skipped,
+        "existing_skipped": existing_skipped,
         "deactivated": deactivated,
         "deactivated_employees": deactivated_employees[:50],
         "targets_removed": targets_removed,
@@ -523,6 +548,18 @@ async def import_employees_from_url(body: dict):
             contents = await resp.read()
 
     headers, data_rows = read_excel_to_rows(contents, file_password=file_password)
+    if mark_as_inactive:  # pt.524 — safety lock (max 5 switched off a day)
+        from helpers.deactivation_guard import guard_deactivations
+        _active = set(await db.users.distinct("employee_id", {"is_active": {"$ne": False}}))
+        _ids = []
+        for rv in data_rows:
+            try:
+                _e = parse_excel_row(headers, rv, is_resigned=True)
+            except Exception:  # noqa: BLE001
+                _e = None
+            if _e and _e["employee_id"] in _active:
+                _ids.append(_e["employee_id"])
+        await guard_deactivations(_ids)
 
     created = 0
     updated = 0
@@ -600,6 +637,25 @@ async def migrate_employees(
     """
     results = {"steps": [], "success": True}
 
+    # pt.524 — safety lock: wiping every employee is blocked on a live system; resigned lists obey the 5-a-day limit
+    from helpers.deactivation_guard import guard_deactivations, refuse_mass_delete
+    if clear_existing:
+        await refuse_mass_delete()
+    if resigned_file and resigned_file.filename:
+        _rc = await resigned_file.read()
+        await resigned_file.seek(0)
+        _h, _rows = read_excel_to_rows(_rc, file_password=file_password)
+        _active = set(await db.users.distinct("employee_id", {"is_active": {"$ne": False}}))
+        _ids = []
+        for rv in _rows:
+            try:
+                _e = parse_excel_row(_h, rv, is_resigned=True)
+            except Exception:  # noqa: BLE001
+                _e = None
+            if _e and _e["employee_id"] in _active:
+                _ids.append(_e["employee_id"])
+        await guard_deactivations(_ids)
+
     # Step 1: Clear existing employees (except superadmin)
     if clear_existing:
         delete_result = await db.users.delete_many({"employee_id": {"$ne": "superadmin"}})
@@ -667,6 +723,7 @@ async def migrate_employees(
                         employee["updated_at"] = datetime.utcnow().isoformat()
                         employee["is_active"] = False
                         employee["status"] = "inactive"
+                        employee.setdefault("deactivated_at", datetime.utcnow().isoformat())
                         await db.users.update_one({"employee_id": emp_id}, {"$set": employee})
                         updated += 1
                     else:

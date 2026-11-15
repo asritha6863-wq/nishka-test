@@ -58,7 +58,7 @@ const fmt = (n: number) => Math.round(n).toLocaleString();
  *
  * Driven by: GET /branch-targets/achievement
  */
-export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateFrom, dateTo }: { year: number; month: number; metric?: 'sales' | 'gp'; dateFrom?: string; dateTo?: string }) {
+export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateFrom, dateTo, branchFilter = [] }: { year: number; month: number; metric?: 'sales' | 'gp'; dateFrom?: string; dateTo?: string; branchFilter?: string[] }) {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
   const [granularity, setGranularity] = useState<Granularity>('monthly');
@@ -72,6 +72,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
   const [showTrendInfo, setShowTrendInfo] = useState(false);
 
   const usingCustomRange = !!(dateFrom && dateTo);
+  const branchKey = branchFilter.join(',');
 
   const load = useCallback(async () => {
     try {
@@ -79,8 +80,9 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
       setError('');
       const eid = user?.employee_id ? `&employee_id=${encodeURIComponent(user.employee_id)}` : '';
       const range = usingCustomRange ? `&date_from=${dateFrom}&date_to=${dateTo}` : '';
+      const bq = branchKey ? `&branch=${encodeURIComponent(branchKey)}` : '';
       const res = await api.get(
-        `/branch-targets/achievement?year=${year}&month=${month}&metric=${metric}&granularity=${granularity}${eid}${range}`
+        `/branch-targets/achievement?year=${year}&month=${month}&metric=${metric}&granularity=${granularity}${eid}${range}${bq}`
       );
       setHasTargets(!!res.data?.has_targets);
       setBranches(res.data?.branches || []);
@@ -89,7 +91,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
     } finally {
       setLoading(false);
     }
-  }, [year, month, metric, granularity, user, dateFrom, dateTo, usingCustomRange]);
+  }, [year, month, metric, granularity, user, dateFrom, dateTo, usingCustomRange, branchKey]);
 
   useEffect(() => { load(); }, [load]);
 

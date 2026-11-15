@@ -5,10 +5,11 @@ import calendar
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from database import db
 from helpers.branch_scope import get_user_allowed_branches, normalize_branch
+from helpers.session_auth import current_actor
 
 router = APIRouter(prefix="/api/upload-checklist", tags=["upload-checklist"])
 
@@ -175,8 +176,15 @@ async def _targets_item(year: int, month: int, scope: Optional[set]) -> dict:
             "detail": "Target sheet and staff GP targets set for every store" if st == "ok" else f"Check: {', '.join(bad)}"}
 
 
+def can_view(actor: dict) -> bool:
+    """Owner's rule (pt.525): only 007 and Super Admin see which files are stale / missing."""
+    return str(actor.get("employee_id") or "") == "007" or (actor.get("role") or "").strip().lower() == "superadmin"
+
+
 @router.get("")
-async def upload_checklist(employee_id: str = Query(...), year: Optional[int] = Query(None), month: Optional[int] = Query(None, ge=1, le=12)):
+async def upload_checklist(request: Request, employee_id: str = Query(...), year: Optional[int] = Query(None), month: Optional[int] = Query(None, ge=1, le=12)):
+    if not can_view(current_actor(request)):
+        raise HTTPException(status_code=403, detail="Only 007 and Super Admin can see the upload checklist")
     today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
     y, m = year or today.year, month or today.month
     allowed = await get_user_allowed_branches(db, employee_id)

@@ -19,6 +19,7 @@ import { KpiCard, MiniMetric, TargetProgressRow, IncentiveForecast, TrendChart, 
 import { BreakdownModal } from '../../components/sales/BreakdownModal';
 import { VelocityRadarModal, SaveViewDialog, RadarDrillModal, PivotModal } from '../../components/sales/SalesModals';
 import { UploadChecklistCard } from '../../components/sales/UploadChecklistCard';
+import { CustomRangeApply } from '../../components/sales/CustomRangeApply';
 
 const MONTH_NAMES = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
 
@@ -44,6 +45,12 @@ export default function SalesTab() {
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [fromDate, setFromDate] = useState(todayStr());
   const [toDate, setToDate] = useState(todayStr());
+  // pt.525 — custom range: pick both dates first, data loads once on Apply
+  const [draftFrom, setDraftFrom] = useState(todayStr());
+  const [draftTo, setDraftTo] = useState(todayStr());
+  useEffect(() => { setDraftFrom(fromDate); setDraftTo(toDate); }, [fromDate, toDate]);
+  // pt.525 — the upload checklist / data-gap warning is only for 007 and Super Admin
+  const canSeeUploadStatus = user?.employee_id === '007' || (user?.role || '').toLowerCase() === 'superadmin';
   const [selectedBranches, setSelectedBranches] = useState<string[]>([]);
   const [selectedArticles, setSelectedArticles] = useState<string[]>([]);
   // v213.66 — Purity multi-select filter (14kt / 18kt / 22kt / 24kt).
@@ -99,6 +106,7 @@ export default function SalesTab() {
   // yellow banner with the gap message. Silent failure — banner just
   // doesn't appear if the endpoint is unreachable.
   React.useEffect(() => {
+    if (!canSeeUploadStatus) return;
     let cancelled = false;
     (async () => {
       try {
@@ -111,7 +119,7 @@ export default function SalesTab() {
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [canSeeUploadStatus]);
 
   // Reset search/sort on each modal open.
   React.useEffect(() => {
@@ -593,7 +601,7 @@ export default function SalesTab() {
             gold and diamond data have diverged (e.g. user uploaded the
             latest Gold Excel but forgot Diamond). Dismissable; auto-
             re-appears next session if the gap persists. */}
-        {coverageWarning && !coverageDismissed && (
+        {canSeeUploadStatus && coverageWarning && !coverageDismissed && (
           <View
             style={{
               marginHorizontal: 12, marginTop: 8,
@@ -669,15 +677,22 @@ export default function SalesTab() {
 
         {/* Date Navigation */}
         {period === 'custom' && (
-          <View style={s.customDateRow} testID="custom-date">
-            <TouchableOpacity style={s.datePickerBtn} onPress={() => setShowFromCal(true)}>
-              <Text style={s.dateInputLabel}>From</Text>
-              <Text style={s.datePickerValue}>{toDisplay(fromDate) || 'Select date'}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={s.datePickerBtn} onPress={() => setShowToCal(true)}>
-              <Text style={s.dateInputLabel}>To</Text>
-              <Text style={s.datePickerValue}>{toDisplay(toDate) || 'Select date'}</Text>
-            </TouchableOpacity>
+          <View testID="custom-date">
+            <View style={s.customDateRow}>
+              <TouchableOpacity style={s.datePickerBtn} onPress={() => setShowFromCal(true)} testID="custom-from-btn">
+                <Text style={s.dateInputLabel}>From</Text>
+                <Text style={s.datePickerValue}>{toDisplay(draftFrom) || 'Select date'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={s.datePickerBtn} onPress={() => setShowToCal(true)} testID="custom-to-btn">
+                <Text style={s.dateInputLabel}>To</Text>
+                <Text style={s.datePickerValue}>{toDisplay(draftTo) || 'Select date'}</Text>
+              </TouchableOpacity>
+            </View>
+            <CustomRangeApply
+              dirty={draftFrom !== fromDate || draftTo !== toDate}
+              invalid={!draftFrom || !draftTo || draftFrom > draftTo}
+              onApply={() => { setFromDate(draftFrom); setToDate(draftTo); }}
+            />
           </View>
         )}
         {period === 'month' && (
@@ -724,8 +739,8 @@ export default function SalesTab() {
 
         {error ? <Text style={s.errorText}>{error}</Text> : null}
 
-        {/* pt.488 — monthly upload checklist (sales · stock · scheme · targets) for store heads and HO */}
-        {!!user?.employee_id && (user?.role || 'employee') !== 'employee' && (
+        {/* pt.488 — monthly upload checklist (sales · stock · scheme · targets); pt.525 — 007 and Super Admin only */}
+        {canSeeUploadStatus && !!user?.employee_id && (
           <UploadChecklistCard
             employeeId={user.employee_id}
             year={year}
@@ -739,6 +754,7 @@ export default function SalesTab() {
           month={period === 'month' ? month : (new Date().getMonth() + 1)}
           dateFrom={period === 'custom' ? fromDate : undefined}
           dateTo={period === 'custom' ? toDate : undefined}
+          branchFilter={selectedBranches}
         />
 
         {/* Yearly + MTD branch targets — Sales & GP achievement (matches user's "Year" tab intent) */}
@@ -748,6 +764,7 @@ export default function SalesTab() {
           focus={period === 'year' ? 'ytd' : 'both'}
           dateFrom={period === 'custom' ? fromDate : undefined}
           dateTo={period === 'custom' ? toDate : undefined}
+          branches={selectedBranches}
         />
 
         {/* KPI Row 1: Turnover */}
@@ -1305,8 +1322,8 @@ export default function SalesTab() {
         visible={showFromCal}
         onClose={() => setShowFromCal(false)}
         title="Select From Date"
-        selectedDate={fromDate}
-        onSelect={(d) => { setFromDate(d); setShowFromCal(false); }}
+        selectedDate={draftFrom}
+        onSelect={(d) => { setDraftFrom(d); setShowFromCal(false); }}
       />
 
       {/* Calendar Picker - To */}
@@ -1314,8 +1331,8 @@ export default function SalesTab() {
         visible={showToCal}
         onClose={() => setShowToCal(false)}
         title="Select To Date"
-        selectedDate={toDate}
-        onSelect={(d) => { setToDate(d); setShowToCal(false); }}
+        selectedDate={draftTo}
+        onSelect={(d) => { setDraftTo(d); setShowToCal(false); }}
       />
       {/* v213.17 (19/05/2026): Dashboard-level Pivot View modal. */}
       {/* Dashboard Pivot view — extracted to components/sales/SalesModals.tsx */}
