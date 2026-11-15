@@ -57,7 +57,7 @@ export default function MyMonth() {
             {data.exempt ? <Text style={s.note} testID="my-month-exempt">No punch needed for you — working days count as present.</Text> : <LateCard data={data} />}
             <MonthGrid days={data.days} picked={picked?.date} onPick={setPicked} />
             {picked && <DayDetail day={picked} />}
-            <Text style={s.foot}>Punches from the fingerprint machine reach the app within about an hour. {data.locked ? 'HR has locked this month for salary.' : 'HR can still correct days until the month is locked for salary.'} Something wrong? Tell HR.</Text>
+            <Text style={s.foot}>Punches from the fingerprint machine reach the app within about an hour. {data.late_rule?.period_from ? `This month's salary counts ${data.late_rule.period_from.slice(8, 10)}/${data.late_rule.period_from.slice(5, 7)} to ${data.late_rule.period_to.slice(8, 10)}/${data.late_rule.period_to.slice(5, 7)}; later days are paid as present and checked next month. ` : ''} {data.locked ? 'HR has locked this month for salary.' : 'HR can still correct days until the month is locked for salary.'} Something wrong? Tell HR.</Text>
           </>
         )}
       </ScrollView>

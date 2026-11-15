@@ -136,6 +136,10 @@ from routes import attendance_sheet as _attendance_sheet  # pt.523 — monthly a
 app.include_router(_attendance_sheet.router)
 from routes import salary_sheet as _salary_sheet  # pt.526 — salaries from one Excel sheet
 app.include_router(_salary_sheet.router)
+from routes import payroll_flow as _payroll_flow  # pt.527 — payroll approval steps (007 sets them) + payslip hold
+app.include_router(_payroll_flow.router)
+from routes import late_warning as _late_warning  # pt.527 — WhatsApp late warnings + 25th salary reminder to HR
+app.include_router(_late_warning.router)
 from routes import missed_punch_alert as _missed_punch  # pt.524 — Monday 10:30 missing punch-ins WhatsApp
 app.include_router(_missed_punch.router)
 app.include_router(crm.router)
@@ -845,6 +849,8 @@ async def _deferred_boot():
             asyncio.create_task(biotime_sync_loop())
             asyncio.create_task(_approval_digest.digest_loop())  # pt.521 — 10:00 UAE, Mon–Sat
             asyncio.create_task(_missed_punch.weekly_loop())  # pt.524 — Monday 10:30 UAE
+            asyncio.create_task(_late_warning.late_loop())  # pt.527 — late-time WhatsApp (09:00–21:00 UAE, every 30 min)
+            asyncio.create_task(_late_warning.salary_reminder_loop())  # pt.527 — 25th 10:00 UAE: staff with no salary → HR
 
             # Start Scheduled Sales Reports scheduler (polls every minute)
             from routes.scheduled_reports import start_scheduler as start_scheduled_reports

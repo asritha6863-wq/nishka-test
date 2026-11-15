@@ -2038,7 +2038,7 @@ async function showPortalAccessModal(eid, name) {
     {title: 'Sales & Incentives', keys: ['sales-analysis', 'sales-dashboard', 'stock-turn', 'scheduled-reports', 'incentive-calculator', 'incentive-settings', 'incentive-pool', 'incentive-exemptions', 'target-audit', 'audit-signoffs', 'salesperson-linking']},
     {title: 'Payroll', keys: ['attendance-sheet', 'payroll-analytics', 'payroll-settings', 'salary-grades', 'employee-salary', 'advances', 'payroll-process', 'payslips']},
     {title: 'HR & People', keys: ['dashboard', 'users', 'scores', 'store-ranking', 'employee-positions', 'hr-completed', 'employee-feedback', 'profile-approvals']},
-    {title: 'Attendance', keys: ['shift-master', 'weekly-off-rules', 'leave-accrual-rules', 'holiday-master', 'roster-management', 'leave-accrual-run', 'branch-locations', 'face-approvals', 'biotime-dashboard', 'mobile-checkin-config']},
+    {title: 'Attendance', keys: ['late-rules', 'shift-master', 'weekly-off-rules', 'leave-accrual-rules', 'holiday-master', 'roster-management', 'leave-accrual-run', 'branch-locations', 'face-approvals', 'biotime-dashboard', 'mobile-checkin-config']},
     {title: 'Masters & Branches', keys: ['master-settings', 'categories', 'branches-admin', 'licence-calendar', 'category-remap']},
     {title: 'Customers — CRM & Scheme', keys: ['crm-admin', 'scheme-customers', 'crm-customers', 'walkins-admin']},
     {title: 'Tickets / Tasks', keys: ['helpdesk-settings', 'ticket-visibility', 'ticket-categories-mgmt', 'ticket-dashboard', 'ticket-routing', 'ticket-escalation', 'escalation-board', 'task-management', 'task-compliance']},

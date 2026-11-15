@@ -26,7 +26,7 @@ export function MonthGrid({ days, picked, onPick }: { days: any[]; picked?: stri
             <TouchableOpacity key={d.date} style={[s.cell, s.day, { backgroundColor: st.bg }, picked === d.date && s.picked]} onPress={() => onPick(d)} testID={`my-month-day-${d.date}`}>
               <Text style={s.num}>{Number(d.date.slice(8))}</Text>
               <Text style={[s.code, { color: st.fg }]}>{d.code || ' '}</Text>
-              {!!d.late_min && <View style={[s.dot, { backgroundColor: d.late_counted ? '#DC2626' : '#F59E0B' }]} />}
+              {!!d.late_min && <View style={[s.dot, { backgroundColor: d.late_cut ? '#7F1D1D' : d.late_counted ? '#DC2626' : '#F59E0B' }]} />}
             </TouchableOpacity>
           );
         })}
@@ -46,7 +46,8 @@ export function DayDetail({ day }: { day: any }) {
       {line('Check in', day.in, 'my-month-detail-in')}
       {line('Check out', day.out, 'my-month-detail-out')}
       {line('Hours', day.hours ? `${Number(day.hours).toFixed(1)} h` : null)}
-      {line('Late', day.late_min ? `${day.late_min} min (start ${day.start})${day.late_counted ? '' : ' · within the monthly allowance'}` : null, 'my-month-detail-late')}
+      {line('Late', day.late_min ? `${day.late_min} min (start ${day.start})${day.late_counted ? '' : ' · within the tolerance'}` : null, 'my-month-detail-late')}
+      {line('Salary cut', day.late_cut ? `${day.late_cut === 1 ? '½ day' : `${day.late_cut / 2} day`} for late time` : null, 'my-month-detail-cut')}
       {line('Note', day.note)}
       {day.changed_by_hr && <Text style={s.hr}>Changed by HR</Text>}
     </View>

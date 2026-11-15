@@ -80,7 +80,42 @@ async function renderPayrollSettings(c) {
     html += '<td>'+(comp.is_default?'<span style="color:#999;font-size:11px">System</span>':'<button class="btn btn-sm" style="background:#FFEBEE;color:#C62828" onclick="removePayrollComponent(\''+comp.name+'\')">Remove</button>')+'</td></tr>';
   });
   html += '</table></div>';
+  html += '<div id="pf-card"></div>';
   c.innerHTML = html;
+  _pfRender();
+}
+
+// pt.527 — payroll approval steps (only 007 changes them): HR prepares → each step approves → final
+async function _pfRender() {
+  const r = await fetch(API + '/payroll/flow');
+  window._pf = await r.json();
+  _pfPaint();
+}
+function _pfPaint() {
+  const el = document.getElementById('pf-card'), f = window._pf; if (!el || !f) return;
+  let h = '<div class="card" data-testid="pf-card"><h3>Payroll approval steps</h3><p style="font-size:12.5px;color:#666;margin:0 0 10px">HR prepares the payroll and sends it for approval. Each step below approves in turn; after the last step the payroll is final and staff see their payslips. ' + 'Only 007 can change these steps.' + '</p>';
+  h += '<table><tr><th>#</th><th>Step</th><th>Approvers (employee IDs, comma separated)</th><th>Who must approve</th>' + (f.can_edit ? '<th></th>' : '') + '</tr>';
+  f.steps.forEach((s, i) => {
+    const ids = s.approvers.map(a => a.employee_id).join(', '), names = s.approvers.map(a => a.name).join(', ');
+    h += '<tr data-testid="pf-step-' + i + '"><td>' + (i + 1) + '</td><td>' + (f.can_edit ? '<input class="pf-label" data-testid="pf-label-' + i + '" value="' + _ssEsc(s.label) + '" style="width:100%">' : _ssEsc(s.label)) + '</td><td>' +
+      (f.can_edit ? '<input class="pf-ids" data-testid="pf-ids-' + i + '" value="' + _ssEsc(ids) + '" style="width:100%">' : '') + '<div style="font-size:11px;color:#666">' + _ssEsc(names) + '</div></td><td>' +
+      (f.can_edit ? '<select class="pf-mode" data-testid="pf-mode-' + i + '"><option value="all"' + (s.mode === 'all' ? ' selected' : '') + '>All of them</option><option value="any"' + (s.mode !== 'all' ? ' selected' : '') + '>Any one</option></select>' : (s.mode === 'all' ? 'All of them' : 'Any one')) + '</td>' +
+      (f.can_edit ? '<td><button class="btn btn-sm" style="background:#FFEBEE;color:#C62828" data-testid="pf-remove-' + i + '" onclick="_pfRemove(' + i + ')">Remove</button></td>' : '') + '</tr>';
+  });
+  h += '</table>';
+  if (f.can_edit) h += '<div style="display:flex;gap:8px;margin-top:10px;align-items:center"><button class="btn btn-outline btn-sm" data-testid="pf-add" onclick="_pfAdd()">+ Add step</button><button class="btn btn-primary btn-sm" data-testid="pf-save" onclick="_pfSave()">Save steps</button><span id="pf-msg" data-testid="pf-msg" style="font-size:12px"></span></div>';
+  el.innerHTML = h + '</div>';
+}
+function _pfCollect() { return Array.from(document.querySelectorAll('#pf-card tr[data-testid^="pf-step-"]')).map(tr => ({ label: tr.querySelector('.pf-label').value, mode: tr.querySelector('.pf-mode').value, approvers: tr.querySelector('.pf-ids').value.split(',').map(x => x.trim()).filter(Boolean) })); }
+function _pfSet(st) { window._pf.steps = st.map(s => ({ label: s.label, mode: s.mode, approvers: s.approvers.map(e => ({ employee_id: e, name: e })) })); _pfPaint(); }
+function _pfAdd() { const st = _pfCollect(); st.push({ label: 'New step', mode: 'any', approvers: [] }); _pfSet(st); }
+function _pfRemove(i) { const st = _pfCollect(); st.splice(i, 1); _pfSet(st); }
+async function _pfSave() {
+  const m = document.getElementById('pf-msg');
+  const r = await fetch(API + '/payroll/flow', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ steps: _pfCollect() }) });
+  const d = await r.json();
+  if (!r.ok) { m.style.color = '#C62828'; m.textContent = d.detail || 'Could not save'; return; }
+  _pfRender().then(() => { const m2 = document.getElementById('pf-msg'); if (m2) { m2.style.color = '#2E7D32'; m2.textContent = 'Saved.'; } });
 }
 
 async function savePayrollSettings() {
@@ -245,32 +280,48 @@ async function recordAdvPayment(advId, defAmt){
 
 // ============ PAYROLL PROCESSING PAGE ============
 
+const _PAY_MN = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function _payBadge(r) {
+  const b = (t, fg, bg) => '<span data-testid="pay-status-' + r.run_id + '" style="color:' + fg + ';background:' + bg + ';padding:2px 8px;border-radius:4px;font-size:11px">' + t + '</span>';
+  if (r.status === 'draft') return b('Draft — HR preparing', '#E65100', '#FFF3E0');
+  if (r.status === 'pending') { const st = (r.steps || [])[r.step || 0] || {}, n = (st.approvers || []).length, d = (r.step_done || []).length;
+    return b('Waiting: ' + _ssEsc(r.step_label || '') + (st.mode === 'all' && n > 1 ? ' (' + d + '/' + n + ' approved)' : ''), '#1565C0', '#E3F2FD'); }
+  if (r.status === 'rejected') return b('Sent back to HR', '#C62828', '#FFEBEE');
+  if (r.status === 'finalised' || r.status === 'coo_approved') return b('Final', '#2E7D32', '#E8F5E9');
+  return b(_ssEsc(r.status), '#555', '#eee');
+}
+
 async function renderPayrollProcess(c) {
-  const now=new Date();
-  let runs=[];try{const r=await fetch(API+'/payroll/runs?year='+now.getFullYear());runs=await r.json();}catch(e){}
-
+  const now = new Date();
+  let runs = [], flow = { steps: [] };
+  try { const r = await fetch(API + '/payroll/runs?year=' + now.getFullYear()); runs = r.ok ? await r.json() : []; } catch (e) {}
+  try { flow = await (await fetch(API + '/payroll/flow')).json(); } catch (e) {}
+  const canPrep = typeof _ssCan !== 'function' || _ssCan('update');
+  const me = currentUser.employee_id, owner = me === '007' || currentUser.role === 'superadmin';
   let html = '<div class="page-header"><h2>Payroll Processing</h2></div>';
-  html += '<div class="card"><h3>Generate Payroll</h3>';
-  html += '<p style="color:#666;font-size:13px;margin-bottom:12px">Auto-calculates salary, overtime, holiday pay, and deductions for all employees.</p>';
-  html += '<div class="form-row"><div class="form-group" style="flex:0 0 120px"><label>Month</label><select id="pay-month">';
-  for(let m=1;m<=12;m++){const mn=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][m-1];html+='<option value="'+m+'"'+(m===now.getMonth()+1?' selected':'')+'>'+mn+'</option>';}
-  html += '</select></div><div class="form-group" style="flex:0 0 100px"><label>Year</label><input type="number" id="pay-year" value="'+now.getFullYear()+'" min="2024"></div>';
-  html += '<div style="align-self:end"><button class="btn btn-primary" onclick="generatePayroll()">Generate</button></div></div>';
-  html += '<div class="result" id="pay-gen-result"></div></div>';
-
-  html += '<div class="card"><h3>Payroll Runs ('+now.getFullYear()+')</h3>';
-  if(runs.length===0){html+='<p style="color:#999">No runs yet.</p>';}
-  else{
-    html += '<table><tr><th>Run</th><th>Month</th><th>Employees</th><th>Gross</th><th>Deductions</th><th>Net Pay</th><th>Status</th><th>Actions</th></tr>';
-    runs.forEach(r=>{
-      const mn=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][r.month-1];
-      let sb='';
-      switch(r.status){case 'draft':sb='<span style="color:#E65100;background:#FFF3E0;padding:2px 8px;border-radius:4px;font-size:11px">Draft</span>';break;case 'finance_approved':sb='<span style="color:#1565C0;background:#E3F2FD;padding:2px 8px;border-radius:4px;font-size:11px">Finance OK</span>';break;case 'coo_approved':sb='<span style="color:#2E7D32;background:#E8F5E9;padding:2px 8px;border-radius:4px;font-size:11px">COO Approved</span>';break;case 'rejected':sb='<span style="color:#C62828;background:#FFEBEE;padding:2px 8px;border-radius:4px;font-size:11px">Rejected</span>';break;}
-      let act='';
-      if(r.status==='draft')act='<button class="btn btn-sm" style="background:#E3F2FD;color:#1565C0" onclick="payrollAction(\''+r.run_id+'\',\'finance_approve\')">Finance Approve</button> ';
-      if(r.status==='finance_approved')act='<button class="btn btn-sm" style="background:#E8F5E9;color:#2E7D32" onclick="payrollAction(\''+r.run_id+'\',\'coo_approve\')">COO Approve</button> ';
-      act+='<button class="btn btn-outline btn-sm" onclick="viewPayslips(\''+r.run_id+'\')">Payslips</button>';
-      html += '<tr><td style="font-size:11px">'+r.run_id+'</td><td><strong>'+mn+' '+r.year+'</strong></td><td>'+r.employee_count+'</td><td>'+r.currency+' '+Number(r.total_gross).toLocaleString()+'</td><td style="color:#C62828">'+Number(r.total_deductions).toLocaleString()+'</td><td style="font-weight:700;color:#2E7D32">'+r.currency+' '+Number(r.total_net).toLocaleString()+'</td><td>'+sb+'</td><td>'+act+'</td></tr>';
+  html += '<div class="card" data-testid="pay-flow"><b>How payroll is approved:</b> HR prepares → ' + flow.steps.map(s => _ssEsc(s.label) + ' (' + s.approvers.map(a => _ssEsc((a.name || '').split(' ')[0] || a.employee_id)).join(s.mode === 'all' ? ' + ' : ' / ') + (s.mode === 'all' && s.approvers.length > 1 ? ', all must approve' : '') + ')').join(' → ') + ' → final. <span style="color:#666;font-size:12px">Steps are set in Payroll Settings (007 only).</span></div>';
+  if (canPrep) {
+    html += '<div class="card"><h3>Prepare Payroll</h3>';
+    html += '<p style="color:#666;font-size:13px;margin-bottom:12px">Salary, overtime, holiday pay and deductions for every employee with a salary. Attendance counts from the 26th of last month to the 25th (cut-off in Late &amp; Salary Cut-off Rules); the rest of the month is paid as present. Staff still on annual leave at month end (back next month) are put on hold; their held salary is paid together with the month they are back.</p>';
+    html += '<div class="form-row"><div class="form-group" style="flex:0 0 120px"><label>Month</label><select id="pay-month" data-testid="pay-month">';
+    for (let m = 1; m <= 12; m++) html += '<option value="' + m + '"' + (m === now.getMonth() + 1 ? ' selected' : '') + '>' + _PAY_MN[m - 1] + '</option>';
+    html += '</select></div><div class="form-group" style="flex:0 0 100px"><label>Year</label><input type="number" id="pay-year" data-testid="pay-year" value="' + now.getFullYear() + '" min="2024"></div>';
+    html += '<div style="align-self:end"><button class="btn btn-primary" data-testid="pay-generate" onclick="generatePayroll()">Prepare</button></div></div>';
+    html += '<div class="result" id="pay-gen-result"></div></div>';
+  }
+  html += '<div class="card"><h3>Payroll Runs (' + now.getFullYear() + ')</h3>';
+  if (!runs.length) html += '<p style="color:#999" data-testid="pay-no-runs">No runs yet.</p>';
+  else {
+    html += '<table><tr><th>Month</th><th>Staff</th><th>Gross</th><th>Deductions</th><th>Net Pay</th><th>On hold</th><th>Held salary paid now</th><th>To pay</th><th>Status</th><th>Actions</th></tr>';
+    runs.forEach(r => {
+      const step = (r.steps || flow.steps.map(s => ({ approvers: s.approvers.map(a => a.employee_id) })))[r.step || 0] || {};
+      const mine = r.status === 'pending' && (owner || ((step.approvers || []).map(String).includes(me) && !(r.step_done || []).map(String).includes(me)));
+      let act = '';
+      if ((r.status === 'draft' || r.status === 'rejected') && canPrep) act += '<button class="btn btn-sm" style="background:#E3F2FD;color:#1565C0" data-testid="pay-submit-' + r.run_id + '" onclick="payrollSubmit(\'' + r.run_id + '\')">Send for approval</button> ';
+      if (mine) act += '<button class="btn btn-sm" style="background:#E8F5E9;color:#2E7D32" data-testid="pay-approve-' + r.run_id + '" onclick="payrollDecide(\'' + r.run_id + '\', true)">Approve</button> <button class="btn btn-sm" style="background:#FFEBEE;color:#C62828" data-testid="pay-sendback-' + r.run_id + '" onclick="payrollDecide(\'' + r.run_id + '\', false)">Send back</button> ';
+      act += '<button class="btn btn-outline btn-sm" data-testid="pay-payslips-' + r.run_id + '" onclick="viewPayslips(\'' + r.run_id + '\')">Payslips</button>';
+      const last = (r.history || [])[r.history ? r.history.length - 1 : 0];
+      html += '<tr data-testid="pay-run-' + r.run_id + '"><td><strong>' + _PAY_MN[r.month - 1] + ' ' + r.year + '</strong>' + (last && last.remarks ? '<div style="font-size:11px;color:#C62828">' + _ssEsc(last.remarks) + '</div>' : '') + '</td><td>' + r.employee_count + '</td><td>' + r.currency + ' ' + Number(r.total_gross).toLocaleString() + '</td><td style="color:#C62828">' + Number(r.total_deductions).toLocaleString() + '</td><td style="font-weight:700;color:#2E7D32">' + r.currency + ' ' + Number(r.total_net).toLocaleString() + '</td><td>' + (r.held_count ? r.held_count + ' (' + Number(r.held_net || 0).toLocaleString() + ')' : '—') + '</td><td data-testid="pay-release-' + r.run_id + '">' + (r.release_count ? r.release_count + ' (' + Number(r.release_net || 0).toLocaleString() + ')' : '—') + '</td><td data-testid="pay-topay-' + r.run_id + '" style="font-weight:700">' + Number(r.total_to_pay != null ? r.total_to_pay : r.total_net).toLocaleString() + '</td><td>' + _payBadge(r) + '</td><td>' + act + '</td></tr>';
     });
     html += '</table>';
   }
@@ -278,18 +329,32 @@ async function renderPayrollProcess(c) {
   c.innerHTML = html;
 }
 
-async function generatePayroll(){
-  const el=document.getElementById('pay-gen-result');el.textContent='Generating...';el.className='result show';
-  try{const r=await fetch(API+'/payroll/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({month:parseInt(document.getElementById('pay-month').value),year:parseInt(document.getElementById('pay-year').value),generated_by:currentUser.employee_id})});const d=await r.json();
-  if(r.ok){el.textContent=d.message+' | '+d.run.employee_count+' employees';el.className='result success show';setTimeout(()=>renderPayrollProcess(document.getElementById('content')),1000);}
-  else{el.textContent=d.detail||'Error';el.className='result error show';}}catch(e){el.textContent='Error';el.className='result error show';}
+async function generatePayroll() {
+  const el = document.getElementById('pay-gen-result'); el.textContent = 'Preparing...'; el.className = 'result show';
+  try {
+    const r = await fetch(API + '/payroll/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ month: parseInt(document.getElementById('pay-month').value), year: parseInt(document.getElementById('pay-year').value), generated_by: currentUser.employee_id }) });
+    const d = await r.json();
+    if (r.ok) { el.textContent = d.message + ' | ' + d.run.employee_count + ' employees' + (d.run.held_count ? ' | ' + d.run.held_count + ' on hold (annual leave)' : ''); el.className = 'result success show'; setTimeout(() => renderPayrollProcess(document.getElementById('content')), 1000); }
+    else { el.textContent = d.detail || 'Error'; el.className = 'result error show'; }
+  } catch (e) { el.textContent = 'Error'; el.className = 'result error show'; }
 }
 
-async function payrollAction(runId,action){
-  const labels={finance_approve:'Finance Approve',coo_approve:'COO Approve',reject:'Reject'};
-  if(!confirm(labels[action]+' this payroll?'))return;
-  const remarks=action==='reject'?prompt('Reason:'):'';
-  try{const r=await fetch(API+'/payroll/runs/'+runId+'/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,action_by:currentUser.employee_id,remarks})});if(r.ok){alert('Success!');renderPayrollProcess(document.getElementById('content'));}else{const d=await r.json();alert(d.detail||'Error');}}catch(e){alert('Error');}
+async function payrollSubmit(runId) {
+  if (!confirm('Send this payroll for approval?')) return;
+  const r = await fetch(API + '/payroll/runs/' + runId + '/submit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remarks: '' }) });
+  const d = await r.json();
+  if (!r.ok) { alert(d.detail || 'Error'); return; }
+  renderPayrollProcess(document.getElementById('content'));
+}
+
+async function payrollDecide(runId, approve) {
+  let remarks = '';
+  if (approve) { if (!confirm('Approve this payroll?')) return; }
+  else { remarks = prompt('Why are you sending it back to HR?'); if (!remarks) return; }
+  const r = await fetch(API + '/payroll/runs/' + runId + '/decide', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approve, remarks }) });
+  const d = await r.json();
+  if (!r.ok) { alert(d.detail || 'Error'); return; }
+  renderPayrollProcess(document.getElementById('content'));
 }
 
 function viewPayslips(runId){_payslipRunId=runId;navigate('payslips');}
@@ -300,9 +365,9 @@ let _payslipRunId='';
 
 async function renderPayslips(c) {
   let payslips=[]; let runs=[];
-  try{const r=await fetch(API+'/payroll/runs');runs=await r.json();}catch(e){}
+  try{const r=await fetch(API+'/payroll/runs');runs=r.ok?await r.json():[];}catch(e){}
   const runId=_payslipRunId||(runs.length>0?runs[0].run_id:'');
-  if(runId){try{const r=await fetch(API+'/payroll/payslips?run_id='+runId);payslips=await r.json();}catch(e){}}
+  if(runId){try{const r=await fetch(API+'/payroll/payslips?run_id='+runId);payslips=r.ok?await r.json():[];}catch(e){}}
   const selRun=runs.find(r=>r.run_id===runId);
 
   let html = '<div class="page-header"><h2>Payslips</h2></div>';
@@ -316,10 +381,13 @@ async function renderPayslips(c) {
   html += '<div class="card"><h3>Payslips ('+payslips.length+')</h3>';
   if(!payslips.length){html+='<p style="color:#999">No payslips.</p>';}
   else{
-    html += '<table><tr><th>Emp ID</th><th>Name</th><th>Branch</th><th>Present</th><th>OT</th><th>Earnings</th><th>Deductions</th><th>Net Pay</th><th>Actions</th></tr>';
+    const canHold = typeof _ssCan !== 'function' || _ssCan('update');
+    html += '<table><tr><th>Emp ID</th><th>Name</th><th>Branch</th><th>Present</th><th>OT</th><th>Earnings</th><th>Deductions</th><th>Net Pay</th><th>Hold</th><th>Actions</th></tr>';
     payslips.forEach(p=>{
-      html += '<tr><td><strong>'+p.employee_id+'</strong></td><td>'+p.employee_name+'</td><td>'+p.branch_id+'</td><td>'+p.present_days+'</td><td>'+p.overtime_hours+'h</td><td>'+Number(p.total_earnings).toLocaleString()+'</td><td style="color:#C62828">'+Number(p.total_deductions).toLocaleString()+'</td><td style="font-weight:700;color:#2E7D32">'+p.currency+' '+Number(p.net_pay).toLocaleString()+'</td>';
-      html += '<td><a href="'+API+'/payroll/payslips/'+p.payslip_id+'/pdf" target="_blank" class="btn btn-outline btn-sm">Download</a></td></tr>';
+      const held = (p.hold || {}).on;
+      html += '<tr data-testid="ps-row-'+p.employee_id+'"><td><strong>'+p.employee_id+'</strong></td><td>'+p.employee_name+'</td><td>'+p.branch_id+'</td><td>'+p.present_days+'</td><td>'+p.overtime_hours+'h</td><td>'+Number(p.total_earnings).toLocaleString()+'</td><td style="color:#C62828" title="'+_ssEsc((p.deductions||[]).map(d=>d.name+': '+d.amount).join('\n'))+'">'+Number(p.total_deductions).toLocaleString()+'</td><td style="font-weight:700;color:#2E7D32">'+p.currency+' '+Number(p.net_pay).toLocaleString()+'</td>';
+      html += '<td data-testid="ps-hold-'+p.employee_id+'">'+(held ? '<span style="color:#B45309;font-size:11px;font-weight:700">On hold</span><div style="font-size:10px;color:#92400E">'+_ssEsc(p.hold.reason||'')+'</div>' : (p.hold && p.hold.released_at ? '<span style="font-size:11px;color:#2E7D32">Released</span>' : '—'))+((p.held_release||[]).length ? '<div data-testid="ps-release-'+p.employee_id+'" style="font-size:10.5px;color:#2E7D32;font-weight:700">+ held '+p.held_release.map(h=>_PAY_MN[h.month-1]+' '+h.year+' ('+Number(h.net_pay).toLocaleString()+')').join(', ')+' paid now</div>' : '')+'</td>';
+      html += '<td>'+(canHold ? '<button class="btn btn-sm" data-testid="ps-holdbtn-'+p.employee_id+'" style="background:'+(held?'#E8F5E9;color:#2E7D32':'#FFF7ED;color:#B45309')+'" onclick="payslipHold(\''+p.payslip_id+'\','+(!held)+')">'+(held?'Release':'Hold')+'</button> ' : '')+'<a href="'+API+'/payroll/payslips/'+p.payslip_id+'/pdf" target="_blank" class="btn btn-outline btn-sm">Download</a></td></tr>';
     });
     html += '</table>';
   }
@@ -327,6 +395,16 @@ async function renderPayslips(c) {
   c.innerHTML = html;
 }
 
+
+async function payslipHold(id, on) {
+  const reason = on ? prompt('Reason for holding this salary?', 'Annual leave — paid when back') : '';
+  if (on && reason === null) return;
+  if (!on && !confirm('Release this salary?')) return;
+  const r = await fetch(API + '/payroll/payslips/' + id + '/hold', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on, reason: reason || '' }) });
+  const d = await r.json();
+  if (!r.ok) { alert(d.detail || 'Error'); return; }
+  renderPayslips(document.getElementById('content'));
+}
 
 // ============ PAYROLL ANALYTICS DASHBOARD ============
 
@@ -384,8 +462,8 @@ async function renderPayrollAnalytics(c) {
     if(m.status === 'not_generated') {
       html += '<tr style="opacity:0.4"><td>'+m.month_name+'</td><td>-</td><td>-</td><td>-</td><td><span style="font-size:11px;color:#999">Not Generated</span></td></tr>';
     } else {
-      const stColors = {draft:'#F59E0B',finance_approved:'#3B82F6',coo_approved:'#22C55E',rejected:'#EF4444'};
-      const stLabels = {draft:'Draft',finance_approved:'Finance OK',coo_approved:'Approved',rejected:'Rejected'};
+      const stColors = {draft:'#F59E0B',pending:'#3B82F6',finalised:'#22C55E',coo_approved:'#22C55E',rejected:'#EF4444'};
+      const stLabels = {draft:'Draft',pending:'Waiting approval',finalised:'Final',coo_approved:'Final',rejected:'Sent back'};
       html += '<tr><td><strong>'+m.month_name+'</strong></td><td>'+m.employee_count+'</td><td>'+Number(m.total_gross).toLocaleString()+'</td><td style="font-weight:700">'+Number(m.total_net).toLocaleString()+'</td>';
       html += '<td><span style="color:'+(stColors[m.status]||'#999')+';font-size:11px;font-weight:600">'+(stLabels[m.status]||m.status)+'</span></td></tr>';
     }

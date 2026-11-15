@@ -65,7 +65,7 @@ async def get_settings() -> dict:
             r["approvers"].append(u["employee_id"])
     doc = {"store_roles": roles, "hr_approvers": DEFAULT_HR, "off_blocked_days": ["fri", "sat", "sun"], "min_weekly_off": 1,
            "max_off_share": 0.34, "reminder_time_uae": "20:00", "reminder_enabled": True, "notify_whatsapp": True,
-           "attendance_alerts_enabled": True, "attendance_alert_morning": "09:00", "attendance_alert_live": "11:00", "late_repeat_threshold": 3, "swap_nudge_hours": 24, "updated_at": _now()}
+           "attendance_alerts_enabled": True, "attendance_alert_morning": "09:00", "attendance_alert_live": "11:00", "late_repeat_threshold": 3, "swap_nudge_hours": 24, "suggest_weekly_off": True, "updated_at": _now()}
     await db[SETTINGS].update_one({"_id": "settings"}, {"$setOnInsert": doc}, upsert=True)
     return doc
 
@@ -443,6 +443,7 @@ class SettingsIn(BaseModel):
     late_repeat_threshold: Optional[int] = None
     swap_nudge_hours: Optional[int] = None
     min_headcount: Optional[Dict[str, int]] = None
+    suggest_weekly_off: Optional[bool] = None
     wo_nudge_enabled: Optional[bool] = None  # pt.445 — Monday weekly-off reminder to store managers
     wo_nudge_time_uae: Optional[str] = None
     edit_digest_enabled: Optional[bool] = None  # pt.445 — Monday roster-edit digest to HR
@@ -1037,6 +1038,29 @@ async def fairness_board(employee_id: str = Query(...), branch: str = Query(...)
 FAIR_WEEKS = 4
 
 
+def _suggest_offs(entries: Dict[str, Dict[str, str]], staff: List[dict], days: List[str], settings: dict) -> List[dict]:
+    """pt.527 — owner's rule: every retail staff gets 1 weekly off per 7 days, never on a blocked day (Fri / Sat / Sun by default).
+    Their fixed weekly-off day first, else the allowed blank day with the fewest people off. Existing offs / leave are kept."""
+    blocked = set(settings.get("off_blocked_days") or [])
+    cells: List[dict] = []
+    for w in range(0, len(days) - 6, 7):
+        week = days[w:w + 7]
+        off_count = {d: sum(1 for row in entries.values() if row.get(d) == OFF) for d in week}
+        for s in staff:
+            row = entries.setdefault(s["employee_id"], {})
+            if any(row.get(d) == OFF for d in week) or all(row.get(d) == LEAVE for d in week):
+                continue
+            free = [d for d in week if not row.get(d) and DOW[_d(d).weekday()] not in blocked]
+            if not free:
+                continue
+            fixed = [d for d in free if DOW[_d(d).weekday()] == s.get("weekly_off")]
+            pick = fixed[0] if fixed else min(free, key=lambda d: (off_count[d], week.index(d)))
+            row[pick] = OFF
+            off_count[pick] += 1
+            cells.append({"employee_id": s["employee_id"], "date": pick, "code": OFF})
+    return cells
+
+
 @router.post("/rosters/{roster_id}/suggest")
 async def suggest_plan(roster_id: str, body: ActIn):
     """Fill the blank cells of a draft: thin days first, each blank gets the shift the employee is most 'under' (this roster + last 4 published weeks). Nothing is saved — the planner reviews, then saves."""
@@ -1056,6 +1080,7 @@ async def suggest_plan(roster_id: str, body: ActIn):
         raise HTTPException(400, "No shift types configured")
     entries: Dict[str, Dict[str, str]] = {eid: dict((doc.get("entries") or {}).get(eid) or {}) for eid in ids}
     await _force_leave(entries, ids, doc["days"])
+    offs = _suggest_offs(entries, staff, doc["days"], r["settings"]) if r["settings"].get("suggest_weekly_off", True) else []
     history = await db[ROSTERS].find({"branch": doc["branch"], "status": "published", "date_from": {"$lt": doc["date_from"]}, **(await _scope_q())}, {"_id": 0, "entries": 1}).sort("date_from", -1).to_list(FAIR_WEEKS)
     # pt.423 — fairness auto-fix: whoever the fairness board flags red (10+ pts above the store's evening average over these weeks + this draft)
     # is placed last and only gets an evening shift when the day's evening need is still open after everyone else is placed
@@ -1109,8 +1134,9 @@ async def suggest_plan(roster_id: str, body: ActIn):
             quota[best] = quota.get(best, 0) - 1
             placed[best] = placed.get(best, 0) + 1
             cells.append({"employee_id": eid, "date": d, "code": best})
+    cells = offs + cells
     v = await validate(doc["branch"], doc["days"], entries, r["settings"])
-    return {"entries": entries, "cells": cells, "filled": len(cells), "weeks_considered": len(history), "validation": v,
+    return {"entries": entries, "cells": cells, "filled": len(cells), "offs_suggested": len(offs), "weeks_considered": len(history), "validation": v,
             "red_flagged": [{"employee_id": x["employee_id"], "name": x["name"], "evening_diff": x["evening_diff"]} for x in red.values()], "steered": list(steered.values())}
 
 

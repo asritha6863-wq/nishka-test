@@ -1,7 +1,7 @@
 """
 Payroll Module - Complete payroll processing system.
 Salary Grades, Employee Salary, Advances/Loans, Payroll Processing, Payslips.
-Workflow: HR initiates → Finance approves → COO final submit.
+Workflow (pt.527): HR prepares → approval steps set by 007 in Payroll Settings (default Finance → HR final) — see payroll_flow.py.
 """
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -14,6 +14,7 @@ import calendar
 import io
 from routes.salary_sheet import need as _salary_need  # pt.526 — salaries: Permission Center 'Employee Salaries'
 from helpers.session_auth import actor_id as _actor_id
+from routes import payroll_flow as _flow  # pt.527 — approval steps, payslip hold, salary-amount access
 
 router = APIRouter(prefix="/api/payroll", tags=["Payroll"])
 
@@ -68,13 +69,14 @@ class PayrollGenerate(BaseModel):
     year: int
     generated_by: str
 
-class PayrollAction(BaseModel):
-    action: Literal["finance_approve", "coo_approve", "reject"]
-    action_by: str
-    remarks: Optional[str] = None
-
-
 # ============ PAYROLL SETTINGS ============
+
+def _owner_only(request: Request) -> None:
+    """pt.527 — owner's rule: only 007 (and Super Admin) change payroll settings."""
+    from helpers.session_auth import current_actor
+    if not _flow.is_owner(current_actor(request) or {}):
+        raise HTTPException(status_code=403, detail="Only 007 can change payroll settings")
+
 
 @router.get("/settings")
 async def get_payroll_settings():
@@ -101,8 +103,9 @@ async def get_payroll_settings():
 
 
 @router.put("/settings")
-async def update_payroll_settings(data: PayrollSettingsUpdate):
+async def update_payroll_settings(data: PayrollSettingsUpdate, request: Request):
     """Update payroll settings"""
+    _owner_only(request)
     update = {}
     for field, value in data.dict(exclude_unset=True).items():
         if value is not None:
@@ -118,8 +121,9 @@ async def update_payroll_settings(data: PayrollSettingsUpdate):
 
 
 @router.post("/settings/components")
-async def add_salary_component(data: SalaryComponentDef):
+async def add_salary_component(data: SalaryComponentDef, request: Request):
     """Add a new salary component to the global component list"""
+    _owner_only(request)
     settings = await get_payroll_settings()
     components = settings.get("default_components", [])
 
@@ -136,8 +140,9 @@ async def add_salary_component(data: SalaryComponentDef):
 
 
 @router.delete("/settings/components/{component_name}")
-async def remove_salary_component(component_name: str):
+async def remove_salary_component(component_name: str, request: Request):
     """Remove a salary component"""
+    _owner_only(request)
     settings = await get_payroll_settings()
     components = settings.get("default_components", [])
     original_len = len(components)
@@ -379,37 +384,42 @@ async def record_advance_payment(data: AdvancePayment):
 # ============ PAYROLL PROCESSING ============
 
 @router.get("/runs")
-async def list_payroll_runs(year: Optional[int] = None, status: Optional[str] = None):
+async def list_payroll_runs(request: Request, year: Optional[int] = None, status: Optional[str] = None):
     """List all payroll runs"""
+    r = await _flow.need_view(request)
     query = {}
     if year:
         query["year"] = year
     if status:
         query["status"] = status
+    if not r["view"]:  # pt.527 — an approver only sees runs sent for approval
+        query["status"] = {"$ne": "draft"} if not status or status == "draft" else status
     runs = await db.payroll_runs.find(query, {"_id": 0}).sort([("year", -1), ("month", -1)]).to_list(100)
     return runs
 
 
 @router.get("/runs/{run_id}")
-async def get_payroll_run(run_id: str):
+async def get_payroll_run(run_id: str, request: Request):
     """Get a single payroll run with summary"""
     run = await db.payroll_runs.find_one({"run_id": run_id}, {"_id": 0})
     if not run:
         raise HTTPException(status_code=404, detail="Payroll run not found")
+    await _flow.need_view(request, run)
     return run
 
 
 @router.post("/generate")
-async def generate_payroll(data: PayrollGenerate):
+async def generate_payroll(data: PayrollGenerate, request: Request):
     """Generate payroll for a given month. Auto-calculates all earnings and deductions."""
+    data.generated_by = _flow._eid((await _flow.need_update(request))["actor"]) or data.generated_by
     month = data.month
     year = data.year
     run_key = f"PAY-{year}{month:02d}"
 
     # Check if already exists
     existing = await db.payroll_runs.find_one({"run_key": run_key})
-    if existing and existing.get("status") == "coo_approved":
-        raise HTTPException(status_code=400, detail="Payroll already finalized for this month")
+    if existing and existing.get("status") in ("pending",) + _flow.FINAL:
+        raise HTTPException(status_code=400, detail="Payroll for this month is with the approvers or already final — it can be prepared again only after it is sent back")
 
     # If exists as draft, delete old payslips and regenerate
     if existing:
@@ -436,8 +446,15 @@ async def generate_payroll(data: PayrollGenerate):
     # Get all employees with salary
     employee_salaries = await db.employee_salaries.find({}, {"_id": 0}).to_list(5000)
     from routes.attendance_sheet import month_totals
-    sheet = await month_totals(year, month)  # pt.523 — HR's monthly attendance sheet decides present / absent / leave days
+    sheet = await month_totals(year, month)  # pt.523 / pt.527 — attendance sheet over the pay period (26th → 25th cut-off)
     warnings = []
+    from routes.attendance_sheet import late_settings as _late_settings, halves as _halves
+    rule_names = {r["id"]: r.get("name") or r["id"] for r in (await _late_settings()).get("late_rules") or []}
+    on_al: Dict[str, list] = {}  # pt.527 — still on annual leave at month end (back next month) → salary held, paid together when back
+    async for lr in db.leave_requests.find({"status": "approved", "leave_type": {"$regex": "^annual$", "$options": "i"}, "start_date": {"$lte": month_end},
+                                            "end_date": {"$gte": month_end}}, {"_id": 0, "employee_id": 1, "start_date": 1, "end_date": 1}):
+        on_al.setdefault(lr["employee_id"], []).append(f"{str(lr['start_date'])[8:10]}/{str(lr['start_date'])[5:7]}–{str(lr['end_date'])[8:10]}/{str(lr['end_date'])[5:7]}")
+    held_before = await _flow.held_before(year, month)  # earlier final months held for annual leave → paid with this salary once back
 
     now = datetime.now(timezone.utc)
     run_id = f"RUN-{uuid.uuid4().hex[:8].upper()}"
@@ -557,13 +574,14 @@ async def generate_payroll(data: PayrollGenerate):
         # Deductions
         deductions = []
         # Unpaid leave deduction
-        late_days_cut = 0.5 * t.get("late_hd", 0) if t else 0  # pt.525 — every 3rd late = half day, shown as its own line
-        if late_days_cut:
-            deductions.append({"name": f"Late arrivals ({t['late_counted']} lates → {t['late_hd']} half day{'s' if t['late_hd'] != 1 else ''})",
-                               "days": late_days_cut, "amount": round(daily_rate * late_days_cut, 2)})
+        late_days_cut = 0.5 * t.get("late_hd", 0) if t else 0  # pt.527 — one line per late rule that cut
+        for rid, n in ((t or {}).get("late_by_rule") or {}).items():
+            deductions.append({"name": f"Late arrivals — {rule_names.get(rid, rid)} ({t['late_min']} min, {t['late_days']} lates → {_halves(n)})",
+                               "days": 0.5 * n, "amount": round(daily_rate * 0.5 * n, 2)})
         unpaid_deduction = round(daily_rate * (unpaid_days - late_days_cut), 2)
         if unpaid_deduction > 0:
-            deductions.append({"name": "Absent / unpaid leave / before joining" if t else "Unpaid Leave Deduction", "days": unpaid_days - late_days_cut, "amount": unpaid_deduction})
+            carried = f" (incl. {t['carried_unpaid']:g} day{'s' if t['carried_unpaid'] != 1 else ''} from {t['window']['carried_from'][8:10]}/{t['window']['carried_from'][5:7]} onwards)" if t and t.get("carried_unpaid") else ""
+            deductions.append({"name": ("Absent / unpaid leave / before joining" + carried) if t else "Unpaid Leave Deduction", "days": unpaid_days - late_days_cut, "amount": unpaid_deduction})
 
         # Advance/Loan deduction
         if advance_deduction > 0:
@@ -587,7 +605,10 @@ async def generate_payroll(data: PayrollGenerate):
             "present_days": present_days,
             "leave_days": leave_days,
             "unpaid_leave_days": unpaid_days,
-            "attendance_sheet": ({k: t[k] for k in ("P", "HD", "A", "WO", "H", "AL", "SL", "UL", "OL", "paid_days", "unpaid_days", "not_employed", "late_days", "late_counted", "late_hd")} if t else None),
+            "attendance_sheet": ({**{k: t[k] for k in ("P", "HD", "A", "WO", "H", "AL", "SL", "UL", "OL", "paid_days", "unpaid_days", "not_employed", "late_days", "late_min",
+                                                      "late_counted", "late_hd", "late_by_rule", "assumed_present", "carried_unpaid")}, "window": t["window"]} if t else None),
+            "hold": ({"on": True, "reason": f"Annual leave {', '.join(on_al[emp_id])} — paid when back", "held_by": "system", "held_at": now.isoformat()} if emp_id in on_al else None),
+            "held_release": [] if emp_id in on_al else held_before.get(emp_id, []),
             "holidays_worked": holidays_worked,
             "overtime_hours": round(total_overtime_hours, 2),
             "earnings": earnings,
@@ -598,6 +619,7 @@ async def generate_payroll(data: PayrollGenerate):
             "net_pay": net_pay,
             "created_at": now.isoformat()
         }
+        payslip["release_net"] = round(sum(h["net_pay"] for h in payslip["held_release"]), 2)
         payslips.append(payslip)
         total_gross += gross
         total_deductions += total_deduction
@@ -614,6 +636,12 @@ async def generate_payroll(data: PayrollGenerate):
         "month": month,
         "year": year,
         "status": "draft",
+        "step": None,
+        "held_count": sum(1 for p in payslips if p.get("hold")),
+        "held_net": round(sum(p["net_pay"] for p in payslips if p.get("hold")), 2),
+        "release_count": sum(1 for p in payslips if p["held_release"]),
+        "release_net": round(sum(p["release_net"] for p in payslips), 2),
+        "window": next((p["attendance_sheet"]["window"] for p in payslips if p.get("attendance_sheet")), None),
         "employee_count": len(payslips),
         "total_gross": round(total_gross, 2),
         "total_deductions": round(total_deductions, 2),
@@ -621,13 +649,10 @@ async def generate_payroll(data: PayrollGenerate):
         "currency": currency,
         "generated_by": data.generated_by,
         "generated_at": now.isoformat(),
-        "finance_approved_by": None,
-        "finance_approved_at": None,
-        "coo_approved_by": None,
-        "coo_approved_at": None,
-        "remarks": [],
+        "history": [{"action": "prepared", "by": data.generated_by, "at": now.isoformat()}],
         "created_at": now.isoformat()
     }
+    run["total_to_pay"] = round(total_net - run["held_net"] + run["release_net"], 2)
     await db.payroll_runs.insert_one(run)
     run.pop("_id", None)
 
@@ -639,82 +664,24 @@ async def generate_payroll(data: PayrollGenerate):
     }
 
 
-@router.post("/runs/{run_id}/action")
-async def payroll_action(run_id: str, data: PayrollAction):
-    """Workflow actions: finance_approve, coo_approve, reject"""
-    run = await db.payroll_runs.find_one({"run_id": run_id})
-    if not run:
-        raise HTTPException(status_code=404, detail="Payroll run not found")
-
-    now = datetime.now(timezone.utc)
-    update = {"updated_at": now.isoformat()}
-
-    if data.action == "finance_approve":
-        if run["status"] != "draft":
-            raise HTTPException(status_code=400, detail="Can only approve draft payroll")
-        update["status"] = "finance_approved"
-        update["finance_approved_by"] = data.action_by
-        update["finance_approved_at"] = now.isoformat()
-
-    elif data.action == "coo_approve":
-        if run["status"] != "finance_approved":
-            raise HTTPException(status_code=400, detail="Payroll must be finance-approved first")
-        update["status"] = "coo_approved"
-        update["coo_approved_by"] = data.action_by
-        update["coo_approved_at"] = now.isoformat()
-
-    elif data.action == "reject":
-        update["status"] = "rejected"
-
-    if data.remarks:
-        remark_entry = {"text": data.remarks, "by": data.action_by, "at": now.isoformat()}
-        await db.payroll_runs.update_one(
-            {"run_id": run_id},
-            {"$push": {"remarks": remark_entry}, "$set": update}
-        )
-    else:
-        await db.payroll_runs.update_one({"run_id": run_id}, {"$set": update})
-
-    # Auto-deduct advances if COO approved
-    if data.action == "coo_approve":
-        payslips = await db.payslips.find({"run_id": run_id}, {"_id": 0}).to_list(5000)
-        for ps in payslips:
-            adv_deductions = [d for d in ps.get("deductions", []) if "Advance" in d.get("name", "")]
-            if adv_deductions:
-                emp_advances = await db.advances.find(
-                    {"employee_id": ps["employee_id"], "status": "active"}, {"_id": 0}
-                ).to_list(50)
-                for adv in emp_advances:
-                    inst = adv.get("monthly_installment", 0)
-                    new_total = adv.get("total_paid", 0) + inst
-                    new_remaining = adv.get("amount", 0) - new_total
-                    new_status = "paid" if new_remaining <= 0 else "active"
-                    payment = {"amount": inst, "paid_by": "payroll", "note": f"Payroll {run_id}", "date": now.isoformat()}
-                    await db.advances.update_one(
-                        {"advance_id": adv["advance_id"]},
-                        {
-                            "$push": {"payments": payment},
-                            "$set": {"total_paid": new_total, "remaining_balance": max(0, new_remaining), "status": new_status, "updated_at": now.isoformat()}
-                        }
-                    )
-
-    updated = await db.payroll_runs.find_one({"run_id": run_id}, {"_id": 0})
-    return {"success": True, "message": f"Payroll {data.action} successful", "run": updated}
-
-
 # ============ PAYSLIPS ============
 
 @router.get("/payslips")
 async def list_payslips(
+    request: Request,
     run_id: Optional[str] = None,
     employee_id: Optional[str] = None,
     month: Optional[int] = None,
     year: Optional[int] = None
 ):
     """List payslips with optional filters"""
+    run = await db.payroll_runs.find_one({"run_id": run_id}, {"_id": 0, "status": 1}) if run_id else None
+    r = await _flow.need_view(request, run or ({"status": "draft"} if run_id else None))
     query = {}
     if run_id:
         query["run_id"] = run_id
+    elif not r["view"]:
+        query["run_id"] = {"$in": await db.payroll_runs.distinct("run_id", {"status": {"$ne": "draft"}})}
     if employee_id:
         query["employee_id"] = employee_id
     if month:
@@ -725,24 +692,35 @@ async def list_payslips(
     return payslips
 
 
-@router.get("/payslips/{payslip_id}")
-async def get_payslip(payslip_id: str):
-    """Get a single payslip"""
+async def _payslip_for(payslip_id: str, request: Request) -> dict:
+    """pt.527 — your own payslip once the payroll is final; otherwise salary-amount rights (or the run's approvers)."""
     ps = await db.payslips.find_one({"payslip_id": payslip_id}, {"_id": 0})
     if not ps:
         raise HTTPException(status_code=404, detail="Payslip not found")
+    run = await db.payroll_runs.find_one({"run_id": ps.get("run_id")}, {"_id": 0, "status": 1}) or {"status": "draft"}
+    if not (_actor_id(request) == ps["employee_id"] and run["status"] in _flow.FINAL):
+        await _flow.need_view(request, run)
     return ps
 
 
+@router.get("/payslips/{payslip_id}")
+async def get_payslip(payslip_id: str, request: Request):
+    """Get a single payslip"""
+    return await _payslip_for(payslip_id, request)
+
+
+
 @router.get("/my-payslips/{employee_id}")
-async def get_my_payslips(employee_id: str, year: Optional[int] = None):
+async def get_my_payslips(employee_id: str, request: Request, year: Optional[int] = None):
     """Get all payslips for an employee (only finalized ones visible)"""
+    if _actor_id(request) != str(employee_id):
+        await _flow.need_view(request)
     query = {"employee_id": employee_id}
     if year:
         query["year"] = year
 
     # Only show payslips from COO-approved runs
-    approved_runs = await db.payroll_runs.find({"status": "coo_approved"}, {"_id": 0, "run_id": 1}).to_list(100)
+    approved_runs = await db.payroll_runs.find({"status": {"$in": list(_flow.FINAL)}}, {"_id": 0, "run_id": 1}).to_list(100)
     approved_run_ids = {r["run_id"] for r in approved_runs}
 
     payslips = await db.payslips.find(query, {"_id": 0}).sort([("year", -1), ("month", -1)]).to_list(100)
@@ -752,11 +730,9 @@ async def get_my_payslips(employee_id: str, year: Optional[int] = None):
 
 
 @router.get("/payslips/{payslip_id}/pdf")
-async def download_payslip_pdf(payslip_id: str):
+async def download_payslip_pdf(payslip_id: str, request: Request):
     """Generate and download payslip as PDF"""
-    ps = await db.payslips.find_one({"payslip_id": payslip_id}, {"_id": 0})
-    if not ps:
-        raise HTTPException(status_code=404, detail="Payslip not found")
+    ps = await _payslip_for(payslip_id, request)
 
     # Generate simple text-based PDF-like content (HTML for now, can be upgraded to actual PDF)
     month_name = calendar.month_name[ps["month"]]
@@ -811,6 +787,8 @@ th {{ background: #F7FAFC; font-weight: 600; color: #4A5568; }}
     html += f"""
 <div class="net-pay">
 <h2>Net Pay: {ps['currency']} {ps['net_pay']:,.2f}</h2>
+{('<p style="color:#B45309;margin:6px 0 0">On hold — ' + (ps.get('hold') or {}).get('reason', '') + '</p>') if (ps.get('hold') or {}).get('on') else ''}
+{''.join(f'<p style="color:#2E7D32;margin:6px 0 0">+ Held salary of {calendar.month_name[h["month"]]} {h["year"]} paid with this salary: {ps["currency"]} {h["net_pay"]:,.2f}</p>' for h in ps.get('held_release') or [])}
 </div>
 <div class="footer">
 <p>This is a system-generated payslip. | Payslip ID: {ps['payslip_id']}</p>
@@ -827,8 +805,9 @@ th {{ background: #F7FAFC; font-weight: 600; color: #4A5568; }}
 # ============ PAYROLL DASHBOARD STATS ============
 
 @router.get("/dashboard")
-async def payroll_dashboard(year: Optional[int] = None):
+async def payroll_dashboard(request: Request, year: Optional[int] = None):
     """Get payroll dashboard statistics"""
+    await _salary_need(request, "view")
     yr = year or datetime.now(timezone.utc).year
 
     runs = await db.payroll_runs.find({"year": yr}, {"_id": 0}).sort("month", 1).to_list(12)
@@ -850,13 +829,14 @@ async def payroll_dashboard(year: Optional[int] = None):
 # ============ PAYROLL ANALYTICS ============
 
 @router.get("/analytics")
-async def payroll_analytics(year: Optional[int] = None):
+async def payroll_analytics(request: Request, year: Optional[int] = None):
     """
     Comprehensive payroll analytics for dashboard charts:
     - Monthly salary trends (gross, deductions, net per month)
     - Department/branch-wise cost breakdown
     - Overtime patterns per month
     """
+    await _salary_need(request, "view")
     yr = year or datetime.now(timezone.utc).year
 
     # 1. Monthly salary trends from payroll_runs
@@ -951,13 +931,14 @@ async def payroll_analytics(year: Optional[int] = None):
 # ============ PAYROLL REMINDERS & NOTIFICATIONS ============
 
 @router.get("/reminders")
-async def get_payroll_reminders():
+async def get_payroll_reminders(request: Request):
     """
     Check and return payroll reminders/escalations:
     - 25th+ of month: Remind HR to generate payroll if not done
     - Draft payroll pending >2 days: Escalate to Finance
     - Finance-approved pending >2 days: Escalate to COO
     """
+    await _salary_need(request, "view")
     now = datetime.now(timezone.utc)
     current_month = now.month
     current_year = now.year
@@ -984,47 +965,17 @@ async def get_payroll_reminders():
                 "days_overdue": current_day - 25
             })
 
-    # 2. Finance Escalation: Draft pending >2 days
-    if current_run and current_run.get("status") == "draft":
-        generated_at = current_run.get("generated_at", "")
-        if generated_at:
-            try:
-                gen_dt = datetime.fromisoformat(generated_at.replace('Z', '+00:00'))
-                days_pending = (now - gen_dt).days
-                if days_pending >= 2:
-                    reminders.append({
-                        "type": "finance_approve",
-                        "severity": "high" if days_pending >= 4 else "medium",
-                        "target_role": "finance",
-                        "title": f"Approve {month_name} Payroll",
-                        "message": f"Payroll for {month_name} {current_year} has been in draft for {days_pending} days. Finance approval is required.",
-                        "action": "Navigate to Payroll Processing and approve.",
-                        "days_pending": days_pending,
-                        "run_id": current_run.get("run_id")
-                    })
-            except (ValueError, TypeError):
-                pass
-
-    # 3. COO Escalation: Finance-approved pending >2 days
-    if current_run and current_run.get("status") == "finance_approved":
-        approved_at = current_run.get("finance_approved_at", "")
-        if approved_at:
-            try:
-                app_dt = datetime.fromisoformat(approved_at.replace('Z', '+00:00'))
-                days_pending = (now - app_dt).days
-                if days_pending >= 2:
-                    reminders.append({
-                        "type": "coo_approve",
-                        "severity": "high" if days_pending >= 4 else "medium",
-                        "target_role": "coo",
-                        "title": f"Final Approve {month_name} Payroll",
-                        "message": f"Payroll for {month_name} {current_year} has been finance-approved for {days_pending} days. COO final approval is pending.",
-                        "action": "Navigate to Payroll Processing and give final approval.",
-                        "days_pending": days_pending,
-                        "run_id": current_run.get("run_id")
-                    })
-            except (ValueError, TypeError):
-                pass
+    # 2. pt.527 — waiting at an approval step for 2+ days
+    if current_run and current_run.get("status") == "pending":
+        try:
+            since = (current_run.get("history") or [{}])[-1].get("at") or current_run.get("submitted_at") or ""
+            days_pending = (now - datetime.fromisoformat(since.replace('Z', '+00:00'))).days
+        except (ValueError, TypeError):
+            days_pending = 0
+        if days_pending >= 2:
+            reminders.append({"type": "approval_pending", "severity": "high" if days_pending >= 4 else "medium", "target_role": "approver",
+                              "title": f"Approve {month_name} Payroll", "message": f"Payroll for {month_name} {current_year} has been waiting {days_pending} days for {current_run.get('step_label')}.",
+                              "action": "Navigate to Payroll Processing and approve.", "days_pending": days_pending, "run_id": current_run.get("run_id")})
 
     # 4. Also check previous month if still not finalized
     prev_month = current_month - 1
@@ -1036,7 +987,7 @@ async def get_payroll_reminders():
     prev_run = await db.payroll_runs.find_one({"run_key": prev_key}, {"_id": 0})
     prev_month_name = calendar.month_name[prev_month]
 
-    if prev_run and prev_run.get("status") not in ["coo_approved", None]:
+    if prev_run and prev_run.get("status") not in list(_flow.FINAL) + [None]:
         reminders.append({
             "type": "overdue",
             "severity": "critical",
@@ -1060,8 +1011,8 @@ async def get_payroll_reminders():
 
     # 5. Advance installment reminders
     active_advances = await db.advances.count_documents({"status": "active"})
-    if active_advances > 0 and current_run and current_run.get("status") == "coo_approved":
-        pass  # Already deducted during COO approval
+    if active_advances > 0 and current_run and current_run.get("status") in _flow.FINAL:
+        pass  # Already deducted when the payroll became final
     elif active_advances > 0 and not current_run:
         total_installments = 0
         advs = await db.advances.find({"status": "active"}, {"_id": 0, "monthly_installment": 1}).to_list(500)

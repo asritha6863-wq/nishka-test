@@ -4067,7 +4067,7 @@ VALID_PORTAL_MODULES: set[str] = {
     "sales-analysis", "sales-dashboard", "scheduled-reports", "incentive-calculator", "incentive-settings",
     "salesperson-linking", "incentive-pool", "incentive-exemptions", "target-audit", "stock-turn", "audit-signoffs",
     # Payroll
-    "payroll-analytics", "payroll-settings", "salary-grades", "employee-salary", "advances", "payroll-process", "payslips", "attendance-sheet",
+    "payroll-analytics", "payroll-settings", "salary-grades", "employee-salary", "advances", "payroll-process", "payslips", "attendance-sheet", "late-rules",
     # HR
     "dashboard", "users", "scores", "store-ranking", "employee-positions", "hr-completed", "employee-feedback",
     # Attendance
@@ -4451,6 +4451,11 @@ async def get_canonical_branch_names(requester_id: Optional[str] = None):
 
 
 
+async def _payroll_approvers() -> set:
+    from routes.payroll_flow import approver_ids
+    return await approver_ids()
+
+
 @router.get("/users/{employee_id}/portal-access")
 async def get_portal_access(employee_id: str, requester_id: Optional[str] = None, request: Request = None):
     """Read a user's current portal_access list + branch scope. Empty
@@ -4499,6 +4504,7 @@ async def get_portal_access(employee_id: str, requester_id: Optional[str] = None
         "role": u.get("role"),
         "employees_actions": await _held_actions(employee_id, "employees"),
         "held_actions": {m: await _held_actions(employee_id, m) for m in _PORTAL_ACTION_MODULES},  # pt.526
+        "payroll_approver": employee_id in await _payroll_approvers(),  # pt.527 — sees Payroll Processing for the runs sent to them
         "action_modules": {m: {"portal_key": v["portal_key"], "actions": [a for a in v["actions"] if a != "view"], "labels": v["labels"],
                                "sensitive": bool(v.get("sensitive"))} for m, v in _PORTAL_ACTION_MODULES.items()},
     }

@@ -66,12 +66,12 @@ export default function RosterPlanner() {
   const focusStaff = focus ? r?.staff.find((s) => s.employee_id === focus) : undefined;
 
   const suggest = async () => {
-    if (!(await confirmDialog('Suggest a plan?', `Fills the ${blanks} blank dut${blanks === 1 ? 'y' : 'ies'} — thin days first; each person gets the shift they are most under on (this week + the last 4 published weeks). Nothing is saved until you tap Save draft.`, 'Suggest'))) return;
+    if (!(await confirmDialog('Suggest a plan?', `Fills the ${blanks} blank dut${blanks === 1 ? 'y' : 'ies'} — 1 weekly off per person on an allowed day, then thin days first; each person gets the shift they are most under on (this week + the last 4 published weeks). Nothing is saved until you tap Save draft.`, 'Suggest'))) return;
     setBusy('suggest');
     try {
       const d = (await api.post(`/duty-roster/rosters/${id}/suggest`, { employee_id: eid })).data;
       setEntries(d.entries || {}); setSuggested(new Set((d.cells || []).map((c: any) => `${c.employee_id}|${c.date}`))); setDirty(true);
-      showAlert('Suggested', `${d.filled} duties filled (fairness over ${d.weeks_considered} earlier week${d.weeks_considered === 1 ? '' : 's'}).${(d.steered || []).length ? ` ${(d.steered as any[]).map((x) => x.name.split(' ')[0]).join(', ')} ${(d.steered as any[]).length === 1 ? 'is' : 'are'} carrying too many evenings, so no evening shift was suggested for ${(d.steered as any[]).length === 1 ? 'them' : 'them'}.` : ''} Review the dashed cells, then Save draft.`);
+      showAlert('Suggested', `${d.filled} duties filled${d.offs_suggested ? ` incl. ${d.offs_suggested} weekly off${d.offs_suggested === 1 ? '' : 's'} (never Fri / Sat / Sun)` : ''} (fairness over ${d.weeks_considered} earlier week${d.weeks_considered === 1 ? '' : 's'}).${(d.steered || []).length ? ` ${(d.steered as any[]).map((x) => x.name.split(' ')[0]).join(', ')} ${(d.steered as any[]).length === 1 ? 'is' : 'are'} carrying too many evenings, so no evening shift was suggested for ${(d.steered as any[]).length === 1 ? 'them' : 'them'}.` : ''} Review the dashed cells, then Save draft.`);
     } catch (e: any) { const d = e?.response?.data?.detail; showAlert('Not suggested', typeof d === 'string' ? d : 'Please try again'); }
     finally { setBusy(''); }
   };
