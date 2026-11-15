@@ -1460,7 +1460,7 @@ async function refreshCurrentUserAccess(notifyOnChange) {
     }
     document.getElementById('user-role').textContent = (currentUser.role || '').toUpperCase();
     renderSidebar();
-    if (typeof currentPage !== 'undefined' && currentPage === 'users' && !document.querySelector('#portal-access-modal, #emp-modal, .modal-overlay')) navigate(currentPage);   // pt.412 — re-paint Edit / Add buttons
+    if (typeof currentPage !== 'undefined' && ['users', 'employee-salary', 'attendance-sheet'].includes(currentPage) && !document.querySelector('#portal-access-modal, #emp-modal, .modal-overlay')) navigate(currentPage);   // pt.412 / pt.526 — re-paint buttons that follow the user's rights
     if (notifyOnChange) showAccessToast();
   } catch (e) { /* offline / transient — keep the cached sidebar */ }
 }
@@ -1889,7 +1889,9 @@ function navigate(page) {
 
 function getPageTitle(page) {
   const titles = {dashboard:'Dashboard',manual:'Manual / Help',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-pool':'Pool Distribution','incentive-calculator':'Incentive Calculator','incentive-exemptions':'Zero-Making Exemptions','sales-analysis':'Sales Analysis','target-audit':'Target Audit Log','stock-turn':'Stock Turn','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-escalation':'Store Ticket Escalation','escalation-board':'Escalation Board','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','branches-admin':'Branches','licence-calendar':'Licence Calendar','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','nexus-settings':'Messaging Provider — e& Nexus','ai-assistant':'Nishka AI Assistant','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','scheme-customers':'Scheme Customers','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration','trusted-devices-admin':'Trusted Devices','category-remap':'Category Re-map','security-log':'Security Log','procurement':'Procurement','it-assets':'IT Assets',travel:'Travel','branch-locations':'Store GPS pins','mobile-checkin-config':'Mobile Check-in Config','attendance-board':'Staff Attendance'};
-  return titles[page] || page;
+  // pt.526 — payroll pages had no title (the bar showed the raw key); fall back to the sidebar / command labels
+  const cmd = (typeof CMD_MODULES !== 'undefined') && CMD_MODULES.find(m => m.key === page);
+  return titles[page] || ({'attendance-sheet': 'Monthly Attendance Sheet', 'employee-salary': 'Employee Salary'})[page] || (cmd && cmd.label) || page;
 }
 
 async function renderPage(page) {
