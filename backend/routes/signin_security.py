@@ -1,0 +1,385 @@
+# pt.529 — Sign-in security: one 6-digit code (WhatsApp + e-mail, per owner settings) for the admin portal (every sign-in),
+# the app (people who can open the portal / admins), and Face ID phones once a week; trusted computers (7 days);
+# the Password Progress Board with one-tap reminders (e-mail now, WhatsApp switch ready for the store release).
+import asyncio
+import html
+import logging
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+from pymongo import ReturnDocument
+
+from database import db
+from helpers.audit import log_audit
+from helpers.auth import hash_password, verify_password
+from helpers.session_auth import actor_rank, current_actor, device_secret_matches, hash_device_secret
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api", tags=["signin-security"])
+COL = "portal_login_challenges"
+TTL, COOLDOWN, MAX_TRIES, MAX_RESENDS = 300, 45, 5, 3
+DEFAULTS = {"code_whatsapp": True, "code_email": True, "app_code_scope": "portal", "trust_days": 7, "reminder_email": True, "reminder_whatsapp": False}
+PORTAL_ROLES = {"hr", "coo", "chairman", "superadmin", "it", "md", "director"}
+ADMIN_ROLES = {"hr", "it", "superadmin"}
+_indexed = False
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _utc(dt) -> Optional[datetime]:
+    if isinstance(dt, str):
+        try:
+            dt = datetime.fromisoformat(dt)
+        except ValueError:
+            return None
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)) if dt else None
+
+
+def _safety() -> bool:
+    from routes.otp_auth import _safety_mode
+    return _safety_mode()
+
+
+async def settings() -> dict:
+    doc = await db.settings.find_one({"setting_type": "signin_security"}, {"_id": 0}) or {}
+    return {**DEFAULTS, **{k: v for k, v in (doc.get("config") or {}).items() if k in DEFAULTS}}
+
+
+def is_admin_scope(user: dict) -> bool:
+    return user.get("is_admin") is True or (user.get("role") or "").lower() in ADMIN_ROLES or user.get("employee_id") == "007"
+
+
+def can_open_portal(user: dict) -> bool:
+    return is_admin_scope(user) or (user.get("role") or "").lower() in PORTAL_ROLES or bool(user.get("portal_access"))
+
+
+def app_code_needed(user: dict, cfg: dict) -> bool:
+    """App sign-in needs the code too: everyone who can open the admin portal, or only HR / IT / Super Admin / 007."""
+    if user.get("is_test_account"):
+        return False
+    return is_admin_scope(user) if cfg.get("app_code_scope") == "admins" else can_open_portal(user)
+
+
+def _destinations(user: dict, cfg: dict) -> dict:
+    from helpers.email_settings import normalize_phone_intl
+    from helpers.security_alerts import login_alert_email
+    from routes.otp_auth import _choose_otp_mobile
+    raw, _ = _choose_otp_mobile(user)
+    mobile = normalize_phone_intl(raw) if raw else ""
+    email, _ = login_alert_email(user)
+    return {"mobile": mobile if cfg["code_whatsapp"] and len(mobile) >= 8 else "", "email": email if cfg["code_email"] else ""}
+
+
+def _mask_email(addr: str) -> str:
+    from routes.account_unlock import _mask_email as m
+    return m(addr)
+
+
+def _sent_to(ch: dict) -> List[str]:
+    from routes.otp_auth import _mask_phone
+    return ([f"WhatsApp {_mask_phone(ch['mobile'])}"] if ch.get("mobile") else []) + ([f"e-mail {_mask_email(ch['email'])}"] if ch.get("email") else [])
+
+
+async def _deliver(ch: dict, code: str) -> None:
+    async def wa():
+        from routes.whatsapp_service import send_whatsapp_text
+        await send_whatsapp_text(ch["mobile"], f"Your Nishka One sign-in code is {code}. It expires in 5 minutes. Do not share this code with anyone.",
+                                 context={"module": "routes.signin_security", "kind": "signin_code", "employee_id": ch["employee_id"]})
+
+    async def mail():
+        from routes.email_service import send_email
+        body = (f"<div style='font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden'>"
+                f"<div style='background:#C04365;color:#fff;padding:14px 18px;font-size:13px;letter-spacing:1px;font-weight:700'>NISHKA ONE · SIGN-IN CODE</div>"
+                f"<div style='padding:18px;color:#374151;font-size:14px'><p style='margin:0 0 10px'>Hi {html.escape(ch.get('name') or 'there')}, your sign-in code is</p>"
+                f"<p style='margin:0 0 12px;font-size:30px;letter-spacing:8px;font-weight:800;color:#111827'>{code}</p>"
+                f"<p style='margin:0 0 8px'>It expires in 5 minutes. Enter it on the Nishka One sign-in screen.</p>"
+                f"<p style='margin:0;color:#6B7280;font-size:12px'>If you did not try to sign in, change your password and tell IT — nobody can get in without this code.</p></div></div>")
+        await send_email([ch["email"]], "[Nishka One] Your sign-in code", body)
+
+    jobs = ([wa()] if ch.get("mobile") else []) + ([mail()] if ch.get("email") else [])
+    for r in await asyncio.gather(*jobs, return_exceptions=True):
+        if isinstance(r, Exception):
+            logger.warning(f"[signin-code] delivery failed: {r}")
+
+
+def _code() -> str:
+    return "".join(secrets.choice("0123456789") for _ in range(6))
+
+
+def reply(ch: dict, code: str = "") -> dict:
+    out = {"otp_required": True, "challenge_id": ch["challenge_id"], "purpose": ch["purpose"], "name": ch.get("name"), "sent_to": _sent_to(ch),
+           "masked_phone": ", ".join(_sent_to(ch)), "expires_in_seconds": max(0, int((_utc(ch["expires_at"]) - _now()).total_seconds()))}
+    if _safety() and code:
+        out["dev_otp"] = code  # preview only — WhatsApp / e-mail are suppressed there
+    return out
+
+
+async def new_challenge(user: dict, ip: str, purpose: str, device: Optional[dict] = None) -> dict:
+    """Create a code for this sign-in and send it to every channel the owner switched on."""
+    global _indexed
+    if not _indexed:
+        await db[COL].create_index("expires_at", expireAfterSeconds=3600)
+        _indexed = True
+    dest = _destinations(user, await settings())
+    if not dest["mobile"] and not dest["email"]:
+        raise HTTPException(409, "A sign-in code is needed, but there is no mobile number or e-mail on your profile to send it to. Please ask HR to add them.")
+    code, now = _code(), _now()
+    await db[COL].update_many({"employee_id": user["employee_id"], "used": False}, {"$set": {"used": True}})
+    ch = {"challenge_id": secrets.token_urlsafe(24), "employee_id": user["employee_id"], "name": (user.get("name") or "").split(" ")[0].title(),
+          "purpose": purpose, **dest, "device": device or {}, "code_hash": hash_password(code), "created_at": now, "sent_at": now,
+          "expires_at": now + timedelta(seconds=TTL), "attempts": 0, "resends": 0, "used": False, "ip": ip}
+    await db[COL].insert_one(dict(ch))
+    await _deliver(ch, code)
+    await log_audit(employee_id=user["employee_id"], action="signin_code_sent", details=f"{purpose} sign-in code sent to {', '.join(_sent_to(ch))}", ip_address=ip)
+    return {**reply(ch, code), "trust_days": int((await settings())["trust_days"] or 7)}
+
+
+async def _live(challenge_id: str) -> dict:
+    ch = await db[COL].find_one({"challenge_id": challenge_id, "used": False}, {"_id": 0})
+    if not ch:
+        raise HTTPException(400, "This code is no longer valid. Please sign in again.")
+    if _now() > _utc(ch["expires_at"]):
+        await db[COL].update_one({"challenge_id": challenge_id}, {"$set": {"used": True}})
+        raise HTTPException(400, "This code has expired. Please sign in again.")
+    return ch
+
+
+async def check_code(challenge_id: str, code: str, ip: str, purposes: tuple) -> tuple:
+    """Atomic: count the try, compare, burn the challenge. Returns (challenge, user)."""
+    cid = challenge_id.strip()
+    ch = await _live(cid)
+    if ch.get("purpose", "portal") not in purposes:
+        raise HTTPException(400, "This code is no longer valid. Please sign in again.")
+    ch = await db[COL].find_one_and_update({"challenge_id": cid, "used": False, "attempts": {"$lt": MAX_TRIES}}, {"$inc": {"attempts": 1}},
+                                           return_document=ReturnDocument.AFTER)
+    if not ch:
+        raise HTTPException(429, "Too many tries. Please sign in again.")
+    if not verify_password(code.strip(), ch["code_hash"]):
+        left = MAX_TRIES - int(ch["attempts"])
+        await log_audit(employee_id=ch["employee_id"], action="signin_code_failed", details=f"Incorrect {ch.get('purpose')} sign-in code", ip_address=ip)
+        if left <= 0:
+            await db[COL].update_one({"challenge_id": cid}, {"$set": {"used": True}})
+            raise HTTPException(429, "Incorrect code — that was the last try. Please sign in again.")
+        raise HTTPException(401, f"Incorrect code. {left} attempt(s) left.")
+    if not await db[COL].find_one_and_update({"challenge_id": cid, "used": False}, {"$set": {"used": True, "verified_at": _now()}}):
+        raise HTTPException(400, "This code is no longer valid. Please sign in again.")
+    user = await db.users.find_one({"employee_id": ch["employee_id"]})
+    if not user or user.get("is_active") is False:
+        raise HTTPException(403, "Your account has been disabled. Please contact your administrator.")
+    return ch, user
+
+
+async def resend(challenge_id: str, ip: str) -> dict:
+    ch = await _live(challenge_id.strip())
+    if int(ch.get("resends") or 0) >= MAX_RESENDS:
+        raise HTTPException(429, "That's the most codes for one sign-in. Please go back and sign in again.")
+    wait = COOLDOWN - (_now() - _utc(ch["sent_at"])).total_seconds()
+    if wait > 0:
+        raise HTTPException(429, f"Please wait {int(wait) or 1}s before asking for another code.")
+    code, now = _code(), _now()
+    upd = {"code_hash": hash_password(code), "sent_at": now, "expires_at": now + timedelta(seconds=TTL), "attempts": 0, "resends": int(ch.get("resends") or 0) + 1}
+    await db[COL].update_one({"challenge_id": ch["challenge_id"]}, {"$set": upd})
+    await _deliver(ch, code)
+    await log_audit(employee_id=ch["employee_id"], action="signin_code_sent", details=f"{ch.get('purpose')} sign-in code re-sent to {', '.join(_sent_to(ch))}", ip_address=ip)
+    return reply({**ch, **upd}, code)
+
+
+# ── trusted computers (admin portal) ──────────────────────────────────────
+async def trusted_computer_ok(eid: str, device_id: str, secret: str) -> bool:
+    if not device_id or not secret:
+        return False
+    rec = await db.trusted_devices.find_one({"employee_id": eid, "device_id": device_id, "kind": "computer", "active": True})
+    until = _utc((rec or {}).get("trusted_until"))
+    if not rec or not until or until < _now() or not device_secret_matches(secret, rec.get("secret_hash")):
+        return False
+    await db.trusted_devices.update_one({"_id": rec["_id"]}, {"$set": {"last_used_at": _now().isoformat()}})
+    return True
+
+
+async def trust_computer(eid: str, device: dict) -> dict:
+    days = int((await settings())["trust_days"] or 7)
+    secret, now = secrets.token_urlsafe(32), _now()
+    until = (now + timedelta(days=days)).isoformat()
+    did = (device.get("device_id") or "").strip()[:80] or secrets.token_hex(12)
+    await db.trusted_devices.update_one({"employee_id": eid, "device_id": did}, {
+        "$set": {"kind": "computer", "device_name": (device.get("device_name") or "Computer").strip()[:80], "platform": "web", "os_version": "",
+                 "active": True, "last_used_at": now.isoformat(), "trusted_until": until, "secret_hash": hash_device_secret(secret),
+                 "code_verified_at": now.isoformat(), "revoked_at": None, "revoked_by": None},
+        "$setOnInsert": {"id": secrets.token_hex(16), "employee_id": eid, "device_id": did, "enabled_at": now.isoformat()}}, upsert=True)
+    return {"device_id": did, "trust_secret": secret, "trusted_until": until, "trust_days": days}
+
+
+async def phone_code_due(rec: dict) -> bool:
+    days = int((await settings())["trust_days"] or 7)
+    last = _utc(rec.get("code_verified_at"))
+    return not last or last < _now() - timedelta(days=days)
+
+
+# ── app: code step after password / Face ID ──────────────────────────────
+class CodeIn(BaseModel):
+    challenge_id: str
+    code: str
+
+
+class ResendIn(BaseModel):
+    challenge_id: str
+
+
+def _ip(request: Request) -> str:
+    from routes.otp_auth import _client_ip
+    return _client_ip(request)
+
+
+@router.post("/signin-code/verify")
+async def app_verify(body: CodeIn, request: Request):
+    from routes.auth import build_session_payload
+    ch, user = await check_code(body.challenge_id, body.code, _ip(request), ("app", "device"))
+    if ch["purpose"] == "device":
+        did = (ch.get("device") or {}).get("device_id")
+        await db.trusted_devices.update_one({"employee_id": user["employee_id"], "device_id": did}, {"$set": {"code_verified_at": _now().isoformat(), "last_used_at": _now().isoformat()}})
+        return await build_session_payload(user, _ip(request), "Login via trusted device + sign-in code", request, "biometric")
+    return await build_session_payload(user, _ip(request), "Login successful (password + sign-in code)", request, "password")
+
+
+@router.post("/signin-code/resend")
+async def app_resend(body: ResendIn, request: Request):
+    return await resend(body.challenge_id, _ip(request))
+
+
+# ── owner settings ────────────────────────────────────────────────────────
+def _owner(request: Request) -> dict:
+    actor = current_actor(request)
+    if actor_rank(actor) < 1000:
+        raise HTTPException(403, "Only 007 / Super Admin can change sign-in security")
+    return actor
+
+
+def _hr(request: Request) -> dict:
+    actor = current_actor(request)
+    if actor_rank(actor) < 999 and (actor.get("role") or "").lower() not in {"it", "coo", "md", "chairman"}:
+        raise HTTPException(403, "Only HR, IT, Super Admin and 007 can open this")
+    return actor
+
+
+@router.get("/signin-security")
+async def get_settings(request: Request):
+    _hr(request)
+    return {**await settings(), "can_edit": actor_rank(current_actor(request)) >= 1000}
+
+
+class SettingsIn(BaseModel):
+    code_whatsapp: bool = True
+    code_email: bool = True
+    app_code_scope: str = "portal"
+    trust_days: int = 7
+
+
+@router.put("/signin-security")
+async def put_settings(body: SettingsIn, request: Request):
+    actor = _owner(request)
+    if not (body.code_whatsapp or body.code_email):
+        raise HTTPException(400, "Keep at least one way to send the sign-in code (WhatsApp or e-mail)")
+    if body.app_code_scope not in ("portal", "admins") or not 1 <= body.trust_days <= 30:
+        raise HTTPException(400, "Choose who needs the code in the app, and trust a computer / phone for 1–30 days")
+    await db.settings.update_one({"setting_type": "signin_security"}, {"$set": {"setting_type": "signin_security", **{f"config.{k}": v for k, v in body.model_dump().items()},
+                                                                               "updated_by": actor.get("employee_id"), "updated_at": _now()}}, upsert=True)
+    await log_audit(employee_id=actor.get("employee_id"), action="signin_security_updated", details=str(body.model_dump()))
+    return await get_settings(request)
+
+
+# ── Password Progress Board ───────────────────────────────────────────────
+@router.get("/password-progress")
+async def password_progress(request: Request):
+    _hr(request)
+    last_login = {r["_id"]: r["at"] async for r in db.sessions.aggregate([{"$group": {"_id": "$employee_id", "at": {"$max": "$created_at"}}}])}
+    reminded = {}
+    async for r in db.password_reminders.aggregate([{"$group": {"_id": "$employee_id", "at": {"$max": "$at"}, "n": {"$sum": 1}}}]):
+        reminded[r["_id"]] = r
+    rows = []
+    async for u in db.users.find({"is_active": {"$ne": False}, "status": {"$ne": "inactive"}, "is_test_account": {"$ne": True}},
+                                 {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "department": 1, "designation": 1, "role": 1, "password_changed_at": 1,
+                                  "must_change_password": 1, "official_mobile": 1, "personal_mobile": 1, "mobile_number": 1, "work_email": 1, "email": 1, "personal_email": 1}).sort("employee_id", 1):
+        dest = _destinations(u, {**DEFAULTS, "code_whatsapp": True, "code_email": True})
+        rem = reminded.get(u["employee_id"]) or {}
+        ll = last_login.get(u["employee_id"])
+        rows.append({"employee_id": u["employee_id"], "name": u.get("name"), "branch": u.get("branch_id"), "department": u.get("department"), "designation": u.get("designation"),
+                     "status": "done" if u.get("password_changed_at") else "pending", "changed_at": u.get("password_changed_at"), "must_change": bool(u.get("must_change_password")),
+                     "last_login": _utc(ll).isoformat() if ll else None, "has_mobile": bool(dest["mobile"]), "has_email": bool(dest["email"]),
+                     "last_reminded_at": _utc(rem["at"]).isoformat() if rem.get("at") else None, "reminders": rem.get("n", 0)})
+    cfg = await settings()
+    done = sum(1 for r in rows if r["status"] == "done")
+    return {"summary": {"total": len(rows), "done": done, "pending": len(rows) - done}, "rows": rows,
+            "channels": {"reminder_email": cfg["reminder_email"], "reminder_whatsapp": cfg["reminder_whatsapp"]}}
+
+
+class ChannelsIn(BaseModel):
+    reminder_email: bool = True
+    reminder_whatsapp: bool = False
+
+
+@router.put("/password-progress/channels")
+async def put_channels(body: ChannelsIn, request: Request):
+    actor = _hr(request)
+    await db.settings.update_one({"setting_type": "signin_security"}, {"$set": {"setting_type": "signin_security", "config.reminder_email": body.reminder_email,
+                                                                               "config.reminder_whatsapp": body.reminder_whatsapp}}, upsert=True)
+    await log_audit(employee_id=actor.get("employee_id"), action="password_reminder_channels", details=str(body.model_dump()))
+    cfg = await settings()
+    return {"reminder_email": cfg["reminder_email"], "reminder_whatsapp": cfg["reminder_whatsapp"]}
+
+
+class RemindIn(BaseModel):
+    employee_ids: List[str]
+
+
+def _remind_text(first: str) -> str:
+    return (f"Hi {first}, please set your own Nishka One password — it takes a minute. Sign in to the Nishka One app or the admin portal and "
+            f"you'll be asked to choose a new one (or go to Profile → Change password). — Nishka HR")
+
+
+@router.post("/password-progress/remind")
+async def remind(body: RemindIn, request: Request):
+    """One tap: remind the chosen people who have not set their own password (once a day each), on the channels switched on."""
+    actor = _hr(request)
+    cfg = await settings()
+    if not (cfg["reminder_email"] or cfg["reminder_whatsapp"]):
+        raise HTTPException(400, "Switch on e-mail or WhatsApp reminders first")
+    ids = list(dict.fromkeys(str(x).strip() for x in body.employee_ids if str(x).strip()))[:300]
+    since, sent, skipped = _now() - timedelta(hours=20), [], []
+    for eid in ids:
+        u = await db.users.find_one({"employee_id": eid, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "password_changed_at": 1, "is_test_account": 1,
+                                                                                         "official_mobile": 1, "personal_mobile": 1, "mobile_number": 1, "work_email": 1, "email": 1, "personal_email": 1})
+        if not u or u.get("is_test_account"):
+            skipped.append({"employee_id": eid, "reason": "not found"})
+            continue
+        if u.get("password_changed_at"):
+            skipped.append({"employee_id": eid, "reason": "already set"})
+            continue
+        if await db.password_reminders.find_one({"employee_id": eid, "at": {"$gte": since}}):
+            skipped.append({"employee_id": eid, "reason": "reminded today"})
+            continue
+        dest = _destinations(u, {**DEFAULTS, "code_whatsapp": cfg["reminder_whatsapp"], "code_email": cfg["reminder_email"]})
+        if not dest["mobile"] and not dest["email"]:
+            skipped.append({"employee_id": eid, "reason": "no e-mail / mobile"})
+            continue
+        first = (u.get("name") or "").split(" ")[0].title() or "there"
+        text = _remind_text(first)
+        try:
+            if dest["mobile"]:
+                from routes.whatsapp_service import send_whatsapp_text
+                await send_whatsapp_text(dest["mobile"], text, context={"module": "routes.signin_security", "kind": "password_reminder", "employee_id": eid})
+            if dest["email"]:
+                from routes.email_service import send_email
+                await send_email([dest["email"]], "[Nishka One] Please set your own password",
+                                 f"<div style='font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#374151;max-width:520px'><p>{html.escape(text)}</p></div>")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[password-reminder] {eid}: {e}")
+        ch = [c for c, on in (("whatsapp", dest["mobile"]), ("email", dest["email"])) if on]
+        await db.password_reminders.insert_one({"employee_id": eid, "at": _now(), "channels": ch, "by": actor.get("employee_id")})
+        sent.append({"employee_id": eid, "channels": ch})
+    await log_audit(employee_id=actor.get("employee_id"), action="password_reminders_sent", details=f"{len(sent)} sent, {len(skipped)} skipped")
+    return {"sent": sent, "skipped": skipped}

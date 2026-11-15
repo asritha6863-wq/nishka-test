@@ -142,6 +142,8 @@ from routes import late_warning as _late_warning  # pt.527 — WhatsApp late war
 app.include_router(_late_warning.router)
 from routes import portal_login as _portal_login  # pt.528 — admin portal: password + WhatsApp code, one-time password change
 app.include_router(_portal_login.router)
+from routes import signin_security as _signin_security  # pt.529 — sign-in code channels, trusted computers, Password Progress Board
+app.include_router(_signin_security.router)
 from routes import missed_punch_alert as _missed_punch  # pt.524 — Monday 10:30 missing punch-ins WhatsApp
 app.include_router(_missed_punch.router)
 app.include_router(crm.router)

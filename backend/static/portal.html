@@ -222,6 +222,7 @@ textarea:not([id*="email"]) {
       <label style="font-size:12px;color:#666;margin-bottom:4px;display:block">WhatsApp code</label>
       <input type="text" id="login-otp-code" class="login-otp-input" data-testid="login-otp-code" data-keep-case="1" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6);if(this.value.length===6)portalOtpVerify()" onkeypress="if(event.key==='Enter')portalOtpVerify()">
       <div id="login-otp-dev" data-testid="login-otp-dev" style="display:none;font-size:11.5px;color:#92400E;margin-top:6px"></div>
+      <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:#4b5563;margin-top:12px;cursor:pointer"><input type="checkbox" id="login-otp-trust" data-testid="login-otp-trust" style="width:16px;height:16px"> <span id="login-otp-trust-label">Trust this computer for 7 days (no code here until then)</span></label>
       <button class="login-btn" id="login-otp-btn" data-testid="login-otp-btn" onclick="portalOtpVerify()" style="margin-top:14px">Verify &amp; Enter</button>
       <div style="display:flex;justify-content:space-between;margin-top:12px">
         <button type="button" class="login-link" data-testid="login-otp-back" onclick="portalOtpBack()">← Back</button>
@@ -954,6 +955,7 @@ function renderSidebar() {
     _add('crm-admin', 'CRM');
     _add('permission-center', 'Permission Center', {style: 'font-weight:600;color:#C04365'});
     _add('password-mgmt', 'Password Management');
+    _add('password-progress', 'Password Progress', {style: 'font-weight:600;color:#C04365'});
     _add('audit-log', 'Audit Log');
     _add('security-log', 'Security Log', {style: 'font-weight:600;color:#EF4444'});
     _add('employee-feedback', 'Employee Feedback');
@@ -1191,6 +1193,7 @@ const CMD_MODULES = [
   {key:'user-perms',label:'User Permission Control',cat:'Admin',icon:'U'},
   {key:'permission-center',label:'Permission Center',cat:'Admin',icon:'P'},
   {key:'password-mgmt',label:'Password Management',cat:'Admin',icon:'P'},
+  {key:'password-progress',label:'Password Progress',cat:'Admin',icon:'P'},
   {key:'admin-management',label:'Admin Management',cat:'Admin',icon:'A'},
   {key:'login-audit',label:'Login Audit',cat:'Admin',icon:'L'},
   {key:'audit-log',label:'Audit Log',cat:'Admin',icon:'A'},
@@ -1549,7 +1552,8 @@ async function portalLogin() {
   _loginErr('');
   try {
     // pt.528 — step 1 of 2: the password; a WhatsApp code follows (QA test accounts skip it)
-    const res = await fetch(API + '/portal-login/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: empId, password: pwd }) });
+    const tr = _pcTrust(empId);
+    const res = await fetch(API + '/portal-login/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: empId, password: pwd, device_id: _pcId(), device_name: _pcName(), trust_secret: (tr && tr.trust_secret) || '' }) });
     const data = await res.json();
     if (res.ok && data.otp_required) { _portalOtpShow(data); }
     else if (res.ok && data.user) { _portalAfterAuth(data); }
@@ -1570,6 +1574,15 @@ async function portalLogin() {
     }
   } catch (e) { _loginErr('Connection error: ' + e.message); }
   _loginBtn('login-btn', '', 'Enter the Hub');
+}
+// pt.529 — trusted computer: a random id per browser + the trust secret the server hands out (7 days)
+function _pcId() { try { let id = localStorage.getItem('nishka_pc_id'); if (!id) { id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)); localStorage.setItem('nishka_pc_id', id); } return id; } catch (e) { return ''; } }
+function _pcTrust(eid) { try { const t = JSON.parse(localStorage.getItem('nishka_pc_trust_' + eid) || 'null'); if (t && t.trusted_until && new Date(t.trusted_until) > new Date()) return t; localStorage.removeItem('nishka_pc_trust_' + eid); } catch (e) {} return null; }
+function _pcName() {
+  const ua = navigator.userAgent || '';
+  const b = /edg/i.test(ua) ? 'Edge' : /chrome/i.test(ua) ? 'Chrome' : /firefox/i.test(ua) ? 'Firefox' : /safari/i.test(ua) ? 'Safari' : 'Browser';
+  const o = /windows/i.test(ua) ? 'Windows' : /mac/i.test(ua) ? 'Mac' : /android/i.test(ua) ? 'Android' : /iphone|ipad/i.test(ua) ? 'iPhone / iPad' : /linux/i.test(ua) ? 'Linux' : 'computer';
+  return b + ' on ' + o;
 }
 function _portalEsc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
@@ -1598,10 +1611,13 @@ function _portalOtpShow(d) {
   window._portalOtp = d;
   _portalPwForm(false);
   document.getElementById('login-otp').style.display = 'block';
-  document.querySelector('[data-testid="login-otp-sent"]').innerHTML = '<strong>Hi ' + _portalEsc(d.name || '') + ' — check WhatsApp.</strong> We sent a 6-digit code to ' + _portalEsc(d.masked_phone || 'your mobile') + '. It is valid for 5 minutes.';
+  const to = (d.sent_to && d.sent_to.length) ? d.sent_to : [d.masked_phone || 'your mobile'];
+  document.querySelector('[data-testid="login-otp-sent"]').innerHTML = '<strong>Hi ' + _portalEsc(d.name || '') + ' — check ' + (to.length > 1 ? 'WhatsApp and your e-mail' : /e-mail/.test(to[0]) ? 'your e-mail' : 'WhatsApp') + '.</strong> We sent a 6-digit code to ' + to.map(_portalEsc).join(' and ') + '. It is valid for 5 minutes.';
   const dev = document.getElementById('login-otp-dev');
   dev.style.display = d.dev_otp ? 'block' : 'none';
   dev.textContent = d.dev_otp ? 'Preview mode — WhatsApp is not sent here. Code: ' + d.dev_otp : '';
+  const tc = document.getElementById('login-otp-trust'); if (tc) tc.checked = false;
+  if (d.trust_days) document.getElementById('login-otp-trust-label').textContent = 'Trust this computer for ' + d.trust_days + ' days (no code here until then)';
   const inp = document.getElementById('login-otp-code');
   inp.value = '';
   setTimeout(function () { inp.focus(); }, 50);
@@ -1616,9 +1632,13 @@ async function portalOtpVerify() {
   _loginBtn('login-otp-btn', 'Checking...');
   _loginErr('');
   try {
-    const res = await fetch(API + '/portal-login/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ challenge_id: ch.challenge_id, code: code }) });
+    const trust = !!(document.getElementById('login-otp-trust') || {}).checked;
+    const res = await fetch(API + '/portal-login/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ challenge_id: ch.challenge_id, code: code, trust_device: trust }) });
     const data = await res.json();
-    if (res.ok && data.user) { _loginBtn('login-otp-btn', '', 'Verify & Enter'); return _portalAfterAuth(data); }
+    if (res.ok && data.user) {
+      if (data.trust) { try { localStorage.setItem('nishka_pc_trust_' + data.user.employee_id, JSON.stringify(data.trust)); } catch (e) {} }
+      _loginBtn('login-otp-btn', '', 'Verify & Enter'); return _portalAfterAuth(data);
+    }
     _loginErr(typeof data.detail === 'string' ? data.detail : 'Could not check the code');
     if (res.status === 400 || res.status === 429) { if (/sign in again/i.test(data.detail || '')) _portalOtpHide(); }
     document.getElementById('login-otp-code').value = '';
@@ -1955,7 +1975,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',manual:'Manual / Help',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-pool':'Pool Distribution','incentive-calculator':'Incentive Calculator','incentive-exemptions':'Zero-Making Exemptions','sales-analysis':'Sales Analysis','target-audit':'Target Audit Log','stock-turn':'Stock Turn','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-escalation':'Store Ticket Escalation','escalation-board':'Escalation Board','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','branches-admin':'Branches','licence-calendar':'Licence Calendar','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','nexus-settings':'Messaging Provider — e& Nexus','ai-assistant':'Nishka AI Assistant','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','scheme-customers':'Scheme Customers','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration','trusted-devices-admin':'Trusted Devices','category-remap':'Category Re-map','security-log':'Security Log','procurement':'Procurement','it-assets':'IT Assets',travel:'Travel','branch-locations':'Store GPS pins','mobile-checkin-config':'Mobile Check-in Config','attendance-board':'Staff Attendance'};
+  const titles = {dashboard:'Dashboard',manual:'Manual / Help',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-pool':'Pool Distribution','incentive-calculator':'Incentive Calculator','incentive-exemptions':'Zero-Making Exemptions','sales-analysis':'Sales Analysis','target-audit':'Target Audit Log','stock-turn':'Stock Turn','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-escalation':'Store Ticket Escalation','escalation-board':'Escalation Board','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','password-progress':'Password Progress','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','branches-admin':'Branches','licence-calendar':'Licence Calendar','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','nexus-settings':'Messaging Provider — e& Nexus','ai-assistant':'Nishka AI Assistant','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','scheme-customers':'Scheme Customers','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration','trusted-devices-admin':'Trusted Devices','category-remap':'Category Re-map','security-log':'Security Log','procurement':'Procurement','it-assets':'IT Assets',travel:'Travel','branch-locations':'Store GPS pins','mobile-checkin-config':'Mobile Check-in Config','attendance-board':'Staff Attendance'};
   // pt.526 — payroll pages had no title (the bar showed the raw key); fall back to the sidebar / command labels
   const cmd = (typeof CMD_MODULES !== 'undefined') && CMD_MODULES.find(m => m.key === page);
   return titles[page] || ({'attendance-sheet': 'Monthly Attendance Sheet', 'employee-salary': 'Employee Salary', 'late-rules': 'Late & Salary Cut-off Rules'})[page] || (cmd && cmd.label) || page;
@@ -2091,6 +2111,7 @@ async function renderPage(page) {
     case 'user-perms': await renderPermissionCenter(c); break;
     case 'permission-center': if (await _ensure('renderPermissionCenter', 'unified-permissions.js')) await _safeCall('Permission Center', () => renderPermissionCenter(c)); break;
     case 'password-mgmt': await renderPasswordManagement(c); break;
+    case 'password-progress': await renderPasswordProgress(c); break;
     case 'audit-log': await renderAuditLog(c); break;
     case 'employee-feedback': await renderEmployeeFeedback(c); break;
     case 'notification-report': await renderNotificationReport(c); break;
@@ -2779,6 +2800,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/alert-config.js"></script>
 <script src="/api/portal-assets/gp-flag-alerts.js"></script>
 <script src="/api/portal-assets/trusted-devices-admin.js"></script>
+<script src="/api/portal-assets/password-progress.js"></script>
 <script src="/api/portal-assets/category-remap.js"></script>
 <script src="/api/portal-assets/geo-face-admin.js"></script>
 <script src="/api/portal-assets/biotime-admin.js"></script>

@@ -60,6 +60,9 @@ class PasswordValidateRequest(BaseModel):
 @router.post("/login")
 async def login(credentials: UserLogin, request: Request = None):
     user, real_ip = await password_user(credentials, request)
+    from routes.signin_security import app_code_needed, new_challenge, settings as signin_settings
+    if app_code_needed(user, await signin_settings()):  # pt.529 — portal people / admins: password, then a sign-in code
+        return await new_challenge(user, real_ip, "app")
     return await build_session_payload(user, real_ip, "Login successful", request, "password")
 
 
@@ -251,7 +254,7 @@ async def device_login(req: DeviceLoginRequest, request: Request):
     real_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
     eid = (req.employee_id or "").strip()
     rec = await db.trusted_devices.find_one({"employee_id": eid, "device_id": (req.device_id or "").strip()})
-    if not rec or not rec.get("active"):
+    if not rec or not rec.get("active") or rec.get("kind") == "computer":
         await log_audit(employee_id=eid, action="login_failed", details="Device sign-in refused (device unknown or revoked)", ip_address=real_ip)
         raise HTTPException(status_code=401, detail={"message": "Quick sign-in is not enabled for this device. Please sign in with your password.", "code": "device_revoked"})
     if not device_secret_matches(req.device_secret or "", rec.get("secret_hash")):
@@ -267,6 +270,9 @@ async def device_login(req: DeviceLoginRequest, request: Request):
         from routes.not_me import not_me_hold_message
         await log_audit(employee_id=eid, action="login_blocked", details="Account held after 'This wasn't me' report (device login)", ip_address=real_ip)
         raise HTTPException(status_code=423, detail=not_me_hold_message(user.get("not_me_hold")))
+    from routes.signin_security import app_code_needed, new_challenge, phone_code_due, settings as signin_settings
+    if app_code_needed(user, await signin_settings()) and await phone_code_due(rec):  # pt.529 — Face ID phones: the code once a week
+        return await new_challenge(user, real_ip, "device", {"device_id": rec["device_id"], "device_name": rec.get("device_name") or ""})
     await db.trusted_devices.update_one({"_id": rec["_id"]}, {"$set": {"last_used_at": datetime.now(timezone.utc).isoformat()}})
     return await build_session_payload(user, real_ip, "Login successful via trusted device", request, "biometric")
 

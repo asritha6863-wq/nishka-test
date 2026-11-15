@@ -94,8 +94,8 @@ export default function TrustedDevices() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} colors={[Colors.primary]} />}
       >
         <Text style={styles.intro}>
-          Devices where you've turned on biometric (Face ID / Fingerprint) quick sign-in.
-          Revoke any device you no longer use or have lost — it will be asked for your password next time.
+          Phones where you've turned on Face ID / fingerprint quick sign-in, and computers you trusted after the admin-portal sign-in code.
+          Revoke any device you no longer use or have lost — it will be asked for your password (and code) next time.
         </Text>
 
         {loading ? (
@@ -124,7 +124,8 @@ export default function TrustedDevices() {
                     )}
                   </View>
                   <Text style={styles.meta}>
-                    {(d.platform || '').toString().toUpperCase()}{d.os_version ? ` ${d.os_version}` : ''}
+                    {d.kind === 'computer' ? 'COMPUTER · ' : 'PHONE · '}{(d.platform || '').toString().toUpperCase()}{d.os_version ? ` ${d.os_version}` : ''}
+                    {d.kind === 'computer' && d.trusted_until ? ` · until ${fmtDMY(d.trusted_until)}` : ''}
                   </Text>
                   <Text style={styles.meta}>Enabled {fmtDMY(d.enabled_at)} · Last used {fmtDMY(d.last_used_at)}</Text>
                 </View>

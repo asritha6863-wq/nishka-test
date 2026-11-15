@@ -50,6 +50,8 @@ _PUBLIC_EXACT = {
     ("POST", "/api/portal-login/start"),    # pt.528 — admin portal: password, then a WhatsApp code
     ("POST", "/api/portal-login/verify"),
     ("POST", "/api/portal-login/resend"),
+    ("POST", "/api/signin-code/verify"),   # pt.529 — app: the code after password / Face ID
+    ("POST", "/api/signin-code/resend"),
     ("POST", "/api/auth/otp/request"),
     ("POST", "/api/auth/otp/verify"),
     ("POST", "/api/auth/password-reset/request"),   # pt.318 — forgot password (OTP-verified)

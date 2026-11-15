@@ -22,7 +22,7 @@ import secrets
 import logging
 
 from database import db
-from helpers.session_auth import actor_id, hash_device_secret
+from helpers.session_auth import actor_id, actor_rank, current_actor, hash_device_secret
 
 router = APIRouter(prefix="/api/trusted-devices", tags=["Trusted Devices"])
 logger = logging.getLogger(__name__)
@@ -38,7 +38,16 @@ def _now_iso() -> str:
 def _clean(doc: dict) -> dict:
     doc.pop("_id", None)
     doc.pop("secret_hash", None)
+    doc.setdefault("kind", "phone")
     return doc
+
+
+def _admin_actor(request: Request) -> dict:
+    """pt.529 — the signed-in caller (never a requester_id from the body) must be HR / IT / Super Admin / exec."""
+    a = current_actor(request) or {}
+    if not (actor_rank(a) >= 999 or a.get("is_admin") or (a.get("role") or "").lower() in ADMIN_ROLES):
+        raise HTTPException(403, "Access denied. HR / IT / SuperAdmin role required.")
+    return a
 
 
 async def _register(employee_id: str, device_id: str, device_name: str,
@@ -53,6 +62,7 @@ async def _register(employee_id: str, device_id: str, device_name: str,
             "os_version": os_version or existing.get("os_version") or "",
             "active": True,
             "last_used_at": now,
+            "code_verified_at": now,
             "revoked_at": None,
             "revoked_by": None,
         }
@@ -67,8 +77,10 @@ async def _register(employee_id: str, device_id: str, device_name: str,
         "platform": platform or "",
         "os_version": os_version or "",
         "active": True,
+        "kind": "phone",
         "enabled_at": now,
         "last_used_at": now,
+        "code_verified_at": now,
         "revoked_at": None,
         "revoked_by": None,
     }
@@ -103,11 +115,13 @@ async def register_device(payload: dict = Body(...), request: Request = None):
 
 
 @router.get("/list")
-async def list_devices(employee_id: str = Query(...)):
-    """List an employee's ACTIVE trusted devices, most-recently-used first."""
+async def list_devices(employee_id: str = Query(...), request: Request = None):
+    """List an employee's ACTIVE trusted devices, most-recently-used first (your own, or anyone's for HR / IT / admins)."""
     eid = (employee_id or "").strip()
     if not eid:
         raise HTTPException(400, "employee_id is required")
+    if actor_id(request) != eid:
+        _admin_actor(request)
     rows = []
     async for d in db[COL].find({"employee_id": eid, "active": True}).sort("last_used_at", -1):
         rows.append(_clean(d))
@@ -115,18 +129,16 @@ async def list_devices(employee_id: str = Query(...)):
 
 
 @router.post("/revoke")
-async def revoke_device(payload: dict = Body(...)):
-    """Turn off biometric quick sign-in for one device. Self-service; a
+async def revoke_device(payload: dict = Body(...), request: Request = None):
+    """Stop trusting one device (phone quick sign-in or a trusted computer). Self-service; a
     cross-user revoke requires an admin/HR/exec caller."""
     employee_id = (payload.get("employee_id") or "").strip()
     device_id = (payload.get("device_id") or "").strip()
-    requester_id = (payload.get("requester_id") or "").strip() or employee_id
+    requester_id = actor_id(request)
     if not employee_id or not device_id:
         raise HTTPException(400, "employee_id and device_id are required")
     if requester_id != employee_id:
-        u = await db.users.find_one({"employee_id": requester_id}, {"_id": 0, "role": 1, "is_admin": 1})
-        if not u or not (u.get("is_admin") or (u.get("role") in ADMIN_ROLES)):
-            raise HTTPException(403, "You can only revoke your own devices.")
+        _admin_actor(request)
     res = await db[COL].update_one(
         {"employee_id": employee_id, "device_id": device_id, "active": True},
         {"$set": {"active": False, "revoked_at": _now_iso(), "revoked_by": requester_id}},
@@ -159,16 +171,13 @@ async def check_device(payload: dict = Body(...)):
 
 
 @router.get("/admin-list")
-async def admin_list_devices(employee_id: str = Query(...), requester_id: str = Query(...)):
+async def admin_list_devices(employee_id: str = Query(...), requester_id: str = Query(""), request: Request = None):
     """HR / SuperAdmin: view any staff member's trusted devices for offboarding.
     Revoke uses the existing POST /revoke (which already allows admin cross-user)."""
     eid = (employee_id or "").strip()
-    rid = (requester_id or "").strip()
-    if not eid or not rid:
-        raise HTTPException(400, "employee_id and requester_id are required")
-    u = await db.users.find_one({"employee_id": rid}, {"_id": 0, "role": 1, "is_admin": 1})
-    if not u or not (u.get("is_admin") or (u.get("role") in ADMIN_ROLES)):
-        raise HTTPException(403, "Access denied. HR / SuperAdmin role required.")
+    if not eid:
+        raise HTTPException(400, "employee_id is required")
+    _admin_actor(request)
     target = await db.users.find_one(
         {"employee_id": eid},
         {"_id": 0, "name": 1, "employee_id": 1, "role": 1, "branch": 1, "active": 1},
@@ -186,18 +195,31 @@ async def admin_list_devices(employee_id: str = Query(...), requester_id: str = 
 
 
 @router.post("/revoke-all")
-async def revoke_all(payload: dict = Body(...)):
+async def revoke_all(payload: dict = Body(...), request: Request = None):
     """HR / SuperAdmin: revoke ALL of an employee's active devices in one click
     (offboarding). Cross-user bulk action, so admin-only."""
     employee_id = (payload.get("employee_id") or "").strip()
-    requester_id = (payload.get("requester_id") or "").strip()
-    if not employee_id or not requester_id:
-        raise HTTPException(400, "employee_id and requester_id are required")
-    u = await db.users.find_one({"employee_id": requester_id}, {"_id": 0, "role": 1, "is_admin": 1})
-    if not u or not (u.get("is_admin") or (u.get("role") in ADMIN_ROLES)):
-        raise HTTPException(403, "Access denied. HR / SuperAdmin role required.")
+    if not employee_id:
+        raise HTTPException(400, "employee_id is required")
+    requester_id = _admin_actor(request).get("employee_id")
     res = await db[COL].update_many(
         {"employee_id": employee_id, "active": True},
         {"$set": {"active": False, "revoked_at": _now_iso(), "revoked_by": requester_id}},
     )
     return {"success": True, "revoked": res.modified_count}
+
+
+@router.get("/all")
+async def all_devices(request: Request, status: str = Query("active")):
+    """pt.529 — HR / IT / admins: every trusted phone (Face ID quick sign-in) and trusted computer (portal), newest use first."""
+    _admin_actor(request)
+    q = {} if status == "all" else {"active": status != "revoked"}
+    rows = [_clean(d) async for d in db[COL].find(q).sort("last_used_at", -1).limit(2000)]
+    names = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": list({r["employee_id"] for r in rows})}},
+                                                             {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "designation": 1})}
+    for r in rows:
+        u = names.get(r["employee_id"]) or {}
+        r.update({"name": u.get("name"), "branch": u.get("branch_id"), "designation": u.get("designation")})
+    counts = {"active": await db[COL].count_documents({"active": True}), "revoked": await db[COL].count_documents({"active": {"$ne": True}}),
+              "phones": await db[COL].count_documents({"active": True, "kind": {"$ne": "computer"}}), "computers": await db[COL].count_documents({"active": True, "kind": "computer"})}
+    return {"devices": rows, "counts": counts}

@@ -31,6 +31,7 @@ import Colors from '../constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 import { PasswordStrengthIndicator } from '../components/auth/PasswordStrengthIndicator';
 import { ForgotPassword } from '../components/auth/ForgotPassword';
+import { CodeStep } from '../components/auth/CodeStep';
 
 // Password strength indicator component
 export default function Login() {
@@ -94,6 +95,8 @@ export default function Login() {
   const [otpLoading, setOtpLoading] = useState(false);
   const [resendIn, setResendIn] = useState(0);
   const resendTimerRef = useRef<any>(null);
+  // pt.529 — sign-in code step (admin-portal people / admins after the password; Face ID phones once a week)
+  const [codeInfo, setCodeInfo] = useState<any>(null);
   // Biometric (native only)
   const [bioEnabled, setBioEnabled] = useState(false);
   const [bioLabel, setBioLabel] = useState('Biometrics');
@@ -240,14 +243,24 @@ export default function Login() {
         setLoading(false);
         return;
       }
-      if (dl.data?.must_change_password) {
-        setPendingUser(dl.data.user);
+      if (dl.data?.otp_required) { setCodeInfo(dl.data); setLoading(false); return; }
+      await finishBiometric(dl.data);
+    } catch (e) {
+      setErrorMessage('Quick sign-in failed. Please use your password.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Face ID sign-in (straight, or after the weekly code): session → user → RBAC → home.
+  const finishBiometric = async (data: any) => {
+      if (data?.must_change_password) {
+        setPendingUser(data.user);
         setShowPasswordChangeModal(true);
-        setLoading(false);
         return;
       }
-      const u = dl.data.user;
-      const pRes = { data: dl.data.session_policy };
+      const u = data.user;
+      const pRes = { data: data.session_policy };
       const user = {
         id: u.id || u._id || '',
         employee_id: u.employee_id,
@@ -270,11 +283,15 @@ export default function Login() {
         if (rbacRes.data?.effective_permissions) setPermissions(rbacRes.data.effective_permissions);
       } catch {}
       goAfterLogin();
-    } catch (e) {
-      setErrorMessage('Quick sign-in failed. Please use your password.');
-    } finally {
-      setLoading(false);
-    }
+  };
+
+  const handleCodeVerified = async (data: any) => {
+    const purpose = codeInfo?.purpose;
+    if (data?.access_token) await setToken(data.access_token);
+    setCodeInfo(null);
+    if (purpose === 'device') { await finishBiometric(data); return; }
+    if (data?.must_change_password) { setPendingUser(data.user); setShowPasswordChangeModal(true); return; }
+    await finalizeLogin(data.user, data?.session_policy, employeeId);
   };
 
   // Dynamic greeting based on UAE time (GMT+4)
@@ -374,6 +391,7 @@ export default function Login() {
       resetLogoutFlag();
       
       const response = await authAPI.login(employeeId, password);
+      if (response.data?.otp_required) { setCodeInfo(response.data); setLoading(false); return; }
       if (response.data?.access_token) await setToken(response.data.access_token);
       
       // Check if password change is required
@@ -534,7 +552,9 @@ export default function Login() {
           ) : null}
 
           <View style={styles.form}>
-            {forgot ? (
+            {codeInfo ? (
+              <CodeStep info={codeInfo} onVerified={handleCodeVerified} onBack={() => { setCodeInfo(null); setPassword(''); setErrorMessage(''); }} />
+            ) : forgot ? (
               <ForgotPassword
                 initialId={employeeId}
                 onCancel={() => { setForgot(false); setErrorMessage(''); }}
