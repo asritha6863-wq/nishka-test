@@ -140,6 +140,8 @@ from routes import payroll_flow as _payroll_flow  # pt.527 — payroll approval 
 app.include_router(_payroll_flow.router)
 from routes import late_warning as _late_warning  # pt.527 — WhatsApp late warnings + 25th salary reminder to HR
 app.include_router(_late_warning.router)
+from routes import portal_login as _portal_login  # pt.528 — admin portal: password + WhatsApp code, one-time password change
+app.include_router(_portal_login.router)
 from routes import missed_punch_alert as _missed_punch  # pt.524 — Monday 10:30 missing punch-ins WhatsApp
 app.include_router(_missed_punch.router)
 app.include_router(crm.router)

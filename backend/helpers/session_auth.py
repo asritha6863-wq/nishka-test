@@ -47,6 +47,9 @@ JWT_SECRET = _secret
 # ── Public routes (no token) ──────────────────────────────────────────────
 _PUBLIC_EXACT = {
     ("POST", "/api/login"),
+    ("POST", "/api/portal-login/start"),    # pt.528 — admin portal: password, then a WhatsApp code
+    ("POST", "/api/portal-login/verify"),
+    ("POST", "/api/portal-login/resend"),
     ("POST", "/api/auth/otp/request"),
     ("POST", "/api/auth/otp/verify"),
     ("POST", "/api/auth/password-reset/request"),   # pt.318 — forgot password (OTP-verified)

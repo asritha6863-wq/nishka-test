@@ -1142,7 +1142,7 @@ async def get_expiring_documents():
     }
     
     employees = await db.users.find(
-        {"status": {"$ne": "inactive"}, "is_active": {"$ne": False}},  # pt.260 — resigned staff excluded
+        {"status": {"$ne": "inactive"}, "is_active": {"$ne": False}, "is_test_account": {"$ne": True}},  # pt.260 — resigned staff excluded · pt.528 QA accounts out
         {"_id": 0, "employee_id": 1, "name": 1, "first_name": 1, "last_name": 1,
          "branch_id": 1, "department": 1,
          "passport_expiry": 1, "emirates_id_expiry": 1, "visa_expiry": 1,
@@ -2434,7 +2434,7 @@ async def export_permissions(request: Request):
 
 
 # ── pt.264 — Fill Visa Dates: visit-visa staff with no visa expiry recorded ──
-_VISIT_Q = {"is_active": {"$ne": False}, "$or": [{"employment_type": {"$regex": "^\\s*visit\\s*visa\\s*$", "$options": "i"}},
+_VISIT_Q = {"is_active": {"$ne": False}, "is_test_account": {"$ne": True}, "$or": [{"employment_type": {"$regex": "^\\s*visit\\s*visa\\s*$", "$options": "i"}},
                                                    {"employment_category": {"$regex": "^\\s*visit\\s*visa\\s*$", "$options": "i"}}]}
 _MISSING_VISA_PROJ = {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "department": 1, "designation": 1,
                       "employment_type": 1, "employment_category": 1, "date_of_joining": 1, "visa_expiry": 1, "passport_expiry": 1}
@@ -2511,7 +2511,7 @@ async def bulk_visa_expiry(request: Request, body: dict = Body(...)):
 
 # ── pt.265 — HR data-quality strip: typo e-mails + probation end dates (+ missing visa) ──
 _EMAIL_FIELDS = (("work_email", "Official e-mail"), ("personal_email", "Personal e-mail"), ("email", "E-mail"))
-_PROBATION_Q = {"is_active": {"$ne": False}, "employment_category": {"$regex": "^\s*probation\s*$", "$options": "i"},
+_PROBATION_Q = {"is_active": {"$ne": False}, "is_test_account": {"$ne": True}, "employment_category": {"$regex": "^\s*probation\s*$", "$options": "i"},
                 "$or": [{"probation_end_date": None}, {"probation_end_date": ""}, {"probation_end_date": {"$exists": False}}]}
 _DQ_PROJ = {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "department": 1, "designation": 1,
             "work_email": 1, "personal_email": 1, "email": 1, "date_of_joining": 1, "employment_category": 1}
@@ -2520,7 +2520,7 @@ _DQ_PROJ = {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "department":
 async def _typo_email_rows() -> list:
     from helpers.security_alerts import email_typo_suggestion
     rows = []
-    async for u in db.users.find({"is_active": {"$ne": False}}, _DQ_PROJ).sort("employee_id", 1):
+    async for u in db.users.find({"is_active": {"$ne": False}, "is_test_account": {"$ne": True}}, _DQ_PROJ).sort("employee_id", 1):
         for field, label in _EMAIL_FIELDS:
             addr = (u.get(field) or "").strip()
             sug = email_typo_suggestion(addr) if addr else ""
@@ -2710,7 +2710,7 @@ async def backfill_probation(request: Request, body: dict = Body(default={})):
 async def _probation_overdue_rows() -> list:
     today = datetime.now(timezone.utc).date()
     rows = []
-    q = {"is_active": {"$ne": False}, "employment_category": {"$regex": "^\\s*probation\\s*$", "$options": "i"},
+    q = {"is_active": {"$ne": False}, "is_test_account": {"$ne": True}, "employment_category": {"$regex": "^\\s*probation\\s*$", "$options": "i"},
          "probation_end_date": {"$nin": [None, ""]}}
     async for u in db.users.find(q, {**_DQ_PROJ, "probation_end_date": 1}).sort("probation_end_date", 1):
         end = _iso_or_none(u.get("probation_end_date") or "")

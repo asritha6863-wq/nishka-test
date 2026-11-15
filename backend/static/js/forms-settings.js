@@ -1069,6 +1069,13 @@ async function loadPasswordPolicy() {
     html += '<span style="font-size:11px;color:#999">Detected automatically on login. Staff still using their DOB password must set a new strong one before continuing.</span></div>';
     html += '<label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="pp-enforce" '+(on?'checked':'')+' style="width:18px;height:18px" data-testid="pp-enforce-toggle"><span id="pp-enforce-label" style="font-weight:700;color:'+(on?'#16A34A':'#DC2626')+'">'+(on?'ON — enforced':'OFF — not enforced')+'</span></label>';
     html += '</div>';
+    // pt.528 — one-time "set your own password": always on the admin portal; the app follows this switch (turn on after the store release)
+    var ff = !!cfg.force_first_change_app;
+    html += '<div style="margin-top:16px;padding-top:14px;border-top:1px dashed #e5e7eb;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap" data-testid="pp-first-change-block">';
+    html += '<div style="flex:1;min-width:220px"><label style="display:block;font-weight:600;margin-bottom:4px;font-size:13px">Everyone sets their own password once — in the app</label>';
+    html += '<span style="font-size:11px;color:#999">Admin portal: always on (password + WhatsApp code, then a new password the first time). App: turn this on once the new app is published on Play Store / App Store. People who already set their own password and QA test accounts are not asked.</span></div>';
+    html += '<label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="pp-first-app" '+(ff?'checked':'')+' style="width:18px;height:18px" data-testid="pp-first-app-toggle"><span style="font-weight:700;color:'+(ff?'#16A34A':'#DC2626')+'" data-testid="pp-first-app-label">'+(ff?'ON in the app':'OFF in the app')+'</span></label>';
+    html += '</div>';
     // pt.322 — go-live plan: banner for DOB-default users from N days before, auto switch-on at 00:00 UAE on the date
     var gl = cfg.go_live_date || '';
     var glDdmm = gl ? (gl.slice(8,10)+'/'+gl.slice(5,7)+'/'+gl.slice(0,4)) : '';
@@ -1096,7 +1103,8 @@ async function savePasswordPolicy() {
   var glEl = document.getElementById('pp-golive'), bdEl = document.getElementById('pp-banner-days'), autoEl = document.getElementById('pp-auto');
   try {
     const res = await fetch(API+'/settings/password-policy',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enforce_dob_change:enforce, requested_by:by,
-      go_live_date: glEl ? glEl.value : null, banner_days: bdEl ? parseInt(bdEl.value)||7 : 7, auto_enable: autoEl ? !!autoEl.checked : true})});
+      go_live_date: glEl ? glEl.value : null, banner_days: bdEl ? parseInt(bdEl.value)||7 : 7, auto_enable: autoEl ? !!autoEl.checked : true,
+      force_first_change_app: !!(document.getElementById('pp-first-app') || {}).checked})});
     if(res.ok) { alert('Password policy saved!'); loadPasswordPolicy(); }
     else { const d = await res.json(); alert('Error: '+((d.detail && d.detail.message)||d.detail||'Save failed — only SuperAdmin or HR can change this.')); }
   } catch(e) { alert('Error: '+e.message); }

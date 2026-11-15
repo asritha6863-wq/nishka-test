@@ -110,7 +110,7 @@ async def _build_plan(gap: str, cooldown_hours: Optional[float] = None) -> dict:
             "manager_id": 1, "director_id": 1, "work_email": 1, "email": 1,
             "official_mobile": 1, "personal_mobile": 1, "mobile_number": 1,
             "passport_expiry": 1, "visa_expiry": 1, "is_active": 1}
-    users = await db.users.find({"is_active": {"$ne": False}}, proj).to_list(3000)
+    users = await db.users.find({"is_active": {"$ne": False}, "is_test_account": {"$ne": True}}, proj).to_list(3000)
     umap = {u.get("employee_id"): u for u in users if u.get("employee_id")}
     branches = await db.branches.find({}, {"_id": 0}).to_list(500)
     bmap = {b.get("branch_id"): b for b in branches}

@@ -215,6 +215,7 @@ async def get_password_policy():
         "auto_enable": bool(cfg.get("auto_enable", True)),
         "banner_days": int(cfg.get("banner_days") or 7),
         "auto_enabled_at": cfg.get("auto_enabled_at"),
+        "force_first_change_app": bool(cfg.get("force_first_change_app", False)),  # pt.528 — app: everyone sets their own password once
         "updated_at": (doc or {}).get("updated_at"),
         "updated_by": cfg.get("updated_by"),
     }
@@ -240,13 +241,15 @@ async def update_password_policy(payload: dict):
         banner_days = 7
     prev = ((await db.settings.find_one({"setting_type": "password_policy"}, {"_id": 0})) or {}).get("config") or {}
     cfg = {"enforce_dob_change": enforce, "go_live_date": go_live, "auto_enable": bool(payload.get("auto_enable", True)), "banner_days": banner_days,
-           "auto_enabled_at": prev.get("auto_enabled_at") if enforce else None, "updated_by": requested_by}
+           "auto_enabled_at": prev.get("auto_enabled_at") if enforce else None, "updated_by": requested_by,
+           "force_first_change_app": bool(payload.get("force_first_change_app", prev.get("force_first_change_app", False)))}
     await db.settings.update_one(
         {"setting_type": "password_policy"},
         {"$set": {"setting_type": "password_policy", "config": cfg, "updated_at": datetime.utcnow()}},
         upsert=True,
     )
-    return {"message": "Password policy updated", "enforce_dob_change": enforce, "go_live_date": go_live, "auto_enable": cfg["auto_enable"], "banner_days": banner_days}
+    return {"message": "Password policy updated", "enforce_dob_change": enforce, "go_live_date": go_live, "auto_enable": cfg["auto_enable"], "banner_days": banner_days,
+            "force_first_change_app": cfg["force_first_change_app"]}
 
 
 async def password_policy_auto_enable() -> dict:

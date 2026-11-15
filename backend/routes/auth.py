@@ -59,6 +59,13 @@ class PasswordValidateRequest(BaseModel):
 
 @router.post("/login")
 async def login(credentials: UserLogin, request: Request = None):
+    user, real_ip = await password_user(credentials, request)
+    return await build_session_payload(user, real_ip, "Login successful", request, "password")
+
+
+async def password_user(credentials: UserLogin, request: Request = None):
+    """Employee ID + password check with the lockout / disabled / hold rules. Returns (user, ip); raises on any failure.
+    Shared by the app login and the portal's password + WhatsApp code sign-in."""
     import re
     # pt.344 — one canonical id for lookup, lockout counters and audit: trim spaces; 'superadmin' is case-insensitive
     credentials.employee_id = credentials.employee_id.strip()
@@ -163,8 +170,7 @@ async def login(credentials: UserLogin, request: Request = None):
         from routes.not_me import not_me_hold_message
         await log_audit(employee_id=credentials.employee_id, action="login_blocked", details="Account held after 'This wasn't me' report", ip_address=real_ip)
         raise HTTPException(status_code=423, detail=not_me_hold_message(user.get("not_me_hold")))
-    
-    return await build_session_payload(user, real_ip, "Login successful", request, "password")
+    return user, real_ip
 
 
 async def build_session_payload(user: dict, real_ip: str, detail_prefix: str, request: Request = None, via: str = "password") -> dict:
@@ -200,9 +206,13 @@ async def build_session_payload(user: dict, real_ip: str, detail_prefix: str, re
 
     # pt.142 — Password policy: when go-live enforcement is ON, force any staff
     # still using their DOB/birthday default to set a strong password first.
+    # pt.528 — one-time "set your own password": always on the admin portal; in the app once the
+    # owner switches `force_first_change_app` on (after the store release). QA test accounts are exempt.
     if not must_change and _stored_hash:
-        _pol = await db.settings.find_one({"setting_type": "password_policy"}, {"_id": 0})
-        if _pol and (_pol.get("config") or {}).get("enforce_dob_change") and still_on_dob_default(_stored_hash, user.get("date_of_birth")):
+        _cfg = ((await db.settings.find_one({"setting_type": "password_policy"}, {"_id": 0})) or {}).get("config") or {}
+        _first = (not user.get("password_changed_at") and not user.get("is_test_account")
+                  and (via == "portal" or (via in ("password", "otp", "biometric") and _cfg.get("force_first_change_app"))))
+        if _first or (_cfg.get("enforce_dob_change") and still_on_dob_default(_stored_hash, user.get("date_of_birth"))):
             must_change = True
             await db.users.update_one(
                 {"employee_id": employee_id},

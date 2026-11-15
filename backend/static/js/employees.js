@@ -240,6 +240,7 @@ function _expBadgePill(d, label, icon, eid) {
   const col = d.status === 'expired' ? { bg: '#FEE2E2', fg: '#991B1B', b: '#FCA5A5' }
     : d.status === 'critical' ? { bg: '#FEF3C7', fg: '#92400E', b: '#FCD34D' }
     : { bg: '#FFE4E6', fg: '#9F1239', b: '#FDA4AF' };
+  if (dd == null) return ' <span class="exp-badge" data-testid="exp-badge-' + (label || '').toLowerCase() + '-' + eid + '" title="' + label + ' expiry date is missing — please add it" style="display:inline-block;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle;white-space:nowrap"><i class="fas ' + icon + '" style="margin-right:3px"></i>' + label + ' date missing</span>';
   const txt = (dd < 0) ? (label + ' EXPIRED') : (label + ' ' + dd + 'd');
   return ' <span class="exp-badge" data-testid="exp-badge-' + (label || '').toLowerCase() + '-' + eid + '" title="' + label + ' expiry ' + (d.expiry_date_ddmm || '') + ' (' + (dd < 0 ? 'expired ' + (-dd) + ' days ago' : dd + ' days left') + ')" style="display:inline-block;background:' + col.bg + ';color:' + col.fg + ';border:1px solid ' + col.b + ';padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle;white-space:nowrap"><i class="fas ' + icon + '" style="margin-right:3px"></i>' + txt + '</span>';
 }
@@ -277,10 +278,11 @@ async function renderUsers(c) {
     
     const activeCount = users.filter(u => u.is_active !== false).length;
     const inactiveCount = users.filter(u => u.is_active === false).length;
-    const noMobileCount = users.filter(u => !(u.official_mobile && String(u.official_mobile).trim())).length;
-    const noEmailCount = users.filter(u => !((u.work_email && String(u.work_email).trim()) || (u.email && String(u.email).trim()))).length;
-    const noPassportCount = users.filter(u => !(u.passport_expiry && String(u.passport_expiry).trim())).length;
-    const noVisaCount = users.filter(u => !(u.visa_expiry && String(u.visa_expiry).trim())).length;
+    const _real = users.filter(u => !u.is_test_account);  // pt.528 — QA test accounts are never counted as missing mobile / e-mail / visa / passport
+    const noMobileCount = _real.filter(u => !(u.official_mobile && String(u.official_mobile).trim())).length;
+    const noEmailCount = _real.filter(u => !((u.work_email && String(u.work_email).trim()) || (u.email && String(u.email).trim()))).length;
+    const noPassportCount = _real.filter(u => !(u.passport_expiry && String(u.passport_expiry).trim())).length;
+    const noVisaCount = _real.filter(u => !(u.visa_expiry && String(u.visa_expiry).trim())).length;
     const passExpSoonCount = users.filter(u => expMap[u.employee_id] && expMap[u.employee_id].passport).length;
     const visaExpSoonCount = users.filter(u => expMap[u.employee_id] && expMap[u.employee_id].visa).length;
 
@@ -327,10 +329,11 @@ async function renderUsers(c) {
       const color = roleColors[(u.role||'').toLowerCase()]||'#999';
       const isActive = u.is_active !== false;
       const rowBg = isActive ? '' : 'style="opacity:0.5;background:#F9FAFB"';
-      const _noMobile = !(u.official_mobile && String(u.official_mobile).trim());
-      const _noEmail = !((u.work_email && String(u.work_email).trim()) || (u.email && String(u.email).trim()));
-      const _noPassport = !(u.passport_expiry && String(u.passport_expiry).trim());
-      const _noVisa = !(u.visa_expiry && String(u.visa_expiry).trim());
+      const _qa = !!u.is_test_account;
+      const _noMobile = !_qa && !(u.official_mobile && String(u.official_mobile).trim());
+      const _noEmail = !_qa && !((u.work_email && String(u.work_email).trim()) || (u.email && String(u.email).trim()));
+      const _noPassport = !_qa && !(u.passport_expiry && String(u.passport_expiry).trim());
+      const _noVisa = !_qa && !(u.visa_expiry && String(u.visa_expiry).trim());
       const _pExp = (window._portalExpMap || {})[u.employee_id] && window._portalExpMap[u.employee_id].passport;
       const _vExp = (window._portalExpMap || {})[u.employee_id] && window._portalExpMap[u.employee_id].visa;
       const _mobBadge = _noMobile ? ' <span class="no-mobile-badge" data-testid="no-mobile-badge-'+u.employee_id+'" title="No Official Mobile on file — OTP login & WhatsApp alerts may not reach this staffer" style="display:inline-block;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:700;vertical-align:middle;white-space:nowrap"><i class="fas fa-mobile-screen-button" style="margin-right:3px"></i>No Mobile</span>' : '';

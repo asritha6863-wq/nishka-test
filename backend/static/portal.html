@@ -159,6 +159,16 @@ tr:hover{background:#FDF5F7}
 .login-box .login-btn:disabled{opacity:0.6;cursor:not-allowed}
 .login-box .error{background:#FFEBEE;color:#C62828;padding:10px;border-radius:6px;font-size:13px;margin-bottom:12px;display:none}
 .login-box .allowed-roles{background:#F8E8EC;padding:12px;border-radius:8px;margin-top:20px;font-size:12px;color:#C04365}
+/* pt.528 — same welcome as the app: logo, Nishka One · Simply Seamless, greeting, "Ready to shine?", Enter the Hub */
+.login-brand{text-align:center;margin-bottom:22px}
+.login-logo{width:86px;height:auto;display:block;margin:0 auto 12px;animation:loginFade .6s ease both}
+.login-brand-name{font-size:22px;font-weight:600;color:#C04365;letter-spacing:1px}
+.login-brand-tag{font-size:12px;color:#967E84;letter-spacing:.5px;margin-top:3px}
+.login-box .login-greeting{font-size:20px;font-weight:600;margin:16px 0 2px}
+.login-box .login-shine{color:#967E84;text-align:center;font-size:13px;margin:0}
+.login-otp-input{text-align:center;letter-spacing:.45em;font-size:22px !important;font-weight:700;text-transform:none !important}
+.login-link{display:inline-block;font-size:12.5px;color:#C04365;font-weight:600;cursor:pointer;background:none;border:none;padding:0}
+@keyframes loginFade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 /* Global UPPERCASE for all text inputs except email/password/date/number/file */
 input[type="text"], input:not([type]) {
   text-transform: uppercase;
@@ -182,8 +192,13 @@ textarea:not([id*="email"]) {
 <!-- Login Screen -->
 <div class="login-screen" id="login-screen">
   <div class="login-box">
-    <h2>NISHKA</h2>
-    <p class="subtitle">Admin Portal Login</p>
+    <div class="login-brand" data-testid="login-brand">
+      <img src="/api/portal-assets/img/nishka_logo.png" alt="Nishka" class="login-logo" data-testid="login-logo">
+      <div class="login-brand-name">Nishka One</div>
+      <div class="login-brand-tag">Simply Seamless</div>
+      <h2 class="login-greeting" id="login-greeting" data-testid="login-greeting">Welcome</h2>
+      <p class="login-shine" data-testid="login-shine">Ready to shine? · Admin Portal</p>
+    </div>
     <div class="error" id="login-error"></div>
     <div id="login-idle-note" data-testid="login-idle-note" style="display:none;background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;padding:10px 12px;border-radius:8px;font-size:12.5px;margin-bottom:12px;line-height:1.4"></div>
     <div class="form-group">
@@ -200,10 +215,22 @@ textarea:not([id*="email"]) {
         </button>
       </div>
     </div>
-    <button class="login-btn" id="login-btn" onclick="portalLogin()">Login</button>
+    <button class="login-btn" id="login-btn" data-testid="login-btn" onclick="portalLogin()">Enter the Hub</button>
+    <!-- pt.528 — step 2: the 6-digit WhatsApp code (every portal sign-in) -->
+    <div id="login-otp" data-testid="login-otp" style="display:none">
+      <div style="background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;padding:10px 12px;border-radius:8px;font-size:12.5px;margin-bottom:12px;line-height:1.45" data-testid="login-otp-sent"></div>
+      <label style="font-size:12px;color:#666;margin-bottom:4px;display:block">WhatsApp code</label>
+      <input type="text" id="login-otp-code" class="login-otp-input" data-testid="login-otp-code" data-keep-case="1" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6);if(this.value.length===6)portalOtpVerify()" onkeypress="if(event.key==='Enter')portalOtpVerify()">
+      <div id="login-otp-dev" data-testid="login-otp-dev" style="display:none;font-size:11.5px;color:#92400E;margin-top:6px"></div>
+      <button class="login-btn" id="login-otp-btn" data-testid="login-otp-btn" onclick="portalOtpVerify()" style="margin-top:14px">Verify &amp; Enter</button>
+      <div style="display:flex;justify-content:space-between;margin-top:12px">
+        <button type="button" class="login-link" data-testid="login-otp-back" onclick="portalOtpBack()">← Back</button>
+        <button type="button" class="login-link" id="login-otp-resend" data-testid="login-otp-resend" onclick="portalOtpResend()">Send a new code</button>
+      </div>
+    </div>
     <!-- pt.457 — shown instead of the form when the server says the (reset / default) password must be replaced first -->
     <div id="login-change-pw" data-testid="login-change-pw" style="display:none;margin-top:4px">
-      <div style="background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;padding:10px 12px;border-radius:8px;font-size:12.5px;margin-bottom:12px;line-height:1.45"><strong>Set a new password to continue.</strong> Your password was reset to a default — choose your own now (at least 8 characters with upper- and lower-case letters, a number and a symbol; not your date of birth).</div>
+      <div style="background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;padding:10px 12px;border-radius:8px;font-size:12.5px;margin-bottom:12px;line-height:1.45"><strong>Set your own password to continue.</strong> This is needed once — choose a new password now (at least 8 characters with upper- and lower-case letters, a number and a symbol; not your date of birth).</div>
       <div class="form-group">
         <label style="font-size:12px;color:#666;margin-bottom:4px;display:block">New password</label>
         <input type="password" id="login-new-pwd" data-testid="login-new-pwd" data-keep-case="1" autocomplete="new-password" placeholder="New password" onkeypress="if(event.key==='Enter')portalForcedChange()">
@@ -1319,6 +1346,7 @@ function checkAuth() {
     return true;
   }
   document.getElementById('login-screen').style.display = 'flex';
+  _loginGreeting();
   document.getElementById('main-app').style.display = 'none';
   if (typeof _keepReset === 'function') _keepReset();  // pt.502 — a new sign-in must not see the previous person's frames
   _showIdleBanner();
@@ -1501,64 +1529,37 @@ function showAccessToast() {
   document.body.appendChild(t);
 }
 
+function _loginGreeting() {
+  const h = (new Date().getUTCHours() + 4) % 24;  // UAE time, like the app
+  const el = document.getElementById('login-greeting');
+  if (el) el.textContent = h < 12 ? 'Good Morning' : h < 17 ? 'Good Afternoon' : 'Good Evening';
+}
+function _loginErr(msg, html) { const e = document.getElementById('login-error'); if (html) e.innerHTML = msg; else e.textContent = msg; e.style.display = msg ? 'block' : 'none'; }
+function _loginBtn(id, busy, label) { const b = document.getElementById(id); b.disabled = !!busy; if (busy) b.innerHTML = '<span class="loading"></span> ' + busy; else b.textContent = label; }
+
 async function portalLogin() {
   const empIdRaw = document.getElementById('login-emp-id').value.trim();
   const empId = empIdRaw.toLowerCase() === 'superadmin' ? 'superadmin' : empIdRaw;  // pt.344 — caps / Caps Lock never fail the login
   const pwd = document.getElementById('login-pwd').value;
-  const btn = document.getElementById('login-btn');
-  const error = document.getElementById('login-error');
   const lockedHint = document.getElementById('login-locked-hint');
   if (lockedHint) lockedHint.style.display = 'none';
-  
-  if (!empId || !pwd) { error.textContent = 'Please enter Employee ID and Password'; error.style.display = 'block'; return; }
-  
-  // Validate employee ID: 3-4 digits, no alphabets (except superadmin)
-  if (empId.toLowerCase() !== 'superadmin' && !/^\d{3,4}$/.test(empId)) {
-    error.textContent = 'Employee ID must be 3 to 4 digits (numbers only)';
-    error.style.display = 'block';
-    return;
-  }
-  
-  btn.disabled = true;
-  btn.innerHTML = '<span class="loading"></span> Logging in...';
-  error.style.display = 'none';
-  
+  if (!empId || !pwd) return _loginErr('Please enter Employee ID and Password');
+  if (empId.toLowerCase() !== 'superadmin' && !/^\d{3,4}$/.test(empId)) return _loginErr('Employee ID must be 3 to 4 digits (numbers only)');
+  _loginBtn('login-btn', 'Checking...');
+  _loginErr('');
   try {
-    const res = await fetch(API + '/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ employee_id: empId, password: pwd })
-    });
+    // pt.528 — step 1 of 2: the password; a WhatsApp code follows (QA test accounts skip it)
+    const res = await fetch(API + '/portal-login/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: empId, password: pwd }) });
     const data = await res.json();
-    
-    if (res.ok && data.user) {
-      if (!canAccessPortal(data.user)) {
-        error.textContent = 'Access Denied. Portal is only accessible to HR, COO, Chairman, Super Admin, IT, or users with Admin access.';
-        error.style.display = 'block';
-        btn.disabled = false;
-        btn.textContent = 'Login';
-        return;
-      }
-      if (data.must_change_password) {
-        // pt.457 — default / reset password: the server blocks everything but /password/change until a new one is set
-        setAuthToken(data.access_token || '');
-        window._pendingPwUser = data.user;
-        _portalForcedShow(true);
-        btn.disabled = false;
-        btn.textContent = 'Login';
-        return;
-      }
-      _portalEnter(data.user, data.access_token);
-    } else {
-      const msg = data.detail || 'Invalid credentials';
+    if (res.ok && data.otp_required) { _portalOtpShow(data); }
+    else if (res.ok && data.user) { _portalAfterAuth(data); }
+    else {
+      const msg = (typeof data.detail === 'string' ? data.detail : '') || 'Invalid credentials';
       const isLockout = res.status === 423;
       const isWarning = msg.includes('WARNING') || msg.includes('remaining');
-      error.innerHTML = isLockout 
-        ? '<div style="background:#FEE2E2;border:1px solid #FCA5A5;padding:12px;border-radius:8px;color:#991B1B"><strong>Account Locked</strong><br>'+msg+'</div>'
-        : isWarning
-        ? '<div style="background:#FFF3CD;border:1px solid #FBBF24;padding:12px;border-radius:8px;color:#92400E"><strong>Warning</strong><br>'+msg+'</div>'
-        : msg;
-      error.style.display = 'block';
+      _loginErr(isLockout
+        ? '<div style="background:#FEE2E2;border:1px solid #FCA5A5;padding:12px;border-radius:8px;color:#991B1B"><strong>Account Locked</strong><br>' + _portalEsc(msg) + '</div>'
+        : isWarning ? '<div style="background:#FFF3CD;border:1px solid #FBBF24;padding:12px;border-radius:8px;color:#92400E"><strong>Warning</strong><br>' + _portalEsc(msg) + '</div>' : _portalEsc(msg), true);
       if (isLockout && lockedHint) {
         lockedHint.style.display = 'block';
         document.getElementById('self-unlock-btn').style.display = '';
@@ -1567,13 +1568,73 @@ async function portalLogin() {
         _suMsg('', true);
       }
     }
-  } catch (e) {
-    error.textContent = 'Connection error: ' + e.message;
-    error.style.display = 'block';
+  } catch (e) { _loginErr('Connection error: ' + e.message); }
+  _loginBtn('login-btn', '', 'Enter the Hub');
+}
+function _portalEsc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// Shared tail of a successful password (QA) or password + code sign-in
+function _portalAfterAuth(data) {
+  if (!canAccessPortal(data.user)) {
+    setAuthToken('');
+    _portalOtpHide();
+    return _loginErr('Access Denied. Portal is only accessible to HR, COO, Chairman, Super Admin, IT, or users with Admin access.');
   }
-  
-  btn.disabled = false;
-  btn.textContent = 'Login';
+  _portalOtpHide();
+  if (data.must_change_password) {
+    // pt.457 / pt.528 — default, reset or never-changed password: the server blocks everything but /password/change until a new one is set
+    setAuthToken(data.access_token || '');
+    window._pendingPwUser = data.user;
+    _portalForcedShow(true);
+    return;
+  }
+  _portalEnter(data.user, data.access_token);
+}
+function _portalPwForm(on) {
+  document.querySelectorAll('#login-screen .form-group').forEach(function (g) { if (!document.getElementById('login-change-pw').contains(g)) g.style.display = on ? '' : 'none'; });
+  document.getElementById('login-btn').style.display = on ? '' : 'none';
+}
+function _portalOtpShow(d) {
+  window._portalOtp = d;
+  _portalPwForm(false);
+  document.getElementById('login-otp').style.display = 'block';
+  document.querySelector('[data-testid="login-otp-sent"]').innerHTML = '<strong>Hi ' + _portalEsc(d.name || '') + ' — check WhatsApp.</strong> We sent a 6-digit code to ' + _portalEsc(d.masked_phone || 'your mobile') + '. It is valid for 5 minutes.';
+  const dev = document.getElementById('login-otp-dev');
+  dev.style.display = d.dev_otp ? 'block' : 'none';
+  dev.textContent = d.dev_otp ? 'Preview mode — WhatsApp is not sent here. Code: ' + d.dev_otp : '';
+  const inp = document.getElementById('login-otp-code');
+  inp.value = '';
+  setTimeout(function () { inp.focus(); }, 50);
+}
+function _portalOtpHide() { window._portalOtp = null; document.getElementById('login-otp').style.display = 'none'; _portalPwForm(true); }
+function portalOtpBack() { _portalOtpHide(); _loginErr(''); document.getElementById('login-pwd').value = ''; }
+async function portalOtpVerify() {
+  const ch = window._portalOtp, code = (document.getElementById('login-otp-code').value || '').trim();
+  if (!ch) return portalOtpBack();
+  if (code.length !== 6) return _loginErr('Enter the 6-digit code from WhatsApp');
+  if (document.getElementById('login-otp-btn').disabled) return;
+  _loginBtn('login-otp-btn', 'Checking...');
+  _loginErr('');
+  try {
+    const res = await fetch(API + '/portal-login/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ challenge_id: ch.challenge_id, code: code }) });
+    const data = await res.json();
+    if (res.ok && data.user) { _loginBtn('login-otp-btn', '', 'Verify & Enter'); return _portalAfterAuth(data); }
+    _loginErr(typeof data.detail === 'string' ? data.detail : 'Could not check the code');
+    if (res.status === 400 || res.status === 429) { if (/sign in again/i.test(data.detail || '')) _portalOtpHide(); }
+    document.getElementById('login-otp-code').value = '';
+  } catch (e) { _loginErr('Connection error: ' + e.message); }
+  _loginBtn('login-otp-btn', '', 'Verify & Enter');
+}
+async function portalOtpResend() {
+  const ch = window._portalOtp;
+  if (!ch) return portalOtpBack();
+  _loginErr('');
+  try {
+    const res = await fetch(API + '/portal-login/resend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ challenge_id: ch.challenge_id }) });
+    const data = await res.json();
+    if (!res.ok) return _loginErr(typeof data.detail === 'string' ? data.detail : 'Could not send a new code');
+    _portalOtpShow(data);
+  } catch (e) { _loginErr('Connection error: ' + e.message); }
 }
 
 // pt.457 — common tail of a successful sign-in (also used after the forced password change)

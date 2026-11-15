@@ -96,7 +96,7 @@ async def collect_due(today: date | None = None, include_alerted: bool = False) 
     alerted yet (unless include_alerted). Also lists visit-visa staff whose
     expiry date is missing so HR can fill it in."""
     today = today or _today_uae()
-    users = await db.users.find({"is_active": {"$ne": False}, "status": {"$ne": "inactive"}}, _USER_PROJ).to_list(3000)
+    users = await db.users.find({"is_active": {"$ne": False}, "status": {"$ne": "inactive"}, "is_test_account": {"$ne": True}}, _USER_PROJ).to_list(3000)
     logged = set()
     if not include_alerted:
         async for r in db[ALERT_LOG_COLLECTION].find({}, {"_id": 0, "key": 1}):
