@@ -4067,7 +4067,7 @@ VALID_PORTAL_MODULES: set[str] = {
     "sales-analysis", "sales-dashboard", "scheduled-reports", "incentive-calculator", "incentive-settings",
     "salesperson-linking", "incentive-pool", "incentive-exemptions", "target-audit", "stock-turn", "audit-signoffs",
     # Payroll
-    "payroll-analytics", "payroll-settings", "salary-grades", "employee-salary", "advances", "payroll-process", "payslips",
+    "payroll-analytics", "payroll-settings", "salary-grades", "employee-salary", "advances", "payroll-process", "payslips", "attendance-sheet",
     # HR
     "dashboard", "users", "scores", "store-ranking", "employee-positions", "hr-completed", "employee-feedback",
     # Attendance
@@ -4247,6 +4247,8 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
             if mod not in _PORTAL_ACTION_MODULES or not isinstance(acts, list):
                 continue
             clean = [a for a in _PORTAL_ACTION_MODULES[mod]["actions"] if a in acts]
+            if _PORTAL_ACTION_MODULES[mod].get("sensitive") and _PORTAL_ACTION_MODULES[mod]["portal_key"] not in clean_modules:
+                clean = []
             if "view" not in clean and (clean or _PORTAL_ACTION_MODULES[mod]["portal_key"] in clean_modules):
                 clean.insert(0, "view")
             actions_saved[mod] = clean
@@ -4287,6 +4289,11 @@ async def set_portal_access(employee_id: str, body: dict, request: Request = Non
 _PORTAL_ACTION_MODULES = {
     "employees": {"portal_key": "users", "actions": ["view", "update", "add"],
                   "labels": {"update": "Edit details & branch (also Reset password, Disable / Enable)", "add": "Add new employees"}},
+    # pt.526 — sensitive pages: unticking the module removes the right altogether (not "view only")
+    "payroll_salary": {"portal_key": "employee-salary", "actions": ["view", "update", "export"], "sensitive": True,
+                       "labels": {"update": "Upload / change salaries", "export": "Download the salary sheet"}},
+    "attendance_sheet": {"portal_key": "attendance-sheet", "actions": ["view", "update", "export", "approve"], "sensitive": True,
+                         "labels": {"update": "Change days, late rules & 'no punch needed'", "export": "Download to Excel", "approve": "Lock the month (salary done)"}},
 }
 
 
@@ -4491,7 +4498,9 @@ async def get_portal_access(employee_id: str, requester_id: Optional[str] = None
         "is_admin": bool(u.get("is_admin")),
         "role": u.get("role"),
         "employees_actions": await _held_actions(employee_id, "employees"),
-        "action_modules": {m: {"portal_key": v["portal_key"], "actions": [a for a in v["actions"] if a != "view"], "labels": v["labels"]} for m, v in _PORTAL_ACTION_MODULES.items()},
+        "held_actions": {m: await _held_actions(employee_id, m) for m in _PORTAL_ACTION_MODULES},  # pt.526
+        "action_modules": {m: {"portal_key": v["portal_key"], "actions": [a for a in v["actions"] if a != "view"], "labels": v["labels"],
+                               "sensitive": bool(v.get("sensitive"))} for m, v in _PORTAL_ACTION_MODULES.items()},
     }
 
 

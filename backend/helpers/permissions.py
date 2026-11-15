@@ -153,6 +153,8 @@ DEFAULT_RBAC_PERMISSIONS = {
         "task_all": ["view"],
         "crm": ["view", "add", "update", "delete", "export"],
         "walk_ins": ["view", "add", "update", "export"],
+        "attendance_sheet": ["view", "update", "export", "approve"],  # pt.526 — approve = lock the month
+        "payroll_salary": ["view", "update", "export"],
     },
     "coo": {
         "user_management": ["view"],

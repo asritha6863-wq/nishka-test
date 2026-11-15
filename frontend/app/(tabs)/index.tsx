@@ -87,6 +87,12 @@ const PLATFORM_MODULES = [
     color: '#0288D1', route: '/attendance', roles: ['all'], priority: 0.6
   },
   {
+    // pt.526 — salaries from one Excel sheet (Permission Center 'Employee Salaries': HR / Super Admin / 007 by default)
+    key: 'salaries', icon: 'cash-outline', title: 'Employee Salaries',
+    description: 'Salary sheet upload & list',
+    color: '#047857', route: '/payroll/salaries', roles: ['hr', 'superadmin'], priority: 6.3
+  },
+  {
     // pt.418 — Duty Roster planning for store managers / Store Directors / HR (shown only to people with roster authority — server rule)
     key: 'duty-roster', icon: 'calendar-outline', title: 'Duty Roster',
     description: 'Plan shifts, approve, swaps & attendance match',

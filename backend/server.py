@@ -134,6 +134,8 @@ from routes import approval_digest as _approval_digest  # pt.521 — morning app
 app.include_router(_approval_digest.router)
 from routes import attendance_sheet as _attendance_sheet  # pt.523 — monthly attendance sheet for salary
 app.include_router(_attendance_sheet.router)
+from routes import salary_sheet as _salary_sheet  # pt.526 — salaries from one Excel sheet
+app.include_router(_salary_sheet.router)
 from routes import missed_punch_alert as _missed_punch  # pt.524 — Monday 10:30 missing punch-ins WhatsApp
 app.include_router(_missed_punch.router)
 app.include_router(crm.router)

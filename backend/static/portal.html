@@ -755,8 +755,10 @@ function canAccessPortal(user) {
 // whitelist. Used to gate every sidebar item dynamically.
 function canSeeModule(moduleKey) {
   if (!currentUser) return false;
+  // pt.526 — salary + attendance-sheet pages need the Permission Center right too (default HR / Super Admin / 007)
+  const rbacKey = {'attendance-sheet': 'attendance_sheet', 'employee-salary': 'payroll_salary'}[moduleKey];
+  if (rbacKey && !(((currentUser.held_actions || {})[rbacKey]) || []).includes('view')) return false;
   if (currentUser.is_admin === true) return true;
-  if (moduleKey === 'attendance-sheet') return ['hr', 'superadmin'].includes(currentUser.role) || currentUser.employee_id === '007';  // pt.523 — HR / Super Admin / 007
   // v213.103 (01/06/2026): An explicit per-user `portal_access` whitelist is
   // now AUTHORITATIVE. When an admin has picked specific modules for a user
   // (even a senior role like HR/COO), that user sees ONLY those modules — this
@@ -1439,12 +1441,14 @@ async function refreshCurrentUserAccess(notifyOnChange) {
       JSON.stringify(currentUser.portal_access || []) !== JSON.stringify(d.portal_access || []) ||
       JSON.stringify(currentUser.portal_branches || []) !== JSON.stringify(d.portal_branches || []) ||
       JSON.stringify(currentUser.employees_actions || []) !== JSON.stringify(d.employees_actions || []) ||
+      JSON.stringify(currentUser.held_actions || {}) !== JSON.stringify(d.held_actions || {}) ||
       !!currentUser.is_admin !== !!d.is_admin ||
       currentUser.role !== d.role;
     if (!changed) return;
     currentUser.portal_access = d.portal_access;
     currentUser.portal_branches = d.portal_branches;
     currentUser.employees_actions = d.employees_actions || [];   // pt.412 — Employee Management Edit / Add ticks
+    currentUser.held_actions = d.held_actions || {};             // pt.526 — salary / attendance-sheet rights
     currentUser.is_admin = d.is_admin;
     currentUser.role = d.role;
     localStorage.setItem('portal_user', JSON.stringify(currentUser));
@@ -2709,6 +2713,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/geo-face-admin.js"></script>
 <script src="/api/portal-assets/biotime-admin.js"></script>
 <script src="/api/portal-assets/attendance-sheet.js"></script>
+<script src="/api/portal-assets/salary-sheet.js"></script>
 <script src="/api/portal-assets/screenshot-guard.js"></script>
 <script src="/api/portal-assets/security-log.js"></script>
 <script src="/api/portal-assets/joiner-kits.js"></script>

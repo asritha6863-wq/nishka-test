@@ -18,7 +18,7 @@ async function renderAttendanceSheet(container) {
       <input id="as-search" data-testid="as-search" placeholder="Search name, ID or Punch ID" value="${_asEsc(st.q)}" style="${inp};min-width:220px" oninput="window._as.q=this.value;asRender()">
       <select id="as-code" data-testid="as-code" style="${inp}" onchange="window._as.code=this.value;asRender()"><option value="">Any status</option></select>
       <select id="as-day" data-testid="as-day" style="${inp}" onchange="window._as.day=this.value;asRender()"><option value="">on any day</option></select>
-      <button data-testid="as-export" onclick="asExport()" style="${inp};background:#166534;color:#fff;border-color:#166534;cursor:pointer">Download to Excel</button>
+      ${(((currentUser && currentUser.held_actions) || {}).attendance_sheet || []).includes('export') ? `<button data-testid="as-export" onclick="asExport()" style="${inp};background:#166534;color:#fff;border-color:#166534;cursor:pointer">Download to Excel</button>` : ''}
       <button data-testid="as-late-rules" onclick="asLateRules()" style="${inp};background:#fff;cursor:pointer">Late rules</button>
       <span id="as-lock-area"></span>
     </div>
@@ -57,7 +57,7 @@ function asLockArea() {
   a.innerHTML = L.locked
     ? `<span data-testid="as-locked" style="background:#FEF2F2;color:#991B1B;border:1px solid #FECACA;border-radius:8px;padding:6px 10px;font-size:13px">🔒 Locked by ${_asEsc(L.by_name || '')}</span>` +
       (d.can_unlock ? ` <button data-testid="as-unlock" onclick="asLock(false)" style="${btn}#d1d5db;background:#fff">Unlock</button>` : '')
-    : (d.can_edit ? `<button data-testid="as-lock" onclick="asLock(true)" style="${btn}#991B1B;background:#991B1B;color:#fff">Lock month (salary done)</button>` : '');
+    : (d.can_lock ? `<button data-testid="as-lock" onclick="asLock(true)" style="${btn}#991B1B;background:#991B1B;color:#fff">Lock month (salary done)</button>` : '');
 }
 
 async function asLock(locked) {

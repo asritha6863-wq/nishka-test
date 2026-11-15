@@ -152,13 +152,15 @@ async function deleteGrade(gid){if(!confirm('Delete?'))return;try{await fetch(AP
 let _empSalaries=[]; let _allGrades=[];
 
 async function renderEmployeeSalary(c) {
-  try{const r=await fetch(API+'/payroll/employee-salary');_empSalaries=await r.json();}catch(e){_empSalaries=[];}
+  try{const r=await fetch(API+'/payroll/employee-salary');_empSalaries=r.ok?await r.json():[];}catch(e){_empSalaries=[];}
   try{const r=await fetch(API+'/payroll/grades?is_active=true');_allGrades=await r.json();}catch(e){_allGrades=[];}
   let settings={};try{const r=await fetch(API+'/payroll/settings');settings=await r.json();}catch(e){}
   const currency=settings.currency||'AED';
   const compList=(settings.default_components||[]).filter(c=>c.type==='earning');
 
-  let html = '<div class="page-header"><h2>Employee Salary</h2><div class="actions"><button class="btn btn-primary" onclick="showSalaryForm()">+ Assign Salary</button></div></div>';
+  const canSet = typeof _ssCan !== 'function' || _ssCan('update');  // pt.526 — Permission Center 'Employee Salaries'
+  let html = '<div class="page-header"><h2>Employee Salary</h2><div class="actions">' + (canSet ? '<button class="btn btn-primary" onclick="showSalaryForm()">+ Assign Salary</button>' : '') + '</div></div>';
+  if (typeof ssCard === 'function') html += ssCard();
   html += '<div class="card" id="salary-form-card" style="display:none"><h3>Assign / Update Salary</h3>';
   html += '<div class="form-row"><div class="form-group"><label>Employee ID</label><input type="text" id="sal-emp-id" placeholder="e.g. 019"></div>';
   html += '<div class="form-group"><label>Grade (Optional)</label><select id="sal-grade" onchange="onGradeSelect()"><option value="">-- No Grade --</option>';
@@ -176,7 +178,7 @@ async function renderEmployeeSalary(c) {
       const compStr=(s.components||[]).map(c=>c.name+': '+Number(c.amount).toLocaleString()).join(', ');
       const gn=_allGrades.find(g=>g.grade_id===s.grade_id)?.name||'-';
       html += '<tr><td><strong>'+s.employee_id+'</strong></td><td>'+(s.employee_name||'')+'</td><td>'+(s.designation||'')+'</td><td>'+(s.branch_id||'')+'</td><td>'+gn+'</td><td style="font-weight:700">'+Number(s.gross_salary).toLocaleString()+'</td><td style="font-size:12px">'+compStr+'</td>';
-      html += '<td><button class="btn btn-outline btn-sm" onclick="editSalary(\''+s.employee_id+'\')">Edit</button></td></tr>';
+      html += '<td>' + (canSet ? '<button class="btn btn-outline btn-sm" onclick="editSalary(\''+s.employee_id+'\')">Edit</button>' : '') + '</td></tr>';
     });
     html += '</table>';
   }

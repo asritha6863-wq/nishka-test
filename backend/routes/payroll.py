@@ -3,7 +3,7 @@ Payroll Module - Complete payroll processing system.
 Salary Grades, Employee Salary, Advances/Loans, Payroll Processing, Payslips.
 Workflow: HR initiates → Finance approves → COO final submit.
 """
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import Optional, List, Literal, Dict, Any
@@ -12,6 +12,8 @@ from database import db
 import uuid
 import calendar
 import io
+from routes.salary_sheet import need as _salary_need  # pt.526 — salaries: Permission Center 'Employee Salaries'
+from helpers.session_auth import actor_id as _actor_id
 
 router = APIRouter(prefix="/api/payroll", tags=["Payroll"])
 
@@ -221,7 +223,8 @@ async def delete_salary_grade(grade_id: str):
 # ============ EMPLOYEE SALARY ============
 
 @router.get("/employee-salary")
-async def list_employee_salaries(employee_id: Optional[str] = None):
+async def list_employee_salaries(request: Request, employee_id: Optional[str] = None):
+    await _salary_need(request, "view")
     """List employee salary assignments"""
     query = {}
     if employee_id:
@@ -242,8 +245,10 @@ async def list_employee_salaries(employee_id: Optional[str] = None):
 
 
 @router.get("/employee-salary/{employee_id}")
-async def get_employee_salary(employee_id: str):
+async def get_employee_salary(employee_id: str, request: Request):
     """Get salary for a specific employee"""
+    if _actor_id(request) != str(employee_id):
+        await _salary_need(request, "view")
     sal = await db.employee_salaries.find_one({"employee_id": employee_id}, {"_id": 0})
     if not sal:
         raise HTTPException(status_code=404, detail="Salary not assigned for this employee")
@@ -252,8 +257,9 @@ async def get_employee_salary(employee_id: str):
 
 
 @router.post("/employee-salary")
-async def assign_employee_salary(data: EmployeeSalaryAssign):
+async def assign_employee_salary(data: EmployeeSalaryAssign, request: Request):
     """Assign or update salary for an employee"""
+    await _salary_need(request, "update")
     emp = await db.users.find_one({"employee_id": data.employee_id}, {"_id": 0})
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found")

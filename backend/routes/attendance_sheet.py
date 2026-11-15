@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from database import db
 from helpers.branch_scope import normalize_branch
-from helpers.permissions import is_full_access
+from helpers.permissions import is_full_access, verify_permission
 from helpers.session_auth import current_actor
 
 router = APIRouter(prefix="/api/attendance-sheet", tags=["Attendance sheet"])
@@ -60,31 +60,34 @@ def _expand(start: str, end: str, days: List[str]) -> List[str]:
     return [d for d in days if str(start)[:10] <= d <= str(end)[:10]]
 
 
-def _rights(actor: dict) -> dict:
-    eid, role = str(actor.get("employee_id") or ""), (actor.get("role") or "").strip().lower()
-    top = is_full_access(eid, role)
-    return {"can_edit": top or role == "hr", "can_unlock": top}
-
-
-async def _who(request: Request) -> dict:
+async def _who(request: Request, action: str = "view") -> dict:
+    """pt.526 — Permission Center 'Monthly Attendance Sheet' (default HR; Super Admin / 007 always): view · update (change days,
+    late rules, no punch needed) · export · approve (lock the month). Only Super Admin / 007 unlock."""
     actor = current_actor(request) or {}
-    r = _rights(actor)
-    if not r["can_edit"]:
-        raise HTTPException(status_code=403, detail="Only HR, Super Admin and 007 can open the attendance sheet")
-    return {**actor, **r}
+    eid, role = str(actor.get("employee_id") or ""), (actor.get("role") or "").strip().lower()
+    if not eid or not await verify_permission(eid, "attendance_sheet", action):
+        raise HTTPException(status_code=403, detail="Only HR, Super Admin and 007 (or people given 'Monthly Attendance Sheet' in the Permission Center) can do this")
+    r = {a: await verify_permission(eid, "attendance_sheet", a) for a in ("update", "export", "approve")}
+    return {**actor, "can_edit": r["update"], "can_export": r["export"], "can_lock": r["approve"], "can_unlock": is_full_access(eid, role)}
+
+
+EMP_FIELDS = {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "biometric_id": 1, "date_of_joining": 1, "department": 1, "attendance_exempt": 1}
+
+
+def _emp(u: dict) -> dict:
+    return {"employee_id": u["employee_id"], "name": u.get("name") or "", "designation": u.get("designation") or "",
+            "branch": normalize_branch(u.get("branch_id") or "") or "No branch",
+            "punch_id": str(u.get("biometric_id") or "").strip() or None, "joined": str(u.get("date_of_joining") or "")[:10] or None,
+            "department": str(u.get("department") or "").strip().upper(), "exempt": u.get("attendance_exempt") is True}
 
 
 async def employees(branch: Optional[str] = None) -> List[dict]:
     out = []
-    async for u in db.users.find({"is_active": {"$ne": False}, "is_test_account": {"$ne": True}, "role": {"$ne": "superadmin"}},
-                                 {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "biometric_id": 1, "date_of_joining": 1,
-                                  "department": 1, "attendance_exempt": 1}):
-        b = normalize_branch(u.get("branch_id") or "") or "No branch"
-        if branch and branch != "ALL" and b != normalize_branch(branch):
+    async for u in db.users.find({"is_active": {"$ne": False}, "is_test_account": {"$ne": True}, "role": {"$ne": "superadmin"}}, EMP_FIELDS):
+        e = _emp(u)
+        if branch and branch != "ALL" and e["branch"] != normalize_branch(branch):
             continue
-        out.append({"employee_id": u["employee_id"], "name": u.get("name") or "", "designation": u.get("designation") or "", "branch": b,
-                    "punch_id": str(u.get("biometric_id") or "").strip() or None, "joined": str(u.get("date_of_joining") or "")[:10] or None,
-                    "department": str(u.get("department") or "").strip().upper(), "exempt": u.get("attendance_exempt") is True})
+        out.append(e)
     out.sort(key=lambda x: (x["branch"], x["name"]))
     return out
 
@@ -247,7 +250,28 @@ async def build(month: str, branch: Optional[str] = None) -> dict:
 @router.get("")
 async def get_sheet(request: Request, month: str, branch: Optional[str] = None):
     who = await _who(request)
-    return {**await build(month, branch), "can_edit": who["can_edit"], "can_unlock": who["can_unlock"]}
+    return {**await build(month, branch), **{k: who[k] for k in ("can_edit", "can_export", "can_lock", "can_unlock")}}
+
+
+@router.get("/me")
+async def my_month(request: Request, month: str):
+    """pt.526 — every employee's OWN month (app → Attendance → My Month): day codes, punch times, lates and the half-day rule."""
+    eid = str((current_actor(request) or {}).get("employee_id") or "")
+    u = await db.users.find_one({"employee_id": eid}, EMP_FIELDS) if eid else None
+    if not u:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    days = _month_days(month)
+    emp = _emp(u)
+    row = (await codes_for([emp], days))[eid]
+    st, t = await late_settings(), totals(row)
+    every = int(st["half_day_every"] or 0) if st["half_day_on"] else 0
+    out = [{"date": d, "dow": DOW[date.fromisoformat(d).weekday()], "code": c["c"], "label": CODES.get(c["c"], ""), "in": c.get("i"), "out": c.get("o"),
+            "hours": c.get("h"), "late_min": c.get("l"), "late_counted": bool(c.get("lc")), "start": c.get("s"), "note": c.get("w"), "changed_by_hr": bool(c.get("e"))}
+           for d, c in row.items()]
+    return {"month": month, "employee_id": eid, "name": emp["name"], "branch": emp["branch"], "exempt": emp["exempt"], "days": out, "totals": t,
+            "codes": CODES, "late_rule": {"every": every, "allowance_min": int(st["monthly_allowance_min"] or 0),
+                                          "until_next_half_day": (every - t["late_counted"] % every) if every else None},
+            "locked": bool((await _lock(month)).get("locked"))}
 
 
 class CellIn(BaseModel):
@@ -259,7 +283,7 @@ class CellIn(BaseModel):
 
 @router.put("/cell")
 async def set_cell(body: CellIn, request: Request):
-    who = await _who(request)
+    who = await _who(request, "update")
     code = body.code.strip().upper()
     if code and code not in CODES:
         raise HTTPException(status_code=400, detail=f"Unknown code {code}")
@@ -295,7 +319,7 @@ class LockIn(BaseModel):
 
 @router.post("/lock")
 async def lock_month(body: LockIn, request: Request):
-    who = await _who(request)
+    who = await _who(request, "approve")
     _month_days(body.month)
     if not body.locked and not who["can_unlock"]:
         raise HTTPException(status_code=403, detail="Only Super Admin or 007 can unlock a month")
@@ -318,7 +342,7 @@ def _match(row: dict, q: str, code: str, day: str) -> bool:
 
 @router.get("/export")
 async def export_sheet(request: Request, month: str, branch: Optional[str] = None, q: str = "", code: str = "", day: str = ""):
-    await _who(request)
+    await _who(request, "export")
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -365,7 +389,7 @@ class LateIn(BaseModel):
     dept_starts: Dict[str, str] = {}
     employee_starts: Dict[str, str] = {}
     monthly_allowance_min: int = 0
-    half_day_on: bool = False
+    half_day_on: bool = True
     half_day_every: int = 3
 
 
@@ -378,7 +402,7 @@ async def get_late_settings(request: Request):
 @router.put("/settings")
 async def put_late_settings(body: LateIn, request: Request):
     """Start times for late check-ins (HO / stores / department / person), monthly late allowance and the 'every Nth late = half day' rule."""
-    who = await _who(request)
+    who = await _who(request, "update")
     def ok(t):
         try:
             return f"{_mins(t) // 60:02d}:{_mins(t) % 60:02d}" if 0 <= _mins(t) < 24 * 60 else None
@@ -408,7 +432,7 @@ class ExemptIn(BaseModel):
 @router.put("/exempt")
 async def set_exempt(body: ExemptIn, request: Request):
     """'No punch needed' (owners / partners): their working days count as present without a punch."""
-    who = await _who(request)
+    who = await _who(request, "update")
     r = await db.users.update_one({"employee_id": body.employee_id}, {"$set": {"attendance_exempt": body.exempt}})
     if not r.matched_count:
         raise HTTPException(status_code=404, detail="Employee not found")

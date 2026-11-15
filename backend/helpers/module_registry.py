@@ -58,6 +58,9 @@ BASE_MODULES: List[Dict] = [
     {"key": "attendance", "rbac": "attendance", "label": "Attendance", "actions": DEFAULT_ACTIONS, "icon": "clock", "route": "/attendance", "category": "HR Management", "mobile_key": "attendance"},
     # pt.414 — day-by-day store duty roster (plan → Store Director approves → published; changes need a reason + two approvals)
     {"key": "duty_roster", "rbac": "duty_roster", "label": "Duty Roster", "actions": ["view", "add", "update", "approve"], "icon": "calendar-days", "route": "/duty-roster", "category": "HR Management", "mobile_key": "duty-roster", "default_roles": MGMT + ["manager"]},
+    # pt.526 — salary + attendance-sheet pages: HR / Super Admin / 007 by default, grantable in Permission Center and Portal Access
+    {"key": "attendance_sheet", "rbac": "attendance_sheet", "label": "Monthly Attendance Sheet", "actions": ["view", "update", "export", "approve"], "icon": "table-cells", "route": "portal: Payroll → Monthly Attendance Sheet", "category": "HR Management", "default_roles": ["hr"]},
+    {"key": "payroll_salary", "rbac": "payroll_salary", "label": "Employee Salaries", "actions": ["view", "update", "export"], "icon": "money-check-dollar", "route": "/payroll/salaries", "category": "HR Management", "mobile_key": "salaries", "default_roles": ["hr"]},
     {"key": "unassigned_staff", "rbac": "unassigned_staff", "label": "Unassigned Staff", "actions": ["view", "update"], "icon": "user-plus", "route": "/director/unassigned-staff", "category": "HR Management", "mobile_key": "unassigned-staff", "default_roles": MGMT},
     {"key": "sop", "rbac": "sop", "label": "SOP", "actions": DEFAULT_ACTIONS, "icon": "clipboard-list", "route": "/(tabs)/sops", "category": "Support", "mobile_key": "sop"},
     {"key": "tickets", "rbac": "helpdesk", "label": "Helpdesk", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "headset", "route": "/tickets", "category": "Support", "mobile_key": "tickets"},

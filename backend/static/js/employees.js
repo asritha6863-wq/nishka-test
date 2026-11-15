@@ -2024,7 +2024,7 @@ async function showPortalAccessModal(eid, name) {
     window._paGrantAll = !!currentRes.can_view_all_branches || ['superadmin', 'coo', 'chairman', 'md'].includes(String(currentRes.role || '').toLowerCase());
     window._paAssigned = currentRes.assigned_branches || [];
     window._paActionModules = currentRes.action_modules || {};
-    window._paHeldActions = { employees: currentRes.employees_actions || [] };
+    window._paHeldActions = Object.assign({ employees: currentRes.employees_actions || [] }, currentRes.held_actions || {});
   } catch(e) {
     alert('Failed to load portal access info: '+e.message);
     return;
@@ -2036,7 +2036,7 @@ async function showPortalAccessModal(eid, name) {
   // Group modules by section for a cleaner UI.
   const GROUPS = [
     {title: 'Sales & Incentives', keys: ['sales-analysis', 'sales-dashboard', 'stock-turn', 'scheduled-reports', 'incentive-calculator', 'incentive-settings', 'incentive-pool', 'incentive-exemptions', 'target-audit', 'audit-signoffs', 'salesperson-linking']},
-    {title: 'Payroll', keys: ['payroll-analytics', 'payroll-settings', 'salary-grades', 'employee-salary', 'advances', 'payroll-process', 'payslips']},
+    {title: 'Payroll', keys: ['attendance-sheet', 'payroll-analytics', 'payroll-settings', 'salary-grades', 'employee-salary', 'advances', 'payroll-process', 'payslips']},
     {title: 'HR & People', keys: ['dashboard', 'users', 'scores', 'store-ranking', 'employee-positions', 'hr-completed', 'employee-feedback', 'profile-approvals']},
     {title: 'Attendance', keys: ['shift-master', 'weekly-off-rules', 'leave-accrual-rules', 'holiday-master', 'roster-management', 'leave-accrual-run', 'branch-locations', 'face-approvals', 'biotime-dashboard', 'mobile-checkin-config']},
     {title: 'Masters & Branches', keys: ['master-settings', 'categories', 'branches-admin', 'licence-calendar', 'category-remap']},
@@ -2119,7 +2119,10 @@ async function showPortalAccessModal(eid, name) {
     modalHtml += '<div class="pa-group" data-testid="pa-group-'+g.title.toLowerCase().replace(/[^a-z]+/g, '-')+'" style="margin-bottom:14px"><div style="font-size:11px;font-weight:800;color:#1A1A2E;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #E5E7EB">'+g.title+'</div>';
     modalHtml += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px">';
     g.keys.forEach(k => {
-      const checked = currentSet.has(k) ? 'checked' : '';
+      const am0 = _paActionModuleFor(k);
+      // pt.526 — a sensitive page this person already holds (e.g. HR's attendance sheet) starts ticked when they have a module list
+      const held0 = am0 && am0.sensitive && currentSet.size > 0 && (((window._paHeldActions || {})[am0.rbac]) || []).includes('view');
+      const checked = (currentSet.has(k) || held0) ? 'checked' : '';
       const tag = _autoFiled.has(k) ? ' <span data-testid="pa-autofiled-'+k+'" title="Newly discovered module — filed here automatically" style="font-size:9px;font-weight:800;color:#B45309;background:#FEF3C7;border-radius:999px;padding:1px 6px;letter-spacing:.3px">NEW</span>' : '';
       const am = _paActionModuleFor(k);
       modalHtml += '<label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer"><input type="checkbox" class="pa-cb" data-key="'+k+'" '+checked+(am ? ' onchange="_paModuleToggled(\''+k+'\')"' : '')+'><span>'+labelOf(k)+tag+'</span></label>';
@@ -2256,7 +2259,10 @@ async function savePortalAccess(eid) {
   Object.keys(actions).forEach(m => {
     const am = (window._paActionModules || {})[m];
     const moduleTicked = am && keys.includes(am.portal_key);
-    actions[m] = moduleTicked ? ['view'].concat(actions[m]) : ['view'];
+    // pt.526 — sensitive pages (salaries, attendance sheet): unticked = no right at all; never held + unticked = leave untouched
+    const held = (((window._paHeldActions || {})[m]) || []).includes('view');
+    if (am && am.sensitive && !moduleTicked && !held) { delete actions[m]; return; }
+    actions[m] = moduleTicked ? ['view'].concat(actions[m]) : (am && am.sensitive ? [] : ['view']);
   });
   try {
     const res = await fetch(API+'/users/'+eid+'/portal-access', {
