@@ -667,7 +667,7 @@ export default function SalesTab() {
         {/* Period: Custom | Month | Year */}
         <View style={s.periodRow} testID="period-selector">
           {(['custom','month','year'] as PeriodType[]).map(p => (
-            <TouchableOpacity key={p} onPress={() => setPeriod(p)} style={[s.periodBtn, period===p && s.periodBtnActive]}>
+            <TouchableOpacity key={p} onPress={() => setPeriod(p)} style={[s.periodBtn, period===p && s.periodBtnActive]} testID={`period-${p}`}>
               <Text style={[s.periodBtnText, period===p && s.periodBtnTextActive]}>
                 {p==='custom'?'Custom':p==='month'?'Month':'Year'}
               </Text>
@@ -712,13 +712,13 @@ export default function SalesTab() {
 
         {/* Multi-Select Filters */}
         <View style={s.filtersRow} testID="filters-row">
-          <TouchableOpacity onPress={() => setShowBranchPicker(true)} style={s.filterChip}>
+          <TouchableOpacity onPress={() => setShowBranchPicker(true)} style={s.filterChip} testID="filter-chip-branch">
             <Text style={s.filterChipText} numberOfLines={1}>
               {selectedBranches.length ? `${selectedBranches.length} Branch${selectedBranches.length>1?'es':''}` : 'All Branches'}
             </Text>
             <Text style={s.filterChipArrow}>{'\u25BC'}</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setShowArticlePicker(true)} style={s.filterChip}>
+          <TouchableOpacity onPress={() => setShowArticlePicker(true)} style={s.filterChip} testID="filter-chip-article">
             <Text style={s.filterChipText} numberOfLines={1}>
               {selectedArticles.length ? `${selectedArticles.length} Article${selectedArticles.length>1?'s':''}` : 'All Articles'}
             </Text>
@@ -733,7 +733,7 @@ export default function SalesTab() {
             <Text style={s.filterChipArrow}>{'\u25BC'}</Text>
           </TouchableOpacity>
           {(selectedBranches.length>0 || selectedArticles.length>0 || selectedPurities.length>0) && (
-            <TouchableOpacity onPress={() => { setSelectedBranches([]); setSelectedArticles([]); setSelectedPurities([]); }} style={s.clearBtn}><Text style={s.clearBtnText}>Clear</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => { setSelectedBranches([]); setSelectedArticles([]); setSelectedPurities([]); }} style={s.clearBtn} testID="filters-clear-btn"><Text style={s.clearBtnText}>Clear</Text></TouchableOpacity>
           )}
         </View>
 

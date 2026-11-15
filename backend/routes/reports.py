@@ -2182,9 +2182,9 @@ async def branch_target_achievement(
     # (verified: weekday_avg + weekend_avg == weekly_avg). So the actual is
     # divided onto the same basis via `actual_bucket` + `period_factor`.
     branches_out = []
-    for branch, target_map in sorted(targets_by_branch.items()):
-        actual_map = actuals_by_branch.get(branch, {})
-        target_total = total_targets_by_branch.get(branch, 0.0)
+    for branch_key, target_map in sorted(targets_by_branch.items()):  # pt.525 — not `branch` (would shadow the query param)
+        actual_map = actuals_by_branch.get(branch_key, {})
+        target_total = total_targets_by_branch.get(branch_key, 0.0)
 
         products_out = []
         actual_total = 0.0
@@ -2205,7 +2205,7 @@ async def branch_target_achievement(
 
         pct = round((actual_total / target_total) * 100, 1) if target_total else 0.0
         branches_out.append({
-            "branch": branch,
+            "branch": branch_key,
             "target": target_total,
             "actual": actual_total,
             "achievement_pct": pct,

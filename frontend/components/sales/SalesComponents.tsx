@@ -531,8 +531,8 @@ function MultiPicker({visible,onClose,title,options,selected,onDone}:any) {
           <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:12}}>
             <Text style={s.modalTitle}>{title}</Text>
             <View style={{flexDirection:'row',gap:20,alignItems:'center'}}>
-              {sel.length > 0 && <TouchableOpacity onPress={() => setSel([])} style={{paddingHorizontal:8,paddingVertical:4}}><Text style={{color:'#DC2626',fontSize:12,fontWeight:'600'}}>Clear</Text></TouchableOpacity>}
-              <TouchableOpacity onPress={() => onDone(sel)} style={{paddingHorizontal:8,paddingVertical:4}}><Text style={{color:'#C04365',fontSize:14,fontWeight:'700'}}>Done</Text></TouchableOpacity>
+              {sel.length > 0 && <TouchableOpacity onPress={() => setSel([])} style={{paddingHorizontal:8,paddingVertical:4}} testID="picker-clear"><Text style={{color:'#DC2626',fontSize:12,fontWeight:'600'}}>Clear</Text></TouchableOpacity>}
+              <TouchableOpacity onPress={() => onDone(sel)} style={{paddingHorizontal:8,paddingVertical:4}} testID="picker-done"><Text style={{color:'#C04365',fontSize:14,fontWeight:'700'}}>Done</Text></TouchableOpacity>
             </View>
           </View>
           {sel.length>0 && <Text style={{fontSize:11,color:Colors.textSecondary,marginBottom:8}}>{sel.length} selected</Text>}
@@ -540,7 +540,7 @@ function MultiPicker({visible,onClose,title,options,selected,onDone}:any) {
             {options.map((opt:any) => {
               const active = sel.includes(opt.key);
               return (
-                <TouchableOpacity key={opt.key} onPress={() => toggle(opt.key)} style={[s.modalOption,active&&s.modalOptionActive]}>
+                <TouchableOpacity key={opt.key} onPress={() => toggle(opt.key)} style={[s.modalOption,active&&s.modalOptionActive]} testID={`picker-option-${String(opt.key).replace(/\s+/g, '-').toLowerCase()}`}>
                   <View style={[s.checkBox,active&&s.checkBoxActive]}>
                     {active && <Text style={s.checkMark}>{'✓'}</Text>}
                   </View>
@@ -600,14 +600,14 @@ function CalendarPicker({visible, onClose, title, selectedDate, onSelect}:{visib
           </View>
           <View style={[s.calGrid,{minHeight:6*36}]}>
             {days.map((d, i) => d ? (
-              <TouchableOpacity key={i} style={[s.calCell, isSelected(d) && s.calCellSelected]} onPress={() => handleSelect(d)}>
+              <TouchableOpacity key={i} style={[s.calCell, isSelected(d) && s.calCellSelected]} onPress={() => handleSelect(d)} testID={`cal-day-${d}`}>
                 <Text style={[s.calCellText, isSelected(d) && s.calCellTextSelected]}>{d}</Text>
               </TouchableOpacity>
             ) : (
               <View key={i} style={s.calCell}><Text style={s.calCellText}>{''}</Text></View>
             ))}
           </View>
-          <TouchableOpacity onPress={onClose} style={s.calCloseBtn}><Text style={s.calCloseText}>Cancel</Text></TouchableOpacity>
+          <TouchableOpacity onPress={onClose} style={s.calCloseBtn} testID="cal-cancel"><Text style={s.calCloseText}>Cancel</Text></TouchableOpacity>
         </View>
       </View>
     </Modal>

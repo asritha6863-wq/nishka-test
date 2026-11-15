@@ -109,7 +109,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
 
   if (loading) {
     return (
-      <View style={styles.loadingBox} data-testid="nishka-heatmap-loading">
+      <View style={styles.loadingBox} testID="nishka-heatmap-loading">
         <ActivityIndicator size="small" color={Colors.primary} />
         <Text style={styles.loadingText}>Loading Nishka heatmap…</Text>
       </View>
@@ -118,7 +118,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
 
   if (error) {
     return (
-      <View style={styles.errorBox} data-testid="nishka-heatmap-error">
+      <View style={styles.errorBox} testID="nishka-heatmap-error">
         <Ionicons name="alert-circle-outline" size={16} color="#991B1B" />
         <Text style={styles.errorText}>{error}</Text>
       </View>
@@ -127,7 +127,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
 
   if (!hasTargets) {
     return (
-      <View style={styles.emptyBox} data-testid="nishka-heatmap-empty">
+      <View style={styles.emptyBox} testID="nishka-heatmap-empty">
         <Ionicons name="information-circle-outline" size={18} color={Colors.primary} />
         <Text style={styles.emptyText}>
           No Nishka targets loaded for {MONTH_NAMES[month]} {year}. Upload the "Target Branch Wise"
@@ -138,7 +138,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
   }
 
   return (
-    <View style={styles.container} data-testid="nishka-heatmap">
+    <View style={styles.container} testID="nishka-heatmap">
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <Text style={styles.kicker}>NISHKA BRANCH TARGET HEATMAP</Text>
@@ -160,7 +160,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
         onPress={() => setShowTrendInfo(true)}
         style={styles.trendLegendRow}
         activeOpacity={0.7}
-        data-testid="trend-info-btn"
+        testID="trend-info-btn"
       >
         <Svg width={28} height={10}>
           <Path d="M1,8 L7,3 L14,6 L21,1 L27,4" stroke={Colors.primary} strokeWidth={1.5} fill="none" strokeLinecap="round" strokeLinejoin="round" />
@@ -178,7 +178,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
               key={m}
               onPress={() => setMetric(m)}
               style={[styles.metricBtn, active && styles.metricBtnActive]}
-              data-testid={`nishka-metric-${m}`}
+              testID={`nishka-metric-${m}`}
             >
               <Text style={[styles.metricLabel, active && styles.metricLabelActive]}>
                 {m === 'sales' ? 'SALES' : 'GP'}
@@ -197,7 +197,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
               key={t.key}
               onPress={() => setGranularity(t.key)}
               style={[styles.tab, active && styles.tabActive]}
-              data-testid={`nishka-gran-${t.key}`}
+              testID={`nishka-gran-${t.key}`}
             >
               <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{t.label}</Text>
             </TouchableOpacity>
@@ -216,7 +216,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
               activeOpacity={0.75}
               style={[styles.tile, { backgroundColor: ts.bg, borderColor: ts.border }]}
               onPress={() => setExpandedIdx(expanded ? null : idx)}
-              data-testid={`nishka-branch-${b.branch}`}
+              testID={`nishka-branch-${b.branch}`}
             >
               <View style={styles.tileTopRow}>
                 <Text style={[styles.tileBranch, { color: ts.text }]}>{b.branch.toUpperCase()}</Text>
@@ -266,7 +266,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
       {/* Trend explanation modal */}
       <Modal visible={showTrendInfo} transparent animationType="fade" onRequestClose={() => setShowTrendInfo(false)}>
         <Pressable style={styles.modalBackdrop} onPress={() => setShowTrendInfo(false)}>
-          <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()} data-testid="trend-info-modal">
+          <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()} testID="trend-info-modal">
             <View style={styles.modalHeader}>
               <Ionicons name="trending-up" size={18} color={Colors.primary} />
               <Text style={styles.modalTitle}>What is this graph?</Text>
@@ -284,7 +284,7 @@ export function NishkaHeatmap({ year, month, metric: metricProp = 'sales', dateF
               {'\n\n'}
               Tap any branch's trend line to open the full 12-month GP breakdown by purity.
             </Text>
-            <TouchableOpacity onPress={() => setShowTrendInfo(false)} style={styles.modalBtn} data-testid="trend-info-close">
+            <TouchableOpacity onPress={() => setShowTrendInfo(false)} style={styles.modalBtn} testID="trend-info-close">
               <Text style={styles.modalBtnText}>Got it</Text>
             </TouchableOpacity>
           </Pressable>
@@ -597,7 +597,7 @@ export default NishkaHeatmap;
 function Sparkline({ data, color, onPress }: { data: TrendPoint[] | null; color: string; onPress?: () => void }) {
   if (!data || data.length < 2) {
     return (
-      <TouchableOpacity onPress={onPress} style={sparkStyles.row} activeOpacity={0.7} data-testid="sparkline-empty">
+      <TouchableOpacity onPress={onPress} style={sparkStyles.row} activeOpacity={0.7} testID="sparkline-empty">
         <Text style={sparkStyles.fallback}>Trend: data loading…</Text>
       </TouchableOpacity>
     );
@@ -606,7 +606,7 @@ function Sparkline({ data, color, onPress }: { data: TrendPoint[] | null; color:
   const nums = vals.filter((v): v is number => v !== null);
   if (nums.length < 2) {
     return (
-      <TouchableOpacity onPress={onPress} style={sparkStyles.row} activeOpacity={0.7} data-testid="sparkline-empty">
+      <TouchableOpacity onPress={onPress} style={sparkStyles.row} activeOpacity={0.7} testID="sparkline-empty">
         <Text style={sparkStyles.fallback}>Trend: needs 2+ months</Text>
       </TouchableOpacity>
     );
@@ -631,7 +631,7 @@ function Sparkline({ data, color, onPress }: { data: TrendPoint[] | null; color:
   const arrow = delta > 0.5 ? '▲' : delta < -0.5 ? '▼' : '▬';
   const arrowColor = delta > 0.5 ? '#16A34A' : delta < -0.5 ? '#DC2626' : '#9CA3AF';
   return (
-    <TouchableOpacity onPress={onPress} style={sparkStyles.row} activeOpacity={0.7} data-testid="sparkline">
+    <TouchableOpacity onPress={onPress} style={sparkStyles.row} activeOpacity={0.7} testID="sparkline">
       <Svg width={W} height={H}>
         <Path d={path} stroke={color} strokeWidth={1.5} fill="none" strokeLinecap="round" strokeLinejoin="round" />
       </Svg>
