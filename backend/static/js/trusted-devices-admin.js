@@ -61,6 +61,7 @@ async function tdaLoadAll() {
   } catch (e) { out.innerHTML = '<p style="color:#DC2626">Error: ' + _tdaEsc(e) + '</p>'; }
 }
 
+function _tdaThisPc() { try { return localStorage.getItem('nishka_pc_id') || ''; } catch (e) { return ''; } }
 function _tdaKind(x) { return x.kind === 'computer' ? 'computer' : 'phone'; }
 function _tdaExpired(x) { return x.kind === 'computer' && x.trusted_until && new Date(x.trusted_until) < new Date(); }
 
@@ -81,7 +82,7 @@ function tdaPaintAll() {
       const exp = _tdaExpired(x), off = !x.active || exp;
       return '<tr data-testid="tda-row-' + i + '" style="border-top:1px solid #F3F4F6;' + (off ? 'opacity:.6' : '') + '">'
         + '<td style="padding:8px"><b>' + _tdaEsc(x.name || x.employee_id) + '</b><div style="font-size:11px;color:#888">' + _tdaEsc(x.employee_id) + (x.branch ? ' · ' + _tdaEsc(x.branch) : '') + '</div></td>'
-        + '<td style="padding:8px">' + _tdaEsc(x.device_name || 'Unknown device') + '<div style="font-size:11px;color:#888">' + _tdaEsc(((x.platform || '') + (x.os_version ? ' ' + x.os_version : '')).toUpperCase()) + '</div></td>'
+        + '<td style="padding:8px">' + _tdaEsc(x.device_name || 'Unknown device') + (x.kind === 'computer' && x.device_id === _tdaThisPc() ? ' <span data-testid="tda-this-pc-' + i + '" style="padding:1px 7px;border-radius:999px;background:#ECFDF5;color:#047857;font-size:10.5px;font-weight:700">This computer</span>' : '') + '<div style="font-size:11px;color:#888">' + (x.kind === 'computer' ? 'ID …' + _tdaEsc(String(x.device_id || '').slice(-6)) + ' · ' : '') + _tdaEsc(((x.platform || '') + (x.os_version ? ' ' + x.os_version : '')).toUpperCase()) + '</div></td>'
         + '<td style="padding:8px"><span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:' + (_tdaKind(x) === 'computer' ? '#EDE9FE;color:#6D28D9' : '#DBEAFE;color:#1D4ED8') + '">' + (_tdaKind(x) === 'computer' ? 'Computer' : 'Phone') + '</span></td>'
         + '<td style="padding:8px">' + _tdaDate(x.enabled_at) + '</td><td style="padding:8px">' + _tdaDate(x.last_used_at) + '</td>'
         + '<td style="padding:8px">' + (x.kind === 'computer' ? (exp ? '<span style="color:#B45309">Expired ' + _tdaDate(x.trusted_until) + '</span>' : _tdaDate(x.trusted_until)) : (x.active ? 'Until revoked' : 'Revoked ' + _tdaDate(x.revoked_at))) + '</td>'

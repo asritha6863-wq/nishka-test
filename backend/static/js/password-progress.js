@@ -29,10 +29,10 @@ async function renderPasswordProgress(c) {
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
       <select data-testid="pp-f-status" onchange="_ppFilter.status=this.value;_ppPaint()" style="padding:7px 10px;border:1px solid #ccc;border-radius:8px">
-        <option value="pending">Not yet</option><option value="done">Done</option><option value="all">Everyone</option></select>
+        ${[['pending', 'Not yet'], ['done', 'Done'], ['all', 'Everyone']].map(([v, l]) => '<option value="' + v + '"' + (_ppFilter.status === v ? ' selected' : '') + '>' + l + '</option>').join('')}</select>
       <select data-testid="pp-f-branch" onchange="_ppFilter.branch=this.value;_ppPaint()" style="padding:7px 10px;border:1px solid #ccc;border-radius:8px">
-        <option value="">All branches</option>${branches.map(b => '<option>' + _ppEsc(b) + '</option>').join('')}</select>
-      <input data-testid="pp-f-q" placeholder="Search name or ID…" oninput="_ppFilter.q=this.value.toLowerCase();_ppPaint()" style="padding:7px 10px;border:1px solid #ccc;border-radius:8px;min-width:220px">
+        <option value="">All branches</option>${branches.map(b => '<option' + (_ppFilter.branch === b ? ' selected' : '') + '>' + _ppEsc(b) + '</option>').join('')}</select>
+      <input data-testid="pp-f-q" value="${_ppEsc(_ppFilter.q)}" placeholder="Search name or ID…" oninput="_ppFilter.q=this.value.toLowerCase();_ppPaint()" style="padding:7px 10px;border:1px solid #ccc;border-radius:8px;min-width:220px">
       <button class="btn" data-testid="pp-remind-all" onclick="_ppRemindShown()" style="margin-left:auto;background:#C04365;color:#fff;font-weight:700">Remind everyone shown</button>
     </div>
     <div id="pp-msg" data-testid="pp-msg" style="font-size:12.5px;min-height:18px;margin-bottom:6px"></div>
