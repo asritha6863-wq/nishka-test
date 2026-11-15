@@ -1541,6 +1541,7 @@ function _loginErr(msg, html) { const e = document.getElementById('login-error')
 function _loginBtn(id, busy, label) { const b = document.getElementById(id); b.disabled = !!busy; if (busy) b.innerHTML = '<span class="loading"></span> ' + busy; else b.textContent = label; }
 
 async function portalLogin() {
+  if (document.getElementById('login-btn').disabled) return;  // pt.529c — Enter + click must not send two codes
   const empIdRaw = document.getElementById('login-emp-id').value.trim();
   const empId = empIdRaw.toLowerCase() === 'superadmin' ? 'superadmin' : empIdRaw;  // pt.344 — caps / Caps Lock never fail the login
   const pwd = document.getElementById('login-pwd').value;

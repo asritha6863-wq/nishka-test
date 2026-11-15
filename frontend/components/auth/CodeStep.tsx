@@ -13,6 +13,8 @@ export function CodeStep({ info, onVerified, onBack }: Props) {
   const [err, setErr] = useState('');
   const [wait, setWait] = useState(45);
   const timer = useRef<any>(null);
+  const inFlight = useRef(false);  // auto-submit at 6 digits + a tap on Verify must not race
+  const done = useRef(false);
 
   useEffect(() => {
     timer.current = setInterval(() => setWait((s) => (s > 0 ? s - 1 : 0)), 1000);
@@ -22,17 +24,20 @@ export function CodeStep({ info, onVerified, onBack }: Props) {
   const to: string[] = ch?.sent_to?.length ? ch.sent_to : [ch?.masked_phone || 'your mobile'];
 
   const verify = async (value = code) => {
-    if (value.length !== 6 || busy) { if (value.length !== 6) setErr('Enter the 6-digit code'); return; }
+    if (value.length !== 6) { setErr('Enter the 6-digit code'); return; }
+    if (inFlight.current || done.current) return;
+    inFlight.current = true;
     setBusy(true); setErr('');
     try {
       const res = await api.post('/signin-code/verify', { challenge_id: ch.challenge_id, code: value });
+      done.current = true;
       onVerified(res.data);
     } catch (e: any) {
       const d = e?.response?.data?.detail;
       setErr(typeof d === 'string' ? d : 'Could not check the code. Please try again.');
       setCode('');
-      if (/sign in again/i.test(String(d || ''))) setTimeout(onBack, 1500);
-    } finally { setBusy(false); }
+      if (/sign in again/i.test(String(d || ''))) setTimeout(() => { if (!done.current) onBack(); }, 1500);
+    } finally { inFlight.current = false; setBusy(false); }
   };
 
   const resend = async () => {

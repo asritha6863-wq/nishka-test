@@ -129,10 +129,15 @@ async def new_challenge(user: dict, ip: str, purpose: str, device: Optional[dict
     if not dest["mobile"] and not dest["email"]:
         raise HTTPException(409, "A sign-in code is needed, but there is no mobile number or e-mail on your profile to send it to. Please ask HR to add them.")
     code, now = _code(), _now()
+    # pt.529c — a second tap / retry within 45 s reuses the code already on its way instead of sending (and invalidating) another one
+    recent = await db[COL].find_one({"employee_id": user["employee_id"], "purpose": purpose, "used": False, "attempts": 0,
+                                     "sent_at": {"$gte": now - timedelta(seconds=COOLDOWN)}}, {"_id": 0}, sort=[("sent_at", -1)])
+    if recent and _utc(recent["expires_at"]) > now:
+        return {**reply(recent, recent.get("dev_code", "")), "trust_days": int((await settings())["trust_days"] or 7), "already_sent": True}
     await db[COL].update_many({"employee_id": user["employee_id"], "used": False}, {"$set": {"used": True}})
     ch = {"challenge_id": secrets.token_urlsafe(24), "employee_id": user["employee_id"], "name": (user.get("name") or "").split(" ")[0].title(),
           "purpose": purpose, **dest, "device": device or {}, "code_hash": hash_password(code), "created_at": now, "sent_at": now,
-          "expires_at": now + timedelta(seconds=TTL), "attempts": 0, "resends": 0, "used": False, "ip": ip}
+          "expires_at": now + timedelta(seconds=TTL), "attempts": 0, "resends": 0, "used": False, "ip": ip, **({"dev_code": code} if _safety() else {})}
     await db[COL].insert_one(dict(ch))
     await _deliver(ch, code)
     await log_audit(employee_id=user["employee_id"], action="signin_code_sent", details=f"{purpose} sign-in code sent to {', '.join(_sent_to(ch))}", ip_address=ip)
@@ -182,7 +187,8 @@ async def resend(challenge_id: str, ip: str) -> dict:
     if wait > 0:
         raise HTTPException(429, f"Please wait {int(wait) or 1}s before asking for another code.")
     code, now = _code(), _now()
-    upd = {"code_hash": hash_password(code), "sent_at": now, "expires_at": now + timedelta(seconds=TTL), "attempts": 0, "resends": int(ch.get("resends") or 0) + 1}
+    upd = {"code_hash": hash_password(code), "sent_at": now, "expires_at": now + timedelta(seconds=TTL), "attempts": 0, "resends": int(ch.get("resends") or 0) + 1,
+           **({"dev_code": code} if _safety() else {})}
     await db[COL].update_one({"challenge_id": ch["challenge_id"]}, {"$set": upd})
     await _deliver(ch, code)
     await log_audit(employee_id=ch["employee_id"], action="signin_code_sent", details=f"{ch.get('purpose')} sign-in code re-sent to {', '.join(_sent_to(ch))}", ip_address=ip)

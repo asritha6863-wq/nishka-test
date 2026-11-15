@@ -361,7 +361,9 @@ export default function Login() {
     setServerStatus(isHealthy ? 'online' : 'offline');
   };
 
+  const loginBusy = useRef(false);  // pt.529c — Enter key + button tap must not send two codes
   const handleLogin = async () => {
+    if (loginBusy.current) return;
     setErrorMessage('');
     
     if (!employeeId || !password) {
@@ -386,6 +388,7 @@ export default function Login() {
     }
 
     setLoading(true);
+    loginBusy.current = true;
     try {
       // Reset logout flag before attempting login
       resetLogoutFlag();
@@ -421,6 +424,7 @@ export default function Login() {
       setErrorMessage(message);
       setLockedOut(error.response?.status === 423);  // pt.345 — point to the WhatsApp OTP path, which signs in and clears the lock
     } finally {
+      loginBusy.current = false;
       setLoading(false);
     }
   };
