@@ -4,7 +4,7 @@ import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 const dm = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '');
-const halves = (n: number) => { const w = Math.floor(n / 2), h = n % 2; return !w ? '½ day' : `${w}${h ? '½' : ''} day${w > 1 || h ? 's' : ''}`; };
+export const halves = (n: number) => { const w = Math.floor(n / 2), h = n % 2; return !w ? '½ day' : `${w}${h ? '½' : ''} day${w > 1 || h ? 's' : ''}`; };
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 function RuleLine({ rule }: { rule: any }) {

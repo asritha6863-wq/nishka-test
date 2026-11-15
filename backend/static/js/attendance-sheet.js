@@ -86,7 +86,7 @@ function _asTip(c) {
   const t = [];
   if (c.i || c.o) t.push(`${c.i || '--'} – ${c.o || '--'}${c.h ? ' · ' + c.h + 'h' : ''}`);
   if (c.l) t.push(`Late ${c.l} min (start ${c.s}) · ${c.u || c.l} min so far this pay period${c.lc ? '' : ' — within the tolerance'}`);
-  if (c.cut) t.push(`Salary cut: ${c.cut === 1 ? '½ day' : _asHalves(c.cut)} for late time`);
+  if (c.cut) t.push(`Salary cut: ${c.cut === 1 ? '½ day' : _asHalves(c.cut) + ' days'} for late time`);
   if (c.w) t.push(c.w);
   if (c.e) t.push(`Changed by ${c.by || 'HR'} (automatic: ${c.a || 'blank'})${c.n ? ' — ' + c.n : ''}`);
   return t.join('\n');
@@ -280,7 +280,7 @@ function _lrCollect() {
 function _lrPaint(rules) { document.getElementById('lr-rules').innerHTML = _lrRulesHtml(rules, window._lrCanEdit); }
 function _lrAdd(kind) {
   const rules = _lrCollect();
-  rules.push(kind === 'count' ? { id: '', kind, name: 'Every 3rd late = ½ day', on: true, every: 3, grace_min: 0, halves: 1 } : { id: '', kind, name: 'Late minutes rule', on: true, tolerance_min: 30, step_min: 30, halves: 1 });
+  rules.push(kind === 'count' ? { id: '', kind, name: 'New number-of-lates rule', on: true, every: 3, grace_min: 0, halves: 1 } : { id: '', kind, name: 'Late minutes rule', on: true, tolerance_min: 30, step_min: 30, halves: 1 });
   _lrPaint(rules);
 }
 function _lrRemove(i) { const rules = _lrCollect(); rules.splice(i, 1); _lrPaint(rules); }

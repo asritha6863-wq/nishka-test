@@ -1041,7 +1041,7 @@ FAIR_WEEKS = 4
 def _suggest_offs(entries: Dict[str, Dict[str, str]], staff: List[dict], days: List[str], settings: dict) -> List[dict]:
     """pt.527 — owner's rule: every retail staff gets 1 weekly off per 7 days, never on a blocked day (Fri / Sat / Sun by default).
     Their fixed weekly-off day first, else the allowed blank day with the fewest people off. Existing offs / leave are kept."""
-    blocked = set(settings.get("off_blocked_days") or [])
+    blocked = set(settings.get("off_blocked_days") if settings.get("off_blocked_days") is not None else ["fri", "sat", "sun"])
     cells: List[dict] = []
     for w in range(0, len(days) - 6, 7):
         week = days[w:w + 7]

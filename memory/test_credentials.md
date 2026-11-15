@@ -1,3 +1,5 @@
+> **pt.527 (15/11/2026):** `cd /app/backend && python3 tests/_pt527_flow_smoke.py` (self-cleaning, 19 checks; QA 9001/9011/9012/9013; payroll months 2030-01/02; backs up + restores the real PAYROLL_FLOW / late-rules docs via `qa527_backup`). UI seed: `--seed` (9013 late punches 02–05/11/2026) → ALWAYS `--remove`. API tests: `RUN_LIVE_DATA=1 python3 -m pytest tests/test_pt527_late_rules_api.py -p no:xdist` (from /app/backend/tests). NEVER call `/api/attendance/late-warning/run` or `/api/payroll/salary-reminder/run` with `dry_run=false`, never leave late `messages_live` = true, never prepare payroll for real months.
+
 > **pt.518 (14/11/2026):** REAL payment requests now exist (PAYRQ-2026-0001, PO-2026-0004 Voshka) — never act on them in tests. `RUN_LIVE_DATA=1 python3 -m pytest tests/test_pt518_payments_extras.py -p no:xdist -s` (draws + clears QA signatures; reminders run with `req_ids=[QA]` only). UI seed `python3 tests/_pt517_ui_seed.py` now draws QA signatures and does NOT touch Settings payer_ids; `--remove` clears signatures and rewinds the PAYRQ counter only when no real request came after.
 
 

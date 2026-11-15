@@ -2,6 +2,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import Colors from '../../constants/Colors';
+import { halves } from './LateCard';
 
 export const CODE_STYLE: Record<string, { bg: string; fg: string }> = {
   P: { bg: '#DCFCE7', fg: '#166534' }, HD: { bg: '#FEF9C3', fg: '#854D0E' }, A: { bg: '#FEE2E2', fg: '#991B1B' },
@@ -47,7 +48,7 @@ export function DayDetail({ day }: { day: any }) {
       {line('Check out', day.out, 'my-month-detail-out')}
       {line('Hours', day.hours ? `${Number(day.hours).toFixed(1)} h` : null)}
       {line('Late', day.late_min ? `${day.late_min} min (start ${day.start})${day.late_counted ? '' : ' · within the tolerance'}` : null, 'my-month-detail-late')}
-      {line('Salary cut', day.late_cut ? `${day.late_cut === 1 ? '½ day' : `${day.late_cut / 2} day`} for late time` : null, 'my-month-detail-cut')}
+      {line('Salary cut', day.late_cut ? `${halves(day.late_cut)} for late time` : null, 'my-month-detail-cut')}
       {line('Note', day.note)}
       {day.changed_by_hr && <Text style={s.hr}>Changed by HR</Text>}
     </View>
