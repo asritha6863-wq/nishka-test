@@ -371,7 +371,7 @@ async def remind(body: RemindIn, request: Request):
         try:
             if dest["mobile"]:
                 from routes.whatsapp_service import send_whatsapp_text
-                await send_whatsapp_text(dest["mobile"], text, context={"module": "routes.signin_security", "kind": "password_reminder", "employee_id": eid})
+                await send_whatsapp_text(dest["mobile"], text, context={"module": "routes.password_progress", "kind": "password_reminder", "employee_id": eid})
             if dest["email"]:
                 from routes.email_service import send_email
                 await send_email([dest["email"]], "[Nishka One] Please set your own password",

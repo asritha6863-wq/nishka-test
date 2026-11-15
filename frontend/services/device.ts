@@ -110,7 +110,7 @@ export async function deviceLogin(employeeId: string): Promise<{ ok: boolean; da
   if (!secret) return { ok: false, code: 'device_secret_invalid', message: 'Quick sign-in needs to be set up again. Please sign in with your password.' };
   try {
     const info = await getDeviceInfo();
-    const res = await api.post('/auth/device-login', { employee_id: employeeId, device_id: info.device_id, device_secret: secret });
+    const res = await api.post('/auth/device-login', { employee_id: employeeId, device_id: info.device_id, device_secret: secret, supports_code: true });
     if (res.data?.access_token) {
       const { setToken } = require('./authToken');
       await setToken(res.data.access_token);

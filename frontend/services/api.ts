@@ -270,7 +270,7 @@ export const authAPI = {
   login: async (employee_id: string, password: string) => {
     // Try health check first if login fails
     try {
-      return await api.post('/login', { employee_id, password });
+      return await api.post('/login', { employee_id, password, supports_code: true });
     } catch (error: any) {
       // If it's a network error, check if server is healthy
       if (!error.response) {

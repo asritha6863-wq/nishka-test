@@ -44,6 +44,7 @@ def _compute_app_version(cfg: dict) -> str:
 class UserLogin(BaseModel):
     employee_id: str
     password: str
+    supports_code: bool = False  # pt.529 — app builds that can show the sign-in code step send true
 
 class PasswordResetRequest(BaseModel):
     employee_id: str
@@ -57,11 +58,18 @@ class PasswordChangeRequest(BaseModel):
 class PasswordValidateRequest(BaseModel):
     password: str
 
+# pt.529 — an older app / web build can't show the code step: tell the person how to get in instead of a broken sign-in
+OLD_APP_MSG = ("Your account now needs a sign-in code, and this version of the app can't show it yet. "
+               "Tap the 'WhatsApp OTP' tab above to sign in now — or refresh the page / update the app to get the new sign-in screen.")
+
+
 @router.post("/login")
 async def login(credentials: UserLogin, request: Request = None):
     user, real_ip = await password_user(credentials, request)
     from routes.signin_security import app_code_needed, new_challenge, settings as signin_settings
     if app_code_needed(user, await signin_settings()):  # pt.529 — portal people / admins: password, then a sign-in code
+        if not credentials.supports_code:
+            raise HTTPException(status_code=426, detail=OLD_APP_MSG)
         return await new_challenge(user, real_ip, "app")
     return await build_session_payload(user, real_ip, "Login successful", request, "password")
 
@@ -243,6 +251,7 @@ class DeviceLoginRequest(BaseModel):
     employee_id: str
     device_id: str
     device_secret: str
+    supports_code: bool = False
 
 
 @router.post("/auth/device-login")
@@ -272,6 +281,8 @@ async def device_login(req: DeviceLoginRequest, request: Request):
         raise HTTPException(status_code=423, detail=not_me_hold_message(user.get("not_me_hold")))
     from routes.signin_security import app_code_needed, new_challenge, phone_code_due, settings as signin_settings
     if app_code_needed(user, await signin_settings()) and await phone_code_due(rec):  # pt.529 — Face ID phones: the code once a week
+        if not req.supports_code:
+            raise HTTPException(status_code=426, detail=OLD_APP_MSG)
         return await new_challenge(user, real_ip, "device", {"device_id": rec["device_id"], "device_name": rec.get("device_name") or ""})
     await db.trusted_devices.update_one({"_id": rec["_id"]}, {"$set": {"last_used_at": datetime.now(timezone.utc).isoformat()}})
     return await build_session_payload(user, real_ip, "Login successful via trusted device", request, "biometric")
