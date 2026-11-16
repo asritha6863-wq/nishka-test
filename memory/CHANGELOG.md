@@ -4372,3 +4372,11 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 
 ## 2026-10-26 — pt.429 — report PDF: auto-fit cells
 - `reports/pdf_generator.py`: module-level `Table` subclass (used by every table in the report) fits single-token cells at layout time — shrink to ≥ 6 pt, then compact numbers (43,578,431.35 → 43.58M) or ellipsise — instead of wrapping; headers / multi-word text wrap as before; spanned cells skipped. Verified on regenerated October-2026 all-branches PDFs (13 pages, no fitter warnings).
+
+
+## pt.532 — 2026-11-16
+- Procurement department-wise visibility (`request_viewers` setting: IT → 113/019, Product → 006/114/058; 007 + Finance see all; store / dept heads not on IT/Product unless named; procurement team sees unowned categories only from approval on); dashboard / audit / aging / deliveries scoped
+- WhatsApp retry queue (3 tries ≈ 15 min) + e-mail copy after the last failed try; plain-English reasons; failed e-mails logged
+- Sign-in code delivery report counts people, ignores old numbers, clears on a later success
+- New portal page Message Log (`/api/message-log/*`) for Super Admin / 007 / admins / HR
+- Tests: `backend/tests/_pt532_visibility_messages.py` (47/47), `backend/tests/test_pt532_regression.py` (22/22), testing_agent iteration_591

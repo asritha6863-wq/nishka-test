@@ -19,7 +19,14 @@ INAPP_TYPES = (("proc_", "Procurement"), ("ticket", "Helpdesk"), ("helpdesk", "H
                ("stock_turn", "Stock Turn"), ("wa_delivery", "Delivery digest"), ("ai_", "AI Briefing"), ("nexus", "Messaging provider"), ("target", "Targets"))
 EMAIL_TYPES = (("new device", "Security"), ("sign-in", "Sign-in code"), ("code", "Sign-in code"), ("pr-", "Procurement"), ("po-", "Procurement"), ("requisition", "Procurement"),
                ("purchase", "Procurement"), ("tkt-", "Helpdesk"), ("ticket", "Helpdesk"), ("sales", "Daily Sales"), ("payslip", "Payroll"), ("salary", "Payroll"),
-               ("travel", "Travel"), ("hotel", "Travel"), ("birthday", "HR wishes"), ("anniversary", "HR wishes"), ("expir", "Document expiry"), ("whatsapp was unavailable", "WhatsApp copy"))
+               ("travel", "Travel"), ("hotel", "Travel"), ("birthday", "HR wishes"), ("anniversary", "HR wishes"), ("expir", "Document expiry"), ("whatsapp was unavailable", "WhatsApp copy"),
+               ("security", "Security"), ("report", "Reports"), ("reminder", "Reminders"))
+WA_LABELS = {"Signin Security": "Sign-in code", "Login OTP": "Sign-in code", "Portal Login": "Sign-in code"}
+
+
+def _wa_label(label: Any) -> str:
+    lbl = str(label or "Other").replace("Ai ", "AI ")
+    return WA_LABELS.get(lbl, lbl)
 
 
 def can_open(actor: Optional[dict]) -> bool:
@@ -101,7 +108,7 @@ async def _whatsapp_items(u: dict, since: str) -> List[dict]:
         status = ("Failed — sent again later" if r.get("recovered") else "Failed — trying again" if r.get("will_retry") else TICK_LABEL.get(tick, tick.title())) if failed else TICK_LABEL.get(tick, tick.title())
         if tick == "suppressed":
             status = "Not sent — alerts switched off" if r.get("error") == "muted_by_preference" else "Not sent (preview / trial)"
-        label = str(r.get("label") or "Other").replace("Ai ", "AI ")
+        label = _wa_label(r.get("label"))
         out.append({"channel": "WhatsApp", "type": label, "kind": r.get("kind"), "title": label, "text": r.get("message") or "",
                     "at": r.get("sent_at"), "status": status, "ok": tick in ("read", "delivered", "sent"), "failed": failed and not r.get("recovered"),
                     "reason": plain_reason(r.get("tick_error") or r.get("error") or tick) if failed or tick == "suppressed" else "",
@@ -196,7 +203,7 @@ async def overview(request: Request, days: int = 7):
 
     async for r in db.whatsapp_send_log.aggregate([{"$match": {"sent_at": {"$gte": since_dt.isoformat()}}},
                                                    {"$group": {"_id": {"l": "$label", "e": "$employee_id"}, "n": {"$sum": 1}}}]):
-        add(str(r["_id"].get("l") or "Other").replace("Ai ", "AI "), r["_id"].get("e"), "whatsapp", r["n"])
+        add(_wa_label(r["_id"].get("l")), r["_id"].get("e"), "whatsapp", r["n"])
     async for r in db.notifications.aggregate([{"$match": {"created_at": {"$gte": since_dt.replace(tzinfo=None)}}},
                                                {"$group": {"_id": {"t": "$notification_type", "e": "$recipient_employee_id"}, "n": {"$sum": 1}}}]):
         t = r["_id"].get("t")

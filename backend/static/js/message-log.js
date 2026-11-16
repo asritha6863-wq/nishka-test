@@ -4,6 +4,11 @@ const _ML_CH = [['all', 'All'], ['whatsapp', 'WhatsApp'], ['email', 'E-mail'], [
 const _ML_COLORS = { 'WhatsApp': '#047857', 'E-mail': '#1D4ED8', 'In-app': '#7C3AED' };
 
 async function renderMessageLog(c) {
+  const u = currentUser || {};
+  if (!(['superadmin', 'hr'].includes(String(u.role || '').toLowerCase()) || u.employee_id === '007' || u.is_admin === true)) {
+    c.innerHTML = '<div class="card" data-testid="ml-denied"><p style="color:#B91C1C">The Message Log is only for Super Admin, 007, portal admins and HR.</p></div>';
+    return;
+  }
   c.innerHTML = `
   <div class="card" data-testid="ml-page" style="max-width:1250px">
     <h2 style="margin-top:0">Message Log</h2>
