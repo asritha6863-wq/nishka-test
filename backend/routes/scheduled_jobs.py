@@ -284,10 +284,9 @@ async def get_jobs(request: Request):
     await _ensure_index()
     cfg = await settings()
     who = await db.users.find_one({"employee_id": cfg["trial_to"]}, {"_id": 0, "name": 1})
-    jobs = []
-    for j in JOBS:
-        last = await db[RUNS].find_one({"job": j["key"]}, {"_id": 0}, sort=[("started_at", -1)])
-        jobs.append({"key": j["key"], "label": j["label"], "when": _when(j), "app_launch_job": bool(j.get("launch")), "last": last})
+    last = {r["_id"]: r["doc"] async for r in db[RUNS].aggregate([{"$match": {"job": {"$in": list(BY_KEY)}}}, {"$sort": {"started_at": -1}},
+                                                                   {"$group": {"_id": "$job", "doc": {"$first": "$$ROOT"}}}, {"$project": {"doc._id": 0}}])}
+    jobs = [{"key": j["key"], "label": j["label"], "when": _when(j), "app_launch_job": bool(j.get("launch")), "last": last.get(j["key"])} for j in JOBS]
     return {**cfg, "trial_to_name": (who or {}).get("name"), "remind_after_days": REMIND_AFTER_DAYS, "app_launched": await _launched(),
             "server_sends": os.environ.get("SAFETY_MODE", "false").strip().lower() not in ("true", "1", "yes"), "jobs": jobs}
 
@@ -300,8 +299,11 @@ class ModeIn(BaseModel):
 @router.put("")
 async def put_mode(body: ModeIn, request: Request):
     a = _owner(request)
+    import os
     if body.mode not in MODES:
         raise HTTPException(400, f"mode must be one of {MODES}")
+    if body.mode == "live" and os.environ.get("SAFETY_MODE", "false").strip().lower() in ("true", "1", "yes"):
+        raise HTTPException(400, "Switch to Live on the live admin portal — this preview shares the live database")
     cfg = await settings()
     patch: Dict[str, Any] = {"mode": body.mode, "updated_at": datetime.now(timezone.utc).isoformat(), "updated_by": a.get("employee_id")}
     if body.trial_to:

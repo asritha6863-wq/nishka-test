@@ -377,9 +377,13 @@ async def _progress_rows() -> list:
 
 def race_board(rows: list) -> list:
     """pt.531 — Branch Password Race: stores ranked by the share of staff who set their own password (ties → more done first)."""
+    from helpers.branch_scope import normalize_branch
     by: dict = {}
     for r in rows:
-        b = by.setdefault(r.get("branch") or "—", {"branch": r.get("branch") or "—", "total": 0, "done": 0, "pending": []})
+        key = normalize_branch(r.get("branch") or "")
+        if not key:
+            continue  # staff without a store stay on the board above, not in the race
+        b = by.setdefault(key, {"branch": key, "total": 0, "done": 0, "pending": []})
         b["total"] += 1
         if r["status"] == "done":
             b["done"] += 1
@@ -427,9 +431,16 @@ async def put_launch(body: LaunchIn, request: Request):
     """pt.531 — 'App launched': WhatsApp password reminders on (automatic, every 2 days to who is still pending), the Branch Password Race
     board for HR and a daily race update to each store manager. Switching it off stops all three."""
     actor = _hr(request)
-    patch = {"config.app_launched": body.app_launched, "config.reminder_whatsapp": body.app_launched}
+    cur = await settings()
+    doc = await db.settings.find_one({"setting_type": "signin_security"}, {"_id": 0, "whatsapp_before_launch": 1}) or {}
+    if body.app_launched == cur["app_launched"]:
+        return {"app_launched": cur["app_launched"], "launched_at": cur["launched_at"], "reminder_whatsapp": cur["reminder_whatsapp"]}
     if body.app_launched:
-        patch.update({"config.launched_at": _now().isoformat(), "config.launched_by": actor.get("employee_id")})
+        patch = {"config.app_launched": True, "config.reminder_whatsapp": True, "whatsapp_before_launch": cur["reminder_whatsapp"],
+                 "config.launched_at": _now().isoformat(), "config.launched_by": actor.get("employee_id")}
+    else:  # undo: WhatsApp reminders back to how HR had them before the launch
+        patch = {"config.app_launched": False, "config.reminder_whatsapp": bool(doc.get("whatsapp_before_launch", False)),
+                 "config.launched_at": None, "config.launched_by": None}
     await db.settings.update_one({"setting_type": "signin_security"}, {"$set": {"setting_type": "signin_security", **patch}}, upsert=True)
     await log_audit(employee_id=actor.get("employee_id"), action="app_launched" if body.app_launched else "app_launch_undone",
                     details="App launched — WhatsApp password reminders, Branch Password Race and the daily race update are on" if body.app_launched else "App-launched switch turned off")
