@@ -489,11 +489,11 @@ async def delivery_report(request: Request, days: int = 7):
         g["times"] += 1
         g["last_at"], g["problem"] = f["at"], f["problem"]
     rows = sorted(groups.values(), key=lambda g: g["last_at"], reverse=True)[:60]
+    eids = [g["employee_id"] for g in rows if g["employee_id"]]
+    users = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": eids}}, {"_id": 0, "employee_id": 1, "branch_id": 1, "designation": 1})}
+    last_in = {r["_id"]: _utc(r["at"]) async for r in db.sessions.aggregate([{"$match": {"employee_id": {"$in": eids}}}, {"$group": {"_id": "$employee_id", "at": {"$max": "$created_at"}}}])}
     for g in rows:
-        u = await db.users.find_one({"employee_id": g["employee_id"]}, {"_id": 0, "branch_id": 1, "designation": 1}) if g["employee_id"] else None
-        s = await db.sessions.find_one({"employee_id": g["employee_id"]}, {"_id": 0, "created_at": 1}, sort=[("created_at", -1)]) if g["employee_id"] else None
-        last_in = _utc((s or {}).get("created_at"))
-        g.update({"branch": (u or {}).get("branch_id"), "designation": (u or {}).get("designation"),
-                  "signed_in_after": bool(last_in and _utc(g["last_at"]) and last_in > _utc(g["last_at"]))})
+        u, li = users.get(g["employee_id"]) or {}, last_in.get(g["employee_id"])
+        g.update({"branch": u.get("branch_id"), "designation": u.get("designation"), "signed_in_after": bool(li and _utc(g["last_at"]) and li > _utc(g["last_at"]))})
     return {"days": days, "summary": {"codes_sent": len(wa) + len(mails), "not_delivered": len(fails), "people": len({g["employee_id"] or g["to"] for g in rows})},
             "receipts_connected": conn["connected"], "rows": rows}

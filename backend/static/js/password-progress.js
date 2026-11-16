@@ -41,7 +41,7 @@ async function renderPasswordProgress(c) {
   <div class="card" data-testid="pp-delivery-card" style="max-width:1200px;margin-top:16px">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0;color:#C04365">Sign-in codes that didn't arrive</h3>
       <select data-testid="pp-delivery-days" onchange="_ppDelivery(+this.value)" style="margin-left:auto;padding:6px 9px;border:1px solid #ccc;border-radius:8px">
-        ${[[1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days']].map(([v, l]) => '<option value="' + v + '"' + (v === 7 ? ' selected' : '') + '>' + l + '</option>').join('')}</select></div>
+        ${[[1, 'Last 24 hours'], [7, 'Last 7 days'], [30, 'Last 30 days']].map(([v, l]) => '<option value="' + v + '"' + (v === 7 ? ' selected' : '') + '>' + l + '</option>').join('')}</select></div>
     <p style="color:#666;font-size:12.5px;margin:6px 0 10px">WhatsApp / e-mail sign-in codes that failed — usually a wrong mobile number or e-mail on the profile. Fix the profile so the person is not locked out.</p>
     <div id="pp-delivery" data-testid="pp-delivery"><p style="color:#999">Loading…</p></div>
   </div>`;

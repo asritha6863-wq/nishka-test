@@ -166,7 +166,7 @@
   function adminToast(count, last) {
     var t = document.createElement('div');
     t.setAttribute('data-testid', 'ss-admin-toast');
-    t.style.cssText = 'position:fixed;bottom:20px;right:20px;background:#1A1A2E;color:#fff;z-index:2147483002;border-radius:12px;padding:14px 16px;font-family:sans-serif;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,0.3);max-width:320px;border-left:4px solid #EF4444';
+    t.style.cssText = 'position:fixed;top:70px;right:20px;background:#1A1A2E;color:#fff;z-index:2147483002;border-radius:12px;padding:14px 16px;font-family:sans-serif;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,0.3);max-width:320px;border-left:4px solid #EF4444';
     var who = last ? ((last.name || 'Someone') + ' · ' + (last.method || '')) : 'Someone';
     t.innerHTML = '<div style="font-weight:800;margin-bottom:4px">\uD83D\uDEE1\uFE0F Screenshot attempt logged</div><div style="opacity:.85">' + count + ' attempt(s) in the last 24h. Latest: ' + who + '.</div><div style="margin-top:8px;text-align:right"><button style="background:#EF4444;border:none;color:#fff;border-radius:6px;padding:5px 12px;font-weight:700;cursor:pointer" onclick="var p=this.closest(\'[data-testid=ss-admin-toast]\');if(p)p.remove()">Dismiss</button></div>';
     document.body.appendChild(t);

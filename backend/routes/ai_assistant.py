@@ -146,6 +146,8 @@ async def assistant_set_access(body: AccessUpdate, request: Request):
             raise HTTPException(status_code=400, detail=f"inactive_mode must be one of {INACTIVE_MODES}")
         patch["inactive_mode"] = body.inactive_mode
     if body.featured_collection is not None:
+        if not body.featured_collection.strip():
+            raise HTTPException(status_code=400, detail="Type the collection name to show with 'today's sale' (e.g. Spark of Diwali)")
         patch["featured_collection"] = body.featured_collection.strip()[:60]
     if not patch:
         raise HTTPException(status_code=400, detail="Nothing to change")
@@ -557,20 +559,28 @@ async def ask(session_id: str, body: Ask, request: Request):
         yield f"event: meta\ndata: {json.dumps({'intent': intent, 'session_id': session_id})}\n\n"
         parts: List[str] = []
         err = None
+        finished = False
         try:
-            async for ev in chat.stream_message(UserMessage(text=prompt)):
-                if isinstance(ev, TextDelta):
-                    parts.append(ev.content)
-                    yield f"event: delta\ndata: {json.dumps({'t': ev.content})}\n\n"
-                elif isinstance(ev, StreamDone):
-                    break
-        except Exception as e:  # noqa: BLE001
-            logger.error("[ai-assistant] stream failed: %s", e)
-            err = str(e)[:200]
-            if not parts:
-                parts.append("Sorry — the assistant is busy, please ask again in a moment.")
-        done = await _finish(session_id, u, s, q, intent, spec, "".join(parts).strip(), error=err)
-        yield f"event: done\ndata: {json.dumps(done)}\n\n"
+            try:
+                async for ev in chat.stream_message(UserMessage(text=prompt)):
+                    if isinstance(ev, TextDelta):
+                        parts.append(ev.content)
+                        yield f"event: delta\ndata: {json.dumps({'t': ev.content})}\n\n"
+                    elif isinstance(ev, StreamDone):
+                        break
+            except Exception as e:  # noqa: BLE001
+                logger.error("[ai-assistant] stream failed: %s", e)
+                err = str(e)[:200]
+                if not parts:
+                    parts.append("Sorry — the assistant is busy, please ask again in a moment.")
+            done = await _finish(session_id, u, s, q, intent, spec, "".join(parts).strip(), error=err)
+            finished = True
+            yield f"event: done\ndata: {json.dumps(done)}\n\n"
+        finally:
+            if not finished:  # pt.530 — page closed mid-answer: keep the question and what was written so far
+                t = asyncio.get_event_loop().create_task(_finish(session_id, u, s, q, intent, spec, "".join(parts).strip() or "(answer interrupted — the page was closed)", error="client_disconnected"))
+                _BG.add(t)
+                t.add_done_callback(_BG.discard)
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
