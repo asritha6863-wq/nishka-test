@@ -4380,3 +4380,9 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - Sign-in code delivery report counts people, ignores old numbers, clears on a later success
 - New portal page Message Log (`/api/message-log/*`) for Super Admin / 007 / admins / HR
 - Tests: `backend/tests/_pt532_visibility_messages.py` (47/47), `backend/tests/test_pt532_regression.py` (22/22), testing_agent iteration_591
+
+## pt.533 — 2026-11-16
+- Category followers screen: portal Procurement Settings card + app /procurement/followers (`/api/procurement/category-followers`, edit 007 / Super Admin only)
+- Message Log screen in the app (/message-log tile for Super Admin / HR)
+- 007's morning briefing gets a WhatsApp failures / retries / e-mail-instead line (only when something failed)
+- Tests: `backend/tests/_pt533_followers_briefing.py` (24/24), testing_agent iteration_592

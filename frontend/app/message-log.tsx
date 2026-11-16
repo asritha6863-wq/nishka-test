@@ -77,8 +77,8 @@ export default function MessageLogScreen() {
         {loading && !log && <ActivityIndicator color={Colors.primary} style={{ marginTop: 24 }} />}
         {log && <>
           <PersonCard log={log} />
-          <ChipRow testPrefix="message-log-days" opts={DAYS.map(([v, l]) => [String(v), l])} value={String(days)} onPick={(v) => setDays(Number(v))} />
-          <ChipRow testPrefix="message-log-channel" opts={CH} value={channel} onPick={setChannel} />
+          <ChipRow testPrefix="message-log-days" opts={DAYS.map(([v, l]) => [String(v), l])} value={String(days)} onPick={(v) => { setDays(Number(v)); setType(''); }} />
+          <ChipRow testPrefix="message-log-channel" opts={CH} value={channel} onPick={(v) => { setChannel(v); setType(''); }} />
           <Summary sm={log.summary} />
           {log.by_type.length > 0 && <ChipRow testPrefix="message-log-type" opts={log.by_type.map((t) => [t.type, `${t.type} · ${t.whatsapp + t.email + t.inapp}`])} value={type} onPick={(v) => setType(type === v ? '' : v)} small />}
           {items.length ? items.map((i, n) => <ItemRow key={`${i.at}-${n}`} i={i} n={n} />) : <Text style={s.hint} testID="message-log-empty">No messages in this period.</Text>}

@@ -13,7 +13,7 @@ export function CategoryFollowersCard({ users }) {
   const [busy, setBusy] = useState(false);
   const byId = useMemo(() => Object.fromEntries((users || []).map((u) => [u.employee_id, u])), [users]);
   if (loading) return <Card title="Category followers" testId="settings-followers"><Spinner /></Card>;
-  if (error || !data) return null;
+  if (error || !data) return <Card title="Category followers" testId="settings-followers"><Notice tone="error" testId="settings-followers-error">{String(error?.detail || error?.message || 'Could not load the category followers')}</Notice></Card>;
   const save = async () => {
     setBusy(true);
     try { await put(`/api/procurement/category-followers/${edit.category_id}`, { employee_ids: edit.ids }); toast('Followers saved', 'success'); setEdit(null); await reload(); }

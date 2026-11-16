@@ -906,7 +906,9 @@ async def set_category_followers(category_id: str, body: FollowersIn, request: R
     cat = await catalog.get_category(category_id)
     if not cat:
         raise HTTPException(status_code=404, detail="Category not found")
-    ids = list(dict.fromkeys(str(i).strip() for i in body.employee_ids if str(i).strip()))[:20]
+    ids = list(dict.fromkeys(str(i).strip() for i in body.employee_ids if str(i).strip()))
+    if len(ids) > 20:
+        raise HTTPException(status_code=400, detail="At most 20 followers per category")
     found = {u["employee_id"] async for u in db.users.find({"employee_id": {"$in": ids}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1})}
     if set(ids) - found:
         raise HTTPException(status_code=400, detail=f"Not an active employee: {', '.join(sorted(set(ids) - found))}")
