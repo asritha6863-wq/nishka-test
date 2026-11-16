@@ -135,13 +135,18 @@ async def compose(data: Dict[str, Any], scope_label: str) -> str:
     return (txt or "").strip()
 
 
-async def _deliver(text: str, recipients: List[Dict[str, Any]], title: str, briefing_id: str) -> List[Dict[str, Any]]:
+async def _deliver(text: str, recipients: List[Dict[str, Any]], title: str, briefing_id: str, extra: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
+    """extra = {employee_id: line} — pt.533: a personal line added to that person's copy only (007's WhatsApp retry summary)."""
     from helpers.notifications import create_bulk_notifications
     from routes.whatsapp_service import send_whatsapp_text
-    ids = [r["employee_id"] for r in recipients]
-    if ids:
+    extra = {k: v for k, v in (extra or {}).items() if v}
+    body = lambda eid: text + ("\n\n" + extra[eid] if eid in extra else "")  # noqa: E731
+    groups: Dict[str, List[str]] = {}
+    for r in recipients:
+        groups.setdefault(body(r["employee_id"]), []).append(r["employee_id"])
+    for msg, ids in groups.items():
         try:
-            await create_bulk_notifications(ids, title, text, "ai_briefing", "ai_briefing", briefing_id)
+            await create_bulk_notifications(ids, title, msg, "ai_briefing", "ai_briefing", briefing_id)
         except Exception as e:  # noqa: BLE001
             logger.warning("[ai-briefing] in-app notify failed: %s", e)
     out = []
@@ -149,12 +154,24 @@ async def _deliver(text: str, recipients: List[Dict[str, Any]], title: str, brie
         wa: Dict[str, Any] = {"sent": False, "reason": "no mobile on file"}
         if r.get("mobile"):
             try:
-                res = await send_whatsapp_text(r["mobile"], text, context={"module": "routes.ai_briefing", "kind": "ai_briefing", "employee_id": r["employee_id"]})
+                res = await send_whatsapp_text(r["mobile"], body(r["employee_id"]), context={"module": "routes.ai_briefing", "kind": "ai_briefing", "employee_id": r["employee_id"]})
                 wa = {"sent": bool(res.get("success") or res.get("sent")), "suppressed": bool(res.get("suppressed")), "reason": res.get("error") or res.get("reason") or res.get("message")}
             except Exception as e:  # noqa: BLE001
                 wa = {"sent": False, "reason": str(e)[:160]}
         out.append({**{k: r[k] for k in ("employee_id", "name", "role")}, "whatsapp": wa})
     return out
+
+
+OWNER_ID = "007"
+
+
+async def _owner_line(now: datetime) -> str:
+    try:
+        from helpers.wa_retry import yesterday_line
+        return await yesterday_line(now)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[ai-briefing] WhatsApp retry summary failed: %s", e)
+        return ""
 
 
 async def run_briefing(*, dry_run: bool = False, force: bool = False, only: Optional[str] = None, requested_by: str = "cron") -> Dict[str, Any]:
@@ -194,14 +211,15 @@ async def run_briefing(*, dry_run: bool = False, force: bool = False, only: Opti
             continue
         title = f"Morning briefing {now.strftime('%d/%m')} — {'all stores' if sc is None else sc}"
         bid = f"brief-{today}-{key.lower().replace(' ', '-')}-{uuid.uuid4().hex[:4]}"
-        delivered = [] if dry_run else await _deliver(text, recipients, title, bid)
-        doc = {"briefing_id": bid, "date": today, "scope": key, "title": title, "text": text, "data": data, "model": TEXT_MODEL[1],
+        owner_line = await _owner_line(now) if sc is None else ""  # pt.533 — 007 only: yesterday's WhatsApp failures / retries
+        delivered = [] if dry_run else await _deliver(text, recipients, title, bid, {OWNER_ID: owner_line})
+        doc = {"briefing_id": bid, "date": today, "scope": key, "title": title, "text": text, "data": data, "model": TEXT_MODEL[1], "owner_line": owner_line,
                "recipients": delivered if not dry_run else [{k: r[k] for k in ("employee_id", "name", "role")} for r in recipients],
                "dry_run": dry_run, "requested_by": requested_by, "created_at": datetime.now(timezone.utc).isoformat(),
                **({"trial": True} if delivery_trial.active() else {})}  # pt.531 — trial run: shown in the app only to the trial person / SuperAdmins
         await db[COL].insert_one(dict(doc))
         results.append({"scope": key, "briefing_id": bid, "chars": len(text), "recipients": len(recipients),
-                        "whatsapp_sent": sum(1 for d in delivered if d["whatsapp"].get("sent")), "text": text})
+                        "whatsapp_sent": sum(1 for d in delivered if d["whatsapp"].get("sent")), "text": text, "owner_line": owner_line})
     return {"date": today, "dry_run": dry_run, "results": results, "model": TEXT_MODEL_LABEL}
 
 
@@ -236,6 +254,9 @@ async def latest(request: Request):
     d = await db[COL].find_one(q, {"_id": 0, "data": 0}, sort=[("created_at", -1)])
     if d:
         d["recipients"] = len(d.get("recipients") or [])
+        line = d.pop("owner_line", "") or ""
+        if line and u["employee_id"] == OWNER_ID:  # pt.533 — 007's copy carries the WhatsApp retry line
+            d["text"] = f"{d.get('text') or ''}\n\n{line}"
     return {"briefing": d, "scopes": scopes, "can_manage": full, "model": TEXT_MODEL_LABEL}
 
 

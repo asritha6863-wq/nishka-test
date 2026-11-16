@@ -76,6 +76,13 @@ export default function ProcurementHome() {
           )}
           <AckChaseCard />
           <SpendCard />
+          <TouchableOpacity style={styles.card} onPress={() => router.push('/procurement/followers')} testID="procurement-followers">
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Ionicons name="eye-outline" size={20} color="#0F766E" />
+              <View style={{ flex: 1 }}><Text style={styles.cardTitle}>Category followers</Text><Text style={styles.note}>Who sees every IT, Product and other request</Text></View>
+              <Ionicons name="chevron-forward" size={16} color={Colors.textSecondary} />
+            </View>
+          </TouchableOpacity>
           <Text style={styles.note} testID="procurement-note">
             Staff hardware & software needs come through Helpdesk — IT hands them over to Procurement as a Purchase Request, and the requester's Line Manager approves the need first.
           </Text>

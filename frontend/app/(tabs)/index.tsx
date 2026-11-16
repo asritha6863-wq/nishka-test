@@ -214,6 +214,13 @@ const PLATFORM_MODULES = [
     roles: ['superadmin', 'coo'], priority: 6.775
   },
   {
+    // pt.533 — Message Log: every WhatsApp / e-mail / in-app message to one person (Super Admin / 007 / HR)
+    key: 'message-log', icon: 'mail-open-outline', title: 'Message Log',
+    description: 'What was sent to a person — and did it arrive',
+    color: '#C04365', route: '/message-log',
+    roles: ['superadmin', 'hr'], priority: 6.776
+  },
+  {
     key: 'security-log', icon: 'shield-checkmark-outline', title: 'Security Log',
     description: 'Blocked screenshot attempts — who, when & where',
     color: '#EF4444', route: '/security-log',

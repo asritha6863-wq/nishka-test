@@ -108,6 +108,44 @@ async def run_due(limit: int = 50, query: Optional[dict] = None) -> dict:
     return done
 
 
+async def day_summary(start: datetime, end: datetime) -> Dict[str, int]:
+    """pt.533 — WhatsApp failures in [start, end): messages that failed (first try), how many of them were wrong numbers,
+    how many were retried, got through on a retry, went by e-mail instead, or never reached the person."""
+    from routes.whatsapp_delivery import SEND_LOG, plain_reason, receipts_connected, ticks_for
+    a, b = start.astimezone(timezone.utc).isoformat(), end.astimezone(timezone.utc).isoformat()
+    rows = [r async for r in db[SEND_LOG].find({"sent_at": {"$gte": a, "$lt": b}, "suppressed": {"$ne": True}, "attempt": {"$in": [None, 1]}},
+                                               {"_id": 0, "message": 0}).limit(20000)]
+    rows = await ticks_for(rows, (await receipts_connected())["connected"])
+    failed = [r for r in rows if r.get("tick") in ("failed", "undelivered", "rejected")]
+    wrong = sum(1 for r in failed if plain_reason(r.get("tick_error") or r.get("error") or r.get("tick")).startswith("Mobile number"))
+    jobs = [j async for j in db[QUEUE].find({"first_at": {"$gte": a, "$lt": b}}, {"_id": 0, "status": 1, "email_fallback": 1})]
+    emailed = sum(1 for j in jobs if j.get("status") == "failed" and j.get("email_fallback") == "e-mailed")
+    return {"failed": len(failed), "wrong_numbers": wrong, "retried": len(jobs), "recovered": sum(1 for j in jobs if j.get("status") == "sent"),
+            "emailed": emailed, "lost": sum(1 for j in jobs if j.get("status") == "failed") - emailed, "pending": sum(1 for j in jobs if j.get("status") in ("pending", "sending"))}
+
+
+def summary_line(sm: Dict[str, int]) -> str:
+    """One line for 007's morning briefing — empty when nothing failed."""
+    if not sm.get("failed"):
+        return ""
+    line = f"• WhatsApp yesterday: {sm['failed']} message{'s' if sm['failed'] != 1 else ''} failed"
+    if sm.get("wrong_numbers"):
+        line += f" ({sm['wrong_numbers']} wrong number{'s' if sm['wrong_numbers'] != 1 else ''})"
+    if sm.get("retried"):
+        line += f" · {sm['retried']} retried → {sm['recovered']} went through, {sm['emailed']} sent by e-mail instead"
+        if sm.get("lost"):
+            line += f", {sm['lost']} not reached"
+    else:
+        line += " · none needed a retry (no WhatsApp outage)"
+    return line + "."
+
+
+async def yesterday_line(now_uae: datetime) -> str:
+    """Yesterday (UAE calendar day) in one line — '' when no WhatsApp failed."""
+    today = now_uae.replace(hour=0, minute=0, second=0, microsecond=0)
+    return summary_line(await day_summary(today - timedelta(days=1), today))
+
+
 async def _loop() -> None:
     logger.info("[wa-retry] WhatsApp retry worker started (3 tries over ~15 min)")
     while True:

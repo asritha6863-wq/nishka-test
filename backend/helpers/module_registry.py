@@ -82,6 +82,8 @@ BASE_MODULES: List[Dict] = [
     {"key": "roles_permissions", "rbac": "roles_permissions", "label": "Roles & Permissions", "actions": DEFAULT_ACTIONS, "icon": "shield-alt", "route": "portal: Permission Center", "category": "Administration"},
     {"key": "security_log", "rbac": "security_log", "label": "Security Log", "actions": ["view", "export"], "icon": "shield-halved", "route": "/security-log", "category": "Administration", "mobile_key": "security-log", "default_roles": MGMT},
     {"key": "whatsapp_delivery", "rbac": "whatsapp_delivery", "label": "WhatsApp Delivery", "actions": ["view"], "icon": "whatsapp", "route": "/whatsapp-delivery", "category": "Administration", "mobile_key": "whatsapp-delivery", "default_roles": ["superadmin"]},
+    # pt.533 — Message Log (every WhatsApp / e-mail / in-app message to a person); the API itself only answers Super Admin / 007 / admins / HR
+    {"key": "message_log", "rbac": "message_log", "label": "Message Log", "actions": ["view"], "icon": "envelope-open-text", "route": "/message-log", "category": "Administration", "mobile_key": "message-log", "default_roles": ["superadmin", "hr"]},
 ]
 
 # Infra / utility / auth routes that are NOT user-assignable modules.

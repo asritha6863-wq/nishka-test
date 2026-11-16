@@ -6,6 +6,7 @@ import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, No
 import { TYPES, fmtDate, fmtDateTime } from '../format';
 import { Dh } from '../components/Money.jsx';
 import { BudgetsCard } from '../BudgetsCard';
+import { CategoryFollowersCard } from '../CategoryFollowersCard';
 import { SetupChecklistsCard } from '../SetupChecklistsCard';
 import { SetupExtrasCard } from '../SetupExtrasCard';
 
@@ -256,6 +257,7 @@ export default function Settings() {
         </Card>
         <div className="space-y-4">
           <CategoriesCard users={users} canManage={caps.admin || caps.procurement} />
+          <CategoryFollowersCard users={users} />
           <BudgetsCard branches={branches} />
           <SetupChecklistsCard />
           <SetupExtrasCard />

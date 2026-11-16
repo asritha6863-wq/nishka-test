@@ -864,6 +864,66 @@ async def lookups(request: Request):
             "ho_branch": settings.get("ho_branch") or "HO", "request_types": [{"key": t, "label": TYPE_LABELS[t]} for t in REQUEST_TYPES]}
 
 
+# ───────────────────── pt.533 — category followers (who follows EVERY request of a category) ─────────────────────
+class FollowersIn(BaseModel):
+    employee_ids: List[str] = []
+
+
+def _can_set_followers(actor: dict) -> bool:
+    return str(actor.get("employee_id") or "") == "007" or str(actor.get("role") or "").lower() == "superadmin"
+
+
+async def _followers_rows(settings: dict) -> list:
+    viewers = settings.get("request_viewers") or {}
+    cats = await catalog.list_categories(include_inactive=True)
+    ids = sorted({str(i) for v in viewers.values() for i in v or []})
+    people = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "department": 1, "is_active": 1})} if ids else {}
+    rows = []
+    for c in cats:
+        fol = [str(i) for i in viewers.get(c["category_id"]) or []]
+        named = [{**p, "as": label} for label, key in (("Category Head", "owners"), ("Technical Validator", "validators"), ("Raises the PO", "po_issuers")) for p in c.get(key) or []]
+        rows.append({"category_id": c["category_id"], "name": c.get("name") or c["category_id"], "is_active": c.get("is_active") is not False,
+                     "followers": [people.get(i, {"employee_id": i, "name": i, "missing": True}) for i in fol], "named": named})
+    return rows
+
+
+@router.get("/category-followers")
+async def category_followers(request: Request):
+    """Every category with its followers (see every request of the category) and the people named on it. Anyone with
+    Procurement can read; only 007 / SuperAdmin can change. Categories with no followers fall back to: 007, Finance, the
+    requester's store head and department head (+ whoever is named on the request)."""
+    actor, settings, _c = await _ctx(request)
+    return {"categories": await _followers_rows(settings), "can_edit": _can_set_followers(actor),
+            "always_all": "007 and the Finance team always see every request.",
+            "no_followers": "No followers → only 007, Finance, the requester's store head and department head (and anyone named on the request)."}
+
+
+@router.put("/category-followers/{category_id}")
+async def set_category_followers(category_id: str, body: FollowersIn, request: Request):
+    actor, settings, _c = await _ctx(request)
+    if not _can_set_followers(actor):
+        raise HTTPException(status_code=403, detail="Only 007 and Super Admin can change category followers")
+    cat = await catalog.get_category(category_id)
+    if not cat:
+        raise HTTPException(status_code=404, detail="Category not found")
+    ids = list(dict.fromkeys(str(i).strip() for i in body.employee_ids if str(i).strip()))[:20]
+    found = {u["employee_id"] async for u in db.users.find({"employee_id": {"$in": ids}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1})}
+    if set(ids) - found:
+        raise HTTPException(status_code=400, detail=f"Not an active employee: {', '.join(sorted(set(ids) - found))}")
+    viewers = {k: list(v or []) for k, v in (settings.get("request_viewers") or {}).items()}
+    before = viewers.get(category_id) or []
+    if ids:
+        viewers[category_id] = ids
+    else:
+        viewers.pop(category_id, None)
+    await db.proc_settings.update_one({"key": SETTINGS_KEY}, {"$set": {"key": SETTINGS_KEY, "request_viewers": viewers, "updated_at": _now(),
+                                                                      "updated_by": actor.get("employee_id")}}, upsert=True)
+    await _audit(actor, "followers_updated", "settings", SETTINGS_KEY, note=f"{cat.get('name') or category_id}: {', '.join(before) or 'none'} → {', '.join(ids) or 'none'}")
+    rows = await _followers_rows(await get_settings())
+    return {"category": next(r for r in rows if r["category_id"] == category_id), "can_edit": True}
+
+
+
 # ─────────────────────────────── suppliers ───────────────────────────────
 def _to_date(s) -> Optional[date]:
     if not s:
