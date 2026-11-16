@@ -75,7 +75,42 @@ async def log_send(phone: str, text: str, res: Dict[str, Any], caller: str, ctx:
         "kind": ctx.get("kind"), "employee_id": str(ctx["employee_id"]) if ctx.get("employee_id") else None,
         "pr_id": ctx.get("pr_id"), "ticket_id": ctx.get("ticket_id"),
         "by": str(ctx["by"]) if ctx.get("by") else None, "invoice_number": ctx.get("invoice_number"), "contact_id": ctx.get("contact_id"),  # pt.491 — per-customer history
+        "retry_id": ctx.get("retry_id"), "attempt": ctx.get("attempt"), "will_retry": bool(ctx.get("will_retry")),  # pt.532 — provider-outage retries
     })
+
+
+def plain_reason(err: Any) -> str:
+    """pt.532 — why a message did not arrive, in plain English (WhatsApp + e-mail)."""
+    e = str(err or "").strip()
+    low = e.lower()
+    if not e:
+        return "Not delivered"
+    if "msisdn" in low or "length" in low or ("invalid" in low and ("number" in low or "phone" in low or "recipient" in low)):
+        return "Mobile number on the profile looks wrong (country code / length) — please correct it"
+    if "muted" in low:
+        return "The person switched these WhatsApp alerts off"
+    if any(t in low for t in ("502", "503", "504", "bad gateway", "service unavailable", "gateway timeout", "timed out", "timeout", "temporarily", "connection")):
+        return "WhatsApp service was down for a moment"
+    if "429" in low or "too many" in low or "rate limit" in low:
+        return "Too many messages at once — WhatsApp asked us to slow down"
+    if "token" in low or "credential" in low or "unauthori" in low or "401" in low:
+        return "WhatsApp provider login has expired — IT must renew the key"
+    if "template" in low:
+        return "The WhatsApp message template is not available — IT must check it"
+    if "authentication failed" in low or "smtp auth" in low:
+        return "E-mail mailbox login failed — IT must check the mailbox password"
+    if "not configured" in low or "not set up" in low:
+        return "Sending is not set up on the server"
+    if "safety_mode" in low or "suppressed" in low:
+        return "Not sent from the preview server (test copy only)"
+    if low in ("failed", "undelivered", "rejected", "awaiting"):
+        return {"failed": "WhatsApp could not deliver it", "undelivered": "WhatsApp says not delivered (number not on WhatsApp or phone off)",
+                "rejected": "WhatsApp rejected the message", "awaiting": "No delivery receipt yet"}[low]
+    if "no mobile" in low:
+        return "No mobile number on the profile"
+    if "no email" in low or "no e-mail" in low:
+        return "No e-mail address on the profile"
+    return e[:160]
 
 
 # ───────────────────────────── pairing sends with receipts ─────────────────────────────

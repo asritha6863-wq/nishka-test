@@ -59,7 +59,9 @@ async function _ppDelivery(days) {
   const d = await r.json();
   if (!r.ok) { box.innerHTML = '<p style="color:#DC2626">' + _ppEsc(d.detail || 'Could not load') + '</p>'; return; }
   const s = d.summary;
-  const head = '<div data-testid="pp-delivery-summary" style="font-size:12.5px;margin-bottom:8px"><b>' + s.codes_sent + '</b> codes sent · <b style="color:' + (s.not_delivered ? '#B91C1C' : '#047857') + '">' + s.not_delivered + ' not delivered</b> · ' + s.people + ' ' + (s.people === 1 ? 'person' : 'people') + '</div>';
+  const head = '<div data-testid="pp-delivery-summary" style="font-size:12.5px;margin-bottom:8px"><b>' + s.codes_sent + '</b> codes sent · <b style="color:' + (s.not_delivered ? '#B91C1C' : '#047857') + '">' + s.not_delivered + ' ' + (s.not_delivered === 1 ? 'person' : 'people') + ' not reached</b>'
+    + (s.fixed ? ' · <span style="color:#047857">' + s.fixed + ' fixed</span>' : '')
+    + (s.old_numbers_skipped ? ' · <span data-testid="pp-delivery-old" style="color:#6B7280" title="Codes that failed on a number / e-mail the person no longer uses — the code now goes to the new one">' + s.old_numbers_skipped + ' old number' + (s.old_numbers_skipped === 1 ? '' : 's') + ' ignored</span>' : '') + '</div>';
   if (!d.rows.length) { box.innerHTML = head + '<p data-testid="pp-delivery-empty" style="color:#047857;font-weight:700">Every sign-in code reached its WhatsApp / e-mail. 👍</p>'; return; }
   box.innerHTML = head + '<div style="overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><tr style="background:#F9FAFB;text-align:left">'
     + '<th style="padding:8px">Employee</th><th style="padding:8px">Channel</th><th style="padding:8px">Sent to</th><th style="padding:8px">Problem</th><th style="padding:8px">Times · last</th><th style="padding:8px">Signed in after?</th><th style="padding:8px"></th></tr>'

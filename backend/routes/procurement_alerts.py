@@ -1156,7 +1156,9 @@ async def aging_status(request: Request):
     actor, settings, caps = await _gate(request)
     now = _now()
     rows = []
-    async for pr in db.proc_requisitions.find({"status": {"$in": list(STAGES)}}, {"_id": 0, "history": 0}):
+    from routes.procurement import _visible_scope
+    vis = await _visible_scope(actor, caps)  # pt.532 — the aging list follows request visibility (007 / Finance: all)
+    async for pr in db.proc_requisitions.find({"status": {"$in": list(STAGES)}, **({"$and": [vis]} if vis else {})}, {"_id": 0, "history": 0}):
         info = aging_info(pr, settings, now)
         rows.append({"pr_id": pr["pr_id"], "number": pr.get("number"), "branch": pr.get("branch"), "status": pr["status"], "stage_label": STAGE_LABEL.get(pr["status"]),
                      "est_total": pr.get("est_total"), "requested_by": pr.get("requested_by"), **info})
@@ -1185,9 +1187,10 @@ async def aging_log(request: Request, limit: int = 100):
 @deliveries_router.get("/status")
 async def deliveries_status(request: Request, horizon_days: int = 7):
     """Overdue + due-soon POs in the caller's store scope, reminder flags and the last scheduler run."""
-    from routes.procurement import _ctx, _branch_filter
+    from routes.procurement import _ctx, _branch_filter, _po_scope_filter
     actor, settings, caps = await _ctx(request)
-    out = await deliveries_overview(_branch_filter(actor, caps), settings, max(1, min(horizon_days, 60)))
+    scope, vis = _branch_filter(actor, caps), await _po_scope_filter(actor, caps)  # pt.532
+    out = await deliveries_overview({"$and": [scope, vis]} if vis else scope, settings, max(1, min(horizon_days, 60)))
     out["schedule"] = f"hourly, 08:00–20:00 UAE · due reminder T-{out['lead_days']} · overdue nudge the day after · once per PO per expected date"
     return out
 

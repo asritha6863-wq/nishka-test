@@ -98,12 +98,18 @@ async def send_email(to_emails: List[str], subject: str, html_body: str, cc: Lis
         return {"success": True, "message": f"Email sent to {len(all_recipients)} recipients"}
 
     except smtplib.SMTPAuthenticationError:
-        return {"success": False, "error": "Authentication failed. Check email/password. Ensure SMTP is enabled in Microsoft 365."}
+        res = {"success": False, "error": "Authentication failed. Check email/password. Ensure SMTP is enabled in Microsoft 365."}
     except smtplib.SMTPException as e:
-        return {"success": False, "error": f"SMTP error: {str(e)}"}
+        res = {"success": False, "error": f"SMTP error: {str(e)}"}
     except Exception as e:
         logger.error(f"Email send error: {e}", exc_info=True)
-        return {"success": False, "error": f"Failed to send: {str(e)}"}
+        res = {"success": False, "error": f"Failed to send: {str(e)}"}
+    try:  # pt.532 — failures are logged too (Message Log shows why an e-mail did not go)
+        await db[EMAIL_LOG_COL].insert_one({"to": to_emails, "cc": cc or [], "subject": subject, "status": "failed", "error": res["error"][:300],
+                                            "sent_at": datetime.now(timezone.utc).isoformat()})
+    except Exception:  # noqa: BLE001
+        pass
+    return res
 
 
 async def send_email_with_attachment(

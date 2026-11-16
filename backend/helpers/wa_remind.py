@@ -84,7 +84,7 @@ async def _holders(u: Dict[str, Any], num: str):
     if pr.get("status") in P.PR_STAGES:
         people = await alerts.stage_approvers(pr["status"], settings, pr)
     elif pr.get("status") in OPEN_PR_POST:
-        people = await alerts.procurement_team(settings)
+        people = await alerts.po_team(pr, settings)  # pt.532 — the category's PO owners (IT → IT), not the whole team
     else:
         return None, None, f"already {d.get('stage', '').lower()}"
     days = f", {d['days_at_stage']:g} days at this stage" if d.get("days_at_stage") else ""

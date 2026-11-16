@@ -94,6 +94,10 @@ DEFAULT_SETTINGS = {
     "admin_inbox_own_only": True,
     # pt.316 — an approved IT & Electronics purchase opens a Helpdesk setup ticket for IT (user IDs / device setup)
     "auto_setup_tickets": True,
+    # pt.532 — department-wise visibility: who follows EVERY request of a category (on top of the people named on it).
+    # IT → Shanbacker + Mansur · Product (gold / diamond stock, packaging & display) → Vibin, Jeby, Dinesh. 007 + Finance see all.
+    "request_viewers": {"it": ["113", "019"], "gold_stock": ["006", "114", "058"], "diamond_stock": ["006", "114", "058"],
+                        "packaging": ["006", "114", "058"], "jewellery": ["006", "114", "058"]},
 }
 STAGE_ORDERS = ("budget_operations_finance", "budget_finance_operations")
 COO_ROLES = {"coo", "chairman", "md"}
@@ -107,6 +111,7 @@ COO_ROLES = {"coo", "chairman", "md"}
 PR_STAGES = ("pending_line_manager", "pending_store_head", "pending_cluster_head", "pending_tech_validation", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_md", "pending_issue")
 # pt.313 — the request keeps moving in the SAME record after approval: PO → goods → invoice → bill cleared → closed
 POST_APPROVAL = ("approved", "po_created", "goods_received", "invoice_submitted", "bill_cleared")
+PO_PHASE = (*POST_APPROVAL, "invoice_created", "closed")  # pt.532 — from final approval on (the PO team's part)
 DEFAULT_PURCHASE_STAGES = ("pending_store_head", "pending_budget", "pending_operations", "pending_finance")
 REQUEST_TYPES = ("purchase", "issue", "bill")
 TYPE_LABELS = {"purchase": "Purchase", "issue": "Issue from HO store", "bill": "Bill / expense approval"}
@@ -192,7 +197,9 @@ def _caps(actor: dict, settings: dict) -> dict:
     procurement = admin or eid in proc_ids or "PROCUREMENT" in dept or "PURCHAS" in dept or (not proc_ids and role in COO_ROLES)
     quote_scanner = procurement or eid in [str(x) for x in (settings.get("quote_scanner_ids") or [])]  # pt.441
     finance = admin or eid in fin_ids or (role == "hod" and ("FINANCE" in dept or "ACCOUNT" in dept)) or (not fin_ids and role in COO_ROLES)
-    budget = admin or eid in budget_ids or (not budget_ids and role in COO_ROLES)
+    # pt.532 — with no Budget list the step falls back to the Operations approver(s) (as the alerts do), never to every COO
+    budget_fallback = (eid in ops_ids) if ops_ids else role in COO_ROLES
+    budget = admin or eid in budget_ids or (not budget_ids and budget_fallback)
     operations = admin or eid in ops_ids or (not ops_ids and role in COO_ROLES)
     issuer = admin or procurement or role == "hr" or eid in [str(x) for x in (settings.get("issue_ids") or [])]
     md_ids = [str(x) for x in (settings.get("md_ids") or [])]
@@ -201,16 +208,22 @@ def _caps(actor: dict, settings: dict) -> dict:
     # pt.313 — what this person holds in their OWN right (no admin override) — drives the inbox for admins
     own = {"finance": eid in fin_ids or (role == "hod" and ("FINANCE" in dept or "ACCOUNT" in dept)) or (not fin_ids and role in COO_ROLES),
            "procurement": eid in proc_ids or "PROCUREMENT" in dept or "PURCHAS" in dept or (not proc_ids and role in COO_ROLES),
-           "budget": eid in budget_ids or (not budget_ids and role in COO_ROLES), "operations": eid in ops_ids or (not ops_ids and role in COO_ROLES),
+           "budget": eid in budget_ids or (not budget_ids and budget_fallback), "operations": eid in ops_ids or (not ops_ids and role in COO_ROLES),
            "md": eid in md_ids or (not md_ids and role == "md"), "issuer": role == "hr" or eid in [str(x) for x in (settings.get("issue_ids") or [])]}
     own["issuer"] = own["issuer"] or own["procurement"]
     own["quote_scanner"] = own["procurement"] or eid in [str(x) for x in (settings.get("quote_scanner_ids") or [])]
+    # pt.532 — only 007 / SuperAdmins and the Finance team see every request; everyone else (COOs, Chairman, MD, the procurement
+    # team, category heads) sees department-wise: their own / named requests, the categories they head / check / raise POs for,
+    # the departments they head and — for the procurement team — the categories nobody owns.
+    fin_team = eid in fin_ids or eid in [str(x) for x in (settings.get("pay_approver_ids") or [])] or eid in [str(x) for x in (settings.get("payer_ids") or [])] \
+        or (("FINANCE" in dept or "ACCOUNT" in dept) and (eid in proc_ids or role in ("hod", "director")))
     return {
         "admin": admin, "coo": coo, "finance": finance, "procurement": procurement, "budget": budget, "operations": operations, "issuer": issuer, "md": md,
         "quote_scanner": quote_scanner,
         "store_head": bool(actor.get("headed_branches")),
         "manager": manager, "requester": True, "own": own, "inbox_own_only": bool(settings.get("admin_inbox_own_only", True)),
-        "all_branches": admin or coo or finance or procurement or budget or operations or role in ("cluster_director", "zonal_director", "hr"),
+        "all_branches": admin or finance or procurement or budget or operations or role in ("cluster_director", "zonal_director", "hr"),
+        "sees_all": admin or fin_team,
     }
 
 
@@ -243,7 +256,30 @@ async def scoped_actor(actor: dict) -> tuple:
     actor["headed_branches"] = list(dict.fromkeys(str(b).upper() for b in managed if b))
     actor["assigned_branches"] = list(dict.fromkeys(str(b).upper() for b in list(actor.get("assigned_branches") or []) + managed if b))
     settings = await get_settings()
-    return actor, settings, _caps(actor, settings)
+    caps = _caps(actor, settings)
+    if not caps["sees_all"]:
+        actor["_vis"] = await _dept_vis(actor, caps, settings)
+    return actor, settings, caps
+
+
+async def _dept_vis(actor: dict, caps: dict, settings: dict) -> dict:
+    """pt.532 — department-wise visibility: categories this person heads / checks / raises POs for or follows (Settings
+    request_viewers), departments they head and, for the procurement team, the categories nobody owns — only once approved
+    (they raise those POs)."""
+    from helpers.org import build_department_head_map
+    eid = str(actor.get("employee_id") or "")
+    viewers = settings.get("request_viewers") or {}
+    cats, unowned = [], []
+    async for c in db.proc_categories.find({}, {"_id": 0, "category_id": 1, "owner_ids": 1, "validator_ids": 1, "po_issuer_ids": 1}):
+        people = {str(x) for k in ("owner_ids", "validator_ids", "po_issuer_ids") for x in (c.get(k) or [])}
+        people |= {str(x) for x in viewers.get(c["category_id"]) or []}
+        if eid in people:
+            cats.append(c["category_id"])
+        elif not (c.get("owner_ids") or c.get("po_issuer_ids") or viewers.get(c["category_id"])):
+            unowned.append(c["category_id"])
+    depts = [d for d, h in ((await build_department_head_map()) or {}).items() if str(h) == eid]
+    return {"cats": cats, "depts": sorted({v for d in depts for v in (d, d.upper())}), "unowned": unowned if caps["own"]["procurement"] else [], "md": bool(caps["own"]["md"]),
+            "grouped": sorted(viewers)}  # IT / Product requests: dept & store heads see them only when named on the request
 
 
 def _can_act(pr: dict, caps: dict, actor: dict, heads: dict, own: bool = False) -> bool:
@@ -439,32 +475,47 @@ PR_PEOPLE_KEYS = ("line_manager_ids", "category_owner_ids", "tech_validator_ids"
 
 
 async def _visible_scope(actor: dict, caps: dict) -> Optional[dict]:
-    """pt.514 — which requests a person sees (owner: "requester, his approvers and the PO team"). None = all (admins, procurement,
-    finance, COOs…). Everyone else: requests they raised / are for / approved / are named on, their PO-owner categories, and every
-    request of a store they head — no longer every request of their own store (Jeby no longer sees Bimal's laptop)."""
-    if caps["all_branches"]:
+    """pt.514 — which requests a person sees (owner: "requester, his approvers and the PO team"). None = all — pt.532: only
+    007 / SuperAdmins and the Finance team. Everyone else: requests they raised / are for / approved / are named on, the categories
+    they head / check / raise POs for, the departments they head, every request of a store they head, the MD's own step and — for
+    the procurement team — the categories nobody owns (an IT laptop stays with IT, Shanbacker, 007 and Finance)."""
+    if caps["sees_all"]:
         return None
     eid = str(actor.get("employee_id") or "")
     ors = [{"requested_by.employee_id": eid}, {"created_by.employee_id": eid}, {"for_employee.employee_id": eid}, {"approvals.by.employee_id": eid}]
     ors += [{k: eid} for k in PR_PEOPLE_KEYS]
-    cats = await _po_category_ids(eid)
+    v = actor.get("_vis") or {}
+    cats = list(dict.fromkeys([*(v.get("cats") or []), *await _po_category_ids(eid)]))
     if cats:
         ors.append({"category_id": {"$in": cats}})
+    other = {"category_id": {"$nin": v.get("grouped") or []}}
+    if v.get("depts"):
+        ors += [{**other, "department": {"$in": v["depts"]}}, {**other, "for_department": {"$in": v["depts"]}}]
+    if v.get("unowned"):  # pt.532 — procurement team: unowned categories only from approval on (they raise the PO)
+        ors.append({"category_id": {"$in": [*v["unowned"], None, ""]}, "status": {"$in": list(PO_PHASE)}})
+    if v.get("md"):
+        ors.append({"stages": "pending_md"})
     if actor.get("headed_branches"):
-        ors.append({"branch": {"$in": list(actor["headed_branches"])}})
+        ors.append({**other, "branch": {"$in": list(actor["headed_branches"])}})
     if caps["issuer"]:
         ors.append({"request_type": "issue"})
     return {"$or": ors}
 
 
 def _sees_pr(pr: dict, actor: dict, caps: dict, po_issuers: list, cats: Optional[list] = None) -> bool:
-    if caps["all_branches"]:
+    if caps["sees_all"]:
         return True
     eid = str(actor.get("employee_id") or "")
+    v = actor.get("_vis") or {}
+    cat = pr.get("category_id") or ""
+    other = cat not in (v.get("grouped") or [])
+    if cat in (v.get("cats") or []) or (v.get("unowned") and (not cat or cat in v["unowned"]) and pr.get("status") in PO_PHASE) \
+            or (other and v.get("depts") and (pr.get("department") in v["depts"] or pr.get("for_department") in v["depts"])) or (v.get("md") and "pending_md" in (pr.get("stages") or [])):
+        return True
     named = {str(x) for k in PR_PEOPLE_KEYS for x in (pr.get(k) or [])} | {str(x) for x in po_issuers}
     who = {str((pr.get(k) or {}).get("employee_id") or "") for k in ("requested_by", "created_by", "for_employee")}
     who |= {str((a.get("by") or {}).get("employee_id") or "") for a in pr.get("approvals") or []}
-    return bool(eid in named or eid in who or str(pr.get("branch") or "").upper() in set(actor.get("headed_branches") or [])
+    return bool(eid in named or eid in who or (other and str(pr.get("branch") or "").upper() in set(actor.get("headed_branches") or []))
                 or (caps["issuer"] and pr.get("request_type") == "issue") or (cats and pr.get("category_id") in cats))
 
 
@@ -541,6 +592,7 @@ class SettingsUpdate(BaseModel):
     skip_store_head_ho: Optional[bool] = None
     admin_inbox_own_only: Optional[bool] = None
     auto_setup_tickets: Optional[bool] = None  # pt.316
+    request_viewers: Optional[Dict[str, List[str]]] = None  # pt.532 — {category_id: [employee ids]}
 
 
 class SupplierIn(BaseModel):
@@ -778,6 +830,9 @@ async def update_settings(body: SettingsUpdate, request: Request):
         raise HTTPException(status_code=400, detail="Digest hour must be between 06:00 and 20:00 UAE")
     if "ho_branch" in upd:
         upd["ho_branch"] = (upd["ho_branch"] or "HO").strip().upper()
+    if "request_viewers" in upd:
+        upd["request_viewers"] = {str(c).strip().lower(): list(dict.fromkeys(str(i).strip() for i in ids if str(i).strip()))
+                                  for c, ids in upd["request_viewers"].items() if str(c).strip()}
     if "stage_order" in upd and upd["stage_order"] not in STAGE_ORDERS:
         raise HTTPException(status_code=400, detail=f"stage_order must be one of {', '.join(STAGE_ORDERS)}")
     if "md_threshold" in upd and (upd["md_threshold"] is None or upd["md_threshold"] < 0):
@@ -1462,7 +1517,7 @@ async def _get_pr(pr_id: str, actor: dict, caps: dict) -> dict:
     if not pr:
         raise HTTPException(status_code=404, detail="Requisition not found")
     pr["po_issuer_ids"] = await alerts.po_issuer_ids_for(pr.get("category_id"))   # pt.320 — category's named PO owners (live, not snapshotted)
-    if not _sees_pr(pr, actor, caps, pr["po_issuer_ids"], await _po_category_ids(str(actor.get("employee_id") or "")) if not caps["all_branches"] else None):
+    if not _sees_pr(pr, actor, caps, pr["po_issuer_ids"], await _po_category_ids(str(actor.get("employee_id") or "")) if not caps["sees_all"] else None):
         raise HTTPException(status_code=403, detail="Only the requester, the approvers and the PO team can open this request")
     return pr
 
@@ -2281,8 +2336,10 @@ async def _po_scope_filter(actor: dict, caps: dict) -> Optional[dict]:
     eid = str(actor.get("employee_id") or "")
     pr_ids = await db.proc_requisitions.distinct("pr_id", scope)
     ors = [{"pr_id": {"$in": pr_ids}}, {"requested_by.employee_id": eid}, {"created_by.employee_id": eid}, {"issued_by.employee_id": eid}]
-    if actor.get("headed_branches"):
-        ors.append({"branch": {"$in": list(actor["headed_branches"])}})
+    if actor.get("headed_branches"):  # pt.532 — not the IT / Product POs of the store (those stay with their team)
+        grouped = (actor.get("_vis") or {}).get("grouped") or []
+        hidden = await db.proc_requisitions.distinct("pr_id", {"category_id": {"$in": grouped}}) if grouped else []
+        ors.append({"branch": {"$in": list(actor["headed_branches"])}, "pr_id": {"$nin": hidden}})
     return {"$or": ors}
 
 
@@ -3420,19 +3477,31 @@ async def spend_by_category(request: Request, month: Optional[str] = None):
             "basis": "Estimated total of purchase & bill requests whose final approval fell in the month (bill amount for bills)."}
 
 
+async def _audit_scope(actor: dict, caps: dict, scope: dict, pr_scope: dict, po_scope: dict) -> dict:
+    """pt.532 — activity rows: 007 / Finance everything; others only the requests / POs they can see (+ their own actions)."""
+    if caps["sees_all"]:
+        return {} if caps["all_branches"] else {"$or": [scope, {"branch": ""}]}
+    ids = await db.proc_requisitions.distinct("pr_id", pr_scope) + await db.proc_purchase_orders.distinct("po_id", po_scope)
+    return {"$or": [{"entity_id": {"$in": ids}}, {"by.employee_id": str(actor.get("employee_id") or "")}]}
+
+
 @router.get("/dashboard")
 async def dashboard(request: Request):
     actor, settings, caps = await _ctx(request)
     scope = _branch_filter(actor, caps)
-    pr_counts = {r["_id"]: r["n"] async for r in db.proc_requisitions.aggregate([{"$match": scope}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}])}
-    po_agg = await db.proc_purchase_orders.aggregate([{"$match": {**scope, "status": {"$in": ["issued", "partially_received"]}}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": "$total"}}}]).to_list(1)
+    # pt.532 — counts, aging, deliveries and activity follow the request visibility (007 / Finance: everything)
+    vis_pr, vis_po = await _visible_scope(actor, caps), await _po_scope_filter(actor, caps)
+    pr_scope = {"$and": [scope, vis_pr]} if vis_pr else scope
+    po_scope = {"$and": [scope, vis_po]} if vis_po else scope
+    pr_counts = {r["_id"]: r["n"] async for r in db.proc_requisitions.aggregate([{"$match": pr_scope}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}])}
+    po_agg = await db.proc_purchase_orders.aggregate([{"$match": {**po_scope, "status": {"$in": ["issued", "partially_received"]}}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": "$total"}}}]).to_list(1)
     inv_pending = await db.proc_invoices.aggregate([{"$match": {**scope, "status": {"$in": ["matched", "mismatch"]}}}, {"$group": {"_id": "$status", "n": {"$sum": 1}, "value": {"$sum": "$total"}}}]).to_list(5)
     inv_unpaid = await db.proc_invoices.aggregate([{"$match": {**scope, "status": "approved"}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": "$total"}}}]).to_list(1)
     today = datetime.now(timezone.utc).date().isoformat()
-    overdue = await db.proc_purchase_orders.count_documents({**scope, "status": {"$in": ["issued", "partially_received"]}, "expected_delivery": {"$lt": today, "$ne": None}})
+    overdue = await db.proc_purchase_orders.count_documents({**po_scope, "status": {"$in": ["issued", "partially_received"]}, "expected_delivery": {"$lt": today, "$ne": None}})
     # pt.500 — company-wide spend charts only for the full-view people; a category viewer sees their categories only
     vis = _spend_scope(actor, caps, await catalog.list_categories(include_inactive=True), settings)
-    pr_spend_scope, po_spend_scope = scope, scope
+    pr_spend_scope, po_spend_scope = pr_scope, po_scope
     if vis and caps["all_branches"]:
         pr_spend_scope = {**scope, **_cat_in(vis["categories"])}
         po_spend_scope = {**scope, "pr_id": {"$in": [p["pr_id"] async for p in db.proc_requisitions.find(_cat_in(vis["categories"]), {"_id": 0, "pr_id": 1})]}}
@@ -3448,14 +3517,14 @@ async def dashboard(request: Request):
         {"$match": {**pr_spend_scope, "status": {"$nin": ["cancelled", "rejected"]}}},
         {"$group": {"_id": "$branch", "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}, {"$sort": {"value": -1}},
     ]).to_list(20)
-    recent = await db.proc_audit.find({} if caps["all_branches"] else {"$or": [scope, {"branch": ""}]}, {"_id": 0}).sort("at", -1).to_list(12)
+    recent = await db.proc_audit.find(await _audit_scope(actor, caps, scope, pr_scope, po_scope), {"_id": 0}).sort("at", -1).to_list(12)
     inbox = await approvals_inbox(request)
     # pt.276 — aging + supplier scorecard
-    pending_rows = await db.proc_requisitions.find({**scope, "status": {"$in": list(PR_STAGES)}}, {"_id": 0, "pr_id": 1, "number": 1, "branch": 1, "status": 1, "est_total": 1, "stage_entered_at": 1, "submitted_at": 1, "approvals": 1, "updated_at": 1, "created_at": 1, "aging_alert": 1}).to_list(2000)
+    pending_rows = await db.proc_requisitions.find({**pr_scope, "status": {"$in": list(PR_STAGES)}}, {"_id": 0, "pr_id": 1, "number": 1, "branch": 1, "status": 1, "est_total": 1, "stage_entered_at": 1, "submitted_at": 1, "approvals": 1, "updated_at": 1, "created_at": 1, "aging_alert": 1}).to_list(2000)
     aging = sorted([{"pr_id": p["pr_id"], "number": p["number"], "branch": p["branch"], "status": p["status"], "stage_label": _stage_label(p["status"]), "est_total": _r2(p.get("est_total")), **alerts.aging_info(p, settings)} for p in pending_rows], key=lambda r: -r["aging_days"])
     aging = [a for a in aging if a["is_aging"]]
-    scorecard = await _supplier_scorecard(scope, settings)
-    deliveries = await alerts.deliveries_overview(scope, settings)
+    scorecard = await _supplier_scorecard(po_scope, settings)
+    deliveries = await alerts.deliveries_overview(po_scope, settings)
     return {
         "pr_counts": pr_counts, "open_prs": sum(v for k, v in pr_counts.items() if k in PR_OPEN),
         "pending_approval": sum(pr_counts.get(s, 0) for s in PR_STAGES),
@@ -3477,9 +3546,9 @@ async def dashboard(request: Request):
 @router.get("/audit")
 async def audit_trail(request: Request, entity_type: Optional[str] = None, q: Optional[str] = None, limit: int = 200):
     actor, settings, caps = await _ctx(request)
-    filt: dict = {}
-    if not caps["all_branches"]:
-        filt = {"$or": [_branch_filter(actor, caps), {"branch": ""}]}
+    scope = _branch_filter(actor, caps)
+    vis_pr, vis_po = await _visible_scope(actor, caps), await _po_scope_filter(actor, caps)
+    filt: dict = dict(await _audit_scope(actor, caps, scope, {"$and": [scope, vis_pr]} if vis_pr else scope, {"$and": [scope, vis_po]} if vis_po else scope))
     if entity_type:
         filt["entity_type"] = entity_type
     if q:

@@ -614,56 +614,68 @@ async def put_contact(eid: str, body: ContactIn, request: Request):
 
 # ── pt.530 — Code delivery report (HR): sign-in codes that did not reach WhatsApp / e-mail ──
 def _why(err: str) -> str:
-    e = str(err or "")
-    if "MSISDN" in e.upper() or "LENGTH" in e.upper() or ("invalid" in e.lower() and ("number" in e.lower() or "phone" in e.lower())):
-        return "Mobile number on the profile looks wrong (country code / length) — please correct it"
-    if "muted" in e.lower():
-        return "WhatsApp alerts were muted by the person (sign-in codes now always go through)"
-    if "not configured" in e.lower():
-        return "E-mail sending is not set up"
-    if e.lower() in ("failed", "undelivered", "rejected"):
-        return {"failed": "WhatsApp could not deliver it", "undelivered": "WhatsApp says not delivered (number not on WhatsApp or phone off)",
-                "rejected": "WhatsApp rejected the message"}[e.lower()]
-    return e[:160] or "Not delivered"
+    from routes.whatsapp_delivery import plain_reason
+    return plain_reason(err)
+
+
+def _failed(r: dict, channel: str) -> bool:
+    if channel == "E-mail":
+        return not r.get("success") and not r.get("suppressed")
+    return r.get("tick") in ("failed", "undelivered", "rejected") and not r.get("recovered") or (r.get("suppressed") and r.get("error") == "muted_by_preference")
 
 
 @router.get("/signin-security/delivery-report")
 async def delivery_report(request: Request, days: int = 7):
-    """HR / IT / Super Admin / 007: the short list of sign-in codes that did not reach WhatsApp or e-mail, one line per person + channel."""
+    """HR / IT / Super Admin / 007: people whose LAST sign-in code on a channel did not arrive — one line per person + channel.
+    pt.532 — counts people (not attempts); a later code that arrived clears the line; failures to a number / e-mail that is no
+    longer on the profile (old numbers) are left out unless HR fixed it from this card."""
     _hr(request)
     days = max(1, min(int(days or 7), 30))
     since = (_now() - timedelta(days=days)).isoformat()
-    from routes.whatsapp_delivery import SEND_LOG, _phone_index, receipts_connected, ticks_for
+    from routes.whatsapp_delivery import SEND_LOG, _phone_index, receipts_connected, ticks_for, _mask as _mask_phone
     conn = await receipts_connected()
     wa = [r async for r in db[SEND_LOG].find({"source": {"$in": list(CODE_SOURCES)}, "kind": {"$ne": "new_device_alert"}, "sent_at": {"$gte": since}},
-                                             {"_id": 0, "message": 0}).sort("sent_at", 1).limit(3000)]
+                                             {"_id": 0, "message": 0}).sort("sent_at", -1).limit(3000)][::-1]
     wa = await ticks_for(wa, conn["connected"])
-    mails = [r async for r in db[EMAIL_LOG].find({"sent_at": {"$gte": since}}, {"_id": 0}).sort("sent_at", 1).limit(3000)]
-    fails = [{"employee_id": r.get("employee_id"), "phone": r.get("phone"), "channel": "WhatsApp", "to": r.get("phone_masked"), "at": r.get("sent_at"),
-              "problem": _why(r.get("tick_error") or r.get("error") or r.get("tick"))}
-             for r in wa if r.get("tick") in ("failed", "undelivered", "rejected") or (r.get("suppressed") and r.get("error") == "muted_by_preference")]
-    fails += [{"employee_id": r.get("employee_id"), "channel": "E-mail", "to": r.get("to_masked"), "at": r.get("sent_at"), "problem": _why(r.get("error"))}
-              for r in mails if not r.get("success") and not r.get("suppressed")]
-    idx = await _phone_index(sorted({f["phone"] for f in fails if f.get("phone")}), [f["employee_id"] for f in fails if f.get("employee_id")])
+    mails = [r async for r in db[EMAIL_LOG].find({"sent_at": {"$gte": since}}, {"_id": 0}).sort("sent_at", -1).limit(3000)][::-1]
+    attempts = [{"employee_id": r.get("employee_id"), "phone": r.get("phone"), "channel": "WhatsApp", "to": r.get("phone_masked"), "at": r.get("sent_at"),
+                 "failed": _failed(r, "WhatsApp"), "problem": _why(r.get("tick_error") or r.get("error") or r.get("tick"))} for r in wa]
+    attempts += [{"employee_id": r.get("employee_id"), "channel": "E-mail", "to": r.get("to_masked"), "at": r.get("sent_at"),
+                  "failed": _failed(r, "E-mail"), "problem": _why(r.get("error"))} for r in mails if not r.get("suppressed")]
+    idx = await _phone_index(sorted({a["phone"] for a in attempts if a.get("phone") and a["failed"]}), [a["employee_id"] for a in attempts if a.get("employee_id")])
     groups: dict = {}
-    for f in fails:
-        who = idx.get("#" + str(f.get("employee_id") or "")) or idx.get(f.get("phone") or "") or {}
-        eid = f.get("employee_id") or who.get("employee_id") or ""
-        g = groups.setdefault((eid or f["to"], f["channel"]), {"employee_id": eid, "name": who.get("name") or "(unknown number)", "channel": f["channel"], "to": f["to"],
-                                                              "times": 0, "first_at": f["at"], "last_at": f["at"], "problem": f["problem"]})
-        g["times"] += 1
-        g["last_at"], g["problem"] = f["at"], f["problem"]
-    rows = sorted(groups.values(), key=lambda g: g["last_at"], reverse=True)[:60]
-    eids = [g["employee_id"] for g in rows if g["employee_id"]]
+    for a in attempts:
+        who = idx.get("#" + str(a.get("employee_id") or "")) or idx.get(a.get("phone") or "") or {}
+        eid = a.get("employee_id") or who.get("employee_id") or ""
+        g = groups.setdefault((eid or a["to"], a["channel"]), {"employee_id": eid, "name": who.get("name") or "(unknown number)", "channel": a["channel"], "to": a["to"],
+                                                              "times": 0, "first_at": None, "last_at": a["at"], "problem": "", "last_ok": False})
+        g["last_ok"] = not a["failed"]
+        if a["failed"]:
+            g["times"] += 1
+            g["first_at"] = g["first_at"] or a["at"]
+            g.update({"last_at": a["at"], "problem": a["problem"], "to": a["to"]})
+    open_rows = [g for g in groups.values() if g["times"] and not g["last_ok"]]
+    eids = [g["employee_id"] for g in open_rows if g["employee_id"]]
     users = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": eids}}, {"_id": 0, "employee_id": 1, "branch_id": 1, "designation": 1, **{k: 1 for k in CONTACT}})}
     last_in = {r["_id"]: _utc(r["at"]) async for r in db.sessions.aggregate([{"$match": {"employee_id": {"$in": eids}}}, {"$group": {"_id": "$employee_id", "at": {"$max": "$created_at"}}}])}
     fixes = {r["_id"]: r["at"] async for r in db.signin_contact_fixes.aggregate([{"$match": {"employee_id": {"$in": eids}}}, {"$group": {"_id": "$employee_id", "at": {"$max": "$at"}}}])}
-    from routes.whatsapp_delivery import _mask as _mask_phone
-    for g in rows:
+    rows, old = [], 0
+    for g in sorted(open_rows, key=lambda g: g["last_at"], reverse=True):
         u, li = users.get(g["employee_id"]) or {}, last_in.get(g["employee_id"])
         dest = _destinations(u, {**DEFAULTS, "code_whatsapp": True, "code_email": True}) if u else {"mobile": "", "email": ""}
         now_to = (_mask_phone(dest["mobile"]) if dest["mobile"] else "") if g["channel"] == "WhatsApp" else (_mask_email(dest["email"]) if dest["email"] else "")
+        moved = bool(u and now_to and now_to != g["to"])
+        fixed_here = bool(moved and fixes.get(g["employee_id"]) and fixes[g["employee_id"]] >= g["last_at"])
+        if moved and not fixed_here:
+            old += 1  # the code now goes to a different number / e-mail — an old number, not a problem any more
+            continue
+        g.pop("last_ok", None)
         g.update({"branch": u.get("branch_id"), "designation": u.get("designation"), "signed_in_after": bool(li and _utc(g["last_at"]) and li > _utc(g["last_at"])),
-                  "now_goes_to": now_to, "fixed": bool(now_to and now_to != g["to"]), "fixed_at": fixes.get(g["employee_id"])})
-    return {"days": days, "summary": {"codes_sent": len(wa) + len(mails), "not_delivered": len(fails), "people": len({g["employee_id"] or g["to"] for g in rows})},
+                  "now_goes_to": now_to, "fixed": fixed_here, "fixed_at": fixes.get(g["employee_id"])})
+        rows.append(g)
+    rows = rows[:60]
+    people = {g["employee_id"] or g["to"] for g in rows}
+    open_people = {g["employee_id"] or g["to"] for g in rows if not g["fixed"]}
+    return {"days": days, "summary": {"codes_sent": len(wa) + len(mails), "not_delivered": len(open_people), "people": len(people),
+                                      "fixed": len(people - open_people), "old_numbers_skipped": old},
             "receipts_connected": conn["connected"], "rows": rows}

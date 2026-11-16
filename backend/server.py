@@ -261,6 +261,8 @@ app.include_router(admin_test_data.router)
 from routes import procurement_joiner  # pt.329 — New Joiner Kit
 app.include_router(procurement_joiner.router)
 app.include_router(whatsapp_delivery.router)
+from routes import message_log as _message_log  # pt.532 — Message Log (WhatsApp · e-mail · in-app per person)
+app.include_router(_message_log.router)
 from routes import whatsapp_po_copy  # pt.379 — PO copy from WhatsApp (inbound message webhook → attachment)
 app.include_router(whatsapp_po_copy.router)
 from routes import scheme_targets  # noqa: E402  — pt.380 scheme targets · POS instalment report importer · overdue reminders
@@ -834,6 +836,8 @@ async def _deferred_boot():
             # pt.276 — hourly requisition aging nudges (Procurement)
             from routes.procurement_alerts import start_procurement_aging_scheduler
             start_procurement_aging_scheduler()
+            from helpers.wa_retry import start_retry_worker  # pt.532 — WhatsApp provider outage → 3 tries over ~15 min
+            start_retry_worker()
             from routes.stock_turn_trailing_digest import start_trailing_digest_scheduler  # pt.348 — Monday trailing digest
             start_trailing_digest_scheduler()
             from routes.gp_flag_alerts import start_gp_flag_alert_scheduler  # pt.358 — capped-bill pre-payout reminder

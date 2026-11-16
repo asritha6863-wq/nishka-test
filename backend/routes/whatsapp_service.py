@@ -71,9 +71,18 @@ async def send_whatsapp_text(
         except Exception as e:  # noqa: BLE001
             logger.warning("[wa-prefs] preference check failed: %s", e)
     res = await _send_whatsapp_text(recipient_phone, message_text, config)
+    ctx = dict(context or {})
+    try:  # pt.532 — provider briefly down → 3 tries over ~15 min (never for sign-in codes: they expire, the e-mail copy covers them)
+        from helpers import wa_retry
+        from routes.whatsapp_delivery import _SECRET_SOURCES
+        if wa_retry.is_transient(res) and str(ctx.get("module") or caller) not in _SECRET_SOURCES:
+            ctx.update({"retry_id": await wa_retry.enqueue(recipient_phone, message_text, ctx, caller, res), "attempt": 1, "will_retry": True})
+            res = {**res, "retry_scheduled": True}
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[wa-retry] could not schedule a retry: %s", e)
     try:
         from routes.whatsapp_delivery import log_send
-        await log_send(recipient_phone, message_text, res, caller, context or {})
+        await log_send(recipient_phone, message_text, res, caller, ctx)
     except Exception as e:  # noqa: BLE001
         logger.warning("[wa-log] could not record send: %s", e)
     return res
