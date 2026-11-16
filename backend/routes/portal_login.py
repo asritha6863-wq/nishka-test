@@ -42,7 +42,7 @@ async def verify(body: VerifyIn, request: Request):
     ch, user = await check_code(body.challenge_id, body.code, ip, ("portal",))
     out = await build_session_payload(user, ip, "Portal login (password + sign-in code)", request, "portal")
     if body.trust_device:
-        out["trust"] = await trust_computer(user["employee_id"], ch.get("device") or {})
+        out["trust"] = await trust_computer(user["employee_id"], ch.get("device") or {}, ip)
     return out
 
 

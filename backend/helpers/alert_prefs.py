@@ -16,7 +16,7 @@ CATEGORIES = [
     {"key": "other", "label": "Everything else", "description": "HR, schemes, announcements and reports"},
 ]
 CHANNELS = ("push", "whatsapp")
-_MANDATORY = ("approval_needed", "approve", "otp", "unlock", "locked", "not_me", "signature_needed", "escalat")
+_MANDATORY = ("approval_needed", "approve", "otp", "unlock", "locked", "not_me", "signature_needed", "escalat", "signin", "new_device")
 
 
 def category_for(notification_type: str = "", module: str = "", kind: str = "") -> str:

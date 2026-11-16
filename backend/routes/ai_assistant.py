@@ -31,6 +31,11 @@ SESS, MSGS, SUMMARIES = "ai_chat_sessions", "ai_chat_messages", "upload_ai_summa
 MANAGEMENT_ROLES = {"superadmin", "coo", "chairman", "md", "director", "cluster_director", "zonal_director", "hr", "admin",
                     "manager", "store_manager", "area_manager", "ho", "head_office", "finance", "accounts", "it"}
 ACCESS_LEVELS = ("admins", "management", "everyone")
+WA_ACCESS = ("management", "everyone")          # pt.530 — who may message the assistant on WhatsApp
+INACTIVE_MODES = ("full", "sales_only", "note")  # pt.530 — a switched-off profile messaging on WhatsApp
+DEFAULT_FEATURED = "Spark of Diwali"
+SALES_INTENTS = {"sales_turnover", "daily_sales", "today_sales_report", "general", "unknown"}
+STAFF_WA_INTENTS = {"helpdesk_tickets", "procurement_status", "sop_policy", "general", "unknown"}
 HISTORY_TURNS = 8
 
 
@@ -38,7 +43,10 @@ HISTORY_TURNS = 8
 async def access_setting() -> Dict[str, Any]:
     s = await db.settings.find_one({"setting_type": "ai_assistant"}, {"_id": 0}) or {}
     return {"enabled": s.get("enabled", True), "access": s.get("access") if s.get("access") in ACCESS_LEVELS else "admins",
-            "briefing_enabled": s.get("briefing_enabled", True), "updated_at": s.get("updated_at"), "updated_by": s.get("updated_by")}
+            "briefing_enabled": s.get("briefing_enabled", True), "updated_at": s.get("updated_at"), "updated_by": s.get("updated_by"),
+            "whatsapp_access": s.get("whatsapp_access") if s.get("whatsapp_access") in WA_ACCESS else "management",
+            "inactive_mode": s.get("inactive_mode") if s.get("inactive_mode") in INACTIVE_MODES else "full",
+            "featured_collection": s.get("featured_collection", DEFAULT_FEATURED) or ""}
 
 
 def _is_management(u: Dict[str, Any]) -> bool:
@@ -62,8 +70,32 @@ async def can_use(u: Dict[str, Any]) -> Dict[str, Any]:
         return {"allowed": False, "reason": "The AI assistant is switched off for now", "access": st["access"], "can_manage": full}
     ok = full or st["access"] == "everyone" or (st["access"] == "management" and _is_management(u))
     return {"allowed": ok, "access": st["access"], "can_manage": full, "model": TEXT_MODEL_LABEL,
+            "whatsapp_access": st["whatsapp_access"], "inactive_mode": st["inactive_mode"], "featured_collection": st["featured_collection"],
             "reason": None if ok else {"admins": "Only SuperAdmins can use the assistant while it is being tested",
                                        "management": "The assistant is open to management and head office only"}.get(st["access"], "Not allowed")}
+
+
+async def whatsapp_gate(u: Dict[str, Any]) -> Dict[str, Any]:
+    """pt.530 — WhatsApp: management as in the app; every staff member when whatsapp_access = everyone (sales stay management-only);
+    a switched-off profile follows inactive_mode (full / sales_only / note)."""
+    st = await access_setting()
+    full = is_full_access(str(u.get("employee_id") or ""), str(u.get("role") or ""))
+    mgmt = full or _is_management(u)
+    inactive = u.get("is_active") is False
+    base = await can_use(u)
+    if inactive and st["inactive_mode"] == "note":
+        return {"allowed": False, "inactive": True, "reason": "inactive_note"}
+    if not st["enabled"] and not full:
+        return {"allowed": False, "inactive": inactive, "reason": base.get("reason")}
+    allowed = base["allowed"] or (st["whatsapp_access"] == "everyone")
+    intents, note = None, ""
+    if not mgmt:
+        intents = set(STAFF_WA_INTENTS)
+        note = "On WhatsApp, sales and store figures are shared with management only. I can help with your helpdesk tickets, procurement requests and HR policies."
+    if inactive and st["inactive_mode"] == "sales_only":
+        intents = (intents or set(SALES_INTENTS)) & SALES_INTENTS
+        note = "Your Nishka One profile is switched off, so on WhatsApp I can only share sales figures. Please contact HR to switch it back on."
+    return {"allowed": allowed, "inactive": inactive, "management": mgmt, "intents": intents, "note": note, "reason": base.get("reason")}
 
 
 async def _gate(request: Request) -> Dict[str, Any]:
@@ -86,6 +118,9 @@ class AccessUpdate(BaseModel):
     access: Optional[str] = None
     enabled: Optional[bool] = None
     briefing_enabled: Optional[bool] = None
+    whatsapp_access: Optional[str] = None
+    inactive_mode: Optional[str] = None
+    featured_collection: Optional[str] = None
 
 
 @router.put("/assistant/access")
@@ -102,13 +137,23 @@ async def assistant_set_access(body: AccessUpdate, request: Request):
         patch["enabled"] = bool(body.enabled)
     if body.briefing_enabled is not None:
         patch["briefing_enabled"] = bool(body.briefing_enabled)
+    if body.whatsapp_access is not None:
+        if body.whatsapp_access not in WA_ACCESS:
+            raise HTTPException(status_code=400, detail=f"whatsapp_access must be one of {WA_ACCESS}")
+        patch["whatsapp_access"] = body.whatsapp_access
+    if body.inactive_mode is not None:
+        if body.inactive_mode not in INACTIVE_MODES:
+            raise HTTPException(status_code=400, detail=f"inactive_mode must be one of {INACTIVE_MODES}")
+        patch["inactive_mode"] = body.inactive_mode
+    if body.featured_collection is not None:
+        patch["featured_collection"] = body.featured_collection.strip()[:60]
     if not patch:
         raise HTTPException(status_code=400, detail="Nothing to change")
     patch.update({"setting_type": "ai_assistant", "updated_at": datetime.now(timezone.utc).isoformat(), "updated_by": u["employee_id"]})
     await db.settings.update_one({"setting_type": "ai_assistant"}, {"$set": patch}, upsert=True)
     try:
         from helpers.audit import log_audit
-        await log_audit(employee_id=u["employee_id"], action="ai_assistant_access", details=f"AI assistant: {patch.get('access', '')} enabled={patch.get('enabled', '')}")
+        await log_audit(employee_id=u["employee_id"], action="ai_assistant_access", details=f"AI assistant: {', '.join(f'{k}={v}' for k, v in patch.items() if k not in ('setting_type', 'updated_at', 'updated_by'))}")
     except Exception:  # noqa: BLE001
         pass
     return await access_setting()
@@ -330,6 +375,19 @@ async def _run(intent: str, spec: Dict[str, Any], u: Dict[str, Any], allowed, qu
     if intent in ("duty_roster", "scheme_collection"):  # pt.491
         from helpers.ai_store_ops import duty_roster_data, scheme_collection_data
         return await (duty_roster_data if intent == "duty_roster" else scheme_collection_data)(spec, allowed, now)
+    if intent in ("helpdesk_tickets", "procurement_status", "today_sales_report"):  # pt.530
+        from helpers import ai_ops_status as ops
+        try:
+            if intent == "helpdesk_tickets":
+                return await ops.tickets_data(spec, u, question)
+            if intent == "procurement_status":
+                return await ops.procurement_data(spec, u, question)
+            if not (is_full_access(str(u.get("employee_id") or ""), str(u.get("role") or "")) or _is_management(u)):
+                return {"intent": intent, "error": "The daily sales report is shared with management only."}
+            return await ops.today_sales_report(spec, now, allowed, (await access_setting())["featured_collection"])
+        except Exception as e:  # noqa: BLE001
+            logger.exception("[ai-assistant] %s failed: %s", intent, e)
+            return {"intent": intent, "error": "Could not fetch that just now — please ask again in a moment."}
     if intent == "general":
         return {"intent": "general", "note": "No business data needed unless an attached_document is present — answer from general knowledge about Nishka One (an HR + sales portal for Nishka Jewellery) and be brief."}
     from routes.ai_search import _run_intent
@@ -341,9 +399,12 @@ async def _run(intent: str, spec: Dict[str, Any], u: Dict[str, Any], allowed, qu
 # ── prompts ──────────────────────────────────────────────────────────
 def _classify_sys() -> str:
     from routes.ai_search import _CLASSIFY_SYS
-    base = _CLASSIFY_SYS.replace('"employee_lookup","unknown"]', '"employee_lookup","scheme_customers","scheme_collection","sop_policy","stock_turn","duty_roster","general","unknown"]')
+    base = _CLASSIFY_SYS.replace('"employee_lookup","unknown"]', '"employee_lookup","scheme_customers","scheme_collection","sop_policy","stock_turn","duty_roster","today_sales_report","helpdesk_tickets","procurement_status","general","unknown"]')
     return base + """
 Additional intents:
+- "today_sales_report": the plain daily sales question — "what is the sale for today", "today's sale", "today sales report", "sales today", "how much did we sell today", "today's sales report" — when NO product / segment / category / collection / purity / supplier / salesperson / breakdown / GP-only / comparison is asked. Fill branch when one store is named. (Sales are uploaded the next morning, so this report shows yesterday's full sales plus the featured collection.) Any other sales question stays "sales_turnover".
+- "helpdesk_tickets": helpdesk / IT / maintenance / workshop / support tickets — pending or open tickets, a ticket's status, "my tickets", "what happened to my laptop complaint", a ticket number (TKT-…), overdue / SLA-breached / escalated tickets. Fill branch when a store is named; employee "me" when the asker means their own tickets.
+- "procurement_status": procurement / purchase requests / requisitions (PR-…) / purchase orders (PO-…) — which stage a request is at, who it is waiting on, pending approvals, "where is my request", "what is pending in procurement", "requests waiting for me". Fill branch when a store is named; employee "me" when the asker means their own requests.
 - "scheme_customers": anything about scheme / instalment customers — how many are overdue or due, overdue amount, Direct (no salesperson) schemes, who opened the most schemes this month / the scheme leader, a store's scheme book. Fill branch / month / year when named.
 - "scheme_collection": scheme / instalment COLLECTION for a month — how much was collected vs due, collection %, unpaid instalments, "scheme collection this month / last month", "my collection" / "collection sales" when NO product collection is named (a named jewellery collection such as "Spark of Diwali" is sales_turnover). Fill branch / month / year when named.
 - "duty_roster": who is on duty / working today (or tomorrow / a date → date_ref), how many staff are on the morning or evening shift, who is off or on leave, the store's duty roster. Fill branch when named.
@@ -358,6 +419,10 @@ This is a CONVERSATION: use the earlier turns to resolve follow-ups ("and for Ka
 def _answer_sys() -> str:
     from routes.ai_search import _ANSWER_SYS
     return _ANSWER_SYS + """
+- For today_sales_report DATA: give ONLY sale details — no GP, no advice, no extra commentary. First line "Sales for <report_date> (yesterday)" (if a note says it is an older day, say that day instead); then one line per store "STORE — AED turnover_net · N bills · N pcs" (largest first); then "Total — AED … · N bills · N pcs"; then the featured_collection block: "<name> — <report_date>: AED … · N pcs" (per-store lines when day_by_store has more than one store) and "Till date (since till_date_from): AED … · N pcs". If featured_collection.day has no sales say "no <name> sales that day". Keep it under 15 lines.
+- For helpdesk_tickets DATA: open with open_total and the by_status counts in one line (mention sla_breached when > 0); then one line per row "TKT-… · STORE · title — status · with NAME · N days" (oldest first, max 12, flag ⚠ SLA breached / 🚨 emergency). For ticket_detail give the full status in 3–5 lines. Mention when only the asker's own tickets are shown.
+- For procurement_status DATA: open with open_total, the by_stage counts and waiting_on_you when > 0; then one line per row "PR-… · STORE · items — stage (waiting on NAMES) · N days at this stage" (max 12, flag rows waiting_on_you); for request_detail give the stage, who it waits on, PO / supplier when present.
+- When DATA has an "error" for these intents, give it as one polite line and nothing else.
 - For scheme_customers DATA: open with open_total and the overdue count / amount_due, mention direct_no_salesperson when > 0 (one line), then the new_scheme_leaders for "month" as "1. SELLER — N new schemes · AED value", and by_branch lines when more than one store. Use the note when relevant.
 - For scheme_collection DATA: per store one line "STORE — collected AED paid_aed of due_aed (rate_pct%) · paid_n of due_n instalments · unpaid unpaid_n (AED unpaid_aed) · new_n new schemes", then the total when more than one store; say the month label and report_as_of once; mention the running-month note when present.
 - For duty_roster DATA: per store "STORE — on duty N: morning X · evening Y · full day Z · off W · leave L", then the names per shift when the user asks who (or when the store has 12 or fewer staff on duty); for a store with published false give its note. Say the date once.
@@ -365,7 +430,8 @@ def _answer_sys() -> str:
 - For sop_policy DATA: answer from "matches" only, cite the SOP title (and code) you used, give the steps as a short numbered list when the question is "how do I…"; if matches is empty say it is not documented in the SOP library and whom to ask.
 - For stock_turn DATA: one line per row "STORE · Category › Product type — turn X vs target Y (gap %, health) · sold S · avg stock A" (omit target/gap when null; say "no target set"), karats as a short indented list when present; for category rows mention the slowest_types (and dead_stock when true). Quote the period once. Never recompute a turn.
 - For sales_turnover DATA with group_by "product_type": the keys are product types (Bangle, Necklace …); give pieces and turnover for each; when the user compared two types, answer the comparison directly first. Mention history_note when present.
-- For general DATA: answer briefly and helpfully; you are the Nishka One assistant and can look up sales (by collection, category, product type, supplier, purity …), current stock and stock turn, walk-ins, today's duty roster (morning / evening staff), scheme collection, incentives, scheme customers, staff and SOP policies for the asker's stores, up to 24 months back.
+- For general DATA: answer briefly and helpfully; you are the Nishka One assistant and can look up sales (by collection, category, product type, supplier, purity …), current stock and stock turn, walk-ins, today's duty roster (morning / evening staff), scheme collection, incentives, scheme customers, staff, SOP policies, open helpdesk tickets and procurement request stages for the asker's stores, up to 24 months back.
+- For sales_turnover DATA with today_note: say the figures are for that day (today's sales are uploaded the next morning) in one short line.
 - When DATA contains "attached_document" (an uploaded report's stats + note, or a morning briefing with its figures), the user is asking about THAT document: answer from its numbers first, quote the exact figures, and say plainly when the document does not contain what they ask.
 - When DATA contains "out_of_scope": the user asked about asked_branch, which is NOT one of their stores. Start with ONE polite line, e.g. "KARAMA isn't one of your stores, so I can't share its figures — here it is for your stores (BARSHA, HAMDAN):", then answer from DATA, which already covers only your_stores. Never give or guess any figure for asked_branch.
 - You are talking in a running conversation — keep continuity with earlier turns and never repeat the full context."""
@@ -395,9 +461,10 @@ async def _prepare(session_id: str, body: Ask, request: Request):
     return await prepare_for_user(u, session_id, body.question or "")
 
 
-async def prepare_for_user(u: Dict[str, Any], session_id: str, question: str):
+async def prepare_for_user(u: Dict[str, Any], session_id: str, question: str, allowed_intents: Optional[set] = None, restricted_note: str = ""):
     """Classify → gather branch-scoped data → build the answer prompt. Shared by the app/portal `ask` and the
-    WhatsApp reply channel (pt.463), which has already resolved the user from their phone number."""
+    WhatsApp reply channel (pt.463), which has already resolved the user from their phone number.
+    pt.530 — allowed_intents (WhatsApp staff / switched-off profiles): any other intent answers restricted_note only."""
     from routes.ai_search import _active_branches
     q = (question or "").strip()
     if not q:
@@ -433,7 +500,7 @@ async def prepare_for_user(u: Dict[str, Any], session_id: str, question: str):
     if asked and allowed is not None and asked not in allowed:  # pt.492 — another store: one polite line, then the asker's own stores
         out_scope = {"asked_branch": asked, "your_stores": sorted(allowed)}
         spec = {**spec, "branch": None}
-    data = await _run(intent, spec, u, allowed, q)
+    data = await _run(intent, spec, u, allowed, q) if allowed_intents is None or intent in allowed_intents else {"intent": intent, "error": restricted_note or "Not available here."}
     if out_scope:
         data = {**data, "out_of_scope": out_scope}
     attached = await _load_context(s.get("context"))
@@ -459,10 +526,10 @@ async def _finish(session_id: str, u: Dict[str, Any], s: Dict[str, Any], q: str,
     return {"message_id": mid, "answer": answer, "intent": intent, "session_id": session_id, "error": error}
 
 
-async def answer_for_user(u: Dict[str, Any], session_id: str, question: str) -> Dict[str, Any]:
+async def answer_for_user(u: Dict[str, Any], session_id: str, question: str, allowed_intents: Optional[set] = None, restricted_note: str = "") -> Dict[str, Any]:
     """Non-streaming answer for a user resolved outside the HTTP session (WhatsApp replies)."""
     from emergentintegrations.llm.chat import UserMessage
-    u, s, q, intent, spec, data, prompt = await prepare_for_user(u, session_id, question)
+    u, s, q, intent, spec, data, prompt = await prepare_for_user(u, session_id, question, allowed_intents, restricted_note)
     chat = text_chat(f"{session_id}-answer-{uuid.uuid4().hex[:8]}", _answer_sys())
     try:
         answer = (await chat.send_message(UserMessage(text=prompt)) or "").strip()

@@ -169,7 +169,13 @@ async def _totals_and_groups(match: dict, group_by: Optional[str]):
 
 async def sales_turnover(spec: dict, now: datetime, allowed: Optional[list]) -> dict:
     date_from, date_to, period_label, kind = _resolve_period(spec, now)
-    history_note = None
+    history_note = today_note = None
+    today = now.date().isoformat()
+    if kind == "day" and date_from == date_to == today and not await db[SALES_COL].find_one({"date": today}, {"_id": 1}):
+        from routes.walk_in_summary import _latest_bill_date  # pt.530 — sales arrive the next morning: 'today' = the last uploaded day
+        date_from = date_to = await _latest_bill_date(now - timedelta(days=1))
+        period_label = datetime.strptime(date_from, "%Y-%m-%d").strftime("%d/%m/%Y")
+        today_note = f"Today's sales are uploaded tomorrow morning — these are the figures for {period_label}, the latest uploaded day."
     floor = (now.date() - timedelta(days=HISTORY_DAYS)).isoformat()
     if date_from < floor:
         if date_to < floor:
@@ -246,6 +252,8 @@ async def sales_turnover(spec: dict, now: datetime, allowed: Optional[list]) -> 
     }
     if history_note:
         out["history_note"] = history_note
+    if today_note:
+        out["today_note"] = today_note
     if not total_raw or (totals["turnover_net"] == 0 and totals["bills"] == 0):
         out["note"] = f"No sales rows found for {period_label}" + (f" in {want}" if want else "") + (" with those filters." if filters_applied else ".")
         return out

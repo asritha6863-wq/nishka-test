@@ -227,6 +227,11 @@ async def _ctx(request: Request, watcher_of: Optional[str] = None) -> tuple:
         if not is_watcher:
             raise HTTPException(status_code=403, detail="Procurement is not enabled for you — ask your admin (Permission Center → Employee Overrides)")
         actor["_watcher_only"] = True
+    return await scoped_actor(actor)
+
+
+async def scoped_actor(actor: dict) -> tuple:
+    """(actor + org fields + headed / assigned stores, settings, caps) — also used by the WhatsApp assistant (pt.530)."""
     # the session cache keeps a slim user projection — pull the org fields this module scopes on
     extra = await db.users.find_one({"employee_id": actor.get("employee_id")}, {"_id": 0, "branch_id": 1, "assigned_branches": 1, "department": 1, "display_name": 1}) or {}
     actor.update({k: v for k, v in extra.items() if v is not None})

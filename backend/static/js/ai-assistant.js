@@ -36,7 +36,38 @@ function _aiAccessPanel() {
     + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + [['admins', 'Admins only (testing)'], ['management', 'Management & head office'], ['everyone', 'Everyone who signs in']].map(function (o) {
       var on = cur === o[0];
       return '<button onclick="_aiSetAccess(\'' + o[0] + '\')" data-testid="ai-access-' + o[0] + '" style="border:1.5px solid ' + (on ? '#7E22CE' : '#E2E8F0') + ';background:' + (on ? '#7E22CE' : '#fff') + ';color:' + (on ? '#fff' : '#334155') + ';padding:5px 12px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer">' + o[1] + '</button>';
-    }).join('') + '</div><div style="font-size:11px;color:#94A3B8;margin-top:6px">Answers always stay inside the branches the person is allowed to see. Model: ' + _aiEsc(a.model || 'Claude Sonnet 5.5') + '.</div></div>';
+    }).join('') + '</div><div style="font-size:11px;color:#94A3B8;margin-top:6px">Answers always stay inside the branches the person is allowed to see. Model: ' + _aiEsc(a.model || 'Claude Sonnet 5.5') + '.</div>' + _aiWaPanel(a) + '</div>';
+}
+
+/* pt.530 — WhatsApp: who may ask, switched-off profiles, the collection in "what is the sale for today?" */
+function _aiPills(key, cur, opts) {
+  return '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">' + opts.map(function (o) {
+    var on = cur === o[0];
+    return '<button onclick="_aiSetSetting(\'' + key + '\',\'' + o[0] + '\')" data-testid="ai-' + key.replace(/_/g, '-') + '-' + o[0].replace(/_/g, '-') + '" style="border:1.5px solid ' + (on ? '#0F766E' : '#E2E8F0') + ';background:' + (on ? '#0F766E' : '#fff') + ';color:' + (on ? '#fff' : '#334155') + ';padding:4px 11px;border-radius:999px;font-size:11.5px;font-weight:700;cursor:pointer">' + o[1] + '</button>';
+  }).join('') + '</div>';
+}
+
+function _aiWaPanel(a) {
+  var lbl = function (t) { return '<div style="font-size:11.5px;font-weight:800;color:#475569;margin-top:10px">' + t + '</div>'; };
+  return '<div data-testid="ai-wa-panel" style="margin-top:12px;padding-top:10px;border-top:1px dashed #E2E8F0"><div style="font-size:12px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.4px">WhatsApp replies</div>'
+    + lbl('Who may ask on WhatsApp') + _aiPills('whatsapp_access', a.whatsapp_access || 'management', [['management', 'Management (as above)'], ['everyone', 'Every staff member']])
+    + '<div style="font-size:11px;color:#94A3B8;margin-top:4px">Staff get their own tickets, procurement requests (with Procurement access) and HR policies — sales stay with management.</div>'
+    + lbl('Switched-off profiles') + _aiPills('inactive_mode', a.inactive_mode || 'full', [['full', 'Answer normally'], ['sales_only', 'Sales questions only'], ['note', "Short 'profile inactive' note"]])
+    + lbl('Collection in “what is the sale for today?”') + '<div style="display:flex;gap:6px;margin-top:6px"><input id="ai-featured-input" data-testid="ai-featured-input" data-keep-case="1" value="' + _aiEsc(a.featured_collection || '') + '" placeholder="e.g. Spark of Diwali" style="flex:1;padding:5px 9px;border:1px solid #E2E8F0;border-radius:8px;font-size:12px">'
+    + '<button class="btn" data-testid="ai-featured-save" onclick="_aiSetSetting(\'featured_collection\',document.getElementById(\'ai-featured-input\').value)" style="font-size:11.5px;border:1px solid #CBD5E1">Save</button></div>'
+    + '<div id="ai-wa-msg" data-testid="ai-wa-msg" style="font-size:11px;color:#047857;margin-top:4px;min-height:14px"></div></div>';
+}
+
+async function _aiSetSetting(key, value) {
+  try {
+    var body = {}; body[key] = value;
+    var r = await fetch(API + '/ai/assistant/access', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    Object.assign(_ai.access, { whatsapp_access: d.whatsapp_access, inactive_mode: d.inactive_mode, featured_collection: d.featured_collection });
+    var p = document.querySelector('[data-testid=ai-access-panel]'); if (p) p.outerHTML = _aiAccessPanel();
+    var m = document.getElementById('ai-wa-msg'); if (m) m.textContent = 'Saved.';
+  } catch (e) { alert('Could not save: ' + e.message); }
 }
 
 async function _aiSetAccess(level) {

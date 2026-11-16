@@ -67,6 +67,9 @@ async def _register(employee_id: str, device_id: str, device_name: str,
             "revoked_by": None,
         }
         await db[COL].update_one({"_id": existing["_id"]}, {"$set": upd})
+        if existing.get("active") is False:  # pt.530 — a revoked phone switched back on counts as new
+            from routes.signin_security import schedule_new_device_alert
+            schedule_new_device_alert(employee_id, upd["device_name"], "phone")
         existing.update(upd)
         return _clean(existing)
     doc = {
@@ -85,6 +88,8 @@ async def _register(employee_id: str, device_id: str, device_name: str,
         "revoked_by": None,
     }
     await db[COL].insert_one(dict(doc))
+    from routes.signin_security import schedule_new_device_alert  # pt.530
+    schedule_new_device_alert(employee_id, doc["device_name"], "phone")
     return doc
 
 

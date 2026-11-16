@@ -37,9 +37,39 @@ async function renderPasswordProgress(c) {
     </div>
     <div id="pp-msg" data-testid="pp-msg" style="font-size:12.5px;min-height:18px;margin-bottom:6px"></div>
     <div id="pp-table"></div>
+  </div>
+  <div class="card" data-testid="pp-delivery-card" style="max-width:1200px;margin-top:16px">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0;color:#C04365">Sign-in codes that didn't arrive</h3>
+      <select data-testid="pp-delivery-days" onchange="_ppDelivery(+this.value)" style="margin-left:auto;padding:6px 9px;border:1px solid #ccc;border-radius:8px">
+        ${[[1, 'Today'], [7, 'Last 7 days'], [30, 'Last 30 days']].map(([v, l]) => '<option value="' + v + '"' + (v === 7 ? ' selected' : '') + '>' + l + '</option>').join('')}</select></div>
+    <p style="color:#666;font-size:12.5px;margin:6px 0 10px">WhatsApp / e-mail sign-in codes that failed — usually a wrong mobile number or e-mail on the profile. Fix the profile so the person is not locked out.</p>
+    <div id="pp-delivery" data-testid="pp-delivery"><p style="color:#999">Loading…</p></div>
   </div>`;
   _ppPaint();
+  _ppDelivery(7);
 }
+
+async function _ppDelivery(days) {
+  const box = document.getElementById('pp-delivery');
+  if (!box) return;
+  box.innerHTML = '<p style="color:#999">Loading…</p>';
+  const r = await fetch(API + '/signin-security/delivery-report?days=' + days);
+  const d = await r.json();
+  if (!r.ok) { box.innerHTML = '<p style="color:#DC2626">' + _ppEsc(d.detail || 'Could not load') + '</p>'; return; }
+  const s = d.summary;
+  const head = '<div data-testid="pp-delivery-summary" style="font-size:12.5px;margin-bottom:8px"><b>' + s.codes_sent + '</b> codes sent · <b style="color:' + (s.not_delivered ? '#B91C1C' : '#047857') + '">' + s.not_delivered + ' not delivered</b> · ' + s.people + ' ' + (s.people === 1 ? 'person' : 'people') + '</div>';
+  if (!d.rows.length) { box.innerHTML = head + '<p data-testid="pp-delivery-empty" style="color:#047857;font-weight:700">Every sign-in code reached its WhatsApp / e-mail. 👍</p>'; return; }
+  box.innerHTML = head + '<div style="overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><tr style="background:#F9FAFB;text-align:left">'
+    + '<th style="padding:8px">Employee</th><th style="padding:8px">Channel</th><th style="padding:8px">Sent to</th><th style="padding:8px">Problem</th><th style="padding:8px">Times · last</th><th style="padding:8px">Signed in after?</th></tr>'
+    + d.rows.map((g, i) => '<tr data-testid="pp-delivery-row-' + i + '" style="border-top:1px solid #F3F4F6">'
+      + '<td style="padding:8px"><b>' + _ppEsc(g.name) + '</b><div style="font-size:11px;color:#888">' + _ppEsc(g.employee_id || '—') + (g.branch ? ' · ' + _ppEsc(g.branch) : '') + '</div></td>'
+      + '<td style="padding:8px">' + _ppEsc(g.channel) + '</td><td style="padding:8px;font-family:monospace;font-size:12px">' + _ppEsc(g.to || '—') + '</td>'
+      + '<td style="padding:8px;color:#B91C1C">' + _ppEsc(g.problem) + '</td>'
+      + '<td style="padding:8px;font-size:12px">' + g.times + '× · ' + _ppDate(g.last_at) + '</td>'
+      + '<td style="padding:8px;font-size:12px">' + (g.signed_in_after ? '<span style="color:#047857;font-weight:700">Yes</span>' : '<span style="color:#B45309;font-weight:700">Not yet</span>') + '</td></tr>').join('')
+    + '</table></div>';
+}
+
 
 function _ppSwitch(id, label, on) {
   return `<label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer"><span>${label}</span>

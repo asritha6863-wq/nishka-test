@@ -26,6 +26,7 @@ router = APIRouter(prefix="/api/whatsapp/inbound", tags=["whatsapp-inbound"])
 LOG = "whatsapp_inbound_log"
 MAX_PER_DAY = 40
 MAX_REPLY_CHARS = 1500
+INACTIVE_NOTE = "Hi — your Nishka One profile is switched off at the moment, so I can't share company information. Please contact HR to switch it back on."
 _TEXT_KEYS = ("text", "body", "message", "msg", "content", "caption")
 _FROM_KEYS = ("from", "sender", "mobile", "msisdn", "wa_id", "waId", "phone", "phoneNumber", "phone_number", "source", "customer")
 _ID_KEYS = ("id", "messageId", "message_id", "wamid", "msgId", "msg_id")
@@ -111,13 +112,15 @@ def extract_inbound_messages(body: Any) -> List[Dict[str, Any]]:
 
 # ── sender → employee ────────────────────────────────────────────────
 async def find_employee_by_phone(phone: str) -> Optional[Dict[str, Any]]:
+    """Active profiles first; pt.530 — a switched-off profile is still recognised (whatsapp_gate decides what it gets)."""
     want = _digits(phone)
     if len(want) < 8:
         return None
     tail = want[-9:]
     rx = {"$regex": r"\D*".join(tail) + r"\D*$"}  # digits may be stored with spaces / dashes / 0 prefix
-    q = {"is_active": {"$ne": False}, "$or": [{"official_mobile": rx}, {"personal_mobile": rx}, {"mobile_number": rx}, {"whatsapp_number": rx}]}
-    cands = [u async for u in db.users.find(q, {"_id": 0, "password": 0, "password_hash": 0}).limit(5)]
+    q = {"$or": [{"official_mobile": rx}, {"personal_mobile": rx}, {"mobile_number": rx}, {"whatsapp_number": rx}]}
+    cands = [u async for u in db.users.find(q, {"_id": 0, "password": 0, "password_hash": 0}).limit(10)]
+    cands.sort(key=lambda u: u.get("is_active") is False)
     for u in cands:
         for f in ("official_mobile", "personal_mobile", "mobile_number", "whatsapp_number"):
             if _digits(u.get(f)).endswith(tail):
@@ -204,15 +207,19 @@ async def handle_inbound_text(phone: str, text: str, *, msg_id: str = "", provid
         await db[LOG].insert_one(dict(rec))
         return {"ok": True, "outcome": "unknown_number"}
     rec.update(employee_id=u["employee_id"], employee_name=u.get("name") or "")
-    from routes.ai_assistant import can_use
-    gate = await can_use(u)
+    from routes.ai_assistant import whatsapp_gate
+    gate = await whatsapp_gate(u)
+    if gate.get("inactive"):
+        rec["inactive_profile"] = True
     if not gate.get("allowed"):
-        reply = "Hi — Nishka AI replies are available to management only at the moment. Please use the Nishka One app for your questions."
-        rec.update(outcome="not_allowed", reply=reply)
+        reply = (INACTIVE_NOTE if gate.get("reason") == "inactive_note" else
+                 "Hi — Nishka AI replies are available to management only at the moment. Please use the Nishka One app for your questions.")
+        outcome = "inactive_note" if gate.get("reason") == "inactive_note" else "not_allowed"
+        rec.update(outcome=outcome, reply=reply)
         res = await _send_reply(digits, reply, u["employee_id"]) if send else {"skipped": True}
         rec["sent"] = bool(res.get("success"))
         await db[LOG].insert_one(dict(rec))
-        return {"ok": True, "outcome": "not_allowed", "reply": reply, "send": res}
+        return {"ok": True, "outcome": outcome, "reply": reply, "send": res}
     clean = text.strip()
     if _is_ack(clean):
         rec.update(outcome="ignored_short")
@@ -228,7 +235,7 @@ async def handle_inbound_text(phone: str, text: str, *, msg_id: str = "", provid
     s = await _whatsapp_session(u, today)
     from routes.ai_assistant import answer_for_user
     try:
-        ans = await answer_for_user(u, s["session_id"], clean)
+        ans = await answer_for_user(u, s["session_id"], clean, gate.get("intents"), gate.get("note") or "")
     except HTTPException as e:
         ans = {"answer": f"Sorry — {e.detail}", "intent": "error", "error": str(e.detail)}
     except Exception as e:  # noqa: BLE001

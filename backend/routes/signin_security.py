@@ -20,6 +20,9 @@ from helpers.session_auth import actor_rank, current_actor, device_secret_matche
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["signin-security"])
 COL = "portal_login_challenges"
+EMAIL_LOG = "signin_email_log"  # pt.530 — sign-in code e-mails (WhatsApp sends are in whatsapp_send_log); never stores the code
+CODE_SOURCES = ("routes.signin_security", "routes.portal_login", "routes.otp_auth")
+_BG: set = set()
 TTL, COOLDOWN, MAX_TRIES, MAX_RESENDS = 300, 45, 5, 3
 DEFAULTS = {"code_whatsapp": True, "code_email": True, "app_code_scope": "portal", "trust_days": 7, "reminder_email": True, "reminder_whatsapp": False}
 PORTAL_ROLES = {"hr", "coo", "chairman", "superadmin", "it", "md", "director"}
@@ -99,7 +102,13 @@ async def _deliver(ch: dict, code: str) -> None:
                 f"<p style='margin:0 0 12px;font-size:30px;letter-spacing:8px;font-weight:800;color:#111827'>{code}</p>"
                 f"<p style='margin:0 0 8px'>It expires in 5 minutes. Enter it on the Nishka One sign-in screen.</p>"
                 f"<p style='margin:0;color:#6B7280;font-size:12px'>If you did not try to sign in, change your password and tell IT — nobody can get in without this code.</p></div></div>")
-        await send_email([ch["email"]], "[Nishka One] Your sign-in code", body)
+        try:
+            res = await send_email([ch["email"]], "[Nishka One] Your sign-in code", body)
+        except Exception as e:  # noqa: BLE001
+            res = {"success": False, "error": str(e)[:200]}
+        await db[EMAIL_LOG].insert_one({"employee_id": ch["employee_id"], "purpose": ch.get("purpose"), "to_masked": _mask_email(ch["email"]), "sent_at": _now().isoformat(),
+                                        "success": bool(res.get("success")), "suppressed": bool(res.get("suppressed")),
+                                        "error": None if res.get("success") else str(res.get("error") or res.get("reason") or "not sent")[:200]})
 
     jobs = ([wa()] if ch.get("mobile") else []) + ([mail()] if ch.get("email") else [])
     for r in await asyncio.gather(*jobs, return_exceptions=True):
@@ -207,17 +216,64 @@ async def trusted_computer_ok(eid: str, device_id: str, secret: str) -> bool:
     return True
 
 
-async def trust_computer(eid: str, device: dict) -> dict:
+async def trust_computer(eid: str, device: dict, ip: str = "") -> dict:
     days = int((await settings())["trust_days"] or 7)
     secret, now = secrets.token_urlsafe(32), _now()
     until = (now + timedelta(days=days)).isoformat()
     did = (device.get("device_id") or "").strip()[:80] or secrets.token_hex(12)
+    name = (device.get("device_name") or "Computer").strip()[:80]
+    before = await db.trusted_devices.find_one({"employee_id": eid, "device_id": did}, {"_id": 0, "active": 1})
     await db.trusted_devices.update_one({"employee_id": eid, "device_id": did}, {
-        "$set": {"kind": "computer", "device_name": (device.get("device_name") or "Computer").strip()[:80], "platform": "web", "os_version": "",
+        "$set": {"kind": "computer", "device_name": name, "platform": "web", "os_version": "",
                  "active": True, "last_used_at": now.isoformat(), "trusted_until": until, "secret_hash": hash_device_secret(secret),
                  "code_verified_at": now.isoformat(), "revoked_at": None, "revoked_by": None},
         "$setOnInsert": {"id": secrets.token_hex(16), "employee_id": eid, "device_id": did, "enabled_at": now.isoformat()}}, upsert=True)
+    if not before or before.get("active") is False:
+        schedule_new_device_alert(eid, name, "computer", ip)
     return {"device_id": did, "trust_secret": secret, "trusted_until": until, "trust_days": days}
+
+
+# ── pt.530 — new-device alert (WhatsApp + e-mail) ─────────────────────────
+def new_device_text(first: str, device_name: str, kind: str, when: str, ip: str, days: int) -> str:
+    what = f"Face ID / fingerprint sign-in was turned on for *{device_name}*" if kind == "phone" else f"the computer *{device_name}* was trusted for {days} days (no code needed there)"
+    return (f"🔐 Nishka One security — Hi {first}, {what} on {when} UAE{f' (IP {ip})' if ip else ''}. "
+            f"Not you? Open Profile → Trusted devices and remove it, change your password and tell IT.")
+
+
+async def alert_new_device(eid: str, device_name: str, kind: str, ip: str = "") -> dict:
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1, "is_test_account": 1, "official_mobile": 1, "personal_mobile": 1,
+                                                       "mobile_number": 1, "work_email": 1, "email": 1, "personal_email": 1})
+    if not u or u.get("is_test_account"):
+        return {"skipped": "test account or not found"}
+    dest = _destinations(u, {**DEFAULTS, "code_whatsapp": True, "code_email": True})
+    first = (u.get("name") or "").split(" ")[0].title() or "there"
+    when = (_now() + timedelta(hours=4)).strftime("%d/%m/%Y %H:%M")
+    text = new_device_text(first, device_name or "a device", kind, when, ip, int((await settings())["trust_days"] or 7))
+    out = {"whatsapp": None, "email": None}
+    try:
+        if dest["mobile"]:
+            from routes.whatsapp_service import send_whatsapp_text
+            r = await send_whatsapp_text(dest["mobile"], text, context={"module": "routes.signin_security", "kind": "new_device_alert", "employee_id": eid})
+            out["whatsapp"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error')}"
+        if dest["email"]:
+            from routes.email_service import send_email
+            r = await send_email([dest["email"]], "[Nishka One] A new device was trusted for your sign-in",
+                                 f"<div style='font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#374151;max-width:520px'><p>{html.escape(text).replace('*', '')}</p></div>")
+            out["email"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error')}"
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"[new-device-alert] {eid}: {e}")
+    await log_audit(employee_id=eid, action="new_device_alert", details=f"New {kind} trusted: {device_name} — WhatsApp {out['whatsapp'] or 'no mobile'}, e-mail {out['email'] or 'no e-mail'}", ip_address=ip)
+    return out
+
+
+def schedule_new_device_alert(eid: str, device_name: str, kind: str, ip: str = "") -> None:
+    """Fire-and-forget — the sign-in must not wait for WhatsApp / e-mail."""
+    try:
+        t = asyncio.get_event_loop().create_task(alert_new_device(eid, device_name, kind, ip))
+        _BG.add(t)
+        t.add_done_callback(_BG.discard)
+    except Exception as e:  # noqa: BLE001
+        logger.info(f"[new-device-alert] not scheduled: {e}")
 
 
 async def phone_code_due(rec: dict) -> bool:
@@ -389,3 +445,55 @@ async def remind(body: RemindIn, request: Request):
         sent.append({"employee_id": eid, "channels": ch})
     await log_audit(employee_id=actor.get("employee_id"), action="password_reminders_sent", details=f"{len(sent)} sent, {len(skipped)} skipped")
     return {"sent": sent, "skipped": skipped}
+
+
+# ── pt.530 — Code delivery report (HR): sign-in codes that did not reach WhatsApp / e-mail ──
+def _why(err: str) -> str:
+    e = str(err or "")
+    if "MSISDN" in e.upper() or "LENGTH" in e.upper() or ("invalid" in e.lower() and ("number" in e.lower() or "phone" in e.lower())):
+        return "Mobile number on the profile looks wrong (country code / length) — please correct it"
+    if "muted" in e.lower():
+        return "WhatsApp alerts were muted by the person (sign-in codes now always go through)"
+    if "not configured" in e.lower():
+        return "E-mail sending is not set up"
+    if e.lower() in ("failed", "undelivered", "rejected"):
+        return {"failed": "WhatsApp could not deliver it", "undelivered": "WhatsApp says not delivered (number not on WhatsApp or phone off)",
+                "rejected": "WhatsApp rejected the message"}[e.lower()]
+    return e[:160] or "Not delivered"
+
+
+@router.get("/signin-security/delivery-report")
+async def delivery_report(request: Request, days: int = 7):
+    """HR / IT / Super Admin / 007: the short list of sign-in codes that did not reach WhatsApp or e-mail, one line per person + channel."""
+    _hr(request)
+    days = max(1, min(int(days or 7), 30))
+    since = (_now() - timedelta(days=days)).isoformat()
+    from routes.whatsapp_delivery import SEND_LOG, _phone_index, receipts_connected, ticks_for
+    conn = await receipts_connected()
+    wa = [r async for r in db[SEND_LOG].find({"source": {"$in": list(CODE_SOURCES)}, "kind": {"$ne": "new_device_alert"}, "sent_at": {"$gte": since}},
+                                             {"_id": 0, "message": 0}).sort("sent_at", 1).limit(3000)]
+    wa = await ticks_for(wa, conn["connected"])
+    mails = [r async for r in db[EMAIL_LOG].find({"sent_at": {"$gte": since}}, {"_id": 0}).sort("sent_at", 1).limit(3000)]
+    fails = [{"employee_id": r.get("employee_id"), "phone": r.get("phone"), "channel": "WhatsApp", "to": r.get("phone_masked"), "at": r.get("sent_at"),
+              "problem": _why(r.get("tick_error") or r.get("error") or r.get("tick"))}
+             for r in wa if r.get("tick") in ("failed", "undelivered", "rejected") or (r.get("suppressed") and r.get("error") == "muted_by_preference")]
+    fails += [{"employee_id": r.get("employee_id"), "channel": "E-mail", "to": r.get("to_masked"), "at": r.get("sent_at"), "problem": _why(r.get("error"))}
+              for r in mails if not r.get("success") and not r.get("suppressed")]
+    idx = await _phone_index(sorted({f["phone"] for f in fails if f.get("phone")}), [f["employee_id"] for f in fails if f.get("employee_id")])
+    groups: dict = {}
+    for f in fails:
+        who = idx.get("#" + str(f.get("employee_id") or "")) or idx.get(f.get("phone") or "") or {}
+        eid = f.get("employee_id") or who.get("employee_id") or ""
+        g = groups.setdefault((eid or f["to"], f["channel"]), {"employee_id": eid, "name": who.get("name") or "(unknown number)", "channel": f["channel"], "to": f["to"],
+                                                              "times": 0, "first_at": f["at"], "last_at": f["at"], "problem": f["problem"]})
+        g["times"] += 1
+        g["last_at"], g["problem"] = f["at"], f["problem"]
+    rows = sorted(groups.values(), key=lambda g: g["last_at"], reverse=True)[:60]
+    for g in rows:
+        u = await db.users.find_one({"employee_id": g["employee_id"]}, {"_id": 0, "branch_id": 1, "designation": 1}) if g["employee_id"] else None
+        s = await db.sessions.find_one({"employee_id": g["employee_id"]}, {"_id": 0, "created_at": 1}, sort=[("created_at", -1)]) if g["employee_id"] else None
+        last_in = _utc((s or {}).get("created_at"))
+        g.update({"branch": (u or {}).get("branch_id"), "designation": (u or {}).get("designation"),
+                  "signed_in_after": bool(last_in and _utc(g["last_at"]) and last_in > _utc(g["last_at"]))})
+    return {"days": days, "summary": {"codes_sent": len(wa) + len(mails), "not_delivered": len(fails), "people": len({g["employee_id"] or g["to"] for g in rows})},
+            "receipts_connected": conn["connected"], "rows": rows}
