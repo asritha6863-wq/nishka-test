@@ -53,6 +53,9 @@ async def send_whatsapp_text(
     except Exception:  # noqa: BLE001
         pass
     ctx = context or {}
+    from helpers import delivery_trial  # pt.531 — scheduled-job trial: goes to the trial person only
+    if delivery_trial.active():
+        return await delivery_trial.whatsapp(recipient_phone, message_text, ctx)
     recipient_phone = await _to_e164(recipient_phone, ctx)
     if ctx.get("employee_id"):  # pt.427 — the person's own alert preferences (approvals / OTPs are never muted)
         try:
@@ -183,6 +186,9 @@ async def send_whatsapp_template(
     """
     Send a pre-approved template message via WhatsApp Cloud API.
     """
+    from helpers import delivery_trial
+    if delivery_trial.active():
+        return await delivery_trial.whatsapp(recipient_phone, f"[template {template_name}] " + " · ".join(str(p) for p in (template_parameters or [])), {})
     if not config:
         config = await get_whatsapp_config()
     if not config:

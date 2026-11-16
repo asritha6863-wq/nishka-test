@@ -937,15 +937,7 @@ async def cron_weekly_payout(request: Request, background: BackgroundTasks):
 
     async def work():
         try:
-            pol = await load_policy()
-            if not pol.get("auto_generate"):
-                return
-            ws = _week_start(_today_uae()) - timedelta(days=7)
-            if await db[RUNS].find_one({"week_start": _iso(ws), "status": {"$in": ["paid", "partial"]}}):
-                return
-            run = await generate_run(ws, "scheduler")
-            await _notify_sheet_ready(run)
-            logger.info("[scheme-payout] %s → AED %s to %s sellers", run_id, run["totals"]["payable"], run["totals"]["sellers"])
+            logger.info("[scheme-payout] %s → %s", run_id, await run_weekly_payout_job())
         except Exception as e:  # noqa: BLE001
             logger.error("[scheme-payout] %s failed: %s", run_id, e)
 
@@ -961,17 +953,7 @@ async def cron_customer_nudges(request: Request, background: BackgroundTasks):
         return JSONResponse({"accepted": True, "duplicate": True, "run_id": run_id}, status_code=202)
 
     async def work():
-        try:
-            res = await run_customer_nudges()
-            logger.info("[scheme-nudge] %s → %s", run_id, res.get("sent", res.get("reason")))
-        except Exception as e:  # noqa: BLE001
-            logger.error("[scheme-nudge] %s failed: %s", run_id, e)
-        try:
-            from routes.scheme_crm import run_overdue_nudges
-            res = await run_overdue_nudges()
-            logger.info("[scheme-overdue-nudge] %s → %s", run_id, res.get("sent", res.get("reason")))
-        except Exception as e:  # noqa: BLE001
-            logger.error("[scheme-overdue-nudge] %s failed: %s", run_id, e)
+        logger.info("[scheme-nudge] %s → %s", run_id, await run_customer_nudge_job())
 
     background.add_task(work)
     return JSONResponse({"accepted": True, "run_id": run_id}, status_code=202)
@@ -1117,18 +1099,53 @@ async def cron_overdue_sheet(request: Request, background: BackgroundTasks):
 
     async def work():
         try:
-            from routes.scheme_crm import snapshot_trend
-            await snapshot_trend()
-        except Exception as e:  # noqa: BLE001
-            logger.error("[scheme-trend] %s snapshot failed: %s", run_id, e)
-        try:
-            pol = await load_policy()
-            if not pol.get("overdue_sheet_enabled"):
-                return
-            res = await send_overdue_sheets()
-            logger.info("[scheme-overdue-sheet] %s → %s store(s), %s customers", run_id, len(res["stores"]), res["customers"])
+            logger.info("[scheme-overdue-sheet] %s → %s", run_id, await run_overdue_sheet_job())
         except Exception as e:  # noqa: BLE001
             logger.error("[scheme-overdue-sheet] %s failed: %s", run_id, e)
 
     background.add_task(work)
     return JSONResponse({"accepted": True, "run_id": run_id}, status_code=202)
+
+
+# ── pt.531 — the three jobs above as plain functions (also run by routes/scheduled_jobs on the server's own clock) ──
+async def run_weekly_payout_job() -> dict:
+    pol = await load_policy()
+    if not pol.get("auto_generate"):
+        return {"skipped": "auto-generate is off in the scheme policy"}
+    ws = _week_start(_today_uae()) - timedelta(days=7)
+    if await db[RUNS].find_one({"week_start": _iso(ws), "status": {"$in": ["paid", "partial"]}}):
+        return {"skipped": f"week of {_iso(ws)} already paid"}
+    run = await generate_run(ws, "scheduler")
+    await _notify_sheet_ready(run)
+    return {"week_start": _iso(ws), "payable": run["totals"]["payable"], "sellers": run["totals"]["sellers"]}
+
+
+async def run_customer_nudge_job() -> dict:
+    out: dict = {}
+    try:
+        res = await run_customer_nudges()
+        out["due_tomorrow"] = res.get("sent", res.get("reason"))
+    except Exception as e:  # noqa: BLE001
+        logger.error("[scheme-nudge] failed: %s", e)
+        out["due_tomorrow"] = f"error: {str(e)[:160]}"
+    try:
+        from routes.scheme_crm import run_overdue_nudges
+        res = await run_overdue_nudges()
+        out["overdue"] = res.get("sent", res.get("reason"))
+    except Exception as e:  # noqa: BLE001
+        logger.error("[scheme-overdue-nudge] failed: %s", e)
+        out["overdue"] = f"error: {str(e)[:160]}"
+    return out
+
+
+async def run_overdue_sheet_job() -> dict:
+    try:
+        from routes.scheme_crm import snapshot_trend
+        await snapshot_trend()
+    except Exception as e:  # noqa: BLE001
+        logger.error("[scheme-trend] snapshot failed: %s", e)
+    pol = await load_policy()
+    if not pol.get("overdue_sheet_enabled"):
+        return {"skipped": "overdue sheet is off in the scheme policy"}
+    res = await send_overdue_sheets()
+    return {"stores": len(res["stores"]), "customers": res["customers"]}

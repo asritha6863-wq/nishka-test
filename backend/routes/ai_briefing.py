@@ -158,6 +158,7 @@ async def _deliver(text: str, recipients: List[Dict[str, Any]], title: str, brie
 
 
 async def run_briefing(*, dry_run: bool = False, force: bool = False, only: Optional[str] = None, requested_by: str = "cron") -> Dict[str, Any]:
+    from helpers import delivery_trial
     if not llm_key():
         return {"skipped": "LLM key missing"}
     from routes.ai_assistant import access_setting
@@ -196,7 +197,8 @@ async def run_briefing(*, dry_run: bool = False, force: bool = False, only: Opti
         delivered = [] if dry_run else await _deliver(text, recipients, title, bid)
         doc = {"briefing_id": bid, "date": today, "scope": key, "title": title, "text": text, "data": data, "model": TEXT_MODEL[1],
                "recipients": delivered if not dry_run else [{k: r[k] for k in ("employee_id", "name", "role")} for r in recipients],
-               "dry_run": dry_run, "requested_by": requested_by, "created_at": datetime.now(timezone.utc).isoformat()}
+               "dry_run": dry_run, "requested_by": requested_by, "created_at": datetime.now(timezone.utc).isoformat(),
+               **({"trial": True} if delivery_trial.active() else {})}  # pt.531 — trial run: shown in the app only to the trial person / SuperAdmins
         await db[COL].insert_one(dict(doc))
         results.append({"scope": key, "briefing_id": bid, "chars": len(text), "recipients": len(recipients),
                         "whatsapp_sent": sum(1 for d in delivered if d["whatsapp"].get("sent")), "text": text})
@@ -230,7 +232,8 @@ async def latest(request: Request):
     full = is_full_access(u["employee_id"], str(u.get("role") or ""))
     if not scopes:
         return {"briefing": None, "scopes": [], "can_manage": full}
-    d = await db[COL].find_one({"scope": {"$in": scopes}, "dry_run": {"$ne": True}}, {"_id": 0, "data": 0}, sort=[("created_at", -1)])
+    q = {"scope": {"$in": scopes}, "dry_run": {"$ne": True}, **({} if full else {"trial": {"$ne": True}})}
+    d = await db[COL].find_one(q, {"_id": 0, "data": 0}, sort=[("created_at", -1)])
     if d:
         d["recipients"] = len(d.get("recipients") or [])
     return {"briefing": d, "scopes": scopes, "can_manage": full, "model": TEXT_MODEL_LABEL}

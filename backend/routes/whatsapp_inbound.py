@@ -221,6 +221,14 @@ async def handle_inbound_text(phone: str, text: str, *, msg_id: str = "", provid
         await db[LOG].insert_one(dict(rec))
         return {"ok": True, "outcome": outcome, "reply": reply, "send": res}
     clean = text.strip()
+    from helpers import wa_remind  # pt.531 — "remind" → nudge whoever holds the listed tickets / requests (no Claude call)
+    if wa_remind.is_remind(clean):
+        reply = await wa_remind.handle(u, clean, bool(gate.get("management")) and gate.get("intents") is None)
+        rec.update(outcome="remind", reply=reply[:1500])
+        res = await _send_reply(digits, reply, u["employee_id"]) if send else {"skipped": True}
+        rec["sent"] = bool(res.get("success"))
+        await db[LOG].insert_one(dict(rec))
+        return {"ok": True, "outcome": "remind", "employee_id": u["employee_id"], "reply": reply, "send": res}
     if _is_ack(clean):
         rec.update(outcome="ignored_short")
         await db[LOG].insert_one(dict(rec))
@@ -242,6 +250,10 @@ async def handle_inbound_text(phone: str, text: str, *, msg_id: str = "", provid
         logger.exception("[wa-inbound] answer failed: %s", e)
         ans = {"answer": "Sorry — the assistant is busy, please ask again in a moment.", "intent": "error", "error": str(e)[:200]}
     reply = _for_whatsapp(ans.get("answer") or "")
+    try:
+        await wa_remind.remember(u["employee_id"], ans.get("data") or {})
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[wa-inbound] could not keep the listed items: %s", e)
     res = await _send_reply(digits, reply, u["employee_id"]) if send else {"skipped": True}
     rec.update(outcome="answered" if not ans.get("error") else "answer_error", reply=reply[:1500], intent=ans.get("intent"), session_id=s["session_id"],
                sent=bool(res.get("success")), suppressed=bool(res.get("suppressed")), send_error=res.get("error") or res.get("reason"))

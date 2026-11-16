@@ -24,7 +24,9 @@ EMAIL_LOG = "signin_email_log"  # pt.530 — sign-in code e-mails (WhatsApp send
 CODE_SOURCES = ("routes.signin_security", "routes.portal_login", "routes.otp_auth")
 _BG: set = set()
 TTL, COOLDOWN, MAX_TRIES, MAX_RESENDS = 300, 45, 5, 3
-DEFAULTS = {"code_whatsapp": True, "code_email": True, "app_code_scope": "portal", "trust_days": 7, "reminder_email": True, "reminder_whatsapp": False}
+DEFAULTS = {"code_whatsapp": True, "code_email": True, "app_code_scope": "portal", "trust_days": 7, "reminder_email": True, "reminder_whatsapp": False,
+            "app_launched": False, "launched_at": None, "launched_by": None}
+CONTACT = ("official_mobile", "personal_mobile", "mobile_number", "work_email", "email", "personal_email", "nationality")
 PORTAL_ROLES = {"hr", "coo", "chairman", "superadmin", "it", "md", "director"}
 ADMIN_ROLES = {"hr", "it", "superadmin"}
 _indexed = False
@@ -73,7 +75,7 @@ def _destinations(user: dict, cfg: dict) -> dict:
     from helpers.security_alerts import login_alert_email
     from routes.otp_auth import _choose_otp_mobile
     raw, _ = _choose_otp_mobile(user)
-    mobile = normalize_phone_intl(raw) if raw else ""
+    mobile = normalize_phone_intl(raw, nationality=user.get("nationality")) if raw else ""  # pt.531 — 10-digit home number → country from nationality (was +971…)
     email, _ = login_alert_email(user)
     return {"mobile": mobile if cfg["code_whatsapp"] and len(mobile) >= 8 else "", "email": email if cfg["code_email"] else ""}
 
@@ -241,8 +243,7 @@ def new_device_text(first: str, device_name: str, kind: str, when: str, ip: str,
 
 
 async def alert_new_device(eid: str, device_name: str, kind: str, ip: str = "") -> dict:
-    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1, "is_test_account": 1, "official_mobile": 1, "personal_mobile": 1,
-                                                       "mobile_number": 1, "work_email": 1, "email": 1, "personal_email": 1})
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1, "is_test_account": 1, **{k: 1 for k in CONTACT}})
     if not u or u.get("is_test_account"):
         return {"skipped": "test account or not found"}
     dest = _destinations(u, {**DEFAULTS, "code_whatsapp": True, "code_email": True})
@@ -355,9 +356,7 @@ async def put_settings(body: SettingsIn, request: Request):
 
 
 # ── Password Progress Board ───────────────────────────────────────────────
-@router.get("/password-progress")
-async def password_progress(request: Request):
-    _hr(request)
+async def _progress_rows() -> list:
     last_login = {r["_id"]: r["at"] async for r in db.sessions.aggregate([{"$group": {"_id": "$employee_id", "at": {"$max": "$created_at"}}}])}
     reminded = {}
     async for r in db.password_reminders.aggregate([{"$group": {"_id": "$employee_id", "at": {"$max": "$at"}, "n": {"$sum": 1}}}]):
@@ -365,7 +364,7 @@ async def password_progress(request: Request):
     rows = []
     async for u in db.users.find({"is_active": {"$ne": False}, "status": {"$ne": "inactive"}, "is_test_account": {"$ne": True}},
                                  {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "department": 1, "designation": 1, "role": 1, "password_changed_at": 1,
-                                  "must_change_password": 1, "official_mobile": 1, "personal_mobile": 1, "mobile_number": 1, "work_email": 1, "email": 1, "personal_email": 1}).sort("employee_id", 1):
+                                  "must_change_password": 1, **{k: 1 for k in CONTACT}}).sort("employee_id", 1):
         dest = _destinations(u, {**DEFAULTS, "code_whatsapp": True, "code_email": True})
         rem = reminded.get(u["employee_id"]) or {}
         ll = last_login.get(u["employee_id"])
@@ -373,10 +372,35 @@ async def password_progress(request: Request):
                      "status": "done" if u.get("password_changed_at") else "pending", "changed_at": u.get("password_changed_at"), "must_change": bool(u.get("must_change_password")),
                      "last_login": _utc(ll).isoformat() if ll else None, "has_mobile": bool(dest["mobile"]), "has_email": bool(dest["email"]),
                      "last_reminded_at": _utc(rem["at"]).isoformat() if rem.get("at") else None, "reminders": rem.get("n", 0)})
+    return rows
+
+
+def race_board(rows: list) -> list:
+    """pt.531 — Branch Password Race: stores ranked by the share of staff who set their own password (ties → more done first)."""
+    by: dict = {}
+    for r in rows:
+        b = by.setdefault(r.get("branch") or "—", {"branch": r.get("branch") or "—", "total": 0, "done": 0, "pending": []})
+        b["total"] += 1
+        if r["status"] == "done":
+            b["done"] += 1
+        else:
+            b["pending"].append((r.get("name") or r["employee_id"]).title())
+    out = sorted(by.values(), key=lambda b: (-(b["done"] / b["total"]), -b["done"], b["branch"]))
+    for i, b in enumerate(out, 1):
+        b.update(rank=i, pct=round(b["done"] * 100 / b["total"]), pending_count=len(b["pending"]), pending=b["pending"][:12])
+    return out
+
+
+@router.get("/password-progress")
+async def password_progress(request: Request):
+    _hr(request)
+    rows = await _progress_rows()
     cfg = await settings()
     done = sum(1 for r in rows if r["status"] == "done")
     return {"summary": {"total": len(rows), "done": done, "pending": len(rows) - done}, "rows": rows,
-            "channels": {"reminder_email": cfg["reminder_email"], "reminder_whatsapp": cfg["reminder_whatsapp"]}}
+            "channels": {"reminder_email": cfg["reminder_email"], "reminder_whatsapp": cfg["reminder_whatsapp"]},
+            "launch": {"app_launched": cfg["app_launched"], "launched_at": cfg["launched_at"], "launched_by": cfg["launched_by"]},
+            "race": race_board(rows) if cfg["app_launched"] else []}
 
 
 class ChannelsIn(BaseModel):
@@ -394,6 +418,25 @@ async def put_channels(body: ChannelsIn, request: Request):
     return {"reminder_email": cfg["reminder_email"], "reminder_whatsapp": cfg["reminder_whatsapp"]}
 
 
+class LaunchIn(BaseModel):
+    app_launched: bool
+
+
+@router.put("/password-progress/launch")
+async def put_launch(body: LaunchIn, request: Request):
+    """pt.531 — 'App launched': WhatsApp password reminders on (automatic, every 2 days to who is still pending), the Branch Password Race
+    board for HR and a daily race update to each store manager. Switching it off stops all three."""
+    actor = _hr(request)
+    patch = {"config.app_launched": body.app_launched, "config.reminder_whatsapp": body.app_launched}
+    if body.app_launched:
+        patch.update({"config.launched_at": _now().isoformat(), "config.launched_by": actor.get("employee_id")})
+    await db.settings.update_one({"setting_type": "signin_security"}, {"$set": {"setting_type": "signin_security", **patch}}, upsert=True)
+    await log_audit(employee_id=actor.get("employee_id"), action="app_launched" if body.app_launched else "app_launch_undone",
+                    details="App launched — WhatsApp password reminders, Branch Password Race and the daily race update are on" if body.app_launched else "App-launched switch turned off")
+    cfg = await settings()
+    return {"app_launched": cfg["app_launched"], "launched_at": cfg["launched_at"], "reminder_whatsapp": cfg["reminder_whatsapp"]}
+
+
 class RemindIn(BaseModel):
     employee_ids: List[str]
 
@@ -403,18 +446,13 @@ def _remind_text(first: str) -> str:
             f"you'll be asked to choose a new one (or go to Profile → Change password). — Nishka HR")
 
 
-@router.post("/password-progress/remind")
-async def remind(body: RemindIn, request: Request):
-    """One tap: remind the chosen people who have not set their own password (once a day each), on the channels switched on."""
-    actor = _hr(request)
+async def send_password_reminders(ids: List[str], by: str, gap_hours: int = 20) -> dict:
+    """Remind the chosen people who have not set their own password (at most once per gap_hours each), on the channels switched on."""
     cfg = await settings()
-    if not (cfg["reminder_email"] or cfg["reminder_whatsapp"]):
-        raise HTTPException(400, "Switch on e-mail or WhatsApp reminders first")
-    ids = list(dict.fromkeys(str(x).strip() for x in body.employee_ids if str(x).strip()))[:300]
-    since, sent, skipped = _now() - timedelta(hours=20), [], []
+    since, sent, skipped = _now() - timedelta(hours=gap_hours), [], []
     for eid in ids:
         u = await db.users.find_one({"employee_id": eid, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "password_changed_at": 1, "is_test_account": 1,
-                                                                                         "official_mobile": 1, "personal_mobile": 1, "mobile_number": 1, "work_email": 1, "email": 1, "personal_email": 1})
+                                                                                         **{k: 1 for k in CONTACT}})
         if not u or u.get("is_test_account"):
             skipped.append({"employee_id": eid, "reason": "not found"})
             continue
@@ -422,14 +460,13 @@ async def remind(body: RemindIn, request: Request):
             skipped.append({"employee_id": eid, "reason": "already set"})
             continue
         if await db.password_reminders.find_one({"employee_id": eid, "at": {"$gte": since}}):
-            skipped.append({"employee_id": eid, "reason": "reminded today"})
+            skipped.append({"employee_id": eid, "reason": "reminded recently"})
             continue
         dest = _destinations(u, {**DEFAULTS, "code_whatsapp": cfg["reminder_whatsapp"], "code_email": cfg["reminder_email"]})
         if not dest["mobile"] and not dest["email"]:
             skipped.append({"employee_id": eid, "reason": "no e-mail / mobile"})
             continue
-        first = (u.get("name") or "").split(" ")[0].title() or "there"
-        text = _remind_text(first)
+        text = _remind_text((u.get("name") or "").split(" ")[0].title() or "there")
         try:
             if dest["mobile"]:
                 from routes.whatsapp_service import send_whatsapp_text
@@ -441,10 +478,127 @@ async def remind(body: RemindIn, request: Request):
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[password-reminder] {eid}: {e}")
         ch = [c for c, on in (("whatsapp", dest["mobile"]), ("email", dest["email"])) if on]
-        await db.password_reminders.insert_one({"employee_id": eid, "at": _now(), "channels": ch, "by": actor.get("employee_id")})
+        await db.password_reminders.insert_one({"employee_id": eid, "at": _now(), "channels": ch, "by": by})
         sent.append({"employee_id": eid, "channels": ch})
-    await log_audit(employee_id=actor.get("employee_id"), action="password_reminders_sent", details=f"{len(sent)} sent, {len(skipped)} skipped")
     return {"sent": sent, "skipped": skipped}
+
+
+@router.post("/password-progress/remind")
+async def remind(body: RemindIn, request: Request):
+    """One tap: remind the chosen people who have not set their own password (once a day each), on the channels switched on."""
+    actor = _hr(request)
+    cfg = await settings()
+    if not (cfg["reminder_email"] or cfg["reminder_whatsapp"]):
+        raise HTTPException(400, "Switch on e-mail or WhatsApp reminders first")
+    ids = list(dict.fromkeys(str(x).strip() for x in body.employee_ids if str(x).strip()))[:300]
+    out = await send_password_reminders(ids, actor.get("employee_id"))
+    await log_audit(employee_id=actor.get("employee_id"), action="password_reminders_sent", details=f"{len(out['sent'])} sent, {len(out['skipped'])} skipped")
+    return out
+
+
+# ── pt.531 — App-launched daily jobs (run by routes/scheduled_jobs) ──────────
+async def run_password_auto_reminders() -> dict:
+    cfg = await settings()
+    if not cfg["app_launched"]:
+        return {"skipped": "app not launched"}
+    ids = [r["employee_id"] for r in await _progress_rows() if r["status"] == "pending"][:200]
+    out = await send_password_reminders(ids, "auto", gap_hours=46)
+    return {"sent": len(out["sent"]), "skipped": len(out["skipped"])}
+
+
+def race_text(first: str, mine: list, board: list) -> str:
+    lead = board[0]
+    lines = [f"🏁 Branch Password Race · {(_now() + timedelta(hours=4)).strftime('%d/%m')}", f"Hi {first},"]
+    for b in mine:
+        more = f" +{b['pending_count'] - 8} more" if b["pending_count"] > 8 else ""
+        lines.append(f"*{b['branch']}* is #{b['rank']} of {len(board)} — {b['done']}/{b['total']} done ({b['pct']}%). Still to set: {', '.join(b['pending'][:8])}{more}.")
+    lines.append(f"Leader: {lead['branch']} {lead['pct']}%. Ask your team to sign in to Nishka One and set their own password today.")
+    return "\n".join(lines)
+
+
+async def run_race_updates() -> dict:
+    """Each store manager: their store's rank, % done and who is still pending (only stores with someone pending)."""
+    cfg = await settings()
+    if not cfg["app_launched"]:
+        return {"skipped": "app not launched"}
+    from helpers.branch_scope import normalize_branch
+    from helpers.notifications import create_bulk_notifications
+    from routes.whatsapp_service import send_whatsapp_text
+    board = race_board(await _progress_rows())
+    by_branch = {normalize_branch(b["branch"]): b for b in board}
+    heads: dict = {}
+    async for br in db.branches.find({"status": {"$ne": "inactive"}, "manager_id": {"$nin": [None, ""]}}, {"_id": 0, "branch_id": 1, "name": 1, "manager_id": 1}):
+        b = by_branch.get(normalize_branch(br.get("branch_id") or br.get("name") or ""))
+        if b and b["pending_count"]:
+            heads.setdefault(str(br["manager_id"]), []).append(b)
+    sent = []
+    for eid, mine in heads.items():
+        u = await db.users.find_one({"employee_id": eid, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, **{k: 1 for k in CONTACT}})
+        if not u:
+            continue
+        text = race_text((u.get("name") or "").split(" ")[0].title() or "there", mine, board)
+        dest = _destinations(u, {**DEFAULTS, "code_whatsapp": True, "code_email": False})
+        try:
+            if dest["mobile"]:
+                await send_whatsapp_text(dest["mobile"], text, context={"module": "routes.password_progress", "kind": "password_race", "employee_id": eid})
+            await create_bulk_notifications([eid], "Branch Password Race", text.split("\n", 2)[-1][:240], "password_race", "password_race", eid)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[password-race] {eid}: {e}")
+        sent.append({"employee_id": eid, "stores": [b["branch"] for b in mine]})
+    return {"sent": len(sent), "managers": sent}
+
+
+# ── pt.531 — fix a wrong mobile / e-mail straight from the failed-code card ──
+async def _contact_view(eid: str) -> dict:
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1, **{k: 1 for k in CONTACT}})
+    if not u:
+        raise HTTPException(404, "Employee not found")
+    from routes.otp_auth import _choose_otp_mobile
+    raw, field = _choose_otp_mobile(u)
+    dest = _destinations(u, {**DEFAULTS, "code_whatsapp": True, "code_email": True})
+    return {**{k: u.get(k) for k in ("employee_id", "name", *CONTACT)}, "mobile_field": {"official": "official_mobile", "personal": "personal_mobile", "mobile": "mobile_number"}.get(field, "official_mobile"),
+            "mobile_raw": raw, "code_goes_to": dest["mobile"], "email_used": dest["email"]}
+
+
+@router.get("/signin-security/contact/{eid}")
+async def get_contact(eid: str, request: Request):
+    _hr(request)
+    return await _contact_view(eid)
+
+
+class ContactIn(BaseModel):
+    mobile: Optional[str] = None
+    email: Optional[str] = None
+
+
+@router.put("/signin-security/contact/{eid}")
+async def put_contact(eid: str, body: ContactIn, request: Request):
+    """HR / IT / Super Admin / 007: correct the mobile the sign-in code goes to (saved with its country code) or the e-mail."""
+    import re
+    from helpers.email_settings import normalize_phone_intl
+    from helpers.security_alerts import login_alert_email
+    actor = _hr(request)
+    cur = await _contact_view(eid)
+    patch, notes = {}, []
+    if body.mobile is not None:
+        m = normalize_phone_intl(body.mobile.strip(), nationality=cur.get("nationality")) or ""
+        if not re.fullmatch(r"\+\d{10,15}", m) or (m.startswith("+971") and not re.fullmatch(r"\+9715\d{8}", m)):
+            raise HTTPException(400, "Type the mobile with its country code, e.g. +971501234567 or +919876543210")
+        patch[cur["mobile_field"]] = m
+        notes.append(f"mobile {cur['mobile_field']}: {(cur.get('mobile_raw') or '—')} → {m}")
+    if body.email is not None:
+        e = body.email.strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", e):
+            raise HTTPException(400, "Type a valid e-mail address")
+        field = "work_email" if login_alert_email({"work_email": e})[1] == "official" else "personal_email"
+        patch[field] = e
+        notes.append(f"{field}: {cur.get(field) or '—'} → {e}")
+    if not patch:
+        raise HTTPException(400, "Nothing to change")
+    await db.users.update_one({"employee_id": eid}, {"$set": {**patch, "updated_at": _now().isoformat()}})
+    await db.signin_contact_fixes.insert_one({"employee_id": eid, "at": _now().isoformat(), "by": actor.get("employee_id"), "changes": notes})
+    await log_audit(employee_id=actor.get("employee_id"), action="signin_contact_fixed", details=f"{eid}: " + "; ".join(notes))
+    return await _contact_view(eid)
 
 
 # ── pt.530 — Code delivery report (HR): sign-in codes that did not reach WhatsApp / e-mail ──
@@ -490,10 +644,15 @@ async def delivery_report(request: Request, days: int = 7):
         g["last_at"], g["problem"] = f["at"], f["problem"]
     rows = sorted(groups.values(), key=lambda g: g["last_at"], reverse=True)[:60]
     eids = [g["employee_id"] for g in rows if g["employee_id"]]
-    users = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": eids}}, {"_id": 0, "employee_id": 1, "branch_id": 1, "designation": 1})}
+    users = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": eids}}, {"_id": 0, "employee_id": 1, "branch_id": 1, "designation": 1, **{k: 1 for k in CONTACT}})}
     last_in = {r["_id"]: _utc(r["at"]) async for r in db.sessions.aggregate([{"$match": {"employee_id": {"$in": eids}}}, {"$group": {"_id": "$employee_id", "at": {"$max": "$created_at"}}}])}
+    fixes = {r["_id"]: r["at"] async for r in db.signin_contact_fixes.aggregate([{"$match": {"employee_id": {"$in": eids}}}, {"$group": {"_id": "$employee_id", "at": {"$max": "$at"}}}])}
+    from routes.whatsapp_delivery import _mask as _mask_phone
     for g in rows:
         u, li = users.get(g["employee_id"]) or {}, last_in.get(g["employee_id"])
-        g.update({"branch": u.get("branch_id"), "designation": u.get("designation"), "signed_in_after": bool(li and _utc(g["last_at"]) and li > _utc(g["last_at"]))})
+        dest = _destinations(u, {**DEFAULTS, "code_whatsapp": True, "code_email": True}) if u else {"mobile": "", "email": ""}
+        now_to = (_mask_phone(dest["mobile"]) if dest["mobile"] else "") if g["channel"] == "WhatsApp" else (_mask_email(dest["email"]) if dest["email"] else "")
+        g.update({"branch": u.get("branch_id"), "designation": u.get("designation"), "signed_in_after": bool(li and _utc(g["last_at"]) and li > _utc(g["last_at"])),
+                  "now_goes_to": now_to, "fixed": bool(now_to and now_to != g["to"]), "fixed_at": fixes.get(g["employee_id"])})
     return {"days": days, "summary": {"codes_sent": len(wa) + len(mails), "not_delivered": len(fails), "people": len({g["employee_id"] or g["to"] for g in rows})},
             "receipts_connected": conn["connected"], "rows": rows}

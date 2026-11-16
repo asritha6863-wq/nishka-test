@@ -52,6 +52,9 @@ async def get_email_config():
 
 async def send_email(to_emails: List[str], subject: str, html_body: str, cc: List[str] = None) -> dict:
     """Send an email using configured SMTP settings."""
+    from helpers import delivery_trial  # pt.531 — scheduled-job trial: goes to the trial person only
+    if delivery_trial.active():
+        return await delivery_trial.email(to_emails, subject, html_body, cc=cc)
     config = await get_email_config()
 
     if not config.get("is_configured") or not config.get("sender_email") or not config.get("sender_password"):
@@ -120,6 +123,9 @@ async def send_email_with_attachment(
     request timeout — the file is generated in the background and dropped
     into the requester's inbox the moment it's ready.
     """
+    from helpers import delivery_trial
+    if delivery_trial.active():
+        return await delivery_trial.email(to_emails, subject, html_body, [(attachment_filename, attachment_bytes, attachment_mime)], cc=cc)
     config = await get_email_config()
     if not config.get("is_configured") or not config.get("sender_email") or not config.get("sender_password"):
         return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal."}
@@ -192,6 +198,9 @@ async def send_email_with_attachments(
     """Send ONE email carrying multiple binary attachments (e.g. an Excel +
     a PDF payout sheet in a single message). Mirrors `send_email_with_attachment`
     but accepts a list of (filename, bytes, mime) tuples."""
+    from helpers import delivery_trial
+    if delivery_trial.active():
+        return await delivery_trial.email(to_emails, subject, html_body, attachments, cc=cc)
     config = await get_email_config()
     if not config.get("is_configured") or not config.get("sender_email") or not config.get("sender_password"):
         return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal."}

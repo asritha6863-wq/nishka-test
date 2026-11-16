@@ -182,6 +182,8 @@ app.include_router(ai_assistant.router)
 from routes import ai_briefing  # pt.461 — 10:00 UAE morning AI briefing (company + per-store) + cron
 app.include_router(ai_briefing.router)
 app.include_router(ai_briefing.cron_router)
+from routes import scheduled_jobs as _scheduled_jobs  # pt.531 — the server's own clock for the platform-cron jobs (trial → 007 only)
+app.include_router(_scheduled_jobs.router)
 from routes import ai_voice  # pt.462 — voice questions + spoken answers for the assistant
 app.include_router(ai_voice.router)
 from routes import whatsapp_inbound  # pt.463 — WhatsApp replies to the briefing → Claude answers
@@ -855,6 +857,7 @@ async def _deferred_boot():
             asyncio.create_task(_missed_punch.weekly_loop())  # pt.524 — Monday 10:30 UAE
             asyncio.create_task(_late_warning.late_loop())  # pt.527 — late-time WhatsApp (09:00–21:00 UAE, every 30 min)
             asyncio.create_task(_late_warning.salary_reminder_loop())  # pt.527 — 25th 10:00 UAE: staff with no salary → HR
+            asyncio.create_task(_scheduled_jobs.scheduler_loop())  # pt.531 — briefing / scheme / upload / digest jobs (Render runs no platform cron)
 
             # Start Scheduled Sales Reports scheduler (polls every minute)
             from routes.scheduled_reports import start_scheduler as start_scheduled_reports

@@ -538,7 +538,7 @@ async def answer_for_user(u: Dict[str, Any], session_id: str, question: str, all
     except Exception as e:  # noqa: BLE001
         logger.error("[ai-assistant] answer failed: %s", e)
         return await _finish(session_id, u, s, q, intent, spec, "Sorry — the assistant is busy, please ask again in a moment.", error=str(e)[:200])
-    return await _finish(session_id, u, s, q, intent, spec, answer)
+    return {**(await _finish(session_id, u, s, q, intent, spec, answer)), "data": data}
 
 
 @router.post("/assistant/sessions/{session_id}/ask")

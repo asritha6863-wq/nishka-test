@@ -16,6 +16,11 @@ async def create_notification(
     reference_id: Optional[str] = None
 ) -> Dict:
     """Create a notification for a specific user or all users with a specific role"""
+    from helpers import delivery_trial  # pt.531 — scheduled-job trial: in-app goes to the trial person only
+    if delivery_trial.active():
+        ids = [recipient_employee_id] if recipient_employee_id else [u["employee_id"] for u in await db.users.find({"role": recipient_role, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1}).to_list(1000)]
+        await delivery_trial.inapp(ids, title, message, notification_type, reference_type, reference_id)
+        return {"title": title, "trial": True}
     notification_dict = {
         "notification_id": str(uuid.uuid4()),
         "title": title,
@@ -61,6 +66,9 @@ async def create_bulk_notifications(
     reference_id: Optional[str] = None
 ) -> int:
     """Create notifications for multiple specific users"""
+    from helpers import delivery_trial
+    if delivery_trial.active():
+        return await delivery_trial.inapp(list(employee_ids), title, message, notification_type, reference_type, reference_id)
     count = 0
     for emp_id in employee_ids:
         notification_dict = {

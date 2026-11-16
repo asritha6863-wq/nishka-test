@@ -21,11 +21,12 @@ async function renderPasswordProgress(c) {
       </div>
       <div style="padding:10px 14px;border-radius:10px;background:#FEF2F2;color:#B91C1C;font-weight:800;font-size:13px" data-testid="pp-pending-count">${s.pending} not yet</div>
     </div>
+    ${_ppLaunchCard(d.launch || {})}
     <div data-testid="pp-channels" style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;padding:10px 14px;border:1px solid #E5E7EB;border-radius:10px;margin-bottom:14px;font-size:13px">
       <b>Send reminders by</b>
       ${_ppSwitch('pp-ch-email', 'E-mail', ch.reminder_email)}
       ${_ppSwitch('pp-ch-whatsapp', 'WhatsApp', ch.reminder_whatsapp)}
-      <span style="font-size:11.5px;color:#6B7280">WhatsApp stays off until the app is on the Play Store / App Store — switch it on then.</span>
+      <span style="font-size:11.5px;color:#6B7280">${(d.launch || {}).app_launched ? 'App launched — WhatsApp reminders also go out automatically every 2 days to who is still pending.' : 'WhatsApp switches on by itself when you flip “App launched”.'}</span>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
       <select data-testid="pp-f-status" onchange="_ppFilter.status=this.value;_ppPaint()" style="padding:7px 10px;border:1px solid #ccc;border-radius:8px">
@@ -38,6 +39,7 @@ async function renderPasswordProgress(c) {
     <div id="pp-msg" data-testid="pp-msg" style="font-size:12.5px;min-height:18px;margin-bottom:6px"></div>
     <div id="pp-table"></div>
   </div>
+  ${(d.launch || {}).app_launched ? _ppRaceCard(d.race || []) : ''}
   <div class="card" data-testid="pp-delivery-card" style="max-width:1200px;margin-top:16px">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0;color:#C04365">Sign-in codes that didn't arrive</h3>
       <select data-testid="pp-delivery-days" onchange="_ppDelivery(+this.value)" style="margin-left:auto;padding:6px 9px;border:1px solid #ccc;border-radius:8px">
@@ -60,14 +62,80 @@ async function _ppDelivery(days) {
   const head = '<div data-testid="pp-delivery-summary" style="font-size:12.5px;margin-bottom:8px"><b>' + s.codes_sent + '</b> codes sent · <b style="color:' + (s.not_delivered ? '#B91C1C' : '#047857') + '">' + s.not_delivered + ' not delivered</b> · ' + s.people + ' ' + (s.people === 1 ? 'person' : 'people') + '</div>';
   if (!d.rows.length) { box.innerHTML = head + '<p data-testid="pp-delivery-empty" style="color:#047857;font-weight:700">Every sign-in code reached its WhatsApp / e-mail. 👍</p>'; return; }
   box.innerHTML = head + '<div style="overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><tr style="background:#F9FAFB;text-align:left">'
-    + '<th style="padding:8px">Employee</th><th style="padding:8px">Channel</th><th style="padding:8px">Sent to</th><th style="padding:8px">Problem</th><th style="padding:8px">Times · last</th><th style="padding:8px">Signed in after?</th></tr>'
+    + '<th style="padding:8px">Employee</th><th style="padding:8px">Channel</th><th style="padding:8px">Sent to</th><th style="padding:8px">Problem</th><th style="padding:8px">Times · last</th><th style="padding:8px">Signed in after?</th><th style="padding:8px"></th></tr>'
     + d.rows.map((g, i) => '<tr data-testid="pp-delivery-row-' + i + '" style="border-top:1px solid #F3F4F6">'
       + '<td style="padding:8px"><b>' + _ppEsc(g.name) + '</b><div style="font-size:11px;color:#888">' + _ppEsc(g.employee_id || '—') + (g.branch ? ' · ' + _ppEsc(g.branch) : '') + '</div></td>'
       + '<td style="padding:8px">' + _ppEsc(g.channel) + '</td><td style="padding:8px;font-family:monospace;font-size:12px">' + _ppEsc(g.to || '—') + '</td>'
       + '<td style="padding:8px;color:#B91C1C">' + _ppEsc(g.problem) + '</td>'
       + '<td style="padding:8px;font-size:12px">' + g.times + '× · ' + _ppDate(g.last_at) + '</td>'
-      + '<td style="padding:8px;font-size:12px">' + (g.signed_in_after ? '<span style="color:#047857;font-weight:700">Yes</span>' : '<span style="color:#B45309;font-weight:700">Not yet</span>') + '</td></tr>').join('')
+      + '<td style="padding:8px;font-size:12px">' + (g.signed_in_after ? '<span style="color:#047857;font-weight:700">Yes</span>' : '<span style="color:#B45309;font-weight:700">Not yet</span>') + '</td>'
+      + '<td style="padding:8px;text-align:right;white-space:nowrap">' + (g.fixed ? '<span data-testid="pp-delivery-fixed-' + i + '" style="color:#047857;font-weight:700;font-size:12px">Fixed ✓ now ' + _ppEsc(g.now_goes_to) + '</span> ' : '')
+      + (g.employee_id ? '<button class="btn" data-testid="pp-delivery-fix-' + i + '" onclick="_ppFixOpen(' + i + ')" style="border:1.5px solid #C04365;color:#C04365;font-weight:700;font-size:12px">' + (g.fixed ? 'Edit' : 'Fix') + '</button>' : '') + '</td></tr>'
+      + '<tr id="pp-fix-' + i + '" style="display:none"><td colspan="7" style="padding:0 8px 10px"></td></tr>').join('')
     + '</table></div>';
+  _ppDeliveryRows = d.rows;
+}
+
+let _ppDeliveryRows = [];
+
+/* pt.531 — fix the mobile / e-mail the sign-in code goes to, straight from the card */
+async function _ppFixOpen(i) {
+  const g = _ppDeliveryRows[i], row = document.getElementById('pp-fix-' + i), cell = row.firstElementChild;
+  if (row.style.display !== 'none') { row.style.display = 'none'; return; }
+  row.style.display = ''; cell.innerHTML = '<span style="color:#999;font-size:12px">Loading…</span>';
+  const r = await fetch(API + '/signin-security/contact/' + encodeURIComponent(g.employee_id));
+  const c = await r.json();
+  if (!r.ok) { cell.innerHTML = '<span style="color:#DC2626">' + _ppEsc(c.detail || 'Could not load') + '</span>'; return; }
+  const isMail = g.channel === 'E-mail';
+  const cur = isMail ? (c.email_used || c.work_email || c.personal_email || '') : (c.code_goes_to || c.mobile_raw || '');
+  cell.innerHTML = '<div data-testid="pp-fix-box-' + i + '" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#FFF7F9;border:1px solid #F9D2DC;border-radius:10px;padding:10px 12px">'
+    + '<b style="font-size:12.5px">' + (isMail ? 'E-mail for sign-in codes' : 'Mobile for sign-in codes (with country code)') + '</b>'
+    + '<input id="pp-fix-input-' + i + '" data-testid="pp-fix-input-' + i + '" data-keep-case="1" value="' + _ppEsc(cur) + '" placeholder="' + (isMail ? 'name@example.com' : '+971501234567') + '" style="padding:6px 9px;border:1px solid #ccc;border-radius:8px;min-width:230px;font-family:monospace">'
+    + '<button class="btn" data-testid="pp-fix-save-' + i + '" onclick="_ppFixSave(' + i + ')" style="background:#C04365;color:#fff;font-weight:700">Save</button>'
+    + '<span style="font-size:11.5px;color:#6B7280">' + (isMail ? '' : 'On file: ' + _ppEsc(c.mobile_raw || '—') + ' (' + _ppEsc(c.mobile_field) + ')' + (c.nationality ? ' · ' + _ppEsc(c.nationality) : '')) + '</span>'
+    + '<span id="pp-fix-msg-' + i + '" data-testid="pp-fix-msg-' + i + '" style="font-size:12px"></span></div>';
+}
+
+async function _ppFixSave(i) {
+  const g = _ppDeliveryRows[i], v = document.getElementById('pp-fix-input-' + i).value.trim(), msg = document.getElementById('pp-fix-msg-' + i);
+  const body = g.channel === 'E-mail' ? { email: v } : { mobile: v };
+  const r = await fetch(API + '/signin-security/contact/' + encodeURIComponent(g.employee_id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json();
+  if (!r.ok) { msg.innerHTML = '<span style="color:#DC2626">' + _ppEsc(d.detail || 'Could not save') + '</span>'; return; }
+  msg.innerHTML = '<span style="color:#047857;font-weight:700">Saved ✓ codes now go to ' + _ppEsc(g.channel === 'E-mail' ? d.email_used : d.code_goes_to) + '</span>';
+  setTimeout(() => _ppDelivery(+document.querySelector('[data-testid=pp-delivery-days]').value || 7), 1200);
+}
+
+/* pt.531 — "App launched" switch + Branch Password Race */
+function _ppLaunchCard(l) {
+  const on = !!l.app_launched;
+  return '<div data-testid="pp-launch" style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;padding:12px 14px;border-radius:12px;margin-bottom:14px;font-size:13px;'
+    + (on ? 'background:#ECFDF5;border:1.5px solid #6EE7B7' : 'background:#FFF7ED;border:1.5px dashed #FDBA74') + '">'
+    + '<div style="font-size:22px">' + (on ? '🚀' : '📱') + '</div><div style="flex:1;min-width:240px"><b style="font-size:14px">' + (on ? 'App launched' : 'App not launched yet') + '</b>'
+    + '<div style="font-size:12px;color:#6B7280;margin-top:2px">' + (on ? 'Since ' + _ppDate(l.launched_at) + (l.launched_by ? ' · by ' + _ppEsc(l.launched_by) : '') + ' — WhatsApp password reminders, the Branch Password Race below and a daily race update to every store manager are on.'
+      : 'Flip this once the app is on the Play Store / App Store: it turns on WhatsApp password reminders, the Branch Password Race board and a daily race update to store managers.') + '</div></div>'
+    + '<button class="btn" data-testid="pp-launch-toggle" onclick="_ppLaunch(' + (!on) + ')" style="font-weight:800;' + (on ? 'border:1.5px solid #9CA3AF;color:#374151' : 'background:#C04365;color:#fff') + '">' + (on ? 'Undo launch' : 'App launched') + '</button></div>';
+}
+
+async function _ppLaunch(on) {
+  if (!confirm(on ? 'Turn on WhatsApp password reminders, the Branch Password Race and the daily race update to store managers? Real WhatsApp messages will go to staff.' : 'Stop the WhatsApp password reminders, the race board and the daily race update?')) return;
+  const r = await fetch(API + '/password-progress/launch', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app_launched: on }) });
+  const d = await r.json();
+  if (!r.ok) { alert(d.detail || 'Could not save'); return; }
+  renderPasswordProgress(document.getElementById('content'));
+}
+
+function _ppRaceCard(race) {
+  const medal = n => n === 1 ? '🥇' : n === 2 ? '🥈' : n === 3 ? '🥉' : '#' + n;
+  return '<div class="card" data-testid="pp-race-card" style="max-width:1200px;margin-top:16px"><h3 style="margin:0 0 4px;color:#C04365">🏁 Branch Password Race</h3>'
+    + '<p style="color:#666;font-size:12.5px;margin:0 0 12px">Stores ranked by the share of staff who set their own password. Store managers get their rank and who is pending every morning at 10:15.</p>'
+    + race.map((b, i) => '<div data-testid="pp-race-row-' + i + '" style="display:grid;grid-template-columns:46px 150px 1fr 120px;gap:12px;align-items:center;padding:8px 4px;border-top:1px solid #F3F4F6">'
+      + '<div style="font-size:' + (b.rank <= 3 ? '20px' : '13px') + ';font-weight:800;text-align:center">' + medal(b.rank) + '</div>'
+      + '<div><b>' + _ppEsc(b.branch) + '</b><div style="font-size:11px;color:#888">' + b.done + ' / ' + b.total + ' done</div></div>'
+      + '<div><div style="height:10px;background:#F3F4F6;border-radius:999px;overflow:hidden"><div style="height:100%;width:' + b.pct + '%;background:' + (b.pct === 100 ? '#16A34A' : 'linear-gradient(90deg,#C04365,#E07A95)') + ';border-radius:999px;transition:width .6s ease"></div></div>'
+      + (b.pending_count ? '<div style="font-size:11px;color:#6B7280;margin-top:4px">Pending: ' + b.pending.map(_ppEsc).join(', ') + (b.pending_count > b.pending.length ? ' +' + (b.pending_count - b.pending.length) + ' more' : '') + '</div>' : '<div style="font-size:11px;color:#047857;margin-top:4px;font-weight:700">Everyone done 🎉</div>') + '</div>'
+      + '<div style="text-align:right;font-weight:800;font-size:16px;color:' + (b.pct === 100 ? '#047857' : '#111827') + '">' + b.pct + '%</div></div>').join('')
+    + '</div>';
 }
 
 
