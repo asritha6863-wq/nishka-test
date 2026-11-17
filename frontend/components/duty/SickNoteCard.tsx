@@ -40,7 +40,7 @@ export function SickNoteCard({ notes, employeeId, onChanged, hr }: { notes: Sick
   const restore = async (n: SickNote) => {
     if (!(await confirmDialog('Restore pay?', `${n.name}'s ${dd(n.date)} becomes paid sick leave again on the attendance sheet.`, 'Restore'))) return;
     setBusy(n.note_id);
-    try { await api.post(`/duty-roster/sick-notes/${n.note_id}/restore-pay`, { employee_id: employeeId }); onChanged(); }
+    try { await api.post(`/duty-roster/sick-notes/${n.note_id}/restore-pay`, { employee_id: employeeId }); showAlert('Pay restored', `${n.name}'s ${dd(n.date)} now counts as paid sick leave.`); onChanged(); }
     catch (e: any) { showAlert('Not restored', e?.response?.data?.detail || 'Please try again'); } finally { setBusy(''); }
   };
   return (
@@ -53,8 +53,8 @@ export function SickNoteCard({ notes, employeeId, onChanged, hr }: { notes: Sick
             <Text style={styles.head}>{hr ? `${n.name} · ${n.branch} · ` : ''}{dd(n.date)}{n.date_to && n.date_to !== n.date ? ` – ${dd(n.date_to)}` : ''}</Text>
             <Text style={[styles.status, { color: st[0] }]} testID={`sick-note-status-${n.note_id}`}>{st[1]}{n.status === 'awaiting' ? ` · ${left(n.due_at)}` : ''}{n.late && n.status === 'uploaded' ? ' (after 48 h)' : ''}</Text>
             <View style={styles.actions}>
-              {n.can.upload && <TouchableOpacity disabled={!!busy} style={styles.btn} onPress={() => upload(n, 'camera')} testID={`sick-note-camera-${n.note_id}`}><Ionicons name="camera-outline" size={14} color="#fff" /><Text style={styles.btnText}>{busy === n.note_id ? 'Uploading…' : 'Take photo'}</Text></TouchableOpacity>}
-              {n.can.upload && Platform.OS !== 'web' && <TouchableOpacity disabled={!!busy} style={[styles.btn, styles.btnOutline]} onPress={() => upload(n, 'library')} testID={`sick-note-gallery-${n.note_id}`}><Ionicons name="images-outline" size={14} color="#B91C1C" /><Text style={[styles.btnText, { color: '#B91C1C' }]}>From gallery</Text></TouchableOpacity>}
+              {n.can.upload && !hr && <TouchableOpacity disabled={!!busy} style={styles.btn} onPress={() => upload(n, 'camera')} testID={`sick-note-camera-${n.note_id}`}><Ionicons name="camera-outline" size={14} color="#fff" /><Text style={styles.btnText}>{busy === n.note_id ? 'Uploading…' : 'Take photo'}</Text></TouchableOpacity>}
+              {n.can.upload && !hr && Platform.OS !== 'web' && <TouchableOpacity disabled={!!busy} style={[styles.btn, styles.btnOutline]} onPress={() => upload(n, 'library')} testID={`sick-note-gallery-${n.note_id}`}><Ionicons name="images-outline" size={14} color="#B91C1C" /><Text style={[styles.btnText, { color: '#B91C1C' }]}>From gallery</Text></TouchableOpacity>}
               {n.can.view && <TouchableOpacity style={[styles.btn, styles.btnOutline]} onPress={() => view(n)} testID={`sick-note-view-${n.note_id}`}><Ionicons name="eye-outline" size={14} color="#334155" /><Text style={[styles.btnText, { color: '#334155' }]}>View photo</Text></TouchableOpacity>}
               {hr && n.can.restore_pay && <TouchableOpacity disabled={!!busy} style={[styles.btn, { backgroundColor: '#047857' }]} onPress={() => restore(n)} testID={`sick-note-restore-${n.note_id}`}><Text style={styles.btnText}>Restore pay</Text></TouchableOpacity>}
             </View>

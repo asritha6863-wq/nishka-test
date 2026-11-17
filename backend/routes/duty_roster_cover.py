@@ -491,7 +491,11 @@ async def choose_cover(ref: str, body: CoverActIn):
     cv = await _cover_or_404(ref)
     r = await R.role_of(body.employee_id)
     if not _cover_can(cv, r)["choose"]:
-        raise HTTPException(403 if cv["status"] == "open" else 400, "Only the store manager / Store Director picks who covers" if cv["status"] == "open" else "This cover is already " + cv["status"])
+        if cv["status"] != "open" or cv["mode"] != "volunteers":
+            raise HTTPException(400, "This cover is already " + cv["status"] if cv["status"] != "open" else "Only covers offered to volunteers are picked by the manager")
+        if not _manager_of(r, cv["branch"]):
+            raise HTTPException(403, "Only the store manager / Store Director picks who covers")
+        raise HTTPException(400, "No colleague has volunteered yet")
     if body.cover_id not in {v["employee_id"] for v in cv.get("volunteers") or []}:
         raise HTTPException(400, "Pick one of the colleagues who said they can cover")
     res = await db[COVERS].update_one({"cover_ref": ref, "status": "open"}, {"$set": {"status": "covering"}})
