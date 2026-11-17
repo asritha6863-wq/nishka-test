@@ -12,7 +12,7 @@ export interface AssetFile { file_id: string; kind: 'photo' | 'invoice'; name: s
 
 const MAX = 5;
 
-async function postFile(path: string, uri: string, name: string, type: string) {
+export async function postFile(path: string, uri: string, name: string, type: string) {
   const fd = new FormData();
   if (Platform.OS === 'web') {
     const blob = await (await fetch(uri)).blob();

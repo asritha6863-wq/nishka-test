@@ -9,11 +9,13 @@ import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { SwapList, Swap } from '../../components/duty/SwapList';
+import { CoverList, Cover } from '../../components/duty/CoverList';
+import { SickNoteCard, SickNote } from '../../components/duty/SickNoteCard';
 
 // pt.419 — one approvals inbox: rosters awaiting the Store Director, change requests (Director → HR / owner), shift swaps (store manager)
-type RosterSum = { roster_id: string; branch: string; date_from: string; date_to: string; staff_count: number; created_by_name?: string; submitted_at?: string };
+type RosterSum = { roster_id: string; branch: string; date_from: string; date_to: string; staff_count: number; created_by_name?: string; submitted_at?: string; revision_status?: string | null; revision_by?: string | null };
 type Change = { change_id: string; roster_id: string; branch: string; status: string; requested_by_name: string; requested_at: string; items: { name: string; date: string; from_label: string; to_label: string; reason: string }[]; can: { decide: boolean } };
-type Inbox = { rosters: RosterSum[]; changes: Change[]; swaps: Swap[]; counts: { rosters: number; changes: number; swaps: number; total: number } };
+type Inbox = { rosters: RosterSum[]; changes: Change[]; swaps: Swap[]; covers: Cover[]; sick_notes: SickNote[]; counts: { rosters: number; changes: number; swaps: number; covers: number; sick_notes: number; total: number } };
 
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const nice = (iso: string) => { const d = new Date(iso + 'T00:00:00'); return `${DOW[d.getDay()]} ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`; };
@@ -55,7 +57,7 @@ export default function ApprovalsInbox() {
         <View style={[styles.countPill, data.counts.total === 0 && { backgroundColor: '#DCFCE7' }]} testID="dr-inbox-count"><Text style={[styles.countText, data.counts.total === 0 && { color: '#047857' }]}>{data.counts.total}</Text></View>
       </View>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
-        {data.counts.total === 0 && <View style={styles.empty} testID="dr-inbox-empty"><Ionicons name="checkmark-done-circle-outline" size={40} color="#047857" /><Text style={styles.emptyTitle}>All caught up</Text><Text style={styles.emptySub}>No rosters, change requests or shift swaps are waiting for you.</Text></View>}
+        {data.counts.total === 0 && <View style={styles.empty} testID="dr-inbox-empty"><Ionicons name="checkmark-done-circle-outline" size={40} color="#047857" /><Text style={styles.emptyTitle}>All caught up</Text><Text style={styles.emptySub}>No rosters, today's changes, shift swaps, emergency covers or sick notes are waiting for you.</Text></View>}
 
         {data.rosters.length > 0 && <Text style={styles.section} testID="dr-inbox-rosters">Rosters awaiting your approval · {data.rosters.length}</Text>}
         {data.rosters.map((r) => (
@@ -63,12 +65,12 @@ export default function ApprovalsInbox() {
             <TouchableOpacity onPress={() => router.push(`/duty-roster/${r.roster_id}` as any)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }} testID={`dr-inbox-roster-open-${r.roster_id}`}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.title}>{r.branch} · {nice(r.date_from)} → {nice(r.date_to)}</Text>
-                <Text style={styles.sub}>{r.staff_count} staff · planned by {r.created_by_name || '—'}{r.submitted_at ? ` · sent ${ago(r.submitted_at)}` : ''}</Text>
+                <Text style={styles.sub}>{r.revision_status === 'pending_director' ? `Change to the approved week by ${r.revision_by || '—'}` : `${r.staff_count} staff · planned by ${r.created_by_name || '—'}`}{r.submitted_at && r.revision_status !== 'pending_director' ? ` · sent ${ago(r.submitted_at)}` : ''}</Text>
               </View>
               <Text style={styles.link}>Review</Text><Ionicons name="chevron-forward" size={16} color={Colors.primary} />
             </TouchableOpacity>
             <View style={styles.actions}>
-              <TouchableOpacity disabled={!!busy} onPress={async () => { if (await confirmDialog('Approve & publish?', `${r.branch} ${nice(r.date_from)} → ${nice(r.date_to)}: staff get a WhatsApp + app notification.`, 'Approve')) act(r.roster_id, `/duty-roster/rosters/${r.roster_id}/approve`, {}, 'Roster published.'); }} style={[styles.btn, { backgroundColor: '#047857' }, !!busy && { opacity: 0.5 }]} testID={`dr-inbox-roster-approve-${r.roster_id}`}><Text style={styles.btnText}>{busy === r.roster_id ? 'Working…' : 'Approve & publish'}</Text></TouchableOpacity>
+              <TouchableOpacity disabled={!!busy} onPress={async () => { if (await confirmDialog('Approve & publish?', `${r.branch} ${nice(r.date_from)} → ${nice(r.date_to)}: staff get a WhatsApp + app notification.`, 'Approve')) act(r.roster_id, `/duty-roster/rosters/${r.roster_id}/approve`, {}, 'Roster published.'); }} style={[styles.btn, { backgroundColor: '#047857' }, !!busy && { opacity: 0.5 }]} testID={`dr-inbox-roster-approve-${r.roster_id}`}><Text style={styles.btnText}>{busy === r.roster_id ? 'Working…' : r.revision_status === 'pending_director' ? 'Approve change' : 'Approve & publish'}</Text></TouchableOpacity>
               <TouchableOpacity disabled={!!busy} onPress={() => { setReject({ kind: 'roster', id: r.roster_id, title: `${r.branch} ${nice(r.date_from)}` }); setReason(''); }} style={[styles.btn, styles.btnOutline]} testID={`dr-inbox-roster-reject-${r.roster_id}`}><Text style={[styles.btnText, { color: '#B91C1C' }]}>Send back</Text></TouchableOpacity>
             </View>
           </View>
@@ -92,6 +94,8 @@ export default function ApprovalsInbox() {
         ))}
 
         {data.swaps.length > 0 && <View style={{ marginTop: 14 }}><Text style={styles.section} testID="dr-inbox-swaps">Shift swaps to decide · {data.swaps.length}</Text><SwapList swaps={data.swaps} employeeId={eid} onChanged={load} manage /></View>}
+        {(data.covers || []).length > 0 && <View style={{ marginTop: 14 }}><Text style={styles.section} testID="dr-inbox-covers">Emergency cover — pick who covers · {data.covers.length}</Text><CoverList covers={data.covers} employeeId={eid} onChanged={load} manage /></View>}
+        {(data.sick_notes || []).length > 0 && <View style={{ marginTop: 14 }}><Text style={styles.section} testID="dr-inbox-sick-notes">Sick notes · {data.sick_notes.length}</Text><SickNoteCard notes={data.sick_notes} employeeId={eid} onChanged={load} hr /></View>}
       </ScrollView>
       <Modal visible={!!reject} transparent animationType="fade" onRequestClose={() => setReject(null)}>
         <View style={styles.centerModal}><View style={styles.dialog} testID="dr-inbox-reject-dialog">

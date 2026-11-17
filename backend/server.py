@@ -111,6 +111,8 @@ app.include_router(shifts.router)
 from routes import duty_roster as _duty_roster  # noqa: E402  pt.414
 from routes import duty_roster_ops as _duty_roster_ops  # noqa: E402  pt.485 — nudge + Monday digest (literal paths, before the main router)
 app.include_router(_duty_roster_ops.router)
+from routes import duty_roster_cover as _duty_roster_cover  # noqa: E402  pt.535 — emergency cover + sick notes
+app.include_router(_duty_roster_cover.router)
 app.include_router(_duty_roster.router)
 app.include_router(payroll.router)
 app.include_router(erp_integration.router)

@@ -28,6 +28,32 @@ APPROVER_DESIGNATIONS = ("STORE DIRECTOR",)
 DOW = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 OFF, LEAVE = "OFF", "LEAVE"
 MAX_DAYS = 14
+# pt.535 — every change to an approved roster carries one of these
+REASON_TYPES = {"medical": "Medical", "family_emergency": "Family emergency", "approved_leave": "Approved leave", "swap": "Swap", "store_need": "Store need"}
+
+
+def _reason_type(v: Optional[str]) -> str:
+    v = str(v or "").strip().lower().replace(" ", "_").replace("-", "_")
+    return v if v in REASON_TYPES else ""
+
+
+def history_type(row: dict) -> str:
+    """Older history rows have no reason_type: swaps / leave are known from `kind`, the rest count as Store need."""
+    return row.get("reason_type") or {"swap": "swap", "leave": "approved_leave"}.get(row.get("kind") or "", "store_need")
+
+
+def _rev_update(doc: dict, cells: List[tuple], base_set: dict, inc: int = 0) -> dict:
+    """pt.535 — a change applied to the live week (cover / swap / leave) is copied into a pending edit too, so approving that edit never undoes it."""
+    upd: dict = {"$set": dict(base_set)}
+    if doc.get("revision"):
+        for eid, d, code in cells:
+            if code:
+                upd["$set"][f"revision.entries.{eid}.{d}"] = code
+            else:
+                upd.setdefault("$unset", {})[f"revision.entries.{eid}.{d}"] = ""
+    if inc:
+        upd["$inc"] = {"version": 1, "change_count": inc}
+    return upd
 
 
 def _now() -> str:
@@ -342,8 +368,15 @@ async def _wa(eid: str, text: str, kind: str) -> None:
         logger.warning("[duty-roster] whatsapp to %s failed: %s", eid, e)
 
 
+async def _qa_blocked(eid: str) -> bool:
+    """pt.535 — what a QA test account does only ever reaches QA test accounts (the preview shares the live database)."""
+    return _TEST_SCOPE.get() and not await db.users.find_one({"employee_id": str(eid), "is_test_account": True}, {"_id": 1})
+
+
 async def _ask(kind: str, ref: str, approver: str, title: str, body: str, sub: str = "", ref_type: str = "duty_roster", notif: str = "duty_roster_approval") -> None:
     """pt.508 — approval requests go through the approval engine: WhatsApp once (24 h one-tap link), e-mail buttons, e-mail reminders."""
+    if await _qa_blocked(approver):
+        return
     try:
         from routes import approval_engine
         s = await get_settings()
@@ -353,6 +386,8 @@ async def _ask(kind: str, ref: str, approver: str, title: str, body: str, sub: s
 
 
 async def _notify(eid: str, title: str, body: str, kind: str, wa: bool = True) -> None:
+    if await _qa_blocked(eid):
+        return
     try:
         from helpers.notifications import create_notification
         await create_notification(title, body, kind, recipient_employee_id=eid, reference_type="duty_roster")
@@ -408,11 +443,13 @@ class EntriesIn(BaseModel):
     employee_id: str
     entries: Dict[str, Dict[str, str]]
     notes: Optional[str] = None
+    reason_type: Optional[str] = None
 
 
 class ActIn(BaseModel):
     employee_id: str
     reason: Optional[str] = ""
+    reason_type: Optional[str] = None  # pt.535 — required when an approved week is edited
 
 
 class ChangeItem(BaseModel):
@@ -1218,13 +1255,20 @@ async def get_roster(roster_id: str, employee_id: str = Query(...)):
         doc["revision"]["diff"] = _diff_entries(doc["entries_live"], doc["entries"], doc["days"])
     doc["edit_count"] = int(doc.get("edit_count") or 0)
     rev_pending = bool(rev and rev.get("status") == "pending_director")
+    today = _uae_today().isoformat()
+    # pt.535 — after approval the manager may only change TODAY (approved by the Store Director or HR); HR / owner any day
+    edit_days = list(doc["days"]) if doc["status"] != "published" or r["is_owner"] or r["is_hr"] else [d for d in doc["days"] if d == today]
     doc["can"] = {"plan": planner and (doc["status"] in ("draft", "rejected", "published")),
                   "submit": planner and (doc["status"] in ("draft", "rejected") or (doc["status"] == "published" and bool(rev) and not rev_pending)),
                   "approve": approver and (doc["status"] == "pending_director" or rev_pending),
                   "request_change": False,
                   "approve_change_director": approver, "approve_change_hr": r["can_hr_approve"],
                   "delete": (planner and doc["status"] in ("draft", "rejected", "pending_director")) or ((r["is_owner"] or r["is_hr"]) and doc["status"] != "published") or (r["is_owner"] and doc["status"] == "published"),
-                  "discard_revision": planner and bool(rev)}
+                  "discard_revision": planner and bool(rev),
+                  "edit_days": edit_days if planner else [],
+                  "cover": (planner or approver) and doc["status"] == "published" and doc["days"][-1] >= today}
+    doc["today"] = today
+    doc["reason_types"] = [{"type": k, "label": v} for k, v in REASON_TYPES.items()]
     doc["min_headcount"] = int((s.get("min_headcount") or {}).get(doc["branch"]) or 0)
     doc["thin_share"] = THIN_SHARE
     return doc
@@ -1270,9 +1314,11 @@ async def inbox(employee_id: str = Query(...)):
         if not r["is_owner"]:
             q_s["branch"] = {"$in": sorted(set(r["maker_stores"]) | set(r["approver_stores"]))}
         swaps = [sw for sw in _decorate_swaps(await db[SWAPS].find(q_s, {"_id": 0}).sort("requested_at", 1).to_list(100), r, shifts) if sw["can"]["approve"]]
-    counts = {"rosters": len(rosters), "changes": len(changes), "swaps": len(swaps)}
+    from routes import duty_roster_cover as C  # pt.535 — covers to pick + sick notes for HR
+    extra = await C.inbox_items(r)
+    counts = {"rosters": len(rosters), "changes": len(changes), "swaps": len(swaps), "covers": len(extra["covers"]), "sick_notes": len(extra["sick_notes"])}
     counts["total"] = sum(counts.values())
-    return {"rosters": rosters, "changes": changes, "swaps": swaps, "counts": counts, "shifts": list(shifts.values()),
+    return {"rosters": rosters, "changes": changes, "swaps": swaps, **extra, "counts": counts, "shifts": list(shifts.values()),
             "role": {k: r[k] for k in ("is_owner", "is_hr", "maker_stores", "approver_stores", "can_hr_approve")}}
 
 
@@ -1402,7 +1448,11 @@ async def save_roster(roster_id: str, body: EntriesIn, force: bool = Query(False
         raise HTTPException(422, {"detail": "Fix the blocked items before saving", "validation": v})
     if doc["status"] == "published":  # pt.444 — edits to a published week are kept aside until the store head approves them
         diff = _diff_entries(doc.get("entries") or {}, entries, doc["days"])
-        rev = {"entries": entries, "status": "editing", "by": body.employee_id, "by_name": r["name"], "at": _now(), "note": body.notes or ""}
+        today = _uae_today().isoformat()
+        other = sorted({it["date"] for it in diff if it["date"] != today})
+        if other and not (r["is_owner"] or r["is_hr"]):  # pt.535 — after approval the manager changes only today
+            raise HTTPException(400, f"This week is approved — only today's duties ({_nice(today)}) can be changed here. For {', '.join(_nice(d) for d in other[:3])} use Emergency cover, or the staff can swap shifts in My Duty.")
+        rev = {"entries": entries, "status": "editing", "by": body.employee_id, "by_name": r["name"], "at": _now(), "note": body.notes or "", "reason_type": _reason_type(body.reason_type) or None}
         await db[ROSTERS].update_one({"roster_id": roster_id}, {"$set": {"revision": rev, "updated_at": _now(), "updated_by": body.employee_id}})
         return {"saved": True, "validation": v, "status": "published", "revision": "editing", "changed_cells": len(diff)}
     patch = {"entries": entries, "updated_at": _now(), "updated_by": body.employee_id}
@@ -1431,14 +1481,21 @@ async def submit_roster(roster_id: str, body: ActIn):
         diff = _diff_entries(doc.get("entries") or {}, rev.get("entries") or {}, doc["days"])
         if not diff:
             raise HTTPException(400, "Nothing actually changed")
+        rt = _reason_type(body.reason_type) or rev.get("reason_type") or ""
+        if not rt:
+            raise HTTPException(400, "Pick the reason type: Medical, Family emergency, Approved leave, Swap or Store need")
+        note = (body.reason or "").strip()[:300] or rev.get("note") or ""
         v = await validate(doc["branch"], doc["days"], rev.get("entries") or {}, r["settings"])
         if v["errors"]:
             raise HTTPException(422, {"detail": "Fix the blocked items before submitting", "validation": v})
-        await db[ROSTERS].update_one({"roster_id": roster_id}, {"$set": {"revision.status": "pending_director", "revision.submitted_at": _now(), "revision.submitted_by": body.employee_id, "revision.submitted_by_name": r["name"], "revision.changed_cells": len(diff)}})
-        approvers = [a for a in await _approver_ids(doc["branch"], r["settings"]) if a != body.employee_id]
+        await db[ROSTERS].update_one({"roster_id": roster_id}, {"$set": {"revision.status": "pending_director", "revision.submitted_at": _now(), "revision.submitted_by": body.employee_id, "revision.submitted_by_name": r["name"], "revision.changed_cells": len(diff),
+                                                                         "revision.reason_type": rt, "revision.note": note}})
+        # pt.535 — the Store Director OR HR approves (whoever acts first decides)
+        hr = [h for h in (r["settings"].get("hr_approvers") or DEFAULT_HR)]
+        approvers = [a for a in dict.fromkeys(await _approver_ids(doc["branch"], r["settings"]) + hr) if a != body.employee_id]
         for a in approvers:
-            await _ask("roster", roster_id, a, "Duty roster edited — approve the changes", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])}: {len(diff)} duty change(s) by {r['name']} (edit #{int(doc.get('edit_count') or 0) + 1}). Staff keep the current week until you approve.", sub="rev", ref_type="duty_roster")
-        return {"status": "published", "revision": "pending_director", "changed_cells": len(diff), "notified": approvers}
+            await _ask("roster", roster_id, a, "Duty roster edited — approve the changes", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])}: {len(diff)} duty change(s) by {r['name']} (edit #{int(doc.get('edit_count') or 0) + 1}) — {REASON_TYPES[rt]}{': ' + note if note else ''}. Staff keep the current duty until the Store Director or HR approves.", sub="rev", ref_type="duty_roster")
+        return {"status": "published", "revision": "pending_director", "changed_cells": len(diff), "notified": approvers, "reason_type": rt}
     if doc["status"] not in ("draft", "rejected"):
         raise HTTPException(400, "Already " + doc["status"].replace("_", " "))
     v = await validate(doc["branch"], doc["days"], doc.get("entries") or {}, r["settings"])
@@ -1467,9 +1524,11 @@ async def approve_roster(roster_id: str, body: ActIn):
         diff = _diff_entries(live, proposed, doc["days"])
         names = {x["employee_id"]: x.get("name") for x in await _staff(doc["branch"])}
         now = _now()
+        rt = rev.get("reason_type") or "store_need"
+        why = REASON_TYPES.get(rt, "Store need") + (f": {rev['note']}" if rev.get("note") else "")
         for it in diff:
             await db[HISTORY].insert_one({"branch": doc["branch"], "roster_id": roster_id, "change_id": f"EDIT-{int(doc.get('edit_count') or 0) + 1}", "employee_id": it["employee_id"], "name": names.get(it["employee_id"]),
-                                          "date": it["date"], "from_code": it["from_code"], "to_code": it["to_code"], "reason": rev.get("note") or "roster edited",
+                                          "date": it["date"], "from_code": it["from_code"], "to_code": it["to_code"], "reason": why, "reason_type": rt, "kind": "edit",
                                           "requested_by": rev.get("submitted_by") or rev.get("by"), "requested_by_name": rev.get("submitted_by_name") or rev.get("by_name"), "approved_by": body.employee_id, "approved_by_name": r["name"], "at": now})
         patch = {"entries": proposed, "approved_by": body.employee_id, "approved_by_name": r["name"], "approved_at": now, "updated_at": now, "revision": None,
                  "last_edit": {"by": rev.get("submitted_by"), "by_name": rev.get("submitted_by_name"), "approved_by_name": r["name"], "at": now, "changed_cells": len(diff)}}
@@ -1604,9 +1663,12 @@ async def request_change(roster_id: str, body: ChangeIn):
     blocked = set(s.get("off_blocked_days") or [])
     items = []
     names = {x["employee_id"]: x.get("name") for x in await _staff(doc["branch"])}
+    today = _uae_today().isoformat()
     for it in body.items:
         if it.date not in doc["days"]:
             raise HTTPException(400, f"{it.date} is outside this roster")
+        if it.date != today and not (r["is_owner"] or r["is_hr"]):  # pt.535 — approved week: only today, the rest via cover / swaps
+            raise HTTPException(400, f"This week is approved — only today's duties ({_nice(today)}) can be changed. Use Emergency cover or a shift swap for {_nice(it.date)}.")
         if not (it.reason or "").strip():
             raise HTTPException(400, f"A reason is required for {names.get(it.employee_id, it.employee_id)} on {_nice(it.date)}")
         if it.to_code == OFF and DOW[_d(it.date).weekday()] in blocked:
@@ -1752,13 +1814,18 @@ async def history(employee_id: str = Query(...), branch: Optional[str] = None, w
         q["employee_id"] = staff_id
     rows = await db[HISTORY].find(q, {"_id": 0}).sort("at", -1).to_list(2000)
     per: Dict[str, dict] = {}
+    by_type: Dict[str, int] = {}
     for x in rows:
+        t = history_type(x)
+        x["reason_type"], x["reason_label"] = t, REASON_TYPES[t]
+        by_type[t] = by_type.get(t, 0) + 1
         p = per.setdefault(x["employee_id"], {"employee_id": x["employee_id"], "name": x.get("name"), "branch": x["branch"], "changes": 0, "last_at": x["at"], "reasons": []})
         p["changes"] += 1
         if len(p["reasons"]) < 5:
-            p["reasons"].append(f"{_nice(x['date'])}: {x['from_code'] or '—'} → {x['to_code'] or '—'} ({x['reason']})")
+            p["reasons"].append(f"{_nice(x['date'])}: {x['from_code'] or '—'} → {x['to_code'] or '—'} [{REASON_TYPES[t]}] ({x['reason']})")
     staff_rows = sorted(per.values(), key=lambda p: -p["changes"])
-    return {"since": since, "staff": staff_rows, "items": rows[:300], "total": len(rows)}
+    return {"since": since, "staff": staff_rows, "items": rows[:300], "total": len(rows),
+            "by_type": [{"type": t, "label": REASON_TYPES[t], "changes": n} for t, n in sorted(by_type.items(), key=lambda kv: -kv[1])]}
 
 
 # ───────────────────────── 8 pm reminder of tomorrow's duty ─────────────────────────
@@ -1952,6 +2019,8 @@ async def _reminder_loop():
                 if _past(now, s.get("attendance_alert_live") or "11:00", 11, 0):
                     await send_attendance_alerts("today")
             await swap_housekeeping(s)
+            from routes.duty_roster_cover import sick_note_housekeeping  # pt.535 — 24 h reminder · 48 h → unpaid + HR told
+            await sick_note_housekeeping()
             if now.day == 1 and _past(now, s.get("wo_digest_time_uae") or "09:00", 9, 0):
                 await weekly_off_digest()
             if now.weekday() == 0 and s.get("owed_nudge_enabled", True) and _past(now, s.get("owed_nudge_time_uae") or "11:00", 11, 0):
@@ -2221,10 +2290,11 @@ async def approve_swap(swap_id: str, body: ActIn):
             else:
                 entries[who].pop(day, None)
             await db[HISTORY].insert_one({"branch": sw["branch"], "roster_id": rs["roster_id"], "change_id": sw["swap_id"], "employee_id": who, "name": sw["requester_name"] if who == a else sw["colleague_name"],
-                                          "date": day, "from_code": frm, "to_code": to, "reason": reason, "kind": "swap", "requested_by": a, "requested_by_name": sw["requester_name"],
+                                          "date": day, "from_code": frm, "to_code": to, "reason": reason, "reason_type": "swap", "kind": "swap", "requested_by": a, "requested_by_name": sw["requester_name"],
                                           "approved_by": body.employee_id, "approved_by_name": r["name"], "at": now})
+            doc.setdefault("_cells", []).append((who, day, to))
     for rid, doc in touched.items():
-        await db[ROSTERS].update_one({"roster_id": rid}, {"$set": {"entries": doc["entries"], "updated_at": now}, "$inc": {"version": 1, "change_count": 2 if their_date == my_date else 4}})
+        await db[ROSTERS].update_one({"roster_id": rid}, _rev_update(doc, doc.pop("_cells", []), {"entries": doc["entries"], "updated_at": now}, inc=2 if their_date == my_date else 4))
         await _announce(doc, changed_only={a, b}, headline="Duty roster changed (shift swap approved)")
     await db[SWAPS].update_one({"swap_id": swap_id}, {"$set": {"status": "approved", "approved_by": body.employee_id, "approved_by_name": r["name"], "approved_at": now}, "$push": {"trail": {"step": "approved", "by": body.employee_id, "name": r["name"], "at": now}}})
     return {"status": "approved", "rosters_updated": len(touched)}
@@ -2527,13 +2597,13 @@ async def apply_leave_to_rosters(employee_id: str, start_date: str, end_date: st
             reason = f"Approved leave{(' (' + leave_type + ')') if leave_type else ''}"
             for d, frm in changed:
                 await db[HISTORY].insert_one({"branch": doc["branch"], "roster_id": doc["roster_id"], "change_id": leave_id or "leave", "employee_id": employee_id, "name": u.get("name"), "date": d,
-                                              "from_code": frm, "to_code": LEAVE, "reason": reason, "kind": "leave", "requested_by": "system", "requested_by_name": "Leave approval",
+                                              "from_code": frm, "to_code": LEAVE, "reason": reason, "reason_type": "approved_leave", "kind": "leave", "requested_by": "system", "requested_by_name": "Leave approval",
                                               "approved_by": "system", "approved_by_name": "HR leave approval", "at": _now()})
-            await db[ROSTERS].update_one({"roster_id": doc["roster_id"]}, {"$set": patch, "$inc": {"version": 1, "change_count": len(changed)}})
+            await db[ROSTERS].update_one({"roster_id": doc["roster_id"]}, _rev_update(doc, [(employee_id, d, LEAVE) for d, _ in changed], patch, inc=len(changed)))
             days_txt = ", ".join(_nice(d) for d, _ in changed)
             await _notify(employee_id, "Duty roster updated — leave", f"{doc['branch']}: your approved leave is now on the roster ({days_txt}).", "duty_roster")
             for m in sorted(set(await _store_makers(doc["branch"], s)) | set((s.get("store_roles") or {}).get(doc["branch"], {}).get("approvers") or [])):
-                await _notify(m, "Roster changed — approved leave", f"{doc['branch']}: {u.get('name')} is on leave {days_txt} — previous duty: " + ", ".join(_code_label(frm, shifts) if frm else "—" for _, frm in changed) + ". Please cover the shift.", "duty_roster")
+                await _notify(m, "Roster changed — approved leave", f"{doc['branch']}: {u.get('name')} is on leave {days_txt} — previous duty: " + ", ".join(_code_label(frm, shifts) if frm else "—" for _, frm in changed) + ". Arrange cover in the roster → Emergency cover if needed.", "duty_roster")
         else:
             await db[ROSTERS].update_one({"roster_id": doc["roster_id"]}, {"$set": patch})
             await _notify(doc["created_by"], "Draft roster updated — leave", f"{doc['branch']} {_nice(doc['date_from'])}–{_nice(doc['date_to'])}: {u.get('name')} now shows LEAVE on {', '.join(_nice(d) for d, _ in changed)}.", "duty_roster", wa=False)

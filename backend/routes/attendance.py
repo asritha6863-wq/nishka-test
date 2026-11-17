@@ -954,6 +954,13 @@ async def create_leave_request(request: LeaveRequest):
     
     await db.leave_requests.insert_one(leave_record)
 
+    if request.leave_type == "sick":  # pt.535 — a sick-note photo is due within 48 h, otherwise the day turns unpaid
+        try:
+            from routes.duty_roster_cover import request_sick_note
+            await request_sick_note(request.employee_id, employee.get("branch_id") or "", request.start_date, leave_id, request.end_date, leave_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[leave] sick note request failed: {e}")
+
     # Notify the approver (pt.508 — WhatsApp once with one-tap links, e-mail with Approve / Reject buttons, e-mail reminders every 48 h)
     if approver_id:
         try:
@@ -1146,6 +1153,14 @@ async def process_leave_action(
             await apply_leave_to_rosters(leave["employee_id"], leave["start_date"], leave["end_date"], leave.get("leave_type") or "", leave_id)
         except Exception as _e:  # noqa: BLE001
             logger.warning("[leave] duty roster sync failed: %s", _e)
+    try:  # pt.535 — sick leave: a note is asked for (if not already); rejected → the request for a note is withdrawn
+        from routes import duty_roster_cover as _cover
+        if leave.get("leave_type") == "sick" and request.action == "approve":
+            await _cover.request_sick_note(leave["employee_id"], leave.get("branch_id") or "", leave["start_date"], leave_id, leave["end_date"], leave_id)
+        elif request.action != "approve":
+            await _cover.cancel_for_leave(leave_id)
+    except Exception as _e:  # noqa: BLE001
+        logger.warning("[leave] sick note sync failed: %s", _e)
     
     # Notify the employee of the decision (email + WhatsApp + push) — non-blocking
     event = "leave_approved" if request.action == "approve" else "leave_rejected"
@@ -1193,6 +1208,11 @@ async def cancel_leave_request(
             "updated_at": datetime.now(UAE_TZ)
         }}
     )
+    try:  # pt.535 — withdrawn sick leave needs no sick note
+        from routes.duty_roster_cover import cancel_for_leave
+        await cancel_for_leave(leave_id)
+    except Exception as _e:  # noqa: BLE001
+        logger.warning("[leave] sick note cancel failed: %s", _e)
     
     return {
         "message": "Leave request cancelled successfully",

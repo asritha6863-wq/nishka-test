@@ -10,6 +10,8 @@ import { SwapModal } from '../../components/duty/SwapModal';
 import { SwapList, Swap } from '../../components/duty/SwapList';
 import { FairnessCard } from '../../components/duty/FairnessCard';
 import { OwedOffsCard } from '../../components/duty/OwedOffsCard';
+import { CoverList, Cover } from '../../components/duty/CoverList';
+import { SickNoteCard, SickNote } from '../../components/duty/SickNoteCard';
 
 // pt.414 — My Duty: the published day-by-day duty roster (this week + next). Falls back to a clear "not published yet".
 type Day = { date: string; dow: string; is_today: boolean; code: string | null; label: string | null; slots: { start: string; end: string }[] | null; shift_name: string | null; branch: string | null; change_pending: boolean };
@@ -27,10 +29,15 @@ export default function MyDuty() {
   const [data, setData] = useState<{ days: Day[]; has_roster: boolean; branch?: string } | null>(null);
   const [swaps, setSwaps] = useState<Swap[]>([]);
   const [swapDay, setSwapDay] = useState<Day | null>(null);
+  const [covers, setCovers] = useState<Cover[]>([]);
+  const [notes, setNotes] = useState<SickNote[]>([]);
 
   const loadSwaps = useCallback(async () => {
     if (!user?.employee_id) return;
     try { const r = await api.get('/duty-roster/swaps', { params: { employee_id: user.employee_id, limit: 20 } }); setSwaps(r.data.swaps || []); } catch { setSwaps([]); }
+    // pt.535 — shifts I am asked to cover + my sick notes (photo due within 48 h)
+    try { setCovers((await api.get('/duty-roster/covers', { params: { employee_id: user.employee_id, status: 'open', limit: 20 } })).data.covers || []); } catch { setCovers([]); }
+    try { setNotes(((await api.get('/duty-roster/sick-notes', { params: { employee_id: user.employee_id, limit: 10 } })).data.notes || []).filter((n: SickNote) => n.status !== 'uploaded' || Date.now() - new Date(n.due_at).getTime() < 7 * 864e5)); } catch { setNotes([]); }
   }, [user?.employee_id]);
 
   const load = useCallback(async () => {
@@ -74,6 +81,8 @@ export default function MyDuty() {
               {today.slots && <Text style={styles.todaySlots}>{today.slots.map((s) => `${fmt(s.start)} – ${fmt(s.end)}`).join('  &  ')}</Text>}
             </View>
           )}
+          {!!user?.employee_id && <SickNoteCard notes={notes} employeeId={user.employee_id} onChanged={loadSwaps} />}
+          {!!user?.employee_id && <CoverList covers={covers} employeeId={user.employee_id} onChanged={load} title="Can you cover a shift?" />}
           {!!user?.employee_id && <FairnessCard employeeId={user.employee_id} />}
           {!!user?.employee_id && <OwedOffsCard employeeId={user.employee_id} />}
           {!data || !data.has_roster ? (

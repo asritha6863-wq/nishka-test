@@ -100,11 +100,13 @@ async def _r_wait(doc, sub, eid):
 
 
 async def _r_sum(doc, sub):
-    from routes.duty_roster import _nice
+    from routes.duty_roster import REASON_TYPES, _nice
     rev = doc.get("revision") or {}
     rows = [("Store", doc["branch"]), ("Week", f"{_nice(doc['date_from'])} – {_nice(doc['date_to'])}"),
             ("Planned by", (rev.get("submitted_by_name") if sub == "rev" else None) or doc.get("created_by_name") or doc.get("created_by")),
             ("What", f"{rev.get('changed_cells') or '?'} duty change(s) to the published week" if sub == "rev" else f"New roster · {len(doc.get('entries') or {})} staff")]
+    if sub == "rev" and rev.get("reason_type"):
+        rows.append(("Reason type", REASON_TYPES.get(rev["reason_type"], rev["reason_type"])))
     return {"title": f"{doc['branch']} duty roster", "rows": rows, "details": rev.get("note") or "", "link": _app("/duty-roster/inbox"), "test": await _is_test(doc.get("created_by"))}
 
 
