@@ -368,6 +368,17 @@ async def _run(intent: str, spec: Dict[str, Any], u: Dict[str, Any], allowed, qu
         return await _scheme_customers(spec, allowed, now)
     if intent == "sop_policy":
         return await _sop_policy(question, u)
+    if intent == "stock_value":  # pt.534 — management only; others get the stock by category (grams / AED) instead
+        from helpers.ai_stock_value import sees_stock_value, stock_value_data
+        try:
+            if sees_stock_value(u):
+                return await stock_value_data(spec, allowed, now)
+            out = await _stock_turn(spec, u, allowed, now)
+            out["note"] = "The AED value of the company's stock is shared with management (Chairman, MD, COO, directors) only — here is the stock by category."
+            return out
+        except Exception as e:  # noqa: BLE001
+            logger.exception("[ai-assistant] stock_value failed: %s", e)
+            return {"intent": "stock_value", "error": "Could not work out the stock value just now — please ask again in a moment."}
     if intent == "stock_turn":
         try:
             return await _stock_turn(spec, u, allowed, now)
@@ -401,7 +412,7 @@ async def _run(intent: str, spec: Dict[str, Any], u: Dict[str, Any], allowed, qu
 # ── prompts ──────────────────────────────────────────────────────────
 def _classify_sys() -> str:
     from routes.ai_search import _CLASSIFY_SYS
-    base = _CLASSIFY_SYS.replace('"employee_lookup","unknown"]', '"employee_lookup","scheme_customers","scheme_collection","sop_policy","stock_turn","duty_roster","today_sales_report","helpdesk_tickets","procurement_status","general","unknown"]')
+    base = _CLASSIFY_SYS.replace('"employee_lookup","unknown"]', '"employee_lookup","scheme_customers","scheme_collection","sop_policy","stock_turn","stock_value","duty_roster","today_sales_report","helpdesk_tickets","procurement_status","general","unknown"]')
     return base + """
 Additional intents:
 - "today_sales_report": the plain daily sales question — "what is the sale for today", "today's sale", "today sales report", "sales today", "how much did we sell today", "today's sales report" — when NO product / segment / category / collection / purity / supplier / salesperson / breakdown / GP-only / comparison is asked. Fill branch when one store is named. (Sales are uploaded the next morning, so this report shows yesterday's full sales plus the featured collection.) Any other sales question stays "sales_turnover".
@@ -410,7 +421,8 @@ Additional intents:
 - "scheme_customers": anything about scheme / instalment customers — how many are overdue or due, overdue amount, Direct (no salesperson) schemes, who opened the most schemes this month / the scheme leader, a store's scheme book. Fill branch / month / year when named.
 - "scheme_collection": scheme / instalment COLLECTION for a month — how much was collected vs due, collection %, unpaid instalments, "scheme collection this month / last month", "my collection" / "collection sales" when NO product collection is named (a named jewellery collection such as "Spark of Diwali" is sales_turnover). Fill branch / month / year when named.
 - "duty_roster": who is on duty / working today (or tomorrow / a date → date_ref), how many staff are on the morning or evening shift, who is off or on leave, the store's duty roster. Fill branch when named.
-- Stock questions ("stock details", "how much stock do we have", "current / closing stock", "stock in Karama") are "stock_turn" — its rows carry current_stock.
+- "stock_value": the VALUE / worth / total of the stock — "what is my current stock value", "total stock value", "how much is our stock worth", "what is my total stock (of the company / store)", "gold stock value", "studded stock value", "company stock in AED / millions". Fill branch when one store is named.
+- Other stock questions ("stock details by category", "current / closing stock of bangles", "gold grams per karat in Karama") are "stock_turn" — its rows carry current_stock.
 - "sop_policy": HR policies, SOPs, procedures, rules ("what is the leave policy", "how do I process a sales return", "dress code", "probation rules").
 - "stock_turn": stock turn / turnover ratio / how fast stock moves / slow or dead stock / turn vs target — for a store, a category (gold jewellery, diamond, coins → segment) or a PRODUCT TYPE ("stock turn for bangles in Karama" → branch Karama, filters {"product_type":"BANGLE"}). Period: date_from/date_to or month when stated, else leave null (last 3 months is assumed). Sales of a product type (how much / how many bangles SOLD) is sales_turnover, not stock_turn.
 - "general": greetings, thanks, what can you do, explanations that need no company data. ALSO use "general" when the conversation has an ATTACHED DOCUMENT (an uploaded report's figures or a morning briefing) and the question is about that document itself ("why did overdue grow?", "which store should I focus on?", "explain the third bullet") — the document is always supplied as DATA.
@@ -428,7 +440,8 @@ def _answer_sys() -> str:
 - For scheme_customers DATA: open with open_total and the overdue count / amount_due, mention direct_no_salesperson when > 0 (one line), then the new_scheme_leaders for "month" as "1. SELLER — N new schemes · AED value", and by_branch lines when more than one store. Use the note when relevant.
 - For scheme_collection DATA: per store one line "STORE — collected AED paid_aed of due_aed (rate_pct%) · paid_n of due_n instalments · unpaid unpaid_n (AED unpaid_aed) · new_n new schemes", then the total when more than one store; say the month label and report_as_of once; mention the running-month note when present.
 - For duty_roster DATA: per store "STORE — on duty N: morning X · evening Y · full day Z · off W · leave L", then the names per shift when the user asks who (or when the store has 12 or fewer staff on duty); for a store with published false give its note. Say the date once.
-- For stock_turn rows with current_stock: when the user asks about stock, give current_stock (with unit, as of stock_as_of) per category first, then the turn.
+- For stock_value DATA: reply with "lines" EXACTLY as given (same numbers, same order, one per line; keep the "×" calculation line) — never add, round or recompute anything yourself. Drop the "By store" block only when the user asked for the total only. Then add rate_note / assumed_note / stale_note / weight_note when present (one short line each). Under 22 lines.
+- For stock_turn rows with current_stock: when the user asks about stock, give current_stock (with unit, as of stock_as_of) per category first, then the turn. When DATA has a note about the AED value being for management only, say it in one line first.
 - For sop_policy DATA: answer from "matches" only, cite the SOP title (and code) you used, give the steps as a short numbered list when the question is "how do I…"; if matches is empty say it is not documented in the SOP library and whom to ask.
 - For stock_turn DATA: one line per row "STORE · Category › Product type — turn X vs target Y (gap %, health) · sold S · avg stock A" (omit target/gap when null; say "no target set"), karats as a short indented list when present; for category rows mention the slowest_types (and dead_stock when true). Quote the period once. Never recompute a turn.
 - For sales_turnover DATA with group_by "product_type": the keys are product types (Bangle, Necklace …); give pieces and turnover for each; when the user compared two types, answer the comparison directly first. Mention history_note when present.

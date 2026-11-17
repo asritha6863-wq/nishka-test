@@ -4386,3 +4386,7 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - Message Log screen in the app (/message-log tile for Super Admin / HR)
 - 007's morning briefing gets a WhatsApp failures / retries / e-mail-instead line (only when something failed)
 - Tests: `backend/tests/_pt533_followers_briefing.py` (24/24), testing_agent iteration_592
+
+## pt.534 — 2026-11-17
+- Assistant intent `stock_value` (management only): gold pure 24K g × company 24K rate + studded at cost = company stock value, short AED format, by-store lines (`helpers/ai_stock_value.py`)
+- Tests: `backend/tests/_pt534_stock_value.py` (21/21, includes 2 live assistant questions)
