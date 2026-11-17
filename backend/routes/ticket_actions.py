@@ -157,6 +157,8 @@ async def quick_reply(ticket_id: str, body: QuickReplyIn, request: Request):
         if qr["status"] in ("in_progress", "waiting_user") and ticket.get("status") != "escalated":
             set_fields["status"] = qr["status"]
             result["status"] = qr["status"]
+        if qr["status"] == "in_progress" and not ticket.get("started_at"):  # pt.536 — "Checking now" counts as Start Work
+            set_fields["started_at"], set_fields["started_by"] = now, eid
         await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": set_fields})
         await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "quick_reply", "old_value": ticket.get("status"), "new_value": result["status"], "performed_by": eid, "performed_by_name": name,
                                              "details": f"Quick reply: {text}", "created_at": now})

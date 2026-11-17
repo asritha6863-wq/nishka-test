@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 import { notify } from '../assets/shared';
@@ -29,8 +30,10 @@ export function PaymentCorrectionCard({ ticket, employeeId, isAdmin, onDone }: {
     } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not record the correction'); }
     finally { setBusy(false); }
   };
-  const row = (k: string, v: any, tid: string) => (
-    <View style={styles.r} key={k}><Text style={styles.k}>{k}</Text><Text style={styles.v} testID={tid}>{v ?? '—'}</Text></View>
+  const row = (k: string, v: any, tid: string, copy?: string) => (
+    <View style={styles.r} key={k}><Text style={styles.k}>{k}</Text><Text style={styles.v} testID={tid} selectable>{v ?? '—'}</Text>
+      {!!copy && <TouchableOpacity onPress={async () => { await Clipboard.setStringAsync(copy); notify('Copied', `${copy} copied — paste it in JewelStep`); }} style={styles.copy} testID={`${tid}-copy`}><Ionicons name="copy-outline" size={14} color={AMBER} /><Text style={styles.copyTxt}>Copy</Text></TouchableOpacity>}
+    </View>
   );
   return (
     <View style={[styles.card, d.late && { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' }]} testID="pm-card">
@@ -40,7 +43,7 @@ export function PaymentCorrectionCard({ ticket, employeeId, isAdmin, onDone }: {
         {d.corrected ? <View style={[styles.badge, { backgroundColor: '#047857' }]} testID="pm-corrected-badge"><Text style={styles.badgeTxt}>CORRECTED</Text></View>
           : d.late ? <View style={[styles.badge, { backgroundColor: '#B91C1C' }]} testID="pm-late-badge"><Text style={styles.badgeTxt}>LATE · FINANCE COPIED</Text></View> : null}
       </View>
-      {row('Invoice / bill', `${d.invoice_no} · ${d.invoice_date_ddmm}`, 'pm-invoice')}
+      {row('Invoice / bill', `${d.invoice_no} · ${d.invoice_date_ddmm}`, 'pm-invoice', d.invoice_no)}
       {row('Amount', `AED ${Number(d.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`, 'pm-amount-v')}
       {row('Change', `${d.wrong_mode}  →  ${d.correct_mode}`, 'pm-change')}
       {!!d.reason && row('Reason', d.reason, 'pm-reason-v')}
@@ -69,7 +72,9 @@ const styles = StyleSheet.create({
   title: { fontSize: 14, fontWeight: '800', color: AMBER, flex: 1 },
   badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
   badgeTxt: { color: '#fff', fontSize: 10, fontWeight: '800' },
-  r: { flexDirection: 'row', gap: 10, paddingVertical: 4 },
+  r: { flexDirection: 'row', gap: 10, paddingVertical: 4, alignItems: 'center' },
+  copy: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: '#FDE68A', backgroundColor: '#fff', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 },
+  copyTxt: { fontSize: 11.5, fontWeight: '800', color: AMBER },
   k: { width: 110, fontSize: 12, color: Colors.textSecondary, fontWeight: '600' },
   v: { flex: 1, fontSize: 13, color: Colors.textPrimary, fontWeight: '600' },
   fin: { fontSize: 11.5, color: Colors.textSecondary, fontStyle: 'italic', marginTop: 4 },

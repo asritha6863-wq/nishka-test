@@ -20,6 +20,7 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import { MistakesEntry } from '../../components/tickets/MistakesEntry';
+import { MyTicketsFilter, arrangeTickets, Bucket, SortMode } from '../../components/tickets/MyTicketsFilter';
 
 // Tab configuration - filtered by sub-module RBAC permissions
 const TAB_DEFINITIONS = [
@@ -65,6 +66,7 @@ interface Ticket {
   assigned_to_name?: string;
   created_at: string;
   sla_resolution_due: string;
+  emergency?: boolean;
 }
 
 export default function TicketsHubPage() {
@@ -81,6 +83,8 @@ export default function TicketsHubPage() {
   const [permissionsLoaded, setPermissionsLoaded] = useState(false);
   
   const [activePriorityFilter, setActivePriorityFilter] = useState<string | null>(null);
+  const [myBucket, setMyBucket] = useState<Bucket>('active');  // pt.536 — default: what he has to work on
+  const [mySort, setMySort] = useState<SortMode>('urgent');
   
   // Create ticket modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -238,6 +242,7 @@ export default function TicketsHubPage() {
         key={ticket.ticket_id}
         style={styles.ticketCard}
         onPress={() => router.push(`/tickets/${ticket.ticket_id}`)}
+        testID={`ticket-card-${ticket.ticket_id}`}
       >
         <View style={styles.ticketHeader}>
           <View style={[styles.priorityBadge, { backgroundColor: PRIORITY_COLORS[ticket.priority] }]}>
@@ -450,7 +455,12 @@ export default function TicketsHubPage() {
           renderDashboard()
         ) : (
           <View style={styles.ticketList}>
-            {tickets.length === 0 ? (
+            {activeTab === 'my-tickets' && tickets.length > 0 && <MyTicketsFilter tickets={tickets} bucket={myBucket} sort={mySort} onBucket={setMyBucket} onSort={setMySort} />}
+            {activeTab === 'my-tickets' && tickets.length > 0 ? (
+              arrangeTickets(tickets, myBucket, mySort).length === 0
+                ? <View style={styles.emptyState} testID="my-tickets-empty"><Ionicons name="checkmark-done-outline" size={44} color={Colors.textDisabled} /><Text style={styles.emptyText}>Nothing here</Text></View>
+                : arrangeTickets(tickets, myBucket, mySort).map((ticket) => renderTicketCard(ticket))
+            ) : tickets.length === 0 ? (
               <View style={styles.emptyState}>
                 <Ionicons name="ticket-outline" size={48} color={Colors.textDisabled} />
                 <Text style={styles.emptyText}>No tickets found</Text>

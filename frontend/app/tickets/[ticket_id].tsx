@@ -88,6 +88,7 @@ interface LinkedPR {
 
 interface Ticket {
   ticket_id: string;
+  started_at?: string;
   title: string;
   description: string;
   category: string;
@@ -378,11 +379,11 @@ export default function TicketDetailPage() {
   const handleStart = async () => {
     setActionLoading(true);
     try {
-      await ticketAPI.start(ticket_id!, user!.employee_id);
-      Alert.alert('Success', 'Started working on ticket');
+      const r = await ticketAPI.start(ticket_id!, user!.employee_id);
+      notify('Work started', r.data?.message || 'Work started — the store has been told');
       loadTicket();
     } catch (error: any) {
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to start ticket');
+      notify('Error', error.response?.data?.detail || 'Failed to start ticket');
     } finally {
       setActionLoading(false);
     }
@@ -506,6 +507,11 @@ export default function TicketDetailPage() {
     return null;
   }
 
+  // pt.536 — the assignee first taps Start Work (store told, nothing to confirm); only Finish sends it to the store
+  const isAssignee = ticket.assigned_to === user.employee_id;
+  const started = ['in_progress', 'waiting_user'].includes(ticket.status) || !!ticket.started_at;
+  const showStart = isAssignee && !started && ['open', 'approved', 'assigned', 'escalated'].includes(ticket.status);
+
   const renderActionButtons = () => {
     const buttons = [];
     
@@ -560,7 +566,7 @@ export default function TicketDetailPage() {
     }
     
     // Start button for assigned engineer
-    if (ticket.status === 'assigned' && ticket.assigned_to === user.employee_id) {
+    if (showStart) {
       buttons.push(
         <TouchableOpacity
           key="start"
@@ -577,7 +583,7 @@ export default function TicketDetailPage() {
     }
     
     // Resolve button for engineer working on ticket (pt.317 — setup tickets resolve through the sealed hand-over panel instead)
-    if (['in_progress', 'waiting_user', 'assigned', 'escalated'].includes(ticket.status) && canResolve && !ticket.setup_for_pr && !isPm) {
+    if (['in_progress', 'waiting_user', 'assigned', 'escalated'].includes(ticket.status) && canResolve && !ticket.setup_for_pr && !isPm && !showStart) {
       buttons.push(
         <TouchableOpacity
           key="resolve"
@@ -588,7 +594,7 @@ export default function TicketDetailPage() {
           testID="resolve-ticket-btn"
         >
           <Ionicons name="checkmark-done" size={20} color="#fff" />
-          <Text style={styles.actionButtonText}>Resolve</Text>
+          <Text style={styles.actionButtonText}>Finish & send to store</Text>
         </TouchableOpacity>
       );
     }
@@ -792,8 +798,14 @@ export default function TicketDetailPage() {
             )}
 
             {/* Title & Description */}
-            <Text style={styles.ticketTitle}>{ticket.title}</Text>
-            <Text style={styles.ticketDescription}>{ticket.description}</Text>
+            <Text style={styles.ticketTitle} selectable>{ticket.title}</Text>
+            <Text style={styles.ticketDescription} selectable>{ticket.description}</Text>
+            {showStart && (
+              <View style={styles.startHint} testID="start-work-hint">
+                <Ionicons name="information-circle-outline" size={16} color="#5B21B6" />
+                <Text style={styles.startHintText}>Tap Start Work to let the store know you are on it. The store is asked to confirm only when you finish.</Text>
+              </View>
+            )}
 
             {/* Info Cards */}
             <View style={styles.infoGrid}>
@@ -1170,7 +1182,7 @@ export default function TicketDetailPage() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Resolve Ticket</Text>
+              <Text style={styles.modalTitle}>Finish ticket</Text>
               <TouchableOpacity onPress={() => setShowResolveModal(false)}>
                 <Ionicons name="close" size={24} color={Colors.textPrimary} />
               </TouchableOpacity>
@@ -1201,7 +1213,7 @@ export default function TicketDetailPage() {
               {actionLoading ? (
                 <ActivityIndicator size="small" color="#fff" />
               ) : (
-                <Text style={styles.modalButtonText}>Mark as Resolved</Text>
+                <Text style={styles.modalButtonText}>Finish & send to store</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -1767,6 +1779,8 @@ const styles = StyleSheet.create({
     color: Colors.textDisabled,
     marginTop: 4,
   },
+  startHint: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#F5F3FF', borderRadius: 10, padding: 10, marginTop: 10 },
+  startHintText: { flex: 1, fontSize: 12.5, color: '#5B21B6', lineHeight: 17, fontWeight: '600' },
   actionBar: {
     position: 'absolute',
     bottom: 0,

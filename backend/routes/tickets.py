@@ -1745,7 +1745,7 @@ async def assign_ticket(ticket_id: str, assigned_to: str = "", assigned_by: str 
 
 @router.post("/tickets/{ticket_id}/start")
 async def start_ticket(ticket_id: str, started_by: str = ""):
-    """IT Engineer starts working on the ticket"""
+    """IT starts working on the ticket — the store is told in the app; it only goes to the store for confirmation on Finish (pt.536)."""
     if not started_by:
         raise HTTPException(status_code=400, detail="started_by is required")
     
@@ -1753,37 +1753,45 @@ async def start_ticket(ticket_id: str, started_by: str = ""):
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
     
-    if ticket["status"] != "assigned":
-        raise HTTPException(status_code=400, detail="Ticket must be assigned first")
+    if ticket["status"] in ("in_progress", "waiting_user") or (ticket["status"] == "escalated" and ticket.get("started_at")):
+        raise HTTPException(status_code=400, detail="Work has already started on this ticket")
+    if ticket["status"] not in ("open", "approved", "assigned", "escalated"):
+        raise HTTPException(status_code=400, detail="This ticket cannot be started in its current status")
     
     if ticket.get("assigned_to") != started_by:
         raise HTTPException(status_code=403, detail="Only assigned engineer can start the ticket")
     
     engineer = await db.users.find_one({"employee_id": started_by}, {"_id": 0})
+    name = engineer.get("name", started_by) if engineer else started_by
     now = datetime.now(timezone.utc)
-    
-    await db.tickets.update_one(
-        {"ticket_id": ticket_id},
-        {"$set": {
-            "status": "in_progress",
-            "updated_at": now
-        }}
-    )
+    patch = {"status": "in_progress", "started_at": now, "started_by": started_by, "updated_at": now}
+    if not ticket.get("first_response_at"):
+        patch["first_response_at"] = now
+    await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": patch})
     
     # Log activity
     await db.ticket_activity.insert_one({
         "log_id": str(uuid.uuid4()),
         "ticket_id": ticket_id,
         "action": "status_changed",
-        "old_value": "assigned",
+        "old_value": ticket["status"],
         "new_value": "in_progress",
         "performed_by": started_by,
-        "performed_by_name": engineer.get("name", started_by) if engineer else started_by,
-        "details": "Started working on ticket",
+        "performed_by_name": name,
+        "details": "Started working on ticket — store informed",
         "created_at": now
     })
+    req = str(ticket.get("created_by") or "")
+    if req and req != started_by:  # pt.536 — app notification only; nothing for the store to confirm yet
+        try:
+            from routes.ticket_escalation import _ping, _qa_to_real
+            if not await _qa_to_real({**ticket, "created_by": started_by}, req):
+                await _ping(req, f"Work started · {ticket_id}", f"{name} has started working on your ticket {ticket_id} — {ticket.get('title')}. You will be asked to confirm once it is finished.",
+                            "", "ticket_started", ticket_id, whatsapp=False)
+        except Exception as _e:  # noqa: BLE001
+            logging.warning("[tickets] start notification failed: %s", _e)
     
-    return {"success": True, "message": "Ticket work started"}
+    return {"success": True, "message": "Work started — the store has been told", "status": "in_progress"}
 
 @router.post("/tickets/{ticket_id}/resolve")
 async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes: str = "", root_cause: str = ""):
@@ -2262,16 +2270,14 @@ async def get_ticket_dashboard_overview(viewer_id: str):
 
 @router.get("/tickets/my-tickets/{employee_id}")
 async def get_my_tickets(employee_id: str, role: str = "employee"):
-    """Get tickets relevant to a user — always scoped to their own tickets.
-    Shows tickets the user created, is assigned to, approved, or is pending approver for."""
-    or_conditions = [
-        {"created_by": employee_id},
-        {"assigned_to": employee_id},
-    ]
-    query = {"$or": or_conditions}
-    
-    tickets = await db.tickets.find(query, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
-    return tickets
+    """Get tickets relevant to a user — always scoped to their own tickets (created by / assigned to them).
+    pt.536 — every unfinished ticket comes back (the list filters + sorts them); finished ones only the latest 50."""
+    mine = {"$or": [{"created_by": employee_id}, {"assigned_to": employee_id}]}
+    done = ["closed", "rejected", "cancelled"]
+    proj = {"_id": 0, "attachments": 0, "setup_checklist": 0, "escalation_history": 0, "reply_nudges": 0}
+    open_ = await db.tickets.find({**mine, "status": {"$nin": done}}, proj).sort("created_at", 1).to_list(500)
+    closed = await db.tickets.find({**mine, "status": {"$in": done}}, proj).sort("created_at", -1).limit(50).to_list(50)
+    return open_ + closed
 
 @router.get("/it-engineers")
 async def get_it_engineers():
