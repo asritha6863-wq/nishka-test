@@ -398,8 +398,7 @@ export default function TicketDetailPage() {
     setActionLoading(true);
     try {
       await ticketAPI.resolve(ticket_id!, user!.employee_id, resolution, rootCause);
-      if (Platform.OS === 'web') window.alert('Ticket resolved successfully');
-      else Alert.alert('Success', 'Ticket resolved');
+      notify('Finished', 'Sent to the store for confirmation');
       setShowResolveModal(false);
       setResolution('');
       setRootCause('');

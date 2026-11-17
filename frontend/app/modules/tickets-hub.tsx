@@ -248,6 +248,7 @@ export default function TicketsHubPage() {
           <View style={[styles.priorityBadge, { backgroundColor: PRIORITY_COLORS[ticket.priority] }]}>
             <Text style={styles.priorityText}>{ticket.priority.toUpperCase()}</Text>
           </View>
+          {ticket.emergency && <View style={[styles.priorityBadge, { backgroundColor: '#B91C1C' }]} testID={`ticket-emergency-${ticket.ticket_id}`}><Text style={styles.priorityText}>EMERGENCY</Text></View>}
           <Text style={styles.ticketId}>{ticket.ticket_id}</Text>
           <Text style={styles.timeAgo}>{getTimeAgo(ticket.created_at)}</Text>
         </View>
