@@ -1390,6 +1390,19 @@ async def get_ticket(ticket_id: str, request: Request):
     except Exception as _te:  # noqa: BLE001
         logging.getLogger(__name__).warning("[tickets] timeline failed for %s: %s", ticket_id, _te)
         ticket["timeline"] = None
+    # pt.539 — internal notes (e.g. a looped-in department's answer) are for staff only, not the requester / store
+    staff = _viewer in {str(x.get("employee_id")) for x in ticket.get("looped_in") or []}
+    if not staff:
+        try:
+            await _it_side(ticket, request)
+            staff = True
+        except HTTPException:
+            staff = False
+    if not staff:
+        comments = [c for c in comments if not c.get("is_internal")]
+        activity = [a for a in activity if a.get("action") not in ("looped_in", "loop_in_done")]
+        ticket.pop("looped_in", None)
+        ticket.pop("handovers", None)
     return {"ticket": ticket, "comments": comments, "activity": activity}
 
 
