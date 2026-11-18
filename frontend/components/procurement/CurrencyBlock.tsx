@@ -1,4 +1,5 @@
-/** pt.544 — purchase-request currency (AED · USD · INR), the rate frozen on this request, VAT on / off and the payment condition. */
+/** pt.544 — purchase-request currency, the rate frozen on this request, VAT on / off and the payment condition.
+ *  pt.545 — local purchases in AED, imports (India too) in USD only — no INR. */
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -8,9 +9,9 @@ import { DhText } from '../Dirham';
 export type FxState = { currency: string; rate: string; keep: number | null; keepTyped: string; vat: boolean; cond: string };
 export type FxLookups = { currencies?: string[]; fx_per_aed?: Record<string, number>; fx_text?: Record<string, string>; payment_conditions?: string[]; vat_pct?: number; weight_categories?: string[] };
 
-const NAMES: Record<string, string> = { AED: 'UAE Dirham', USD: 'US Dollar', INR: 'Indian Rupee' };
+const NAMES: Record<string, string> = { AED: 'Local purchase', USD: 'Import' };
 export const FX_DEFAULT: FxState = { currency: 'AED', rate: '', keep: null, keepTyped: '', vat: true, cond: '' };
-/* Typed the way Travel shows it: 1 USD = ? AED · 1 AED = ? INR. Stored as units per 1 AED. */
+/* Typed the way Travel shows it: 1 USD = ? AED. Stored as units per 1 AED. */
 export const rateInput = (cur: string, perAed?: number | null) => (!perAed ? '' : cur === 'USD' ? (1 / perAed).toFixed(4) : String(perAed));
 export const perAedFrom = (cur: string, typed: string) => { const v = Number(typed || 0); if (!(v > 0)) return 0; return cur === 'USD' ? 1 / v : v; };
 export const perAedOf = (f: FxState) => (f.currency === 'AED' ? 1 : f.keep && f.rate === f.keepTyped ? f.keep : perAedFrom(f.currency, f.rate));
@@ -28,18 +29,19 @@ export function CurrencyBlock({ value, onChange, lk, total }: { value: FxState; 
   const picks = lk.payment_conditions || [];
   return (
     <View style={styles.box} testID="pr-currency-card">
-      <Text style={styles.miniLabel}>Currency</Text>
+      <Text style={styles.miniLabel}>Local or import</Text>
       <View style={styles.chips}>
-        {(lk.currencies || ['AED', 'USD', 'INR']).map((c) => (
+        {(lk.currencies || ['AED', 'USD']).map((c) => (
           <TouchableOpacity key={c} style={[styles.chip, cur === c && styles.chipOn]} onPress={() => pick(c)} testID={`pr-currency-${c}`}>
+            <Text style={[styles.chipTxt, cur === c && { color: '#fff' }]}>{NAMES[c] || c} · </Text>
             <DhText text={c} style={[styles.chipTxt, cur === c && { color: '#fff' }]} />
-            <Text style={[styles.chipTxt, cur === c && { color: '#fff' }]}> {NAMES[c] || c}</Text>
           </TouchableOpacity>
         ))}
       </View>
+      <Text style={styles.hint}>Local purchases are in AED. Imports — India included — are in US Dollars only.</Text>
       {cur !== 'AED' && (
         <>
-          <Text style={styles.miniLabel}>{cur === 'USD' ? '1 US Dollar = ? Dirham' : '1 Dirham = ? Indian Rupee'}</Text>
+          <Text style={styles.miniLabel}>1 US Dollar = ? Dirham</Text>
           <TextInput style={styles.input} value={value.rate} onChangeText={(v) => onChange({ ...value, rate: v.replace(/[^0-9.]/g, '') })} keyboardType="decimal-pad" placeholder="Rate" placeholderTextColor="#9CA3AF" testID="pr-fx-rate" />
           {company ? <DhText style={styles.hint} text={`Company rate ${company} — change it for this request only`} testID="pr-fx-company" /> : <Text style={styles.hint}>No company rate set yet — type the rate</Text>}
           <View style={styles.aedRow} testID="pr-fx-aed-value">

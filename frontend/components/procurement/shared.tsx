@@ -19,7 +19,7 @@ export interface InboxRow extends Row { lines_brief: string; justification: stri
 
 export const STEP_COLOR: Record<Step['state'], string> = { done: '#16A34A', current: '#C04365', todo: '#D1D5DB', failed: '#DC2626' };
 export const money = (n: number, cur = 'AED') => `${cur} ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
-/** pt.544 — a USD / INR request shows its own currency (est_total is the AED value used for limits + budgets) */
+/** pt.544 — a USD (import) request shows its own currency (est_total is the AED value used for limits + budgets) */
 export const prMoney = (r: { est_total?: number; est_total_fc?: number; currency?: string }) => (r.currency && r.currency !== 'AED' ? money(r.est_total_fc ?? r.est_total ?? 0, r.currency) : money(r.est_total || 0));
 export const ddmmyyyy = (iso?: string | null) => {
   if (!iso) return '';

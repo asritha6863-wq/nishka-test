@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from database import db
 from helpers import object_storage
+from helpers import proc_fx as fx
 from routes import procurement_alerts as alerts
 from routes import procurement_catalog as catalog
 from routes.procurement import (ConvertIn, PRLine, QuotationIn, QuoteLine, RequisitionIn, SupplierIn, _apply_quote_selection, _audit, _clean,
@@ -364,8 +365,10 @@ async def _create_from_scan(scan: dict, body: CreateIn, actor: dict, settings: d
     scan_id = scan["scan_id"]
     sup = await _supplier_for(body.supplier, actor, body.quote_ref or scan.get("ref_no") or "")
     just = (body.justification or "").strip() or f"Supplier quotation {body.quote_ref or scan.get('ref_no') or ''} from {sup['name']} (scanned)".strip()
+    # pt.545 — the request follows the supplier: UAE → AED, India / other → USD; unknown country → the currency read off the quotation
+    cur = fx.supplier_currency(sup) or ("USD" if str(scan.get("currency") or "").upper() == "USD" else "AED")
     pr_in = RequisitionIn(branch=body.branch, department=body.department or "", needed_by=body.needed_by or None, justification=just, request_type="purchase", category_id=body.category_id or None,
-                          attachment_ids=[scan["file_id"]],
+                          attachment_ids=[scan["file_id"]], currency=cur,
                           lines=[PRLine(item_id=l.item_id or None, description=l.description, brand=l.brand or "", model=l.model or "", qty=l.qty, unit=l.unit or "pcs", est_unit_price=l.unit_price) for l in body.lines])
     pr = await create_requisition(pr_in, request)
     pr_id = pr["pr_id"]

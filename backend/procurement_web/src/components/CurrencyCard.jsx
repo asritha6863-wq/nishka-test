@@ -2,7 +2,9 @@ import React from 'react';
 import { Field, Input } from '../ui';
 import { Cur, CUR_NAME, DhText, fmt2 } from './Money.jsx';
 
-/* pt.544 — the rate is typed the way Travel shows it: 1 USD = ? AED · 1 AED = ? INR. Stored as units per 1 AED. */
+/* pt.544 — the rate is typed the way Travel shows it: 1 USD = ? AED. Stored as units per 1 AED.
+   pt.545 — local purchases in AED, imports (India too) in USD only — no INR. */
+const KIND = { AED: 'Local purchase', USD: 'Import' };
 export const rateInput = (cur, perAed) => (!perAed ? '' : cur === 'USD' ? (1 / perAed).toFixed(4) : String(Number(perAed)));
 export const perAedFrom = (cur, typed) => { const v = Number(typed || 0); if (!(v > 0)) return null; return cur === 'USD' ? 1 / v : v; };
 export const toAed = (amount, cur, perAed) => (cur === 'AED' ? Number(amount || 0) : perAed > 0 ? Number(amount || 0) / perAed : 0);
@@ -15,7 +17,7 @@ export const perAedOf = (f) => {
 };
 
 function RateField({ cur, value, onChange, company }) {
-  const label = cur === 'USD' ? <span>1 <Cur cur="USD" /> USD = ? <Cur cur="AED" /> AED</span> : <span>1 <Cur cur="AED" /> AED = ? <Cur cur="INR" /> INR</span>;
+  const label = <span>1 <Cur cur={cur} /> {cur} = ? <Cur cur="AED" /> AED</span>;
   return (
     <Field label={label} hint={company ? <span data-testid="pr-fx-company">Company rate <DhText text={company} /> — change it for this request only</span> : 'No company rate set yet — type the rate'}>
       <Input type="number" min="0" step="any" value={value} onChange={(e) => onChange(e.target.value)} data-testid="pr-fx-rate" />
@@ -48,11 +50,11 @@ export default function CurrencyCard({ form, setForm, lk, total }) {
   };
   return (
     <div className="grid sm:grid-cols-2 gap-4" data-testid="pr-currency-card">
-      <Field label="Currency" className="sm:col-span-2">
-        <div className="flex flex-wrap gap-2">{(lk.currencies || ['AED', 'USD', 'INR']).map((c) => (
+      <Field label="Local or import" className="sm:col-span-2" hint="Local purchases are in AED. Imports — India included — are in US Dollars only.">
+        <div className="flex flex-wrap gap-2">{(lk.currencies || ['AED', 'USD']).map((c) => (
           <button key={c} type="button" onClick={() => pick(c)} aria-pressed={cur === c} data-testid={`pr-currency-${c}`}
             className={`pill !py-1.5 !px-3 border inline-flex items-center gap-1.5 transition-colors ${cur === c ? 'bg-brand text-white border-transparent' : 'bg-white border-ink/10 text-ink/70 hover:border-ink/30'}`}>
-            <Cur cur={c} /> {c} · {CUR_NAME[c]}
+            {KIND[c] || c} · <Cur cur={c} /> {CUR_NAME[c]}
           </button>))}</div>
       </Field>
       {cur !== 'AED' && <RateField cur={cur} value={form.fx_rate} company={company} onChange={(v) => setForm((f) => ({ ...f, fx_rate: v }))} />}

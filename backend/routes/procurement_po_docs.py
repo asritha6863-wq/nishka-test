@@ -1025,7 +1025,7 @@ async def supplier_detail(supplier_id: str, request: Request):
         mails = po.get("supplier_emails") or []
         last = mails[-1] if mails else None
         rows.append({"po_id": po["po_id"], "number": po.get("number"), "pr_id": po.get("pr_id"), "pr_number": po.get("pr_number"), "branch": po.get("branch"), "status": po.get("status"),
-                     "date": po.get("issued_at") or po.get("created_at"), "created_at": po.get("created_at"), "issued_at": po.get("issued_at"), "total": po.get("total"), "currency": po.get("currency") or "AED",
+                     "date": po.get("po_date") or po.get("issued_at") or po.get("created_at"), "created_at": po.get("created_at"), "issued_at": po.get("issued_at"), "total": po.get("total"), "currency": po.get("currency") or "AED",
                      "version": int(po.get("version") or 0), "received_pct": _receive_pct(po), "expected_delivery": po.get("expected_delivery"), "delivery": alerts.delivery_state(po, lead=lead),
                      "emailed": {"at": last["at"], "to": last.get("to"), "status": last.get("status"), "by": (last.get("by") or {}).get("name"), "version": last.get("version")} if last else None,
                      "email_count": len(mails), "supplier_ack": po.get("supplier_ack"), "lines_brief": alerts._po_lines_brief(po), "requested_by": (po.get("requested_by") or {}).get("name"), "line_count": len(po.get("lines") or [])})

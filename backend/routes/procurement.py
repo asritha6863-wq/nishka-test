@@ -102,6 +102,10 @@ DEFAULT_SETTINGS = {
     # pt.544 — procurement's own USD / INR rates (None → the Travel module's rates); each request freezes its own copy
     "fx_per_aed": None,
     "payment_conditions": None,  # None → proc_fx.PAYMENT_CONDITIONS_DEFAULT (quick picks on the request form)
+    # pt.545 — add / edit suppliers only (no PO or quote powers): Jeby, Sinan, Sujosh. The Procurement team can always.
+    "supplier_editor_ids": ["114", "016", "033"],
+    # pt.545 — may set a back-dated PO date on a draft PO (supplier asks for it): Vibin, Javeed (007), Tharique. SuperAdmins always.
+    "po_date_editor_ids": ["006", "007", "107"],
 }
 STAGE_ORDERS = ("budget_operations_finance", "budget_finance_operations")
 COO_ROLES = {"coo", "chairman", "md"}
@@ -200,6 +204,8 @@ def _caps(actor: dict, settings: dict) -> dict:
     budget_ids, ops_ids = settings.get("budget_ids") or [], settings.get("operations_ids") or []
     procurement = admin or eid in proc_ids or "PROCUREMENT" in dept or "PURCHAS" in dept or (not proc_ids and role in COO_ROLES)
     quote_scanner = procurement or eid in [str(x) for x in (settings.get("quote_scanner_ids") or [])]  # pt.441
+    supplier_editor = procurement or eid in [str(x) for x in (settings.get("supplier_editor_ids") or [])]  # pt.545
+    po_date_editor = admin or eid in [str(x) for x in (settings.get("po_date_editor_ids") or [])]  # pt.545
     finance = admin or eid in fin_ids or (role == "hod" and ("FINANCE" in dept or "ACCOUNT" in dept)) or (not fin_ids and role in COO_ROLES)
     # pt.532 — with no Budget list the step falls back to the Operations approver(s) (as the alerts do), never to every COO
     budget_fallback = (eid in ops_ids) if ops_ids else role in COO_ROLES
@@ -223,7 +229,7 @@ def _caps(actor: dict, settings: dict) -> dict:
         or (("FINANCE" in dept or "ACCOUNT" in dept) and (eid in proc_ids or role in ("hod", "director")))
     return {
         "admin": admin, "coo": coo, "finance": finance, "procurement": procurement, "budget": budget, "operations": operations, "issuer": issuer, "md": md,
-        "quote_scanner": quote_scanner,
+        "quote_scanner": quote_scanner, "supplier_editor": supplier_editor, "po_date_editor": po_date_editor,
         "store_head": bool(actor.get("headed_branches")),
         "manager": manager, "requester": True, "own": own, "inbox_own_only": bool(settings.get("admin_inbox_own_only", True)),
         "all_branches": admin or finance or procurement or budget or operations or role in ("cluster_director", "zonal_director", "hr"),
@@ -559,6 +565,8 @@ class SettingsUpdate(BaseModel):
     po_terms: Optional[List[str]] = None
     procurement_ids: Optional[List[str]] = None
     quote_scanner_ids: Optional[List[str]] = None  # pt.441
+    supplier_editor_ids: Optional[List[str]] = None  # pt.545
+    po_date_editor_ids: Optional[List[str]] = None  # pt.545
     finance_ids: Optional[List[str]] = None
     pay_approver_ids: Optional[List[str]] = None  # pt.517
     payer_ids: Optional[List[str]] = None  # pt.517
@@ -597,7 +605,7 @@ class SettingsUpdate(BaseModel):
     admin_inbox_own_only: Optional[bool] = None
     auto_setup_tickets: Optional[bool] = None  # pt.316
     request_viewers: Optional[Dict[str, List[str]]] = None  # pt.532 — {category_id: [employee ids]}
-    fx_per_aed: Optional[Dict[str, float]] = None  # pt.544 — {USD, INR} units per 1 AED
+    fx_per_aed: Optional[Dict[str, float]] = None  # pt.544 — {USD} units per 1 AED
     payment_conditions: Optional[List[str]] = None  # pt.544
 
 
@@ -609,7 +617,8 @@ class SupplierIn(BaseModel):
     address: Optional[str] = ""
     address2: Optional[str] = ""  # pt.350 — second address line (area · city · country) printed under line 1 on the PO
     website: Optional[str] = ""  # pt.342 — printed on the PO
-    trn: Optional[str] = ""
+    trn: Optional[str] = ""   # tax number: UAE TRN (15 digits) · Indian GSTIN (15 characters) · other
+    country: Optional[str] = ""   # pt.545 — UAE (local, AED) · India / Other (import, USD)
     payment_terms: Optional[str] = "30 days"
     lead_time_days: Optional[int] = 7
     categories: Optional[List[str]] = []
@@ -816,7 +825,8 @@ async def read_settings(request: Request):
     actor, settings, caps = await _ctx(request)
     if not (caps["admin"] or caps["procurement"] or caps["finance"] or caps["budget"] or caps["operations"]):
         raise HTTPException(status_code=403, detail="Only procurement/finance/budget/operations/admin can view settings")
-    ids = list({*(settings.get("procurement_ids") or []), *(settings.get("quote_scanner_ids") or []), *(settings.get("finance_ids") or []), *(settings.get("budget_ids") or []), *(settings.get("operations_ids") or []), *(settings.get("issue_ids") or []), *(settings.get("md_ids") or []), *(settings.get("aging_cc_ids") or [])})
+    ids = list({*(settings.get("procurement_ids") or []), *(settings.get("quote_scanner_ids") or []), *(settings.get("finance_ids") or []), *(settings.get("budget_ids") or []), *(settings.get("operations_ids") or []), *(settings.get("issue_ids") or []), *(settings.get("md_ids") or []), *(settings.get("aging_cc_ids") or []),
+                *(settings.get("supplier_editor_ids") or []), *(settings.get("po_date_editor_ids") or [])})
     users = await db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(200) if ids else []
     settings["people"] = {u["employee_id"]: u for u in users}
     settings["po_terms"] = list(settings.get("po_terms") or PO_TERMS_DEFAULT)  # pt.342
@@ -824,8 +834,8 @@ async def read_settings(request: Request):
     settings["fx_from_travel"] = not settings.get("fx_per_aed")
     from routes.travel import get_settings as travel_settings
     tr = (await travel_settings()).get("fx_per_aed") or {}
-    settings["fx_travel"] = {c: float(tr.get(c) or 0) for c in ("USD", "INR")}
-    settings["fx_text"] = {c: fx.rate_text(c, settings["fx_effective"].get(c)) for c in ("USD", "INR")}
+    settings["fx_travel"] = {c: float(tr.get(c) or 0) for c in fx.RATE_CURRENCIES}
+    settings["fx_text"] = {c: fx.rate_text(c, settings["fx_effective"].get(c)) for c in fx.RATE_CURRENCIES}
     settings["payment_conditions"] = list(settings.get("payment_conditions") or fx.PAYMENT_CONDITIONS_DEFAULT)
     return settings
 
@@ -863,8 +873,8 @@ async def update_settings(body: SettingsUpdate, request: Request):
         raise HTTPException(status_code=400, detail="The Managing Director threshold must be 0 or more (0 = never)")
     if "fx_per_aed" in upd:
         rates = {str(k).upper(): float(v or 0) for k, v in upd["fx_per_aed"].items()}
-        if set(rates) - {"USD", "INR"} or any(v <= 0 for v in rates.values()):
-            raise HTTPException(status_code=400, detail="Exchange rates: give USD and INR as positive numbers")
+        if set(rates) - set(fx.RATE_CURRENCIES) or any(v <= 0 for v in rates.values()):
+            raise HTTPException(status_code=400, detail="Exchange rate: give the USD rate as a positive number (purchases are in AED or USD only)")
         upd["fx_per_aed"] = {**(settings.get("fx_per_aed") or {}), **rates}
     if "payment_conditions" in upd:
         upd["payment_conditions"] = list(dict.fromkeys(str(x).strip()[:120] for x in upd["payment_conditions"] if str(x).strip()))[:12]
@@ -876,14 +886,14 @@ async def update_settings(body: SettingsUpdate, request: Request):
 
 
 class FxSettingsIn(BaseModel):
-    fx_per_aed: Optional[Dict[str, float]] = None   # {USD, INR} units per 1 AED
+    fx_per_aed: Optional[Dict[str, float]] = None   # {USD} units per 1 AED
     use_travel: Optional[bool] = None               # True → drop Procurement's own rates, follow the Travel module again
     payment_conditions: Optional[List[str]] = None
 
 
 @router.put("/settings/fx")
 async def update_fx_settings(body: FxSettingsIn, request: Request):
-    """pt.544 — company USD / INR rates + payment-condition quick picks: SuperAdmin (Procurement Settings) or the Finance team."""
+    """pt.544 — company USD rate + payment-condition quick picks: SuperAdmin (Procurement Settings) or the Finance team."""
     actor, settings, caps = await _ctx(request)
     if not (caps["admin"] or caps["finance"]):
         raise HTTPException(status_code=403, detail="Only SuperAdmin or the Finance team can change the company exchange rates")
@@ -893,8 +903,8 @@ async def update_fx_settings(body: FxSettingsIn, request: Request):
         notes.append("rates follow Travel")
     elif body.fx_per_aed is not None:
         rates = {str(k).upper(): float(v or 0) for k, v in body.fx_per_aed.items()}
-        if set(rates) - {"USD", "INR"} or any(v <= 0 for v in rates.values()):
-            raise HTTPException(status_code=400, detail="Exchange rates: give USD and INR as positive numbers")
+        if set(rates) - set(fx.RATE_CURRENCIES) or any(v <= 0 for v in rates.values()):
+            raise HTTPException(status_code=400, detail="Exchange rate: give the USD rate as a positive number (purchases are in AED or USD only)")
         upd["fx_per_aed"] = {**(await fx.default_rates(settings)), **rates}
         notes.extend(fx.rate_text(c, r) for c, r in upd["fx_per_aed"].items())
     if body.payment_conditions is not None:
@@ -927,7 +937,7 @@ async def lookups(request: Request):
     rates = await fx.default_rates(settings)  # pt.544
     return {"branches": names, "users": users, "categories": await catalog.list_categories(), "departments": departments, "department_heads": department_heads,
             "ho_branch": settings.get("ho_branch") or "HO", "request_types": [{"key": t, "label": TYPE_LABELS[t]} for t in REQUEST_TYPES],
-            "currencies": list(fx.CURRENCIES), "fx_per_aed": rates, "fx_text": {c: fx.rate_text(c, rates.get(c)) for c in ("USD", "INR")},
+            "currencies": list(fx.CURRENCIES), "fx_per_aed": rates, "fx_text": {c: fx.rate_text(c, rates.get(c)) for c in fx.RATE_CURRENCIES}, "supplier_countries": list(fx.SUPPLIER_COUNTRIES),
             "weight_categories": list(fx.WEIGHT_CATEGORIES), "payment_conditions": list(settings.get("payment_conditions") or fx.PAYMENT_CONDITIONS_DEFAULT),
             "vat_pct": float(settings.get("vat_pct") or 0)}
 
@@ -1104,17 +1114,29 @@ async def list_suppliers(request: Request, q: Optional[str] = None, include_inac
     return {"suppliers": rows, "tolerance_pct": card["tolerance_pct"]}
 
 
+def _supplier_tax(body: SupplierIn) -> dict:
+    """pt.545 — country picks the tax number type (UAE TRN / Indian GSTIN) and the only currency the supplier is ordered in."""
+    country = fx.supplier_country({"country": body.country})
+    if (body.country or "").strip() and not country:
+        raise HTTPException(status_code=400, detail="Country must be UAE, India or Other")
+    try:
+        trn = fx.clean_tax_no(country, body.trn)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"country": country, "trn": trn, "tax_label": fx.tax_label(country) if country else "TRN", "currency": fx.supplier_currency({"country": country})}
+
+
 @router.post("/suppliers")
 async def create_supplier(body: SupplierIn, request: Request):
     actor, settings, caps = await _ctx(request)
-    if not caps["procurement"]:
-        raise HTTPException(status_code=403, detail="Only procurement can add suppliers")
+    if not caps["supplier_editor"]:
+        raise HTTPException(status_code=403, detail="Only procurement (or the people named under 'Can add / edit suppliers') can add suppliers")
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Supplier name is required")
     if await db.proc_suppliers.find_one({"name_lc": name.lower()}):
         raise HTTPException(status_code=409, detail=f"Supplier '{name}' already exists")
-    doc = body.model_dump()
+    doc = {**body.model_dump(), **_supplier_tax(body)}
     doc.update({"supplier_id": str(uuid.uuid4()), "code": await next_number("SUP"), "name": name, "name_lc": name.lower(),
                 "created_at": _now(), "created_by": _who(actor)})
     await db.proc_suppliers.insert_one(doc)
@@ -1125,8 +1147,8 @@ async def create_supplier(body: SupplierIn, request: Request):
 @router.put("/suppliers/{supplier_id}")
 async def update_supplier(supplier_id: str, body: SupplierIn, request: Request):
     actor, settings, caps = await _ctx(request)
-    if not caps["procurement"]:
-        raise HTTPException(status_code=403, detail="Only procurement can edit suppliers")
+    if not caps["supplier_editor"]:
+        raise HTTPException(status_code=403, detail="Only procurement (or the people named under 'Can add / edit suppliers') can edit suppliers")
     existing = await db.proc_suppliers.find_one({"supplier_id": supplier_id}, {"_id": 0})
     if not existing:
         raise HTTPException(status_code=404, detail="Supplier not found")
@@ -1134,7 +1156,7 @@ async def update_supplier(supplier_id: str, body: SupplierIn, request: Request):
     clash = await db.proc_suppliers.find_one({"name_lc": name.lower(), "supplier_id": {"$ne": supplier_id}})
     if clash:
         raise HTTPException(status_code=409, detail=f"Another supplier is already named '{name}'")
-    upd = body.model_dump()
+    upd = {**body.model_dump(), **_supplier_tax(body)}
     upd.update({"name": name, "name_lc": name.lower(), "updated_at": _now(), "updated_by": _who(actor)})
     await db.proc_suppliers.update_one({"supplier_id": supplier_id}, {"$set": upd})
     await _audit(actor, "supplier_updated" if body.is_active else "supplier_deactivated", "supplier", supplier_id, existing.get("code", ""), name)
@@ -1256,6 +1278,8 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
         cid = catalog.suggest_category(" ".join([l["description"] for l in lines] + [body.justification or "", (bill or {}).get("description") or ""]), cats) or "other"
     cat = next((c for c in cats if c["category_id"] == cid), None) or {}
     # pt.544 — currency (purchase requests only; issues + bills stay AED), the rate frozen on THIS request, VAT, payment condition
+    if rtype == "purchase" and body.currency and str(body.currency).strip().upper() not in fx.CURRENCIES:
+        raise HTTPException(status_code=400, detail="Purchases are in AED (local) or USD (import) only")
     cur = fx.norm(body.currency or (existing or {}).get("currency")) if rtype == "purchase" else "AED"
     rate = 1.0
     if cur != "AED":
@@ -1267,7 +1291,7 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
     elif existing and existing.get("vat_applies") is not None and fx.norm(existing.get("currency")) == cur:
         vat_applies = bool(existing["vat_applies"])
     else:
-        vat_applies = cur == "AED"   # USD / INR imports: no VAT unless the buyer switches it on
+        vat_applies = cur == "AED"   # USD imports: no VAT unless the buyer switches it on
     with_weights = cid in fx.WEIGHT_CATEGORIES and rtype == "purchase"
     for ln in lines:
         if not with_weights:
@@ -2133,10 +2157,12 @@ async def record_external_po(pr_id: str, request: Request):
             pr = await _apply_quote_selection(pr, q, actor, f"on recording PO {po_number}")
             supplier_id, supplier_name = supplier_id or q["supplier_id"], supplier_name or q["supplier_name"]
     if supplier_id or supplier_name:
-        sup = await db.proc_suppliers.find_one({"supplier_id": supplier_id} if supplier_id else {"name": {"$regex": f"^{re.escape(supplier_name)}$", "$options": "i"}}, {"_id": 0, "supplier_id": 1, "name": 1})
+        sup = await db.proc_suppliers.find_one({"supplier_id": supplier_id} if supplier_id else {"name": {"$regex": f"^{re.escape(supplier_name)}$", "$options": "i"}}, {"_id": 0, "supplier_id": 1, "name": 1, "country": 1})
         if sup:
             supplier_id, supplier_name = sup["supplier_id"], supplier_name or sup["name"]
-    cur = fx.norm(pr.get("currency"))   # pt.544 — the PO recorded on a USD / INR request is in that currency
+            if fx.currency_clash(pr.get("currency"), sup):   # pt.545
+                raise HTTPException(status_code=400, detail=fx.currency_clash(pr.get("currency"), sup))
+    cur = fx.norm(pr.get("currency"))   # pt.544 — the PO recorded on a USD request is in that currency
     total = _r2(form.get("total") or (pr.get("est_total_fc") if cur != "AED" else None) or pr.get("est_total"))
     note = str(form.get("note") or "").strip()
     ext = {"po_number": po_number, "supplier_name": supplier_name, "supplier_id": supplier_id, "quote_id": quote_id if quote_id and pr.get("selected_quotation_id") == quote_id else None,
@@ -2256,6 +2282,9 @@ async def add_quotation(pr_id: str, body: QuotationIn, request: Request):
 
 async def _create_quotation(pr: dict, sup: dict, body: QuotationIn, actor: dict, settings: dict) -> dict:
     """Shared by Record quotation and pt.378 quick-quote-from-Record-PO."""
+    clash = fx.currency_clash(pr.get("currency"), sup)   # pt.545 — Indian / import suppliers in USD only, UAE suppliers in AED only
+    if clash:
+        raise HTTPException(status_code=400, detail=clash)
     pr_id = pr["pr_id"]
     pr_lines = {ln["line_id"]: ln for ln in pr["lines"]}
     lines, subtotal = [], 0.0
@@ -2441,6 +2470,9 @@ async def _make_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, qid: 
     sup = await db.proc_suppliers.find_one({"supplier_id": supplier_id}, {"_id": 0})
     if not sup:
         raise HTTPException(status_code=404, detail="Supplier not found")
+    clash = fx.currency_clash(pr.get("currency"), sup)   # pt.545
+    if clash:
+        raise HTTPException(status_code=400, detail=clash)
     dup = await _live_po_for_quote(pr_id, sup["supplier_id"], (quote or {}).get("quote_ref") or "")
     if dup:  # pt.500 — one supplier quotation, one live PO (VBS quote → PO-0001/0002/0003)
         raise HTTPException(status_code=409, detail=f"Purchase order {dup['number']} (from {dup.get('pr_number')}) already uses this quotation ({dup.get('ref_no')}) — cancel that PO first if a second order is really needed")
@@ -2491,7 +2523,7 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
     po = {
         "po_id": str(uuid.uuid4()), "number": await next_number("PO"), "pr_id": pr_id, "pr_number": pr["number"],
         "quote_id": (quote or {}).get("quote_id"), "supplier_id": sup["supplier_id"],
-        "supplier": {k: sup.get(k, "") for k in ("name", "code", "contact_person", "phone", "email", "address", "website", "trn", "payment_terms")},
+        "supplier": {k: sup.get(k, "") for k in ("name", "code", "contact_person", "phone", "email", "address", "website", "trn", "payment_terms", "country", "tax_label")},
         "branch": pr["branch"], "requested_by": pr["requested_by"], "lines": lines, "subtotal": _r2(subtotal), "vat_pct": vat_pct, "vat_amount": vat,
         "total": _r2(subtotal + vat), "currency": cur, "fx_per_aed": rate, "total_aed": fx.to_aed(subtotal + vat, cur, rate),
         "payment_terms": terms, "payment_condition": pr.get("payment_condition") or "", "with_weights": bool(pr.get("with_weights")),
@@ -2623,7 +2655,49 @@ async def get_po(po_id: str, request: Request):
     po["fx_text"] = fx.rate_text(po["currency"], po.get("fx_per_aed"))
     if po["currency"] != "AED" and po.get("total_aed") is None:
         po["total_aed"] = fx.to_aed(po.get("total"), po["currency"], po.get("fx_per_aed"))
+    po["can_set_po_date"] = bool(caps["po_date_editor"]) and po["status"] == "draft"   # pt.545
     return po
+
+
+def po_doc_date(po: dict):
+    """pt.545 — the date printed on the PO (a back-dated PO date when one was set), else when it was issued / created."""
+    return po.get("po_date") or po.get("issued_at") or po.get("created_at")
+
+
+class PoDateIn(BaseModel):
+    po_date: Optional[str] = None   # YYYY-MM-DD; blank → back to the real date
+    reason: Optional[str] = ""
+
+
+@router.put("/purchase-orders/{po_id}/po-date")
+async def set_po_date(po_id: str, body: PoDateIn, request: Request):
+    """pt.545 — back-dated PO date (the supplier asks for one, e.g. imports from India): only the people under 'Can set a back-dated PO date'
+    (Vibin, 007, Tharique) or a SuperAdmin, only while the PO is a draft. The real created / issued times never change."""
+    actor, settings, caps = await _ctx(request)
+    if not caps["po_date_editor"]:
+        raise HTTPException(status_code=403, detail="Only SuperAdmin or the people named under 'Can set a back-dated PO date' can change the PO date")
+    po = await _get_po(po_id, actor, caps)
+    if po["status"] != "draft":
+        raise HTTPException(status_code=400, detail="The PO date can only be changed while the PO is a draft (before it is issued)")
+    raw = (body.po_date or "").strip()[:10]
+    reason = (body.reason or "").strip()[:300]
+    created = str(po.get("created_at") or "")[:10]
+    if not raw:
+        sets, note = {"po_date": None, "po_date_reason": "", "po_date_set_by": None, "po_date_set_at": None}, "PO date back to the real date"
+    else:
+        try:
+            d = datetime.strptime(raw, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="PO date must be a valid date")
+        if d > (datetime.now(timezone.utc) + timedelta(hours=4)).date():
+            raise HTTPException(status_code=400, detail="The PO date cannot be in the future")
+        if not reason:
+            raise HTTPException(status_code=400, detail="Give a reason for the PO date (e.g. supplier asked for a PO dated before shipment)")
+        sets = {"po_date": d.isoformat(), "po_date_reason": reason, "po_date_set_by": _who(actor), "po_date_set_at": _now()}
+        note = f"PO date set to {d.strftime('%d/%m/%Y')}" + (f" (created {datetime.strptime(created, '%Y-%m-%d').strftime('%d/%m/%Y')})" if created else "") + f" — {reason}"
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {**sets, "updated_at": _now()}, "$push": {"history": _hist(actor, "po_date_set", note)}})
+    await _audit(actor, "po_date_set", "po", po_id, po["number"], note, po.get("branch") or "")
+    return await get_po(po_id, request)
 
 
 @router.post("/purchase-orders/{po_id}/issue")
@@ -2908,15 +2982,16 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
         if with_images and sig.get("path"):
             res = await run_in_threadpool(object_storage.get_object, sig["path"])
             sg["image"] = res[0] if res else None
-    po_date = po.get("issued_at") or po.get("created_at")
+    po_date = po_doc_date(po)   # pt.545 — a back-dated PO date when one was set
     credit = po.get("credit_days") if po.get("credit_days") is not None else _credit_days(po.get("payment_terms") or "")
     logo = await po_docs.logo_for_pdf(settings) if with_images else {"bytes": None, "custom": bool((settings.get("company_logo") or {}).get("path"))}  # pt.343
     return {
-        "print_date": _fmt_date(datetime.now(timezone.utc).isoformat()), "company": co, "deliver_to": deliver_to, "invoice_to": invoice_to, "logo": logo["bytes"], "logo_custom": logo["custom"],
+        "print_date": _fmt_date(po["po_date"] if po.get("po_date") else datetime.now(timezone.utc).isoformat()), "company": co, "deliver_to": deliver_to, "invoice_to": invoice_to, "logo": logo["bytes"], "logo_custom": logo["custom"],
         "po": {"number": po["number"], "date": _fmt_date(po_date), "valid_till": _fmt_date(po.get("valid_till")) if po.get("valid_till") else "", "version": int(po.get("version") or 0),
                "credit_days": int(credit or 0), "currency": po.get("currency") or settings.get("currency") or "AED"},
         "supplier": {"name": sup.get("name") or "", "address_lines": [x for x in [str(sup.get("address") or "").strip(), str(sup.get("address2") or "").strip()] if x] or _addr_lines(sup.get("address") or ""),
-                     "contact_person": sup.get("contact_person") or "", "email": sup.get("email") or "", "phones": phones, "trn": sup.get("trn") or "", "website": sup.get("website") or ""},
+                     "contact_person": sup.get("contact_person") or "", "email": sup.get("email") or "", "phones": phones, "trn": sup.get("trn") or "", "website": sup.get("website") or "",
+                     "tax_label": fx.tax_label(fx.supplier_country(sup)) if fx.supplier_country(sup) else "TRN"},
         "lines": [{"item": ln.get("description") or "", "model": ln.get("model") or "", "brand": ln.get("brand") or "", "unit_price": ln.get("unit_price"), "qty": ln.get("qty"), "amount": ln.get("total"),
                    "asset": line_is_asset(ln, asset_kind(pr)), "asset_tags": ln.get("asset_tags") or [],
                    "gross_weight": ln.get("gross_weight"), "net_weight": ln.get("net_weight"), "price_is_total": bool(ln.get("price_is_total"))} for ln in po.get("lines") or []],
@@ -3435,7 +3510,7 @@ async def _access_sets() -> dict:
         db.branches.find({"status": {"$ne": "inactive"}}, {"_id": 0, "manager_id": 1, "director_id": 1}).to_list(200),
     )
     sets = {
-        "team": {str(x) for k in ("procurement_ids", "quote_scanner_ids", "finance_ids", "budget_ids", "operations_ids", "issue_ids") for x in (s.get(k) or [])},
+        "team": {str(x) for k in ("procurement_ids", "quote_scanner_ids", "finance_ids", "budget_ids", "operations_ids", "issue_ids", "supplier_editor_ids", "po_date_editor_ids") for x in (s.get(k) or [])},
         "owners": {str(o) for c in cats for o in (c.get("owner_ids") or [])},
         "heads": {str(b.get(k)) for b in brs for k in ("manager_id", "director_id") if b.get(k)},
     }

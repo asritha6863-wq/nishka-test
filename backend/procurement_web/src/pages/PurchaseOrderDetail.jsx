@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare, Printer, Save, Mail, PenLine, BellRing, AlertTriangle, ScanLine, MessageCircle, Share2 } from 'lucide-react';
+import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare, Printer, Save, Mail, PenLine, BellRing, AlertTriangle, ScanLine, MessageCircle, Share2, CalendarClock } from 'lucide-react';
 import { get, post, put, openPdf, upload } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
@@ -12,6 +12,7 @@ import { SignaturePad, paintStrokes } from '../components/SignaturePad';
 import { PaymentsCard } from '../components/PaymentsCard';
 import { PoApprovalCard } from '../components/PoApproval';
 import { SendToSupplierModal } from '../components/SendToSupplier';
+import { PoDateModal, PoDateNote } from '../components/PoDate.jsx';
 
 /** pt.436 — tiny preview of the signature drawn for this goods receipt */
 function SigPreview({ sig }) {
@@ -214,6 +215,7 @@ export default function PurchaseOrderDetail() {
         actions={<>
           <button className="btn-ghost" onClick={() => openPdf(`/api/procurement/purchase-orders/${id}/pdf`)} data-testid="po-pdf-btn"><FileDown size={15} /> Generate PO (PDF)</button>
           {canPrintEdit && <button className="btn-ghost" onClick={openPrint} data-testid="po-print-details-btn"><Printer size={15} /> Print details</button>}
+          {po.can_set_po_date && <button className="btn-ghost" onClick={() => setModal('podate')} data-testid="po-date-btn"><CalendarClock size={15} /> PO date</button>}
           {po.can_send_supplier && <button className="btn-success" disabled={busy || !sigOk} title={sigTitle} onClick={() => setModal('send')} data-testid="po-send-supplier-btn"><Share2 size={15} /> Send to supplier</button>}
           {po.can_email && <button className="btn-dark" disabled={busy || !sigOk} title={sigTitle} onClick={emailSupplier} data-testid="po-email-btn"><Mail size={15} /> {lastMail ? 'E-mail again' : 'E-mail to supplier'}</button>}
           {po.status === 'draft' && po.can_manage && <button className="btn-primary" disabled={busy || !sigOk || !apOk} title={apTitle} onClick={issuePo} data-testid="po-issue-btn"><Send size={15} /> Issue to supplier</button>}
@@ -291,6 +293,7 @@ export default function PurchaseOrderDetail() {
               ['E-mailed to supplier', <span data-testid="po-emailed-state">{lastMail ? `${fmtDate(lastMail.at)}${(po.supplier_emails || []).length > 1 ? ` ×${(po.supplier_emails || []).length}` : ''}` : '—'}</span>],
               ['Supplier confirmation', <span data-testid="po-ack-state" className={po.supplier_ack?.status === 'confirmed' ? 'text-moss' : po.supplier_ack?.status === 'query' ? 'text-amber' : ''}>{po.supplier_ack?.status === 'confirmed' ? <>✓ {fmtDate(po.supplier_ack.at)}{po.supplier_ack.delivery_date ? ` · delivery ${fmtDate(po.supplier_ack.delivery_date)}` : ''}</> : po.supplier_ack?.status === 'query' ? `query ${fmtDate(po.supplier_ack.at)}` : lastMail ? `awaiting${(po.supplier_ack_reminders || []).length ? ` · ${(po.supplier_ack_reminders || []).length} reminder(s)` : ''}` : '—'}</span>],
               ['Amount check', <span data-testid="po-audit-state" className={po.audit?.flags?.length ? 'text-amber' : po.audit?.checked ? 'text-moss' : 'text-ink/40'} title={(po.audit?.flags || []).map((f) => f.text).join('\n')}>{po.audit?.flags?.length ? `⚠ ${po.audit.flags.length} warning${po.audit.flags.length > 1 ? 's' : ''}` : po.audit?.quote ? '✓ matches quotation' : po.audit?.checked ? '✓ within estimate' : '—'}</span>],
+              ['PO date', <span data-testid="po-detail-po-date">{fmtDate(po.po_date || po.issued_at || po.created_at)}<PoDateNote po={po} /></span>],
               ['Requested by', po.requested_by?.name], ['Created', fmtDateTime(po.created_at)], ['Issued', fmtDateTime(po.issued_at)], ['Received', `${po.received_pct}%`]].map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}</dl>
             {po.notes && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Notes</div>{po.notes}</div>}
@@ -335,6 +338,7 @@ export default function PurchaseOrderDetail() {
           <button className="btn-dark" disabled={busy || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mailTo.trim())} data-testid="po-email-send" onClick={() => sendMail(mailTo.trim())}><Mail size={15} /> Send PDF</button></div>
       </Modal>
 
+      <PoDateModal po={po} open={modal === 'podate'} onClose={() => setModal(null)} onSaved={reload} />
       <Modal open={modal === 'print'} onClose={() => setModal(null)} title={`PO print details · ${po.number}`} testId="po-print-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="po-print-error">{err}</Notice></div>}
         <Notice tone="info">These appear on the PO PDF only. Brand and the exact item wording print in the table; Valid till, Credit period and the quotation REF # fill the right-hand blocks.{po.status !== 'draft' && ' Saving on an issued PO raises the version number.'}</Notice>

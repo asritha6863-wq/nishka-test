@@ -230,7 +230,7 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
     if s.get("phones"):
         scell.append(_kv(S, "Phone" if len(s["phones"]) == 1 else "Phones", " · ".join(s["phones"])))
     if s.get("trn"):
-        scell.append(_kv(S, "TRN", s["trn"]))
+        scell.append(_kv(S, s.get("tax_label") or "TRN", s["trn"]))   # pt.545 — Indian suppliers: GSTIN
     if s.get("website"):
         scell.append(_kv(S, "Website", s["website"]))
     cur = po.get("currency") or "AED"

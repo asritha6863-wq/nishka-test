@@ -1,9 +1,15 @@
-"""pt.544 — Procurement currencies (AED · USD · INR). Rates start from Procurement Settings (else the Travel module's rates)
-and are frozen on each request, so an old PO never changes when the company rate moves. Rates use Travel's convention:
-fx_per_aed = units of the currency per 1 AED (USD ≈ 0.2725, INR ≈ 26)."""
+"""pt.544 — Procurement currencies: local purchases in AED, imports in USD only (pt.545 — no INR; Indian suppliers are paid in USD).
+Rates start from Procurement Settings (else the Travel module's rates) and are frozen on each request, so an old PO never changes
+when the company rate moves. Rates use Travel's convention: fx_per_aed = units of the currency per 1 AED (USD ≈ 0.2725)."""
+import re
 from typing import Optional
 
-CURRENCIES = ("AED", "USD", "INR")
+CURRENCIES = ("AED", "USD")
+RATE_CURRENCIES = ("USD",)
+# pt.545 — supplier country → tax number + the only currency it can be ordered in
+SUPPLIER_COUNTRIES = ("UAE", "India", "Other")
+TAX_LABELS = {"UAE": "TRN", "India": "GSTIN"}
+GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")   # 2-digit state · 10-char PAN · entity no. · Z · check char
 WEIGHT_CATEGORIES = ("gold_stock", "diamond_stock", "jewellery")   # gross / net weight boxes on these requests only
 PAYMENT_CONDITIONS_DEFAULT = ["Advance payment prior to delivery", "Payment on delivery", "50% advance, balance on delivery", "Credit 30 days"]
 
@@ -21,13 +27,50 @@ def norm(cur) -> str:
 
 
 async def default_rates(settings: dict) -> dict:
-    """{USD, INR} per AED — Procurement's own rates when set, else the Travel module's."""
-    own = {k: float(v) for k, v in (settings.get("fx_per_aed") or {}).items() if k in CURRENCIES and k != "AED" and float(v or 0) > 0}
-    if len(own) == 2:
+    """{USD} per AED — Procurement's own rate when set, else the Travel module's."""
+    own = {k: float(v) for k, v in (settings.get("fx_per_aed") or {}).items() if k in RATE_CURRENCIES and float(v or 0) > 0}
+    if len(own) == len(RATE_CURRENCIES):
         return own
     from routes.travel import get_settings as travel_settings
     tr = (await travel_settings()).get("fx_per_aed") or {}
-    return {c: own.get(c) or float(tr.get(c) or 0) for c in ("USD", "INR")}
+    return {c: own.get(c) or float(tr.get(c) or 0) for c in RATE_CURRENCIES}
+
+
+def supplier_country(sup: Optional[dict]) -> str:
+    c = str((sup or {}).get("country") or "").strip()
+    return next((x for x in SUPPLIER_COUNTRIES if x.lower() == c.lower()), "")
+
+
+def supplier_currency(sup: Optional[dict]) -> Optional[str]:
+    """UAE → AED (local) · India / other countries → USD (import). None when the supplier has no country yet (older records)."""
+    c = supplier_country(sup)
+    return None if not c else ("AED" if c == "UAE" else "USD")
+
+
+def tax_label(country: str) -> str:
+    return TAX_LABELS.get(country, "Tax no.")
+
+
+def clean_tax_no(country: str, value) -> str:
+    """UAE TRN = 15 digits · Indian GSTIN = 15 characters (e.g. 27AAPFU0939F1ZV). Blank is allowed. Raises ValueError with a plain message."""
+    v = re.sub(r"[\s\-]", "", str(value or "")).upper()
+    if not v:
+        return ""
+    if country == "UAE" and not re.fullmatch(r"\d{15}", v):
+        raise ValueError(f"UAE TRN must be exactly 15 digits (you typed {len(v)} characters)")
+    if country == "India" and not GSTIN_RE.match(v):
+        raise ValueError("Indian GSTIN must be 15 characters: 2-digit state code + 10-character PAN + 3 characters, e.g. 27AAPFU0939F1ZV" + (f" (you typed {len(v)})" if len(v) != 15 else ""))
+    return v[:30]
+
+
+def currency_clash(pr_cur: str, sup: Optional[dict]) -> str:
+    """Plain message when this supplier cannot be ordered in the request's currency ('' when fine)."""
+    need = supplier_currency(sup)
+    if not need or need == norm(pr_cur):
+        return ""
+    if need == "USD":
+        return f"{sup.get('name') or 'This supplier'} is an import supplier ({supplier_country(sup)}) — imports are in US Dollars only. This request is in AED: raise it as an Import · USD request."
+    return f"{sup.get('name') or 'This supplier'} is a UAE supplier — local purchases are in AED only. This request is in USD: raise it as a Local · AED request."
 
 
 def to_aed(amount, cur: str, fx_per_aed) -> float:

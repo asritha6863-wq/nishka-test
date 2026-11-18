@@ -26,7 +26,7 @@ export default function SupplierDetail() {
       <PageHeader eyebrow={<button className="inline-flex items-center gap-1 hover:text-brand" onClick={() => nav('/suppliers')} data-testid="supplier-back"><ArrowLeft size={12} /> Suppliers · {s.code}</button>}
         title={<span data-testid="supplier-title">{s.name}{s.is_active === false && <span className="pill bg-ink/5 text-ink/50 ml-2 align-middle">inactive</span>}</span>}
         sub={<span className="flex flex-wrap items-center gap-2">{(s.categories || []).map((c) => <span key={c} className="pill bg-paper-2 text-ink/60">{c}</span>)}<span className="text-amber">{'★'.repeat(s.rating || 0)}<span className="text-ink/15">{'★'.repeat(5 - (s.rating || 0))}</span></span></span>}
-        actions={caps.procurement && <button className="btn-primary" onClick={() => setEdit(toForm(s))} data-testid="supplier-edit-btn"><Pencil size={15} /> Edit supplier</button>} />
+        actions={caps.supplier_editor && <button className="btn-primary" onClick={() => setEdit(toForm(s))} data-testid="supplier-edit-btn"><Pencil size={15} /> Edit supplier</button>} />
 
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
         <Stat label="Purchase orders" value={sum.po_count ?? 0} sub={`${sum.open ?? 0} open${sum.overdue ? ` · ${sum.overdue} overdue` : ''}`} testId="supplier-stat-pos" />
@@ -38,7 +38,7 @@ export default function SupplierDetail() {
       <div className="grid lg:grid-cols-[320px_1fr] gap-4 items-start">
         <Card title="Contact & terms" className="rise" testId="supplier-contact-card">
           <dl className="text-[13px] space-y-2.5">
-            {[['Contact', s.contact_person], ['Phone', s.phone, Phone], ['E-mail', s.email, Mail], ['Website', s.website, Globe], ['Address', [s.address, s.address2].filter(Boolean).join(', '), MapPin], ['TRN', s.trn], ['Payment terms', s.payment_terms], ['Lead time', s.lead_time_days != null ? `${s.lead_time_days} days` : null]].map(([k, v, Icon]) => (
+            {[['Contact', s.contact_person], ['Phone', s.phone, Phone], ['E-mail', s.email, Mail], ['Website', s.website, Globe], ['Address', [s.address, s.address2].filter(Boolean).join(', '), MapPin], ['Country', s.country ? `${s.country} · ordered in ${s.country === 'UAE' ? 'AED' : 'USD'}` : ''], [s.tax_label || 'TRN', s.trn], ['Payment terms', s.payment_terms], ['Lead time', s.lead_time_days != null ? `${s.lead_time_days} days` : null]].map(([k, v, Icon]) => (
               <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50 inline-flex items-center gap-1">{Icon && <Icon size={12} />}{k}</dt><dd className="font-semibold text-right break-all" data-testid={`supplier-field-${k.toLowerCase().replace(/[^a-z]/g, '')}`}>{v || <span className="text-ink/35">—</span>}</dd></div>))}
           </dl>
           {!s.email && <div className="mt-3"><Notice tone="warn" testId="supplier-no-email">No e-mail on file — purchase orders cannot be e-mailed to this supplier until one is added.</Notice></div>}

@@ -5,7 +5,14 @@ import { get, post, put } from '../api';
 import { Modal, Field, Input, Select, Textarea, Notice, Badge } from '../ui';
 import { money, fmtDate } from '../format';
 
-export const BLANK_SUPPLIER = { name: '', contact_person: '', phone: '', email: '', address: '', address2: '', website: '', trn: '', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
+export const BLANK_SUPPLIER = { name: '', contact_person: '', phone: '', email: '', address: '', address2: '', website: '', trn: '', country: 'UAE', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
+/* pt.545 — country → tax number (UAE TRN 15 digits · Indian GSTIN 15 characters) and the only currency the supplier is ordered in */
+export const TAX = {
+  UAE: { label: 'TRN (UAE VAT)', hint: '15 digits, e.g. 100551630500003', ok: (v) => /^\d{15}$/.test(v), cur: 'AED · local purchase' },
+  India: { label: 'GSTIN (India GST)', hint: '15 characters: 2-digit state code + 10-character PAN + 3, e.g. 27AAPFU0939F1ZV', ok: (v) => /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(v), cur: 'USD · import' },
+  Other: { label: 'Tax / VAT number', hint: "The supplier's tax registration number", ok: () => true, cur: 'USD · import' },
+};
+const taxClean = (v) => String(v || '').replace(/[\s-]/g, '').toUpperCase();
 
 export const toForm = (s) => (s ? { ...s, categories: (s.categories || []).join(', ') } : { ...BLANK_SUPPLIER });
 
@@ -35,6 +42,8 @@ export function SupplierModal({ edit, setEdit, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   useEffect(() => { setErr(''); }, [edit?.supplier_id]);
+  const tax = TAX[edit?.country] || null;
+  const taxBad = !!(tax && edit?.trn && !tax.ok(taxClean(edit.trn)));
   const save = async () => {
     setBusy(true); setErr('');
     const body = { ...edit, lead_time_days: Number(edit.lead_time_days || 0), rating: Number(edit.rating || 0), categories: String(edit.categories || '').split(',').map((s) => s.trim()).filter(Boolean) };
@@ -53,7 +62,14 @@ export function SupplierModal({ edit, setEdit, onSaved }) {
             <Field label="Contact person"><Input value={edit.contact_person} onChange={(e) => setEdit({ ...edit, contact_person: e.target.value })} data-testid="supplier-contact" /></Field>
             <Field label="Phone"><Input value={edit.phone} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} data-testid="supplier-phone" /></Field>
             <Field label="Email" hint="Purchase orders are e-mailed here (one tap on the PO)"><Input value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} data-testid="supplier-email" /></Field>
-            <Field label="TRN (VAT)"><Input value={edit.trn} onChange={(e) => setEdit({ ...edit, trn: e.target.value })} data-testid="supplier-trn" /></Field>
+            <Field label="Country" hint={tax ? <span data-testid="supplier-currency-hint">Ordered in {tax.cur}</span> : 'Pick the country — it sets the tax number type and the order currency'}>
+              <Select value={edit.country || ''} onChange={(e) => setEdit({ ...edit, country: e.target.value })} data-testid="supplier-country">
+                {!edit.country && <option value="">— choose —</option>}<option value="UAE">UAE (local · AED)</option><option value="India">India (import · USD)</option><option value="Other">Other country (import · USD)</option>
+              </Select>
+            </Field>
+            <Field label={tax ? tax.label : 'TRN (VAT)'} hint={taxBad ? <span className="text-rust font-semibold" data-testid="supplier-trn-error">Check the number — {tax.hint}</span> : tax?.hint}>
+              <Input value={edit.trn} onChange={(e) => setEdit({ ...edit, trn: e.target.value })} placeholder={edit.country === 'India' ? '27AAPFU0939F1ZV' : edit.country === 'UAE' ? '100551630500003' : ''} maxLength={20} data-testid="supplier-trn" />
+            </Field>
             <Field label="Address line 1" hint="Building / street — printed on the PO"><Input value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} placeholder="e.g. #227, Al Garhoud Business Center" data-testid="supplier-address" /></Field>
             <Field label="Address line 2" hint="Area · city · country — printed under line 1"><Input value={edit.address2 || ''} onChange={(e) => setEdit({ ...edit, address2: e.target.value })} placeholder="e.g. Al Garhoud, Dubai, UAE" data-testid="supplier-address2" /></Field>
             <Field label="Website" hint="Printed on the PO"><Input value={edit.website || ''} onChange={(e) => setEdit({ ...edit, website: e.target.value })} data-testid="supplier-website" /></Field>
@@ -65,7 +81,7 @@ export function SupplierModal({ edit, setEdit, onSaved }) {
             <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={edit.is_active !== false} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} data-testid="supplier-active" /> Active supplier</label>
             {edit.supplier_id && <RecentPos supplierId={edit.supplier_id} onClose={() => setEdit(null)} />}
           </div>
-          <div className="flex justify-end gap-2 mt-5"><button className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button><button className="btn-primary" disabled={busy || !edit.name.trim()} onClick={save} data-testid="supplier-save"><Star size={14} /> Save supplier</button></div>
+          <div className="flex justify-end gap-2 mt-5"><button className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button><button className="btn-primary" disabled={busy || !edit.name.trim() || taxBad} onClick={save} data-testid="supplier-save"><Star size={14} /> Save supplier</button></div>
         </>
       )}
     </Modal>
