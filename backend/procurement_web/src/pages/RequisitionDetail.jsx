@@ -205,8 +205,8 @@ export default function RequisitionDetail() {
                     <thead><tr><th className="th">Line</th><th className="th text-right">Qty</th>{compare?.quotes?.map((q) => <th key={q.quote_id} className="th text-right">{q.supplier_name}{q.is_selected && <Trophy size={12} className="inline ml-1 text-amber" />}</th>)}</tr></thead>
                     <tbody>
                       {compare?.matrix?.map((m) => (
-                        <tr key={m.line_id}><td className="td font-semibold">{m.description}</td><td className="td text-right num">{qty(m.qty)}</td>
-                          {m.cells.map((c) => <td key={c.quote_id} className={`td text-right num ${c.is_lowest ? 'text-moss font-bold' : ''}`}>{c.unit_price == null ? <span className="text-ink/30">—</span> : money(c.unit_price, cur)}</td>)}</tr>
+                        <tr key={m.line_id}><td className="td font-semibold">{m.description}{m.price_is_total && <div className="text-[10.5px] text-ink/45 font-normal">line total</div>}</td><td className="td text-right num">{qty(m.qty)}</td>
+                          {m.cells.map((c) => <td key={c.quote_id} className={`td text-right num ${c.is_lowest ? 'text-moss font-bold' : ''}`} data-testid={`quote-cell-${m.line_id}-${c.quote_id}`}>{c.unit_price == null ? <span className="text-ink/30">—</span> : m.price_is_total ? money(c.total, cur) : money(c.unit_price, cur)}</td>)}</tr>
                       ))}
                       <tr className="bg-paper/60"><td className="td font-extrabold">{pr.vat_applies === false ? 'Total (no VAT)' : 'Total incl. VAT'}</td><td className="td" />
                         {compare?.quotes?.map((q) => { const t = compare.totals.find((x) => x.quote_id === q.quote_id); return <td key={q.quote_id} className={`td text-right num font-extrabold ${t?.is_cheapest ? 'text-moss' : ''}`}>{money(q.total, cur)}{t?.is_cheapest && <div className="text-[10px] uppercase tracking-wide">cheapest</div>}</td>; })}</tr>

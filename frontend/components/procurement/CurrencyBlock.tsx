@@ -11,7 +11,7 @@ export type FxLookups = { currencies?: string[]; fx_per_aed?: Record<string, num
 const NAMES: Record<string, string> = { AED: 'UAE Dirham', USD: 'US Dollar', INR: 'Indian Rupee' };
 export const FX_DEFAULT: FxState = { currency: 'AED', rate: '', keep: null, keepTyped: '', vat: true, cond: '' };
 /* Typed the way Travel shows it: 1 USD = ? AED · 1 AED = ? INR. Stored as units per 1 AED. */
-export const rateInput = (cur: string, perAed?: number | null) => (!perAed ? '' : cur === 'USD' ? String(Number((1 / perAed).toFixed(4))) : String(perAed));
+export const rateInput = (cur: string, perAed?: number | null) => (!perAed ? '' : cur === 'USD' ? (1 / perAed).toFixed(4) : String(perAed));
 export const perAedFrom = (cur: string, typed: string) => { const v = Number(typed || 0); if (!(v > 0)) return 0; return cur === 'USD' ? 1 / v : v; };
 export const perAedOf = (f: FxState) => (f.currency === 'AED' ? 1 : f.keep && f.rate === f.keepTyped ? f.keep : perAedFrom(f.currency, f.rate));
 export const toAed = (amount: number, cur: string, perAed: number) => (cur === 'AED' ? amount : perAed > 0 ? amount / perAed : 0);
@@ -48,7 +48,7 @@ export function CurrencyBlock({ value, onChange, lk, total }: { value: FxState; 
           </View>
         </>
       )}
-      <TouchableOpacity style={styles.vatRow} onPress={() => onChange({ ...value, vat: !value.vat })} testID="pr-vat-applies" accessibilityRole="checkbox" accessibilityState={{ checked: value.vat }}>
+      <TouchableOpacity style={styles.vatRow} onPress={() => onChange({ ...value, vat: !value.vat })} testID="pr-vat-applies" accessibilityRole="checkbox" accessibilityState={{ checked: value.vat }} aria-checked={value.vat}>
         <Ionicons name={value.vat ? 'checkbox' : 'square-outline'} size={20} color={value.vat ? Colors.primary : Colors.textSecondary} />
         <View style={{ flex: 1 }}>
           <Text style={styles.vatTitle}>Add VAT ({lk.vat_pct ?? 5}%) on the quotation and PO</Text>

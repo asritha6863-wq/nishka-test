@@ -3,7 +3,7 @@ import { Field, Input } from '../ui';
 import { Cur, CUR_NAME, DhText, fmt2 } from './Money.jsx';
 
 /* pt.544 — the rate is typed the way Travel shows it: 1 USD = ? AED · 1 AED = ? INR. Stored as units per 1 AED. */
-export const rateInput = (cur, perAed) => (!perAed ? '' : cur === 'USD' ? Number((1 / perAed).toFixed(4)) : Number(perAed));
+export const rateInput = (cur, perAed) => (!perAed ? '' : cur === 'USD' ? (1 / perAed).toFixed(4) : String(Number(perAed)));
 export const perAedFrom = (cur, typed) => { const v = Number(typed || 0); if (!(v > 0)) return null; return cur === 'USD' ? 1 / v : v; };
 export const toAed = (amount, cur, perAed) => (cur === 'AED' ? Number(amount || 0) : perAed > 0 ? Number(amount || 0) / perAed : 0);
 /** Units per 1 AED for the form — the exact stored / company rate while the typed box still shows it (no rounding drift), else the typed rate */

@@ -109,7 +109,7 @@ export default function RequisitionDetail() {
 
           <View style={styles.card} testID="pr-detail-lines">
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><Text style={styles.cardTitle}>Items</Text><DhText style={styles.total} testID="pr-detail-total" text={money(cur === 'AED' ? pr.est_total : (pr.est_total_fc ?? pr.est_total), cur)} /></View>
-            {cur !== 'AED' && <DhText style={styles.sub} testID="pr-detail-total-aed" text={`AED value ${money(pr.est_total)} · ${pr.fx_text || ''}`} />}
+            {cur !== 'AED' && <View style={{ flexDirection: 'row', flexWrap: 'wrap' }} testID="pr-detail-total-aed"><Text style={styles.sub}>Dirham value </Text><DhText style={styles.sub} text={`${money(pr.est_total)} · ${pr.fx_text || ''}`} /></View>}
             {pr.lines.map((l, i) => (
               <View key={l.line_id || i} style={styles.line} testID={`pr-detail-line-${i}`}>
                 <View style={{ flex: 1 }}>
@@ -122,15 +122,15 @@ export default function RequisitionDetail() {
               </View>
             ))}
             {!!pr.budget?.headline && <Text style={[styles.budget, pr.budget.over && { color: '#B42318', backgroundColor: '#FEE4E2' }]} testID="pr-detail-budget">{pr.budget.headline}</Text>}
-            {!!pr.quotations?.length && <Text style={styles.sub} testID="pr-detail-quotes">{pr.quotations.length} supplier quote{pr.quotations.length === 1 ? '' : 's'}{pr.quotations.some((q) => q.selected) ? ` · selected: ${pr.quotations.filter((q) => q.selected).map((q) => `${q.supplier_name || 'supplier'} ${money(q.total || 0, cur)}`).join(', ')}` : ''}</Text>}
+            {!!pr.quotations?.length && <DhText style={styles.sub} testID="pr-detail-quotes" text={`${pr.quotations.length} supplier quote${pr.quotations.length === 1 ? '' : 's'}${pr.quotations.some((q) => q.selected) ? ` · selected: ${pr.quotations.filter((q) => q.selected).map((q) => `${q.supplier_name || 'supplier'} ${money(q.total || 0, cur)}`).join(', ')}` : ''}`} />}
             {!!pr.attachments?.length && <Text style={styles.sub} testID="pr-detail-attachments">{pr.attachments.length} attachment{pr.attachments.length === 1 ? '' : 's'}: {pr.attachments.map((a) => a.name).join(', ')}</Text>}
           </View>
 
           {(pr.po || pr.external_po || pr.invoice) && (
             <View style={styles.card} testID="pr-detail-po">
               <Text style={styles.cardTitle}>Order & billing</Text>
-              {!!(pr.po || pr.external_po) && <Text style={styles.v}>PO {pr.po?.number || pr.external_po?.po_number || ''} · {pr.po?.supplier?.name || pr.external_po?.supplier_name || 'supplier'} · {money(pr.po?.total || pr.external_po?.total || 0, cur)}{(pr.po?.expected_delivery || pr.external_po?.expected_delivery) ? ` · expected ${ddmmyyyy(pr.po?.expected_delivery || pr.external_po?.expected_delivery)}` : ''}</Text>}
-              {!!pr.invoice && <Text style={styles.v}>Invoice {pr.invoice.inv_number || ''} · {pr.invoice.status} · {money(pr.invoice.total || 0, cur)}</Text>}
+              {!!(pr.po || pr.external_po) && <DhText style={styles.v} testID="pr-detail-po-line" text={`PO ${pr.po?.number || pr.external_po?.po_number || ''} · ${pr.po?.supplier?.name || pr.external_po?.supplier_name || 'supplier'} · ${money(pr.po?.total || pr.external_po?.total || 0, cur)}${(pr.po?.expected_delivery || pr.external_po?.expected_delivery) ? ` · expected ${ddmmyyyy(pr.po?.expected_delivery || pr.external_po?.expected_delivery)}` : ''}`} />}
+              {!!pr.invoice && <DhText style={styles.v} testID="pr-detail-invoice-line" text={`Invoice ${pr.invoice.inv_number || ''} · ${pr.invoice.status} · ${money(pr.invoice.total || 0, cur)}`} />}
               {!!pr.po?.can_receive && !!pr.po.po_id && (
                 <TouchableOpacity style={styles.receiveBtn} onPress={() => router.push(`/procurement/receive?po_id=${pr.po!.po_id}` as any)} testID="pr-detail-receive">
                   <Ionicons name="camera-outline" size={15} color="#fff" /><Text style={styles.receiveTxt}>Receive goods · photograph the delivery note</Text>
