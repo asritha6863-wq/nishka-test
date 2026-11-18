@@ -457,6 +457,7 @@ async function _nishkaUploadSubmit() {
     const procList = processed.map(s => `${s.sheet} (${s.product}/${s.metric})`).join(', ');
     const upd = d.stores_updated || [], notIn = d.stores_not_in_file || [];   // pt.541
     let html = `<span style="color:#166534" data-testid="nishka-upload-saved">✔ Saved${upd.length ? ` — monthly targets updated for <b>${upd.join(', ')}</b>` : ''} · ${processed.length} target sheet(s) · ${d.annual_upserts} annual · ${d.monthly_upserts} monthly rows${errors?` · ${errors} error(s)`:''}</span>`;
+    if ((d.helper_columns_ignored || []).length) html += `<div data-testid="nishka-upload-helper-cols" style="margin-top:6px;padding:6px 10px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:6px;color:#475569;font-size:12px">Extra columns skipped (not stores, nothing wrong): <b>${d.helper_columns_ignored.join(', ')}</b></div>`;
     if (notIn.length) html += `<div data-testid="nishka-upload-not-in-file" style="margin-top:6px;padding:6px 10px;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:6px;color:#1E3A8A;font-size:12px">Not in this file — their current targets are kept as they are: <b>${notIn.join(', ')}</b></div>`;
     if (procList) html += `<div style="color:#166534;font-size:11px;margin-top:3px">${procList}</div>`;
     if (skipped.length) {

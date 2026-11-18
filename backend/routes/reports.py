@@ -1814,9 +1814,8 @@ async def _nishka_apply(wb, colls: dict):
         for b in no_monthly:
             summary.setdefault("warnings", []).append(
                 f"{sheet_name}: {b.upper()} has a yearly total but no monthly block — its monthly {metric.upper()} targets were NOT changed by this file. Add a '{b.upper()}' block to update them.")
-        if ignored:
-            summary.setdefault("warnings", []).append(
-                f"{sheet_name}: column(s) {', '.join(b.upper() for b in sorted(ignored))} are not stores in Branch Management and were not saved.")
+        if ignored:  # pt.542 — helper / comparison columns are expected: an info note, not a warning
+            summary["helper_columns_ignored"] = sorted(set(summary.get("helper_columns_ignored") or []) | {b.upper() for b in ignored})
 
     # Execute in two bulk writes — orders of magnitude faster than sequential await
     try:

@@ -1336,6 +1336,7 @@ async function upload(type, prefix) {
       if (errors) msg += ` · ${errors} warning(s)`;
       msg += `. Targets now visible on the Sales Dashboard.`;
       if (notIn.length) msg += `\nNot in this file — their current targets are kept: ${notIn.join(', ')}`;
+      if ((data.helper_columns_ignored || []).length) msg += `\nExtra columns skipped (not stores, nothing wrong): ${data.helper_columns_ignored.join(', ')}`;
       result.style.whiteSpace = 'pre-line';
       const warns = data.warnings || [];  // pt.486 — e.g. "AL QUOZ has a yearly total but no monthly block"
       if (warns.length) { msg += '\n⚠ ' + warns.join('\n⚠ '); result.className = 'result show error'; result.style.whiteSpace = 'pre-line'; }
