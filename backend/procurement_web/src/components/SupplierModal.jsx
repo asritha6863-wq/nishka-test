@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { get, post, put } from '../api';
 import { Modal, Field, Input, Select, Textarea, Notice, Badge } from '../ui';
 import { money, fmtDate } from '../format';
+import { useAuth } from '../auth';
 
 export const BLANK_SUPPLIER = { name: '', contact_person: '', phone: '', email: '', address: '', address2: '', website: '', trn: '', country: 'UAE', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
 /* pt.545 — country → tax number (UAE TRN 15 digits · Indian GSTIN 15 characters) and the only currency the supplier is ordered in */
@@ -39,6 +40,7 @@ function RecentPos({ supplierId, onClose }) {
 
 /** Add / edit supplier — shared by the Suppliers list and the supplier page */
 export function SupplierModal({ edit, setEdit, onSaved }) {
+  const { caps = {} } = useAuth();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   useEffect(() => { setErr(''); }, [edit?.supplier_id]);
@@ -78,7 +80,7 @@ export function SupplierModal({ edit, setEdit, onSaved }) {
             <Field label="Categories" hint="Comma separated, e.g. Packaging, Displays, IT"><Input value={edit.categories} onChange={(e) => setEdit({ ...edit, categories: e.target.value })} data-testid="supplier-categories" /></Field>
             <Field label="Rating"><Select value={edit.rating} onChange={(e) => setEdit({ ...edit, rating: e.target.value })}>{[0, 1, 2, 3, 4, 5].map((r) => <option key={r} value={r}>{r ? '★'.repeat(r) : 'Unrated'}</option>)}</Select></Field>
             <Field label="Notes" className="sm:col-span-2"><Textarea value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
-            <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={edit.is_active !== false} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} data-testid="supplier-active" /> Active supplier</label>
+            <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={edit.is_active !== false} disabled={!caps.procurement && edit.is_active !== false} title={caps.procurement ? undefined : 'Only the Procurement team can deactivate a supplier'} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} data-testid="supplier-active" /> Active supplier</label>
             {edit.supplier_id && <RecentPos supplierId={edit.supplier_id} onClose={() => setEdit(null)} />}
           </div>
           <div className="flex justify-end gap-2 mt-5"><button className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button><button className="btn-primary" disabled={busy || !edit.name.trim() || taxBad} onClick={save} data-testid="supplier-save"><Star size={14} /> Save supplier</button></div>

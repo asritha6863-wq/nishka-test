@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Field, Input } from '../ui';
 import { Cur, CUR_NAME, DhText, fmt2 } from './Money.jsx';
 
@@ -48,6 +48,11 @@ export default function CurrencyCard({ form, setForm, lk, total }) {
     const typed = c === 'AED' ? '' : rateInput(c, per);
     setForm((f) => ({ ...f, currency: c, fx_rate: typed, fx_keep: per, fx_keep_typed: typed, vat_applies: c === 'AED' }));
   };
+  // lookups still loading when Import was picked → fill the company rate once it arrives (never over a typed rate)
+  const companyPer = cur !== 'AED' ? (lk.fx_per_aed || {})[cur] : null;
+  useEffect(() => {
+    if (companyPer && !form.fx_rate) setForm((f) => ({ ...f, fx_rate: rateInput(cur, companyPer), fx_keep: companyPer, fx_keep_typed: rateInput(cur, companyPer) }));
+  }, [companyPer]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="grid sm:grid-cols-2 gap-4" data-testid="pr-currency-card">
       <Field label="Local or import" className="sm:col-span-2" hint="Local purchases are in AED. Imports — India included — are in US Dollars only.">

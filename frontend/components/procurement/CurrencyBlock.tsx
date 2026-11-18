@@ -1,6 +1,6 @@
 /** pt.544 — purchase-request currency, the rate frozen on this request, VAT on / off and the payment condition.
  *  pt.545 — local purchases in AED, imports (India too) in USD only — no INR. */
-import React from 'react';
+import React, { useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
@@ -25,6 +25,11 @@ export function CurrencyBlock({ value, onChange, lk, total }: { value: FxState; 
     const typed = c === 'AED' ? '' : rateInput(c, per);
     onChange({ ...value, currency: c, rate: typed, keep: per, keepTyped: typed, vat: c === 'AED' });
   };
+  // lookups still loading when Import was picked → fill the company rate once it arrives (never over a typed rate)
+  const companyPer = cur !== 'AED' ? (lk.fx_per_aed || {})[cur] : null;
+  useEffect(() => {
+    if (companyPer && !value.rate) onChange({ ...value, rate: rateInput(cur, companyPer), keep: companyPer, keepTyped: rateInput(cur, companyPer) });
+  }, [companyPer]); // eslint-disable-line react-hooks/exhaustive-deps
   const company = cur !== 'AED' ? (lk.fx_text || {})[cur] : '';
   const picks = lk.payment_conditions || [];
   return (

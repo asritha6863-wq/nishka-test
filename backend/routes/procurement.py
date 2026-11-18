@@ -1036,7 +1036,7 @@ async def _supplier_scorecard(scope: dict, settings: dict) -> dict:
     expected date count as late so the score can't be gamed by never receiving."""
     tol = float(settings.get("price_tolerance_pct") or 0)
     today = datetime.now(timezone.utc).date()
-    pos = await db.proc_purchase_orders.find({**scope, "status": {"$nin": ["draft", "cancelled"]}}, {"_id": 0, "po_id": 1, "supplier_id": 1, "supplier.name": 1, "status": 1, "expected_delivery": 1, "total": 1}).to_list(5000)
+    pos = await db.proc_purchase_orders.find({**scope, "status": {"$nin": ["draft", "cancelled"]}}, {"_id": 0, "po_id": 1, "supplier_id": 1, "supplier.name": 1, "status": 1, "expected_delivery": 1, "total": 1, "total_aed": 1}).to_list(5000)
     po_ids = [p["po_id"] for p in pos]
     grn_last = {g["_id"]: g["last"] for g in await db.proc_grns.aggregate([{"$match": {"po_id": {"$in": po_ids}}}, {"$group": {"_id": "$po_id", "last": {"$max": "$received_at"}}}]).to_list(5000)} if po_ids else {}
     per: Dict[str, dict] = {}
@@ -1044,7 +1044,7 @@ async def _supplier_scorecard(scope: dict, settings: dict) -> dict:
         a = per.setdefault(po["supplier_id"], {"supplier_id": po["supplier_id"], "name": (po.get("supplier") or {}).get("name", ""), "po_count": 0, "spend": 0.0, "rated": 0, "on_time": 0,
                                                 "late_days": [], "overdue_open": 0, "po_base": 0.0, "inv_amount": 0.0, "invoice_count": 0, "mismatch_count": 0})
         a["po_count"] += 1
-        a["spend"] += float(po.get("total") or 0)
+        a["spend"] += float(po["total_aed"] if po.get("total_aed") is not None else po.get("total") or 0)   # pt.545 — AED (USD imports converted)
         exp = _to_date(po.get("expected_delivery"))
         if not exp:
             continue
@@ -1100,7 +1100,7 @@ async def list_suppliers(request: Request, q: Optional[str] = None, include_inac
     # spend + open PO counts per supplier (all stores) + pt.276 scorecard (caller's scope)
     agg = await db.proc_purchase_orders.aggregate([
         {"$match": {"status": {"$nin": ["cancelled", "draft"]}}},
-        {"$group": {"_id": "$supplier_id", "spend": {"$sum": "$total"}, "po_count": {"$sum": 1}}},
+        {"$group": {"_id": "$supplier_id", "spend": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}, "po_count": {"$sum": 1}}},   # pt.545 — AED
     ]).to_list(1000)
     stats = {a["_id"]: a for a in agg}
     card = await _supplier_scorecard(_branch_filter(actor, caps), settings)
@@ -1156,7 +1156,14 @@ async def update_supplier(supplier_id: str, body: SupplierIn, request: Request):
     clash = await db.proc_suppliers.find_one({"name_lc": name.lower(), "supplier_id": {"$ne": supplier_id}})
     if clash:
         raise HTTPException(status_code=409, detail=f"Another supplier is already named '{name}'")
-    upd = {**body.model_dump(), **_supplier_tax(body)}
+    if body.is_active is False and existing.get("is_active") is not False and not caps["procurement"]:
+        raise HTTPException(status_code=403, detail="Only the Procurement team can deactivate a supplier")
+    tax = _supplier_tax(body)
+    if tax["currency"] and tax["currency"] != fx.supplier_currency(existing):   # pt.545 — country switch flips the order currency
+        open_po = await db.proc_purchase_orders.find_one({"supplier_id": supplier_id, "status": {"$nin": ["cancelled", "closed"]}, "currency": {"$ne": tax["currency"]}}, {"_id": 0, "number": 1, "currency": 1})
+        if open_po:
+            raise HTTPException(status_code=400, detail=f"{open_po['number']} for this supplier is in {open_po.get('currency') or 'AED'} and still open — close or cancel it before changing the country")
+    upd = {**body.model_dump(), **tax}
     upd.update({"name": name, "name_lc": name.lower(), "updated_at": _now(), "updated_by": _who(actor)})
     await db.proc_suppliers.update_one({"supplier_id": supplier_id}, {"$set": upd})
     await _audit(actor, "supplier_updated" if body.is_active else "supplier_deactivated", "supplier", supplier_id, existing.get("code", ""), name)
