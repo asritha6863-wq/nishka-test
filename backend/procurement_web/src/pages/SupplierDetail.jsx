@@ -54,7 +54,7 @@ export default function SupplierDetail() {
             { h: 'Delivery', render: (p) => <>{['received', 'closed'].includes(p.status) ? <span className="pill bg-moss-soft text-moss" data-testid={`sup-po-delivery-${p.number}`}>✓ received</span> : <DeliveryPill d={p.delivery} testId={`sup-po-delivery-${p.number}`} />}{p.received_pct > 0 && p.received_pct < 100 && <div className="text-[11px] text-amber">{p.received_pct}% in</div>}</> },
             { h: 'E-mailed', render: (p) => <EmailState p={p} /> },
             { h: 'Confirmed', render: (p) => { const a = p.supplier_ack; return !a?.status ? <span className="text-ink/35" data-testid={`sup-po-ack-${p.number}`}>{p.emailed ? 'awaiting' : '—'}</span> : <span className={`pill ${a.status === 'confirmed' ? 'bg-moss-soft text-moss' : 'bg-amber-soft text-amber'}`} title={`${a.name}${a.note ? ` · ${a.note}` : ''}`} data-testid={`sup-po-ack-${p.number}`}>{a.status === 'confirmed' ? `✓ ${a.delivery_date ? fmtDate(a.delivery_date) : 'confirmed'}` : 'query'}</span>; } },
-            { h: 'Total', right: true, render: (p) => <b>{money(p.total)}</b> },
+            { h: 'Total', right: true, render: (p) => <b>{money(p.total, p.currency)}</b> },
           ]} />
         </Card>
       </div>

@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from database import db
+from helpers import proc_fx as fx  # pt.544
 from helpers.email_settings import normalize_phone_intl
 from helpers.notifications import create_bulk_notifications
 from helpers.org import get_department_head
@@ -74,8 +75,8 @@ def _ddmmyyyy(s) -> str:
         return "—"
 
 
-def _money(v) -> str:
-    return f"AED {float(v or 0):,.2f}"
+def _money(v, cur=None) -> str:
+    return fx.money(v, cur or "AED")   # pt.544 — USD / INR purchase orders and payments
 
 
 def _base_url() -> str:
@@ -403,7 +404,7 @@ async def notify_store_head_fyi(pr: dict, actor: Optional[dict], settings: dict)
     nxt = STAGE_LABEL.get(pr.get("status"), pr.get("status"))
     head = f"ℹ️ FYI · {num} raised by the Store Head"
     lead = f"{rb.get('name')} (Store Head, {pr.get('branch')}) raised this request himself, so the Store Head step was skipped — it went straight to {nxt}. No action needed; open it if you want to step in."
-    wa = f"{head} · {pr.get('branch')} · {_money(pr.get('est_total'))} | {lead} | Items: {_lines_brief(pr)} | Open: {link}"
+    wa = f"{head} · {pr.get('branch')} · {fx.pr_money(pr)} | {lead} | Items: {_lines_brief(pr)} | Open: {link}"
     return await _dispatch(kind="store_head_fyi", pr=pr, people=people, wa_text=wa, subject=f"[Nishka One] {head}", html=_html(head, lead, _pr_rows(pr), "Open requisition", link, "#0F6E9E"),
                            settings=settings, notif_title=head[:80], notif_type="proc_store_head_fyi", exclude_id=str((actor or {}).get("employee_id") or "") or None, stage=pr.get("status") or "")
 
@@ -441,7 +442,7 @@ def _pr_rows(pr: dict) -> list:
     if pr.get("bill"):
         b = pr["bill"]
         rows += [("Bill", f"{b.get('bill_no', '')} · {b.get('supplier_name', '')}"), ("Bill amount", _money(b.get("amount_incl_vat")))]
-    rows += [("Estimated total", _money(pr.get("est_total"))),
+    rows += [("Estimated total", fx.pr_money(pr)),
              ("Priority", str(pr.get("priority") or "normal").title()), ("Needed by", _ddmmyyyy(pr.get("needed_by")) if pr.get("needed_by") else "—"),
              ("Requested by", f"{rb.get('name', '')} ({rb.get('employee_id', '')})"), ("Items", _lines_brief(pr, 5) or "—")]
     if pr.get("attachments"):
@@ -460,12 +461,12 @@ def approver_messages(pr: dict, stage: str, actor: Optional[dict], reason: str) 
     label = f"{pr['category_head_label']} approval" if stage == "pending_category_head" and pr.get("category_head_label") else STAGE_LABEL.get(stage, stage)
     via = f"Forwarded by {actor.get('name')}" if reason == "forwarded" and actor else ("Re-submitted after changes" if reason == "resubmitted" else f"Submitted by {rb.get('name')}")
     # single line — WhatsApp template variables must not contain newlines (see whatsapp_engati._sanitize_template_text)
-    wa = (f"{_type_tag(pr)} · Approval needed · {pr.get('number')} · {pr.get('branch')} | {_money(pr.get('est_total'))} · {str(pr.get('priority') or 'normal').title()} priority"
+    wa = (f"{_type_tag(pr)} · Approval needed · {pr.get('number')} · {pr.get('branch')} | {fx.pr_money(pr)} · {str(pr.get('priority') or 'normal').title()} priority"
           + (f" · {pr['category_name']}" if pr.get("category_name") else "")
           + (f" · needed by {_ddmmyyyy(pr['needed_by'])}" if pr.get("needed_by") else "")
           + (f" | ⚠ OVER BUDGET — {pr['budget']['headline']}" if (pr.get("budget") or {}).get("over") else "")
           + f" | Items: {_lines_brief(pr)} | {via}. Waiting for your {label}. Please approve through the e-mail or open the portal. | Review & approve: {pr_link(pr['pr_id'], 'approve')}")
-    subject = f"[Nishka One] Approval needed · {pr.get('number')} · {pr.get('branch')} · {_money(pr.get('est_total'))}"
+    subject = f"[Nishka One] Approval needed · {pr.get('number')} · {pr.get('branch')} · {fx.pr_money(pr)}"
     html = _html(f"{pr.get('number')} needs your {label}", f"{via}. Please approve through this e-mail or open the portal — you can also return it for changes or reject it.", _pr_rows(pr), "Review & approve", pr_link(pr["pr_id"], "approve"))
     return wa, subject, html
 
@@ -529,7 +530,7 @@ def requester_messages(pr: dict, event: str, actor: Optional[dict], note: str, w
         head, lead, tone = f"✅ {num} closed — bill cleared by Accounts", f"Payment {note or ''} recorded by {who}. Everything for this request is complete.", "#16A34A"
     else:
         head, lead, tone = f"{num} updated", event.replace("_", " "), "#C04365"
-    wa = f"{head} · {pr.get('branch')} · {_money(pr.get('est_total'))} | {lead} | Open: {link}"
+    wa = f"{head} · {pr.get('branch')} · {fx.pr_money(pr)} | {lead} | Open: {link}"
     subject = f"[Nishka One] {head}"
     return wa, subject, _html(head, lead, _pr_rows(pr), "Open requisition", link, tone)
 
@@ -539,7 +540,7 @@ def aging_messages(pr: dict, info: dict, limit: float, n: int = 1, cc_names: Opt
     days = info["aging_days"]
     nth = f"Reminder #{n} · " if n > 1 else ""
     cc = f" | Copied to {', '.join(cc_names)}" if cc_names else ""
-    wa = (f"⏳ {nth}Requisition waiting {days:g} working days · {pr.get('number')} · {pr.get('branch')} | {_money(pr.get('est_total'))} · sitting at {label} since {_ddmmyyyy(info['stage_since'])} (limit {limit:g} working days)"
+    wa = (f"⏳ {nth}Requisition waiting {days:g} working days · {pr.get('number')} · {pr.get('branch')} | {fx.pr_money(pr)} · sitting at {label} since {_ddmmyyyy(info['stage_since'])} (limit {limit:g} working days)"
           f" | Items: {_lines_brief(pr)}{cc} | Please decide: {pr_link(pr['pr_id'])}")
     subject = f"[Nishka One] ⏳ {nth}{pr.get('number')} waiting {days:g} working days at {label}"
     html = _html(f"{pr.get('number')} has been waiting {days:g} working days" + (f" — reminder #{n}" if n > 1 else ""),
@@ -655,7 +656,7 @@ async def notify_people(pr: dict, kind: str, people: list, actor: Optional[dict]
              "po_auto_created": (f"🧾 PO created · {num}", f"Your scanned quotation is fully approved — purchase order {note.strip()} is ready to issue to the supplier.")}
     head, lead = heads.get(kind, (f"{num} updated", kind.replace("_", " ") + q))
     tone = "#C1121F" if kind == "invoice_variance" else "#0F766E"
-    wa = f"{head} · {pr.get('branch')} · {_money(pr.get('est_total'))} | {lead} | Open: {link}"
+    wa = f"{head} · {pr.get('branch')} · {fx.pr_money(pr)} | {lead} | Open: {link}"
     return await _dispatch(kind=kind, pr=pr, people=people, wa_text=wa, subject=f"[Nishka One] {head}", html=_html(head, lead, _pr_rows(pr), "Open requisition", link, tone), settings=settings,
                            notif_title=head[:80], notif_type=f"proc_{kind}", exclude_id=str((actor or {}).get("employee_id") or "") or None)
 
@@ -686,7 +687,7 @@ async def notify_po_cancelled(po: dict, actor: dict, settings: dict, reason: str
     if mails or wa_sent:
         from routes.procurement_po_docs import _supplier_phone
         co = settings.get("company_name") or "Nishka Jewellery LLC"
-        text = f"{co}: Purchase Order {po.get('number')} ({_money(po.get('total'))}) has been cancelled — please do not supply against it and ignore our earlier message about this PO."
+        text = f"{co}: Purchase Order {po.get('number')} ({_money(po.get('total'), po.get('currency'))}) has been cancelled — please do not supply against it and ignore our earlier message about this PO."
         to = str(mails[-1].get("to") or "").strip() if mails else ""
         if to:
             try:
@@ -709,7 +710,7 @@ async def notify_po_cancelled(po: dict, actor: dict, settings: dict, reason: str
 
 async def notify_ready_for_po(pr: dict, actor: Optional[dict], settings: dict) -> list:
     people = await po_team(pr, settings)
-    wa = (f"🧾 Ready for purchase order · {pr.get('number')} · {pr.get('branch')} | {_money(pr.get('est_total'))} — fully approved"
+    wa = (f"🧾 Ready for purchase order · {pr.get('number')} · {pr.get('branch')} | {fx.pr_money(pr)} — fully approved"
           + (f" (supplier {pr['selected_supplier_name']})" if pr.get("selected_supplier_name") else "") + f" | Create the PO: {pr_link(pr['pr_id'])}")
     subject = f"[Nishka One] {pr.get('number')} fully approved — raise the purchase order"
     html = _html(f"{pr.get('number')} is fully approved", "All approvals are in. Convert the requisition into a purchase order and issue it to the supplier.", _pr_rows(pr), "Create purchase order", pr_link(pr["pr_id"]), "#16A34A")
@@ -892,7 +893,7 @@ async def run_po_owner_reminders(force: bool = False, dry_run: bool = False, req
             continue
         owner_names = ", ".join(_first(p.get("name")) for p in owners) or "the Procurement team"
         copied_names = " and ".join(_first(p.get("name")) for p in copied)
-        head = f"🧾 PO still pending · {pr.get('number')} · {pr.get('branch')} · {_money(pr.get('est_total'))}"
+        head = f"🧾 PO still pending · {pr.get('number')} · {pr.get('branch')} · {fx.pr_money(pr)}"
         lead = (f"Fully approved on {_ddmmyyyy(pr.get('approved_at'))} — {wd:g} working days ago — and no purchase order has been raised yet."
                 + ((f" Copied to {copied_names} because it has waited over {PO_ESCALATE_AFTER_WD} working days (PO owner: {owner_names})." if copied_names else f" Waiting over {PO_ESCALATE_AFTER_WD} working days (PO owner: {owner_names}).") if escalate else " Please raise the PO today."))
         wa = f"{head} | {lead} | Create the PO: {pr_link(pr['pr_id'])}"
@@ -1057,7 +1058,7 @@ def delivery_messages(po: dict, kind: str, days: int) -> tuple:
     wa = f"{head} | {lead} | Items: {_po_lines_brief(po)} | Open PO: {po_link(po['po_id'])}"
     subject = f"[Nishka One] {head}"
     rows = [("Purchase order", po.get("number", "")), ("Supplier", sup), ("Store", po.get("branch", "")), ("Expected delivery", exp),
-            ("Order value", _money(po.get("total"))), ("Received", f"{pct:g}%"), ("Items", _po_lines_brief(po, 5) or "—"), ("Requested by", (po.get("requested_by") or {}).get("name", ""))]
+            ("Order value", fx.doc_money(po)), ("Received", f"{pct:g}%"), ("Items", _po_lines_brief(po, 5) or "—"), ("Requested by", (po.get("requested_by") or {}).get("name", ""))]
     return wa, subject, _html(head, lead, rows, "Open purchase order", po_link(po["po_id"]), tone)
 
 

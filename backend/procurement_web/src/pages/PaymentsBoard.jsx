@@ -11,7 +11,7 @@ const COLS = [
   ['po_value', 'PO value'], ['advances_paid', 'Advances paid'], ['other_paid', 'Other paid'], ['balance_due', 'Balance due'],
   ['awaiting_approval', 'Waiting approval'], ['to_pay', 'Approved · to pay'], ['invoices_waiting_amount', 'Invoices waiting'],
 ];
-const cell = (k, v, n) => (k === 'invoices_waiting_amount' ? <>{money(v)}{n ? <span className="text-ink/45"> · {n}</span> : null}</> : money(v));
+const cell = (k, v, n, cur) => (k === 'invoices_waiting_amount' ? <>{money(v, cur)}{n ? <span className="text-ink/45"> · {n}</span> : null}</> : money(v, cur));
 
 function SupplierRow({ g, i, nav }) {
   const [open, setOpen] = useState(false);
@@ -19,12 +19,12 @@ function SupplierRow({ g, i, nav }) {
     <>
       <tr className="border-t border-line hover:bg-paper/60 cursor-pointer" onClick={() => setOpen(!open)} data-testid={`board-row-${i}`}>
         <td className="px-3 py-2.5 font-semibold"><span className="inline-flex items-center gap-1.5">{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}<span data-testid={`board-supplier-${i}`}>{g.supplier}</span></span><div className="text-[11px] text-ink/45 pl-5">{g.po_count} PO{g.po_count === 1 ? '' : 's'}</div></td>
-        {COLS.map(([k]) => <td key={k} className={`px-3 py-2.5 text-right num ${k === 'balance_due' && g[k] > 0 ? 'font-bold text-rust' : ''}`} data-testid={`board-${k}-${i}`}>{cell(k, g[k], g.invoices_waiting)}</td>)}
+        {COLS.map(([k]) => <td key={k} className={`px-3 py-2.5 text-right num ${k === 'balance_due' && g[k] > 0 ? 'font-bold text-rust' : ''}`} data-testid={`board-${k}-${i}`}>{cell(k, g[k], g.invoices_waiting, g.currency)}</td>)}
       </tr>
       {open && g.pos.map((p) => (
         <tr key={p.po_id} className="bg-paper/50 text-[12px] hover:bg-paper cursor-pointer" onClick={() => nav(`/purchase-orders/${p.po_id}`)} data-testid={`board-po-${p.number}`}>
           <td className="pl-9 pr-3 py-1.5"><span className="num font-semibold">{p.number}</span> <span className="text-ink/45">· {p.branch} · {p.status.replace(/_/g, ' ')}</span></td>
-          {COLS.map(([k]) => <td key={k} className="px-3 py-1.5 text-right num">{k === 'po_value' ? money(p.total) : cell(k, p[k], p.invoices_waiting)}</td>)}
+          {COLS.map(([k]) => <td key={k} className="px-3 py-1.5 text-right num">{k === 'po_value' ? money(p.total, p.currency) : cell(k, p[k], p.invoices_waiting, p.currency)}</td>)}
         </tr>
       ))}
     </>

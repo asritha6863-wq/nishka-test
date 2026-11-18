@@ -11,6 +11,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from database import db
+from helpers import proc_fx as fx  # pt.544
 from routes import procurement_alerts as alerts
 from routes import procurement_payreq as payreq
 
@@ -28,7 +29,7 @@ def _r2(v) -> float:
 
 async def _po_rows(extra: Optional[dict] = None) -> tuple:
     """Every payable PO → (po, row) with paid / balance / waiting money, plus bills without a PO (shared by the board and the calendar)."""
-    proj = {"_id": 0, "po_id": 1, "number": 1, "supplier": 1, "supplier_id": 1, "branch": 1, "total": 1, "status": 1, "issued_at": 1, "created_at": 1, "pr_id": 1, **(extra or {})}
+    proj = {"_id": 0, "po_id": 1, "number": 1, "supplier": 1, "supplier_id": 1, "branch": 1, "total": 1, "status": 1, "issued_at": 1, "created_at": 1, "pr_id": 1, "currency": 1, "fx_per_aed": 1, **(extra or {})}
     pos = [p async for p in db.proc_purchase_orders.find({"status": {"$in": list(payreq.PAYABLE_PO)}}, proj)]
     ids = [p["po_id"] for p in pos]
     reqs, invs = {}, {}
@@ -52,7 +53,8 @@ async def _po_rows(extra: Optional[dict] = None) -> tuple:
         out.append((p, {"po_id": p["po_id"], "number": p["number"], "branch": p.get("branch"), "status": p["status"], "pr_id": p.get("pr_id"), "total": total, "advances_paid": adv,
                         "other_paid": other, "paid": paid, "balance_due": _r2(max(0.0, total - paid)), "awaiting_approval": _r2(sum(r["amount"] for r in rs if r["status"] == "requested")),
                         "to_pay": _r2(sum(r["amount"] for r in rs if r["status"] == "approved")), "invoices_waiting": len(wait_inv),
-                        "invoices_waiting_amount": _r2(sum(i.get("total") or 0 for i in wait_inv)), "issued_at": p.get("issued_at") or p.get("created_at")}))
+                        "invoices_waiting_amount": _r2(sum(i.get("total") or 0 for i in wait_inv)), "issued_at": p.get("issued_at") or p.get("created_at"),
+                        "currency": fx.norm(p.get("currency")), "fx_per_aed": float(p.get("fx_per_aed") or 1)}))   # pt.544 — amounts in the PO currency
     return out, loose
 
 
@@ -71,31 +73,35 @@ async def payments_board(request: Request, show: str = "open"):
     po_rows, loose = await _po_rows()
     groups = {}
 
-    def _g(sid, name):
-        key = sid or (name or "—").strip().upper()
-        return groups.setdefault(key, {"supplier_id": sid, "supplier": name or "—", "pos": [], "po_count": 0, "po_value": 0.0, "advances_paid": 0.0, "other_paid": 0.0, "paid": 0.0,
-                                       "balance_due": 0.0, "awaiting_approval": 0.0, "to_pay": 0.0, "invoices_waiting": 0, "invoices_waiting_amount": 0.0})
+    keys = ("po_value", "advances_paid", "other_paid", "paid", "balance_due", "awaiting_approval", "to_pay", "invoices_waiting_amount")
+
+    def _g(sid, name, cur="AED"):   # pt.544 — one row per supplier AND currency (a USD supplier's money is never added to dirhams)
+        key = f"{sid or (name or '—').strip().upper()}|{cur}"
+        return groups.setdefault(key, {"supplier_id": sid, "supplier": name or "—", "currency": cur, "pos": [], "po_count": 0, "po_value": 0.0, "advances_paid": 0.0, "other_paid": 0.0, "paid": 0.0,
+                                       "balance_due": 0.0, "awaiting_approval": 0.0, "to_pay": 0.0, "invoices_waiting": 0, "invoices_waiting_amount": 0.0, "aed": {k: 0.0 for k in keys}})
 
     for p, row in po_rows:
-        g = _g(p.get("supplier_id"), (p.get("supplier") or {}).get("name"))
+        g = _g(p.get("supplier_id"), (p.get("supplier") or {}).get("name"), row["currency"])
         g["pos"].append(row)
         for k in ("advances_paid", "other_paid", "paid", "balance_due", "awaiting_approval", "to_pay", "invoices_waiting_amount"):
             g[k] = _r2(g[k] + row[k])
         g["invoices_waiting"] += row["invoices_waiting"]
         g["po_count"] += 1
         g["po_value"] = _r2(g["po_value"] + row["total"])
+        for k in keys:
+            g["aed"][k] = _r2(g["aed"][k] + fx.to_aed(row["total" if k == "po_value" else k], row["currency"], row["fx_per_aed"]))
     for i in loose:  # bills without a PO still count as invoices waiting for that supplier
         g = _g(i.get("supplier_id"), i.get("supplier_name"))
         g["invoices_waiting"] += 1
         g["invoices_waiting_amount"] = _r2(g["invoices_waiting_amount"] + _r2(i.get("total")))
+        g["aed"]["invoices_waiting_amount"] = _r2(g["aed"]["invoices_waiting_amount"] + _r2(i.get("total")))
     rows = list(groups.values())
     if show != "all":
         rows = [g for g in rows if g["balance_due"] > 0.009 or g["awaiting_approval"] or g["to_pay"] or g["invoices_waiting"]]
     for g in rows:
         g["pos"].sort(key=lambda r: (-r["balance_due"], r["number"]))
     rows.sort(key=lambda g: (-g["balance_due"], g["supplier"]))
-    keys = ("po_value", "advances_paid", "other_paid", "paid", "balance_due", "awaiting_approval", "to_pay", "invoices_waiting_amount")
-    totals = {k: _r2(sum(g[k] for g in rows)) for k in keys}
+    totals = {k: _r2(sum(g["aed"][k] for g in rows)) for k in keys}   # AED (USD / INR rows converted at each PO's own rate)
     totals.update(suppliers=len(rows), po_count=sum(g["po_count"] for g in rows), invoices_waiting=sum(g["invoices_waiting"] for g in rows))
     return {"rows": rows, "totals": totals, "show": show, "approver_names": await payreq._names(payreq.approver_ids(settings)), "payer_names": await payreq._names(payreq.payer_ids(settings))}
 
@@ -144,10 +150,10 @@ async def payments_calendar(request: Request, weeks: int = 12):
         (overdue if due < today else buckets[idx] if idx < weeks else later)["items"].append(item)
     for b in [overdue, *buckets, later, undated]:
         b["items"].sort(key=lambda x: (x["due_date"] or "9999", -x["balance_due"]))
-        b["total"] = _r2(sum(x["balance_due"] for x in b["items"]))
+        b["total"] = _r2(sum(fx.to_aed(x["balance_due"], x["currency"], x["fx_per_aed"]) for x in b["items"]))   # AED
         b["count"] = len(b["items"])
     return {"today": today.isoformat(), "weeks": buckets, "overdue": overdue, "later": later, "undated": undated,
-            "totals": {"balance_due": _r2(sum(r["balance_due"] for _, r in open_rows)), "pos": len(open_rows), "overdue": overdue["total"],
+            "totals": {"balance_due": _r2(sum(fx.to_aed(r["balance_due"], r["currency"], r["fx_per_aed"]) for _, r in open_rows)), "pos": len(open_rows), "overdue": overdue["total"],
                        "next_4_weeks": _r2(sum(b["total"] for b in buckets[:4]))}}
 
 
@@ -184,14 +190,14 @@ class StatementIn(BaseModel):
 def _statement_mail(po: dict, ctx: dict, settings: dict) -> str:
     co = _html.escape(settings.get("company_name") or "Nishka Jewellery LLC")
     sup = po.get("supplier") or {}
-    bal = f"Balance still due: <b>{alerts._money(ctx['balance'])}</b>." if ctx["balance"] > 0.009 else "The PO is now <b>fully paid</b>."
+    bal = f"Balance still due: <b>{alerts._money(ctx['balance'], po.get('currency'))}</b>." if ctx["balance"] > 0.009 else "The PO is now <b>fully paid</b>."
     return f"""<html><body style="margin:0;background:#F6F7F9;font-family:Segoe UI,Arial,sans-serif;color:#111827">
   <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #E5E7EB">
     <div style="background:#D83A5D;color:#fff;padding:14px 20px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700">{co} · Payment statement</div>
     <div style="padding:20px;font-size:14px">
       <p style="margin:0 0 10px">Dear {_html.escape(sup.get('contact_person') or sup.get('name') or 'Supplier')},</p>
-      <p style="margin:0 0 10px">Please find attached the payment statement for our Purchase Order <b>{_html.escape(po['number'])}</b> (PO value {alerts._money(ctx['po']['total'])}):
-         {len(ctx['payments'])} payment{'s' if len(ctx['payments']) != 1 else ''} made, total <b>{alerts._money(ctx['paid'])}</b>. {bal}</p>
+      <p style="margin:0 0 10px">Please find attached the payment statement for our Purchase Order <b>{_html.escape(po['number'])}</b> (PO value {alerts._money(ctx['po']['total'], po.get('currency'))}):
+         {len(ctx['payments'])} payment{'s' if len(ctx['payments']) != 1 else ''} made, total <b>{alerts._money(ctx['paid'], po.get('currency'))}</b>. {bal}</p>
       <p style="margin:0 0 10px;font-size:13px">For any question, simply reply to this e-mail quoting {_html.escape(po['number'])}.</p>
       <p style="margin:14px 0 0;font-size:13px">Regards,<br/>{_html.escape(ctx.get('prepared_by') or 'Procurement')}<br/>{co}</p>
     </div></div></body></html>"""
@@ -218,13 +224,13 @@ async def deliver_statement(po: dict, settings: dict, actor: dict, to: str, phon
     if phone:
         co = settings.get("company_name") or "Nishka Jewellery LLC"
         name = (po.get("supplier") or {}).get("contact_person") or (po.get("supplier") or {}).get("name") or "Supplier"
-        text = (f"Dear {name}, the payment statement for our Purchase Order *{po['number']}* has been sent to your e-mail {to}: {alerts._money(ctx['paid'])} paid, "
-                + (f"balance {alerts._money(ctx['balance'])}." if ctx["balance"] > 0.009 else "the PO is fully paid.") + f" Regards, {actor.get('name') or 'Procurement'} · {co}")
+        text = (f"Dear {name}, the payment statement for our Purchase Order *{po['number']}* has been sent to your e-mail {to}: {alerts._money(ctx['paid'], po.get('currency'))} paid, "
+                + (f"balance {alerts._money(ctx['balance'], po.get('currency'))}." if ctx["balance"] > 0.009 else "the PO is fully paid.") + f" Regards, {actor.get('name') or 'Procurement'} · {co}")
         rec["whatsapp"] = await _nexus_send(po, phone, text)
     else:
         rec["whatsapp"] = "not sent (asked by e-mail)" if source == "email_reply" else "no number on record"
     how = " (supplier replied 'statement')" if source == "email_reply" else ""
-    note = f"Payment statement{how} ({len(ctx['payments'])} payment(s), paid {alerts._money(ctx['paid'])}, balance {alerts._money(ctx['balance'])}) → {to}: e-mail {rec['email']} · WhatsApp {rec['whatsapp']}"
+    note = f"Payment statement{how} ({len(ctx['payments'])} payment(s), paid {alerts._money(ctx['paid'], po.get('currency'))}, balance {alerts._money(ctx['balance'], po.get('currency'))}) → {to}: e-mail {rec['email']} · WhatsApp {rec['whatsapp']}"
     await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"payment_statements": rec, "history": _hist(actor, "payment_statement_sent", note)}, "$set": {"updated_at": _now()}})
     await _audit(actor, "payment_statement_sent", "purchase_order", po["po_id"], po["number"], note, po.get("branch", ""))
     return rec

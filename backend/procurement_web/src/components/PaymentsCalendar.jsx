@@ -20,12 +20,12 @@ function Bucket({ title, sub, b, tone, nav, testId }) {
               <div className="truncate"><b>{x.supplier}</b> <span className="text-ink/45">· <span className="num">{x.number}</span> · {x.branch}</span></div>
               <div className="text-[11.5px] text-ink/50">
                 {x.delivery_date ? <>{x.delivery_basis === 'expected' ? 'expected delivery' : 'delivered'} {fmtDate(x.delivery_date)} + {x.credit_days} credit day{x.credit_days === 1 ? '' : 's'}</> : 'no delivery date on the PO yet'}
-                {x.to_pay > 0 && <span className="text-moss"> · {money(x.to_pay)} approved, to pay</span>}
-                {x.awaiting_approval > 0 && <span className="text-amber"> · {money(x.awaiting_approval)} waiting approval</span>}
+                {x.to_pay > 0 && <span className="text-moss"> · {money(x.to_pay, x.currency)} approved, to pay</span>}
+                {x.awaiting_approval > 0 && <span className="text-amber"> · {money(x.awaiting_approval, x.currency)} waiting approval</span>}
               </div>
             </div>
             {x.delivery_basis === 'expected' && <span className="pill bg-amber/10 text-amber !py-0 text-[10.5px]" data-testid={`cal-expected-${x.number}`}>expected</span>}
-            <div className="num font-bold w-32 text-right">{money(x.balance_due)}</div>
+            <div className="num font-bold w-32 text-right">{money(x.balance_due, x.currency)}</div>
           </li>
         ))}
       </ul>

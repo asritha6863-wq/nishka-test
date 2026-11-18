@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Check, X, Undo2, Ban, Pencil, FileText, Plus, Trophy, Send, ArrowRight, Paperclip, PackageCheck, Receipt, Image as ImageIcon, ExternalLink } from 'lucide-react';
 import { get, post, upload, openFile } from '../api';
-import { DhText } from '../components/Money';
+import { DhText, CurName } from '../components/Money';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Select, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
 import { money, fmtDate, fmtDateTime, qty, PRIORITY, OPEN_STAGES, POST_APPROVAL, DOC_KIND, typeOf } from '../format';
@@ -106,6 +106,10 @@ export default function RequisitionDetail() {
   const techNoteShort = atTech && modal === 'approve' && note.trim().length < 5;
   const showLifecycle = !isBill && !isIssue && [...POST_APPROVAL, 'closed'].includes(pr.status);
   const waitingOn = (pr.waiting_on || []).map((w) => `${w.name} (${w.employee_id})`).join(', ');
+  // pt.544 — a purchase in USD / INR: every price in that currency; est_total stays the AED value (approval limits, budgets)
+  const cur = pr.currency || 'AED';
+  const m = (v) => money(v, cur);
+  const grams = (v) => (v == null || v === '' ? '—' : `${qty(v)} g`);
 
   return (
     <>
@@ -119,7 +123,7 @@ export default function RequisitionDetail() {
             <button className="btn-ghost" onClick={() => setModal('return')} data-testid="pr-return-btn"><Undo2 size={15} /> Return</button>
             <button className="btn-danger" onClick={() => setModal('reject')} data-testid="pr-reject-btn"><X size={15} /> Reject</button>
           </>}
-          {canQuote && <button className="btn-ghost" onClick={() => { setQuote((q) => ({ ...q, lines: Object.fromEntries(pr.lines.map((l) => [l.line_id, l.est_unit_price || ''])) })); setModal('quote'); }} data-testid="pr-add-quote-btn"><Plus size={15} /> Record quotation</button>}
+          {canQuote && <button className="btn-ghost" onClick={() => { setQuote((q) => ({ ...q, lines: Object.fromEntries(pr.lines.map((l) => [l.line_id, (l.price_is_total ? l.est_total : l.est_unit_price) || ''])) })); setModal('quote'); }} data-testid="pr-add-quote-btn"><Plus size={15} /> Record quotation</button>}
           {canConvert && <button className="btn-dark" onClick={() => { setConvert((c) => ({ ...c, supplier_id: pr.selected_supplier_id || '' })); setModal('convert'); }} data-testid="pr-convert-btn"><FileText size={15} /> Create purchase order</button>}
           {pr.po_id && <button className="btn-dark" onClick={() => nav(`/purchase-orders/${pr.po_id}`)} data-testid="pr-open-po-btn"><FileText size={15} /> Open {pr.po_number}</button>}
           {pr.inv_id && <button className="btn-dark" onClick={() => nav(`/invoices/${pr.inv_id}`)} data-testid="pr-open-invoice-btn"><Receipt size={15} /> Open {pr.inv_number}</button>}
@@ -167,10 +171,14 @@ export default function RequisitionDetail() {
               { h: '#', render: (l, i) => <span className="text-ink/40">{i + 1}</span> },
               { h: 'Description', render: (l) => <><span className="font-semibold">{l.description}</span>{l.item_id && <span className="pill bg-moss-soft text-moss ml-2 !py-0">catalogue</span>}{(l.brand || l.model) && <div className="text-[11px] text-ink/50" data-testid={`pr-line-brand-model-${l.line_id}`}>{[l.brand && `Brand: ${l.brand}`, l.model && `Model: ${l.model}`].filter(Boolean).join(' · ')}</div>}</> },
               { h: 'Qty', right: true, render: (l) => `${qty(l.qty)} ${l.unit || ''}` },
-              { h: isIssue ? 'Value' : 'Unit price', right: true, render: (l) => money(l.est_unit_price) },
-              { h: 'Total', right: true, render: (l) => <b>{money(l.est_total)}</b> },
+              ...(pr.with_weights ? [{ h: 'Gross / Net wt.', right: true, render: (l) => <span className="num text-[12px]" data-testid={`pr-line-weights-${l.line_id}`}>{grams(l.gross_weight)} / {grams(l.net_weight)}</span> }] : []),
+              { h: isIssue ? 'Value' : 'Unit price', right: true, render: (l) => <span className={l.price_is_total ? 'text-ink/50' : ''}>{m(l.est_unit_price)}</span> },
+              { h: 'Total', right: true, render: (l) => <><b>{m(l.est_total)}</b>{l.price_is_total && <div className="text-[10.5px] text-ink/45" data-testid={`pr-line-total-price-${l.line_id}`}>priced for the line</div>}</> },
             ]} />
-            <div className="flex justify-end px-4 py-3 border-t border-ink/[0.06] text-[13px]"><span className="text-ink/55 mr-4">{isBill ? 'Bill amount' : 'Estimated total'}</span><span className="num font-extrabold text-lg" data-testid="pr-total">{money(pr.est_total)}</span></div>
+            <div className="px-4 py-3 border-t border-ink/[0.06] text-[13px] space-y-1">
+              <div className="flex justify-end"><span className="text-ink/55 mr-4">{isBill ? 'Bill amount' : 'Estimated total'}</span><span className="num font-extrabold text-lg" data-testid="pr-total">{m(cur === 'AED' ? pr.est_total : (pr.est_total_fc ?? pr.est_total))}</span></div>
+              {cur !== 'AED' && <div className="flex justify-end text-[12px] text-ink/55" data-testid="pr-total-aed">AED value <span className="num font-bold text-ink ml-2">{money(pr.est_total)}</span><span className="ml-2">· <DhText text={pr.fx_text} /></span></div>}
+            </div>
           </Card>
 
           {showLifecycle && <Lifecycle pr={pr} onDone={reload} onOpenPo={(poId) => nav(`/purchase-orders/${poId}`)} />}
@@ -198,10 +206,10 @@ export default function RequisitionDetail() {
                     <tbody>
                       {compare?.matrix?.map((m) => (
                         <tr key={m.line_id}><td className="td font-semibold">{m.description}</td><td className="td text-right num">{qty(m.qty)}</td>
-                          {m.cells.map((c) => <td key={c.quote_id} className={`td text-right num ${c.is_lowest ? 'text-moss font-bold' : ''}`}>{c.unit_price == null ? <span className="text-ink/30">—</span> : money(c.unit_price)}</td>)}</tr>
+                          {m.cells.map((c) => <td key={c.quote_id} className={`td text-right num ${c.is_lowest ? 'text-moss font-bold' : ''}`}>{c.unit_price == null ? <span className="text-ink/30">—</span> : money(c.unit_price, cur)}</td>)}</tr>
                       ))}
-                      <tr className="bg-paper/60"><td className="td font-extrabold">Total incl. VAT</td><td className="td" />
-                        {compare?.quotes?.map((q) => { const t = compare.totals.find((x) => x.quote_id === q.quote_id); return <td key={q.quote_id} className={`td text-right num font-extrabold ${t?.is_cheapest ? 'text-moss' : ''}`}>{money(q.total)}{t?.is_cheapest && <div className="text-[10px] uppercase tracking-wide">cheapest</div>}</td>; })}</tr>
+                      <tr className="bg-paper/60"><td className="td font-extrabold">{pr.vat_applies === false ? 'Total (no VAT)' : 'Total incl. VAT'}</td><td className="td" />
+                        {compare?.quotes?.map((q) => { const t = compare.totals.find((x) => x.quote_id === q.quote_id); return <td key={q.quote_id} className={`td text-right num font-extrabold ${t?.is_cheapest ? 'text-moss' : ''}`}>{money(q.total, cur)}{t?.is_cheapest && <div className="text-[10px] uppercase tracking-wide">cheapest</div>}</td>; })}</tr>
                       <tr><td className="td text-ink/55">Delivery · terms</td><td className="td" />{compare?.quotes?.map((q) => <td key={q.quote_id} className="td text-right text-[12px] text-ink/60">{q.delivery_days ?? '—'} days · {q.payment_terms || '—'}</td>)}</tr>
                       {caps.procurement && !pr.po_id && [...OPEN_STAGES, 'approved'].includes(pr.status) && (
                         <tr><td className="td" /><td className="td" />{compare?.quotes?.map((q) => <td key={q.quote_id} className="td text-right">{q.is_selected ? <span className="pill bg-amber-soft text-amber">Selected</span> : <button className="btn-ghost btn-sm" onClick={() => act(`/api/procurement/quotations/${q.quote_id}/select`, {}, `${q.supplier_name} selected — requisition re-priced`)} data-testid={`select-quote-${q.quote_id}`}>Select</button>}</td>)}</tr>
@@ -228,7 +236,7 @@ export default function RequisitionDetail() {
         <div className="space-y-4">
           <Card title="Details" className="rise rise-1" testId="pr-details">
             <dl className="text-[13px] space-y-2.5">
-              {[['Status', <Badge status={pr.status} />], ...(OPEN_STAGES.includes(pr.status) && waitingOn ? [['Waiting on', <span data-testid="pr-detail-waiting-on">{waitingOn}</span>]] : []), ['Type', <span data-testid="pr-detail-type">{typeOf(rtype).label}</span>], ['Category', <span data-testid="pr-detail-category">{pr.category_name || '—'}{pr.category_owners?.length ? <span className="block text-[11px] text-ink/50 font-normal">head: {pr.category_owners.map((o) => o.name).join(', ')}</span> : null}{pr.tech_validators?.length ? <span className="block text-[11px] text-ink/50 font-normal" data-testid="pr-detail-validators">tech check: {pr.tech_validators.map((o) => o.name).join(', ')}</span> : null}{pr.po_issuers?.length ? <span className="block text-[11px] text-ink/50 font-normal" data-testid="pr-detail-po-owners">PO raised by: {pr.po_issuers.map((o) => o.name).join(', ')}{pr.po_by_category ? '' : ' (Procurement team)'}</span> : null}</span>], ['Requested by', pr.requested_by.name], ...(pr.new_joiner ? [['New joiner', <span data-testid="pr-detail-new-joiner">{pr.new_joiner.name}{pr.new_joiner.employee_id ? ` (${pr.new_joiner.employee_id})` : ''} · {pr.new_joiner.designation}{pr.new_joiner.start_date_ddmm ? ` · starts ${pr.new_joiner.start_date_ddmm}` : ''}</span>]] : []), ...(pr.for_employee?.name ? [['For', <span data-testid="pr-detail-for-employee">{pr.for_employee.name} ({pr.for_employee.employee_id}){pr.for_employee.designation ? ` · ${pr.for_employee.designation}` : ''}</span>]] : []), ['For department', <span data-testid="pr-detail-for-department">{pr.for_department || '—'}</span>], ['Requester dept', pr.department || '—'], ...(pr.recurring ? [['Repeats', <span className="pill bg-sky-soft text-sky" data-testid="pr-detail-recurring">🔁 monthly</span>]] : []), ['Priority', <span className={`capitalize ${PRIORITY[pr.priority]}`}>{pr.priority}</span>], ['Needed by', fmtDate(pr.needed_by)], ['Created', fmtDateTime(pr.created_at)], ['Submitted', fmtDateTime(pr.submitted_at)], ['Approval chain', <span data-testid="pr-detail-chain-steps">{(pr.chain || []).filter((k) => k.startsWith('pending_')).length + ' steps'}{(pr.chain || []).includes('pending_md') ? <span className="block text-[11px] text-brand-deep font-normal">incl. Managing Director (above threshold)</span> : null}</span>]].map(([k, v]) => (
+              {[['Status', <Badge status={pr.status} />], ...(OPEN_STAGES.includes(pr.status) && waitingOn ? [['Waiting on', <span data-testid="pr-detail-waiting-on">{waitingOn}</span>]] : []), ['Type', <span data-testid="pr-detail-type">{typeOf(rtype).label}</span>], ...(rtype === 'purchase' ? [['Currency', <span data-testid="pr-detail-currency"><CurName cur={cur} />{cur !== 'AED' && pr.fx_text ? <span className="block text-[11px] text-ink/50 font-normal"><DhText text={pr.fx_text} /> (this request)</span> : null}</span>], ['VAT', <span data-testid="pr-detail-vat">{pr.vat_applies === false ? 'No VAT' : 'VAT added'}</span>], ...(pr.payment_condition ? [['Payment condition', <span data-testid="pr-detail-paycond">{pr.payment_condition}</span>]] : [])] : []), ['Category', <span data-testid="pr-detail-category">{pr.category_name || '—'}{pr.category_owners?.length ? <span className="block text-[11px] text-ink/50 font-normal">head: {pr.category_owners.map((o) => o.name).join(', ')}</span> : null}{pr.tech_validators?.length ? <span className="block text-[11px] text-ink/50 font-normal" data-testid="pr-detail-validators">tech check: {pr.tech_validators.map((o) => o.name).join(', ')}</span> : null}{pr.po_issuers?.length ? <span className="block text-[11px] text-ink/50 font-normal" data-testid="pr-detail-po-owners">PO raised by: {pr.po_issuers.map((o) => o.name).join(', ')}{pr.po_by_category ? '' : ' (Procurement team)'}</span> : null}</span>], ['Requested by', pr.requested_by.name], ...(pr.new_joiner ? [['New joiner', <span data-testid="pr-detail-new-joiner">{pr.new_joiner.name}{pr.new_joiner.employee_id ? ` (${pr.new_joiner.employee_id})` : ''} · {pr.new_joiner.designation}{pr.new_joiner.start_date_ddmm ? ` · starts ${pr.new_joiner.start_date_ddmm}` : ''}</span>]] : []), ...(pr.for_employee?.name ? [['For', <span data-testid="pr-detail-for-employee">{pr.for_employee.name} ({pr.for_employee.employee_id}){pr.for_employee.designation ? ` · ${pr.for_employee.designation}` : ''}</span>]] : []), ['For department', <span data-testid="pr-detail-for-department">{pr.for_department || '—'}</span>], ['Requester dept', pr.department || '—'], ...(pr.recurring ? [['Repeats', <span className="pill bg-sky-soft text-sky" data-testid="pr-detail-recurring">🔁 monthly</span>]] : []), ['Priority', <span className={`capitalize ${PRIORITY[pr.priority]}`}>{pr.priority}</span>], ['Needed by', fmtDate(pr.needed_by)], ['Created', fmtDateTime(pr.created_at)], ['Submitted', fmtDateTime(pr.submitted_at)], ['Approval chain', <span data-testid="pr-detail-chain-steps">{(pr.chain || []).filter((k) => k.startsWith('pending_')).length + ' steps'}{(pr.chain || []).includes('pending_md') ? <span className="block text-[11px] text-brand-deep font-normal">incl. Managing Director (above threshold)</span> : null}</span>]].map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}
             </dl>
             {pr.justification && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Justification</div>{pr.justification}</div>}
@@ -287,15 +295,15 @@ export default function RequisitionDetail() {
           <Field label="Quote date"><Input type="date" value={quote.quote_date} onChange={(e) => setQuote({ ...quote, quote_date: e.target.value })} /></Field>
           <Field label="Valid until"><Input type="date" value={quote.valid_until} onChange={(e) => setQuote({ ...quote, valid_until: e.target.value })} /></Field>
           <Field label="Delivery (days)"><Input type="number" value={quote.delivery_days} onChange={(e) => setQuote({ ...quote, delivery_days: e.target.value })} data-testid="quote-delivery" /></Field>
-          <Field label="Payment terms"><Input value={quote.payment_terms} onChange={(e) => setQuote({ ...quote, payment_terms: e.target.value })} placeholder="e.g. 30 days" /></Field>
+          <Field label="Payment terms"><Input value={quote.payment_terms} onChange={(e) => setQuote({ ...quote, payment_terms: e.target.value })} placeholder={pr.payment_condition || 'e.g. 30 days'} /></Field>
         </div>
-        <div className="mt-4 label">Unit prices (AED, ex-VAT)</div>
+        <div className="mt-4 label" data-testid="quote-prices-label">Prices ({cur}, ex-VAT) — unit price, or the whole line where marked</div>
         <div className="space-y-2">{pr.lines.map((l) => (
-          <div key={l.line_id} className="grid grid-cols-[1fr_90px_130px] gap-2 items-center text-[13px]"><span className="font-semibold truncate">{l.description}</span><span className="num text-ink/50 text-right">{qty(l.qty)} {l.unit}</span>
+          <div key={l.line_id} className="grid grid-cols-[1fr_90px_130px] gap-2 items-center text-[13px]"><span className="font-semibold truncate">{l.description}{l.price_is_total && <span className="pill bg-paper-2 text-ink/60 !py-0 ml-1.5 text-[10px]" data-testid={`quote-line-total-${l.line_id}`}>line total</span>}</span><span className="num text-ink/50 text-right">{qty(l.qty)} {l.unit}</span>
             <Input type="number" step="any" min="0" value={quote.lines[l.line_id] ?? ''} onChange={(e) => setQuote({ ...quote, lines: { ...quote.lines, [l.line_id]: e.target.value } })} data-testid={`quote-price-${l.line_id}`} /></div>))}</div>
         <Field label="Notes" className="mt-3"><Input value={quote.notes} onChange={(e) => setQuote({ ...quote, notes: e.target.value })} /></Field>
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className="btn-primary" disabled={busy || !quote.supplier_id} data-testid="quote-save" onClick={() => act(`/api/procurement/requisitions/${id}/quotations`, { ...quote, delivery_days: quote.delivery_days === '' ? null : Number(quote.delivery_days), quote_date: quote.quote_date || null, valid_until: quote.valid_until || null, lines: pr.lines.filter((l) => quote.lines[l.line_id] !== '' && quote.lines[l.line_id] != null).map((l) => ({ line_id: l.line_id, unit_price: Number(quote.lines[l.line_id]) })) }, 'Quotation recorded')}>Save quotation</button></div>
+          <button className="btn-primary" disabled={busy || !quote.supplier_id} data-testid="quote-save" onClick={() => act(`/api/procurement/requisitions/${id}/quotations`, { ...quote, delivery_days: quote.delivery_days === '' ? null : Number(quote.delivery_days), quote_date: quote.quote_date || null, valid_until: quote.valid_until || null, lines: pr.lines.filter((l) => quote.lines[l.line_id] !== '' && quote.lines[l.line_id] != null).map((l) => (l.price_is_total ? { line_id: l.line_id, unit_price: 0, line_total: Number(quote.lines[l.line_id]) } : { line_id: l.line_id, unit_price: Number(quote.lines[l.line_id]) })) }, 'Quotation recorded')}>Save quotation</button></div>
       </Modal>
 
       <Modal open={modal === 'convert'} onClose={() => setModal(null)} title="Create purchase order" width="max-w-lg" testId="convert-modal">
@@ -303,7 +311,7 @@ export default function RequisitionDetail() {
         <div className="grid sm:grid-cols-2 gap-3 mt-4">
           <Field label="Supplier" className="sm:col-span-2"><Select value={convert.supplier_id} onChange={(e) => setConvert({ ...convert, supplier_id: e.target.value })} data-testid="convert-supplier"><option value="">{pr.selected_supplier_name ? `Selected quote — ${pr.selected_supplier_name}` : 'Select supplier…'}</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}</option>)}</Select></Field>
           <Field label="Expected delivery"><Input type="date" value={convert.expected_delivery} onChange={(e) => setConvert({ ...convert, expected_delivery: e.target.value })} data-testid="convert-delivery" /></Field>
-          <Field label="Payment terms"><Input value={convert.payment_terms} onChange={(e) => setConvert({ ...convert, payment_terms: e.target.value })} placeholder="from supplier / quote" /></Field>
+          <Field label="Payment terms"><Input value={convert.payment_terms} onChange={(e) => setConvert({ ...convert, payment_terms: e.target.value })} placeholder={pr.payment_condition || 'from supplier / quote'} data-testid="convert-payment-terms" /></Field>
           <Field label="Notes for supplier" className="sm:col-span-2"><Input value={convert.notes} onChange={(e) => setConvert({ ...convert, notes: e.target.value })} /></Field>
         </div>
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>

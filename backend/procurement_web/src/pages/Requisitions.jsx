@@ -65,7 +65,7 @@ export default function Requisitions() {
             { h: 'Priority', render: (r) => <span className={`capitalize ${PRIORITY[r.priority] || ''}`}>{r.priority}</span> },
             { h: 'Needed by', render: (r) => fmtDate(r.needed_by) },
             { h: 'Status', render: (r) => <><Badge status={r.status} />{r.budget?.over && <span className="pill bg-rust-soft text-rust ml-1.5" title={r.budget.headline} data-testid={`over-budget-${r.number}`}>⚠ over budget</span>}{r.can_act && (r.acting_on_behalf ? <span className="pill bg-ink/10 text-ink/70 ml-1.5" data-testid={`on-behalf-${r.number}`}>approve on behalf</span> : <span className="pill bg-brand text-white ml-1.5" data-testid={`your-turn-${r.number}`}>your turn</span>)}{r.is_aging && <span className="pill bg-amber-soft text-amber ml-1.5" title={`Waiting ${r.aging_days} working days at this stage`} data-testid={`aging-${r.number}`}>⏳ {r.aging_days} d</span>}</> },
-            { h: 'Est. total', right: true, render: (r) => money(r.est_total) },
+            { h: 'Est. total', right: true, render: (r) => (r.currency && r.currency !== 'AED' ? money(r.est_total_fc ?? r.est_total, r.currency) : money(r.est_total)) },
           ]} />
         )}
       </Card>

@@ -4,9 +4,9 @@ import { Send, Ban, PackageCheck, Receipt, FileDown, CheckSquare, Printer, Save,
 import { get, post, put, openPdf, upload } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
-import { money, moneyText, fmtDate, fmtDateTime, qty, todayISO } from '../format';
+import { money as fmtMoney, moneyText, fmtDate, fmtDateTime, qty, todayISO } from '../format';
 import { DeliveryPill } from '../components/DeliveryPill';
-import { DhText } from '../components/Money.jsx';
+import { DhText, CurName } from '../components/Money.jsx';
 import { OnBehalfButtons } from '../components/SignaturesBoard';
 import { SignaturePad, paintStrokes } from '../components/SignaturePad';
 import { PaymentsCard } from '../components/PaymentsCard';
@@ -64,6 +64,7 @@ function AckReminders({ po, onRemind, busy }) {
 /** pt.352 — PO amounts vs the selected quotation / approved estimate. Warning only — never blocks Issue. */
 function AuditBanner({ audit }) {
   if (!audit?.flags?.length) return null;
+  const money = (v) => fmtMoney(v, audit.currency || 'AED');
   return (
     <div className="mb-4 rounded-2xl border border-amber/40 bg-amber-soft/60 p-4 rise" data-testid="po-audit-banner">
       <div className="font-extrabold text-amber inline-flex items-center gap-1.5 text-[13px]"><AlertTriangle size={15} /> Amount check · {audit.flags.length} warning{audit.flags.length > 1 ? 's' : ''}</div>
@@ -105,7 +106,8 @@ export default function PurchaseOrderDetail() {
   const { caps, me } = useAuth();
   const { data: po, loading, reload } = useAsync(() => get(`/api/procurement/purchase-orders/${id}`), [id]);
   const [branches, setBranches] = useState([]);   // pt.514 — cost center picker
-  useEffect(() => { get('/api/procurement/lookups').then((l) => setBranches(l.branches || [])).catch(() => {}); }, []);
+  const [payPicks, setPayPicks] = useState([]);   // pt.544 — payment-condition quick picks
+  useEffect(() => { get('/api/procurement/lookups').then((l) => { setBranches(l.branches || []); setPayPicks(l.payment_conditions || []); }).catch(() => {}); }, []);
   const [modal, setModal] = useState(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -131,6 +133,9 @@ export default function PurchaseOrderDetail() {
 
   if (loading) return <Spinner />;
   if (!po) return <Notice tone="error">Purchase order not found.</Notice>;
+  const cur = po.currency || 'AED';   // pt.544 — the PO, its GRNs, invoices and payments are all in the PO currency
+  const money = (v) => fmtMoney(v, cur);
+  const grams = (v) => (v == null || v === '' ? '—' : `${qty(v)} g`);
   const remaining = (l) => Number(l.qty) - Number(l.received_qty || 0);
   const invoiceable = (l) => Math.max(0, Number(l.received_qty || 0) - Number(l.invoiced_qty || 0));
   const openGrn = () => { setErr(''); setDupAsk(false); setGrnScan({ busy: false, result: null }); setGrnSig(null); setSigPad(false); setSendProof(true); setGrn({ delivery_note_no: '', received_at: todayISO(), notes: '', file_id: null, lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { received_qty: remaining(l), rejected_qty: 0, remarks: '' }])) }); setModal('grn'); };
@@ -169,11 +174,12 @@ export default function PurchaseOrderDetail() {
       toast(`${r.matched_count} of ${po.lines.length} line(s) matched from the delivery note — check the quantities`, r.matched_count ? 'success' : 'error');
     } catch (e) { setGrnScan({ busy: false, result: null }); setErr(e.detail || e.message || 'Could not read the delivery note'); }
   };
-  const openPrint = () => { setErr(''); setPd({ lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { brand: l.brand || '', model: l.model || '', description: l.description, is_asset: !!l.asset }])), valid_till: (po.valid_till || '').slice(0, 10), credit_days: po.credit_days ?? 0, ref_no: po.ref_no || '', ref_date: (po.ref_date || '').slice(0, 10), branch: po.branch || '' }); setModal('print'); };
+  const openPrint = () => { setErr(''); setPd({ lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { brand: l.brand || '', model: l.model || '', description: l.description, is_asset: !!l.asset, gross_weight: l.gross_weight ?? '', net_weight: l.net_weight ?? '' }])), valid_till: (po.valid_till || '').slice(0, 10), credit_days: po.credit_days ?? 0, ref_no: po.ref_no || '', ref_date: (po.ref_date || '').slice(0, 10), branch: po.branch || '', payment_condition: po.payment_condition || po.payment_terms || '' }); setModal('print'); };
+  const wNum = (v) => (v === '' || v == null ? undefined : Number(v));
   const savePrint = async () => {
     setBusy(true); setErr('');
     try {
-      await put(`/api/procurement/purchase-orders/${id}/print-details`, { lines: Object.entries(pd.lines).map(([line_id, v]) => ({ line_id, brand: v.brand, model: v.model ?? '', description: v.description, ...(po.asset_kind ? { is_asset: !!v.is_asset } : {}) })), valid_till: pd.valid_till || '', credit_days: Number(pd.credit_days || 0), ref_no: pd.ref_no || '', ref_date: pd.ref_date || '', branch: pd.branch || po.branch });
+      await put(`/api/procurement/purchase-orders/${id}/print-details`, { lines: Object.entries(pd.lines).map(([line_id, v]) => ({ line_id, brand: v.brand, model: v.model ?? '', description: v.description, ...(po.asset_kind ? { is_asset: !!v.is_asset } : {}), ...(po.with_weights ? { gross_weight: wNum(v.gross_weight), net_weight: wNum(v.net_weight) } : {}) })), valid_till: pd.valid_till || '', credit_days: Number(pd.credit_days || 0), ref_no: pd.ref_no || '', ref_date: pd.ref_date || '', branch: pd.branch || po.branch, payment_condition: pd.payment_condition ?? '' });
       toast('Print details saved', 'success'); setModal(null); await reload();
     } catch (e) { setErr(e.detail || 'Save failed'); } finally { setBusy(false); }
   };
@@ -229,13 +235,15 @@ export default function PurchaseOrderDetail() {
               { h: 'Ordered', right: true, render: (l) => `${qty(l.qty)} ${l.unit || ''}` },
               { h: 'Received', right: true, render: (l) => <span className={Number(l.received_qty) >= Number(l.qty) ? 'text-moss font-bold' : Number(l.received_qty) > 0 ? 'text-amber font-bold' : 'text-ink/40'}>{qty(l.received_qty)}</span> },
               { h: 'Invoiced', right: true, render: (l) => <span className="text-ink/60">{qty(l.invoiced_qty)}</span> },
-              { h: 'Unit price', right: true, render: (l) => money(l.unit_price) },
-              { h: 'Total', right: true, render: (l) => <b>{money(l.total)}</b> },
+              ...(po.with_weights ? [{ h: 'Gross / Net wt.', right: true, render: (l) => <span className="num text-[12px]" data-testid={`po-line-weights-${l.line_id}`}>{grams(l.gross_weight)} / {grams(l.net_weight)}</span> }] : []),
+              { h: 'Unit price', right: true, render: (l) => <span className={l.price_is_total ? 'text-ink/50' : ''}>{money(l.unit_price)}</span> },
+              { h: 'Total', right: true, render: (l) => <><b>{money(l.total)}</b>{l.price_is_total && <div className="text-[10.5px] text-ink/45">priced for the line</div>}</> },
             ]} />
             <div className="px-4 py-3 border-t border-ink/[0.06] text-[13px] space-y-1">
               <div className="flex justify-end gap-6"><span className="text-ink/55">Subtotal</span><span className="num w-32 text-right">{money(po.subtotal)}</span></div>
               <div className="flex justify-end gap-6"><span className="text-ink/55">VAT {po.vat_pct}%</span><span className="num w-32 text-right">{money(po.vat_amount)}</span></div>
               <div className="flex justify-end gap-6 font-extrabold text-base"><span>Total</span><span className="num w-32 text-right" data-testid="po-total">{money(po.total)}</span></div>
+              {cur !== 'AED' && <div className="flex justify-end gap-6 text-[12px] text-ink/55" data-testid="po-total-aed"><span>AED value · <DhText text={po.fx_text || ''} /></span><span className="num w-32 text-right font-bold text-ink">{fmtMoney(po.total_aed)}</span></div>}
             </div>
           </Card>
           <Card title={`Goods receipts · ${po.grns.length}`} pad={false} className="rise rise-1" testId="po-grns">
@@ -277,7 +285,7 @@ export default function PurchaseOrderDetail() {
             <AckReminders po={po} busy={busy} onRemind={remindSupplier} />
           </Card>
           <Card title="Details" className="rise rise-2" testId="po-details">
-            <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Cost center', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Delivery', <DeliveryPill d={po.delivery} />], ['Payment terms', po.payment_terms || '—'], ['Valid till', po.valid_till ? fmtDate(po.valid_till) : '—'], ['Credit period', `${po.credit_days ?? 0} days`], ['Quotation ref', po.ref_no ? `${po.ref_no}${po.ref_date ? ' · ' + fmtDate(po.ref_date) : ''}` : '—'], ['PDF version', po.version ?? 0],
+            <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Currency', <span data-testid="po-detail-currency"><CurName cur={cur} />{cur !== 'AED' && po.fx_text ? <span className="block text-[11px] text-ink/50 font-normal"><DhText text={po.fx_text} /></span> : null}</span>], ['Cost center', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Delivery', <DeliveryPill d={po.delivery} />], ['Payment condition', <span data-testid="po-detail-paycond">{po.payment_condition || po.payment_terms || '—'}</span>], ['Valid till', po.valid_till ? fmtDate(po.valid_till) : '—'], ['Credit period', `${po.credit_days ?? 0} days`], ['Quotation ref', po.ref_no ? `${po.ref_no}${po.ref_date ? ' · ' + fmtDate(po.ref_date) : ''}` : '—'], ['PDF version', po.version ?? 0],
               ['Approvals', <span data-testid="po-approval-state" className={po.approval_state?.approved ? 'text-moss' : po.approval_state?.status === 'rejected' ? 'text-rust' : 'text-amber'}>{!po.approval_state || po.approval_state.status === 'not_needed' ? '—' : po.approval_state.approved ? '✓ all approved' : po.approval_state.status === 'rejected' ? 'rejected' : po.approval_state.status === 'pending' ? `${(po.approval_state.steps || []).filter((x) => x.state === 'approved').length}/${(po.approval_state.steps || []).length} approved` : 'not sent'}</span>],
               ['Signatures', po.signatures ? <span className={po.signatures.complete ? 'text-moss' : 'text-amber'} title={po.signatures.signers.map((s) => `${s.label}: ${s.name || 'not mapped'}${s.has_signature ? ' ✓' : ' ✗'}`).join('\n')} data-testid="po-signatures-state">{po.signatures.signed}/{po.signatures.total}{po.signatures.complete ? ' ✓' : ' missing'}</span> : '—'],
               ['E-mailed to supplier', <span data-testid="po-emailed-state">{lastMail ? `${fmtDate(lastMail.at)}${(po.supplier_emails || []).length > 1 ? ` ×${(po.supplier_emails || []).length}` : ''}` : '—'}</span>],
@@ -330,10 +338,12 @@ export default function PurchaseOrderDetail() {
       <Modal open={modal === 'print'} onClose={() => setModal(null)} title={`PO print details · ${po.number}`} testId="po-print-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="po-print-error">{err}</Notice></div>}
         <Notice tone="info">These appear on the PO PDF only. Brand and the exact item wording print in the table; Valid till, Credit period and the quotation REF # fill the right-hand blocks.{po.status !== 'draft' && ' Saving on an issued PO raises the version number.'}</Notice>
-        <div className="mt-4 overflow-x-auto"><table className="w-full text-[13px]"><thead><tr><th className="th">Item (as printed)</th><th className="th w-40">Brand name</th><th className="th w-44">Model no.</th>{po.asset_kind && <th className="th w-28 text-center">Company asset</th>}</tr></thead>
+        <div className="mt-4 overflow-x-auto"><table className="w-full text-[13px]"><thead><tr><th className="th">Item (as printed)</th><th className="th w-40">Brand name</th><th className="th w-44">Model no.</th>{po.with_weights && <th className="th w-24">Gross wt. (g)</th>}{po.with_weights && <th className="th w-24">Net wt. (g)</th>}{po.asset_kind && <th className="th w-28 text-center">Company asset</th>}</tr></thead>
           <tbody>{po.lines.map((l) => (<tr key={l.line_id}><td className="td"><Input value={pd.lines[l.line_id]?.description ?? l.description} onChange={(e) => setPd({ ...pd, lines: { ...pd.lines, [l.line_id]: { ...pd.lines[l.line_id], description: e.target.value } } })} data-testid={`po-print-desc-${l.line_id}`} /></td>
             <td className="td"><Input value={pd.lines[l.line_id]?.brand ?? ''} placeholder="e.g. APPLE" onChange={(e) => setPd({ ...pd, lines: { ...pd.lines, [l.line_id]: { ...pd.lines[l.line_id], brand: e.target.value } } })} data-testid={`po-print-brand-${l.line_id}`} /></td>
             <td className="td"><Input value={pd.lines[l.line_id]?.model ?? ''} placeholder="e.g. MacBook Air M3" onChange={(e) => setPd({ ...pd, lines: { ...pd.lines, [l.line_id]: { ...pd.lines[l.line_id], model: e.target.value } } })} data-testid={`po-print-model-${l.line_id}`} /></td>
+            {po.with_weights && <td className="td"><Input type="number" min="0" step="any" value={pd.lines[l.line_id]?.gross_weight ?? ''} onChange={(e) => setPd({ ...pd, lines: { ...pd.lines, [l.line_id]: { ...pd.lines[l.line_id], gross_weight: e.target.value } } })} data-testid={`po-print-gross-${l.line_id}`} /></td>}
+            {po.with_weights && <td className="td"><Input type="number" min="0" step="any" value={pd.lines[l.line_id]?.net_weight ?? ''} onChange={(e) => setPd({ ...pd, lines: { ...pd.lines, [l.line_id]: { ...pd.lines[l.line_id], net_weight: e.target.value } } })} data-testid={`po-print-net-${l.line_id}`} /></td>}
             {po.asset_kind && <td className="td text-center"><input type="checkbox" className="h-4 w-4 accent-[#D83A5D]" checked={!!pd.lines[l.line_id]?.is_asset} disabled={!!(l.asset_tags || []).length} title={(l.asset_tags || []).length ? `Tagged ${l.asset_tags.join(', ')}` : 'Gets an asset tag when the goods are received'} onChange={(e) => setPd({ ...pd, lines: { ...pd.lines, [l.line_id]: { ...pd.lines[l.line_id], is_asset: e.target.checked } } })} data-testid={`po-print-asset-${l.line_id}`} /></td>}</tr>))}</tbody></table></div>
         <p className="mt-2 text-[12px] text-ink/55" data-testid="po-print-asset-note">{po.asset_kind ? `Tick the lines that are company assets (${po.asset_kind === 'it' ? 'IT equipment' : 'furniture'}). Each unit gets an asset tag in the register when the goods are received.` : 'Company assets are only for IT or furniture purchases — display items, packaging and services are not assets.'}</p>
         <div className="grid sm:grid-cols-4 gap-3 mt-4">
@@ -342,6 +352,11 @@ export default function PurchaseOrderDetail() {
           <Field label="Credit period (days)"><Input type="number" min="0" max="365" value={pd.credit_days} onChange={(e) => setPd({ ...pd, credit_days: e.target.value })} data-testid="po-print-credit" /></Field>
           <Field label="REF # (quotation)"><Input value={pd.ref_no} onChange={(e) => setPd({ ...pd, ref_no: e.target.value })} data-testid="po-print-ref" /></Field>
           <Field label="REF date"><Input type="date" value={pd.ref_date} onChange={(e) => setPd({ ...pd, ref_date: e.target.value })} data-testid="po-print-ref-date" /></Field>
+          <Field label="Payment condition (printed on the PO)" className="sm:col-span-3" hint="Pick one or type your own">
+            <Input list="po-paycond-list" value={pd.payment_condition ?? ''} onChange={(e) => setPd({ ...pd, payment_condition: e.target.value })} placeholder="e.g. Advance payment prior to delivery" data-testid="po-print-paycond" />
+            <datalist id="po-paycond-list">{payPicks.map((x) => <option key={x} value={x} />)}</datalist>
+            <div className="flex flex-wrap gap-1.5 mt-2">{payPicks.map((x, i) => <button key={x} type="button" onClick={() => setPd({ ...pd, payment_condition: x })} data-testid={`po-print-paycond-${i}`} className={`pill !py-1 border transition-colors ${pd.payment_condition === x ? 'bg-ink text-white border-ink' : 'bg-white border-ink/10 text-ink/60 hover:border-ink/30'}`}>{x}</button>)}</div>
+          </Field>
         </div>
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
           <button className="btn-primary" disabled={busy} data-testid="po-print-save" onClick={savePrint}><Save size={15} /> Save print details</button></div>
@@ -407,7 +422,7 @@ export default function PurchaseOrderDetail() {
             <td className="td text-right"><Input type="number" min="0" step="any" className="w-28 ml-auto text-right" value={inv.lines[l.line_id]?.unit_price ?? 0} onChange={(e) => setInv({ ...inv, lines: { ...inv.lines, [l.line_id]: { ...inv.lines[l.line_id], unit_price: e.target.value } } })} data-testid={`inv-price-${l.line_id}`} /></td>
             <td className="td text-right num">{money(Number(inv.lines[l.line_id]?.qty || 0) * Number(inv.lines[l.line_id]?.unit_price || 0))}</td></tr>))}</tbody></table></div>
         <div className="grid sm:grid-cols-3 gap-3 mt-3 items-end">
-          <Field label={`VAT amount (blank = ${po.vat_pct}% auto)`}><Input type="number" step="any" value={inv.vat_amount} onChange={(e) => setInv({ ...inv, vat_amount: e.target.value })} placeholder={moneyText(invSubtotal * po.vat_pct / 100)} data-testid="inv-vat" /></Field>
+          <Field label={`VAT amount (blank = ${po.vat_pct}% auto)`}><Input type="number" step="any" value={inv.vat_amount} onChange={(e) => setInv({ ...inv, vat_amount: e.target.value })} placeholder={moneyText(invSubtotal * po.vat_pct / 100, cur)} data-testid="inv-vat" /></Field>
           <Field label="Notes"><Input value={inv.notes} onChange={(e) => setInv({ ...inv, notes: e.target.value })} /></Field>
           <div className="text-right text-[13px]"><div className="text-ink/50">Subtotal</div><div className="num font-extrabold text-lg">{money(invSubtotal)}</div></div>
         </div>

@@ -30,7 +30,7 @@ function PayRow({ r, p, busy, canApprove, canPay, canRequest, onApprove, onRejec
   return (
     <li className="rounded-lg border border-line px-3 py-2 text-[12.5px]" data-testid={`po-pay-row-${r.number}`}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div><span className="num font-bold">{r.number}</span> · {KIND[r.kind]}{pct(r)} · <b className="num">{money(r.amount)}</b> <Badge status={badge}><span data-testid={`po-pay-status-${r.number}`}>{text(p)}</span></Badge></div>
+        <div><span className="num font-bold">{r.number}</span> · {KIND[r.kind]}{pct(r)} · <b className="num">{money(r.amount, r.currency)}</b> <Badge status={badge}><span data-testid={`po-pay-status-${r.number}`}>{text(p)}</span></Badge></div>
         <div className="flex gap-1 flex-wrap">
           {r.status === 'requested' && canApprove && <>
             <button className="btn-success !py-1 !px-2.5 text-[12px]" disabled={busy} onClick={() => onApprove(r)} data-testid={`po-pay-approve-${r.number}`}><ThumbsUp size={13} /> Approve</button>
@@ -55,6 +55,7 @@ function PayRow({ r, p, busy, canApprove, canPay, canRequest, onApprove, onRejec
 
 /** pt.443 / pt.517 — payments on a purchase order: buyer asks (advance / balance after the invoice is approved) → Finance head approves → Accounts pays → supplier + buyer told. */
 export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement, onChange }) {
+  const m = (v) => money(v, po.currency || 'AED');   // pt.544 — payments are in the PO currency
   const toast = useToast();
   const p = po.payments || { rows: [], total: po.total, requested: 0, paid: 0, remaining: po.total };
   const [modal, setModal] = useState(null); // 'request' | {pay: row} | {reject: row}
@@ -86,9 +87,9 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
           ? <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={() => openRequest('balance')} disabled={busy} data-testid="po-pay-balance-btn"><Wallet size={14} /> Ask for balance</button>
           : <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={() => openRequest('advance')} disabled={busy} data-testid="po-pay-request-btn"><Wallet size={14} /> Ask for payment</button>)}>
         <div className="grid grid-cols-3 gap-2 text-[12px] mb-3" data-testid="po-pay-summary">
-          <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Paid</div><div className="num font-bold text-green" data-testid="po-pay-paid">{money(p.paid)}</div></div>
-          <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Requested</div><div className="num font-bold text-amber" data-testid="po-pay-requested">{money(p.requested)}</div></div>
-          <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Still unpaid</div><div className="num font-bold" data-testid="po-pay-remaining">{money(p.remaining)}</div></div>
+          <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Paid</div><div className="num font-bold text-green" data-testid="po-pay-paid">{m(p.paid)}</div></div>
+          <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Requested</div><div className="num font-bold text-amber" data-testid="po-pay-requested">{m(p.requested)}</div></div>
+          <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Still unpaid</div><div className="num font-bold" data-testid="po-pay-remaining">{m(p.remaining)}</div></div>
         </div>
         <div className="text-[11.5px] text-ink/50 mb-2" data-testid="po-pay-flow">Ask → {approver} approves → {payer} pays, records the bank reference and attaches the payment slip → the supplier and the buyer are told (slip attached). The balance can be asked once the supplier's invoice is approved.</div>
         {p.rows.length === 0 ? <div className="text-[12.5px] text-ink/50" data-testid="po-pay-empty">{canRequest ? 'Nothing asked yet — use “Ask for payment” for the advance (e.g. 50%).' : 'No payment requested yet.'}</div> : (
@@ -109,16 +110,16 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
 
       <Modal open={modal === 'request'} onClose={() => setModal(null)} width="max-w-md" title={`Ask for a payment · ${po.number}`} testId="po-pay-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="po-pay-error">{err}</Notice></div>}
-        <Notice tone="info">{approver} approves it first (WhatsApp + e-mail with the PO PDF), then {payer} pays. PO total <b className="num">{money(p.total)}</b>, still unpaid <b className="num">{money(p.remaining)}</b>{po.payment_terms ? <> · terms: {po.payment_terms}</> : null}.</Notice>
+        <Notice tone="info">{approver} approves it first (WhatsApp + e-mail with the PO PDF), then {payer} pays. PO total <b className="num">{m(p.total)}</b>, still unpaid <b className="num">{m(p.remaining)}</b>{po.payment_terms ? <> · terms: {po.payment_terms}</> : null}.</Notice>
         <div className="grid grid-cols-2 gap-3 mt-3">
           <Field label="What to pay"><Select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value, amount: '' })} data-testid="po-pay-kind">
             <option value="advance">Advance (part of the PO)</option>{p.balance_ready && <option value="balance">Balance (what is left)</option>}{!(p.requested || p.paid) && <option value="full">Full PO amount</option>}
           </Select></Field>
           {form.kind === 'advance' && <Field label="Advance %"><Input type="number" min="1" max="100" value={form.pct} onChange={(e) => setForm({ ...form, pct: e.target.value, amount: '' })} data-testid="po-pay-pct" /></Field>}
-          {form.kind !== 'full' && <Field label={form.kind === 'advance' ? 'or exact amount (AED)' : 'Amount (AED, blank = all that is left)'}><Input type="number" min="0" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value, pct: form.kind === 'advance' && e.target.value ? '' : form.pct })} data-testid="po-pay-amount" /></Field>}
+          {form.kind !== 'full' && <Field label={form.kind === 'advance' ? `or exact amount (${po.currency || 'AED'})` : `Amount (${po.currency || 'AED'}, blank = all that is left)`}><Input type="number" min="0" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value, pct: form.kind === 'advance' && e.target.value ? '' : form.pct })} data-testid="po-pay-amount" /></Field>}
         </div>
         {!p.balance_ready && <div className="text-[11.5px] text-ink/50 mt-2" data-testid="po-pay-balance-hint">“Balance” appears once the supplier's invoice for this PO is approved.</div>}
-        <div className="text-[13px] mt-2">{approver} will be asked to approve <b className="num" data-testid="po-pay-preview">{money(preview)}</b> to {po.supplier?.name}.</div>
+        <div className="text-[13px] mt-2">{approver} will be asked to approve <b className="num" data-testid="po-pay-preview">{m(preview)}</b> to {po.supplier?.name}.</div>
         <Field label="Note (optional)" className="mt-3"><Textarea value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="e.g. 50% advance as per proforma PI-1042, bank details on the proforma" data-testid="po-pay-note" /></Field>
         <FilePick file={form.file} onFile={(f) => pick(f, (r) => setForm((x) => ({ ...x, file: r })))} busy={busy} label="Attach proforma / bank details" testId="po-pay-attach" />
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
@@ -127,7 +128,7 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
 
       <Modal open={!!modal?.reject} onClose={() => setModal(null)} width="max-w-md" title={modal?.reject ? `Reject ${modal.reject.number}` : ''} testId="po-pay-reject-modal">
         {err && <div className="mb-3"><Notice tone="error">{err}</Notice></div>}
-        {modal?.reject && <Notice tone="info">{KIND[modal.reject.kind]}{pct(modal.reject)} <b className="num">{money(modal.reject.amount)}</b> to {po.supplier?.name} goes back to {first(modal.reject.requested_by?.name)} with your reason.</Notice>}
+        {modal?.reject && <Notice tone="info">{KIND[modal.reject.kind]}{pct(modal.reject)} <b className="num">{m(modal.reject.amount)}</b> to {po.supplier?.name} goes back to {first(modal.reject.requested_by?.name)} with your reason.</Notice>}
         <Field label="Reason" className="mt-3"><Textarea value={reason} onChange={(e) => setReason(e.target.value)} data-testid="po-pay-reject-note" autoFocus /></Field>
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)} data-testid="po-pay-reject-cancel">Back</button>
           <button className="btn-danger" disabled={busy || reason.trim().length < 3} onClick={reject} data-testid="po-pay-reject-confirm"><XCircle size={15} /> Reject</button></div>
@@ -135,7 +136,7 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
 
       <Modal open={!!modal?.pay} onClose={() => setModal(null)} width="max-w-md" title={modal?.pay ? `Mark ${modal.pay.number} as paid` : ''} testId="po-paid-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="po-paid-error">{err}</Notice></div>}
-        {modal?.pay && <Notice tone="info">{KIND[modal.pay.kind]}{pct(modal.pay)} <b className="num">{money(modal.pay.amount)}</b> to {po.supplier?.name}. Once you confirm, {first(modal.pay.requested_by?.name)} and the supplier are told on WhatsApp and e-mail, with the payment slip attached.</Notice>}
+        {modal?.pay && <Notice tone="info">{KIND[modal.pay.kind]}{pct(modal.pay)} <b className="num">{m(modal.pay.amount)}</b> to {po.supplier?.name}. Once you confirm, {first(modal.pay.requested_by?.name)} and the supplier are told on WhatsApp and e-mail, with the payment slip attached.</Notice>}
         <Field label="Bank / transfer reference" className="mt-3"><Input value={pay.payment_ref} onChange={(e) => setPay({ ...pay, payment_ref: e.target.value })} placeholder="e.g. TT 2026-11-14 ENBD 48213" data-testid="po-paid-ref" autoFocus /></Field>
         <Field label="Note (optional)" className="mt-3"><Input value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} data-testid="po-paid-note" /></Field>
         <FilePick file={pay.file} onFile={(f) => pick(f, (r) => setPay((x) => ({ ...x, file: r })))} busy={busy} label="Attach payment slip (required)" testId="po-paid-slip" />

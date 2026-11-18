@@ -5,7 +5,7 @@ import { get, post, openFile } from '../api';
 import { DhText } from '../components/Money';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync } from '../ui';
-import { money, fmtDate, fmtDateTime, qty, todayISO } from '../format';
+import { money as fmtMoney, fmtDate, fmtDateTime, qty, todayISO } from '../format';
 
 export default function InvoiceDetail() {
   const { id } = useParams();
@@ -22,6 +22,8 @@ export default function InvoiceDetail() {
 
   if (loading) return <Spinner />;
   if (!inv) return <Notice tone="error">Invoice not found.</Notice>;
+  const cur = inv.currency || 'AED';   // pt.544 — invoice in the PO currency
+  const money = (v) => fmtMoney(v, cur);
   const m = inv.match || {};
   const isBill = inv.source === 'bill_request' || !inv.po_id;
   const issuesByLine = (lid) => (m.issues || []).filter((i) => i.line_id === lid);
@@ -61,6 +63,7 @@ export default function InvoiceDetail() {
               <div className="flex justify-end gap-6"><span className="text-ink/55">Subtotal</span><span className="num w-32 text-right">{money(inv.subtotal)}</span></div>
               <div className="flex justify-end gap-6"><span className="text-ink/55">VAT</span><span className="num w-32 text-right">{money(inv.vat_amount)}</span></div>
               <div className="flex justify-end gap-6 font-extrabold text-base"><span>Total</span><span className="num w-32 text-right" data-testid="inv-total">{money(inv.total)}</span></div>
+              {cur !== 'AED' && <div className="flex justify-end gap-6 text-[12px] text-ink/55" data-testid="inv-total-aed"><span>AED value</span><span className="num w-32 text-right font-bold text-ink">{fmtMoney(inv.total_aed)}</span></div>}
               {!isBill && <div className="flex justify-end gap-6 text-ink/50"><span>PO total</span><span className="num w-32 text-right">{money(inv.po?.total)}</span></div>}
             </div>
           </Card>

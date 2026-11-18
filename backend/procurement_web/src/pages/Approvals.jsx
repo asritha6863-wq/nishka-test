@@ -6,6 +6,9 @@ import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Empty, Notice, useAsync } from '../ui';
 import { money, fmtDate, fmtDateTime, PRIORITY, typeOf } from '../format';
 
+// pt.544 — a USD / INR request shows its own currency (est_total is the AED value used for limits)
+const prTotal = (r) => (r.currency && r.currency !== 'AED' ? money(r.est_total_fc ?? r.est_total, r.currency) : money(r.est_total));
+
 const NEXT = { goods_received: { label: 'Confirm goods received', icon: PackageCheck, cls: 'bg-brand-soft text-brand-deep' }, invoice_submitted: { label: 'Submit supplier invoice', icon: Receipt, cls: 'bg-sky-soft text-sky' }, bill_cleared: { label: 'Clear the bill', icon: BadgeCheck, cls: 'bg-amber-soft text-amber' } };
 
 export default function Approvals() {
@@ -30,7 +33,7 @@ export default function Approvals() {
             { h: 'Your box', render: (r) => <span className="pill bg-amber-soft text-amber">{r.my_label}</span> },
             { h: 'Prepared by', render: (r) => r.prepared_by },
             { h: 'Asked', render: (r) => fmtDateTime(r.asked_at) },
-            { h: 'Total', right: true, render: (r) => money(r.total) },
+            { h: 'Total', right: true, render: (r) => money(r.total, r.currency) },
           ]} />
         </Card>
       )}
@@ -44,7 +47,7 @@ export default function Approvals() {
             { h: 'Type', render: (r) => <span className="pill bg-amber-soft text-amber">{{ advance: 'Advance', balance: 'Balance', full: 'Full payment' }[r.kind]}{r.pct ? ` ${String(r.pct).replace(/\.0+$/, '')}%` : ''}</span> },
             { h: 'Asked by', render: (r) => <>{r.requested_by?.name}{r.approved_by ? <div className="text-[11px] text-ink/45">approved by {r.approved_by.name}</div> : null}</> },
             { h: 'Asked', render: (r) => fmtDateTime(r.requested_at) },
-            { h: 'Amount', right: true, render: (r) => <b className="num">{money(r.amount)}</b> },
+            { h: 'Amount', right: true, render: (r) => <b className="num">{money(r.amount, r.currency)}</b> },
           ]} />
         </Card>
       ))}
@@ -58,7 +61,7 @@ export default function Approvals() {
             { h: 'Priority', render: (r) => <span className={`capitalize ${PRIORITY[r.priority] || ''}`}>{r.priority}</span> },
             { h: 'Needed by', render: (r) => fmtDate(r.needed_by) },
             { h: 'Lines', render: (r) => r.lines?.length, right: true },
-            { h: 'Est. total', right: true, render: (r) => money(r.est_total) },
+            { h: 'Est. total', right: true, render: (r) => prTotal(r) },
           ]} />
         </Card>
       )}
@@ -71,7 +74,7 @@ export default function Approvals() {
             { h: 'Where it is', render: (r) => <><Badge status={r.status} /><div className="text-[11px] text-ink/45 mt-0.5">{r.po_number ? `PO ${r.po_number}` : ''}{r.supplier_invoice?.no ? ` · inv ${r.supplier_invoice.no}` : ''}</div></> },
             { h: 'Your step', render: (r) => { const n = NEXT[r.next_action]; const I = n?.icon; return n ? <span className={`pill ${n.cls}`} data-testid={`inbox-life-next-${r.number}`}>{I && <I size={12} />} {n.label}</span> : r.next_action; } },
             { h: 'Since', render: (r) => fmtDateTime(r.updated_at) },
-            { h: 'Total', right: true, render: (r) => money(r.external_po?.total || r.po?.total || r.est_total) },
+            { h: 'Total', right: true, render: (r) => (r.external_po?.total || r.po?.total ? money(r.external_po?.total || r.po?.total, r.currency) : prTotal(r)) },
           ]} />
         </Card>
       )}
@@ -82,7 +85,7 @@ export default function Approvals() {
             { h: 'Store', key: 'branch' },
             { h: 'Supplier (selected quote)', render: (r) => r.selected_supplier_name || <span className="text-ink/40">choose on convert</span> },
             { h: 'Approved', render: (r) => fmtDate(r.approved_at) },
-            { h: 'Total', right: true, render: (r) => money(r.est_total) },
+            { h: 'Total', right: true, render: (r) => prTotal(r) },
           ]} />
         </Card>
       )}
@@ -93,7 +96,7 @@ export default function Approvals() {
             { h: 'Supplier', render: (r) => r.supplier?.name },
             { h: 'Store', key: 'branch' },
             { h: 'From', render: (r) => <span className="num">{r.pr_number}</span> },
-            { h: 'Total', right: true, render: (r) => money(r.total) },
+            { h: 'Total', right: true, render: (r) => money(r.total, r.currency) },
           ]} />
         </Card>
       )}
@@ -105,7 +108,7 @@ export default function Approvals() {
             { h: 'PO', render: (r) => <span className="num">{r.po_number}</span> },
             { h: 'Match', render: (r) => <Badge status={r.status}>{r.status === 'matched' ? '3-way matched' : `${r.match?.issues?.length || 0} issue(s)`}</Badge> },
             { h: 'Due', render: (r) => fmtDate(r.due_date) },
-            { h: 'Total', right: true, render: (r) => money(r.total) },
+            { h: 'Total', right: true, render: (r) => money(r.total, r.currency) },
           ]} />
         </Card>
       )}
@@ -119,7 +122,7 @@ export default function Approvals() {
             { h: 'Waiting on', render: (r) => <span data-testid={`behalf-waiting-${r.number}`}>{(r.waiting_on || []).map((w) => w.name?.split(' ').slice(0, 2).join(' ')).join(', ') || <span className="text-rust">nobody named</span>}</span> },
             { h: 'Since', render: (r) => fmtDateTime(r.stage_entered_at || r.submitted_at) },
             { h: '', render: (r) => <button className="btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); nav(`/requisitions/${r.pr_id}`); }} data-testid={`behalf-open-${r.number}`}><UserCheck size={13} /> Approve on behalf</button> },
-            { h: 'Est. total', right: true, render: (r) => money(r.est_total) },
+            { h: 'Est. total', right: true, render: (r) => prTotal(r) },
           ]} />
         </Card>
       )}

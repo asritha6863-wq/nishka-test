@@ -6,7 +6,9 @@ import { get, post, put, upload } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice } from '../ui';
 import { money, TYPES } from '../format';
-import { Dh } from '../components/Money.jsx';
+import { Dh, Cur, fmt2 } from '../components/Money.jsx';
+import CurrencyCard, { rateInput, perAedOf, toAed } from '../components/CurrencyCard.jsx';
+import { PriceMode, Weights, lineTotal, linePayload } from '../components/LineExtras.jsx';
 import DuplicateWarning from '../components/DuplicateWarning.jsx';
 
 /* pt.333 — "For whom": pick an active colleague (IT's setup & hand-over ticket is opened in their name) */
@@ -40,7 +42,8 @@ function PersonPicker({ value, onChange, testId = 'pr-for' }) {
   );
 }
 
-const blankLine = () => ({ line_id: Math.random().toString(36).slice(2, 10), item_id: '', description: '', brand: '', model: '', qty: 1, unit: 'pcs', est_unit_price: 0 });
+const blankLine = () => ({ line_id: Math.random().toString(36).slice(2, 10), item_id: '', description: '', brand: '', model: '', qty: 1, unit: 'pcs', est_unit_price: 0, price_is_total: false, gross_weight: '', net_weight: '' });
+const gramsText = (v) => `${Number(v || 0).toLocaleString('en-AE', { maximumFractionDigits: 3 })} g`;
 const TYPE_ICON = { purchase: ShoppingCart, issue: PackageOpen, bill: Receipt };
 const MAX_FILES = 6;
 
@@ -80,6 +83,7 @@ export default function RequisitionForm() {
     justification: sp.get('justification') || '', lines: [sp.get('line') ? { ...blankLine(), description: sp.get('line') } : blankLine()],
     bill: { supplier_id: '', supplier_name: '', bill_no: '', bill_date: '', amount_incl_vat: '', vat_amount: '', description: '' },
     recurring: false,
+    currency: 'AED', fx_rate: '', fx_keep: null, fx_keep_typed: '', vat_applies: true, payment_condition: '', // pt.544
   });
   const [files, setFiles] = useState([]); // {file_id, name, size, uploading?}
   const [suggested, setSuggested] = useState(null);
@@ -118,8 +122,11 @@ export default function RequisitionForm() {
       get('/api/procurement/budgets').then(setBudgets).catch(() => setBudgets(null));
     }
     if (id) get(`/api/procurement/requisitions/${id}`).then((pr) => {
+      const cur = pr.currency || 'AED';
       setForm({ request_type: pr.request_type || 'purchase', category_id: pr.category_id || '', for_department: pr.for_department || '', branch: pr.branch, department: pr.department || '', needed_by: pr.needed_by || '', priority: pr.priority, justification: pr.justification || '', recurring: pr.recurring === 'monthly',
-        lines: (pr.request_type === 'bill' && pr.lines.length === 1 && pr.lines[0].unit === 'bill') ? [blankLine()] : pr.lines.map((l) => ({ ...l, item_id: l.item_id || '' })),
+        currency: cur, fx_rate: cur === 'AED' ? '' : rateInput(cur, pr.fx_per_aed), fx_keep: cur === 'AED' ? null : pr.fx_per_aed, fx_keep_typed: cur === 'AED' ? '' : rateInput(cur, pr.fx_per_aed),
+        vat_applies: pr.vat_applies ?? cur === 'AED', payment_condition: pr.payment_condition || '',
+        lines: (pr.request_type === 'bill' && pr.lines.length === 1 && pr.lines[0].unit === 'bill') ? [blankLine()] : pr.lines.map((l) => ({ ...l, item_id: l.item_id || '', est_unit_price: l.price_is_total ? l.est_total : l.est_unit_price, gross_weight: l.gross_weight ?? '', net_weight: l.net_weight ?? '' })),
         bill: { supplier_id: '', supplier_name: '', bill_no: '', bill_date: '', amount_incl_vat: '', vat_amount: '', description: '', ...(pr.bill || {}), vat_amount: pr.bill?.vat_amount ?? '' } });
       setFiles(pr.attachments || []);
       setForEmployee(pr.for_employee || null);
@@ -149,7 +156,7 @@ export default function RequisitionForm() {
     const lines = blankIdx >= 0 ? f.lines.map((l, j) => (j === blankIdx ? { ...l, ...line, line_id: l.line_id } : l)) : [...f.lines, line];
     return { ...f, lines };
   });
-  const pickType = (t) => setForm((f) => ({ ...f, request_type: t }));
+  const pickType = (t) => setForm((f) => ({ ...f, request_type: t, lines: t === 'purchase' ? f.lines : f.lines.map((l) => ({ ...l, price_is_total: false })) }));
   const pickCategory = (cid) => setForm((f) => ({ ...f, category_id: f.category_id === cid ? '' : cid, request_type: f.request_type || 'purchase' }));
 
   const onFiles = async (list) => {
@@ -170,14 +177,21 @@ export default function RequisitionForm() {
 
   const isBill = form.request_type === 'bill';
   const billAmt = Number(form.bill.amount_incl_vat || 0);
-  const total = isBill ? billAmt : form.lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.est_unit_price || 0), 0);
+  const total = isBill ? billAmt : form.lines.reduce((s, l) => s + lineTotal(l), 0);
+  // pt.544 — purchases may be in USD / INR; approval limits + budgets always use the AED value
+  const isPurchase = form.request_type === 'purchase';
+  const cur = isPurchase ? (form.currency || 'AED') : 'AED';
+  const perAed = perAedOf({ ...form, currency: cur });
+  const totalAed = cur === 'AED' ? total : toAed(total, cur, perAed);
+  const withWeights = isPurchase && (lk.weight_categories || []).includes(effectiveCategory);
+  const weightSum = (k) => form.lines.reduce((s, l) => s + Number(l[k] || 0), 0);
   const branches = caps.all_branches ? lk.branches : Array.from(new Set([me?.branch_id, ...(me?.assigned_branches || [])].filter(Boolean)));
   const deptHead = form.for_department ? (lk.department_heads || {})[form.for_department] : null;
   const hasHeadStep = (category?.owner_ids || []).length > 0 || (deptHead && deptHead.employee_id !== me?.employee_id);
   const headStepLabel = deptHead && !(category?.owner_ids || []).length ? 'Dept Head' : deptHead ? 'Category & Dept Heads' : 'Category Head';
   const mdLimit = Number(me?.settings?.md_threshold || 0);
   const hasTechStep = (category?.validator_ids || []).some((v) => v !== me?.employee_id && !(category?.owner_ids || []).includes(v));
-  const chain = (me?.chains?.[form.request_type] || me?.chain || []).filter((c) => (c.key !== 'pending_category_head' || hasHeadStep) && (c.key !== 'pending_tech_validation' || hasTechStep) && (c.key !== 'pending_md' || (mdLimit > 0 && total > mdLimit))).map((c) => (c.key === 'pending_category_head' ? { ...c, label: headStepLabel } : c));
+  const chain = (me?.chains?.[form.request_type] || me?.chain || []).filter((c) => (c.key !== 'pending_category_head' || hasHeadStep) && (c.key !== 'pending_tech_validation' || hasTechStep) && (c.key !== 'pending_md' || (mdLimit > 0 && totalAed > mdLimit))).map((c) => (c.key === 'pending_category_head' ? { ...c, label: headStepLabel } : c));
   const chainEnd = { purchase: 'Procurement raises the PO → goods received → invoice → bill cleared', issue: `${lk.ho_branch || 'HO'} store issues the items`, bill: 'lands in Invoices for payment' }[form.request_type];
   // pt.285 — budget headroom for the chosen category (only for people allowed to see budgets)
   const budgetRow = budgets?.rows?.find((r) => r.category_id === effectiveCategory);
@@ -185,7 +199,7 @@ export default function RequisitionForm() {
     const out = [];
     if (budgetRow.amount) out.push({ label: 'company', budget: budgetRow.amount, spent: budgetRow.spent });
     if (budgetRow.branches?.[form.branch]) out.push({ label: form.branch, budget: budgetRow.branches[form.branch], spent: budgetRow.spent_branches?.[form.branch] || 0 });
-    return out.map((l) => ({ ...l, after: l.spent + total, over: l.spent + total > l.budget + 0.005 }));
+    return out.map((l) => ({ ...l, after: l.spent + totalAed, over: l.spent + totalAed > l.budget + 0.005 }));
   })() : null;
 
   // pt.284 — apply a bill scan: fill the bill block (and match a registered supplier), keep the file as an attachment
@@ -221,10 +235,13 @@ export default function RequisitionForm() {
     if (isBill && (!form.bill.bill_no.trim() || !(billAmt > 0) || !(form.bill.supplier_id || form.bill.supplier_name.trim()))) { setErr('Bill approval needs the supplier, the bill number and the bill amount (incl. VAT).'); return; }
     if (!isBill && !form.lines.some((l) => String(l.description || '').trim())) { setErr('Add at least one item.'); return; }
     if (files.some((f) => f.uploading)) { setErr('Wait for the attachments to finish uploading.'); return; }
+    if (cur !== 'AED' && !(perAed > 0)) { setErr(`Type the ${cur} exchange rate — it converts the request to AED for approval limits and budgets.`); return; }
+    if (withWeights && form.lines.some((l) => l.gross_weight !== '' && l.net_weight !== '' && l.gross_weight != null && l.net_weight != null && Number(l.net_weight) > Number(l.gross_weight))) { setErr('Net weight cannot be more than gross weight.'); return; }
     setBusy(true);
     try {
-      const lines = form.lines.filter((l) => String(l.description || '').trim()).map((l) => ({ ...l, item_id: l.item_id || null, qty: Number(l.qty), est_unit_price: Number(l.est_unit_price || 0) }));
-      const body = { ...form, recurring: isBill && form.recurring ? 'monthly' : null, lines, category_id: effectiveCategory || null, needed_by: form.needed_by || null, submit, stock_review: id ? undefined : stockReview,
+      const lines = form.lines.filter((l) => String(l.description || '').trim()).map((l) => linePayload(l, withWeights));
+      const { fx_rate, fx_keep, fx_keep_typed, ...rest } = form; // eslint-disable-line no-unused-vars
+      const body = { ...rest, currency: cur, fx_per_aed: cur === 'AED' ? null : perAed, vat_applies: isPurchase ? !!form.vat_applies : null, payment_condition: isPurchase ? (form.payment_condition || '') : null, recurring: isBill && form.recurring ? 'monthly' : null, lines, category_id: effectiveCategory || null, needed_by: form.needed_by || null, submit, stock_review: id ? undefined : stockReview,
         bill: isBill ? { ...form.bill, supplier_id: form.bill.supplier_id || null, bill_date: form.bill.bill_date || null, amount_incl_vat: billAmt, vat_amount: form.bill.vat_amount === '' ? null : Number(form.bill.vat_amount) } : null,
         attachment_ids: id ? [] : files.filter((f) => !f.uploading).map((f) => f.file_id),
         new_joiner: joiner ? { employee_id: joiner.employee_id || null, name: joiner.name, designation: joiner.designation, start_date: joiner.start_date || null } : undefined,
@@ -327,6 +344,12 @@ export default function RequisitionForm() {
             <Field label="Justification" className="mt-4" hint="Why is this needed? Approvers read this first."><Textarea value={form.justification} onChange={(e) => setForm({ ...form, justification: e.target.value })} data-testid="pr-justification" placeholder={isBill ? 'e.g. Radio campaign for the Eid promotion, approved verbally by Marketing' : 'e.g. Display trays for the new silver counter opening 1 July'} /></Field>
           </Card>
 
+          {isPurchase && (
+            <Card title="Currency, VAT & payment" className="rise rise-1" testId="pr-form-currency">
+              <CurrencyCard form={form} setForm={setForm} lk={lk} total={total} />
+            </Card>
+          )}
+
           {isBill && (
             <Card title="Bill details" className="rise rise-2" testId="pr-form-bill" right={<>
               <input ref={scanRef} type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => scanUpload(e.target.files)} data-testid="pr-scan-input" />
@@ -364,8 +387,17 @@ export default function RequisitionForm() {
                   {!isBill && <Field label="Model no." className="col-span-6 sm:col-span-3"><Input value={l.model || ''} onChange={(e) => setLine(i, { model: e.target.value })} placeholder="e.g. Latitude 5440" data-testid={`pr-line-model-${i}`} /></Field>}
                   <Field label="Qty" className="col-span-4 sm:col-span-2"><Input type="number" min="0.001" step="any" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} data-testid={`pr-line-qty-${i}`} /></Field>
                   <Field label="Unit" className="col-span-4 sm:col-span-1"><Input value={l.unit} onChange={(e) => setLine(i, { unit: e.target.value })} data-testid={`pr-line-unit-${i}`} /></Field>
-                  <Field label={form.request_type === 'issue' ? 'Value / unit' : 'Est. price'} className="col-span-4 sm:col-span-2"><Input type="number" min="0" step="any" value={l.est_unit_price} onChange={(e) => setLine(i, { est_unit_price: e.target.value })} data-testid={`pr-line-price-${i}`} /></Field>
+                  <Field label={form.request_type === 'issue' ? 'Value / unit' : <span>{l.price_is_total ? 'Line total' : 'Est. price'} <Cur cur={cur} /></span>} className="col-span-4 sm:col-span-2"><Input type="number" min="0" step="any" value={l.est_unit_price} onChange={(e) => setLine(i, { est_unit_price: e.target.value })} data-testid={`pr-line-price-${i}`} /></Field>
                   <div className="col-span-12 sm:col-span-1 flex justify-end"><button className="p-2 rounded-lg text-rust hover:bg-rust-soft" onClick={() => setForm((f) => ({ ...f, lines: f.lines.length > 1 ? f.lines.filter((_, j) => j !== i) : [blankLine()] }))} data-testid={`pr-line-remove-${i}`} aria-label="Remove line"><Trash2 size={16} /></button></div>
+                  {isPurchase && (
+                    <div className="col-span-12 flex flex-wrap items-center gap-3" data-testid={`pr-line-extras-${i}`}>
+                      <PriceMode line={l} onChange={(p) => setLine(i, p)} testId={`pr-line-pricemode-${i}`} />
+                      <span className="text-[11.5px] text-ink/55 num" data-testid={`pr-line-total-${i}`}>{l.price_is_total
+                        ? <>≈ <Cur cur={cur} />{fmt2(Number(l.qty) > 0 ? lineTotal(l) / Number(l.qty) : 0)} per {l.unit || 'unit'}</>
+                        : <>Line total <Cur cur={cur} />{fmt2(lineTotal(l))}</>}</span>
+                    </div>
+                  )}
+                  {withWeights && <Weights line={l} onChange={(p) => setLine(i, p)} i={i} />}
                   {l.item_id && <div className="col-span-12 -mt-1 text-[11px] text-moss" data-testid={`pr-line-catalogue-${i}`}>✓ catalogue item</div>}
                 </div>
               ))}
@@ -392,11 +424,15 @@ export default function RequisitionForm() {
           <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Category</span><span className="font-bold text-right" data-testid="pr-form-category-label">{category?.name || <span className="text-ink/40">auto from text</span>}</span></div>
           {form.for_department && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">For</span><span className="font-bold">{form.for_department}</span></div>}
           <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">{isBill ? 'Bill' : 'Lines'}</span><span className="num font-bold">{isBill ? (form.bill.bill_no || '—') : form.lines.filter((l) => String(l.description || '').trim()).length}</span></div>
-          <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">{isBill ? 'Bill amount' : 'Estimated total'}</span><span className="num font-extrabold text-lg" data-testid="pr-form-total">{money(total)}</span></div>
+          <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">{isBill ? 'Bill amount' : 'Estimated total'}</span><span className="num font-extrabold text-lg" data-testid="pr-form-total">{money(total, cur)}</span></div>
+          {cur !== 'AED' && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">AED value</span><span className="num font-bold" data-testid="pr-form-total-aed">{money(totalAed)}</span></div>}
+          {isPurchase && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">VAT</span><span className="font-bold" data-testid="pr-form-vat-label">{form.vat_applies ? `${lk.vat_pct ?? 5}% added` : 'No VAT'}</span></div>}
+          {isPurchase && form.payment_condition && <div className="flex justify-between gap-3 text-[13px] py-1"><span className="text-ink/60 shrink-0">Payment</span><span className="font-bold text-right" data-testid="pr-form-paycond-label">{form.payment_condition}</span></div>}
+          {withWeights && (weightSum('gross_weight') > 0 || weightSum('net_weight') > 0) && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Gross / net weight</span><span className="num font-bold" data-testid="pr-form-weights">{gramsText(weightSum('gross_weight'))} / {gramsText(weightSum('net_weight'))}</span></div>}
           <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Attachments</span><span className="num font-bold">{files.length}</span></div>
           {isBill && form.recurring && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Repeats</span><span className="font-bold text-sky" data-testid="pr-form-recurring-label">🔁 monthly</span></div>}
           <div className="mt-2 text-[12px] text-ink/50" data-testid="pr-form-chain-note">Chain: Requester → {chain.map((c) => c.label.replace(' approval', '').replace('HO store issue', `${lk.ho_branch || 'HO'} store`)).join(' → ')} → {chainEnd}.</div>
-          {!isBill && form.request_type !== 'issue' && mdLimit > 0 && <div className="mt-1 text-[11.5px]" data-testid="pr-form-md-note">{total > mdLimit ? <span className="text-brand-deep font-bold">Above <Dh />{mdLimit.toLocaleString('en-AE')} — the Managing Director approves after Operations.</span> : <span className="text-ink/45">Up to <Dh />{mdLimit.toLocaleString('en-AE')} the Operations Head's approval is final; above it the Managing Director also approves.</span>}</div>}
+          {!isBill && form.request_type !== 'issue' && mdLimit > 0 && <div className="mt-1 text-[11.5px]" data-testid="pr-form-md-note">{totalAed > mdLimit ? <span className="text-brand-deep font-bold">Above <Dh />{mdLimit.toLocaleString('en-AE')} — the Managing Director approves after Operations.</span> : <span className="text-ink/45">Up to <Dh />{mdLimit.toLocaleString('en-AE')} the Operations Head's approval is final; above it the Managing Director also approves.</span>}</div>}
           <div className="flex flex-col gap-2 mt-4">
             <button className="btn-primary justify-center" disabled={busy || !form.branch} onClick={() => save(true)} data-testid="pr-submit"><Send size={15} /> Submit for approval</button>
             <button className="btn-ghost justify-center" disabled={busy || !form.branch} onClick={() => save(false)} data-testid="pr-save-draft"><Save size={15} /> Save as draft</button>

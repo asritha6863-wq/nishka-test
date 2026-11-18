@@ -17,8 +17,11 @@ import { BackButton } from '../../components/BackButton';
 import { EmployeePicker, Person } from '../../components/EmployeePicker';
 import { api } from '../../services/api';
 import { DuplicateRequestWarning } from '../../components/procurement/DuplicateRequestWarning';
+import { CurrencyBlock, FX_DEFAULT, FxState, FxLookups, perAedOf, toAed, fxMoney } from '../../components/procurement/CurrencyBlock';
+import { PriceModeToggle, WeightInputs, weightError } from '../../components/procurement/LineExtras';
+import { DhText } from '../../components/Dirham';
 
-interface Line { description: string; brand?: string; model?: string; qty: string; unit: string; price: string; item_id?: string | null }
+interface Line { description: string; brand?: string; model?: string; qty: string; unit: string; price: string; item_id?: string | null; price_is_total?: boolean; gross?: string; net?: string }
 interface Category { category_id: string; name: string; color: string; default_type: string; owner_ids: string[]; owners: { name: string }[] }
 interface CatalogueItem { item_id: string; code: string; name: string; category: string; unit: string; default_price: number }
 interface Attachment { file_id: string; name: string; size?: number; uploading?: boolean }
@@ -39,7 +42,8 @@ const PRIORITIES: { key: string; label: string; color: string }[] = [
 ];
 const UNITS = ['pcs', 'box', 'roll', 'pack', 'set', 'kg', 'litre'];
 const blankLine = (): Line => ({ description: '', brand: '', model: '', qty: '1', unit: 'pcs', price: '', item_id: null });
-const money = (n: number) => `AED ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const money = (n: number, cur = 'AED') => fxMoney(n, cur);
+const lineAmount = (l: Line) => (l.price_is_total ? Number(l.price) || 0 : (Number(l.qty) || 0) * (Number(l.price) || 0));
 
 /** DD/MM/YYYY → YYYY-MM-DD (null when blank, undefined when invalid) */
 function toISO(ddmmyyyy: string): string | null | undefined {
@@ -102,6 +106,8 @@ export default function NewRequisition() {
   const [busy, setBusy] = useState<'draft' | 'submit' | null>(null);
   const [error, setError] = useState('');
   const [showAllChips, setShowAllChips] = useState(false);
+  const [fxLk, setFxLk] = useState<FxLookups>({});  // pt.544 — currencies, company rates, payment conditions, weight categories
+  const [fx, setFx] = useState<FxState>(FX_DEFAULT);
   const suggestTimer = useRef<any>(null);
 
   useEffect(() => {
@@ -116,6 +122,7 @@ export default function NewRequisition() {
         setDeptHeads(lk?.department_heads || {});
         setMyId(String(me?.employee_id || ''));
         setHoBranch(lk?.ho_branch || 'HO');
+        setFxLk({ currencies: lk?.currencies, fx_per_aed: lk?.fx_per_aed, fx_text: lk?.fx_text, payment_conditions: lk?.payment_conditions, vat_pct: lk?.vat_pct, weight_categories: lk?.weight_categories });
         setChains(me?.chains || {});
         const want = String(params.branch || '').toUpperCase();
         setBranch(want && list.includes(want) ? want : list.length === 1 ? list[0] : (list.includes(String(me?.branch_id || '').toUpperCase()) ? String(me.branch_id).toUpperCase() : list[0] || ''));
@@ -156,7 +163,12 @@ export default function NewRequisition() {
 
   const isBill = rtype === 'bill';
   const billAmt = Number(bill.amount) || 0;
-  const total = useMemo(() => (isBill ? billAmt : lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.price) || 0), 0)), [lines, isBill, billAmt]);
+  const isPurchase = rtype === 'purchase';
+  const amt = (l: Line) => lineAmount(isPurchase ? l : { ...l, price_is_total: false });
+  const total = useMemo(() => (isBill ? billAmt : lines.reduce((s, l) => s + amt(l), 0)), [lines, isBill, billAmt, isPurchase]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const cur = isPurchase ? fx.currency : 'AED';
+  const perAed = perAedOf({ ...fx, currency: cur });
+  const withWeights = isPurchase && (fxLk.weight_categories || []).includes(effectiveCategory);
   const setLine = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const removeLine = (i: number) => setLines((ls) => (ls.length > 1 ? ls.filter((_, j) => j !== i) : [blankLine()]));
   const addChip = (it: CatalogueItem) => setLines((ls) => {
@@ -273,7 +285,9 @@ export default function NewRequisition() {
       for (const l of filled) {
         if (!(Number(l.qty) > 0)) return `Quantity for “${l.description.trim()}” must be more than 0.`;
         if (l.price !== '' && Number(l.price) < 0) return 'Estimated price cannot be negative.';
+        if (withWeights && weightError(l)) return `“${l.description.trim()}”: net weight cannot be more than gross weight.`;
       }
+      if (cur !== 'AED' && !(perAed > 0)) return `Type the ${cur} exchange rate — it converts the request to AED for approval limits and budgets.`;
     }
     if (files.some((f) => f.uploading)) return 'Wait for the attachments to finish uploading.';
     return '';
@@ -288,20 +302,26 @@ export default function NewRequisition() {
         branch, priority, request_type: rtype, category_id: effectiveCategory || null, for_department: forDept.trim(), needed_by: toISO(neededBy) || null,
         for_employee: forEmployee ? { employee_id: forEmployee.employee_id } : undefined,
         justification: justification.trim(), submit, stock_review: stockReview, attachment_ids: files.filter((f) => !f.uploading).map((f) => f.file_id),
-        lines: lines.filter((l) => l.description.trim()).map((l) => ({ item_id: l.item_id || null, description: l.description.trim(), brand: (l.brand || '').trim(), model: (l.model || '').trim(), qty: Number(l.qty), unit: l.unit || 'pcs', est_unit_price: Number(l.price) || 0 })),
+        lines: lines.filter((l) => l.description.trim()).map((l) => {
+          const whole = isPurchase && !!l.price_is_total;
+          return { item_id: l.item_id || null, description: l.description.trim(), brand: (l.brand || '').trim(), model: (l.model || '').trim(), qty: Number(l.qty), unit: l.unit || 'pcs',
+            est_unit_price: whole ? 0 : Number(l.price) || 0, price_is_total: whole, line_total: whole ? Number(l.price) || 0 : null,
+            gross_weight: withWeights && l.gross ? Number(l.gross) : null, net_weight: withWeights && l.net ? Number(l.net) : null };
+        }),
+        currency: cur, fx_per_aed: cur === 'AED' ? null : perAed, vat_applies: isPurchase ? fx.vat : null, payment_condition: isPurchase ? fx.cond.trim() : null,
         bill: isBill ? { supplier_name: bill.supplier_name.trim(), bill_no: bill.bill_no.trim(), bill_date: toISO(bill.bill_date) || null, amount_incl_vat: billAmt, description: bill.description.trim() } : null,
         recurring: isBill && recurring ? 'monthly' : null,
       };
       const r = (await api.post('/procurement/requisitions', body, { timeout: 30000 })).data;
       const msg = submit
-        ? `${r.number} submitted (${money(r.est_total)}) — now waiting for ${r.stage_label || 'approval'}. The approvers have been notified.`
+        ? `${r.number} submitted (${r.currency && r.currency !== 'AED' ? `${money(r.est_total_fc, r.currency)} ≈ ${money(r.est_total)}` : money(r.est_total)}) — now waiting for ${r.stage_label || 'approval'}. The approvers have been notified.`
         : `${r.number} saved as a draft. Open it under Procurement → Requests and tap Submit when ready.`;
       if (Platform.OS === 'web') { window.alert(msg); router.back(); }
       else Alert.alert(submit ? 'Request submitted' : 'Draft saved', msg, [{ text: 'OK', onPress: () => router.back() }]);
     } catch (e: any) {
       setError(e?.response?.data?.detail || 'Could not save the request. Please try again.');
     } finally { setBusy(null); }
-  }, [branch, priority, rtype, effectiveCategory, forDept, forEmployee, neededBy, justification, lines, bill, files, router, isBill, billAmt, recurring]);
+  }, [branch, priority, rtype, effectiveCategory, forDept, forEmployee, neededBy, justification, lines, bill, files, router, isBill, billAmt, recurring, cur, perAed, fx, isPurchase, withWeights]);
 
   const chain = (chains[rtype] || []).filter((c) => c.key !== 'pending_category_head' || hasHeadStep).map((c) => (c.key === 'pending_category_head' ? { ...c, label: headStepLabel } : c));
   const chainEnd = { purchase: 'PO', issue: `${hoBranch} issues`, bill: 'Invoices' }[rtype];
@@ -423,6 +443,13 @@ export default function NewRequisition() {
             <Text style={styles.label}>Needed by <Text style={styles.optional}>(optional, DD/MM/YYYY)</Text></Text>
             <TextInput style={styles.input} value={neededBy} onChangeText={setNeededBy} placeholder="DD/MM/YYYY" placeholderTextColor="#9CA3AF" keyboardType="numbers-and-punctuation" testID="pr-needed-by" />
 
+            {isPurchase && (
+              <>
+                <Text style={styles.label}>Currency, VAT & payment</Text>
+                <CurrencyBlock value={fx} onChange={setFx} lk={fxLk} total={total} />
+              </>
+            )}
+
             {isBill && (
               <View style={styles.billCard} testID="pr-bill-card">
                 <View style={styles.billHead}>
@@ -510,11 +537,13 @@ export default function NewRequisition() {
                     </ScrollView>
                   </View>
                   <View style={{ flex: 1.2 }}>
-                    <Text style={styles.miniLabel}>{rtype === 'issue' ? 'Value / unit' : 'Est. price / unit'}</Text>
+                    <Text style={styles.miniLabel}>{rtype === 'issue' ? 'Value / unit' : isPurchase && l.price_is_total ? `Line total (${cur})` : `Est. price / unit${cur !== 'AED' ? ` (${cur})` : ''}`}</Text>
                     <TextInput style={styles.input} value={l.price} onChangeText={(v) => setLine(i, { price: v.replace(/[^0-9.]/g, '') })} placeholder="0.00" placeholderTextColor="#9CA3AF" keyboardType="decimal-pad" testID={`pr-line-price-${i}`} />
                   </View>
                 </View>
-                {!isBill && <Text style={styles.lineTotal}>{money((Number(l.qty) || 0) * (Number(l.price) || 0))}</Text>}
+                {isPurchase && <PriceModeToggle line={l} onChange={(p) => setLine(i, p)} testID={`pr-line-pricemode-${i}`} />}
+                {withWeights && <WeightInputs line={l} onChange={(p) => setLine(i, p)} i={i} />}
+                {!isBill && <DhText style={styles.lineTotal} testID={`pr-line-total-${i}`} text={isPurchase && l.price_is_total ? `≈ ${money(Number(l.qty) > 0 ? amt(l) / Number(l.qty) : 0, cur)} per ${l.unit || 'unit'}` : money(amt(l), cur)} />}
               </View>
             ))}
             {!isBill && <DuplicateRequestWarning texts={lines.map((l) => l.description)} />}
@@ -552,8 +581,9 @@ export default function NewRequisition() {
 
             <View style={styles.totalRow}>
               <Text style={styles.totalLbl}>{isBill ? 'Bill amount' : 'Estimated total'}</Text>
-              <Text style={styles.totalVal} testID="pr-total">{money(total)}</Text>
+              <DhText style={styles.totalVal} testID="pr-total" text={money(total, cur)} />
             </View>
+            {cur !== 'AED' && <View style={[styles.totalRow, { marginTop: 4, paddingTop: 4, borderTopWidth: 0 }]}><Text style={styles.totalLbl}>AED value</Text><DhText style={[styles.totalVal, { fontSize: 14 }]} testID="pr-total-aed" text={money(toAed(total, cur, perAed))} /></View>}
             {!!error && <View style={styles.errorBox} testID="pr-error"><Ionicons name="alert-circle" size={15} color="#B91C1C" /><Text style={styles.errorTxt}>{error}</Text></View>}
           </ScrollView>
           <View style={styles.footer}>

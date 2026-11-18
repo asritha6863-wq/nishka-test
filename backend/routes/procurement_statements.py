@@ -6,6 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from database import db
+from helpers import proc_fx as fx  # pt.544
 from helpers.pdf_table import generate_sections_pdf, generate_table_pdf
 
 router = APIRouter(prefix="/api/procurement", tags=["procurement-statements"])
@@ -38,7 +39,19 @@ def _skey(inv: dict) -> str:
 
 async def _invoices(month: str, scope: dict) -> list:
     q = {**scope, "status": {"$in": list(STATUSES)}, "approved_at": {"$regex": f"^{month}"}}
-    return await db.proc_invoices.find(q, {"_id": 0, "history": 0}).sort([("supplier_name", 1), ("approved_at", 1)]).to_list(2000)
+    return [_in_aed(i) for i in await db.proc_invoices.find(q, {"_id": 0, "history": 0}).sort([("supplier_name", 1), ("approved_at", 1)]).to_list(2000)]
+
+
+def _in_aed(inv: dict) -> dict:
+    """pt.544 — statements are in AED: a USD / INR invoice is converted at its PO's rate (the original amount stays in the description)."""
+    cur = fx.norm(inv.get("currency"))
+    if cur == "AED":
+        return inv
+    rate = inv.get("fx_per_aed")
+    lines = [dict(x) for x in inv.get("lines") or [{}]]
+    lines[0]["description"] = f"{lines[0].get('description') or ''} [{fx.money(inv.get('total'), cur)}]"
+    return {**inv, "lines": lines, "subtotal": fx.to_aed(inv.get("subtotal"), cur, rate), "vat_amount": fx.to_aed(inv.get("vat_amount"), cur, rate),
+            "total": inv.get("total_aed") if inv.get("total_aed") is not None else fx.to_aed(inv.get("total"), cur, rate)}
 
 
 def _group(invs: list) -> list:

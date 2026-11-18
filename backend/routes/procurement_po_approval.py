@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from database import db
+from helpers import proc_fx as fx  # pt.544
 from routes import procurement_alerts as alerts
 
 router = APIRouter(prefix="/api/procurement", tags=["Procurement PO approval"])
@@ -110,7 +111,7 @@ async def summary(po: dict) -> dict:
     cur = current_step(po) or {}
     lines = po.get("lines") or []
     first = ", ".join(f"{(l.get('description') or '')[:40]} × {float(l.get('qty') or 0):g}" for l in lines[:3]) + (f" … +{len(lines) - 3} more" if len(lines) > 3 else "")
-    rows = [("Purchase order", po.get("number")), ("Supplier", (po.get("supplier") or {}).get("name")), ("Store", po.get("branch")), ("Order value", alerts._money(po.get("total"))),
+    rows = [("Purchase order", po.get("number")), ("Supplier", (po.get("supplier") or {}).get("name")), ("Store", po.get("branch")), ("Order value", fx.doc_money(po)),
             ("Lines", f"{len(lines)} · {first}" if lines else "—"), ("Prepared by", (po.get("requested_by") or po.get("created_by") or {}).get("name")), ("Your box", cur.get("label"))]
     return {"title": po.get("number"), "rows": rows, "details": po.get("notes") or "", "link": _portal(po["po_id"]), "test": await _is_test(po)}
 
@@ -122,7 +123,7 @@ def _mail_html(po: dict, settings: dict, step: dict, link: str) -> str:
     prep = (po.get("requested_by") or po.get("created_by") or {}).get("name") or "Procurement"
     td = "padding:5px 10px;border-bottom:1px solid #eee"
     lines = "".join(f"<tr><td style='{td}'>{i}</td><td style='{td}'>{_html.escape(l.get('description') or '')}{(' · ' + _html.escape(l['brand'])) if l.get('brand') else ''}</td>"
-                    f"<td style='{td};text-align:right'>{float(l.get('qty') or 0):g} {_html.escape(l.get('unit') or '')}</td><td style='{td};text-align:right'>{alerts._money(l.get('total'))}</td></tr>"
+                    f"<td style='{td};text-align:right'>{float(l.get('qty') or 0):g} {_html.escape(l.get('unit') or '')}</td><td style='{td};text-align:right'>{alerts._money(l.get('total'), po.get('currency'))}</td></tr>"
                     for i, l in enumerate(po.get("lines") or [], 1))
     return f"""<html><body style="margin:0;background:#F6F7F9;font-family:Segoe UI,Arial,sans-serif;color:#111827">
   <div style="max-width:620px;margin:24px auto;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #E5E7EB">
@@ -130,11 +131,11 @@ def _mail_html(po: dict, settings: dict, step: dict, link: str) -> str:
     <div style="padding:20px">
       <h2 style="margin:0 0 6px;font-size:18px">Purchase Order {_html.escape(po.get('number') or '')}</h2>
       <p style="margin:0 0 6px;font-size:14px;color:#374151">Dear {_html.escape(alerts._first(step.get('name')))},<br/>
-      {_html.escape(prep)} prepared purchase order <b>{_html.escape(po.get('number') or '')}</b> for <b>{_html.escape(sup)}</b> ({alerts._money(po.get('total'))}). The PDF is attached.
+      {_html.escape(prep)} prepared purchase order <b>{_html.escape(po.get('number') or '')}</b> for <b>{_html.escape(sup)}</b> ({fx.doc_money(po)}). The PDF is attached.
       Your box: <b>{_html.escape(step.get('label') or '')}</b>. It goes to the supplier only after every approver has approved.</p>
       {_buttons(link)}
       <table style="border-collapse:collapse;width:100%;font-size:13px;margin-top:14px"><tr style="background:#F3F4F6"><th style="padding:6px 10px;text-align:left">#</th><th style="padding:6px 10px;text-align:left">Item</th><th style="padding:6px 10px;text-align:right">Qty</th><th style="padding:6px 10px;text-align:right">Amount</th></tr>{lines}
-      <tr><td colspan="3" style="padding:8px 10px;text-align:right;font-weight:700">Total incl. VAT</td><td style="padding:8px 10px;text-align:right;font-weight:700">{alerts._money(po.get('total'))}</td></tr></table>
+      <tr><td colspan="3" style="padding:8px 10px;text-align:right;font-weight:700">Total{' incl. VAT' if float(po.get('vat_pct') or 0) else ''}</td><td style="padding:8px 10px;text-align:right;font-weight:700">{fx.doc_money(po)}</td></tr></table>
       <p style="margin:16px 0 0;font-size:13px;color:#374151">Deliver to: <b>{_html.escape(po.get('branch') or '')}</b> · Payment terms: {_html.escape(po.get('payment_terms') or '—')}</p>
       <p style="margin:14px 0 0;font-size:13px"><a href="{_portal(po['po_id'])}" style="color:#C04365;font-weight:700">Open the PO in Nishka One</a> — or Procurement → Approvals in the app.</p>
     </div></div></body></html>"""
@@ -150,7 +151,7 @@ async def _ask(po: dict, settings: dict) -> dict:
     sub = f"r{ap.get('round') or 1}"
     sup = (po.get("supplier") or {}).get("name") or "supplier"
     head = f"🧾 PO awaiting your approval · {po.get('number')} · {sup}"
-    lead = f"{po.get('number')} for {sup} ({alerts._money(po.get('total'))}, {po.get('branch')}) waits for your approval as '{step['label']}'. It goes to the supplier only after every approver has approved."
+    lead = f"{po.get('number')} for {sup} ({fx.doc_money(po)}, {po.get('branch')}) waits for your approval as '{step['label']}'. It goes to the supplier only after every approver has approved."
     row = await approval_engine.request(KIND, po["po_id"], step["employee_id"], head=head, lead=lead, notif_type="proc_po_approval", reference_type="purchase_order",
                                         reference_id=po["po_id"], sub=sub, whatsapp=True, email=False)
     row["email"] = "skipped"
@@ -195,7 +196,7 @@ async def _tell_buyer(po: dict, settings: dict, head: str, lead: str, tone: str,
     if await _is_test(po):
         people = [p for p in people if p.get("employee_id") in ids]
     pseudo = {"pr_id": po.get("pr_id"), "number": po.get("pr_number"), "branch": po.get("branch"), "status": po.get("status")}
-    rows = [("Purchase order", po.get("number", "")), ("Supplier", (po.get("supplier") or {}).get("name") or ""), ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get("total")))]
+    rows = [("Purchase order", po.get("number", "")), ("Supplier", (po.get("supplier") or {}).get("name") or ""), ("Store", po.get("branch", "")), ("Order value", fx.doc_money(po))]
     await alerts._dispatch(kind=kind, pr=pseudo, people=people, wa_text=f"{head} | {lead} | Open: {_portal(po['po_id'])}", subject=f"[Nishka One] {head}",
                            html=alerts._html(head, lead, rows, "Open the PO", _portal(po["po_id"]), tone), settings=settings, notif_title=head[:80], notif_type=f"proc_{kind}",
                            stage=po.get("status"), po=po, notif_message=lead)

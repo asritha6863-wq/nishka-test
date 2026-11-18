@@ -7,14 +7,17 @@ import { money, fmtDate, fmtDateTime, todayISO, DOC_KIND, qty as fmtQty } from '
 import { SupplierPicker } from './SupplierPicker';
 import { SupplierModal, toForm } from './SupplierModal';
 
+const curMoney = (pr) => (v) => money(v, pr?.currency || 'AED');  // pt.544 — USD / INR requests: every amount in the request currency
+
 /* pt.379 — three-way match banner for ERP-recorded POs (invoice vs recorded PO total, tolerance from settings) */
 function MatchBanner({ pr }) {
   const inv = pr.supplier_invoice || {};
+  const m = curMoney(pr);
   if (!inv.match || inv.match === 'unchecked') return null;
-  if (inv.match === 'matched') return <div className="text-[12px] text-moss inline-flex items-center gap-1" data-testid="life-invoice-match" data-match="matched"><Check size={12} /> Invoice {money(inv.amount)} matches the PO {money(inv.po_total)} (within {inv.tolerance_pct}%)</div>;
+  if (inv.match === 'matched') return <div className="text-[12px] text-moss inline-flex items-center gap-1" data-testid="life-invoice-match" data-match="matched"><Check size={12} /> Invoice {m(inv.amount)} matches the PO {m(inv.po_total)} (within {inv.tolerance_pct}%)</div>;
   return (
     <Notice tone="warn" testId="life-invoice-match">
-      <span data-match="mismatch"><b>Invoice differs from the PO by {inv.variance_pct > 0 ? '+' : ''}{inv.variance_pct}%</b> — invoice {money(inv.amount)} vs recorded PO {money(inv.po_total)} ({inv.variance_aed > 0 ? '+' : ''}{money(inv.variance_aed)}; tolerance {inv.tolerance_pct}%). Check quantities / prices with the supplier before clearing the bill.</span>
+      <span data-match="mismatch"><b>Invoice differs from the PO by {inv.variance_pct > 0 ? '+' : ''}{inv.variance_pct}%</b> — invoice {m(inv.amount)} vs recorded PO {m(inv.po_total)} ({inv.variance_aed > 0 ? '+' : ''}{m(inv.variance_aed)}; tolerance {inv.tolerance_pct}%). Check quantities / prices with the supplier before clearing the bill.</span>
     </Notice>
   );
 }
@@ -22,6 +25,7 @@ function MatchBanner({ pr }) {
 /* pt.378 — quick quote capture: unit prices for a supplier who never quoted; pre-filled from the estimates, or spread from the PO total */
 function QuickQuote({ pr, form, setForm, vatPct }) {
   const prices = form.quote_prices || {};
+  const m = curMoney(pr);
   const setPrice = (id, v) => setForm((f) => ({ ...f, quote_prices: { ...(f.quote_prices || {}), [id]: v } }));
   const spread = () => {
     const incl = Number(form.total) || 0;
@@ -45,7 +49,7 @@ function QuickQuote({ pr, form, setForm, vatPct }) {
       <div className="mt-2 max-h-56 overflow-auto space-y-1.5">{pr.lines.map((l) => (
         <div key={l.line_id} className="grid grid-cols-[1fr_80px_120px] gap-2 items-center text-[12.5px]"><span className="font-semibold truncate" title={l.description}>{l.description}</span><span className="num text-ink/50 text-right">{fmtQty(l.qty)} {l.unit}</span>
           <Input type="number" step="any" min="0" value={prices[l.line_id] ?? ''} placeholder="unit price" onChange={(e) => setPrice(l.line_id, e.target.value)} data-testid={`life-po-quote-price-${l.line_id}`} /></div>))}</div>
-      <div className="mt-2 text-[12px] text-ink/55 num" data-testid="life-po-quote-total">Quote ex-VAT {money(ex)} · incl. {vatPct || 0}% VAT {money(ex * (1 + (Number(vatPct) || 0) / 100))}</div>
+      <div className="mt-2 text-[12px] text-ink/55 num" data-testid="life-po-quote-total">Quote ex-VAT {m(ex)} · incl. {vatPct || 0}% VAT {m(ex * (1 + (Number(vatPct) || 0) / 100))}</div>
     </div>
   );
 }
@@ -56,16 +60,16 @@ function poPrefill(pr, vatPct = 0) {
   const sel = quotes.find((x) => x.is_selected);
   const q = sel || quotes[0];
   if (!q) {
-    const est = Number(pr.est_total || 0);
+    const est = Number((pr.currency && pr.currency !== 'AED' ? pr.est_total_fc : pr.est_total) || 0);
     return { supplier_name: pr.selected_supplier_name || '', total: est ? (est * (1 + (Number(vatPct) || 0) / 100)).toFixed(2) : '', source: est ? 'estimate' : null, vatPct };
   }
   const source = sel ? 'selected' : quotes.length === 1 ? 'only' : 'lowest';
-  return { supplier_name: q.supplier_name, supplier_id: q.supplier_id, quote_id: q.quote_id, total: q.total || pr.est_total || '', source, quote: q, count: quotes.length };
+  return { supplier_name: q.supplier_name, supplier_id: q.supplier_id, quote_id: q.quote_id, total: q.total || (pr.currency && pr.currency !== 'AED' ? pr.est_total_fc : pr.est_total) || '', source, quote: q, count: quotes.length, cur: pr.currency || 'AED' };
 }
 const PREFILL_HINT = {
-  selected: (p) => <>From the selected quotation — <b>{p.quote.supplier_name}</b> · {money(p.quote.total)}</>,
-  only: (p) => <>From the only quotation on file (not yet marked Selected) — <b>{p.quote.supplier_name}</b> · {money(p.quote.total)}. Recording the PO marks it as the winning quote.</>,
-  lowest: (p) => <>⚠ {p.count} quotations, none selected — pre-filled from the <b>lowest</b> ({p.quote.supplier_name} · {money(p.quote.total)}). Pick another from the list if the PO went elsewhere.</>,
+  selected: (p) => <>From the selected quotation — <b>{p.quote.supplier_name}</b> · {money(p.quote.total, p.cur)}</>,
+  only: (p) => <>From the only quotation on file (not yet marked Selected) — <b>{p.quote.supplier_name}</b> · {money(p.quote.total, p.cur)}. Recording the PO marks it as the winning quote.</>,
+  lowest: (p) => <>⚠ {p.count} quotations, none selected — pre-filled from the <b>lowest</b> ({p.quote.supplier_name} · {money(p.quote.total, p.cur)}). Pick another from the list if the PO went elsewhere.</>,
   estimate: (p) => <>From the requisition's estimates + {p.vatPct || 0}% VAT — no quotation on file.</>,
 };
 
@@ -82,15 +86,16 @@ const TITLES = { external_po: 'Record the purchase order', goods_received: 'Conf
 
 function doneInfo(pr, key) {
   const w = (o) => (o?.by?.name ? `${o.by.name} · ${fmtDateTime(o.at)}` : '');
+  const m = curMoney(pr);
   if (key === 'approved') return pr.approved_at ? { line: pr.approved_by?.name ? `${pr.approved_by.name} · ${fmtDateTime(pr.approved_at)}` : fmtDateTime(pr.approved_at) } : null;
   if (key === 'po_created') {
-    if (pr.external_po) return { head: <>{pr.external_po.po_number}{pr.external_po.supplier_name ? ` · ${pr.external_po.supplier_name}` : ''}{pr.external_po.total ? <> · {money(pr.external_po.total)}</> : null}{pr.external_po.expected_delivery ? ` · expected ${fmtDate(pr.external_po.expected_delivery)}` : ''}</>, line: w(pr.external_po) };
-    if (pr.po_id) return { head: <>{pr.po_number} (internal PO){pr.po?.total ? <> · {money(pr.po.total)}</> : null}</>, line: pr.po?.created_by?.name ? `${pr.po.created_by.name} · ${fmtDateTime(pr.po.created_at)}` : '' };
+    if (pr.external_po) return { head: <>{pr.external_po.po_number}{pr.external_po.supplier_name ? ` · ${pr.external_po.supplier_name}` : ''}{pr.external_po.total ? <> · {m(pr.external_po.total)}</> : null}{pr.external_po.expected_delivery ? ` · expected ${fmtDate(pr.external_po.expected_delivery)}` : ''}</>, line: w(pr.external_po) };
+    if (pr.po_id) return { head: <>{pr.po_number} (internal PO){pr.po?.total ? <> · {m(pr.po.total)}</> : null}</>, line: pr.po?.created_by?.name ? `${pr.po.created_by.name} · ${fmtDateTime(pr.po.created_at)}` : '' };
     return null;
   }
   if (key === 'goods_received') return pr.goods_received ? { head: pr.goods_received.grn ? `${pr.goods_received.grn}` : `Received${pr.goods_received.received_on ? ` on ${fmtDate(pr.goods_received.received_on)}` : ''}`, line: w(pr.goods_received), note: pr.goods_received.note } : null;
-  if (key === 'invoice_submitted') return pr.supplier_invoice ? { head: <>{pr.supplier_invoice.no}{pr.supplier_invoice.amount ? <> · {money(pr.supplier_invoice.amount)}</> : null}{pr.supplier_invoice.invoice_date ? ` · dated ${fmtDate(pr.supplier_invoice.invoice_date)}` : ''}</>, line: w(pr.supplier_invoice), note: pr.supplier_invoice.note } : null;
-  if (key === 'bill_cleared') return pr.bill_cleared ? { head: <>{pr.bill_cleared.payment_ref}{pr.bill_cleared.amount ? <> · {money(pr.bill_cleared.amount)}</> : null}{pr.bill_cleared.paid_on ? ` · paid ${fmtDate(pr.bill_cleared.paid_on)}` : ''}</>, line: w(pr.bill_cleared), note: pr.bill_cleared.note } : null;
+  if (key === 'invoice_submitted') return pr.supplier_invoice ? { head: <>{pr.supplier_invoice.no}{pr.supplier_invoice.amount ? <> · {m(pr.supplier_invoice.amount)}</> : null}{pr.supplier_invoice.invoice_date ? ` · dated ${fmtDate(pr.supplier_invoice.invoice_date)}` : ''}</>, line: w(pr.supplier_invoice), note: pr.supplier_invoice.note } : null;
+  if (key === 'bill_cleared') return pr.bill_cleared ? { head: <>{pr.bill_cleared.payment_ref}{pr.bill_cleared.amount ? <> · {m(pr.bill_cleared.amount)}</> : null}{pr.bill_cleared.paid_on ? ` · paid ${fmtDate(pr.bill_cleared.paid_on)}` : ''}</>, line: w(pr.bill_cleared), note: pr.bill_cleared.note } : null;
   return null;
 }
 
@@ -108,7 +113,8 @@ function Docs({ pr, kind }) {
 export function Lifecycle({ pr, onDone, onOpenPo }) {
   const toast = useToast();
   const { me } = useAuth();
-  const vatPct = me?.settings?.vat_pct ?? 5;
+  const vatPct = pr.vat_applies === false ? 0 : (me?.settings?.vat_pct ?? 5);
+  const cur = pr.currency || 'AED';
   const [action, setAction] = useState(null);
   const [form, setForm] = useState({});
   const [file, setFile] = useState(null);
@@ -184,7 +190,7 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
                   onEdit={(s) => setEditSup(toForm(s))}
                   onPick={(x) => setForm((f) => x?.quote ? { ...f, supplier_name: x.quote.supplier_name, supplier_id: x.quote.supplier_id || '', quote_id: x.quote.quote_id, total: x.quote.total || f.total } : x?.supplier ? { ...f, supplier_id: x.supplier.supplier_id, quote_id: '' } : { ...f, supplier_id: '', quote_id: '' })} />
               </Field>
-              <Field label="PO total (AED, incl. VAT)"><Input type="number" step="any" min="0" value={form.total} onChange={(e) => setForm({ ...form, total: e.target.value })} data-testid="life-po-total" /></Field>
+              <Field label={`PO total (${cur}${vatPct ? ', incl. VAT' : ''})`}><Input type="number" step="any" min="0" value={form.total} onChange={(e) => setForm({ ...form, total: e.target.value })} data-testid="life-po-total" /></Field>
               <Field label="Expected delivery"><Input type="date" value={form.expected_delivery} onChange={(e) => setForm({ ...form, expected_delivery: e.target.value })} data-testid="life-po-delivery" /></Field>
             </div>
             {prefill?.source && <div className={`text-[12px] ${prefill.source === 'lowest' ? 'text-amber' : 'text-ink/55'}`} data-testid="life-po-prefill-hint" data-source={prefill.source}>{PREFILL_HINT[prefill.source](prefill)}</div>}
@@ -204,7 +210,7 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
             <Notice tone="info">Hands the supplier's invoice to Accounts. They match it against the request, the PO and the delivery before paying.</Notice>
             <div className="grid sm:grid-cols-2 gap-3">
               <Field label="Supplier invoice no. (required)"><Input value={form.invoice_no} onChange={(e) => setForm({ ...form, invoice_no: e.target.value })} data-testid="life-inv-no" autoFocus /></Field>
-              <Field label="Invoice amount (AED, incl. VAT)"><Input type="number" step="any" min="0" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} data-testid="life-inv-amount" /></Field>
+              <Field label={`Invoice amount (${cur}${vatPct ? ', incl. VAT' : ''})`}><Input type="number" step="any" min="0" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} data-testid="life-inv-amount" /></Field>
               <Field label="Invoice date"><Input type="date" value={form.invoice_date} onChange={(e) => setForm({ ...form, invoice_date: e.target.value })} data-testid="life-inv-date" /></Field>
             </div>
           </>}
@@ -212,7 +218,7 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
             <Notice tone="warn">Payment made — enter the voucher / transfer reference and attach the proof. The request closes.</Notice>
             <div className="grid sm:grid-cols-2 gap-3">
               <Field label="Payment reference (required)"><Input value={form.payment_ref} onChange={(e) => setForm({ ...form, payment_ref: e.target.value })} data-testid="life-pay-ref" autoFocus placeholder="voucher / transfer no." /></Field>
-              <Field label="Amount paid (AED)"><Input type="number" step="any" min="0" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} data-testid="life-pay-amount" /></Field>
+              <Field label={`Amount paid (${cur})`}><Input type="number" step="any" min="0" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} data-testid="life-pay-amount" /></Field>
               <Field label="Paid on"><Input type="date" value={form.paid_on} onChange={(e) => setForm({ ...form, paid_on: e.target.value })} data-testid="life-pay-date" /></Field>
             </div>
           </>}

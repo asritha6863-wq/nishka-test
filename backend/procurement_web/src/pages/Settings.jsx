@@ -9,6 +9,7 @@ import { BudgetsCard } from '../BudgetsCard';
 import { CategoryFollowersCard } from '../CategoryFollowersCard';
 import { SetupChecklistsCard } from '../SetupChecklistsCard';
 import { SetupExtrasCard } from '../SetupExtrasCard';
+import { CurrencySettingsCard } from '../components/CurrencySettings.jsx';
 
 /* pt.343 — the logo printed top-right on every PO PDF (SuperAdmin upload; the official Nishka logo is the default) */
 function LogoBox({ logo, canManage, onChanged }) {
@@ -267,6 +268,7 @@ export default function Settings() {
               <Field label="Price tolerance ± %" hint="Invoice unit price may differ from the PO by this much and still match"><Input type="number" step="any" value={form.price_tolerance_pct} onChange={(e) => setForm({ ...form, price_tolerance_pct: e.target.value })} disabled={ro} data-testid="settings-tolerance" /></Field>
             </div>
           </Card>
+          <CurrencySettingsCard data={data} canEdit={!!(caps.admin || caps.finance)} />
           <Card title="Company details (on PO PDF)" className="rise rise-2" testId="settings-company">
             <div className="grid gap-3">
               <LogoBox logo={data?.company_logo} canManage={caps.admin} onChanged={reload} />

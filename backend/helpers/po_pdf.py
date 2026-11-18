@@ -52,6 +52,16 @@ def _money(v) -> str:
         return "0.00"
 
 
+def _wt(v) -> str:
+    """pt.544 — grams: 2,560 · 48.25 · — when not given."""
+    if v in (None, ""):
+        return "—"
+    try:
+        return f"{float(v):,.3f}".rstrip("0").rstrip(".")
+    except (TypeError, ValueError):
+        return "—"
+
+
 def _qty(v) -> str:
     try:
         f = float(v or 0)
@@ -232,24 +242,41 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
         ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4), ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6),
     ]))
     el += [sup, Spacer(1, gap + 2)]
-    # ── line items ──
-    widths = [36, 194, 80, 70, 60, 75]
+    # ── line items ── (pt.544: gold / diamond POs get Gross / Net weight columns; "—" price for lines priced as a whole; no VAT rows when VAT is off)
     mark = currency_mark(cur, S["body"].fontSize)          # pt.350 — the Dirham sign instead of "AED"
-    rows = [[Paragraph("SI<br/>NO", S["bold_c"]), Paragraph("Item", S["bold_c"]), Paragraph("Brand name", S["bold_c"]), Paragraph(f"Price/Unit<br/>({mark})", S["bold_c"]), Paragraph("Quantity", S["bold_c"]), Paragraph(f"Amount<br/>({mark})", S["bold_c"])]]
     lines = list(ctx.get("lines") or [])
+    weights = bool(ctx.get("weights"))
+    all_total = bool(lines) and all(ln.get("price_is_total") for ln in lines)   # every line priced as a whole → no Price/Unit column
+    if weights:
+        cols = [("SI<br/>NO", 30), ("Item", None), ("Gross Wt.<br/>(g)", 62), ("Net Wt.<br/>(g)", 62), ("Quantity", 54)] + ([] if all_total else [(f"Price/Unit<br/>({mark})", 70)]) + [(f"Amount<br/>({mark})", 88)]
+    else:
+        cols = [("SI<br/>NO", 36), ("Item", None), ("Brand name", 80), (f"Price/Unit<br/>({mark})", 70), ("Quantity", 60), (f"Amount<br/>({mark})", 75)]
+    fixed = sum(w for _, w in cols if w)
+    widths = [w or (CONTENT_W - fixed) for _, w in cols]
+    k = len(widths)
+    rows = [[Paragraph(h, S["bold_c"]) for h, _ in cols]]
+    gsum = nsum = 0.0
     for n, ln in enumerate(lines, 1):
         item = f"<b>{_esc(ln.get('item'))}</b>"
         if ln.get("model"):   # pt.350 — model number under the item name
             item += f"<br/><font size={9.5 * f:.1f}>Model: {_esc(ln['model'])}</font>"
+        if weights and ln.get("brand"):
+            item += f"<br/><font size={9.5 * f:.1f}>Brand: {_esc(ln['brand'])}</font>"
         if ln.get("asset"):   # pt.515 — company asset (IT / furniture); tags once the goods are received
             item += f"<br/><font size={9.5 * f:.1f} color='#D83A5D'>Company asset{': ' + _esc(', '.join(ln.get('asset_tags') or [])) if ln.get('asset_tags') else ' — tag on receipt'}</font>"
-        rows.append([Paragraph(str(n), S["body_c"]), Paragraph(item, S["body"]), Paragraph(_esc(ln.get("brand") or ""), S["body_c"]),
-                     Paragraph(_money(ln.get("unit_price")), S["body_r"]), Paragraph(_qty(ln.get("qty")), S["body_r"]), Paragraph(_money(ln.get("amount")), S["body_r"])])
+        price = Paragraph("—" if ln.get("price_is_total") and float(ln.get("qty") or 0) != 1 else _money(ln.get("unit_price")), S["body_r"])
+        if weights:
+            gsum += float(ln.get("gross_weight") or 0)
+            nsum += float(ln.get("net_weight") or 0)
+            rows.append([Paragraph(str(n), S["body_c"]), Paragraph(item, S["body"]), Paragraph(_wt(ln.get("gross_weight")), S["body_r"]), Paragraph(_wt(ln.get("net_weight")), S["body_r"]),
+                         Paragraph(_qty(ln.get("qty")), S["body_r"])] + ([] if all_total else [price]) + [Paragraph(_money(ln.get("amount")), S["body_r"])])
+        else:
+            rows.append([Paragraph(str(n), S["body_c"]), Paragraph(item, S["body"]), Paragraph(_esc(ln.get("brand") or ""), S["body_c"]),
+                         price, Paragraph(_qty(ln.get("qty")), S["body_r"]), Paragraph(_money(ln.get("amount")), S["body_r"])])
     n_lines = len(rows) - 1
-    rows.append([Paragraph("Total", S["body_r"]), "", "", "", "", Paragraph(f"{mark} {_money(ctx.get('subtotal'))}", S["body_r"])])
-    rows.append([Paragraph(f"Vat @ {float(ctx.get('vat_pct') or 0):g}%", S["body_r"]), "", "", "", "", Paragraph(f"{mark} {_money(ctx.get('vat'))}", S["body_r"])])
-    rows.append([Paragraph("Total Amount Include Vat", S["bold_r"]), "", "", "", "", Paragraph(f"{mark} {_money(ctx.get('total'))}", S["bold_r"])])
-    t = Table(rows, colWidths=widths, repeatRows=1)
+    vat_on = float(ctx.get("vat_pct") or 0) > 0 or float(ctx.get("vat") or 0) > 0
+    totals = [("Total", ctx.get("subtotal"), False), (f"Vat @ {float(ctx.get('vat_pct') or 0):g}%", ctx.get("vat"), False), ("Total Amount Include Vat", ctx.get("total"), True)] if vat_on \
+        else [("Total Amount (VAT not applicable)", ctx.get("total"), True)]
     st = [
         ("BACKGROUND", (0, 0), (-1, 0), GREY), ("GRID", (0, 0), (-1, n_lines), 0.75, LINE), ("BOX", (0, 0), (-1, -1), 0.75, LINE),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), pad), ("BOTTOMPADDING", (0, 0), (-1, -1), pad + 1),
@@ -257,17 +284,32 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
     ]
     if n_lines:
         st.append(("BACKGROUND", (0, 1), (0, n_lines), GREY_SOFT))
-    for r in range(n_lines + 1, n_lines + 4):  # totals: label spans the first five columns, lines under each row
-        st += [("SPAN", (0, r), (4, r)), ("LINEBELOW", (0, r), (-1, r), 0.75, LINE), ("LINEBEFORE", (5, r), (5, r), 0.75, LINE)]
-    st.append(("BACKGROUND", (0, n_lines + 3), (-1, n_lines + 3), GREY))
+    for i, (label, value, bold) in enumerate(totals):
+        r = n_lines + 1 + i
+        lab, val = Paragraph(label, S["bold_r" if bold else "body_r"]), Paragraph(f"{mark + ' ' if str(cur).upper() == 'AED' else ''}{_money(value)}", S["bold_r" if bold else "body_r"])   # USD / INR: the code is in the column header
+        if weights and i == 0:   # weight totals sit under their columns on the first totals row
+            rows.append([lab, "", Paragraph(_wt(gsum), S["bold_r"]), Paragraph(_wt(nsum), S["bold_r"])] + [""] * (k - 5) + [val])
+            st += [("SPAN", (0, r), (1, r)), ("SPAN", (4, r), (k - 2, r)), *[("LINEBEFORE", (c, r), (c, r), 0.75, LINE) for c in (2, 3, 4, k - 1)]]
+        else:
+            rows.append([lab] + [""] * (k - 2) + [val])
+            st += [("SPAN", (0, r), (k - 2, r)), ("LINEBEFORE", (k - 1, r), (k - 1, r), 0.75, LINE)]
+        st.append(("LINEBELOW", (0, r), (-1, r), 0.75, LINE))
+    st.append(("BACKGROUND", (0, len(rows) - 1), (-1, len(rows) - 1), GREY))
+    t = Table(rows, colWidths=widths, repeatRows=1)
     t.setStyle(TableStyle(st))
     el += [t, Spacer(1, gap)]
-    # ── amount in words ──
-    words = Table([[Paragraph(_esc(ctx.get("words")), S["words"])]], colWidths=[CONTENT_W])
+    # ── amount in words (+ the AED equivalent of a USD / INR order, for Nishka's records) ──
+    wrows = [[Paragraph(_esc(ctx.get("words")), S["words"])]]
+    eq = ctx.get("aed_equivalent")
+    if eq:
+        wrows.append([Paragraph(f"AED equivalent: {currency_mark('AED', S['small'].fontSize)} {_money(eq.get('amount'))}" + (f" (at {_esc(eq.get('rate_text'))})" if eq.get("rate_text") else ""), ParagraphStyle(f"eq_{f}", parent=S["small"], alignment=TA_CENTER))])
+    words = Table(wrows, colWidths=[CONTENT_W])
     words.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.75, LINE), ("TOPPADDING", (0, 0), (-1, -1), pad + 1), ("BOTTOMPADDING", (0, 0), (-1, -1), pad + 2)]))
     el += [words, Spacer(1, gap)]
     # ── payment terms ──
-    terms = [Paragraph(f"{k}. {_esc(x)}", S["small"]) for k, x in enumerate(ctx.get("terms") or [], 1)]
+    terms = [Paragraph(f"{k_}. {_esc(x)}", S["small"]) for k_, x in enumerate(ctx.get("terms") or [], 1)]
+    if ctx.get("payment_condition"):   # pt.544 — e.g. "Advance payment prior to delivery"
+        terms.insert(0, Paragraph(f"<b>Payment condition:</b> {_esc(ctx['payment_condition'])}", S["body"]))
     tt = Table([[Paragraph("Payment terms &amp; other remarks:", S["bold"])], [terms or Paragraph("—", S["small"])]], colWidths=[CONTENT_W])
     tt.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), GREY), ("BOX", (0, 0), (-1, -1), 0.75, LINE), ("LINEBELOW", (0, 0), (-1, 0), 0.75, LINE),
                             ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4), ("LEFTPADDING", (0, 0), (-1, -1), 6)]))

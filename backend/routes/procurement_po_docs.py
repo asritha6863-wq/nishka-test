@@ -302,7 +302,7 @@ async def nudge_missing_signers(po: dict, st: dict, settings: dict, actor: Optio
         lead = (f"Your “{m['label']}” box on {po.get('number')} is blank — tap the link to draw your signature on the screen (or upload a photo of it). "
                 f"It is saved once and printed on every PO that names you. {po.get('number')} cannot be issued or e-mailed to {sup} until all three signatures are in.")
         wa = f"{head} | {lead} | Tap to sign: {link}"
-        html = alerts._html(head, lead, [("Purchase order", po.get("number", "")), ("Supplier", sup), ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get("total"))), ("Your box", m["label"])],
+        html = alerts._html(head, lead, [("Purchase order", po.get("number", "")), ("Supplier", sup), ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get('total'), po.get('currency'))), ("Your box", m["label"])],
                             "Sign now", link, "#7C3AED")
         rows += await alerts._dispatch(kind="po_signature_needed", pr=pseudo_pr, people=people, wa_text=wa, subject=f"[Nishka One] {head} — tap to sign", html=html, settings=settings,
                                        notif_title=head[:80], notif_type="proc_po_signature_needed", stage=po.get("status"), po=po, notif_message=lead)
@@ -397,7 +397,7 @@ def _supplier_html(po: dict, settings: dict, actor: dict, note: str, cc_names: L
         note = (f"Gentle reminder ({reminder}{f' of {mx}' if mx else ''}): we have not yet received your confirmation of this purchase order. "
                 f"Please tap the button below to confirm receipt and your delivery date — it takes a few seconds and needs no login.")
     lines = "".join(f"<tr><td style='padding:5px 10px;border-bottom:1px solid #eee'>{i}</td><td style='padding:5px 10px;border-bottom:1px solid #eee'>{(l.get('description') or '')}{(' · ' + l['brand']) if l.get('brand') else ''}</td>"
-                    f"<td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{float(l.get('qty') or 0):g} {l.get('unit') or ''}</td><td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{alerts._money(l.get('total'))}</td></tr>"
+                    f"<td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{float(l.get('qty') or 0):g} {l.get('unit') or ''}</td><td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{alerts._money(l.get('total'), po.get('currency'))}</td></tr>"
                     for i, l in enumerate(po.get("lines") or [], 1))
     extra = f"<p style='margin:0 0 14px;font-size:14px;color:#374151;white-space:pre-line'>{note.strip()}</p>" if (note or "").strip() else ""
     cta = (f"<p style='margin:18px 0 6px'><a href='{ack_link}' style='display:inline-block;background:#0F766E;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:999px;font-size:14px'>✓ Confirm receipt of this PO</a></p>"
@@ -411,7 +411,7 @@ def _supplier_html(po: dict, settings: dict, actor: dict, note: str, cc_names: L
       please find attached our purchase order <b>{po.get('number')}</b> (PDF). Kindly confirm receipt and the delivery date{(' — expected on ' + alerts._ddmmyyyy(po.get('expected_delivery'))) if po.get('expected_delivery') else ''}.</p>
       {extra}{cta}
       <table style="border-collapse:collapse;width:100%;font-size:13px"><tr style="background:#F3F4F6"><th style="padding:6px 10px;text-align:left">#</th><th style="padding:6px 10px;text-align:left">Item</th><th style="padding:6px 10px;text-align:right">Qty</th><th style="padding:6px 10px;text-align:right">Amount</th></tr>{lines}
-      <tr><td colspan="3" style="padding:8px 10px;text-align:right;font-weight:700">Total incl. VAT</td><td style="padding:8px 10px;text-align:right;font-weight:700">{alerts._money(po.get('total'))}</td></tr></table>
+      <tr><td colspan="3" style="padding:8px 10px;text-align:right;font-weight:700">Total{' incl. VAT' if float(po.get('vat_pct') or 0) else ''}</td><td style="padding:8px 10px;text-align:right;font-weight:700">{alerts._money(po.get('total'), po.get('currency'))}</td></tr></table>
       <p style="margin:16px 0 0;font-size:13px;color:#374151">Deliver to: <b>{po.get('branch')}</b> · Payment terms: {po.get('payment_terms') or '—'}</p>
       <p style="margin:14px 0 0;font-size:13px;color:#374151">Regards,<br/><b>{actor.get('name') or 'Procurement'}</b><br/>{co}</p>
       <p style="margin:14px 0 0;font-size:11px;color:#9CA3AF">Sent from Nishka One Procurement{(' · copied to ' + ', '.join(cc_names)) if cc_names else ''}. Please reply to the sender for any clarification.</p>
@@ -548,7 +548,7 @@ async def _ack_lookup(token: str):
 def _ack_form(po: dict, msg: str = "", err: str = "", pdf: str = "") -> str:
     ack = po.get("supplier_ack") or {}
     closed = po.get("status") in ("cancelled", "closed", "received")
-    rows = "".join(f"<tr><td>{i}</td><td>{_html.escape(l.get('description') or '')}{(' · ' + _html.escape(l['brand'])) if l.get('brand') else ''}</td><td class='r'>{float(l.get('qty') or 0):g} {_html.escape(l.get('unit') or '')}</td><td class='r'>{alerts._money(l.get('total'))}</td></tr>"
+    rows = "".join(f"<tr><td>{i}</td><td>{_html.escape(l.get('description') or '')}{(' · ' + _html.escape(l['brand'])) if l.get('brand') else ''}</td><td class='r'>{float(l.get('qty') or 0):g} {_html.escape(l.get('unit') or '')}</td><td class='r'>{alerts._money(l.get('total'), po.get('currency'))}</td></tr>"
                    for i, l in enumerate(po.get("lines") or [], 1))
     state = ""
     if ack.get("status") == "confirmed":
@@ -557,7 +557,7 @@ def _ack_form(po: dict, msg: str = "", err: str = "", pdf: str = "") -> str:
         state = f"<p><span class='pill a'>Query raised</span> by {_html.escape(ack.get('name') or '')} on {alerts._ddmmyyyy(ack.get('at'))}: {_html.escape(ack.get('note') or '')}</p>"
     head = (f"<h1>Purchase Order {_html.escape(po.get('number') or '')}</h1><p class='muted'>To {_html.escape((po.get('supplier') or {}).get('name') or '')} · deliver to {_html.escape(po.get('branch') or '')}"
             f"{(' · expected ' + alerts._ddmmyyyy(po.get('expected_delivery'))) if po.get('expected_delivery') else ''} · {_html.escape(po.get('payment_terms') or '')}</p>")
-    table = f"<table><tr><th>#</th><th>Item</th><th class='r'>Qty</th><th class='r'>Amount</th></tr>{rows}<tr><td colspan='3' class='r'><b>Total incl. VAT</b></td><td class='r'><b>{alerts._money(po.get('total'))}</b></td></tr></table>"
+    table = f"<table><tr><th>#</th><th>Item</th><th class='r'>Qty</th><th class='r'>Amount</th></tr>{rows}<tr><td colspan='3' class='r'><b>Total{' incl. VAT' if float(po.get('vat_pct') or 0) else ''}</b></td><td class='r'><b>{alerts._money(po.get('total'), po.get('currency'))}</b></td></tr></table>"
     if pdf:  # pt.516 — the PO PDF behind the same link
         table += f"<p><a href='{_html.escape(pdf)}' target='_blank' rel='noopener' style='color:#C04365;font-weight:700' data-testid='ack-pdf'>⬇ Download the purchase order (PDF)</a></p>"
     if closed:
@@ -675,7 +675,7 @@ async def apply_supplier_ack(po: dict, action: str, name: str, delivery_date: Op
             head = f"❓ Supplier query · {po.get('number')} · {sup_name}"
             lead = f"{name} raised a query on the order{how}: {note}"
             tone = "#B45309"
-        rows = [("Purchase order", po.get("number", "")), ("Supplier", sup_name), ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get("total"))), ("Delivery", alerts._ddmmyyyy(delivery_date) if action == "confirm" and delivery_date else "—")]
+        rows = [("Purchase order", po.get("number", "")), ("Supplier", sup_name), ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get('total'), po.get('currency'))), ("Delivery", alerts._ddmmyyyy(delivery_date) if action == "confirm" and delivery_date else "—")]
         await alerts._dispatch(kind="supplier_ack" if action == "confirm" else "supplier_query", pr=pseudo_pr, people=people, wa_text=f"{head} | {lead} | Open: {link}",
                                subject=f"[Nishka One] {head}", html=alerts._html(head, lead, rows, "Open the PO", link, tone), settings=settings,
                                notif_title=head[:80], notif_type="proc_supplier_ack" if action == "confirm" else "proc_supplier_query", stage=po.get("status"), po=po, notif_message=lead)
@@ -710,7 +710,7 @@ def _wa_supplier_text(po: dict, settings: dict, actor: dict, to: str, emailed: b
     sup = po.get("supplier") or {}
     mail = f"to your e-mail {to}" if to else "to your e-mail"
     return (f"Dear {sup.get('contact_person') or sup.get('name') or 'Supplier'},\n"
-            f"Our Purchase Order *{po.get('number')}* ({alerts._money(po.get('total'))} incl. VAT) {'has been sent' if emailed else 'is being sent'} {mail}.\n"
+            f"Our Purchase Order *{po.get('number')}* ({alerts._money(po.get('total'), po.get('currency'))}{' incl. VAT' if float(po.get('vat_pct') or 0) else ''}) {'has been sent' if emailed else 'is being sent'} {mail}.\n"
             f"Please check the e-mail and confirm the order through the e-mail — reply quoting {po.get('number')} with your delivery date, or write your query.\n"
             f"Regards,\n{actor.get('name') or 'Procurement'}\n{co}")
 
@@ -820,7 +820,7 @@ def _chase_text(po: dict, settings: dict, n: int, to: str = "") -> str:
     co = settings.get("company_name") or "Nishka Jewellery LLC"
     mails = sorted((po.get("supplier_emails") or []) + (po.get("supplier_whatsapps") or []), key=lambda r: str(r.get("at") or ""))
     sent_on = alerts._ddmmyyyy(mails[0]["at"]) if mails else ""
-    return (f"Reminder {n} from {co}: Purchase Order {po.get('number')} ({alerts._money(po.get('total'))}" + (f", sent {sent_on}" if sent_on else "") + ") is still awaiting your confirmation. "
+    return (f"Reminder {n} from {co}: Purchase Order {po.get('number')} ({alerts._money(po.get('total'), po.get('currency'))}" + (f", sent {sent_on}" if sent_on else "") + ") is still awaiting your confirmation. "
             f"It was sent to your e-mail{(' ' + to) if to else ''} — please confirm the order through the e-mail (reply quoting {po.get('number')} with your delivery date).")
 
 
@@ -888,7 +888,7 @@ async def escalate_ack(po: dict, settings: dict, n: int) -> dict:
     lead = (f"{sup_name} has not confirmed the order after {n} reminder{'s' if n != 1 else ''} ({st.get('waiting_days', 0)} working days since the last one). "
             + ("The chase continues every 2 working days — " if ack_max(settings) is None else "Automatic reminders are finished — ") + "please call the supplier or re-source.")
     rows = [("Purchase order", po.get("number", "")), ("Supplier", sup_name), ("Sent to", " · ".join(x for x in (st.get("to"), st.get("phone")) if x) or "—"),
-            ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get("total"))), ("Reminders", str(n))]
+            ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get('total'), po.get('currency'))), ("Reminders", str(n))]
     pseudo_pr = {"pr_id": po.get("pr_id"), "number": po.get("pr_number"), "branch": po.get("branch"), "status": po.get("status")}
     sent = await alerts._dispatch(kind="supplier_ack_overdue", pr=pseudo_pr, people=uniq, wa_text=f"{head} | {lead} | Open: {link}", subject=f"[Nishka One] {head}",
                                   html=alerts._html(head, lead, rows, "Open the PO", link, "#B45309"), settings=settings, notif_title=head[:80], notif_type="proc_supplier_ack_overdue",

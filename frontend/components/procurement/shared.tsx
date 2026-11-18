@@ -18,7 +18,9 @@ export interface Row {
 export interface InboxRow extends Row { lines_brief: string; justification: string; requested_by_id?: string; stage_label: string; ticket_number?: string | null; ticket_id?: string | null }
 
 export const STEP_COLOR: Record<Step['state'], string> = { done: '#16A34A', current: '#C04365', todo: '#D1D5DB', failed: '#DC2626' };
-export const money = (n: number) => `AED ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+export const money = (n: number, cur = 'AED') => `${cur} ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+/** pt.544 — a USD / INR request shows its own currency (est_total is the AED value used for limits + budgets) */
+export const prMoney = (r: { est_total?: number; est_total_fc?: number; currency?: string }) => (r.currency && r.currency !== 'AED' ? money(r.est_total_fc ?? r.est_total ?? 0, r.currency) : money(r.est_total || 0));
 export const ddmmyyyy = (iso?: string | null) => {
   if (!iso) return '';
   const d = new Date(iso);
@@ -101,7 +103,7 @@ export function ActionModal({ a, testPrefix = 'my-pr' }: { a: ReturnType<typeof 
           {pending && (
             <>
               <Text style={styles.modalTitle}>{ACTION_META[pending.action].title}</Text>
-              <DhText style={styles.modalSub} text={`${pending.row.number} · ${pending.row.branch} · ${money(pending.row.est_total)} · by ${byName(pending.row)}`} />
+              <DhText style={styles.modalSub} text={`${pending.row.number} · ${pending.row.branch} · ${prMoney(pending.row as any)} · by ${byName(pending.row)}`} />
               <Text style={styles.modalLines} numberOfLines={3}>{pending.row.lines_brief}</Text>
               {pending.action === 'approve' && !!pending.row.over_budget && <Text style={styles.overWarn} testID={`${testPrefix}-over-budget-warn`}>⚠ Over budget this month{pending.row.status === 'pending_finance' ? ' — an override note is required to approve.' : ' — Finance will need an override note at the final step.'}</Text>}
               <Text style={styles.modalLabel}>{pending.action === 'approve' && pending.row.status === 'pending_tech_validation' ? 'Technical recommendation (required)' : ACTION_META[pending.action].needsNote || (pending.action === 'approve' && !!pending.row.over_budget && pending.row.status === 'pending_finance') ? (pending.action === 'reject' ? 'Reason (required)' : pending.action === 'approve' ? 'Override note (required)' : pending.action === 'hand-back' ? 'Why does this go back to IT? (required)' : 'What should change? (required)') : 'Note (optional)'}</Text>
@@ -134,7 +136,7 @@ export function InboxItem({ row, busy, onAct, testPrefix = 'my-pr' }: { row: Inb
           {!!row.over_budget && <Text style={styles.overTag} testID={`${testPrefix}-over-budget-${row.number}`}>⚠ over budget</Text>}
           <Text style={styles.branch}>{row.branch}</Text>
           <Text style={styles.by} numberOfLines={1}>by {byName(row)}{forName((row as any).for_employee) ? ` · for ${forName((row as any).for_employee)}` : ''}</Text>
-          <DhText style={styles.amt} text={money(row.est_total)} />
+          <DhText style={styles.amt} text={prMoney(row as any)} />
         </View>
         <Text style={styles.inboxLines} numberOfLines={2} testID={`${testPrefix}-inbox-lines-${row.number}`}>{row.lines_brief}</Text>
         {!!row.justification && <Text style={styles.note} numberOfLines={2}>“{row.justification}”</Text>}
@@ -167,7 +169,7 @@ export function RequisitionRow({ r, testPrefix = 'my-pr', showBy = true }: { r: 
         {!!r.over_budget && <Text style={styles.overTag} testID={`${testPrefix}-over-budget-${r.number}`}>⚠ over budget</Text>}
         <Text style={styles.branch}>{r.branch}</Text>
         {showBy && !r.is_mine && !!byName(r) && <Text style={styles.by} numberOfLines={1}>by {byName(r)}</Text>}
-        <DhText style={styles.amt} text={money(r.est_total)} />
+        <DhText style={styles.amt} text={prMoney(r as any)} />
       </View>
       {!!r.lines_brief && <Text style={styles.inboxLines} numberOfLines={1}>{r.lines_brief}</Text>}
       <View style={styles.rowMid}>

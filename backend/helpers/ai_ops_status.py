@@ -113,7 +113,7 @@ async def procurement_data(spec: Dict[str, Any], u: Dict[str, Any], question: st
         num = f"{m.group(1).upper()}-{m.group(2)}-{int(m.group(3)):04d}"
         key = {"number": num} if num.startswith("PR") else {"po_number": num}
         pr = await db.proc_requisitions.find_one({"$and": [key, scope]} if scope else key, {"_id": 0, "history": 0})
-        po = await db.proc_purchase_orders.find_one({"number": num}, {"_id": 0, "number": 1, "status": 1, "supplier": 1, "total": 1, "issued_at": 1, "pr_number": 1}) if num.startswith("PO") else None
+        po = await db.proc_purchase_orders.find_one({"number": num}, {"_id": 0, "number": 1, "status": 1, "supplier": 1, "total": 1, "total_aed": 1, "currency": 1, "issued_at": 1, "pr_number": 1}) if num.startswith("PO") else None
         if po and not pr and po.get("pr_number"):
             k2 = {"number": po["pr_number"]}
             pr = await db.proc_requisitions.find_one({"$and": [k2, scope]} if scope else k2, {"_id": 0, "history": 0})
@@ -121,7 +121,7 @@ async def procurement_data(spec: Dict[str, Any], u: Dict[str, Any], question: st
             return {"intent": "procurement_status", "number": num, "error": f"{num} was not found among the requests you can see."}
         r = await _row(pr)
         if po:
-            r["purchase_order"] = {"number": po.get("number"), "status": po.get("status"), "supplier": (po.get("supplier") or {}).get("name"), "total_aed": po.get("total"), "issued_on": _ddmm(po.get("issued_at"))}
+            r["purchase_order"] = {"number": po.get("number"), "status": po.get("status"), "supplier": (po.get("supplier") or {}).get("name"), "total_aed": po.get("total_aed") if po.get("total_aed") is not None else po.get("total"), "currency": po.get("currency") or "AED", "total": po.get("total"), "issued_on": _ddmm(po.get("issued_at"))}
         return {"intent": "procurement_status", "request_detail": r}
     open_states = [*P.PR_STAGES, "approved", "po_created", "goods_received", "invoice_submitted"]
     match: Dict[str, Any] = {"status": {"$in": open_states}}

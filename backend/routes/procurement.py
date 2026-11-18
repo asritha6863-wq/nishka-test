@@ -30,6 +30,7 @@ from routes import procurement_catalog as catalog  # pt.283 — categories, cata
 from routes import procurement_budget as budget  # pt.285 — monthly budgets per category + over-budget check
 from routes import procurement_setup as setup  # pt.316 — IT setup tickets raised from approved IT purchases
 from routes import procurement_po_docs as po_docs  # pt.343 — logo on the PDF, signature readiness, e-mail PO to supplier
+from helpers import proc_fx as fx  # pt.544 — AED / USD / INR requests → quotes → POs → invoices → payments
 
 router = APIRouter(prefix="/api/procurement", tags=["Procurement"])
 
@@ -98,6 +99,9 @@ DEFAULT_SETTINGS = {
     # IT → Shanbacker + Mansur · Product (gold / diamond stock, packaging & display) → Vibin, Jeby, Dinesh. 007 + Finance see all.
     "request_viewers": {"it": ["113", "019"], "gold_stock": ["006", "114", "058"], "diamond_stock": ["006", "114", "058"],
                         "packaging": ["006", "114", "058"], "jewellery": ["006", "114", "058"]},
+    # pt.544 — procurement's own USD / INR rates (None → the Travel module's rates); each request freezes its own copy
+    "fx_per_aed": None,
+    "payment_conditions": None,  # None → proc_fx.PAYMENT_CONDITIONS_DEFAULT (quick picks on the request form)
 }
 STAGE_ORDERS = ("budget_operations_finance", "budget_finance_operations")
 COO_ROLES = {"coo", "chairman", "md"}
@@ -593,6 +597,8 @@ class SettingsUpdate(BaseModel):
     admin_inbox_own_only: Optional[bool] = None
     auto_setup_tickets: Optional[bool] = None  # pt.316
     request_viewers: Optional[Dict[str, List[str]]] = None  # pt.532 — {category_id: [employee ids]}
+    fx_per_aed: Optional[Dict[str, float]] = None  # pt.544 — {USD, INR} units per 1 AED
+    payment_conditions: Optional[List[str]] = None  # pt.544
 
 
 class SupplierIn(BaseModel):
@@ -631,6 +637,11 @@ class PRLine(BaseModel):
     qty: float = Field(gt=0)
     unit: Optional[str] = "pcs"
     est_unit_price: Optional[float] = 0
+    # pt.544 — jewellery lines: weights in grams (gold / diamond stock only) · price for the WHOLE line instead of one piece
+    gross_weight: Optional[float] = None
+    net_weight: Optional[float] = None
+    price_is_total: Optional[bool] = False
+    line_total: Optional[float] = None
 
 
 class BillIn(BaseModel):
@@ -662,6 +673,11 @@ class RequisitionIn(BaseModel):
     recurring: Optional[str] = None  # pt.285 — "monthly" marks a bill that repeats every month (one-tap repeat + reminder on the 1st)
     new_joiner: Optional[dict] = None  # pt.329 — {employee_id?, name, designation, start_date?} when the request is a new-joiner kit
     for_employee: Optional[dict] = None  # pt.333 — {employee_id} the item is for (an existing colleague); pre-fills the IT setup ticket
+    # pt.544 — purchase requests only: currency + the rate frozen on this request, VAT on / off, payment condition for the PO
+    currency: Optional[str] = None
+    fx_per_aed: Optional[float] = None
+    vat_applies: Optional[bool] = None
+    payment_condition: Optional[str] = None
 
 
 class IssueIn(BaseModel):
@@ -682,8 +698,9 @@ class ActionIn(BaseModel):
 
 class QuoteLine(BaseModel):
     line_id: str
-    unit_price: float = Field(ge=0)
+    unit_price: Optional[float] = Field(default=0, ge=0)
     qty: Optional[float] = None
+    line_total: Optional[float] = Field(default=None, ge=0)  # pt.544 — lines priced for the whole line
 
 
 class QuotationIn(BaseModel):
@@ -803,6 +820,13 @@ async def read_settings(request: Request):
     users = await db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(200) if ids else []
     settings["people"] = {u["employee_id"]: u for u in users}
     settings["po_terms"] = list(settings.get("po_terms") or PO_TERMS_DEFAULT)  # pt.342
+    settings["fx_effective"] = await fx.default_rates(settings)  # pt.544 — what a new request starts with
+    settings["fx_from_travel"] = not settings.get("fx_per_aed")
+    from routes.travel import get_settings as travel_settings
+    tr = (await travel_settings()).get("fx_per_aed") or {}
+    settings["fx_travel"] = {c: float(tr.get(c) or 0) for c in ("USD", "INR")}
+    settings["fx_text"] = {c: fx.rate_text(c, settings["fx_effective"].get(c)) for c in ("USD", "INR")}
+    settings["payment_conditions"] = list(settings.get("payment_conditions") or fx.PAYMENT_CONDITIONS_DEFAULT)
     return settings
 
 
@@ -837,11 +861,51 @@ async def update_settings(body: SettingsUpdate, request: Request):
         raise HTTPException(status_code=400, detail=f"stage_order must be one of {', '.join(STAGE_ORDERS)}")
     if "md_threshold" in upd and (upd["md_threshold"] is None or upd["md_threshold"] < 0):
         raise HTTPException(status_code=400, detail="The Managing Director threshold must be 0 or more (0 = never)")
+    if "fx_per_aed" in upd:
+        rates = {str(k).upper(): float(v or 0) for k, v in upd["fx_per_aed"].items()}
+        if set(rates) - {"USD", "INR"} or any(v <= 0 for v in rates.values()):
+            raise HTTPException(status_code=400, detail="Exchange rates: give USD and INR as positive numbers")
+        upd["fx_per_aed"] = {**(settings.get("fx_per_aed") or {}), **rates}
+    if "payment_conditions" in upd:
+        upd["payment_conditions"] = list(dict.fromkeys(str(x).strip()[:120] for x in upd["payment_conditions"] if str(x).strip()))[:12]
     upd.update({"key": SETTINGS_KEY, "updated_at": _now(), "updated_by": actor.get("employee_id")})
     await db.proc_settings.update_one({"key": SETTINGS_KEY}, {"$set": upd}, upsert=True)
     _access_cache["sets"] = None  # pt.441 — team lists changed → module access re-derives at once (not after the 60 s cache)
     await _audit(actor, "settings_updated", "settings", SETTINGS_KEY, note=", ".join(sorted(k for k in upd if k not in ("key", "updated_at", "updated_by"))))
     return await get_settings()
+
+
+class FxSettingsIn(BaseModel):
+    fx_per_aed: Optional[Dict[str, float]] = None   # {USD, INR} units per 1 AED
+    use_travel: Optional[bool] = None               # True → drop Procurement's own rates, follow the Travel module again
+    payment_conditions: Optional[List[str]] = None
+
+
+@router.put("/settings/fx")
+async def update_fx_settings(body: FxSettingsIn, request: Request):
+    """pt.544 — company USD / INR rates + payment-condition quick picks: SuperAdmin (Procurement Settings) or the Finance team."""
+    actor, settings, caps = await _ctx(request)
+    if not (caps["admin"] or caps["finance"]):
+        raise HTTPException(status_code=403, detail="Only SuperAdmin or the Finance team can change the company exchange rates")
+    upd, notes = {}, []
+    if body.use_travel:
+        upd["fx_per_aed"] = None
+        notes.append("rates follow Travel")
+    elif body.fx_per_aed is not None:
+        rates = {str(k).upper(): float(v or 0) for k, v in body.fx_per_aed.items()}
+        if set(rates) - {"USD", "INR"} or any(v <= 0 for v in rates.values()):
+            raise HTTPException(status_code=400, detail="Exchange rates: give USD and INR as positive numbers")
+        upd["fx_per_aed"] = {**(await fx.default_rates(settings)), **rates}
+        notes.extend(fx.rate_text(c, r) for c, r in upd["fx_per_aed"].items())
+    if body.payment_conditions is not None:
+        upd["payment_conditions"] = list(dict.fromkeys(str(x).strip()[:120] for x in body.payment_conditions if str(x).strip()))[:12]
+        notes.append(f"{len(upd['payment_conditions'])} payment condition(s)")
+    if not upd:
+        raise HTTPException(status_code=400, detail="Nothing to save")
+    upd.update({"key": SETTINGS_KEY, "updated_at": _now(), "updated_by": actor.get("employee_id")})
+    await db.proc_settings.update_one({"key": SETTINGS_KEY}, {"$set": upd}, upsert=True)
+    await _audit(actor, "fx_settings_updated", "settings", SETTINGS_KEY, note=" · ".join(notes))
+    return await read_settings(request)
 
 
 @router.get("/lookups")
@@ -860,8 +924,12 @@ async def lookups(request: Request):
     head_map = await build_department_head_map()
     by_id = {u["employee_id"]: u for u in users}
     department_heads = {str(d).strip().upper(): {"employee_id": h, "name": by_id.get(h, {}).get("name") or h} for d, h in (head_map or {}).items() if h and str(d).strip().upper() in departments}
+    rates = await fx.default_rates(settings)  # pt.544
     return {"branches": names, "users": users, "categories": await catalog.list_categories(), "departments": departments, "department_heads": department_heads,
-            "ho_branch": settings.get("ho_branch") or "HO", "request_types": [{"key": t, "label": TYPE_LABELS[t]} for t in REQUEST_TYPES]}
+            "ho_branch": settings.get("ho_branch") or "HO", "request_types": [{"key": t, "label": TYPE_LABELS[t]} for t in REQUEST_TYPES],
+            "currencies": list(fx.CURRENCIES), "fx_per_aed": rates, "fx_text": {c: fx.rate_text(c, rates.get(c)) for c in ("USD", "INR")},
+            "weight_categories": list(fx.WEIGHT_CATEGORIES), "payment_conditions": list(settings.get("payment_conditions") or fx.PAYMENT_CONDITIONS_DEFAULT),
+            "vat_pct": float(settings.get("vat_pct") or 0)}
 
 
 # ───────────────────── pt.533 — category followers (who follows EVERY request of a category) ─────────────────────
@@ -1129,8 +1197,20 @@ def _pr_lines(lines: List[PRLine], bill: Optional[dict] = None) -> tuple:
             raise HTTPException(status_code=400, detail="Every line needs a description")
         d["brand"] = (d.get("brand") or "").strip()[:60]
         d["model"] = (d.get("model") or "").strip()[:80]
-        d["est_unit_price"] = _r2(d.get("est_unit_price"))
-        d["est_total"] = _r2(d["qty"] * d["est_unit_price"])
+        try:  # pt.544 — grams; net can never be more than gross
+            d["gross_weight"], d["net_weight"] = fx.clean_weight(d.get("gross_weight"), "Gross weight"), fx.clean_weight(d.get("net_weight"), "Net weight")
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=f"{d['description']}: {e}")
+        if d["gross_weight"] is not None and d["net_weight"] is not None and d["net_weight"] > d["gross_weight"] + 1e-9:
+            raise HTTPException(status_code=400, detail=f"{d['description']}: net weight ({d['net_weight']:g} g) cannot be more than gross weight ({d['gross_weight']:g} g)")
+        d["price_is_total"] = bool(d.get("price_is_total"))
+        if d["price_is_total"]:   # pt.544 — the price typed is for the whole line (e.g. USD 245,000 for 2,230 g of 22K jewellery)
+            d["est_total"] = _r2(d.get("line_total") if d.get("line_total") is not None else float(d.get("est_unit_price") or 0) * d["qty"])
+            d["est_unit_price"] = round(d["est_total"] / d["qty"], 4)
+        else:
+            d["est_unit_price"] = _r2(d.get("est_unit_price"))
+            d["est_total"] = _r2(d["qty"] * d["est_unit_price"])
+        d.pop("line_total", None)
         total += d["est_total"]
         out.append(d)
     if bill:
@@ -1175,10 +1255,31 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
     if not cid:
         cid = catalog.suggest_category(" ".join([l["description"] for l in lines] + [body.justification or "", (bill or {}).get("description") or ""]), cats) or "other"
     cat = next((c for c in cats if c["category_id"] == cid), None) or {}
+    # pt.544 — currency (purchase requests only; issues + bills stay AED), the rate frozen on THIS request, VAT, payment condition
+    cur = fx.norm(body.currency or (existing or {}).get("currency")) if rtype == "purchase" else "AED"
+    rate = 1.0
+    if cur != "AED":
+        rate = float(body.fx_per_aed or 0) or (float((existing or {}).get("fx_per_aed") or 0) if (existing or {}).get("currency") == cur else 0) or float((await fx.default_rates(settings)).get(cur) or 0)
+        if rate <= 0:
+            raise HTTPException(status_code=400, detail=f"No exchange rate for {cur} — set it on the request or in Procurement Settings")
+    if body.vat_applies is not None:
+        vat_applies = bool(body.vat_applies)
+    elif existing and existing.get("vat_applies") is not None and fx.norm(existing.get("currency")) == cur:
+        vat_applies = bool(existing["vat_applies"])
+    else:
+        vat_applies = cur == "AED"   # USD / INR imports: no VAT unless the buyer switches it on
+    with_weights = cid in fx.WEIGHT_CATEGORIES and rtype == "purchase"
+    for ln in lines:
+        if not with_weights:
+            ln["gross_weight"] = ln["net_weight"] = None
+    total_fc = total
     out = {"request_type": rtype, "type_label": TYPE_LABELS[rtype], "category_id": cid, "category_name": cat.get("name") or "Other",
            "category_owner_ids": [str(x) for x in (cat.get("owner_ids") or [])], "category_auto": not (body.category_id or "").strip(),
-           "for_department": (body.for_department or "").strip().upper(), "bill": bill, "lines": lines, "est_total": total,
-           "recurring": "monthly" if (body.recurring or "").lower() == "monthly" else None}
+           "for_department": (body.for_department or "").strip().upper(), "bill": bill, "lines": lines, "est_total": fx.to_aed(total_fc, cur, rate),
+           "recurring": "monthly" if (body.recurring or "").lower() == "monthly" else None,
+           "currency": cur, "fx_per_aed": round(rate, 6), "fx_text": fx.rate_text(cur, rate), "est_total_fc": _r2(total_fc), "vat_applies": vat_applies,
+           "payment_condition": (body.payment_condition if body.payment_condition is not None else (existing or {}).get("payment_condition") or "").strip()[:200],
+           "with_weights": with_weights}
     if body.new_joiner is not None:  # pt.329 — new-joiner kit: who the kit is for (ID may not exist yet)
         from routes.procurement_joiner import clean_joiner
         out["new_joiner"] = await clean_joiner(body.new_joiner)
@@ -1567,7 +1668,7 @@ async def create_requisition(body: RequisitionIn, request: Request):
         doc.update(upd)
         doc["history"].extend(hist)
     await db.proc_requisitions.insert_one(doc)
-    await _audit(actor, "pr_submitted" if body.submit else "pr_created", "requisition", doc["pr_id"], doc["number"], f"{doc['type_label']} · {branch} · AED {total:,.2f}", branch)
+    await _audit(actor, "pr_submitted" if body.submit else "pr_created", "requisition", doc["pr_id"], doc["number"], f"{doc['type_label']} · {branch} · {fx.pr_money(doc)}", branch)
     doc = _clean(doc)
     if body.submit:
         alerts.kick(_after_submit(doc, actor, settings))
@@ -1663,7 +1764,7 @@ async def update_requisition(pr_id: str, body: RequisitionIn, request: Request):
         upd.update(s_upd)
         hist.extend(s_hist)
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": upd, "$push": {"history": {"$each": hist}}})
-    await _audit(actor, "pr_submitted" if upd.get("status") else "pr_edited", "requisition", pr_id, pr["number"], f"AED {total:,.2f}", pr["branch"])
+    await _audit(actor, "pr_submitted" if upd.get("status") else "pr_edited", "requisition", pr_id, pr["number"], fx.pr_money({**pr, **upd}), pr["branch"])
     if upd.get("status"):
         fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
         alerts.kick(_after_submit(fresh, actor, settings, reason="resubmitted" if any(a.get("action") == "returned" for a in pr.get("approvals") or []) else "submitted"))
@@ -2035,11 +2136,12 @@ async def record_external_po(pr_id: str, request: Request):
         sup = await db.proc_suppliers.find_one({"supplier_id": supplier_id} if supplier_id else {"name": {"$regex": f"^{re.escape(supplier_name)}$", "$options": "i"}}, {"_id": 0, "supplier_id": 1, "name": 1})
         if sup:
             supplier_id, supplier_name = sup["supplier_id"], supplier_name or sup["name"]
-    total = _r2(form.get("total") or pr.get("est_total"))
+    cur = fx.norm(pr.get("currency"))   # pt.544 — the PO recorded on a USD / INR request is in that currency
+    total = _r2(form.get("total") or (pr.get("est_total_fc") if cur != "AED" else None) or pr.get("est_total"))
     note = str(form.get("note") or "").strip()
     ext = {"po_number": po_number, "supplier_name": supplier_name, "supplier_id": supplier_id, "quote_id": quote_id if quote_id and pr.get("selected_quotation_id") == quote_id else None,
-           "total": total, "expected_delivery": str(form.get("expected_delivery") or "") or None, "by": _who(actor), "at": _now(), "source": "external"}
-    fresh = await _post_step(pr_id, pr, actor, "po_created", "po_created", {"po_number": po_number, "external_po": ext, "po_created_at": _now()}, f"{po_number}" + (f" · {supplier_name}" if supplier_name else "") + (f" · AED {total:,.2f}" if total else "") + (f" — {note}" if note else ""), file if hasattr(file, "filename") else None, "po", settings)
+           "total": total, "currency": cur, "expected_delivery": str(form.get("expected_delivery") or "") or None, "by": _who(actor), "at": _now(), "source": "external"}
+    fresh = await _post_step(pr_id, pr, actor, "po_created", "po_created", {"po_number": po_number, "external_po": ext, "po_created_at": _now()}, f"{po_number}" + (f" · {supplier_name}" if supplier_name else "") + (f" · {fx.money(total, cur)}" if total else "") + (f" — {note}" if note else ""), file if hasattr(file, "filename") else None, "po", settings)
     alerts.kick(alerts.notify_requester(fresh, "po_issued", actor, settings, supplier_name or po_number))
     return await get_requisition(pr_id, request)
 
@@ -2082,14 +2184,15 @@ async def submit_supplier_invoice(pr_id: str, request: Request):
     # pt.379 — three-way match for ERP-recorded POs: invoice amount vs the recorded PO total (tolerance = settings.price_tolerance_pct, default 2 %)
     match = _external_match(pr, amount, settings)
     fields = {"supplier_invoice": {"no": inv_no, "amount": amount, "invoice_date": str(form.get("invoice_date") or "") or None, "by": _who(actor), "at": _now(), "note": note, **match}}
-    hist = f"{inv_no}" + (f" · AED {amount:,.2f}" if amount else "") + (f" · ⚠ {match['variance_pct']:+.1f}% vs PO {_money(match['po_total'])}" if match.get("match") == "mismatch" else "") + (f" — {note}" if note else "")
+    cur = fx.norm(pr.get("currency"))   # pt.544 — invoice + recorded PO are in the request currency
+    hist = f"{inv_no}" + (f" · {fx.money(amount, cur)}" if amount else "") + (f" · ⚠ {match['variance_pct']:+.1f}% vs PO {fx.money(match['po_total'], cur)}" if match.get("match") == "mismatch" else "") + (f" — {note}" if note else "")
     fresh = await _post_step(pr_id, pr, actor, "invoice_submitted", "invoice_submitted", fields, hist, file if hasattr(file, "filename") else None, "invoice", settings)
     finance = await alerts.stage_approvers("pending_finance", settings, fresh)
     if match.get("match") == "mismatch":
         alerts.kick(alerts.notify_people(fresh, "invoice_variance", finance, actor, settings,
-                                         f"{inv_no} AED {amount:,.2f} vs PO {(pr.get('external_po') or {}).get('po_number') or ''} AED {match['po_total']:,.2f} ({match['variance_pct']:+.1f}%, tolerance {match['tolerance_pct']:g}%)"))
+                                         f"{inv_no} {fx.money(amount, cur)} vs PO {(pr.get('external_po') or {}).get('po_number') or ''} {fx.money(match['po_total'], cur)} ({match['variance_pct']:+.1f}%, tolerance {match['tolerance_pct']:g}%)"))
     else:
-        alerts.kick(alerts.notify_people(fresh, "invoice_for_accounts", finance, actor, settings, f"{inv_no} · AED {amount:,.2f}" if amount else inv_no))
+        alerts.kick(alerts.notify_people(fresh, "invoice_for_accounts", finance, actor, settings, f"{inv_no} · {fx.money(amount, cur)}" if amount else inv_no))
     return await get_requisition(pr_id, request)
 
 
@@ -2161,24 +2264,32 @@ async def _create_quotation(pr: dict, sup: dict, body: QuotationIn, actor: dict,
         if not base:
             raise HTTPException(status_code=400, detail=f"Unknown requisition line {ql.line_id}")
         qty = float(ql.qty if ql.qty is not None else base["qty"])
-        total = _r2(qty * ql.unit_price)
+        if base.get("price_is_total") and ql.line_total is not None:   # pt.544 — supplier priced the whole line
+            total = _r2(ql.line_total)
+            unit = round(total / qty, 4) if qty else 0.0
+        else:
+            unit = _r2(ql.unit_price)
+            total = _r2(qty * unit)
         subtotal += total
-        lines.append({"line_id": ql.line_id, "description": base["description"], "qty": qty, "unit": base.get("unit"), "unit_price": _r2(ql.unit_price), "total": total})
+        lines.append({"line_id": ql.line_id, "description": base["description"], "qty": qty, "unit": base.get("unit"), "unit_price": unit, "total": total,
+                      "price_is_total": bool(base.get("price_is_total")), "gross_weight": base.get("gross_weight"), "net_weight": base.get("net_weight")})
     if not lines:
         raise HTTPException(status_code=400, detail="Quote at least one line")
-    vat_pct = float(settings.get("vat_pct") or 0)
+    vat_pct = fx.vat_pct_for(pr, settings)   # pt.544 — 0 when VAT is off on the request (USD / INR imports by default)
     vat = _r2(subtotal * vat_pct / 100)
+    cur, rate = fx.norm(pr.get("currency")), float(pr.get("fx_per_aed") or 1)
     doc = {
         "quote_id": str(uuid.uuid4()), "pr_id": pr_id, "pr_number": pr["number"], "supplier_id": sup["supplier_id"], "supplier_name": sup["name"],
         "quote_ref": body.quote_ref or "", "quote_date": body.quote_date, "valid_until": body.valid_until,
         "delivery_days": body.delivery_days if body.delivery_days is not None else sup.get("lead_time_days"),
-        "payment_terms": body.payment_terms or sup.get("payment_terms") or "", "notes": body.notes or "",
+        "payment_terms": body.payment_terms or pr.get("payment_condition") or sup.get("payment_terms") or "", "notes": body.notes or "",
         "lines": lines, "subtotal": _r2(subtotal), "vat_pct": vat_pct, "vat_amount": vat, "total": _r2(subtotal + vat),
+        "currency": cur, "fx_per_aed": rate, "total_aed": fx.to_aed(subtotal + vat, cur, rate),
         "is_selected": False, "created_at": _now(), "created_by": _who(actor),
     }
     await db.proc_quotations.insert_one(doc)
-    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"quotations_required": True, "updated_at": _now()}, "$push": {"history": _hist(actor, "quotation_added", f"{sup['name']} · AED {doc['total']:,.2f}")}})
-    await _audit(actor, "quotation_added", "quotation", doc["quote_id"], pr["number"], f"{sup['name']} · AED {doc['total']:,.2f}", pr["branch"])
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"quotations_required": True, "updated_at": _now()}, "$push": {"history": _hist(actor, "quotation_added", f"{sup['name']} · {fx.doc_money(doc)}")}})
+    await _audit(actor, "quotation_added", "quotation", doc["quote_id"], pr["number"], f"{sup['name']} · {fx.doc_money(doc)}", pr["branch"])
     return doc
 
 
@@ -2199,28 +2310,32 @@ async def compare_quotations(pr_id: str, request: Request):
         lowest = min(prices) if prices else None
         for c in cells:
             c["is_lowest"] = lowest is not None and c["unit_price"] == lowest
-        matrix.append({"line_id": ln["line_id"], "description": ln["description"], "qty": ln["qty"], "unit": ln.get("unit"), "est_unit_price": ln.get("est_unit_price"), "cells": cells, "lowest": lowest})
+        matrix.append({"line_id": ln["line_id"], "description": ln["description"], "qty": ln["qty"], "unit": ln.get("unit"), "est_unit_price": ln.get("est_unit_price"), "cells": cells, "lowest": lowest,
+                       "price_is_total": bool(ln.get("price_is_total")), "est_total": ln.get("est_total")})
     totals = sorted(({"quote_id": q["quote_id"], "supplier_name": q["supplier_name"], "total": q["total"], "delivery_days": q.get("delivery_days"), "payment_terms": q.get("payment_terms"), "is_selected": q.get("is_selected")} for q in quotes), key=lambda x: x["total"])
     for i, t in enumerate(totals):
         t["rank"] = i + 1
         t["is_cheapest"] = i == 0
-    return {"pr_number": pr["number"], "quotes": quotes, "matrix": matrix, "totals": totals, "selected_quotation_id": pr.get("selected_quotation_id")}
+    return {"pr_number": pr["number"], "quotes": quotes, "matrix": matrix, "totals": totals, "selected_quotation_id": pr.get("selected_quotation_id"),
+            "currency": fx.norm(pr.get("currency")), "vat_pct": fx.vat_pct_for(pr, settings)}
 
 
 async def _apply_quote_selection(pr: dict, q: dict, actor: dict, note: str = "") -> dict:
     """Mark q as the winning quotation and re-price the requisition from it (shared by Select and pt.377 Record-PO-from-quote)."""
     await db.proc_quotations.update_many({"pr_id": q["pr_id"]}, {"$set": {"is_selected": False}})
     await db.proc_quotations.update_one({"quote_id": q["quote_id"]}, {"$set": {"is_selected": True, "selected_at": _now(), "selected_by": _who(actor)}})
-    price = {ln["line_id"]: ln["unit_price"] for ln in q["lines"]}
+    qlines = {ln["line_id"]: ln for ln in q["lines"]}
     lines = []
     for ln in pr["lines"]:
-        if ln["line_id"] in price:
-            ln["est_unit_price"] = price[ln["line_id"]]
-            ln["est_total"] = _r2(ln["qty"] * ln["est_unit_price"])
+        ql = qlines.get(ln["line_id"])
+        if ql:
+            ln["est_unit_price"] = ql["unit_price"]
+            ln["est_total"] = _r2(ql["total"]) if ln.get("price_is_total") else _r2(ln["qty"] * ln["est_unit_price"])
         lines.append(ln)
-    total = _r2(sum(ln["est_total"] for ln in lines))
-    upd = {"selected_quotation_id": q["quote_id"], "selected_supplier_id": q["supplier_id"], "selected_supplier_name": q["supplier_name"], "lines": lines, "est_total": total, "updated_at": _now()}
-    await db.proc_requisitions.update_one({"pr_id": q["pr_id"]}, {"$set": upd, "$push": {"history": _hist(actor, "quotation_selected", f"{q['supplier_name']} · AED {q['total']:,.2f}" + (f" — {note}" if note else ""))}})
+    total_fc = _r2(sum(ln["est_total"] for ln in lines))
+    upd = {"selected_quotation_id": q["quote_id"], "selected_supplier_id": q["supplier_id"], "selected_supplier_name": q["supplier_name"], "lines": lines,
+           "est_total": fx.to_aed(total_fc, pr.get("currency"), pr.get("fx_per_aed")), "est_total_fc": total_fc, "updated_at": _now()}
+    await db.proc_requisitions.update_one({"pr_id": q["pr_id"]}, {"$set": upd, "$push": {"history": _hist(actor, "quotation_selected", f"{q['supplier_name']} · {fx.doc_money(q)}" + (f" — {note}" if note else ""))}})
     await _audit(actor, "quotation_selected", "quotation", q["quote_id"], pr["number"], q["supplier_name"], pr["branch"])
     return {**pr, **upd}
 
@@ -2358,32 +2473,39 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
     lines, subtotal = [], 0.0
     for ln in pr["lines"]:
         ql = qprice.get(ln["line_id"])
-        unit_price = _r2(ql["unit_price"] if ql else ln.get("est_unit_price"))
         qty = float(ql["qty"] if ql else ln["qty"])
-        total = _r2(qty * unit_price)
+        if ln.get("price_is_total"):   # pt.544 — the line total is what was agreed; the unit price is only derived from it
+            total = _r2(ql["total"] if ql else ln.get("est_total"))
+            unit_price = round(total / qty, 4) if qty else 0.0
+        else:
+            unit_price = _r2(ql["unit_price"] if ql else ln.get("est_unit_price"))
+            total = _r2(qty * unit_price)
         subtotal += total
         lines.append({"line_id": ln["line_id"], "item_id": ln.get("item_id"), "description": ln["description"], "brand": ln.get("brand") or "", "model": ln.get("model") or "",
-                      "qty": qty, "unit": ln.get("unit") or "pcs", "unit_price": unit_price, "total": total, "received_qty": 0.0, "rejected_qty": 0.0, "invoiced_qty": 0.0})
-    vat_pct = float(settings.get("vat_pct") or 0)
+                      "qty": qty, "unit": ln.get("unit") or "pcs", "unit_price": unit_price, "total": total, "received_qty": 0.0, "rejected_qty": 0.0, "invoiced_qty": 0.0,
+                      "price_is_total": bool(ln.get("price_is_total")), "gross_weight": ln.get("gross_weight"), "net_weight": ln.get("net_weight")})
+    vat_pct = fx.vat_pct_for(pr, settings)
     vat = _r2(subtotal * vat_pct / 100)
+    cur, rate = fx.norm(pr.get("currency") or settings.get("currency")), float(pr.get("fx_per_aed") or 1)
+    terms = body.payment_terms or pr.get("payment_condition") or (quote or {}).get("payment_terms") or sup.get("payment_terms") or ""
     po = {
         "po_id": str(uuid.uuid4()), "number": await next_number("PO"), "pr_id": pr_id, "pr_number": pr["number"],
         "quote_id": (quote or {}).get("quote_id"), "supplier_id": sup["supplier_id"],
         "supplier": {k: sup.get(k, "") for k in ("name", "code", "contact_person", "phone", "email", "address", "website", "trn", "payment_terms")},
         "branch": pr["branch"], "requested_by": pr["requested_by"], "lines": lines, "subtotal": _r2(subtotal), "vat_pct": vat_pct, "vat_amount": vat,
-        "total": _r2(subtotal + vat), "currency": settings.get("currency", "AED"),
-        "payment_terms": body.payment_terms or (quote or {}).get("payment_terms") or sup.get("payment_terms") or "",
+        "total": _r2(subtotal + vat), "currency": cur, "fx_per_aed": rate, "total_aed": fx.to_aed(subtotal + vat, cur, rate),
+        "payment_terms": terms, "payment_condition": pr.get("payment_condition") or "", "with_weights": bool(pr.get("with_weights")),
         "expected_delivery": body.expected_delivery, "notes": body.notes or "", "status": "draft",
         "created_at": _now(), "created_by": _who(actor), "history": [_hist(actor, "created", f"from {pr['number']}")],
         # pt.342 — print details for the PO PDF (editable via /print-details)
         "valid_till": (datetime.now(timezone.utc) + timedelta(days=int(settings.get("po_valid_days") or 30))).date().isoformat(),
-        "credit_days": _credit_days(body.payment_terms or (quote or {}).get("payment_terms") or sup.get("payment_terms") or ""),
+        "credit_days": _credit_days(terms),
         "ref_no": (quote or {}).get("quote_ref") or "", "ref_date": (quote or {}).get("quote_date") or None, "version": 0,
     }
     await db.proc_purchase_orders.insert_one(po)
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "po_created", "po_id": po["po_id"], "po_number": po["number"], "updated_at": _now()}, "$unset": {"po_claim_at": ""}, "$push": {"history": _hist(actor, "po_created", po["number"])}})
-    await _audit(actor, "po_created", "purchase_order", po["po_id"], po["number"], f"{sup['name']} · AED {po['total']:,.2f}", pr["branch"])
-    await _sync_linked_ticket({**pr, "status": "po_created", "po_id": po["po_id"], "po_number": po["number"]}, "po_created", actor, f"{sup['name']} · AED {po['total']:,.2f}")
+    await _audit(actor, "po_created", "purchase_order", po["po_id"], po["number"], f"{sup['name']} · {fx.doc_money(po)}", pr["branch"])
+    await _sync_linked_ticket({**pr, "status": "po_created", "po_id": po["po_id"], "po_number": po["number"]}, "po_created", actor, f"{sup['name']} · {fx.doc_money(po)}")
     alerts.kick(po_docs.check_and_nudge(po, settings, actor))  # pt.343 — signers without an uploaded signature are nudged right away
     from routes import procurement_po_approval as po_approval
     alerts.kick(po_approval.start(po, actor, settings))  # pt.516 — straight to the first approver (Checked and Verified by)
@@ -2424,7 +2546,9 @@ async def po_amount_audit(po: dict, pr: Optional[dict] = None) -> dict:
     pr = pr if pr is not None else (await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "selected_quotation_id": 1, "est_total": 1, "approved_est_total": 1, "quotations_required": 1}) or {})
     qid = po.get("quote_id") or pr.get("selected_quotation_id")
     quote = await db.proc_quotations.find_one({"quote_id": qid}, {"_id": 0}) if qid else None
-    out: dict = {"tolerance": PO_AUDIT_TOLERANCE, "flags": [], "quote": None, "lines": [], "po_total": _r2(po.get("total")), "po_subtotal": _r2(po.get("subtotal"))}
+    cur = fx.norm(po.get("currency"))   # pt.544 — quote + PO share the request currency; the approved estimate is in AED
+    m = lambda v: fx.money(v, cur)  # noqa: E731
+    out: dict = {"tolerance": PO_AUDIT_TOLERANCE, "flags": [], "quote": None, "lines": [], "po_total": _r2(po.get("total")), "po_subtotal": _r2(po.get("subtotal")), "currency": cur}
     if quote:
         q_total = _r2(quote.get("total"))
         diff = _r2(out["po_total"] - q_total)
@@ -2440,7 +2564,7 @@ async def po_amount_audit(po: dict, pr: Optional[dict] = None) -> dict:
             row["flag"] = ql is None or abs(row["price_diff"]) >= 0.01 or abs(row["po_qty"] - row["quote_qty"]) > 1e-9
             out["lines"].append(row)
         if abs(diff) > PO_AUDIT_TOLERANCE:
-            out["flags"].append({"key": "total_vs_quote", "text": f"PO total AED {out['po_total']:,.2f} differs from the selected quotation ({quote.get('supplier_name')} · AED {q_total:,.2f}) by AED {diff:+,.2f}"})
+            out["flags"].append({"key": "total_vs_quote", "text": f"PO total {m(out['po_total'])} differs from the selected quotation ({quote.get('supplier_name')} · {m(q_total)}) by {cur} {diff:+,.2f}"})
         bad = [r for r in out["lines"] if r["flag"]]
         if bad:
             out["flags"].append({"key": "line_prices", "text": f"{len(bad)} line(s) priced or quantified differently from the quotation: " + "; ".join(f"{r['description']} (PO {r['po_price']:,.2f} vs quote {r['quote_price']:,.2f})" if r["quote_price"] is not None else f"{r['description']} (not on the quotation)" for r in bad[:4])})
@@ -2452,10 +2576,11 @@ async def po_amount_audit(po: dict, pr: Optional[dict] = None) -> dict:
     if approved is None:
         approved = pr.get("est_total")
     if approved is not None:
-        over = _r2(out["po_subtotal"] - _r2(approved))
+        sub_aed = fx.to_aed(out["po_subtotal"], cur, po.get("fx_per_aed"))
+        over = _r2(sub_aed - _r2(approved))
         out["approved_estimate"], out["over_estimate"] = _r2(approved), over
         if over > PO_AUDIT_TOLERANCE:
-            out["flags"].append({"key": "over_estimate", "text": f"PO subtotal (ex-VAT) AED {out['po_subtotal']:,.2f} exceeds the approved estimate AED {_r2(approved):,.2f} by AED {over:,.2f}"})
+            out["flags"].append({"key": "over_estimate", "text": f"PO subtotal (ex-VAT) {fx.doc_money(po, value=out['po_subtotal'])} exceeds the approved estimate AED {_r2(approved):,.2f} by AED {over:,.2f}"})
     out["checked"] = bool(quote) or approved is not None
     out["ok"] = not out["flags"]
     return out
@@ -2494,6 +2619,10 @@ async def get_po(po_id: str, request: Request):
     po["can_approve_payment"] = payreq.can_approve(actor, caps, settings)  # pt.517 — Finance head (or admin on behalf)
     po["can_mark_paid"] = payreq.can_pay(actor, caps, settings)  # pt.517 — Accounts (Bimal), finance, admin
     po["can_send_statement"] = bool(po["can_manage"] or caps["procurement"] or caps["admin"] or po["can_mark_paid"]) and po["payments"]["paid"] > 0  # pt.518
+    po["currency"] = fx.norm(po.get("currency"))   # pt.544
+    po["fx_text"] = fx.rate_text(po["currency"], po.get("fx_per_aed"))
+    if po["currency"] != "AED" and po.get("total_aed") is None:
+        po["total_aed"] = fx.to_aed(po.get("total"), po["currency"], po.get("fx_per_aed"))
     return po
 
 
@@ -2588,6 +2717,8 @@ class PrintLine(BaseModel):
     model: Optional[str] = None   # pt.350
     description: Optional[str] = None
     is_asset: Optional[bool] = None   # pt.515 — company asset (IT / furniture POs only)
+    gross_weight: Optional[float] = None   # pt.544 — final weights on a gold / diamond PO (grams)
+    net_weight: Optional[float] = None
 
 
 ASSET_KINDS = {"it": "IT & electronics", "furniture": "Furniture & fixtures"}
@@ -2612,6 +2743,7 @@ class PrintDetailsIn(BaseModel):
     ref_no: Optional[str] = None
     ref_date: Optional[str] = None
     branch: Optional[str] = None   # pt.514 — cost center: HO can order for any store
+    payment_condition: Optional[str] = None   # pt.544 — e.g. "Advance payment prior to delivery" (printed on the PO)
 
 
 @router.put("/purchase-orders/{po_id}/print-details")
@@ -2642,6 +2774,17 @@ async def po_print_details(po_id: str, body: PrintDetailsIn, request: Request):
             if e:
                 ln = {**ln, "brand": (e.brand or "").strip()[:60], **({"model": (e.model or "").strip()[:80]} if e.model is not None else {}),
                       **({"description": e.description.strip()[:200]} if e.description and e.description.strip() else {})}
+                if po.get("with_weights") and (e.gross_weight is not None or e.net_weight is not None):   # pt.544
+                    try:
+                        g = fx.clean_weight(e.gross_weight, "Gross weight") if e.gross_weight is not None else ln.get("gross_weight")
+                        n = fx.clean_weight(e.net_weight, "Net weight") if e.net_weight is not None else ln.get("net_weight")
+                    except ValueError as ex:
+                        raise HTTPException(status_code=400, detail=f"{ln.get('description')}: {ex}")
+                    if g is not None and n is not None and n > g + 1e-9:
+                        raise HTTPException(status_code=400, detail=f"{ln.get('description')}: net weight cannot be more than gross weight")
+                    if (g, n) != (ln.get("gross_weight"), ln.get("net_weight")):
+                        notes.append(f"{ln.get('description')}: gross {g or 0:g} g · net {n or 0:g} g")
+                    ln["gross_weight"], ln["net_weight"] = g, n
                 if kind and e.is_asset is not None and bool(e.is_asset) != line_is_asset(ln, kind):
                     if ln.get("asset_tags"):
                         raise HTTPException(status_code=400, detail=f"'{ln.get('description')}' already has asset tags — change it in the asset register")
@@ -2649,6 +2792,9 @@ async def po_print_details(po_id: str, body: PrintDetailsIn, request: Request):
                     notes.append(f"{ln.get('description')}: {'company asset' if e.is_asset else 'not an asset'}")
             lines.append(ln)
         upd["lines"] = lines
+    if body.payment_condition is not None and body.payment_condition.strip() != (po.get("payment_condition") or ""):
+        upd["payment_condition"] = upd["payment_terms"] = body.payment_condition.strip()[:200]
+        notes.append(f"payment condition: {upd['payment_condition'] or '—'}")
     for k in ("valid_till", "ref_no", "ref_date"):
         v = getattr(body, k)
         if v is not None:
@@ -2661,7 +2807,7 @@ async def po_print_details(po_id: str, body: PrintDetailsIn, request: Request):
         upd["version"] = int(po.get("version") or 0) + 1
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": upd, "$push": {"history": _hist(actor, "print_details", "PO print details updated" + (f" ({'; '.join(notes)})" if notes else "") + (f" → version {upd['version']}" if "version" in upd else ""))}})
     if po["status"] == "draft" and (po.get("approval") or {}).get("status") in ("pending", "approved"):  # pt.516 — an edited PO is approved again from the first box
-        sig = lambda ls: [(l.get("description") or "", l.get("brand") or "", l.get("model") or "", bool(l.get("is_asset"))) for l in ls]  # noqa: E731
+        sig = lambda ls: [(l.get("description") or "", l.get("brand") or "", l.get("model") or "", bool(l.get("is_asset")), l.get("gross_weight"), l.get("net_weight")) for l in ls]  # noqa: E731
         if any((sig(v) != sig(po.get("lines") or [])) if k == "lines" else (v or None) != (po.get(k) or None) for k, v in upd.items() if k not in ("updated_at", "version")):
             from routes import procurement_po_approval as po_approval
             await po_approval.start(await db.proc_purchase_orders.find_one({"po_id": po_id}, {"_id": 0, "history": 0}), actor, settings)
@@ -2772,8 +2918,14 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
         "supplier": {"name": sup.get("name") or "", "address_lines": [x for x in [str(sup.get("address") or "").strip(), str(sup.get("address2") or "").strip()] if x] or _addr_lines(sup.get("address") or ""),
                      "contact_person": sup.get("contact_person") or "", "email": sup.get("email") or "", "phones": phones, "trn": sup.get("trn") or "", "website": sup.get("website") or ""},
         "lines": [{"item": ln.get("description") or "", "model": ln.get("model") or "", "brand": ln.get("brand") or "", "unit_price": ln.get("unit_price"), "qty": ln.get("qty"), "amount": ln.get("total"),
-                   "asset": line_is_asset(ln, asset_kind(pr)), "asset_tags": ln.get("asset_tags") or []} for ln in po.get("lines") or []],
+                   "asset": line_is_asset(ln, asset_kind(pr)), "asset_tags": ln.get("asset_tags") or [],
+                   "gross_weight": ln.get("gross_weight"), "net_weight": ln.get("net_weight"), "price_is_total": bool(ln.get("price_is_total"))} for ln in po.get("lines") or []],
         "subtotal": po.get("subtotal"), "vat_pct": po.get("vat_pct"), "vat": po.get("vat_amount"), "total": po.get("total"), "words": amount_in_words(po.get("total") or 0, po.get("currency") or "AED"),
+        # pt.544 — gold / diamond POs: gross + net weight columns · payment condition · AED equivalent of a USD / INR PO
+        "weights": bool(po.get("with_weights") or any(ln.get("gross_weight") is not None or ln.get("net_weight") is not None for ln in po.get("lines") or [])),
+        "payment_condition": po.get("payment_condition") or "",
+        "aed_equivalent": {"amount": po.get("total_aed") if po.get("total_aed") is not None else fx.to_aed(po.get("total"), po.get("currency"), po.get("fx_per_aed")),
+                           "rate_text": fx.rate_text(po.get("currency"), po.get("fx_per_aed"))} if fx.norm(po.get("currency")) != "AED" else None,
         "terms": list(settings.get("po_terms") or PO_TERMS_DEFAULT), "ref_no": po.get("ref_no") or "", "ref_date": _fmt_date(po.get("ref_date")) if po.get("ref_date") else "",
         "signers": signers, "pr_number": pr.get("number") or po.get("pr_number"),
     }
@@ -2912,13 +3064,13 @@ def _three_way_match(po: dict, inv_lines: List[dict], vat_amount: float, toleran
         if po_price > 0:
             var = (il["unit_price"] - po_price) / po_price * 100
             if abs(var) > tolerance_pct + 1e-9:
-                issues.append({"line_id": il["line_id"], "type": "price_variance", "detail": f"Unit price AED {il['unit_price']:,.2f} vs PO AED {po_price:,.2f} ({var:+.1f}%, tolerance ±{tolerance_pct:g}%)"})
+                issues.append({"line_id": il["line_id"], "type": "price_variance", "detail": f"Unit price {fx.money(il['unit_price'], po.get('currency'))} vs PO {fx.money(po_price, po.get('currency'))} ({var:+.1f}%, tolerance ±{tolerance_pct:g}%)"})
         elif il["unit_price"] > 0:
-            issues.append({"line_id": il["line_id"], "type": "price_variance", "detail": f"PO price is 0 but invoiced AED {il['unit_price']:,.2f}"})
+            issues.append({"line_id": il["line_id"], "type": "price_variance", "detail": f"PO price is 0 but invoiced {fx.money(il['unit_price'], po.get('currency'))}"})
     subtotal = _r2(sum(l["total"] for l in inv_lines))
     expected_vat = _r2(subtotal * float(po.get("vat_pct") or 0) / 100)
     if abs(vat_amount - expected_vat) > max(1.0, expected_vat * 0.01):
-        issues.append({"line_id": None, "type": "vat_variance", "detail": f"VAT AED {vat_amount:,.2f} vs expected AED {expected_vat:,.2f}"})
+        issues.append({"line_id": None, "type": "vat_variance", "detail": f"VAT {fx.money(vat_amount, po.get('currency'))} vs expected {fx.money(expected_vat, po.get('currency'))}"})
     return {"ok": not issues, "issues": issues, "tolerance_pct": tolerance_pct, "checked_at": _now(),
             "po_total": po["total"], "grn_received_units": _r2(sum(float(l.get("received_qty") or 0) for l in po["lines"]))}
 
@@ -2959,7 +3111,9 @@ async def create_invoice(po_id: str, body: InvoiceIn, request: Request):
         ln = po_lines.get(il.line_id)
         if not ln:
             raise HTTPException(status_code=400, detail=f"Unknown PO line {il.line_id}")
-        inv_lines.append({"line_id": il.line_id, "description": ln["description"], "qty": float(il.qty), "unit": ln.get("unit"), "unit_price": _r2(il.unit_price), "total": _r2(il.qty * il.unit_price), "po_unit_price": ln["unit_price"]})
+        inv_lines.append({"line_id": il.line_id, "description": ln["description"], "qty": float(il.qty), "unit": ln.get("unit"), "unit_price": round(float(il.unit_price), 4),
+                          "total": _r2(ln["total"]) if ln.get("price_is_total") and abs(float(il.qty) - float(ln["qty"])) < 1e-9 and abs(float(il.unit_price) - float(ln["unit_price"])) < 0.005 else _r2(il.qty * il.unit_price),
+                          "po_unit_price": ln["unit_price"]})
     if not inv_lines:
         raise HTTPException(status_code=400, detail="Add at least one invoice line")
     subtotal = _r2(sum(l["total"] for l in inv_lines))
@@ -2973,7 +3127,8 @@ async def create_invoice(po_id: str, body: InvoiceIn, request: Request):
     inv = {"inv_id": str(uuid.uuid4()), "number": await next_number("SINV"), "supplier_invoice_no": sinv, "supplier_invoice_no_lc": sinv.lower(),
            "invoice_date": body.invoice_date, "due_date": body.due_date, "po_id": po_id, "po_number": po["number"], "pr_number": po.get("pr_number"),
            "supplier_id": po["supplier_id"], "supplier_name": po["supplier"]["name"], "branch": po["branch"], "lines": inv_lines, "subtotal": subtotal,
-           "vat_amount": vat, "total": _r2(subtotal + vat), "currency": po.get("currency", "AED"), "notes": body.notes or "",
+           "vat_amount": vat, "total": _r2(subtotal + vat), "currency": po.get("currency", "AED"), "fx_per_aed": po.get("fx_per_aed") or 1.0,
+           "total_aed": fx.to_aed(subtotal + vat, po.get("currency"), po.get("fx_per_aed")), "notes": body.notes or "",
            "status": "matched" if match["ok"] else "mismatch", "match": match, "created_at": _now(), "created_by": _who(actor), "history": [_hist(actor, "recorded")]}
     await db.proc_invoices.insert_one(inv)
     # pt.313 — the request record follows: PO created / goods received → invoice submitted (Accounts has it)
@@ -3556,9 +3711,9 @@ async def dashboard(request: Request):
     pr_scope = {"$and": [scope, vis_pr]} if vis_pr else scope
     po_scope = {"$and": [scope, vis_po]} if vis_po else scope
     pr_counts = {r["_id"]: r["n"] async for r in db.proc_requisitions.aggregate([{"$match": pr_scope}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}])}
-    po_agg = await db.proc_purchase_orders.aggregate([{"$match": {**po_scope, "status": {"$in": ["issued", "partially_received"]}}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": "$total"}}}]).to_list(1)
-    inv_pending = await db.proc_invoices.aggregate([{"$match": {**scope, "status": {"$in": ["matched", "mismatch"]}}}, {"$group": {"_id": "$status", "n": {"$sum": 1}, "value": {"$sum": "$total"}}}]).to_list(5)
-    inv_unpaid = await db.proc_invoices.aggregate([{"$match": {**scope, "status": "approved"}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": "$total"}}}]).to_list(1)
+    po_agg = await db.proc_purchase_orders.aggregate([{"$match": {**po_scope, "status": {"$in": ["issued", "partially_received"]}}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}}}]).to_list(1)
+    inv_pending = await db.proc_invoices.aggregate([{"$match": {**scope, "status": {"$in": ["matched", "mismatch"]}}}, {"$group": {"_id": "$status", "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}}}]).to_list(5)
+    inv_unpaid = await db.proc_invoices.aggregate([{"$match": {**scope, "status": "approved"}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}}}]).to_list(1)
     today = datetime.now(timezone.utc).date().isoformat()
     overdue = await db.proc_purchase_orders.count_documents({**po_scope, "status": {"$in": ["issued", "partially_received"]}, "expected_delivery": {"$lt": today, "$ne": None}})
     # pt.500 — company-wide spend charts only for the full-view people; a category viewer sees their categories only
@@ -3569,11 +3724,11 @@ async def dashboard(request: Request):
         po_spend_scope = {**scope, "pr_id": {"$in": [p["pr_id"] async for p in db.proc_requisitions.find(_cat_in(vis["categories"]), {"_id": 0, "pr_id": 1})]}}
     spend = await db.proc_purchase_orders.aggregate([
         {"$match": {**po_spend_scope, "status": {"$nin": ["draft", "cancelled"]}}},
-        {"$group": {"_id": {"$substr": ["$created_at", 0, 7]}, "value": {"$sum": "$total"}, "n": {"$sum": 1}}}, {"$sort": {"_id": -1}}, {"$limit": 6},
+        {"$group": {"_id": {"$substr": ["$created_at", 0, 7]}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}, "n": {"$sum": 1}}}, {"$sort": {"_id": -1}}, {"$limit": 6},
     ]).to_list(6)
     top_suppliers = await db.proc_purchase_orders.aggregate([
         {"$match": {**po_spend_scope, "status": {"$nin": ["draft", "cancelled"]}}},
-        {"$group": {"_id": "$supplier.name", "value": {"$sum": "$total"}, "n": {"$sum": 1}}}, {"$sort": {"value": -1}}, {"$limit": 5},
+        {"$group": {"_id": "$supplier.name", "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}, "n": {"$sum": 1}}}, {"$sort": {"value": -1}}, {"$limit": 5},
     ]).to_list(5)
     by_branch = await db.proc_requisitions.aggregate([
         {"$match": {**pr_spend_scope, "status": {"$nin": ["cancelled", "rejected"]}}},

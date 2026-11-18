@@ -34,7 +34,7 @@ function PaymentRequests({ nav }) {
         { h: 'Type', render: (r) => <Badge status="pending_finance">{KIND[r.kind]}{r.pct ? ` ${String(r.pct).replace(/\.0+$/, '')}%` : ''}</Badge> },
         { h: 'Status', render: (r) => <span data-testid={`payreq-status-${r.number}`}>{r.status === 'approved' ? <Badge status="approved">approved — to pay</Badge> : <Badge status="pending_finance">waiting for {approver}</Badge>}</span> },
         { h: 'Asked by', render: (r) => <>{r.requested_by?.name}{r.note ? <div className="text-[11px] text-ink/50 max-w-[260px] truncate" title={r.note}>{r.note}</div> : null}</> },
-        { h: 'Amount', right: true, render: (r) => <b className="num">{money(r.amount)}</b> },
+        { h: 'Amount', right: true, render: (r) => <b className="num">{money(r.amount, r.currency)}</b> },
       ]} />
     </Card>
   );
@@ -63,7 +63,7 @@ export default function Invoices() {
             { h: 'Invoice date', render: (i) => fmtDate(i.invoice_date) },
             { h: 'Due', render: (i) => <span className={i.due_date && i.due_date < today && ['matched', 'mismatch', 'approved'].includes(i.status) ? 'text-rust font-bold' : ''}>{fmtDate(i.due_date)}</span> },
             { h: 'Status', render: (i) => <Badge status={i.status}>{i.status === 'mismatch' ? `Mismatch · ${i.match?.issues?.length}` : undefined}</Badge> },
-            { h: 'Total', right: true, render: (i) => <b>{money(i.total)}</b> },
+            { h: 'Total', right: true, render: (i) => <b>{money(i.total, i.currency)}</b> },
           ]} />
         )}
       </Card>}

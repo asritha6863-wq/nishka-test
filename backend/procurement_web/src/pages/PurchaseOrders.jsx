@@ -51,7 +51,7 @@ export default function PurchaseOrders() {
             { h: 'Expected', render: (r) => <span className={r.expected_delivery && r.expected_delivery < today && ['issued', 'partially_received'].includes(r.status) ? 'text-rust font-bold' : ''}>{fmtDate(r.expected_delivery)}</span> },
             { h: 'Received', render: (r) => <div className="w-28"><div className="flex justify-between text-[11px] text-ink/55"><span>{r.received_pct}%</span></div><div className="h-1.5 rounded-full bg-paper-2"><div className={`h-full rounded-full ${r.received_pct >= 100 ? 'bg-moss' : 'bg-amber'}`} style={{ width: `${Math.min(100, r.received_pct)}%` }} /></div></div> },
             { h: 'Status', render: (r) => <Badge status={r.status} /> },
-            { h: 'Total', right: true, render: (r) => <b>{money(r.total)}</b> },
+            { h: 'Total', right: true, render: (r) => <b>{money(r.total, r.currency)}</b> },
           ]} />
         )}
       </Card>}

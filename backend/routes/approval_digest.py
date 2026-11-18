@@ -46,7 +46,7 @@ async def collect() -> dict:
         if str((pr.get("requested_by") or {}).get("employee_id") or "") in tests:
             continue
         line = (f"{pr.get('number')} {_STEP_LABELS.get(pr['status'], pr['status'])} · {pr.get('branch')} · {alerts._lines_brief(pr, 1)[:60]} · "
-                f"{alerts._money(pr.get('est_total'))}{_days(pr.get('stage_entered_at') or pr.get('submitted_at'))}")
+                f"{alerts.fx.pr_money(pr)}{_days(pr.get('stage_entered_at') or pr.get('submitted_at'))}")
         for p in await alerts.stage_approvers(pr["status"], settings, pr):
             add(p["employee_id"], line)
     ads = _adapters()
@@ -58,12 +58,12 @@ async def collect() -> dict:
         if (await a.summary(item, r.get("sub") or "")).get("test"):
             continue
         add(r["employee_id"], f"{str(r.get('head') or a.label)[:90]}{_days(r.get('first_at'))}")
-    pays = [x async for x in db.proc_payment_requests.find({"status": "approved"}, {"_id": 0, "number": 1, "supplier_name": 1, "amount": 1, "po_number": 1, "approved_at": 1, "requested_by": 1})]
+    pays = [x async for x in db.proc_payment_requests.find({"status": "approved"}, {"_id": 0, "number": 1, "supplier_name": 1, "amount": 1, "currency": 1, "po_number": 1, "approved_at": 1, "requested_by": 1})]
     for x in pays:
         if str((x.get("requested_by") or {}).get("employee_id") or "") in tests:
             continue
         for eid in payer_ids(settings):
-            add(eid, f"Pay {x.get('number')} · {x.get('supplier_name')} · {alerts._money(x.get('amount'))} ({x.get('po_number')}){_days(x.get('approved_at'))}")
+            add(eid, f"Pay {x.get('number')} · {x.get('supplier_name')} · {alerts._money(x.get('amount'), x.get('currency'))} ({x.get('po_number')}){_days(x.get('approved_at'))}")
     return out
 
 
