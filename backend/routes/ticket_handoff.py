@@ -22,6 +22,10 @@ class HandoffIn(BaseModel):
     note: Optional[str] = ""
 
 
+class DoneIn(BaseModel):
+    note: str
+
+
 async def _departments(qa: bool = False) -> list:
     if qa:  # a QA test ticket is only ever shown to QA accounts (the preview shares the live database)
         people = [{"employee_id": u["employee_id"], "name": u.get("name") or u["employee_id"], "level": 1}
@@ -127,3 +131,34 @@ async def hand_over(ticket_id: str, body: HandoffIn, request: Request):
     if old and old not in (actor["employee_id"], p["employee_id"]):
         rows.append(await _ping(old, f"Ticket handed over · {ticket_id}", f"{actor.get('name')} handed {ticket_id} over to {p['name']} ({dep['name']}).", "", "ticket_handed_over", ticket_id, whatsapp=False))
     return {"success": True, "assigned_to": p["employee_id"], "assigned_to_name": p["name"], "department": dep["name"], "notified": rows}
+
+
+@router.post("/{ticket_id}/loop-in/done")
+async def loop_in_done(ticket_id: str, body: DoneIn, request: Request):
+    """pt.539 — the looped-in person answers ("My part done" + a short note); the handler sees it on the ticket and in the list."""
+    from helpers.session_auth import current_actor
+    me = current_actor(request)
+    eid = str(me.get("employee_id") or "")
+    t = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0, "attachments": 0})
+    if not t:
+        raise HTTPException(404, "Ticket not found")
+    rows = t.get("looped_in") or []
+    idx = next((i for i, x in enumerate(rows) if x.get("employee_id") == eid and not x.get("done_at")), None)
+    if idx is None:
+        raise HTTPException(403 if not any(x.get("employee_id") == eid for x in rows) else 400,
+                            "You were not looped into this ticket" if not any(x.get("employee_id") == eid for x in rows) else "You already marked your part done")
+    note = (body.note or "").strip()[:500]
+    if len(note) < 3:
+        raise HTTPException(400, "Write a short answer for the handler (what you checked / found)")
+    now = datetime.now(timezone.utc)
+    await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": {f"looped_in.{idx}.done_at": now.isoformat(), f"looped_in.{idx}.done_note": note, "updated_at": now}})
+    who = rows[idx]
+    await db.ticket_comments.insert_one({"comment_id": f"CMT-{str(uuid.uuid4())[:8]}", "ticket_id": ticket_id, "comment": f"✅ My part done ({who.get('department')}): {note}", "comment_type": "update",
+                                         "created_by": eid, "created_by_name": me.get("name") or who.get("name"), "created_by_role": me.get("role", ""), "is_internal": True, "attachments": [], "created_at": now})
+    await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "loop_in_done", "new_value": eid, "performed_by": eid,
+                                         "performed_by_name": me.get("name") or who.get("name"), "details": f"{who.get('name')} ({who.get('department')}) — my part done: {note}", "created_at": now})
+    told = []
+    for rid in dict.fromkeys([str(t.get("assigned_to") or ""), str(who.get("by") or "")]):
+        if rid and rid != eid:
+            told.append(await _ping(rid, f"✅ {who.get('name', '').split(' ')[0]} answered · {ticket_id}", f"{who.get('name')} ({who.get('department')}) finished their part: {note}", "", "ticket_loop_in_done", ticket_id, whatsapp=False))
+    return {"success": True, "done_at": now.isoformat(), "told": told}

@@ -273,6 +273,16 @@ export default function TicketsHubPage() {
           )}
         </View>
         
+        {!!(ticket as any).looped_in?.length && (() => {  // pt.539 — at a glance: who was looped in and whether they answered
+          const lp = (ticket as any).looped_in as { name: string; done_at?: string }[];
+          const done = lp.filter((x) => x.done_at).length;
+          return (
+            <View style={styles.loopLine} testID={`ticket-loop-${ticket.ticket_id}`}>
+              <Ionicons name={done === lp.length ? 'checkmark-circle' : 'people-outline'} size={13} color={done === lp.length ? '#047857' : '#B45309'} />
+              <Text style={[styles.loopText, { color: done === lp.length ? '#047857' : '#B45309' }]}>{lp.map((x) => `${x.name.split(' ')[0]} ${x.done_at ? 'answered' : 'waiting'}`).join(' · ')}</Text>
+            </View>
+          );
+        })()}
         <View style={styles.ticketFooter}>
           <Chip
             status={ticket.status}
@@ -777,6 +787,8 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: Colors.primary,
   },
+  loopLine: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 8 },
+  loopText: { fontSize: 12, fontWeight: '700' },
   searchCount: { fontSize: 12, color: Colors.textSecondary, fontWeight: '700', marginBottom: 8 },
   filterBanner: {
     flexDirection: 'row',

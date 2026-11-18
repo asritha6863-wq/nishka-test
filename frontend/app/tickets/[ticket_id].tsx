@@ -802,7 +802,7 @@ export default function TicketDetailPage() {
             {/* Title & Description */}
             <Text style={styles.ticketTitle} selectable>{ticket.title}</Text>
             <Text style={styles.ticketDescription} selectable>{ticket.description}</Text>
-            <LoopedInList people={ticket.looped_in} />
+            <LoopedInList people={ticket.looped_in} me={user.employee_id} ticketId={ticket.ticket_id} onChanged={loadTicket} />
             {canResolve && !['closed', 'rejected', 'cancelled'].includes(ticket.status) && (
               <TouchableOpacity style={styles.handoffBtn} onPress={() => setShowHandoff(true)} testID="handoff-open">
                 <Ionicons name="people-circle-outline" size={18} color={Colors.primary} />

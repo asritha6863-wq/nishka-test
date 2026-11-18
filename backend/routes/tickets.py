@@ -10,6 +10,7 @@ from helpers.permissions import get_user_permissions
 from helpers.notifications import create_notification
 from helpers.org import get_department_head, get_branches_led_by, ACTIVE_FILTER, ticket_departments_for
 import base64
+import re
 from pathlib import Path
 
 router = APIRouter(prefix="/api", tags=["Tickets"])
@@ -701,6 +702,8 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     creator = await db.users.find_one({"employee_id": created_by}, {"_id": 0})
     if not creator:
         raise HTTPException(status_code=404, detail="Creator not found")
+    if ticket.category == "finance" and PM_WORDS.search(f"{ticket.title} {ticket.description}"):  # pt.539 — cash / card differences belong to IT's payment-mode form
+        raise HTTPException(status_code=400, detail="Cash / card (payment-mode) differences are not raised under Finance. Choose Finance → 'Cash / card difference (wrong payment mode)' or IT & Hardware → 'JewelStep payment-mode correction' — it goes to IT and Finance is kept informed.")
     
     # Get store info
     store = await db.branches.find_one({"branch_id": ticket.store_id}, {"_id": 0})
@@ -1031,6 +1034,7 @@ async def _resolve_team_member_ids(employee_id: str) -> list:
 
 
 _DONE = ["closed", "rejected", "cancelled"]
+PM_WORDS = re.compile(r"\b(cash\s*(?:[/&,+-]|and|to|or)?\s*card|card\s*(?:[/&,+-]|and|to|or)?\s*cash|payment[\s-]*mode|pay[\s-]*mode|mode\s+of\s+payment|wrong\s+(?:payment\s+)?mode)\b", re.I)
 _LIST_PROJ = {"_id": 0, "attachments": 0, "setup_checklist": 0, "escalation_history": 0, "reply_nudges": 0}
 
 

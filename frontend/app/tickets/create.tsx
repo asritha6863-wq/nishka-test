@@ -302,6 +302,17 @@ export default function CreateTicketPage() {
     setStep(3);
   };
 
+  // pt.539 — cash / card (payment-mode) differences go on IT's payment-mode form, never under Finance (same words as the server check)
+  const PM_WORDS = /\b(cash\s*(?:[/&,+-]|and|to|or)?\s*card|card\s*(?:[/&,+-]|and|to|or)?\s*cash|payment[\s-]*mode|pay[\s-]*mode|mode\s+of\s+payment|wrong\s+(?:payment\s+)?mode)\b/i;
+  const pmBlocked = selectedCategory === 'finance' && PM_WORDS.test(`${title} ${description}`);
+  const goPmForm = () => {
+    const pmType = categories?.it_hardware?.types.find((t) => t.code === 'ITH017');
+    if (!pmType) return;
+    setSelectedCategory('it_hardware');
+    selectType(pmType);
+  };
+
+
   const goBack = () => {
     if (createdTicketId) { // pt.506 — after creating, one tap leaves the form (the steps are not screens to walk back through)
       if (router.canGoBack()) router.back(); else router.replace('/modules/tickets-hub');
@@ -575,7 +586,7 @@ export default function CreateTicketPage() {
             
             {/* pt.538 — cash / card difference raised under Finance → the payment-mode correction form (IT owner, Finance kept informed) */}
             {selectedCategory === 'finance' && !!categories.it_hardware?.types.find((t) => t.code === 'ITH017') && (
-              <TouchableOpacity style={[styles.typeCard, { borderColor: '#F59E0B', borderWidth: 1.5 }]} onPress={() => { const pmType = categories.it_hardware.types.find((t) => t.code === 'ITH017')!; setSelectedCategory('it_hardware'); selectType(pmType); }} testID="type-finance-cash-card-difference">
+              <TouchableOpacity style={[styles.typeCard, { borderColor: '#F59E0B', borderWidth: 1.5 }]} onPress={goPmForm} testID="type-finance-cash-card-difference">
                 <View style={styles.typeInfo}>
                   <Text style={styles.typeName}>Cash / card difference (wrong payment mode)</Text>
                   <Text style={styles.typeCode}>Handled by IT in JewelStep · Finance kept informed</Text>
@@ -795,6 +806,18 @@ export default function CreateTicketPage() {
               </View>
             </View>
 
+            {/* pt.539 — cash / card (payment-mode) differences cannot be raised under Finance */}
+            {pmBlocked && (
+              <View style={styles.pmBlock} testID="ticket-pm-blocked">
+                <Ionicons name="hand-left-outline" size={18} color="#B45309" />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pmBlockTitle}>Cash / card difference? Use the payment-mode form</Text>
+                  <Text style={styles.pmBlockText}>Wrong payment mode (cash / card / Tabby) is corrected by IT in JewelStep — Finance is kept informed. It cannot be sent under Finance.</Text>
+                  <TouchableOpacity style={styles.pmBlockBtn} onPress={goPmForm} testID="ticket-pm-redirect"><Text style={styles.pmBlockBtnText}>Open the payment-mode form</Text></TouchableOpacity>
+                </View>
+              </View>
+            )}
+
             {/* Error Banner */}
             {formError ? (
               <View style={styles.errorBanner} testID="ticket-form-error">
@@ -805,9 +828,9 @@ export default function CreateTicketPage() {
 
             {/* Submit Button */}
             <TouchableOpacity
-              style={[styles.submitButton, submitting && styles.submitButtonDisabled]}
+              style={[styles.submitButton, (submitting || pmBlocked) && styles.submitButtonDisabled]}
               onPress={submitTicket}
-              disabled={submitting}
+              disabled={submitting || pmBlocked}
               testID="ticket-submit-btn"
             >
               {submitting ? (
@@ -1071,6 +1094,11 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontWeight: '600',
   },
+  pmBlock: { flexDirection: 'row', gap: 10, backgroundColor: '#FFFBEB', borderWidth: 1.5, borderColor: '#F59E0B', borderRadius: 12, padding: 12, marginBottom: 12 },
+  pmBlockTitle: { fontSize: 14, fontWeight: '800', color: '#92400E' },
+  pmBlockText: { fontSize: 12.5, color: '#92400E', marginTop: 3, lineHeight: 17 },
+  pmBlockBtn: { alignSelf: 'flex-start', backgroundColor: '#B45309', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, marginTop: 8 },
+  pmBlockBtnText: { color: '#fff', fontWeight: '800', fontSize: 13 },
   submitButton: {
     flexDirection: 'row',
     alignItems: 'center',

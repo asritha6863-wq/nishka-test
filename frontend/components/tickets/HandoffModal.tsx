@@ -9,7 +9,7 @@ import Colors from '../../constants/Colors';
 type Person = { employee_id: string; name: string; level: number; looped_in?: boolean; is_owner?: boolean };
 type Dept = { category: string; name: string; people: Person[] };
 type Opts = { departments: Dept[]; can_loop_in: boolean; can_hand_over: boolean; hand_over_blocked: string };
-export type Looped = { employee_id: string; name: string; department: string; by_name?: string; at?: string; note?: string };
+export type Looped = { employee_id: string; name: string; department: string; by_name?: string; at?: string; note?: string; done_at?: string; done_note?: string };
 
 export function HandoffModal({ visible, ticketId, onClose, onDone }: { visible: boolean; ticketId: string; onClose: () => void; onDone: () => void }) {
   const [opts, setOpts] = useState<Opts | null>(null);
@@ -73,12 +73,39 @@ export function HandoffModal({ visible, ticketId, onClose, onDone }: { visible: 
   );
 }
 
-export function LoopedInList({ people }: { people?: Looped[] }) {
+// pt.539 — who was looped in, who has answered; the looped-in person taps "My part done" with a short answer (required)
+export function LoopedInList({ people, me, ticketId, onChanged }: { people?: Looped[]; me?: string; ticketId?: string; onChanged?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
   if (!people?.length) return null;
+  const mine = people.find((p) => p.employee_id === me && !p.done_at);
+  const send = async () => {
+    setBusy(true);
+    try { await api.post(`/tickets/${ticketId}/loop-in/done`, { note: note.trim() }); setOpen(false); setNote(''); notify('Thank you', 'The handler has been told you finished your part.'); onChanged?.(); }
+    catch (e: any) { notify('Not sent', e?.response?.data?.detail || 'Please try again'); } finally { setBusy(false); }
+  };
   return (
     <View style={styles.looped} testID="looped-in-list">
-      <Ionicons name="people-outline" size={15} color="#0F766E" />
-      <Text style={styles.loopedText}>Looped in: {people.map((p) => `${p.name.split(' ')[0]} (${p.department})`).join(', ')}</Text>
+      <View style={styles.loopedHead}><Ionicons name="people-outline" size={15} color="#0F766E" /><Text style={styles.loopedTitle}>Looped in</Text></View>
+      {people.map((p) => (
+        <View key={p.employee_id} style={styles.loopedRow} testID={`looped-in-${p.employee_id}`}>
+          <Ionicons name={p.done_at ? 'checkmark-circle' : 'time-outline'} size={15} color={p.done_at ? '#047857' : '#B45309'} />
+          <Text style={styles.loopedText}>
+            <Text style={{ fontWeight: '800' }}>{p.name.split(' ').slice(0, 2).join(' ')}</Text> ({p.department}) — {p.done_at ? `answered: ${p.done_note}` : 'waiting for their answer'}
+          </Text>
+        </View>
+      ))}
+      {!!mine && !open && <TouchableOpacity style={styles.doneBtn} onPress={() => setOpen(true)} testID="loop-in-done-open"><Ionicons name="checkmark-done" size={16} color="#fff" /><Text style={styles.doneText}>My part done</Text></TouchableOpacity>}
+      {!!mine && open && (
+        <View style={{ marginTop: 8 }}>
+          <TextInput value={note} onChangeText={setNote} placeholder="Your answer for the handler (required) — e.g. settlement checked, no difference" style={styles.input} multiline testID="loop-in-done-note" />
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+            <TouchableOpacity style={[styles.doneBtn, { backgroundColor: '#fff', borderWidth: 1, borderColor: '#CBD5E1', marginTop: 0 }]} onPress={() => setOpen(false)} testID="loop-in-done-cancel"><Text style={[styles.doneText, { color: '#475569' }]}>Cancel</Text></TouchableOpacity>
+            <TouchableOpacity disabled={note.trim().length < 3 || busy} style={[styles.doneBtn, { marginTop: 0 }, (note.trim().length < 3 || busy) && { opacity: 0.5 }]} onPress={send} testID="loop-in-done-send"><Text style={styles.doneText}>{busy ? 'Sending…' : 'Send answer'}</Text></TouchableOpacity>
+          </View>
+        </View>
+      )}
     </View>
   );
 }
@@ -102,6 +129,11 @@ const styles = StyleSheet.create({
   input: { borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 10, padding: 10, fontSize: 14, color: '#1E293B', marginTop: 12, minHeight: 50 },
   send: { backgroundColor: Colors.primary, borderRadius: 12, paddingVertical: 13, alignItems: 'center', marginTop: 8 },
   sendText: { color: '#fff', fontWeight: '800', fontSize: 14 },
-  looped: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#F0FDFA', borderRadius: 10, padding: 9, marginTop: 10 },
-  loopedText: { flex: 1, fontSize: 12.5, color: '#0F766E', fontWeight: '600' },
+  looped: { backgroundColor: '#F0FDFA', borderRadius: 10, padding: 10, marginTop: 10 },
+  loopedHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
+  loopedTitle: { fontSize: 12, fontWeight: '800', color: '#0F766E', textTransform: 'uppercase', letterSpacing: 0.4 },
+  loopedRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginTop: 4 },
+  loopedText: { flex: 1, fontSize: 12.5, color: '#134E4A', lineHeight: 17 },
+  doneBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: '#047857', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, marginTop: 8 },
+  doneText: { color: '#fff', fontWeight: '800', fontSize: 13 },
 });
