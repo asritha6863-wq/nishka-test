@@ -23,7 +23,8 @@ router = APIRouter(prefix="/api/attendance-sheet", tags=["Attendance sheet"])
 EDITS, LOCKS, SETTINGS = "attendance_sheet_edits", "attendance_sheet_locks", "attendance_sheet_settings"
 # pt.527 — owner's rules: late minutes add up per pay period; 30 min tolerance, then ½ day cut and another ½ day for every further 30 min
 # (the old 'every 3rd late = ½ day' is kept, switched off; HR can add more rules). WhatsApp warning after 15 min.
-# Pay period = 26th of last month → 25th (cut-off); 26th → month end is paid as present and checked next month.
+# Pay period = 26th of last month → 25th (cut-off); 26th → month end is paid as present and checked next month
+# (pt.543: only approved unpaid leave on those days is cut next month — absences there are not).
 LATE_RULE_DEFAULTS = [
     {"id": "tolerance30", "name": "30 min tolerance", "kind": "minutes", "on": True, "tolerance_min": 30, "step_min": 30, "halves": 1},
     {"id": "every3", "name": "Every 3rd late = ½ day", "kind": "count", "on": False, "every": 3, "grace_min": 0, "halves": 1},
@@ -339,7 +340,12 @@ async def month_totals(year: int, month: int) -> Dict[str, dict]:
         t["P"] += t["assumed_present"]
         t["paid_days"] += t["assumed_present"]
         carried = totals({d: row[d] for d in pp["carried"]})
-        t["carried_unpaid"] = sum(carried[k] for k in UNPAID_FULL) + 0.5 * carried["HD"]
+        # pt.543 — owner: from the 26th → month end only APPROVED unpaid leave is cut (in this salary); absences / half days there aren't
+        excused = carried["A"] + 0.5 * carried["HD"]
+        t["unpaid_days"] -= excused
+        t["paid_days"] += excused
+        t["carried_unpaid"] = carried["UL"]
+        t["carried_excused"] = excused
         t["window"] = {"from": window[0] if window else None, "to": window[-1] if window else None,
                        "carried_from": pp["carried"][0] if pp["carried"] else None, "assumed_from": pp["tail"][0] if pp["tail"] else None}
         out[e["employee_id"]] = t

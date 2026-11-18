@@ -103,6 +103,7 @@ function _pfPaint() {
       (f.can_edit ? '<td><button class="btn btn-sm" style="background:#FFEBEE;color:#C62828" data-testid="pf-remove-' + i + '" onclick="_pfRemove(' + i + ')">Remove</button></td>' : '') + '</tr>';
   });
   h += '</table>';
+  if ((f.locked_out || []).length) h += '<div data-testid="pf-locked-out" style="margin-top:8px;padding:8px 12px;background:#FFF7ED;border:1px solid #FDBA74;border-radius:8px;font-size:12px;color:#9A3412">Payroll is locked to HR, Super Admin and 007, so ' + f.locked_out.map(a => _ssEsc(a.name) + ' (' + _ssEsc(a.employee_id) + ')').join(', ') + ' can no longer approve. A step left with nobody now goes to 007' + (f.can_edit ? ' — change the steps below if you want someone else.' : '.') + '</div>';
   if (f.can_edit) h += '<div style="display:flex;gap:8px;margin-top:10px;align-items:center"><button class="btn btn-outline btn-sm" data-testid="pf-add" onclick="_pfAdd()">+ Add step</button><button class="btn btn-primary btn-sm" data-testid="pf-save" onclick="_pfSave()">Save steps</button><span id="pf-msg" data-testid="pf-msg" style="font-size:12px"></span></div>';
   el.innerHTML = h + '</div>';
 }
@@ -302,7 +303,7 @@ async function renderPayrollProcess(c) {
   html += '<div class="card" data-testid="pay-flow"><b>How payroll is approved:</b> HR prepares → ' + flow.steps.map(s => _ssEsc(s.label) + ' (' + s.approvers.map(a => _ssEsc((a.name || '').split(' ')[0] || a.employee_id)).join(s.mode === 'all' ? ' + ' : ' / ') + (s.mode === 'all' && s.approvers.length > 1 ? ', all must approve' : '') + ')').join(' → ') + ' → final. <span style="color:#666;font-size:12px">Steps are set in Payroll Settings (007 only).</span></div>';
   if (canPrep) {
     html += '<div class="card"><h3>Prepare Payroll</h3>';
-    html += '<p style="color:#666;font-size:13px;margin-bottom:12px">Salary, overtime, holiday pay and deductions for every employee with a salary. Attendance counts from the 26th of last month to the 25th (cut-off in Late &amp; Salary Cut-off Rules); the rest of the month is paid as present. Staff still on annual leave at month end (back next month) are put on hold; their held salary is paid together with the month they are back.</p>';
+    html += '<p style="color:#666;font-size:13px;margin-bottom:12px">Salary, overtime, holiday pay and deductions for every employee with a salary. Attendance counts from the 26th of last month to the 25th (cut-off in Late &amp; Salary Cut-off Rules); the rest of the month is paid as present, and only approved unpaid leave on those days is cut in the next month&#39;s salary. Staff still on annual leave at month end (back next month) are put on hold; their held salary is paid together with the month they are back.</p>';
     html += '<div class="form-row"><div class="form-group" style="flex:0 0 120px"><label>Month</label><select id="pay-month" data-testid="pay-month">';
     for (let m = 1; m <= 12; m++) html += '<option value="' + m + '"' + (m === now.getMonth() + 1 ? ' selected' : '') + '>' + _PAY_MN[m - 1] + '</option>';
     html += '</select></div><div class="form-group" style="flex:0 0 100px"><label>Year</label><input type="number" id="pay-year" data-testid="pay-year" value="' + now.getFullYear() + '" min="2024"></div>';

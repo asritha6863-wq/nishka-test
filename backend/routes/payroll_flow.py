@@ -1,6 +1,6 @@
 """pt.527 — payroll approval steps (owner's rule: HR prepares → Finance approves → HR finalises), set in Payroll Settings by 007 only.
-Salary amounts (runs, payslips, analytics) are for 'Employee Salaries' holders (HR / Super Admin / 007 by default); an approver of
-a step sees the runs sent for approval. Staff on annual leave that month have their payslip held until HR releases it."""
+Salary amounts (runs, payslips, analytics) are locked to HR / Super Admin / 007 (pt.543 — approvers no longer open them; only a
+personal Permission Center grant adds someone). Staff on annual leave that month have their payslip held until HR releases it."""
 import logging
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from database import db
-from helpers.permissions import verify_permission
+from helpers.permissions import is_full_access, verify_permission
 from helpers.session_auth import current_actor
 
 logger = logging.getLogger(__name__)
@@ -32,9 +32,34 @@ def is_owner(actor: dict) -> bool:
     return _eid(actor) == "007" or (actor.get("role") or "").strip().lower() == "superadmin"
 
 
+async def can_open(eid, action: str = "view") -> bool:
+    """pt.543 — Payroll Processing / Payslips (salary amounts) are locked to Super Admin, 007 and HR; anyone else only with a
+    personal 'Employee Salaries' grant in the Permission Center. Role-wide grants and the approval steps no longer open them."""
+    eid = str(eid or "")
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "role": 1}) if eid else None
+    if not u:
+        return False
+    role = (u.get("role") or "").strip().lower()
+    if is_full_access(eid, role):
+        return True
+    ov = await db.user_rbac_overrides.find_one({"employee_id": eid}, {"_id": 0})
+    if ov and "permissions" in ov:
+        from helpers.module_registry import override_permissions
+        mine = (await override_permissions(ov)).get("payroll_salary")
+        if mine is not None:
+            return action in mine
+    return role == "hr" and await verify_permission(eid, "payroll_salary", action)
+
+
 async def steps() -> List[dict]:
+    """Saved approval steps, keeping only people who can open payroll; a step left with nobody goes to 007 (who sets the steps)."""
     doc = await db.payroll_settings.find_one({"settings_id": FLOW_ID}, {"_id": 0}) or {}
-    return doc.get("steps") or DEFAULT_STEPS
+    out = []
+    for s in doc.get("steps") or DEFAULT_STEPS:
+        ids = [str(a) for a in s.get("approvers") or []]
+        keep = [a for a in ids if await can_open(a)]
+        out.append({**s, "approvers": keep or ["007"], "locked_out": [a for a in ids if a not in keep]})
+    return out
 
 
 async def approver_ids() -> set:
@@ -45,16 +70,14 @@ async def rights(request: Request) -> dict:
     """{actor, view, update, approver} — who may see salary amounts / prepare payroll / approve a step."""
     actor = current_actor(request) or {}
     eid = _eid(actor)
-    view = bool(eid) and await verify_permission(eid, "payroll_salary", "view")
-    update = bool(eid) and await verify_permission(eid, "payroll_salary", "update")
-    return {"actor": actor, "view": view, "update": update, "approver": eid in await approver_ids()}
+    return {"actor": actor, "view": await can_open(eid, "view"), "update": await can_open(eid, "update"), "approver": eid in await approver_ids()}
 
 
 async def need_view(request: Request, run: Optional[dict] = None) -> dict:
     r = await rights(request)
-    if r["view"] or (r["approver"] and (run is None or run.get("status") != "draft")):
+    if r["view"]:
         return r
-    raise HTTPException(status_code=403, detail="Salary amounts are only for HR, Super Admin, 007 and the payroll approvers")
+    raise HTTPException(status_code=403, detail="Payroll Processing and Payslips are locked to HR, Super Admin and 007")
 
 
 async def need_update(request: Request) -> dict:
@@ -99,7 +122,7 @@ async def get_flow(request: Request):
     actor = current_actor(request) or {}
     flow = await steps()
     return {"steps": [{"label": s["label"], "mode": s.get("mode") or "any", "approvers": await _named([str(x) for x in s.get("approvers") or []])} for s in flow],
-            "can_edit": is_owner(actor)}
+            "locked_out": await _named(list(dict.fromkeys(a for s in flow for a in s.get("locked_out") or []))), "can_edit": is_owner(actor)}
 
 
 class StepIn(BaseModel):
@@ -126,6 +149,10 @@ async def put_flow(body: FlowIn, request: Request):
         missing = [i for i in ids if i not in found]
         if missing:
             raise HTTPException(status_code=400, detail=f"Not an active employee: {', '.join(missing)}")
+        shut = [x["name"] + f" ({x['employee_id']})" for x in await _named([i for i in ids if not await can_open(i)])]
+        if shut:
+            raise HTTPException(status_code=400, detail=f"{', '.join(shut)} can't open payroll — it is locked to HR, Super Admin and 007 "
+                                                         "(007 can give one person access in the Permission Center → Employee Salaries first)")
         if s.mode not in ("any", "all"):
             raise HTTPException(status_code=400, detail="Each step is approved by 'any' one approver or 'all' of them")
         clean.append({"label": s.label.strip()[:60], "approvers": list(dict.fromkeys(ids)), "mode": s.mode})
@@ -193,6 +220,8 @@ async def decide_run(run_id: str, body: DecideIn, request: Request):
         raise HTTPException(status_code=400, detail="This payroll is not waiting for approval")
     flow = run.get("steps") or await steps()
     i, by = int(run.get("step") or 0), _eid(actor)
+    if not await can_open(by):
+        raise HTTPException(status_code=403, detail="Payroll is locked to HR, Super Admin and 007")
     if by not in {str(x) for x in flow[i].get("approvers") or []} and not is_owner(actor):
         raise HTTPException(status_code=403, detail=f"Waiting for {flow[i]['label']} — you are not an approver of this step")
     if not body.approve and not body.remarks.strip():

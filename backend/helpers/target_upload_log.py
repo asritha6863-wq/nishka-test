@@ -1,4 +1,6 @@
 """pt.540 — Target uploads: preview before save (run on a throw-away copy) + change log with old/new figures + restore."""
+import calendar
+import logging
 import uuid
 import zlib
 from datetime import datetime, timezone, timedelta
@@ -10,6 +12,8 @@ from bson import Binary, ObjectId
 
 from database import db
 
+logger = logging.getLogger(__name__)
+
 KINDS = {
     "branch": {"label": "Store targets (Target Branch Wise file)",
                "colls": ("branch_annual_targets", "branch_monthly_targets"), "fig": "branch_monthly_targets",
@@ -20,6 +24,7 @@ KINDS = {
 _STAFF_FIELDS = ("year", "month", "branch", "employee_name", "employee_id", "target_amount", "gp_target_amount")
 KINDS["staff_gp"]["fields"] = KINDS["staff"]["fields"] = _STAFF_FIELDS
 LOG_VIEWER_IDS = {"007", "107", "192", "081"}  # Javeed, Tharique, Akhil, Bimal (+ every Super Admin)
+ALERT_IDS = ("107", "081")  # pt.543 — Tharique + Bimal get an in-app note (+ phone push) whenever live targets change
 METRICS = ("sales", "gp")
 
 
@@ -301,7 +306,47 @@ async def run_upload(kind: str, apply: Apply, *, preview: bool, actor: Optional[
     for side, data in (("before", before), ("after", after)):
         for n, docs in data.items():
             await db.target_upload_snapshots.insert_one({"log_id": log_id, "side": side, "coll": n, "count": len(docs), "z": _pack(docs)})
+    await _alert(action, who, file_name, log_id, stores, (extra or {}).get("restored_from"))
     return {**result, "log_id": log_id, "stores": stores, "changed_stores": sum(1 for r in stores if r["changed"]), "as_of": _as_of()}
+
+
+def alert_text(action: str, who: dict, file_name: str, log_id: str, stores: list, restored_from: Optional[str] = None) -> Optional[tuple]:
+    """(title, message) of the target-change note, or None when no store changed."""
+    changed = [r for r in stores if r["changed"]]
+    if not changed:
+        return None
+    t = _today()
+    mon = calendar.month_abbr[t.month]
+
+    def pair(r: dict, mt: str, w: str) -> str:
+        return f"{(r['old'][mt][w] or 0):,.0f} → {(r['new'][mt][w] or 0):,.0f}"
+
+    def line(r: dict) -> str:
+        if r["new"]["sales"]["mtd"] is not None:
+            return f"{r['store']}: {mon} sales {pair(r, 'sales', 'mtd')}, GP {pair(r, 'gp', 'mtd')} · year sales {pair(r, 'sales', 'year')}"
+        return f"{r['store']} {r['year']}: year sales {pair(r, 'sales', 'year')}, GP {pair(r, 'gp', 'year')}"
+    verb = {"upload": "uploaded new targets" + (f" ({file_name})" if file_name else ""),
+            "restore": f"restored the targets saved by {restored_from}", "undo": f"undid {restored_from} (put back the figures from before it)"}.get(action, action)
+    name = who.get("name") or who.get("employee_id") or "Someone"
+    title = f"Targets changed — {changed[0]['store']}" if len(changed) == 1 else f"Targets changed — {len(changed)} stores"
+    more = f"; +{len(changed) - 6} more" if len(changed) > 6 else ""
+    return title, f"{name} ({who.get('employee_id') or '—'}) {verb}. " + "; ".join(line(r) for r in changed[:6]) + more + f". Details: Target Change Log ({log_id})."
+
+
+async def _alert(action: str, who: dict, file_name: str, log_id: str, stores: list, restored_from: Optional[str]) -> None:
+    """pt.543 — in-app note (+ phone push) to Tharique and Bimal; not to the person who saved it, never for QA test accounts."""
+    try:
+        txt = alert_text(action, who, file_name, log_id, stores, restored_from)
+        me = str(who.get("employee_id") or "")
+        if not txt or (me and await db.users.find_one({"employee_id": me, "is_test_account": True}, {"_id": 1})):
+            return
+        from helpers.notifications import create_notification
+        for eid in ALERT_IDS:
+            if eid != me:
+                await create_notification(title=txt[0], message=txt[1], notification_type="target_change", recipient_employee_id=eid,
+                                          reference_type="target_upload_log", reference_id=log_id)
+    except Exception as e:  # noqa: BLE001 — a failed note never undoes a saved upload
+        logger.warning("[target-log] change alert failed: %s", e)
 
 
 async def restore(log_id: str, side: str, *, preview: bool, actor: Optional[dict]) -> Optional[dict]:

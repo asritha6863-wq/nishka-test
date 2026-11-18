@@ -212,7 +212,7 @@ function _asLateForm(L, canEdit) {
           <div id="lr-preview-out" data-testid="lr-preview-out"></div></div></div>
       <div style="${box}"><b style="font-size:13px">Salary cut-off</b>
         <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px;flex-wrap:wrap">Attendance counts up to the <input id="lr-cutoff" data-testid="lr-cutoff" type="number" min="0" max="28" value="${L.cutoff_day ?? 25}" style="${sm}"> th of the month (0 = whole calendar month)</label>
-        <p style="font-size:12px;color:#6b7280;margin:6px 0 0">After the cut-off, the rest of the month is paid as present; absences, leave and late time on those days are cut in the next month's salary. Staff still on annual leave at month end (back next month) have their salary held; it is paid together with the month they are back.</p>
+        <p style="font-size:12px;color:#6b7280;margin:6px 0 0">After the cut-off, the rest of the month is paid as present; only approved unpaid leave (and late time) on those days is cut in the next month's salary — absences there are not cut. Staff still on annual leave at month end (back next month) have their salary held; it is paid together with the month they are back.</p>
         <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px">Carry absences from <input id="lr-cutstart" data-testid="lr-cutstart" type="date" value="${L.cutoff_start || '2026-11-01'}" style="padding:5px;border:1px solid #d1d5db;border-radius:6px"> (days before this are never cut)</label></div>
       ${canEdit ? '' : '<p style="font-size:12px;color:#991B1B;margin-top:10px">View only — HR, Super Admin or 007 can change these.</p>'}`;
 }

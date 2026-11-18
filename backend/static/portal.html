@@ -787,8 +787,8 @@ function canSeeModule(moduleKey) {
   const rbacKey = {'attendance-sheet': 'attendance_sheet', 'late-rules': 'attendance_sheet', 'employee-salary': 'payroll_salary', 'payroll-process': 'payroll_salary',
                    'payslips': 'payroll_salary', 'payroll-analytics': 'payroll_salary'}[moduleKey];
   const holds = rbacKey && (((currentUser.held_actions || {})[rbacKey]) || []).includes('view');
-  // pt.527 — payroll approvers (Payroll Settings → approval steps) open Payroll Processing / Payslips for the runs sent to them
-  if (rbacKey && !holds && currentUser.payroll_approver && ['payroll-process', 'payslips'].includes(moduleKey)) return true;
+  // pt.543 — Payroll Processing / Payslips are locked to HR, Super Admin and 007 (+ a personal Permission Center grant); approvers no longer
+  if (['payroll-process', 'payslips'].includes(moduleKey) && !currentUser.payroll_access) return false;
   if (rbacKey && !holds) return false;
   if (currentUser.is_admin === true) return true;
   // v213.103 (01/06/2026): An explicit per-user `portal_access` whitelist is
@@ -1479,7 +1479,7 @@ async function refreshCurrentUserAccess(notifyOnChange) {
       JSON.stringify(currentUser.portal_access || []) !== JSON.stringify(d.portal_access || []) ||
       JSON.stringify(currentUser.portal_branches || []) !== JSON.stringify(d.portal_branches || []) ||
       JSON.stringify(currentUser.employees_actions || []) !== JSON.stringify(d.employees_actions || []) ||
-      JSON.stringify(currentUser.held_actions || {}) !== JSON.stringify(d.held_actions || {}) || !!currentUser.payroll_approver !== !!d.payroll_approver ||
+      JSON.stringify(currentUser.held_actions || {}) !== JSON.stringify(d.held_actions || {}) || !!currentUser.payroll_access !== !!d.payroll_access ||
       !!currentUser.is_admin !== !!d.is_admin ||
       currentUser.role !== d.role;
     if (!changed) return;
@@ -1487,7 +1487,7 @@ async function refreshCurrentUserAccess(notifyOnChange) {
     currentUser.portal_branches = d.portal_branches;
     currentUser.employees_actions = d.employees_actions || [];   // pt.412 — Employee Management Edit / Add ticks
     currentUser.held_actions = d.held_actions || {};             // pt.526 — salary / attendance-sheet rights
-    currentUser.payroll_approver = !!d.payroll_approver;         // pt.527
+    currentUser.payroll_access = !!d.payroll_access;             // pt.543
     currentUser.is_admin = d.is_admin;
     currentUser.role = d.role;
     localStorage.setItem('portal_user', JSON.stringify(currentUser));

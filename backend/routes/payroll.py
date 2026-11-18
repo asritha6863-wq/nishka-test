@@ -580,7 +580,7 @@ async def generate_payroll(data: PayrollGenerate, request: Request):
                                "days": 0.5 * n, "amount": round(daily_rate * 0.5 * n, 2)})
         unpaid_deduction = round(daily_rate * (unpaid_days - late_days_cut), 2)
         if unpaid_deduction > 0:
-            carried = f" (incl. {t['carried_unpaid']:g} day{'s' if t['carried_unpaid'] != 1 else ''} from {t['window']['carried_from'][8:10]}/{t['window']['carried_from'][5:7]} onwards)" if t and t.get("carried_unpaid") else ""
+            carried = f" (incl. {t['carried_unpaid']:g} day{'s' if t['carried_unpaid'] != 1 else ''} unpaid leave from {t['window']['carried_from'][8:10]}/{t['window']['carried_from'][5:7]} onwards)" if t and t.get("carried_unpaid") else ""
             deductions.append({"name": ("Absent / unpaid leave / before joining" + carried) if t else "Unpaid Leave Deduction", "days": unpaid_days - late_days_cut, "amount": unpaid_deduction})
 
         # Advance/Loan deduction
@@ -606,7 +606,7 @@ async def generate_payroll(data: PayrollGenerate, request: Request):
             "leave_days": leave_days,
             "unpaid_leave_days": unpaid_days,
             "attendance_sheet": ({**{k: t[k] for k in ("P", "HD", "A", "WO", "H", "AL", "SL", "UL", "OL", "paid_days", "unpaid_days", "not_employed", "late_days", "late_min",
-                                                      "late_counted", "late_hd", "late_by_rule", "assumed_present", "carried_unpaid")}, "window": t["window"]} if t else None),
+                                                      "late_counted", "late_hd", "late_by_rule", "assumed_present", "carried_unpaid", "carried_excused")}, "window": t["window"]} if t else None),
             "hold": ({"on": True, "reason": f"Annual leave {', '.join(on_al[emp_id])} — paid when back", "held_by": "system", "held_at": now.isoformat()} if emp_id in on_al else None),
             "held_release": [] if emp_id in on_al else held_before.get(emp_id, []),
             "holidays_worked": holidays_worked,

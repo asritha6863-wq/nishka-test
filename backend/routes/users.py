@@ -4451,9 +4451,9 @@ async def get_canonical_branch_names(requester_id: Optional[str] = None):
 
 
 
-async def _payroll_approvers() -> set:
-    from routes.payroll_flow import approver_ids
-    return await approver_ids()
+async def _payroll_access(employee_id: str) -> bool:
+    from routes.payroll_flow import can_open
+    return await can_open(employee_id)
 
 
 @router.get("/users/{employee_id}/portal-access")
@@ -4504,7 +4504,7 @@ async def get_portal_access(employee_id: str, requester_id: Optional[str] = None
         "role": u.get("role"),
         "employees_actions": await _held_actions(employee_id, "employees"),
         "held_actions": {m: await _held_actions(employee_id, m) for m in _PORTAL_ACTION_MODULES},  # pt.526
-        "payroll_approver": employee_id in await _payroll_approvers(),  # pt.527 — sees Payroll Processing for the runs sent to them
+        "payroll_access": await _payroll_access(employee_id),  # pt.543 — Payroll Processing / Payslips: HR, Super Admin, 007 (+ personal grants)
         "action_modules": {m: {"portal_key": v["portal_key"], "actions": [a for a in v["actions"] if a != "view"], "labels": v["labels"],
                                "sensitive": bool(v.get("sensitive"))} for m, v in _PORTAL_ACTION_MODULES.items()},
     }
