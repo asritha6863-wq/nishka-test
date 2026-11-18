@@ -32,7 +32,7 @@ export function HandoffModal({ visible, ticketId, onClose, onDone }: { visible: 
     } catch (e: any) { notify('Not done', e?.response?.data?.detail || 'Please try again'); } finally { setBusy(false); }
   };
   const Mode = ({ m, label, sub, disabled }: { m: 'loop-in' | 'hand-over'; label: string; sub: string; disabled?: boolean }) => (
-    <TouchableOpacity disabled={disabled} onPress={() => setMode(m)} style={[styles.mode, mode === m && styles.modeOn, disabled && { opacity: 0.45 }]} testID={`handoff-mode-${m}`}>
+    <TouchableOpacity key={m} disabled={disabled} onPress={() => setMode(m)} style={[styles.mode, mode === m && styles.modeOn, disabled && { opacity: 0.45 }]} testID={`handoff-mode-${m}`}>
       <Ionicons name={mode === m ? 'radio-button-on' : 'radio-button-off'} size={18} color={Colors.primary} />
       <View style={{ flex: 1 }}><Text style={styles.modeLabel}>{label}</Text><Text style={styles.sub}>{sub}</Text></View>
     </TouchableOpacity>
@@ -43,8 +43,8 @@ export function HandoffModal({ visible, ticketId, onClose, onDone }: { visible: 
         <View style={styles.head}><Text style={styles.title}>Involve another department</Text><TouchableOpacity onPress={onClose} testID="handoff-close"><Ionicons name="close" size={22} color="#64748B" /></TouchableOpacity></View>
         {!opts ? <ActivityIndicator color={Colors.primary} style={{ marginVertical: 30 }} /> : (
           <ScrollView contentContainerStyle={{ paddingBottom: 10 }}>
-            <Mode m="loop-in" label="Loop in — you keep it" sub="They are told on WhatsApp + app, see it in My Tickets and can reply on it" />
-            <Mode m="hand-over" label="Hand over — they take it" sub={opts.can_hand_over ? 'They become the owner; the store is told who has it now' : opts.hand_over_blocked || 'Not possible for this ticket'} disabled={!opts.can_hand_over} />
+            {Mode({ m: 'loop-in', label: 'Loop in — you keep it', sub: 'They are told on WhatsApp + app, see it in My Tickets and can reply on it' })}
+            {Mode({ m: 'hand-over', label: 'Hand over — they take it', sub: opts.can_hand_over ? 'They become the owner; the store is told who has it now' : opts.hand_over_blocked || 'Not possible for this ticket', disabled: !opts.can_hand_over })}
             <Text style={styles.label}>Who?</Text>
             {opts.departments.map((d) => (
               <View key={d.category} style={styles.dept} testID={`handoff-dept-${d.category}`}>
