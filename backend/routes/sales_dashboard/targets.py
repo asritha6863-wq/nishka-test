@@ -1060,6 +1060,8 @@ async def upload_employee_targets_excel(
         raise HTTPException(status_code=400, detail=f"Missing required columns: {sorted(missing)}")
     col_idx = {h: i for i, h in enumerate(raw_headers)}
 
+    from helpers.target_upload_log import MemColl
+
     async def _apply(colls: dict):
         coll = colls["employee_sales_targets"]
         pairs: set = set()
@@ -1178,7 +1180,7 @@ async def upload_employee_targets_excel(
                     "source": "excel-upload",
                 })
 
-        if audit_inserts and not preview:
+        if audit_inserts and not isinstance(coll, MemColl):  # pt.540 — only the live write keeps an audit trail
             await db.employee_target_audit.insert_many(audit_inserts)
 
         return {

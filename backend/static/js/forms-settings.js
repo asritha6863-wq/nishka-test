@@ -1281,6 +1281,7 @@ async function upload(type, prefix) {
   const btn = document.getElementById(prefix+'-btn');
   const branch = window._uploadBranch || '';
   if(!input.files.length) return;
+  const btnLabel = btn.textContent;
   btn.disabled=true; btn.innerHTML='<span class="loading"></span> Uploading...';
   const file = input.files[0];
   const fd = new FormData(); fd.append('file', file);
@@ -1310,7 +1311,7 @@ async function upload(type, prefix) {
       });
       if (out.cancelled) {
         result.className = 'result show error'; result.textContent = 'Cancelled — nothing was saved.';
-        btn.disabled = false; btn.textContent = 'Upload Targets'; return;
+        btn.disabled = false; btn.textContent = btnLabel; return;
       }
       res = out.res; data = out.data;
     } else {
@@ -1342,7 +1343,7 @@ async function upload(type, prefix) {
       if (type === 'targets') loadTargetsLastUpload();
     }
   } catch(e) { result.className='result show error'; result.textContent='Error: '+e.message; }
-  btn.disabled=false; btn.textContent='Upload';
+  btn.disabled=false; btn.textContent=btnLabel;
 }
 
 async function uploadSalespersonTargets() {

@@ -93,7 +93,7 @@
         <div class="tul-head"><div class="tul-kicker">${esc(opts.kicker || 'PREVIEW · NOTHING SAVED YET')}</div>
           <div class="tul-title">${esc(opts.title || 'Check the new targets before saving')}</div>
           <div class="tul-sub">${opts.file ? `<b>${esc(opts.file)}</b> · ` : ''}<span data-testid="tul-preview-summary">${changed} of ${total} store(s) change</span> · YTD and MTD as of ${esc(asOf.date || '')}. Changed stores are highlighted; the struck-out figure is today's target.</div></div>
-        <div class="tul-body">${warningsHtml(data)}${changed ? '' : '<div class="tul-note i" data-testid="tul-preview-nochange">Nothing changes for any store — saving keeps the same figures.</div>'}${storesTable(data.stores, asOf, 'tul-preview-table')}</div>
+        <div class="tul-body">${opts.note ? `<div class="tul-note i" data-testid="tul-preview-note">${esc(opts.note)}</div>` : ''}${warningsHtml(data)}${changed ? '' : '<div class="tul-note i" data-testid="tul-preview-nochange">Nothing changes for any store — saving keeps the same figures.</div>'}${storesTable(data.stores, asOf, 'tul-preview-table')}</div>
         <div class="tul-foot"><button class="tul-btn" data-testid="tul-preview-cancel">Cancel</button>
           <button class="tul-btn pri" data-testid="tul-preview-save">${esc(opts.saveLabel || 'Save these targets')}</button></div></div>`;
       const done = (v) => { back.remove(); resolve(v); };
@@ -116,12 +116,13 @@
     return { res, data: await res.json().catch(() => ({})) };
   };
 
-  let _access = null;
+  const _access = {};  // per signed-in employee — a logout / login on the same tab re-checks
   window.tulInitLogButtons = async function () {
-    if (_access === null) {
-      try { const r = await fetch(API + '/target-upload-log/access'); _access = r.ok ? !!(await r.json()).allowed : false; } catch (e) { _access = false; }
+    const uid = (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '';
+    if (!(uid in _access)) {
+      try { const r = await fetch(API + '/target-upload-log/access'); _access[uid] = r.ok ? !!(await r.json()).allowed : false; } catch (e) { _access[uid] = false; }
     }
-    document.querySelectorAll('.tul-log-btn').forEach(b => { b.style.display = _access ? '' : 'none'; });
+    document.querySelectorAll('.tul-log-btn').forEach(b => { b.style.display = _access[uid] ? '' : 'none'; });
   };
 
   const ACTION = { upload: 'UPLOAD', restore: 'RESTORED', undo: 'UNDONE' };
@@ -198,6 +199,7 @@
         kicker: 'PREVIEW · NOTHING CHANGED YET',
         title: side === 'after' ? `Restore the targets saved by ${logId}` : `Undo ${logId} — put back the figures from before it`,
         saveLabel: side === 'after' ? 'Restore now' : 'Undo now',
+        note: 'This replaces every target for the same months / year as that entry, so any change made to those months after it is replaced too. The table below shows exactly what each store will become — and this step is logged, so it can be undone.',
       });
       if (!ok) return;
       if (msg) msg.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Saving…';

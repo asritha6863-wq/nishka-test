@@ -2169,7 +2169,7 @@ async def build_export_direct(
         disp = resp.headers.get("content-disposition", "")
         import re as _re
         m = _re.search(r'filename="([^"]+)"', disp)
-        filename = m.group(1) if m else f"report.{format}"
+        filename = (m.group(1) if m else f"report.{format}").replace("/", "-")
         return content_bytes, media_type, filename
     finally:
         # Drop large local refs ASAP so the next request doesn't OOM.
