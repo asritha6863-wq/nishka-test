@@ -88,6 +88,7 @@ async function renderPayrollSettings(c) {
 // pt.527 — payroll approval steps (only 007 changes them): HR prepares → each step approves → final
 async function _pfRender() {
   const r = await fetch(API + '/payroll/flow');
+  if (!r.ok) { const el = document.getElementById('pf-card'); if (el) el.innerHTML = ''; return; }   // pt.543 — only payroll people see the steps
   window._pf = await r.json();
   _pfPaint();
 }
@@ -292,10 +293,11 @@ function _payBadge(r) {
   return b(_ssEsc(r.status), '#555', '#eee');
 }
 
+const _PAY_LOCKED = '<div class="card" data-testid="payroll-locked" style="border-left:4px solid #C62828"><h3 style="margin:0 0 6px">Payroll is locked</h3><p style="margin:0;color:#555;font-size:13px">Payroll Processing and Payslips are only for HR, Super Admin and 007. Your own payslip is in the app → Attendance → Payslips.</p></div>';
 async function renderPayrollProcess(c) {
   const now = new Date();
   let runs = [], flow = { steps: [] };
-  try { const r = await fetch(API + '/payroll/runs?year=' + now.getFullYear()); runs = r.ok ? await r.json() : []; } catch (e) {}
+  try { const r = await fetch(API + '/payroll/runs?year=' + now.getFullYear()); if (r.status === 403) { c.innerHTML = '<div class="page-header"><h2>Payroll Processing</h2></div>' + _PAY_LOCKED; return; } runs = r.ok ? await r.json() : []; } catch (e) {}
   try { flow = await (await fetch(API + '/payroll/flow')).json(); } catch (e) {}
   const canPrep = typeof _ssCan !== 'function' || _ssCan('update');
   const me = currentUser.employee_id, owner = me === '007' || currentUser.role === 'superadmin';
@@ -366,7 +368,7 @@ let _payslipRunId='';
 
 async function renderPayslips(c) {
   let payslips=[]; let runs=[];
-  try{const r=await fetch(API+'/payroll/runs');runs=r.ok?await r.json():[];}catch(e){}
+  try{const r=await fetch(API+'/payroll/runs');if(r.status===403){c.innerHTML='<div class="page-header"><h2>Payslips</h2></div>'+_PAY_LOCKED;return;}runs=r.ok?await r.json():[];}catch(e){}
   const runId=_payslipRunId||(runs.length>0?runs[0].run_id:'');
   if(runId){try{const r=await fetch(API+'/payroll/payslips?run_id='+runId);payslips=r.ok?await r.json():[];}catch(e){}}
   const selRun=runs.find(r=>r.run_id===runId);

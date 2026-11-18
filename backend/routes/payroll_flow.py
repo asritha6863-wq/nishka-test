@@ -120,6 +120,8 @@ async def _notify_step(run: dict, i: int, flow: List[dict]) -> None:
 @router.get("/flow")
 async def get_flow(request: Request):
     actor = current_actor(request) or {}
+    if not (is_owner(actor) or await can_open(_eid(actor))):
+        raise HTTPException(status_code=403, detail="Payroll is locked to HR, Super Admin and 007")
     flow = await steps()
     return {"steps": [{"label": s["label"], "mode": s.get("mode") or "any", "approvers": await _named([str(x) for x in s.get("approvers") or []])} for s in flow],
             "locked_out": await _named(list(dict.fromkeys(a for s in flow for a in s.get("locked_out") or []))), "can_edit": is_owner(actor)}
