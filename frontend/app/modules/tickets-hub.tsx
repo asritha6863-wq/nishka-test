@@ -83,7 +83,10 @@ export default function TicketsHubPage() {
   const [permissionsLoaded, setPermissionsLoaded] = useState(false);
   
   const [activePriorityFilter, setActivePriorityFilter] = useState<string | null>(null);
-  const [myBucket, setMyBucket] = useState<Bucket>('active');  // pt.536 — default: what he has to work on
+  const [buckets, setBuckets] = useState<Record<string, Bucket>>({});  // pt.536 — per tab; default: what has to be worked on
+  const myBucket = buckets[activeTab] || 'active';
+  const setMyBucket = (b: Bucket) => setBuckets((m) => ({ ...m, [activeTab]: b }));
+  const sortedTab = ['my-tickets', 'it-queue', 'team-tickets', 'all'].includes(activeTab);
   const [mySort, setMySort] = useState<SortMode>('urgent');
   
   // Create ticket modal
@@ -159,19 +162,20 @@ export default function TicketsHubPage() {
           const res = await api.get(`/tickets/my-tickets/${user?.employee_id}?role=${user?.role}`);
           ticketData = res.data;
         } else if (activeTab === 'team-tickets') {
-          const res = await api.get(`/tickets/team/${user?.employee_id}`);
+          const res = await api.get(`/tickets/team/${user?.employee_id}?worklist=true`);
           ticketData = res.data.tickets || [];
         } else if (activeTab === 'pending') {
           const res = await api.get(`/tickets?status=pending_approval&pending_approval_by=${user?.employee_id}&viewer_id=${viewerId}`);
           ticketData = res.data.tickets;
         } else if (activeTab === 'it-queue') {
           const [res, assigned] = await Promise.all([
-            api.get(`/tickets?status=approved&viewer_id=${viewerId}`),
-            api.get(`/tickets?assigned_to=${user?.employee_id}&viewer_id=${viewerId}`),
+            api.get(`/tickets?status=approved&viewer_id=${viewerId}&worklist=true`),
+            api.get(`/tickets?assigned_to=${user?.employee_id}&viewer_id=${viewerId}&worklist=true`),
           ]);
-          ticketData = [...res.data.tickets, ...assigned.data.tickets.filter((t: Ticket) => t.status !== 'approved')];
+          const seen = new Set(res.data.tickets.map((t: Ticket) => t.ticket_id));  // pt.536 — tickets assigned to me always show, whatever their status
+          ticketData = [...res.data.tickets, ...assigned.data.tickets.filter((t: Ticket) => !seen.has(t.ticket_id))];
         } else if (activeTab === 'all') {
-          const res = await api.get(`/tickets?viewer_id=${viewerId}`);
+          const res = await api.get(`/tickets?viewer_id=${viewerId}&worklist=true`);
           ticketData = res.data.tickets;
         } else if (activeTab === 'dashboard') {
           const isIT = ['it_engineer', 'it_manager'].includes(user?.role);
@@ -456,8 +460,8 @@ export default function TicketsHubPage() {
           renderDashboard()
         ) : (
           <View style={styles.ticketList}>
-            {activeTab === 'my-tickets' && tickets.length > 0 && <MyTicketsFilter tickets={tickets} bucket={myBucket} sort={mySort} onBucket={setMyBucket} onSort={setMySort} />}
-            {activeTab === 'my-tickets' && tickets.length > 0 ? (
+            {sortedTab && tickets.length > 0 && <MyTicketsFilter tickets={tickets} bucket={myBucket} sort={mySort} onBucket={setMyBucket} onSort={setMySort} />}
+            {sortedTab && tickets.length > 0 ? (
               arrangeTickets(tickets, myBucket, mySort).length === 0
                 ? <View style={styles.emptyState} testID="my-tickets-empty"><Ionicons name="checkmark-done-outline" size={44} color={Colors.textDisabled} /><Text style={styles.emptyText}>Nothing here</Text></View>
                 : arrangeTickets(tickets, myBucket, mySort).map((ticket) => renderTicketCard(ticket))

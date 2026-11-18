@@ -125,6 +125,10 @@ async def engine_settings() -> dict:
 async def _ping(eid: str, title: str, message: str, wa: str, notif_type: str, ticket_id: str, whatsapp: bool = True, reference_type: str = "ticket") -> dict:
     from routes.procurement_alerts import _contacts
     from routes.whatsapp_service import send_whatsapp_text
+    if reference_type == "ticket" and ticket_id:  # pt.536 — a QA test ticket never reaches a real person (escalations, nudges, every ping)
+        t = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0, "created_by": 1})
+        if t and await _qa_to_real(t, str(eid)):
+            return {"employee_id": str(eid), "name": "", "whatsapp": "skipped (QA ticket)"}
     people = await _contacts({"employee_id": str(eid)})
     row = {"employee_id": str(eid), "name": people[0]["name"] if people else "", "whatsapp": None}
     if people and whatsapp:

@@ -1030,8 +1030,19 @@ async def _resolve_team_member_ids(employee_id: str) -> list:
     return [m["employee_id"] for m in members]
 
 
+_DONE = ["closed", "rejected", "cancelled"]
+_LIST_PROJ = {"_id": 0, "attachments": 0, "setup_checklist": 0, "escalation_history": 0, "reply_nudges": 0}
+
+
+async def _worklist(query: dict) -> list:
+    """pt.536 — every unfinished ticket (oldest first) + the latest 50 finished ones; the app filters + sorts them."""
+    open_ = await db.tickets.find({"$and": [query, {"status": {"$nin": _DONE}}]}, _LIST_PROJ).sort("created_at", 1).to_list(500)
+    closed = await db.tickets.find({"$and": [query, {"status": {"$in": _DONE}}]}, _LIST_PROJ).sort("created_at", -1).limit(50).to_list(50)
+    return open_ + closed
+
+
 @router.get("/tickets/team/{employee_id}")
-async def get_team_tickets(employee_id: str, status: Optional[str] = None, limit: int = 50, skip: int = 0):
+async def get_team_tickets(employee_id: str, status: Optional[str] = None, limit: int = 50, skip: int = 0, worklist: bool = False):
     """Get tickets created by the manager/director's team (their store/branch staff)."""
     team_ids = await _resolve_team_member_ids(employee_id)
     if not team_ids:
@@ -1040,6 +1051,9 @@ async def get_team_tickets(employee_id: str, status: Optional[str] = None, limit
     query = {"created_by": {"$in": team_ids}}
     if status:
         query["status"] = status
+    if worklist:
+        rows = await _worklist(query)
+        return {"tickets": rows, "total": len(rows), "team_count": len(team_ids)}
 
     tickets = await db.tickets.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
     total = await db.tickets.count_documents(query)
@@ -1184,7 +1198,8 @@ async def get_tickets(
     pending_approval_by: Optional[str] = None,
     viewer_id: Optional[str] = None,
     limit: int = 50,
-    skip: int = 0
+    skip: int = 0,
+    worklist: bool = False,
 ):
     """Get tickets with filters + role-based visibility when viewer_id is provided"""
     query = {}
@@ -1215,6 +1230,9 @@ async def get_tickets(
                 query = {"$and": [query, visibility_query]}
             elif "$or" in visibility_query:
                 query.update(visibility_query)
+    if worklist:  # pt.536 — IT Queue / All Tickets list: filters + urgent-first order happen in the app
+        rows = await _worklist(query)
+        return {"tickets": rows, "total": len(rows), "limit": len(rows), "skip": 0}
     
     tickets = await db.tickets.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
     total = await db.tickets.count_documents(query)
@@ -2272,12 +2290,7 @@ async def get_ticket_dashboard_overview(viewer_id: str):
 async def get_my_tickets(employee_id: str, role: str = "employee"):
     """Get tickets relevant to a user — always scoped to their own tickets (created by / assigned to them).
     pt.536 — every unfinished ticket comes back (the list filters + sorts them); finished ones only the latest 50."""
-    mine = {"$or": [{"created_by": employee_id}, {"assigned_to": employee_id}]}
-    done = ["closed", "rejected", "cancelled"]
-    proj = {"_id": 0, "attachments": 0, "setup_checklist": 0, "escalation_history": 0, "reply_nudges": 0}
-    open_ = await db.tickets.find({**mine, "status": {"$nin": done}}, proj).sort("created_at", 1).to_list(500)
-    closed = await db.tickets.find({**mine, "status": {"$in": done}}, proj).sort("created_at", -1).limit(50).to_list(50)
-    return open_ + closed
+    return await _worklist({"$or": [{"created_by": employee_id}, {"assigned_to": employee_id}]})
 
 @router.get("/it-engineers")
 async def get_it_engineers():
