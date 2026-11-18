@@ -250,6 +250,8 @@ from routes import ticket_escalation  # pt.324 — helpdesk assignment pings · 
 app.include_router(ticket_escalation.router)
 from routes import ticket_actions  # pt.326 — quick replies · store reopen · follow-up tickets
 app.include_router(ticket_actions.router)
+from routes import ticket_handoff  # noqa: E402  pt.538 — loop in another department / hand over
+app.include_router(ticket_handoff.router)
 from routes import ticket_jobs  # pt.327 — digest Excel e-mail · daily plan · trend alerts · confirmation nudges
 app.include_router(ticket_jobs.router)
 from routes import ticket_payment  # pt.329 — JewelStep payment-mode correction tickets + weekly register

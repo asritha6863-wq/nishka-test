@@ -37,7 +37,7 @@ DEFAULT_ENGINE = {"nudge_hours": 4, "work_start": 9, "work_end": 21, "esc_start"
                   "sla_alerts_enabled": True, "sla_cc_hours": 24,
                   "scorecard_enabled": True, "scorecard_day": 1, "scorecard_hour_uae": 9,
                   # pt.329 — payment-mode corrections
-                  "pm_owner_id": None, "pm_finance_ids": ["107"], "pm_register_enabled": True, "pm_register_day": 0, "pm_register_hour_uae": 9, "pm_register_ids": ["107", "007"],
+                  "pm_owner_id": None, "pm_finance_ids": ["107"], "pm_inform_ids": ["081"], "pm_register_enabled": True, "pm_register_day": 0, "pm_register_hour_uae": 9, "pm_register_ids": ["107", "007"],
                   "pm_modes": ["Cash", "Card", "Tabby", "Tamara", "Bank transfer", "Cheque", "Old gold exchange", "Gift voucher / credit note", "Other"],
                   # pt.330 — repeat-offender alert (same cashier) · store satisfaction rating
                   "pm_repeat_threshold": 3, "pm_repeat_window_days": 30,
@@ -163,6 +163,12 @@ async def notify_assigned(ticket: dict, assignee_id: str, approved_by_name: str 
     lead = f"Raised by {ticket.get('created_by_name')}" + (f", approved by {approved_by_name}" if approved_by_name else "") + f". {ticket.get('title')}.{due}"
     wa = f"🎫 New ticket assigned to you · {_summary(ticket)} | {lead} | Open: {ticket_link(tid)}"
     rows = [await _ping(assignee_id, f"🎫 New ticket · {tid}" + (" · EMERGENCY" if ticket.get("emergency") else ""), lead, wa, "ticket_assigned", tid)]
+    if ticket.get("payment_correction"):  # pt.538 — Finance (e.g. Bimal) kept informed of every cash / card difference reaching its owner
+        pm = ticket["payment_correction"]
+        info = f"{ticket.get('store_name') or ''}: invoice {pm.get('invoice_no')} · {pm.get('wrong_mode')} → {pm.get('correct_mode')} · AED {pm.get('amount')} — handled by {ticket.get('assigned_to_name') or assignee_id}."
+        for fid in (await engine_settings()).get("pm_inform_ids") or []:
+            if str(fid) != str(assignee_id):
+                await _ping(str(fid), f"💳 Payment-mode correction · {tid}", info, "", "ticket_pm_informed", tid, whatsapp=False)
     await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": tid, "action": "assignee_notified", "performed_by": "system", "performed_by_name": "Nishka One",
                                          "details": f"{rows[0]['name'] or assignee_id} notified (WhatsApp {rows[0]['whatsapp'] or 'off'} + in-app)", "created_at": _now()})
     return rows
@@ -619,6 +625,7 @@ class EngineSettingsIn(BaseModel):
     scorecard_hour_uae: Optional[int] = None
     pm_owner_id: Optional[str] = None
     pm_finance_ids: Optional[List[str]] = None
+    pm_inform_ids: Optional[List[str]] = None  # pt.538 — told (in-app) each time a payment-mode correction reaches its owner
     pm_register_ids: Optional[List[str]] = None
     pm_register_enabled: Optional[bool] = None
     pm_register_day: Optional[int] = None
@@ -692,7 +699,7 @@ async def put_engine_settings(body: EngineSettingsIn, request: Request):
         if len(modes) < 2:
             raise HTTPException(status_code=400, detail="Keep at least two payment modes")
         new["pm_modes"] = modes
-    for fld in ("digest_recipient_ids", "digest_email_ids", "pm_finance_ids", "pm_register_ids"):
+    for fld in ("digest_recipient_ids", "digest_email_ids", "pm_finance_ids", "pm_inform_ids", "pm_register_ids"):
         val = getattr(body, fld)
         if val is not None:
             ids = [str(x).strip() for x in val if str(x).strip()]

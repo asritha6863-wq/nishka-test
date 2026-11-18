@@ -573,6 +573,16 @@ export default function CreateTicketPage() {
             
             <Text style={styles.stepTitle}>Select the specific issue</Text>
             
+            {/* pt.538 — cash / card difference raised under Finance → the payment-mode correction form (IT owner, Finance kept informed) */}
+            {selectedCategory === 'finance' && !!categories.it_hardware?.types.find((t) => t.code === 'ITH017') && (
+              <TouchableOpacity style={[styles.typeCard, { borderColor: '#F59E0B', borderWidth: 1.5 }]} onPress={() => { const pmType = categories.it_hardware.types.find((t) => t.code === 'ITH017')!; setSelectedCategory('it_hardware'); selectType(pmType); }} testID="type-finance-cash-card-difference">
+                <View style={styles.typeInfo}>
+                  <Text style={styles.typeName}>Cash / card difference (wrong payment mode)</Text>
+                  <Text style={styles.typeCode}>Handled by IT in JewelStep · Finance kept informed</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color="#B45309" />
+              </TouchableOpacity>
+            )}
             {categories[selectedCategory].types.filter((type) => type.code !== 'ITH019' || canKyc).map((type) => (
               <TouchableOpacity
                 key={type.code}

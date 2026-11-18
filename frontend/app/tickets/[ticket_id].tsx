@@ -28,6 +28,7 @@ import { TicketAssetsCard } from '../../components/assets/TicketAssetsCard';
 import { SetupChecklist } from '../../components/tickets/SetupChecklist';
 import { SetupHandover } from '../../components/tickets/SetupHandover';
 import { TicketAlerts } from '../../components/tickets/TicketAlerts';
+import { HandoffModal, LoopedInList, Looped } from '../../components/tickets/HandoffModal';
 import { PaymentCorrectionCard } from '../../components/tickets/PaymentCorrectionCard';
 import { RatingStrip } from '../../components/tickets/RatingStrip';
 import { LowRatingFollowUp } from '../../components/tickets/LowRatingFollowUp';
@@ -89,6 +90,7 @@ interface LinkedPR {
 interface Ticket {
   ticket_id: string;
   started_at?: string;
+  looped_in?: Looped[];
   title: string;
   description: string;
   category: string;
@@ -193,6 +195,7 @@ export default function TicketDetailPage() {
   const [showCommentModal, setShowCommentModal] = useState(false);
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [showResolveModal, setShowResolveModal] = useState(false);
+  const [showHandoff, setShowHandoff] = useState(false);
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showRejectResolutionModal, setShowRejectResolutionModal] = useState(false);
@@ -799,6 +802,14 @@ export default function TicketDetailPage() {
             {/* Title & Description */}
             <Text style={styles.ticketTitle} selectable>{ticket.title}</Text>
             <Text style={styles.ticketDescription} selectable>{ticket.description}</Text>
+            <LoopedInList people={ticket.looped_in} />
+            {canResolve && !['closed', 'rejected', 'cancelled'].includes(ticket.status) && (
+              <TouchableOpacity style={styles.handoffBtn} onPress={() => setShowHandoff(true)} testID="handoff-open">
+                <Ionicons name="people-circle-outline" size={18} color={Colors.primary} />
+                <Text style={styles.handoffText}>Loop in or hand over to another department</Text>
+                <Ionicons name="chevron-forward" size={16} color={Colors.primary} />
+              </TouchableOpacity>
+            )}
             {showStart && (
               <View style={styles.startHint} testID="start-work-hint">
                 <Ionicons name="information-circle-outline" size={16} color="#5B21B6" />
@@ -1073,6 +1084,7 @@ export default function TicketDetailPage() {
         )}
       </ScrollView>
 
+      <HandoffModal visible={showHandoff} ticketId={ticket.ticket_id} onClose={() => setShowHandoff(false)} onDone={() => { setShowHandoff(false); loadTicket(); }} />
       {/* Action Buttons */}
       {renderActionButtons().length > 0 && (
         <View style={styles.actionBar}>
@@ -1778,6 +1790,8 @@ const styles = StyleSheet.create({
     color: Colors.textDisabled,
     marginTop: 4,
   },
+  handoffBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: '#DDD6FE', borderRadius: 10, padding: 10, marginTop: 10 },
+  handoffText: { flex: 1, fontSize: 13, fontWeight: '700', color: Colors.primary },
   startHint: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#F5F3FF', borderRadius: 10, padding: 10, marginTop: 10 },
   startHintText: { flex: 1, fontSize: 12.5, color: '#5B21B6', lineHeight: 17, fontWeight: '600' },
   actionBar: {

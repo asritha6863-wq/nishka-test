@@ -1,0 +1,107 @@
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, Modal, TouchableOpacity, TextInput, ScrollView, ActivityIndicator } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { api } from '../../services/api';
+import { showAlert as notify } from '../../utils/dialog';
+import Colors from '../../constants/Colors';
+
+// pt.538 — loop in another department (the handler keeps the ticket) or hand it over (they become the owner)
+type Person = { employee_id: string; name: string; level: number; looped_in?: boolean; is_owner?: boolean };
+type Dept = { category: string; name: string; people: Person[] };
+type Opts = { departments: Dept[]; can_loop_in: boolean; can_hand_over: boolean; hand_over_blocked: string };
+export type Looped = { employee_id: string; name: string; department: string; by_name?: string; at?: string; note?: string };
+
+export function HandoffModal({ visible, ticketId, onClose, onDone }: { visible: boolean; ticketId: string; onClose: () => void; onDone: () => void }) {
+  const [opts, setOpts] = useState<Opts | null>(null);
+  const [mode, setMode] = useState<'loop-in' | 'hand-over'>('loop-in');
+  const [pick, setPick] = useState<{ category: string; employee_id: string; name: string } | null>(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!visible) return;
+    setOpts(null); setPick(null); setNote(''); setMode('loop-in');
+    api.get(`/tickets/${ticketId}/handoff-options`).then((r) => setOpts(r.data)).catch((e) => { notify('Not available', e?.response?.data?.detail || 'Could not load departments'); onClose(); });
+  }, [visible, ticketId]);
+  const send = async () => {
+    if (!pick) return;
+    setBusy(true);
+    try {
+      await api.post(`/tickets/${ticketId}/${mode}`, { target_id: pick.employee_id, category: pick.category, note: note.trim() });
+      notify(mode === 'loop-in' ? 'Looped in' : 'Handed over', mode === 'loop-in' ? `${pick.name} was asked to help — you still handle the ticket.` : `The ticket is now with ${pick.name}.`);
+      onDone();
+    } catch (e: any) { notify('Not done', e?.response?.data?.detail || 'Please try again'); } finally { setBusy(false); }
+  };
+  const Mode = ({ m, label, sub, disabled }: { m: 'loop-in' | 'hand-over'; label: string; sub: string; disabled?: boolean }) => (
+    <TouchableOpacity disabled={disabled} onPress={() => setMode(m)} style={[styles.mode, mode === m && styles.modeOn, disabled && { opacity: 0.45 }]} testID={`handoff-mode-${m}`}>
+      <Ionicons name={mode === m ? 'radio-button-on' : 'radio-button-off'} size={18} color={Colors.primary} />
+      <View style={{ flex: 1 }}><Text style={styles.modeLabel}>{label}</Text><Text style={styles.sub}>{sub}</Text></View>
+    </TouchableOpacity>
+  );
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.backdrop}><View style={styles.sheet} testID="handoff-modal">
+        <View style={styles.head}><Text style={styles.title}>Involve another department</Text><TouchableOpacity onPress={onClose} testID="handoff-close"><Ionicons name="close" size={22} color="#64748B" /></TouchableOpacity></View>
+        {!opts ? <ActivityIndicator color={Colors.primary} style={{ marginVertical: 30 }} /> : (
+          <ScrollView contentContainerStyle={{ paddingBottom: 10 }}>
+            <Mode m="loop-in" label="Loop in — you keep it" sub="They are told on WhatsApp + app, see it in My Tickets and can reply on it" />
+            <Mode m="hand-over" label="Hand over — they take it" sub={opts.can_hand_over ? 'They become the owner; the store is told who has it now' : opts.hand_over_blocked || 'Not possible for this ticket'} disabled={!opts.can_hand_over} />
+            <Text style={styles.label}>Who?</Text>
+            {opts.departments.map((d) => (
+              <View key={d.category} style={styles.dept} testID={`handoff-dept-${d.category}`}>
+                <Text style={styles.deptName}>{d.name}</Text>
+                <View style={styles.chips}>
+                  {d.people.map((p) => {
+                    const on = pick?.employee_id === p.employee_id && pick?.category === d.category;
+                    const off = p.is_owner || (mode === 'loop-in' && p.looped_in);
+                    return (
+                      <TouchableOpacity key={p.employee_id} disabled={off} onPress={() => setPick({ category: d.category, employee_id: p.employee_id, name: p.name })} style={[styles.chip, on && styles.chipOn, off && { opacity: 0.4 }]} testID={`handoff-person-${d.category}-${p.employee_id}`}>
+                        <Text style={[styles.chipText, on && { color: '#fff' }]}>{p.name.split(' ').slice(0, 2).join(' ')}{p.level === 2 ? ' · L2' : ''}{p.is_owner ? ' · has it' : p.looped_in ? ' · looped in' : ''}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+            ))}
+            <TextInput value={note} onChangeText={setNote} placeholder="What do you need from them? (optional)" style={styles.input} multiline testID="handoff-note" />
+          </ScrollView>
+        )}
+        <TouchableOpacity disabled={!pick || busy} onPress={send} style={[styles.send, (!pick || busy) && { opacity: 0.5 }]} testID="handoff-send">
+          <Text style={styles.sendText}>{busy ? 'Sending…' : mode === 'loop-in' ? `Loop in${pick ? ' ' + pick.name.split(' ')[0] : ''}` : `Hand over${pick ? ' to ' + pick.name.split(' ')[0] : ''}`}</Text>
+        </TouchableOpacity>
+      </View></View>
+    </Modal>
+  );
+}
+
+export function LoopedInList({ people }: { people?: Looped[] }) {
+  if (!people?.length) return null;
+  return (
+    <View style={styles.looped} testID="looped-in-list">
+      <Ionicons name="people-outline" size={15} color="#0F766E" />
+      <Text style={styles.loopedText}>Looped in: {people.map((p) => `${p.name.split(' ')[0]} (${p.department})`).join(', ')}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  backdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, maxHeight: '90%' },
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  title: { fontSize: 16, fontWeight: '800', color: '#1E293B' },
+  sub: { fontSize: 11.5, color: '#64748B', marginTop: 2, lineHeight: 16 },
+  label: { fontSize: 11, fontWeight: '800', color: '#64748B', letterSpacing: 0.5, marginTop: 12, marginBottom: 6, textTransform: 'uppercase' },
+  mode: { flexDirection: 'row', gap: 10, alignItems: 'center', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, padding: 10, marginBottom: 6 },
+  modeOn: { borderColor: Colors.primary, backgroundColor: '#F5F3FF' },
+  modeLabel: { fontSize: 13, fontWeight: '800', color: '#1E293B' },
+  dept: { paddingVertical: 7, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  deptName: { fontSize: 12.5, fontWeight: '800', color: '#334155', marginBottom: 6 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: '#F1F5F9' },
+  chipOn: { backgroundColor: Colors.primary },
+  chipText: { fontSize: 12.5, fontWeight: '700', color: '#334155' },
+  input: { borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 10, padding: 10, fontSize: 14, color: '#1E293B', marginTop: 12, minHeight: 50 },
+  send: { backgroundColor: Colors.primary, borderRadius: 12, paddingVertical: 13, alignItems: 'center', marginTop: 8 },
+  sendText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  looped: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#F0FDFA', borderRadius: 10, padding: 9, marginTop: 10 },
+  loopedText: { flex: 1, fontSize: 12.5, color: '#0F766E', fontWeight: '600' },
+});

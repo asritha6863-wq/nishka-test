@@ -2290,7 +2290,7 @@ async def get_ticket_dashboard_overview(viewer_id: str):
 async def get_my_tickets(employee_id: str, role: str = "employee"):
     """Get tickets relevant to a user — always scoped to their own tickets (created by / assigned to them).
     pt.536 — every unfinished ticket comes back (the list filters + sorts them); finished ones only the latest 50."""
-    return await _worklist({"$or": [{"created_by": employee_id}, {"assigned_to": employee_id}]})
+    return await _worklist({"$or": [{"created_by": employee_id}, {"assigned_to": employee_id}, {"looped_in.employee_id": employee_id}]})  # pt.538 — + tickets I was looped into
 
 @router.get("/it-engineers")
 async def get_it_engineers():

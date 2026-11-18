@@ -1,0 +1,129 @@
+"""pt.538 — Helpdesk hand-offs: the person handling a ticket can LOOP IN another department (they are told, see it in
+My Tickets and reply — the handler keeps it) or HAND IT OVER (the other department becomes the owner; escalation then
+follows that department's routing). Payment-mode corrections keep their fixed owner — loop-in only."""
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+from database import db
+from routes.ticket_escalation import _ping, _summary, ticket_link
+
+router = APIRouter(prefix="/api/tickets", tags=["Tickets"])
+DONE = ("closed", "rejected", "cancelled")
+HANDOVER_OK = ("open", "approved", "assigned", "in_progress", "waiting_user", "escalated")
+
+
+class HandoffIn(BaseModel):
+    target_id: str
+    category: str
+    note: Optional[str] = ""
+
+
+async def _departments(qa: bool = False) -> list:
+    if qa:  # a QA test ticket is only ever shown to QA accounts (the preview shares the live database)
+        people = [{"employee_id": u["employee_id"], "name": u.get("name") or u["employee_id"], "level": 1}
+                  async for u in db.users.find({"is_test_account": True, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1}).sort("employee_id", 1).limit(8)]
+        return [{"category": "qa_test", "name": "QA test team", "people": people}]
+    names = {c["category_id"]: c.get("name") async for c in db.ticket_categories.find({}, {"_id": 0, "category_id": 1, "name": 1})}
+    out = []
+    async for r in db.ticket_routing_settings.find({}, {"_id": 0}):
+        people, seen = [], set()
+        for lvl in ("level_1", "level_2"):
+            p = r.get(lvl) or {}
+            if p.get("employee_id") and p["employee_id"] not in seen:
+                seen.add(p["employee_id"])
+                people.append({"employee_id": p["employee_id"], "name": p.get("employee_name") or p["employee_id"], "level": int(lvl[-1])})
+        if people:
+            out.append({"category": r["category"], "name": names.get(r["category"]) or r["category"], "people": people})
+    return sorted(out, key=lambda d: d["name"])
+
+
+async def _load(ticket_id: str, request: Request) -> tuple:
+    from routes.tickets import _it_side
+    t = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0, "attachments": 0})
+    if not t:
+        raise HTTPException(404, "Ticket not found")
+    actor = await _it_side(t, request)
+    t["_qa"] = bool(await db.users.find_one({"employee_id": str(t.get("created_by") or ""), "is_test_account": True}, {"_id": 1}))
+    return t, actor
+
+
+async def _target(body: HandoffIn, t: dict) -> tuple:
+    dep = next((d for d in await _departments(t["_qa"]) if d["category"] == body.category), None)
+    person = next((p for p in (dep or {}).get("people") or [] if p["employee_id"] == body.target_id), None)
+    if not person:
+        raise HTTPException(400, "Pick a person from the department list")
+    return dep, person
+
+
+@router.get("/{ticket_id}/handoff-options")
+async def handoff_options(ticket_id: str, request: Request):
+    t, actor = await _load(ticket_id, request)
+    looped = {x["employee_id"] for x in t.get("looped_in") or []}
+    deps = await _departments(t["_qa"])
+    for d in deps:
+        for p in d["people"]:
+            p["looped_in"] = p["employee_id"] in looped
+            p["is_owner"] = p["employee_id"] == t.get("assigned_to")
+    return {"departments": deps, "can_loop_in": t.get("status") not in DONE, "can_hand_over": t.get("status") in HANDOVER_OK and not t.get("fixed_owner"),
+            "hand_over_blocked": "Payment-mode corrections stay with their fixed IT owner — loop someone in instead." if t.get("fixed_owner") else ""}
+
+
+@router.post("/{ticket_id}/loop-in")
+async def loop_in(ticket_id: str, body: HandoffIn, request: Request):
+    t, actor = await _load(ticket_id, request)
+    if t.get("status") in DONE:
+        raise HTTPException(400, "This ticket is already " + t["status"])
+    dep, p = await _target(body, t)
+    if p["employee_id"] == t.get("assigned_to"):
+        raise HTTPException(400, f"{p['name']} already handles this ticket")
+    if p["employee_id"] in {x["employee_id"] for x in t.get("looped_in") or []}:
+        raise HTTPException(409, f"{p['name']} is already looped in")
+    now, note = datetime.now(timezone.utc), (body.note or "").strip()[:300]
+    entry = {"employee_id": p["employee_id"], "name": p["name"], "department": dep["name"], "category": dep["category"], "note": note,
+             "by": actor["employee_id"], "by_name": actor.get("name"), "at": now.isoformat()}
+    await db.tickets.update_one({"ticket_id": ticket_id}, {"$push": {"looped_in": entry}, "$set": {"updated_at": now}})
+    await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "looped_in", "new_value": p["employee_id"], "performed_by": actor["employee_id"],
+                                         "performed_by_name": actor.get("name"), "details": f"Looped in {p['name']} ({dep['name']})" + (f": {note}" if note else ""), "created_at": now})
+    lead = f"{actor.get('name')} needs your help on this ticket ({t.get('title')})" + (f": {note}" if note else "") + f". {t.get('assigned_to_name') or 'The handler'} keeps it — reply on the ticket."
+    row = await _ping(p["employee_id"], f"🤝 Your help needed · {ticket_id}", lead, f"🤝 Your help needed · {_summary(t)} | {lead} | Open: {ticket_link(ticket_id)}", "ticket_looped_in", ticket_id)
+    return {"success": True, "looped_in": entry, "notified": row}
+
+
+@router.post("/{ticket_id}/hand-over")
+async def hand_over(ticket_id: str, body: HandoffIn, request: Request):
+    from routes.tickets import TICKET_DEPARTMENT_ROUTING
+    t, actor = await _load(ticket_id, request)
+    if t.get("fixed_owner"):
+        raise HTTPException(400, "Payment-mode corrections stay with their fixed IT owner — loop someone in instead")
+    if t.get("status") not in HANDOVER_OK:
+        raise HTTPException(400, f"Only open tickets can be handed over (this one is '{t.get('status')}')")
+    dep, p = await _target(body, t)
+    if p["employee_id"] == t.get("assigned_to"):
+        raise HTTPException(400, f"{p['name']} already handles this ticket")
+    now, note = datetime.now(timezone.utc), (body.note or "").strip()[:300]
+    dept_label = TICKET_DEPARTMENT_ROUTING.get(dep["category"], dep["name"])
+    prev = {"assigned_to": t.get("assigned_to"), "assigned_to_name": t.get("assigned_to_name"), "category": t.get("category"), "department": t.get("routed_to_department")}
+    hop = {"level": 1, "employee_id": p["employee_id"], "employee_name": p["name"], "assigned_at": now.isoformat(), "handed_over_by": actor["employee_id"], "note": note}
+    await db.tickets.update_one({"ticket_id": ticket_id}, {
+        "$set": {"assigned_to": p["employee_id"], "assigned_to_name": p["name"], "assigned_by": actor["employee_id"], "assigned_at": now, "status": "assigned",
+                 "started_at": None, "started_by": None, "escalation_level": 1, "category": dep["category"], "routed_to_department": dept_label, "department": dept_label, "updated_at": now},
+        "$push": {"escalation_history": hop, "handovers": {**prev, "to": p["employee_id"], "to_name": p["name"], "to_category": dep["category"], "by": actor["employee_id"],
+                                                           "by_name": actor.get("name"), "note": note, "at": now.isoformat()}}})
+    await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "handed_over", "old_value": t.get("assigned_to"), "new_value": p["employee_id"],
+                                         "performed_by": actor["employee_id"], "performed_by_name": actor.get("name"),
+                                         "details": f"Handed over from {t.get('assigned_to_name') or '—'} to {p['name']} ({dep['name']})" + (f": {note}" if note else ""), "created_at": now})
+    t.pop("_qa", None)
+    t2 = {**t, "assigned_to": p["employee_id"], "assigned_to_name": p["name"], "category": dep["category"]}
+    lead = f"{actor.get('name')} handed this ticket over to you ({t.get('title')})" + (f": {note}" if note else "") + ". It is yours now — tap Start Work when you begin."
+    rows = [await _ping(p["employee_id"], f"🎫 Handed over to you · {ticket_id}", lead, f"🎫 Ticket handed over to you · {_summary(t2)} | {lead} | Open: {ticket_link(ticket_id)}", "ticket_assigned", ticket_id)]
+    req = str(t.get("created_by") or "")
+    if req and req not in (actor["employee_id"], p["employee_id"]):
+        rows.append(await _ping(req, f"Your ticket moved · {ticket_id}", f"Your ticket is now with {p['name']} ({dep['name']}).", "", "ticket_handed_over", ticket_id, whatsapp=False))
+    old = str(t.get("assigned_to") or "")
+    if old and old not in (actor["employee_id"], p["employee_id"]):
+        rows.append(await _ping(old, f"Ticket handed over · {ticket_id}", f"{actor.get('name')} handed {ticket_id} over to {p['name']} ({dep['name']}).", "", "ticket_handed_over", ticket_id, whatsapp=False))
+    return {"success": True, "assigned_to": p["employee_id"], "assigned_to_name": p["name"], "department": dep["name"], "notified": rows}

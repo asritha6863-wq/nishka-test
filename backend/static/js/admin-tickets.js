@@ -265,6 +265,7 @@ async function renderEngineSettings(users) {
     html += '<div style="font-size:12px;color:#334155;font-weight:600;flex-basis:100%">💳 JewelStep payment-mode corrections — Store Head approves same-day, a Director approves older / the Store Head\'s own; one fixed IT owner; Finance copied; weekly Excel register.</div>';
     html += lbl('Fixed IT owner (employee id, blank = Level 1)', '<input id="eng-pm-owner" value="'+_ebEsc(s.pm_owner_id||'')+'" placeholder="019" style="width:110px;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" '+(ro?'disabled':'')+' data-testid="eng-pm-owner">');
     html += lbl('Finance copied (ids, comma)', '<input id="eng-pm-finance" value="'+_ebEsc((s.pm_finance_ids||[]).join(', '))+'" style="width:140px;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" '+(ro?'disabled':'')+' data-testid="eng-pm-finance">');
+    html += lbl('Kept informed of each one (ids, comma)', '<input id="eng-pm-inform" value="'+_ebEsc((s.pm_inform_ids||[]).join(', '))+'" placeholder="081" style="width:140px;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" '+(ro?'disabled':'')+' data-testid="eng-pm-inform">');
     html += lbl('Weekly register to (ids, comma)', '<input id="eng-pm-register-ids" value="'+_ebEsc((s.pm_register_ids||[]).join(', '))+'" style="width:140px;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" '+(ro?'disabled':'')+' data-testid="eng-pm-register-ids">');
     html += '<label style="font-size:12px;color:#334155;font-weight:600;display:flex;align-items:center;gap:6px"><input type="checkbox" id="eng-pm-register-enabled" '+(s.pm_register_enabled!==false?'checked':'')+' '+(ro?'disabled':'')+' data-testid="eng-pm-register-enabled"> Weekly register on</label>';
     html += lbl('Register day (0 = Mon … 6 = Sun)', num('eng-pm-register-day', s.pm_register_day ?? 0, 0, 6));
@@ -314,7 +315,7 @@ async function saveEngineSettings() {
     confirm_nudge_hours: parseFloat(v('eng-confirm-hours')), confirm_auto_close_days: parseInt(v('eng-confirm-close')),
     sla_alerts_enabled: document.getElementById('eng-sla-enabled').checked, sla_cc_hours: parseFloat(v('eng-sla-cc-hours')),
     scorecard_enabled: document.getElementById('eng-score-enabled').checked, scorecard_day: parseInt(v('eng-score-day')), scorecard_hour_uae: parseInt(v('eng-score-hour')),
-    pm_owner_id: v('eng-pm-owner').trim(), pm_finance_ids: v('eng-pm-finance').split(',').map(x => x.trim()).filter(Boolean), pm_register_ids: v('eng-pm-register-ids').split(',').map(x => x.trim()).filter(Boolean),
+    pm_owner_id: v('eng-pm-owner').trim(), pm_finance_ids: v('eng-pm-finance').split(',').map(x => x.trim()).filter(Boolean), pm_inform_ids: v('eng-pm-inform').split(',').map(x => x.trim()).filter(Boolean), pm_register_ids: v('eng-pm-register-ids').split(',').map(x => x.trim()).filter(Boolean),
     pm_register_enabled: document.getElementById('eng-pm-register-enabled').checked, pm_register_day: parseInt(v('eng-pm-register-day')), pm_register_hour_uae: parseInt(v('eng-pm-register-hour')),
     pm_modes: v('eng-pm-modes').split(',').map(x => x.trim()).filter(Boolean),
     pm_repeat_threshold: parseInt(v('eng-pm-repeat-threshold')), pm_repeat_window_days: parseInt(v('eng-pm-repeat-window')),

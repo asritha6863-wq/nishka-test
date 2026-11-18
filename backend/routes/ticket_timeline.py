@@ -71,8 +71,18 @@ async def build_timeline(t: dict) -> dict:
         steps.append(_step("assigned", f"With {t.get('routed_to_department') or 'IT'}", "current", None, "", "Waiting to be picked up"))
     else:
         steps.append(_step("assigned", f"With {t.get('routed_to_department') or 'IT'}", "todo"))
-    # IT decision (hardware) — spare reserved / handed, repair, buy
+    # pt.538 — work started (Start Work / "Checking now"): the store sees IT is on it
     lp = t.get("linked_pr") or {}
+    device_t = hw and (bool(t.get("hardware_decision")) or bool(lp.get("pr_id")) or t.get("type_code") == "ITH018" or bool(t.get("device_kind")))
+    working = status in ("in_progress", "waiting_user") or (status == "escalated" and t.get("started_at"))
+    who = t.get("assigned_to_name") or ""
+    if t.get("started_at") or working:
+        st = "current" if working and not device_t else "done"
+        det = "Waiting for your reply" if status == "waiting_user" else ("Working on it" if st == "current" else "")
+        steps.append(_step("started", "Work started", st, t.get("started_at"), who, det))
+    elif status in ("open", "approved", "assigned", "escalated") and t.get("assigned_to") and not device_t:
+        steps.append(_step("started", "Waiting to start", "current", None, "", f"{_first(who) or 'The team'} has it and will start soon"))
+    # IT decision (hardware) — spare reserved / handed, repair, buy
     pr_open = bool(lp.get("pr_id")) and lp.get("status") not in ("cancelled", "rejected")
     dec_raw = t.get("hardware_decision") or {}
     preset = dec_raw.get("by") == "system" and not pr_open  # device requests arrive with "buy" pre-set — IT has not decided yet

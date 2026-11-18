@@ -21,6 +21,7 @@ import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import { MistakesEntry } from '../../components/tickets/MistakesEntry';
 import { MyTicketsFilter, arrangeTickets, Bucket, SortMode } from '../../components/tickets/MyTicketsFilter';
+import { TicketSearchBox, matchTicket } from '../../components/tickets/TicketSearch';
 
 // Tab configuration - filtered by sub-module RBAC permissions
 const TAB_DEFINITIONS = [
@@ -88,6 +89,7 @@ export default function TicketsHubPage() {
   const setMyBucket = (b: Bucket) => setBuckets((m) => ({ ...m, [activeTab]: b }));
   const sortedTab = ['my-tickets', 'it-queue', 'team-tickets', 'all'].includes(activeTab);
   const [mySort, setMySort] = useState<SortMode>('urgent');
+  const [search, setSearch] = useState('');  // pt.538 — store / invoice / ticket no. / name, across every bucket
   
   // Create ticket modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -460,11 +462,18 @@ export default function TicketsHubPage() {
           renderDashboard()
         ) : (
           <View style={styles.ticketList}>
-            {sortedTab && tickets.length > 0 && <MyTicketsFilter tickets={tickets} bucket={myBucket} sort={mySort} onBucket={setMyBucket} onSort={setMySort} />}
-            {sortedTab && tickets.length > 0 ? (
-              arrangeTickets(tickets, myBucket, mySort).length === 0
-                ? <View style={styles.emptyState} testID="my-tickets-empty"><Ionicons name="checkmark-done-outline" size={44} color={Colors.textDisabled} /><Text style={styles.emptyText}>Nothing here</Text></View>
-                : arrangeTickets(tickets, myBucket, mySort).map((ticket) => renderTicketCard(ticket))
+            {tickets.length > 0 && <TicketSearchBox value={search} onChange={setSearch} />}
+            {!!search.trim() && tickets.length > 0 ? (
+              tickets.filter((t) => matchTicket(t as any, search)).length === 0
+                ? <View style={styles.emptyState} testID="ticket-search-empty"><Ionicons name="search-outline" size={44} color={Colors.textDisabled} /><Text style={styles.emptyText}>No ticket matches “{search.trim()}”</Text></View>
+                : <View><Text style={styles.searchCount} testID="ticket-search-count">{tickets.filter((t) => matchTicket(t as any, search)).length} match(es) in this list</Text>{arrangeTickets(tickets.filter((t) => matchTicket(t as any, search)), 'all', mySort).map((ticket) => renderTicketCard(ticket))}</View>
+            ) : sortedTab && tickets.length > 0 ? (
+              <View>
+                <MyTicketsFilter tickets={tickets} bucket={myBucket} sort={mySort} onBucket={setMyBucket} onSort={setMySort} />
+                {arrangeTickets(tickets, myBucket, mySort).length === 0
+                  ? <View style={styles.emptyState} testID="my-tickets-empty"><Ionicons name="checkmark-done-outline" size={44} color={Colors.textDisabled} /><Text style={styles.emptyText}>Nothing here</Text></View>
+                  : arrangeTickets(tickets, myBucket, mySort).map((ticket) => renderTicketCard(ticket))}
+              </View>
             ) : tickets.length === 0 ? (
               <View style={styles.emptyState}>
                 <Ionicons name="ticket-outline" size={48} color={Colors.textDisabled} />
@@ -768,6 +777,7 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: Colors.primary,
   },
+  searchCount: { fontSize: 12, color: Colors.textSecondary, fontWeight: '700', marginBottom: 8 },
   filterBanner: {
     flexDirection: 'row',
     alignItems: 'center',
