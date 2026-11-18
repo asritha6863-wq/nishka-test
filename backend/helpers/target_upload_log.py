@@ -111,6 +111,8 @@ def _clear_caches() -> None:
         from routes.sales_dashboard.dashboard import invalidate_dashboard_cache, clear_targets_vs_actuals_cache
         invalidate_dashboard_cache()
         clear_targets_vs_actuals_cache()
+        from helpers.ttl_cache import cache_clear  # cached report PDFs / Excels must pick up the new targets at once
+        cache_clear()
     except Exception:  # noqa: BLE001
         pass
 

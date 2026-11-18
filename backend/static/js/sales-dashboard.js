@@ -455,7 +455,9 @@ async function _nishkaUploadSubmit() {
     const processed = d.sheets_processed || [];
     const skipped = d.sheets_skipped || [];
     const procList = processed.map(s => `${s.sheet} (${s.product}/${s.metric})`).join(', ');
-    let html = `<span style="color:#166534">✔ Loaded ${processed.length} target sheet(s) · ${d.annual_upserts} annual · ${d.monthly_upserts} monthly rows${errors?` · ${errors} error(s)`:''}</span>`;
+    const upd = d.stores_updated || [], notIn = d.stores_not_in_file || [];   // pt.541
+    let html = `<span style="color:#166534" data-testid="nishka-upload-saved">✔ Saved${upd.length ? ` — monthly targets updated for <b>${upd.join(', ')}</b>` : ''} · ${processed.length} target sheet(s) · ${d.annual_upserts} annual · ${d.monthly_upserts} monthly rows${errors?` · ${errors} error(s)`:''}</span>`;
+    if (notIn.length) html += `<div data-testid="nishka-upload-not-in-file" style="margin-top:6px;padding:6px 10px;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:6px;color:#1E3A8A;font-size:12px">Not in this file — their current targets are kept as they are: <b>${notIn.join(', ')}</b></div>`;
     if (procList) html += `<div style="color:#166534;font-size:11px;margin-top:3px">${procList}</div>`;
     if (skipped.length) {
       html += `<div data-testid="nishka-upload-skipped" style="margin-top:8px;padding:8px 10px;background:#FEF3C7;border:1px solid #F59E0B;border-radius:6px;color:#92400E;font-size:12px"><i class="fa fa-exclamation-triangle" style="margin-right:6px"></i><b>${skipped.length} sheet(s) not imported</b> (not recognised as target sheets): ${skipped.join(', ')}.<br/>If any of these were meant to be Sales/GP targets, rename the tab to include the product + "Target" (e.g. "Gold Sales Target").</div>`;

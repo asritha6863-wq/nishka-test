@@ -1306,7 +1306,7 @@ async function upload(type, prefix) {
       // pt.540 — show every store's old vs new yearly / YTD / MTD first; save only on "Save these targets"
       btn.innerHTML = '<span class="loading"></span> Preparing preview...';
       const out = await tulUploadWithPreview(url, fd, {
-        title: isNishka ? 'Check the new store targets before saving' : 'Check the new staff GP targets before saving',
+        title: 'Check the new targets before saving',
         file: file.name, onSaving: () => { btn.innerHTML = '<span class="loading"></span> Saving...'; },
       });
       if (out.cancelled) {
@@ -1321,7 +1321,7 @@ async function upload(type, prefix) {
     result.className='result show '+(res.ok?'success':'error');
     if (!res.ok) {
       result.textContent='Error: '+(data.detail||data.message||'Upload failed');
-    } else if (isNishka) {
+    } else if (isNishka || data.sheets_processed) {
       // Rich feedback for the Nishka multi-sheet format — the user explicitly
       // asked: "it should show right it has been uploaded or something like
       // that". Tells them exactly what was parsed so they can verify.
@@ -1330,10 +1330,13 @@ async function upload(type, prefix) {
       const annual = data.annual_upserts || 0;
       const monthly = data.monthly_upserts || 0;
       const errors = (data.errors || []).length;
-      let msg = `✔ Parsed ${sheets} sheet(s) · ${annual} annual rows · ${monthly} monthly rows`;
+      const upd = data.stores_updated || [], notIn = data.stores_not_in_file || [];   // pt.541
+      let msg = `✔ Saved${upd.length ? ' — monthly targets updated for ' + upd.join(', ') : ''} · ${sheets} sheet(s) · ${annual} annual rows · ${monthly} monthly rows`;
       if (skipped) msg += ` · ${skipped} sheet(s) skipped`;
       if (errors) msg += ` · ${errors} warning(s)`;
       msg += `. Targets now visible on the Sales Dashboard.`;
+      if (notIn.length) msg += `\nNot in this file — their current targets are kept: ${notIn.join(', ')}`;
+      result.style.whiteSpace = 'pre-line';
       const warns = data.warnings || [];  // pt.486 — e.g. "AL QUOZ has a yearly total but no monthly block"
       if (warns.length) { msg += '\n⚠ ' + warns.join('\n⚠ '); result.className = 'result show error'; result.style.whiteSpace = 'pre-line'; }
       result.textContent = msg;

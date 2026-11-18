@@ -93,7 +93,7 @@
         <div class="tul-head"><div class="tul-kicker">${esc(opts.kicker || 'PREVIEW · NOTHING SAVED YET')}</div>
           <div class="tul-title">${esc(opts.title || 'Check the new targets before saving')}</div>
           <div class="tul-sub">${opts.file ? `<b>${esc(opts.file)}</b> · ` : ''}<span data-testid="tul-preview-summary">${changed} of ${total} store(s) change</span> · YTD and MTD as of ${esc(asOf.date || '')}. Changed stores are highlighted; the struck-out figure is today's target.</div></div>
-        <div class="tul-body">${opts.note ? `<div class="tul-note i" data-testid="tul-preview-note">${esc(opts.note)}</div>` : ''}${warningsHtml(data)}${changed ? '' : '<div class="tul-note i" data-testid="tul-preview-nochange">Nothing changes for any store — saving keeps the same figures.</div>'}${storesTable(data.stores, asOf, 'tul-preview-table')}</div>
+        <div class="tul-body">${opts.note ? `<div class="tul-note i" data-testid="tul-preview-note">${esc(opts.note)}</div>` : ''}${warningsHtml(data)}${(data.stores_not_in_file || []).length ? `<div class="tul-note i" data-testid="tul-preview-not-in-file">Not in this file — their current targets are kept as they are: <b>${esc(data.stores_not_in_file.join(', '))}</b></div>` : ''}${changed ? '' : '<div class="tul-note i" data-testid="tul-preview-nochange">Nothing changes for any store — saving keeps the same figures.</div>'}${storesTable(data.stores, asOf, 'tul-preview-table')}</div>
         <div class="tul-foot"><button class="tul-btn" data-testid="tul-preview-cancel">Cancel</button>
           <button class="tul-btn pri" data-testid="tul-preview-save">${esc(opts.saveLabel || 'Save these targets')}</button></div></div>`;
       const done = (v) => { back.remove(); resolve(v); };

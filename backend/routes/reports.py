@@ -391,6 +391,12 @@ async def upload_targets_excel(
                 headers = row_vals
                 break
 
+        if header_row_idx is None and any(_classify_nishka_sheet(n) for n in wb.sheetnames):
+            # pt.541 — a "Target Branch Wise" store-target file uploaded under any file name → the store-target import
+            from helpers.target_upload_log import run_upload
+            from helpers.session_auth import current_actor
+            return await run_upload("branch", lambda colls: _nishka_apply(wb, colls), preview=preview,
+                                    actor=current_actor(request), file_name=file.filename or "")
         if header_row_idx is None:
             raise HTTPException(
                 status_code=400,
@@ -1702,11 +1708,18 @@ async def _nishka_apply(wb, colls: dict):
         scope_years.add(int(year))
         scope_products.add(product)
         ignored = set(data.get("ignored_columns") or [])
+        # pt.541 — a store whose yearly column is blank / 0 is simply NOT in this file: keep its current targets
+        col_total: dict = {}
+        for cat in data["category_totals"]:
+            for branch, amount in cat["per_branch"].items():
+                col_total[branch] = col_total.get(branch, 0.0) + abs(float(amount or 0))
+        not_in_file = {b for b in data["branches"] if b != "total" and b not in ignored and col_total.get(b, 0) < 0.5
+                       and not (data["monthly_targets"].get(b) or {}).get("categories")}
 
         # Yearly category totals
         for cat in data["category_totals"]:
             for branch, amount in cat["per_branch"].items():
-                if branch == "total" or branch in ignored:
+                if branch == "total" or branch in ignored or branch in not_in_file:
                     continue
                 annual_ops.append(UpdateOne(
                     {"year": year, "branch": branch.lower(), "product": product,
@@ -1781,21 +1794,26 @@ async def _nishka_apply(wb, colls: dict):
                     ))
 
         monthly_branches = sorted(b for b, blk in data["monthly_targets"].items() if b != "total" and (blk.get("categories") or {}))
-        header_stores = [b for b in data["branches"] if b != "total" and b not in ignored]
+        header_stores = [b for b in data["branches"] if b != "total" and b not in ignored and b not in not_in_file]
         no_monthly = sorted(b for b in header_stores if b not in monthly_branches)
+        summary.setdefault("stores_not_in_file", [])
+        summary["stores_not_in_file"] = sorted(set(summary["stores_not_in_file"]) | {b.upper() for b in not_in_file})
+        summary.setdefault("stores_updated", [])
+        summary["stores_updated"] = sorted(set(summary["stores_updated"]) | {b.upper() for b in monthly_branches})
         summary["sheets_processed"].append({
             "sheet": sheet_name, "product": product, "metric": metric,
             "categories": len(data["category_totals"]),
             "branches": len(data["monthly_targets"]),
             "monthly_branches": [b.upper() for b in monthly_branches],
             "no_monthly_block": [b.upper() for b in no_monthly],
+            "not_in_file": [b.upper() for b in sorted(not_in_file)],
             "ignored_columns": [b.upper() for b in sorted(ignored)],
         })
         # pt.486 — say exactly which store got no monthly figures from a sheet (the AL QUOZ case: yearly column present,
         # monthly block missing or spelt differently) instead of silently leaving the month at 0
         for b in no_monthly:
             summary.setdefault("warnings", []).append(
-                f"{sheet_name}: {b.upper()} has a yearly total but no monthly block — its {metric.upper()} target for every month stays 0 until the sheet carries a '{b.upper()}' block.")
+                f"{sheet_name}: {b.upper()} has a yearly total but no monthly block — its monthly {metric.upper()} targets were NOT changed by this file. Add a '{b.upper()}' block to update them.")
         if ignored:
             summary.setdefault("warnings", []).append(
                 f"{sheet_name}: column(s) {', '.join(b.upper() for b in sorted(ignored))} are not stores in Branch Management and were not saved.")
@@ -1804,10 +1822,10 @@ async def _nishka_apply(wb, colls: dict):
     try:
         if annual_ops:
             res = await colls["branch_annual_targets"].bulk_write(annual_ops, ordered=False)
-            summary["annual_upserts"] = (res.upserted_count or 0) + (res.modified_count or 0) + (res.matched_count or 0)
+            summary["annual_upserts"] = (res.upserted_count or 0) + (res.matched_count or 0)
         if monthly_ops:
             res = await colls["branch_monthly_targets"].bulk_write(monthly_ops, ordered=False)
-            summary["monthly_upserts"] = (res.upserted_count or 0) + (res.modified_count or 0) + (res.matched_count or 0)
+            summary["monthly_upserts"] = (res.upserted_count or 0) + (res.matched_count or 0)
     except Exception as e:
         summary["errors"].append(f"bulk_write: {e}")
 
