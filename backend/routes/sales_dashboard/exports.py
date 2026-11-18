@@ -218,280 +218,200 @@ async def export_sales_report(
     except Exception as _ce:
         logger.warning(f"export-report: date_to clamp failed: {_ce}")
 
-    # Build name -> employee_id mapping so reports can show employee code
-    name_to_code: dict = {}
-    try:
-        async for u in db.users.find({}, {"_id": 0, "employee_id": 1, "name": 1, "first_name": 1, "last_name": 1}):
-            eid = u.get("employee_id", "")
-            if not eid:
-                continue
-            n = (u.get("name") or "").strip().upper()
-            if n:
-                name_to_code[n] = eid
-            # Fallback keys: first + last, or just first
-            fn = (u.get("first_name") or "").strip().upper()
-            ln = (u.get("last_name") or "").strip().upper()
-            if fn and ln:
-                key = f"{fn} {ln}".strip()
-                name_to_code.setdefault(key, eid)
-            if fn:
-                name_to_code.setdefault(fn, eid)
-    except Exception as _e:
-        logger.warning(f"export-report: failed to build name->emp_id map: {_e}")
+    # pt.540 — every independent data section below now runs AT THE SAME TIME (they used to run one after another, so
+    # the PDF waited ~30-45 s on the database alone and timed out while the Excel was quicker). Same sections, same
+    # maths, same layout — only the waiting overlaps. Each section keeps its own non-fatal error handling.
+    import asyncio as _aio
+    from datetime import date as _date
 
-    # v213.104: also map the SALES-DATA names → employee code via the robust
-    # resolver (exact + admin alias + safe auto-match) so the report shows a
-    # code even when the sales name differs from the employee name (e.g.
-    # "NITHYALAKSHMI M" → "NITHYALAKSHMI MUPPIDATHI").
-    try:
-        from helpers.salesperson_match import resolve_salesperson_codes, normalize_person_name
-        _sales_names = await db.sales_invoices.distinct("sales_person")
-        _resolved = await resolve_salesperson_codes(db, [s for s in _sales_names if s and str(s).strip()])
-        for _sp, _info in _resolved.items():
-            if _info.get("code"):
-                name_to_code[normalize_person_name(_sp)] = _info["code"]
-                name_to_code[str(_sp).strip().upper()] = _info["code"]
-    except Exception as _e:
-        logger.warning(f"export-report: salesperson resolver failed: {_e}")
+    _anchor = period_info.get("date_to") or period_info.get("date_from") or ""
+    if len(_anchor) >= 7:
+        ty, tm = int(_anchor[:4]), int(_anchor[5:7])
+    else:
+        ty, tm = _date.today().year, _date.today().month
 
-    # Build last-6-months sales trend for the sparkline on the cover page
-    monthly_trend: list = []
-    try:
-        from datetime import date as _date
-        # Anchor: use report's date_to if available, else today
-        end_s = period_info.get("date_to") if isinstance(period_info, dict) else None
-        if end_s and isinstance(end_s, str) and len(end_s) >= 7:
-            y, m = int(end_s[0:4]), int(end_s[5:7])
-        else:
-            today = _date.today()
-            y, m = today.year, today.month
-        # Build list of last 6 (year, month) pairs inclusive of (y,m)
-        months = []
-        yy, mm = y, m
-        for _ in range(6):
-            months.append((yy, mm))
-            mm -= 1
-            if mm == 0:
-                mm = 12
-                yy -= 1
-        months.reverse()
-        # Aggregate monthly totals (match by date prefix YYYY-MM)
-        from_prefix = f"{months[0][0]:04d}-{months[0][1]:02d}"
-        to_prefix = f"{months[-1][0]:04d}-{months[-1][1]:02d}"
-        # v213.38 (20/05/2026): the trend pipeline previously ignored the
-        # user's branch + article filters, so a HAMDAN-only PDF showed the
-        # full-group 6-month curve (user-reported regression on the cover
-        # sparkline). Now we mirror the same filters the dashboard
-        # aggregation already applied — read from `period_info` which the
-        # /v2/export-report-direct caller populated. Each branch name is
-        # expanded through `get_all_variants(...)` so DB rows tagged as
-        # "HAMDAN BRANCH", "HAMDAN B", etc. are still matched (same rule
-        # the rest of the dashboard uses everywhere else).
-        trend_match: dict = {"date": {"$gte": from_prefix + "-01", "$lte": to_prefix + "-31"}}
+    async def _name_codes() -> dict:
+        # Build name -> employee_id mapping so reports can show employee code
+        name_to_code: dict = {}
         try:
-            sel_branches = period_info.get("branches_selected") if isinstance(period_info, dict) else None
-            if isinstance(sel_branches, list) and sel_branches:
-                expanded_b: set = set()
-                for bn in sel_branches:
-                    if not bn:
-                        continue
-                    expanded_b.update(get_all_variants(str(bn).strip().upper()))
-                if expanded_b:
-                    trend_match["branch"] = {"$in": list(expanded_b)}
-        except Exception as _bf:
-            logger.warning(f"export-report: monthly trend branch filter failed, falling back to all branches: {_bf}")
+            async for u in db.users.find({}, {"_id": 0, "employee_id": 1, "name": 1, "first_name": 1, "last_name": 1}):
+                eid = u.get("employee_id", "")
+                if not eid:
+                    continue
+                n = (u.get("name") or "").strip().upper()
+                if n:
+                    name_to_code[n] = eid
+                # Fallback keys: first + last, or just first
+                fn = (u.get("first_name") or "").strip().upper()
+                ln = (u.get("last_name") or "").strip().upper()
+                if fn and ln:
+                    key = f"{fn} {ln}".strip()
+                    name_to_code.setdefault(key, eid)
+                if fn:
+                    name_to_code.setdefault(fn, eid)
+        except Exception as _e:
+            logger.warning(f"export-report: failed to build name->emp_id map: {_e}")
+        # v213.104: also map the SALES-DATA names → employee code via the robust resolver (exact + admin alias +
+        # safe auto-match) so the report shows a code even when the sales name differs from the employee name.
         try:
-            sel_articles = period_info.get("articles_selected") if isinstance(period_info, dict) else None
-            if isinstance(sel_articles, list) and sel_articles:
-                trend_match["article_type"] = {"$in": [str(a).strip().upper() for a in sel_articles if a]}
-        except Exception as _af:
-            logger.warning(f"export-report: monthly trend article filter failed: {_af}")
-        pipeline = [
-            {"$match": trend_match},
-            {"$group": {"_id": {"$substr": ["$date", 0, 7]}, "total": {"$sum": "$net_amount"}}},
-        ]
-        agg = {}
-        async for row in db[SALES_COL].aggregate(pipeline):
-            agg[row["_id"]] = row.get("total", 0) or 0
-        for (yy, mm) in months:
-            key = f"{yy:04d}-{mm:02d}"
-            label = _date(yy, mm, 1).strftime("%b %y")
-            monthly_trend.append({"label": label, "value": float(agg.get(key, 0) or 0)})
-    except Exception as _te:
-        logger.warning(f"export-report: failed to build monthly trend: {_te}")
-        monthly_trend = []
+            from helpers.salesperson_match import resolve_salesperson_codes, normalize_person_name
+            _sales_names = await db.sales_invoices.distinct("sales_person")
+            _resolved = await resolve_salesperson_codes(db, [s for s in _sales_names if s and str(s).strip()])
+            for _sp, _info in _resolved.items():
+                if _info.get("code"):
+                    name_to_code[normalize_person_name(_sp)] = _info["code"]
+                    name_to_code[str(_sp).strip().upper()] = _info["code"]
+        except Exception as _e:
+            logger.warning(f"export-report: salesperson resolver failed: {_e}")
+        return name_to_code
 
-    # v213.39 (20/05/2026): when the user has actually filtered the
-    # dashboard (branch picker or article picker), also compute the
-    # WHOLE-COMPANY trend for the same 6-month window so the PDF cover
-    # can render both lines and let the director see their slice against
-    # the group benchmark. Skipped (None) when no filter is active —
-    # avoids running a second aggregation that would just duplicate the
-    # main `monthly_trend`. Skipped in `lite=True` mode for the same
-    # latency-budget reason that lite drops the target history.
-    monthly_trend_group: list | None = None
-    try:
-        # v213.39: a filter is "active" iff the caller passed an explicit
-        # branches= or article_type= query param — already captured into
-        # `period_info["user_filter_active"]` by export_sales_report_direct.
-        # We deliberately avoid inferring this from `branches_selected`
-        # length because Director 098's role-scope of HAMDAN-only would
-        # otherwise flag every export as filtered and add a pointless
-        # second pipeline. Directors who NEVER export the whole-group
-        # benchmark shouldn't pay for that compute.
-        filter_active = bool(period_info.get("user_filter_active")) if isinstance(period_info, dict) else False
-
-        if filter_active and not lite and monthly_trend:
-            # Reuse the same `months` window we just computed
+    async def _trends() -> tuple:
+        # Last-6-months sales trend for the cover sparkline (+ v213.39 whole-company benchmark line when filtered)
+        monthly_trend: list = []
+        monthly_trend_group = None
+        months: list = []
+        from_prefix = to_prefix = ""
+        try:
+            end_s = period_info.get("date_to") if isinstance(period_info, dict) else None
+            if end_s and isinstance(end_s, str) and len(end_s) >= 7:
+                y, m = int(end_s[0:4]), int(end_s[5:7])
+            else:
+                today = _date.today()
+                y, m = today.year, today.month
+            yy, mm = y, m
+            for _ in range(6):
+                months.append((yy, mm))
+                mm -= 1
+                if mm == 0:
+                    mm = 12
+                    yy -= 1
+            months.reverse()
+            from_prefix = f"{months[0][0]:04d}-{months[0][1]:02d}"
+            to_prefix = f"{months[-1][0]:04d}-{months[-1][1]:02d}"
+            # v213.38: mirror the report's branch + article filters (branch names expanded through get_all_variants)
+            trend_match: dict = {"date": {"$gte": from_prefix + "-01", "$lte": to_prefix + "-31"}}
+            try:
+                sel_branches = period_info.get("branches_selected") if isinstance(period_info, dict) else None
+                if isinstance(sel_branches, list) and sel_branches:
+                    expanded_b: set = set()
+                    for bn in sel_branches:
+                        if not bn:
+                            continue
+                        expanded_b.update(get_all_variants(str(bn).strip().upper()))
+                    if expanded_b:
+                        trend_match["branch"] = {"$in": list(expanded_b)}
+            except Exception as _bf:
+                logger.warning(f"export-report: monthly trend branch filter failed, falling back to all branches: {_bf}")
+            try:
+                sel_articles = period_info.get("articles_selected") if isinstance(period_info, dict) else None
+                if isinstance(sel_articles, list) and sel_articles:
+                    trend_match["article_type"] = {"$in": [str(a).strip().upper() for a in sel_articles if a]}
+            except Exception as _af:
+                logger.warning(f"export-report: monthly trend article filter failed: {_af}")
+            pipeline = [
+                {"$match": trend_match},
+                {"$group": {"_id": {"$substr": ["$date", 0, 7]}, "total": {"$sum": "$net_amount"}}},
+            ]
+            filter_active = bool(period_info.get("user_filter_active")) if isinstance(period_info, dict) else False
             pipeline_g = [
                 {"$match": {"date": {"$gte": from_prefix + "-01", "$lte": to_prefix + "-31"}}},
                 {"$group": {"_id": {"$substr": ["$date", 0, 7]}, "total": {"$sum": "$net_amount"}}},
             ]
-            agg_g = {}
-            async for row in db[SALES_COL].aggregate(pipeline_g):
-                agg_g[row["_id"]] = row.get("total", 0) or 0
-            monthly_trend_group = []
-            from datetime import date as _date2
+
+            async def _agg(pl) -> dict:
+                return {row["_id"]: row.get("total", 0) or 0 async for row in db[SALES_COL].aggregate(pl)}
+            want_group = filter_active and not lite
+            res = await _aio.gather(_agg(pipeline), *([_agg(pipeline_g)] if want_group else []), return_exceptions=True)
+            if isinstance(res[0], Exception):
+                raise res[0]
             for (yy, mm) in months:
                 key = f"{yy:04d}-{mm:02d}"
-                label = _date2(yy, mm, 1).strftime("%b %y")
-                monthly_trend_group.append({"label": label, "value": float(agg_g.get(key, 0) or 0)})
-    except Exception as _gte:
-        logger.warning(f"export-report: failed to build group-benchmark trend (non-fatal): {_gte}")
-        monthly_trend_group = None
+                monthly_trend.append({"label": _date(yy, mm, 1).strftime("%b %y"), "value": float(res[0].get(key, 0) or 0)})
+            if want_group and monthly_trend:
+                if isinstance(res[1], Exception):
+                    logger.warning(f"export-report: failed to build group-benchmark trend (non-fatal): {res[1]}")
+                else:
+                    monthly_trend_group = [{"label": _date(yy, mm, 1).strftime("%b %y"), "value": float(res[1].get(f"{yy:04d}-{mm:02d}", 0) or 0)}
+                                           for (yy, mm) in months]
+        except Exception as _te:
+            logger.warning(f"export-report: failed to build monthly trend: {_te}")
+            monthly_trend = []
+            monthly_trend_group = None
+        return monthly_trend, monthly_trend_group
 
-    # Fetch comprehensive target data (MTD/YTD sales & GP achievement
-    # per branch). User explicitly asked for the target section to be
-    # included in both PDF and Excel exports.
-    targets_data: dict = {}
-    target_history: list = []
-    try:
-        from routes.reports import branch_targets_comprehensive as _btc
-        # v213.18 (19/05/2026): BUG FIX — 6-Month Achievement Trend table was
-        # building the trend ending at `date_from` (the FIRST month of the
-        # selected range) instead of `date_to` (the LAST month). For a
-        # custom range 2026-01-01 → 2026-05-18, the user expected the
-        # trend to show "Dec 25 → May 26" (5 prior months + current),
-        # but it was showing "Aug 25 → Jan 26" because `df` resolved to
-        # January (the start) and the backwards-step loop landed on August.
-        # Switching anchor to `date_to` makes the trend chronologically
-        # align with the reporting period's end, which is what every
-        # director intuitively expects.
-        dt = period_info.get("date_to") or period_info.get("date_from") or ""
-        if len(dt) >= 7:
-            ty, tm = int(dt[:4]), int(dt[5:7])
-        else:
-            from datetime import date as _date
-            today = _date.today()
-            ty, tm = today.year, today.month
+    async def _targets() -> tuple:
+        # Comprehensive target data (MTD/YTD sales & GP achievement per branch) + N-month history.
+        targets_data: dict = {}
+        target_history: list = []
+        try:
+            from routes.reports import branch_targets_comprehensive as _btc
 
-        # `lite=true` skips the 6-month history fetch — gives a ~5x
-        # smaller request that finishes inside Render free-tier's 30s
-        # proxy timeout. Used as a "Fast PDF" fallback button when the
-        # default download is failing on slow hosts.
-        #
-        # v213.19 (19/05/2026): ADAPTIVE TREND WINDOW. Previously the
-        # trend was always exactly 6 months. For short custom ranges
-        # (e.g., "1 May → 7 May") that's overkill — directors get 6
-        # historical bars where they only need the current month + a
-        # few priors for context. For long ranges (e.g., "1 Jan 2025 →
-        # 18 May 2026", 17 months) they get an under-sampled view. The
-        # window now scales with the range length:
-        #   ≤ 1 month range  → 3 months trend
-        #   ≤ 3 months range → 6 months trend (default)
-        #   ≤ 6 months range → 6 months trend (default)
-        #   > 6 months range → 12 months trend
-        # Monthly granularity stays the same — Achievement % always
-        # compares to monthly targets, so this only changes the WINDOW
-        # not the unit.
-        def _months_between(a: str, b: str) -> int:
-            """Best-effort month-span calculator on `YYYY-MM-DD` strings."""
-            try:
-                ay, am = int(a[:4]), int(a[5:7])
-                by, bm = int(b[:4]), int(b[5:7])
-                return abs((by - ay) * 12 + (bm - am)) + 1
-            except Exception:
-                return 6
-        _df_for_span = period_info.get("date_from") or ""
-        _dt_for_span = period_info.get("date_to") or ""
-        if _df_for_span and _dt_for_span:
-            span_months = _months_between(_df_for_span, _dt_for_span)
-        else:
-            span_months = 6
-        if lite:
-            history_months = 1
-        elif span_months <= 1:
-            history_months = 3
-        elif span_months <= 6:
-            history_months = 6
-        else:
-            history_months = 12
-        import asyncio as _aio
-        hist_months = []
-        _y, _m = ty, tm
-        for _ in range(history_months):
-            hist_months.append((_y, _m))
-            _m -= 1
-            if _m == 0:
-                _m, _y = 12, _y - 1
-
-        # v210 (15/05/2026): pass the report's actual date range to the
-        # /branch-targets/comprehensive call so "Sales Actual" + "GP Actual"
-        # in the PDF Targets table reflect the SAME period as the rest of
-        # the report. Previously the export ignored date_from / date_to and
-        # always pulled full-month MTD — so a Karama-only 1-13 May report
-        # showed AED 1,509,470 in the header KPI tile but AED 6,589,032 in
-        # the Targets table, which the user (correctly) called a discrepancy.
-        # Only the FIRST (current) history month inherits the range — older
-        # months still use their natural full-month MTD/YTD.
-        _df = period_info.get("date_from") or ""
-        _dt_ = period_info.get("date_to") or ""
-        # v213.74 — Initialize early so it's always defined regardless of
-        # which branch sets it later (PDF / excel / failed try block).
-        salesperson_periodicity: list = []
-        category_periodicity: list = []
-        coros = []
-        for idx, (hy, hm) in enumerate(hist_months):
-            if idx == 0 and _df and _dt_:
-                coros.append(_btc(year=hy, month=hm, employee_id=employee_id,
-                                  date_from=_df, date_to=_dt_))
+            # v213.19: adaptive trend window — ≤1 month → 3, ≤6 → 6, longer → 12; lite → 1
+            def _months_between(a: str, b: str) -> int:
+                try:
+                    ay, am = int(a[:4]), int(a[5:7])
+                    by, bm = int(b[:4]), int(b[5:7])
+                    return abs((by - ay) * 12 + (bm - am)) + 1
+                except Exception:
+                    return 6
+            _df_for_span = period_info.get("date_from") or ""
+            _dt_for_span = period_info.get("date_to") or ""
+            span_months = _months_between(_df_for_span, _dt_for_span) if (_df_for_span and _dt_for_span) else 6
+            if lite:
+                history_months = 1
+            elif span_months <= 1:
+                history_months = 3
+            elif span_months <= 6:
+                history_months = 6
             else:
-                coros.append(_btc(year=hy, month=hm, employee_id=employee_id))
-        results = await _aio.gather(*coros, return_exceptions=True)
-        for (hy, hm), res in zip(hist_months, results):
-            if isinstance(res, Exception):
-                continue
-            target_history.append({
-                "year": hy,
-                "month": hm,
-                "data": res,
-            })
+                history_months = 12
+            hist_months = []
+            _y, _m = ty, tm
+            for _ in range(history_months):
+                hist_months.append((_y, _m))
+                _m -= 1
+                if _m == 0:
+                    _m, _y = 12, _y - 1
 
-        # v209 (15/05/2026): /branch-targets/comprehensive doesn't accept a
-        # branch filter — it always returns ALL branches and an all-branch
-        # total. When the user selected a SINGLE branch on the dashboard
-        # the PDF previously still showed every branch in the achievement
-        # table AND an MTD target of AED 43.5M (sum of every branch's
-        # target) which made the report look completely wrong for that
-        # branch. Filter the response in-place to only keep selected
-        # branches and recompute totals from the filtered subset.
-        selected_branches = {(b or "").upper() for b in (period_info.get("branches_selected") or []) if b}
-        if selected_branches:
+            # v210: only the FIRST (current) history month inherits the report's date range.
+            _df = period_info.get("date_from") or ""
+            _dt_ = period_info.get("date_to") or ""
+            coros = []
+            for idx, (hy, hm) in enumerate(hist_months):
+                if idx == 0 and _df and _dt_:
+                    coros.append(_btc(year=hy, month=hm, employee_id=employee_id, date_from=_df, date_to=_dt_))
+                else:
+                    coros.append(_btc(year=hy, month=hm, employee_id=employee_id))
+            # v213.40: a partial-month range also needs the natural-month MTD — fetched together with the history now
+            want_natural = bool(not lite and period_info.get("is_partial_month") and _df and _dt_)
+            if want_natural:
+                coros.append(_btc(year=ty, month=tm, employee_id=employee_id))
+            results = await _aio.gather(*coros, return_exceptions=True)
+            natural_res = results.pop() if want_natural else None
+            for (hy, hm), res in zip(hist_months, results):
+                if isinstance(res, Exception):
+                    continue
+                target_history.append({"year": hy, "month": hm, "data": res})
+
+            # v209: /branch-targets/comprehensive has no branch filter — keep only the selected branches and
+            # recompute totals from the filtered subset.
+            selected_branches = {(b or "").upper() for b in (period_info.get("branches_selected") or []) if b}
+
             def _filter_btc(payload: dict) -> dict:
                 branches_list = payload.get("branches") or []
                 kept = [b for b in branches_list if (b.get("branch") or "").upper() in selected_branches]
                 if not kept:
                     return payload  # No match (defensive — keep raw)
-                # Recompute totals.mtd & totals.ytd from the kept rows so
-                # the cover-page tile and the "Targets — Sales & GP" table
-                # both reflect the branch filter.
+
                 def _agg(window: str) -> dict:
                     sales_a = sum(((b.get(window) or {}).get("sales") or {}).get("actual") or 0 for b in kept)
                     sales_t = sum(((b.get(window) or {}).get("sales") or {}).get("target") or 0 for b in kept)
                     gp_a = sum(((b.get(window) or {}).get("gp") or {}).get("actual") or 0 for b in kept)
                     gp_t = sum(((b.get(window) or {}).get("gp") or {}).get("target") or 0 for b in kept)
+
                     def _pct(a, t):
                         return round((a / t * 100), 1) if t > 0 else 0
+
                     def _tier(pct):
                         if pct >= 95: return "green"
                         if pct >= 70: return "amber"
@@ -509,252 +429,184 @@ async def export_sales_report(
                 filtered["totals"] = {"mtd": _agg("mtd"), "ytd": _agg("ytd")}
                 return filtered
 
-            target_history = [
-                {**h, "data": _filter_btc(h.get("data") or {})}
-                for h in target_history
-            ]
+            if selected_branches:
+                target_history = [{**h, "data": _filter_btc(h.get("data") or {})} for h in target_history]
 
-        targets_data = target_history[0]["data"] if target_history else {}
+            targets_data = target_history[0]["data"] if target_history else {}
 
-        # v213.40 (20/05/2026): when the user picked a partial-month range
-        # (e.g., a single day or any custom range that doesn't start on the
-        # 1st), the Targets table previously labelled the range total as
-        # "MTD" — which felt wrong because users naturally expect MTD to
-        # mean "1st-of-month → today". Fix: pull a second `_btc` call with
-        # NO date overrides → that's the natural-month MTD. Then re-shape
-        # `targets_data.totals` so:
-        #   • `dtd` = range total (was `mtd`)
-        #   • `mtd` = natural-month total (1st → date_to)
-        #   • `ytd` = unchanged
-        # The PDF then renders DTD as a new top row above MTD.
-        # Skipped in `lite` mode — adds one more `_btc` call and the lite
-        # path exists precisely to avoid extras under tight 30s budgets.
-        if (
-            not lite
-            and period_info.get("is_partial_month")
-            and _df and _dt_
-            and targets_data.get("totals", {}).get("mtd")
-        ):
-            try:
-                # Natural-month MTD: same ty/tm as the range, but no date_from/date_to → defaults to 1-of-month → today
-                natural_payload = await _btc(year=ty, month=tm, employee_id=employee_id)
-                if selected_branches:
-                    natural_payload = _filter_btc(natural_payload)
-                natural_totals = (natural_payload or {}).get("totals") or {}
-                natural_mtd = natural_totals.get("mtd")
-                if natural_mtd:
-                    # Promote: current `mtd` (range-scoped) → `dtd`
-                    # Replace `mtd` with natural-month version
-                    targets_data["totals"]["dtd"] = targets_data["totals"]["mtd"]
-                    targets_data["totals"]["mtd"] = natural_mtd
-                    # Annotate the partial-range label (e.g. "19/05/2026" or
-                    # "15/05/2026 → 19/05/2026") so the PDF can show it next
-                    # to the DTD row instead of the bare "DTD" code.
-                    if _df == _dt_:
-                        targets_data["totals"]["dtd_label"] = period_info.get("date_from") or ""
-                    else:
-                        targets_data["totals"]["dtd_label"] = f"{_df} → {_dt_}"
+            # v213.40 / v213.73: partial-month range → range total becomes DTD, natural month becomes MTD
+            # (totals AND every branch row).
+            if want_natural and targets_data.get("totals", {}).get("mtd"):
+                try:
+                    if isinstance(natural_res, Exception):
+                        raise natural_res
+                    natural_payload = natural_res
+                    if selected_branches:
+                        natural_payload = _filter_btc(natural_payload)
+                    natural_totals = (natural_payload or {}).get("totals") or {}
+                    natural_mtd = natural_totals.get("mtd")
+                    if natural_mtd:
+                        targets_data["totals"]["dtd"] = targets_data["totals"]["mtd"]
+                        targets_data["totals"]["mtd"] = natural_mtd
+                        if _df == _dt_:
+                            targets_data["totals"]["dtd_label"] = period_info.get("date_from") or ""
+                        else:
+                            targets_data["totals"]["dtd_label"] = f"{_df} → {_dt_}"
+                    natural_branches = (natural_payload or {}).get("branches") or []
+                    natural_by_key = {}
+                    for nb in natural_branches:
+                        key = (nb.get("branch") or "").strip().upper()
+                        if key:
+                            natural_by_key[key] = nb
+                    _dtd_promoted = 0
+                    for br in (targets_data.get("branches") or []):
+                        key = (br.get("branch") or "").strip().upper()
+                        nb = natural_by_key.get(key)
+                        if not nb or not nb.get("mtd"):
+                            continue
+                        br["dtd"] = br.get("mtd")
+                        br["mtd"] = nb.get("mtd")
+                        if _df == _dt_:
+                            br["dtd_label"] = period_info.get("date_from") or ""
+                        else:
+                            br["dtd_label"] = f"{_df} → {_dt_}"
+                        _dtd_promoted += 1
+                    if _dtd_promoted:
+                        logger.info(f"[v213.73] Branch-wise DTD/MTD split applied to {_dtd_promoted} branches.")
+                except Exception as _dte:
+                    logger.warning(f"export-report: failed to fetch natural-month MTD (DTD/MTD split skipped, non-fatal): {_dte}")
 
-                # v213.73 — Repeat the same DTD/MTD split for every branch
-                # row. Previously only `targets_data.totals` was split, so
-                # the per-branch table on the PDF only had MTD+YTD AND the
-                # value labelled "MTD" was actually the partial range total
-                # (DTD-shaped) — which is exactly what the user noticed:
-                # branch-wise MTD looked too small to be 1st-of-month → today.
-                natural_branches = (natural_payload or {}).get("branches") or []
-                natural_by_key = {}
-                for nb in natural_branches:
-                    key = (nb.get("branch") or "").strip().upper()
-                    if key:
-                        natural_by_key[key] = nb
-                _dtd_promoted = 0
-                for br in (targets_data.get("branches") or []):
-                    key = (br.get("branch") or "").strip().upper()
-                    nb = natural_by_key.get(key)
-                    if not nb or not nb.get("mtd"):
-                        continue
-                    # Promote range-scoped mtd → dtd, install natural-month
-                    # mtd in its place.
-                    br["dtd"] = br.get("mtd")
-                    br["mtd"] = nb.get("mtd")
-                    if _df == _dt_:
-                        br["dtd_label"] = period_info.get("date_from") or ""
-                    else:
-                        br["dtd_label"] = f"{_df} → {_dt_}"
-                    _dtd_promoted += 1
-                if _dtd_promoted:
-                    logger.info(
-                        f"[v213.73] Branch-wise DTD/MTD split applied to {_dtd_promoted} branches."
+            # pt.453 — a range crossing a month boundary: DTD = whole range with each month's target pro-rated.
+            if (
+                not lite
+                and _df and _dt_
+                and _df[:7] != _dt_[:7]
+                and targets_data.get("totals", {}).get("mtd")
+            ):
+                try:
+                    targets_data = await _apply_multi_month_period(
+                        targets_data, _df, _dt_, ty, tm, employee_id,
+                        _filter_btc if selected_branches else None, _btc,
                     )
-            except Exception as _dte:
-                logger.warning(f"export-report: failed to fetch natural-month MTD (DTD/MTD split skipped, non-fatal): {_dte}")
+                except Exception as _mme:
+                    logger.warning(f"export-report: multi-month period split failed (non-fatal): {_mme}")
+        except Exception as _te:
+            logger.warning(f"export-report: failed to fetch target data: {_te}")
+            targets_data = {}
+            target_history = []
+        return targets_data, target_history
 
-        # pt.453 — a range that crosses a month boundary (30/10 → 01/11) has no single "MTD": the DTD row is the
-        # WHOLE range — actual = every day, target = each month's target pro-rated by ITS OWN days in the range
-        # (October × 2/31 + November × 1/30) — summed from one _btc call per month slice; MTD becomes the natural
-        # month of date_to; every branch row gets the same split so Leader / Trailing is judged on the period.
-        if (
-            not lite
-            and _df and _dt_
-            and _df[:7] != _dt_[:7]
-            and targets_data.get("totals", {}).get("mtd")
-        ):
-            try:
-                targets_data = await _apply_multi_month_period(
-                    targets_data, _df, _dt_, ty, tm, employee_id,
-                    _filter_btc if selected_branches else None, _btc,
-                )
-            except Exception as _mme:
-                logger.warning(f"export-report: multi-month period split failed (non-fatal): {_mme}")
-    except Exception as _te:
-        logger.warning(f"export-report: failed to fetch target data: {_te}")
-        targets_data = {}
-        target_history = []
-
-    # pt.389 — Staff targets & schemes by store: the Sales/GP targets GIVEN TO THE SELLERS (Set Targets), summed per
-    # store, with their achievement for the selected window, plus the Scheme AED done vs scheme target (pro-rated the
-    # same way the app's Target-vs-Actual does). Answers "bring the store total of the staff targets and the schemes
-    # done into the PDF".
-    staff_targets: dict = {}
-    if format == "pdf":
+    async def _staff_targets() -> dict:
+        # pt.389 — Staff targets & schemes by store (PDF only).
+        if format != "pdf":
+            return {}
         try:
             _df, _dt = period_info.get("date_from") or "", period_info.get("date_to") or ""
-            if len(_df) >= 10 and len(_dt) >= 10:
-                _tva = await get_targets_vs_actuals(employee_id=employee_id, year=int(_df[:4]), month=0, branch=None,
-                                                    period="custom", from_date=_df, to_date=_dt)
-                _sel = {(b or "").upper() for b in (period_info.get("branches_selected") or []) if b}
-                _stores: dict = {}
-                for it in (_tva.get("items") or []):
-                    if it.get("type") != "salesperson":
-                        continue
-                    br = (it.get("branch") or "Unassigned").upper()
-                    if _sel and br not in _sel:
-                        continue
-                    row = _stores.setdefault(br, {"branch": br, "staff": 0, "staff_with_target": 0, "target": 0.0, "target_full": 0.0, "actual": 0.0,
-                                                  "gp_target": 0.0, "gp_target_full": 0.0, "gp_actual": 0.0,
-                                                  "scheme_target": 0.0, "scheme_target_full": 0.0, "scheme_actual": 0.0, "scheme_count": 0})
-                    row["staff"] += 1
-                    if (it.get("target") or 0) > 0 or (it.get("gp_target") or 0) > 0 or (it.get("scheme_target") or 0) > 0:
-                        row["staff_with_target"] += 1
-                    for k in ("target", "target_full", "actual", "gp_target", "gp_target_full", "gp_actual", "scheme_target", "scheme_target_full", "scheme_actual"):
-                        row[k] += float(it.get(k) or 0)
-                    row["scheme_count"] += int(it.get("scheme_count") or 0)
-                # Scheme Done / count per store = by the scheme's STORE (same as the app's branch cards), not the seller's home branch
-                for it in (_tva.get("items") or []):
-                    if it.get("type") != "branch":
-                        continue
-                    br = (it.get("name") or "").upper()
-                    if br in _stores:
-                        _stores[br]["scheme_actual"] = float(it.get("scheme_actual") or 0)
-                        _stores[br]["scheme_count"] = int(it.get("scheme_count") or 0)
-                stores = sorted(_stores.values(), key=lambda r: r["branch"])
-                tot = {"branch": "ALL STORES", "staff": 0, "staff_with_target": 0, "target": 0.0, "target_full": 0.0, "actual": 0.0, "gp_target": 0.0, "gp_target_full": 0.0,
-                       "gp_actual": 0.0, "scheme_target": 0.0, "scheme_target_full": 0.0, "scheme_actual": 0.0, "scheme_count": 0}
-                for r in stores:
-                    for k in tot:
-                        if k != "branch":
-                            tot[k] += r[k]
-                for r in stores + [tot]:
-                    for k in ("target", "target_full", "actual", "gp_target", "gp_target_full", "gp_actual", "scheme_target", "scheme_target_full", "scheme_actual"):
-                        r[k] = round(r[k], 2)
-                    r["pct"] = round(r["actual"] / r["target"] * 100, 1) if r["target"] else None
-                    r["gp_pct"] = round(r["gp_actual"] / r["gp_target"] * 100, 1) if r["gp_target"] else None
-                    r["scheme_pct"] = round(r["scheme_actual"] / r["scheme_target"] * 100, 1) if r["scheme_target"] else None
-                if stores and (tot["staff_with_target"] or tot["scheme_actual"]):
-                    staff_targets = {"stores": stores, "total": tot, "proration": _tva.get("target_proration"), "date_from": _df, "date_to": _dt}
+            if not (len(_df) >= 10 and len(_dt) >= 10):
+                return {}
+            _tva = await get_targets_vs_actuals(employee_id=employee_id, year=int(_df[:4]), month=0, branch=None,
+                                                period="custom", from_date=_df, to_date=_dt)
+            _sel = {(b or "").upper() for b in (period_info.get("branches_selected") or []) if b}
+            _stores: dict = {}
+            for it in (_tva.get("items") or []):
+                if it.get("type") != "salesperson":
+                    continue
+                br = (it.get("branch") or "Unassigned").upper()
+                if _sel and br not in _sel:
+                    continue
+                row = _stores.setdefault(br, {"branch": br, "staff": 0, "staff_with_target": 0, "target": 0.0, "target_full": 0.0, "actual": 0.0,
+                                              "gp_target": 0.0, "gp_target_full": 0.0, "gp_actual": 0.0,
+                                              "scheme_target": 0.0, "scheme_target_full": 0.0, "scheme_actual": 0.0, "scheme_count": 0})
+                row["staff"] += 1
+                if (it.get("target") or 0) > 0 or (it.get("gp_target") or 0) > 0 or (it.get("scheme_target") or 0) > 0:
+                    row["staff_with_target"] += 1
+                for k in ("target", "target_full", "actual", "gp_target", "gp_target_full", "gp_actual", "scheme_target", "scheme_target_full", "scheme_actual"):
+                    row[k] += float(it.get(k) or 0)
+                row["scheme_count"] += int(it.get("scheme_count") or 0)
+            # Scheme Done / count per store = by the scheme's STORE (same as the app's branch cards), not the seller's home branch
+            for it in (_tva.get("items") or []):
+                if it.get("type") != "branch":
+                    continue
+                br = (it.get("name") or "").upper()
+                if br in _stores:
+                    _stores[br]["scheme_actual"] = float(it.get("scheme_actual") or 0)
+                    _stores[br]["scheme_count"] = int(it.get("scheme_count") or 0)
+            stores = sorted(_stores.values(), key=lambda r: r["branch"])
+            tot = {"branch": "ALL STORES", "staff": 0, "staff_with_target": 0, "target": 0.0, "target_full": 0.0, "actual": 0.0, "gp_target": 0.0, "gp_target_full": 0.0,
+                   "gp_actual": 0.0, "scheme_target": 0.0, "scheme_target_full": 0.0, "scheme_actual": 0.0, "scheme_count": 0}
+            for r in stores:
+                for k in tot:
+                    if k != "branch":
+                        tot[k] += r[k]
+            for r in stores + [tot]:
+                for k in ("target", "target_full", "actual", "gp_target", "gp_target_full", "gp_actual", "scheme_target", "scheme_target_full", "scheme_actual"):
+                    r[k] = round(r[k], 2)
+                r["pct"] = round(r["actual"] / r["target"] * 100, 1) if r["target"] else None
+                r["gp_pct"] = round(r["gp_actual"] / r["gp_target"] * 100, 1) if r["gp_target"] else None
+                r["scheme_pct"] = round(r["scheme_actual"] / r["scheme_target"] * 100, 1) if r["scheme_target"] else None
+            if stores and (tot["staff_with_target"] or tot["scheme_actual"]):
+                return {"stores": stores, "total": tot, "proration": _tva.get("target_proration"), "date_from": _df, "date_to": _dt}
         except Exception as _ste:  # noqa: BLE001
             logger.warning(f"export-report: staff-target/scheme section failed (non-fatal): {_ste}")
-            staff_targets = {}
+        return {}
 
-    # v213.74 — Run the per-salesperson DTD/MTD/YTD aggregation for the
-    # PDF only (must live OUTSIDE the targets_data try/except so a target-
-    # fetch failure doesn't accidentally skip the salesperson section).
-    if format == "pdf":
-        try:
-            if not lite and (period_info.get("is_partial_month") or period_info.get("is_multi_month")):
-                # v213.78 — Filter the salesperson DTD/MTD/YTD aggregation
-                # by the user's selected branches. Previously this passed
-                # `allowed_branches=None` which returned salespeople from
-                # every branch even when the user had filtered the report
-                # to a single branch (user-reported regression).
-                _sp_branches = period_info.get("branches_selected") or None
-                if _sp_branches and isinstance(_sp_branches, list) and len(_sp_branches) == 0:
-                    _sp_branches = None
-                salesperson_periodicity = await _salesperson_periodicity_breakdown(
-                    year=ty, month=tm,
-                    date_from=period_info.get("date_from"),
-                    date_to=period_info.get("date_to"),
-                    allowed_branches=_sp_branches,
-                )
-                category_periodicity = await _category_periodicity_breakdown(
-                    year=ty, month=tm,
-                    date_from=period_info.get("date_from"),
-                    date_to=period_info.get("date_to"),
-                )
-                logger.info(
-                    f"[v213.74] Salesperson DTD/MTD/YTD aggregation produced "
-                    f"{len(salesperson_periodicity)} rows."
-                )
-                logger.info(
-                    f"[v213.75] Category DTD/MTD/YTD aggregation produced "
-                    f"{len(category_periodicity)} rows."
-                )
-        except Exception as _spe:
-            logger.warning(f"export-report: salesperson DTD/MTD/YTD failed (non-fatal): {_spe}")
+    def _sel_branches_or_none():
+        b = period_info.get("branches_selected") or None
+        return None if (isinstance(b, list) and len(b) == 0) else b
 
-    # v213.79 — Bottom-5 slow-pace salespeople. Lowest MTD Sales %
-    # (actual_mtd_sales / monthly_sales_target) across the SAME branch
-    # scope the report is filtered to. Surfaced on Page 2 right under
-    # the Top 5 Performers (Overall) callout so leadership sees both
-    # ends of the curve in one glance.
-    slow_pace_bottom5: list = []
-    if format == "pdf" and not lite:
+    async def _periodicity() -> tuple:
+        # v213.74 / v213.75 — per-salesperson + per-category DTD/MTD/YTD (PDF only, partial / multi-month ranges)
+        if format != "pdf" or lite or not (period_info.get("is_partial_month") or period_info.get("is_multi_month")):
+            return [], []
+        sp_res, cat_res = await _aio.gather(
+            _salesperson_periodicity_breakdown(year=ty, month=tm, date_from=period_info.get("date_from"),
+                                               date_to=period_info.get("date_to"), allowed_branches=_sel_branches_or_none()),
+            _category_periodicity_breakdown(year=ty, month=tm, date_from=period_info.get("date_from"),
+                                            date_to=period_info.get("date_to")),
+            return_exceptions=True,
+        )
+        out = []
+        for name, res in (("Salesperson", sp_res), ("Category", cat_res)):
+            if isinstance(res, Exception):
+                logger.warning(f"export-report: {name.lower()} DTD/MTD/YTD failed (non-fatal): {res}")
+                res = []
+            else:
+                logger.info(f"[v213.74] {name} DTD/MTD/YTD aggregation produced {len(res)} rows.")
+            out.append(res)
+        return out[0], out[1]
+
+    async def _slow_pace() -> list:
+        # v213.79 — Bottom-5 slow-pace salespeople (lowest MTD Sales %) in the report's branch scope.
+        if format != "pdf" or lite:
+            return []
         try:
-            _sp_branches_sp = period_info.get("branches_selected") or None
-            if _sp_branches_sp and isinstance(_sp_branches_sp, list) and len(_sp_branches_sp) == 0:
-                _sp_branches_sp = None
-            slow_pace_bottom5 = await _salesperson_slow_pace_bottom5(
-                year=ty, month=tm,
-                allowed_branches=_sp_branches_sp,
-            )
-            logger.info(
-                f"[v213.79] Slow-pace bottom-5 produced {len(slow_pace_bottom5)} rows."
-            )
+            rows = await _salesperson_slow_pace_bottom5(year=ty, month=tm, allowed_branches=_sel_branches_or_none())
+            logger.info(f"[v213.79] Slow-pace bottom-5 produced {len(rows)} rows.")
+            return rows
         except Exception as _slp:
             logger.warning(f"export-report: slow-pace bottom-5 failed (non-fatal): {_slp}")
+            return []
 
-    # v213.83 — 4-week Making % trend per branch. Backs the tiny
-    # sparkline rendered next to the Making % cell in the per-branch
-    # Gold Making Discount table (user-requested in finish-tool reply).
-    # Computed per 7-day window ending on the report's date_to (or
-    # today's UAE date if no period_info.date_to), oldest first.
-    if format == "pdf" and not lite:
+    async def _making_trend() -> None:
+        # v213.83 — 4-week Making % trend per branch, attached to kpi["gold_making_discount"]["by_branch"] rows.
+        if format != "pdf" or lite:
+            return None
         try:
-            _trend_branches = period_info.get("branches_selected") or None
-            if _trend_branches and isinstance(_trend_branches, list) and len(_trend_branches) == 0:
-                _trend_branches = None
-            _trend_map = await _gmd_making_pct_4w_trend(
-                end_date=(period_info.get("date_to") or ""),
-                allowed_branches=_trend_branches,
-            )
-            # Attach to the existing kpi["gold_making_discount"]["by_branch"]
-            # rows so the PDF can pick them up without a separate kwarg.
+            _trend_map = await _gmd_making_pct_4w_trend(end_date=(period_info.get("date_to") or ""),
+                                                        allowed_branches=_sel_branches_or_none())
             _gmd_block = (kpi or {}).get("gold_making_discount") or {}
             for _br_row in (_gmd_block.get("by_branch") or []):
                 _bname = (_br_row.get("branch") or "").upper().strip()
                 _br_row["making_pct_4w"] = _trend_map.get(_bname, [])
-            logger.info(
-                f"[v213.83] Making % 4-week trend computed for {len(_trend_map)} branches."
-            )
+            logger.info(f"[v213.83] Making % 4-week trend computed for {len(_trend_map)} branches.")
         except Exception as _trd:
             logger.warning(f"export-report: making-pct 4w trend failed (non-fatal): {_trd}")
+        return None
 
-    # pt.295 / pt.296 — Export parity with the WhatsApp Daily Sales report (PDF AND Excel):
-    # (a) Studded Discount comes from kpi["studded_discount"] (fresh dashboard payload);
-    #     when an older frontend payload lacks it, rebuild it from the same dashboard call.
-    # (b) store-wise Walk-ins vs Bills block, scoped to the caller's branches + selection.
-    walkin_summary = None
-    if not lite:
+    async def _walkins():
+        # pt.295 / pt.296 — Studded Discount rebuild for older payloads + store-wise Walk-ins vs Bills (PDF and Excel).
+        if lite:
+            return None
         _sel_wi = period_info.get("branches_selected") if isinstance(period_info, dict) else None
         if not (isinstance(_sel_wi, list) and _sel_wi):
             _sel_wi = None
@@ -777,27 +629,52 @@ async def export_sales_report(
             if _allowed is not None:
                 _allowed_up = {a.upper() for a in _allowed}
                 _wi_branches = [b for b in (_sel_wi or list(_allowed)) if b.upper() in _allowed_up] or list(_allowed)
-            walkin_summary = await build_walkin_summary_for_pdf(
+            return await build_walkin_summary_for_pdf(
                 period_info.get("date_from") or "", period_info.get("date_to") or "", _wi_branches)
         except Exception as _wie:
             logger.warning(f"export-report: walk-in block failed (non-fatal): {_wie}")
+            return None
 
-    # pt.304 — Karat Trend (Gold GP % per karat, last 6 months) for PDF + Excel; same scope as the report.
-    karat_trend = None
-    if not lite:
+    async def _karat():
+        # pt.304 — Karat Trend (Gold GP % per karat, last 6 months) for PDF + Excel; same scope as the report.
+        if lite:
+            return None
         try:
             from .dashboard import build_karat_trend
             _sel_kt = period_info.get("branches_selected") if isinstance(period_info, dict) else None
             _art_kt = period_info.get("articles_selected") if isinstance(period_info, dict) else None
-            karat_trend = await build_karat_trend(
+            kt = await build_karat_trend(
                 employee_id, to_date=period_info.get("date_to") or period_info.get("date_from"),
                 branch=(",".join(_sel_kt) if isinstance(_sel_kt, list) and _sel_kt else None),
                 article_type=(",".join(_art_kt) if isinstance(_art_kt, list) and _art_kt else None))
-            if karat_trend.get("access") == "none":
-                karat_trend = None
+            return None if kt.get("access") == "none" else kt
         except Exception as _kte:
             logger.warning(f"export-report: karat trend failed (non-fatal): {_kte}")
-            karat_trend = None
+            return None
+
+    async def _promo():
+        # pt.31 — Promotion Expense (zero-making) incl. GROSS WEIGHT (PDF only). None on 403/empty.
+        if format == "excel":
+            return None
+        try:
+            from routes.incentive_exemptions import build_promo_summary_for_pdf
+            _sel_b = period_info.get("branches_selected") if isinstance(period_info, dict) else None
+            return await build_promo_summary_for_pdf(
+                employee_id,
+                date_from=period_info.get("date_from"),
+                date_to=period_info.get("date_to"),
+                branch=(",".join(_sel_b) if isinstance(_sel_b, list) and _sel_b else None),
+            )
+        except Exception as _pe:
+            logger.warning(f"export-report: promo-expense summary failed (non-fatal): {_pe}")
+            return None
+
+    (name_to_code, (monthly_trend, monthly_trend_group), (targets_data, target_history), staff_targets,
+     (salesperson_periodicity, category_periodicity), slow_pace_bottom5, _unused, walkin_summary, karat_trend,
+     promo_summary) = await _aio.gather(
+        _name_codes(), _trends(), _targets(), _staff_targets(), _periodicity(), _slow_pace(), _making_trend(),
+        _walkins(), _karat(), _promo(),
+    )
 
     if format == "excel":
         # CPU-bound (openpyxl) — offload to thread pool so the asyncio
@@ -813,20 +690,6 @@ async def export_sales_report(
             karat_trend,  # pt.304: Gold GP % trend by karat
         )
     else:
-        # pt.31 — Promotion Expense (zero-making) incl. GROSS WEIGHT so the
-        # on-demand PDF matches the mobile card / daily report. None on 403/empty.
-        promo_summary = None
-        try:
-            from routes.incentive_exemptions import build_promo_summary_for_pdf
-            _sel_b = period_info.get("branches_selected") if isinstance(period_info, dict) else None
-            promo_summary = await build_promo_summary_for_pdf(
-                employee_id,
-                date_from=period_info.get("date_from"),
-                date_to=period_info.get("date_to"),
-                branch=(",".join(_sel_b) if isinstance(_sel_b, list) and _sel_b else None),
-            )
-        except Exception as _pe:
-            logger.warning(f"export-report: promo-expense summary failed (non-fatal): {_pe}")
         try:
             return await asyncio.to_thread(
                 _generate_pdf,

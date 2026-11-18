@@ -5,6 +5,7 @@ shared names (router, constants, helpers, imports) come from `.core`."""
 from .core import *  # noqa: F401,F403
 from .core import _is_sales_target_eligible  # noqa: F401
 from typing import Any  # noqa: E402
+from fastapi import Request  # noqa: E402
 from helpers.incentive_exempt import incentive_gp_expr  # noqa: E402
 
 
@@ -1024,9 +1025,11 @@ async def download_employee_target_template(
 
 @router.post("/targets/employee/upload")
 async def upload_employee_targets_excel(
+    request: Request,
     file: UploadFile = File(...),
     overwrite: bool = Form(True),
     uploaded_by: Optional[str] = Form(None),   # pt.484 — month rule applies when the uploader is known
+    preview: bool = Query(False),   # pt.540 — dry run on a throw-away copy: each store's old vs new, nothing saved
 ):
     """Bulk-upsert salesperson Sales+GP targets from an Excel file.
 
@@ -1057,133 +1060,141 @@ async def upload_employee_targets_excel(
         raise HTTPException(status_code=400, detail=f"Missing required columns: {sorted(missing)}")
     col_idx = {h: i for i, h in enumerate(raw_headers)}
 
-    updated = 0
-    inserted = 0
-    audit_inserts: List[Dict] = []
-    errors: List[str] = []
+    async def _apply(colls: dict):
+        coll = colls["employee_sales_targets"]
+        pairs: set = set()
+        updated = 0
+        inserted = 0
+        audit_inserts: List[Dict] = []
+        errors: List[str] = []
 
-    # v213.152 — bind each row to a stable employee_id (like the manual grid) so
-    # an uploaded sheet can't create misspelled-name / wrong-branch duplicates.
-    from helpers.salesperson_match import resolve_salesperson_codes
-    all_rows = list(ws.iter_rows(min_row=header_row_idx + 1, values_only=True))
-    _names = []
-    _named_rows: List[tuple] = []
-    for _i, _r in enumerate(all_rows, start=header_row_idx + 1):
-        try:
-            _nm = str(_r[col_idx["employee_name"]] or "").strip().upper()
-            _names.append(_nm)
-            if _nm:
-                _named_rows.append((_nm, _i))
-        except Exception:
-            pass
-    _id_map = await resolve_salesperson_codes(db, _names)
-    # pt.406 — optional `employee_id` column (written by the template) is authoritative: the code links the row even
-    # when HR's spelling differs from the bills, and it rescues names the matcher cannot resolve on its own.
-    _eid_col = col_idx.get("employee_id")
-    if _eid_col is not None:
-        _valid_ids = {u["employee_id"] async for u in db.users.find({"employee_id": {"$ne": None}}, {"_id": 0, "employee_id": 1})}
-        for _r in all_rows:
+        # v213.152 — bind each row to a stable employee_id (like the manual grid) so
+        # an uploaded sheet can't create misspelled-name / wrong-branch duplicates.
+        from helpers.salesperson_match import resolve_salesperson_codes
+        all_rows = list(ws.iter_rows(min_row=header_row_idx + 1, values_only=True))
+        _names = []
+        _named_rows: List[tuple] = []
+        for _i, _r in enumerate(all_rows, start=header_row_idx + 1):
             try:
                 _nm = str(_r[col_idx["employee_name"]] or "").strip().upper()
-                _eid = str(_r[_eid_col] or "").strip()
-                if _eid.endswith(".0"):
-                    _eid = _eid[:-2]
-                if _eid.isdigit() and len(_eid) < 3:
-                    _eid = _eid.zfill(3)
+                _names.append(_nm)
+                if _nm:
+                    _named_rows.append((_nm, _i))
             except Exception:
+                pass
+        _id_map = await resolve_salesperson_codes(db, _names)
+        # pt.406 — optional `employee_id` column (written by the template) is authoritative: the code links the row even
+        # when HR's spelling differs from the bills, and it rescues names the matcher cannot resolve on its own.
+        _eid_col = col_idx.get("employee_id")
+        if _eid_col is not None:
+            _valid_ids = {u["employee_id"] async for u in db.users.find({"employee_id": {"$ne": None}}, {"_id": 0, "employee_id": 1})}
+            for _r in all_rows:
+                try:
+                    _nm = str(_r[col_idx["employee_name"]] or "").strip().upper()
+                    _eid = str(_r[_eid_col] or "").strip()
+                    if _eid.endswith(".0"):
+                        _eid = _eid[:-2]
+                    if _eid.isdigit() and len(_eid) < 3:
+                        _eid = _eid.zfill(3)
+                except Exception:
+                    continue
+                if _nm and _eid in _valid_ids:
+                    _id_map[_nm] = {**(_id_map.get(_nm) or {}), "code": _eid, "rule": "sheet_employee_id"}
+        from helpers.target_name_check import check_target_names
+        _name_check = await check_target_names(db, _named_rows, _id_map)
+
+        for row_idx, row in enumerate(all_rows, start=header_row_idx + 1):
+            try:
+                name = str(row[col_idx["employee_name"]] or "").strip().upper()
+                br = str(row[col_idx["branch"]] or "").strip().upper()
+                yy = int(row[col_idx["year"]] or 0)
+                mo = int(row[col_idx["month"]] or 0)
+                sales_t = float(row[col_idx["target_amount"]] or 0)
+                gp_t = float(row[col_idx["gp_target_amount"]] or 0)
+            except Exception as e:
+                errors.append(f"Row {row_idx}: parse error — {e}")
                 continue
-            if _nm and _eid in _valid_ids:
-                _id_map[_nm] = {**(_id_map.get(_nm) or {}), "code": _eid, "rule": "sheet_employee_id"}
-    from helpers.target_name_check import check_target_names
-    _name_check = await check_target_names(db, _named_rows, _id_map)
 
-    for row_idx, row in enumerate(all_rows, start=header_row_idx + 1):
-        try:
-            name = str(row[col_idx["employee_name"]] or "").strip().upper()
-            br = str(row[col_idx["branch"]] or "").strip().upper()
-            yy = int(row[col_idx["year"]] or 0)
-            mo = int(row[col_idx["month"]] or 0)
-            sales_t = float(row[col_idx["target_amount"]] or 0)
-            gp_t = float(row[col_idx["gp_target_amount"]] or 0)
-        except Exception as e:
-            errors.append(f"Row {row_idx}: parse error — {e}")
-            continue
+            if not name or not br or yy < 2000 or mo < 1 or mo > 12:
+                errors.append(f"Row {row_idx}: missing employee_name/branch/year/month")
+                continue
+            _mblock = month_edit_block(_up_role, uploaded_by or "", yy, mo) if _up_role else None   # pt.484
+            if _mblock:
+                errors.append(f"Row {row_idx}: {name} — {_month_label(yy, mo)}: {_mblock}")
+                continue
 
-        if not name or not br or yy < 2000 or mo < 1 or mo > 12:
-            errors.append(f"Row {row_idx}: missing employee_name/branch/year/month")
-            continue
-        _mblock = month_edit_block(_up_role, uploaded_by or "", yy, mo) if _up_role else None   # pt.484
-        if _mblock:
-            errors.append(f"Row {row_idx}: {name} — {_month_label(yy, mo)}: {_mblock}")
-            continue
+            key = {"employee_name": name, "branch": br, "year": yy, "month": mo}
+            prev = await coll.find_one(key, {"_id": 0}) or {}
+            prev_sales = float(prev.get("target_amount") or 0)
+            prev_gp = float(prev.get("gp_target_amount") or 0)
 
-        key = {"employee_name": name, "branch": br, "year": yy, "month": mo}
-        prev = await db.employee_sales_targets.find_one(key, {"_id": 0}) or {}
-        prev_sales = float(prev.get("target_amount") or 0)
-        prev_gp = float(prev.get("gp_target_amount") or 0)
+            if not overwrite and prev:
+                continue
 
-        if not overwrite and prev:
-            continue
-
-        resolved_id = (_id_map.get(name) or {}).get("code")
-        set_fields = {
-            **key,
-            "target_amount": sales_t,
-            "gp_target_amount": gp_t,
-            "updated_at": datetime.now(timezone.utc),
-        }
-        if resolved_id:
-            set_fields["employee_id"] = resolved_id
-        await db.employee_sales_targets.update_one(
-            key,
-            {"$set": set_fields, "$setOnInsert": {"created_at": datetime.now(timezone.utc)}},
-            upsert=True,
-        )
-        # v213.147/152 — single-target-per-month invariant. Drop stale rows for
-        # the same person (by employee_id when known, else name) at any other
-        # branch / name spelling so a branch change can't leave a duplicate.
-        await db.employee_sales_targets.delete_many(
-            {
-                "employee_id": resolved_id, "year": yy, "month": mo,
-                "$or": [{"branch": {"$ne": br}}, {"employee_name": {"$ne": name}}],
-            } if resolved_id else {
-                "employee_name": name, "year": yy, "month": mo, "branch": {"$ne": br},
+            resolved_id = (_id_map.get(name) or {}).get("code")
+            set_fields = {
+                **key,
+                "target_amount": sales_t,
+                "gp_target_amount": gp_t,
+                "updated_at": datetime.now(timezone.utc),
             }
-        )
-        if prev:
-            updated += 1
-        else:
-            inserted += 1
+            if resolved_id:
+                set_fields["employee_id"] = resolved_id
+            pairs.add((yy, mo))
+            await coll.update_one(
+                key,
+                {"$set": set_fields, "$setOnInsert": {"created_at": datetime.now(timezone.utc)}},
+                upsert=True,
+            )
+            # v213.147/152 — single-target-per-month invariant. Drop stale rows for
+            # the same person (by employee_id when known, else name) at any other
+            # branch / name spelling so a branch change can't leave a duplicate.
+            await coll.delete_many(
+                {
+                    "employee_id": resolved_id, "year": yy, "month": mo,
+                    "$or": [{"branch": {"$ne": br}}, {"employee_name": {"$ne": name}}],
+                } if resolved_id else {
+                    "employee_name": name, "year": yy, "month": mo, "branch": {"$ne": br},
+                }
+            )
+            if prev:
+                updated += 1
+            else:
+                inserted += 1
 
-        if prev_sales != sales_t or prev_gp != gp_t:
-            audit_inserts.append({
-                "audit_id": str(uuid.uuid4()),
-                "employee_name": name,
-                "branch": br,
-                "year": yy,
-                "month": mo,
-                "field_sales_prev": prev_sales,
-                "field_sales_new": sales_t,
-                "field_gp_prev": prev_gp,
-                "field_gp_new": gp_t,
-                "changed_at": datetime.now(timezone.utc),
-                "changed_by": "excel-upload",
-                "source": "excel-upload",
-            })
+            if prev_sales != sales_t or prev_gp != gp_t:
+                audit_inserts.append({
+                    "audit_id": str(uuid.uuid4()),
+                    "employee_name": name,
+                    "branch": br,
+                    "year": yy,
+                    "month": mo,
+                    "field_sales_prev": prev_sales,
+                    "field_sales_new": sales_t,
+                    "field_gp_prev": prev_gp,
+                    "field_gp_new": gp_t,
+                    "changed_at": datetime.now(timezone.utc),
+                    "changed_by": "excel-upload",
+                    "source": "excel-upload",
+                })
 
-    if audit_inserts:
-        await db.employee_target_audit.insert_many(audit_inserts)
+        if audit_inserts and not preview:
+            await db.employee_target_audit.insert_many(audit_inserts)
 
-    return {
-        "success": True,
-        "rows_processed": updated + inserted,
-        "inserted": inserted,
-        "updated": updated,
-        "audit_entries": len(audit_inserts),
-        "errors": errors,
-        "warnings": _name_check["warnings"],
-        "name_check": {k: _name_check[k] for k in ("mapped", "pos_mismatch", "unmatched")},
-    }
+        return {
+            "success": True,
+            "rows_processed": updated + inserted,
+            "inserted": inserted,
+            "updated": updated,
+            "audit_entries": len(audit_inserts),
+            "errors": errors,
+            "warnings": _name_check["warnings"],
+            "name_check": {k: _name_check[k] for k in ("mapped", "pos_mismatch", "unmatched")},
+        }, {"pairs": sorted(pairs)}
+
+    from helpers.target_upload_log import run_upload
+    from helpers.session_auth import current_actor
+    return await run_upload("staff", _apply, preview=preview, actor=current_actor(request), file_name=file.filename or "")
 
 
 # ============ UNASSIGNED SALESPEOPLE (no director_id) ============

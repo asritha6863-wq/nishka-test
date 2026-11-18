@@ -2063,7 +2063,7 @@ async function renderPage(page) {
     switch(page) {
       case 'manual': if (await _ensure('renderManual', 'manual.js')) await _safeCall('Manual / Help', () => renderManual(c)); break;
       case 'dashboard': { const _html = await dashboardPage(); if (_myToken !== _renderToken) break; c.innerHTML = _html; break; }
-      case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); loadTargetsLastUpload(); break;
+      case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); loadTargetsLastUpload(); if (window.tulInitLogButtons) tulInitLogButtons(); break;
       case 'reports': c.innerHTML = reportsPage(); loadTrackForms(); break;
       case 'users':
         if (await _ensure('renderUsers', 'employees.js')) await _safeCall('Employee Management', () => renderUsers(c));
@@ -2563,6 +2563,8 @@ function uploadPage() {
       <button class="btn btn-primary" id="t-btn" onclick="upload('targets','t')" disabled>Upload Targets</button>
       <div class="result" id="t-result"></div>
       <div id="t-last-upload" style="margin-top:10px;font-size:12px;color:#475569"></div>
+      <div style="margin-top:8px;font-size:12px;color:#64748b">Every target upload shows each store's old vs new yearly / YTD / MTD first — nothing is saved until you press Save.
+        <button class="btn btn-outline tul-log-btn" data-testid="target-change-log-btn" onclick="openTargetChangeLog()" style="display:none;font-size:12px;padding:5px 12px;margin-left:6px"><i class="fa fa-history"></i> Target Change Log</button></div>
       <details style="margin-top:10px;border-top:1px dashed #E2E8F0;padding-top:8px">
         <summary style="cursor:pointer;font-size:12px;color:#475569;font-weight:600">Data hygiene tools (admin)</summary>
         <div style="margin-top:8px;font-size:12px;color:#475569;line-height:1.6">
@@ -2628,6 +2630,7 @@ function uploadPage() {
       <input type="file" id="sgt-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('sgt')">
       <button class="btn btn-primary" id="sgt-btn" onclick="uploadSalespersonTargets()" disabled style="background:#C04365" data-testid="sgt-upload-btn">Upload Salesperson Targets</button>
       <div class="result" id="sgt-result"></div>
+      <button class="btn btn-outline tul-log-btn" data-testid="sgt-change-log-btn" onclick="openTargetChangeLog()" style="display:none;font-size:12px;padding:5px 12px;margin-top:8px"><i class="fa fa-history"></i> Target Change Log</button>
     </div>
     <div class="card" style="border:2px solid #D4A017;background:linear-gradient(135deg,#FEF7E0,#fff)">
       <h3 style="color:#D4A017">Upload Historical Gold Sales (GP%)</h3>
@@ -2785,6 +2788,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/incentive-calculator.js"></script>
 <script src="/api/portal-assets/sales-analysis.js"></script>
 <script src="/api/portal-assets/target-audit.js"></script>
+<script src="/api/portal-assets/target-upload-log.js"></script>
 <script src="/api/portal-assets/_dirham.js"></script>
 <script src="/api/portal-assets/manual.js"></script>
 <script src="/api/portal-assets/stock-turn.js"></script>

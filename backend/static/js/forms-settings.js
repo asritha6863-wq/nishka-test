@@ -1300,8 +1300,23 @@ async function upload(type, prefix) {
       url = API+'/excel/'+ep+'?month='+month+'&year='+year;
       if(branch) url += '&branch_id='+encodeURIComponent(branch);
     }
-    const res = await fetch(url,{method:'POST',body:fd});
-    const data = await res.json();
+    let res, data;
+    if (type === 'targets' && window.tulUploadWithPreview) {
+      // pt.540 — show every store's old vs new yearly / YTD / MTD first; save only on "Save these targets"
+      btn.innerHTML = '<span class="loading"></span> Preparing preview...';
+      const out = await tulUploadWithPreview(url, fd, {
+        title: isNishka ? 'Check the new store targets before saving' : 'Check the new staff GP targets before saving',
+        file: file.name, onSaving: () => { btn.innerHTML = '<span class="loading"></span> Saving...'; },
+      });
+      if (out.cancelled) {
+        result.className = 'result show error'; result.textContent = 'Cancelled — nothing was saved.';
+        btn.disabled = false; btn.textContent = 'Upload Targets'; return;
+      }
+      res = out.res; data = out.data;
+    } else {
+      res = await fetch(url,{method:'POST',body:fd});
+      data = await res.json();
+    }
     result.className='result show '+(res.ok?'success':'error');
     if (!res.ok) {
       result.textContent='Error: '+(data.detail||data.message||'Upload failed');
@@ -1341,8 +1356,16 @@ async function uploadSalespersonTargets() {
   const fd = new FormData(); fd.append('file', input.files[0]);
   try {
     const url = API+'/sales-dashboard/targets/employee/upload?month='+month+'&year='+year;
-    const res = await fetch(url, {method:'POST', body:fd});
-    const data = await res.json();
+    btn.innerHTML='<span class="loading"></span> Preparing preview...';
+    const out = await tulUploadWithPreview(url, fd, {   // pt.540 — preview old vs new per store first
+      title: 'Check the new salesperson targets before saving', file: input.files[0].name,
+      onSaving: () => { btn.innerHTML = '<span class="loading"></span> Saving...'; },
+    });
+    if (out.cancelled) {
+      result.className='result show error'; result.textContent='Cancelled — nothing was saved.';
+      btn.disabled=false; btn.textContent='Upload Salesperson Targets'; return;
+    }
+    const res = out.res, data = out.data;
     if(res.ok) {
       let msg = `${data.rows_processed||0} rows processed (inserted: ${data.inserted||0}, updated: ${data.updated||0}, audit: ${data.audit_entries||0})`;
       if(data.errors && data.errors.length) msg += ' | Errors: '+data.errors.slice(0,5).join('; ');

@@ -297,7 +297,8 @@ window.openGpTrend = openGpTrend;
     const res = await fetch(`${API}/branch-targets/achievement?year=${year}&month=${month}&metric=${_nhMetric}&granularity=${_nhGranularity}`);
     const d = await res.json();
     if (!d.has_targets) {
-      host.innerHTML = `<div data-testid="nishka-heatmap-empty" style="padding:10px 14px;background:#F8F9FB;border:1px dashed #D1D5DB;border-radius:10px;font-size:12px;color:#6B7280"><i class="fa fa-info-circle" style="margin-right:6px;color:#C04365"></i><b>No Nishka targets loaded for ${year}-${String(month).padStart(2,'0')}.</b> <a href="#" onclick="openNishkaTargetUpload();return false" style="color:#C04365;text-decoration:underline;font-weight:600">Upload Target Branch Wise file</a> to enable this view.</div>`;
+      host.innerHTML = `<div data-testid="nishka-heatmap-empty" style="padding:10px 14px;background:#F8F9FB;border:1px dashed #D1D5DB;border-radius:10px;font-size:12px;color:#6B7280"><i class="fa fa-info-circle" style="margin-right:6px;color:#C04365"></i><b>No Nishka targets loaded for ${year}-${String(month).padStart(2,'0')}.</b> <a href="#" onclick="openNishkaTargetUpload();return false" style="color:#C04365;text-decoration:underline;font-weight:600">Upload Target Branch Wise file</a> to enable this view. <a href="#" class="tul-log-btn" data-testid="nishka-empty-log-link" onclick="openTargetChangeLog();return false" style="display:none;color:#C04365;text-decoration:underline;font-weight:600;margin-left:6px">Target Change Log</a></div>`;
+      if (window.tulInitLogButtons) tulInitLogButtons();
       return;
     }
     // Targets-loaded coverage chips — which branches have Sales/GP loaded this year.
@@ -339,6 +340,7 @@ window.openGpTrend = openGpTrend;
           <span style="display:inline-flex;align-items:center;gap:3px"><span style="width:10px;height:10px;background:#F59E0B;border-radius:2px"></span>70–94%</span>
           <span style="display:inline-flex;align-items:center;gap:3px"><span style="width:10px;height:10px;background:#DC2626;border-radius:2px"></span>&lt; 70%</span>
           <button onclick="openNishkaTargetUpload()" data-testid="nishka-heatmap-upload-btn" style="margin-left:6px;background:#C04365;color:#fff;border:none;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa fa-upload"></i> Upload Targets</button>
+          <button class="tul-log-btn" onclick="openTargetChangeLog()" data-testid="nishka-target-log-btn" style="display:none;background:#fff;color:#C04365;border:1px solid #C04365;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa fa-history"></i> Target Change Log</button>
           <button onclick="openDigestSettings()" data-testid="digest-settings-btn" style="background:#fff;color:#C04365;border:1px solid #C04365;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa fa-cog"></i> Digest Settings</button>
           <button onclick="openGPAlertSettings()" data-testid="gp-alerts-btn" style="background:#fff;color:#8B1A3A;border:1px solid #F59E0B;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer"><i class="fa fa-bell"></i> GP Alerts</button>
         </div>
@@ -374,6 +376,7 @@ window.openGpTrend = openGpTrend;
     });
     html += '</div></div>';
     host.innerHTML = html;
+    if (window.tulInitLogButtons) tulInitLogButtons();
   } catch (e) {
     host.innerHTML = `<div style="padding:10px 14px;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:10px;font-size:12px;color:#991B1B"><i class="fa fa-exclamation-triangle"></i> Heatmap error: ${e.message}</div>`;
   }
@@ -436,8 +439,17 @@ async function _nishkaUploadSubmit() {
   btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Parsing…';
   status.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Uploading (takes ~30s for a full year)…';
   try {
-    const res = await fetch(`${API}/excel/upload-nishka-targets`, { method: 'POST', body: fd });
-    const d = await res.json();
+    status.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Reading the file and working out each store\'s new targets…';
+    const out = await tulUploadWithPreview(`${API}/excel/upload-nishka-targets`, fd, {   // pt.540 — preview first
+      title: 'Check the new store targets before saving', file: input.files[0].name,
+      onSaving: () => { status.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Saving…'; },
+    });
+    if (out.cancelled) {
+      status.innerHTML = '<span style="color:#92400E" data-testid="nishka-upload-cancelled">Cancelled — nothing was saved.</span>';
+      btn.disabled = false; btn.innerHTML = '<i class="fa fa-upload"></i> Upload &amp; Parse';
+      return;
+    }
+    const res = out.res, d = out.data;
     if (!res.ok) throw new Error(d.detail || 'Upload failed');
     const errors = (d.errors || []).length;
     const processed = d.sheets_processed || [];

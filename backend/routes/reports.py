@@ -347,9 +347,11 @@ async def upload_employees_excel(file: UploadFile = File(...), file_password: st
 
 @router.post("/excel/upload-targets")
 async def upload_targets_excel(
+    request: Request,
     file: UploadFile = File(...),
     month: int = 0,  # 0 = use current month (NEW format auto-handles this)
     year: int = 2026,
+    preview: bool = False,  # pt.540 — dry run on a throw-away copy: returns each store's old vs new, saves nothing
 ):
     """
     Upload monthly GP targets from Excel. Single accepted format (user
@@ -399,14 +401,20 @@ async def upload_targets_excel(
                     "branding band (5 decorative rows) — we auto-skip those."
                 ),
             )
-        return await _upload_targets_new_format(ws, headers, year, header_row_idx, form_month=month)
+        from helpers.target_upload_log import run_upload
+        from helpers.session_auth import current_actor
+
+        async def _apply(colls: dict):
+            r = await _upload_targets_new_format(ws, headers, year, header_row_idx, form_month=month, coll=colls["employee_sales_targets"])
+            return r, {"pairs": [[int(year), int(m)] for m in r.get("months") or []]}
+        return await run_upload("staff_gp", _apply, preview=preview, actor=current_actor(request), file_name=file.filename or "")
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Error processing file: {str(e)}")
 
 
-async def _upload_targets_new_format(ws, headers, year, header_row_idx=1, form_month: int = 0):
+async def _upload_targets_new_format(ws, headers, year, header_row_idx=1, form_month: int = 0, coll=None):
     """Per-employee GP target — single row per employee, no category.
 
     `header_row_idx` is where the column headers live. Data rows start
@@ -422,6 +430,7 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1, form_m
     under May (the current month) — the Sales Dashboard's April view stayed
     "Not set" and the operator only saw a green "Success" toast.
     """
+    coll = coll if coll is not None else db.employee_sales_targets
     idx = {h: i for i, h in enumerate(headers)}
     emp_id_col = idx.get("employee id")
     emp_name_col = idx.get("employee name")
@@ -561,7 +570,7 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1, form_m
                 "month": row_month,
                 "year": year,
             }
-            kept = await db.employee_sales_targets.find_one_and_update(
+            kept = await coll.find_one_and_update(
                 upsert_key,
                 {
                     "$set": {
@@ -587,7 +596,7 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1, form_m
             # an identical canonical key (Mongo doesn't enforce a unique
             # index on this collection, so both survived). After v206 there
             # is always EXACTLY ONE doc per (canonical_name, branch, year, month).
-            dup_cleanup = await db.employee_sales_targets.delete_many({
+            dup_cleanup = await coll.delete_many({
                 **upsert_key,
                 "_id": {"$ne": kept["_id"]},
             })
@@ -602,7 +611,7 @@ async def _upload_targets_new_format(ws, headers, year, header_row_idx=1, form_m
             #      employee was reassigned to MUSAFFAH). Non-zero rows in
             #      other branches are preserved — those represent valid
             #      mid-month transfers.
-            cleanup = await db.employee_sales_targets.delete_many({
+            cleanup = await coll.delete_many({
                 "year": year,
                 "month": row_month,
                 "$or": [
@@ -1637,7 +1646,7 @@ def _parse_nishka_target_sheet(ws, product: str, metric: str) -> dict:
 
 
 @router.post("/excel/upload-nishka-targets")
-async def upload_nishka_targets_excel(file: UploadFile = File(...)):
+async def upload_nishka_targets_excel(request: Request, file: UploadFile = File(...), preview: bool = False):
     """Parse the Nishka "Target Branch Wise - YYYY.xlsx" file (4 sheets) and save
     branch-wise annual + monthly sales/GP targets to the database.
 
@@ -1645,13 +1654,21 @@ async def upload_nishka_targets_excel(file: UploadFile = File(...)):
       - `branch_annual_targets`: one doc per (year, branch, category, metric)
       - `branch_monthly_targets`: one doc per (year, month, branch, category, metric)
     Both support `metric` = "sales" | "gp" and `product` = "gold" | "diamond".
+    pt.540 — `preview=true` runs on a throw-away copy (nothing saved) and returns each store's old vs new
+    yearly / YTD / MTD; a real upload is written to the Target Change Log.
     """
     try:
         contents = await file.read()
         wb = load_workbook(io.BytesIO(contents), data_only=True)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Could not open Excel file: {e}")
+    from helpers.target_upload_log import run_upload
+    from helpers.session_auth import current_actor
+    return await run_upload("branch", lambda colls: _nishka_apply(wb, colls), preview=preview,
+                            actor=current_actor(request), file_name=file.filename or "")
 
+
+async def _nishka_apply(wb, colls: dict):
     from pymongo import UpdateOne
 
     summary = {
@@ -1665,6 +1682,7 @@ async def upload_nishka_targets_excel(file: UploadFile = File(...)):
     annual_ops: list = []
     monthly_ops: list = []
     now_iso = datetime.utcnow().isoformat()
+    scope_years, scope_products = set(), set()
 
     for sheet_name in wb.sheetnames:
         cls = _classify_nishka_sheet(sheet_name)
@@ -1681,6 +1699,8 @@ async def upload_nishka_targets_excel(file: UploadFile = File(...)):
         if not summary["year"] and data["year"]:
             summary["year"] = data["year"]
         year = data["year"] or summary["year"] or datetime.utcnow().year
+        scope_years.add(int(year))
+        scope_products.add(product)
         ignored = set(data.get("ignored_columns") or [])
 
         # Yearly category totals
@@ -1783,10 +1803,10 @@ async def upload_nishka_targets_excel(file: UploadFile = File(...)):
     # Execute in two bulk writes — orders of magnitude faster than sequential await
     try:
         if annual_ops:
-            res = await db.branch_annual_targets.bulk_write(annual_ops, ordered=False)
+            res = await colls["branch_annual_targets"].bulk_write(annual_ops, ordered=False)
             summary["annual_upserts"] = (res.upserted_count or 0) + (res.modified_count or 0) + (res.matched_count or 0)
         if monthly_ops:
-            res = await db.branch_monthly_targets.bulk_write(monthly_ops, ordered=False)
+            res = await colls["branch_monthly_targets"].bulk_write(monthly_ops, ordered=False)
             summary["monthly_upserts"] = (res.upserted_count or 0) + (res.modified_count or 0) + (res.matched_count or 0)
     except Exception as e:
         summary["errors"].append(f"bulk_write: {e}")
@@ -1797,7 +1817,7 @@ async def upload_nishka_targets_excel(file: UploadFile = File(...)):
             f"target sheets): {', '.join(summary['sheets_skipped'])}"
         )
 
-    return summary
+    return summary, {"years": sorted(scope_years), "products": sorted(scope_products)}
 
 
 SILVER_BRANCH = "silver - musaffah"  # pt.389 — the silver counter is measured as its own store
