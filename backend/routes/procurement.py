@@ -550,8 +550,8 @@ async def _audit(actor: dict, action: str, entity_type: str, entity_id: str, num
     })
 
 
-def _hist(actor: dict, action: str, note: str = "") -> dict:
-    return {"at": _now(), "by": _who(actor), "action": action, "note": note or ""}
+def _hist(actor: dict, action: str, note: str = "", **extra) -> dict:
+    return {"at": _now(), "by": _who(actor), "action": action, "note": note or "", **extra}
 
 
 def _clean(doc):
@@ -821,6 +821,7 @@ async def me(request: Request):
         # pt.305 — who approves MY need first (empty for management)
         "line_manager": await _line_manager_people(str(actor.get("employee_id") or "")),
         "po_date_limit": po_date_limit(settings),   # pt.549 — 'Create PO' back-date picker
+        "can_back_date_report": can_back_date_report(actor, caps),   # pt.550 — SuperAdmin, 007, Finance, PO-date editors
         "can_edit_backdate_limit": backdate_limit_admin(actor),
     }
 
@@ -2604,7 +2605,7 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
     if (getattr(body, "po_date", None) or "").strip():   # pt.548 — back-dated on 'Create PO'
         sets, note = po_date_fields(body.po_date, body.po_date_reason, actor, settings, po["created_at"])
         po.update(sets)
-        po["history"].append(_hist(actor, "po_date_set", note))
+        po["history"].append(_hist(actor, "po_date_set", note, **po_date_hist(sets, po["created_at"], "create")))
     await db.proc_purchase_orders.insert_one(po)
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "po_created", "po_id": po["po_id"], "po_number": po["number"], "updated_at": _now()}, "$unset": {"po_claim_at": ""}, "$push": {"history": _hist(actor, "po_created", po["number"])}})
     await _audit(actor, "po_created", "purchase_order", po["po_id"], po["number"], f"{sup['name']} · {fx.doc_money(po)}", pr["branch"])
@@ -2773,6 +2774,11 @@ def _uae_day(iso: str = ""):
     return ((t if t.tzinfo else t.replace(tzinfo=timezone.utc)) + timedelta(hours=4)).date() if "T" in str(iso) else t.date()
 
 
+def can_back_date_report(actor: dict, caps: dict) -> bool:
+    """pt.550 — monthly Back-Date Report: SuperAdmin, 007, Finance and the people allowed to back-date."""
+    return bool(caps["admin"] or caps["finance"] or caps["po_date_editor"] or str(actor.get("employee_id") or "") == "007")
+
+
 def backdate_limit_admin(actor: dict) -> bool:
     """pt.549 — only SuperAdmin and 007 set how far back a PO can be dated."""
     return str(actor.get("role") or "").lower() == "superadmin" or str(actor.get("employee_id") or "") == "007"
@@ -2814,6 +2820,14 @@ def po_date_fields(raw: Optional[str], reason: Optional[str], actor: dict, setti
     return {"po_date": d.isoformat(), "po_date_reason": reason, "po_date_set_by": _who(actor), "po_date_set_at": _now()}, note
 
 
+def po_date_hist(sets: dict, created: str, stage: str, version: Optional[int] = None, prev: Optional[str] = None) -> dict:
+    """pt.550 — structured fields on the 'po_date_set' history line (Back-Date Report): new / previous date, days before the real date."""
+    d = sets.get("po_date")
+    days = (_uae_day(created) - datetime.strptime(d, "%Y-%m-%d").date()).days if d and created else None
+    return {"po_date": d, "prev_po_date": prev, "reason": sets.get("po_date_reason") or "", "days_back": days, "stage": stage,
+            **({"version": version} if version is not None else {})}
+
+
 class PoDateIn(BaseModel):
     po_date: Optional[str] = None   # YYYY-MM-DD; blank → back to the real date
     reason: Optional[str] = ""
@@ -2836,7 +2850,9 @@ async def set_po_date(po_id: str, body: PoDateIn, request: Request):
     if po["status"] != "draft":
         sets.update(version=int(po.get("version") or 0) + 1, po_date_revised_at=_now())
         note += f" — after issue → version {sets['version']}, re-send the PDF to the supplier"
-    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {**sets, "updated_at": _now()}, "$push": {"history": _hist(actor, "po_date_set", note)}})
+    stage = "draft" if po["status"] == "draft" else "after_issue"
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {**sets, "updated_at": _now()}, "$push": {"history": _hist(
+        actor, "po_date_set", note, **po_date_hist(sets, str(po.get("created_at") or ""), stage, sets.get("version"), po.get("po_date")))}})
     await _audit(actor, "po_date_set", "po", po_id, po["number"], note, po.get("branch") or "")
     alerts.kick(alerts.notify_po_date({**po, **sets}, actor, settings))   # pt.546 — creator: "PO dated …, please issue it"
     return await get_po(po_id, request)
@@ -3757,7 +3773,7 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
     pos_mine = pos_mine + pay["to_approve"] + pay["to_pay"]
     return {
         "has_data": bool(open_rows or recent or inbox_rows or counts or pos_mine),
-        "can_raise": can_raise, "can_scan_quote": bool(caps["quote_scanner"]), "scan_direct_po": bool(caps["admin"]), "can_payments_board": _board_ok(actor, caps, settings), "branches": branches, "all_branches": caps["all_branches"],
+        "can_raise": can_raise, "can_scan_quote": bool(caps["quote_scanner"]), "scan_direct_po": bool(caps["admin"]), "can_payments_board": _board_ok(actor, caps, settings), "can_back_date_report": can_back_date_report(actor, caps), "branches": branches, "all_branches": caps["all_branches"],
         "open": [_row(p) for p in open_rows], "recent": [_row(p) for p in recent],
         "counts": {"draft": counts.get("draft", 0), "pending": sum(counts.get(s, 0) for s in PR_STAGES), "approved": counts.get("approved", 0),
                    "po_created": counts.get("po_created", 0) + counts.get("invoice_created", 0) + counts.get("issued", 0), "rejected": counts.get("rejected", 0), "total_open": sum(counts.get(s, 0) for s in PR_OPEN)},

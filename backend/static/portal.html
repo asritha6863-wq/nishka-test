@@ -1795,6 +1795,7 @@ const PROC_SECTIONS = [
   {route: '/payments-calendar', label: 'Payment calendar', flag: 'can_payments_board'},  // pt.519
   {route: '/suppliers', label: 'Suppliers'},
   {route: '/inventory', label: 'Inventory'},
+  {route: '/back-dated', label: 'Back-dated POs', flag: 'can_back_date_report'},  // pt.550 — SuperAdmin, 007, Finance, PO-date editors
   {route: '/holds', label: 'Reorder Holds', caps: true},
   {route: '/audit', label: 'Audit Trail'},
   {route: '/erp-guide', label: 'JewelStep API Guide'},
@@ -2787,6 +2788,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/payroll.js"></script>
 <script src="/api/portal-assets/incentive-calculator.js"></script>
 <script src="/api/portal-assets/sales-analysis.js"></script>
+<script src="/api/portal-assets/gold-rates.js"></script>
 <script src="/api/portal-assets/target-audit.js"></script>
 <script src="/api/portal-assets/target-upload-log.js"></script>
 <script src="/api/portal-assets/_dirham.js"></script>

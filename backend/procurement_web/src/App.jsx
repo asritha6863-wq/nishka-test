@@ -25,6 +25,7 @@ import ErpGuide from './pages/ErpGuide';
 import Audit from './pages/Audit';
 import ReorderHolds from './pages/ReorderHolds';
 import MySignature from './pages/MySignature';
+import BackDatedReport from './pages/BackDatedReport';
 import { TravelProvider, useTravel } from './travel/shared';
 import TravelDesk from './travel/TravelDesk';
 import TravelRequests from './travel/TravelRequests';
@@ -35,7 +36,7 @@ import TravelCalendar from './travel/TravelCalendar';
 import TravelReports from './travel/TravelReports';
 import InboundGuide from './travel/InboundGuide';
 import TravelHotels from './travel/TravelHotels';
-import { Plane, CalendarDays, BarChart3, ScanLine, BedDouble, Wallet } from 'lucide-react';
+import { Plane, CalendarDays, BarChart3, ScanLine, BedDouble, Wallet, CalendarClock } from 'lucide-react';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -49,6 +50,7 @@ const NAV = [
   { to: '/payments-calendar', label: 'Payment calendar', icon: CalendarDays, caps: ['__board'], show: (me) => !!me?.can_payments_board },
   { to: '/suppliers', label: 'Suppliers', icon: Building2 },
   { to: '/inventory', label: 'Inventory', icon: Boxes },
+  { to: '/back-dated', label: 'Back-dated POs', icon: CalendarClock, caps: ['__backdate'], show: (me) => !!me?.can_back_date_report },  // pt.550
   { to: '/holds', label: 'Reorder Holds', icon: PauseCircle, caps: ['admin', 'procurement', 'finance'] },
   { to: '/audit', label: 'Audit Trail', icon: History },
   { to: '/erp-guide', label: 'JewelStep API Guide', icon: BookOpen },
@@ -189,6 +191,7 @@ function Shell() {
           <Route path="/suppliers/:id" element={<SupplierDetail />} />
           <Route path="/inventory" element={<Inventory />} />
           <Route path="/audit" element={<Audit />} />
+          <Route path="/back-dated" element={<BackDatedReport />} />
           <Route path="/holds" element={<ReorderHolds />} />
           <Route path="/erp-guide" element={<ErpGuide />} />
           <Route path="/settings" element={<Settings />} />

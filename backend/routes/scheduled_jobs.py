@@ -83,6 +83,11 @@ async def _scheme_upload():
     return r.get("skipped") or {"sent": r.get("sent")}
 
 
+async def _monday_stock():
+    from helpers.stock_digest import run_monday_report
+    return await run_monday_report()
+
+
 async def _pw_reminders():
     from routes.signin_security import run_password_auto_reminders
     return await run_password_auto_reminders()
@@ -104,6 +109,8 @@ JOBS = [
     {"key": "scheme-weekly-payout", "label": "Scheme payout sheet (Monday)", "h": 8, "m": 0, "weekday": MON, "fn": _weekly_payout},
     {"key": "scheme-overdue-sheet", "label": "Overdue sheet e-mail to stores (Monday)", "h": 8, "m": 15, "weekday": MON, "fn": _overdue_sheet},
     {"key": "scheme-upload-reminder", "label": "Scheme report upload reminder (Monday)", "h": 14, "m": 0, "weekday": MON, "fn": _scheme_upload},
+    # pt.550 — no clock time: starts when Monday's gold rates are saved on the sales upload (helpers/stock_digest.after_rates_saved)
+    {"key": "monday-stock-report", "label": "Monday stock report → management", "h": 0, "m": 0, "weekday": MON, "fn": _monday_stock, "event": True},
     {"key": "password-race", "label": "Branch Password Race → store managers", "h": 10, "m": 15, "fn": _pw_race, "launch": True},
     {"key": "password-reminders", "label": "WhatsApp password reminders (every 2 days)", "h": 11, "m": 0, "fn": _pw_reminders, "launch": True},
 ]
@@ -182,7 +189,7 @@ async def tick(now: Optional[datetime] = None) -> list:
     launched = await _launched()
     started = []
     for j in JOBS:
-        if (j.get("launch") and not launched) or (not j.get("launch") and cfg["mode"] == "off"):
+        if j.get("event") or (j.get("launch") and not launched) or (not j.get("launch") and cfg["mode"] == "off"):
             continue
         if j.get("weekday") is not None and uae.weekday() != j["weekday"]:
             continue
@@ -274,6 +281,8 @@ def _owner(request: Request) -> Dict[str, Any]:
 
 
 def _when(j: Dict[str, Any]) -> str:
+    if j.get("event"):
+        return "Mondays · as soon as the day's gold rates are saved on the sales upload"
     return ("Mondays " if j.get("weekday") == MON else "Daily ") + f"{j['h']:02d}:{j['m']:02d} UAE"
 
 

@@ -38,6 +38,7 @@ async function renderSalesAnalysis(c) {
   html += '<h3 style="margin-bottom:4px;color:#1a1a2e;font-size:18px;font-weight:700" data-testid="sales-analysis-title">Sales Analysis</h3>';
   html += '<p style="color:#666;font-size:13px;margin-bottom:18px">Upload JewelStep Excel exports monthly. Data accumulates automatically &mdash; duplicates are skipped.</p>';
 
+  html += '<div id="gold-rates-banner"></div>';  // pt.550 — today's gold rates (24K / 22K / 18K / 14K)
   // Upload section
   html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px">';
 
@@ -160,6 +161,7 @@ async function renderSalesAnalysis(c) {
 
   html += '</div>';
   c.innerHTML = html;
+  if (typeof goldRatesBanner === 'function') goldRatesBanner();  // pt.550
 
   // pt.359 — alert card first so its request is not queued behind the heavy analysis loads
   if (typeof renderGpFlagAlertsCard === 'function') renderGpFlagAlertsCard('sa-gp-alerts');
@@ -593,6 +595,7 @@ async function doSalesUpload(type, mapping) {
     }
     msg += '</span>';
     statusDiv.innerHTML = msg;
+    if (typeof goldRatesAfterUpload === 'function') goldRatesAfterUpload();  // pt.550 — the day's gold rates box
 
     // pt.319 — rows of this upload auto-capped by the implausible-GP guard → review list
     const gf = data.gp_flags || {};

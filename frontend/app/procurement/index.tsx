@@ -32,7 +32,7 @@ export default function ProcurementHome() {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>((['overview', 'requests', 'approvals'].includes(String(tabParam)) ? tabParam : 'overview') as Tab);
   useEffect(() => { if (tabParam && ['overview', 'requests', 'approvals'].includes(String(tabParam))) setTab(tabParam as Tab); }, [tabParam]);
-  const [summary, setSummary] = useState<{ can_raise?: boolean; can_scan_quote?: boolean; inbox_count?: number; can_payments_board?: boolean } | null>(null);
+  const [summary, setSummary] = useState<{ can_raise?: boolean; can_scan_quote?: boolean; inbox_count?: number; can_payments_board?: boolean; can_back_date_report?: boolean } | null>(null);
   const loadSummary = useCallback(async () => { try { setSummary((await api.get('/procurement/my-summary', { timeout: 20000 })).data); } catch { setSummary(null); } }, []);
   useFocusEffect(useCallback(() => { loadSummary(); }, [loadSummary]));
 
@@ -71,6 +71,15 @@ export default function ProcurementHome() {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <Ionicons name="wallet-outline" size={20} color={Colors.primary} />
                 <View style={{ flex: 1 }}><Text style={styles.cardTitle}>Paid vs unpaid</Text><Text style={styles.note}>Advances paid, balances due and invoices waiting — by supplier</Text></View>
+                <Ionicons name="chevron-forward" size={16} color={Colors.textSecondary} />
+              </View>
+            </TouchableOpacity>
+          )}
+          {summary?.can_back_date_report && (
+            <TouchableOpacity style={styles.card} onPress={() => router.push('/procurement/back-dated')} testID="procurement-back-dated">
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Ionicons name="calendar-outline" size={20} color="#B45309" />
+                <View style={{ flex: 1 }}><Text style={styles.cardTitle}>Back-dated POs</Text><Text style={styles.note}>Monthly list — who changed the PO date, how many days back and why</Text></View>
                 <Ionicons name="chevron-forward" size={16} color={Colors.textSecondary} />
               </View>
             </TouchableOpacity>
