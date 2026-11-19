@@ -128,7 +128,7 @@ export default function RequisitionForm() {
       setForm({ request_type: pr.request_type || 'purchase', category_id: pr.category_id || '', for_department: pr.for_department || '', branch: pr.branch, department: pr.department || '', needed_by: pr.needed_by || '', priority: pr.priority, justification: pr.justification || '', recurring: pr.recurring === 'monthly',
         currency: cur, fx_rate: cur === 'AED' ? '' : rateInput(cur, pr.fx_per_aed), fx_keep: cur === 'AED' ? null : pr.fx_per_aed, fx_keep_typed: cur === 'AED' ? '' : rateInput(cur, pr.fx_per_aed),
         vat_applies: pr.vat_applies ?? cur === 'AED', payment_condition: pr.payment_condition || '', company_seal: pr.company_seal !== false,
-        lines: (pr.request_type === 'bill' && pr.lines.length === 1 && pr.lines[0].unit === 'bill') ? [blankLine()] : pr.lines.map((l) => ({ ...l, item_id: l.item_id || '', est_unit_price: l.price_is_total ? l.est_total : l.est_unit_price, gross_weight: l.gross_weight ?? '', net_weight: l.net_weight ?? '', ornament_type: l.ornament_type || '', ornament_other: l.ornament_other || '', ornament_manual: !!l.ornament_type })),
+        lines: (pr.request_type === 'bill' && pr.lines.length === 1 && pr.lines[0].unit === 'bill') ? [blankLine()] : pr.lines.map((l) => ({ ...l, item_id: l.item_id || '', est_unit_price: l.price_is_total ? l.est_total : l.est_unit_price, gross_weight: l.gross_weight ?? '', net_weight: l.net_weight ?? '', ornament_type: l.ornament_type || '', ornament_other: l.ornament_other || '', ornament_manual: !!l.ornament_type, price_mode_manual: true })),
         bill: { supplier_id: '', supplier_name: '', bill_no: '', bill_date: '', amount_incl_vat: '', vat_amount: '', description: '', ...(pr.bill || {}), vat_amount: pr.bill?.vat_amount ?? '' } });
       setFiles(pr.attachments || []);
       setForEmployee(pr.for_employee || null);
@@ -187,6 +187,9 @@ export default function RequisitionForm() {
   const totalAed = cur === 'AED' ? total : toAed(total, cur, perAed);
   const withWeights = isPurchase && (lk.weight_categories || []).includes(effectiveCategory);
   const withOrnaments = isPurchase && (lk.ornament_categories || []).includes(effectiveCategory);   // pt.552
+  useEffect(() => {   // pt.552 — gold / diamond lines start as 'Total value (no ×)'; a line keeps what was picked by hand
+    if (withOrnaments) setForm((f) => (f.lines.some((l) => !l.price_mode_manual && !l.price_is_total) ? { ...f, lines: f.lines.map((l) => (l.price_mode_manual ? l : { ...l, price_is_total: true })) } : f));
+  }, [withOrnaments, form.lines.length]);
   const weightSum = (k) => form.lines.reduce((s, l) => s + Number(l[k] || 0), 0);
   const branches = caps.all_branches ? lk.branches : Array.from(new Set([me?.branch_id, ...(me?.assigned_branches || [])].filter(Boolean)));
   const deptHead = form.for_department ? (lk.department_heads || {})[form.for_department] : null;
@@ -390,13 +393,13 @@ export default function RequisitionForm() {
                   <Field label="Description" className="col-span-12 sm:col-span-6"><Input value={l.description} onChange={(e) => setLine(i, { description: e.target.value, item_id: '', ...(withOrnaments && !l.ornament_manual ? { ornament_type: guessOrnament(e.target.value, lk.ornament_types) || l.ornament_type || '' } : {}) })} placeholder={isBill ? 'e.g. Radio spots × 20' : 'What exactly is needed, e.g. Laptop'} data-testid={`pr-line-desc-${i}`} /></Field>
                   {!isBill && <Field label="Brand" className="col-span-6 sm:col-span-3"><Input value={l.brand || ''} onChange={(e) => setLine(i, { brand: e.target.value })} placeholder="e.g. Dell" data-testid={`pr-line-brand-${i}`} /></Field>}
                   {!isBill && <Field label="Model no." className="col-span-6 sm:col-span-3"><Input value={l.model || ''} onChange={(e) => setLine(i, { model: e.target.value })} placeholder="e.g. Latitude 5440" data-testid={`pr-line-model-${i}`} /></Field>}
-                  <Field label="Qty" className="col-span-4 sm:col-span-2"><Input type="number" min="0.001" step="any" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} data-testid={`pr-line-qty-${i}`} /></Field>
-                  <Field label="Unit" className="col-span-4 sm:col-span-1"><Input value={l.unit} onChange={(e) => setLine(i, { unit: e.target.value })} data-testid={`pr-line-unit-${i}`} /></Field>
+                  <Field label={withOrnaments ? 'Pieces' : 'Qty'} className={`col-span-4 ${withOrnaments ? 'sm:col-span-3' : 'sm:col-span-2'}`}><Input type="number" min="0.001" step="any" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} data-testid={`pr-line-qty-${i}`} /></Field>
+                  {!withOrnaments && <Field label="Unit" className="col-span-4 sm:col-span-1"><Input value={l.unit} onChange={(e) => setLine(i, { unit: e.target.value })} data-testid={`pr-line-unit-${i}`} /></Field>}
                   <Field label={form.request_type === 'issue' ? 'Value / unit' : <span>{l.price_is_total ? 'Line total' : 'Est. price'} <Cur cur={cur} /></span>} className="col-span-4 sm:col-span-2"><Input type="number" min="0" step="any" value={l.est_unit_price} onChange={(e) => setLine(i, { est_unit_price: e.target.value })} data-testid={`pr-line-price-${i}`} /></Field>
                   <div className="col-span-12 sm:col-span-1 flex justify-end"><button className="p-2 rounded-lg text-rust hover:bg-rust-soft" onClick={() => setForm((f) => ({ ...f, lines: f.lines.length > 1 ? f.lines.filter((_, j) => j !== i) : [blankLine()] }))} data-testid={`pr-line-remove-${i}`} aria-label="Remove line"><Trash2 size={16} /></button></div>
                   {isPurchase && (
                     <div className="col-span-12 flex flex-wrap items-center gap-3" data-testid={`pr-line-extras-${i}`}>
-                      <PriceMode line={l} onChange={(p) => setLine(i, p)} testId={`pr-line-pricemode-${i}`} />
+                      <PriceMode line={l} onChange={(p) => setLine(i, p)} testId={`pr-line-pricemode-${i}`} pieces={withOrnaments} />
                       <span className="text-[11.5px] text-ink/55 num" data-testid={`pr-line-total-${i}`}>{l.price_is_total
                         ? <>≈ <Cur cur={cur} />{fmt2(Number(l.qty) > 0 ? lineTotal(l) / Number(l.qty) : 0)} per {l.unit || 'unit'}</>
                         : <>Line total <Cur cur={cur} />{fmt2(lineTotal(l))}</>}</span>

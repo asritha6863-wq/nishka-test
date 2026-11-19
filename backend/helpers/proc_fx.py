@@ -76,6 +76,19 @@ def tax_label(country: str) -> str:
     return TAX_LABELS.get(country, "Tax no.")
 
 
+def clean_iec(value) -> str:
+    """pt.552 — Indian exporter's IEC (DGFT Importer-Exporter Code): exactly 10 letters / numbers. Blank allowed. Raises ValueError."""
+    v = re.sub(r"[\s\-]", "", str(value or "")).upper()
+    if v and not re.fullmatch(r"[A-Z0-9]{10}", v):
+        raise ValueError(f"The IEC code is exactly 10 letters / numbers — '{v}' has {len(v)}")
+    return v
+
+
+def is_import(sup: Optional[dict]) -> bool:
+    """pt.552 — supplier outside the UAE (India / other country) → an import PO."""
+    return supplier_country(sup) in ("India", "Other")
+
+
 def clean_tax_no(country: str, value) -> str:
     """UAE TRN = 15 digits · Indian GSTIN = 15 characters (e.g. 27AAPFU0939F1ZV). Blank is allowed. Raises ValueError with a plain message."""
     v = re.sub(r"[\s\-]", "", str(value or "")).upper()

@@ -5,14 +5,14 @@ import Colors from '../../constants/Colors';
 
 type JewelLine = { price_is_total?: boolean; gross?: string; net?: string };
 
-export function PriceModeToggle({ line, onChange, testID }: { line: JewelLine; onChange: (p: Partial<JewelLine>) => void; testID: string }) {
-  const opts: [boolean, string][] = [[false, 'Price per piece'], [true, 'Total for the line']];
+export function PriceModeToggle({ line, onChange, testID, pieces }: { line: JewelLine; onChange: (p: Partial<JewelLine> & { price_mode_manual?: boolean }) => void; testID: string; pieces?: boolean }) {
+  const opts: [boolean, string][] = pieces ? [[true, 'Total value (no ×)'], [false, 'Price × pieces']] : [[false, 'Price per piece'], [true, 'Total for the line']];   // pt.552 — gold / diamond lines
   return (
     <View style={styles.seg} testID={testID}>
       {opts.map(([v, label]) => {
         const on = !!line.price_is_total === v;
         return (
-          <TouchableOpacity key={label} style={[styles.segBtn, on && styles.segOn]} onPress={() => onChange({ price_is_total: v })} testID={`${testID}-${v ? 'total' : 'unit'}`}>
+          <TouchableOpacity key={label} style={[styles.segBtn, on && styles.segOn]} onPress={() => onChange({ price_is_total: v, price_mode_manual: true })} testID={`${testID}-${v ? 'total' : 'unit'}`}>
             <Text style={[styles.segTxt, on && { color: '#fff' }]}>{label}</Text>
           </TouchableOpacity>
         );

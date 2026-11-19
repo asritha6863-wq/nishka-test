@@ -21,7 +21,7 @@ import { CurrencyBlock, FX_DEFAULT, FxState, FxLookups, perAedOf, toAed, fxMoney
 import { PriceModeToggle, WeightInputs, weightError, OrnamentPick, SealToggle, guessOrnament, ornamentMissing, OrnType } from '../../components/procurement/LineExtras';
 import { DhText } from '../../components/Dirham';
 
-interface Line { description: string; brand?: string; model?: string; qty: string; unit: string; price: string; item_id?: string | null; price_is_total?: boolean; gross?: string; net?: string; ornament_type?: string; ornament_other?: string; ornament_manual?: boolean }
+interface Line { description: string; brand?: string; model?: string; qty: string; unit: string; price: string; item_id?: string | null; price_is_total?: boolean; gross?: string; net?: string; ornament_type?: string; ornament_other?: string; ornament_manual?: boolean; price_mode_manual?: boolean }
 interface Category { category_id: string; name: string; color: string; default_type: string; owner_ids: string[]; owners: { name: string }[] }
 interface CatalogueItem { item_id: string; code: string; name: string; category: string; unit: string; default_price: number }
 interface Attachment { file_id: string; name: string; size?: number; uploading?: boolean }
@@ -173,6 +173,9 @@ export default function NewRequisition() {
   const perAed = perAedOf({ ...fx, currency: cur });
   const withWeights = isPurchase && (fxLk.weight_categories || []).includes(effectiveCategory);
   const withOrnaments = isPurchase && orn.cats.includes(effectiveCategory);
+  useEffect(() => {   // pt.552 — gold / diamond lines start as 'Total value (no ×)'; a line keeps what was picked by hand
+    if (withOrnaments) setLines((ls) => (ls.some((l) => !l.price_mode_manual && !l.price_is_total) ? ls.map((l) => (l.price_mode_manual ? l : { ...l, price_is_total: true })) : ls));
+  }, [withOrnaments, lines.length]);
   const setLine = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const removeLine = (i: number) => setLines((ls) => (ls.length > 1 ? ls.filter((_, j) => j !== i) : [blankLine()]));
   const addChip = (it: CatalogueItem) => setLines((ls) => {
@@ -309,7 +312,7 @@ export default function NewRequisition() {
         justification: justification.trim(), submit, stock_review: stockReview, attachment_ids: files.filter((f) => !f.uploading).map((f) => f.file_id),
         lines: lines.filter((l) => l.description.trim()).map((l) => {
           const whole = isPurchase && !!l.price_is_total;
-          return { item_id: l.item_id || null, description: l.description.trim(), brand: (l.brand || '').trim(), model: (l.model || '').trim(), qty: Number(l.qty), unit: l.unit || 'pcs',
+          return { item_id: l.item_id || null, description: l.description.trim(), brand: (l.brand || '').trim(), model: (l.model || '').trim(), qty: Number(l.qty), unit: withOrnaments ? 'pcs' : l.unit || 'pcs',
             est_unit_price: whole ? 0 : Number(l.price) || 0, price_is_total: whole, line_total: whole ? Number(l.price) || 0 : null,
             gross_weight: withWeights && l.gross ? Number(l.gross) : null, net_weight: withWeights && l.net ? Number(l.net) : null,
             ornament_type: withOrnaments ? l.ornament_type || null : null, ornament_other: withOrnaments && l.ornament_type === 'other' ? (l.ornament_other || '').trim() : null };
@@ -530,10 +533,10 @@ export default function NewRequisition() {
                 ) : null}
                 <View style={styles.lineRow}>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.miniLabel}>Qty</Text>
+                    <Text style={styles.miniLabel}>{withOrnaments ? 'Pieces' : 'Qty'}</Text>
                     <TextInput style={styles.input} value={l.qty} onChangeText={(v) => setLine(i, { qty: v.replace(/[^0-9.]/g, '') })} keyboardType="decimal-pad" testID={`pr-line-qty-${i}`} />
                   </View>
-                  <View style={{ flex: 1.4 }}>
+                  {!withOrnaments && <View style={{ flex: 1.4 }}>
                     <Text style={styles.miniLabel}>Unit</Text>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4 }}>
                       {Array.from(new Set([l.unit, ...UNITS])).map((u) => (
@@ -542,16 +545,16 @@ export default function NewRequisition() {
                         </TouchableOpacity>
                       ))}
                     </ScrollView>
-                  </View>
+                  </View>}
                   <View style={{ flex: 1.2 }}>
                     <Text style={styles.miniLabel}>{rtype === 'issue' ? 'Value / unit' : isPurchase && l.price_is_total ? `Line total (${cur})` : `Est. price / unit${cur !== 'AED' ? ` (${cur})` : ''}`}</Text>
                     <TextInput style={styles.input} value={l.price} onChangeText={(v) => setLine(i, { price: v.replace(/[^0-9.]/g, '') })} placeholder="0.00" placeholderTextColor="#9CA3AF" keyboardType="decimal-pad" testID={`pr-line-price-${i}`} />
                   </View>
                 </View>
-                {isPurchase && <PriceModeToggle line={l} onChange={(p) => setLine(i, p)} testID={`pr-line-pricemode-${i}`} />}
+                {isPurchase && <PriceModeToggle line={l} onChange={(p) => setLine(i, p)} testID={`pr-line-pricemode-${i}`} pieces={withOrnaments} />}
                 {withOrnaments && <OrnamentPick line={l} types={orn.types} onChange={(p) => setLine(i, p)} i={i} />}
                 {withWeights && <WeightInputs line={l} onChange={(p) => setLine(i, p)} i={i} />}
-                {!isBill && <DhText style={styles.lineTotal} testID={`pr-line-total-${i}`} text={isPurchase && l.price_is_total ? `≈ ${money(Number(l.qty) > 0 ? amt(l) / Number(l.qty) : 0, cur)} per ${l.unit || 'unit'}` : money(amt(l), cur)} />}
+                {!isBill && <DhText style={styles.lineTotal} testID={`pr-line-total-${i}`} text={isPurchase && l.price_is_total ? `≈ ${money(Number(l.qty) > 0 ? amt(l) / Number(l.qty) : 0, cur)} per ${withOrnaments ? 'piece' : l.unit || 'unit'}` : money(amt(l), cur)} />}
               </View>
             ))}
             {!isBill && <DuplicateRequestWarning texts={lines.map((l) => l.description)} />}

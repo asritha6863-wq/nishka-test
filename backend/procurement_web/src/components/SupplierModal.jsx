@@ -6,7 +6,7 @@ import { Modal, Field, Input, Select, Textarea, Notice, Badge } from '../ui';
 import { money, fmtDate } from '../format';
 import { useAuth } from '../auth';
 
-export const BLANK_SUPPLIER = { name: '', contact_person: '', phone: '', email: '', address: '', address2: '', website: '', trn: '', country: 'UAE', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
+export const BLANK_SUPPLIER = { name: '', contact_person: '', phone: '', email: '', address: '', address2: '', website: '', trn: '', iec_code: '', country: 'UAE', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
 /* pt.545 — country → tax number (UAE TRN 15 digits · Indian GSTIN 15 characters) and the only currency the supplier is ordered in */
 export const TAX = {
   UAE: { label: 'TRN (UAE VAT)', hint: '15 digits, e.g. 100551630500003', ok: (v) => /^\d{15}$/.test(v), cur: 'AED · local purchase' },
@@ -46,6 +46,9 @@ export function SupplierModal({ edit, setEdit, onSaved }) {
   useEffect(() => { setErr(''); }, [edit?.supplier_id]);
   const tax = TAX[edit?.country] || null;
   const taxBad = !!(tax && edit?.trn && !tax.ok(taxClean(edit.trn)));
+  const iec = taxClean(edit?.iec_code);   // pt.552 — Indian exporter's IEC: 10 letters / numbers, required for India
+  const iecBad = !!iec && !/^[A-Z0-9]{10}$/.test(iec);
+  const iecMissing = edit?.country === 'India' && !iec;
   const save = async () => {
     setBusy(true); setErr('');
     const body = { ...edit, lead_time_days: Number(edit.lead_time_days || 0), rating: Number(edit.rating || 0), categories: String(edit.categories || '').split(',').map((s) => s.trim()).filter(Boolean) };
@@ -73,6 +76,11 @@ export function SupplierModal({ edit, setEdit, onSaved }) {
               <Input value={edit.trn} onChange={(e) => setEdit({ ...edit, trn: e.target.value })} placeholder={edit.country === 'India' ? '27AAPFU0939F1ZV' : edit.country === 'UAE' ? '100551630500003' : ''} maxLength={20} data-testid="supplier-trn" />
             </Field>
             <Field label="Address line 1" hint="Building / street — printed on the PO"><Input value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} placeholder="e.g. #227, Al Garhoud Business Center" data-testid="supplier-address" /></Field>
+            {['India', 'Other'].includes(edit.country) && (
+              <Field label={edit.country === 'India' ? 'Export IEC code (required)' : 'Export IEC code'} hint={iecBad ? <span className="text-rust font-semibold" data-testid="supplier-iec-error">The IEC code is exactly 10 letters / numbers — this has {iec.length}</span> : iecMissing ? <span className="text-rust font-semibold" data-testid="supplier-iec-missing">Indian suppliers need their IEC (from their DGFT certificate)</span> : 'Importer-Exporter Code: 10 letters / numbers — printed on the PO'}>
+                <Input value={edit.iec_code || ''} onChange={(e) => setEdit({ ...edit, iec_code: e.target.value.toUpperCase() })} maxLength={14} placeholder="10 characters" data-testid="supplier-iec" />
+              </Field>
+            )}
             <Field label="Address line 2" hint="Area · city · country — printed under line 1"><Input value={edit.address2 || ''} onChange={(e) => setEdit({ ...edit, address2: e.target.value })} placeholder="e.g. Al Garhoud, Dubai, UAE" data-testid="supplier-address2" /></Field>
             <Field label="Website" hint="Printed on the PO"><Input value={edit.website || ''} onChange={(e) => setEdit({ ...edit, website: e.target.value })} data-testid="supplier-website" /></Field>
             <Field label="Payment terms"><Input value={edit.payment_terms} onChange={(e) => setEdit({ ...edit, payment_terms: e.target.value })} data-testid="supplier-terms" /></Field>

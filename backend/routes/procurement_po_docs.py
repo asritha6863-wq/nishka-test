@@ -407,8 +407,9 @@ def _supplier_html(po: dict, settings: dict, actor: dict, note: str, cc_names: L
         mx = ack_max(settings)
         note = (f"Gentle reminder ({reminder}{f' of {mx}' if mx else ''}): we have not yet received your confirmation of this purchase order. "
                 f"Please tap the button below to confirm receipt and your delivery date — it takes a few seconds and needs no login.")
+    pcs = bool(po.get("with_weights"))   # pt.552 — gold / diamond POs count pieces
     lines = "".join(f"<tr><td style='padding:5px 10px;border-bottom:1px solid #eee'>{i}</td><td style='padding:5px 10px;border-bottom:1px solid #eee'>{(l.get('description') or '')}{(' · ' + l['brand']) if l.get('brand') else ''}</td>"
-                    f"<td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{float(l.get('qty') or 0):g} {l.get('unit') or ''}</td><td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{alerts._money(l.get('total'), po.get('currency'))}</td></tr>"
+                    f"<td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{float(l.get('qty') or 0):g} {'pcs' if pcs else l.get('unit') or ''}</td><td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{alerts._money(l.get('total'), po.get('currency'))}</td></tr>"
                     for i, l in enumerate(po.get("lines") or [], 1))
     extra = f"<p style='margin:0 0 14px;font-size:14px;color:#374151;white-space:pre-line'>{note.strip()}</p>" if (note or "").strip() else ""
     cta = (f"<p style='margin:18px 0 6px'><a href='{ack_link}' style='display:inline-block;background:#0F766E;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:999px;font-size:14px'>✓ Confirm receipt of this PO</a></p>"
@@ -421,12 +422,19 @@ def _supplier_html(po: dict, settings: dict, actor: dict, note: str, cc_names: L
       <p style="margin:0 0 14px;font-size:14px;color:#374151">Dear {(po.get('supplier') or {}).get('contact_person') or (po.get('supplier') or {}).get('name') or 'Supplier'},<br/>
       please find attached our purchase order <b>{po.get('number')}</b> (PDF). Kindly confirm receipt and the delivery date{(' — expected on ' + alerts._ddmmyyyy(po.get('expected_delivery'))) if po.get('expected_delivery') else ''}.</p>
       {extra}{cta}
-      <table style="border-collapse:collapse;width:100%;font-size:13px"><tr style="background:#F3F4F6"><th style="padding:6px 10px;text-align:left">#</th><th style="padding:6px 10px;text-align:left">Item</th><th style="padding:6px 10px;text-align:right">Qty</th><th style="padding:6px 10px;text-align:right">Amount</th></tr>{lines}
+      <table style="border-collapse:collapse;width:100%;font-size:13px"><tr style="background:#F3F4F6"><th style="padding:6px 10px;text-align:left">#</th><th style="padding:6px 10px;text-align:left">Item</th><th style="padding:6px 10px;text-align:right">{'Pieces' if pcs else 'Qty'}</th><th style="padding:6px 10px;text-align:right">Amount</th></tr>{lines}
       <tr><td colspan="3" style="padding:8px 10px;text-align:right;font-weight:700">Total{' incl. VAT' if float(po.get('vat_pct') or 0) else ''}</td><td style="padding:8px 10px;text-align:right;font-weight:700">{alerts._money(po.get('total'), po.get('currency'))}</td></tr></table>
       <p style="margin:16px 0 0;font-size:13px;color:#374151">Deliver to: <b>{po.get('branch')}</b> · Payment terms: {po.get('payment_terms') or '—'}</p>
       <p style="margin:14px 0 0;font-size:13px;color:#374151">Regards,<br/><b>{actor.get('name') or 'Procurement'}</b><br/>{co}</p>
       <p style="margin:14px 0 0;font-size:11px;color:#9CA3AF">Sent from Nishka One Procurement{(' · copied to ' + ', '.join(cc_names)) if cc_names else ''}. Please reply to the sender for any clarification.</p>
     </div></div></body></html>"""
+
+
+async def po_copy_ids(pr: dict) -> list:
+    """pt.552 — supplier PO e-mails also copy the category head(s) (e.g. Vibin for Diamond Ornaments) and the person who raised the request."""
+    cat = await db.proc_categories.find_one({"category_id": pr.get("category_id") or ""}, {"_id": 0, "owner_ids": 1}) or {}
+    ids = [str(x) for x in (cat.get("owner_ids") or [])] + [str((pr.get("requested_by") or {}).get("employee_id") or "")]
+    return [i for i in dict.fromkeys(ids) if i and i != "system"]
 
 
 @router.post("/purchase-orders/{po_id}/email-supplier")
@@ -451,9 +459,10 @@ async def email_po_to_supplier(po_id: str, body: EmailIn, request: Request):
         raise HTTPException(status_code=400, detail="This supplier has no e-mail address — add it on the supplier card, or type one in the box")
     if not EMAIL_RE.match(to):
         raise HTTPException(status_code=400, detail=f"“{to}” is not a valid e-mail address")
-    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1, "number": 1, "branch": 1}) or {}
+    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1, "number": 1, "branch": 1, "requested_by": 1}) or {}
     sender = await alerts._contacts({"employee_id": str(actor.get("employee_id") or "")}, active_only=False)
-    cc_people = list({p["employee_id"]: p for p in (sender + await alerts.po_team(pr, settings))}.values())
+    extra = await alerts._contacts({"employee_id": {"$in": await po_copy_ids(pr)}})   # pt.552 — + category head + request raiser
+    cc_people = list({p["employee_id"]: p for p in (sender + await alerts.po_team(pr, settings) + extra)}.values())
     cc = list(dict.fromkeys(p["email"] for p in cc_people if p.get("email") and p["email"].lower() != to.lower()))
     cc_names = [alerts._first(p.get("name")) for p in cc_people if p.get("email") and p["email"].lower() != to.lower()]
     pdf = build_po_pdf(await po_pdf_context(po, settings))

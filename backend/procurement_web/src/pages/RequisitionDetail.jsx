@@ -174,7 +174,7 @@ export default function RequisitionDetail() {
             <Table testId="pr-lines-table" rows={pr.lines} rowKey={(l) => l.line_id} cols={[
               { h: '#', render: (l, i) => <span className="text-ink/40">{i + 1}</span> },
               { h: 'Description', render: (l) => <><span className="font-semibold">{l.description}</span><OrnamentTag text={l.ornament_text} testId={`pr-line-ornament-tag-${l.line_id}`} />{l.item_id && <span className="pill bg-moss-soft text-moss ml-2 !py-0">catalogue</span>}{(l.brand || l.model) && <div className="text-[11px] text-ink/50" data-testid={`pr-line-brand-model-${l.line_id}`}>{[l.brand && `Brand: ${l.brand}`, l.model && `Model: ${l.model}`].filter(Boolean).join(' · ')}</div>}</> },
-              { h: 'Qty', right: true, render: (l) => `${qty(l.qty)} ${l.unit || ''}` },
+              { h: pr.with_weights ? 'Pieces' : 'Qty', right: true, render: (l) => `${qty(l.qty)} ${pr.with_weights ? 'pcs' : l.unit || ''}` },
               ...(pr.with_weights ? [{ h: 'Gross / Net wt.', right: true, render: (l) => <span className="num text-[12px]" data-testid={`pr-line-weights-${l.line_id}`}>{grams(l.gross_weight)} / {grams(l.net_weight)}</span> }] : []),
               { h: isIssue ? 'Value' : 'Unit price', right: true, render: (l) => <span className={l.price_is_total ? 'text-ink/50' : ''}>{m(l.est_unit_price)}</span> },
               { h: 'Total', right: true, render: (l) => <><b>{m(l.est_total)}</b>{l.price_is_total && <div className="text-[10.5px] text-ink/45" data-testid={`pr-line-total-price-${l.line_id}`}>priced for the line</div>}</> },

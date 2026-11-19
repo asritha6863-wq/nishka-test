@@ -121,7 +121,7 @@ export default function RequisitionDetail() {
                   <Text style={styles.lineDesc}>{l.description}</Text>
                   {!!l.ornament_text && <Text style={[styles.sub, { color: '#8A6A12', fontWeight: '700' }]} testID={`pr-detail-ornament-${i}`}>{l.ornament_text}</Text>}
                   {!!(l.brand || l.model) && <Text style={styles.sub}>{[l.brand && `Brand: ${l.brand}`, l.model && `Model: ${l.model}`].filter(Boolean).join(' · ')}</Text>}
-                  <DhText style={styles.sub} text={`${Number(l.qty)} ${l.unit || 'pcs'}${l.price_is_total ? ' · priced for the line' : l.est_unit_price ? ` × ${money(l.est_unit_price, cur)}` : ''}`} />
+                  <DhText style={styles.sub} text={`${Number(l.qty)} ${pr.with_weights ? 'pcs' : l.unit || 'pcs'}${l.price_is_total ? ' · priced for the line' : l.est_unit_price ? ` × ${money(l.est_unit_price, cur)}` : ''}`} />
                   {!!pr.with_weights && <Text style={styles.sub} testID={`pr-detail-weights-${i}`}>Gross {grams(l.gross_weight)} · Net {grams(l.net_weight)}</Text>}
                 </View>
                 <DhText style={styles.lineAmt} text={money(l.est_total || (Number(l.qty) || 0) * (l.est_unit_price || 0), cur)} />

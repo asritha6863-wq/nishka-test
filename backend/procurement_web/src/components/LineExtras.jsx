@@ -3,12 +3,12 @@ import { Field, Input } from '../ui';
 import sealImg from '../assets/company_seal_small.png';
 
 /* pt.544 — per line: price for one piece vs the whole line · gross / net weight (gold & diamond stock only) */
-export function PriceMode({ line, onChange, testId }) {
-  const opts = [[false, 'Price per piece'], [true, 'Total for the line']];
+export function PriceMode({ line, onChange, testId, pieces }) {
+  const opts = pieces ? [[true, 'Total value (no ×)'], [false, 'Price × pieces']] : [[false, 'Price per piece'], [true, 'Total for the line']];   // pt.552 — gold / diamond lines
   return (
     <div className="inline-flex rounded-lg border border-ink/10 bg-white p-0.5" role="group" data-testid={testId}>
       {opts.map(([v, label]) => (
-        <button key={label} type="button" onClick={() => onChange({ price_is_total: v })} aria-pressed={!!line.price_is_total === v} data-testid={`${testId}-${v ? 'total' : 'unit'}`}
+        <button key={label} type="button" onClick={() => onChange({ price_is_total: v, price_mode_manual: true })} aria-pressed={!!line.price_is_total === v} data-testid={`${testId}-${v ? 'total' : 'unit'}`}
           className={`px-2.5 py-1 rounded-md text-[11.5px] font-bold transition-colors ${!!line.price_is_total === v ? 'bg-ink text-white' : 'text-ink/55 hover:text-ink'}`}>{label}</button>
       ))}
     </div>
@@ -31,7 +31,7 @@ export const lineTotal = (l) => (l.price_is_total ? Number(l.est_unit_price || 0
 const num = (v) => (v === '' || v == null ? null : Number(v));
 /** Body fields for the API: whole-line prices go as line_total; weights only on gold / diamond requests; ornament type on Diamond Ornaments */
 export const linePayload = (l, withWeights, withOrnaments) => ({
-  ...l, ornament_manual: undefined, ornament_type: withOrnaments ? (l.ornament_type || null) : null, ornament_other: withOrnaments && l.ornament_type === 'other' ? String(l.ornament_other || '').trim() : null,
+  ...l, ornament_manual: undefined, price_mode_manual: undefined, unit: withOrnaments ? 'pcs' : l.unit, ornament_type: withOrnaments ? (l.ornament_type || null) : null, ornament_other: withOrnaments && l.ornament_type === 'other' ? String(l.ornament_other || '').trim() : null,
   item_id: l.item_id || null, qty: Number(l.qty), est_unit_price: l.price_is_total ? 0 : Number(l.est_unit_price || 0), price_is_total: !!l.price_is_total,
   line_total: l.price_is_total ? Number(l.est_unit_price || 0) : null, gross_weight: withWeights ? num(l.gross_weight) : null, net_weight: withWeights ? num(l.net_weight) : null,
 });

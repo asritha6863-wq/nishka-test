@@ -1,5 +1,6 @@
 """pt.436 — Signed delivery note: an A4 "Goods received" sheet with the PO / GRN facts, the received lines, the photographed
-delivery note (if one was scanned) and a red RECEIVED stamp carrying the receiver's handwritten signature."""
+delivery note (if one was scanned) and a red RECEIVED stamp carrying the receiver's handwritten signature.
+pt.552 — the round company seal is stamped beside the RECEIVED stamp (always)."""
 from io import BytesIO
 
 from reportlab.lib import colors
@@ -9,6 +10,8 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.platypus import Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+from helpers.po_pdf import _Sealed
 
 INK = colors.HexColor("#1F2937")
 MUTED = colors.HexColor("#6B7280")
@@ -70,7 +73,7 @@ def _stamp(ctx: dict, width: float):
 def build_grn_proof_pdf(ctx: dict) -> bytes:
     """ctx: company_name, company_address, branch, po_number, grn_number, supplier_name, supplier_address, delivery_note_no, received_on,
     received_by, signer_name, signer_id, signed_at, signature_png (bytes|None), notes, lines [{description, model, unit, ordered_qty, received_qty, rejected_qty, remarks}],
-    note_images [bytes] (photographed / rendered delivery-note pages), short_lines [str]."""
+    note_images [bytes] (photographed / rendered delivery-note pages), short_lines [str], seal (PNG bytes | None)."""
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm, topMargin=12 * mm, bottomMargin=12 * mm,
                             title=f"Goods received {ctx.get('grn_number', '')}", author=ctx.get("company_name") or "Nishka Jewellery LLC")
@@ -110,7 +113,7 @@ def build_grn_proof_pdf(ctx: dict) -> bytes:
                       "This stamped sheet is the buyer's acknowledgement of delivery to the supplier; it is not an acceptance of the invoice.", SM)
     foot = Table([[legal, stamp]], colWidths=[W - 72 * mm - 6 * mm, 72 * mm + 6 * mm])
     foot.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (0, 0), 6 * mm)]))
-    story.append(KeepTogether([foot]))
+    story.append(KeepTogether([_Sealed(foot, ctx["seal"], right=84 * mm) if ctx.get("seal") else foot]))   # pt.552 — company seal beside the RECEIVED stamp
 
     for n, img in enumerate(ctx.get("note_images") or [], 1):
         pic = _fit(img, W, A4[1] - 24 * mm - 14 * mm - 80 * mm)  # leave room for the heading and the stamp on the same page

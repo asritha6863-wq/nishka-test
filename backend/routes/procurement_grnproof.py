@@ -21,6 +21,7 @@ from helpers import object_storage
 from helpers.grn_proof_pdf import build_grn_proof_pdf
 from routes import procurement_alerts as alerts
 from routes import procurement_catalog as catalog
+from routes import procurement_po_docs as po_docs
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/procurement", tags=["Procurement · delivery proof"])
@@ -104,7 +105,8 @@ async def _proof_ctx(grn: dict, po: dict, settings: dict, signature_png: Optiona
             "supplier_address": " · ".join(x for x in (sup.get("address"), sup.get("address2")) if x), "delivery_note_no": grn.get("delivery_note_no") or "",
             "received_on": _uae_date(grn.get("received_at")), "received_by": (grn.get("received_by") or {}).get("name") or "",
             "signer_name": sig.get("name") or (grn.get("received_by") or {}).get("name") or "", "signer_id": sig.get("employee_id") or "", "signed_at": _uae_stamp(sig.get("at")),
-            "signature_png": signature_png, "notes": grn.get("notes") or "", "lines": lines, "short_lines": short, "note_images": await _note_images(grn)}
+            "signature_png": signature_png, "notes": grn.get("notes") or "", "lines": lines, "short_lines": short, "note_images": await _note_images(grn),
+            "seal": po_docs.company_seal()}   # pt.552 — company seal on every goods receipt
 
 
 async def _signature_bytes(grn: dict) -> Optional[bytes]:

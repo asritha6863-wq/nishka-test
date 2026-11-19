@@ -585,6 +585,7 @@ class SettingsUpdate(BaseModel):
     company_name: Optional[str] = None
     company_address: Optional[str] = None
     company_trn: Optional[str] = None
+    company_import_code: Optional[str] = None   # pt.552 — Nishka's Dubai Customs import code, printed on POs to suppliers outside the UAE
     notify_whatsapp: Optional[bool] = None
     notify_email: Optional[bool] = None
     aging_enabled: Optional[bool] = None
@@ -625,6 +626,7 @@ class SupplierIn(BaseModel):
     address2: Optional[str] = ""  # pt.350 — second address line (area · city · country) printed under line 1 on the PO
     website: Optional[str] = ""  # pt.342 — printed on the PO
     trn: Optional[str] = ""   # tax number: UAE TRN (15 digits) · Indian GSTIN (15 characters) · other
+    iec_code: Optional[str] = ""   # pt.552 — Indian exporter's IEC (10 letters / numbers), required for India; printed on the PO
     country: Optional[str] = ""   # pt.545 — UAE (local, AED) · India / Other (import, USD)
     payment_terms: Optional[str] = "30 days"
     lead_time_days: Optional[int] = 7
@@ -1143,9 +1145,12 @@ def _supplier_tax(body: SupplierIn) -> dict:
         raise HTTPException(status_code=400, detail="Country must be UAE, India or Other")
     try:
         trn = fx.clean_tax_no(country, body.trn)
+        iec = fx.clean_iec(body.iec_code)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return {"country": country, "trn": trn, "tax_label": fx.tax_label(country) if country else "TRN", "currency": fx.supplier_currency({"country": country})}
+    if country == "India" and not iec:
+        raise HTTPException(status_code=400, detail="Indian suppliers need their export IEC code (10 letters / numbers, from the supplier's DGFT certificate)")
+    return {"country": country, "trn": trn, "iec_code": iec, "tax_label": fx.tax_label(country) if country else "TRN", "currency": fx.supplier_currency({"country": country})}
 
 
 class SupplierCountryRow(BaseModel):
@@ -2612,7 +2617,7 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
     po = {
         "po_id": str(uuid.uuid4()), "number": await next_number("PO"), "pr_id": pr_id, "pr_number": pr["number"],
         "quote_id": (quote or {}).get("quote_id"), "supplier_id": sup["supplier_id"],
-        "supplier": {k: sup.get(k, "") for k in ("name", "code", "contact_person", "phone", "email", "address", "website", "trn", "payment_terms", "country", "tax_label")},
+        "supplier": {k: sup.get(k, "") for k in ("name", "code", "contact_person", "phone", "email", "address", "website", "trn", "iec_code", "payment_terms", "country", "tax_label")},
         "branch": pr["branch"], "requested_by": pr["requested_by"], "lines": lines, "subtotal": _r2(subtotal), "vat_pct": vat_pct, "vat_amount": vat,
         "total": _r2(subtotal + vat), "currency": cur, "fx_per_aed": rate, "total_aed": fx.to_aed(subtotal + vat, cur, rate),
         "payment_terms": terms, "payment_condition": pr.get("payment_condition") or "", "with_weights": bool(pr.get("with_weights")),
@@ -3205,6 +3210,9 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
     else:
         deliver_to = {"name": f"{co_name} — {br.get('name') or po['branch']}", "address": br.get("address") or full_addr, "phone": br.get("phone") or co["phone"], "trn": br.get("trn") or co["trn"]}
     sup = po.get("supplier") or {}
+    live_sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "iec_code": 1, "country": 1}) or {}
+    if fx.is_import(live_sup or sup) and str(settings.get("company_import_code") or "").strip():   # pt.552 — import PO: Nishka's import code under Invoice to
+        invoice_to = {**invoice_to, "import_code": str(settings["company_import_code"]).strip()}
     phones = [x.strip() for x in re.split(r"[,/|;]| {2,}", str(sup.get("phone") or "")) if x.strip()]
     signers = await _signers_for(po, pr)
     for sg in signers:
@@ -3222,6 +3230,7 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
                "credit_days": int(credit or 0), "currency": po.get("currency") or settings.get("currency") or "AED"},
         "supplier": {"name": sup.get("name") or "", "address_lines": [x for x in [str(sup.get("address") or "").strip(), str(sup.get("address2") or "").strip()] if x] or _addr_lines(sup.get("address") or ""),
                      "contact_person": sup.get("contact_person") or "", "email": sup.get("email") or "", "phones": phones, "trn": sup.get("trn") or "", "website": sup.get("website") or "",
+                     "iec_code": live_sup.get("iec_code") or sup.get("iec_code") or "",
                      "tax_label": fx.tax_label(fx.supplier_country(sup)) if fx.supplier_country(sup) else "TRN"},
         "lines": [{"item": ln.get("description") or "", "model": ln.get("model") or "", "brand": ln.get("brand") or "", "unit_price": ln.get("unit_price"), "qty": ln.get("qty"), "amount": ln.get("total"),
                    "asset": line_is_asset(ln, asset_kind(pr)), "asset_tags": ln.get("asset_tags") or [],

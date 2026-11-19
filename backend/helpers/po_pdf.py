@@ -62,6 +62,15 @@ def _wt(v) -> str:
         return "—"
 
 
+def _pcs(v) -> str:
+    """pt.552 — pieces: whole numbers without decimals (2 · 1,250), a fraction keeps its decimals."""
+    try:
+        f = float(v or 0)
+    except (TypeError, ValueError):
+        return "0"
+    return f"{f:,.0f}" if f.is_integer() else f"{f:,.3f}".rstrip("0").rstrip(".")
+
+
 def _qty(v) -> str:
     try:
         f = float(v or 0)
@@ -146,9 +155,9 @@ class _Sealed(Flowable):
     """pt.552 — the signature strip with the round company seal stamped over its bottom-right corner."""
     SIZE = 84
 
-    def __init__(self, table: Table, seal: bytes):
+    def __init__(self, table: Table, seal: bytes, right: float = None):
         super().__init__()
-        self.t, self.seal = table, ImageReader(BytesIO(seal))
+        self.t, self.seal, self.right = table, ImageReader(BytesIO(seal)), right   # right = seal centre's distance from the right edge
 
     def wrap(self, aw, ah):
         self.w, self.h = self.t.wrap(aw, ah)
@@ -158,7 +167,7 @@ class _Sealed(Flowable):
         self.t.drawOn(self.canv, 0, 0)
         s = self.SIZE
         self.canv.saveState()
-        self.canv.translate(self.w - s / 2 - 8, s / 2 - 10)
+        self.canv.translate(self.w - (self.right if self.right is not None else s / 2 + 8), s / 2 - 10)
         self.canv.rotate(-10)
         self.canv.drawImage(self.seal, -s / 2, -s / 2, s, s, mask="auto")
         self.canv.restoreState()
@@ -230,6 +239,8 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
             cell.append(_kv(S, "Phone", x["phone"]))
         if x.get("trn"):
             cell.append(_kv(S, "TRN", x["trn"]))
+        if x.get("import_code"):   # pt.552 — import POs (supplier outside the UAE)
+            cell.append(_kv(S, "Import code", x["import_code"]))
         return cell
     dcell = _block(d)
     icell = _block(i) + [_kv(S, "PO number", po.get("number"))]
@@ -253,6 +264,8 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
         scell.append(_kv(S, "Phone" if len(s["phones"]) == 1 else "Phones", " · ".join(s["phones"])))
     if s.get("trn"):
         scell.append(_kv(S, s.get("tax_label") or "TRN", s["trn"]))   # pt.545 — Indian suppliers: GSTIN
+    if s.get("iec_code"):
+        scell.append(_kv(S, "IEC code", s["iec_code"]))   # pt.552 — Indian exporter's Importer-Exporter Code
     if s.get("website"):
         scell.append(_kv(S, "Website", s["website"]))
     cur = po.get("currency") or "AED"
@@ -270,7 +283,7 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
     weights = bool(ctx.get("weights"))
     all_total = bool(lines) and all(ln.get("price_is_total") for ln in lines)   # every line priced as a whole → no Price/Unit column
     if weights:
-        cols = [("SI<br/>NO", 30), ("Item", None), ("Gross Wt.<br/>(g)", 62), ("Net Wt.<br/>(g)", 62), ("Quantity", 54)] + ([] if all_total else [(f"Price/Unit<br/>({mark})", 70)]) + [(f"Amount<br/>({mark})", 88)]
+        cols = [("SI<br/>NO", 30), ("Item", None), ("Gross Wt.<br/>(g)", 62), ("Net Wt.<br/>(g)", 62), ("Pieces", 54)]   # pt.552 — gold / diamond: pieces + ([] if all_total else [(f"Price/Unit<br/>({mark})", 70)]) + [(f"Amount<br/>({mark})", 88)]
     else:
         cols = [("SI<br/>NO", 36), ("Item", None), ("Brand name", 80), (f"Price/Unit<br/>({mark})", 70), ("Quantity", 60), (f"Amount<br/>({mark})", 75)]
     fixed = sum(w for _, w in cols if w)
@@ -293,7 +306,7 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
             gsum += float(ln.get("gross_weight") or 0)
             nsum += float(ln.get("net_weight") or 0)
             rows.append([Paragraph(str(n), S["body_c"]), Paragraph(item, S["body"]), Paragraph(_wt(ln.get("gross_weight")), S["body_r"]), Paragraph(_wt(ln.get("net_weight")), S["body_r"]),
-                         Paragraph(_qty(ln.get("qty")), S["body_r"])] + ([] if all_total else [price]) + [Paragraph(_money(ln.get("amount")), S["body_r"])])
+                         Paragraph(_pcs(ln.get("qty")), S["body_r"])] + ([] if all_total else [price]) + [Paragraph(_money(ln.get("amount")), S["body_r"])])
         else:
             rows.append([Paragraph(str(n), S["body_c"]), Paragraph(item, S["body"]), Paragraph(_esc(ln.get("brand") or ""), S["body_c"]),
                          price, Paragraph(_qty(ln.get("qty")), S["body_r"]), Paragraph(_money(ln.get("amount")), S["body_r"])])
