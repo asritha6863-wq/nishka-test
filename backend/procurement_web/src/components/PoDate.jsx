@@ -28,6 +28,8 @@ const Chip = ({ on, off, onClick, testId, children }) => (
 
 /** pt.549 — the date is earlier than the back-date limit allows */
 export const tooEarly = (iso, limit) => !!iso && !!limit?.earliest && iso < limit.earliest;
+/** too early for the limit or in the future → cannot be saved */
+export const badPoDate = (iso, limit) => tooEarly(iso, limit) || (!!iso && iso > uaeToday());
 
 /** Quick "7 / 10 / 14 days back" + a dd/mm/yyyy picker + the reason. value '' = the real date (allowReal). */
 export function PoDateFields({ value, reason, onChange, testId = 'po-date', allowReal = false, limit }) {
@@ -44,7 +46,7 @@ export function PoDateFields({ value, reason, onChange, testId = 'po-date', allo
       </div>}
       <div className="grid sm:grid-cols-2 gap-3">
         <Field label="PO date" hint={value ? `Printed on the PO as ${fmtDate(value)}` : 'Today\u2019s date is printed on the PO'}>
-          <DateInput min={limit?.earliest} max={uaeToday()} value={value} onChange={(e) => set({ po_date: e.target.value })} data-testid={`${testId}-input`} />
+          <DateInput emitOutOfRange min={limit?.earliest} max={uaeToday()} value={value} onChange={(e) => set({ po_date: e.target.value })} data-testid={`${testId}-input`} />
         </Field>
         {!!value && <Field label="Reason (required)" className="sm:col-span-2" hint="e.g. Supplier asked for a PO dated before shipment">
           <Textarea rows={2} value={reason} onChange={(e) => set({ reason: e.target.value })} data-testid={`${testId}-reason`} />
@@ -86,7 +88,7 @@ export function PoDateModal({ po, open, onClose, onSaved }) {
         {po.po_date ? <button className="btn-ghost" disabled={busy} onClick={() => send({ po_date: '' }, 'PO date back to the real date')} data-testid="po-date-clear"><RotateCcw size={14} /> Use the real date</button> : <span />}
         <div className="flex gap-2">
           <button className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={busy || !f.po_date || !f.reason.trim() || tooEarly(f.po_date, po.po_date_limit) || (f.po_date === (po.po_date || '') && f.reason.trim() === (po.po_date_reason || ''))} onClick={() => send(f, `PO date set to ${fmtDate(f.po_date)}`)} data-testid="po-date-save"><CalendarClock size={14} /> Save PO date</button>
+          <button className="btn-primary" disabled={busy || !f.po_date || !f.reason.trim() || badPoDate(f.po_date, po.po_date_limit) || (f.po_date === (po.po_date || '') && f.reason.trim() === (po.po_date_reason || ''))} onClick={() => send(f, `PO date set to ${fmtDate(f.po_date)}`)} data-testid="po-date-save"><CalendarClock size={14} /> Save PO date</button>
         </div>
       </div>
     </Modal>

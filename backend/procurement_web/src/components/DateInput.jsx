@@ -24,22 +24,24 @@ const today = () => new Date(Date.now() + 4 * 3600e3).toISOString().slice(0, 10)
 const rangeText = (min, max) => (min && max ? `Pick a date from ${isoToDmy(min)} to ${isoToDmy(max)}` : min ? `Earliest allowed: ${isoToDmy(min)}` : max ? `Latest allowed: ${isoToDmy(max)}` : 'Not a valid date (dd/mm/yyyy)');
 const inRange = (iso, min, max) => (!min || iso >= min.slice(0, 10)) && (!max || iso <= max.slice(0, 10));
 
-export function DateInput({ value, onChange, min, max, disabled, className = '', placeholder = 'dd/mm/yyyy', ...rest }) {
+/** emitOutOfRange: also hand a real date outside min / max to the parent (it validates and blocks saving) — else such a date is not taken. */
+export function DateInput({ value, onChange, min, max, disabled, className = '', placeholder = 'dd/mm/yyyy', emitOutOfRange = false, ...rest }) {
   const tid = rest['data-testid'] || 'date';
   const iso = (value || '').slice(0, 10);
   const [text, setText] = useState(isoToDmy(iso));
   const [bad, setBad] = useState(false);
   const [open, setOpen] = useState(null);
   const box = useRef(null);
-  useEffect(() => { setText(isoToDmy(iso)); setBad(false); }, [iso]);
+  const off = (v) => !!v && !inRange(v, min, max);
+  useEffect(() => { setText(isoToDmy(iso)); setBad(off(iso)); }, [iso, min, max]);  // eslint-disable-line react-hooks/exhaustive-deps
   const emit = (v) => onChange?.({ target: { value: v } });
   const type = (raw) => {
     const t = mask(raw);
-    setText(t);
+    const p = t ? parse(t) : null;
+    setText(p && /^\d{4}-/.test(t) ? isoToDmy(p) : t);
     if (!t) { setBad(false); emit(''); return; }
-    const p = parse(t);
-    setBad(!!(t.length >= 10 && (!p || !inRange(p, min, max))));
-    if (p && inRange(p, min, max)) emit(p);
+    setBad(!!(t.length >= 10 && (!p || off(p))));
+    if (p && (emitOutOfRange || !off(p))) emit(p);
   };
   const toggle = () => {
     if (open) { setOpen(null); return; }
@@ -50,7 +52,7 @@ export function DateInput({ value, onChange, min, max, disabled, className = '',
   return (
     <div ref={box} className="relative">
       <input {...rest} type="text" inputMode="numeric" autoComplete="off" disabled={disabled} placeholder={placeholder} value={text}
-        onChange={(e) => type(e.target.value)} onBlur={() => { setText(isoToDmy(iso)); setBad(false); }}
+        onChange={(e) => type(e.target.value)} onBlur={() => { setText(isoToDmy(iso)); setBad(off(iso)); }}
         className={`input pr-9 num ${bad ? '!border-rust' : ''} ${className}`} />
       <button type="button" disabled={disabled} onClick={toggle} className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-ink/45 hover:text-brand hover:bg-ink/5 transition-colors" data-testid={`${tid}-cal`} aria-label="Open calendar"><CalendarDays size={15} /></button>
       {bad && <div className="text-[11px] font-semibold text-rust mt-1" data-testid={`${tid}-range-error`}>{rangeText(min, max)}</div>}
@@ -66,11 +68,11 @@ function Calendar({ anchor, at, setAt, iso, min, max, tid, onPick, onClose }) {
   const ref = useRef(null);
   useEffect(() => {
     const out = (e) => { if (!ref.current?.contains(e.target) && !anchor.current?.contains(e.target)) onClose(); };
-    const esc = (e) => e.key === 'Escape' && onClose();
+    const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };   // only the calendar, not the modal under it
     document.addEventListener('mousedown', out);
-    window.addEventListener('keydown', esc);
+    window.addEventListener('keydown', esc, true);
     window.addEventListener('resize', onClose);
-    return () => { document.removeEventListener('mousedown', out); window.removeEventListener('keydown', esc); window.removeEventListener('resize', onClose); };
+    return () => { document.removeEventListener('mousedown', out); window.removeEventListener('keydown', esc, true); window.removeEventListener('resize', onClose); };
   }, [onClose, anchor]);
   const { y, m } = at;
   const lead = (new Date(Date.UTC(y, m, 1)).getUTCDay() + 6) % 7;

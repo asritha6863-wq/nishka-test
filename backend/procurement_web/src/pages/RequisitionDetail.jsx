@@ -9,7 +9,7 @@ import { money, fmtDate, fmtDateTime, qty, PRIORITY, OPEN_STAGES, POST_APPROVAL,
 import { Lifecycle } from '../components/Lifecycle';
 import { SetupTickets } from '../components/SetupTickets';
 import { DateInput } from '../components/DateInput';
-import { PoDateFields, tooEarly } from '../components/PoDate.jsx';
+import { PoDateFields, badPoDate } from '../components/PoDate.jsx';
 
 const NOTIF_LABEL = {
   approval_needed: 'Approvers notified', ready_for_po: 'Procurement told to raise the PO', requester_approved_stage: 'Requester told: approved, moved on',
@@ -321,7 +321,7 @@ export default function RequisitionDetail() {
           <PoDateFields allowReal testId="convert-po-date" limit={me?.po_date_limit} value={convert.po_date} reason={convert.po_date_reason} onChange={(v) => setConvert({ ...convert, po_date: v.po_date, po_date_reason: v.reason })} />
         </div>}
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className="btn-dark" disabled={busy || (!convert.supplier_id && !pr.selected_supplier_id) || (!!convert.po_date && (!convert.po_date_reason.trim() || tooEarly(convert.po_date, me?.po_date_limit)))} data-testid="convert-confirm" onClick={async () => { setBusy(true); try { const po = await post(`/api/procurement/requisitions/${id}/convert-to-po`, { ...convert, supplier_id: convert.supplier_id || null, expected_delivery: convert.expected_delivery || null, payment_terms: convert.payment_terms || null, po_date: convert.po_date || null, po_date_reason: convert.po_date ? convert.po_date_reason : '' }); toast(`${po.number} created as draft${po.po_date ? ` · dated ${fmtDate(po.po_date)}` : ''}`, 'success'); nav(`/purchase-orders/${po.po_id}`); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setBusy(false); } }}>Create PO</button></div>
+          <button className="btn-dark" disabled={busy || (!convert.supplier_id && !pr.selected_supplier_id) || (!!convert.po_date && (!convert.po_date_reason.trim() || badPoDate(convert.po_date, me?.po_date_limit)))} data-testid="convert-confirm" onClick={async () => { setBusy(true); try { const po = await post(`/api/procurement/requisitions/${id}/convert-to-po`, { ...convert, supplier_id: convert.supplier_id || null, expected_delivery: convert.expected_delivery || null, payment_terms: convert.payment_terms || null, po_date: convert.po_date || null, po_date_reason: convert.po_date ? convert.po_date_reason : '' }); toast(`${po.number} created as draft${po.po_date ? ` · dated ${fmtDate(po.po_date)}` : ''}`, 'success'); nav(`/purchase-orders/${po.po_id}`); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setBusy(false); } }}>Create PO</button></div>
       </Modal>
     </>
   );
