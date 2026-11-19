@@ -190,7 +190,7 @@ export function Lifecycle({ pr, onDone, onOpenPo, canCreatePo, onCreatePo }) {
       <Modal open={!!action} onClose={() => { if (!editSup) setAction(null); }} width="max-w-lg" title={TITLES[action] || ''} testId="pr-life-modal">
         {action && <div className="space-y-3">
           {action === 'external_po' && <>
-            <Notice tone="info" testId="life-po-outside-note">Only for a PO <b>already made outside Nishka One</b> (accounting / ERP / paper) — record its number and attach the copy. Nishka One makes no PDF, seal or signatures for it.{canCreatePo && <> To make the PO here, <button type="button" className="underline font-semibold" onClick={() => { setAction(null); onCreatePo?.(); }} data-testid="life-po-use-create">use Create PO</button>.</>}</Notice>
+            <Notice tone="info" testId="life-po-outside-note">Only for a PO <b>already made outside Nishka One</b> (accounting / ERP / paper) — record its number and attach the copy. Nishka One makes no PDF, seal or signatures for it.{canCreatePo && <> To make the PO here, <span className="whitespace-nowrap"><button type="button" className="underline font-semibold" onClick={() => { setAction(null); onCreatePo?.(); }} data-testid="life-po-use-create">use Create PO</button>.</span></>}</Notice>
             <div className="grid sm:grid-cols-2 gap-3">
               <Field label="Outside PO number (required)"><Input value={form.po_number} onChange={(e) => setForm({ ...form, po_number: e.target.value.toUpperCase() })} data-testid="life-po-number" autoFocus placeholder="e.g. PO-ERP-10234" /></Field>
               <Field label="Supplier">
@@ -240,7 +240,7 @@ export function Lifecycle({ pr, onDone, onOpenPo, canCreatePo, onCreatePo }) {
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <button className="btn-ghost" onClick={() => setAction(null)}>Back</button>
-            <button className={action === 'bill_cleared' ? 'btn-dark' : 'btn-primary'} disabled={busy || (required && !String(form[required] || '').trim())} onClick={submit} data-testid="life-confirm">{busy ? 'Saving…' : STEPS.find((s) => s.action === action)?.btn}</button>
+            <button className={action === 'bill_cleared' ? 'btn-dark' : action === 'external_po' && looksInternal(form.po_number, pr) ? 'btn-ghost' : 'btn-primary'} disabled={busy || (required && !String(form[required] || '').trim())} onClick={submit} data-testid="life-confirm">{busy ? 'Saving…' : STEPS.find((s) => s.action === action)?.btn}</button>
           </div>
         </div>}
       </Modal>
