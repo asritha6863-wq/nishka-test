@@ -107,7 +107,7 @@ export default function PurchaseOrderDetail() {
   const nav = useNavigate();
   const toast = useToast();
   const { caps, me } = useAuth();
-  const { data: po, loading, reload } = useAsync(() => get(`/api/procurement/purchase-orders/${id}`), [id]);
+  const { data: po, loading, reload, setData: setPo } = useAsync(() => get(`/api/procurement/purchase-orders/${id}`), [id]);
   const [branches, setBranches] = useState([]);   // pt.514 — cost center picker
   const [payPicks, setPayPicks] = useState([]);   // pt.544 — payment-condition quick picks
   useEffect(() => { get('/api/procurement/lookups').then((l) => { setBranches(l.branches || []); setPayPicks(l.payment_conditions || []); }).catch(() => {}); }, []);
@@ -187,7 +187,7 @@ export default function PurchaseOrderDetail() {
     } catch (e) { setErr(e.detail || 'Save failed'); } finally { setBusy(false); }
   };
   const canPrintEdit = !!po?.can_manage && !['cancelled', 'closed'].includes(po?.status);
-  const setSeal = async (v) => { setBusy(true); try { await put(`/api/procurement/purchase-orders/${id}/company-seal`, { company_seal: v }); toast(v ? 'Company seal on — the PDF is stamped' : 'Company seal off — the PDF prints without it', 'success'); await reload(); } catch (e) { toast(e.detail || 'Could not change the seal', 'error'); } finally { setBusy(false); } };
+  const setSeal = async (v) => { setBusy(true); try { setPo(await put(`/api/procurement/purchase-orders/${id}/company-seal`, { company_seal: v })); toast(v ? 'Company seal on — the PDF is stamped' : 'Company seal off — the PDF prints without it', 'success'); } catch (e) { toast(e.detail || 'Could not change the seal', 'error'); } finally { setBusy(false); } };
   const sigOk = po.signatures?.complete !== false;
   const sigTitle = sigOk ? undefined : `Blocked — signatures missing: ${po.signatures.missing.map((m) => m.label).join(', ')}`;
   const apOk = po.approval_state ? !!po.approval_state.approved : true;  // pt.516 — every approval box first

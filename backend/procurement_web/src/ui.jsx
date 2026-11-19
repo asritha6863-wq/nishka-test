@@ -165,5 +165,5 @@ export function useAsync(fn, deps) {
     return fn().then((data) => setState({ loading: false, data, error: null })).catch((error) => setState({ loading: false, data: null, error }));
   }, deps); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { run(); }, [run]);
-  return { ...state, reload: run };
+  return { ...state, reload: run, setData: (data) => setState({ loading: false, data, error: null }) };
 }

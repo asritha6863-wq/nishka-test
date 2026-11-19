@@ -441,6 +441,7 @@ export default function RequisitionForm() {
           <div className="mt-2 text-[12px] text-ink/50" data-testid="pr-form-chain-note">Chain: Requester → {chain.map((c) => c.label.replace(' approval', '').replace('HO store issue', `${lk.ho_branch || 'HO'} store`)).join(' → ')} → {chainEnd}.</div>
           {!isBill && form.request_type !== 'issue' && mdLimit > 0 && <div className="mt-1 text-[11.5px]" data-testid="pr-form-md-note">{totalAed > mdLimit ? <span className="text-brand-deep font-bold">Above <Dh />{mdLimit.toLocaleString('en-AE')} — the Managing Director approves after Operations.</span> : <span className="text-ink/45">Up to <Dh />{mdLimit.toLocaleString('en-AE')} the Operations Head's approval is final; above it the Managing Director also approves.</span>}</div>}
           <div className="flex flex-col gap-2 mt-4">
+            {err && <div className="text-[12px] text-rust font-semibold" data-testid="pr-form-error-summary">{err}</div>}
             <button className="btn-primary justify-center" disabled={busy || !form.branch} onClick={() => save(true)} data-testid="pr-submit"><Send size={15} /> Submit for approval</button>
             <button className="btn-ghost justify-center" disabled={busy || !form.branch} onClick={() => save(false)} data-testid="pr-save-draft"><Save size={15} /> Save as draft</button>
             <button className="btn-ghost justify-center !border-0" onClick={() => nav(-1)} data-testid="pr-cancel">Cancel</button>

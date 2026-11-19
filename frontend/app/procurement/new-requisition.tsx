@@ -290,7 +290,7 @@ export default function NewRequisition() {
         if (!(Number(l.qty) > 0)) return `Quantity for “${l.description.trim()}” must be more than 0.`;
         if (l.price !== '' && Number(l.price) < 0) return 'Estimated price cannot be negative.';
         if (withWeights && weightError(l)) return `“${l.description.trim()}”: net weight cannot be more than gross weight.`;
-        if (withOrnaments && ornamentMissing(l)) return `“${l.description.trim()}”: pick the ornament type (gold, studded / diamond, silver, platinum — or Other and type it).`;
+        if (withOrnaments && ornamentMissing(l)) return l.ornament_type === 'other' ? `“${l.description.trim()}”: type the ornament type for Other (e.g. Polki, Precious).` : `“${l.description.trim()}”: pick the ornament type (gold, studded / diamond, silver, platinum — or Other and type it).`;
       }
       if (cur !== 'AED' && !(perAed > 0)) return `Type the ${cur} exchange rate — it converts the request to AED for approval limits and budgets.`;
     }

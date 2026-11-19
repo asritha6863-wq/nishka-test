@@ -1,3 +1,6 @@
+> **pt.552 (19/11/2026):** `cd /app/backend && python3 tests/_pt552_ornaments_seal.py` (30, in-process as 9001 / 213 / 114, numbers PR-/PO-/SINV-QA552-<n>, suppliers 'QA552-T …', self-cleaning; writes /tmp/qa552_sealed.pdf). UI seed `python3 tests/_pt552_ui_seed.py` (MIXED draft, PRESET approved, DRAFT_PO, SENT_PO; supplier qa552) → ALWAYS `--remove`. PR-2026-0161 / 0162 are REAL (0162 = Uday Jewellery, PO date preset 10/11/2026) — view only.
+
+
 > **pt.551 (19/11/2026):** uploads share the LIVE DB — staff upload / store-details import from tests = PREVIEW ONLY (`preview=true` / `apply=false`); save paths: `cd /app/backend && python3 tests/_pt551_uploads.py` (36, in-memory, writes nothing). Fixtures `/tmp/qa551_staff.xlsx`, `/tmp/qa551_stores.xlsx` (regenerate with /tmp/mkfix.py logic if missing). API: `cd /app/backend/tests && RUN_LIVE_DATA=1 python3 -m pytest test_pt551_api.py -p no:xdist`; UI: `python3 tests/ui_pt551_portal.py` (aborts any save).
 
 > **pt.549 (19/11/2026):** back-date limit — `python3 tests/_pt548_po_dates_stock_value.py` (44) covers it in-process (patches get_settings for the 'today' basis — never PUT procurement settings). UI: seed `tests/_pt548_ui_seed.py` → `tests/ui_pt549_spa.py <ISSUED> <DRAFT> <PR>` / `tests/ui_pt549_expo.py <ISSUED>` → ALWAYS `--remove`. 14 days back is now refused (limit 10).
