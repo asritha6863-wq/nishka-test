@@ -37,6 +37,7 @@ GOLD_STOCK_KEYWORDS = ["gold", "silver", "platinum", "jewellery", "jewelry", "ba
                        "22k", "18k", "21k", "916", "karat", "mangalsutra", "anklet", "nose pin", "findings", "clasp", "solder", "alloy", "gold stock", "silver stock"]
 DIAMOND_STOCK_KEYWORDS = ["diamond", "dmd", "diamonds", "solitaire", "carat", "ct", "stone", "gemstone", "gemstones", "uncut", "polki", "cz", "precious stone", "loose diamond",
                           "diamond stock", "diamond jewellery", "diamond ring", "diamond necklace", "diamond pendant", "diamond earring", "diamond bangle", "diamond bracelet"]
+ORNAMENTS_NAME = "Diamond Ornaments"   # pt.552 — was 'Diamond Stock'; one request mixes gold / studded / silver / platinum, each line says which
 PROJECT_KEYWORDS = ["project", "fit-out", "fitout", "fit out", "new store", "store opening", "interior", "joinery", "renovation"]
 
 SEED_CATEGORIES = [
@@ -64,7 +65,7 @@ SEED_CATEGORIES = [
     # pt.321 — stock split so the gold buyer and the diamond buyer each get only their own requests
     {"category_id": "gold_stock", "name": "Gold Stock (gold · silver · coins)", "icon": "gem", "color": "#B8860B", "default_type": "purchase",
      "keywords": GOLD_STOCK_KEYWORDS, "owner_hint": {"designation": r"SUPPLY CHAIN|\bSCM\b", "department": r"SUPPLY CHAIN"}},
-    {"category_id": "diamond_stock", "name": "Diamond Stock (diamond · gemstones · uncut)", "icon": "gem", "color": "#1D4ED8", "default_type": "purchase",
+    {"category_id": "diamond_stock", "name": ORNAMENTS_NAME, "icon": "gem", "color": "#1D4ED8", "default_type": "purchase",
      "keywords": DIAMOND_STOCK_KEYWORDS, "owner_hint": {"designation": r"SUPPLY CHAIN|\bSCM\b", "department": r"SUPPLY CHAIN"}},
     {"category_id": "other", "name": "Other", "icon": "more-horizontal", "color": "#6B7280", "default_type": "purchase", "keywords": []},
 ]

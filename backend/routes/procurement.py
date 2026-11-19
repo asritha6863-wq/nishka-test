@@ -231,12 +231,13 @@ def _caps(actor: dict, settings: dict) -> dict:
     # the departments they head and — for the procurement team — the categories nobody owns.
     fin_team = eid in fin_ids or eid in [str(x) for x in (settings.get("pay_approver_ids") or [])] or eid in [str(x) for x in (settings.get("payer_ids") or [])] \
         or (("FINANCE" in dept or "ACCOUNT" in dept) and (eid in proc_ids or role in ("hod", "director")))
+    payer = admin or finance or eid in [str(x) for x in (settings.get("payer_ids") or fin_ids or [])]   # pt.552 — pays every supplier payment (POs, invoices, bills)
     return {
         "admin": admin, "coo": coo, "finance": finance, "procurement": procurement, "budget": budget, "operations": operations, "issuer": issuer, "md": md,
-        "quote_scanner": quote_scanner, "supplier_editor": supplier_editor, "po_date_editor": po_date_editor,
+        "quote_scanner": quote_scanner, "supplier_editor": supplier_editor, "po_date_editor": po_date_editor, "payer": payer,
         "store_head": bool(actor.get("headed_branches")),
         "manager": manager, "requester": True, "own": own, "inbox_own_only": bool(settings.get("admin_inbox_own_only", True)),
-        "all_branches": admin or finance or procurement or budget or operations or role in ("cluster_director", "zonal_director", "hr"),
+        "all_branches": admin or finance or procurement or budget or operations or payer or role in ("cluster_director", "zonal_director", "hr"),
         "sees_all": admin or fin_team,
     }
 
@@ -657,6 +658,8 @@ class PRLine(BaseModel):
     net_weight: Optional[float] = None
     price_is_total: Optional[bool] = False
     line_total: Optional[float] = None
+    ornament_type: Optional[str] = None   # pt.552 — gold / studded / silver / platinum / other on Diamond Ornaments requests
+    ornament_other: Optional[str] = None   # pt.552 — the requester's words when the type is 'other'
 
 
 class BillIn(BaseModel):
@@ -693,6 +696,7 @@ class RequisitionIn(BaseModel):
     fx_per_aed: Optional[float] = None
     vat_applies: Optional[bool] = None
     payment_condition: Optional[str] = None
+    company_seal: Optional[bool] = None   # pt.552 — stamp the company seal on the PO (default yes)
 
 
 class IssueIn(BaseModel):
@@ -955,7 +959,8 @@ async def lookups(request: Request):
     return {"branches": names, "users": users, "categories": await catalog.list_categories(), "departments": departments, "department_heads": department_heads,
             "ho_branch": settings.get("ho_branch") or "HO", "request_types": [{"key": t, "label": TYPE_LABELS[t]} for t in REQUEST_TYPES],
             "currencies": list(fx.CURRENCIES), "fx_per_aed": rates, "fx_text": {c: fx.rate_text(c, rates.get(c)) for c in fx.RATE_CURRENCIES}, "supplier_countries": list(fx.SUPPLIER_COUNTRIES),
-            "weight_categories": list(fx.WEIGHT_CATEGORIES), "payment_conditions": list(settings.get("payment_conditions") or fx.PAYMENT_CONDITIONS_DEFAULT),
+            "weight_categories": list(fx.WEIGHT_CATEGORIES), "ornament_categories": list(fx.ORNAMENT_CATEGORIES),
+            "ornament_types": [{"key": k, "label": n, "words": list(w)} for k, n, w in fx.ORNAMENT_TYPES], "payment_conditions": list(settings.get("payment_conditions") or fx.PAYMENT_CONDITIONS_DEFAULT),
             "vat_pct": float(settings.get("vat_pct") or 0)}
 
 
@@ -1354,11 +1359,22 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
     else:
         vat_applies = cur == "AED"   # USD imports: no VAT unless the buyer switches it on
     with_weights = cid in fx.WEIGHT_CATEGORIES and rtype == "purchase"
+    ornaments = cid in fx.ORNAMENT_CATEGORIES and rtype == "purchase"
     for ln in lines:
         if not with_weights:
             ln["gross_weight"] = ln["net_weight"] = None
+        if not ornaments:
+            ln["ornament_type"] = ln["ornament_other"] = None
+            continue
+        ot = str(ln.get("ornament_type") or "").strip().lower() or fx.guess_ornament(f"{ln['description']} {ln.get('brand') or ''} {ln.get('model') or ''}") or "other"
+        if ot not in fx.ORNAMENT_NAMES:
+            raise HTTPException(status_code=400, detail=f"{ln['description']}: the ornament type must be gold, studded / diamond, silver, platinum or other")
+        ln["ornament_type"] = ot
+        ln["ornament_other"] = ((str(ln.get("ornament_other") or "").strip() or ln["description"])[:60]) if ot == "other" else None
     total_fc = total
-    out = {"request_type": rtype, "type_label": TYPE_LABELS[rtype], "category_id": cid, "category_name": cat.get("name") or "Other",
+    seal = body.company_seal if body.company_seal is not None else (existing or {}).get("company_seal", True)
+    out = {"request_type": rtype, "type_label": TYPE_LABELS[rtype], "category_id": cid,
+           "category_name": cat.get("name") or "Other", "company_seal": bool(seal),
            "category_owner_ids": [str(x) for x in (cat.get("owner_ids") or [])], "category_auto": not (body.category_id or "").strip(),
            "for_department": (body.for_department or "").strip().upper(), "bill": bill, "lines": lines, "est_total": fx.to_aed(total_fc, cur, rate),
            "recurring": "monthly" if (body.recurring or "").lower() == "monthly" else None,
@@ -1821,6 +1837,9 @@ async def get_requisition(pr_id: str, request: Request):
             pr["po"]["po_date_limit"] = po_date_limit(settings, str(pr["po"].get("created_at") or ""))   # pt.549
     if pr.get("inv_id"):
         pr["invoice"] = await db.proc_invoices.find_one({"inv_id": pr["inv_id"]}, {"_id": 0, "history": 0, "lines": 0})
+    pr["company_seal"] = pr.get("company_seal") is not False   # pt.552 — older requests: seal on
+    for ln in pr.get("lines") or []:
+        ln["ornament_text"] = fx.ornament_text(ln)
     return pr
 
 
@@ -2146,7 +2165,7 @@ def _post_approval_caps(pr: dict, caps: dict, actor: dict) -> dict:
         "external_po": purchase and st == "approved" and (sourcing or caps["admin"]),
         "goods_received": purchase and st == "po_created" and (owner or store_head or sourcing or caps["procurement"] or caps["admin"]),
         "invoice_submitted": purchase and st in ("po_created", "goods_received") and (owner or sourcing or caps["procurement"] or caps["finance"] or caps["admin"]),
-        "bill_cleared": purchase and st == "invoice_submitted" and (caps["finance"] or caps["admin"]),
+        "bill_cleared": purchase and st == "invoice_submitted" and (caps["finance"] or caps["admin"] or caps["payer"]),
         "attach": st in ("draft", *PR_STAGES, *POST_APPROVAL) and (owner or sourcing or caps["procurement"] or caps["finance"] or caps["admin"]),
     }
 
@@ -2365,7 +2384,8 @@ async def _create_quotation(pr: dict, sup: dict, body: QuotationIn, actor: dict,
             total = _r2(qty * unit)
         subtotal += total
         lines.append({"line_id": ql.line_id, "description": base["description"], "qty": qty, "unit": base.get("unit"), "unit_price": unit, "total": total,
-                      "price_is_total": bool(base.get("price_is_total")), "gross_weight": base.get("gross_weight"), "net_weight": base.get("net_weight")})
+                      "price_is_total": bool(base.get("price_is_total")), "gross_weight": base.get("gross_weight"), "net_weight": base.get("net_weight"),
+                      "ornament_type": base.get("ornament_type"), "ornament_other": base.get("ornament_other")})
     if not lines:
         raise HTTPException(status_code=400, detail="Quote at least one line")
     vat_pct = fx.vat_pct_for(pr, settings)   # pt.544 — 0 when VAT is off on the request (USD / INR imports by default)
@@ -2583,7 +2603,8 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
         subtotal += total
         lines.append({"line_id": ln["line_id"], "item_id": ln.get("item_id"), "description": ln["description"], "brand": ln.get("brand") or "", "model": ln.get("model") or "",
                       "qty": qty, "unit": ln.get("unit") or "pcs", "unit_price": unit_price, "total": total, "received_qty": 0.0, "rejected_qty": 0.0, "invoiced_qty": 0.0,
-                      "price_is_total": bool(ln.get("price_is_total")), "gross_weight": ln.get("gross_weight"), "net_weight": ln.get("net_weight")})
+                      "price_is_total": bool(ln.get("price_is_total")), "gross_weight": ln.get("gross_weight"), "net_weight": ln.get("net_weight"),
+                      "ornament_type": ln.get("ornament_type"), "ornament_other": ln.get("ornament_other")})
     vat_pct = fx.vat_pct_for(pr, settings)
     vat = _r2(subtotal * vat_pct / 100)
     cur, rate = fx.norm(pr.get("currency") or settings.get("currency")), float(pr.get("fx_per_aed") or 1)
@@ -2595,6 +2616,7 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
         "branch": pr["branch"], "requested_by": pr["requested_by"], "lines": lines, "subtotal": _r2(subtotal), "vat_pct": vat_pct, "vat_amount": vat,
         "total": _r2(subtotal + vat), "currency": cur, "fx_per_aed": rate, "total_aed": fx.to_aed(subtotal + vat, cur, rate),
         "payment_terms": terms, "payment_condition": pr.get("payment_condition") or "", "with_weights": bool(pr.get("with_weights")),
+        "company_seal": bool(pr.get("company_seal", True)), "category_name": pr.get("category_name") or "",
         "expected_delivery": body.expected_delivery, "notes": body.notes or "", "status": "draft",
         "created_at": _now(), "created_by": _who(actor), "history": [_hist(actor, "created", f"from {pr['number']}")],
         # pt.342 — print details for the PO PDF (editable via /print-details)
@@ -2606,6 +2628,12 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
         sets, note = po_date_fields(body.po_date, body.po_date_reason, actor, settings, po["created_at"])
         po.update(sets)
         po["history"].append(_hist(actor, "po_date_set", note, **po_date_hist(sets, po["created_at"], "create")))
+    elif (pr.get("po_date_preset") or {}).get("po_date"):   # pt.552 — PO date fixed in advance on the owner's request (e.g. Uday Jewellery → 10/11/2026)
+        pre = pr["po_date_preset"]
+        sets = {"po_date": pre["po_date"], "po_date_reason": pre.get("reason") or "", "po_date_set_by": pre.get("by"), "po_date_set_at": po["created_at"]}
+        po.update(sets)
+        po["history"].append(_hist(pre.get("by") or actor, "po_date_set", f"PO date set to {datetime.strptime(pre['po_date'], '%Y-%m-%d').strftime('%d/%m/%Y')} (fixed in advance on the request) — {sets['po_date_reason']}",
+                                   **po_date_hist(sets, po["created_at"], "preset")))
     await db.proc_purchase_orders.insert_one(po)
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "po_created", "po_id": po["po_id"], "po_number": po["number"], "updated_at": _now()}, "$unset": {"po_claim_at": ""}, "$push": {"history": _hist(actor, "po_created", po["number"])}})
     await _audit(actor, "po_created", "purchase_order", po["po_id"], po["number"], f"{sup['name']} · {fx.doc_money(po)}", pr["branch"])
@@ -2749,6 +2777,11 @@ async def get_po(po_id: str, request: Request):
     po["can_set_po_date"] = bool(caps["po_date_editor"]) and po["status"] in PO_DATE_STATUSES   # pt.545 / pt.548 — issued POs too
     po["po_date_resend"] = po_date_resend(po)
     po["po_date_limit"] = po_date_limit(settings, str(po.get("created_at") or ""))   # pt.549
+    po["company_seal"] = seal_on(po)   # pt.552
+    po["seal_locked"] = seal_locked(po)
+    po["can_set_seal"] = not po["seal_locked"] and (po["can_manage"] or caps["admin"] or str(actor.get("employee_id") or "") in seal_approver_ids(po))
+    for ln in po.get("lines") or []:
+        ln["ornament_text"] = fx.ornament_text(ln)
     return po
 
 
@@ -2978,6 +3011,10 @@ class PrintDetailsIn(BaseModel):
     payment_condition: Optional[str] = None   # pt.544 — e.g. "Advance payment prior to delivery" (printed on the PO)
 
 
+class SealIn(BaseModel):
+    company_seal: bool
+
+
 @router.put("/purchase-orders/{po_id}/print-details")
 async def po_print_details(po_id: str, body: PrintDetailsIn, request: Request):
     """pt.342 — brand per line, valid-till, credit period, quotation reference for the PDF. Editing an ISSUED PO bumps the version number."""
@@ -3044,6 +3081,41 @@ async def po_print_details(po_id: str, body: PrintDetailsIn, request: Request):
             from routes import procurement_po_approval as po_approval
             await po_approval.start(await db.proc_purchase_orders.find_one({"po_id": po_id}, {"_id": 0, "history": 0}), actor, settings)
     return _clean(await db.proc_purchase_orders.find_one({"po_id": po_id}, {"_id": 0}))
+
+
+def seal_on(po: dict) -> bool:
+    """pt.552 — the company seal is printed unless it was switched off on the request / PO."""
+    return bool(po.get("company_seal", True))
+
+
+def seal_locked(po: dict) -> bool:
+    """pt.552 — the seal choice is fixed once the PO went to the supplier (e-mail / WhatsApp) or is closed / cancelled."""
+    return bool(po.get("supplier_emails") or po.get("supplier_whatsapps")) or po.get("status") in ("cancelled", "closed")
+
+
+def seal_approver_ids(po: dict) -> list:
+    return [str(s.get("employee_id")) for s in ((po.get("approval") or {}).get("steps") or []) if s.get("employee_id")]
+
+
+@router.put("/purchase-orders/{po_id}/company-seal")
+async def set_company_seal(po_id: str, body: SealIn, request: Request):
+    """pt.552 — seal on / off on the PO until it is sent to the supplier: the PO's buyer / PO owner, its approvers, or an admin."""
+    actor, settings, caps = await _ctx(request)
+    po = await _get_po(po_id, actor, caps)
+    if not (await can_manage_po(po, actor, caps) or caps["admin"] or str(actor.get("employee_id") or "") in seal_approver_ids(po)):
+        raise HTTPException(status_code=403, detail="Only the person who raised this PO, its approvers, procurement or an admin can change the company seal")
+    if seal_locked(po):
+        raise HTTPException(status_code=400, detail="This PO has already gone to the supplier — the company seal can only be changed before it is sent")
+    if bool(body.company_seal) == seal_on(po):
+        return await get_po(po_id, request)
+    upd = {"company_seal": bool(body.company_seal), "updated_at": _now()}
+    note = "Company seal " + ("switched on" if body.company_seal else "switched off")
+    if po["status"] != "draft":
+        upd["version"] = int(po.get("version") or 0) + 1
+        note += f" → version {upd['version']}"
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": upd, "$push": {"history": _hist(actor, "company_seal", note)}})
+    await _audit(actor, "po_company_seal", "po", po_id, po["number"], note, po.get("branch") or "")
+    return await get_po(po_id, request)
 
 
 def _addr_lines(addr: str) -> list:
@@ -3152,7 +3224,8 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
                      "tax_label": fx.tax_label(fx.supplier_country(sup)) if fx.supplier_country(sup) else "TRN"},
         "lines": [{"item": ln.get("description") or "", "model": ln.get("model") or "", "brand": ln.get("brand") or "", "unit_price": ln.get("unit_price"), "qty": ln.get("qty"), "amount": ln.get("total"),
                    "asset": line_is_asset(ln, asset_kind(pr)), "asset_tags": ln.get("asset_tags") or [],
-                   "gross_weight": ln.get("gross_weight"), "net_weight": ln.get("net_weight"), "price_is_total": bool(ln.get("price_is_total"))} for ln in po.get("lines") or []],
+                   "gross_weight": ln.get("gross_weight"), "net_weight": ln.get("net_weight"), "price_is_total": bool(ln.get("price_is_total")),
+                   "ornament": fx.ornament_text(ln)} for ln in po.get("lines") or []],
         "subtotal": po.get("subtotal"), "vat_pct": po.get("vat_pct"), "vat": po.get("vat_amount"), "total": po.get("total"), "words": amount_in_words(po.get("total") or 0, po.get("currency") or "AED"),
         # pt.544 — gold / diamond POs: gross + net weight columns · payment condition · AED equivalent of a USD / INR PO
         "weights": bool(po.get("with_weights") or any(ln.get("gross_weight") is not None or ln.get("net_weight") is not None for ln in po.get("lines") or [])),
@@ -3161,6 +3234,7 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
                            "rate_text": fx.rate_text(po.get("currency"), po.get("fx_per_aed"))} if fx.norm(po.get("currency")) != "AED" else None,
         "terms": list(settings.get("po_terms") or PO_TERMS_DEFAULT), "ref_no": po.get("ref_no") or "", "ref_date": _fmt_date(po.get("ref_date")) if po.get("ref_date") else "",
         "signers": signers, "pr_number": pr.get("number") or po.get("pr_number"),
+        "company_seal": seal_on(po), "seal": po_docs.company_seal() if with_images and seal_on(po) else None,
     }
 
 
@@ -3321,7 +3395,7 @@ async def list_invoices(request: Request, status: Optional[str] = None, po_id: O
     rows = await db.proc_invoices.find(filt, {"_id": 0}).sort("created_at", -1).to_list(max(1, min(limit, 1000)))
     for r in rows:
         r["can_approve"] = r["status"] in ("matched", "mismatch") and caps["finance"]
-        r["can_pay"] = r["status"] == "approved" and caps["finance"]
+        r["can_pay"] = r["status"] == "approved" and caps["payer"]
     return {"invoices": rows}
 
 
@@ -3392,7 +3466,7 @@ async def get_invoice(inv_id: str, request: Request):
     actor, settings, caps = await _ctx(request)
     inv = await _get_inv(inv_id, actor, caps)
     inv["can_approve"] = inv["status"] in ("matched", "mismatch") and caps["finance"]
-    inv["can_pay"] = inv["status"] == "approved" and caps["finance"]
+    inv["can_pay"] = inv["status"] == "approved" and caps["payer"]
     inv["po"] = await db.proc_purchase_orders.find_one({"po_id": inv["po_id"]}, {"_id": 0, "history": 0}) if inv.get("po_id") else None
     inv["grns"] = await db.proc_grns.find({"po_id": inv["po_id"]}, {"_id": 0}).sort("received_at", -1).to_list(50) if inv.get("po_id") else []
     return inv
@@ -3456,8 +3530,8 @@ async def reject_invoice(inv_id: str, body: ActionIn, request: Request):
 @router.post("/invoices/{inv_id}/mark-paid")
 async def pay_invoice(inv_id: str, body: PayIn, request: Request):
     actor, settings, caps = await _ctx(request)
-    if not caps["finance"]:
-        raise HTTPException(status_code=403, detail="Only Finance can mark invoices as paid")
+    if not caps["payer"]:
+        raise HTTPException(status_code=403, detail="Only Finance or Accounts (the payers in Procurement Settings) can mark invoices as paid")
     inv = await _get_inv(inv_id, actor, caps)
     if inv["status"] != "approved":
         raise HTTPException(status_code=400, detail="Only approved invoices can be paid")
@@ -3889,6 +3963,7 @@ async def spend_by_category(request: Request, month: Optional[str] = None):
     ]).to_list(500)
     prev_total = await db.proc_requisitions.aggregate([{"$match": {**base, "approved_at": {"$regex": f"^{prev}"}}}, {"$group": {"_id": None, "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}]).to_list(1)
     color = {c["category_id"]: c["color"] for c in cats}
+    cat_names = {c["category_id"]: c["name"] for c in cats}   # pt.552 — ornament requests carry a per-request label; spend groups by the category
     budgets = budget.budgets_of(settings)
     if vis:  # budgets are company-wide — a department user only sees the ones for categories they own / validate
         budgets = {cid: b for cid, b in budgets.items() if cid in vis["categories"]}
@@ -3896,7 +3971,7 @@ async def spend_by_category(request: Request, month: Optional[str] = None):
     by_dept: dict = {}
     for r in rows:
         cid, cname, dept = r["_id"]["c"], r["_id"]["cn"], r["_id"]["d"]
-        c = by_cat.setdefault(cid, {"category_id": cid, "name": cname, "color": color.get(cid, "#64748B"), "value": 0.0, "n": 0, "bills": 0.0, "departments": []})
+        c = by_cat.setdefault(cid, {"category_id": cid, "name": cat_names.get(cid, cname), "color": color.get(cid, "#64748B"), "value": 0.0, "n": 0, "bills": 0.0, "departments": []})
         c["value"] += r["value"]; c["n"] += r["n"]; c["bills"] += r["bills"]
         c["departments"].append({"department": dept, "value": _r2(r["value"]), "n": r["n"]})
         d = by_dept.setdefault(dept, {"department": dept, "value": 0.0, "n": 0})

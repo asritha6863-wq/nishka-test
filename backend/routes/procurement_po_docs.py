@@ -54,6 +54,17 @@ def default_logo() -> Optional[bytes]:
     return _default_logo
 
 
+_seal: dict = {}
+
+
+def company_seal() -> Optional[bytes]:
+    """pt.552 — the round company seal (transparent PNG) stamped over the PO signature boxes."""
+    if "b" not in _seal:
+        path = os.path.join(os.path.dirname(DEFAULT_LOGO), "company_seal.png")
+        _seal["b"] = open(path, "rb").read() if os.path.exists(path) else None
+    return _seal["b"]
+
+
 async def logo_for_pdf(settings: dict) -> dict:
     """{bytes, custom} — the uploaded company logo, else the bundled Nishka emblem (drawn with the wordmark text)."""
     logo = settings.get("company_logo") or {}

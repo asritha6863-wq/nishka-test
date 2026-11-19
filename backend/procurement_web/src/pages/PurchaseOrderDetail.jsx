@@ -14,6 +14,7 @@ import { PoApprovalCard } from '../components/PoApproval';
 import { SendToSupplierModal } from '../components/SendToSupplier';
 import { PoDateModal, PoDateNote, PoDateResend } from '../components/PoDate.jsx';
 import { DateInput } from '../components/DateInput';
+import { OrnamentTag, SealChoice } from '../components/LineExtras.jsx';
 
 /** pt.436 — tiny preview of the signature drawn for this goods receipt */
 function SigPreview({ sig }) {
@@ -186,6 +187,7 @@ export default function PurchaseOrderDetail() {
     } catch (e) { setErr(e.detail || 'Save failed'); } finally { setBusy(false); }
   };
   const canPrintEdit = !!po?.can_manage && !['cancelled', 'closed'].includes(po?.status);
+  const setSeal = async (v) => { setBusy(true); try { await put(`/api/procurement/purchase-orders/${id}/company-seal`, { company_seal: v }); toast(v ? 'Company seal on — the PDF is stamped' : 'Company seal off — the PDF prints without it', 'success'); await reload(); } catch (e) { toast(e.detail || 'Could not change the seal', 'error'); } finally { setBusy(false); } };
   const sigOk = po.signatures?.complete !== false;
   const sigTitle = sigOk ? undefined : `Blocked — signatures missing: ${po.signatures.missing.map((m) => m.label).join(', ')}`;
   const apOk = po.approval_state ? !!po.approval_state.approved : true;  // pt.516 — every approval box first
@@ -235,7 +237,7 @@ export default function PurchaseOrderDetail() {
           <Card title="Lines" pad={false} className="rise" testId="po-lines">
             <Table testId="po-lines-table" rows={po.lines} rowKey={(l) => l.line_id} cols={[
               { h: '#', render: (l, i) => <span className="text-ink/40">{i + 1}</span> },
-              { h: 'Description', render: (l) => <><span className="font-semibold">{l.description}</span>{(l.brand || l.model) && <div className="text-[11px] text-ink/50" data-testid={`po-line-brand-${l.line_id}`}>{[l.brand && `Brand: ${l.brand}`, l.model && `Model: ${l.model}`].filter(Boolean).join(' · ')}</div>}{l.asset && <div className="mt-0.5"><span className="inline-flex items-center rounded-full bg-[#D83A5D]/10 px-2 py-0.5 text-[10.5px] font-semibold text-[#D83A5D]" data-testid={`po-line-asset-${l.line_id}`}>{(l.asset_tags || []).length ? `Asset · ${l.asset_tags.join(', ')}` : 'Company asset · tag on receipt'}</span></div>}</> },
+              { h: 'Description', render: (l) => <><span className="font-semibold">{l.description}</span><OrnamentTag text={l.ornament_text} testId={`po-line-ornament-tag-${l.line_id}`} />{(l.brand || l.model) && <div className="text-[11px] text-ink/50" data-testid={`po-line-brand-${l.line_id}`}>{[l.brand && `Brand: ${l.brand}`, l.model && `Model: ${l.model}`].filter(Boolean).join(' · ')}</div>}{l.asset && <div className="mt-0.5"><span className="inline-flex items-center rounded-full bg-[#D83A5D]/10 px-2 py-0.5 text-[10.5px] font-semibold text-[#D83A5D]" data-testid={`po-line-asset-${l.line_id}`}>{(l.asset_tags || []).length ? `Asset · ${l.asset_tags.join(', ')}` : 'Company asset · tag on receipt'}</span></div>}</> },
               { h: 'Ordered', right: true, render: (l) => `${qty(l.qty)} ${l.unit || ''}` },
               { h: 'Received', right: true, render: (l) => <span className={Number(l.received_qty) >= Number(l.qty) ? 'text-moss font-bold' : Number(l.received_qty) > 0 ? 'text-amber font-bold' : 'text-ink/40'}>{qty(l.received_qty)}</span> },
               { h: 'Invoiced', right: true, render: (l) => <span className="text-ink/60">{qty(l.invoiced_qty)}</span> },
@@ -295,9 +297,13 @@ export default function PurchaseOrderDetail() {
               ['E-mailed to supplier', <span data-testid="po-emailed-state">{lastMail ? `${fmtDate(lastMail.at)}${(po.supplier_emails || []).length > 1 ? ` ×${(po.supplier_emails || []).length}` : ''}` : '—'}</span>],
               ['Supplier confirmation', <span data-testid="po-ack-state" className={po.supplier_ack?.status === 'confirmed' ? 'text-moss' : po.supplier_ack?.status === 'query' ? 'text-amber' : ''}>{po.supplier_ack?.status === 'confirmed' ? <>✓ {fmtDate(po.supplier_ack.at)}{po.supplier_ack.delivery_date ? ` · delivery ${fmtDate(po.supplier_ack.delivery_date)}` : ''}</> : po.supplier_ack?.status === 'query' ? `query ${fmtDate(po.supplier_ack.at)}` : lastMail ? `awaiting${(po.supplier_ack_reminders || []).length ? ` · ${(po.supplier_ack_reminders || []).length} reminder(s)` : ''}` : '—'}</span>],
               ['Amount check', <span data-testid="po-audit-state" className={po.audit?.flags?.length ? 'text-amber' : po.audit?.checked ? 'text-moss' : 'text-ink/40'} title={(po.audit?.flags || []).map((f) => f.text).join('\n')}>{po.audit?.flags?.length ? `⚠ ${po.audit.flags.length} warning${po.audit.flags.length > 1 ? 's' : ''}` : po.audit?.quote ? '✓ matches quotation' : po.audit?.checked ? '✓ within estimate' : '—'}</span>],
+              ['Company seal', <span data-testid="po-detail-seal">{po.company_seal ? 'Yes' : 'No'}</span>],
               ['PO date', <span data-testid="po-detail-po-date">{fmtDate(po.po_date || po.issued_at || po.created_at)}<PoDateNote po={po} /></span>],
               ['Requested by', po.requested_by?.name], ['Created', fmtDateTime(po.created_at)], ['Issued', fmtDateTime(po.issued_at)], ['Received', `${po.received_pct}%`]].map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}</dl>
+            <div className="mt-4 rounded-xl border border-ink/10 p-3" data-testid="po-seal-box">
+              <SealChoice value={!!po.company_seal} disabled={busy || !po.can_set_seal} onChange={setSeal} testId="po-seal" hint={po.seal_locked ? 'Fixed — this PO has already gone to the supplier.' : !po.can_set_seal ? 'Only the buyer, the PO approvers or an admin can change it.' : undefined} />
+            </div>
             {po.notes && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Notes</div>{po.notes}</div>}
           </Card>
           <Card title={`Reminders sent · ${(po.notifications || []).length}`} className="rise rise-2" testId="po-notifications">

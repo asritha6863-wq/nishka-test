@@ -12,6 +12,31 @@ TAX_LABELS = {"UAE": "TRN", "India": "GSTIN"}
 GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")   # 2-digit state · 10-char PAN · entity no. · Z · check char
 WEIGHT_CATEGORIES = ("gold_stock", "diamond_stock", "jewellery")   # gross / net weight boxes on these requests only
 PAYMENT_CONDITIONS_DEFAULT = ["Advance payment prior to delivery", "Payment on delivery", "50% advance, balance on delivery", "Credit 30 days"]
+# pt.552 — 'Diamond Ornaments' requests can mix ornament types; each line names its own (key, name, words that suggest it); 'other' = typed in
+ORNAMENT_CATEGORIES = WEIGHT_CATEGORIES
+ORNAMENT_TYPES = (("gold", "Gold", ("gold", "22k", "21k", "24k", "18k", "916", "karat", "kt", "coin", "bar")),
+                  ("studded", "Studded / Diamond", ("studded", "stone", "cz", "zircon", "diamond", "dmd", "solitaire")),
+                  ("silver", "Silver", ("silver", "925")),
+                  ("platinum", "Platinum", ("platinum", "pt950")),
+                  ("other", "Other", ()))
+ORNAMENT_NAMES = {k: n for k, n, _ in ORNAMENT_TYPES}
+_GUESS_ORDER = ("platinum", "silver", "studded", "gold")
+
+
+def ornament_text(ln: dict) -> str:
+    """'Gold Ornaments' · 'Studded / Diamond Ornaments' · the requester's own words for 'other' ('' when the line has no type)."""
+    key = (ln or {}).get("ornament_type") or ""
+    if key == "other":
+        return str(ln.get("ornament_other") or "").strip()
+    n = ORNAMENT_NAMES.get(key, "")
+    return f"{n} Ornaments" if n else ""
+
+
+def guess_ornament(text: str) -> Optional[str]:
+    words = set(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+    words |= {w[:-1] for w in words if w.endswith("s")}
+    words_of = {k: w for k, _, w in ORNAMENT_TYPES}
+    return next((k for k in _GUESS_ORDER if words & set(words_of[k])), None)
 
 
 def r2(v) -> float:

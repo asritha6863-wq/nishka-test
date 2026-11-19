@@ -8,7 +8,7 @@ import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, No
 import { money, TYPES } from '../format';
 import { Dh, Cur, fmt2 } from '../components/Money.jsx';
 import CurrencyCard, { rateInput, perAedOf, toAed } from '../components/CurrencyCard.jsx';
-import { PriceMode, Weights, lineTotal, linePayload } from '../components/LineExtras.jsx';
+import { PriceMode, Weights, lineTotal, linePayload, OrnamentPick, SealChoice, guessOrnament, ornamentMissing } from '../components/LineExtras.jsx';
 import DuplicateWarning from '../components/DuplicateWarning.jsx';
 import { DateInput } from '../components/DateInput';
 
@@ -65,8 +65,8 @@ export default function RequisitionForm() {
   const [recurringDue, setRecurringDue] = useState([]); // pt.285 — my monthly bills not raised yet this month
   const [budgets, setBudgets] = useState(null); // pt.285 — {rows} when the user may see budgets
   const [repeatOf, setRepeatOf] = useState(null);
-  // pt.321/322 — stock requests: Diamond / precious / uncut → diamond_stock, everything else gold_stock; `reorder=<category>` = PO-owner shortcut
-  const stockCategoryId = (c) => (/DIAMOND|PRECIOUS|UNCUT|GEM/i.test(c || '') ? 'diamond_stock' : 'gold_stock');
+  // pt.552 — every stock request goes to Diamond Ornaments (each line says gold / studded / silver / platinum / other); `reorder=<category>` = PO-owner shortcut
+  const stockCategoryId = () => 'diamond_stock';
   const reorder = sp.get('reorder') || '';
   const [usual, setUsual] = useState([]);
   const [joinerOpen, setJoinerOpen] = useState(sp.get('joiner') === '1'); // pt.329 — New Joiner Kit
@@ -85,6 +85,7 @@ export default function RequisitionForm() {
     bill: { supplier_id: '', supplier_name: '', bill_no: '', bill_date: '', amount_incl_vat: '', vat_amount: '', description: '' },
     recurring: false,
     currency: 'AED', fx_rate: '', fx_keep: null, fx_keep_typed: '', vat_applies: true, payment_condition: '', // pt.544
+    company_seal: true, // pt.552
   });
   const [files, setFiles] = useState([]); // {file_id, name, size, uploading?}
   const [suggested, setSuggested] = useState(null);
@@ -126,8 +127,8 @@ export default function RequisitionForm() {
       const cur = pr.currency || 'AED';
       setForm({ request_type: pr.request_type || 'purchase', category_id: pr.category_id || '', for_department: pr.for_department || '', branch: pr.branch, department: pr.department || '', needed_by: pr.needed_by || '', priority: pr.priority, justification: pr.justification || '', recurring: pr.recurring === 'monthly',
         currency: cur, fx_rate: cur === 'AED' ? '' : rateInput(cur, pr.fx_per_aed), fx_keep: cur === 'AED' ? null : pr.fx_per_aed, fx_keep_typed: cur === 'AED' ? '' : rateInput(cur, pr.fx_per_aed),
-        vat_applies: pr.vat_applies ?? cur === 'AED', payment_condition: pr.payment_condition || '',
-        lines: (pr.request_type === 'bill' && pr.lines.length === 1 && pr.lines[0].unit === 'bill') ? [blankLine()] : pr.lines.map((l) => ({ ...l, item_id: l.item_id || '', est_unit_price: l.price_is_total ? l.est_total : l.est_unit_price, gross_weight: l.gross_weight ?? '', net_weight: l.net_weight ?? '' })),
+        vat_applies: pr.vat_applies ?? cur === 'AED', payment_condition: pr.payment_condition || '', company_seal: pr.company_seal !== false,
+        lines: (pr.request_type === 'bill' && pr.lines.length === 1 && pr.lines[0].unit === 'bill') ? [blankLine()] : pr.lines.map((l) => ({ ...l, item_id: l.item_id || '', est_unit_price: l.price_is_total ? l.est_total : l.est_unit_price, gross_weight: l.gross_weight ?? '', net_weight: l.net_weight ?? '', ornament_type: l.ornament_type || '', ornament_other: l.ornament_other || '', ornament_manual: !!l.ornament_type })),
         bill: { supplier_id: '', supplier_name: '', bill_no: '', bill_date: '', amount_incl_vat: '', vat_amount: '', description: '', ...(pr.bill || {}), vat_amount: pr.bill?.vat_amount ?? '' } });
       setFiles(pr.attachments || []);
       setForEmployee(pr.for_employee || null);
@@ -153,7 +154,7 @@ export default function RequisitionForm() {
   const setLine = (i, patch) => setForm((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
   const addChip = (it) => setForm((f) => {
     const blankIdx = f.lines.findIndex((l) => !String(l.description || '').trim());
-    const line = { ...blankLine(), item_id: it.item_id, description: it.name, unit: it.unit || 'pcs', est_unit_price: it.default_price || 0 };
+    const line = { ...blankLine(), item_id: it.item_id, description: it.name, unit: it.unit || 'pcs', est_unit_price: it.default_price || 0, ornament_type: guessOrnament(it.name, lk.ornament_types) };
     const lines = blankIdx >= 0 ? f.lines.map((l, j) => (j === blankIdx ? { ...l, ...line, line_id: l.line_id } : l)) : [...f.lines, line];
     return { ...f, lines };
   });
@@ -185,6 +186,7 @@ export default function RequisitionForm() {
   const perAed = perAedOf({ ...form, currency: cur });
   const totalAed = cur === 'AED' ? total : toAed(total, cur, perAed);
   const withWeights = isPurchase && (lk.weight_categories || []).includes(effectiveCategory);
+  const withOrnaments = isPurchase && (lk.ornament_categories || []).includes(effectiveCategory);   // pt.552
   const weightSum = (k) => form.lines.reduce((s, l) => s + Number(l[k] || 0), 0);
   const branches = caps.all_branches ? lk.branches : Array.from(new Set([me?.branch_id, ...(me?.assigned_branches || [])].filter(Boolean)));
   const deptHead = form.for_department ? (lk.department_heads || {})[form.for_department] : null;
@@ -238,9 +240,10 @@ export default function RequisitionForm() {
     if (files.some((f) => f.uploading)) { setErr('Wait for the attachments to finish uploading.'); return; }
     if (cur !== 'AED' && !(perAed > 0)) { setErr(`Type the ${cur} exchange rate — it converts the request to AED for approval limits and budgets.`); return; }
     if (withWeights && form.lines.some((l) => l.gross_weight !== '' && l.net_weight !== '' && l.gross_weight != null && l.net_weight != null && Number(l.net_weight) > Number(l.gross_weight))) { setErr('Net weight cannot be more than gross weight.'); return; }
+    if (withOrnaments && form.lines.some((l) => String(l.description || '').trim() && ornamentMissing(l))) { setErr('Pick the ornament type for every line (gold, studded / diamond, silver, platinum — or Other and type it).'); return; }
     setBusy(true);
     try {
-      const lines = form.lines.filter((l) => String(l.description || '').trim()).map((l) => linePayload(l, withWeights));
+      const lines = form.lines.filter((l) => String(l.description || '').trim()).map((l) => linePayload(l, withWeights, withOrnaments));
       const { fx_rate, fx_keep, fx_keep_typed, ...rest } = form; // eslint-disable-line no-unused-vars
       const body = { ...rest, currency: cur, fx_per_aed: cur === 'AED' ? null : perAed, vat_applies: isPurchase ? !!form.vat_applies : null, payment_condition: isPurchase ? (form.payment_condition || '') : null, recurring: isBill && form.recurring ? 'monthly' : null, lines, category_id: effectiveCategory || null, needed_by: form.needed_by || null, submit, stock_review: id ? undefined : stockReview,
         bill: isBill ? { ...form.bill, supplier_id: form.bill.supplier_id || null, bill_date: form.bill.bill_date || null, amount_incl_vat: billAmt, vat_amount: form.bill.vat_amount === '' ? null : Number(form.bill.vat_amount) } : null,
@@ -346,8 +349,9 @@ export default function RequisitionForm() {
           </Card>
 
           {isPurchase && (
-            <Card title="Currency, VAT & payment" className="rise rise-1" testId="pr-form-currency">
+            <Card title="Currency, VAT, payment & seal" className="rise rise-1" testId="pr-form-currency">
               <CurrencyCard form={form} setForm={setForm} lk={lk} total={total} />
+              <div className="mt-4 pt-4 border-t border-ink/5"><SealChoice value={form.company_seal !== false} onChange={(v) => setForm({ ...form, company_seal: v })} testId="pr-company-seal" /></div>
             </Card>
           )}
 
@@ -383,7 +387,7 @@ export default function RequisitionForm() {
             <div className="space-y-3">
               {form.lines.map((l, i) => (
                 <div key={l.line_id} className="grid grid-cols-12 gap-2 items-end rounded-xl bg-paper/70 p-3" data-testid={`pr-line-${i}`}>
-                  <Field label="Description" className="col-span-12 sm:col-span-6"><Input value={l.description} onChange={(e) => setLine(i, { description: e.target.value, item_id: '' })} placeholder={isBill ? 'e.g. Radio spots × 20' : 'What exactly is needed, e.g. Laptop'} data-testid={`pr-line-desc-${i}`} /></Field>
+                  <Field label="Description" className="col-span-12 sm:col-span-6"><Input value={l.description} onChange={(e) => setLine(i, { description: e.target.value, item_id: '', ...(withOrnaments && !l.ornament_manual ? { ornament_type: guessOrnament(e.target.value, lk.ornament_types) || l.ornament_type || '' } : {}) })} placeholder={isBill ? 'e.g. Radio spots × 20' : 'What exactly is needed, e.g. Laptop'} data-testid={`pr-line-desc-${i}`} /></Field>
                   {!isBill && <Field label="Brand" className="col-span-6 sm:col-span-3"><Input value={l.brand || ''} onChange={(e) => setLine(i, { brand: e.target.value })} placeholder="e.g. Dell" data-testid={`pr-line-brand-${i}`} /></Field>}
                   {!isBill && <Field label="Model no." className="col-span-6 sm:col-span-3"><Input value={l.model || ''} onChange={(e) => setLine(i, { model: e.target.value })} placeholder="e.g. Latitude 5440" data-testid={`pr-line-model-${i}`} /></Field>}
                   <Field label="Qty" className="col-span-4 sm:col-span-2"><Input type="number" min="0.001" step="any" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} data-testid={`pr-line-qty-${i}`} /></Field>
@@ -398,6 +402,7 @@ export default function RequisitionForm() {
                         : <>Line total <Cur cur={cur} />{fmt2(lineTotal(l))}</>}</span>
                     </div>
                   )}
+                  {withOrnaments && <OrnamentPick line={l} types={lk.ornament_types} onChange={(p) => setLine(i, p)} i={i} />}
                   {withWeights && <Weights line={l} onChange={(p) => setLine(i, p)} i={i} />}
                   {l.item_id && <div className="col-span-12 -mt-1 text-[11px] text-moss" data-testid={`pr-line-catalogue-${i}`}>✓ catalogue item</div>}
                 </div>
@@ -429,6 +434,7 @@ export default function RequisitionForm() {
           {cur !== 'AED' && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">AED value</span><span className="num font-bold" data-testid="pr-form-total-aed">{money(totalAed)}</span></div>}
           {isPurchase && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">VAT</span><span className="font-bold" data-testid="pr-form-vat-label">{form.vat_applies ? `${lk.vat_pct ?? 5}% added` : 'No VAT'}</span></div>}
           {isPurchase && form.payment_condition && <div className="flex justify-between gap-3 text-[13px] py-1"><span className="text-ink/60 shrink-0">Payment</span><span className="font-bold text-right" data-testid="pr-form-paycond-label">{form.payment_condition}</span></div>}
+          {isPurchase && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Company seal</span><span className="font-bold" data-testid="pr-form-seal-label">{form.company_seal !== false ? 'Yes' : 'No'}</span></div>}
           {withWeights && (weightSum('gross_weight') > 0 || weightSum('net_weight') > 0) && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Gross / net weight</span><span className="num font-bold" data-testid="pr-form-weights">{gramsText(weightSum('gross_weight'))} / {gramsText(weightSum('net_weight'))}</span></div>}
           <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Attachments</span><span className="num font-bold">{files.length}</span></div>
           {isBill && form.recurring && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Repeats</span><span className="font-bold text-sky" data-testid="pr-form-recurring-label">🔁 monthly</span></div>}

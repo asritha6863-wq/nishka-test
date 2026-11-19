@@ -18,10 +18,10 @@ import { EmployeePicker, Person } from '../../components/EmployeePicker';
 import { api } from '../../services/api';
 import { DuplicateRequestWarning } from '../../components/procurement/DuplicateRequestWarning';
 import { CurrencyBlock, FX_DEFAULT, FxState, FxLookups, perAedOf, toAed, fxMoney } from '../../components/procurement/CurrencyBlock';
-import { PriceModeToggle, WeightInputs, weightError } from '../../components/procurement/LineExtras';
+import { PriceModeToggle, WeightInputs, weightError, OrnamentPick, SealToggle, guessOrnament, ornamentMissing, OrnType } from '../../components/procurement/LineExtras';
 import { DhText } from '../../components/Dirham';
 
-interface Line { description: string; brand?: string; model?: string; qty: string; unit: string; price: string; item_id?: string | null; price_is_total?: boolean; gross?: string; net?: string }
+interface Line { description: string; brand?: string; model?: string; qty: string; unit: string; price: string; item_id?: string | null; price_is_total?: boolean; gross?: string; net?: string; ornament_type?: string; ornament_other?: string; ornament_manual?: boolean }
 interface Category { category_id: string; name: string; color: string; default_type: string; owner_ids: string[]; owners: { name: string }[] }
 interface CatalogueItem { item_id: string; code: string; name: string; category: string; unit: string; default_price: number }
 interface Attachment { file_id: string; name: string; size?: number; uploading?: boolean }
@@ -93,7 +93,7 @@ export default function NewRequisition() {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [repeatOf, setRepeatOf] = useState<Template | null>(null);
   const [chains, setChains] = useState<Record<string, { key: string; label: string; optional?: boolean }[]>>({});
-  const [categoryId, setCategoryId] = useState(stockReview ? 'jewellery' : '');
+  const [categoryId, setCategoryId] = useState(stockReview ? 'diamond_stock' : '');   // pt.552 — stock requests → Diamond Ornaments
   const [suggested, setSuggested] = useState<string | null>(null);
   const [forDept, setForDept] = useState('');
   const [forEmployee, setForEmployee] = useState<Person | null>(null); // pt.333 — for whom (pre-fills the IT setup ticket)
@@ -108,6 +108,8 @@ export default function NewRequisition() {
   const [showAllChips, setShowAllChips] = useState(false);
   const [fxLk, setFxLk] = useState<FxLookups>({});  // pt.544 — currencies, company rates, payment conditions, weight categories
   const [fx, setFx] = useState<FxState>(FX_DEFAULT);
+  const [orn, setOrn] = useState<{ cats: string[]; types: OrnType[] }>({ cats: [], types: [] });  // pt.552
+  const [seal, setSeal] = useState(true);  // pt.552 — company seal on the PO
   const suggestTimer = useRef<any>(null);
 
   useEffect(() => {
@@ -123,6 +125,7 @@ export default function NewRequisition() {
         setMyId(String(me?.employee_id || ''));
         setHoBranch(lk?.ho_branch || 'HO');
         setFxLk({ currencies: lk?.currencies, fx_per_aed: lk?.fx_per_aed, fx_text: lk?.fx_text, payment_conditions: lk?.payment_conditions, vat_pct: lk?.vat_pct, weight_categories: lk?.weight_categories });
+        setOrn({ cats: lk?.ornament_categories || [], types: lk?.ornament_types || [] });
         setChains(me?.chains || {});
         const want = String(params.branch || '').toUpperCase();
         setBranch(want && list.includes(want) ? want : list.length === 1 ? list[0] : (list.includes(String(me?.branch_id || '').toUpperCase()) ? String(me.branch_id).toUpperCase() : list[0] || ''));
@@ -169,10 +172,11 @@ export default function NewRequisition() {
   const cur = isPurchase ? fx.currency : 'AED';
   const perAed = perAedOf({ ...fx, currency: cur });
   const withWeights = isPurchase && (fxLk.weight_categories || []).includes(effectiveCategory);
+  const withOrnaments = isPurchase && orn.cats.includes(effectiveCategory);
   const setLine = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const removeLine = (i: number) => setLines((ls) => (ls.length > 1 ? ls.filter((_, j) => j !== i) : [blankLine()]));
   const addChip = (it: CatalogueItem) => setLines((ls) => {
-    const line: Line = { description: it.name, qty: '1', unit: it.unit || 'pcs', price: it.default_price ? String(it.default_price) : '', item_id: it.item_id };
+    const line: Line = { description: it.name, qty: '1', unit: it.unit || 'pcs', price: it.default_price ? String(it.default_price) : '', item_id: it.item_id, ornament_type: guessOrnament(it.name, orn.types) };
     const blank = ls.findIndex((l) => !l.description.trim());
     if (blank >= 0) return ls.map((l, j) => (j === blank ? line : l));
     return ls.length < MAX_LINES ? [...ls, line] : ls;
@@ -286,6 +290,7 @@ export default function NewRequisition() {
         if (!(Number(l.qty) > 0)) return `Quantity for “${l.description.trim()}” must be more than 0.`;
         if (l.price !== '' && Number(l.price) < 0) return 'Estimated price cannot be negative.';
         if (withWeights && weightError(l)) return `“${l.description.trim()}”: net weight cannot be more than gross weight.`;
+        if (withOrnaments && ornamentMissing(l)) return `“${l.description.trim()}”: pick the ornament type (gold, studded / diamond, silver, platinum — or Other and type it).`;
       }
       if (cur !== 'AED' && !(perAed > 0)) return `Type the ${cur} exchange rate — it converts the request to AED for approval limits and budgets.`;
     }
@@ -306,9 +311,10 @@ export default function NewRequisition() {
           const whole = isPurchase && !!l.price_is_total;
           return { item_id: l.item_id || null, description: l.description.trim(), brand: (l.brand || '').trim(), model: (l.model || '').trim(), qty: Number(l.qty), unit: l.unit || 'pcs',
             est_unit_price: whole ? 0 : Number(l.price) || 0, price_is_total: whole, line_total: whole ? Number(l.price) || 0 : null,
-            gross_weight: withWeights && l.gross ? Number(l.gross) : null, net_weight: withWeights && l.net ? Number(l.net) : null };
+            gross_weight: withWeights && l.gross ? Number(l.gross) : null, net_weight: withWeights && l.net ? Number(l.net) : null,
+            ornament_type: withOrnaments ? l.ornament_type || null : null, ornament_other: withOrnaments && l.ornament_type === 'other' ? (l.ornament_other || '').trim() : null };
         }),
-        currency: cur, fx_per_aed: cur === 'AED' ? null : perAed, vat_applies: isPurchase ? fx.vat : null, payment_condition: isPurchase ? fx.cond.trim() : null,
+        currency: cur, fx_per_aed: cur === 'AED' ? null : perAed, vat_applies: isPurchase ? fx.vat : null, payment_condition: isPurchase ? fx.cond.trim() : null, company_seal: isPurchase ? seal : null,
         bill: isBill ? { supplier_name: bill.supplier_name.trim(), bill_no: bill.bill_no.trim(), bill_date: toISO(bill.bill_date) || null, amount_incl_vat: billAmt, description: bill.description.trim() } : null,
         recurring: isBill && recurring ? 'monthly' : null,
       };
@@ -321,7 +327,7 @@ export default function NewRequisition() {
     } catch (e: any) {
       setError(e?.response?.data?.detail || 'Could not save the request. Please try again.');
     } finally { setBusy(null); }
-  }, [branch, priority, rtype, effectiveCategory, forDept, forEmployee, neededBy, justification, lines, bill, files, router, isBill, billAmt, recurring, cur, perAed, fx, isPurchase, withWeights]);
+  }, [branch, priority, rtype, effectiveCategory, forDept, forEmployee, neededBy, justification, lines, bill, files, router, isBill, billAmt, recurring, cur, perAed, fx, isPurchase, withWeights, withOrnaments, seal]);
 
   const chain = (chains[rtype] || []).filter((c) => c.key !== 'pending_category_head' || hasHeadStep).map((c) => (c.key === 'pending_category_head' ? { ...c, label: headStepLabel } : c));
   const chainEnd = { purchase: 'PO', issue: `${hoBranch} issues`, bill: 'Invoices' }[rtype];
@@ -445,8 +451,9 @@ export default function NewRequisition() {
 
             {isPurchase && (
               <>
-                <Text style={styles.label}>Currency, VAT & payment</Text>
+                <Text style={styles.label}>Currency, VAT, payment & seal</Text>
                 <CurrencyBlock value={fx} onChange={setFx} lk={fxLk} total={total} />
+                <SealToggle value={seal} onChange={setSeal} />
               </>
             )}
 
@@ -508,7 +515,7 @@ export default function NewRequisition() {
                     <Ionicons name="trash-outline" size={16} color="#DC2626" />
                   </TouchableOpacity>
                 </View>
-                <TextInput style={styles.input} value={l.description} onChangeText={(v) => setLine(i, { description: v, item_id: null })} placeholder={isBill ? 'e.g. Radio spots × 20' : 'What do you need? e.g. Invoice roll 80mm'} placeholderTextColor="#9CA3AF" testID={`pr-line-desc-${i}`} />
+                <TextInput style={styles.input} value={l.description} onChangeText={(v) => setLine(i, { description: v, item_id: null, ...(withOrnaments && !l.ornament_manual ? { ornament_type: guessOrnament(v, orn.types) || l.ornament_type || '' } : {}) })} placeholder={isBill ? 'e.g. Radio spots × 20' : 'What do you need? e.g. Invoice roll 80mm'} placeholderTextColor="#9CA3AF" testID={`pr-line-desc-${i}`} />
                 {!isBill ? (
                   <View style={[styles.lineRow, { marginTop: 6 }]}>
                     <View style={{ flex: 1 }}>
@@ -542,6 +549,7 @@ export default function NewRequisition() {
                   </View>
                 </View>
                 {isPurchase && <PriceModeToggle line={l} onChange={(p) => setLine(i, p)} testID={`pr-line-pricemode-${i}`} />}
+                {withOrnaments && <OrnamentPick line={l} types={orn.types} onChange={(p) => setLine(i, p)} i={i} />}
                 {withWeights && <WeightInputs line={l} onChange={(p) => setLine(i, p)} i={i} />}
                 {!isBill && <DhText style={styles.lineTotal} testID={`pr-line-total-${i}`} text={isPurchase && l.price_is_total ? `≈ ${money(Number(l.qty) > 0 ? amt(l) / Number(l.qty) : 0, cur)} per ${l.unit || 'unit'}` : money(amt(l), cur)} />}
               </View>

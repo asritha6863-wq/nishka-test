@@ -16,7 +16,7 @@ import { GrnList } from '../../components/procurement/GrnList';
 import { PoDateSheet } from '../../components/procurement/PoDateSheet';
 import { Chain, ACTION_META, Action, InboxRow, ActionModal, useRequisitionAction, money, ddmmyyyy, DONE_STATES, Step, forName } from '../../components/procurement/shared';
 
-type Line = { line_id: string; description: string; qty: number; unit?: string; est_unit_price?: number; est_total?: number; item_id?: string | null; price_is_total?: boolean; gross_weight?: number | null; net_weight?: number | null; brand?: string; model?: string };
+type Line = { line_id: string; description: string; qty: number; unit?: string; est_unit_price?: number; est_total?: number; item_id?: string | null; price_is_total?: boolean; gross_weight?: number | null; net_weight?: number | null; brand?: string; model?: string; ornament_text?: string };
 type Approval = { stage: string; stage_label: string; action: string; by: { name: string; employee_id?: string }; at: string; note?: string; on_behalf?: boolean };
 type PR = {
   pr_id: string; number: string; branch: string; department?: string; for_department?: string; status: string; status_label: string; stage_label: string; type_label: string; request_type?: string;
@@ -27,6 +27,7 @@ type PR = {
   invoice?: { inv_number?: string; status?: string; total?: number } | null; ticket_number?: string | null; ticket_id?: string | null; setup_tickets?: { ticket_id: string; ticket_number: string; kind_label?: string }[];
   is_aging?: boolean; aging_days?: number; over_budget?: boolean; submitted_at?: string; created_at?: string; po_issuers?: { name: string }[]; post_approval?: Record<string, boolean>;
   currency?: string; fx_text?: string; est_total_fc?: number; vat_applies?: boolean; payment_condition?: string; with_weights?: boolean;  // pt.544
+  company_seal?: boolean; po_date_preset?: { po_date: string; reason?: string } | null;  // pt.552
 };
 const grams = (v?: number | null) => (v == null ? '—' : `${Number(v).toLocaleString('en-AE', { maximumFractionDigits: 3 })} g`);
 const ACTION_WORD: Record<string, string> = { approved: 'approved', rejected: 'rejected', returned: 'returned for changes', submitted: 'submitted', 'handed-back': 'handed back to IT', issued: 'issued' };
@@ -103,6 +104,8 @@ export default function RequisitionDetail() {
                 <View style={styles.kv}><Text style={styles.k}>Currency</Text><DhText style={styles.v} testID="pr-detail-currency" text={cur === 'AED' ? 'UAE Dirham' : `${cur === 'USD' ? 'US Dollar' : 'Indian Rupee'}${pr.fx_text ? ` · ${pr.fx_text}` : ''}`} /></View>
                 <View style={styles.kv}><Text style={styles.k}>VAT</Text><Text style={styles.v} testID="pr-detail-vat">{pr.vat_applies === false ? 'No VAT' : 'VAT added'}</Text></View>
                 {!!pr.payment_condition && <View style={styles.kv}><Text style={styles.k}>Payment</Text><Text style={[styles.v, { flex: 1, textAlign: 'right' }]} testID="pr-detail-paycond">{pr.payment_condition}</Text></View>}
+                <View style={styles.kv}><Text style={styles.k}>Company seal</Text><Text style={styles.v} testID="pr-detail-seal">{pr.company_seal === false ? 'No' : 'Yes'}</Text></View>
+                {!!pr.po_date_preset?.po_date && <View style={styles.kv}><Text style={styles.k}>PO date</Text><Text style={[styles.v, { flex: 1, textAlign: 'right' }]} testID="pr-detail-po-date-preset">{ddmmyyyy(pr.po_date_preset.po_date)} · fixed in advance</Text></View>}
               </>
             )}
             {!!pr.ticket_number && <TouchableOpacity style={styles.kv} onPress={() => pr.ticket_id && router.push(`/tickets/${pr.ticket_id}` as any)} testID="pr-detail-ticket"><Text style={styles.k}>Helpdesk</Text><Text style={[styles.v, { color: '#0F766E', fontWeight: '800' }]}>{pr.ticket_number} ›</Text></TouchableOpacity>}
@@ -116,6 +119,7 @@ export default function RequisitionDetail() {
               <View key={l.line_id || i} style={styles.line} testID={`pr-detail-line-${i}`}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.lineDesc}>{l.description}</Text>
+                  {!!l.ornament_text && <Text style={[styles.sub, { color: '#8A6A12', fontWeight: '700' }]} testID={`pr-detail-ornament-${i}`}>{l.ornament_text}</Text>}
                   {!!(l.brand || l.model) && <Text style={styles.sub}>{[l.brand && `Brand: ${l.brand}`, l.model && `Model: ${l.model}`].filter(Boolean).join(' · ')}</Text>}
                   <DhText style={styles.sub} text={`${Number(l.qty)} ${l.unit || 'pcs'}${l.price_is_total ? ' · priced for the line' : l.est_unit_price ? ` × ${money(l.est_unit_price, cur)}` : ''}`} />
                   {!!pr.with_weights && <Text style={styles.sub} testID={`pr-detail-weights-${i}`}>Gross {grams(l.gross_weight)} · Net {grams(l.net_weight)}</Text>}

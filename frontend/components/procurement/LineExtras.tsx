@@ -42,7 +42,66 @@ export function WeightInputs({ line, onChange, i }: { line: JewelLine; onChange:
   );
 }
 
+/* pt.552 — Diamond Ornaments requests: each line picks its ornament type (gold, studded / diamond, silver, platinum, other → typed) */
+export type OrnType = { key: string; label: string; words?: string[] };
+type OrnLine = { ornament_type?: string; ornament_other?: string; ornament_manual?: boolean };
+const GUESS_ORDER = ['platinum', 'silver', 'studded', 'gold'];
+export const guessOrnament = (text: string, types: OrnType[]) => {
+  const words = new Set((String(text || '').toLowerCase().match(/[a-z0-9]+/g) || []).flatMap((w) => (w.endsWith('s') ? [w, w.slice(0, -1)] : [w])));
+  const of: Record<string, string[]> = Object.fromEntries(types.map((t) => [t.key, t.words || []]));
+  return GUESS_ORDER.find((k) => (of[k] || []).some((w) => words.has(w))) || '';
+};
+export const ornamentMissing = (l: OrnLine) => !l.ornament_type || (l.ornament_type === 'other' && !String(l.ornament_other || '').trim());
+
+export function OrnamentPick({ line, types, onChange, i }: { line: OrnLine; types: OrnType[]; onChange: (p: Partial<OrnLine>) => void; i: number }) {
+  return (
+    <View testID={`pr-line-ornament-${i}`}>
+      <Text style={styles.miniLabel}>Ornament type</Text>
+      <View style={styles.wrap}>
+        {types.map((t) => {
+          const on = line.ornament_type === t.key;
+          return (
+            <TouchableOpacity key={t.key} style={[styles.orn, on && styles.ornOn]} onPress={() => onChange({ ornament_type: t.key, ornament_manual: true })} testID={`pr-line-ornament-${i}-${t.key}`}>
+              <Text style={[styles.ornTxt, on && { color: '#fff' }]}>{t.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+      {line.ornament_type === 'other' && (
+        <TextInput style={[styles.input, { marginTop: 6 }]} value={line.ornament_other || ''} onChangeText={(v) => onChange({ ornament_other: v })} maxLength={60} placeholder="Type it, e.g. Polki, Precious" placeholderTextColor="#9CA3AF" testID={`pr-line-ornament-other-${i}`} />
+      )}
+      {ornamentMissing(line) && <Text style={styles.err} testID={`pr-line-ornament-missing-${i}`}>{line.ornament_type === 'other' ? 'Type the ornament type' : 'Pick the ornament type'}</Text>}
+    </View>
+  );
+}
+
+/* pt.552 — 'Company seal needed?' (starts at Yes) */
+export function SealToggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <View style={styles.sealRow} testID="pr-company-seal">
+      <View style={{ flex: 1 }}>
+        <Text style={styles.sealTitle}>Company seal needed?</Text>
+        <Text style={styles.sealSub} testID="pr-company-seal-hint">{value ? 'The round Nishka seal is stamped over the signature boxes on the PO.' : 'The PO prints without the seal.'}</Text>
+      </View>
+      <View style={styles.seg}>
+        {([[true, 'Yes'], [false, 'No']] as [boolean, string][]).map(([v, label]) => (
+          <TouchableOpacity key={label} style={[styles.segBtn, value === v && styles.segOn]} onPress={() => onChange(v)} testID={`pr-company-seal-${v ? 'yes' : 'no'}`}>
+            <Text style={[styles.segTxt, value === v && { color: '#fff' }]}>{label}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  orn: { borderWidth: 1, borderColor: Colors.border, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: Colors.cardBackground },
+  ornOn: { backgroundColor: '#8A6A12', borderColor: '#8A6A12' },
+  ornTxt: { fontSize: 11.5, fontWeight: '700', color: Colors.textSecondary },
+  sealRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.cardBackground },
+  sealTitle: { fontSize: 13, fontWeight: '800', color: Colors.textPrimary },
+  sealSub: { fontSize: 11, color: Colors.textSecondary, marginTop: 2 },
   seg: { flexDirection: 'row', alignSelf: 'flex-start', borderWidth: 1, borderColor: Colors.border, borderRadius: 9, padding: 2, backgroundColor: Colors.background },
   segBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 7 },
   segOn: { backgroundColor: '#1F2937' },

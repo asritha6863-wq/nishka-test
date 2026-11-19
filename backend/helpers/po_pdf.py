@@ -12,7 +12,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
-from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Flowable, Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 PINK = colors.HexColor("#D83A5D")
 GREY = colors.HexColor("#D8D8D8")
@@ -142,6 +142,28 @@ def _sig_image(data: Optional[bytes], max_w: float = 110, max_h: float = 44, ali
         return ""
 
 
+class _Sealed(Flowable):
+    """pt.552 — the signature strip with the round company seal stamped over its bottom-right corner."""
+    SIZE = 84
+
+    def __init__(self, table: Table, seal: bytes):
+        super().__init__()
+        self.t, self.seal = table, ImageReader(BytesIO(seal))
+
+    def wrap(self, aw, ah):
+        self.w, self.h = self.t.wrap(aw, ah)
+        return self.w, self.h
+
+    def draw(self):
+        self.t.drawOn(self.canv, 0, 0)
+        s = self.SIZE
+        self.canv.saveState()
+        self.canv.translate(self.w - s / 2 - 8, s / 2 - 10)
+        self.canv.rotate(-10)
+        self.canv.drawImage(self.seal, -s / 2, -s / 2, s, s, mask="auto")
+        self.canv.restoreState()
+
+
 def _logo_cell(ctx: dict) -> list:
     """pt.343 — top-right of the header: the company logo (Settings upload, else the bundled official Nishka logo)."""
     img = _sig_image(ctx.get("logo"), max_w=150, max_h=68, align="RIGHT")
@@ -262,6 +284,8 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
             item += f"<br/><font size={9.5 * f:.1f}>Model: {_esc(ln['model'])}</font>"
         if weights and ln.get("brand"):
             item += f"<br/><font size={9.5 * f:.1f}>Brand: {_esc(ln['brand'])}</font>"
+        if ln.get("ornament"):   # pt.552 — gold / studded / diamond … on ornament POs
+            item += f"<br/><font size={9.5 * f:.1f} color='#8A6A12'>{_esc(ln['ornament'])}</font>"
         if ln.get("asset"):   # pt.515 — company asset (IT / furniture); tags once the goods are received
             item += f"<br/><font size={9.5 * f:.1f} color='#D83A5D'>Company asset{': ' + _esc(', '.join(ln.get('asset_tags') or [])) if ln.get('asset_tags') else ' — tag on receipt'}</font>"
         price = Paragraph("—" if ln.get("price_is_total") and float(ln.get("qty") or 0) != 1 else _money(ln.get("unit_price")), S["body_r"])
@@ -331,6 +355,6 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
         *[("LINEBEFORE", (c, 0), (c, -1), 0.75, LINE) for c in range(1, cols)],
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("ALIGN", (0, 1), (-1, 1), "CENTER"),
     ]))
-    el.append(KeepTogether(ref + [sig]))
+    el.append(KeepTogether(ref + [_Sealed(sig, ctx["seal"]) if ctx.get("seal") else sig]))
     doc.build(el)
     return buf.getvalue(), doc.page
