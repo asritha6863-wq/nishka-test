@@ -14,6 +14,7 @@ from database import db
 from helpers import proc_fx as fx  # pt.544
 from routes import procurement_alerts as alerts
 from routes import procurement_payreq as payreq
+from routes import procurement_po_docs as po_docs  # pt.552 — company seal
 
 router = APIRouter(prefix="/api/procurement", tags=["procurement-payments-board"])
 INV_WAITING = ("matched", "mismatch", "approved")
@@ -169,7 +170,7 @@ async def _statement(po: dict, settings: dict, actor: dict) -> tuple:
            "po": {**base["po"], "payment_terms": po.get("payment_terms") or "", "total": total},
            "payments": [{"date": alerts._ddmmyyyy(r.get("paid_at")), "number": r["number"], "kind": payreq.KINDS[r["kind"]] + (f" {payreq._pct(r)}%" if r.get("pct") else ""),
                          "bank_ref": r.get("payment_ref") or "", "amount": r["amount"]} for r in paid],
-           "paid": done, "balance": _r2(max(0.0, total - done))}
+           "paid": done, "balance": _r2(max(0.0, total - done)), "seal": po_docs.company_seal()}   # pt.552 — owner: always stamped
     return build_statement_pdf(ctx), ctx
 
 

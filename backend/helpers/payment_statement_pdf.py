@@ -1,17 +1,18 @@
 """pt.518 — Supplier payment statement for one purchase order (A4): company header + logo, pink band, supplier / PO blocks,
-every payment made (date · reference · type · bank ref · amount), totals (PO value · paid · balance left)."""
+every payment made (date · reference · type · bank ref · amount), totals (PO value · paid · balance left).
+pt.552 — the round company seal is stamped over the sign-off box (bottom right), as on the PO."""
 from io import BytesIO
 from typing import List
 
 from reportlab.lib.pagesizes import A4
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from helpers.po_pdf import CONTENT_W, GREY, GREY_SOFT, LINE, MARGIN, PINK, _band, _body, _bold, _bold_r, _body_r, _company, _esc, _logo_cell, _money, _small, currency_mark
+from helpers.po_pdf import CONTENT_W, GREY, GREY_SOFT, LINE, MARGIN, PINK, _Sealed, _band, _body, _bold, _bold_r, _body_r, _company, _esc, _logo_cell, _money, _small, currency_mark
 
 
 def build_statement_pdf(ctx: dict) -> bytes:
     """ctx: print_date, company{name, address_lines[], phone, trn}, logo, supplier{name, contact_person, email, trn}, po{number, date, currency, payment_terms, total},
-    payments[{date, number, kind, bank_ref, amount}], paid, balance, prepared_by."""
+    payments[{date, number, kind, bank_ref, amount}], paid, balance, prepared_by, seal (PNG bytes → stamped sign-off box)."""
     buf = BytesIO()
     co, sup, po = ctx["company"], ctx["supplier"], ctx["po"]
     cur = currency_mark(po.get("currency") or "AED", 10)
@@ -58,8 +59,15 @@ def build_statement_pdf(ctx: dict) -> bytes:
     el += [t, Spacer(1, 14)]
     note = "This PO is fully paid." if float(ctx["balance"] or 0) <= 0.009 else f"Balance still due on this PO: {cur} {_money(ctx['balance'])}."
     el += [Paragraph(note, _bold), Spacer(1, 6),
-           Paragraph(f"For any question about these payments, reply to the e-mail quoting {_esc(po['number'])}.", _small), Spacer(1, 18),
-           Paragraph(f"Prepared by {_esc(ctx.get('prepared_by') or 'Procurement')} · {_esc(co.get('name'))}", _small)]
+           Paragraph(f"For any question about these payments, reply to the e-mail quoting {_esc(po['number'])}.", _small), Spacer(1, 18)]
+    prep = Paragraph(f"Prepared by {_esc(ctx.get('prepared_by') or 'Procurement')} · {_esc(co.get('name'))}", _small)
+    if ctx.get("seal"):
+        box = Table([[prep, [Paragraph(f"<b>For {_esc(co.get('name'))}</b>", _bold), Spacer(1, 60), Paragraph("Company seal", _small)]]], colWidths=[CONTENT_W - 190, 190])
+        box.setStyle(TableStyle([("VALIGN", (0, 0), (0, 0), "BOTTOM"), ("VALIGN", (1, 0), (1, 0), "TOP"), ("BOX", (1, 0), (1, 0), 0.6, LINE),
+                                 ("LEFTPADDING", (0, 0), (0, 0), 0), ("LEFTPADDING", (1, 0), (1, 0), 8), ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+        el.append(KeepTogether([_Sealed(box, ctx["seal"])]))
+    else:
+        el.append(prep)
     doc.build(el)
     return buf.getvalue()
 

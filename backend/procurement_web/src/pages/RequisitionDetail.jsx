@@ -97,6 +97,7 @@ export default function RequisitionDetail() {
   const editable = (pr.status === 'draft' && (pr.is_owner || caps.admin)) || (OPEN_STAGES.includes(pr.status) && (sourcing || caps.admin));
   const canQuote = !isBill && !isIssue && sourcing && [...OPEN_STAGES, 'approved'].includes(pr.status);
   const canConvert = !isBill && !isIssue && sourcing && pr.status === 'approved';
+  const openConvert = () => { setConvert((c) => ({ ...c, supplier_id: pr.selected_supplier_id || '' })); setModal('convert'); };
   const canCancel = ['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement);
   const canAttach = pr.post_approval ? !!pr.post_approval.attach : (['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement || caps.admin || caps.finance));
   // pt.307 — raised from a Helpdesk ticket → may go back to IT (repair / reuse) by procurement, the Category Head or the current approver
@@ -127,7 +128,7 @@ export default function RequisitionDetail() {
             <button className="btn-danger" onClick={() => setModal('reject')} data-testid="pr-reject-btn"><X size={15} /> Reject</button>
           </>}
           {canQuote && <button className="btn-ghost" onClick={() => { setQuote((q) => ({ ...q, lines: Object.fromEntries(pr.lines.map((l) => [l.line_id, (l.price_is_total ? l.est_total : l.est_unit_price) || ''])) })); setModal('quote'); }} data-testid="pr-add-quote-btn"><Plus size={15} /> Record quotation</button>}
-          {canConvert && <button className="btn-dark" onClick={() => { setConvert((c) => ({ ...c, supplier_id: pr.selected_supplier_id || '' })); setModal('convert'); }} data-testid="pr-convert-btn"><FileText size={15} /> Create purchase order</button>}
+          {canConvert && <button className="btn-dark" onClick={openConvert} data-testid="pr-convert-btn"><FileText size={15} /> Create purchase order</button>}
           {pr.po_id && <button className="btn-dark" onClick={() => nav(`/purchase-orders/${pr.po_id}`)} data-testid="pr-open-po-btn"><FileText size={15} /> Open {pr.po_number}</button>}
           {pr.inv_id && <button className="btn-dark" onClick={() => nav(`/invoices/${pr.inv_id}`)} data-testid="pr-open-invoice-btn"><Receipt size={15} /> Open {pr.inv_number}</button>}
           {canAttach && <><input ref={fileRef} type="file" className="hidden" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.xlsx,.xls,.docx" onChange={(e) => attach(e.target.files)} data-testid="pr-attach-input" /><button className="btn-ghost" onClick={() => fileRef.current?.click()} data-testid="pr-attach-btn"><Paperclip size={15} /> Attach</button></>}
@@ -184,7 +185,7 @@ export default function RequisitionDetail() {
             </div>
           </Card>
 
-          {showLifecycle && <Lifecycle pr={pr} onDone={reload} onOpenPo={(poId) => nav(`/purchase-orders/${poId}`)} />}
+          {showLifecycle && <Lifecycle pr={pr} onDone={reload} onOpenPo={(poId) => nav(`/purchase-orders/${poId}`)} canCreatePo={canConvert} onCreatePo={openConvert} />}
           <SetupTickets pr={pr} onDone={reload} />
 
           <Card title={`Attachments · ${(pr.attachments || []).length}`} className="rise rise-1" testId="pr-attachments">

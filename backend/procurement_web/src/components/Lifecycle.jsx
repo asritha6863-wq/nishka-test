@@ -78,12 +78,12 @@ const PREFILL_HINT = {
    Approved → PO created → Goods received → Invoice submitted → Bill cleared (closed). */
 const STEPS = [
   { key: 'approved', label: 'Approved', icon: Check },
-  { key: 'po_created', label: 'PO created', icon: FileText, action: 'external_po', btn: 'Record PO', kind: 'po', path: 'external-po', who: 'Procurement / Category Head' },
+  { key: 'po_created', label: 'PO created', icon: FileText, action: 'external_po', btn: 'Record an outside PO', kind: 'po', path: 'external-po', who: 'Procurement / Category Head' },
   { key: 'goods_received', label: 'Goods received', icon: PackageCheck, action: 'goods_received', btn: 'Goods received', kind: 'delivery_note', path: 'goods-received', who: 'Requester / Store Head / Procurement' },
   { key: 'invoice_submitted', label: 'Supplier invoice', icon: Receipt, action: 'invoice_submitted', btn: 'Submit invoice', kind: 'invoice', path: 'invoice-submitted', who: 'Requester / Procurement / Finance' },
   { key: 'bill_cleared', label: 'Bill cleared', icon: BadgeCheck, action: 'bill_cleared', btn: 'Clear bill', kind: 'payment_proof', path: 'bill-cleared', who: 'Accounts / Finance' },
 ];
-const TITLES = { external_po: 'Record the purchase order', goods_received: 'Confirm goods / service received', invoice_submitted: 'Submit the supplier invoice to Accounts', bill_cleared: 'Clear the bill (payment made)' };
+const TITLES = { external_po: 'Record a PO made outside Nishka One', goods_received: 'Confirm goods / service received', invoice_submitted: 'Submit the supplier invoice to Accounts', bill_cleared: 'Clear the bill (payment made)' };
 
 function doneInfo(pr, key) {
   const w = (o) => (o?.by?.name ? `${o.by.name} · ${fmtDateTime(o.at)}` : '');
@@ -111,7 +111,10 @@ function Docs({ pr, kind }) {
   );
 }
 
-export function Lifecycle({ pr, onDone, onOpenPo }) {
+/* pt.552 — a number in Nishka One's own PO format (PO-2026-0162) or the request number → they meant 'Create PO' */
+const looksInternal = (no, pr) => /^PO-\d{4}-\d{3,}$/.test(String(no || '').trim()) || String(no || '').trim() === String(pr.number || '').toUpperCase();
+
+export function Lifecycle({ pr, onDone, onOpenPo, canCreatePo, onCreatePo }) {
   const toast = useToast();
   const { me } = useAuth();
   const vatPct = pr.vat_applies === false ? 0 : (me?.settings?.vat_pct ?? 5);
@@ -127,7 +130,7 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
   const fileRef = useRef(null);
   const can = pr.post_approval || {};
   const closed = pr.status === 'closed';
-  const hasStep = STEPS.some((s) => s.action && can[s.action]);
+  const hasStep = canCreatePo || STEPS.some((s) => s.action && can[s.action]);
   useEffect(() => { if (action === 'external_po' && !suppliers.length) loadSuppliers(); }, [action]);
   const start = (a) => {
     const p = a === 'external_po' ? poPrefill(pr, vatPct) : null;
@@ -155,7 +158,8 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
     <Card title="After approval · PO → goods → invoice → payment" className="rise rise-1" testId="pr-lifecycle" right={closed ? <span className="pill bg-ink text-white" data-testid="pr-lifecycle-closed"><Lock size={11} /> Closed {fmtDate(pr.closed_at)}</span> : null}>
       <ol className="space-y-3">{STEPS.map((s, i) => {
         const info = doneInfo(pr, s.key);
-        const actionable = !!can[s.action];
+        const createHere = s.key === 'po_created' && !!canCreatePo && !info;   // pt.552 — 'Create PO' first, the outside-PO record second
+        const actionable = !!can[s.action] || createHere;
         const state = info ? 'done' : actionable ? 'current' : 'todo';
         const Icon = s.icon;
         return (
@@ -166,7 +170,11 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
                 <b className={`text-[13px] ${state === 'todo' ? 'text-ink/45' : ''}`}>{s.label}</b>
                 {state === 'current' && <span className="pill bg-brand-soft text-brand-deep">your step</span>}
                 {state === 'todo' && !info && s.who && <span className="text-[11px] text-ink/40">{s.who}</span>}
-                {actionable && <button className={`btn-sm ml-auto ${s.action === 'bill_cleared' ? 'btn-dark' : 'btn-primary'}`} onClick={() => start(s.action)} data-testid={`pr-life-btn-${s.action}`}><Icon size={13} /> {s.btn}</button>}
+                {createHere && <span className="ml-auto inline-flex items-center gap-3">
+                  {can[s.action] && <button className="text-[11.5px] text-ink/50 underline underline-offset-2 hover:text-ink" onClick={() => start(s.action)} data-testid="pr-life-btn-external_po">Record an outside PO</button>}
+                  <button className="btn-sm btn-primary" onClick={onCreatePo} data-testid="pr-life-btn-create-po"><Icon size={13} /> Create PO</button>
+                </span>}
+                {!createHere && can[s.action] && <button className={`btn-sm ml-auto ${s.action === 'bill_cleared' ? 'btn-dark' : 'btn-primary'}`} onClick={() => start(s.action)} data-testid={`pr-life-btn-${s.action}`}><Icon size={13} /> {s.btn}</button>}
                 {s.key === 'po_created' && info && pr.po_id && <button className="btn-ghost btn-sm ml-auto" onClick={() => onOpenPo?.(pr.po_id)} data-testid="pr-life-open-po">Open {pr.po_number}</button>}
               </div>
               {info?.head && <div className="text-[13px] num mt-0.5" data-testid={`pr-life-head-${s.key}`}>{info.head}</div>}
@@ -182,9 +190,9 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
       <Modal open={!!action} onClose={() => { if (!editSup) setAction(null); }} width="max-w-lg" title={TITLES[action] || ''} testId="pr-life-modal">
         {action && <div className="space-y-3">
           {action === 'external_po' && <>
-            <Notice tone="info">The PO was raised in the accounting / ERP system — record its number and attach the copy. The requester is told the PO is issued.</Notice>
+            <Notice tone="info" testId="life-po-outside-note">Only for a PO <b>already made outside Nishka One</b> (accounting / ERP / paper) — record its number and attach the copy. Nishka One makes no PDF, seal or signatures for it.{canCreatePo && <> To make the PO here, <button type="button" className="underline font-semibold" onClick={() => { setAction(null); onCreatePo?.(); }} data-testid="life-po-use-create">use Create PO</button>.</>}</Notice>
             <div className="grid sm:grid-cols-2 gap-3">
-              <Field label="PO number (required)"><Input value={form.po_number} onChange={(e) => setForm({ ...form, po_number: e.target.value.toUpperCase() })} data-testid="life-po-number" autoFocus placeholder="e.g. PO-ERP-10234" /></Field>
+              <Field label="Outside PO number (required)"><Input value={form.po_number} onChange={(e) => setForm({ ...form, po_number: e.target.value.toUpperCase() })} data-testid="life-po-number" autoFocus placeholder="e.g. PO-ERP-10234" /></Field>
               <Field label="Supplier">
                 <SupplierPicker value={form.supplier_name} suppliers={suppliers} quoted={pr.quotations || []} testId="life-po-supplier"
                   onChange={(v) => setForm((f) => ({ ...f, supplier_name: v }))}
@@ -194,6 +202,7 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
               <Field label={`PO total (${cur}${vatPct ? ', incl. VAT' : ''})`}><Input type="number" step="any" min="0" value={form.total} onChange={(e) => setForm({ ...form, total: e.target.value })} data-testid="life-po-total" /></Field>
               <Field label="Expected delivery"><DateInput value={form.expected_delivery} onChange={(e) => setForm({ ...form, expected_delivery: e.target.value })} data-testid="life-po-delivery" /></Field>
             </div>
+            {looksInternal(form.po_number, pr) && <Notice tone="warn" testId="life-po-internal-warn"><b>{form.po_number}</b> looks like a Nishka One number. Recording it here makes <b>no PO document</b> — no PDF, no seal, no signatures.{canCreatePo ? <> <button type="button" className="underline font-semibold" onClick={() => { setAction(null); onCreatePo?.(); }} data-testid="life-po-warn-create">Use Create PO instead</button>.</> : ' Ask Procurement to use Create PO instead.'}</Notice>}
             {prefill?.source && <div className={`text-[12px] ${prefill.source === 'lowest' ? 'text-amber' : 'text-ink/55'}`} data-testid="life-po-prefill-hint" data-source={prefill.source}>{PREFILL_HINT[prefill.source](prefill)}</div>}
             {unquoted && (
               <label className="flex items-start gap-2 text-[12.5px] mt-1" data-testid="life-po-add-quote-label">
