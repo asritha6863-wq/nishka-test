@@ -318,6 +318,12 @@ export default function RequisitionDetail() {
           <Field label="Payment terms"><Input value={convert.payment_terms} onChange={(e) => setConvert({ ...convert, payment_terms: e.target.value })} placeholder={pr.payment_condition || 'from supplier / quote'} data-testid="convert-payment-terms" /></Field>
           <Field label="Notes for supplier" className="sm:col-span-2"><Input value={convert.notes} onChange={(e) => setConvert({ ...convert, notes: e.target.value })} /></Field>
         </div>
+        {(() => {   // pt.552 — import PO to an Indian supplier without its IEC → warn before the PO is made
+          const sup = suppliers.find((s) => s.supplier_id === (convert.supplier_id || pr.selected_supplier_id));
+          return sup && sup.country === 'India' && !sup.iec_code ? (
+            <div className="mt-3"><Notice tone="warn" testId="convert-iec-warn"><b>{sup.name}</b> is an Indian supplier with <b>no export IEC code</b> yet — the PO will print without it. <button type="button" className="underline font-semibold" onClick={() => { setModal(null); nav(`/suppliers/${sup.supplier_id}`); }} data-testid="convert-iec-open-supplier">Add it on the supplier card</button> first, or create the PO now and re-send it once the IEC is in.</Notice></div>
+          ) : null;
+        })()}
         {pr.po_date_preset?.po_date && !convert.po_date && <div className="mt-3"><Notice tone="info" testId="convert-po-date-preset">This PO will be dated {fmtDate(pr.po_date_preset.po_date)} — fixed in advance ({pr.po_date_preset.reason}).</Notice></div>}
         {caps.po_date_editor && <div className="mt-4 rounded-xl border border-ink/10 p-3" data-testid="convert-po-date">
           <div className="label">PO date — back-date when the supplier asks for an earlier date</div>

@@ -2781,6 +2781,7 @@ async def get_po(po_id: str, request: Request):
         po["total_aed"] = fx.to_aed(po.get("total"), po["currency"], po.get("fx_per_aed"))
     po["can_set_po_date"] = bool(caps["po_date_editor"]) and po["status"] in PO_DATE_STATUSES   # pt.545 / pt.548 — issued POs too
     po["po_date_resend"] = po_date_resend(po)
+    po["supplier_copy"] = supplier_copy(po)   # pt.552 — re-send banner
     po["po_date_limit"] = po_date_limit(settings, str(po.get("created_at") or ""))   # pt.549
     po["company_seal"] = seal_on(po)   # pt.552
     po["seal_locked"] = seal_locked(po)
@@ -2795,6 +2796,20 @@ def po_date_resend(po: dict) -> bool:
     revised = po.get("po_date_revised_at")
     sent = [r.get("at") for r in (po.get("supplier_emails") or []) + (po.get("supplier_whatsapps") or []) if r.get("at")]
     return bool(revised) and po.get("status") != "cancelled" and not any(a > revised for a in sent)
+
+
+def supplier_copy(po: dict) -> dict:
+    """pt.552 — the newest PO version the supplier actually got (PDF e-mailed, or shared / opened in WhatsApp from a phone) + the channel used last;
+    resend = the PO moved on since. A company-WhatsApp note carries no PDF (it points to the e-mail), so it never counts as a version."""
+    mails = [{**r, "channel": "email"} for r in po.get("supplier_emails") or [] if r.get("status") in ("sent", "suppressed")]
+    was = [{**r, "channel": "whatsapp"} for r in po.get("supplier_whatsapps") or [] if r.get("mode") in ("share", "link") or str(r.get("status") or "").startswith(("sent", "suppressed"))]
+    got_pdf = mails + [r for r in was if r.get("mode") in ("share", "link")]
+    if not got_pdf:
+        return {"version": None, "resend": False}
+    last = max(mails + was, key=lambda r: str(r.get("at") or ""))
+    got = max(int(r.get("version") or 0) for r in got_pdf)
+    return {"version": got, "at": last.get("at"), "channel": last["channel"],
+            "resend": got < int(po.get("version") or 0) and po.get("status") not in ("cancelled", "closed")}
 
 
 def po_doc_date(po: dict):

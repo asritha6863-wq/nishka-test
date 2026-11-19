@@ -11,7 +11,7 @@ import { OnBehalfButtons } from '../components/SignaturesBoard';
 import { SignaturePad, paintStrokes } from '../components/SignaturePad';
 import { PaymentsCard } from '../components/PaymentsCard';
 import { PoApprovalCard } from '../components/PoApproval';
-import { SendToSupplierModal } from '../components/SendToSupplier';
+import { SendToSupplierModal, ResendBanner } from '../components/SendToSupplier';
 import { PoDateModal, PoDateNote, PoDateResend } from '../components/PoDate.jsx';
 import { DateInput } from '../components/DateInput';
 import { OrnamentTag, SealChoice } from '../components/LineExtras.jsx';
@@ -207,6 +207,17 @@ export default function PurchaseOrderDetail() {
     const r = await act(`/api/procurement/purchase-orders/${id}/issue`, {}, `${po.number} issued to ${po.supplier?.name}`);
     if (r?.audit?.flags?.length) toast(<>Issued with {r.audit.flags.length} amount warning{r.audit.flags.length > 1 ? 's' : ''} — {r.audit.flags[0].text}</>, 'info');
   };
+  const waAgain = async () => {   // pt.552 — one tap: e-mail the new PDF, then the company-WhatsApp note pointing to it; no e-mail / number → the Send window (share the PDF)
+    const phone = String(po.supplier_ack_state?.phone || po.supplier?.phone || '').replace(/\D/g, '');
+    if (!phone || !po.supplier?.email || !po.can_email) { setModal('send'); return; }
+    setBusy(true);
+    try {
+      const m = await post(`/api/procurement/purchase-orders/${id}/email-supplier`, {});
+      const w = await post(`/api/procurement/purchase-orders/${id}/whatsapp-supplier`, { phone, mode: 'send' });
+      toast(`Version ${po.version} e-mailed to ${m.to} · WhatsApp note ${w.status === 'sent' ? `sent to +${w.phone}` : `— ${w.status}`}`, w.status === 'sent' ? 'success' : 'info'); // date-fmt-ok
+      await reload();
+    } catch (e) { toast(e.detail || 'Could not re-send — use E-mail or Send to supplier', 'error'); await reload(); } finally { setBusy(false); }
+  };
   const lastMail = (po.supplier_emails || []).slice(-1)[0];
   const lastWa = (po.supplier_whatsapps || []).slice(-1)[0];
   const openInv = () => { setErr(''); setInv({ supplier_invoice_no: '', invoice_date: todayISO(), due_date: '', vat_amount: '', notes: '', lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { qty: invoiceable(l), unit_price: l.unit_price }])) }); setModal('invoice'); };
@@ -230,7 +241,8 @@ export default function PurchaseOrderDetail() {
 
       <SignaturesBanner po={po} busy={busy} meId={me?.employee_id} canSignFor={!!(caps.admin || caps.procurement || ['007', '110'].includes(String(me?.employee_id)) || String(me?.role || '').toLowerCase() === 'hr')} onSigned={reload} onRemind={(caps.procurement || caps.admin || po.can_email) ? remindSigners : null} />
       <AuditBanner audit={po.audit} />
-      <PoDateResend po={po} />
+      <ResendBanner po={po} busy={busy} canEmail={po.can_email && sigOk} canWa={po.can_send_supplier && sigOk} onEmail={emailSupplier} onWhatsApp={waAgain} />
+      {!po.supplier_copy?.resend && <PoDateResend po={po} />}
 
       <div className="grid lg:grid-cols-[1fr_340px] gap-4 items-start">
         <div className="space-y-4">
