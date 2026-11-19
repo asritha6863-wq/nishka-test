@@ -80,8 +80,8 @@ SEED_ITEMS = {
     "cleaning": [("Tissue box", "box"), ("Toilet roll", "pack"), ("Hand wash", "litre"), ("Sanitizer", "litre"), ("Floor cleaner", "litre"), ("Glass cleaner", "litre"), ("Garbage bags", "roll"), ("Mop", "pcs"), ("Broom", "pcs"), ("Drinking water 5 gal", "pcs"), ("Tea", "pack"), ("Coffee", "pack"), ("Sugar", "kg"), ("Milk", "litre"), ("Paper cups", "pack"), ("Air freshener", "pcs")],
     "furniture": [("Office chair", "pcs"), ("Visitor chair", "pcs"), ("Desk / table", "pcs"), ("Filing cabinet", "pcs"), ("Shelf / rack", "pcs"), ("Display counter", "pcs"), ("Showcase", "pcs"), ("Mirror", "pcs"), ("Stool", "pcs"), ("Locker", "pcs")],
     "services": [("Courier", "pcs"), ("Internet / telephone bill", "pcs"), ("Software subscription", "pcs"), ("Insurance", "pcs"), ("Trade licence renewal", "pcs"), ("Training", "pcs"), ("Transport / delivery", "pcs"), ("AMC (maintenance contract)", "pcs"), ("Consultant fee", "pcs"), ("Security services", "pcs"), ("Utility bill (DEWA / ADDC)", "pcs")],
-    "gold_stock": [("Gold jewellery stock", "g"), ("Silver jewellery stock", "g"), ("Gold coins / bars", "g"), ("Findings / clasps", "pcs"), ("Solder / alloy", "g")],
-    "diamond_stock": [("Diamond jewellery stock", "pcs"), ("Loose diamonds", "ct"), ("Gemstones", "ct")],
+    "gold_stock": [("Gold ornaments", "g"), ("Silver ornaments", "g"), ("Gold coins / bars", "g"), ("Findings / clasps", "pcs"), ("Solder / alloy", "g")],
+    "diamond_stock": [("Diamond ornaments", "pcs"), ("Platinum ornaments", "g"), ("Loose diamonds", "ct"), ("Gemstones", "ct")],
 }
 
 _seeded = {"done": False}

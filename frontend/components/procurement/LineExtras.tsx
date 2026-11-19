@@ -1,6 +1,6 @@
 /** pt.544 — per request line: price for one piece vs the whole line · gross / net weight in grams (gold, diamond & jewellery stock only). */
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, TextInput } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, TextInput, Image } from 'react-native';
 import Colors from '../../constants/Colors';
 
 type JewelLine = { price_is_total?: boolean; gross?: string; net?: string };
@@ -81,6 +81,7 @@ export function SealToggle({ value, onChange }: { value: boolean; onChange: (v: 
     <View style={styles.sealRow} testID="pr-company-seal">
       <View style={{ flex: 1 }}>
         <Text style={styles.sealTitle}>Company seal needed?</Text>
+        <SealPreview on={value} />
         <Text style={styles.sealSub} testID="pr-company-seal-hint">{value ? 'The round Nishka seal is stamped over the signature boxes on the PO.' : 'The PO prints without the seal.'}</Text>
       </View>
       <View style={styles.seg}>
@@ -94,7 +95,31 @@ export function SealToggle({ value, onChange }: { value: boolean; onChange: (v: 
   );
 }
 
+/* pt.552 — tiny picture of the PO signature boxes, with the seal stamped bottom-right when it is on */
+const SEAL = require('../../assets/images/company_seal_small.png');
+function SealPreview({ on }: { on: boolean }) {
+  return (
+    <View style={styles.pv} testID="pr-company-seal-preview" accessibilityLabel={on ? 'PO with the company seal' : 'PO without the seal'}>
+      {['Prepared', 'Checked', 'Approved'].map((l, i) => (
+        <View key={l} style={[styles.pvCol, i > 0 && styles.pvSep]}>
+          <Text style={styles.pvHead}>{l}</Text>
+          <View style={styles.pvBody}><View style={styles.pvSig} /></View>
+        </View>
+      ))}
+      {on ? <Image source={SEAL} style={styles.pvSeal} testID="pr-company-seal-preview-seal" /> : <Text style={styles.pvNo}>no seal</Text>}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  pv: { flexDirection: 'row', width: 138, height: 56, marginTop: 6, borderWidth: 1, borderColor: '#D1D5DB', borderRadius: 6, backgroundColor: '#fff', overflow: 'hidden' },
+  pvCol: { flex: 1 },
+  pvSep: { borderLeftWidth: 1, borderLeftColor: '#D1D5DB' },
+  pvHead: { fontSize: 6.5, fontWeight: '800', color: '#6B7280', textAlign: 'center', backgroundColor: '#F3F4F6', borderBottomWidth: 1, borderBottomColor: '#D1D5DB', paddingVertical: 1 },
+  pvBody: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  pvSig: { width: 26, height: 2, borderRadius: 1, backgroundColor: '#9CA3AF', transform: [{ rotate: '-6deg' }] },
+  pvSeal: { position: 'absolute', right: 2, bottom: -3, width: 40, height: 40, opacity: 0.92, transform: [{ rotate: '-10deg' }] },
+  pvNo: { position: 'absolute', right: 4, bottom: 2, fontSize: 7, fontWeight: '800', color: '#9CA3AF' },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   orn: { borderWidth: 1, borderColor: Colors.border, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: Colors.cardBackground },
   ornOn: { backgroundColor: '#8A6A12', borderColor: '#8A6A12' },

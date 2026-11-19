@@ -1,5 +1,6 @@
 import React from 'react';
 import { Field, Input } from '../ui';
+import sealImg from '../assets/company_seal_small.png';
 
 /* pt.544 — per line: price for one piece vs the whole line · gross / net weight (gold & diamond stock only) */
 export function PriceMode({ line, onChange, testId }) {
@@ -78,7 +79,27 @@ export function SealChoice({ value, onChange, testId, disabled, hint }) {
             className={`px-3 py-1 rounded-md text-[12px] font-bold transition-colors disabled:opacity-50 ${value === v ? 'bg-ink text-white' : 'text-ink/55 hover:text-ink'}`}>{label}</button>
         ))}
       </div>
+      <SealPreview on={value} testId={`${testId}-preview`} />
       <span className="text-[11.5px] text-ink/50" data-testid={`${testId}-hint`}>{hint || (value ? 'The round Nishka seal is stamped over the signature boxes on the PO.' : 'The PO prints without the seal.')}</span>
+    </div>
+  );
+}
+
+/* pt.552 — tiny picture of the PO signature boxes, with the seal stamped bottom-right when it is on */
+const SIG_LINE = 'M2 9 C7 2, 11 12, 16 6 S 25 3, 30 8 S 36 6, 38 5';
+export function SealPreview({ on, testId }) {
+  return (
+    <div className="relative w-[138px] h-[56px] rounded-md border border-ink/15 bg-white overflow-hidden shrink-0 shadow-sm" data-testid={testId} data-sealed={on ? 'yes' : 'no'} title={on ? 'How the PO looks with the seal' : 'How the PO looks without the seal'}>
+      <div className="grid grid-cols-3 h-full">
+        {['Prepared', 'Checked', 'Approved'].map((l, i) => (
+          <div key={l} className={`flex flex-col ${i ? 'border-l border-ink/15' : ''}`}>
+            <div className="bg-ink/[0.08] text-[6.5px] font-bold text-ink/60 text-center leading-[11px] border-b border-ink/15">{l}</div>
+            <div className="flex-1 flex items-center justify-center"><svg viewBox="0 0 40 12" className="w-8 h-3"><path d={SIG_LINE} stroke="#1F2937" strokeOpacity=".5" fill="none" strokeWidth="1.2" strokeLinecap="round" /></svg></div>
+          </div>
+        ))}
+      </div>
+      <img src={sealImg} alt="" className="absolute w-[40px] h-[40px] transition-[opacity,transform] duration-300" style={{ right: 2, bottom: -3, opacity: on ? 0.92 : 0, transform: `rotate(-10deg) scale(${on ? 1 : 1.25})` }} data-testid={`${testId}-seal`} />
+      {!on && <span className="absolute right-1 bottom-0.5 text-[7px] font-bold text-ink/35">no seal</span>}
     </div>
   );
 }
