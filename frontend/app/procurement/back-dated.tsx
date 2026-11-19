@@ -32,7 +32,7 @@ function Item({ r }: { r: Row }) {
 }
 
 export default function BackDatedScreen() {
-  const now = ym(new Date(Date.now() + 4 * 3600e3));
+  const now = new Date(Date.now() + 4 * 3600e3).toISOString().slice(0, 7);
   const [month, setMonth] = useState(now);
   const [d, setD] = useState<Report | null>(null);
   const [err, setErr] = useState('');

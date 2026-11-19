@@ -318,18 +318,31 @@ async function _bdDownload(kind) {
   } catch (e) { alert(e.message); }
 }
 
+function _bdImportModeHtml(d) {
+  const radio = (v, label, hint) => `<label data-testid="bd-import-mode-${v === 'update' ? 'update' : 'fill'}" style="display:inline-flex;gap:5px;align-items:flex-start;cursor:pointer;margin-right:14px">
+    <input type="radio" name="bd-import-mode" ${(_bd.importMode || 'update') === v ? 'checked' : ''} onchange="_bd.importMode='${v}';_bdImport(false)"><span><b>${label}</b> <span style="color:#6B7280">${hint}</span></span></label>`;
+  const add = d.can_add_stores ? `<label data-testid="bd-import-add-stores" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer;margin-top:6px">
+    <input type="checkbox" ${_bd.importAdd ? 'checked' : ''} onchange="_bd.importAdd=this.checked;_bdImport(false)"><b>Add new stores from the sheet</b> <span style="color:#6B7280">— rows with a Branch ID that is not a store yet</span></label>` : '';
+  return `<div data-testid="bd-import-modes" style="background:#FAFAFA;border:1px solid #F1F5F9;border-radius:8px;padding:8px 10px;margin-bottom:8px">
+    ${radio('update', 'Update what is saved', '— the sheet replaces saved details')}${radio('fill_empty', 'Only fill empty boxes', '— saved details stay as they are')}<div>${add}</div></div>`;
+}
+
 function _bdImportHtml(d) {
-  if (!d.rows.length) return `<div data-testid="bd-import-nochange" style="color:#166534">No changes found — ${d.stores} stores read, everything already matches.</div>`;
+  const modes = d.applied ? '' : _bdImportModeHtml(d);
+  const keptNote = d.kept ? `<div data-testid="bd-import-kept" style="color:#6B7280;margin-top:4px">${d.kept} box${d.kept === 1 ? '' : 'es'} in the sheet already have a saved value — kept as saved.</div>` : '';
+  if (!d.rows.length) return `<div data-testid="bd-import-preview" style="border:1px solid #E5E7EB;border-radius:10px;padding:10px">${modes}<div data-testid="bd-import-nochange" style="color:#166534">No changes found — ${d.stores} stores read, everything already matches.</div>${keptNote}</div>`;
   const fmt = v => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? _bdDate(v) : _bdEsc(v || '—'));
-  const rows = d.rows.map(r => `<tr data-testid="bd-import-row-${_bdEsc(r.branch_id)}" style="border-top:1px solid #F1F5F9"><td style="padding:5px 8px;font-weight:700;vertical-align:top">${_bdEsc(r.store)}</td>
-    <td style="padding:5px 8px">${r.error ? _bdErr(r.error) : r.changes.map(c => `<div>${_bdEsc(c.field)}: <span style="color:#9CA3AF;text-decoration:line-through">${fmt(c.old)}</span> → <b>${fmt(c.new)}</b></div>`).join('')}</td></tr>`).join('');
+  const tag = r => r.new_store && !r.error ? ` <span data-testid="bd-import-new-${_bdEsc(r.branch_id)}" style="background:#DCFCE7;color:#166534;border-radius:999px;padding:1px 8px;font-size:10px;font-weight:800">${d.applied ? 'NEW STORE ADDED' : 'NEW STORE'}</span>` : '';
+  const rows = d.rows.map(r => `<tr data-testid="bd-import-row-${_bdEsc(r.branch_id)}" style="border-top:1px solid #F1F5F9"><td style="padding:5px 8px;font-weight:700;vertical-align:top">${_bdEsc(r.store)}${tag(r)}<div style="color:#9CA3AF;font-weight:400">${_bdEsc(r.branch_id)}</div></td>
+    <td style="padding:5px 8px">${r.error ? _bdErr(r.error) : (r.changes.length ? r.changes.map(c => `<div>${_bdEsc(c.field)}: <span style="color:#9CA3AF;text-decoration:line-through">${fmt(c.old)}</span> → <b>${fmt(c.new)}</b></div>`).join('') : '<span style="color:#6B7280">Store only — no details in the sheet yet</span>')}${r.kept ? `<div style="color:#9CA3AF">${r.kept} filled box${r.kept === 1 ? '' : 'es'} kept</div>` : ''}</td></tr>`).join('');
+  const what = `${d.new_stores ? `${d.new_stores} new store${d.new_stores === 1 ? '' : 's'} · ` : ''}${d.fields} change${d.fields === 1 ? '' : 's'} for ${d.changed} store${d.changed === 1 ? '' : 's'}`;
   const foot = d.applied
-    ? `<div data-testid="bd-import-done" style="color:#166534;font-weight:700;margin-top:6px"><i class="fas fa-check" style="margin-right:4px"></i>Saved ${d.changed} store${d.changed === 1 ? '' : 's'} (${d.fields} change${d.fields === 1 ? '' : 's'})${d.errors ? ` · ${d.errors} row${d.errors === 1 ? '' : 's'} skipped — fix and upload again` : ''}</div>`
-    : `<div style="display:flex;gap:8px;margin-top:8px">${d.changed ? `<button onclick="_bdImport(true)" data-testid="bd-import-apply" style="${_BD_BTN};background:#C04365;color:#fff;border:none">Save ${d.fields} change${d.fields === 1 ? '' : 's'} for ${d.changed} store${d.changed === 1 ? '' : 's'}</button>` : ''}
+    ? `<div data-testid="bd-import-done" style="color:#166534;font-weight:700;margin-top:6px"><i class="fas fa-check" style="margin-right:4px"></i>Saved ${what}${d.errors ? ` · ${d.errors} row${d.errors === 1 ? '' : 's'} skipped — fix and upload again` : ''}</div>`
+    : `<div style="display:flex;gap:8px;margin-top:8px">${d.changed ? `<button onclick="_bdImport(true)" data-testid="bd-import-apply" style="${_BD_BTN};background:#C04365;color:#fff;border:none">Save ${what}</button>` : ''}
         <button onclick="document.getElementById('bd-preview').innerHTML=''" data-testid="bd-import-cancel" style="${_BD_BTN};background:#fff;color:#374151;border:1px solid #D1D5DB">Cancel</button></div>`;
-  return `<div data-testid="bd-import-preview" style="border:1px solid #E5E7EB;border-radius:10px;padding:10px">
-    <b style="font-size:13px">${d.applied ? 'Fill-in sheet saved' : 'Check these changes before saving'}</b>${d.errors ? ` <span style="color:#B91C1C">· ${d.errors} row${d.errors === 1 ? '' : 's'} with a problem (not saved)</span>` : ''}
-    <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:6px">${rows}</table>${foot}</div>`;
+  return `<div data-testid="bd-import-preview" style="border:1px solid #E5E7EB;border-radius:10px;padding:10px">${modes}
+    <b style="font-size:13px">${d.applied ? 'Fill-in sheet saved' : 'Check these changes before saving'}</b>${d.errors ? ` <span data-testid="bd-import-errors" style="color:#B91C1C">· ${d.errors} row${d.errors === 1 ? '' : 's'} with a problem (not saved)</span>` : ''}
+    <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:6px">${rows}</table>${keptNote}${foot}</div>`;
 }
 
 async function _bdImport(apply) {
@@ -339,8 +352,9 @@ async function _bdImport(apply) {
   host.innerHTML = `<span style="color:#6B7280">${apply ? 'Saving…' : 'Reading the sheet…'}</span>`;
   const fd = new FormData();
   fd.append('file', f);
+  const q = `apply=${apply ? 'true' : 'false'}&mode=${_bd.importMode || 'update'}&add_stores=${_bd.importAdd ? 'true' : 'false'}`;
   try {
-    const r = await fetch(API + '/branch-docs/import?apply=' + (apply ? 'true' : 'false'), { method: 'POST', body: fd });
+    const r = await fetch(API + '/branch-docs/import?' + q, { method: 'POST', body: fd });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { host.innerHTML = _bdErr(d.detail || 'Could not read the sheet'); return; }
     if (apply) { _bd.importFile = null; await _bdReload(); host = document.getElementById('bd-preview'); }

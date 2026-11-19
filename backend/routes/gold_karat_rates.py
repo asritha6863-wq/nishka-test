@@ -15,7 +15,7 @@ from helpers.session_auth import current_actor
 
 router = APIRouter(prefix="/api/gold-rates", tags=["gold-rates"])
 UAE = timedelta(hours=4)
-RATIO_BAND = (0.93, 1.08)   # a karat rate must sit near 24K × karat/24 (typo guard)
+RATIO_BAND = (0.95, 1.05)   # a karat rate must sit near 24K × karat/24 (typo guard)
 
 
 def uae_today():

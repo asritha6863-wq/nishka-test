@@ -2115,9 +2115,9 @@ async function renderPage(page) {
     case 'user-perms': await renderPermissionCenter(c); break;
     case 'permission-center': if (await _ensure('renderPermissionCenter', 'unified-permissions.js')) await _safeCall('Permission Center', () => renderPermissionCenter(c)); break;
     case 'password-mgmt': await renderPasswordManagement(c); break;
-    case 'password-progress': await renderPasswordProgress(c); break;
-    case 'message-log': await renderMessageLog(c); break;
-    case 'scheduled-jobs': await renderScheduledJobs(c); break;
+    case 'password-progress': if (await _ensure('renderPasswordProgress', 'password-progress.js')) await _safeCall('Password Progress', () => renderPasswordProgress(c)); break;
+    case 'message-log': if (await _ensure('renderMessageLog', 'message-log.js')) await _safeCall('Message Log', () => renderMessageLog(c)); break;
+    case 'scheduled-jobs': if (await _ensure('renderScheduledJobs', 'scheduled-jobs.js')) await _safeCall('Scheduled Jobs', () => renderScheduledJobs(c)); break;
     case 'audit-log': await renderAuditLog(c); break;
     case 'employee-feedback': await renderEmployeeFeedback(c); break;
     case 'notification-report': await renderNotificationReport(c); break;
@@ -2656,9 +2656,16 @@ function uploadPage() {
         <div class="form-group"><label>File Password</label><input type="password" id="emp-password" placeholder="Enter file password (if any)" autocomplete="off"></div>
         <div class="form-group"><label>Default Login Password</label><input type="text" id="emp-default-pwd" value="test123" placeholder="Password for new employees"></div>
       </div>
+      <div data-testid="emp-import-modes" style="display:flex;flex-direction:column;gap:6px;margin:4px 0 12px;font-size:13px">
+        <label style="display:flex;gap:6px;align-items:flex-start;cursor:pointer" data-testid="emp-mode-add"><input type="radio" name="emp-mode" value="add_missing" checked onchange="empModeChanged()"><span><b>Add missing staff only</b> <span style="color:#666">— staff already in the app are not touched</span></span></label>
+        <label style="display:flex;gap:6px;align-items:flex-start;cursor:pointer" data-testid="emp-mode-update"><input type="radio" name="emp-mode" value="update" onchange="empModeChanged()"><span><b>Add missing staff and update existing staff</b> <span style="color:#666">— details in the file replace saved details (login role and password never change)</span></span></label>
+      </div>
       <div class="file-drop" id="emp-drop" onclick="document.getElementById('emp-file').click()" data-testid="emp-import-drop">Click to select Employee Profile Excel</div>
-      <input type="file" id="emp-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('emp')">
-      <button class="btn btn-primary" id="emp-btn" onclick="uploadEmployees()" disabled style="background:#7C3AED" data-testid="emp-import-btn">Upload Employees</button>
+      <input type="file" id="emp-file" accept=".xlsx,.xls" style="display:none" onchange="filePick('emp');empModeChanged()">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-primary" id="emp-btn" onclick="uploadEmployees(false)" disabled style="background:#7C3AED" data-testid="emp-import-btn">Check file</button>
+        <button class="btn" onclick="downloadStaffTemplate()" style="background:#fff;color:#7C3AED;border:1px solid #C4B5FD" data-testid="emp-template-btn"><i class="fas fa-download" style="margin-right:4px"></i>Blank staff sheet</button>
+      </div>
       <div class="result" id="emp-result"></div>
     </div>`;
 }

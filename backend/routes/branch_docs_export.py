@@ -216,7 +216,11 @@ async def template_xlsx(request: Request):
                  "   Map location: paste the store's Google Maps link (Share → Copy link) or coordinates like 25.2048, 55.2708.",
                  "   Labour card = the store's establishment / labour card.",
                  "3. Leave a cell empty to keep what is already saved.", "4. In Nishka One → Licences & renewals click 'Upload filled sheet',",
-                 "   check the list of changes, then click Save.", "", f"Company TRN (same for every store): {snap['trn']}"):
+                 "   pick 'Update what is saved' (the sheet replaces saved details) or 'Only fill empty boxes' (saved details stay as they are),",
+                 "   check the list of changes, then click Save.",
+                 "5. New store: add a row at the bottom with a new Branch ID (e.g. JBR) and the store name, then tick",
+                 "   'Add new stores from the sheet' when uploading (HR, leadership or administrators only).",
+                 "", f"Company TRN (same for every store): {snap['trn']}"):
         how.append([line])
     how["A1"].font = Font(bold=True, size=13, color="C04365")
     how.column_dimensions["A"].width = 90
@@ -251,9 +255,16 @@ def _current(md: dict, key: str):
 
 
 @router.post("/import")
-async def import_sheet(request: Request, file: UploadFile = File(...), apply: bool = Query(False)):
+async def import_sheet(request: Request, file: UploadFile = File(...), apply: bool = Query(False),
+                       mode: str = Query("update", pattern="^(update|fill_empty)$"), add_stores: bool = Query(False)):
+    """mode update = the sheet replaces what is saved · fill_empty = only boxes that are still empty get filled.
+    add_stores = a row with a Branch ID that is not a store yet creates that store (HR / leadership / admins)."""
     from openpyxl import load_workbook
+    from helpers.branch_sync import find_branch_master
+    from routes.branches import create_branch_master
     p = await require(request, "edit")
+    if add_stores and not p["admin"]:
+        raise HTTPException(status_code=403, detail="Only HR, leadership or administrators can add a new store")
     data = await file.read()
     if not data or len(data) > 5 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="Upload the filled Excel sheet (under 5 MB)")
@@ -266,20 +277,35 @@ async def import_sheet(request: Request, file: UploadFile = File(...), apply: bo
     if hdr is None:
         raise HTTPException(status_code=400, detail="This is not the fill-in sheet — download it again from Licences & renewals")
     idx = {str(h or "").strip().lower(): i for i, h in enumerate(rows[hdr])}
-    masters = {(m.get("metadata") or {}).get("branch_id"): m for m in await _stores()}
-    out, stores = [], 0
+    masters = {str((m.get("metadata") or {}).get("branch_id") or "").upper(): m for m in await _stores()}
+    out, stores, kept, new_ids = [], 0, 0, set()
     for r in rows[hdr + 1:]:
         bid = _cell(r[0] if r else None, ("branch_id",))
         if not bid:
             continue
         stores += 1
-        m = masters.get(bid)
-        name = (m or {}).get("value") or _cell(r[1] if len(r) > 1 else None, ("name",)) or bid
-        res = {"branch_id": bid, "store": name, "changes": [], "error": None}
+        m = masters.get(bid.upper())
+        if m:
+            bid = (m.get("metadata") or {}).get("branch_id") or bid
+        typed = _cell(r[1] if len(r) > 1 else None, ("name",))
+        res = {"branch_id": bid, "store": (m or {}).get("value") or typed or bid, "changes": [], "error": None, "new_store": not m, "kept": 0}
         if not m:
-            res["error"] = "Store not found — keep the Branch ID column as downloaded"
-            out.append(res)
-            continue
+            twin = await find_branch_master(bid) or (await find_branch_master(typed) if typed else None)
+            if twin:
+                tm = twin.get("metadata") or {}
+                res["error"] = (f"Same store as {twin.get('value')} (Branch ID {tm.get('branch_id')}) — use that Branch ID"
+                                + (" — it is switched off, switch it on in Branch Management first" if tm.get("is_active") is False else ""))
+            elif not add_stores:
+                res["error"] = "Store not found — keep the Branch ID as downloaded, or tick 'Add new stores from the sheet' to add it"
+            elif not typed:
+                res["error"] = "New store: type the store name in the Store column"
+            elif bid.upper() in new_ids:
+                res["error"] = "This new store is already in the sheet above"
+            if res["error"]:
+                out.append(res)
+                continue
+            new_ids.add(bid.upper())
+            res["store"] = typed.upper()
         body: Dict[str, object] = {}
         for h, path in COLS[2:]:
             i = idx.get(h.lower())
@@ -290,18 +316,32 @@ async def import_sheet(request: Request, file: UploadFile = File(...), apply: bo
                 body[path[0]] = v
             else:
                 body.setdefault("docs", {}).setdefault(path[1], {})[path[2]] = v
-        md = m.get("metadata") or {}
+        md = (m or {}).get("metadata") or {}
         try:
             st = {k: v for k, v in build_set(body, md).items() if (v or None) != (_current(md, k) or None)}
         except HTTPException as e:
             res["error"] = str(e.detail)
             out.append(res)
             continue
+        if mode == "fill_empty" and m:
+            full = {k: v for k, v in st.items() if _current(md, k) in (None, "")}
+            res["kept"] = len(st) - len(full)
+            kept += res["kept"]
+            st = full
         res["changes"] = [{"field": _LABELS.get(k, k), "old": _current(md, k), "new": v} for k, v in st.items()]
+        if apply and not m:
+            try:
+                created = await create_branch_master(bid, typed)
+            except HTTPException as e:
+                res["error"] = str(e.detail)
+                out.append(res)
+                continue
+            bid = created.get("branch_id") or bid.upper()
         if apply and st:
             await apply_set(bid, st, p["eid"])
-        if res["changes"]:
+        if res["changes"] or res["new_store"]:
             out.append(res)
-    ok = [x for x in out if x["changes"] and not x["error"]]
-    return {"applied": apply, "stores": stores, "rows": out, "changed": len(ok), "errors": sum(1 for x in out if x["error"]),
-            "fields": sum(len(x["changes"]) for x in ok)}
+    ok = [x for x in out if not x["error"] and (x["changes"] or x["new_store"])]
+    return {"applied": apply, "mode": mode, "add_stores": add_stores, "stores": stores, "rows": out, "changed": len(ok), "kept": kept,
+            "new_stores": sum(1 for x in ok if x["new_store"]), "errors": sum(1 for x in out if x["error"]),
+            "fields": sum(len(x["changes"]) for x in ok), "can_add_stores": p["admin"]}

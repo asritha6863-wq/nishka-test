@@ -177,13 +177,62 @@ COLUMN_MAP = {
 
 DATE_FIELDS = {'date_of_joining', 'passport_expiry', 'emirates_id_expiry', 'labour_card_issue', 'labour_card_expiry'}
 
+_STAFF_LABELS = {v: k for k, v in COLUMN_MAP.items()} | {"branch_id": "Location", "is_active": "Status"}
+_STAFF_NO_COMPARE = {"updated_at", "role", "password", "created_at", "must_change_password", "work_email"}
+
+
+def _same(a, b) -> bool:
+    return str(a if a is not None else "").strip().lower() == str(b if b is not None else "").strip().lower()
+
+
+async def _staff_upload_gate(request: Request, mode: str) -> None:
+    from helpers.session_auth import require_actor_permission
+    await require_actor_permission(request, "employees", "create")
+    if mode == "update":
+        await require_actor_permission(request, "employees", "update")
+
+
+@router.get("/excel/employee-template.xlsx")
+async def employee_template(request: Request):
+    """pt.551 — blank staff sheet with the exact column headings the staff upload reads."""
+    await _staff_upload_gate(request, "add_missing")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Staff"
+    ws.append(list(COLUMN_MAP.keys()))
+    for c in ws[1]:
+        c.font, c.fill, c.alignment = Font(bold=True, color="7C3AED"), PatternFill("solid", fgColor="F3E8FF"), Alignment(wrap_text=True, vertical="center")
+        ws.column_dimensions[c.column_letter].width = 18
+    ws.freeze_panes = "C2"
+    how = wb.create_sheet("How to fill")
+    for line in ("How to fill the staff sheet", "", "1. One row per staff member. Employee ID and Employee Name are required.",
+                 "2. Location = the store (HO, BARSHA, KARAMA, HAMDAN, MEENA BAZAR, MUSAFFAH …). Status = Y (working) or N (left).",
+                 "3. Dates as DD/MM/YYYY (e.g. 25/12/2026). Leave a cell empty if you do not know it.",
+                 "4. In Data Upload → Import Employee Profiles pick 'Add missing staff only' (staff already in the app are not touched)",
+                 "   or 'Add missing staff and update existing staff', click 'Check file', look at the list, then click Save."):
+        how.append([line])
+    how["A1"].font = Font(bold=True, size=13, color="7C3AED")
+    how.column_dimensions["A"].width = 110
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": 'attachment; filename="Nishka_staff_sheet.xlsx"'})
+
+
 @router.post("/excel/upload-employees")
-async def upload_employees_excel(file: UploadFile = File(...), file_password: str = "", default_password: str = "test123"):
+async def upload_employees_excel(request: Request, file: UploadFile = File(...), file_password: str = "", default_password: str = "test123",
+                                 mode: str = "add_missing", preview: bool = False):
     """
     Import employees from Excel file (supports password-protected files).
     Accepts the Nishka 'Employee Profile Active List' format.
-    Creates new employees or updates existing ones.
+    pt.551 — mode add_missing (default) = only staff not yet in the app are added, existing staff are left alone;
+    mode update = also update existing staff (their login role and password are never changed by a file).
+    preview=true reads the file and lists who would be added / changed, nothing is saved.
     """
+    if mode not in ("add_missing", "update"):
+        raise HTTPException(status_code=400, detail="mode must be add_missing or update")
+    await _staff_upload_gate(request, mode)
     contents = await file.read()
     
     try:
@@ -206,6 +255,8 @@ async def upload_employees_excel(file: UploadFile = File(...), file_password: st
         except ImportError:
             file_bytes.seek(0)
             wb = load_workbook(file_bytes, read_only=True)
+        except HTTPException:
+            raise
         except Exception as decrypt_err:
             if 'password' in str(decrypt_err).lower() or 'encrypted' in str(decrypt_err).lower():
                 raise HTTPException(status_code=400, detail=f"Could not decrypt file. Check password. Error: {str(decrypt_err)}")
@@ -213,126 +264,118 @@ async def upload_employees_excel(file: UploadFile = File(...), file_password: st
             wb = load_workbook(file_bytes, read_only=True)
         
         ws = wb.active
-        
-        # Find header row (row with 'Employee ID' column)
-        header_row = None
-        headers = []
-        for r in range(1, min(ws.max_row+1, 10)):
-            for c in range(1, ws.max_column+1):
-                v = ws.cell(r, c).value
-                if v and str(v).strip() == 'Employee ID':
-                    header_row = r
-                    break
-            if header_row:
-                break
-        
-        if not header_row:
+        rows = [list(r) for r in ws.iter_rows(values_only=True)]
+        header_row = next((i for i, r in enumerate(rows[:10]) if any(v is not None and str(v).strip() == 'Employee ID' for v in r)), None)
+        if header_row is None:
             raise HTTPException(status_code=400, detail="Could not find 'Employee ID' column header in the Excel file")
+        col_mapping = {i: COLUMN_MAP[str(h).strip()] for i, h in enumerate(rows[header_row]) if h and str(h).strip() in COLUMN_MAP}
         
-        # Read headers
-        headers = [ws.cell(header_row, c).value for c in range(1, ws.max_column+1)]
-        
-        # Map columns
-        col_mapping = {}
-        for i, h in enumerate(headers):
-            if h and str(h).strip() in COLUMN_MAP:
-                col_mapping[i] = COLUMN_MAP[str(h).strip()]
-        
-        # Read data rows
         hashed_default = hash_password(default_password)
-        created = 0
-        updated = 0
-        errors = []
+        new_staff, updated_staff, existing_staff, errors = [], [], [], []
+        unchanged, seen, file_branches = 0, set(), set()
         
-        for r in range(header_row+1, ws.max_row+1):
+        for r in rows[header_row + 1:]:
             row_data = {}
             for c_idx, db_field in col_mapping.items():
-                val = ws.cell(r, c_idx+1).value
-                if db_field in DATE_FIELDS:
-                    row_data[db_field] = _parse_date(val)
-                else:
-                    row_data[db_field] = _safe(val)
+                val = r[c_idx] if c_idx < len(r) else None
+                row_data[db_field] = _parse_date(val) if db_field in DATE_FIELDS else _safe(val)
             
             emp_id = row_data.get('employee_id')
             if not emp_id:
                 continue
-            
             emp_id = emp_id.zfill(3) if emp_id.isdigit() else emp_id
             row_data['employee_id'] = emp_id
+            if emp_id in seen:
+                errors.append(f"Employee {emp_id}: listed twice in the file — only the first row is used")
+                continue
+            seen.add(emp_id)
             
-            # Handle location → branch_id (pt.451: canonical store name — 'Al Quoz' / 'QUOZ' → AL QUOZ,
-            # 'HO' / 'HQ' → HO; an unknown spelling is kept UPPER-CASE and reported, never invented as a store)
+            # pt.451: canonical store name — 'Al Quoz' / 'QUOZ' → AL QUOZ, 'HO' / 'HQ' → HO; unknown spellings are reported, never invented as a store
             location = row_data.pop('_location', None)
             if location:
                 from helpers.branch_scope import normalize_branch as _nb
                 row_data['branch_id'] = _nb(BRANCH_MAP.get(str(location).strip(), location))
-            
-            # Handle status → is_active
             status = row_data.pop('_status', None)
-            row_data['is_active'] = (status == 'Y') if status else True
-            
-            # Set work_email same as email
+            if status:
+                row_data['is_active'] = status == 'Y'
             if row_data.get('email'):
                 row_data['work_email'] = row_data['email']
-            
-            # Determine role
-            row_data['role'] = _determine_role(row_data.get('designation'), emp_id)
-            
-            # Remove None values
             row_data = {k: v for k, v in row_data.items() if v is not None}
-            row_data['updated_at'] = datetime.utcnow()
             
             try:
-                # v213.48 — Resolve existing employee by multiple keys so the
-                # user can update records even when the Excel doesn't carry
-                # the employee_id (e.g. exporting from HRMS with only names
-                # and Emirates IDs). Priority: employee_id → emirates_id →
-                # passport_number.
-                existing = await db.users.find_one({"employee_id": emp_id})
+                # v213.48 — match by employee_id → emirates_id → passport_number
+                existing = await db.users.find_one({"employee_id": emp_id}, {"_id": 0})
+                matched_by = "Employee ID"
                 if not existing and row_data.get("emirates_id"):
-                    existing = await db.users.find_one({"emirates_id": row_data["emirates_id"]})
+                    existing = await db.users.find_one({"emirates_id": row_data["emirates_id"]}, {"_id": 0})
+                    matched_by = "Emirates ID"
                 if not existing and row_data.get("passport_number"):
-                    existing = await db.users.find_one({"passport_number": row_data["passport_number"]})
+                    existing = await db.users.find_one({"passport_number": row_data["passport_number"]}, {"_id": 0})
+                    matched_by = "Passport no."
                 if existing:
-                    # Keep the canonical employee_id from the existing record
-                    # if the incoming Excel had a different / missing one.
-                    if existing.get("employee_id") and existing["employee_id"] != emp_id:
-                        row_data["employee_id"] = existing["employee_id"]
-                    await db.users.update_one(
-                        {"employee_id": existing["employee_id"]},
-                        {"$set": row_data},
-                    )
-                    updated += 1
-                else:
-                    # Default password = DOB as DDMMYYYY (falls back to the
-                    # provided default when the employee has no DOB on record).
-                    row_data['password'] = (
-                        hash_password(default_password_from_dob(row_data['date_of_birth']))
-                        if row_data.get('date_of_birth') else hashed_default
-                    )
-                    row_data['created_at'] = datetime.utcnow()
+                    eid = existing.get("employee_id") or emp_id
+                    who = {"employee_id": eid, "name": existing.get("name") or row_data.get("name"), "branch_id": existing.get("branch_id"),
+                           "matched_by": matched_by, "file_id": emp_id}
+                    if mode == "add_missing":
+                        existing_staff.append(who)
+                        continue
+                    row_data["employee_id"] = eid
+                    changes = {k: v for k, v in row_data.items() if k not in _STAFF_NO_COMPARE and not _same(existing.get(k), v)}
+                    if not changes:
+                        unchanged += 1
+                        continue
+                    if "email" in changes:
+                        changes["work_email"] = changes["email"]
+                    if "branch_id" in changes:
+                        file_branches.add(changes["branch_id"])
+                    updated_staff.append({**who, "changes": [{"field": _STAFF_LABELS.get(k, k), "old": existing.get(k), "new": v}
+                                                             for k, v in changes.items() if k != "work_email"]})
+                    if not preview:
+                        await db.users.update_one({"employee_id": eid}, {"$set": {**changes, "updated_at": datetime.utcnow()}})
+                    continue
+                if not row_data.get("name"):
+                    errors.append(f"Employee {emp_id}: Employee Name is empty — not added")
+                    continue
+                row_data.setdefault('is_active', True)
+                row_data['role'] = _determine_role(row_data.get('designation'), emp_id)
+                if row_data.get('branch_id'):
+                    file_branches.add(row_data['branch_id'])
+                new_staff.append({"employee_id": emp_id, "name": row_data.get("name"), "branch_id": row_data.get("branch_id"),
+                                  "designation": row_data.get("designation"), "department": row_data.get("department"), "role": row_data["role"]})
+                if not preview:
+                    # Default password = DOB as DDMMYYYY (falls back to the provided default when the employee has no DOB on record).
+                    row_data['password'] = (hash_password(default_password_from_dob(row_data['date_of_birth']))
+                                            if row_data.get('date_of_birth') else hashed_default)
+                    row_data['created_at'] = row_data['updated_at'] = datetime.utcnow()
                     row_data['must_change_password'] = False
                     await db.users.insert_one(row_data)
-                    created += 1
             except Exception as e:
                 errors.append(f"Employee {emp_id}: {str(e)}")
         
-        # pt.451 — imports never create stores: the branch list has ONE owner (Branch Management). Spellings
-        # that are not a store are reported so the admin adds the store or merges the spelling there.
-        from helpers.branch_sync import find_branch_master
-        unknown_branches = []
-        for bid in sorted({b for b in await db.users.distinct("branch_id", {"is_active": {"$ne": False}}) if b}):
-            if not await find_branch_master(bid):
-                unknown_branches.append(bid)
+        if not preview and (new_staff or updated_staff):
+            from routes.users import _bump_users_cache
+            _bump_users_cache()
         
+        # pt.451 — imports never create stores; spellings that are not a store are reported
+        from helpers.branch_sync import find_branch_master
+        unknown_branches = [b for b in sorted(file_branches) if not await find_branch_master(b)]
+        verb = ("would be added", "would be updated") if preview else ("added", "updated")
         return {
-            "message": f"Import complete. Created: {created}, Updated: {updated}",
-            "created": created,
-            "updated": updated,
-            "errors": errors[:10] if errors else [],
-            "total_processed": created + updated,
+            "preview": preview,
+            "mode": mode,
+            "message": (f"{len(new_staff)} new staff {verb[0]}"
+                        + (f", {len(updated_staff)} {verb[1]}" if mode == "update" else f", {len(existing_staff)} already in the app (not changed)")),
+            "created": len(new_staff),
+            "updated": len(updated_staff),
+            "unchanged": unchanged,
+            "skipped_existing": len(existing_staff),
+            "new_staff": new_staff[:500],
+            "updated_staff": updated_staff[:500],
+            "existing_staff": existing_staff[:500],
+            "errors": errors[:50],
+            "total_processed": len(new_staff) + len(updated_staff),
             "unknown_branches": unknown_branches,
-            "unknown_branches_hint": ("These branch spellings on staff records are not a store in Branch Management — add the store there, "
+            "unknown_branches_hint": ("These store spellings in the file are not a store in Branch Management — add the store there, "
                                       "or merge the spelling into an existing store (Master Settings → Branches → Branch spellings)."
                                       if unknown_branches else ""),
         }

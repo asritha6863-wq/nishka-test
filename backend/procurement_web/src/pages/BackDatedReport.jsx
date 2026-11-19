@@ -12,7 +12,7 @@ const STAGE = { draft: 'Draft', create: 'On Create PO', after_issue: 'After issu
 
 export default function BackDatedReport() {
   const nav = useNavigate();
-  const now = ym(new Date(Date.now() + 4 * 3600e3));
+  const now = new Date(Date.now() + 4 * 3600e3).toISOString().slice(0, 7);
   const [month, setMonth] = useState(now);
   const { data, loading, error } = useAsync(() => get(`/api/procurement/reports/back-dated?month=${month}`), [month]);
   const s = data?.summary;

@@ -1512,35 +1512,75 @@ async function loadSchemeLastUpload() {
 }
 
 
-async function uploadEmployees() {
+function _empEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+function _empMode() { const r = document.querySelector('input[name="emp-mode"]:checked'); return r ? r.value : 'add_missing'; }
+function empModeChanged() { const r = document.getElementById('emp-result'); if (r) { r.className = 'result'; r.innerHTML = ''; } }
+
+async function downloadStaffTemplate() {
+  try {
+    const r = await fetch(API + '/excel/employee-template.xlsx');
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Download failed');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = 'Nishka_staff_sheet.xlsx';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (e) { alert(e.message); }
+}
+
+function _empList(title, tid, rows, render, color) {
+  if (!rows.length) return '';
+  return '<details data-testid="' + tid + '" ' + (rows.length <= 15 ? 'open' : '') + ' style="margin-top:8px"><summary style="cursor:pointer;font-weight:700;color:' + color + '">' + title + ' (' + rows.length + ')</summary>'
+    + '<table style="width:100%;font-size:12px;margin-top:4px">' + rows.map(render).join('') + '</table></details>';
+}
+
+function _empPreviewHtml(d) {
+  const st = r => _empEsc(r.branch_id || '—');
+  let h = '<div data-testid="emp-import-summary" style="font-weight:700;margin-bottom:4px">' + (d.preview ? 'Check before saving: ' : '<i class="fas fa-check"></i> Saved: ') + _empEsc(d.message) + '</div>';
+  h += _empList(d.preview ? 'New staff to add' : 'New staff added', 'emp-import-new', d.new_staff || [],
+    r => '<tr data-testid="emp-new-' + _empEsc(r.employee_id) + '"><td style="padding:3px 6px;font-weight:700">' + _empEsc(r.employee_id) + '</td><td>' + _empEsc(r.name) + '</td><td>' + st(r) + '</td><td style="color:#666">' + _empEsc(r.designation || '') + '</td></tr>', '#166534');
+  h += _empList(d.preview ? 'Existing staff to update' : 'Existing staff updated', 'emp-import-updated', d.updated_staff || [],
+    r => '<tr data-testid="emp-upd-' + _empEsc(r.employee_id) + '"><td style="padding:3px 6px;font-weight:700;vertical-align:top">' + _empEsc(r.employee_id) + '</td><td style="vertical-align:top">' + _empEsc(r.name) + '</td><td>'
+      + r.changes.map(c => '<div>' + _empEsc(c.field) + ': <span style="color:#9CA3AF;text-decoration:line-through">' + _empEsc(c.old == null || c.old === '' ? '—' : c.old) + '</span> → <b>' + _empEsc(c.new) + '</b></div>').join('') + '</td></tr>', '#1D4ED8');
+  h += _empList('Already in the app — not changed', 'emp-import-existing', d.existing_staff || [],
+    r => '<tr><td style="padding:3px 6px;font-weight:700">' + _empEsc(r.employee_id) + '</td><td>' + _empEsc(r.name) + '</td><td>' + st(r) + '</td><td style="color:#666">' + (r.matched_by !== 'Employee ID' ? 'matched by ' + _empEsc(r.matched_by) + ' (file ID ' + _empEsc(r.file_id) + ')' : '') + '</td></tr>', '#6B7280');
+  if (d.unchanged) h += '<div data-testid="emp-import-unchanged" style="color:#6B7280;margin-top:6px">' + d.unchanged + ' existing staff already match the file.</div>';
+  if ((d.errors || []).length) h += '<div data-testid="emp-import-errors" style="margin-top:8px;color:#B91C1C;font-size:12.5px">' + d.errors.map(_empEsc).join('<br>') + '</div>';
+  if ((d.unknown_branches || []).length) {
+    h += '<div data-testid="emp-import-unknown-branches" style="margin-top:8px;padding:8px 10px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;color:#92400E;font-size:12.5px"><b>Branch spellings that are not a store:</b> ' + d.unknown_branches.map(_empEsc).join(', ') + '. ' + _empEsc(d.unknown_branches_hint || '') + ' <a href="#" onclick="navigate(\'branches\');return false" style="color:#1d4ed8">Open Branch Management</a></div>';
+  }
+  if (d.preview) {
+    const n = d.created + d.updated;
+    h += '<div style="display:flex;gap:8px;margin-top:10px">' + (n ? '<button class="btn btn-primary" style="background:#7C3AED" data-testid="emp-import-save" onclick="uploadEmployees(true)">Save — ' + (d.created ? 'add ' + d.created + ' staff' : '') + (d.created && d.updated ? ' and ' : '') + (d.updated ? 'update ' + d.updated : '') + '</button>' : '<span data-testid="emp-import-nothing" style="color:#166534;font-weight:700">Nothing to save — everyone in the file is already in the app.</span>')
+      + '<button class="btn" style="background:#fff;color:#374151;border:1px solid #D1D5DB" data-testid="emp-import-cancel" onclick="empModeChanged()">Cancel</button></div>';
+  }
+  return h;
+}
+
+async function uploadEmployees(save) {
   const input = document.getElementById('emp-file');
   const pwd = document.getElementById('emp-password').value;
   const defPwd = document.getElementById('emp-default-pwd').value || 'test123';
   const result = document.getElementById('emp-result');
   const btn = document.getElementById('emp-btn');
   if(!input.files.length) return;
-  btn.disabled=true; btn.innerHTML='<span class="loading"></span> Importing...';
+  btn.disabled=true; btn.innerHTML='<span class="loading"></span> ' + (save ? 'Saving...' : 'Reading the file...');
   const fd = new FormData();
   fd.append('file', input.files[0]);
   try {
-    let url = API+'/excel/upload-employees?default_password='+encodeURIComponent(defPwd);
+    let url = API+'/excel/upload-employees?default_password='+encodeURIComponent(defPwd)+'&mode='+_empMode()+'&preview='+(save ? 'false' : 'true');
     if(pwd) url += '&file_password='+encodeURIComponent(pwd);
     const res = await fetch(url, {method:'POST', body:fd});
     const data = await res.json();
     if(res.ok) {
-      let msg = data.message || 'Import complete';
-      if(data.errors && data.errors.length) msg += ' | Errors: '+data.errors.join('; ');
       result.className='result show success';
-      result.innerHTML='<strong>'+msg+'</strong><br>Created: '+(data.created||0)+' | Updated: '+(data.updated||0)+' | Total: '+(data.total_processed||0);
-      if (data.unknown_branches && data.unknown_branches.length) {
-        result.innerHTML += '<div data-testid="emp-import-unknown-branches" style="margin-top:8px;padding:8px 10px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;color:#92400E;font-size:12.5px"><b>Branch spellings that are not a store:</b> '+data.unknown_branches.join(', ')+'. '+(data.unknown_branches_hint||'')+' <a href="#" onclick="navigate(\'branches\');return false" style="color:#1d4ed8">Open Branch Management</a></div>';
-      }
+      result.innerHTML=_empPreviewHtml(data);
     } else {
       result.className='result show error';
-      result.textContent='Error: '+(data.detail||data.message||'Upload failed');
+      result.textContent='Error: '+(typeof data.detail === 'string' ? data.detail : (data.message||'Upload failed'));
     }
   } catch(e) { result.className='result show error'; result.textContent='Error: '+e.message; }
-  btn.disabled=false; btn.innerHTML='Upload Employees';
+  btn.disabled=false; btn.innerHTML='Check file';
 }
 
 async function loadConsolidated() {
