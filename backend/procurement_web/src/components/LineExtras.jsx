@@ -99,7 +99,7 @@ export function SealPreview({ on, testId }) {
         ))}
       </div>
       <img src={sealImg} alt="" className="absolute w-[40px] h-[40px] transition-[opacity,transform] duration-300" style={{ right: 2, bottom: -3, opacity: on ? 0.92 : 0, transform: `rotate(-10deg) scale(${on ? 1 : 1.25})` }} data-testid={`${testId}-seal`} />
-      {!on && <span className="absolute right-1 bottom-0.5 text-[7px] font-bold text-ink/35">no seal</span>}
+      {!on && <span className="absolute right-1 bottom-0.5 text-[7.5px] font-bold text-ink/60">no seal</span>}
     </div>
   );
 }
