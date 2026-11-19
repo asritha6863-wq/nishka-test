@@ -23,7 +23,7 @@ type PR = {
   requested_by: { name: string; employee_id: string }; for_employee?: string | { name?: string; employee_id?: string } | null; needed_by?: string | null; priority?: string; justification?: string; lines: Line[]; est_total: number;
   approvals: Approval[]; steps: Step[]; can_act: boolean; acting_on_behalf?: boolean; is_owner: boolean; waiting_on: { name: string }[]; category_name?: string; category_owners?: { name: string }[];
   budget?: { headline?: string; over?: boolean } | null; attachments?: { file_id: string; name: string; size?: number }[]; quotations?: { quote_id: string; supplier_name?: string; total?: number; selected?: boolean }[];
-  po?: { po_id?: string; number?: string; status?: string; total?: number; supplier?: { name?: string }; expected_delivery?: string; can_receive?: boolean; can_set_po_date?: boolean; po_date?: string | null; po_date_reason?: string; created_at?: string; version?: number; po_date_resend?: boolean } | null; external_po?: { po_number?: string; supplier_name?: string; total?: number; expected_delivery?: string } | null;
+  po?: { po_id?: string; number?: string; status?: string; total?: number; supplier?: { name?: string }; expected_delivery?: string; can_receive?: boolean; can_set_po_date?: boolean; po_date?: string | null; po_date_reason?: string; created_at?: string; version?: number; po_date_resend?: boolean; po_date_limit?: { days?: number; from?: string; earliest?: string; note?: string } } | null; external_po?: { po_number?: string; supplier_name?: string; total?: number; expected_delivery?: string } | null;
   invoice?: { inv_number?: string; status?: string; total?: number } | null; ticket_number?: string | null; ticket_id?: string | null; setup_tickets?: { ticket_id: string; ticket_number: string; kind_label?: string }[];
   is_aging?: boolean; aging_days?: number; over_budget?: boolean; submitted_at?: string; created_at?: string; po_issuers?: { name: string }[]; post_approval?: Record<string, boolean>;
   currency?: string; fx_text?: string; est_total_fc?: number; vat_applies?: boolean; payment_condition?: string; with_weights?: boolean;  // pt.544
@@ -172,7 +172,7 @@ export default function RequisitionDetail() {
             ))}
           </View>
           <CommentsCard prId={pr.pr_id} />
-          {poDateOpen && pr.po?.po_id && <PoDateSheet po={{ po_id: pr.po.po_id, number: pr.po.number || '', po_date: pr.po.po_date, po_date_reason: pr.po.po_date_reason, created_at: pr.po.created_at, status: pr.po.status, version: pr.po.version }} onClose={() => setPoDateOpen(false)} onSaved={load} />}
+          {poDateOpen && pr.po?.po_id && <PoDateSheet po={{ po_id: pr.po.po_id, number: pr.po.number || '', po_date: pr.po.po_date, po_date_reason: pr.po.po_date_reason, created_at: pr.po.created_at, status: pr.po.status, version: pr.po.version, po_date_limit: pr.po.po_date_limit }} onClose={() => setPoDateOpen(false)} onSaved={load} />}
         </ScrollView>
       )}
       {!!pr && pr.status === 'draft' && !!pr.is_owner && (

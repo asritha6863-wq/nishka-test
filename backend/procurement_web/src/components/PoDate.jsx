@@ -21,23 +21,30 @@ export function PoDateNote({ po }) {
   );
 }
 
-const Chip = ({ on, onClick, testId, children }) => (
-  <button type="button" onClick={onClick} data-testid={testId}
-    className={`pill !py-1 !px-3 border transition-colors ${on ? 'bg-ink text-white border-ink' : 'bg-white text-ink/65 border-ink/15 hover:border-brand hover:text-brand'}`}>{children}</button>
+const Chip = ({ on, off, onClick, testId, children }) => (
+  <button type="button" onClick={onClick} disabled={off} data-testid={testId} title={off ? 'Beyond the back-date limit' : undefined}
+    className={`pill !py-1 !px-3 border transition-colors ${on ? 'bg-ink text-white border-ink' : off ? 'bg-white text-ink/25 border-ink/10 line-through cursor-not-allowed' : 'bg-white text-ink/65 border-ink/15 hover:border-brand hover:text-brand'}`}>{children}</button>
 );
 
+/** pt.549 — the date is earlier than the back-date limit allows */
+export const tooEarly = (iso, limit) => !!iso && !!limit?.earliest && iso < limit.earliest;
+
 /** Quick "7 / 10 / 14 days back" + a dd/mm/yyyy picker + the reason. value '' = the real date (allowReal). */
-export function PoDateFields({ value, reason, onChange, testId = 'po-date', allowReal = false }) {
+export function PoDateFields({ value, reason, onChange, testId = 'po-date', allowReal = false, limit }) {
   const set = (patch) => onChange({ po_date: value, reason, ...patch });
+  const early = tooEarly(value, limit);
   return (
     <div className="space-y-3" data-testid={`${testId}-fields`}>
       <div className="flex flex-wrap gap-1.5">
         {allowReal && <Chip on={!value} onClick={() => set({ po_date: '' })} testId={`${testId}-quick-0`}>Today (real date)</Chip>}
-        {QUICK.map((n) => <Chip key={n} on={value === daysBack(n)} onClick={() => set({ po_date: daysBack(n) })} testId={`${testId}-quick-${n}`}>{n} days back</Chip>)}
+        {QUICK.map((n) => <Chip key={n} on={value === daysBack(n)} off={tooEarly(daysBack(n), limit)} onClick={() => set({ po_date: daysBack(n) })} testId={`${testId}-quick-${n}`}>{n} days back</Chip>)}
       </div>
+      {limit?.note && <div className={`text-[11.5px] font-semibold ${early ? 'text-rust' : 'text-ink/50'}`} data-testid={`${testId}-limit`}>
+        {early ? `${fmtDate(value)} is too far back. ` : ''}{limit.note}. Only SuperAdmin or 007 can change this limit.
+      </div>}
       <div className="grid sm:grid-cols-2 gap-3">
         <Field label="PO date" hint={value ? `Printed on the PO as ${fmtDate(value)}` : 'Today\u2019s date is printed on the PO'}>
-          <DateInput max={uaeToday()} value={value} onChange={(e) => set({ po_date: e.target.value })} data-testid={`${testId}-input`} />
+          <DateInput min={limit?.earliest} max={uaeToday()} value={value} onChange={(e) => set({ po_date: e.target.value })} data-testid={`${testId}-input`} />
         </Field>
         {!!value && <Field label="Reason (required)" className="sm:col-span-2" hint="e.g. Supplier asked for a PO dated before shipment">
           <Textarea rows={2} value={reason} onChange={(e) => set({ reason: e.target.value })} data-testid={`${testId}-reason`} />
@@ -73,13 +80,13 @@ export function PoDateModal({ po, open, onClose, onSaved }) {
       {err && <div className="mb-3"><Notice tone="error" testId="po-date-error">{err}</Notice></div>}
       {issued && <div className="mb-3"><Notice tone="warn" testId="po-date-issued-note">This PO is already {po.status === 'issued' ? 'issued' : po.status.replace('_', ' ')}. Saving makes it <b>version {Number(po.version || 0) + 1}</b> — then re-send the new PDF to the supplier.</Notice></div>}
       <div className="text-[12.5px] text-ink/60 mb-3">Printed on the PO PDF instead of the real date. The real dates stay in the history — created {fmtDateTime(po.created_at)}{po.issued_at ? `, issued ${fmtDateTime(po.issued_at)}` : ''}.</div>
-      <PoDateFields value={f.po_date} reason={f.reason} onChange={setF} />
+      <PoDateFields value={f.po_date} reason={f.reason} onChange={setF} limit={po.po_date_limit} />
       {!f.po_date && <div className="text-[11.5px] text-ink/45 mt-2" data-testid="po-date-pick-hint">Pick 7 / 10 / 14 days back or type a date (dd/mm/yyyy).</div>}
       <div className="flex flex-wrap justify-between gap-2 mt-5">
         {po.po_date ? <button className="btn-ghost" disabled={busy} onClick={() => send({ po_date: '' }, 'PO date back to the real date')} data-testid="po-date-clear"><RotateCcw size={14} /> Use the real date</button> : <span />}
         <div className="flex gap-2">
           <button className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={busy || !f.po_date || !f.reason.trim() || (f.po_date === (po.po_date || '') && f.reason.trim() === (po.po_date_reason || ''))} onClick={() => send(f, `PO date set to ${fmtDate(f.po_date)}`)} data-testid="po-date-save"><CalendarClock size={14} /> Save PO date</button>
+          <button className="btn-primary" disabled={busy || !f.po_date || !f.reason.trim() || tooEarly(f.po_date, po.po_date_limit) || (f.po_date === (po.po_date || '') && f.reason.trim() === (po.po_date_reason || ''))} onClick={() => send(f, `PO date set to ${fmtDate(f.po_date)}`)} data-testid="po-date-save"><CalendarClock size={14} /> Save PO date</button>
         </div>
       </div>
     </Modal>

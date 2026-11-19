@@ -21,6 +21,7 @@ const mask = (raw) => {
   return [d.slice(0, 2), d.slice(2, 4), d.slice(4)].filter(Boolean).join('/');
 };
 const today = () => new Date(Date.now() + 4 * 3600e3).toISOString().slice(0, 10);
+const rangeText = (min, max) => (min && max ? `Pick a date from ${isoToDmy(min)} to ${isoToDmy(max)}` : min ? `Earliest allowed: ${isoToDmy(min)}` : max ? `Latest allowed: ${isoToDmy(max)}` : 'Not a valid date (dd/mm/yyyy)');
 const inRange = (iso, min, max) => (!min || iso >= min.slice(0, 10)) && (!max || iso <= max.slice(0, 10));
 
 export function DateInput({ value, onChange, min, max, disabled, className = '', placeholder = 'dd/mm/yyyy', ...rest }) {
@@ -52,6 +53,7 @@ export function DateInput({ value, onChange, min, max, disabled, className = '',
         onChange={(e) => type(e.target.value)} onBlur={() => { setText(isoToDmy(iso)); setBad(false); }}
         className={`input pr-9 num ${bad ? '!border-rust' : ''} ${className}`} />
       <button type="button" disabled={disabled} onClick={toggle} className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-ink/45 hover:text-brand hover:bg-ink/5 transition-colors" data-testid={`${tid}-cal`} aria-label="Open calendar"><CalendarDays size={15} /></button>
+      {bad && <div className="text-[11px] font-semibold text-rust mt-1" data-testid={`${tid}-range-error`}>{rangeText(min, max)}</div>}
       {open && <Calendar anchor={box} at={open} setAt={setOpen} iso={iso} min={min} max={max} tid={tid} onPick={(v) => { emit(v); setOpen(null); }} onClose={() => setOpen(null)} />}
     </div>
   );

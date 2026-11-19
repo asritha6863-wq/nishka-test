@@ -106,6 +106,10 @@ DEFAULT_SETTINGS = {
     "supplier_editor_ids": ["114", "016", "033"],
     # pt.545 — may set a back-dated PO date on a draft PO (supplier asks for it): Vibin, Javeed (007), Tharique. SuperAdmins always.
     "po_date_editor_ids": ["006", "007", "107"],
+    # pt.549 — how far back a PO may be dated (applies to everyone); only SuperAdmin / 007 change it.
+    # "created": counted from the day the PO was created · "today": counted from today
+    "po_backdate_max_days": 10,
+    "po_backdate_from": "created",
 }
 STAGE_ORDERS = ("budget_operations_finance", "budget_finance_operations")
 COO_ROLES = {"coo", "chairman", "md"}
@@ -567,6 +571,8 @@ class SettingsUpdate(BaseModel):
     quote_scanner_ids: Optional[List[str]] = None  # pt.441
     supplier_editor_ids: Optional[List[str]] = None  # pt.545
     po_date_editor_ids: Optional[List[str]] = None  # pt.545
+    po_backdate_max_days: Optional[int] = None  # pt.549 — SuperAdmin / 007 only
+    po_backdate_from: Optional[str] = None
     finance_ids: Optional[List[str]] = None
     pay_approver_ids: Optional[List[str]] = None  # pt.517
     payer_ids: Optional[List[str]] = None  # pt.517
@@ -814,6 +820,8 @@ async def me(request: Request):
         "request_types": [{"key": t, "label": TYPE_LABELS[t]} for t in REQUEST_TYPES],
         # pt.305 — who approves MY need first (empty for management)
         "line_manager": await _line_manager_people(str(actor.get("employee_id") or "")),
+        "po_date_limit": po_date_limit(settings),   # pt.549 — 'Create PO' back-date picker
+        "can_edit_backdate_limit": backdate_limit_admin(actor),
     }
 
 
@@ -848,6 +856,12 @@ async def update_settings(body: SettingsUpdate, request: Request):
     if not caps["admin"]:
         raise HTTPException(status_code=403, detail="Only SuperAdmin can change procurement settings")
     upd = {k: v for k, v in body.model_dump().items() if v is not None}
+    if any(k in upd and upd[k] != settings.get(k) for k in ("po_backdate_max_days", "po_backdate_from")) and not backdate_limit_admin(actor):
+        raise HTTPException(status_code=403, detail="Only SuperAdmin or 007 can change how far back a PO can be dated")
+    if "po_backdate_max_days" in upd and not (0 <= upd["po_backdate_max_days"] <= 365):
+        raise HTTPException(status_code=400, detail="Back-date limit must be 0–365 days (0 = no back-dating)")
+    if "po_backdate_from" in upd and upd["po_backdate_from"] not in ("created", "today"):
+        raise HTTPException(status_code=400, detail="Back-date limit must count from 'created' (the day the PO was created) or 'today'")
     if "coo_threshold" in upd and upd["coo_threshold"] < 0:
         raise HTTPException(status_code=400, detail="Threshold must be ≥ 0")
     if "aging_working_days" in upd and not (0.5 <= upd["aging_working_days"] <= 30):
@@ -1803,6 +1817,7 @@ async def get_requisition(pr_id: str, request: Request):
             pr["po"]["can_receive"] = pr["po"]["status"] in ("issued", "partially_received") and bool(caps["procurement"] or caps["manager"] or caps["admin"])
             pr["po"]["can_set_po_date"] = pr["po"]["status"] in PO_DATE_STATUSES and bool(caps["po_date_editor"])   # pt.546 / pt.548 — phone app
             pr["po"]["po_date_resend"] = po_date_resend(pr["po"])
+            pr["po"]["po_date_limit"] = po_date_limit(settings, str(pr["po"].get("created_at") or ""))   # pt.549
     if pr.get("inv_id"):
         pr["invoice"] = await db.proc_invoices.find_one({"inv_id": pr["inv_id"]}, {"_id": 0, "history": 0, "lines": 0})
     return pr
@@ -2505,7 +2520,7 @@ async def convert_to_po(pr_id: str, body: ConvertIn, request: Request):
     if (body.po_date or "").strip():
         if not caps["po_date_editor"]:
             raise HTTPException(status_code=403, detail="Only SuperAdmin or the people named under 'Can set a back-dated PO date' can back-date a PO")
-        po_date_fields(body.po_date, body.po_date_reason, actor)   # validate before the PO number is taken
+        po_date_fields(body.po_date, body.po_date_reason, actor, settings)   # validate before the PO number is taken
     return _clean(await _make_po(pr, body, actor, settings, qid))
 
 
@@ -2587,7 +2602,7 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
         "ref_no": (quote or {}).get("quote_ref") or "", "ref_date": (quote or {}).get("quote_date") or None, "version": 0,
     }
     if (getattr(body, "po_date", None) or "").strip():   # pt.548 — back-dated on 'Create PO'
-        sets, note = po_date_fields(body.po_date, body.po_date_reason, actor, po["created_at"])
+        sets, note = po_date_fields(body.po_date, body.po_date_reason, actor, settings, po["created_at"])
         po.update(sets)
         po["history"].append(_hist(actor, "po_date_set", note))
     await db.proc_purchase_orders.insert_one(po)
@@ -2688,6 +2703,8 @@ async def draft_po_dates(request: Request, q: Optional[str] = None):
     proj = {"_id": 0, "po_id": 1, "number": 1, "pr_id": 1, "pr_number": 1, "branch": 1, "supplier.name": 1, "total": 1, "currency": 1, "created_at": 1, "created_by": 1,
             "po_date": 1, "po_date_reason": 1, "po_date_set_by": 1, "status": 1, "version": 1, "issued_at": 1}
     rows = await db.proc_purchase_orders.find(filt, proj).sort("created_at", -1).to_list(100)
+    for r in rows:   # pt.549 — the earliest date each PO may carry
+        r["po_date_limit"] = po_date_limit(settings, str(r.get("created_at") or ""))
     return {"can_set": True, "rows": rows}
 
 
@@ -2730,6 +2747,7 @@ async def get_po(po_id: str, request: Request):
         po["total_aed"] = fx.to_aed(po.get("total"), po["currency"], po.get("fx_per_aed"))
     po["can_set_po_date"] = bool(caps["po_date_editor"]) and po["status"] in PO_DATE_STATUSES   # pt.545 / pt.548 — issued POs too
     po["po_date_resend"] = po_date_resend(po)
+    po["po_date_limit"] = po_date_limit(settings, str(po.get("created_at") or ""))   # pt.549
     return po
 
 
@@ -2748,8 +2766,35 @@ def po_doc_date(po: dict):
 PO_DATE_STATUSES = ("draft", "issued", "partially_received", "received")   # pt.548 — not once closed / cancelled
 
 
-def po_date_fields(raw: Optional[str], reason: Optional[str], actor: dict, created: str = "") -> tuple:
-    """pt.548 — validated back-dated PO date → (fields to $set, history note). Blank date = back to the real date."""
+def _uae_day(iso: str = ""):
+    if not iso:
+        return (datetime.now(timezone.utc) + timedelta(hours=4)).date()
+    t = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    return ((t if t.tzinfo else t.replace(tzinfo=timezone.utc)) + timedelta(hours=4)).date() if "T" in str(iso) else t.date()
+
+
+def backdate_limit_admin(actor: dict) -> bool:
+    """pt.549 — only SuperAdmin and 007 set how far back a PO can be dated."""
+    return str(actor.get("role") or "").lower() == "superadmin" or str(actor.get("employee_id") or "") == "007"
+
+
+def po_date_limit(settings: dict, created: str = "") -> dict:
+    """pt.549 — earliest PO date allowed: N days before the day the PO was created (or before today, per Settings). A new PO = today."""
+    days = int(settings.get("po_backdate_max_days") if settings.get("po_backdate_max_days") is not None else 10)
+    frm = settings.get("po_backdate_from") or "created"
+    base = _uae_day(created if frm == "created" else "")
+    earliest = base - timedelta(days=days)
+    if not days:
+        note = "Back-dating is switched off (limit 0 days)"
+    else:
+        note = f"Up to {days} days back from " + (f"the day the PO was created ({base.strftime('%d/%m/%Y')})" if frm == "created" and created else "today") + \
+            f" — earliest {earliest.strftime('%d/%m/%Y')}"
+    return {"days": days, "from": frm, "earliest": earliest.isoformat(), "note": note}
+
+
+def po_date_fields(raw: Optional[str], reason: Optional[str], actor: dict, settings: dict, created: str = "") -> tuple:
+    """pt.548 — validated back-dated PO date → (fields to $set, history note). Blank date = back to the real date.
+    pt.549 — never earlier than the back-date limit (Settings, SuperAdmin / 007)."""
     raw, reason = (raw or "").strip()[:10], (reason or "").strip()[:300]
     if not raw:
         return {"po_date": None, "po_date_reason": "", "po_date_set_by": None, "po_date_set_at": None}, "PO date back to the real date"
@@ -2759,6 +2804,10 @@ def po_date_fields(raw: Optional[str], reason: Optional[str], actor: dict, creat
         raise HTTPException(status_code=400, detail="PO date must be a valid date")
     if d > (datetime.now(timezone.utc) + timedelta(hours=4)).date():
         raise HTTPException(status_code=400, detail="The PO date cannot be in the future")
+    lim = po_date_limit(settings, created)
+    if d.isoformat() < lim["earliest"]:
+        raise HTTPException(status_code=400, detail=f"{d.strftime('%d/%m/%Y')} is too far back. {lim['note']}. "
+                                                    "Only SuperAdmin or 007 can change this limit (Procurement → Settings).")
     if not reason:
         raise HTTPException(status_code=400, detail="Give a reason for the PO date (e.g. supplier asked for a PO dated before shipment)")
     note = f"PO date set to {d.strftime('%d/%m/%Y')}" + (f" (created {datetime.strptime(created[:10], '%Y-%m-%d').strftime('%d/%m/%Y')})" if created else "") + f" — {reason}"
@@ -2781,7 +2830,7 @@ async def set_po_date(po_id: str, body: PoDateIn, request: Request):
     po = await _get_po(po_id, actor, caps)
     if po["status"] not in PO_DATE_STATUSES:
         raise HTTPException(status_code=400, detail=f"The PO date cannot be changed on a {po['status']} PO")
-    sets, note = po_date_fields(body.po_date, body.reason, actor, str(po.get("created_at") or ""))
+    sets, note = po_date_fields(body.po_date, body.reason, actor, settings, str(po.get("created_at") or ""))
     if sets["po_date"] == po.get("po_date") and sets["po_date_reason"] == (po.get("po_date_reason") or ""):
         return await get_po(po_id, request)   # pt.548 — nothing changed: no new version, no alert
     if po["status"] != "draft":
