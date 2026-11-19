@@ -13,6 +13,7 @@ import { useAuthStore } from '../../store/authStore';
 import { DhText } from '../../components/Dirham';
 import { CommentsCard } from '../../components/procurement/CommentsCard';
 import { GrnList } from '../../components/procurement/GrnList';
+import { PoDateSheet } from '../../components/procurement/PoDateSheet';
 import { Chain, ACTION_META, Action, InboxRow, ActionModal, useRequisitionAction, money, ddmmyyyy, DONE_STATES, Step, forName } from '../../components/procurement/shared';
 
 type Line = { line_id: string; description: string; qty: number; unit?: string; est_unit_price?: number; est_total?: number; item_id?: string | null; price_is_total?: boolean; gross_weight?: number | null; net_weight?: number | null; brand?: string; model?: string };
@@ -22,7 +23,7 @@ type PR = {
   requested_by: { name: string; employee_id: string }; for_employee?: string | { name?: string; employee_id?: string } | null; needed_by?: string | null; priority?: string; justification?: string; lines: Line[]; est_total: number;
   approvals: Approval[]; steps: Step[]; can_act: boolean; acting_on_behalf?: boolean; is_owner: boolean; waiting_on: { name: string }[]; category_name?: string; category_owners?: { name: string }[];
   budget?: { headline?: string; over?: boolean } | null; attachments?: { file_id: string; name: string; size?: number }[]; quotations?: { quote_id: string; supplier_name?: string; total?: number; selected?: boolean }[];
-  po?: { po_id?: string; number?: string; status?: string; total?: number; supplier?: { name?: string }; expected_delivery?: string; can_receive?: boolean } | null; external_po?: { po_number?: string; supplier_name?: string; total?: number; expected_delivery?: string } | null;
+  po?: { po_id?: string; number?: string; status?: string; total?: number; supplier?: { name?: string }; expected_delivery?: string; can_receive?: boolean; can_set_po_date?: boolean; po_date?: string | null; po_date_reason?: string; created_at?: string } | null; external_po?: { po_number?: string; supplier_name?: string; total?: number; expected_delivery?: string } | null;
   invoice?: { inv_number?: string; status?: string; total?: number } | null; ticket_number?: string | null; ticket_id?: string | null; setup_tickets?: { ticket_id: string; ticket_number: string; kind_label?: string }[];
   is_aging?: boolean; aging_days?: number; over_budget?: boolean; submitted_at?: string; created_at?: string; po_issuers?: { name: string }[]; post_approval?: Record<string, boolean>;
   currency?: string; fx_text?: string; est_total_fc?: number; vat_applies?: boolean; payment_condition?: string; with_weights?: boolean;  // pt.544
@@ -35,6 +36,7 @@ export default function RequisitionDetail() {
   const { id, act: actParam } = useLocalSearchParams<{ id: string; act?: string }>();
   const { user, isLoading } = useAuthStore();
   const [pr, setPr] = useState<PR | null>(null);
+  const [poDateOpen, setPoDateOpen] = useState(false);   // pt.546
   const [err, setErr] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const load = useCallback(async () => {
@@ -130,6 +132,13 @@ export default function RequisitionDetail() {
             <View style={styles.card} testID="pr-detail-po">
               <Text style={styles.cardTitle}>Order & billing</Text>
               {!!(pr.po || pr.external_po) && <DhText style={styles.v} testID="pr-detail-po-line" text={`PO ${pr.po?.number || pr.external_po?.po_number || ''} · ${pr.po?.supplier?.name || pr.external_po?.supplier_name || 'supplier'} · ${money(pr.po?.total || pr.external_po?.total || 0, cur)}${(pr.po?.expected_delivery || pr.external_po?.expected_delivery) ? ` · expected ${ddmmyyyy(pr.po?.expected_delivery || pr.external_po?.expected_delivery)}` : ''}`} />}
+              {!!pr.po?.po_date && <Text style={[styles.sub, { color: '#B45309', fontWeight: '800' }]} testID="pr-detail-po-date">PO dated {ddmmyyyy(pr.po.po_date)}{pr.po.po_date_reason ? ` · ${pr.po.po_date_reason}` : ''}</Text>}
+              {!!pr.po?.can_set_po_date && (
+                <TouchableOpacity style={styles.poDateBtn} onPress={() => setPoDateOpen(true)} testID="pr-detail-po-date-btn">
+                  <Ionicons name="calendar-outline" size={15} color={Colors.primary} />
+                  <Text style={styles.poDateTxt}>{pr.po.po_date ? 'Change the PO date' : 'Set a back-dated PO date'}</Text>
+                </TouchableOpacity>
+              )}
               {!!pr.invoice && <DhText style={styles.v} testID="pr-detail-invoice-line" text={`Invoice ${pr.invoice.inv_number || ''} · ${pr.invoice.status} · ${money(pr.invoice.total || 0, cur)}`} />}
               {!!pr.po?.can_receive && !!pr.po.po_id && (
                 <TouchableOpacity style={styles.receiveBtn} onPress={() => router.push(`/procurement/receive?po_id=${pr.po!.po_id}` as any)} testID="pr-detail-receive">
@@ -162,6 +171,7 @@ export default function RequisitionDetail() {
             ))}
           </View>
           <CommentsCard prId={pr.pr_id} />
+          {poDateOpen && pr.po?.po_id && <PoDateSheet po={{ po_id: pr.po.po_id, number: pr.po.number || '', po_date: pr.po.po_date, po_date_reason: pr.po.po_date_reason, created_at: pr.po.created_at }} onClose={() => setPoDateOpen(false)} onSaved={load} />}
         </ScrollView>
       )}
       {!!pr && pr.status === 'draft' && !!pr.is_owner && (
@@ -193,6 +203,8 @@ export default function RequisitionDetail() {
 }
 
 const styles = StyleSheet.create({
+  poDateBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 9, borderWidth: 1, borderColor: Colors.primary, marginTop: 6 },
+  poDateTxt: { fontSize: 12, fontWeight: '800', color: Colors.primary },
   container: { flex: 1, backgroundColor: Colors.background },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderBottomWidth: 1, borderBottomColor: Colors.border, backgroundColor: Colors.cardBackground },
   headerTitle: { fontSize: 18, fontWeight: '800', color: Colors.textPrimary },

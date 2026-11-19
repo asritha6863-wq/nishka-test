@@ -661,6 +661,29 @@ async def notify_people(pr: dict, kind: str, people: list, actor: Optional[dict]
                            notif_title=head[:80], notif_type=f"proc_{kind}", exclude_id=str((actor or {}).get("employee_id") or "") or None)
 
 
+async def notify_po_date(po: dict, actor: dict, settings: dict) -> list:
+    """pt.546 — the PO's creator hears (WhatsApp + e-mail + bell) that the in-charge set / reset the PO date on the draft, so they can issue it."""
+    creator = str((po.get("created_by") or {}).get("employee_id") or "")
+    if not creator or creator == str(actor.get("employee_id") or ""):
+        return []
+    people = await _contacts({"employee_id": creator})
+    if not people:
+        return []
+    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "history": 0}) or {"pr_id": po.get("pr_id"), "number": po.get("pr_number"), "branch": po.get("branch")}
+    who = actor.get("name") or "Procurement"
+    if po.get("po_date"):
+        d = datetime.strptime(po["po_date"], "%Y-%m-%d").strftime("%d/%m/%Y")
+        head = f"📅 PO dated {d} · {po.get('number')}"
+        lead = f"{who} set the PO date of {po.get('number')} to {d}" + (f" ({po['po_date_reason'][:120]})" if po.get("po_date_reason") else "") + ". Please issue the PO to the supplier."
+    else:
+        head = f"📅 PO date reset · {po.get('number')}"
+        lead = f"{who} set the PO date of {po.get('number')} back to the real date. Please issue the PO to the supplier."
+    link = po_link(po["po_id"])
+    return await _dispatch(kind="po_date_set", pr=pr, people=people, wa_text=f"{head} | {lead} | Open: {link}", subject=f"[Nishka One] {head}",
+                           html=_html(head, lead, [("Supplier", (po.get("supplier") or {}).get("name") or ""), ("PO total", _money(po.get("total"), po.get("currency")))], "Open purchase order", link, "#0F766E"),
+                           settings=settings, notif_title=head[:80], notif_type="proc_po_date_set", po=po)
+
+
 async def notify_po_cancelled(po: dict, actor: dict, settings: dict, reason: str = "") -> dict:
     """pt.499 — a cancelled PO: every colleague told about this request since the PO was raised (PO created / issued / signature /
     ready-for-PO alerts), the requester and the PO's creator get 'cancelled — ignore the earlier message'; the supplier too when the

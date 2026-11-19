@@ -17,6 +17,7 @@ import { Row, InboxRow, InboxItem, RequisitionRow, ActionModal, useRequisitionAc
 import { DhText } from '../../components/Dirham';
 import { PoApprovals, PoToApprove } from '../../components/procurement/PoApprovals';
 import { PaymentApprovals, PayReq } from '../../components/procurement/PaymentApprovals';
+import { DraftPoDates } from '../../components/procurement/DraftPoDates';
 
 type Tab = 'overview' | 'requests' | 'approvals';
 const FILTERS: [string, string][] = [['open', 'Open'], ['pending', 'Awaiting approval'], ['done', 'Approved & ordered'], ['draft', 'Drafts'], ['closed', 'Rejected / closed'], ['mine', 'Mine']];
@@ -160,6 +161,7 @@ function ApprovalsTab({ onChanged }: { onChanged: () => void }) {
       {!!err && <Text style={styles.err}>{err}</Text>}
       {d && (
         <>
+          <DraftPoDates refresh={d} />
           <PoApprovals rows={d.pos_to_approve || []} onDone={async () => { await load(); onChanged(); }} />
           <PaymentApprovals toApprove={d.payments_to_approve || []} toPay={d.payments_to_pay || []} onDone={async () => { await load(); onChanged(); }} />
           <View style={[styles.card, { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]} testID="procurement-inbox">

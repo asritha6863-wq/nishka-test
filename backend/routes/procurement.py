@@ -1126,6 +1126,43 @@ def _supplier_tax(body: SupplierIn) -> dict:
     return {"country": country, "trn": trn, "tax_label": fx.tax_label(country) if country else "TRN", "currency": fx.supplier_currency({"country": country})}
 
 
+class SupplierCountryRow(BaseModel):
+    supplier_id: str
+    country: str
+    trn: Optional[str] = ""
+
+
+class SupplierCountriesIn(BaseModel):
+    rows: List[SupplierCountryRow]
+
+
+@router.put("/suppliers/countries")
+async def tag_supplier_countries(body: SupplierCountriesIn, request: Request):
+    """pt.546 — 'Suppliers without a country' clean-up: country + TRN / GSTIN for many suppliers in one go. Each row is checked on its own;
+    the bad ones come back with the reason, the good ones are saved."""
+    actor, settings, caps = await _ctx(request)
+    if not caps["supplier_editor"]:
+        raise HTTPException(status_code=403, detail="Only procurement (or the people named under 'Can add / edit suppliers') can edit suppliers")
+    out = []
+    for r in body.rows[:200]:
+        sup = await db.proc_suppliers.find_one({"supplier_id": r.supplier_id}, {"_id": 0, "supplier_id": 1, "name": 1, "country": 1})
+        country = fx.supplier_country({"country": r.country})
+        try:
+            if not sup:
+                raise ValueError("Supplier not found")
+            if not country:
+                raise ValueError("Pick UAE, India or Other")
+            trn = fx.clean_tax_no(country, r.trn)
+        except ValueError as e:
+            out.append({"supplier_id": r.supplier_id, "ok": False, "error": str(e)})
+            continue
+        upd = {"country": country, "trn": trn, "tax_label": fx.tax_label(country), "currency": fx.supplier_currency({"country": country}), "updated_at": _now(), "updated_by": _who(actor)}
+        await db.proc_suppliers.update_one({"supplier_id": r.supplier_id}, {"$set": upd})
+        await _audit(actor, "supplier_country_tagged", "supplier", r.supplier_id, note=f"{sup['name']} → {country}" + (f" · {upd['tax_label']} {trn}" if trn else ""))
+        out.append({"supplier_id": r.supplier_id, "ok": True, "country": country, "trn": trn, "tax_label": upd["tax_label"], "currency": upd["currency"]})
+    return {"saved": sum(1 for x in out if x["ok"]), "failed": sum(1 for x in out if not x["ok"]), "rows": out}
+
+
 @router.post("/suppliers")
 async def create_supplier(body: SupplierIn, request: Request):
     actor, settings, caps = await _ctx(request)
@@ -1159,7 +1196,7 @@ async def update_supplier(supplier_id: str, body: SupplierIn, request: Request):
     if body.is_active is False and existing.get("is_active") is not False and not caps["procurement"]:
         raise HTTPException(status_code=403, detail="Only the Procurement team can deactivate a supplier")
     tax = _supplier_tax(body)
-    if tax["currency"] and tax["currency"] != fx.supplier_currency(existing):   # pt.545 — country switch flips the order currency
+    if fx.supplier_currency(existing) and tax["currency"] != fx.supplier_currency(existing):   # pt.545 — country switch flips the order currency
         open_po = await db.proc_purchase_orders.find_one({"supplier_id": supplier_id, "status": {"$nin": ["cancelled", "closed"]}, "currency": {"$ne": tax["currency"]}}, {"_id": 0, "number": 1, "currency": 1})
         if open_po:
             raise HTTPException(status_code=400, detail=f"{open_po['number']} for this supplier is in {open_po.get('currency') or 'AED'} and still open — close or cancel it before changing the country")
@@ -1762,6 +1799,7 @@ async def get_requisition(pr_id: str, request: Request):
         pr["po"] = await db.proc_purchase_orders.find_one({"po_id": pr["po_id"]}, {"_id": 0, "history": 0})
         if pr["po"]:  # pt.435 — the app offers "Receive by photo" to the store manager / procurement on an issued PO
             pr["po"]["can_receive"] = pr["po"]["status"] in ("issued", "partially_received") and bool(caps["procurement"] or caps["manager"] or caps["admin"])
+            pr["po"]["can_set_po_date"] = pr["po"]["status"] == "draft" and bool(caps["po_date_editor"])   # pt.546 — phone app
     if pr.get("inv_id"):
         pr["invoice"] = await db.proc_invoices.find_one({"inv_id": pr["inv_id"]}, {"_id": 0, "history": 0, "lines": 0})
     return pr
@@ -2625,6 +2663,22 @@ async def po_amount_audit(po: dict, pr: Optional[dict] = None) -> dict:
     return out
 
 
+@router.get("/purchase-orders/draft-dates")
+async def draft_po_dates(request: Request, q: Optional[str] = None):
+    """pt.546 — phone app: the draft POs a PO-date editor (Vibin, 007, Tharique, SuperAdmins) can back-date. Others get can_set False."""
+    actor, settings, caps = await _ctx(request)
+    if not caps["po_date_editor"]:
+        return {"can_set": False, "rows": []}
+    filt = {"status": "draft"}
+    if (q or "").strip():
+        rx = {"$regex": re.escape(q.strip()), "$options": "i"}
+        filt["$or"] = [{"number": rx}, {"pr_number": rx}, {"supplier.name": rx}]
+    proj = {"_id": 0, "po_id": 1, "number": 1, "pr_id": 1, "pr_number": 1, "branch": 1, "supplier.name": 1, "total": 1, "currency": 1, "created_at": 1, "created_by": 1,
+            "po_date": 1, "po_date_reason": 1, "po_date_set_by": 1}
+    rows = await db.proc_purchase_orders.find(filt, proj).sort("created_at", -1).to_list(100)
+    return {"can_set": True, "rows": rows}
+
+
 @router.get("/purchase-orders/{po_id}")
 async def get_po(po_id: str, request: Request):
     actor, settings, caps = await _ctx(request)
@@ -2704,6 +2758,7 @@ async def set_po_date(po_id: str, body: PoDateIn, request: Request):
         note = f"PO date set to {d.strftime('%d/%m/%Y')}" + (f" (created {datetime.strptime(created, '%Y-%m-%d').strftime('%d/%m/%Y')})" if created else "") + f" — {reason}"
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {**sets, "updated_at": _now()}, "$push": {"history": _hist(actor, "po_date_set", note)}})
     await _audit(actor, "po_date_set", "po", po_id, po["number"], note, po.get("branch") or "")
+    alerts.kick(alerts.notify_po_date({**po, **sets}, actor, settings))   # pt.546 — creator: "PO dated …, please issue it"
     return await get_po(po_id, request)
 
 

@@ -1,0 +1,64 @@
+/** pt.546 — phone: the draft POs Vibin / 007 / Tharique can back-date (search by PO, request or supplier, tap to set the date). */
+import React, { useCallback, useEffect, useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, TextInput } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import Colors from '../../constants/Colors';
+import { api } from '../../services/api';
+import { DhText } from '../Dirham';
+import { isoToDisplayDate } from '../../utils/dateFormat';
+import { money } from './shared';
+import { PoDateSheet, DatedPo } from './PoDateSheet';
+
+type DraftPo = DatedPo & { pr_number?: string; branch?: string; supplier?: { name?: string }; total?: number; currency?: string; created_by?: { name?: string } };
+
+export function DraftPoDates({ refresh }: { refresh?: unknown }) {
+  const [rows, setRows] = useState<DraftPo[] | null>(null);
+  const [q, setQ] = useState('');
+  const [pick, setPick] = useState<DraftPo | null>(null);
+  const [done, setDone] = useState('');
+  const load = useCallback(async () => {
+    try { const r = (await api.get('/procurement/purchase-orders/draft-dates')).data; setRows(r.can_set ? r.rows : null); }
+    catch { setRows(null); }
+  }, []);
+  useEffect(() => { load(); }, [load, refresh]);
+  if (!rows || !rows.length) return null;
+  const s = q.trim().toLowerCase();
+  const shown = rows.filter((r) => !s || [r.number, r.pr_number, r.supplier?.name].some((x) => (x || '').toLowerCase().includes(s)));
+  return (
+    <View style={styles.card} testID="draft-po-dates">
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <Ionicons name="calendar" size={16} color={Colors.primary} />
+        <Text style={styles.title}>Draft POs — PO date ({rows.length})</Text>
+      </View>
+      <Text style={styles.sub}>A supplier asked for an earlier PO date? Tap the draft PO, pick the date and give a reason — the buyer is told to issue it.</Text>
+      <TextInput style={styles.search} value={q} onChangeText={setQ} placeholder="Search PO, request or supplier" placeholderTextColor="#9CA3AF" testID="draft-po-search" />
+      {!!done && <Text style={styles.done} testID="draft-po-done">{done}</Text>}
+      {shown.slice(0, 30).map((r) => (
+        <TouchableOpacity key={r.po_id} style={styles.row} onPress={() => setPick(r)} testID={`draft-po-${r.po_id}`}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.num}>{r.number}<Text style={styles.meta}> · {r.supplier?.name || 'supplier'}</Text></Text>
+            <Text style={styles.meta}>{[r.pr_number, r.branch, r.created_by?.name && `by ${r.created_by.name}`].filter(Boolean).join(' · ')}</Text>
+            {!!r.po_date && <Text style={styles.dated} testID={`draft-po-dated-${r.po_id}`}>Dated {isoToDisplayDate(r.po_date)}{r.po_date_reason ? ` · ${r.po_date_reason}` : ''}</Text>}
+          </View>
+          <DhText style={styles.amt} text={money(r.total || 0, r.currency || 'AED')} />
+          <Ionicons name="chevron-forward" size={16} color={Colors.textSecondary} />
+        </TouchableOpacity>
+      ))}
+      {!shown.length && <Text style={styles.meta}>No draft PO matches “{q}”.</Text>}
+      <PoDateSheet po={pick} onClose={() => setPick(null)} onSaved={() => { setDone(`${pick?.number} — PO date saved, the buyer has been told to issue it.`); load(); }} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: { backgroundColor: Colors.cardBackground, borderRadius: 14, borderWidth: 1, borderColor: Colors.border, padding: 12, gap: 6 },
+  title: { fontSize: 14, fontWeight: '900', color: Colors.textPrimary, flex: 1 },
+  sub: { fontSize: 11.5, color: Colors.textSecondary, lineHeight: 16 },
+  search: { backgroundColor: Colors.background, borderWidth: 1, borderColor: Colors.border, borderRadius: 10, paddingHorizontal: 11, paddingVertical: 8, fontSize: 13, color: Colors.textPrimary },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 9, borderTopWidth: 1, borderTopColor: Colors.border },
+  num: { fontSize: 13, fontWeight: '900', color: Colors.textPrimary },
+  meta: { fontSize: 11, color: Colors.textSecondary, fontWeight: '500' },
+  dated: { fontSize: 11, color: '#B45309', fontWeight: '800', marginTop: 2 },
+  amt: { fontSize: 12.5, fontWeight: '900', color: Colors.textPrimary },
+  done: { fontSize: 12, color: '#047857', fontWeight: '800' },
+});
