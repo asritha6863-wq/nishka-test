@@ -671,6 +671,8 @@ function _consumeDeepLink() {
   } catch (e) { return null; }
 }
 function _landAfterAuth() {
+  // a deep link may name a page whose script sits further down this file — land once every script has loaded
+  if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', _landAfterAuth, { once: true }); return; }
   var dl = _consumeDeepLink();
   var land = (dl && dl.page) || _firstNavKey || 'dashboard';
   // pt.274 — ?page=procurement&route=/requisitions/PR-… lands inside the embedded ERP section

@@ -118,7 +118,7 @@ function _bdToolsHtml(d) {
   const b = (label, icon, fn, tid, color) => `<button onclick="${fn}" data-testid="${tid}" style="${_BD_BTN};background:#fff;color:${color || '#1E1B2E'};border:1px solid #D1D5DB"><i class="fas ${icon}" style="margin-right:4px"></i>${label}</button>`;
   return `<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center">
     ${b(`Calendar Excel (${_bd.months} months)`, 'fa-file-excel', "_bdDownload('xlsx')", 'bd-dl-xlsx', '#166534')}${b(`Calendar PDF (${_bd.months} months)`, 'fa-file-pdf', "_bdDownload('pdf')", 'bd-dl-pdf', '#B91C1C')}
-    ${d.can.edit ? b('Fill-in sheet', 'fa-download', "_bdDownload('template')", 'bd-dl-template') + b('Upload filled sheet', 'fa-upload', "document.getElementById('bd-import-file').click()", 'bd-import-btn') + `<input type="file" id="bd-import-file" data-testid="bd-import-file" accept=".xlsx" style="display:none" onchange="_bd.importFile=this.files[0];this.value='';_bdImport(false)">` : ''}
+    ${d.can.edit ? b('Fill-in sheet', 'fa-download', "_bdDownload('template')", 'bd-dl-template') + b('Upload filled sheet', 'fa-upload', "document.getElementById('bd-import-file').click()", 'bd-import-btn') + `<input type="file" id="bd-import-file" data-testid="bd-import-file" accept=".xlsx" style="display:none" onchange="_bd.importFile=this.files[0];_bd.importMode='update';_bd.importAdd=false;this.value='';_bdImport(false)">` : ''}
     ${d.can.admin ? b('Who gets an alert today?', 'fa-eye', '_bdPreview()', 'bd-preview-btn') + b("Send today's alerts now", 'fa-paper-plane', '_bdRunNow()', 'bd-run-btn', '#92400E') : ''}</div>
     <div id="bd-preview" data-testid="bd-preview" style="margin-top:10px;font-size:12px"></div>`;
 }
