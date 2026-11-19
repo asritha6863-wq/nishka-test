@@ -11,7 +11,10 @@ const digits = (v) => String(v || '').replace(/\D/g, '');
 /** pt.552 — the supplier has an older version than the PO now → banner with one-tap re-send (e-mail / company WhatsApp); last-used channel highlighted. */
 export function ResendBanner({ po, busy, canEmail, canWa, onEmail, onWhatsApp }) {
   const c = po.supplier_copy || {};
+  const [which, setWhich] = useState('');
+  useEffect(() => { if (!busy) setWhich(''); }, [busy]);
   if (!c.resend || (!canEmail && !canWa)) return null;
+  const go = (ch, fn) => { setWhich(ch); fn(); };
   const how = c.channel === 'whatsapp' ? 'WhatsApp' : 'e-mail';
   const btn = (ch) => (c.channel === ch ? 'btn-primary' : 'btn-ghost');
   return (
@@ -20,8 +23,8 @@ export function ResendBanner({ po, busy, canEmail, canWa, onEmail, onWhatsApp })
         <b>{po.supplier?.name || 'The supplier'}</b> has <b data-testid="po-resend-supplier-version">version {c.version}</b> (last sent by {how}) — this PO is now <b data-testid="po-resend-current-version">version {po.version}</b>{po.po_date_resend ? ', with a new PO date' : ''}. Re-send so they work from the latest one.
       </div>
       <div className="flex gap-2">
-        {canEmail && <button className={`btn-sm ${btn('email')}`} disabled={busy} onClick={onEmail} data-testid="po-resend-email"><Mail size={13} /> E-mail version {po.version}</button>}
-        {canWa && <button className={`btn-sm ${btn('whatsapp')}`} disabled={busy} onClick={onWhatsApp} title="E-mails the new PDF and sends the WhatsApp note that points to it" data-testid="po-resend-whatsapp"><MessageCircle size={13} /> E-mail + WhatsApp</button>}
+        {canEmail && <button className={`btn-sm ${btn('email')}`} disabled={busy} onClick={() => go('email', onEmail)} data-testid="po-resend-email"><Mail size={13} /> {busy && which === 'email' ? 'Sending…' : `E-mail version ${po.version}`}</button>}
+        {canWa && <button className={`btn-sm ${btn('whatsapp')}`} disabled={busy} onClick={() => go('whatsapp', onWhatsApp)} title="E-mails the new PDF and sends the WhatsApp note that points to it" data-testid="po-resend-whatsapp"><MessageCircle size={13} /> {busy && which === 'whatsapp' ? 'Sending…' : 'E-mail + WhatsApp'}</button>}
       </div>
     </div>
   );

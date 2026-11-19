@@ -3230,15 +3230,22 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
         invoice_to = {**invoice_to, "import_code": str(settings["company_import_code"]).strip()}
     phones = [x.strip() for x in re.split(r"[,/|;]| {2,}", str(sup.get("phone") or "")) if x.strip()]
     signers = await _signers_for(po, pr)
-    for sg in signers:
-        sig = sg.pop("signature", None) or {}
+    sigs = [sg.pop("signature", None) or {} for sg in signers]
+
+    async def _img(path):
+        res = await run_in_threadpool(object_storage.get_object, path)
+        return res[0] if res else None
+    if with_images:   # pt.552 — signatures + logo fetched in parallel (was one after another, ~5 s per PDF)
+        *imgs, logo = await asyncio.gather(*[_img(sg["path"]) for sg in sigs if sg.get("path")], po_docs.logo_for_pdf(settings))
+    else:
+        imgs, logo = [], {"bytes": None, "custom": bool((settings.get("company_logo") or {}).get("path"))}  # pt.343
+    it = iter(imgs)
+    for sg, sig in zip(signers, sigs):
         sg["has_signature"] = bool(sig.get("path"))
         if with_images and sig.get("path"):
-            res = await run_in_threadpool(object_storage.get_object, sig["path"])
-            sg["image"] = res[0] if res else None
+            sg["image"] = next(it)
     po_date = po_doc_date(po)   # pt.545 — a back-dated PO date when one was set
     credit = po.get("credit_days") if po.get("credit_days") is not None else _credit_days(po.get("payment_terms") or "")
-    logo = await po_docs.logo_for_pdf(settings) if with_images else {"bytes": None, "custom": bool((settings.get("company_logo") or {}).get("path"))}  # pt.343
     return {
         "print_date": _fmt_date(po["po_date"] if po.get("po_date") else datetime.now(timezone.utc).isoformat()), "company": co, "deliver_to": deliver_to, "invoice_to": invoice_to, "logo": logo["bytes"], "logo_custom": logo["custom"],
         "po": {"number": po["number"], "date": _fmt_date(po_date), "valid_till": _fmt_date(po.get("valid_till")) if po.get("valid_till") else "", "version": int(po.get("version") or 0),
