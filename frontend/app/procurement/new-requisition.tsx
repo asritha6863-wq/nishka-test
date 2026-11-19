@@ -174,7 +174,7 @@ export default function NewRequisition() {
   const withWeights = isPurchase && (fxLk.weight_categories || []).includes(effectiveCategory);
   const withOrnaments = isPurchase && orn.cats.includes(effectiveCategory);
   useEffect(() => {   // pt.552 — gold / diamond lines start as 'Total value (no ×)'; a line keeps what was picked by hand
-    if (withOrnaments) setLines((ls) => (ls.some((l) => !l.price_mode_manual && !l.price_is_total) ? ls.map((l) => (l.price_mode_manual ? l : { ...l, price_is_total: true })) : ls));
+    setLines((ls) => (ls.some((l) => !l.price_mode_manual && !!l.price_is_total !== withOrnaments) ? ls.map((l) => (l.price_mode_manual ? l : { ...l, price_is_total: withOrnaments })) : ls));   // leaving gold / diamond → back to per piece
   }, [withOrnaments, lines.length]);
   const setLine = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const removeLine = (i: number) => setLines((ls) => (ls.length > 1 ? ls.filter((_, j) => j !== i) : [blankLine()]));
@@ -547,7 +547,7 @@ export default function NewRequisition() {
                     </ScrollView>
                   </View>}
                   <View style={{ flex: 1.2 }}>
-                    <Text style={styles.miniLabel}>{rtype === 'issue' ? 'Value / unit' : isPurchase && l.price_is_total ? `Line total (${cur})` : `Est. price / unit${cur !== 'AED' ? ` (${cur})` : ''}`}</Text>
+                    <Text style={styles.miniLabel}>{rtype === 'issue' ? 'Value / unit' : isPurchase && l.price_is_total ? `Line total (${cur})` : `Est. price / ${withOrnaments ? 'piece' : 'unit'}${cur !== 'AED' ? ` (${cur})` : ''}`}</Text>
                     <TextInput style={styles.input} value={l.price} onChangeText={(v) => setLine(i, { price: v.replace(/[^0-9.]/g, '') })} placeholder="0.00" placeholderTextColor="#9CA3AF" keyboardType="decimal-pad" testID={`pr-line-price-${i}`} />
                   </View>
                 </View>

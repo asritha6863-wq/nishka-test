@@ -188,7 +188,7 @@ export default function RequisitionForm() {
   const withWeights = isPurchase && (lk.weight_categories || []).includes(effectiveCategory);
   const withOrnaments = isPurchase && (lk.ornament_categories || []).includes(effectiveCategory);   // pt.552
   useEffect(() => {   // pt.552 — gold / diamond lines start as 'Total value (no ×)'; a line keeps what was picked by hand
-    if (withOrnaments) setForm((f) => (f.lines.some((l) => !l.price_mode_manual && !l.price_is_total) ? { ...f, lines: f.lines.map((l) => (l.price_mode_manual ? l : { ...l, price_is_total: true })) } : f));
+    setForm((f) => (f.lines.some((l) => !l.price_mode_manual && !!l.price_is_total !== withOrnaments) ? { ...f, lines: f.lines.map((l) => (l.price_mode_manual ? l : { ...l, price_is_total: withOrnaments })) } : f));   // leaving gold / diamond → back to per piece
   }, [withOrnaments, form.lines.length]);
   const weightSum = (k) => form.lines.reduce((s, l) => s + Number(l[k] || 0), 0);
   const branches = caps.all_branches ? lk.branches : Array.from(new Set([me?.branch_id, ...(me?.assigned_branches || [])].filter(Boolean)));
@@ -401,7 +401,7 @@ export default function RequisitionForm() {
                     <div className="col-span-12 flex flex-wrap items-center gap-3" data-testid={`pr-line-extras-${i}`}>
                       <PriceMode line={l} onChange={(p) => setLine(i, p)} testId={`pr-line-pricemode-${i}`} pieces={withOrnaments} />
                       <span className="text-[11.5px] text-ink/55 num" data-testid={`pr-line-total-${i}`}>{l.price_is_total
-                        ? <>≈ <Cur cur={cur} />{fmt2(Number(l.qty) > 0 ? lineTotal(l) / Number(l.qty) : 0)} per {l.unit || 'unit'}</>
+                        ? <>≈ <Cur cur={cur} />{fmt2(Number(l.qty) > 0 ? lineTotal(l) / Number(l.qty) : 0)} per {withOrnaments ? 'piece' : l.unit || 'unit'}</>
                         : <>Line total <Cur cur={cur} />{fmt2(lineTotal(l))}</>}</span>
                     </div>
                   )}

@@ -283,7 +283,7 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
     weights = bool(ctx.get("weights"))
     all_total = bool(lines) and all(ln.get("price_is_total") for ln in lines)   # every line priced as a whole → no Price/Unit column
     if weights:
-        cols = [("SI<br/>NO", 30), ("Item", None), ("Gross Wt.<br/>(g)", 62), ("Net Wt.<br/>(g)", 62), ("Pieces", 54)]   # pt.552 — gold / diamond: pieces + ([] if all_total else [(f"Price/Unit<br/>({mark})", 70)]) + [(f"Amount<br/>({mark})", 88)]
+        cols = [("SI<br/>NO", 30), ("Item", None), ("Gross Wt.<br/>(g)", 62), ("Net Wt.<br/>(g)", 62), ("Pieces", 54)] + ([] if all_total else [(f"Price/Unit<br/>({mark})", 70)]) + [(f"Amount<br/>({mark})", 88)]   # pt.552 — gold / diamond: pieces
     else:
         cols = [("SI<br/>NO", 36), ("Item", None), ("Brand name", 80), (f"Price/Unit<br/>({mark})", 70), ("Quantity", 60), (f"Amount<br/>({mark})", 75)]
     fixed = sum(w for _, w in cols if w)
