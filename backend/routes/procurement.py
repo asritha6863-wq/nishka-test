@@ -3150,7 +3150,7 @@ async def _signers_for(po: dict, pr: dict) -> list:
     """Prepared by = who created the PO · Checked = category override → Category Head approval → Tech validator ·
     Approved = category override → MD → Operations → the last approval in the chain.
     pt.519 — 4-signature categories: Prepared by · Line Manager (creator's manager) · Director (creator's director) · Owner (007); each box can be fixed per category."""
-    cat = await db.proc_categories.find_one({"category_id": pr.get("category_id") or ""}, {"_id": 0, "category_id": 1, "po_checked_by_id": 1, "po_approved_by_id": 1, "po_four_signers": 1, **{k: 1 for k in FOUR_SIGN_FIELDS}}) or {}
+    cat = await db.proc_categories.find_one({"category_id": pr.get("category_id") or ""}, {"_id": 0, "category_id": 1, "owner_ids": 1, "po_checked_by_id": 1, "po_approved_by_id": 1, "po_four_signers": 1, **{k: 1 for k in FOUR_SIGN_FIELDS}}) or {}
     approvals = [a for a in (pr.get("approvals") or []) if (a.get("action") or "approved") in ("approved", "approve")]
     by_stage = {a.get("stage"): a for a in approvals}
 
@@ -3173,7 +3173,8 @@ async def _signers_for(po: dict, pr: dict) -> list:
                  ("Verified by (Director)", await _user(cat.get("po_director_id") or creator.get("director_id"))),
                  ("Approved by (Owner)", await _user(cat.get("po_owner_id") or FOUR_SIGN_DEFAULT_OWNER)))
     else:
-        checked = await _user(cat.get("po_checked_by_id")) or _from(by_stage.get("pending_category_head")) or _from(by_stage.get("pending_validation")) or _from(by_stage.get("admin_direct"))  # pt.435 — direct POs: the admin checks too
+        checked = await _user(cat.get("po_checked_by_id")) or _from(by_stage.get("pending_category_head")) or _from(by_stage.get("pending_validation")) or _from(by_stage.get("admin_direct")) \
+            or await _user((cat.get("owner_ids") or [None])[0])  # pt.435 — direct POs: the admin checks too · pt.552 — head approved as line manager → the category head checks
         approved = await _user(cat.get("po_approved_by_id")) or _from(by_stage.get("pending_md")) or _from(by_stage.get("pending_operations")) or _from(approvals[-1] if approvals else None)
         boxes = (("Prepared by", prepared), ("Checked and Verified by", checked), ("Approved by", approved))
     out = []
