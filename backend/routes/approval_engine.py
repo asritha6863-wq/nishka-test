@@ -159,8 +159,11 @@ async def request(kind: str, ref: str, approver_id: str, *, head: str, lead: str
     row = {"employee_id": eid, "name": p.get("name"), "whatsapp": None, "email": None}
     if whatsapp and not prev.get("wa_at"):
         if p.get("mobile"):
-            wl = await _link(kind, ref, sub, eid, "whatsapp")
-            wa = f"{head} | {lead} | Please approve through the e-mail or open the portal. | ✅ Approve: {wl}?a=approve | ❌ Reject: {wl}?a=reject (one tap, no sign-in, {WA_HOURS} h)" + (f" | Open in the app: {s['link']}" if s.get("link") else "")
+            from routes.wa_links import one_tap_on_whatsapp, PORTAL_TAIL
+            if await one_tap_on_whatsapp(eid):   # pt.547 — management: ONE short link → page with the details + Approve / Reject
+                wa = f"{head} | {lead} | Approve or reject: {await _link(kind, ref, sub, eid, 'whatsapp')}"
+            else:                                 # everyone else: the alert only, no link (their e-mail keeps the buttons)
+                wa = f"{head} | {lead} | {PORTAL_TAIL}"
             try:
                 from routes.whatsapp_service import send_whatsapp_text
                 r = await send_whatsapp_text(p["mobile"], wa.replace("\n", " "), context={"module": "routes.approval_engine", "kind": notif_type, "employee_id": eid, "ref": ref})
@@ -278,7 +281,7 @@ def _form(token: str, rec: dict, a: Adapter, s: dict, who: str, mode: str = "", 
     dl = "".join(f"<dt>{html.escape(str(k))}</dt><dd>{html.escape(str(v))}</dd>" for k, v in s.get("rows") or [] if v not in (None, ""))
     det = (s.get("details") or "").strip()
     err = f"<div class='note' style='border-left-color:#B91C1C;background:#FEF2F2' data-testid='approve-error'>{html.escape(error)}</div>" if error else ""
-    head = (f"<h1>{'Reject' if mode == 'reject' else 'Approve'} {html.escape(s.get('title') or '')}?</h1><dl>{dl}</dl>"
+    head = (f"<h1>{'Reject' if mode == 'reject' else 'Approve or reject'} {html.escape(s.get('title') or '')}?</h1><dl>{dl}</dl>"
             + (f"<div class='note'>{html.escape(det[:600])}{'…' if len(det) > 600 else ''}</div>" if det else "")
             + f"<p class='muted'>Deciding as <b>{html.escape(who)}</b> · this link works once and expires {_hhmm(rec['expires_at'])} GST.</p>{err}")
     act = html.escape(_rel(token))

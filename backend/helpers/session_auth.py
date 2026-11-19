@@ -101,6 +101,7 @@ _PUBLIC_PREFIXES = (
     "/api/portal-assets/",
     "/api/procurement-portal",
     "/api/procurement/go/",  # pt.280 — WhatsApp short links (302 → portal, which still needs login)
+    "/api/l/",  # pt.547 — every WhatsApp short link (random code → 302 to the real page, which keeps its own login / token)
     "/api/procurement/open/",  # pt.499 — alert links: phone → app, computer → portal (both still need login)
     "/api/auth/unlock-link/",  # pt.345 — admin one-tap unlock page (token in URL, single-use)
     "/api/auth/not-me/",  # pt.408 — "This wasn't me" page from the sign-in e-mail (token in URL, single-use)

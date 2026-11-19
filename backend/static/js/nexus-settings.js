@@ -90,11 +90,65 @@ function _nxRender(c) {
     + '</div></div>'
     + '<div id="nx-templates-box" style="margin-top:14px">' + _nxRequiredCard() + _nxTemplatesTable() + '</div>'
     + _nxHealthCard(d)
+    + '<div id="nx-links-box" style="margin-top:14px"></div>'
     + _nxRepliesCard(d)
     + '<style>@media(max-width:980px){.nx-grid{grid-template-columns:1fr !important}}</style></div>';
   c.innerHTML = html;
   _nxLoadInbound();
+  _nxLoadLinks();
 }
+
+/* pt.547 — short uniform WhatsApp links + who gets one-tap Approve / Reject on WhatsApp (management list) */
+var _nxl = { ids: [], people: {}, hits: [] };
+async function _nxLoadLinks() {
+  var box = document.getElementById('nx-links-box'); if (!box) return;
+  try {
+    var r = await fetch(API + '/whatsapp/links/settings'); var d = await r.json();
+    if (!r.ok) { box.innerHTML = ''; return; }
+    _nxl.ids = d.one_tap_ids || []; _nxl.people = {}; (d.people || []).forEach(function (p) { _nxl.people[p.employee_id] = p; });
+    _nxl.meta = d; _nxl.hits = []; _nxLinksRender();
+  } catch (e) { box.innerHTML = ''; }
+}
+function _nxLinksRender() {
+  var box = document.getElementById('nx-links-box'); if (!box) return; var d = _nxl.meta || {};
+  var chips = _nxl.ids.map(function (id) { var p = _nxl.people[id] || { name: id };
+    return '<span data-testid="nx-onetap-chip-' + _nxEsc(id) + '" style="display:inline-flex;align-items:center;gap:6px;padding:4px 6px 4px 10px;margin:0 6px 6px 0;border-radius:999px;background:#F1F5F9;font-size:12px;font-weight:700;color:#1E293B">'
+      + _nxEsc(p.name || id) + ' <span style="color:#94A3B8;font-weight:600">' + _nxEsc(id) + '</span>'
+      + '<button onclick="_nxLinksRemove(\'' + _nxEsc(id) + '\')" data-testid="nx-onetap-remove-' + _nxEsc(id) + '" style="border:0;background:#E2E8F0;border-radius:999px;width:20px;height:20px;cursor:pointer;font-weight:800;color:#475569">×</button></span>'; }).join('');
+  var hits = _nxl.hits.map(function (p) { return '<div onclick="_nxLinksAdd(\'' + _nxEsc(p.employee_id) + '\')" data-testid="nx-onetap-hit-' + _nxEsc(p.employee_id) + '" style="padding:7px 10px;cursor:pointer;border-bottom:1px solid #F1F5F9;font-size:12.5px"><b>' + _nxEsc(p.name) + '</b> <span style="color:#64748b">' + _nxEsc(p.employee_id) + ' · ' + _nxEsc(p.designation || '') + ' · ' + _nxEsc(p.department || '') + '</span></div>'; }).join('');
+  box.innerHTML = '<div class="card" style="padding:16px 20px;border-left:4px solid #C04365" data-testid="nx-links-card">'
+    + '<div style="font-weight:800;color:#1A1A2E">WhatsApp links & one-tap approvers</div>'
+    + '<div style="font-size:12.5px;color:#64748b;margin-top:4px">Every link in a WhatsApp is sent as one short address, e.g. <b data-testid="nx-links-example">' + _nxEsc(d.example || '') + '</b> — it does not show the module, the request or any code. '
+    + 'Only the people below get the one-tap <b>Approve / Reject</b> link on WhatsApp (one link → a page with the details). Everyone else gets the alert only: <i>“' + _nxEsc(d.portal_tail || '') + '”</i> — their e-mail keeps the Approve / Reject buttons.</div>'
+    + '<div style="margin-top:12px" data-testid="nx-onetap-list">' + (chips || '<span style="font-size:12.5px;color:#B45309">Nobody — every approver gets the alert only.</span>') + '</div>'
+    + '<div style="position:relative;max-width:420px;margin-top:6px"><input id="nx-onetap-q" data-testid="nx-onetap-search" placeholder="Add someone — type a name or ID" oninput="_nxLinksSearch(this.value)" style="padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;width:100%;box-sizing:border-box">'
+    + (hits ? '<div style="position:absolute;z-index:5;left:0;right:0;background:#fff;border:1px solid #e2e8f0;border-radius:8px;margin-top:4px;max-height:240px;overflow:auto;box-shadow:0 8px 20px rgba(15,23,42,.08)">' + hits + '</div>' : '') + '</div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center">'
+    + '<button class="btn btn-primary" onclick="_nxLinksSave()" data-testid="nx-onetap-save">Save list</button>'
+    + '<button class="btn" onclick="_nxLinksReset()" data-testid="nx-onetap-reset">Use the Management department</button>'
+    + '<span id="nx-onetap-msg" data-testid="nx-onetap-msg" style="font-size:12px;color:#64748b">' + (d.from_default ? 'Now: the Management department (not saved yet).' : (d.updated_by ? 'Saved by ' + _nxEsc(d.updated_by.name || d.updated_by.employee_id) + '.' : '')) + '</span></div></div>';
+}
+var _nxlT = null;
+function _nxLinksSearch(q) {
+  clearTimeout(_nxlT);
+  _nxlT = setTimeout(async function () {
+    if ((q || '').trim().length < 2) { _nxl.hits = []; _nxLinksRender(); return; }
+    try { var r = await fetch(API + '/whatsapp/links/people?q=' + encodeURIComponent(q.trim())); var d = await r.json(); _nxl.hits = (d.rows || []).filter(function (p) { return _nxl.ids.indexOf(p.employee_id) < 0; }); } catch (e) { _nxl.hits = []; }
+    _nxLinksRender(); var i = document.getElementById('nx-onetap-q'); if (i) { i.value = q; i.focus(); }
+  }, 250);
+}
+function _nxLinksAdd(id) { var p = _nxl.hits.filter(function (x) { return x.employee_id === id; })[0]; if (p) _nxl.people[id] = p; if (_nxl.ids.indexOf(id) < 0) _nxl.ids.push(id); _nxl.hits = []; _nxLinksRender(); }
+function _nxLinksRemove(id) { _nxl.ids = _nxl.ids.filter(function (x) { return x !== id; }); _nxLinksRender(); }
+async function _nxLinksPut(body, ok) {
+  try {
+    var r = await fetch(API + '/whatsapp/links/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); var d = await r.json();
+    if (!r.ok) { var m = document.getElementById('nx-onetap-msg'); if (m) { m.style.color = '#B91C1C'; m.textContent = d.detail || 'Save failed'; } return; }
+    _nxl.ids = d.one_tap_ids || []; _nxl.people = {}; (d.people || []).forEach(function (p) { _nxl.people[p.employee_id] = p; }); _nxl.meta = d; _nxl.hits = []; _nxLinksRender();
+    var m2 = document.getElementById('nx-onetap-msg'); if (m2) { m2.style.color = '#166534'; m2.textContent = ok; }
+  } catch (e) { var m3 = document.getElementById('nx-onetap-msg'); if (m3) { m3.style.color = '#B91C1C'; m3.textContent = 'Save failed: ' + e.message; } }
+}
+function _nxLinksSave() { _nxLinksPut({ one_tap_ids: _nxl.ids }, 'Saved — ' + _nxl.ids.length + ' people get one-tap approve links on WhatsApp.'); }
+function _nxLinksReset() { _nxLinksPut({ reset_to_management: true }, 'Back to the Management department.'); }
 
 /* pt.463 — replies to the morning briefing: inbound WhatsApp → Claude answers on WhatsApp */
 function _nxRepliesCard(d) {

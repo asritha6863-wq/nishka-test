@@ -317,6 +317,8 @@ async def send_whatsapp_notification(
     template's single body variable {{1}}. The template name comes from config
     (`notification_template_name`) unless overridden. This is the path the app's
     notification dispatch uses for WhatsApp."""
+    from routes.wa_links import shorten_text  # pt.547 — direct callers (PO copy…) get the same short links
+    message = await shorten_text(message)
     if config is None:
         config = await get_engati_config()
     if not config:

@@ -465,25 +465,25 @@ def approver_messages(pr: dict, stage: str, actor: Optional[dict], reason: str) 
           + (f" · {pr['category_name']}" if pr.get("category_name") else "")
           + (f" · needed by {_ddmmyyyy(pr['needed_by'])}" if pr.get("needed_by") else "")
           + (f" | ⚠ OVER BUDGET — {pr['budget']['headline']}" if (pr.get("budget") or {}).get("over") else "")
-          + f" | Items: {_lines_brief(pr)} | {via}. Waiting for your {label}. Please approve through the e-mail or open the portal. | Review & approve: {pr_link(pr['pr_id'], 'approve')}")
+          + f" | Items: {_lines_brief(pr)} | {via}. Waiting for your {label}.")   # pt.547 — one_tap() adds the link (management) or the portal line
     subject = f"[Nishka One] Approval needed · {pr.get('number')} · {pr.get('branch')} · {fx.pr_money(pr)}"
     html = _html(f"{pr.get('number')} needs your {label}", f"{via}. Please approve through this e-mail or open the portal — you can also return it for changes or reject it.", _pr_rows(pr), "Review & approve", pr_link(pr["pr_id"], "approve"))
     return wa, subject, html
 
 
 async def one_tap(pr: dict, stage: str, p: dict, wa: str, html: str, app_link: str) -> tuple:
-    """pt.425 / pt.502 — the approver's own one-tap Approve / Reject page (no sign-in, 48 h, single use) leads the message;
-    the app link stays as 'full details'. E-mail gets Approve / Reject buttons (both open the confirm page — nothing happens on a click alone)."""
+    """pt.425 / pt.502 — the approver's own one-tap decide page (no sign-in, single use). pt.547 — on WhatsApp only the management
+    list gets it, as ONE short link (the page shows the details + Approve / Return / Reject); everyone else gets the alert text only.
+    E-mail always gets Approve / Reject buttons (both open the confirm page — nothing happens on a click alone)."""
     from routes.procurement_quick_decide import make_decide_link
-    link = await make_decide_link(pr, stage, str(p.get("employee_id")), "email")
-    wl = await make_decide_link(pr, stage, str(p.get("employee_id")), "whatsapp")
-    if not link or not wl:
+    from routes.wa_links import one_tap_on_whatsapp, PORTAL_TAIL
+    eid = str(p.get("employee_id"))
+    wa = wa.replace(f" | Open: {app_link}", "").replace(app_link, "").rstrip(" |")
+    wl = await make_decide_link(pr, stage, eid, "whatsapp") if await one_tap_on_whatsapp(eid) else None
+    wa += f" | Approve or reject: {wl}" if wl else f" | {PORTAL_TAIL}"
+    link = await make_decide_link(pr, stage, eid, "email")
+    if not link:
         return wa, html
-    taps = f"✅ Approve: {wl}?a=approve · ❌ Reject (short reason): {wl}?a=reject (one tap, no sign-in, 24 h)"
-    if app_link in wa:
-        wa = wa.replace(app_link, f"{taps} · full details {app_link}", 1)
-    else:
-        wa += f" | {taps}"
     btn = "display:inline-block;padding:11px 22px;border-radius:999px;color:#fff;font-weight:800;text-decoration:none;font-size:14px;margin:0 8px 8px 0"
     buttons = (f"<div style='margin:16px 0 4px'><a href='{link}?a=approve' style='{btn};background:#0F766E' data-testid='mail-one-tap-approve'>✓ Approve</a>"
                f"<a href='{link}?a=reject' style='{btn};background:#B91C1C' data-testid='mail-one-tap-reject'>✕ Reject</a></div>"

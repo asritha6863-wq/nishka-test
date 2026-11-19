@@ -53,6 +53,11 @@ async def send_whatsapp_text(
     except Exception:  # noqa: BLE001
         pass
     ctx = context or {}
+    try:  # pt.547 — every link → one short, uniform <backend host>/l/<code> (module / request / token never visible)
+        from routes.wa_links import shorten_text
+        message_text = await shorten_text(message_text)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[wa-links] %s", e)
     from helpers import delivery_trial  # pt.531 — scheduled-job trial: goes to the trial person only
     if delivery_trial.active():
         return await delivery_trial.whatsapp(recipient_phone, message_text, ctx)
