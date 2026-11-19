@@ -8,14 +8,17 @@ import { DhText } from '../Dirham';
 import { isoToDisplayDate } from '../../utils/dateFormat';
 import { money } from './shared';
 import { PoDateSheet, DatedPo } from './PoDateSheet';
+import { useAuthStore } from '../../store/authStore';
 
-type DraftPo = DatedPo & { pr_number?: string; branch?: string; supplier?: { name?: string }; total?: number; currency?: string; created_by?: { name?: string } };
+type DraftPo = DatedPo & { pr_number?: string; branch?: string; supplier?: { name?: string }; total?: number; currency?: string; created_by?: { name?: string; employee_id?: string } };
+const SHOW = 30;
 
 export function DraftPoDates({ refresh }: { refresh?: unknown }) {
   const [rows, setRows] = useState<DraftPo[] | null>(null);
   const [q, setQ] = useState('');
   const [pick, setPick] = useState<DraftPo | null>(null);
   const [done, setDone] = useState('');
+  const myId = String(useAuthStore((st: any) => st.user?.employee_id) || '');
   const load = useCallback(async () => {
     try { const r = (await api.get('/procurement/purchase-orders/draft-dates')).data; setRows(r.can_set ? r.rows : null); }
     catch { setRows(null); }
@@ -28,12 +31,12 @@ export function DraftPoDates({ refresh }: { refresh?: unknown }) {
     <View style={styles.card} testID="draft-po-dates">
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Ionicons name="calendar" size={16} color={Colors.primary} />
-        <Text style={styles.title}>Draft POs — PO date ({rows.length})</Text>
+        <Text style={styles.title}>Draft POs — PO date ({s ? `${shown.length} of ${rows.length}` : rows.length})</Text>
       </View>
       <Text style={styles.sub}>A supplier asked for an earlier PO date? Tap the draft PO, pick the date and give a reason — the buyer is told to issue it.</Text>
       <TextInput style={styles.search} value={q} onChangeText={setQ} placeholder="Search PO, request or supplier" placeholderTextColor="#9CA3AF" testID="draft-po-search" />
       {!!done && <Text style={styles.done} testID="draft-po-done">{done}</Text>}
-      {shown.slice(0, 30).map((r) => (
+      {shown.slice(0, SHOW).map((r) => (
         <TouchableOpacity key={r.po_id} style={styles.row} onPress={() => setPick(r)} testID={`draft-po-${r.po_id}`}>
           <View style={{ flex: 1 }}>
             <Text style={styles.num}>{r.number}<Text style={styles.meta}> · {r.supplier?.name || 'supplier'}</Text></Text>
@@ -45,7 +48,12 @@ export function DraftPoDates({ refresh }: { refresh?: unknown }) {
         </TouchableOpacity>
       ))}
       {!shown.length && <Text style={styles.meta}>No draft PO matches “{q}”.</Text>}
-      <PoDateSheet po={pick} onClose={() => setPick(null)} onSaved={() => { setDone(`${pick?.number} — PO date saved, the buyer has been told to issue it.`); load(); }} />
+      {shown.length > SHOW && <Text style={styles.meta} testID="draft-po-more">Showing {SHOW} of {shown.length} — search to find the others.</Text>}
+      <PoDateSheet po={pick} onClose={() => setPick(null)} onSaved={(cleared) => {
+        const mine = String(pick?.created_by?.employee_id || '') === myId;
+        setDone(`${pick?.number} — ${cleared ? 'PO date back to the real date' : 'PO date saved'}${mine ? '. Issue it when ready.' : ', the buyer has been told to issue it.'}`);
+        load();
+      }} />
     </View>
   );
 }

@@ -13,17 +13,18 @@ const uaeToday = () => new Date(Date.now() + 4 * 3600 * 1000).toISOString().slic
 const daysAgo = (n: number) => new Date(Date.parse(`${uaeToday()}T00:00:00Z`) - n * 86400000).toISOString().slice(0, 10);
 const QUICK: [string, number][] = [['Today', 0], ['3 days ago', 3], ['5 days ago', 5], ['7 days ago', 7], ['10 days ago', 10], ['14 days ago', 14]];
 
-export function PoDateSheet({ po, onClose, onSaved }: { po: DatedPo | null; onClose: () => void; onSaved: () => void }) {
+export function PoDateSheet({ po, onClose, onSaved }: { po: DatedPo | null; onClose: () => void; onSaved: (cleared: boolean) => void }) {
   const [date, setDate] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  useEffect(() => { if (po) { setDate(po.po_date || uaeToday()); setReason(po.po_date_reason || ''); setErr(''); } }, [po]);
+  // keyed on po_id: [id].tsx passes a fresh object each render — typed values must not be reset
+  useEffect(() => { if (po) { setDate(po.po_date || uaeToday()); setReason(po.po_date_reason || ''); setErr(''); } }, [po?.po_id]);  // eslint-disable-line react-hooks/exhaustive-deps
   if (!po) return null;
   const future = !!date && date > uaeToday();
   const send = async (body: { po_date: string; reason?: string }) => {
     setBusy(true); setErr('');
-    try { await api.put(`/procurement/purchase-orders/${po.po_id}/po-date`, body); onClose(); onSaved(); }
+    try { await api.put(`/procurement/purchase-orders/${po.po_id}/po-date`, body); onClose(); onSaved(!body.po_date); }
     catch (e: any) { setErr(e?.response?.data?.detail || 'Could not save the PO date'); } finally { setBusy(false); }
   };
   return (

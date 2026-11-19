@@ -2665,7 +2665,8 @@ async def po_amount_audit(po: dict, pr: Optional[dict] = None) -> dict:
 
 @router.get("/purchase-orders/draft-dates")
 async def draft_po_dates(request: Request, q: Optional[str] = None):
-    """pt.546 — phone app: the draft POs a PO-date editor (Vibin, 007, Tharique, SuperAdmins) can back-date. Others get can_set False."""
+    """pt.546 — phone app: the draft POs a PO-date editor (Vibin, 007, Tharique, SuperAdmins) can back-date. Other Procurement users get
+    can_set False; people without the Procurement module get the usual 403 from _ctx (the phone card hides itself)."""
     actor, settings, caps = await _ctx(request)
     if not caps["po_date_editor"]:
         return {"can_set": False, "rows": []}
