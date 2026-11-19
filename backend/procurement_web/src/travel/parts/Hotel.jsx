@@ -9,6 +9,7 @@ import { fmtDate, fmtDateTime } from '../../format';
 import { Money, Cur } from '../../components/Money';
 import { openTravelFile, DOC_ACCEPT, fileProblem, first } from '../shared';
 import { hrs } from '../TravelHotels';
+import { DateInput } from '../../components/DateInput';
 
 export const PAY_MODES = { prepaid: 'Accounts pay before arrival', bill_after: 'Hotel bills us after the stay', pay_at_checkin: 'Employee pays at check-in' };
 const PAY_HINT = { prepaid: 'The hotel replies with the amount and bank details → Accounts pay → the hotel sends the voucher.', bill_after: 'The hotel confirms now; after check-out it e-mails the bill straight to Accounts.', pay_at_checkin: 'The hotel confirms now; the employee pays at the hotel and claims it back.' };
@@ -95,7 +96,7 @@ function RecordModal({ d, stage, rfqId, hotel, onClose, onDone }) {
             <Field label="Rooms"><Input type="number" value={f.rooms} onChange={set('rooms')} data-testid="hotel-rec-rooms" /></Field>
             <Field label={<>Taxes & fees ({cur})</>}><Input type="number" step="0.01" value={f.taxes || ''} onChange={set('taxes')} data-testid="hotel-rec-taxes" /></Field>
             <Field label={<>Total ({cur})</>} hint="blank = calculated"><Input type="number" step="0.01" value={f.total || ''} onChange={set('total')} data-testid="hotel-rec-total" /></Field>
-            <Field label="Rate valid until"><Input type="date" value={f.valid_until || ''} onChange={set('valid_until')} data-testid="hotel-rec-valid" /></Field>
+            <Field label="Rate valid until"><DateInput value={f.valid_until || ''} onChange={set('valid_until')} data-testid="hotel-rec-valid" /></Field>
             <Field label="Cancellation policy" className="sm:col-span-2"><Input value={f.cancellation || ''} onChange={set('cancellation')} data-testid="hotel-rec-cancellation" /></Field>
             <Field label="Hotel accounts e-mail (optional)" hint="Copied on the booking if this hotel is picked"><Input type="email" value={f.accounts_email || ''} onChange={set('accounts_email')} placeholder="accounts@hotel.com" data-testid="hotel-rec-accounts-email" /></Field>
             <Field label="Address"><Input value={f.address || ''} onChange={set('address')} data-testid="hotel-rec-address" /></Field>
@@ -108,7 +109,7 @@ function RecordModal({ d, stage, rfqId, hotel, onClose, onDone }) {
           <Field label="Hotel's answer" className="sm:col-span-2"><Select value={f.decision} onChange={set('decision')} data-testid="hotel-rec-decision"><option value="confirm">Hotel confirmed</option><option value="decline">Hotel cannot confirm</option></Select></Field>
           {f.decision === 'confirm' && pm === 'prepaid' && <>
             <Field label={<>Amount to pay * ({cur})</>}><Input type="number" step="0.01" value={f.amount} onChange={set('amount')} data-testid="hotel-rec-amount" /></Field>
-            <Field label="Pay by"><Input type="date" value={f.pay_by || ''} onChange={set('pay_by')} data-testid="hotel-rec-pay-by" /></Field>
+            <Field label="Pay by"><DateInput value={f.pay_by || ''} onChange={set('pay_by')} data-testid="hotel-rec-pay-by" /></Field>
             <Field label="Reservation / confirmation no."><Input value={f.confirmation_no || ''} onChange={set('confirmation_no')} data-testid="hotel-rec-conf" /></Field>
             <Field label="Payment details (bank / IBAN / payment link)" className="sm:col-span-2"><Textarea value={f.payment_details || ''} onChange={set('payment_details')} data-testid="hotel-rec-payment-details" /></Field>
           </>}
@@ -143,7 +144,7 @@ function PayModal({ d, onClose, onDone }) {
     <Modal open onClose={onClose} title={`Pay ${d.hotel_booking?.hotel?.name || 'the hotel'}`} width="max-w-lg" testId="hotel-pay-modal">
       <div className="grid sm:grid-cols-2 gap-3">
         <Field label={<>Amount paid * (<Cur cur={d.currency} />)</>}><Input type="number" step="0.01" value={f.amount} onChange={set('amount')} data-testid="hotel-pay-amount" /></Field>
-        <Field label="Paid on"><Input type="date" value={f.paid_on} onChange={set('paid_on')} data-testid="hotel-pay-date" /></Field>
+        <Field label="Paid on"><DateInput value={f.paid_on} onChange={set('paid_on')} data-testid="hotel-pay-date" /></Field>
         <Field label="Payment reference *" className="sm:col-span-2"><Input value={f.payment_ref} onChange={set('payment_ref')} placeholder="TRF-2026-…" data-testid="hotel-pay-ref" /></Field>
         <Field label="Note" className="sm:col-span-2"><Textarea value={f.note} onChange={set('note')} data-testid="hotel-pay-note" /></Field>
         <div className="sm:col-span-2"><FileField file={file} setFile={setFile} label="Payment proof (sent to the hotel)" testId="hotel-pay-file" /></div>

@@ -8,6 +8,8 @@ import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Select, T
 import { money, fmtDate, fmtDateTime, qty, PRIORITY, OPEN_STAGES, POST_APPROVAL, DOC_KIND, typeOf } from '../format';
 import { Lifecycle } from '../components/Lifecycle';
 import { SetupTickets } from '../components/SetupTickets';
+import { DateInput } from '../components/DateInput';
+import { PoDateFields } from '../components/PoDate.jsx';
 
 const NOTIF_LABEL = {
   approval_needed: 'Approvers notified', ready_for_po: 'Procurement told to raise the PO', requester_approved_stage: 'Requester told: approved, moved on',
@@ -55,7 +57,7 @@ export default function RequisitionDetail() {
   const [busy, setBusy] = useState(false);
   const [suppliers, setSuppliers] = useState([]);
   const [quote, setQuote] = useState({ supplier_id: '', quote_ref: '', quote_date: '', valid_until: '', delivery_days: '', payment_terms: '', notes: '', lines: {} });
-  const [convert, setConvert] = useState({ supplier_id: '', expected_delivery: '', payment_terms: '', notes: '' });
+  const [convert, setConvert] = useState({ supplier_id: '', expected_delivery: '', payment_terms: '', notes: '', po_date: '', po_date_reason: '' });
   const [compare, setCompare] = useState(null);
   const [issue, setIssue] = useState({ note: '', post_stock: true });
   const fileRef = useRef(null);
@@ -292,8 +294,8 @@ export default function RequisitionDetail() {
         <div className="grid sm:grid-cols-2 gap-3">
           <Field label="Supplier"><Select value={quote.supplier_id} onChange={(e) => setQuote({ ...quote, supplier_id: e.target.value })} data-testid="quote-supplier"><option value="">Select…</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}</option>)}</Select></Field>
           <Field label="Quote reference"><Input value={quote.quote_ref} onChange={(e) => setQuote({ ...quote, quote_ref: e.target.value })} data-testid="quote-ref" /></Field>
-          <Field label="Quote date"><Input type="date" value={quote.quote_date} onChange={(e) => setQuote({ ...quote, quote_date: e.target.value })} /></Field>
-          <Field label="Valid until"><Input type="date" value={quote.valid_until} onChange={(e) => setQuote({ ...quote, valid_until: e.target.value })} /></Field>
+          <Field label="Quote date"><DateInput value={quote.quote_date} onChange={(e) => setQuote({ ...quote, quote_date: e.target.value })} /></Field>
+          <Field label="Valid until"><DateInput value={quote.valid_until} onChange={(e) => setQuote({ ...quote, valid_until: e.target.value })} /></Field>
           <Field label="Delivery (days)"><Input type="number" value={quote.delivery_days} onChange={(e) => setQuote({ ...quote, delivery_days: e.target.value })} data-testid="quote-delivery" /></Field>
           <Field label="Payment terms"><Input value={quote.payment_terms} onChange={(e) => setQuote({ ...quote, payment_terms: e.target.value })} placeholder={pr.payment_condition || 'e.g. 30 days'} /></Field>
         </div>
@@ -310,12 +312,16 @@ export default function RequisitionDetail() {
         <Notice tone="info">Prices come from the selected quotation when one exists; otherwise the requisition's estimates are used. The PO is created as a draft you then issue.</Notice>
         <div className="grid sm:grid-cols-2 gap-3 mt-4">
           <Field label="Supplier" className="sm:col-span-2"><Select value={convert.supplier_id} onChange={(e) => setConvert({ ...convert, supplier_id: e.target.value })} data-testid="convert-supplier"><option value="">{pr.selected_supplier_name ? `Selected quote — ${pr.selected_supplier_name}` : 'Select supplier…'}</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}</option>)}</Select></Field>
-          <Field label="Expected delivery"><Input type="date" value={convert.expected_delivery} onChange={(e) => setConvert({ ...convert, expected_delivery: e.target.value })} data-testid="convert-delivery" /></Field>
+          <Field label="Expected delivery"><DateInput value={convert.expected_delivery} onChange={(e) => setConvert({ ...convert, expected_delivery: e.target.value })} data-testid="convert-delivery" /></Field>
           <Field label="Payment terms"><Input value={convert.payment_terms} onChange={(e) => setConvert({ ...convert, payment_terms: e.target.value })} placeholder={pr.payment_condition || 'from supplier / quote'} data-testid="convert-payment-terms" /></Field>
           <Field label="Notes for supplier" className="sm:col-span-2"><Input value={convert.notes} onChange={(e) => setConvert({ ...convert, notes: e.target.value })} /></Field>
         </div>
+        {caps.po_date_editor && <div className="mt-4 rounded-xl border border-ink/10 p-3" data-testid="convert-po-date">
+          <div className="label">PO date — back-date when the supplier asks for an earlier date</div>
+          <PoDateFields allowReal testId="convert-po-date" value={convert.po_date} reason={convert.po_date_reason} onChange={(v) => setConvert({ ...convert, po_date: v.po_date, po_date_reason: v.reason })} />
+        </div>}
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className="btn-dark" disabled={busy || (!convert.supplier_id && !pr.selected_supplier_id)} data-testid="convert-confirm" onClick={async () => { setBusy(true); try { const po = await post(`/api/procurement/requisitions/${id}/convert-to-po`, { ...convert, supplier_id: convert.supplier_id || null, expected_delivery: convert.expected_delivery || null, payment_terms: convert.payment_terms || null }); toast(`${po.number} created as draft`, 'success'); nav(`/purchase-orders/${po.po_id}`); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setBusy(false); } }}>Create PO</button></div>
+          <button className="btn-dark" disabled={busy || (!convert.supplier_id && !pr.selected_supplier_id) || (!!convert.po_date && !convert.po_date_reason.trim())} data-testid="convert-confirm" onClick={async () => { setBusy(true); try { const po = await post(`/api/procurement/requisitions/${id}/convert-to-po`, { ...convert, supplier_id: convert.supplier_id || null, expected_delivery: convert.expected_delivery || null, payment_terms: convert.payment_terms || null, po_date: convert.po_date || null, po_date_reason: convert.po_date ? convert.po_date_reason : '' }); toast(`${po.number} created as draft${po.po_date ? ` · dated ${fmtDate(po.po_date)}` : ''}`, 'success'); nav(`/purchase-orders/${po.po_id}`); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setBusy(false); } }}>Create PO</button></div>
       </Modal>
     </>
   );

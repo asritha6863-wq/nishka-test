@@ -8,6 +8,7 @@ import { TravelSubnav, useTravel } from './shared';
 import { PeopleSelect } from './parts/PeopleSelect';
 import { OcrUsageCard } from './parts/OcrUsageCard';
 import { QuoteInboxCard } from './parts/QuoteInboxCard';
+import { DateInput } from '../components/DateInput';
 
 /** pt.375 — add an agency / airline portal to the server-side catalog (enabled straight away; Save to keep) */
 function PortalAdd({ onAdd, existing = [] }) {
@@ -197,7 +198,7 @@ export default function TravelSettings() {
             <div key={i} className="grid grid-cols-[1fr_1fr_1fr_32px] gap-2 mb-1 items-center">
               <Input value={d.for} onChange={(e) => setF({ ...f, delegates: f.delegates.map((x, j) => (j === i ? { ...x, for: e.target.value } : x)) })} disabled={ro} placeholder="Approver ID" data-testid={`ts-delegate-${i}-for`} />
               <Input value={d.to} onChange={(e) => setF({ ...f, delegates: f.delegates.map((x, j) => (j === i ? { ...x, to: e.target.value } : x)) })} disabled={ro} placeholder="Delegate ID" data-testid={`ts-delegate-${i}-to`} />
-              <Input type="date" value={d.until || ''} onChange={(e) => setF({ ...f, delegates: f.delegates.map((x, j) => (j === i ? { ...x, until: e.target.value } : x)) })} disabled={ro} />
+              <DateInput value={d.until || ''} onChange={(e) => setF({ ...f, delegates: f.delegates.map((x, j) => (j === i ? { ...x, until: e.target.value } : x)) })} disabled={ro} />
               {!ro && <button className="p-1 rounded hover:bg-rust-soft text-rust" onClick={() => setF({ ...f, delegates: f.delegates.filter((_, j) => j !== i) })}><Trash2 size={13} /></button>}
             </div>
           ))}

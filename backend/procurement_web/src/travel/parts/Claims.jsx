@@ -8,6 +8,7 @@ import { fmtDate, fmtDateTime } from '../../format';
 import { Money, DhText } from '../../components/Money';
 import { openTravelFile } from '../shared';
 import { CommentModal } from './common';
+import { DateInput } from '../../components/DateInput';
 
 export const CLAIM_CLS = { submitted: 'bg-sky-soft text-sky', approved: 'bg-brand-soft text-brand-deep', returned: 'bg-amber-soft text-amber', rejected: 'bg-rust-soft text-rust', settled: 'bg-moss-soft text-moss', withdrawn: 'bg-ink/5 text-ink/60' };
 export const ClaimBadge = ({ c }) => <span className={`pill ${CLAIM_CLS[c.status] || 'bg-ink/5 text-ink/60'}`} data-testid={`claim-${c.number}-status`}>{c.status_label}</span>;
@@ -26,7 +27,7 @@ export function SettleModal({ claim, onClose, onDone }) {
       {claim && <div className="text-[13px] mb-3">Net payable <b className="num"><Money v={claim.net_payable} cur={claim.currency} /></b>{claim.currency !== 'AED' && <span className="text-ink/50"> ≈ <Money v={claim.net_aed} /></span>} — total <Money v={claim.total} cur={claim.currency} />{claim.advance_deducted > 0 && <> less advance <Money v={claim.advance_deducted} cur={claim.currency} /></>}</div>}
       <div className="grid gap-3">
         <Field label="Payment reference *"><Input value={f.payment_ref} onChange={(e) => setF({ ...f, payment_ref: e.target.value })} data-testid="claim-settle-ref" autoFocus /></Field>
-        <Field label="Paid on"><Input type="date" value={f.paid_on} onChange={(e) => setF({ ...f, paid_on: e.target.value })} data-testid="claim-settle-date" /></Field>
+        <Field label="Paid on"><DateInput value={f.paid_on} onChange={(e) => setF({ ...f, paid_on: e.target.value })} data-testid="claim-settle-date" /></Field>
         <Field label="Comment (optional)"><Textarea value={f.comment} onChange={(e) => setF({ ...f, comment: e.target.value })} data-testid="claim-settle-comment" /></Field>
       </div>
       <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-success" onClick={go} disabled={busy || !f.payment_ref.trim()} data-testid="claim-settle-submit">{busy ? 'Saving…' : 'Mark as paid'}</button></div>

@@ -243,7 +243,7 @@ async def handle_inbound_text(phone: str, text: str, *, msg_id: str = "", provid
     s = await _whatsapp_session(u, today)
     from routes.ai_assistant import answer_for_user
     try:
-        ans = await answer_for_user(u, s["session_id"], clean, gate.get("intents"), gate.get("note") or "")
+        ans = await answer_for_user({**u, "_channel": "whatsapp"}, s["session_id"], clean, gate.get("intents"), gate.get("note") or "")
     except HTTPException as e:
         ans = {"answer": f"Sorry — {e.detail}", "intent": "error", "error": str(e.detail)}
     except Exception as e:  # noqa: BLE001

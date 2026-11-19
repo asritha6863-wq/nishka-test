@@ -6,6 +6,7 @@ import { DhText } from '../components/Money';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync } from '../ui';
 import { money as fmtMoney, fmtDate, fmtDateTime, qty, todayISO } from '../format';
+import { DateInput } from '../components/DateInput';
 
 export default function InvoiceDetail() {
   const { id } = useParams();
@@ -93,7 +94,7 @@ export default function InvoiceDetail() {
       </Modal>
       <Modal open={modal === 'pay'} onClose={() => setModal(null)} width="max-w-md" title={`Mark ${inv.supplier_invoice_no} as paid`} testId="inv-pay-modal">
         <div className="grid gap-3"><Field label="Payment reference"><Input value={pay.payment_ref} onChange={(e) => setPay({ ...pay, payment_ref: e.target.value })} placeholder="Bank ref / cheque no." data-testid="inv-pay-ref" autoFocus /></Field>
-          <Field label="Paid on"><Input type="date" value={pay.paid_at} onChange={(e) => setPay({ ...pay, paid_at: e.target.value })} data-testid="inv-pay-date" /></Field></div>
+          <Field label="Paid on"><DateInput value={pay.paid_at} onChange={(e) => setPay({ ...pay, paid_at: e.target.value })} data-testid="inv-pay-date" /></Field></div>
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
           <button className="btn-dark" disabled={busy} data-testid="inv-pay-confirm" onClick={() => act(`/api/procurement/invoices/${id}/mark-paid`, { payment_ref: pay.payment_ref, paid_at: pay.paid_at ? `${pay.paid_at}T12:00:00+04:00` : null }, <>{money(inv.total)} marked as paid</>)}><Banknote size={15} /> Confirm payment</button></div>
       </Modal>

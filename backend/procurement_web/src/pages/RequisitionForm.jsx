@@ -10,6 +10,7 @@ import { Dh, Cur, fmt2 } from '../components/Money.jsx';
 import CurrencyCard, { rateInput, perAedOf, toAed } from '../components/CurrencyCard.jsx';
 import { PriceMode, Weights, lineTotal, linePayload } from '../components/LineExtras.jsx';
 import DuplicateWarning from '../components/DuplicateWarning.jsx';
+import { DateInput } from '../components/DateInput';
 
 /* pt.333 — "For whom": pick an active colleague (IT's setup & hand-over ticket is opened in their name) */
 function PersonPicker({ value, onChange, testId = 'pr-for' }) {
@@ -331,7 +332,7 @@ export default function RequisitionForm() {
                 <Input list="pr-dept-list" value={form.for_department} onChange={(e) => setForm({ ...form, for_department: e.target.value.toUpperCase() })} placeholder="e.g. IT, MARKETING, HR" data-testid="pr-for-department" />
                 <datalist id="pr-dept-list">{(lk.departments || []).map((d) => <option key={d} value={d} />)}</datalist>
               </Field>
-              <Field label="Needed by"><Input type="date" value={form.needed_by} onChange={(e) => setForm({ ...form, needed_by: e.target.value })} data-testid="pr-needed-by" /></Field>
+              <Field label="Needed by"><DateInput value={form.needed_by} onChange={(e) => setForm({ ...form, needed_by: e.target.value })} data-testid="pr-needed-by" /></Field>
               <Field label="Priority"><Select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} data-testid="pr-priority">
                 {['low', 'normal', 'high', 'urgent'].map((p) => <option key={p} value={p}>{p[0].toUpperCase() + p.slice(1)}</option>)}</Select></Field>
             </div>
@@ -360,7 +361,7 @@ export default function RequisitionForm() {
                 <Field label="Supplier (registered)"><Select value={form.bill.supplier_id} onChange={(e) => setForm({ ...form, bill: { ...form.bill, supplier_id: e.target.value, supplier_name: suppliers.find((s) => s.supplier_id === e.target.value)?.name || form.bill.supplier_name } })} data-testid="pr-bill-supplier"><option value="">Not registered — type the name →</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}</option>)}</Select></Field>
                 <Field label="Supplier / biller name"><Input value={form.bill.supplier_name} onChange={(e) => setForm({ ...form, bill: { ...form.bill, supplier_name: e.target.value } })} placeholder="e.g. Gulf Radio FZ LLC" data-testid="pr-bill-supplier-name" /></Field>
                 <Field label="Bill / invoice number"><Input value={form.bill.bill_no} onChange={(e) => setForm({ ...form, bill: { ...form.bill, bill_no: e.target.value } })} data-testid="pr-bill-no" /></Field>
-                <Field label="Bill date"><Input type="date" value={form.bill.bill_date || ''} onChange={(e) => setForm({ ...form, bill: { ...form.bill, bill_date: e.target.value } })} data-testid="pr-bill-date" /></Field>
+                <Field label="Bill date"><DateInput value={form.bill.bill_date || ''} onChange={(e) => setForm({ ...form, bill: { ...form.bill, bill_date: e.target.value } })} data-testid="pr-bill-date" /></Field>
                 <Field label="Amount incl. VAT (AED)"><Input type="number" min="0" step="any" value={form.bill.amount_incl_vat} onChange={(e) => setForm({ ...form, bill: { ...form.bill, amount_incl_vat: e.target.value } })} data-testid="pr-bill-amount" /></Field>
                 <Field label="VAT amount" hint={`Blank = worked out from the ${me?.settings?.vat_pct ?? 5}% VAT setting`}><Input type="number" min="0" step="any" value={form.bill.vat_amount} onChange={(e) => setForm({ ...form, bill: { ...form.bill, vat_amount: e.target.value } })} data-testid="pr-bill-vat" /></Field>
                 <Field label="What is the bill for?" className="sm:col-span-2"><Input value={form.bill.description} onChange={(e) => setForm({ ...form, bill: { ...form.bill, description: e.target.value } })} placeholder="e.g. 30-second radio spots, 1–15 Sept" data-testid="pr-bill-desc" /></Field>

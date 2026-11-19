@@ -7,6 +7,7 @@ import { fmtDate, fmtDateTime } from '../../format';
 import { Money, Cur, DhText, CUR_NAME } from '../../components/Money';
 import { useTravel } from '../shared';
 import { Row } from './common';
+import { DateInput } from '../../components/DateInput';
 
 export function BillModal({ open, onClose, d, onSaved }) {
   const toast = useToast();
@@ -38,7 +39,7 @@ export function BillModal({ open, onClose, d, onSaved }) {
       <div className="grid sm:grid-cols-3 gap-3">
         <Field label="Vendor / agency *"><Input list="travel-vendors" value={f.vendor_name} onChange={(e) => setF({ ...f, vendor_name: e.target.value })} data-testid="bill-vendor" /><datalist id="travel-vendors">{vendors.map((v) => <option key={v.name} value={v.name} />)}</datalist></Field>
         <Field label="Vendor invoice no."><Input value={f.vendor_invoice_no} onChange={(e) => setF({ ...f, vendor_invoice_no: e.target.value })} data-testid="bill-invoice-no" /></Field>
-        <Field label="Invoice date"><Input type="date" value={f.invoice_date} onChange={(e) => setF({ ...f, invoice_date: e.target.value })} data-testid="bill-invoice-date" /></Field>
+        <Field label="Invoice date"><DateInput value={f.invoice_date} onChange={(e) => setF({ ...f, invoice_date: e.target.value })} data-testid="bill-invoice-date" /></Field>
         <Field label="Currency"><Select value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })} data-testid="bill-currency">{Object.entries(CUR_NAME).map(([k, v]) => <option key={k} value={k}>{k === 'INR' ? '₹ ' : k === 'USD' ? '$ ' : ''}{v}</option>)}</Select></Field>
         <Field label="Flight"><Input type="number" step="0.01" value={f.flight_cost} onChange={(e) => setF({ ...f, flight_cost: e.target.value })} data-testid="bill-flight" /></Field>
         <Field label="Hotel"><Input type="number" step="0.01" value={f.hotel_cost} onChange={(e) => setF({ ...f, hotel_cost: e.target.value })} data-testid="bill-hotel" /></Field>
@@ -103,7 +104,7 @@ export function BillPanel({ d, reload }) {
       ) : <div className="text-[12.5px] text-ink/45">No bill yet — submit the vendor bill once the trip is booked.</div>}
       {open && <BillModal open onClose={() => setOpen(false)} d={d} onSaved={reload} />}
       <Modal open={!!decide} onClose={() => setDecide(null)} title={decide === 'paid' ? 'Clear the bill' : 'Return the bill to the travel desk'} width="max-w-md" testId="bill-decide-modal">
-        {decide === 'paid' ? <div className="grid gap-3"><Field label="Payment reference *"><Input value={f.payment_ref} onChange={(e) => setF({ ...f, payment_ref: e.target.value })} data-testid="bill-payment-ref" autoFocus /></Field><Field label="Paid on"><Input type="date" value={f.paid_on} onChange={(e) => setF({ ...f, paid_on: e.target.value })} data-testid="bill-paid-on" /></Field></div> : null}
+        {decide === 'paid' ? <div className="grid gap-3"><Field label="Payment reference *"><Input value={f.payment_ref} onChange={(e) => setF({ ...f, payment_ref: e.target.value })} data-testid="bill-payment-ref" autoFocus /></Field><Field label="Paid on"><DateInput value={f.paid_on} onChange={(e) => setF({ ...f, paid_on: e.target.value })} data-testid="bill-paid-on" /></Field></div> : null}
         <Field label={decide === 'paid' ? 'Comment (optional)' : 'What should the desk correct? *'} className="mt-3"><Textarea value={f.comment} onChange={(e) => setF({ ...f, comment: e.target.value })} data-testid="bill-decide-comment" /></Field>
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setDecide(null)}>Cancel</button><button className={decide === 'paid' ? 'btn-success' : 'btn-dark'} onClick={go} disabled={busy} data-testid="bill-decide-submit">{busy ? 'Saving…' : decide === 'paid' ? 'Mark as paid' : 'Return bill'}</button></div>
       </Modal>

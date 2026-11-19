@@ -6,6 +6,7 @@ import { Card, Modal, Field, Input, Textarea, Notice, useToast } from '../ui';
 import { money, fmtDate, fmtDateTime, todayISO, DOC_KIND, qty as fmtQty } from '../format';
 import { SupplierPicker } from './SupplierPicker';
 import { SupplierModal, toForm } from './SupplierModal';
+import { DateInput } from './DateInput';
 
 const curMoney = (pr) => (v) => money(v, pr?.currency || 'AED');  // pt.544 — USD / INR requests: every amount in the request currency
 
@@ -191,7 +192,7 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
                   onPick={(x) => setForm((f) => x?.quote ? { ...f, supplier_name: x.quote.supplier_name, supplier_id: x.quote.supplier_id || '', quote_id: x.quote.quote_id, total: x.quote.total || f.total } : x?.supplier ? { ...f, supplier_id: x.supplier.supplier_id, quote_id: '' } : { ...f, supplier_id: '', quote_id: '' })} />
               </Field>
               <Field label={`PO total (${cur}${vatPct ? ', incl. VAT' : ''})`}><Input type="number" step="any" min="0" value={form.total} onChange={(e) => setForm({ ...form, total: e.target.value })} data-testid="life-po-total" /></Field>
-              <Field label="Expected delivery"><Input type="date" value={form.expected_delivery} onChange={(e) => setForm({ ...form, expected_delivery: e.target.value })} data-testid="life-po-delivery" /></Field>
+              <Field label="Expected delivery"><DateInput value={form.expected_delivery} onChange={(e) => setForm({ ...form, expected_delivery: e.target.value })} data-testid="life-po-delivery" /></Field>
             </div>
             {prefill?.source && <div className={`text-[12px] ${prefill.source === 'lowest' ? 'text-amber' : 'text-ink/55'}`} data-testid="life-po-prefill-hint" data-source={prefill.source}>{PREFILL_HINT[prefill.source](prefill)}</div>}
             {unquoted && (
@@ -204,14 +205,14 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
           </>}
           {action === 'goods_received' && <>
             <Notice tone="info">Confirms the goods / service arrived at <b>{pr.branch}</b>. Attach the delivery note or GRN if you have it — Accounts uses it for the three-way check.</Notice>
-            <Field label="Received on"><Input type="date" value={form.received_on} onChange={(e) => setForm({ ...form, received_on: e.target.value })} data-testid="life-grn-date" /></Field>
+            <Field label="Received on"><DateInput value={form.received_on} onChange={(e) => setForm({ ...form, received_on: e.target.value })} data-testid="life-grn-date" /></Field>
           </>}
           {action === 'invoice_submitted' && <>
             <Notice tone="info">Hands the supplier's invoice to Accounts. They match it against the request, the PO and the delivery before paying.</Notice>
             <div className="grid sm:grid-cols-2 gap-3">
               <Field label="Supplier invoice no. (required)"><Input value={form.invoice_no} onChange={(e) => setForm({ ...form, invoice_no: e.target.value })} data-testid="life-inv-no" autoFocus /></Field>
               <Field label={`Invoice amount (${cur}${vatPct ? ', incl. VAT' : ''})`}><Input type="number" step="any" min="0" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} data-testid="life-inv-amount" /></Field>
-              <Field label="Invoice date"><Input type="date" value={form.invoice_date} onChange={(e) => setForm({ ...form, invoice_date: e.target.value })} data-testid="life-inv-date" /></Field>
+              <Field label="Invoice date"><DateInput value={form.invoice_date} onChange={(e) => setForm({ ...form, invoice_date: e.target.value })} data-testid="life-inv-date" /></Field>
             </div>
           </>}
           {action === 'bill_cleared' && <>
@@ -219,7 +220,7 @@ export function Lifecycle({ pr, onDone, onOpenPo }) {
             <div className="grid sm:grid-cols-2 gap-3">
               <Field label="Payment reference (required)"><Input value={form.payment_ref} onChange={(e) => setForm({ ...form, payment_ref: e.target.value })} data-testid="life-pay-ref" autoFocus placeholder="voucher / transfer no." /></Field>
               <Field label={`Amount paid (${cur})`}><Input type="number" step="any" min="0" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} data-testid="life-pay-amount" /></Field>
-              <Field label="Paid on"><Input type="date" value={form.paid_on} onChange={(e) => setForm({ ...form, paid_on: e.target.value })} data-testid="life-pay-date" /></Field>
+              <Field label="Paid on"><DateInput value={form.paid_on} onChange={(e) => setForm({ ...form, paid_on: e.target.value })} data-testid="life-pay-date" /></Field>
             </div>
           </>}
           <Field label="Note (optional)"><Textarea value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} data-testid="life-note" /></Field>

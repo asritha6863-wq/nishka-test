@@ -6,6 +6,7 @@ import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice, Empty } from '../ui';
 import { money, fmtDate } from '../format';
 import { SupplierPicker } from '../components/SupplierPicker';
+import { DateInput } from '../components/DateInput';
 
 /* pt.434 — Scan a supplier quotation (PDF / photo) → review what was read → request + quotation + PO in one go.
    Admins: PO created at once. Everyone else: the request goes through the normal approval chain, PO auto-raised on approval. */
@@ -254,13 +255,13 @@ export default function QuoteScan() {
               <div className="grid gap-3 mt-3">
                 <Field label="Quotation ref"><Input value={form.quote_ref} onChange={(e) => setForm((f) => ({ ...f, quote_ref: e.target.value }))} data-testid="qs-ref" /></Field>
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="Quote date"><Input type="date" value={form.quote_date} onChange={(e) => setForm((f) => ({ ...f, quote_date: e.target.value }))} data-testid="qs-date" /></Field>
-                  <Field label="Valid until"><Input type="date" value={form.valid_until} onChange={(e) => setForm((f) => ({ ...f, valid_until: e.target.value }))} data-testid="qs-valid" /></Field>
+                  <Field label="Quote date"><DateInput value={form.quote_date} onChange={(e) => setForm((f) => ({ ...f, quote_date: e.target.value }))} data-testid="qs-date" /></Field>
+                  <Field label="Valid until"><DateInput value={form.valid_until} onChange={(e) => setForm((f) => ({ ...f, valid_until: e.target.value }))} data-testid="qs-valid" /></Field>
                 </div>
                 <Field label="Payment terms"><Input value={form.payment_terms} onChange={(e) => setForm((f) => ({ ...f, payment_terms: e.target.value }))} data-testid="qs-terms" /></Field>
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Delivery (days)"><Input type="number" min="0" value={form.delivery_days} onChange={(e) => setForm((f) => ({ ...f, delivery_days: e.target.value }))} data-testid="qs-delivery-days" /></Field>
-                  <Field label="Expected delivery"><Input type="date" value={form.expected_delivery} onChange={(e) => setForm((f) => ({ ...f, expected_delivery: e.target.value }))} data-testid="qs-expected" /></Field>
+                  <Field label="Expected delivery"><DateInput value={form.expected_delivery} onChange={(e) => setForm((f) => ({ ...f, expected_delivery: e.target.value }))} data-testid="qs-expected" /></Field>
                 </div>
                 <Field label="Notes"><Textarea value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} data-testid="qs-notes" /></Field>
               </div>
@@ -269,7 +270,7 @@ export default function QuoteScan() {
               <div className="grid gap-3">
                 <Field label="Deliver to (store)"><Select value={form.branch} onChange={(e) => setForm((f) => ({ ...f, branch: e.target.value }))} data-testid="qs-branch">{(lk.branches || []).map((b) => <option key={b} value={b}>{b}</option>)}{!lk.branches?.includes(form.branch) && <option value={form.branch}>{form.branch}</option>}</Select></Field>
                 <Field label="Category" hint={scan.category_suggest ? 'Suggested from the items' : ''}><Select value={form.category_id} onChange={(e) => setForm((f) => ({ ...f, category_id: e.target.value }))} data-testid="qs-category"><option value="">Auto-detect</option>{(lk.categories || []).map((c) => <option key={c.category_id} value={c.category_id}>{c.name}</option>)}</Select></Field>
-                <Field label="Needed by"><Input type="date" value={form.needed_by} onChange={(e) => setForm((f) => ({ ...f, needed_by: e.target.value }))} data-testid="qs-needed-by" /></Field>
+                <Field label="Needed by"><DateInput value={form.needed_by} onChange={(e) => setForm((f) => ({ ...f, needed_by: e.target.value }))} data-testid="qs-needed-by" /></Field>
                 <Field label="Why / justification"><Textarea value={form.justification} placeholder="Optional — defaults to 'Supplier quotation … (scanned)'" onChange={(e) => setForm((f) => ({ ...f, justification: e.target.value }))} data-testid="qs-justification" /></Field>
               </div>
             </Card>

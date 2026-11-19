@@ -12,7 +12,8 @@ import { SignaturePad, paintStrokes } from '../components/SignaturePad';
 import { PaymentsCard } from '../components/PaymentsCard';
 import { PoApprovalCard } from '../components/PoApproval';
 import { SendToSupplierModal } from '../components/SendToSupplier';
-import { PoDateModal, PoDateNote } from '../components/PoDate.jsx';
+import { PoDateModal, PoDateNote, PoDateResend } from '../components/PoDate.jsx';
+import { DateInput } from '../components/DateInput';
 
 /** pt.436 — tiny preview of the signature drawn for this goods receipt */
 function SigPreview({ sig }) {
@@ -227,6 +228,7 @@ export default function PurchaseOrderDetail() {
 
       <SignaturesBanner po={po} busy={busy} meId={me?.employee_id} canSignFor={!!(caps.admin || caps.procurement || ['007', '110'].includes(String(me?.employee_id)) || String(me?.role || '').toLowerCase() === 'hr')} onSigned={reload} onRemind={(caps.procurement || caps.admin || po.can_email) ? remindSigners : null} />
       <AuditBanner audit={po.audit} />
+      <PoDateResend po={po} />
 
       <div className="grid lg:grid-cols-[1fr_340px] gap-4 items-start">
         <div className="space-y-4">
@@ -352,10 +354,10 @@ export default function PurchaseOrderDetail() {
         <p className="mt-2 text-[12px] text-ink/55" data-testid="po-print-asset-note">{po.asset_kind ? `Tick the lines that are company assets (${po.asset_kind === 'it' ? 'IT equipment' : 'furniture'}). Each unit gets an asset tag in the register when the goods are received.` : 'Company assets are only for IT or furniture purchases — display items, packaging and services are not assets.'}</p>
         <div className="grid sm:grid-cols-4 gap-3 mt-4">
           <Field label="Cost center (store)"><select className="input" value={pd.branch || po.branch} onChange={(e) => setPd({ ...pd, branch: e.target.value })} data-testid="po-print-branch">{[...new Set([po.branch, ...branches])].filter(Boolean).map((b) => <option key={b} value={b}>{b}</option>)}</select></Field>
-          <Field label="Valid till"><Input type="date" value={pd.valid_till} onChange={(e) => setPd({ ...pd, valid_till: e.target.value })} data-testid="po-print-valid" /></Field>
+          <Field label="Valid till"><DateInput value={pd.valid_till} onChange={(e) => setPd({ ...pd, valid_till: e.target.value })} data-testid="po-print-valid" /></Field>
           <Field label="Credit period (days)"><Input type="number" min="0" max="365" value={pd.credit_days} onChange={(e) => setPd({ ...pd, credit_days: e.target.value })} data-testid="po-print-credit" /></Field>
           <Field label="REF # (quotation)"><Input value={pd.ref_no} onChange={(e) => setPd({ ...pd, ref_no: e.target.value })} data-testid="po-print-ref" /></Field>
-          <Field label="REF date"><Input type="date" value={pd.ref_date} onChange={(e) => setPd({ ...pd, ref_date: e.target.value })} data-testid="po-print-ref-date" /></Field>
+          <Field label="REF date"><DateInput value={pd.ref_date} onChange={(e) => setPd({ ...pd, ref_date: e.target.value })} data-testid="po-print-ref-date" /></Field>
           <Field label="Payment condition (printed on the PO)" className="sm:col-span-3" hint="Pick one or type your own">
             <Input list="po-paycond-list" value={pd.payment_condition ?? ''} onChange={(e) => setPd({ ...pd, payment_condition: e.target.value })} placeholder="e.g. Advance payment prior to delivery" data-testid="po-print-paycond" />
             <datalist id="po-paycond-list">{payPicks.map((x) => <option key={x} value={x} />)}</datalist>
@@ -386,7 +388,7 @@ export default function PurchaseOrderDetail() {
         </div>
         <div className="grid sm:grid-cols-3 gap-3">
           <Field label="Delivery note no."><Input value={grn.delivery_note_no} onChange={(e) => setGrn({ ...grn, delivery_note_no: e.target.value })} data-testid="grn-dn" /></Field>
-          <Field label="Received on"><Input type="date" value={grn.received_at} onChange={(e) => setGrn({ ...grn, received_at: e.target.value })} data-testid="grn-date" /></Field>
+          <Field label="Received on"><DateInput value={grn.received_at} onChange={(e) => setGrn({ ...grn, received_at: e.target.value })} data-testid="grn-date" /></Field>
           <Field label="Notes"><Input value={grn.notes} onChange={(e) => setGrn({ ...grn, notes: e.target.value })} /></Field>
         </div>
         <div className="mt-4 overflow-x-auto"><table className="w-full text-[13px]"><thead><tr><th className="th">Line</th><th className="th text-right">Ordered</th><th className="th text-right">Already in</th><th className="th text-right">Receive now</th><th className="th text-right">Rejected</th><th className="th">Remarks</th></tr></thead>
@@ -417,8 +419,8 @@ export default function PurchaseOrderDetail() {
         <Notice tone="info">The invoice is matched three ways on save: quantities against goods received (GRN), prices against the PO (±{po.vat_pct != null ? '' : ''}tolerance in Settings), and VAT against the PO rate.</Notice>
         <div className="grid sm:grid-cols-3 gap-3 mt-4">
           <Field label="Supplier invoice no."><Input value={inv.supplier_invoice_no} onChange={(e) => setInv({ ...inv, supplier_invoice_no: e.target.value })} data-testid="inv-number" autoFocus /></Field>
-          <Field label="Invoice date"><Input type="date" value={inv.invoice_date} onChange={(e) => setInv({ ...inv, invoice_date: e.target.value })} data-testid="inv-date" /></Field>
-          <Field label="Due date"><Input type="date" value={inv.due_date} onChange={(e) => setInv({ ...inv, due_date: e.target.value })} data-testid="inv-due" /></Field>
+          <Field label="Invoice date"><DateInput value={inv.invoice_date} onChange={(e) => setInv({ ...inv, invoice_date: e.target.value })} data-testid="inv-date" /></Field>
+          <Field label="Due date"><DateInput value={inv.due_date} onChange={(e) => setInv({ ...inv, due_date: e.target.value })} data-testid="inv-due" /></Field>
         </div>
         <div className="mt-4 overflow-x-auto"><table className="w-full text-[13px]"><thead><tr><th className="th">Line</th><th className="th text-right">Received</th><th className="th text-right">Un-invoiced</th><th className="th text-right">Invoice qty</th><th className="th text-right">Unit price</th><th className="th text-right">Total</th></tr></thead>
           <tbody>{po.lines.map((l) => (<tr key={l.line_id}><td className="td font-semibold">{l.description}<div className="text-[11px] text-ink/45">PO price {money(l.unit_price)}</div></td><td className="td text-right num">{qty(l.received_qty)}</td><td className="td text-right num text-ink/50">{qty(invoiceable(l))}</td>

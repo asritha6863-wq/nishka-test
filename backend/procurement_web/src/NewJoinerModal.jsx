@@ -3,6 +3,7 @@ import { Dh } from './components/Money.jsx';
 import { UserPlus, Search, Sparkles } from 'lucide-react';
 import { get } from './api';
 import { Modal, Input, Select, Field, Notice, useToast } from './ui';
+import { DateInput } from './components/DateInput';
 
 /* pt.329 — New Joiner Kit: pick an existing employee OR type the joiner; the designation's role profile supplies the
    catalogue items (laptop · phone · software…) and the access steps IT will do. */
@@ -73,7 +74,7 @@ export function NewJoinerModal({ open, onClose, onApply, branches = [], defaultB
           <Field label="Store / department"><Select value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })} data-testid="joiner-branch">{branches.map((b) => <option key={b} value={b}>{b}</option>)}</Select></Field>
         </div>
       )}
-      <div className="mt-3"><Field label="Start date (optional)"><Input type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} data-testid="joiner-start" /></Field></div>
+      <div className="mt-3"><Field label="Start date (optional)"><DateInput value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} data-testid="joiner-start" /></Field></div>
       {preview && (
         <div className="mt-4 rounded-xl bg-paper p-3" data-testid="joiner-preview">
           {preview.lines.length ? (

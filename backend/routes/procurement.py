@@ -729,6 +729,8 @@ class ConvertIn(BaseModel):
     expected_delivery: Optional[str] = None
     payment_terms: Optional[str] = None
     notes: Optional[str] = ""
+    po_date: Optional[str] = None          # pt.548 — back-dated PO date picked on 'Create PO' (PO-date editors only)
+    po_date_reason: Optional[str] = ""
 
 
 class GRNLine(BaseModel):
@@ -1799,7 +1801,8 @@ async def get_requisition(pr_id: str, request: Request):
         pr["po"] = await db.proc_purchase_orders.find_one({"po_id": pr["po_id"]}, {"_id": 0, "history": 0})
         if pr["po"]:  # pt.435 — the app offers "Receive by photo" to the store manager / procurement on an issued PO
             pr["po"]["can_receive"] = pr["po"]["status"] in ("issued", "partially_received") and bool(caps["procurement"] or caps["manager"] or caps["admin"])
-            pr["po"]["can_set_po_date"] = pr["po"]["status"] == "draft" and bool(caps["po_date_editor"])   # pt.546 — phone app
+            pr["po"]["can_set_po_date"] = pr["po"]["status"] in PO_DATE_STATUSES and bool(caps["po_date_editor"])   # pt.546 / pt.548 — phone app
+            pr["po"]["po_date_resend"] = po_date_resend(pr["po"])
     if pr.get("inv_id"):
         pr["invoice"] = await db.proc_invoices.find_one({"inv_id": pr["inv_id"]}, {"_id": 0, "history": 0, "lines": 0})
     return pr
@@ -2499,6 +2502,10 @@ async def convert_to_po(pr_id: str, body: ConvertIn, request: Request):
     qid = body.quote_id or pr.get("selected_quotation_id")
     if pr.get("quotations_required", False) and not qid:
         raise HTTPException(status_code=400, detail="Select the winning quotation before creating the purchase order")
+    if (body.po_date or "").strip():
+        if not caps["po_date_editor"]:
+            raise HTTPException(status_code=403, detail="Only SuperAdmin or the people named under 'Can set a back-dated PO date' can back-date a PO")
+        po_date_fields(body.po_date, body.po_date_reason, actor)   # validate before the PO number is taken
     return _clean(await _make_po(pr, body, actor, settings, qid))
 
 
@@ -2579,6 +2586,10 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
         "credit_days": _credit_days(terms),
         "ref_no": (quote or {}).get("quote_ref") or "", "ref_date": (quote or {}).get("quote_date") or None, "version": 0,
     }
+    if (getattr(body, "po_date", None) or "").strip():   # pt.548 — back-dated on 'Create PO'
+        sets, note = po_date_fields(body.po_date, body.po_date_reason, actor, po["created_at"])
+        po.update(sets)
+        po["history"].append(_hist(actor, "po_date_set", note))
     await db.proc_purchase_orders.insert_one(po)
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "po_created", "po_id": po["po_id"], "po_number": po["number"], "updated_at": _now()}, "$unset": {"po_claim_at": ""}, "$push": {"history": _hist(actor, "po_created", po["number"])}})
     await _audit(actor, "po_created", "purchase_order", po["po_id"], po["number"], f"{sup['name']} · {fx.doc_money(po)}", pr["branch"])
@@ -2670,12 +2681,12 @@ async def draft_po_dates(request: Request, q: Optional[str] = None):
     actor, settings, caps = await _ctx(request)
     if not caps["po_date_editor"]:
         return {"can_set": False, "rows": []}
-    filt = {"status": "draft"}
+    filt = {"status": {"$in": list(PO_DATE_STATUSES)}}   # pt.548 — issued POs too (a new PDF version is re-sent)
     if (q or "").strip():
         rx = {"$regex": re.escape(q.strip()), "$options": "i"}
         filt["$or"] = [{"number": rx}, {"pr_number": rx}, {"supplier.name": rx}]
     proj = {"_id": 0, "po_id": 1, "number": 1, "pr_id": 1, "pr_number": 1, "branch": 1, "supplier.name": 1, "total": 1, "currency": 1, "created_at": 1, "created_by": 1,
-            "po_date": 1, "po_date_reason": 1, "po_date_set_by": 1}
+            "po_date": 1, "po_date_reason": 1, "po_date_set_by": 1, "status": 1, "version": 1, "issued_at": 1}
     rows = await db.proc_purchase_orders.find(filt, proj).sort("created_at", -1).to_list(100)
     return {"can_set": True, "rows": rows}
 
@@ -2717,13 +2728,41 @@ async def get_po(po_id: str, request: Request):
     po["fx_text"] = fx.rate_text(po["currency"], po.get("fx_per_aed"))
     if po["currency"] != "AED" and po.get("total_aed") is None:
         po["total_aed"] = fx.to_aed(po.get("total"), po["currency"], po.get("fx_per_aed"))
-    po["can_set_po_date"] = bool(caps["po_date_editor"]) and po["status"] == "draft"   # pt.545
+    po["can_set_po_date"] = bool(caps["po_date_editor"]) and po["status"] in PO_DATE_STATUSES   # pt.545 / pt.548 — issued POs too
+    po["po_date_resend"] = po_date_resend(po)
     return po
+
+
+def po_date_resend(po: dict) -> bool:
+    """pt.548 — the PO date was changed after issue and the new PDF has not been e-mailed / WhatsApped to the supplier since."""
+    revised = po.get("po_date_revised_at")
+    sent = [r.get("at") for r in (po.get("supplier_emails") or []) + (po.get("supplier_whatsapps") or []) if r.get("at")]
+    return bool(revised) and po.get("status") != "cancelled" and not any(a > revised for a in sent)
 
 
 def po_doc_date(po: dict):
     """pt.545 — the date printed on the PO (a back-dated PO date when one was set), else when it was issued / created."""
     return po.get("po_date") or po.get("issued_at") or po.get("created_at")
+
+
+PO_DATE_STATUSES = ("draft", "issued", "partially_received", "received")   # pt.548 — not once closed / cancelled
+
+
+def po_date_fields(raw: Optional[str], reason: Optional[str], actor: dict, created: str = "") -> tuple:
+    """pt.548 — validated back-dated PO date → (fields to $set, history note). Blank date = back to the real date."""
+    raw, reason = (raw or "").strip()[:10], (reason or "").strip()[:300]
+    if not raw:
+        return {"po_date": None, "po_date_reason": "", "po_date_set_by": None, "po_date_set_at": None}, "PO date back to the real date"
+    try:
+        d = datetime.strptime(raw, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="PO date must be a valid date")
+    if d > (datetime.now(timezone.utc) + timedelta(hours=4)).date():
+        raise HTTPException(status_code=400, detail="The PO date cannot be in the future")
+    if not reason:
+        raise HTTPException(status_code=400, detail="Give a reason for the PO date (e.g. supplier asked for a PO dated before shipment)")
+    note = f"PO date set to {d.strftime('%d/%m/%Y')}" + (f" (created {datetime.strptime(created[:10], '%Y-%m-%d').strftime('%d/%m/%Y')})" if created else "") + f" — {reason}"
+    return {"po_date": d.isoformat(), "po_date_reason": reason, "po_date_set_by": _who(actor), "po_date_set_at": _now()}, note
 
 
 class PoDateIn(BaseModel):
@@ -2734,29 +2773,18 @@ class PoDateIn(BaseModel):
 @router.put("/purchase-orders/{po_id}/po-date")
 async def set_po_date(po_id: str, body: PoDateIn, request: Request):
     """pt.545 — back-dated PO date (the supplier asks for one, e.g. imports from India): only the people under 'Can set a back-dated PO date'
-    (Vibin, 007, Tharique) or a SuperAdmin, only while the PO is a draft. The real created / issued times never change."""
+    (Vibin, 007, Tharique) or a SuperAdmin. pt.548 — also after issue: the PO gets a new version and the PDF has to be re-sent.
+    The real created / issued times never change."""
     actor, settings, caps = await _ctx(request)
     if not caps["po_date_editor"]:
         raise HTTPException(status_code=403, detail="Only SuperAdmin or the people named under 'Can set a back-dated PO date' can change the PO date")
     po = await _get_po(po_id, actor, caps)
+    if po["status"] not in PO_DATE_STATUSES:
+        raise HTTPException(status_code=400, detail=f"The PO date cannot be changed on a {po['status']} PO")
+    sets, note = po_date_fields(body.po_date, body.reason, actor, str(po.get("created_at") or ""))
     if po["status"] != "draft":
-        raise HTTPException(status_code=400, detail="The PO date can only be changed while the PO is a draft (before it is issued)")
-    raw = (body.po_date or "").strip()[:10]
-    reason = (body.reason or "").strip()[:300]
-    created = str(po.get("created_at") or "")[:10]
-    if not raw:
-        sets, note = {"po_date": None, "po_date_reason": "", "po_date_set_by": None, "po_date_set_at": None}, "PO date back to the real date"
-    else:
-        try:
-            d = datetime.strptime(raw, "%Y-%m-%d").date()
-        except ValueError:
-            raise HTTPException(status_code=400, detail="PO date must be a valid date")
-        if d > (datetime.now(timezone.utc) + timedelta(hours=4)).date():
-            raise HTTPException(status_code=400, detail="The PO date cannot be in the future")
-        if not reason:
-            raise HTTPException(status_code=400, detail="Give a reason for the PO date (e.g. supplier asked for a PO dated before shipment)")
-        sets = {"po_date": d.isoformat(), "po_date_reason": reason, "po_date_set_by": _who(actor), "po_date_set_at": _now()}
-        note = f"PO date set to {d.strftime('%d/%m/%Y')}" + (f" (created {datetime.strptime(created, '%Y-%m-%d').strftime('%d/%m/%Y')})" if created else "") + f" — {reason}"
+        sets.update(version=int(po.get("version") or 0) + 1, po_date_revised_at=_now())
+        note += f" — after issue → version {sets['version']}, re-send the PDF to the supplier"
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {**sets, "updated_at": _now()}, "$push": {"history": _hist(actor, "po_date_set", note)}})
     await _audit(actor, "po_date_set", "po", po_id, po["number"], note, po.get("branch") or "")
     alerts.kick(alerts.notify_po_date({**po, **sets}, actor, settings))   # pt.546 — creator: "PO dated …, please issue it"

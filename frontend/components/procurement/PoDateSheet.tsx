@@ -1,5 +1,5 @@
-/** pt.546 — back-dated PO date from the phone (Vibin, 007, Tharique, SuperAdmins): draft POs only, never a future date, reason required.
- *  The PO's creator gets a WhatsApp + e-mail + bell to issue it. */
+/** pt.546 — back-dated PO date from the phone (Vibin, 007, Tharique, SuperAdmins): never a future date, reason required.
+ *  The PO's creator gets a WhatsApp + e-mail + bell to issue it. pt.548 — issued POs too: a new version, the PDF is re-sent. */
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, Modal, ActivityIndicator } from 'react-native';
 import Colors from '../../constants/Colors';
@@ -7,7 +7,7 @@ import { api } from '../../services/api';
 import { DateInput } from '../DateInput';
 import { isoToDisplayDate } from '../../utils/dateFormat';
 
-export type DatedPo = { po_id: string; number: string; po_date?: string | null; po_date_reason?: string; created_at?: string };
+export type DatedPo = { po_id: string; number: string; po_date?: string | null; po_date_reason?: string; created_at?: string; status?: string; version?: number };
 
 const uaeToday = () => new Date(Date.now() + 4 * 3600 * 1000).toISOString().slice(0, 10);
 const daysAgo = (n: number) => new Date(Date.parse(`${uaeToday()}T00:00:00Z`) - n * 86400000).toISOString().slice(0, 10);
@@ -33,6 +33,7 @@ export function PoDateSheet({ po, onClose, onSaved }: { po: DatedPo | null; onCl
         <View style={styles.sheet} testID="po-date-sheet">
           <Text style={styles.title}>PO date · {po.number}</Text>
           <Text style={styles.sub}>Printed on the PO PDF instead of today. The real date stays in the history{po.created_at ? ` — created ${isoToDisplayDate(po.created_at.slice(0, 10))}` : ''}. The PO creator is told to issue it.</Text>
+          {!!po.status && po.status !== 'draft' && <Text style={styles.warn} testID="po-date-issued-note">Already {po.status.replace('_', ' ')} — saving makes version {Number(po.version || 0) + 1}. Re-send the new PDF to the supplier afterwards.</Text>}
           <Text style={styles.label}>PO date</Text>
           <DateInput value={date} onChangeISO={setDate} style={styles.input} testID="po-date-input" placeholderTextColor="#9CA3AF" />
           <View style={styles.chips}>
@@ -74,6 +75,7 @@ const styles = StyleSheet.create({
   chipOn: { backgroundColor: '#1F2937', borderColor: '#1F2937' },
   chipTxt: { fontSize: 11.5, fontWeight: '700', color: Colors.textSecondary },
   err: { fontSize: 11.5, color: '#B91C1C', fontWeight: '700', marginTop: 6 },
+  warn: { fontSize: 11.5, color: '#B45309', fontWeight: '800', marginTop: 6, backgroundColor: '#FEF3C7', borderRadius: 8, padding: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 16 },
   ghost: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: Colors.border },
   ghostTxt: { fontSize: 13, fontWeight: '800', color: Colors.textPrimary },
