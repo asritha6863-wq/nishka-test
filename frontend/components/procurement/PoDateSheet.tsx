@@ -19,7 +19,7 @@ export function PoDateSheet({ po, onClose, onSaved }: { po: DatedPo | null; onCl
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   // keyed on po_id: [id].tsx passes a fresh object each render — typed values must not be reset
-  useEffect(() => { if (po) { setDate(po.po_date || uaeToday()); setReason(po.po_date_reason || ''); setErr(''); } }, [po?.po_id]);  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (po) { setDate(po.po_date || ''); setReason(po.po_date_reason || ''); setErr(''); } }, [po?.po_id]);  // eslint-disable-line react-hooks/exhaustive-deps
   if (!po) return null;
   const future = !!date && date > uaeToday();
   const send = async (body: { po_date: string; reason?: string }) => {
@@ -32,7 +32,7 @@ export function PoDateSheet({ po, onClose, onSaved }: { po: DatedPo | null; onCl
       <View style={styles.backdrop}>
         <View style={styles.sheet} testID="po-date-sheet">
           <Text style={styles.title}>PO date · {po.number}</Text>
-          <Text style={styles.sub}>Printed on the PO PDF instead of today. The real date stays in the history{po.created_at ? ` — created ${isoToDisplayDate(po.created_at.slice(0, 10))}` : ''}. The PO creator is told to issue it.</Text>
+          <Text style={styles.sub}>Printed on the PO PDF instead of today. The real date stays in the history{po.created_at ? ` — created ${isoToDisplayDate(po.created_at.slice(0, 10))}` : ''}.{!po.status || po.status === 'draft' ? ' The PO creator is told to issue it.' : ''}</Text>
           {!!po.status && po.status !== 'draft' && <Text style={styles.warn} testID="po-date-issued-note">Already {po.status.replace('_', ' ')} — saving makes version {Number(po.version || 0) + 1}. Re-send the new PDF to the supplier afterwards.</Text>}
           <Text style={styles.label}>PO date</Text>
           <DateInput value={date} onChangeISO={setDate} style={styles.input} testID="po-date-input" placeholderTextColor="#9CA3AF" />

@@ -62,7 +62,7 @@ export function PoDateModal({ po, open, onClose, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const issued = po.status !== 'draft';
-  useEffect(() => { if (open) { setErr(''); setF({ po_date: (po.po_date || uaeToday()).slice(0, 10), reason: po.po_date_reason || '' }); } }, [open, po.po_date, po.po_date_reason]);
+  useEffect(() => { if (open) { setErr(''); setF({ po_date: (po.po_date || '').slice(0, 10), reason: po.po_date_reason || '' }); } }, [open, po.po_date, po.po_date_reason]);
   const send = async (body, ok) => {
     setBusy(true); setErr('');
     try { await put(`/api/procurement/purchase-orders/${po.po_id}/po-date`, body); toast(issued ? `${ok} — re-send the new PDF to the supplier` : ok, 'success'); onClose(); await onSaved?.(); }
@@ -74,11 +74,12 @@ export function PoDateModal({ po, open, onClose, onSaved }) {
       {issued && <div className="mb-3"><Notice tone="warn" testId="po-date-issued-note">This PO is already {po.status === 'issued' ? 'issued' : po.status.replace('_', ' ')}. Saving makes it <b>version {Number(po.version || 0) + 1}</b> — then re-send the new PDF to the supplier.</Notice></div>}
       <div className="text-[12.5px] text-ink/60 mb-3">Printed on the PO PDF instead of the real date. The real dates stay in the history — created {fmtDateTime(po.created_at)}{po.issued_at ? `, issued ${fmtDateTime(po.issued_at)}` : ''}.</div>
       <PoDateFields value={f.po_date} reason={f.reason} onChange={setF} />
+      {!f.po_date && <div className="text-[11.5px] text-ink/45 mt-2" data-testid="po-date-pick-hint">Pick 7 / 10 / 14 days back or type a date (dd/mm/yyyy).</div>}
       <div className="flex flex-wrap justify-between gap-2 mt-5">
         {po.po_date ? <button className="btn-ghost" disabled={busy} onClick={() => send({ po_date: '' }, 'PO date back to the real date')} data-testid="po-date-clear"><RotateCcw size={14} /> Use the real date</button> : <span />}
         <div className="flex gap-2">
           <button className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={busy || !f.po_date || !f.reason.trim()} onClick={() => send(f, `PO date set to ${fmtDate(f.po_date)}`)} data-testid="po-date-save"><CalendarClock size={14} /> Save PO date</button>
+          <button className="btn-primary" disabled={busy || !f.po_date || !f.reason.trim() || (f.po_date === (po.po_date || '') && f.reason.trim() === (po.po_date_reason || ''))} onClick={() => send(f, `PO date set to ${fmtDate(f.po_date)}`)} data-testid="po-date-save"><CalendarClock size={14} /> Save PO date</button>
         </div>
       </div>
     </Modal>

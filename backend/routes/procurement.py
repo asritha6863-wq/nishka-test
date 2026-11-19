@@ -2782,6 +2782,8 @@ async def set_po_date(po_id: str, body: PoDateIn, request: Request):
     if po["status"] not in PO_DATE_STATUSES:
         raise HTTPException(status_code=400, detail=f"The PO date cannot be changed on a {po['status']} PO")
     sets, note = po_date_fields(body.po_date, body.reason, actor, str(po.get("created_at") or ""))
+    if sets["po_date"] == po.get("po_date") and sets["po_date_reason"] == (po.get("po_date_reason") or ""):
+        return await get_po(po_id, request)   # pt.548 — nothing changed: no new version, no alert
     if po["status"] != "draft":
         sets.update(version=int(po.get("version") or 0) + 1, po_date_revised_at=_now())
         note += f" — after issue → version {sets['version']}, re-send the PDF to the supplier"
