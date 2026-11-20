@@ -100,7 +100,7 @@ async def set_package(ticket_id: str, body: PackageIn, request: Request):
     if not 2 <= len(pkg) <= 80:
         raise HTTPException(status_code=400, detail="Type the package name, e.g. 'Business Freedom 150'")
     if not 0 < body.monthly_cost <= 10000:
-        raise HTTPException(status_code=400, detail="The monthly cost must be between AED 0 and AED 10,000")
+        raise HTTPException(status_code=400, detail="The monthly cost must be more than AED 0 and up to AED 10,000")
     limit, cost = await monthly_limit(), round(body.monthly_cost, 2)
     prev = (ticket.get("sim_details") or {}).get("it") or {}
     now = datetime.now(timezone.utc)

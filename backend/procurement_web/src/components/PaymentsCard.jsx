@@ -83,7 +83,9 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
   return (
     <>
       <Card title={`Payments · ${p.rows.length}`} className="rise rise-2" testId="po-payments"
-        right={canRequest && p.remaining > 0 && (balanceNow
+        right={canRequest && p.remaining > 0 && (po.is_bill   // pt.560 — bill PO: one 'Ask for payment' for the bill amount (balance once something was asked)
+          ? <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={() => openRequest(p.requested || p.paid ? 'balance' : 'full')} disabled={busy} data-testid="po-pay-request-btn"><Wallet size={14} /> Ask for payment</button>
+          : balanceNow
           ? <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={() => openRequest('balance')} disabled={busy} data-testid="po-pay-balance-btn"><Wallet size={14} /> Ask for balance</button>
           : <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={() => openRequest('advance')} disabled={busy} data-testid="po-pay-request-btn"><Wallet size={14} /> Ask for payment</button>)}>
         <div className="grid grid-cols-3 gap-2 text-[12px] mb-3" data-testid="po-pay-summary">
@@ -91,8 +93,8 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
           <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Requested</div><div className="num font-bold text-amber" data-testid="po-pay-requested">{m(p.requested)}</div></div>
           <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Still unpaid</div><div className="num font-bold" data-testid="po-pay-remaining">{m(p.remaining)}</div></div>
         </div>
-        <div className="text-[11.5px] text-ink/50 mb-2" data-testid="po-pay-flow">Ask → {approver} approves → {payer} pays, records the bank reference and attaches the payment slip → the supplier and the buyer are told (slip attached). The balance can be asked once the supplier's invoice is approved.</div>
-        {p.rows.length === 0 ? <div className="text-[12.5px] text-ink/50" data-testid="po-pay-empty">{canRequest ? 'Nothing asked yet — use “Ask for payment” for the advance (e.g. 50%).' : 'No payment requested yet.'}</div> : (
+        <div className="text-[11.5px] text-ink/50 mb-2" data-testid="po-pay-flow">Ask → {approver} approves → {payer} pays, records the bank reference and attaches the payment slip → the supplier and the buyer are told (slip attached).{po.is_bill ? '' : " The balance can be asked once the supplier's invoice is approved."}</div>
+        {p.rows.length === 0 ? <div className="text-[12.5px] text-ink/50" data-testid="po-pay-empty">{canRequest ? (po.is_bill ? 'Nothing asked yet — use “Ask for payment” for the bill amount.' : 'Nothing asked yet — use “Ask for payment” for the advance (e.g. 50%).') : 'No payment requested yet.'}</div> : (
           <ul className="space-y-2">
             {p.rows.map((r) => <PayRow key={r.req_id} r={r} p={p} busy={busy} canApprove={canApprove} canPay={canPay} canRequest={canRequest} onApprove={approve}
               onReject={(x) => { setErr(''); setReason(''); setModal({ reject: x }); }} onPay={(x) => { setErr(''); setPay({ payment_ref: '', note: '', file: null }); setModal({ pay: x }); }} onWithdraw={withdraw} />)}

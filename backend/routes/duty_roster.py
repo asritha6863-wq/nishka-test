@@ -214,7 +214,7 @@ async def _shifts_for(store: str, used=()) -> List[dict]:
     pre = f"{st} — "
     out = [{**s, "name": s["name"][len(pre):] if str(s.get("name") or "").startswith(pre) else s.get("name")} for s in base]
     used = set(used or ())
-    return out + [{**s, "legacy": True} for s in rows if s["shift_id"] in used and s["shift_id"] not in ids]
+    return out + [{**s, "legacy": True, "name": f"{s.get('name')} (old)"} for s in rows if s["shift_id"] in used and s["shift_id"] not in ids]
 
 
 def _used_codes(entries: dict) -> set:
