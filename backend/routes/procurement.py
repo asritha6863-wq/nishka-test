@@ -59,6 +59,7 @@ DEFAULT_SETTINGS = {
     "company_address": "#227, Al Garhoud Business Center, (Al Majid Property LLC), Al Garhoud, Dubai, Post Box No: 125659",
     "company_trn": "104111705000003",
     "company_trade_licence": "1155846",   # pt.553 — printed with the TRN on POs, statements and goods receipts
+    "import_buyer": dict(import_po.BUYER_DEFAULT),   # pt.554 — Buyer / importer block of the import PO (address, contact, phone, e-mail)
     "company_phone": "",  # pt.342 — PO PDF Delivery-to / Invoice-to blocks (pt.350: company landline from Settings — never a personal mobile)
     "po_valid_days": 30,
     "po_terms": None,  # None → PO_TERMS_DEFAULT
@@ -589,6 +590,7 @@ class SettingsUpdate(BaseModel):
     company_trn: Optional[str] = None
     company_import_code: Optional[str] = None   # pt.552 — Nishka's Dubai Customs import code, printed on POs to suppliers outside the UAE
     company_trade_licence: Optional[str] = None   # pt.553
+    import_buyer: Optional[Dict[str, str]] = None   # pt.554 — {address, contact, phone, email} on import POs
     notify_whatsapp: Optional[bool] = None
     notify_email: Optional[bool] = None
     aging_enabled: Optional[bool] = None
@@ -889,6 +891,10 @@ async def update_settings(body: SettingsUpdate, request: Request):
         raise HTTPException(status_code=400, detail="Confirmation chase must be once, three or forever")
     if "digest_top_n" in upd and not (1 <= upd["digest_top_n"] <= 20):
         raise HTTPException(status_code=400, detail="Digest size must be between 1 and 20 categories")
+    if "import_buyer" in upd:   # pt.554
+        upd["import_buyer"] = {k: str(upd["import_buyer"].get(k) or "").strip()[:160] for k in ("address", "contact", "phone", "email")}
+        if upd["import_buyer"]["email"] and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", upd["import_buyer"]["email"]):
+            raise HTTPException(status_code=400, detail="Import PO e-mail is not a valid e-mail address")
     if "po_valid_days" in upd and not (0 <= upd["po_valid_days"] <= 365):
         raise HTTPException(status_code=400, detail="PO validity must be 0–365 days")
     if "po_terms" in upd:
@@ -2628,7 +2634,8 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
     cur, rate = fx.norm(pr.get("currency") or settings.get("currency")), float(pr.get("fx_per_aed") or 1)
     terms = body.payment_terms or pr.get("payment_condition") or (quote or {}).get("payment_terms") or sup.get("payment_terms") or ""
     po = {
-        "po_id": str(uuid.uuid4()), "number": await next_number("PO"), "pr_id": pr_id, "pr_number": pr["number"],
+        "po_id": str(uuid.uuid4()), "number": await next_number("PO-IMP" if import_po.applies({"with_weights": pr.get("with_weights")}, pr.get("category_id"), sup) else "PO"),   # pt.554 — import POs: PO-IMP-YYYY-NNNN
+        "pr_id": pr_id, "pr_number": pr["number"],
         "quote_id": (quote or {}).get("quote_id"), "supplier_id": sup["supplier_id"],
         "supplier": {k: sup.get(k, "") for k in ("name", "code", "contact_person", "phone", "email", "address", "address2", "website", "trn", "iec_code", "payment_terms", "country", "tax_label")},
         "branch": pr["branch"], "requested_by": pr["requested_by"], "lines": lines, "subtotal": _r2(subtotal), "vat_pct": vat_pct, "vat_amount": vat,
@@ -2784,6 +2791,8 @@ async def get_po(po_id: str, request: Request):
     po["approval_state"] = await po_approval.state_for(po, actor, po["can_manage"])  # pt.516 — Checked → Approved boxes approve before Issue
     po["supplier_ack_state"] = po_docs.ack_state(po, settings=settings)  # pt.352 — confirmation request · reminders · next auto reminder (pt.436 chase mode)
     po["can_remind_supplier"] = po["supplier_ack_state"]["status"] == "awaiting" and po["supplier_ack_state"]["can_remind"] and po["can_email"]
+    from routes.procurement_po_signed import can_upload_signed   # pt.554 — supplier's signed & stamped PO copy
+    po["can_upload_signed"] = await can_upload_signed(po, actor, caps, po["can_manage"])
     po["can_request_payment"] = po["status"] in payreq.PAYABLE_PO and (caps["procurement"] or caps["admin"] or po["can_manage"]) and po["payments"]["remaining"] > 0
     po["can_approve_payment"] = payreq.can_approve(actor, caps, settings)  # pt.517 — Finance head (or admin on behalf)
     po["can_mark_paid"] = payreq.can_pay(actor, caps, settings)  # pt.517 — Accounts (Bimal), finance, admin

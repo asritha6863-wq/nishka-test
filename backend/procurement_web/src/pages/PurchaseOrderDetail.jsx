@@ -15,6 +15,7 @@ import { SendToSupplierModal, ResendBanner } from '../components/SendToSupplier'
 import { PoDateModal, PoDateNote, PoDateResend } from '../components/PoDate.jsx';
 import { DateInput } from '../components/DateInput';
 import { OrnamentTag, SealChoice } from '../components/LineExtras.jsx';
+import { SignedCopy } from '../components/SignedCopy.jsx';
 import { ImportPrintFields, importSeed, importLineSeed, importLineBody, importBody } from '../components/ImportPrintFields.jsx';
 
 /** pt.436 — tiny preview of the signature drawn for this goods receipt */
@@ -37,7 +38,8 @@ function SupplierAck({ ack }) {
   const ok = ack.status === 'confirmed';
   return (
     <div className={`mt-3 rounded-xl p-2.5 text-[12px] ${ok ? 'bg-moss-soft/60' : 'bg-amber-soft/70'}`} data-testid="po-supplier-ack">
-      <b className={ok ? 'text-moss' : 'text-amber'}>{ok ? '✓ Supplier confirmed' : '❓ Supplier query'}</b> · {fmtDateTime(ack.at)} · {ack.name}
+      <b className={ok ? 'text-moss' : 'text-amber'}>{ok ? '✓ Supplier accepted the PO' : '❓ Supplier query'}</b> · {fmtDateTime(ack.at)} · {ack.name}
+      {ok && <span className="text-ink/50" data-testid="po-supplier-ack-source"> · {ack.source === 'signed_copy' ? `signed copy uploaded by ${ack.by?.name || 'the team'}` : ack.source === 'email' ? 'by e-mail reply' : 'via the e-mail link'}</span>}
       {ok && <div className="text-ink/70">{ack.delivery_date ? <>Delivery promised <b>{fmtDate(ack.delivery_date)}</b></> : 'No delivery date given'}</div>}
       {ack.note && <div className="text-ink/60">“{ack.note}”</div>}
     </div>
@@ -302,6 +304,7 @@ export default function PurchaseOrderDetail() {
             {lastWa && <div className="mt-3 rounded-xl bg-moss-soft/60 p-2.5 text-[12px]" data-testid="po-whatsapp-chip"><b className="text-moss inline-flex items-center gap-1"><MessageCircle size={12} /> PO sent on WhatsApp</b> · {fmtDateTime(lastWa.at)}{lastWa.phone ? ` → +${lastWa.phone}` : ''} · {lastWa.mode === 'share' ? 'PDF shared from the phone' : 'message with PDF link'}<div className="text-ink/50">by {lastWa.by?.name}{(po.supplier_whatsapps || []).length > 1 ? ` · sent ${(po.supplier_whatsapps || []).length}×` : ''}{!po.supplier_ack?.status && ' · awaiting confirmation by e-mail'}</div></div>}
             <SupplierAck ack={po.supplier_ack} />
             <AckReminders po={po} busy={busy} onRemind={remindSupplier} />
+            <SignedCopy po={po} onChanged={reload} />
           </Card>
           <Card title="Details" className="rise rise-2" testId="po-details">
             <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Currency', <span data-testid="po-detail-currency"><CurName cur={cur} />{cur !== 'AED' && po.fx_text ? <span className="block text-[11px] text-ink/50 font-normal"><DhText text={po.fx_text} /></span> : null}</span>], ['Cost center', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Delivery', <DeliveryPill d={po.delivery} />], ['Payment condition', <span data-testid="po-detail-paycond">{po.payment_condition || po.payment_terms || '—'}</span>], ['Valid till', po.valid_till ? fmtDate(po.valid_till) : '—'], ['Credit period', `${po.credit_days ?? 0} days`], ['Quotation ref', po.ref_no ? `${po.ref_no}${po.ref_date ? ' · ' + fmtDate(po.ref_date) : ''}` : '—'], ['PDF version', po.version ?? 0], ['PDF layout', <span data-testid="po-detail-layout">{po.import_layout ? 'Import of jewellery (landscape)' : 'Standard'}</span>],

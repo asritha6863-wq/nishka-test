@@ -222,7 +222,7 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
     el: List = []
     co = ctx["company"]
     # ── header: date + company (left) · wordmark (right) ──
-    left = [Paragraph(f"<b>DATE:</b> {_esc(ctx.get('print_date'))}", S["body"]), Spacer(1, 4), Paragraph(_esc(co.get("name")), S["company"])]
+    left = [Paragraph(_esc(co.get("name")), S["company"])]   # pt.554 — no 'DATE:' line on top; the PO date sits next to the PO number
     for ln in co.get("address_lines") or []:
         left.append(Paragraph(_esc(ln), S["body"]))
     right = _logo_cell(ctx)

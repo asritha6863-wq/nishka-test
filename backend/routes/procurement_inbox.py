@@ -27,7 +27,7 @@ STATE = "proc_inbox_state"
 SEEN = "proc_inbox_seen"
 POLL_SEC = 180
 OPEN = ("issued", "partially_received")
-PO_RX = re.compile(r"\bP\.?O\.?[\s#:\-–]*(20\d{2})[\s\-–/]+(\d{1,6})\b", re.I)
+PO_RX = re.compile(r"\bP\.?O\.?[\s#:\-–]*(IMP[\s\-–]*)?(20\d{2})[\s\-–/]+(\d{1,6})\b", re.I)   # pt.554 — PO-IMP-2026-0001 too
 CONFIRM_RX = re.compile(r"\b(confirm(ed|s|ing)?|accept(ed|ing)?|acknowledg(e|ed|ing)|noted|well received|received (the|your)?\s*(po|order|purchase order)|"
                         r"will (deliver|dispatch|supply|arrange|send)|go ahead|proceed(ing)?|order is (ok|fine)|ok(ay)?)\b", re.I)
 QUERY_RX = re.compile(r"(\?|\b(query|queries|clarif\w*|question|unable|cannot|can ?not|can't|not (possible|available|accept\w*|confirm\w*)|out of stock|"
@@ -58,8 +58,8 @@ def _now() -> datetime:
 
 def po_numbers(text: str) -> list:
     out = []
-    for y, n in PO_RX.findall(text or ""):
-        num = f"PO-{y}-{int(n):04d}"
+    for imp, y, n in PO_RX.findall(text or ""):
+        num = f"PO-{'IMP-' if imp else ''}{y}-{int(n):04d}"
         if num not in out:
             out.append(num)
     return out

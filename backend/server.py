@@ -232,6 +232,8 @@ from routes import procurement_suppliers_import  # pt.378 — supplier master im
 app.include_router(procurement_suppliers_import.router)
 from routes import procurement_po_docs  # pt.343 — PO logo, signature readiness, e-mail PO to supplier, supplier PO history
 app.include_router(procurement_po_docs.router)
+from routes import procurement_po_signed  # pt.554 — supplier's signed & stamped PO copy (kept on record; counts as acceptance)
+app.include_router(procurement_po_signed.router)
 from routes import procurement_po_approval, procurement_inbox  # pt.516 — PO approval boxes · supplier e-mail replies read from the mailbox
 app.include_router(procurement_po_approval.router)
 app.include_router(procurement_inbox.router)

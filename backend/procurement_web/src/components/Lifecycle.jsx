@@ -112,7 +112,7 @@ function Docs({ pr, kind }) {
 }
 
 /* pt.552 — a number in Nishka One's own PO format (PO-2026-0162) or the request number → they meant 'Create PO' */
-const looksInternal = (no, pr) => /^PO-\d{4}-\d{3,}$/.test(String(no || '').trim()) || String(no || '').trim() === String(pr.number || '').toUpperCase();
+const looksInternal = (no, pr) => /^PO-(IMP-)?\d{4}-\d{3,}$/.test(String(no || '').trim()) || String(no || '').trim() === String(pr.number || '').toUpperCase();
 
 export function Lifecycle({ pr, onDone, onOpenPo, canCreatePo, onCreatePo }) {
   const toast = useToast();
