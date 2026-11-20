@@ -37,10 +37,10 @@ export function InvoiceBankCheck({ inv, onDone }) {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   const c = inv.bank_check;
-  if (!c?.diff?.length) return null;
-  if (c.verified) return (
+  if (c?.verified) return (
     <Notice tone="success" testId="inv-bank-verified"><span className="inline-flex items-center gap-1.5"><ShieldCheck size={15} /> <b>New bank details confirmed by phone</b></span> — {c.verified.by?.name}, {fmtDateTime(c.verified.at)}: “{c.verified.note}”{c.verified.card_updated ? ' · supplier card updated' : ''}</Notice>
   );
+  if (!c?.diff?.length) return null;
   const save = async () => {
     setBusy(true);
     try { await post(`/api/procurement/invoices/${inv.inv_id}/bank-verify`, { note, update_card: updateCard }); toast('Bank details confirmed — you can mark the bill paid', 'success'); setOpen(false); onDone(); }

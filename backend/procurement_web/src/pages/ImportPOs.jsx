@@ -43,7 +43,7 @@ export default function ImportPOs() {
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 my-4 rise">
             <Stat label="Open import POs" value={s.open} sub={Object.entries(s.value).map(([c, v]) => <span key={c} className="mr-2">{money(v, c)}</span>)} tone="brand" testId="imp-stat-open" />
             <Stat label="Open value (AED)" value={money(s.value_aed)} sub="at each PO's own rate" tone="sky" testId="imp-stat-aed" />
-            <Stat label="Awaiting acceptance" value={s.awaiting_acceptance} sub={s.resend ? `${s.resend} need a re-send` : 'sent POs not yet accepted'} tone="amber" testId="imp-stat-accept" />
+            <Stat label="Awaiting acceptance" value={s.awaiting_acceptance} sub={s.resend ? `${s.resend} need${s.resend === 1 ? 's' : ''} a re-send` : 'sent POs not yet accepted'} tone="amber" testId="imp-stat-accept" />
             <Stat label="Dispatch" value={s.dispatch_overdue} sub={`overdue · ${s.dispatch_soon} due within ${data.soon_days} days`} tone="rust" testId="imp-stat-dispatch" />
             <Stat label="Unpaid (AED)" value={money(s.unpaid_aed)} sub="issued POs, balance due" tone="ink" testId="imp-stat-unpaid" />
           </div>
