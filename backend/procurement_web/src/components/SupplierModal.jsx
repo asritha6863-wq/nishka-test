@@ -5,8 +5,9 @@ import { get, post, put } from '../api';
 import { Modal, Field, Input, Select, Textarea, Notice, Badge } from '../ui';
 import { money, fmtDate } from '../format';
 import { useAuth } from '../auth';
+import { SupplierBankFields } from './SupplierBankFields';
 
-export const BLANK_SUPPLIER = { name: '', contact_person: '', phone: '', email: '', address: '', address2: '', website: '', trn: '', iec_code: '', country: 'UAE', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
+export const BLANK_SUPPLIER = { name: '', contact_person: '', phone: '', email: '', address: '', address2: '', website: '', trn: '', iec_code: '', pan: '', rcmc: '', bank_beneficiary: '', bank_name: '', bank_account: '', bank_swift: '', bank_intermediaries: [], country: 'UAE', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
 /* pt.545 — country → tax number (UAE TRN 15 digits · Indian GSTIN 15 characters) and the only currency the supplier is ordered in */
 export const TAX = {
   UAE: { label: 'TRN (UAE VAT)', hint: '15 digits, e.g. 100551630500003', ok: (v) => /^\d{15}$/.test(v), cur: 'AED · local purchase' },
@@ -83,6 +84,7 @@ export function SupplierModal({ edit, setEdit, onSaved }) {
             )}
             <Field label="Address line 2" hint="Area · city · country — printed under line 1"><Input value={edit.address2 || ''} onChange={(e) => setEdit({ ...edit, address2: e.target.value })} placeholder="e.g. Al Garhoud, Dubai, UAE" data-testid="supplier-address2" /></Field>
             <Field label="Website" hint="Printed on the PO"><Input value={edit.website || ''} onChange={(e) => setEdit({ ...edit, website: e.target.value })} data-testid="supplier-website" /></Field>
+            {['India', 'Other'].includes(edit.country) && <SupplierBankFields edit={edit} setEdit={setEdit} />}
             <Field label="Payment terms"><Input value={edit.payment_terms} onChange={(e) => setEdit({ ...edit, payment_terms: e.target.value })} data-testid="supplier-terms" /></Field>
             <Field label="Lead time (days)"><Input type="number" value={edit.lead_time_days} onChange={(e) => setEdit({ ...edit, lead_time_days: e.target.value })} /></Field>
             <Field label="Categories" hint="Comma separated, e.g. Packaging, Displays, IT"><Input value={edit.categories} onChange={(e) => setEdit({ ...edit, categories: e.target.value })} data-testid="supplier-categories" /></Field>

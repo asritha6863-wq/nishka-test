@@ -187,7 +187,11 @@ def build_po_pdf(ctx: dict) -> bytes:
     lines[{item, model, brand, unit_price, qty, amount}], subtotal, vat_pct, vat, total, words, terms[], ref_no, ref_date,
     signers[{label, name, image(bytes|None)}]
     pt.514/515 — a PO that spills onto page 2 is rebuilt tighter (less spacing, then smaller type, down to 75 %) until it fits one
-    page; if it never does, the roomiest version is used and the REF + signature block moves to page 2 as one piece (never split)."""
+    page; if it never does, the roomiest version is used and the REF + signature block moves to page 2 as one piece (never split).
+    pt.553 — jewellery import POs (ctx['import']) use their own landscape layout."""
+    if ctx.get("import"):
+        from helpers.import_po_pdf import build_import_po_pdf
+        return build_import_po_pdf(ctx)
     pdf, pages = _build(ctx, 1.0, compact=False)
     for f in COMPACT_STEPS:
         if pages == 1:
@@ -239,6 +243,8 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
             cell.append(_kv(S, "Phone", x["phone"]))
         if x.get("trn"):
             cell.append(_kv(S, "TRN", x["trn"]))
+        if x.get("trade_licence"):   # pt.553
+            cell.append(_kv(S, "Trade licence no.", x["trade_licence"]))
         if x.get("import_code"):   # pt.552 — import POs (supplier outside the UAE)
             cell.append(_kv(S, "Import code", x["import_code"]))
         return cell

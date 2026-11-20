@@ -15,6 +15,7 @@ import { SendToSupplierModal, ResendBanner } from '../components/SendToSupplier'
 import { PoDateModal, PoDateNote, PoDateResend } from '../components/PoDate.jsx';
 import { DateInput } from '../components/DateInput';
 import { OrnamentTag, SealChoice } from '../components/LineExtras.jsx';
+import { ImportPrintFields, importSeed, importLineSeed, importLineBody, importBody } from '../components/ImportPrintFields.jsx';
 
 /** pt.436 — tiny preview of the signature drawn for this goods receipt */
 function SigPreview({ sig }) {
@@ -177,12 +178,12 @@ export default function PurchaseOrderDetail() {
       toast(`${r.matched_count} of ${po.lines.length} line(s) matched from the delivery note — check the quantities`, r.matched_count ? 'success' : 'error');
     } catch (e) { setGrnScan({ busy: false, result: null }); setErr(e.detail || e.message || 'Could not read the delivery note'); }
   };
-  const openPrint = () => { setErr(''); setPd({ lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { brand: l.brand || '', model: l.model || '', description: l.description, is_asset: !!l.asset, gross_weight: l.gross_weight ?? '', net_weight: l.net_weight ?? '' }])), valid_till: (po.valid_till || '').slice(0, 10), credit_days: po.credit_days ?? 0, ref_no: po.ref_no || '', ref_date: (po.ref_date || '').slice(0, 10), branch: po.branch || '', payment_condition: po.payment_condition || po.payment_terms || '' }); setModal('print'); };
+  const openPrint = () => { setErr(''); setPd({ lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { brand: l.brand || '', model: l.model || '', description: l.description, is_asset: !!l.asset, gross_weight: l.gross_weight ?? '', net_weight: l.net_weight ?? '', ...(po.import_layout ? importLineSeed(l) : {}) }])), ...importSeed(po), valid_till: (po.valid_till || '').slice(0, 10), credit_days: po.credit_days ?? 0, ref_no: po.ref_no || '', ref_date: (po.ref_date || '').slice(0, 10), branch: po.branch || '', payment_condition: po.payment_condition || po.payment_terms || '' }); setModal('print'); };
   const wNum = (v) => (v === '' || v == null ? undefined : Number(v));
   const savePrint = async () => {
     setBusy(true); setErr('');
     try {
-      await put(`/api/procurement/purchase-orders/${id}/print-details`, { lines: Object.entries(pd.lines).map(([line_id, v]) => ({ line_id, brand: v.brand, model: v.model ?? '', description: v.description, ...(po.asset_kind ? { is_asset: !!v.is_asset } : {}), ...(po.with_weights ? { gross_weight: wNum(v.gross_weight), net_weight: wNum(v.net_weight) } : {}) })), valid_till: pd.valid_till || '', credit_days: Number(pd.credit_days || 0), ref_no: pd.ref_no || '', ref_date: pd.ref_date || '', branch: pd.branch || po.branch, payment_condition: pd.payment_condition ?? '' });
+      await put(`/api/procurement/purchase-orders/${id}/print-details`, { lines: Object.entries(pd.lines).map(([line_id, v]) => ({ line_id, brand: v.brand, model: v.model ?? '', description: v.description, ...(po.asset_kind ? { is_asset: !!v.is_asset } : {}), ...(po.with_weights ? { gross_weight: wNum(v.gross_weight), net_weight: wNum(v.net_weight) } : {}), ...(po.import_layout ? importLineBody(v) : {}) })), ...(po.import_layout ? importBody(pd) : {}), valid_till: pd.valid_till || '', credit_days: Number(pd.credit_days || 0), ref_no: pd.ref_no || '', ref_date: pd.ref_date || '', branch: pd.branch || po.branch, payment_condition: pd.payment_condition ?? '' });
       toast('Print details saved', 'success'); setModal(null); await reload();
     } catch (e) { setErr(e.detail || 'Save failed'); } finally { setBusy(false); }
   };
@@ -303,7 +304,7 @@ export default function PurchaseOrderDetail() {
             <AckReminders po={po} busy={busy} onRemind={remindSupplier} />
           </Card>
           <Card title="Details" className="rise rise-2" testId="po-details">
-            <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Currency', <span data-testid="po-detail-currency"><CurName cur={cur} />{cur !== 'AED' && po.fx_text ? <span className="block text-[11px] text-ink/50 font-normal"><DhText text={po.fx_text} /></span> : null}</span>], ['Cost center', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Delivery', <DeliveryPill d={po.delivery} />], ['Payment condition', <span data-testid="po-detail-paycond">{po.payment_condition || po.payment_terms || '—'}</span>], ['Valid till', po.valid_till ? fmtDate(po.valid_till) : '—'], ['Credit period', `${po.credit_days ?? 0} days`], ['Quotation ref', po.ref_no ? `${po.ref_no}${po.ref_date ? ' · ' + fmtDate(po.ref_date) : ''}` : '—'], ['PDF version', po.version ?? 0],
+            <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Currency', <span data-testid="po-detail-currency"><CurName cur={cur} />{cur !== 'AED' && po.fx_text ? <span className="block text-[11px] text-ink/50 font-normal"><DhText text={po.fx_text} /></span> : null}</span>], ['Cost center', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Delivery', <DeliveryPill d={po.delivery} />], ['Payment condition', <span data-testid="po-detail-paycond">{po.payment_condition || po.payment_terms || '—'}</span>], ['Valid till', po.valid_till ? fmtDate(po.valid_till) : '—'], ['Credit period', `${po.credit_days ?? 0} days`], ['Quotation ref', po.ref_no ? `${po.ref_no}${po.ref_date ? ' · ' + fmtDate(po.ref_date) : ''}` : '—'], ['PDF version', po.version ?? 0], ['PDF layout', <span data-testid="po-detail-layout">{po.import_layout ? 'Import of jewellery (landscape)' : 'Standard'}</span>],
               ['Approvals', <span data-testid="po-approval-state" className={po.approval_state?.approved ? 'text-moss' : po.approval_state?.status === 'rejected' ? 'text-rust' : 'text-amber'}>{!po.approval_state || po.approval_state.status === 'not_needed' ? '—' : po.approval_state.approved ? '✓ all approved' : po.approval_state.status === 'rejected' ? 'rejected' : po.approval_state.status === 'pending' ? `${(po.approval_state.steps || []).filter((x) => x.state === 'approved').length}/${(po.approval_state.steps || []).length} approved` : 'not sent'}</span>],
               ['Signatures', po.signatures ? <span className={po.signatures.complete ? 'text-moss' : 'text-amber'} title={po.signatures.signers.map((s) => `${s.label}: ${s.name || 'not mapped'}${s.has_signature ? ' ✓' : ' ✗'}`).join('\n')} data-testid="po-signatures-state">{po.signatures.signed}/{po.signatures.total}{po.signatures.complete ? ' ✓' : ' missing'}</span> : '—'],
               ['E-mailed to supplier', <span data-testid="po-emailed-state">{lastMail ? `${fmtDate(lastMail.at)}${(po.supplier_emails || []).length > 1 ? ` ×${(po.supplier_emails || []).length}` : ''}` : '—'}</span>],
@@ -382,6 +383,7 @@ export default function PurchaseOrderDetail() {
             <div className="flex flex-wrap gap-1.5 mt-2">{payPicks.map((x, i) => <button key={x} type="button" onClick={() => setPd({ ...pd, payment_condition: x })} data-testid={`po-print-paycond-${i}`} className={`pill !py-1 border transition-colors ${pd.payment_condition === x ? 'bg-ink text-white border-ink' : 'bg-white border-ink/10 text-ink/60 hover:border-ink/30'}`}>{x}</button>)}</div>
           </Field>
         </div>
+        {po.import_layout && <ImportPrintFields po={po} pd={pd} setPd={setPd} />}
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
           <button className="btn-primary" disabled={busy} data-testid="po-print-save" onClick={savePrint}><Save size={15} /> Save print details</button></div>
       </Modal>

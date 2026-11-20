@@ -31,6 +31,7 @@ from routes import procurement_budget as budget  # pt.285 — monthly budgets pe
 from routes import procurement_setup as setup  # pt.316 — IT setup tickets raised from approved IT purchases
 from routes import procurement_po_docs as po_docs  # pt.343 — logo on the PDF, signature readiness, e-mail PO to supplier
 from helpers import proc_fx as fx  # pt.544 — AED / USD / INR requests → quotes → POs → invoices → payments
+from helpers import import_po  # pt.553 — jewellery import POs (own PDF layout)
 
 router = APIRouter(prefix="/api/procurement", tags=["Procurement"])
 
@@ -56,7 +57,8 @@ DEFAULT_SETTINGS = {
     "price_tolerance_pct": 2.0,
     "company_name": "Nishka Jewellery LLC",
     "company_address": "#227, Al Garhoud Business Center, (Al Majid Property LLC), Al Garhoud, Dubai, Post Box No: 125659",
-    "company_trn": "100551630500003",
+    "company_trn": "104111705000003",
+    "company_trade_licence": "1155846",   # pt.553 — printed with the TRN on POs, statements and goods receipts
     "company_phone": "",  # pt.342 — PO PDF Delivery-to / Invoice-to blocks (pt.350: company landline from Settings — never a personal mobile)
     "po_valid_days": 30,
     "po_terms": None,  # None → PO_TERMS_DEFAULT
@@ -586,6 +588,7 @@ class SettingsUpdate(BaseModel):
     company_address: Optional[str] = None
     company_trn: Optional[str] = None
     company_import_code: Optional[str] = None   # pt.552 — Nishka's Dubai Customs import code, printed on POs to suppliers outside the UAE
+    company_trade_licence: Optional[str] = None   # pt.553
     notify_whatsapp: Optional[bool] = None
     notify_email: Optional[bool] = None
     aging_enabled: Optional[bool] = None
@@ -628,6 +631,13 @@ class SupplierIn(BaseModel):
     trn: Optional[str] = ""   # tax number: UAE TRN (15 digits) · Indian GSTIN (15 characters) · other
     iec_code: Optional[str] = ""   # pt.552 — Indian exporter's IEC (10 letters / numbers), required for India; printed on the PO
     country: Optional[str] = ""   # pt.545 — UAE (local, AED) · India / Other (import, USD)
+    pan: Optional[str] = ""   # pt.553 — import PO 'Supplier / exporter' block + bank table
+    rcmc: Optional[str] = ""   # GJEPC registration-cum-membership certificate
+    bank_beneficiary: Optional[str] = ""
+    bank_name: Optional[str] = ""
+    bank_account: Optional[str] = ""
+    bank_swift: Optional[str] = ""
+    bank_intermediaries: Optional[List[Dict[str, str]]] = []   # [{bank, swift, routing, account}] — USD correspondent banks
     payment_terms: Optional[str] = "30 days"
     lead_time_days: Optional[int] = 7
     categories: Optional[List[str]] = []
@@ -1150,7 +1160,10 @@ def _supplier_tax(body: SupplierIn) -> dict:
         raise HTTPException(status_code=400, detail=str(e))
     if country == "India" and not iec:
         raise HTTPException(status_code=400, detail="Indian suppliers need their export IEC code (10 letters / numbers, from the supplier's DGFT certificate)")
-    return {"country": country, "trn": trn, "iec_code": iec, "tax_label": fx.tax_label(country) if country else "TRN", "currency": fx.supplier_currency({"country": country})}
+    inter = [{k: str(x.get(k) or "").strip()[:80] for k in ("bank", "swift", "routing", "account")} for x in (body.bank_intermediaries or [])[:4]]
+    return {"country": country, "trn": trn, "iec_code": iec, "tax_label": fx.tax_label(country) if country else "TRN", "currency": fx.supplier_currency({"country": country}),
+            "pan": re.sub(r"\s", "", str(body.pan or "")).upper()[:12], "bank_swift": re.sub(r"\s", "", str(body.bank_swift or "")).upper()[:11],
+            "bank_intermediaries": [x for x in inter if any(x.values())]}
 
 
 class SupplierCountryRow(BaseModel):
@@ -2617,7 +2630,7 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
     po = {
         "po_id": str(uuid.uuid4()), "number": await next_number("PO"), "pr_id": pr_id, "pr_number": pr["number"],
         "quote_id": (quote or {}).get("quote_id"), "supplier_id": sup["supplier_id"],
-        "supplier": {k: sup.get(k, "") for k in ("name", "code", "contact_person", "phone", "email", "address", "website", "trn", "iec_code", "payment_terms", "country", "tax_label")},
+        "supplier": {k: sup.get(k, "") for k in ("name", "code", "contact_person", "phone", "email", "address", "address2", "website", "trn", "iec_code", "payment_terms", "country", "tax_label")},
         "branch": pr["branch"], "requested_by": pr["requested_by"], "lines": lines, "subtotal": _r2(subtotal), "vat_pct": vat_pct, "vat_amount": vat,
         "total": _r2(subtotal + vat), "currency": cur, "fx_per_aed": rate, "total_aed": fx.to_aed(subtotal + vat, cur, rate),
         "payment_terms": terms, "payment_condition": pr.get("payment_condition") or "", "with_weights": bool(pr.get("with_weights")),
@@ -2786,8 +2799,13 @@ async def get_po(po_id: str, request: Request):
     po["company_seal"] = seal_on(po)   # pt.552
     po["seal_locked"] = seal_locked(po)
     po["can_set_seal"] = not po["seal_locked"] and (po["can_manage"] or caps["admin"] or str(actor.get("employee_id") or "") in seal_approver_ids(po))
+    po["import_layout"] = import_po.applies(po, (pr_cat or {}).get("category_id"))   # pt.553 — jewellery import PO → its own PDF layout
+    if po["import_layout"]:
+        po["import_info"] = import_po.info(po)
     for ln in po.get("lines") or []:
         ln["ornament_text"] = fx.ornament_text(ln)
+        if po["import_layout"]:
+            ln["import"] = import_po.line_fields(ln)
     return po
 
 
@@ -3004,6 +3022,11 @@ class PrintLine(BaseModel):
     is_asset: Optional[bool] = None   # pt.515 — company asset (IT / furniture POs only)
     gross_weight: Optional[float] = None   # pt.544 — final weights on a gold / diamond PO (grams)
     net_weight: Optional[float] = None
+    metal: Optional[str] = None   # pt.553 — import PO columns (blank = worked out)
+    purity: Optional[str] = None
+    stone_weight: Optional[float] = None
+    pure_weight: Optional[float] = None
+    hs_code: Optional[str] = None
 
 
 ASSET_KINDS = {"it": "IT & electronics", "furniture": "Furniture & fixtures"}
@@ -3029,6 +3052,8 @@ class PrintDetailsIn(BaseModel):
     ref_date: Optional[str] = None
     branch: Optional[str] = None   # pt.514 — cost center: HO can order for any store
     payment_condition: Optional[str] = None   # pt.544 — e.g. "Advance payment prior to delivery" (printed on the PO)
+    dispatch_by: Optional[str] = None   # pt.553 — import PO header (YYYY-MM-DD, '' = expected delivery)
+    gold_rate: Optional[float] = None   # pt.553 — fixed gold rate per ounce in the PO currency (0 = not printed)
 
 
 class SealIn(BaseModel):
@@ -3074,6 +3099,21 @@ async def po_print_details(po_id: str, body: PrintDetailsIn, request: Request):
                     if (g, n) != (ln.get("gross_weight"), ln.get("net_weight")):
                         notes.append(f"{ln.get('description')}: gross {g or 0:g} g · net {n or 0:g} g")
                     ln["gross_weight"], ln["net_weight"] = g, n
+                for k in ("metal", "purity", "hs_code"):   # pt.553 — import PO columns
+                    v = getattr(e, k)
+                    if v is not None and v.strip()[:40] != (ln.get(k) or ""):
+                        ln[k] = v.strip()[:40]
+                        notes.append(f"{ln.get('description')}: {k.replace('_', ' ')} {ln[k] or '—'}")
+                for k, label in (("stone_weight", "Stone weight"), ("pure_weight", "Pure weight")):
+                    v = getattr(e, k)
+                    if v is not None:
+                        try:
+                            w = fx.clean_weight(v, label) if v else None
+                        except ValueError as ex:
+                            raise HTTPException(status_code=400, detail=f"{ln.get('description')}: {ex}")
+                        if w != ln.get(k):
+                            ln[k] = w
+                            notes.append(f"{ln.get('description')}: {label.lower()} {w or 0:g} g")
                 if kind and e.is_asset is not None and bool(e.is_asset) != line_is_asset(ln, kind):
                     if ln.get("asset_tags"):
                         raise HTTPException(status_code=400, detail=f"'{ln.get('description')}' already has asset tags — change it in the asset register")
@@ -3084,6 +3124,17 @@ async def po_print_details(po_id: str, body: PrintDetailsIn, request: Request):
     if body.payment_condition is not None and body.payment_condition.strip() != (po.get("payment_condition") or ""):
         upd["payment_condition"] = upd["payment_terms"] = body.payment_condition.strip()[:200]
         notes.append(f"payment condition: {upd['payment_condition'] or '—'}")
+    imp = dict(po.get("import_details") or {})
+    if body.dispatch_by is not None and body.dispatch_by.strip()[:10] != (imp.get("dispatch_by") or ""):
+        imp["dispatch_by"] = body.dispatch_by.strip()[:10]
+        notes.append(f"dispatch by {imp['dispatch_by'] or 'expected delivery'}")
+    if body.gold_rate is not None and float(body.gold_rate or 0) != float(imp.get("gold_rate") or 0):
+        if not (0 <= body.gold_rate <= 1_000_000):
+            raise HTTPException(status_code=400, detail="Gold rate must be a price per ounce")
+        imp["gold_rate"] = round(float(body.gold_rate), 2) or None
+        notes.append(f"gold rate {imp['gold_rate'] or '—'} per ounce")
+    if imp != (po.get("import_details") or {}):
+        upd["import_details"] = imp
     for k in ("valid_till", "ref_no", "ref_date"):
         v = getattr(body, k)
         if v is not None:
@@ -3225,7 +3276,11 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
     else:
         deliver_to = {"name": f"{co_name} — {br.get('name') or po['branch']}", "address": br.get("address") or full_addr, "phone": br.get("phone") or co["phone"], "trn": br.get("trn") or co["trn"]}
     sup = po.get("supplier") or {}
-    live_sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "iec_code": 1, "country": 1}) or {}
+    live_sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "iec_code": 1, "country": 1, "address2": 1, "pan": 1, "rcmc": 1, "bank_beneficiary": 1, "bank_name": 1,
+                                                                                         "bank_account": 1, "bank_swift": 1, "bank_intermediaries": 1}) or {}
+    if str(settings.get("company_trade_licence") or "").strip():   # pt.553 — trade licence beside the TRN
+        invoice_to = {**invoice_to, "trade_licence": str(settings["company_trade_licence"]).strip()}
+        co["trade_licence"] = invoice_to["trade_licence"]
     if fx.is_import(live_sup or sup) and str(settings.get("company_import_code") or "").strip():   # pt.552 — import PO: Nishka's import code under Invoice to
         invoice_to = {**invoice_to, "import_code": str(settings["company_import_code"]).strip()}
     phones = [x.strip() for x in re.split(r"[,/|;]| {2,}", str(sup.get("phone") or "")) if x.strip()]
@@ -3246,13 +3301,14 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
             sg["image"] = next(it)
     po_date = po_doc_date(po)   # pt.545 — a back-dated PO date when one was set
     credit = po.get("credit_days") if po.get("credit_days") is not None else _credit_days(po.get("payment_terms") or "")
-    return {
+    ctx = {
         "print_date": _fmt_date(po["po_date"] if po.get("po_date") else datetime.now(timezone.utc).isoformat()), "company": co, "deliver_to": deliver_to, "invoice_to": invoice_to, "logo": logo["bytes"], "logo_custom": logo["custom"],
         "po": {"number": po["number"], "date": _fmt_date(po_date), "valid_till": _fmt_date(po.get("valid_till")) if po.get("valid_till") else "", "version": int(po.get("version") or 0),
                "credit_days": int(credit or 0), "currency": po.get("currency") or settings.get("currency") or "AED"},
-        "supplier": {"name": sup.get("name") or "", "address_lines": [x for x in [str(sup.get("address") or "").strip(), str(sup.get("address2") or "").strip()] if x] or _addr_lines(sup.get("address") or ""),
+        "supplier": {"name": sup.get("name") or "", "address_lines": [x for x in [str(sup.get("address") or "").strip(), str(sup.get("address2") or live_sup.get("address2") or "").strip()] if x] or _addr_lines(sup.get("address") or ""),
                      "contact_person": sup.get("contact_person") or "", "email": sup.get("email") or "", "phones": phones, "trn": sup.get("trn") or "", "website": sup.get("website") or "",
                      "iec_code": live_sup.get("iec_code") or sup.get("iec_code") or "",
+                     **{k: live_sup.get(k) or ([] if k == "bank_intermediaries" else "") for k in ("pan", "rcmc", "bank_beneficiary", "bank_name", "bank_account", "bank_swift", "bank_intermediaries")},
                      "tax_label": fx.tax_label(fx.supplier_country(sup)) if fx.supplier_country(sup) else "TRN"},
         "lines": [{"item": ln.get("description") or "", "model": ln.get("model") or "", "brand": ln.get("brand") or "", "unit_price": ln.get("unit_price"), "qty": ln.get("qty"), "amount": ln.get("total"),
                    "asset": line_is_asset(ln, asset_kind(pr)), "asset_tags": ln.get("asset_tags") or [],
@@ -3268,6 +3324,9 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
         "signers": signers, "pr_number": pr.get("number") or po.get("pr_number"),
         "company_seal": seal_on(po), "seal": po_docs.company_seal() if with_images and seal_on(po) else None,
     }
+    if import_po.applies(po, pr.get("category_id"), live_sup if live_sup.get("country") else sup):   # pt.553 — jewellery import → helpers/import_po_pdf.py
+        ctx.update(import_po.context(po, settings, live_sup, ctx["lines"], int(credit or 0)))
+    return ctx
 
 
 @router.get("/purchase-orders/{po_id}/print-preview")

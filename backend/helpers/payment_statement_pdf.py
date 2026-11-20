@@ -23,6 +23,8 @@ def build_statement_pdf(ctx: dict) -> bytes:
     left += [Paragraph(_esc(ln), _body) for ln in co.get("address_lines") or []]
     if co.get("trn"):
         left.append(Paragraph(f"TRN: {_esc(co['trn'])}", _body))
+    if co.get("trade_licence"):   # pt.553
+        left.append(Paragraph(f"Trade licence no.: {_esc(co['trade_licence'])}", _body))
     head = Table([[left, _logo_cell(ctx)]], colWidths=[CONTENT_W - 150, 150])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("ALIGN", (1, 0), (1, 0), "RIGHT")] + [(k, (0, 0), (-1, -1), 0) for k in ("LEFTPADDING", "RIGHTPADDING", "TOPPADDING", "BOTTOMPADDING")]))
     band = Table([[Paragraph("PAYMENT STATEMENT", _band)]], colWidths=[CONTENT_W], rowHeights=[22])

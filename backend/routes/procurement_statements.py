@@ -137,7 +137,7 @@ async def statement_pdf(request: Request, month: Optional[str] = None, supplier:
     if unpaid_only:
         invs = [i for i in invs if i.get("status") != "paid"]
     groups = _group(invs)
-    company = f"{settings.get('company_name') or 'Nishka Jewellery'}" + (f" · TRN {settings['company_trn']}" if settings.get("company_trn") else "")
+    company = f"{settings.get('company_name') or 'Nishka Jewellery'}" + (f" · TRN {settings['company_trn']}" if settings.get("company_trn") else "") + (f" · Trade licence no. {settings['company_trade_licence']}" if settings.get("company_trade_licence") else "")
     if not all:
         g = next((g for g in groups if g["supplier_key"] == supplier), None)
         if not g:

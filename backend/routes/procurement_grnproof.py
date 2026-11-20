@@ -101,6 +101,7 @@ async def _proof_ctx(grn: dict, po: dict, settings: dict, signature_png: Optiona
             short.append(f"{pl.get('description')} — {remaining:g} {pl.get('unit') or ''} still to come".strip())
     sig = grn.get("signature") or {}
     return {"company_name": settings.get("company_name") or "Nishka Jewellery LLC", "company_address": settings.get("company_address") or "", "branch": po.get("branch"),
+            "company_trn": settings.get("company_trn") or "", "company_trade_licence": settings.get("company_trade_licence") or "",   # pt.553
             "po_number": po.get("number"), "grn_number": grn.get("number"), "supplier_name": (po.get("supplier") or {}).get("name"),
             "supplier_address": " · ".join(x for x in (sup.get("address"), sup.get("address2")) if x), "delivery_note_no": grn.get("delivery_note_no") or "",
             "received_on": _uae_date(grn.get("received_at")), "received_by": (grn.get("received_by") or {}).get("name") or "",

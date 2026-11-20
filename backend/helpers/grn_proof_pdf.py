@@ -80,7 +80,8 @@ def build_grn_proof_pdf(ctx: dict) -> bytes:
     W = A4[0] - 28 * mm
     story = []
     head_left = [Paragraph("GOODS RECEIVED · SIGNED DELIVERY NOTE", EYE), Paragraph(f"{_esc(ctx.get('grn_number'))} against {_esc(ctx.get('po_number'))}", H),
-                 Paragraph(f"{_esc(ctx.get('company_name') or 'Nishka Jewellery LLC')}" + (f" · {_esc(ctx['company_address'])}" if ctx.get("company_address") else ""), SM)]
+                 Paragraph(f"{_esc(ctx.get('company_name') or 'Nishka Jewellery LLC')}" + (f" · {_esc(ctx['company_address'])}" if ctx.get("company_address") else "")
+                           + (f" · TRN {_esc(ctx['company_trn'])}" if ctx.get("company_trn") else "") + (f" · Trade licence no. {_esc(ctx['company_trade_licence'])}" if ctx.get("company_trade_licence") else ""), SM)]
     facts = Table([
         [Paragraph("Supplier", TH), Paragraph(_esc(ctx.get("supplier_name")) + (f"<br/><font color='#6B7280'>{_esc(ctx['supplier_address'])}</font>" if ctx.get("supplier_address") else ""), P)],
         [Paragraph("Delivered to", TH), Paragraph(_esc(ctx.get("branch")), P)],
