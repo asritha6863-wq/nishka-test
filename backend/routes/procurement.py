@@ -262,9 +262,11 @@ async def _ctx(request: Request, watcher_of: Optional[str] = None) -> tuple:
     from helpers.permissions import verify_permission as _rbac_ok
     if not await _rbac_ok(str(actor.get("employee_id") or ""), "procurement", "view"):
         is_watcher = bool(watcher_of) and await db.proc_requisitions.count_documents({"pr_id": watcher_of, "watchers": str(actor.get("employee_id") or "")}) > 0
-        if not is_watcher:
+        # pt.557 — the e-mail / WhatsApp decide link is bound to (request, stage, approver) — it works without the Procurement tile
+        via_link = (getattr(getattr(request, "state", None), "auth_claims", None) or {}).get("via") == "quick_decide"
+        if not (is_watcher or via_link):
             raise HTTPException(status_code=403, detail="Procurement is not enabled for you — ask your admin (Permission Center → Employee Overrides)")
-        actor["_watcher_only"] = True
+        actor["_watcher_only"] = is_watcher
     return await scoped_actor(actor)
 
 
@@ -3895,10 +3897,11 @@ async def has_module_access(user: dict) -> bool:
     if "PROCUREMENT" in dept or "PURCHAS" in dept:
         return True
     sets = await _access_sets()
-    return eid in sets["team"] or eid in sets["owners"] or eid in sets["heads"]
+    return eid in sets["team"] or eid in sets["owners"] or eid in sets["heads"] or eid in sets["approvers"]
 
 
 _access_cache: dict = {"t": 0.0, "sets": None}
+APPROVER_KEYS = ("line_manager_ids", "cluster_head_ids", "tech_validator_ids", "category_owner_ids", "budget_approver_ids")
 
 
 async def _access_sets() -> dict:
@@ -3907,15 +3910,18 @@ async def _access_sets() -> dict:
     now = _time.monotonic()
     if _access_cache["sets"] is not None and now - _access_cache["t"] < 60:
         return _access_cache["sets"]
-    s, cats, brs = await asyncio.gather(
+    s, cats, brs, mgrs, *named = await asyncio.gather(
         get_settings(),
         db.proc_categories.find({}, {"_id": 0, "owner_ids": 1}).to_list(500),
         db.branches.find({"status": {"$ne": "inactive"}}, {"_id": 0, "manager_id": 1, "director_id": 1}).to_list(200),
+        db.users.distinct("manager_id", {"is_active": {"$ne": False}}),   # pt.557 — line managers approve their team's requests
+        *[db.proc_requisitions.distinct(k) for k in APPROVER_KEYS],   # pt.557 — anyone ever named to approve a request
     )
     sets = {
         "team": {str(x) for k in ("procurement_ids", "quote_scanner_ids", "finance_ids", "budget_ids", "operations_ids", "issue_ids", "supplier_editor_ids", "po_date_editor_ids") for x in (s.get(k) or [])},
         "owners": {str(o) for c in cats for o in (c.get("owner_ids") or [])},
         "heads": {str(b.get(k)) for b in brs for k in ("manager_id", "director_id") if b.get(k)},
+        "approvers": {str(x) for x in [*mgrs, *[i for ids in named for i in ids]] if x},
     }
     _access_cache.update({"t": now, "sets": sets})
     return sets

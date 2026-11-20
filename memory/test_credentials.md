@@ -1,3 +1,6 @@
+> **pt.557 (20/11/2026):** `cd /app/backend && python3 tests/_pt557_approver_access.py` (15, temp users 9571–9574 is_test_account + PR-QA557-<n>, self-cleaning; reads 064 / 213 / 058 permissions only). Never re-run `scripts/pt557_keerthi_access_nithin_note.py` expecting a new note (idempotent — one note to 005 only).
+
+
 > **pt.556 (20/11/2026):** `cd /app/backend && python3 tests/_pt556_topup_bank_inr.py` (29, in-process as 9001 / 213 / 005 / 107 / 002, numbers PR-/SINV-/BTU-QA556-<n>, supplier 'QA556-T …', self-cleaning, restores the Marketing budget). UI: seed `python3 tests/_pt556_ui_seed.py` (supplier 'QA556-UI-T Agency', PR-QA556-UI-01..04, SINV-QA556-UI-06) → `python3 tests/ui_pt556_topup_bank.py <over_pr> <inr_pr> <bank_warn_pr> <bank_invoice> <supplier>` → ALWAYS `--remove` (also removes UI top-ups, rewinds the BTU counter, restores the budget). Never run the bank-alert test e-mail script again (owner wanted ONE). PO-IMP-2026-0001/0002 are REAL — view only.
 
 
