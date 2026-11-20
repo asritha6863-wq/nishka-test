@@ -13,7 +13,6 @@ BUYER_DEFAULT = {"address": "Office No. 227, Al Garhoud Business Center, Al Garh
                  "phone": "+971 50 927 6916", "email": "scm@nishkajewellery.com"}
 
 TEXTS = {
-    "incoterms": "DAP (buyer's premises), Al Garhoud, Dubai, UAE",
     "clearance": "UAE import clearance, customs duty & VAT by buyer",
     "carrier": "Insured valuable cargo — Brink's / Transguard",
     "insurance": "By supplier, all risk, until delivery at buyer's premises only",
@@ -124,7 +123,8 @@ def context(po: dict, settings: dict, sup_live: dict, ctx_lines: list, credit_da
     buyer = {**BUYER_DEFAULT, **{k: v for k, v in (settings.get("import_buyer") or {}).items() if v}}
     tot = lambda k: round(sum(float(x.get(k) or 0) for x in ctx_lines), 3)  # noqa: E731
     return {
-        "import": {"subtitle": subtitle(po.get("lines") or [], country), "dispatch_by": _ddmmyyyy(i["dispatch_by"]), "incoterms": TEXTS["incoterms"], "clearance": TEXTS["clearance"],
+        "import": {"subtitle": subtitle(po.get("lines") or [], country), "dispatch_by": _ddmmyyyy(i["dispatch_by"]),
+                   "incoterms": f"DAP {buyer['address']}", "clearance": TEXTS["clearance"],   # pt.554c — Incoterms 2020: DAP + named place (import address in Settings)
                    "origin": "India" if country == "India" else "As per Certificate of Origin", "carrier": TEXTS["carrier"], "insurance": TEXTS["insurance"],
                    "gold_rate": f"{cur} {i['gold_rate']:,.2f} per ounce" if i["gold_rate"] else "", "payment": pay,
                    "duty": TEXTS["duty_india"] if country == "India" else TEXTS["duty_other"], "notes": TEXTS["notes"], "basis": TEXTS["basis"],

@@ -1,3 +1,6 @@
+> **pt.554c (20/11/2026) — Import PO Incoterms now 'DAP <named place>' per Incoterms 2020: `import_po.context` incoterms = f"DAP {import buyer address}" (Settings → Import PO address; default 'Office No. 227, Al Garhoud Business Center, Al Garhoud, Dubai, UAE'). `_pt553_import_po.py` 66/66.**
+
+
 > **pt.554b (20/11/2026) — Import PO header: removed 'PO currency' and 'Credit period in days' rows (already further down the PO); header = PO number · PO date · Dispatch by. `_pt553_import_po.py` 63/63.**
 
 
