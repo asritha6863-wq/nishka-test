@@ -38,7 +38,8 @@ async def _po_rows(extra: Optional[dict] = None) -> tuple:
         reqs.setdefault(r["po_id"], []).append(r)
     loose = []
     async for i in db.proc_invoices.find({"$or": [{"po_id": {"$in": ids}}, {"po_id": {"$in": [None, ""]}, "status": {"$in": list(INV_WAITING)}}]},
-                                         {"_id": 0, "inv_id": 1, "po_id": 1, "number": 1, "status": 1, "total": 1, "supplier_name": 1, "supplier_id": 1, "branch": 1}):
+                                         {"_id": 0, "inv_id": 1, "po_id": 1, "pr_id": 1, "number": 1, "status": 1, "total": 1, "supplier_name": 1, "supplier_id": 1, "branch": 1,
+                                          "currency": 1, "fx_per_aed": 1, "total_aed": 1}):
         (invs.setdefault(i["po_id"], []) if i.get("po_id") else loose).append(i)
     out = []
     for p in pos:
@@ -59,19 +60,26 @@ async def _po_rows(extra: Optional[dict] = None) -> tuple:
     return out, loose
 
 
-async def _board_ctx(request: Request) -> dict:
-    from routes.procurement import _ctx
+async def _board_ctx(request: Request) -> tuple:
+    """(settings, pay scope) — pt.555: a payer outside Finance sees only her categories' POs and bills (None = everything)."""
+    from routes.procurement import _ctx, pay_scope
     actor, settings, caps = await _ctx(request)
     if not can_board(actor, caps, settings):
         raise HTTPException(status_code=403, detail="The payments board is for Accounts, the Finance head, procurement and admins")
-    return settings
+    return settings, await pay_scope(actor, caps)
+
+
+def _scoped(po_rows: list, loose: list, ps: Optional[dict]) -> tuple:
+    if ps is None:
+        return po_rows, loose
+    return [(p, r) for p, r in po_rows if p["po_id"] in ps["po_ids"]], [i for i in loose if i.get("pr_id") in ps["pr_ids"]]
 
 
 @router.get("/payments/board")
 async def payments_board(request: Request, show: str = "open"):
     """show=open → suppliers with a balance due or anything waiting · show=all → every supplier with an issued PO."""
-    settings = await _board_ctx(request)
-    po_rows, loose = await _po_rows()
+    settings, ps = await _board_ctx(request)
+    po_rows, loose = _scoped(*await _po_rows(), ps)
     groups = {}
 
     keys = ("po_value", "advances_paid", "other_paid", "paid", "balance_due", "awaiting_approval", "to_pay", "invoices_waiting_amount")
@@ -91,11 +99,11 @@ async def payments_board(request: Request, show: str = "open"):
         g["po_value"] = _r2(g["po_value"] + row["total"])
         for k in keys:
             g["aed"][k] = _r2(g["aed"][k] + fx.to_aed(row["total" if k == "po_value" else k], row["currency"], row["fx_per_aed"]))
-    for i in loose:  # bills without a PO still count as invoices waiting for that supplier
-        g = _g(i.get("supplier_id"), i.get("supplier_name"))
+    for i in loose:  # bills without a PO still count as invoices waiting for that supplier (pt.555 — in the bill's own currency)
+        g = _g(i.get("supplier_id"), i.get("supplier_name"), fx.norm(i.get("currency")))
         g["invoices_waiting"] += 1
         g["invoices_waiting_amount"] = _r2(g["invoices_waiting_amount"] + _r2(i.get("total")))
-        g["aed"]["invoices_waiting_amount"] = _r2(g["aed"]["invoices_waiting_amount"] + _r2(i.get("total")))
+        g["aed"]["invoices_waiting_amount"] = _r2(g["aed"]["invoices_waiting_amount"] + (_r2(i["total_aed"]) if i.get("total_aed") is not None else fx.to_aed(i.get("total"), i.get("currency"), i.get("fx_per_aed"))))
     rows = list(groups.values())
     if show != "all":
         rows = [g for g in rows if g["balance_due"] > 0.009 or g["awaiting_approval"] or g["to_pay"] or g["invoices_waiting"]]
@@ -122,9 +130,9 @@ async def payments_calendar(request: Request, weeks: int = 12):
     """Balances falling due week by week (Mon–Sun, UAE): due date = delivery date + credit days. Delivery = the last goods receipt, else the PO's
     expected delivery date (shown as 'expected'). Overdue balances first; POs with no delivery date at all are listed apart."""
     from routes.procurement import _credit_days
-    await _board_ctx(request)
+    _, ps = await _board_ctx(request)
     weeks = max(1, min(int(weeks or 12), 26))
-    po_rows, _ = await _po_rows({"expected_delivery": 1, "credit_days": 1, "payment_terms": 1})
+    po_rows, _ = _scoped(*await _po_rows({"expected_delivery": 1, "credit_days": 1, "payment_terms": 1}), ps)
     open_rows = [(p, r) for p, r in po_rows if r["balance_due"] > 0.009]
     ids = [p["po_id"] for p, _ in open_rows]
     grn = {g["_id"]: g["last"] for g in await db.proc_grns.aggregate([{"$match": {"po_id": {"$in": ids}}}, {"$group": {"_id": "$po_id", "last": {"$max": "$received_at"}}}]).to_list(5000)} if ids else {}

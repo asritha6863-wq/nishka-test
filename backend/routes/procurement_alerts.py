@@ -441,7 +441,7 @@ def _pr_rows(pr: dict) -> list:
         rows.append(("For", f"{fe['name']} ({fe.get('employee_id')})" + (f" · {fe['designation']}" if fe.get("designation") else "")))
     if pr.get("bill"):
         b = pr["bill"]
-        rows += [("Bill", f"{b.get('bill_no', '')} · {b.get('supplier_name', '')}"), ("Bill amount", _money(b.get("amount_incl_vat")))]
+        rows += [("Bill", f"{b.get('bill_no', '')} · {b.get('supplier_name', '')}"), ("Bill amount", _money(b.get("amount_incl_vat"), pr.get("currency")))]
     rows += [("Estimated total", fx.pr_money(pr)),
              ("Priority", str(pr.get("priority") or "normal").title()), ("Needed by", _ddmmyyyy(pr.get("needed_by")) if pr.get("needed_by") else "—"),
              ("Requested by", f"{rb.get('name', '')} ({rb.get('employee_id', '')})"), ("Items", _lines_brief(pr, 5) or "—")]
@@ -521,7 +521,7 @@ def requester_messages(pr: dict, event: str, actor: Optional[dict], note: str, w
         head, lead, tone = f"📦 Purchase order {pr.get('po_number') or ''} issued for {num}", f"Supplier: {note or '—'}. Goods will be received against this PO at {pr.get('branch')}.", "#16A34A"
     elif event == "bill_approved":
         b = pr.get("bill") or {}
-        head, lead, tone = f"🧾 Bill {b.get('bill_no') or ''} approved · {num}", f"Finance approved the {b.get('supplier_name') or ''} bill ({_money(b.get('amount_incl_vat') or pr.get('est_total'))}). It is now in Invoices as {pr.get('inv_number') or 'an approved invoice'}, ready for payment.", "#16A34A"
+        head, lead, tone = f"🧾 Bill {b.get('bill_no') or ''} approved · {num}", f"Finance approved the {b.get('supplier_name') or ''} bill ({_money(b.get('amount_incl_vat'), pr.get('currency')) if b.get('amount_incl_vat') else _money(pr.get('est_total'))}). It is now in Invoices as {pr.get('inv_number') or 'an approved invoice'}, ready for payment.", "#16A34A"
     elif event == "issued":
         head, lead, tone = f"📤 {num} issued by {who}", f"The HO store has issued your request for {pr.get('branch')}{q}. Collect / receive the items at the store.", "#16A34A"
     elif event == "goods_received":

@@ -7,7 +7,9 @@ import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, Notice } from '../ui';
 import { money, TYPES } from '../format';
 import { Dh, Cur, fmt2 } from '../components/Money.jsx';
-import CurrencyCard, { rateInput, perAedOf, toAed } from '../components/CurrencyCard.jsx';
+import CurrencyCard, { rateInput, perAedOf, toAed, currencyPatch } from '../components/CurrencyCard.jsx';
+import { BillSupplierNotice, registerFromScan } from '../components/BillScanSupplier.jsx';
+import { SupplierModal, toForm } from '../components/SupplierModal';
 import { PriceMode, Weights, lineTotal, linePayload, OrnamentPick, SealChoice, guessOrnament, ornamentMissing } from '../components/LineExtras.jsx';
 import DuplicateWarning from '../components/DuplicateWarning.jsx';
 import { DateInput } from '../components/DateInput';
@@ -59,6 +61,8 @@ export default function RequisitionForm() {
   const [lk, setLk] = useState({ branches: [], categories: [], departments: [], department_heads: {}, ho_branch: 'HO' });
   const [catalogue, setCatalogue] = useState({});
   const [suppliers, setSuppliers] = useState([]);
+  const [scanSup, setScanSup] = useState(null);   // pt.555 — supplier registered / to register from a scanned bill
+  const [supEdit, setSupEdit] = useState(null);
   const [holds, setHolds] = useState([]);
   const [scan, setScan] = useState({ busy: false, result: null }); // pt.284 — bill photo scan
   const scanRef = useRef(null);
@@ -96,7 +100,7 @@ export default function RequisitionForm() {
 
   const applyTemplate = (t) => {
     setForm((f) => ({ ...f, request_type: 'bill', category_id: t.category_id || f.category_id, for_department: t.for_department || '', branch: (t.branch || f.branch || '').toUpperCase(), priority: t.priority || 'normal',
-      justification: t.justification || f.justification, recurring: true,
+      justification: t.justification || f.justification, recurring: true, ...currencyPatch(t.currency || 'AED', lk),
       bill: { supplier_id: t.supplier_id || '', supplier_name: t.supplier_name || '', bill_no: '', bill_date: '', amount_incl_vat: t.amount_incl_vat ?? '', vat_amount: t.vat_amount ?? '', description: t.description || '' } }));
     setRepeatOf(t);
     toast(`Pre-filled from ${t.number} (${t.supplier_name}) — add this month's bill number, date and attach the bill.`, 'success');
@@ -182,7 +186,7 @@ export default function RequisitionForm() {
   const total = isBill ? billAmt : form.lines.reduce((s, l) => s + lineTotal(l), 0);
   // pt.544 — purchases may be in USD / INR; approval limits + budgets always use the AED value
   const isPurchase = form.request_type === 'purchase';
-  const cur = isPurchase ? (form.currency || 'AED') : 'AED';
+  const cur = isPurchase || isBill ? (form.currency || 'AED') : 'AED';   // pt.555 — bills in AED or USD too
   const perAed = perAedOf({ ...form, currency: cur });
   const totalAed = cur === 'AED' ? total : toAed(total, cur, perAed);
   const withWeights = isPurchase && (lk.weight_categories || []).includes(effectiveCategory);
@@ -209,8 +213,20 @@ export default function RequisitionForm() {
   })() : null;
 
   // pt.284 — apply a bill scan: fill the bill block (and match a registered supplier), keep the file as an attachment
+  const linkSupplier = (s) => { setSuppliers((list) => (list.some((x) => x.supplier_id === s.supplier_id) ? list : [...list, s].sort((a, b) => a.name.localeCompare(b.name)))); setForm((f) => ({ ...f, bill: { ...f.bill, supplier_id: s.supplier_id, supplier_name: s.name } })); };
+  const registerScanned = async (r) => {   // pt.555 — an unknown biller is registered from the bill (or a pre-filled form opens)
+    if (!caps.supplier_editor) { setScanSup({ kind: 'noperm', name: r.supplier_name }); return; }
+    const res = await registerFromScan(r);
+    if (res.ok) { linkSupplier(res.supplier); setScanSup({ kind: 'created', supplier: res.supplier }); toast(`${res.supplier.name} registered as a new supplier from the bill`, 'success'); }
+    else setScanSup({ kind: 'failed', error: res.error, draft: res.draft });
+  };
   const applyScan = (r) => {
     const sup = r.supplier_match || suppliers.find((s) => r.supplier_name && s.name.toLowerCase() === r.supplier_name.toLowerCase());
+    const c = String(r.currency || 'AED').toUpperCase();
+    if ((lk.currencies || ['AED', 'USD']).includes(c)) setForm((f) => ({ ...f, ...currencyPatch(c, lk) }));
+    else toast(`The bill is in ${c} — bills are paid in AED or USD. Pick the currency and check the amount.`, 'info');
+    setScanSup(null);
+    if (!sup && r.supplier_name) registerScanned(r);
     setForm((f) => ({ ...f, request_type: 'bill', bill: { ...f.bill,
       supplier_id: sup?.supplier_id || f.bill.supplier_id, supplier_name: r.supplier_name || f.bill.supplier_name, bill_no: r.bill_no || f.bill.bill_no,
       bill_date: r.bill_date || f.bill.bill_date, amount_incl_vat: r.amount_incl_vat ?? f.bill.amount_incl_vat, vat_amount: r.vat_amount ?? f.bill.vat_amount, description: r.description || f.bill.description } }));
@@ -364,13 +380,15 @@ export default function RequisitionForm() {
               <button className="btn-primary btn-sm" disabled={scan.busy} onClick={() => scanRef.current?.click()} data-testid="pr-scan-btn"><ScanLine size={14} /> {scan.busy ? 'Reading the bill…' : 'Scan bill photo / PDF'}</button>
             </>}>
               <div className="text-[12px] text-ink/55 mb-3" data-testid="pr-scan-hint">{scan.busy ? 'Reading supplier, bill number, date and amounts from the file…' : scan.result ? <span className="text-moss font-semibold">Filled from the scan{scan.result.confidence != null ? ` (confidence ${Math.round(scan.result.confidence * 100)}%)` : ''} — please check every value before you submit.</span> : 'Snap or upload the bill and the fields below fill themselves; the file is attached automatically.'}</div>
+              <div className="mb-4 pb-4 border-b border-ink/5"><CurrencyCard form={form} setForm={setForm} lk={lk} total={total} billMode /></div>
               <div className="grid sm:grid-cols-2 gap-4">
                 <Field label="Supplier (registered)"><Select value={form.bill.supplier_id} onChange={(e) => setForm({ ...form, bill: { ...form.bill, supplier_id: e.target.value, supplier_name: suppliers.find((s) => s.supplier_id === e.target.value)?.name || form.bill.supplier_name } })} data-testid="pr-bill-supplier"><option value="">Not registered — type the name →</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}</option>)}</Select></Field>
                 <Field label="Supplier / biller name"><Input value={form.bill.supplier_name} onChange={(e) => setForm({ ...form, bill: { ...form.bill, supplier_name: e.target.value } })} placeholder="e.g. Gulf Radio FZ LLC" data-testid="pr-bill-supplier-name" /></Field>
+                <BillSupplierNotice state={scanSup} onReview={() => setSupEdit(scanSup.kind === 'created' ? toForm(scanSup.supplier) : scanSup.draft)} />
                 <Field label="Bill / invoice number"><Input value={form.bill.bill_no} onChange={(e) => setForm({ ...form, bill: { ...form.bill, bill_no: e.target.value } })} data-testid="pr-bill-no" /></Field>
                 <Field label="Bill date"><DateInput value={form.bill.bill_date || ''} onChange={(e) => setForm({ ...form, bill: { ...form.bill, bill_date: e.target.value } })} data-testid="pr-bill-date" /></Field>
-                <Field label="Amount incl. VAT (AED)"><Input type="number" min="0" step="any" value={form.bill.amount_incl_vat} onChange={(e) => setForm({ ...form, bill: { ...form.bill, amount_incl_vat: e.target.value } })} data-testid="pr-bill-amount" /></Field>
-                <Field label="VAT amount" hint={`Blank = worked out from the ${me?.settings?.vat_pct ?? 5}% VAT setting`}><Input type="number" min="0" step="any" value={form.bill.vat_amount} onChange={(e) => setForm({ ...form, bill: { ...form.bill, vat_amount: e.target.value } })} data-testid="pr-bill-vat" /></Field>
+                <Field label={`Amount incl. VAT (${cur})`}><Input type="number" min="0" step="any" value={form.bill.amount_incl_vat} onChange={(e) => setForm({ ...form, bill: { ...form.bill, amount_incl_vat: e.target.value } })} data-testid="pr-bill-amount" /></Field>
+                <Field label="VAT amount" hint={cur === 'AED' ? `Blank = worked out from the ${me?.settings?.vat_pct ?? 5}% VAT setting` : 'Blank = no VAT (foreign bill)'}><Input type="number" min="0" step="any" value={form.bill.vat_amount} onChange={(e) => setForm({ ...form, bill: { ...form.bill, vat_amount: e.target.value } })} data-testid="pr-bill-vat" /></Field>
                 <Field label="What is the bill for?" className="sm:col-span-2"><Input value={form.bill.description} onChange={(e) => setForm({ ...form, bill: { ...form.bill, description: e.target.value } })} placeholder="e.g. 30-second radio spots, 1–15 Sept" data-testid="pr-bill-desc" /></Field>
               </div>
               <label className="flex items-start gap-2 mt-4 text-[13px] font-semibold cursor-pointer" data-testid="pr-recurring-label">
@@ -451,6 +469,7 @@ export default function RequisitionForm() {
           </div>
         </Card>
       </div>
+      <SupplierModal edit={supEdit} setEdit={setSupEdit} onSaved={async (saved) => { if (saved?.supplier_id) { linkSupplier(saved); setScanSup({ kind: 'created', supplier: saved }); } toast(`${saved?.name || 'Supplier'} saved`, 'success'); }} />
     </>
   );
 }

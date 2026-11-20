@@ -7,7 +7,7 @@ import { money, fmtDate } from '../format';
 import { useAuth } from '../auth';
 import { SupplierBankFields } from './SupplierBankFields';
 
-export const BLANK_SUPPLIER = { name: '', contact_person: '', phone: '', email: '', address: '', address2: '', website: '', trn: '', iec_code: '', pan: '', rcmc: '', bank_beneficiary: '', bank_name: '', bank_account: '', bank_swift: '', bank_intermediaries: [], country: 'UAE', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
+export const BLANK_SUPPLIER = { name: '', contact_person: '', phone: '', email: '', address: '', address2: '', website: '', trn: '', iec_code: '', pan: '', rcmc: '', bank_beneficiary: '', bank_name: '', bank_account: '', bank_swift: '', bank_ifsc: '', bank_branch: '', bank_iban: '', bank_intermediaries: [], country: 'UAE', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
 /* pt.545 — country → tax number (UAE TRN 15 digits · Indian GSTIN 15 characters) and the only currency the supplier is ordered in */
 export const TAX = {
   UAE: { label: 'TRN (UAE VAT)', hint: '15 digits, e.g. 100551630500003', ok: (v) => /^\d{15}$/.test(v), cur: 'AED · local purchase' },

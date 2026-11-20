@@ -16,6 +16,8 @@ export function SupplierBankFields({ edit, setEdit }) {
       <Field label="Beneficiary bank"><Input value={edit.bank_name || ''} onChange={set('bank_name')} placeholder="e.g. City Union Bank Limited" data-testid="supplier-bank-name" /></Field>
       <Field label="Account no."><Input value={edit.bank_account || ''} onChange={set('bank_account')} data-testid="supplier-bank-account" /></Field>
       <Field label="SWIFT"><Input value={edit.bank_swift || ''} onChange={(e) => setEdit({ ...edit, bank_swift: e.target.value.toUpperCase() })} maxLength={11} data-testid="supplier-bank-swift" /></Field>
+      <Field label="IFSC (India)"><Input value={edit.bank_ifsc || ''} onChange={(e) => setEdit({ ...edit, bank_ifsc: e.target.value.toUpperCase() })} maxLength={11} placeholder="e.g. SBIN0020633" data-testid="supplier-bank-ifsc" /></Field>
+      <Field label="Bank branch"><Input value={edit.bank_branch || ''} onChange={set('bank_branch')} placeholder="e.g. Jayanagar 5th Block" data-testid="supplier-bank-branch" /></Field>
       <div className="sm:col-span-2 text-[12px] font-bold text-ink/60">USD intermediary banks (options)</div>
       {inter.map((x, i) => (
         <div key={i} className="sm:col-span-2 grid grid-cols-[1.6fr_1fr_1fr_1.2fr_auto] gap-2 items-center" data-testid={`supplier-inter-${i}`}>

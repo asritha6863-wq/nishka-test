@@ -38,16 +38,19 @@ function ConditionField({ value, onChange, picks }) {
   );
 }
 
-/** Currency · rate · VAT on/off · payment condition for a purchase request. `total` is in the request currency. */
-export default function CurrencyCard({ form, setForm, lk, total }) {
+/** form patch for picking a currency (company rate pre-filled) — also used when a scanned bill names its currency (pt.555) */
+export const currencyPatch = (c, lk) => {
+  const per = c === 'AED' ? null : (lk.fx_per_aed || {})[c] || null;
+  const typed = c === 'AED' ? '' : rateInput(c, per);
+  return { currency: c, fx_rate: typed, fx_keep: per, fx_keep_typed: typed, vat_applies: c === 'AED' };
+};
+
+/** Currency · rate · VAT on/off · payment condition for a purchase request (billMode: currency + rate only). `total` is in the request currency. */
+export default function CurrencyCard({ form, setForm, lk, total, billMode = false }) {
   const cur = form.currency || 'AED';
   const company = cur !== 'AED' ? (lk.fx_text || {})[cur] : '';
   const perAed = perAedOf(form);
-  const pick = (c) => {
-    const per = c === 'AED' ? null : (lk.fx_per_aed || {})[c] || null;
-    const typed = c === 'AED' ? '' : rateInput(c, per);
-    setForm((f) => ({ ...f, currency: c, fx_rate: typed, fx_keep: per, fx_keep_typed: typed, vat_applies: c === 'AED' }));
-  };
+  const pick = (c) => setForm((f) => ({ ...f, ...currencyPatch(c, lk) }));
   // lookups still loading when Import was picked → fill the company rate once it arrives (never over a typed rate)
   const companyPer = cur !== 'AED' ? (lk.fx_per_aed || {})[cur] : null;
   useEffect(() => {
@@ -55,11 +58,11 @@ export default function CurrencyCard({ form, setForm, lk, total }) {
   }, [companyPer]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="grid sm:grid-cols-2 gap-4" data-testid="pr-currency-card">
-      <Field label="Local or import" className="sm:col-span-2" hint="Local purchases are in AED. Imports — India included — are in US Dollars only.">
+      <Field label={billMode ? 'Bill currency' : 'Local or import'} className="sm:col-span-2" hint={billMode ? 'The currency printed on the bill — it is paid in that currency; approvals and budgets use the AED value.' : 'Local purchases are in AED. Imports — India included — are in US Dollars only.'}>
         <div className="flex flex-wrap gap-2">{(lk.currencies || ['AED', 'USD']).map((c) => (
           <button key={c} type="button" onClick={() => pick(c)} aria-pressed={cur === c} data-testid={`pr-currency-${c}`}
             className={`pill !py-1.5 !px-3 border inline-flex items-center gap-1.5 transition-colors ${cur === c ? 'bg-brand text-white border-transparent' : 'bg-white border-ink/10 text-ink/70 hover:border-ink/30'}`}>
-            {KIND[c] || c} · <Cur cur={c} /> {CUR_NAME[c]}
+            {billMode ? c : KIND[c] || c} · <Cur cur={c} /> {CUR_NAME[c]}
           </button>))}</div>
       </Field>
       {cur !== 'AED' && <RateField cur={cur} value={form.fx_rate} company={company} onChange={(v) => setForm((f) => ({ ...f, fx_rate: v }))} />}
@@ -69,11 +72,11 @@ export default function CurrencyCard({ form, setForm, lk, total }) {
           <div className="num font-extrabold text-[15px]"><Cur cur="AED" />{fmt2(toAed(total, cur, perAed))}</div>
         </div>
       )}
-      <label className="flex items-start gap-2 text-[13px] font-semibold cursor-pointer sm:col-span-2" data-testid="pr-vat-label">
+      {!billMode && <label className="flex items-start gap-2 text-[13px] font-semibold cursor-pointer sm:col-span-2" data-testid="pr-vat-label">
         <input type="checkbox" className="mt-0.5" checked={!!form.vat_applies} onChange={(e) => setForm((f) => ({ ...f, vat_applies: e.target.checked }))} data-testid="pr-vat-applies" />
         <span>Add VAT ({lk.vat_pct ?? 5}%) on the quotation and PO<span className="block text-[11.5px] text-ink/50 font-normal">{cur === 'AED' ? 'Normal for local purchases.' : 'Usually off for imports — VAT is paid at customs instead.'}</span></span>
-      </label>
-      <ConditionField value={form.payment_condition || ''} onChange={(v) => setForm((f) => ({ ...f, payment_condition: v }))} picks={lk.payment_conditions || []} />
+      </label>}
+      {!billMode && <ConditionField value={form.payment_condition || ''} onChange={(v) => setForm((f) => ({ ...f, payment_condition: v }))} picks={lk.payment_conditions || []} />}
     </div>
   );
 }

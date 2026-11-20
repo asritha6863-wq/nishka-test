@@ -59,7 +59,8 @@ DEFAULT_SETTINGS = {
     "company_address": "#227, Al Garhoud Business Center, (Al Majid Property LLC), Al Garhoud, Dubai, Post Box No: 125659",
     "company_trn": "104111705000003",
     "company_trade_licence": "1155846",   # pt.553 — printed with the TRN on POs, statements and goods receipts
-    "import_buyer": dict(import_po.BUYER_DEFAULT),   # pt.554 — Buyer / importer block of the import PO (address, contact, phone, e-mail)
+    "import_buyer": dict(import_po.BUYER_DEFAULT),
+    "own_requests_only_ids": [],   # pt.555 — people who see only the requests / POs they raised (no category / department view), e.g. Fathima   # pt.554 — Buyer / importer block of the import PO (address, contact, phone, e-mail)
     "company_phone": "",  # pt.342 — PO PDF Delivery-to / Invoice-to blocks (pt.350: company landline from Settings — never a personal mobile)
     "po_valid_days": 30,
     "po_terms": None,  # None → PO_TERMS_DEFAULT
@@ -232,8 +233,10 @@ def _caps(actor: dict, settings: dict) -> dict:
     # pt.532 — only 007 / SuperAdmins and the Finance team see every request; everyone else (COOs, Chairman, MD, the procurement
     # team, category heads) sees department-wise: their own / named requests, the categories they head / check / raise POs for,
     # the departments they head and — for the procurement team — the categories nobody owns.
-    fin_team = eid in fin_ids or eid in [str(x) for x in (settings.get("pay_approver_ids") or [])] or eid in [str(x) for x in (settings.get("payer_ids") or [])] \
-        or (("FINANCE" in dept or "ACCOUNT" in dept) and (eid in proc_ids or role in ("hod", "director")))
+    fin_dept = "FINANCE" in dept or "ACCOUNT" in dept
+    # pt.555 — a payer OUTSIDE Finance (e.g. Fathima, Marketing) is not the Finance team: no 'see every request', pays her own categories only
+    fin_team = eid in fin_ids or eid in [str(x) for x in (settings.get("pay_approver_ids") or [])] or (fin_dept and eid in [str(x) for x in (settings.get("payer_ids") or [])]) \
+        or (fin_dept and (eid in proc_ids or role in ("hod", "director")))
     payer = admin or finance or eid in [str(x) for x in (settings.get("payer_ids") or fin_ids or [])]   # pt.552 — pays every supplier payment (POs, invoices, bills)
     return {
         "admin": admin, "coo": coo, "finance": finance, "procurement": procurement, "budget": budget, "operations": operations, "issuer": issuer, "md": md,
@@ -242,6 +245,7 @@ def _caps(actor: dict, settings: dict) -> dict:
         "manager": manager, "requester": True, "own": own, "inbox_own_only": bool(settings.get("admin_inbox_own_only", True)),
         "all_branches": admin or finance or procurement or budget or operations or payer or role in ("cluster_director", "zonal_director", "hr"),
         "sees_all": admin or fin_team,
+        "pay_limited": bool(payer and not (admin or finance or fin_team or procurement)),   # pt.555
     }
 
 
@@ -287,6 +291,8 @@ async def _dept_vis(actor: dict, caps: dict, settings: dict) -> dict:
     from helpers.org import build_department_head_map
     eid = str(actor.get("employee_id") or "")
     viewers = settings.get("request_viewers") or {}
+    if eid in [str(x) for x in (settings.get("own_requests_only_ids") or [])]:   # pt.555 — own requests / POs only (+ the ones they must approve)
+        return {"cats": [], "depts": [], "unowned": [], "md": bool(caps["own"]["md"]), "grouped": sorted(viewers), "own_only": True}
     cats, unowned = [], []
     async for c in db.proc_categories.find({}, {"_id": 0, "category_id": 1, "owner_ids": 1, "validator_ids": 1, "po_issuer_ids": 1}):
         people = {str(x) for k in ("owner_ids", "validator_ids", "po_issuer_ids") for x in (c.get(k) or [])}
@@ -503,7 +509,7 @@ async def _visible_scope(actor: dict, caps: dict) -> Optional[dict]:
     ors = [{"requested_by.employee_id": eid}, {"created_by.employee_id": eid}, {"for_employee.employee_id": eid}, {"approvals.by.employee_id": eid}]
     ors += [{k: eid} for k in PR_PEOPLE_KEYS]
     v = actor.get("_vis") or {}
-    cats = list(dict.fromkeys([*(v.get("cats") or []), *await _po_category_ids(eid)]))
+    cats = list(dict.fromkeys([*(v.get("cats") or []), *([] if v.get("own_only") else await _po_category_ids(eid))]))
     if cats:
         ors.append({"category_id": {"$in": cats}})
     other = {"category_id": {"$nin": v.get("grouped") or []}}
@@ -513,7 +519,7 @@ async def _visible_scope(actor: dict, caps: dict) -> Optional[dict]:
         ors.append({"category_id": {"$in": [*v["unowned"], None, ""]}, "status": {"$in": list(PO_PHASE)}})
     if v.get("md"):
         ors.append({"stages": "pending_md"})
-    if actor.get("headed_branches"):
+    if actor.get("headed_branches") and not v.get("own_only"):
         ors.append({**other, "branch": {"$in": list(actor["headed_branches"])}})
     if caps["issuer"]:
         ors.append({"request_type": "issue"})
@@ -535,6 +541,25 @@ def _sees_pr(pr: dict, actor: dict, caps: dict, po_issuers: list, cats: Optional
     who |= {str((a.get("by") or {}).get("employee_id") or "") for a in pr.get("approvals") or []}
     return bool(eid in named or eid in who or (other and str(pr.get("branch") or "").upper() in set(actor.get("headed_branches") or []))
                 or (caps["issuer"] and pr.get("request_type") == "issue") or (cats and pr.get("category_id") in cats))
+
+
+PAY_PHASE = ("po_created", "goods_received", "invoice_submitted", "invoice_created", "bill_cleared", "closed")
+
+
+async def pay_scope(actor: dict, caps: dict) -> Optional[dict]:
+    """pt.555 — a supplier payer outside Finance (e.g. Fathima, Marketing) pays only the POs and bills of the categories she heads / raises
+    POs for (else her department's requests). None = every payment (Finance, procurement, admins)."""
+    if not caps.get("pay_limited"):
+        return None
+    eid = str(actor.get("employee_id") or "")
+    cats = [c["category_id"] async for c in db.proc_categories.find({"$or": [{k: eid} for k in ("owner_ids", "po_issuer_ids", "validator_ids")]}, {"_id": 0, "category_id": 1})]
+    pr_ids = await db.proc_requisitions.distinct("pr_id", {"category_id": {"$in": cats}} if cats else {"for_department": (actor.get("department") or "—").upper()})
+    po_ids = await db.proc_purchase_orders.distinct("po_id", {"pr_id": {"$in": pr_ids}})
+    return {"cats": cats, "pr_ids": pr_ids, "po_ids": po_ids}
+
+
+def in_pay_scope(ps: Optional[dict], po_id: Optional[str] = None, pr_id: Optional[str] = None) -> bool:
+    return ps is None or (po_id in ps["po_ids"] if po_id else False) or (pr_id in ps["pr_ids"] if pr_id else False)
 
 
 async def can_manage_po(po: dict, actor: dict, caps: dict) -> bool:
@@ -591,6 +616,7 @@ class SettingsUpdate(BaseModel):
     company_import_code: Optional[str] = None   # pt.552 — Nishka's Dubai Customs import code, printed on POs to suppliers outside the UAE
     company_trade_licence: Optional[str] = None   # pt.553
     import_buyer: Optional[Dict[str, str]] = None   # pt.554 — {address, contact, phone, email} on import POs
+    own_requests_only_ids: Optional[List[str]] = None   # pt.555
     notify_whatsapp: Optional[bool] = None
     notify_email: Optional[bool] = None
     aging_enabled: Optional[bool] = None
@@ -639,6 +665,9 @@ class SupplierIn(BaseModel):
     bank_name: Optional[str] = ""
     bank_account: Optional[str] = ""
     bank_swift: Optional[str] = ""
+    bank_ifsc: Optional[str] = ""   # pt.555 — Indian bank IFSC + branch, UAE IBAN (read off a scanned bill)
+    bank_branch: Optional[str] = ""
+    bank_iban: Optional[str] = ""
     bank_intermediaries: Optional[List[Dict[str, str]]] = []   # [{bank, swift, routing, account}] — USD correspondent banks
     payment_terms: Optional[str] = "30 days"
     lead_time_days: Optional[int] = 7
@@ -855,7 +884,7 @@ async def read_settings(request: Request):
     if not (caps["admin"] or caps["procurement"] or caps["finance"] or caps["budget"] or caps["operations"]):
         raise HTTPException(status_code=403, detail="Only procurement/finance/budget/operations/admin can view settings")
     ids = list({*(settings.get("procurement_ids") or []), *(settings.get("quote_scanner_ids") or []), *(settings.get("finance_ids") or []), *(settings.get("budget_ids") or []), *(settings.get("operations_ids") or []), *(settings.get("issue_ids") or []), *(settings.get("md_ids") or []), *(settings.get("aging_cc_ids") or []),
-                *(settings.get("supplier_editor_ids") or []), *(settings.get("po_date_editor_ids") or [])})
+                *(settings.get("supplier_editor_ids") or []), *(settings.get("po_date_editor_ids") or []), *(settings.get("own_requests_only_ids") or [])})
     users = await db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(200) if ids else []
     settings["people"] = {u["employee_id"]: u for u in users}
     settings["po_terms"] = list(settings.get("po_terms") or PO_TERMS_DEFAULT)  # pt.342
@@ -1169,6 +1198,7 @@ def _supplier_tax(body: SupplierIn) -> dict:
     inter = [{k: str(x.get(k) or "").strip()[:80] for k in ("bank", "swift", "routing", "account")} for x in (body.bank_intermediaries or [])[:4]]
     return {"country": country, "trn": trn, "iec_code": iec, "tax_label": fx.tax_label(country) if country else "TRN", "currency": fx.supplier_currency({"country": country}),
             "pan": re.sub(r"\s", "", str(body.pan or "")).upper()[:12], "bank_swift": re.sub(r"\s", "", str(body.bank_swift or "")).upper()[:11],
+            "bank_ifsc": re.sub(r"\s", "", str(body.bank_ifsc or "")).upper()[:11], "bank_iban": re.sub(r"\s", "", str(body.bank_iban or "")).upper()[:34],
             "bank_intermediaries": [x for x in inter if any(x.values())]}
 
 
@@ -1357,7 +1387,7 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
         if not bill["supplier_name"]:
             raise HTTPException(status_code=400, detail="Who is the bill from? Pick a supplier or type the name")
         bill["amount_incl_vat"] = _r2(bill["amount_incl_vat"])
-        vat_pct = float(settings.get("vat_pct") or 0)
+        vat_pct = float(settings.get("vat_pct") or 0) if fx.norm(body.currency or (existing or {}).get("currency")) == "AED" else 0.0   # pt.555 — a USD (foreign) bill carries no UAE VAT unless typed
         bill["vat_amount"] = _r2(bill["vat_amount"]) if bill.get("vat_amount") is not None else _r2(bill["amount_incl_vat"] - bill["amount_incl_vat"] / (1 + vat_pct / 100)) if vat_pct else 0.0
     lines, total = _pr_lines(body.lines, bill)
     cats = await catalog.list_categories()
@@ -1367,10 +1397,10 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
     if not cid:
         cid = catalog.suggest_category(" ".join([l["description"] for l in lines] + [body.justification or "", (bill or {}).get("description") or ""]), cats) or "other"
     cat = next((c for c in cats if c["category_id"] == cid), None) or {}
-    # pt.544 — currency (purchase requests only; issues + bills stay AED), the rate frozen on THIS request, VAT, payment condition
-    if rtype == "purchase" and body.currency and str(body.currency).strip().upper() not in fx.CURRENCIES:
-        raise HTTPException(status_code=400, detail="Purchases are in AED (local) or USD (import) only")
-    cur = fx.norm(body.currency or (existing or {}).get("currency")) if rtype == "purchase" else "AED"
+    # pt.544 — currency (purchases; pt.555 bills too — a foreign bill is approved in AED value but paid in its own currency), the rate frozen on THIS request
+    if rtype in ("purchase", "bill") and body.currency and str(body.currency).strip().upper() not in fx.CURRENCIES:
+        raise HTTPException(status_code=400, detail=("Bills" if rtype == "bill" else "Purchases") + " are in AED or USD only")
+    cur = fx.norm(body.currency or (existing or {}).get("currency")) if rtype in ("purchase", "bill") else "AED"
     rate = 1.0
     if cur != "AED":
         rate = float(body.fx_per_aed or 0) or (float((existing or {}).get("fx_per_aed") or 0) if (existing or {}).get("currency") == cur else 0) or float((await fx.default_rates(settings)).get(cur) or 0)
@@ -1580,7 +1610,7 @@ async def list_requisitions(request: Request, status: Optional[str] = None, bran
         filt["approved_at"] = {"$regex": f"^{approved_month}"}
     if q:
         filt["$or"] = [{"number": {"$regex": q, "$options": "i"}}, {"lines.description": {"$regex": q, "$options": "i"}}, {"requested_by.name": {"$regex": q, "$options": "i"}}]
-    if category_id and approved_month and scope is not None and not branch:  # pt.500 — spend drill-down: a category viewer sees it in every store
+    if category_id and approved_month and scope is not None and not branch and not (actor.get("_vis") or {}).get("own_only"):  # pt.500 — spend drill-down: a category viewer sees it in every store
         vis = _spend_scope(actor, caps, await catalog.list_categories(include_inactive=True), settings)
         if vis is None or category_id.lower() in vis["categories"]:
             scope = None
@@ -1805,8 +1835,11 @@ async def _get_pr(pr_id: str, actor: dict, caps: dict) -> dict:
     if not pr:
         raise HTTPException(status_code=404, detail="Requisition not found")
     pr["po_issuer_ids"] = await alerts.po_issuer_ids_for(pr.get("category_id"))   # pt.320 — category's named PO owners (live, not snapshotted)
-    if not _sees_pr(pr, actor, caps, pr["po_issuer_ids"], await _po_category_ids(str(actor.get("employee_id") or "")) if not caps["sees_all"] else None):
-        raise HTTPException(status_code=403, detail="Only the requester, the approvers and the PO team can open this request")
+    own_only = (actor.get("_vis") or {}).get("own_only")
+    if not _sees_pr(pr, actor, caps, [] if own_only else pr["po_issuer_ids"], await _po_category_ids(str(actor.get("employee_id") or "")) if not (caps["sees_all"] or own_only) else None):
+        ps = await pay_scope(actor, caps)   # pt.555 — a payer opens the bill / request behind a payment she makes (only once it is payable)
+        if not (ps and pr_id in ps["pr_ids"] and pr.get("status") in PAY_PHASE):
+            raise HTTPException(status_code=403, detail="Only the requester, the approvers and the PO team can open this request")
     return pr
 
 
@@ -1921,7 +1954,8 @@ async def submit_requisition(pr_id: str, request: Request):
 async def _finalize_bill(pr: dict, actor: dict, settings: dict) -> dict:
     """pt.283 — Finance's final approval of a bill request lands it in Invoices as APPROVED (ready to Mark paid)."""
     bill = pr.get("bill") or {}
-    total = _r2(bill.get("amount_incl_vat") or pr.get("est_total") or 0)
+    cur = fx.norm(pr.get("currency"))   # pt.555 — the invoice is paid in the bill's currency (USD bill → USD invoice, AED value kept)
+    total = _r2(bill.get("amount_incl_vat") or (pr.get("est_total_fc") if cur != "AED" else pr.get("est_total")) or 0)
     vat = _r2(bill.get("vat_amount") or 0)
     ts = _now()
     line = (pr.get("lines") or [{}])[0]
@@ -1930,7 +1964,8 @@ async def _finalize_bill(pr: dict, actor: dict, settings: dict) -> dict:
            "supplier_id": bill.get("supplier_id"), "supplier_name": bill.get("supplier_name") or "—", "branch": pr["branch"],
            "lines": [{"line_id": line.get("line_id") or str(uuid.uuid4())[:8], "description": line.get("description") or bill.get("description") or f"Bill {bill.get('bill_no')}", "qty": 1.0, "unit": "bill",
                       "unit_price": _r2(total - vat), "total": _r2(total - vat), "po_unit_price": None}],
-           "subtotal": _r2(total - vat), "vat_amount": vat, "total": total, "currency": settings.get("currency", "AED"), "notes": pr.get("justification") or "",
+           "subtotal": _r2(total - vat), "vat_amount": vat, "total": total, "currency": cur, "fx_per_aed": float(pr.get("fx_per_aed") or 1.0) if cur != "AED" else 1.0,
+           "total_aed": fx.to_aed(total, cur, pr.get("fx_per_aed")), "notes": pr.get("justification") or "",
            "status": "approved", "approved_at": ts, "approved_by": _who(actor), "override_note": "",
            "match": {"ok": True, "issues": [], "tolerance_pct": float(settings.get("price_tolerance_pct") or 0), "source": "bill_request"},
            "source": "bill_request", "request_type": "bill", "category_id": pr.get("category_id"), "category_name": pr.get("category_name"), "for_department": pr.get("for_department"),
@@ -2691,7 +2726,9 @@ async def _get_po(po_id: str, actor: dict, caps: dict) -> dict:
     scope = await _po_scope_filter(actor, caps)
     in_chain = str(actor.get("employee_id") or "") in {str(s.get("employee_id") or "") for s in (po.get("approval") or {}).get("steps") or []}  # pt.516 — PO approvers
     if scope is not None and not in_chain and not await db.proc_purchase_orders.find_one({"po_id": po_id, **scope}, {"_id": 1}):
-        raise HTTPException(status_code=403, detail="Only the requester, the approvers and the PO team can open this purchase order")
+        ps = await pay_scope(actor, caps)   # pt.555 — a Marketing payer opens the Marketing POs she pays (not listed under her POs)
+        if not (ps and po_id in ps["po_ids"]):
+            raise HTTPException(status_code=403, detail="Only the requester, the approvers and the PO team can open this purchase order")
     return po
 
 
@@ -2795,7 +2832,7 @@ async def get_po(po_id: str, request: Request):
     po["can_upload_signed"] = await can_upload_signed(po, actor, caps, po["can_manage"])
     po["can_request_payment"] = po["status"] in payreq.PAYABLE_PO and (caps["procurement"] or caps["admin"] or po["can_manage"]) and po["payments"]["remaining"] > 0
     po["can_approve_payment"] = payreq.can_approve(actor, caps, settings)  # pt.517 — Finance head (or admin on behalf)
-    po["can_mark_paid"] = payreq.can_pay(actor, caps, settings)  # pt.517 — Accounts (Bimal), finance, admin
+    po["can_mark_paid"] = payreq.can_pay(actor, caps, settings) and in_pay_scope(await pay_scope(actor, caps), po_id=po["po_id"])  # pt.517 / pt.555
     po["can_send_statement"] = bool(po["can_manage"] or caps["procurement"] or caps["admin"] or po["can_mark_paid"]) and po["payments"]["paid"] > 0  # pt.518
     po["currency"] = fx.norm(po.get("currency"))   # pt.544
     po["fx_text"] = fx.rate_text(po["currency"], po.get("fx_per_aed"))
@@ -3286,7 +3323,7 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
     else:
         deliver_to = {"name": f"{co_name} — {br.get('name') or po['branch']}", "address": br.get("address") or full_addr, "phone": br.get("phone") or co["phone"], "trn": br.get("trn") or co["trn"]}
     sup = po.get("supplier") or {}
-    live_sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "iec_code": 1, "country": 1, "address2": 1, "pan": 1, "rcmc": 1, "bank_beneficiary": 1, "bank_name": 1,
+    live_sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "iec_code": 1, "country": 1, "address2": 1, "pan": 1, "rcmc": 1, "bank_beneficiary": 1, "bank_name": 1, "bank_ifsc": 1, "bank_branch": 1,
                                                                                          "bank_account": 1, "bank_swift": 1, "bank_intermediaries": 1}) or {}
     if str(settings.get("company_trade_licence") or "").strip():   # pt.553 — trade licence beside the TRN
         invoice_to = {**invoice_to, "trade_licence": str(settings["company_trade_licence"]).strip()}
@@ -3487,6 +3524,9 @@ def _three_way_match(po: dict, inv_lines: List[dict], vat_amount: float, toleran
 async def list_invoices(request: Request, status: Optional[str] = None, po_id: Optional[str] = None, supplier_id: Optional[str] = None, limit: int = 200):
     actor, settings, caps = await _ctx(request)
     filt = _branch_filter(actor, caps)
+    ps = await pay_scope(actor, caps)
+    if ps is not None:   # pt.555 — Marketing payer: Marketing bills / invoices only
+        filt["$or"] = [{"pr_id": {"$in": ps["pr_ids"]}}, {"po_id": {"$in": ps["po_ids"]}}]
     if status:
         filt["status"] = {"$in": status.split(",")}
     if po_id:
@@ -3559,6 +3599,9 @@ async def _get_inv(inv_id: str, actor: dict, caps: dict) -> dict:
         allowed = {str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b}
         if inv["branch"] not in allowed:
             raise HTTPException(status_code=403, detail="This invoice belongs to another store")
+    ps = await pay_scope(actor, caps)
+    if not in_pay_scope(ps, po_id=inv.get("po_id"), pr_id=inv.get("pr_id")):   # pt.555
+        raise HTTPException(status_code=403, detail="You see and pay only the invoices of your own categories")
     return inv
 
 
@@ -4121,8 +4164,10 @@ async def dashboard(request: Request):
     po_scope = {"$and": [scope, vis_po]} if vis_po else scope
     pr_counts = {r["_id"]: r["n"] async for r in db.proc_requisitions.aggregate([{"$match": pr_scope}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}])}
     po_agg = await db.proc_purchase_orders.aggregate([{"$match": {**po_scope, "status": {"$in": ["issued", "partially_received"]}}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}}}]).to_list(1)
-    inv_pending = await db.proc_invoices.aggregate([{"$match": {**scope, "status": {"$in": ["matched", "mismatch"]}}}, {"$group": {"_id": "$status", "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}}}]).to_list(5)
-    inv_unpaid = await db.proc_invoices.aggregate([{"$match": {**scope, "status": "approved"}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}}}]).to_list(1)
+    ps = await pay_scope(actor, caps)   # pt.555
+    inv_scope = {**scope, "$or": [{"pr_id": {"$in": ps["pr_ids"]}}, {"po_id": {"$in": ps["po_ids"]}}]} if ps is not None else scope
+    inv_pending = await db.proc_invoices.aggregate([{"$match": {**inv_scope, "status": {"$in": ["matched", "mismatch"]}}}, {"$group": {"_id": "$status", "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}}}]).to_list(5)
+    inv_unpaid = await db.proc_invoices.aggregate([{"$match": {**inv_scope, "status": "approved"}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}}}]).to_list(1)
     today = datetime.now(timezone.utc).date().isoformat()
     overdue = await db.proc_purchase_orders.count_documents({**po_scope, "status": {"$in": ["issued", "partially_received"]}, "expected_delivery": {"$lt": today, "$ne": None}})
     # pt.500 — company-wide spend charts only for the full-view people; a category viewer sees their categories only

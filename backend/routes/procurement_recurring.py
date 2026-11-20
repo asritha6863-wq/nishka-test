@@ -28,7 +28,7 @@ def _key(pr: dict) -> str:
 def _template(last: dict, raised: Optional[dict]) -> dict:
     b = last.get("bill") or {}
     return {"template_id": last["pr_id"], "key": _key(last), "number": last.get("number"), "branch": last.get("branch"), "request_type": "bill",
-            "supplier_id": b.get("supplier_id"), "supplier_name": b.get("supplier_name"), "amount_incl_vat": b.get("amount_incl_vat"), "vat_amount": b.get("vat_amount"),
+            "supplier_id": b.get("supplier_id"), "supplier_name": b.get("supplier_name"), "amount_incl_vat": b.get("amount_incl_vat"), "vat_amount": b.get("vat_amount"), "currency": last.get("currency") or "AED",   # pt.555
             "description": b.get("description") or (last.get("lines") or [{}])[0].get("description") or "", "category_id": last.get("category_id"), "category_name": last.get("category_name"),
             "for_department": last.get("for_department") or "", "justification": last.get("justification") or "", "priority": last.get("priority") or "normal",
             "last_bill_no": b.get("bill_no"), "last_bill_date": b.get("bill_date"), "last_month": str(last.get("created_at") or "")[:7], "last_status": last.get("status"),
@@ -114,10 +114,10 @@ async def run_recurring_reminders(force: bool = False, dry_run: bool = False, re
             results.append({**base, "would_notify": {"employee_id": person["employee_id"], "name": person["name"], "has_mobile": bool(person.get("mobile")), "has_email": bool(person.get("email"))}})
             continue
         link = f"{alerts._base_url()}/api/portal?page=procurement&route=/requisitions/new?type=bill%26repeat={t['template_id']}"
-        wa = (f"🔁 Monthly bill due · {t['supplier_name']} · {alerts._money(t['amount_incl_vat'])} | {t['category_name'] or ''}{(' · for ' + t['for_department']) if t.get('for_department') else ''} · {t['branch']}"
+        wa = (f"🔁 Monthly bill due · {t['supplier_name']} · {alerts._money(t['amount_incl_vat'], t.get('currency'))} | {t['category_name'] or ''}{(' · for ' + t['for_department']) if t.get('for_department') else ''} · {t['branch']}"
               f" | Last month you raised {t['number']}. Raise this month's bill in one tap: {link}")
-        html = alerts._html(f"Monthly bill due — {t['supplier_name']}", f"Hi {alerts._first(rq.get('name'))}, it's the 1st — last month you raised {t['number']} for {t['supplier_name']} ({alerts._money(t['amount_incl_vat'])}). Tap below to raise this month's bill with everything pre-filled; just add the new bill number, date and attach the bill.",
-                            [("Supplier", t["supplier_name"] or "—"), ("Usual amount", alerts._money(t["amount_incl_vat"])), ("Category", t["category_name"] or "—"), ("Store", t["branch"] or "—"), ("For department", t.get("for_department") or "—")],
+        html = alerts._html(f"Monthly bill due — {t['supplier_name']}", f"Hi {alerts._first(rq.get('name'))}, it's the 1st — last month you raised {t['number']} for {t['supplier_name']} ({alerts._money(t['amount_incl_vat'], t.get('currency'))}). Tap below to raise this month's bill with everything pre-filled; just add the new bill number, date and attach the bill.",
+                            [("Supplier", t["supplier_name"] or "—"), ("Usual amount", alerts._money(t["amount_incl_vat"], t.get("currency"))), ("Category", t["category_name"] or "—"), ("Store", t["branch"] or "—"), ("For department", t.get("for_department") or "—")],
                             "Raise this month's bill", link, "#0F6E9E")
         pseudo = {"pr_id": t["template_id"], "number": t["number"], "branch": t["branch"], "status": "recurring"}
         rows = await alerts._dispatch(kind=REMINDER_KIND, pr=pseudo, people=[person], wa_text=wa, subject=f"[Nishka One] 🔁 Monthly bill due — {t['supplier_name']}", html=html, settings=settings,

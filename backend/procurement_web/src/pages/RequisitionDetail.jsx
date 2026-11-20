@@ -164,7 +164,8 @@ export default function RequisitionDetail() {
             <Card title="Bill to approve" className="rise" testId="pr-bill">
               <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-2 text-[13px]">
                 {[['Supplier / biller', pr.bill.supplier_name], ['Bill number', <span className="num">{pr.bill.bill_no}</span>], ['Bill date', fmtDate(pr.bill.bill_date)], ['For', pr.bill.description || '—'],
-                  ['Amount incl. VAT', <b className="num" data-testid="pr-bill-amount">{money(pr.bill.amount_incl_vat)}</b>], ['VAT', <span className="num">{money(pr.bill.vat_amount)}</span>]].map(([k, v]) => (
+                  ['Amount incl. VAT', <b className="num" data-testid="pr-bill-amount">{money(pr.bill.amount_incl_vat, cur)}</b>], ['VAT', <span className="num">{money(pr.bill.vat_amount, cur)}</span>],
+                  ...(cur !== 'AED' ? [['AED value (approvals & budget)', <span className="num" data-testid="pr-bill-aed">{money(pr.est_total)}{pr.fx_text ? <span className="text-ink/45 font-normal"> · {pr.fx_text}</span> : null}</span>]] : [])].map(([k, v]) => (
                   <div key={k} className="flex justify-between gap-3 border-b border-ink/[0.05] py-1"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}
               </dl>
               {pr.invoice && <div className="mt-3 text-[12.5px] text-ink/60">Invoice <button className="num underline decoration-dotted font-bold text-ink" onClick={() => nav(`/invoices/${pr.inv_id}`)} data-testid="pr-bill-invoice-link">{pr.inv_number}</button> · <Badge status={pr.invoice.status} /></div>}

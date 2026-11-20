@@ -464,11 +464,13 @@ async def reject_request(req_id: str, body: NoteIn, request: Request):
 
 @router.post("/payment-requests/{req_id}/paid")
 async def mark_paid(req_id: str, body: PaidIn, request: Request):
-    from routes.procurement import _audit, _ctx, _get_po, _hist, _now, _who, settle_invoice
+    from routes.procurement import _audit, _ctx, _get_po, _hist, _now, _who, in_pay_scope, pay_scope, settle_invoice
     actor, settings, caps = await _ctx(request)
     if not can_pay(actor, caps, settings):
         raise HTTPException(status_code=403, detail="Only Accounts or an admin can record a payment")
     rec = await _get_req(req_id)
+    if not in_pay_scope(await pay_scope(actor, caps), po_id=rec.get("po_id")):   # pt.555
+        raise HTTPException(status_code=403, detail="You pay only the POs of your own categories — Accounts pays this one")
     if rec["status"] == "requested":
         raise HTTPException(status_code=400, detail=f"{rec['number']} still waits for {', '.join(await _names(rec.get('approver_ids') or approver_ids(settings))) or 'the Finance head'}'s approval")
     if rec["status"] != "approved":
@@ -525,7 +527,7 @@ async def cancel_request(req_id: str, body: NoteIn, request: Request):
 @router.get("/payment-requests")
 async def list_all(request: Request, status: str = "open", limit: int = 200):
     """Accounts' worklist (Supplier invoices page) — finance / payers / approvers / procurement / admin; store heads see their own stores."""
-    from routes.procurement import _ctx
+    from routes.procurement import _ctx, pay_scope
     actor, settings, caps = await _ctx(request)
     pay, ok = can_pay(actor, caps, settings), can_approve(actor, caps, settings)
     if not (pay or ok or caps["procurement"] or caps["manager"]):
@@ -533,6 +535,9 @@ async def list_all(request: Request, status: str = "open", limit: int = 200):
     q = {} if status == "all" else {"status": {"$in": list(OPEN)}} if status == "open" else {"status": status}
     if not (caps["all_branches"] or pay or ok):
         q["branch"] = {"$in": [str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b]}
+    ps = await pay_scope(actor, caps)
+    if ps is not None:   # pt.555 — Marketing payer: Marketing POs only
+        q["po_id"] = {"$in": ps["po_ids"]}
     rows = [_clean(r) async for r in db[COLL].find(q, {"history": 0, "asked": 0}).sort("requested_at", -1).limit(max(1, min(limit, 1000)))]
     return {"rows": rows, "can_pay": pay, "can_approve": ok, "approver_names": await _names(approver_ids(settings)), "payer_names": await _names(payer_ids(settings)),
             "open_total": _r2(sum(r["amount"] for r in rows if r["status"] in OPEN))}

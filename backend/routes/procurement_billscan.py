@@ -27,9 +27,18 @@ SYSTEM = (
     "You read supplier bills, tax invoices and receipts for a UAE jewellery retailer. Extract the fields and reply with ONE JSON object only, no prose, no markdown. "
     "Keys: supplier_name (string, the company that issued the bill — never the customer 'Nishka'), bill_no (string, invoice/bill/receipt number), "
     "bill_date_raw (the date exactly as printed), bill_date (YYYY-MM-DD or null — IMPORTANT: dates on UAE bills are DAY/MONTH/YEAR, so 03/09/2026 is 3 September 2026), "
-    "amount_incl_vat (number, grand total payable), vat_amount (number or null), subtotal (number or null), currency (3-letter, default AED), "
-    "description (≤12 words, what the bill is for), trn (supplier tax registration number or null), confidence (0-1). Use null when a field is not visible. Numbers without thousands separators."
+    "amount_incl_vat (number, grand total payable), vat_amount (number or null), subtotal (number or null), "
+    "currency (3-letter ISO code of the GRAND TOTAL / amount in words: '$' or 'USD' or 'Dollars' = USD, '₹' 'Rs' 'INR' 'Rupees' = INR, 'AED' 'Dhs' 'Dirhams' = AED; "
+    "an Indian export invoice billed in dollars is USD even when a rupee taxable value is also printed; default AED only when no currency is shown), "
+    "description (≤12 words, what the bill is for), trn (supplier tax registration number — UAE TRN or Indian GSTIN — or null), confidence (0-1), "
+    "supplier (object about the ISSUER, never the buyer Nishka): address (street, building, area), city_line (city, PIN / PO box, state), country (country name, e.g. UAE, India), "
+    "email, phone, website, contact_person, pan (Indian PAN or null), iec (Indian IEC code or null — when the bill says 'PAN/IEC' the same code is both), cin (or null), "
+    "bank_name, bank_account (account number, digits only), bank_ifsc (Indian IFSC or null), bank_branch, bank_swift (or null), bank_iban (or null), bank_beneficiary (account name or null). "
+    "Use null when a field is not visible. Numbers without thousands separators (7,00,742.03 → 700742.03)."
 )
+_CURRENCY_WORDS = {"$": "USD", "US$": "USD", "DOLLAR": "USD", "DOLLARS": "USD", "₹": "INR", "RS": "INR", "RS.": "INR", "RUPEES": "INR", "DHS": "AED", "DIRHAM": "AED", "DIRHAMS": "AED"}
+SUPPLIER_KEYS = ("address", "city_line", "country", "email", "phone", "website", "contact_person", "pan", "iec", "cin", "bank_name", "bank_account", "bank_ifsc", "bank_branch",
+                 "bank_swift", "bank_iban", "bank_beneficiary")
 
 
 class ScanIn(BaseModel):
@@ -59,6 +68,11 @@ def _to_png_pages(data: bytes, ext: str) -> list:
     return [data]
 
 
+def _currency(v) -> str:
+    c = str(v or "").strip().upper()
+    return _CURRENCY_WORDS.get(c, c[:3] if re.fullmatch(r"[A-Z]{3}", c[:3] or "") else "AED")
+
+
 def _parse(text: str) -> dict:
     m = re.search(r"\{.*\}", text or "", re.S)
     if not m:
@@ -69,12 +83,12 @@ def _parse(text: str) -> dict:
         if v is None or v == "":
             return None
         try:
-            return round(float(str(v).replace(",", "").replace("AED", "").strip()), 2)
+            return round(float(re.sub(r"[^\d.\-]", "", str(v))), 2)
         except Exception:
             return None
     out = {"supplier_name": (str(d.get("supplier_name") or "").strip()[:120] or None), "bill_no": (str(d.get("bill_no") or "").strip()[:60] or None),
            "bill_date": None, "amount_incl_vat": num(d.get("amount_incl_vat")), "vat_amount": num(d.get("vat_amount")), "subtotal": num(d.get("subtotal")),
-           "currency": (str(d.get("currency") or "AED").upper()[:3]), "description": (str(d.get("description") or "").strip()[:140] or None),
+           "currency": _currency(d.get("currency")), "description": (str(d.get("description") or "").strip()[:140] or None),
            "trn": (str(d.get("trn") or "").strip()[:30] or None), "confidence": num(d.get("confidence"))}
     bd = str(d.get("bill_date") or "").strip()
     raw = str(d.get("bill_date_raw") or "").strip()
@@ -91,6 +105,10 @@ def _parse(text: str) -> dict:
             if mm:
                 out["bill_date"] = f"{mm.group(3)}-{mm.group(2).zfill(2)}-{mm.group(1).zfill(2)}"
     out["bill_date_raw"] = raw or None
+    sup = d.get("supplier") if isinstance(d.get("supplier"), dict) else {}   # pt.555 — who to register: address, tax ids, bank
+    out["supplier_details"] = {k: str(sup.get(k)).strip()[:160] for k in SUPPLIER_KEYS if sup.get(k) not in (None, "", "null")}
+    if out["subtotal"] and out["amount_incl_vat"] and out["subtotal"] > out["amount_incl_vat"] * 1.05:   # e.g. a rupee taxable value on a dollar bill
+        out["subtotal"] = None
     if out["amount_incl_vat"] is None and out["subtotal"] is not None:
         out["amount_incl_vat"] = round(out["subtotal"] + (out["vat_amount"] or 0), 2)
     return out
