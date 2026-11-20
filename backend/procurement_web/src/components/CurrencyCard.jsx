@@ -17,7 +17,7 @@ export const perAedOf = (f) => {
 };
 
 function RateField({ cur, value, onChange, company }) {
-  const label = <span>1 <Cur cur={cur} /> {cur} = ? <Cur cur="AED" /> AED</span>;
+  const label = cur === 'USD' ? <span>1 <Cur cur={cur} /> {cur} = ? <Cur cur="AED" /> AED</span> : <span>1 <Cur cur="AED" /> AED = ? <Cur cur={cur} /> {cur}</span>;   // pt.556 — INR typed as rupees per dirham
   return (
     <Field label={label} hint={company ? <span data-testid="pr-fx-company">Company rate <DhText text={company} /> — change it for this request only</span> : 'No company rate set yet — type the rate'}>
       <Input type="number" min="0" step="any" value={value} onChange={(e) => onChange(e.target.value)} data-testid="pr-fx-rate" />
@@ -58,8 +58,8 @@ export default function CurrencyCard({ form, setForm, lk, total, billMode = fals
   }, [companyPer]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="grid sm:grid-cols-2 gap-4" data-testid="pr-currency-card">
-      <Field label={billMode ? 'Bill currency' : 'Local or import'} className="sm:col-span-2" hint={billMode ? 'The currency printed on the bill — it is paid in that currency; approvals and budgets use the AED value.' : 'Local purchases are in AED. Imports — India included — are in US Dollars only.'}>
-        <div className="flex flex-wrap gap-2">{(lk.currencies || ['AED', 'USD']).map((c) => (
+      <Field label={billMode ? 'Bill currency' : 'Local or import'} className="sm:col-span-2" hint={billMode ? 'The currency printed on the bill (AED, US Dollars or Indian Rupees) — it is paid in that currency; approvals and budgets use the AED value.' : 'Local purchases are in AED. Imports — India included — are in US Dollars only.'}>
+        <div className="flex flex-wrap gap-2">{(billMode ? lk.bill_currencies || ['AED', 'USD', 'INR'] : lk.currencies || ['AED', 'USD']).map((c) => (
           <button key={c} type="button" onClick={() => pick(c)} aria-pressed={cur === c} data-testid={`pr-currency-${c}`}
             className={`pill !py-1.5 !px-3 border inline-flex items-center gap-1.5 transition-colors ${cur === c ? 'bg-brand text-white border-transparent' : 'bg-white border-ink/10 text-ink/70 hover:border-ink/30'}`}>
             {billMode ? c : KIND[c] || c} · <Cur cur={c} /> {CUR_NAME[c]}

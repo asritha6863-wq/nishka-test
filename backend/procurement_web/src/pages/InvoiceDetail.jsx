@@ -7,6 +7,7 @@ import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Textarea, useToast, Notice, useAsync } from '../ui';
 import { money as fmtMoney, fmtDate, fmtDateTime, qty, todayISO } from '../format';
 import { DateInput } from '../components/DateInput';
+import { InvoiceBankCheck } from '../components/BankCheck.jsx';
 
 export default function InvoiceDetail() {
   const { id } = useParams();
@@ -35,12 +36,13 @@ export default function InvoiceDetail() {
         actions={<>
           {!isBill && ['matched', 'mismatch'].includes(inv.status) && (caps.procurement || caps.finance) && <button className="btn-ghost" onClick={() => act(`/api/procurement/invoices/${id}/rematch`, {}, 'Matching re-run')} data-testid="inv-rematch-btn"><RefreshCw size={15} /> Re-match</button>}
           {inv.can_approve && <button className="btn-success" onClick={() => setModal('approve')} data-testid="inv-approve-btn"><Check size={15} /> {inv.status === 'mismatch' ? 'Approve with override' : 'Approve'}</button>}
-          {inv.can_pay && <button className="btn-dark" onClick={() => setModal('pay')} data-testid="inv-pay-btn"><Banknote size={15} /> Mark paid</button>}
+          {inv.can_pay && <button className="btn-dark" onClick={() => setModal('pay')} disabled={!!inv.bank_check?.needs_check} title={inv.bank_check?.needs_check ? 'Confirm the new bank details by phone first' : undefined} data-testid="inv-pay-btn"><Banknote size={15} /> Mark paid</button>}
           {!['paid', 'rejected'].includes(inv.status) && (caps.finance || caps.procurement) && <button className="btn-danger" onClick={() => setModal('reject')} data-testid="inv-reject-btn"><X size={15} /> Reject</button>}
           {isBill ? <button className="btn-ghost" onClick={() => nav(`/requisitions/${inv.pr_id}`)} data-testid="inv-open-pr-btn"><FileText size={15} /> Open request</button> : <button className="btn-ghost" onClick={() => nav(`/purchase-orders/${inv.po_id}`)} data-testid="inv-open-po"><FileText size={15} /> Open PO</button>}
         </>} />
 
-      <div className="mb-4">
+      <div className="mb-4 space-y-3">
+        {inv.status === 'approved' && <InvoiceBankCheck inv={inv} onDone={reload} />}
         {isBill && inv.status === 'approved' && <Notice tone="info" testId="inv-bill-note"><b>Bill approved through the requisition chain</b> ({inv.pr_number}{inv.category_name ? ` · ${inv.category_name}` : ''}{inv.for_department ? ` · for ${inv.for_department}` : ''}) by {inv.approved_by?.name} on {fmtDateTime(inv.approved_at)}. No PO or goods receipt applies — Finance can mark it paid.{(inv.attachments || []).length ? <> Attached: {inv.attachments.map((a) => <button key={a.file_id} className="underline decoration-dotted ml-1" onClick={() => openFile(a.file_id)} data-testid={`inv-attachment-${a.file_id}`}>{a.name}</button>)}</> : null}</Notice>}
         {!isBill && inv.status === 'matched' && <Notice tone="success" testId="match-ok"><b>3-way match passed.</b> Quantities agree with goods received, prices are within ±{m.tolerance_pct}% of the PO, VAT matches. Finance can approve.</Notice>}
         {inv.status === 'mismatch' && <Notice tone="error" testId="match-issues"><b>{m.issues.length} matching issue(s).</b> Fix at source (extra GRN, credit note, PO amendment) and re-match, or Finance may approve with a written override.<ul className="mt-2 list-disc pl-5 space-y-0.5">{m.issues.map((i, k) => <li key={k} data-testid={`match-issue-${i.type}`}><b className="uppercase text-[11px] tracking-wide">{i.type.replace(/_/g, ' ')}</b> — {i.detail}</li>)}</ul></Notice>}

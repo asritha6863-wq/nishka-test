@@ -26,6 +26,7 @@ import Audit from './pages/Audit';
 import ReorderHolds from './pages/ReorderHolds';
 import MySignature from './pages/MySignature';
 import BackDatedReport from './pages/BackDatedReport';
+import ImportPOs from './pages/ImportPOs';
 import { TravelProvider, useTravel } from './travel/shared';
 import TravelDesk from './travel/TravelDesk';
 import TravelRequests from './travel/TravelRequests';
@@ -36,13 +37,14 @@ import TravelCalendar from './travel/TravelCalendar';
 import TravelReports from './travel/TravelReports';
 import InboundGuide from './travel/InboundGuide';
 import TravelHotels from './travel/TravelHotels';
-import { Plane, CalendarDays, BarChart3, ScanLine, BedDouble, Wallet, CalendarClock } from 'lucide-react';
+import { Plane, CalendarDays, BarChart3, ScanLine, BedDouble, Wallet, CalendarClock, Globe2 } from 'lucide-react';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/approvals', label: 'Approvals', icon: Inbox, badge: true },
   { to: '/requisitions', label: 'Requisitions', icon: ClipboardList },
   { to: '/purchase-orders', label: 'Purchase Orders', icon: FileText },
+  { to: '/import-pos', label: 'Import POs', icon: Globe2, caps: ['__import'], show: (me) => !!me?.can_import_dash },  // pt.556
   { to: '/quote-scan', label: 'Scan quotation → PO', icon: ScanLine, caps: ['quote_scanner'] },
   { to: '/grns', label: 'Goods Receipts', icon: PackageCheck },
   { to: '/invoices', label: 'Supplier Invoices', icon: Receipt },
@@ -181,6 +183,7 @@ function Shell() {
           <Route path="/requisitions/:id" element={<RequisitionDetail />} />
           <Route path="/purchase-orders" element={<PurchaseOrders />} />
           <Route path="/purchase-orders/:id" element={<PurchaseOrderDetail />} />
+          <Route path="/import-pos" element={<ImportPOs />} />
           <Route path="/quote-scan" element={<QuoteScan />} />
           <Route path="/grns" element={<Grns />} />
           <Route path="/invoices" element={<Invoices />} />

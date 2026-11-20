@@ -32,6 +32,8 @@ from routes import procurement_setup as setup  # pt.316 — IT setup tickets rai
 from routes import procurement_po_docs as po_docs  # pt.343 — logo on the PDF, signature readiness, e-mail PO to supplier
 from helpers import proc_fx as fx  # pt.544 — AED / USD / INR requests → quotes → POs → invoices → payments
 from helpers import import_po  # pt.553 — jewellery import POs (own PDF layout)
+from helpers import bank_check  # pt.556 — bank on a bill vs the supplier card
+from routes.procurement_import_dash import can_see as import_dash_ok, jewellery_owner_cats as import_dash_cats  # pt.556
 
 router = APIRouter(prefix="/api/procurement", tags=["Procurement"])
 
@@ -60,7 +62,8 @@ DEFAULT_SETTINGS = {
     "company_trn": "104111705000003",
     "company_trade_licence": "1155846",   # pt.553 — printed with the TRN on POs, statements and goods receipts
     "import_buyer": dict(import_po.BUYER_DEFAULT),
-    "own_requests_only_ids": [],   # pt.555 — people who see only the requests / POs they raised (no category / department view), e.g. Fathima   # pt.554 — Buyer / importer block of the import PO (address, contact, phone, e-mail)
+    "own_requests_only_ids": [],
+    "bank_alert_emails": ["nishkaone@nishkajewellery.com"],   # pt.556 — e-mailed when a bill's bank differs from the supplier card   # pt.555 — people who see only the requests / POs they raised (no category / department view), e.g. Fathima   # pt.554 — Buyer / importer block of the import PO (address, contact, phone, e-mail)
     "company_phone": "",  # pt.342 — PO PDF Delivery-to / Invoice-to blocks (pt.350: company landline from Settings — never a personal mobile)
     "po_valid_days": 30,
     "po_terms": None,  # None → PO_TERMS_DEFAULT
@@ -617,6 +620,7 @@ class SettingsUpdate(BaseModel):
     company_trade_licence: Optional[str] = None   # pt.553
     import_buyer: Optional[Dict[str, str]] = None   # pt.554 — {address, contact, phone, email} on import POs
     own_requests_only_ids: Optional[List[str]] = None   # pt.555
+    bank_alert_emails: Optional[List[str]] = None   # pt.556
     notify_whatsapp: Optional[bool] = None
     notify_email: Optional[bool] = None
     aging_enabled: Optional[bool] = None
@@ -714,6 +718,7 @@ class BillIn(BaseModel):
     amount_incl_vat: float = Field(gt=0)
     vat_amount: Optional[float] = None
     description: Optional[str] = ""
+    bank: Optional[Dict[str, str]] = None   # pt.556 — bank printed on the (scanned) bill: name, account, IFSC, IBAN, SWIFT, branch, beneficiary
 
 
 class RequisitionIn(BaseModel):
@@ -857,6 +862,7 @@ async def me(request: Request):
         # pt.318 — IT head(s) may open Settings just for the setup-checklist templates
         "can_edit_setup_templates": bool(caps["admin"] or await _it_head(str(actor.get("employee_id") or ""))),
         "can_payments_board": _board_ok(actor, caps, settings),  # pt.518 — Paid vs unpaid board
+        "can_import_dash": import_dash_ok(caps, await import_dash_cats(str(actor.get("employee_id") or ""))),  # pt.556 — Import PO dashboard
         # pt.322 — categories whose PO this person raises → "Reorder stock" shortcut
         "po_categories": [{"category_id": c["category_id"], "name": c["name"], "color": c.get("color")} async for c in
                           db.proc_categories.find({"po_issuer_ids": str(actor.get("employee_id") or ""), "is_active": {"$ne": False}}, {"_id": 0, "category_id": 1, "name": 1, "color": 1})],
@@ -920,6 +926,11 @@ async def update_settings(body: SettingsUpdate, request: Request):
         raise HTTPException(status_code=400, detail="Confirmation chase must be once, three or forever")
     if "digest_top_n" in upd and not (1 <= upd["digest_top_n"] <= 20):
         raise HTTPException(status_code=400, detail="Digest size must be between 1 and 20 categories")
+    if "bank_alert_emails" in upd:   # pt.556
+        upd["bank_alert_emails"] = [e.strip() for e in upd["bank_alert_emails"] if str(e).strip()][:5]
+        bad = [e for e in upd["bank_alert_emails"] if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e)]
+        if bad:
+            raise HTTPException(status_code=400, detail=f"Not an e-mail address: {bad[0]}")
     if "import_buyer" in upd:   # pt.554
         upd["import_buyer"] = {k: str(upd["import_buyer"].get(k) or "").strip()[:160] for k in ("address", "contact", "phone", "email")}
         if upd["import_buyer"]["email"] and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", upd["import_buyer"]["email"]):
@@ -1005,7 +1016,7 @@ async def lookups(request: Request):
     rates = await fx.default_rates(settings)  # pt.544
     return {"branches": names, "users": users, "categories": await catalog.list_categories(), "departments": departments, "department_heads": department_heads,
             "ho_branch": settings.get("ho_branch") or "HO", "request_types": [{"key": t, "label": TYPE_LABELS[t]} for t in REQUEST_TYPES],
-            "currencies": list(fx.CURRENCIES), "fx_per_aed": rates, "fx_text": {c: fx.rate_text(c, rates.get(c)) for c in fx.RATE_CURRENCIES}, "supplier_countries": list(fx.SUPPLIER_COUNTRIES),
+            "currencies": list(fx.CURRENCIES), "bill_currencies": list(fx.BILL_CURRENCIES), "fx_per_aed": rates, "fx_text": {c: fx.rate_text(c, rates.get(c)) for c in fx.RATE_CURRENCIES}, "supplier_countries": list(fx.SUPPLIER_COUNTRIES),
             "weight_categories": list(fx.WEIGHT_CATEGORIES), "ornament_categories": list(fx.ORNAMENT_CATEGORIES),
             "ornament_types": [{"key": k, "label": n, "words": list(w)} for k, n, w in fx.ORNAMENT_TYPES], "payment_conditions": list(settings.get("payment_conditions") or fx.PAYMENT_CONDITIONS_DEFAULT),
             "vat_pct": float(settings.get("vat_pct") or 0)}
@@ -1387,6 +1398,7 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
         if not bill["supplier_name"]:
             raise HTTPException(status_code=400, detail="Who is the bill from? Pick a supplier or type the name")
         bill["amount_incl_vat"] = _r2(bill["amount_incl_vat"])
+        bill["bank"] = bank_check.clean(bill.get("bank") if bill.get("bank") is not None else ((existing or {}).get("bill") or {}).get("bank"))   # pt.556
         vat_pct = float(settings.get("vat_pct") or 0) if fx.norm(body.currency or (existing or {}).get("currency")) == "AED" else 0.0   # pt.555 — a USD (foreign) bill carries no UAE VAT unless typed
         bill["vat_amount"] = _r2(bill["vat_amount"]) if bill.get("vat_amount") is not None else _r2(bill["amount_incl_vat"] - bill["amount_incl_vat"] / (1 + vat_pct / 100)) if vat_pct else 0.0
     lines, total = _pr_lines(body.lines, bill)
@@ -1398,8 +1410,9 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
         cid = catalog.suggest_category(" ".join([l["description"] for l in lines] + [body.justification or "", (bill or {}).get("description") or ""]), cats) or "other"
     cat = next((c for c in cats if c["category_id"] == cid), None) or {}
     # pt.544 — currency (purchases; pt.555 bills too — a foreign bill is approved in AED value but paid in its own currency), the rate frozen on THIS request
-    if rtype in ("purchase", "bill") and body.currency and str(body.currency).strip().upper() not in fx.CURRENCIES:
-        raise HTTPException(status_code=400, detail=("Bills" if rtype == "bill" else "Purchases") + " are in AED or USD only")
+    allowed = fx.BILL_CURRENCIES if rtype == "bill" else fx.CURRENCIES   # pt.556 — bills in INR too
+    if rtype in ("purchase", "bill") and body.currency and str(body.currency).strip().upper() not in allowed:
+        raise HTTPException(status_code=400, detail="Bills are in AED, USD or INR only" if rtype == "bill" else "Purchases are in AED or USD only")
     cur = fx.norm(body.currency or (existing or {}).get("currency")) if rtype in ("purchase", "bill") else "AED"
     rate = 1.0
     if cur != "AED":
@@ -1853,6 +1866,13 @@ async def get_requisition(pr_id: str, request: Request):
     pr["can_act"] = _can_act(pr, caps, actor, heads)
     pr["acting_on_behalf"] = bool(pr["can_act"] and caps["admin"] and not _can_act(pr, caps, actor, heads, own=True))  # pt.313 — admin override, labelled as such
     pr["can_source"] = _can_source(pr, caps, actor)  # pt.307 — procurement team or this category's head (quotes / PO / estimate edits)
+    if (pr.get("bill") or {}).get("bank") and (pr.get("bill") or {}).get("supplier_id"):   # pt.556 — bank on the bill vs the supplier card
+        from routes.procurement_bankcheck import state as bank_state
+        pr["bank_check"] = await bank_state(pr["bill"]["supplier_id"], pr["bill"]["bank"])
+    if pr["status"] in ("draft", *PR_STAGES):
+        pr["budget"] = await budget.snapshot(pr, settings)  # live while the request is open; frozen once decided
+    from routes import procurement_topups as topups   # pt.556 — budget top-up requests
+    pr["budget_topups"], pr["can_request_topup"] = await topups.for_pr(pr, actor, caps, settings)
     pr["post_approval"] = _post_approval_caps(pr, caps, actor)  # pt.313 — PO / goods / invoice / bill steps in the same request
     pr["stage_label"] = _stage_label(pr["status"])
     pr["status_label"] = _pr_status_label(pr)  # pt.424 — in-app detail
@@ -1860,8 +1880,6 @@ async def get_requisition(pr_id: str, request: Request):
     pr["steps"] = _pr_steps(pr, settings)
     pr["chain"] = _pr_chain(pr, settings)
     pr["type_label"] = TYPE_LABELS.get(pr.get("request_type") or "purchase", "Purchase")
-    if pr["status"] in ("draft", *PR_STAGES):
-        pr["budget"] = await budget.snapshot(pr, settings)  # live while the request is open; frozen once decided
     pr["category_owners"] = await db.users.find({"employee_id": {"$in": pr.get("category_owner_ids") or []}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(10) if pr.get("category_owner_ids") else []
     # pt.320 — who raises the PO for this request (category's named PO owners, else the Procurement team)
     pr["po_issuers"] = [{"employee_id": p["employee_id"], "name": p["name"]} for p in await alerts.po_team(pr, settings)]
@@ -1969,9 +1987,12 @@ async def _finalize_bill(pr: dict, actor: dict, settings: dict) -> dict:
            "status": "approved", "approved_at": ts, "approved_by": _who(actor), "override_note": "",
            "match": {"ok": True, "issues": [], "tolerance_pct": float(settings.get("price_tolerance_pct") or 0), "source": "bill_request"},
            "source": "bill_request", "request_type": "bill", "category_id": pr.get("category_id"), "category_name": pr.get("category_name"), "for_department": pr.get("for_department"),
-           "attachments": pr.get("attachments") or [], "requested_by": pr.get("requested_by"),
+           "attachments": pr.get("attachments") or [], "requested_by": pr.get("requested_by"), "bank_on_bill": bank_check.clean(bill.get("bank")),   # pt.556
            "created_at": ts, "created_by": _who(actor), "history": [_hist(actor, "approved_via_requisition", f"{pr['number']} · approved through the requisition chain")]}
     await db.proc_invoices.insert_one(inv)
+    if inv["bank_on_bill"] and inv.get("supplier_id"):   # pt.556 — bank on the bill differs from the card → e-mail the alert address
+        from routes.procurement_bankcheck import alert_mismatch
+        alerts.kick(alert_mismatch(dict(inv), settings))
     await _audit(actor, "invoice_recorded", "invoice", inv["inv_id"], inv["number"], f"{inv['supplier_invoice_no']} · {inv['supplier_name']} · bill request {pr['number']}", pr["branch"])
     return _clean(inv)
 
@@ -3611,6 +3632,8 @@ async def get_invoice(inv_id: str, request: Request):
     inv = await _get_inv(inv_id, actor, caps)
     inv["can_approve"] = inv["status"] in ("matched", "mismatch") and caps["finance"]
     inv["can_pay"] = inv["status"] == "approved" and caps["payer"]
+    from routes.procurement_bankcheck import state as bank_state   # pt.556 — bank on the bill vs the supplier card
+    inv["bank_check"] = await bank_state(inv.get("supplier_id"), inv.get("bank_on_bill"), inv.get("bank_verified")) if inv.get("bank_on_bill") else None
     inv["po"] = await db.proc_purchase_orders.find_one({"po_id": inv["po_id"]}, {"_id": 0, "history": 0}) if inv.get("po_id") else None
     inv["grns"] = await db.proc_grns.find({"po_id": inv["po_id"]}, {"_id": 0}).sort("received_at", -1).to_list(50) if inv.get("po_id") else []
     return inv
@@ -3679,6 +3702,10 @@ async def pay_invoice(inv_id: str, body: PayIn, request: Request):
     inv = await _get_inv(inv_id, actor, caps)
     if inv["status"] != "approved":
         raise HTTPException(status_code=400, detail="Only approved invoices can be paid")
+    if inv.get("bank_on_bill"):   # pt.556
+        from routes.procurement_bankcheck import state as bank_state
+        if (await bank_state(inv.get("supplier_id"), inv["bank_on_bill"], inv.get("bank_verified")))["needs_check"]:
+            raise HTTPException(status_code=400, detail="The bank on this bill differs from the supplier's card — confirm the new details with the supplier by phone first")
     await settle_invoice(inv, actor, settings, body.payment_ref or "", body.paid_at or _now(), body.note or "")
     return await get_invoice(inv_id, request)
 
@@ -4108,7 +4135,7 @@ async def spend_by_category(request: Request, month: Optional[str] = None):
     prev_total = await db.proc_requisitions.aggregate([{"$match": {**base, "approved_at": {"$regex": f"^{prev}"}}}, {"$group": {"_id": None, "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}]).to_list(1)
     color = {c["category_id"]: c["color"] for c in cats}
     cat_names = {c["category_id"]: c["name"] for c in cats}   # pt.552 — ornament requests carry a per-request label; spend groups by the category
-    budgets = budget.budgets_of(settings)
+    budgets = await budget.budgets_for(settings, month)   # pt.556 — incl. approved one-month top-ups
     if vis:  # budgets are company-wide — a department user only sees the ones for categories they own / validate
         budgets = {cid: b for cid, b in budgets.items() if cid in vis["categories"]}
     by_cat: dict = {}

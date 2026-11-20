@@ -11,6 +11,8 @@ import { SetupTickets } from '../components/SetupTickets';
 import { DateInput } from '../components/DateInput';
 import { PoDateFields, badPoDate } from '../components/PoDate.jsx';
 import { OrnamentTag } from '../components/LineExtras.jsx';
+import { BudgetTopup } from '../components/BudgetTopup.jsx';
+import { BankCheckNotice, bankText } from '../components/BankCheck.jsx';
 
 const NOTIF_LABEL = {
   approval_needed: 'Approvers notified', ready_for_po: 'Procurement told to raise the PO', requester_approved_stage: 'Requester told: approved, moved on',
@@ -150,6 +152,8 @@ export default function RequisitionDetail() {
           {overBudget && pr.status === 'pending_finance' && pr.can_act && <div className="mt-1 text-[12px]">Finance can still approve — an <b>override note</b> is required.</div>}
         </Notice></div>
       )}
+      <BudgetTopup pr={pr} onDone={reload} />
+      <BankCheckNotice check={pr.bank_check} />
       {pr.budget_override && <div className="mb-4"><Notice tone="warn" testId="pr-budget-override-note"><b>Approved over budget</b> by {pr.budget_override.by?.name} on {fmtDateTime(pr.budget_override.at)} — “{pr.budget_override.note}” ({pr.budget_override.headline})</Notice></div>}
       {pr.status === 'invoice_created' && <div className="mb-4"><Notice tone="success" testId="pr-bill-approved-note">Bill approved — <b>{pr.inv_number}</b> is in Invoices as an approved invoice, ready for Finance to mark paid.{pr.invoice?.status === 'paid' ? ' Already paid.' : ''}</Notice></div>}
       {pr.status === 'issued' && <div className="mb-4"><Notice tone="success" testId="pr-issued-note">Issued by <b>{pr.issued_by?.name}</b> on {fmtDateTime(pr.issued_at)}{(pr.stock_movements || []).length ? ` · ${pr.stock_movements.length / 2} catalogue item(s) transferred to ${pr.branch}` : ''}.</Notice></div>}
@@ -165,6 +169,7 @@ export default function RequisitionDetail() {
               <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-2 text-[13px]">
                 {[['Supplier / biller', pr.bill.supplier_name], ['Bill number', <span className="num">{pr.bill.bill_no}</span>], ['Bill date', fmtDate(pr.bill.bill_date)], ['For', pr.bill.description || '—'],
                   ['Amount incl. VAT', <b className="num" data-testid="pr-bill-amount">{money(pr.bill.amount_incl_vat, cur)}</b>], ['VAT', <span className="num">{money(pr.bill.vat_amount, cur)}</span>],
+                  ...(pr.bill.bank && Object.keys(pr.bill.bank).length ? [['Bank on the bill', <span className="text-[12px]" data-testid="pr-bill-bank">{bankText(pr.bill.bank)}</span>]] : []),
                   ...(cur !== 'AED' ? [['AED value (approvals & budget)', <span className="num" data-testid="pr-bill-aed">{money(pr.est_total)}{pr.fx_text ? <span className="text-ink/45 font-normal"> · {pr.fx_text}</span> : null}</span>]] : [])].map(([k, v]) => (
                   <div key={k} className="flex justify-between gap-3 border-b border-ink/[0.05] py-1"><dt className="text-ink/50">{k}</dt><dd className="font-semibold text-right">{v}</dd></div>))}
               </dl>

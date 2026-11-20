@@ -41,6 +41,22 @@ def budgets_of(settings: dict) -> dict:
     return out
 
 
+async def budgets_for(settings: dict, month: str) -> dict:
+    """pt.556 — budgets_of + the approved one-month top-ups for `month` (company and per store); `topup` = the extra included."""
+    out = {k: {**v, "branches": dict(v["branches"]), "topup": 0.0} for k, v in budgets_of(settings).items()}
+    async for t in db.proc_budget_topups.find({"status": "approved", "scope": "month", "month": month}, {"_id": 0, "category_id": 1, "target": 1, "amount": 1}):
+        b = out.get(t["category_id"])
+        if not b:
+            continue
+        if t.get("target") and t["target"] != "company":
+            if t["target"] in b["branches"]:
+                b["branches"][t["target"]] = _r2(b["branches"][t["target"]] + t["amount"])
+        elif b.get("amount"):
+            b["amount"] = _r2(b["amount"] + t["amount"])
+            b["topup"] = _r2(b["topup"] + t["amount"])
+    return out
+
+
 async def approved_spend(month: str, category_id: Optional[str] = None, branch: Optional[str] = None, exclude_pr: Optional[str] = None) -> float:
     q = {"request_type": {"$in": list(SPEND_TYPES)}, "status": {"$in": list(SPEND_STATUSES)}, "approved_at": {"$regex": f"^{month}"}}
     if category_id:
@@ -76,10 +92,10 @@ async def snapshot(pr: dict, settings: dict, month: Optional[str] = None) -> Opt
     if (pr.get("request_type") or "purchase") not in SPEND_TYPES:
         return None
     cid = (pr.get("category_id") or "other").lower()
-    b = budgets_of(settings).get(cid)
+    month = month or current_month()
+    b = (await budgets_for(settings, month)).get(cid)
     if not b:
         return None
-    month = month or current_month()
     amount = _r2(pr.get("est_total"))
     branch = str(pr.get("branch") or "").upper()
     lines = []
@@ -117,15 +133,18 @@ async def get_budgets(request: Request, month: Optional[str] = None):
     if vis and not vis["categories"]:
         raise HTTPException(status_code=403, detail="Budgets are shown to Finance, the Chairman, the MD and the heads of each category")
     month = month if month and re.match(r"^\d{4}-(0[1-9]|1[0-2])$", month) else current_month()
-    budgets = budgets_of(settings)
+    budgets = await budgets_for(settings, month)   # pt.556 — incl. this month's approved top-ups
+    base_budgets = budgets_of(settings)
     spent = await spent_matrix(month)
     if vis:  # pt.500 — category viewers only see the budgets of the categories they look after
         cats = [c for c in cats if c["category_id"] in vis["categories"]]
     rows = []
     for c in cats:
         b = budgets.get(c["category_id"], {"amount": None, "branches": {}})
+        base = base_budgets.get(c["category_id"], {"amount": None, "branches": {}})   # the editable budget (top-ups are not baked in)
         s = spent.get(c["category_id"], {"company": 0.0, "branches": {}})
-        rows.append({"category_id": c["category_id"], "name": c["name"], "color": c["color"], "is_active": c.get("is_active", True), "amount": b["amount"], "branches": b["branches"],
+        rows.append({"category_id": c["category_id"], "name": c["name"], "color": c["color"], "is_active": c.get("is_active", True), "amount": base["amount"], "branches": base["branches"],
+                     "topup": b.get("topup") or 0.0, "amount_effective": b["amount"], "branches_effective": b["branches"],
                      "spent": s["company"], "spent_branches": s["branches"],
                      "remaining": _r2(b["amount"] - s["company"]) if b["amount"] else None, "pct": round(s["company"] / b["amount"] * 100) if b["amount"] else None})
     return {"month": month, "can_edit": bool(caps["finance"] or caps["admin"]), "rows": rows, "total_budget": _r2(sum(r["amount"] or 0 for r in rows)),

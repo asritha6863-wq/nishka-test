@@ -234,6 +234,10 @@ from routes import procurement_po_docs  # pt.343 — PO logo, signature readines
 app.include_router(procurement_po_docs.router)
 from routes import procurement_po_signed  # pt.554 — supplier's signed & stamped PO copy (kept on record; counts as acceptance)
 app.include_router(procurement_po_signed.router)
+from routes import procurement_bankcheck, procurement_topups, procurement_import_dash  # pt.556 — bank check on bills · budget top-ups · import PO dashboard
+app.include_router(procurement_bankcheck.router)
+app.include_router(procurement_topups.router)
+app.include_router(procurement_import_dash.router)
 from routes import procurement_po_approval, procurement_inbox  # pt.516 — PO approval boxes · supplier e-mail replies read from the mailbox
 app.include_router(procurement_po_approval.router)
 app.include_router(procurement_inbox.router)

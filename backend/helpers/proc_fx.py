@@ -4,8 +4,9 @@ when the company rate moves. Rates use Travel's convention: fx_per_aed = units o
 import re
 from typing import Optional
 
-CURRENCIES = ("AED", "USD")
-RATE_CURRENCIES = ("USD",)
+CURRENCIES = ("AED", "USD")   # purchases: local AED, imports USD only
+BILL_CURRENCIES = ("AED", "USD", "INR")   # pt.556 — a bill is paid in the currency printed on it (Indian agencies billing in rupees too)
+RATE_CURRENCIES = ("USD", "INR")
 # pt.545 — supplier country → tax number + the only currency it can be ordered in
 SUPPLIER_COUNTRIES = ("UAE", "India", "Other")
 TAX_LABELS = {"UAE": "TRN", "India": "GSTIN"}
@@ -48,7 +49,7 @@ def r2(v) -> float:
 
 def norm(cur) -> str:
     c = str(cur or "AED").strip().upper()
-    return c if c in CURRENCIES else "AED"
+    return c if c in BILL_CURRENCIES else "AED"   # pt.556 — INR (bills) kept
 
 
 async def default_rates(settings: dict) -> dict:

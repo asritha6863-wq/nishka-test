@@ -9,6 +9,7 @@ import { money, TYPES } from '../format';
 import { Dh, Cur, fmt2 } from '../components/Money.jsx';
 import CurrencyCard, { rateInput, perAedOf, toAed, currencyPatch } from '../components/CurrencyCard.jsx';
 import { BillSupplierNotice, registerFromScan } from '../components/BillScanSupplier.jsx';
+import { bankFromScan } from '../components/BankCheck.jsx';
 import { SupplierModal, toForm } from '../components/SupplierModal';
 import { PriceMode, Weights, lineTotal, linePayload, OrnamentPick, SealChoice, guessOrnament, ornamentMissing } from '../components/LineExtras.jsx';
 import DuplicateWarning from '../components/DuplicateWarning.jsx';
@@ -223,16 +224,16 @@ export default function RequisitionForm() {
   const applyScan = (r) => {
     const sup = r.supplier_match || suppliers.find((s) => r.supplier_name && s.name.toLowerCase() === r.supplier_name.toLowerCase());
     const c = String(r.currency || 'AED').toUpperCase();
-    if ((lk.currencies || ['AED', 'USD']).includes(c)) setForm((f) => ({ ...f, ...currencyPatch(c, lk) }));
-    else toast(`The bill is in ${c} — bills are paid in AED or USD. Pick the currency and check the amount.`, 'info');
+    if ((lk.bill_currencies || ['AED', 'USD', 'INR']).includes(c)) setForm((f) => ({ ...f, ...currencyPatch(c, lk) }));
+    else toast(`The bill is in ${c} — bills are paid in AED, USD or INR. Pick the currency and check the amount.`, 'info');
     setScanSup(null);
     if (!sup && r.supplier_name) registerScanned(r);
-    setForm((f) => ({ ...f, request_type: 'bill', bill: { ...f.bill,
+    setForm((f) => ({ ...f, request_type: 'bill', bill: { ...f.bill, bank: bankFromScan(r.supplier_details),   // pt.556 — checked against the supplier card
       supplier_id: sup?.supplier_id || f.bill.supplier_id, supplier_name: r.supplier_name || f.bill.supplier_name, bill_no: r.bill_no || f.bill.bill_no,
       bill_date: r.bill_date || f.bill.bill_date, amount_incl_vat: r.amount_incl_vat ?? f.bill.amount_incl_vat, vat_amount: r.vat_amount ?? f.bill.vat_amount, description: r.description || f.bill.description } }));
     setScan({ busy: false, result: r });
     const got = ['supplier_name', 'bill_no', 'bill_date', 'amount_incl_vat'].filter((k) => r[k] != null && r[k] !== '').length;
-    toast(got >= 3 ? <>Bill read — {r.supplier_name || 'supplier'} · {r.bill_no || ''} · {money(r.amount_incl_vat || 0, ['AED', 'USD'].includes(String(r.currency || '').toUpperCase()) ? String(r.currency).toUpperCase() : 'AED')}. Check the values before submitting.</> : 'Bill partly read — fill in the missing fields.', got >= 3 ? 'success' : 'info');
+    toast(got >= 3 ? <>Bill read — {r.supplier_name || 'supplier'} · {r.bill_no || ''} · {money(r.amount_incl_vat || 0, ['AED', 'USD', 'INR'].includes(String(r.currency || '').toUpperCase()) ? String(r.currency).toUpperCase() : 'AED')}. Check the values before submitting.</> : 'Bill partly read — fill in the missing fields.', got >= 3 ? 'success' : 'info');
   };
   const scanUpload = async (list) => {
     const file = Array.from(list || [])[0];
