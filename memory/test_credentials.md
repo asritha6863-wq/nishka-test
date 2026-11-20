@@ -1,3 +1,6 @@
+> **pt.554 (20/11/2026):** seed `python3 tests/_pt553_ui_seed.py` now also makes ISSUED_PO qa553po3 (UAE, e-mailed, awaiting acceptance) for the signed-copy upload → `tests/ui_pt554_signed.py`, `cd tests && python3 -m pytest test_pt554_signed_copy_api.py -p no:xdist` → ALWAYS `--remove` (also deletes the QA proc_files). REAL import POs: PO-IMP-2026-0001 (Uday, was PO-2026-0005, po_id 104deb0b…) and PO-IMP-2026-0002 (Vaishnavi draft, was PO-2026-0006) — view only, never upload / send.
+
+
 > **pt.553 (20/11/2026):** `cd /app/backend && python3 tests/_pt553_import_po.py` (64, read-only, in-memory POs). UI seed `python3 tests/_pt553_ui_seed.py` (IMPORT_PO qa553po1 India USD draft, LOCAL_PO qa553po2 UAE; suppliers qa553in / qa553ae) → `tests/ui_pt553_import.py` + `cd tests && python3 -m pytest test_pt553_import_po_api.py -p no:xdist` → ALWAYS `--remove`. Vaishnavi Gems + PO-2026-0005 are REAL — view only.
 
 

@@ -1,6 +1,6 @@
-"""pt.554 one-off (owner request, idempotent): Uday Jewellery's import PO PO-2026-0005 becomes PO-IMP-2026-0001 (the first number of the new
-import series); its requisition, supplier link token and delivery log follow. The PO-IMP-2026 counter is set to 1 so the next import PO
-(Vaishnavi Gems) gets PO-IMP-2026-0002. Audit / notification logs keep the old number as history.
+"""pt.554 one-off (owner request, idempotent): the import POs move to the new series — Uday Jewellery PO-2026-0005 → PO-IMP-2026-0001,
+Vaishnavi Gems (draft) PO-2026-0006 → PO-IMP-2026-0002; requisition, supplier link tokens and delivery log follow. The PO-IMP-2026 counter
+is set to 2 so the next import PO gets 0003. The old local numbers are NOT reused (audit / notification logs keep them as history).
 Run: cd /app/backend && python3 scripts/pt554_import_po_renumber.py"""
 import asyncio
 import sys
@@ -11,11 +11,11 @@ load_dotenv("/app/backend/.env")
 from database import db  # noqa: E402
 from routes import procurement as P  # noqa: E402
 
-OLD, NEW = "PO-2026-0005", "PO-IMP-2026-0001"
+PAIRS = (("PO-2026-0005", "PO-IMP-2026-0001"), ("PO-2026-0006", "PO-IMP-2026-0002"))
 ACTOR = {"employee_id": "system", "name": "Nishka One (owner request pt.554)"}
 
 
-async def main():
+async def renumber(OLD: str, NEW: str):
     po = await db.proc_purchase_orders.find_one({"number": {"$in": [OLD, NEW]}}, {"_id": 0, "po_id": 1, "pr_id": 1, "number": 1, "branch": 1})
     if not po:
         print("PO not found")
@@ -33,10 +33,15 @@ async def main():
         print(note)
     else:
         print(f"already {NEW}")
+
+
+async def main():
+    for old, new in PAIRS:
+        await renumber(old, new)
     year_key = "PO-IMP-2026"
     c = await db.proc_counters.find_one({"key": year_key}, {"_id": 0})
-    if not c or int(c.get("seq") or 0) < 1:
-        await db.proc_counters.update_one({"key": year_key}, {"$set": {"seq": 1}}, upsert=True)
+    if not c or int(c.get("seq") or 0) < len(PAIRS):
+        await db.proc_counters.update_one({"key": year_key}, {"$set": {"seq": len(PAIRS)}}, upsert=True)
     print("counter", await db.proc_counters.find_one({"key": year_key}, {"_id": 0}))
 
 

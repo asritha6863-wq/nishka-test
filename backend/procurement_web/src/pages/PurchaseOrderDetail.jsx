@@ -39,7 +39,7 @@ function SupplierAck({ ack }) {
   return (
     <div className={`mt-3 rounded-xl p-2.5 text-[12px] ${ok ? 'bg-moss-soft/60' : 'bg-amber-soft/70'}`} data-testid="po-supplier-ack">
       <b className={ok ? 'text-moss' : 'text-amber'}>{ok ? '✓ Supplier accepted the PO' : '❓ Supplier query'}</b> · {fmtDateTime(ack.at)} · {ack.name}
-      {ok && <span className="text-ink/50" data-testid="po-supplier-ack-source"> · {ack.source === 'signed_copy' ? `signed copy uploaded by ${ack.by?.name || 'the team'}` : ack.source === 'email' ? 'by e-mail reply' : 'via the e-mail link'}</span>}
+      {ok && <span className="text-ink/50" data-testid="po-supplier-ack-source"> · {ack.source === 'signed_copy' ? `signed & stamped copy · recorded by ${ack.by?.name || 'the team'}` : ack.source === 'email' ? 'by e-mail reply' : 'via the e-mail link'}</span>}
       {ok && <div className="text-ink/70">{ack.delivery_date ? <>Delivery promised <b>{fmtDate(ack.delivery_date)}</b></> : 'No delivery date given'}</div>}
       {ack.note && <div className="text-ink/60">“{ack.note}”</div>}
     </div>
