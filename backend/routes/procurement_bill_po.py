@@ -1,5 +1,5 @@
-"""pt.560 — every approved bill also gets a PO record (status 'billed', is_bill): a PO number + PDF marked 'Bill — not sent to the supplier',
-linked to its invoice. It is never e-mailed / WhatsApped, has no approval chain and no GRN; the requester asks for the payment on it
+"""pt.560 — every approved bill also gets a PO record (status 'billed', is_bill): a PO number + PDF marked 'Bill — not sent to the supplier'
+(signature boxes like any PO of the category), linked to its invoice. It is never e-mailed / WhatsApped, has no approval chain and no GRN; the requester asks for the payment on it
 (Payments card → Finance head approves → Accounts pays → the invoice is settled and the bill request clears). Counts in spend.
 Backfill: scripts/pt560_bill_po_backfill.py."""
 import uuid
@@ -42,15 +42,13 @@ async def make(pr: dict, inv: dict, actor: dict, settings: dict, ts: Optional[st
 
 
 def pdf_extras(po: dict, pr_doc: dict) -> Optional[dict]:
-    """Bill PO PDF: red 'not sent' line, approvals from the request instead of signature boxes, bill no. / date as REF."""
+    """Bill PO PDF: red 'not sent' line, bill no. / date as REF. pt.561 — the same signature boxes as any PO of its category."""
     if not po.get("is_bill"):
         return None
-    from routes.procurement import _fmt_date, _stage_label
+    from routes.procurement import _fmt_date
     b = po.get("bill") or {}
-    appr = [a for a in pr_doc.get("approvals") or [] if a.get("action") in ("approved", "issued")][-4:]
-    signers = [{"label": _stage_label(a.get("stage")).replace(" approval", ""), "name": f"{(a.get('by') or {}).get('name') or ''}{' (on behalf)' if a.get('on_behalf') else ''} · {_fmt_date(a.get('at'))}"} for a in appr]
     return {"bill_note": f"BILL RECORD — NOT SENT TO THE SUPPLIER · supplier bill {b.get('bill_no') or '—'} · invoice {b.get('inv_number') or '—'} · approved through {po.get('pr_number')}",
-            "signers": signers, "ref_no": b.get("bill_no") or "", "ref_date": _fmt_date(b.get("bill_date")) if b.get("bill_date") else "",
+            "ref_no": b.get("bill_no") or "", "ref_date": _fmt_date(b.get("bill_date")) if b.get("bill_date") else "",
             "terms": ["This PO records a supplier bill that was already received and approved through the requisition chain. It is not an order to the supplier.",
                       "Payment is made against the linked supplier invoice."], "payment_condition": "", "company_seal": False, "seal": None}
 

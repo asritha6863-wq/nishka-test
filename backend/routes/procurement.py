@@ -97,6 +97,8 @@ DEFAULT_SETTINGS = {
     #   HO requests skip the Store Head (HOD covers the need); admins see only their own steps in the inbox.
     "md_ids": ["002"],
     "md_threshold": 25000.0,
+    # pt.561 — the Chairman / MD sign + approve POs only above md_threshold (0 = never: requests skip the MD step and POs skip them)
+    "senior_signer_ids": ["001", "002"],
     "purchase_finance_stage": False,
     "skip_store_head_ho": True,
     "admin_inbox_own_only": True,
@@ -645,6 +647,7 @@ class SettingsUpdate(BaseModel):
     stage_order: Optional[str] = None  # pt.307
     md_ids: Optional[List[str]] = None  # pt.313
     md_threshold: Optional[float] = None
+    senior_signer_ids: Optional[List[str]] = None  # pt.561
     purchase_finance_stage: Optional[bool] = None
     skip_store_head_ho: Optional[bool] = None
     admin_inbox_own_only: Optional[bool] = None
@@ -892,7 +895,7 @@ async def read_settings(request: Request):
     if not (caps["admin"] or caps["procurement"] or caps["finance"] or caps["budget"] or caps["operations"]):
         raise HTTPException(status_code=403, detail="Only procurement/finance/budget/operations/admin can view settings")
     ids = list({*(settings.get("procurement_ids") or []), *(settings.get("quote_scanner_ids") or []), *(settings.get("finance_ids") or []), *(settings.get("budget_ids") or []), *(settings.get("operations_ids") or []), *(settings.get("issue_ids") or []), *(settings.get("md_ids") or []), *(settings.get("aging_cc_ids") or []),
-                *(settings.get("supplier_editor_ids") or []), *(settings.get("po_date_editor_ids") or []), *(settings.get("own_requests_only_ids") or [])})
+                *(settings.get("senior_signer_ids") or []), *(settings.get("supplier_editor_ids") or []), *(settings.get("po_date_editor_ids") or []), *(settings.get("own_requests_only_ids") or [])})
     users = await db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(200) if ids else []
     settings["people"] = {u["employee_id"]: u for u in users}
     settings["po_terms"] = list(settings.get("po_terms") or PO_TERMS_DEFAULT)  # pt.342
@@ -2037,7 +2040,10 @@ async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings:
             cleared.append(nxt)
             nxt = _next_stage(pr, settings, nxt)
     ts = _now()
+    named = [{"employee_id": str(p.get("employee_id")), "name": p.get("name") or ""} for p in await alerts.stage_approvers(stage, settings, pr)
+             if p.get("employee_id") and str(p.get("employee_id")) != str(actor.get("employee_id"))] if on_behalf else []   # pt.561 — PDFs show them, not the admin
     approvals = [{"stage": s, "stage_label": _stage_label(s), "action": "issued" if s == "pending_issue" else "approved", "by": _who(actor), "at": ts, "on_behalf": bool(on_behalf and i == 0),
+                  **({"on_behalf_of": named[:3]} if on_behalf and i == 0 else {}),
                   "note": (note or "") if i == 0 else f"Also holds this stage — cleared with the {_stage_label(stage)}"} for i, s in enumerate(cleared)]
     upd = {"status": nxt, "updated_at": ts, "stage_entered_at": ts}
     hist = [_hist(actor, ("issued" if stage == "pending_issue" else f"approved:{stage}"), (f"Approved on behalf of the named approver (admin override). {note or ''}".strip() if on_behalf else note or ""))]
@@ -3291,13 +3297,23 @@ def four_signers_on(cat: dict) -> bool:
     return bool(v) if v is not None else cat.get("category_id") == "marketing"
 
 
-async def _signers_for(po: dict, pr: dict) -> list:
+async def _signers_for(po: dict, pr: dict, settings: Optional[dict] = None) -> list:
     """Prepared by = who created the PO · Checked = category override → Category Head approval → Tech validator ·
     Approved = category override → MD → Operations → the last approval in the chain.
-    pt.519 — 4-signature categories: Prepared by · Line Manager (creator's manager) · Director (creator's director) · Owner (007); each box can be fixed per category."""
+    pt.519 — 4-signature categories: Prepared by · Line Manager (creator's manager) · Director (creator's director) · Owner (007); each box can be fixed per category.
+    pt.561 — an approval given on someone's behalf shows that person (and their signature), not the admin who pressed it; the Chairman / MD
+    (settings.senior_signer_ids) sign only POs above md_threshold (0 = never)."""
+    settings = settings or await get_settings()
     cat = await db.proc_categories.find_one({"category_id": pr.get("category_id") or ""}, {"_id": 0, "category_id": 1, "owner_ids": 1, "po_checked_by_id": 1, "po_approved_by_id": 1, "po_four_signers": 1, **{k: 1 for k in FOUR_SIGN_FIELDS}}) or {}
     approvals = [a for a in (pr.get("approvals") or []) if (a.get("action") or "approved") in ("approved", "approve")]
     by_stage = {a.get("stage"): a for a in approvals}
+    seniors = {str(x) for x in settings.get("senior_signer_ids") or []}
+    limit = _r2(settings.get("md_threshold") or 0)
+    seniors_sign = limit > 0 and _r2(po.get("total_aed") if po.get("total_aed") is not None else fx.to_aed(po.get("total"), po.get("currency"), po.get("fx_per_aed"))) > limit
+    full_pr: dict = {}
+
+    def _skip(who):
+        return bool(who and who.get("employee_id") and not seniors_sign and str(who["employee_id"]) in seniors)
 
     async def _user(eid):
         if not eid:
@@ -3305,29 +3321,64 @@ async def _signers_for(po: dict, pr: dict) -> list:
         u = await db.users.find_one({"employee_id": str(eid)}, {"_id": 0, "employee_id": 1, "name": 1, "signature": 1})
         return {"employee_id": u["employee_id"], "name": u.get("name") or "", "signature": u.get("signature")} if u else None
 
-    def _from(a):
-        return {"employee_id": str((a.get("by") or {}).get("employee_id") or ""), "name": (a.get("by") or {}).get("name") or ""} if a else None
+    async def _ok_user(eid):
+        u = await _user(eid)
+        return None if _skip(u) else u
+
+    async def _from(a):
+        if not a:
+            return None
+        who = {"employee_id": str((a.get("by") or {}).get("employee_id") or ""), "name": (a.get("by") or {}).get("name") or ""}
+        if a.get("on_behalf"):
+            named = a.get("on_behalf_of")
+            if named is None:   # approved on behalf before pt.561 — the stage's named approver today
+                if not full_pr:
+                    full_pr.update(await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0}) or pr)
+                named = [{"employee_id": str(p.get("employee_id")), "name": p.get("name") or ""} for p in await alerts.stage_approvers(a.get("stage"), settings, full_pr) if p.get("employee_id")]
+            named = [n for n in named if str(n.get("employee_id")) != who["employee_id"]]
+            if named:
+                who = {"employee_id": str(named[0]["employee_id"]), "name": named[0].get("name") or ""}
+        return None if _skip(who) else who
 
     rq = po.get("requested_by") or {}   # pt.514 — Prepared by = the person who raised the request (owner: "requested by only is the prepared by")
     prep = rq if rq.get("employee_id") and str(rq.get("employee_id")) != "system" else (po.get("created_by") or {})
     prepared = {"employee_id": str(prep.get("employee_id") or ""), "name": prep.get("name") or ""}
     if four_signers_on(cat):
         creator = await db.users.find_one({"employee_id": prepared["employee_id"]}, {"_id": 0, "manager_id": 1, "director_id": 1}) or {}
-        boxes = (("Prepared by", prepared),
+        boxes = [("Prepared by", prepared)] + [(label, who) for label, who in (
                  ("Checked by (Manager)", await _user(cat.get("po_line_manager_id") or creator.get("manager_id"))),
                  ("Verified by (Director)", await _user(cat.get("po_director_id") or creator.get("director_id"))),
-                 ("Approved by (Owner)", await _user(cat.get("po_owner_id") or FOUR_SIGN_DEFAULT_OWNER)))
+                 ("Approved by (Owner)", await _user(cat.get("po_owner_id") or FOUR_SIGN_DEFAULT_OWNER))) if not _skip(who)]
     else:
-        checked = await _user(cat.get("po_checked_by_id")) or _from(by_stage.get("pending_category_head")) or _from(by_stage.get("pending_validation")) or _from(by_stage.get("admin_direct")) \
-            or await _user((cat.get("owner_ids") or [None])[0])  # pt.435 — direct POs: the admin checks too · pt.552 — head approved as line manager → the category head checks
-        approved = await _user(cat.get("po_approved_by_id")) or _from(by_stage.get("pending_md")) or _from(by_stage.get("pending_operations")) or _from(approvals[-1] if approvals else None)
-        boxes = (("Prepared by", prepared), ("Checked and Verified by", checked), ("Approved by", approved))
+        checked = await _ok_user(cat.get("po_checked_by_id")) or await _from(by_stage.get("pending_category_head")) or await _from(by_stage.get("pending_validation")) \
+            or await _from(by_stage.get("admin_direct")) or await _ok_user((cat.get("owner_ids") or [None])[0])  # pt.435 — direct POs: the admin checks too · pt.552 — head approved as line manager → the category head checks
+        approved = await _ok_user(cat.get("po_approved_by_id")) or await _from(by_stage.get("pending_md")) or await _from(by_stage.get("pending_operations")) or await _from(approvals[-1] if approvals else None)
+        boxes = [("Prepared by", prepared), ("Checked and Verified by", checked), ("Approved by", approved)]
     out = []
     for label, who in boxes:
         who = dict(who or {})
         if who.get("employee_id") and "signature" not in who:
             who["signature"] = ((await _user(who["employee_id"])) or {}).get("signature")
         out.append({"label": label, "employee_id": who.get("employee_id") or "", "name": _short_name(who.get("name") or ""), "signature": who.get("signature")})
+    return out
+
+
+def _merge_boxes(signers: list) -> list:
+    """pt.561 — on the PDF one person shows once: 'Prepared by' + 'Approved by' (same person) → one 'Prepared & Approved by' box."""
+    out: list = []
+    for sg in signers:
+        same = next((x for x in out if sg.get("employee_id") and x.get("employee_id") == sg["employee_id"]), None)
+        if not same:
+            out.append(dict(sg, _labels=[sg.get("label") or ""]))
+            continue
+        same["_labels"].append(sg.get("label") or "")
+        if not same.get("image") and sg.get("image"):
+            same["image"] = sg["image"]
+    for x in out:
+        labels = x.pop("_labels")
+        if len(labels) > 1:
+            parts = [re.sub(r"\s*\(.*?\)", "", lb).replace(" by", "").strip() for lb in labels]
+            x["label"] = (", ".join(parts[:-1]) + " & " + parts[-1] + " by").replace("Checked and Verified", "Checked")
     return out
 
 
@@ -3358,7 +3409,7 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
     if fx.is_import(live_sup or sup) and str(settings.get("company_import_code") or "").strip():   # pt.552 — import PO: Nishka's import code under Invoice to
         invoice_to = {**invoice_to, "import_code": str(settings["company_import_code"]).strip()}
     phones = [x.strip() for x in re.split(r"[,/|;]| {2,}", str(sup.get("phone") or "")) if x.strip()]
-    signers = await _signers_for(po, pr)
+    signers = await _signers_for(po, pr, settings)
     sigs = [sg.pop("signature", None) or {} for sg in signers]
 
     async def _img(path):
@@ -3373,6 +3424,8 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
         sg["has_signature"] = bool(sig.get("path"))
         if with_images and sig.get("path"):
             sg["image"] = next(it)
+    signers = _merge_boxes(signers)
+    ack = po.get("supplier_ack") or {}
     po_date = po_doc_date(po)   # pt.545 — a back-dated PO date when one was set
     credit = po.get("credit_days") if po.get("credit_days") is not None else _credit_days(po.get("payment_terms") or "")
     ctx = {
@@ -3396,6 +3449,8 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
                            "rate_text": fx.rate_text(po.get("currency"), po.get("fx_per_aed"))} if fx.norm(po.get("currency")) != "AED" else None,
         "terms": list(settings.get("po_terms") or PO_TERMS_DEFAULT), "ref_no": po.get("ref_no") or "", "ref_date": _fmt_date(po.get("ref_date")) if po.get("ref_date") else "",
         "signers": signers, "pr_number": pr.get("number") or po.get("pr_number"),
+        # pt.561 — supplier acceptance box on every PO: filled once the supplier confirmed by the e-mail link / reply
+        "acceptance": {"name": ack.get("name") or "", "date": _fmt_date(ack.get("at")), "via": "e-mail reply" if ack.get("source") == "email" else "e-mail link"} if ack.get("status") == "confirmed" else None,
         "company_seal": seal_on(po), "seal": po_docs.company_seal() if with_images and seal_on(po) else None,
     }
     if po.get("is_bill"):   # pt.560 — bill PO: 'not sent' line, approvals instead of signatures

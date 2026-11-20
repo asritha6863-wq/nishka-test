@@ -360,10 +360,8 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
     el += [tt, Spacer(1, gap)]
     # ── reference + signatures: kept together on one page ──
     ref = [Paragraph(f"<b>REF #:</b> {_esc(ctx.get('ref_no') or '')}", S["body"]), Paragraph(f"<b>DATE:</b> {_esc(ctx.get('ref_date') or '')}", S["body"]), Spacer(1, gap)]
-    signers = list(ctx.get("signers") or [])[:4]
-    cols = 4 if len(signers) == 4 else 3   # pt.519 — Marketing POs carry 4 boxes
-    while len(signers) < cols:
-        signers.append({"label": "", "name": ""})
+    signers = list(ctx.get("signers") or [])[:4] or [{"label": "", "name": ""}]
+    cols = len(signers)   # pt.519 — Marketing POs carry 4 boxes · pt.561 — one box per person (same person merged)
     third = CONTENT_W / cols
     lab = ParagraphStyle(f"sig4_{f}", parent=S["bold_c"], fontSize=8.5 * f, leading=11 * f) if cols == 4 else S["bold_c"]  # one line per label in 4 boxes
     sig = Table([[Paragraph(_esc(x.get("label")), lab) for x in signers],
@@ -375,6 +373,21 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
         *[("LINEBEFORE", (c, 0), (c, -1), 0.75, LINE) for c in range(1, cols)],
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("ALIGN", (0, 1), (-1, 1), "CENTER"),
     ]))
-    el.append(KeepTogether(ref + [_Sealed(sig, ctx["seal"]) if ctx.get("seal") else sig]))
+    el.append(KeepTogether(ref + [_Sealed(sig, ctx["seal"]) if ctx.get("seal") else sig, Spacer(1, gap), _acceptance(ctx, S, f, compact)]))
     doc.build(el)
     return buf.getvalue(), doc.page
+
+
+def _acceptance(ctx: dict, S: dict, f: float, compact: bool) -> Table:
+    """pt.561 — supplier acceptance box under the signatures (every PO): name · signature & stamp · date, or the e-mail confirmation."""
+    acc = ctx.get("acceptance") or {}
+    sup = _esc((ctx.get("supplier") or {}).get("name") or "the supplier").upper()
+    sign = Paragraph(f"<b>Confirmed online</b> ({_esc(acc.get('via'))})", S["body_c"]) if acc else Paragraph("Signature &amp; company stamp", S["body_c"])
+    t = Table([[Paragraph(f"FOR {sup} (SUPPLIER ACCEPTANCE)", S["bold_c"]), "", ""],
+               [Paragraph(f"<b>Name:</b> {_esc(acc.get('name') or '')}", S["body"]), sign, Paragraph(f"<b>Date:</b> {_esc(acc.get('date') or '')}", S["body"])],
+               [Paragraph("Or accept online with the Confirm link in our e-mail, or simply reply to that e-mail.", S["small"]), "", ""]],
+              colWidths=[CONTENT_W * 0.34, CONTENT_W * 0.38, CONTENT_W * 0.28], rowHeights=[19 * f, 36 if compact else 42, 15 * f])
+    t.setStyle(TableStyle([("SPAN", (0, 0), (-1, 0)), ("SPAN", (0, 2), (-1, 2)), ("BACKGROUND", (0, 0), (-1, 0), GREY), ("BOX", (0, 0), (-1, -1), 0.75, LINE),
+                           ("LINEBELOW", (0, 0), (-1, 0), 0.75, LINE), ("LINEABOVE", (0, 2), (-1, 2), 0.75, LINE), ("LINEBEFORE", (1, 1), (2, 1), 0.75, LINE),
+                           ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("VALIGN", (1, 1), (1, 1), "BOTTOM")]))
+    return t

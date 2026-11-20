@@ -1,3 +1,6 @@
+> **pt.562 (20/11/2026):** `cd /app/backend && python3 tests/_pt561_checks.py` (15, read-only: signer boxes on behalf / Chairman-MD skip / merge, bill + normal + import PDF acceptance box). LIVE procurement `md_threshold` is now 0 (owner) — tests needing the MD step must pass their own settings dict.
+
+
 > **pt.560 (20/11/2026):** `cd /app/backend && python3 tests/_pt560_checks.py` (56, in-process, QA only: ticket TKT-QA560-01 qa_test, PR-/PO-/SINV-/PAYRQ-QA560-<n>, supplier 'QA560-T …', self-cleaning). UI: seed `python3 tests/_pt560_ui_seed.py` (ids change every run) → `RUN_LIVE_DATA=1 QA560_BILL_PO=<bill_po_id> QA560_SUP=<supplier_id> python3 -m pytest tests/test_pt560_api.py -p no:xdist` · `tests/ui_pt560_spa.py <supplier_id> <bill_pr_id> <bill_po_id>` · `tests/ui_pt560_expo.py` · `tests/ui_pt560_shift_master.py` → ALWAYS `--remove` (restores the SIM limit). NEVER submit 'Request payment' from UI tests (real PAYRQ counter), never `approver-access/weekly/run?dry_run=false`, never save in Shift Master (real shifts). The SIM part of `ui_pt559_sim_approver.py` is outdated (plan / GB / cost fields removed). REAL bill PO PO-2026-0007 (PR-2026-0164) — view only.
 
 

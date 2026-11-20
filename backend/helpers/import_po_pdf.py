@@ -157,8 +157,11 @@ def _signoff(ctx: dict) -> Table:
     nish.setStyle(TableStyle([("SPAN", (0, 0), (-1, 0)), ("SPAN", (0, -1), (-1, -1)), ("GRID", (0, 0), (-1, -1), 0.6, RULE), ("BACKGROUND", (0, 0), (-1, 1), BAND), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                               ("ALIGN", (0, 0), (-1, -1), "CENTER")]))
     nish_flow = _Sealed(nish, ctx["seal"], right=52) if ctx.get("seal") else nish
-    acc = Table([[Paragraph(f"<b>FOR {_esc(sup['name']).upper()} (ACCEPTANCE)</b>", _bbc)], [Paragraph("Name:<br/>Designation:", _b)], [Paragraph("Signature &amp; company stamp:", _b)], [Paragraph("Date:", _b)]],
-                colWidths=[W - nish_w - 10], rowHeights=[16, 28, 46, 16])
+    a = ctx.get("acceptance") or {}   # pt.561 — no designation; filled once the supplier confirmed by the e-mail link / reply
+    acc = Table([[Paragraph(f"<b>FOR {_esc(sup['name']).upper()} (ACCEPTANCE)</b>", _bbc)], [Paragraph(f"Name: {_esc(a.get('name') or '')}", _b)],
+                 [Paragraph(f"<b>Confirmed online</b> ({_esc(a.get('via'))})" if a else "Signature &amp; company stamp:", _b)], [Paragraph(f"Date: {_esc(a.get('date') or '')}", _b)],
+                 [Paragraph("Or accept with the Confirm link in our e-mail, or reply to it.", _b)]],
+                colWidths=[W - nish_w - 10], rowHeights=[16, 16, 46, 16, 24])
     acc.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.6, RULE), ("BACKGROUND", (0, 0), (-1, 0), BAND), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
     out = Table([[nish_flow, acc]], colWidths=[nish_w + 10, W - nish_w - 10])
     out.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (0, 0), 10), ("RIGHTPADDING", (1, 0), (1, 0), 0)]))
