@@ -397,7 +397,8 @@ async def download_file(file_id: str, request: Request, download: int = 0):
         raise HTTPException(status_code=404, detail="File not found")
     if doc.get("pr_id"):
         await _get_pr(doc["pr_id"], actor, caps)  # same visibility rule as the requisition
-    elif doc["uploaded_by"]["employee_id"] != str(actor.get("employee_id")) and not (caps["admin"] or caps["procurement"] or caps["finance"]):
+    elif doc["uploaded_by"]["employee_id"] != str(actor.get("employee_id")) and not (caps["admin"] or caps["procurement"] or caps["finance"]) \
+            and not await db.proc_suppliers.find_one({"documents.file_id": file_id}, {"_id": 1}):   # pt.560 — supplier-card documents open like the card
         raise HTTPException(status_code=403, detail="This file belongs to another user")
     res = await run_in_threadpool(object_storage.get_object, doc["storage_path"])
     if not res:

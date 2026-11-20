@@ -831,7 +831,7 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         device_kind = (ticket.device_kind or "").strip().lower()
         if device_kind not in DEVICE_KINDS:
             raise HTTPException(status_code=400, detail="Pick the device type — laptop, mobile, SIM card, tablet, printer, POS or other")
-        if device_kind == "sim":   # pt.559 — network + plan required
+        if device_kind == "sim":   # pt.559 / pt.560 — what it is for + suggestions, all optional (IT picks network + package)
             from helpers import sim_request
             try:
                 sim_details = sim_request.clean(ticket.sim_details)
@@ -843,7 +843,7 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
             ticket.title = f"New {noun} for {who}"
         if len((ticket.description or "").strip()) < 4:
             ticket.description = f"Request for a new {noun} for {who}" + (f" ({for_employee['designation']})" if for_employee and for_employee.get("designation") else "") + "."
-        if sim_details:
+        if sim_details and sim_details.get("text"):
             ticket.description = f"{ticket.description.rstrip()}\nSIM: {sim_details['text']}"
         if not ticket.device_name:
             ticket.device_name = DEVICE_KINDS[device_kind]

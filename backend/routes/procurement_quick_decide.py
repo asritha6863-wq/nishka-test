@@ -150,14 +150,25 @@ async def _form(token: str, rec: dict, pr: dict, mode: str = "", error: str = ""
     return _page(f"Decide · {pr.get('number')}", head + form + app + _NEED_NOTE_JS, 400 if error else 200)
 
 
+def _fail(token: str, rec: Optional[dict], pr: Optional[dict], state: str, detail: str = "") -> None:
+    """pt.560 — failed link → Javeed + admins (helpers/link_alerts). Re-opening a link already decided from is not a failure."""
+    if state == "used" and (rec or {}).get("action"):
+        return
+    from helpers import link_alerts
+    link_alerts.report(token_hash=_hash(token), area="Procurement approval", title=(rec or {}).get("number") or "", state=state, detail=detail,
+                       employee_id=(rec or {}).get("employee_id") or "", channel=(rec or {}).get("channel") or "", link=_app(pr["pr_id"]) if pr else "")
+
+
 @router.get("/decide/{token}", response_class=HTMLResponse)
 async def decide_page(token: str, a: str = ""):
     rec = await db[TOKENS].find_one({"token_hash": _hash(token)})
     if not rec:
+        _fail(token, None, None, "gone")
         return _closed("gone", {}, None)
     pr = await db.proc_requisitions.find_one({"pr_id": rec["pr_id"]}, {"_id": 0, "history": 0})
     state = _state(rec, pr)
     if state != "ok":
+        _fail(token, rec, pr, state)
         return _closed(state, rec, pr)
     return await _form(token, rec, pr, "reject" if a == "reject" else "")
 
@@ -168,10 +179,12 @@ async def decide_consume(token: str, request: Request, action: str = Form(...), 
     from routes.procurement import approve_requisition, reject_requisition, return_requisition, ActionIn, _stage_label
     rec = await db[TOKENS].find_one({"token_hash": _hash(token)})
     if not rec:
+        _fail(token, None, None, "gone")
         return _closed("gone", {}, None)
     pr = await db.proc_requisitions.find_one({"pr_id": rec["pr_id"]}, {"_id": 0, "history": 0})
     state = _state(rec, pr)
     if state != "ok":
+        _fail(token, rec, pr, state)
         return _closed(state, rec, pr)
     if action not in ("approve", "return", "reject"):
         return _page("Not allowed", "<h1 class='bad'>Unknown action</h1>", 400)
@@ -184,6 +197,7 @@ async def decide_consume(token: str, request: Request, action: str = Form(...), 
     user = await get_user_cached(rec["employee_id"])
     if not user or user.get("is_active") is False:
         await db[TOKENS].update_one({"_id": rec["_id"]}, {"$set": {"used_at": None}})
+        _fail(token, rec, pr, "inactive")
         return _page("Not allowed", "<h1 class='bad'>This account is not active</h1><p>Please contact your administrator.</p>", 403)
     request.state.auth_user = dict(user)
     request.state.auth_claims = {"sub": rec["employee_id"], "via": "quick_decide"}
@@ -192,6 +206,7 @@ async def decide_consume(token: str, request: Request, action: str = Form(...), 
         res = await fn(rec["pr_id"], ActionIn(note=(note or "").strip()[:1000]), request)
     except HTTPException as e:
         await db[TOKENS].update_one({"_id": rec["_id"]}, {"$set": {"used_at": None, "last_error": str(e.detail)[:200]}})   # give the link back — nothing changed
+        _fail(token, rec, pr, "error", str(e.detail)[:200])
         back = f"<a class='alt' href='{html.escape(f'{_base()}/api/procurement/decide/{token}')}' data-testid='decide-link-retry'>← Back and try again</a>"
         return _page("Could not record", f"<h1 class='bad'>Could not record your decision</h1><p data-testid='decide-error'>{html.escape(str(e.detail))}</p>{back}<a class='alt' href='{html.escape(_app(pr['pr_id']))}' data-testid='decide-link-app'>Open the request in the app</a>", 400)
     num = html.escape(pr.get("number") or "")

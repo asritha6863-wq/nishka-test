@@ -37,7 +37,7 @@ async def import_pos(request: Request, show: str = "open"):
     if not can_see(caps, await jewellery_owner_cats(str(actor.get("employee_id") or ""))):
         raise HTTPException(status_code=403, detail="The import PO dashboard is for procurement, Finance, the MD and the jewellery category heads")
     scope = await _po_scope_filter(actor, caps)
-    q = {"supplier.country": {"$in": ["India", "Other"]}, **({"status": {"$in": list(OPEN)}} if show == "open" else {"status": {"$ne": "cancelled"}})}
+    q = {"supplier.country": {"$in": ["India", "Other"]}, "is_bill": {"$ne": True}, **({"status": {"$in": list(OPEN)}} if show == "open" else {"status": {"$ne": "cancelled"}})}   # pt.560 — bill POs are not imports
     pos = await db.proc_purchase_orders.find({"$and": [q, scope]} if scope else q, {"_id": 0, "history": 0, "audit": 0}).sort("created_at", -1).to_list(500)
     paid = {p["po_id"]: r for p, r in (await _po_rows())[0]}
     today = (datetime.now(timezone.utc) + UAE).date()
@@ -56,7 +56,7 @@ async def import_pos(request: Request, show: str = "open"):
                      "status": po.get("status"), "version": int(po.get("version") or 0), "po_date": str(po.get("po_date") or po.get("created_at") or "")[:10],
                      "dispatch_by": d or None, "dispatch_days": days, "dispatch_state": "done" if done else None if days is None else "overdue" if days < 0 else "soon" if days <= SOON_DAYS else "later",
                      "gold_rate": info["gold_rate"], "currency": cur, "total": float(po.get("total") or 0), "total_aed": fx.to_aed(po.get("total"), cur, po.get("fx_per_aed")),
-                     "pieces": round(sum(float(ln.get("qty") or 0) for ln in lines)), "gross": _w(lines, "gross_weight"), "net": _w(lines, "net_weight"), "pure": _w(lines, "pure_weight"),
+                     "pieces": round(sum(float(ln.get("qty") or 0) for ln in lines)), "gross": _w(lines, "gross_weight"), "net": _w(lines, "net_weight"), "pure": import_po.pure_total(po) if import_po.pure_total(po) is not None else _w(lines, "pure_weight"),
                      "accepted": ack.get("status") == "confirmed", "ack_status": ack.get("status"), "ack_source": (po.get("supplier_ack") or {}).get("source"),
                      "signed_copies": len(po.get("signed_copies") or []), "resend": bool(copy.get("resend")), "supplier_has": copy.get("version"),
                      "paid": float(pay.get("paid") or 0), "balance_due": float(pay.get("balance_due") or (0 if pay else po.get("total") or 0))})

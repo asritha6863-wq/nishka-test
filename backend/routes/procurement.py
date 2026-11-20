@@ -1118,7 +1118,7 @@ async def _supplier_scorecard(scope: dict, settings: dict) -> dict:
     expected date count as late so the score can't be gamed by never receiving."""
     tol = float(settings.get("price_tolerance_pct") or 0)
     today = datetime.now(timezone.utc).date()
-    pos = await db.proc_purchase_orders.find({**scope, "status": {"$nin": ["draft", "cancelled"]}}, {"_id": 0, "po_id": 1, "supplier_id": 1, "supplier.name": 1, "status": 1, "expected_delivery": 1, "total": 1, "total_aed": 1}).to_list(5000)
+    pos = await db.proc_purchase_orders.find({**scope, "status": {"$nin": ["draft", "cancelled"]}, "is_bill": {"$ne": True}}, {"_id": 0, "po_id": 1, "supplier_id": 1, "supplier.name": 1, "status": 1, "expected_delivery": 1, "total": 1, "total_aed": 1}).to_list(5000)
     po_ids = [p["po_id"] for p in pos]
     grn_last = {g["_id"]: g["last"] for g in await db.proc_grns.aggregate([{"$match": {"po_id": {"$in": po_ids}}}, {"$group": {"_id": "$po_id", "last": {"$max": "$received_at"}}}]).to_list(5000)} if po_ids else {}
     per: Dict[str, dict] = {}
@@ -1286,7 +1286,7 @@ async def update_supplier(supplier_id: str, body: SupplierIn, request: Request):
         raise HTTPException(status_code=403, detail="Only the Procurement team can deactivate a supplier")
     tax = _supplier_tax(body)
     if fx.supplier_currency(existing) and tax["currency"] != fx.supplier_currency(existing):   # pt.545 — country switch flips the order currency
-        open_po = await db.proc_purchase_orders.find_one({"supplier_id": supplier_id, "status": {"$nin": ["cancelled", "closed"]}, "currency": {"$ne": tax["currency"]}}, {"_id": 0, "number": 1, "currency": 1})
+        open_po = await db.proc_purchase_orders.find_one({"supplier_id": supplier_id, "status": {"$nin": ["cancelled", "closed", "billed"]}, "currency": {"$ne": tax["currency"]}}, {"_id": 0, "number": 1, "currency": 1})
         if open_po:
             raise HTTPException(status_code=400, detail=f"{open_po['number']} for this supplier is in {open_po.get('currency') or 'AED'} and still open — close or cancel it before changing the country")
     upd = {**body.model_dump(), **tax}
@@ -1991,6 +1991,9 @@ async def _finalize_bill(pr: dict, actor: dict, settings: dict) -> dict:
            "source": "bill_request", "request_type": "bill", "category_id": pr.get("category_id"), "category_name": pr.get("category_name"), "for_department": pr.get("for_department"),
            "attachments": pr.get("attachments") or [], "requested_by": pr.get("requested_by"), "bank_on_bill": bank_check.clean(bill.get("bank")),   # pt.556
            "created_at": ts, "created_by": _who(actor), "history": [_hist(actor, "approved_via_requisition", f"{pr['number']} · approved through the requisition chain")]}
+    from routes import procurement_bill_po as bill_po   # pt.560 — the approved bill also gets a PO record (not sent to the supplier)
+    po = await bill_po.make(pr, inv, actor, settings)
+    inv.update({"po_id": po["po_id"], "po_number": po["number"]})
     await db.proc_invoices.insert_one(inv)
     if inv["bank_on_bill"] and inv.get("supplier_id"):   # pt.556 — bank on the bill differs from the card → e-mail the alert address
         from routes.procurement_bankcheck import alert_mismatch
@@ -2051,8 +2054,8 @@ async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings:
     elif nxt == "invoice_created":
         upd["approved_at"] = _now()
         inv = await _finalize_bill(pr, actor, settings)
-        upd.update({"inv_id": inv["inv_id"], "inv_number": inv["number"]})
-        hist.append(_hist({"employee_id": "system", "name": "Nishka One"}, "invoice_created", f"{inv['number']} created in Invoices — approved, ready for payment"))
+        upd.update({"inv_id": inv["inv_id"], "inv_number": inv["number"], "po_id": inv.get("po_id"), "po_number": inv.get("po_number")})
+        hist.append(_hist({"employee_id": "system", "name": "Nishka One"}, "invoice_created", f"{inv['number']} created in Invoices — approved, ready for payment · bill PO {inv.get('po_number')}"))
     elif nxt == "issued":
         upd["issued_at"] = _now()
         upd["issued_by"] = _who(actor)
@@ -2853,7 +2856,8 @@ async def get_po(po_id: str, request: Request):
     po["can_remind_supplier"] = po["supplier_ack_state"]["status"] == "awaiting" and po["supplier_ack_state"]["can_remind"] and po["can_email"]
     from routes.procurement_po_signed import can_upload_signed   # pt.554 — supplier's signed & stamped PO copy
     po["can_upload_signed"] = await can_upload_signed(po, actor, caps, po["can_manage"])
-    po["can_request_payment"] = po["status"] in payreq.PAYABLE_PO and (caps["procurement"] or caps["admin"] or po["can_manage"]) and po["payments"]["remaining"] > 0
+    po["can_request_payment"] = po["status"] in payreq.PAYABLE_PO and (caps["procurement"] or caps["admin"] or po["can_manage"]) and po["payments"]["remaining"] > 0 \
+        and not (po.get("is_bill") and any(i.get("status") == "paid" for i in po["invoices"]))   # pt.560 — a bill already paid on its invoice
     po["can_approve_payment"] = payreq.can_approve(actor, caps, settings)  # pt.517 — Finance head (or admin on behalf)
     po["can_mark_paid"] = payreq.can_pay(actor, caps, settings) and in_pay_scope(await pay_scope(actor, caps), po_id=po["po_id"])  # pt.517 / pt.555
     po["can_send_statement"] = bool(po["can_manage"] or caps["procurement"] or caps["admin"] or po["can_mark_paid"]) and po["payments"]["paid"] > 0  # pt.518
@@ -3394,7 +3398,10 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
         "signers": signers, "pr_number": pr.get("number") or po.get("pr_number"),
         "company_seal": seal_on(po), "seal": po_docs.company_seal() if with_images and seal_on(po) else None,
     }
-    if import_po.applies(po, pr.get("category_id"), live_sup if live_sup.get("country") else sup):   # pt.553 — jewellery import → helpers/import_po_pdf.py
+    if po.get("is_bill"):   # pt.560 — bill PO: 'not sent' line, approvals instead of signatures
+        from routes import procurement_bill_po as bill_po
+        ctx.update(bill_po.pdf_extras(po, pr))
+    elif import_po.applies(po, pr.get("category_id"), live_sup if live_sup.get("country") else sup):   # pt.553 — jewellery import → helpers/import_po_pdf.py
         ctx.update(import_po.context(po, settings, live_sup, ctx["lines"], int(credit or 0)))
     return ctx
 
@@ -3860,7 +3867,9 @@ async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str =
     q = float(qty or 1)
     if q <= 0:
         raise HTTPException(status_code=400, detail="Quantity must be greater than zero")
-    desc = (description or "").strip() or (f"SIM card — {ticket['sim_details']['text']}" if (ticket.get("sim_details") or {}).get("text") else "") \
+    sim = ticket.get("sim_details") or {}   # pt.560 — IT's network + package first, then what the requester asked for
+    sim_txt = " · ".join(x for x in [((sim.get("it") or {}).get("text") or "").replace("IT picked ", ""), sim.get("text") or ""] if x)
+    desc = (description or "").strip() or (f"SIM card — {sim_txt}" if sim_txt else "") \
         or str(ticket.get("device_name") or ticket.get("type_name") or ticket.get("title") or "Hardware").strip().title()
     line = {"line_id": str(uuid.uuid4())[:8], "item_id": None, "description": desc[:200], "qty": q, "unit": "pcs", "est_unit_price": _r2(est_unit_price), "est_total": _r2(q * _r2(est_unit_price))}
     ts = _now()
@@ -4216,6 +4225,9 @@ async def dashboard(request: Request):
         {"$match": {**po_spend_scope, "status": {"$nin": ["draft", "cancelled"]}}},
         {"$group": {"_id": {"$substr": ["$created_at", 0, 7]}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}, "n": {"$sum": 1}}}, {"$sort": {"_id": -1}}, {"$limit": 6},
     ]).to_list(6)
+    from routes import procurement_dash_extra as dash_x   # pt.560 — bills + HO issues + spend split
+    spend_split = await dash_x.spend_split(po_spend_scope, pr_spend_scope)
+    bills_x, issues_x = await asyncio.gather(dash_x.bills(pr_scope, inv_scope, PR_STAGES), dash_x.issues(pr_scope, PR_STAGES))
     top_suppliers = await db.proc_purchase_orders.aggregate([
         {"$match": {**po_spend_scope, "status": {"$nin": ["draft", "cancelled"]}}},
         {"$group": {"_id": "$supplier.name", "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}, "n": {"$sum": 1}}}, {"$sort": {"value": -1}}, {"$limit": 5},
@@ -4242,7 +4254,8 @@ async def dashboard(request: Request):
         "overdue_deliveries": deliveries["overdue"] or overdue,
         "invoices_pending": {"n": sum(i["n"] for i in inv_pending), "value": _r2(sum(i["value"] for i in inv_pending)), "mismatch": next((i["n"] for i in inv_pending if i["_id"] == "mismatch"), 0)},
         "invoices_unpaid": {"n": inv_unpaid[0]["n"] if inv_unpaid else 0, "value": _r2(inv_unpaid[0]["value"]) if inv_unpaid else 0},
-        "spend_by_month": [{"month": s["_id"], "value": _r2(s["value"]), "n": s["n"]} for s in reversed(spend)],
+        "spend_by_month": spend_split or [{"month": s["_id"], "value": _r2(s["value"]), "n": s["n"], "po": _r2(s["value"]), "bill": 0.0, "issue": 0.0} for s in reversed(spend)],
+        "bills": bills_x, "issues": issues_x,
         "top_suppliers": [{"name": s["_id"], "value": _r2(s["value"]), "n": s["n"]} for s in top_suppliers],
         "by_branch": [{"branch": b["_id"], "value": _r2(b["value"]), "n": b["n"]} for b in by_branch],
         "recent": recent, "inbox_count": inbox["count"], "caps": caps,

@@ -233,7 +233,8 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
     band = Table([[Paragraph("PURCHASE ORDER", S["band"])]], colWidths=[CONTENT_W], rowHeights=[22 * f])
     band.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), PINK), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
     el.append(band)
-    # ── Delivery to / Invoice to ──
+    if ctx.get("bill_note"):   # pt.560 — bill PO: recorded for the books, never sent to the supplier
+        el += [Spacer(1, 3), Paragraph(f"<font color='#B42318'><b>{_esc(ctx['bill_note'])}</b></font>", S["body_c"]), Spacer(1, 3)]
     half = CONTENT_W / 2
     d, i = ctx["deliver_to"], ctx["invoice_to"]
     po = ctx["po"]

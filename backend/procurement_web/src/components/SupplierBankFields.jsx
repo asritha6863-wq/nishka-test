@@ -11,7 +11,7 @@ export function SupplierBankFields({ edit, setEdit }) {
     <div className="sm:col-span-2 rounded-xl bg-paper p-3 grid sm:grid-cols-2 gap-3" data-testid="supplier-export-bank">
       <div className="sm:col-span-2 label mb-0">Exporter &amp; bank details · printed on the import PO</div>
       <Field label="PAN"><Input value={edit.pan || ''} onChange={(e) => setEdit({ ...edit, pan: e.target.value.toUpperCase() })} maxLength={12} placeholder="e.g. AADFV5909Q" data-testid="supplier-pan" /></Field>
-      <Field label="GJEPC RCMC"><Input value={edit.rcmc || ''} onChange={set('rcmc')} placeholder="e.g. GJEPC/RO-CHE/7000004731/M/IV" data-testid="supplier-rcmc" /></Field>
+      <Field label="GJEPC No." hint="Membership number only — the validity year is not printed"><Input value={edit.rcmc || ''} onChange={set('rcmc')} placeholder="e.g. GJEPC/RO-CHE/7000004731/M/IV" data-testid="supplier-rcmc" /></Field>
       <Field label="Beneficiary name" hint="As on the supplier's signed bank letter"><Input value={edit.bank_beneficiary || ''} onChange={set('bank_beneficiary')} data-testid="supplier-bank-beneficiary" /></Field>
       <Field label="Beneficiary bank"><Input value={edit.bank_name || ''} onChange={set('bank_name')} placeholder="e.g. City Union Bank Limited" data-testid="supplier-bank-name" /></Field>
       <Field label="Account no."><Input value={edit.bank_account || ''} onChange={set('bank_account')} data-testid="supplier-bank-account" /></Field>

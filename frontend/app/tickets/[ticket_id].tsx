@@ -30,6 +30,7 @@ import { SetupHandover } from '../../components/tickets/SetupHandover';
 import { TicketAlerts } from '../../components/tickets/TicketAlerts';
 import { HandoffModal, LoopedInList, Looped } from '../../components/tickets/HandoffModal';
 import { PaymentCorrectionCard } from '../../components/tickets/PaymentCorrectionCard';
+import { SimPackageCard } from '../../components/tickets/SimPackageCard';
 import { RatingStrip } from '../../components/tickets/RatingStrip';
 import { LowRatingFollowUp } from '../../components/tickets/LowRatingFollowUp';
 import { CoachingPanel } from '../../components/tickets/CoachingPanel';
@@ -852,6 +853,7 @@ export default function TicketDetailPage() {
                   <Text style={styles.infoValue}>{(ticket as any).sim_details.text}</Text>
                 </View>
               )}
+              {(ticket as any).device_kind === 'sim' && <SimPackageCard ticket={ticket} canEdit={!!isITSide && !['closed', 'resolved', 'rejected'].includes(ticket.status)} onSaved={loadTicket} />}
               <View style={styles.infoCard}>
                 <Ionicons name="calendar-outline" size={20} color={Colors.textSecondary} />
                 <Text style={styles.infoLabel}>Created</Text>

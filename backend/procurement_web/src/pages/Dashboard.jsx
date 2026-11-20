@@ -5,26 +5,11 @@ import { get } from '../api';
 import { DhText } from '../components/Money';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Stat, Empty, useAsync, Badge, GradePill } from '../ui';
-import { money, amount, fmtDateTime, actionLabel } from '../format';
+import { money, fmtDateTime, actionLabel } from '../format';
 import { SpendCard } from '../SpendCard';
 import { SignaturesBoard } from '../components/SignaturesBoard';
 import { AckBoard } from '../components/AckBoard';
-
-function Bars({ data }) {
-  const max = Math.max(...data.map((d) => d.value), 1);
-  if (!data.length) return <Empty title="No purchase orders yet" hint="Spend appears here once the first PO is issued." />;
-  return (
-    <div className="flex items-end gap-3 h-40 pt-2" data-testid="spend-bars">
-      {data.map((d) => (
-        <div key={d.month} className="flex-1 flex flex-col items-center gap-1 group">
-          <div className="text-[11px] num text-ink/60 opacity-0 group-hover:opacity-100 transition-opacity">{amount(d.value)}</div>
-          <div className="w-full rounded-t-lg bg-brand/85 group-hover:bg-brand-deep transition-colors" style={{ height: `${Math.max(6, (d.value / max) * 120)}px` }} />
-          <div className="text-[11px] font-bold text-ink/55">{d.month.slice(5)}/{d.month.slice(2, 4)}</div>
-        </div>
-      ))}
-    </div>
-  );
-}
+import { SpendBars, BillsCard, IssuesCard } from '../components/DashBillsIssues';
 
 export default function Dashboard() {
   const nav = useNavigate();
@@ -38,7 +23,7 @@ export default function Dashboard() {
     <>
       <PageHeader eyebrow="Overview" title={`${greet}, ${(me?.name || '').split(' ')[0]}`} sub={`${d.open_prs || 0} open requisitions · ${d.inbox_count || 0} item(s) waiting for you`}
         actions={<div className="flex flex-wrap gap-2 justify-end">{(me?.po_categories || []).map((c) => <button key={c.category_id} className="btn-ghost" style={{ borderColor: c.color || undefined }} onClick={() => nav(`/requisitions/new?reorder=${c.category_id}`)} data-testid={`dash-reorder-${c.category_id}`}><Boxes size={16} /> Reorder {c.name.split(' (')[0]}</button>)}<button className="btn-ghost" onClick={() => nav('/requisitions/new?joiner=1')} data-testid="dash-joiner"><UserPlus size={16} /> New joiner kit</button><button className="btn-primary" onClick={() => nav('/requisitions/new')} data-testid="dash-new-pr"><Plus size={16} /> New requisition</button></div>} />
-      <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3 mb-6">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-3 mb-6">
         <Stat label="Awaiting approval" value={d.pending_approval || 0} tone="brand" sub="requisitions in the chain" onClick={() => nav('/approvals')} testId="stat-pending" />
         <Stat label="Aging requisitions" value={d.aging_count || 0} tone={d.aging_count ? 'amber' : 'ink'} sub={`> ${d.aging_limit_days || 2} working days at one stage`} onClick={() => nav('/approvals')} testId="stat-aging" />
         <Stat label="Open POs" value={d.open_pos?.n || 0} tone="sky" sub={money(d.open_pos?.value)} onClick={() => nav('/purchase-orders?status=issued,partially_received')} testId="stat-open-pos" />
@@ -46,9 +31,11 @@ export default function Dashboard() {
         <Stat label="Invoices to approve" value={d.invoices_pending?.n || 0} tone={d.invoices_pending?.mismatch ? 'amber' : 'moss'} sub={`${d.invoices_pending?.mismatch || 0} with mismatches`} onClick={() => nav('/invoices?status=matched,mismatch')} testId="stat-invoices" />
         <Stat label="Approved, unpaid" value={money(d.invoices_unpaid?.value)} tone="ink" sub={`${d.invoices_unpaid?.n || 0} invoice(s)`} onClick={() => nav('/invoices?status=approved')} testId="stat-unpaid" />
         <Stat label="Your inbox" value={d.inbox_count || 0} tone="moss" sub="actions waiting" onClick={() => nav('/approvals')} testId="stat-inbox" />
+        <Stat label="Bills to pay" value={d.bills?.unpaid?.n || 0} tone={d.bills?.unpaid?.n ? 'amber' : 'ink'} sub={money(d.bills?.unpaid?.value)} onClick={() => nav('/purchase-orders?tab=bills')} testId="stat-bills" />
+        <Stat label="HO → store issues" value={(d.issues?.waiting?.n || 0)} tone={d.issues?.waiting?.n ? 'sky' : 'ink'} sub={`${d.issues?.issued_month?.n || 0} issued this month`} onClick={() => nav('/requisitions?tab=all&type=issue')} testId="stat-issues" />
       </div>
       <div className="grid lg:grid-cols-3 gap-4">
-        <Card title="Spend by month (POs)" className="lg:col-span-2 rise rise-1" testId="card-spend"><Bars data={d.spend_by_month || []} /></Card>
+        <Card title="Spend by month · POs, bills & HO issues" className="lg:col-span-2 rise rise-1" testId="card-spend"><SpendBars data={d.spend_by_month || []} /></Card>
         <Card title="Top suppliers" className="rise rise-2" testId="card-suppliers">
           {!d.top_suppliers?.length ? <Empty title="No supplier spend yet" /> : (
             <ul className="divide-y divide-ink/[0.06]">
@@ -62,6 +49,8 @@ export default function Dashboard() {
             </ul>
           )}
         </Card>
+        <BillsCard b={d.bills} />
+        <IssuesCard i={d.issues} />
         {d.spend_view && <div className="lg:col-span-2"><SpendCard /></div>}
         <Card title="Requisition value by store" className="rise rise-2" testId="card-branches">
           {!d.by_branch?.length ? <Empty title="No requisitions yet" /> : (

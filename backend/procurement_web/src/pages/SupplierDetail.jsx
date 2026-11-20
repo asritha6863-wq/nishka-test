@@ -7,6 +7,7 @@ import { Card, PageHeader, Spinner, Table, Badge, Notice, useToast, useAsync, Em
 import { money, fmtDate } from '../format';
 import { DeliveryPill } from '../components/DeliveryPill';
 import { SupplierModal, toForm } from '../components/SupplierModal';
+import { DocsCard } from '../components/DocsCard';
 
 /** pt.343 — supplier page: contact card, scorecard and every purchase order with PDF version, delivery and e-mail status */
 export default function SupplierDetail() {
@@ -38,12 +39,13 @@ export default function SupplierDetail() {
       <div className="grid lg:grid-cols-[320px_1fr] gap-4 items-start">
         <Card title="Contact & terms" className="rise" testId="supplier-contact-card">
           <dl className="text-[13px] space-y-2.5">
-            {[['Contact', s.contact_person], ['Phone', s.phone, Phone], ['E-mail', s.email, Mail], ['Website', s.website, Globe], ['Address', [s.address, s.address2].filter(Boolean).join(', '), MapPin], ['Country', s.country ? `${s.country} · ordered in ${s.country === 'UAE' ? 'AED' : 'USD'}` : ''], [s.tax_label || 'TRN', s.trn], ...(s.iec_code ? [['IEC code', s.iec_code]] : []), ...(s.pan ? [['PAN', s.pan]] : []), ...(s.rcmc ? [['GJEPC RCMC', s.rcmc]] : []), ...(s.bank_account ? [['Bank', [s.bank_name, s.bank_branch, `A/c ${s.bank_account}`, s.bank_ifsc && `IFSC ${s.bank_ifsc}`, s.bank_swift && `SWIFT ${s.bank_swift}`].filter(Boolean).join(', ')]] : []), ...((s.bank_intermediaries || []).length ? [['Intermediary banks', s.bank_intermediaries.map((x) => [x.bank, x.swift].filter(Boolean).join(' · ')).join(' | ')]] : []), ['Payment terms', s.payment_terms], ['Lead time', s.lead_time_days != null ? `${s.lead_time_days} days` : null]].map(([k, v, Icon]) => (
+            {[['Contact', s.contact_person], ['Phone', s.phone, Phone], ['E-mail', s.email, Mail], ['Website', s.website, Globe], ['Address', [s.address, s.address2].filter(Boolean).join(', '), MapPin], ['Country', s.country ? `${s.country} · ordered in ${s.country === 'UAE' ? 'AED' : 'USD'}` : ''], [s.tax_label || 'TRN', s.trn], ...(s.iec_code ? [['IEC code', s.iec_code]] : []), ...(s.pan ? [['PAN', s.pan]] : []), ...(s.rcmc ? [['GJEPC No.', s.rcmc]] : []), ...(s.bank_account ? [['Bank', [s.bank_name, s.bank_branch, `A/c ${s.bank_account}`, s.bank_ifsc && `IFSC ${s.bank_ifsc}`, s.bank_swift && `SWIFT ${s.bank_swift}`].filter(Boolean).join(', ')]] : []), ...((s.bank_intermediaries || []).length ? [['Intermediary banks', s.bank_intermediaries.map((x) => [x.bank, x.swift].filter(Boolean).join(' · ')).join(' | ')]] : []), ['Payment terms', s.payment_terms], ['Lead time', s.lead_time_days != null ? `${s.lead_time_days} days` : null]].map(([k, v, Icon]) => (
               <div key={k} className="flex justify-between gap-3"><dt className="text-ink/50 inline-flex items-center gap-1">{Icon && <Icon size={12} />}{k}</dt><dd className="font-semibold text-right break-all" data-testid={`supplier-field-${k.toLowerCase().replace(/[^a-z]/g, '')}`}>{v || <span className="text-ink/35">—</span>}</dd></div>))}
           </dl>
           {!s.email && <div className="mt-3"><Notice tone="warn" testId="supplier-no-email">No e-mail on file — purchase orders cannot be e-mailed to this supplier until one is added.</Notice></div>}
           {s.notes && <div className="mt-4 rounded-xl bg-paper p-3 text-[13px]"><div className="label">Notes</div>{s.notes}</div>}
         </Card>
+        <div className="lg:row-start-2"><DocsCard title="Supplier documents" docs={s.documents} uploadPath={`/api/procurement/suppliers/${s.supplier_id}/documents`} canUpload={!!(caps.supplier_editor || caps.admin)} onChange={reload} testId="supplier-docs" /></div>
         <Card title={`Purchase orders · ${(data.purchase_orders || []).length}`} pad={false} className="rise rise-1" testId="supplier-po-history">
           <Table testId="supplier-po-table" rows={data.purchase_orders || []} rowKey={(p) => p.po_id} onRow={(p) => nav(`/purchase-orders/${p.po_id}`)} empty={<Empty title="No purchase orders yet" hint="POs raised for this supplier appear here with their PDF version, delivery and e-mail status." />} cols={[
             { h: 'PO', render: (p) => <><div className="num font-bold" data-testid={`sup-po-${p.number}`}>{p.number}</div><div className="text-[11px] text-ink/45">{p.pr_number} · {p.branch}</div></> },

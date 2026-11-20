@@ -24,7 +24,7 @@ router = APIRouter(prefix="/api/procurement", tags=["procurement-payments"])
 COLL = "proc_payment_requests"
 KIND = "payreq"  # approval-engine adapter (routes/approval_adapters.py)
 KINDS = {"advance": "Advance", "balance": "Balance", "full": "Full payment"}
-PAYABLE_PO = ("issued", "partially_received", "received", "closed")
+PAYABLE_PO = ("issued", "partially_received", "received", "closed", "billed")   # pt.560 — bill POs: the requester asks for the payment
 OPEN = ("requested", "approved")
 STATUS_TEXT = {"requested": "waiting for approval", "approved": "approved — waiting for payment", "paid": "paid", "rejected": "rejected", "cancelled": "withdrawn"}
 
@@ -476,6 +476,11 @@ async def mark_paid(req_id: str, body: PaidIn, request: Request):
     if rec["status"] != "approved":
         raise HTTPException(status_code=400, detail=f"This request is already {STATUS_TEXT.get(rec['status'], rec['status'])}")
     po = await _get_po(rec["po_id"], actor, caps)
+    if po.get("is_bill"):   # pt.560 — same bank check as paying the bill's invoice directly
+        from routes.procurement_bankcheck import state as bank_state
+        inv = await db.proc_invoices.find_one({"po_id": po["po_id"], "bank_on_bill": {"$nin": [None, {}]}}, {"_id": 0, "supplier_id": 1, "bank_on_bill": 1, "bank_verified": 1})
+        if inv and (await bank_state(inv.get("supplier_id"), inv["bank_on_bill"], inv.get("bank_verified")))["needs_check"]:
+            raise HTTPException(status_code=400, detail="The bank on this bill differs from the supplier's card — confirm the new details with the supplier by phone first")
     ref = (body.payment_ref or "").strip()[:120]
     if not ref:
         raise HTTPException(status_code=400, detail="Enter the bank / transfer reference")

@@ -10,6 +10,7 @@ import { DhText, CurName } from '../components/Money.jsx';
 import { OnBehalfButtons } from '../components/SignaturesBoard';
 import { SignaturePad, paintStrokes } from '../components/SignaturePad';
 import { PaymentsCard } from '../components/PaymentsCard';
+import { DocsCard, PureSummary } from '../components/DocsCard';
 import { PoApprovalCard } from '../components/PoApproval';
 import { SendToSupplierModal, ResendBanner } from '../components/SendToSupplier';
 import { PoDateModal, PoDateNote, PoDateResend } from '../components/PoDate.jsx';
@@ -189,7 +190,7 @@ export default function PurchaseOrderDetail() {
       toast('Print details saved', 'success'); setModal(null); await reload();
     } catch (e) { setErr(e.detail || 'Save failed'); } finally { setBusy(false); }
   };
-  const canPrintEdit = !!po?.can_manage && !['cancelled', 'closed'].includes(po?.status);
+  const canPrintEdit = !!po?.can_manage && !['cancelled', 'closed', 'billed'].includes(po?.status);
   const setSeal = async (v) => { setBusy(true); try { setPo(await put(`/api/procurement/purchase-orders/${id}/company-seal`, { company_seal: v })); toast(v ? 'Company seal on — the PDF is stamped' : 'Company seal off — the PDF prints without it', 'success'); } catch (e) { toast(e.detail || 'Could not change the seal', 'error'); } finally { setBusy(false); } };
   const sigOk = po.signatures?.complete !== false;
   const sigTitle = sigOk ? undefined : `Blocked — signatures missing: ${po.signatures.missing.map((m) => m.label).join(', ')}`;
@@ -242,7 +243,8 @@ export default function PurchaseOrderDetail() {
           {['draft', 'issued'].includes(po.status) && caps.procurement && <button className="btn-ghost text-rust" onClick={() => setModal('cancel')} data-testid="po-cancel-btn"><Ban size={15} /> Cancel</button>}
         </>} />
 
-      <SignaturesBanner po={po} busy={busy} meId={me?.employee_id} canSignFor={!!(caps.admin || caps.procurement || ['007', '110'].includes(String(me?.employee_id)) || String(me?.role || '').toLowerCase() === 'hr')} onSigned={reload} onRemind={(caps.procurement || caps.admin || po.can_email) ? remindSigners : null} />
+      {po.is_bill && <div className="mb-4"><Notice tone="warn" testId="po-bill-banner"><b>Bill record — not sent to the supplier.</b> Supplier bill <span className="num">{po.bill?.bill_no || '—'}</span> · invoice <button className="num underline decoration-dotted font-bold" onClick={() => nav(`/invoices/${po.bill?.inv_id}`)} data-testid="po-bill-invoice-link">{po.bill?.inv_number}</button> · approved through <button className="num underline decoration-dotted font-bold" onClick={() => nav(`/requisitions/${po.pr_id}`)} data-testid="po-bill-pr-link">{po.pr_number}</button>. To get it paid, use <b>Ask for payment</b> below — the Finance head approves, Accounts pays and the invoice is settled.</Notice></div>}
+      {!po.is_bill && <SignaturesBanner po={po} busy={busy} meId={me?.employee_id} canSignFor={!!(caps.admin || caps.procurement || ['007', '110'].includes(String(me?.employee_id)) || String(me?.role || '').toLowerCase() === 'hr')} onSigned={reload} onRemind={(caps.procurement || caps.admin || po.can_email) ? remindSigners : null} />}
       <AuditBanner audit={po.audit} />
       <ResendBanner po={po} busy={busy} canEmail={po.can_email && sigOk} canWa={po.can_send_supplier && sigOk} onEmail={emailSupplier} onWhatsApp={waAgain} />
       {!po.supplier_copy?.resend && <PoDateResend po={po} />}
@@ -267,7 +269,7 @@ export default function PurchaseOrderDetail() {
               {cur !== 'AED' && <div className="flex justify-end gap-6 text-[12px] text-ink/55" data-testid="po-total-aed"><span>AED value · <DhText text={po.fx_text || ''} /></span><span className="num w-32 text-right font-bold text-ink">{fmtMoney(po.total_aed)}</span></div>}
             </div>
           </Card>
-          <Card title={`Goods receipts · ${po.grns.length}`} pad={false} className="rise rise-1" testId="po-grns">
+          {!po.is_bill && <Card title={`Goods receipts · ${po.grns.length}`} pad={false} className="rise rise-1" testId="po-grns">
             <Table testId="po-grn-table" rows={po.grns} rowKey={(g) => g.grn_id} empty={<Empty title="Nothing received yet" hint={po.status === 'draft' ? 'Issue the PO first.' : 'Use “Receive goods” when the delivery arrives.'} />} cols={[
               { h: 'GRN', render: (g) => <span className="num font-bold">{g.number}</span> },
               { h: 'Received', render: (g) => fmtDate(g.received_at) },
@@ -284,7 +286,7 @@ export default function PurchaseOrderDetail() {
               { h: 'Units', right: true, render: (g) => qty(g.lines.reduce((s, l) => s + l.received_qty, 0)) },
               { h: 'Value', right: true, render: (g) => money(g.total_value) },
             ]} />
-          </Card>
+          </Card>}
           <Card title={`Supplier invoices · ${po.invoices.length}`} pad={false} className="rise rise-2" testId="po-invoices">
             <Table testId="po-inv-table" rows={po.invoices} rowKey={(i) => i.inv_id} onRow={(i) => nav(`/invoices/${i.inv_id}`)} empty={<Empty title="No invoices recorded" />} cols={[
               { h: 'Invoice', render: (i) => <><span className="num font-bold">{i.supplier_invoice_no}</span> <span className="text-[11px] text-ink/40 num">{i.number}</span></> },
@@ -296,7 +298,8 @@ export default function PurchaseOrderDetail() {
           <PaymentsCard po={po} canRequest={!!po.can_request_payment} canApprove={!!po.can_approve_payment} canPay={!!po.can_mark_paid} canStatement={!!po.can_send_statement} onChange={reload} />
         </div>
         <div className="space-y-4">
-          <PoApprovalCard po={po} onChanged={reload} />
+          {!po.is_bill && <PoApprovalCard po={po} onChanged={reload} />}
+          <DocsCard title="PO documents" docs={po.attachments} uploadPath={`/api/procurement/purchase-orders/${po.po_id}/documents`} canUpload={!!po.can_manage && !['cancelled'].includes(po.status)} onChange={reload} testId="po-docs" />
           <Card title="Supplier" className="rise rise-1" testId="po-supplier">
             <button type="button" className="font-bold text-[15px] text-brand hover:underline text-left" onClick={() => nav(`/suppliers/${po.supplier_id}`)} data-testid="po-supplier-link">{po.supplier?.name}</button>
             <div className="text-[12.5px] text-ink/60 mt-1 space-y-0.5">{po.supplier?.contact_person && <div>{po.supplier.contact_person}</div>}{po.supplier?.phone && <div>{po.supplier.phone}</div>}{po.supplier?.email ? <div data-testid="po-supplier-email">{po.supplier.email}</div> : <div className="text-amber" data-testid="po-supplier-no-email">No e-mail on file</div>}{po.supplier?.website && <div>{po.supplier.website}</div>}{po.supplier?.address && <div>{po.supplier.address}</div>}{po.supplier?.trn && <div data-testid="po-supplier-tax">{po.supplier.tax_label || 'TRN'} {po.supplier.trn}</div>}</div>
@@ -305,6 +308,7 @@ export default function PurchaseOrderDetail() {
             <SupplierAck ack={po.supplier_ack} />
             <AckReminders po={po} busy={busy} onRemind={remindSupplier} />
             <SignedCopy po={po} onChanged={reload} />
+            <PureSummary rows={po.import_details?.pure_summary} />
           </Card>
           <Card title="Details" className="rise rise-2" testId="po-details">
             <dl className="text-[13px] space-y-2.5">{[['Status', <Badge status={po.status} />], ['Currency', <span data-testid="po-detail-currency"><CurName cur={cur} />{cur !== 'AED' && po.fx_text ? <span className="block text-[11px] text-ink/50 font-normal"><DhText text={po.fx_text} /></span> : null}</span>], ['Cost center', po.branch], ['Expected delivery', fmtDate(po.expected_delivery)], ['Delivery', <DeliveryPill d={po.delivery} />], ['Payment condition', <span data-testid="po-detail-paycond">{po.payment_condition || po.payment_terms || '—'}</span>], ['Valid till', po.valid_till ? fmtDate(po.valid_till) : '—'], ['Credit period', `${po.credit_days ?? 0} days`], ['Quotation ref', po.ref_no ? `${po.ref_no}${po.ref_date ? ' · ' + fmtDate(po.ref_date) : ''}` : '—'], ['PDF version', po.version ?? 0], ['PDF layout', <span data-testid="po-detail-layout">{po.import_layout ? 'Import of jewellery (landscape)' : 'Standard'}</span>],

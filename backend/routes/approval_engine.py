@@ -261,8 +261,18 @@ async def _state(rec: dict, a: Adapter, item: Optional[dict]) -> str:
     return "ok"
 
 
-async def _closed(state: str, rec: Optional[dict], a: Optional[Adapter], item: Optional[dict]) -> HTMLResponse:
+def _fail(token: str, rec: Optional[dict], a: Optional[Adapter], s: dict, state: str, detail: str = "") -> None:
+    """pt.560 — failed link → Javeed + admins (helpers/link_alerts). Re-opening a link already decided from is not a failure."""
+    if state == "used" and (rec or {}).get("action"):
+        return
+    from helpers import link_alerts
+    link_alerts.report(token_hash=(rec or {}).get("token_hash") or (_hash(token) if token else ""), area=a.label if a else "approval", title=s.get("title") or "",
+                       state=state, detail=detail, employee_id=(rec or {}).get("employee_id") or "", channel=(rec or {}).get("channel") or "", link=s.get("link") or "")
+
+
+async def _closed(state: str, rec: Optional[dict], a: Optional[Adapter], item: Optional[dict], token: str = "") -> HTMLResponse:
     s = await a.summary(item, rec["sub"]) if a and item else {}
+    _fail(token, rec, a, s, state)
     title = s.get("title") or "this request"
     hrs = WA_HOURS if (rec or {}).get("channel") == "whatsapp" else MAIL_HOURS
     msg = {"used": ("✓ Already recorded", f"You already decided on {title} from this link."),
@@ -301,7 +311,7 @@ def _form(token: str, rec: dict, a: Adapter, s: dict, who: str, mode: str = "", 
 async def approve_page(token: str, a: str = ""):
     rec, ad, item = await _load(token)
     if not rec:
-        return await _closed("gone", None, None, None)
+        return await _closed("gone", None, None, None, token)
     state = await _state(rec, ad, item)
     if state != "ok":
         return await _closed(state, rec, ad, item)
@@ -312,7 +322,7 @@ async def approve_page(token: str, a: str = ""):
 async def approve_decide(token: str, request: Request, action: str = Form(...), note: str = Form("")):
     rec, ad, item = await _load(token)
     if not rec:
-        return await _closed("gone", None, None, None)
+        return await _closed("gone", None, None, None, token)
     state = await _state(rec, ad, item)
     if state != "ok":
         return await _closed(state, rec, ad, item)
@@ -325,6 +335,7 @@ async def approve_decide(token: str, request: Request, action: str = Form(...), 
         return _form(token, rec, ad, s, who, "reject", "A short reason is required to reject — please add one.", note)
     u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "is_active": 1})
     if not u or u.get("is_active") is False:
+        _fail(token, rec, ad, s, "inactive")
         return _page("Not allowed", "<h1 class='bad'>This account is not active</h1><p>Please contact your administrator.</p>", 403, head=ad.head)
     now = _now()
     if not await db[TOKENS].find_one_and_update({"_id": rec["_id"], "used_at": None}, {"$set": {"used_at": now, "used_ip": _ip(request), "action": action}}):
@@ -336,6 +347,7 @@ async def approve_decide(token: str, request: Request, action: str = Form(...), 
         if not isinstance(e, HTTPException):
             logger.exception("[approvals] %s %s failed", action, rec["kind"])
         await db[TOKENS].update_one({"_id": rec["_id"]}, {"$set": {"used_at": None, "last_error": detail[:200]}})
+        _fail(token, rec, ad, s, "error", detail[:200])
         back = f"<a class='alt' href='{html.escape(_rel(token))}' data-testid='approve-retry'>← Back and try again</a>"
         return _page("Could not record", f"<h1 class='bad'>Could not record your decision</h1><p data-testid='approve-error'>{html.escape(detail)}</p>{back}{_app(s)}", 400, head=ad.head)
     await db[TOKENS].update_many({"kind": rec["kind"], "ref": rec["ref"], "sub": rec["sub"], "employee_id": eid, "used_at": None}, {"$set": {"used_at": now, "superseded": True}})

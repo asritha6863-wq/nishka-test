@@ -69,23 +69,7 @@ async def _blocked_by(eid: str) -> str:
 @router.get("")
 async def list_blocked(request: Request, include_test: bool = False):
     _require_admin(request)
-    from helpers.permissions import is_full_access
-    from routes.procurement import _access_sets, has_module_access
-    why, waiting, _sets = await asyncio.gather(_reasons(), _waiting(), _access_sets())
-    ids = list(set(why) | set(waiting))
-    ovr = {o["employee_id"]: o async for o in db.user_rbac_overrides.find({"employee_id": {"$in": ids}, "permissions.procurement": {"$exists": True}}, {"_id": 0, "employee_id": 1})}
-    rows = []
-    async for u in db.users.find({"employee_id": {"$in": ids}, "is_active": {"$ne": False}, **({} if include_test else {"is_test_account": {"$ne": True}})},
-                                 {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "department": 1, "designation": 1, "is_admin": 1}):
-        eid = str(u["employee_id"])
-        if is_full_access(eid, u.get("role") or "") or (eid not in ovr and (u.get("is_admin") or await has_module_access(u))):
-            continue   # no hand override → the data-driven rule decides (same as verify_permission), checked cheaply
-        if await verify_permission(eid, "procurement", "view"):
-            continue
-        u.pop("is_admin", None)
-        rows.append({**u, "reasons": list(dict.fromkeys(why.get(eid) or [])), "waiting": waiting.get(eid) or [], "blocked_by": await _blocked_by(eid)})
-    rows.sort(key=lambda r: (-len(r["waiting"]), str(r.get("name") or "")))
-    return {"rows": rows, "count": len(rows), "waiting_requests": sum(len(r["waiting"]) for r in rows)}
+    return await _blocked_rows(include_test)
 
 
 @router.post("/{employee_id}/grant")
@@ -106,3 +90,57 @@ async def grant(employee_id: str, request: Request):
     await log_permission_change("rbac_override_set", "employee", employee_id, by, {"action": "Procurement access given from the approver warning (Permission Center)"},
                                 before={"procurement": old}, after={"procurement": acts})
     return {"success": True, "employee_id": employee_id, "name": u.get("name"), "procurement": acts, "ok": await verify_permission(employee_id, "procurement", "view")}
+
+
+# ── pt.560 — weekly summary (Monday 10:00 UAE, routes/scheduled_jobs) → Javeed WhatsApp + in-app, admins in-app + e-mail ──
+def _weekly_text(rows: list) -> tuple:
+    waiting = sum(len(r["waiting"]) for r in rows)
+    head = f"🔒 Weekly check · {len(rows)} approver{'s' if len(rows) != 1 else ''} cannot open Procurement" + (f" · {waiting} request{'s' if waiting != 1 else ''} waiting on them" if waiting else "")
+    lines = [f"• {r.get('name') or r['employee_id']} ({r['employee_id']}) — {', '.join(r['reasons'][:3]) or 'approver'}" + (f" · waiting: {', '.join(w['number'] for w in r['waiting'][:4])}" if r["waiting"] else "") for r in rows[:15]]
+    more = [f"… and {len(rows) - 15} more"] if len(rows) > 15 else []
+    return head, "\n".join(lines + more + ["Fix: admin portal → Permission Center → 'Give Procurement access' next to each name."])
+
+
+async def run_weekly_report(dry_run: bool = False) -> dict:
+    import html as _html
+    from helpers import admin_alerts
+    from routes.procurement_alerts import _html as mail_html, app_url
+    rows = (await _blocked_rows())["rows"]
+    if not rows:
+        return {"skipped": "every approver can open Procurement", "count": 0}
+    head, body = _weekly_text(rows)
+    if dry_run:
+        return {"dry_run": True, "count": len(rows), "title": head, "text": body, "recipients": [p["employee_id"] for p in await admin_alerts._people(False)]}
+    html = mail_html("Approvers who cannot open Procurement", _html.escape(head), [(_html.escape(f"{r.get('name') or ''} ({r['employee_id']})"), _html.escape(
+        "; ".join(r["reasons"][:4]) + (f" — waiting: {', '.join(w['number'] for w in r['waiting'][:6])}" if r["waiting"] else "") + f" · {r['blocked_by']}")) for r in rows[:40]],
+        "Open Permission Center", f"{app_url()}/api/portal", "#B45309")
+    sent = await admin_alerts.send(kind="approver_access_weekly", title=head, message=body, wa_text=f"{head}\n{body}", subject=f"[Nishka One] {head}", html=html)
+    return {"count": len(rows), "sent": len(sent)}
+
+
+async def _blocked_rows(include_test: bool = False) -> dict:
+    """The warning list (also used by the weekly summary, which has no request)."""
+    from helpers.permissions import is_full_access
+    from routes.procurement import _access_sets, has_module_access
+    why, waiting, _sets = await asyncio.gather(_reasons(), _waiting(), _access_sets())
+    ids = list(set(why) | set(waiting))
+    ovr = {o["employee_id"] async for o in db.user_rbac_overrides.find({"employee_id": {"$in": ids}, "permissions.procurement": {"$exists": True}}, {"_id": 0, "employee_id": 1})}
+    rows = []
+    async for u in db.users.find({"employee_id": {"$in": ids}, "is_active": {"$ne": False}, **({} if include_test else {"is_test_account": {"$ne": True}})},
+                                 {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "department": 1, "designation": 1, "is_admin": 1}):
+        eid = str(u["employee_id"])
+        if is_full_access(eid, u.get("role") or "") or (eid not in ovr and (u.get("is_admin") or await has_module_access(u))):
+            continue
+        if await verify_permission(eid, "procurement", "view"):
+            continue
+        u.pop("is_admin", None)
+        rows.append({**u, "reasons": list(dict.fromkeys(why.get(eid) or [])), "waiting": waiting.get(eid) or [], "blocked_by": await _blocked_by(eid)})
+    rows.sort(key=lambda r: (-len(r["waiting"]), str(r.get("name") or "")))
+    return {"rows": rows, "count": len(rows), "waiting_requests": sum(len(r["waiting"]) for r in rows)}
+
+
+@router.post("/weekly/run")
+async def weekly_run(request: Request, dry_run: bool = True):
+    """Admins: preview (default) or send the weekly summary now."""
+    _require_admin(request)
+    return await run_weekly_report(dry_run=dry_run)

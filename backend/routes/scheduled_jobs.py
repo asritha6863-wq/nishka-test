@@ -98,6 +98,11 @@ async def _pw_race():
     return await run_race_updates()
 
 
+async def _approver_access():
+    from routes.approver_access import run_weekly_report   # pt.560
+    return await run_weekly_report()
+
+
 MON = 0
 JOBS = [
     {"key": "scheme-overdue-reminders", "label": "Scheme overdue → salespeople", "h": 9, "m": 30, "fn": _scheme_overdue},
@@ -109,6 +114,7 @@ JOBS = [
     {"key": "scheme-weekly-payout", "label": "Scheme payout sheet (Monday)", "h": 8, "m": 0, "weekday": MON, "fn": _weekly_payout},
     {"key": "scheme-overdue-sheet", "label": "Overdue sheet e-mail to stores (Monday)", "h": 8, "m": 15, "weekday": MON, "fn": _overdue_sheet},
     {"key": "scheme-upload-reminder", "label": "Scheme report upload reminder (Monday)", "h": 14, "m": 0, "weekday": MON, "fn": _scheme_upload},
+    {"key": "approver-access-weekly", "label": "Approvers without Procurement access (Monday)", "h": 10, "m": 0, "weekday": MON, "fn": _approver_access},
     # pt.550 — no clock time: starts when Monday's gold rates are saved on the sales upload (helpers/stock_digest.after_rates_saved)
     {"key": "monday-stock-report", "label": "Monday stock report → management", "h": 0, "m": 0, "weekday": MON, "fn": _monday_stock, "event": True},
     {"key": "password-race", "label": "Branch Password Race → store managers", "h": 10, "m": 15, "fn": _pw_race, "launch": True},

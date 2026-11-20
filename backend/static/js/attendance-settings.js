@@ -1,10 +1,13 @@
 // ============ SHIFT MASTER PAGE ============
 let _shifts = [];
+let _shiftStores = [];   // pt.560 — store-wise shift lists
+let _shiftStoreFilter = '';
 
 async function renderShiftMaster(c) {
   try {
-    const res = await fetch(API+'/shifts');
+    const [res, st] = await Promise.all([fetch(API+'/shifts'), fetch(API+'/shifts/stores')]);
     _shifts = await res.json();
+    _shiftStores = st.ok ? ((await st.json()).stores || []) : [];
   } catch(e) { _shifts = []; }
 
   let html = '<div class="page-header"><h2>Shift Master</h2><div class="actions"><button class="btn btn-primary" onclick="showShiftForm()">+ Add Shift</button><button class="btn btn-info" onclick="seedShiftData()" style="margin-left:6px">Seed Defaults</button></div></div>';
@@ -24,20 +27,24 @@ async function renderShiftMaster(c) {
   html += '<div class="form-group"><label>Status</label><select id="shift-active"><option value="true">Active</option><option value="false">Inactive</option></select></div>';
   html += '</div>';
   html += '<div class="form-group"><label>Description</label><input type="text" id="shift-desc" placeholder="Optional description"></div>';
+  html += '<div class="form-group"><label>Stores <span style="font-weight:400;color:#888">(tick the stores that use this shift — none ticked = every store without its own list)</span></label><div id="shift-stores" data-testid="shift-stores" style="display:flex;flex-wrap:wrap;gap:6px 14px">' + _shiftStores.map(st => '<label style="font-weight:500;display:inline-flex;align-items:center;gap:5px"><input type="checkbox" class="shift-store-cb" value="'+st+'" data-testid="shift-store-'+st.replace(/\s+/g,'-')+'"> '+st+'</label>').join('') + '</div></div>';
+  html += '<div class="form-group" style="max-width:180px"><label>Order in the roster</label><input type="number" id="shift-order" data-testid="shift-order" value="0" min="0"></div>';
   html += '<div style="display:flex;gap:8px;margin-top:12px"><button class="btn btn-primary" onclick="saveShift()">Save Shift</button><button class="btn btn-outline" onclick="hideShiftForm()">Cancel</button></div>';
   html += '<div class="result" id="shift-result"></div>';
   html += '</div>';
 
   // Table
-  html += '<div class="card"><h3>All Shifts ('+_shifts.length+')</h3>';
-  if(_shifts.length === 0) {
+  const shown = _shifts.filter(s => !_shiftStoreFilter || (_shiftStoreFilter === '__general' ? !(s.stores || []).length : (s.stores || []).includes(_shiftStoreFilter)));
+  html += '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0">All Shifts ('+shown.length+')</h3><select data-testid="shift-store-filter" onchange="_shiftStoreFilter=this.value;renderShiftMaster(document.getElementById(\'content\'))" style="padding:6px 10px;border-radius:8px;border:1px solid #ddd"><option value="">Every store</option><option value="__general"'+(_shiftStoreFilter==='__general'?' selected':'')+'>General (stores without their own list)</option>' + _shiftStores.map(st => '<option value="'+st+'"'+(_shiftStoreFilter===st?' selected':'')+'>'+st+'</option>').join('') + '</select></div>';
+  if(shown.length === 0) {
     html += '<p style="color:#999">No shifts configured. Click "Seed Defaults" to add standard shifts.</p>';
   } else {
-    html += '<table><tr><th>ID</th><th>Name</th><th>Type</th><th>Time Slots</th><th>Break</th><th>Status</th><th>Actions</th></tr>';
-    _shifts.forEach(s => {
+    html += '<table><tr><th>ID</th><th>Name</th><th>Stores</th><th>Type</th><th>Time Slots</th><th>Break</th><th>Status</th><th>Actions</th></tr>';
+    shown.slice().sort((a, b) => ((a.stores||[])[0]||'').localeCompare((b.stores||[])[0]||'') || (a.order||0) - (b.order||0)).forEach(s => {
       const slotsStr = s.slots.map(sl => sl.start+' - '+sl.end).join(', ');
       const badge = s.is_active ? '<span style="color:#2E7D32;background:#E8F5E9;padding:2px 8px;border-radius:4px;font-size:11px">Active</span>' : '<span style="color:#C62828;background:#FFEBEE;padding:2px 8px;border-radius:4px;font-size:11px">Inactive</span>';
-      html += '<tr><td style="font-size:11px;color:#999">'+s.shift_id+'</td><td><strong>'+s.name+'</strong></td><td style="text-transform:capitalize">'+s.shift_type+'</td><td>'+slotsStr+'</td><td>'+(s.break_minutes||0)+' min</td><td>'+badge+'</td>';
+      const storesTxt = (s.stores || []).length ? s.stores.join(', ') : '<span style="color:#888">General</span>';
+      html += '<tr data-testid="shift-row-'+s.shift_id+'"><td style="font-size:11px;color:#999">'+s.shift_id+'</td><td><strong>'+s.name+'</strong></td><td data-testid="shift-stores-'+s.shift_id+'" style="font-size:12px">'+storesTxt+'</td><td style="text-transform:capitalize">'+s.shift_type+'</td><td>'+slotsStr+'</td><td>'+(s.break_minutes||0)+' min</td><td>'+badge+'</td>';
       html += '<td><button class="btn btn-outline btn-sm" onclick="editShift(\''+s.shift_id+'\')">Edit</button> <button class="btn btn-sm" style="background:#FFEBEE;color:#C62828" onclick="deleteShift(\''+s.shift_id+'\')">Delete</button></td></tr>';
     });
     html += '</table>';
@@ -55,6 +62,9 @@ function showShiftForm(editData) {
   document.getElementById('shift-break').value = editData ? (editData.break_minutes||0) : 0;
   document.getElementById('shift-active').value = editData ? String(editData.is_active) : 'true';
   document.getElementById('shift-desc').value = editData ? (editData.description||'') : '';
+  document.getElementById('shift-order').value = editData ? (editData.order||0) : 0;
+  const pickedStores = editData ? (editData.stores || []) : (_shiftStoreFilter && _shiftStoreFilter !== '__general' ? [_shiftStoreFilter] : []);
+  document.querySelectorAll('.shift-store-cb').forEach(cb => { cb.checked = pickedStores.includes(cb.value); });
   // Render slots
   const container = document.getElementById('shift-slots-container');
   container.innerHTML = '';
@@ -95,7 +105,9 @@ async function saveShift() {
     slots: slots,
     break_minutes: parseInt(document.getElementById('shift-break').value) || 0,
     is_active: document.getElementById('shift-active').value === 'true',
-    description: document.getElementById('shift-desc').value || null
+    description: document.getElementById('shift-desc').value || null,
+    stores: Array.from(document.querySelectorAll('.shift-store-cb')).filter(cb => cb.checked).map(cb => cb.value),
+    order: parseInt(document.getElementById('shift-order').value) || 0
   };
 
   try {

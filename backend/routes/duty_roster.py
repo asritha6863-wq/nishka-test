@@ -199,8 +199,26 @@ async def _all_stores(s: Optional[dict] = None) -> List[str]:
 
 
 async def _shifts() -> List[dict]:
-    rows = await db.shifts.find({"is_active": {"$ne": False}}, {"_id": 0}).to_list(50)
+    rows = await db.shifts.find({"is_active": {"$ne": False}}, {"_id": 0}).to_list(100)
     return rows
+
+
+async def _shifts_for(store: str, used=()) -> List[dict]:
+    """pt.560 — the store's own shift list (Shift Master 'stores'); stores without one use the general shifts. Codes already used in the
+    roster but not in the list come last as legacy (shown, not offered). The store prefix 'KARAMA — ' is dropped from the names."""
+    rows = await _shifts()
+    st = normalize_branch(store or "")
+    own = [s for s in rows if st in (s.get("stores") or [])]
+    base = sorted(own or [s for s in rows if not s.get("stores")], key=lambda s: int(s.get("order") or 0))   # stable: general shifts keep their order
+    ids = {s["shift_id"] for s in base}
+    pre = f"{st} — "
+    out = [{**s, "name": s["name"][len(pre):] if str(s.get("name") or "").startswith(pre) else s.get("name")} for s in base]
+    used = set(used or ())
+    return out + [{**s, "legacy": True} for s in rows if s["shift_id"] in used and s["shift_id"] not in ids]
+
+
+def _used_codes(entries: dict) -> set:
+    return {c for row in (entries or {}).values() for c in (row or {}).values() if c}
 
 
 def _code_label(code: str, shifts: Dict[str, dict]) -> str:
@@ -212,7 +230,7 @@ def _code_label(code: str, shifts: Dict[str, dict]) -> str:
     if not sh:
         return code or "—"
     slots = " & ".join(f"{s.get('start')}–{s.get('end')}" for s in (sh.get("slots") or []))
-    return f"{sh.get('name')} {slots}".strip()
+    return f"{str(sh.get('name') or '').split(' — ', 1)[-1]} {slots}".strip()   # pt.560 — 'KARAMA — SPLIT SHIFT' → 'SPLIT SHIFT'
 
 
 async def _staff(branch: str) -> List[dict]:
@@ -948,7 +966,6 @@ async def my_fairness(employee_id: str = Query(...), month: Optional[str] = Quer
     except ValueError:
         raise HTTPException(400, "month must be YYYY-MM")
     last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
-    shifts = await _shifts()
     rosters = await db[ROSTERS].find({"branch": b, "status": "published", "date_from": {"$lte": last.isoformat()}, "date_to": {"$gte": first.isoformat()}}, {"_id": 0, "days": 1, "entries": 1}).to_list(20)
     mine: Dict[str, int] = {}
     store: Dict[str, int] = {}
@@ -974,7 +991,7 @@ async def my_fairness(employee_id: str = Query(...), month: Optional[str] = Quer
                         wo_worked += 1
     my_total, store_total = sum(mine.values()), sum(store.values())
     out = []
-    for sh in shifts:
+    for sh in await _shifts_for(b, set(store)):   # pt.560 — the store's shifts (+ older ones still in these weeks)
         sid = sh["shift_id"]
         my_share = (mine.get(sid, 0) / my_total) if my_total else 0.0
         st_share = (store.get(sid, 0) / store_total) if store_total else 0.0
@@ -1066,8 +1083,9 @@ async def fairness_board(employee_id: str = Query(...), branch: str = Query(...)
     shifts = await _shifts()
     kinds = {s["shift_id"]: _shift_kind(s) for s in shifts}
     rows, avg = _fairness_rows(rosters, await _staff(b), kinds, window)
+    used = set().union(*[_used_codes(x.get("entries")) for x in rosters]) if rosters else set()
     return {"branch": b, "period": period, "rosters": [{"roster_id": x["roster_id"], "status": x["status"], "date_from": x["date_from"]} for x in rosters],
-            "includes_draft": any(x["status"] != "published" for x in rosters), "shifts": [{"shift_id": s["shift_id"], "name": s.get("name"), "kind": kinds[s["shift_id"]]} for s in shifts],
+            "includes_draft": any(x["status"] != "published" for x in rosters), "shifts": [{"shift_id": s["shift_id"], "name": s.get("name"), "kind": kinds[s["shift_id"]]} for s in await _shifts_for(b, used)],
             "avg": avg, "rows": rows, "flagged": sum(1 for x in rows if x["flag"] == "high"), "above": sum(1 for x in rows if x["flag"] == "above"), "high_from": FAIR_HIGH}
 
 
@@ -1111,7 +1129,7 @@ async def suggest_plan(roster_id: str, body: ActIn):
         raise HTTPException(400, "Only a draft can be auto-filled")
     staff = await _staff(doc["branch"])
     ids = [s["employee_id"] for s in staff]
-    all_shifts = await _shifts()
+    all_shifts = await _shifts_for(doc["branch"])   # pt.560 — only the store's own shifts are planned
     shifts = [s["shift_id"] for s in all_shifts]
     if not shifts:
         raise HTTPException(400, "No shift types configured")
@@ -1243,7 +1261,7 @@ async def get_roster(roster_id: str, employee_id: str = Query(...)):
     s = r["settings"]
     doc["validation"] = await validate(doc["branch"], doc["days"], doc.get("entries") or {}, s)
     doc["staff"] = await _staff(doc["branch"])
-    doc["shifts"] = await _shifts()
+    doc["shifts"] = await _shifts_for(doc["branch"], _used_codes(doc.get("entries")))   # pt.560 — store-wise shift list
     doc["changes"] = await db[CHANGES].find({"roster_id": roster_id}, {"_id": 0}).sort("requested_at", -1).to_list(50)
     rev = doc.get("revision") or None
     doc["revision"] = rev

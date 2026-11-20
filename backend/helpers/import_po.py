@@ -106,6 +106,21 @@ def info(po: dict) -> dict:
     return {"dispatch_by": d.get("dispatch_by") or (str(po.get("expected_delivery") or "")[:10] or ""), "gold_rate": _num(d.get("gold_rate"))}
 
 
+def pure_summary(po: dict) -> list:
+    """pt.560 — pure weight by jewellery group (e.g. PRECIOUS JEWELLERY 22KT 1615.056 g) when given for the whole PO instead of per line."""
+    out = []
+    for x in (po.get("import_details") or {}).get("pure_summary") or []:
+        w = _num(x.get("pure_weight"))
+        if w is not None and str(x.get("label") or "").strip():
+            out.append({"label": str(x["label"]).strip().upper(), "purity": str(x.get("purity") or "").strip().upper(), "pure_weight": round(w, 3)})
+    return out
+
+
+def pure_total(po: dict) -> Optional[float]:
+    s = pure_summary(po)
+    return round(sum(x["pure_weight"] for x in s), 3) if s else None
+
+
 def subtitle(lines: list, country: str) -> str:
     kinds = {metal(ln) for ln in lines}
     word = "Platinum" if kinds == {"Platinum"} else "Silver" if kinds == {"Silver"} else "Gold"
@@ -131,5 +146,6 @@ def context(po: dict, settings: dict, sup_live: dict, ctx_lines: list, credit_da
                    "documents": TEXTS["documents"], "packing": TEXTS["packing"], "terms": TEXTS["terms"], "closing": TEXTS["closing"]},
         "buyer": {**buyer, "trade_licence": str(settings.get("company_trade_licence") or "").strip(), "import_code": str(settings.get("company_import_code") or "").strip()},
         "totals": {"qty": sum(float(x.get("qty") or 0) for x in ctx_lines), "gross": tot("gross_weight"), "stone": tot("stone_weight"), "net": tot("net_weight"),
-                   "pure": tot("pure_weight") if any(x.get("pure_weight") is not None for x in ctx_lines) else None},
+                   "pure": pure_total(po) if pure_total(po) is not None else tot("pure_weight") if any(x.get("pure_weight") is not None for x in ctx_lines) else None},
+        "pure_summary": pure_summary(po),
     }

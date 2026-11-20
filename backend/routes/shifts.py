@@ -22,6 +22,8 @@ class ShiftCreate(BaseModel):
     break_minutes: int = 0
     description: Optional[str] = None
     is_active: bool = True
+    stores: List[str] = []   # pt.560 — empty = every store without its own shift list
+    order: int = 0
 
 class ShiftUpdate(BaseModel):
     name: Optional[str] = None
@@ -30,6 +32,8 @@ class ShiftUpdate(BaseModel):
     break_minutes: Optional[int] = None
     description: Optional[str] = None
     is_active: Optional[bool] = None
+    stores: Optional[List[str]] = None
+    order: Optional[int] = None
 
 class WeeklyOffRuleCreate(BaseModel):
     name: str
@@ -119,6 +123,18 @@ async def list_shifts(is_active: Optional[bool] = None):
     return shifts
 
 
+@router.get("/shifts/stores")
+async def shift_stores():
+    """pt.560 — the duty-roster stores (for the store picker on the Shift Master)."""
+    from routes.duty_roster import _all_stores, get_settings as _settings
+    return {"stores": await _all_stores(await _settings())}
+
+
+def _clean_stores(stores: Optional[List[str]]) -> List[str]:
+    from helpers.branch_scope import normalize_branch
+    return sorted({normalize_branch(s) for s in stores or [] if str(s or "").strip()})
+
+
 @router.get("/shifts/{shift_id}")
 async def get_shift(shift_id: str):
     """Get a single shift by ID"""
@@ -131,7 +147,8 @@ async def get_shift(shift_id: str):
 @router.post("/shifts")
 async def create_shift(data: ShiftCreate):
     """Create a new shift"""
-    existing = await db.shifts.find_one({"name": {"$regex": f"^{data.name}$", "$options": "i"}})
+    import re
+    existing = await db.shifts.find_one({"name": {"$regex": f"^{re.escape(data.name.strip())}$", "$options": "i"}})
     if existing:
         raise HTTPException(status_code=400, detail=f"Shift '{data.name}' already exists")
 
@@ -144,6 +161,8 @@ async def create_shift(data: ShiftCreate):
         "break_minutes": data.break_minutes,
         "description": data.description,
         "is_active": data.is_active,
+        "stores": _clean_stores(data.stores),
+        "order": data.order,
         "created_at": now.isoformat(),
         "updated_at": now.isoformat()
     }
@@ -164,6 +183,8 @@ async def update_shift(shift_id: str, data: ShiftUpdate):
         if value is not None:
             if field == "name":
                 update[field] = value.strip().upper()
+            elif field == "stores":   # pt.560
+                update[field] = _clean_stores(value)
             else:
                 update[field] = value
     update["updated_at"] = datetime.now(timezone.utc).isoformat()

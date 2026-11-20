@@ -79,7 +79,7 @@ def _page1(ctx: dict) -> list:
                                                    ("Contact Person", b.get("contact")), ("Contact No.", b.get("phone")), ("Email", b.get("email"))], BW)
     bank = ", ".join(x for x in [sup.get("bank_name"), f"A/c {sup['bank_account']}" if sup.get("bank_account") else "", f"SWIFT {sup['bank_swift']}" if sup.get("bank_swift") else ""] if x)
     seller = _kv_box("SUPPLIER / EXPORTER", [("Company", f"<b>{_esc(sup['name']).upper()}</b>"), ("Address", ", ".join(sup.get("address_lines") or [])), ("IEC Code", sup.get("iec_code")),
-                                             ("PAN", sup.get("pan")), (sup.get("tax_label") or "GSTIN", sup.get("trn")), ("GJEPC RCMC", sup.get("rcmc")), ("Bank", bank),
+                                             ("PAN", sup.get("pan")), (sup.get("tax_label") or "GSTIN", sup.get("trn")), ("GJEPC No.", sup.get("rcmc")), ("Bank", bank),
                                              ("Contact Person", sup.get("contact_person")), ("Contact No.", ", ".join(sup.get("phones") or [])), ("Email", sup.get("email"))], BW)
     ship = _kv_box("SHIPPING & PAYMENT", [("Incoterms 2020", imp.get("incoterms")), ("Import clearance", imp.get("clearance")), ("Origin", imp.get("origin")), ("Carrier", imp.get("carrier")),
                                           ("Insurance", imp.get("insurance")), ("Currency", cur), ("Gold rate", imp.get("gold_rate")), ("Payment", imp.get("payment")), ("Duty", imp.get("duty"))], BW)
@@ -104,6 +104,9 @@ def _page1(ctx: dict) -> list:
     order = Table(rows, colWidths=widths, repeatRows=1)
     order.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), BAND), ("BACKGROUND", (0, -1), (-1, -1), BAND), ("GRID", (0, 0), (-1, -1), 0.6, RULE),
                                ("SPAN", (0, -1), (3, -1)), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5)]))
+    ps = ctx.get("pure_summary") or []   # pt.560 — pure weight by jewellery group
+    pure = [Spacer(1, 4), Paragraph("<b>Pure weight:</b> " + " &nbsp;·&nbsp; ".join(f"<b>{_esc(x['label'])}{' ' + _esc(x['purity']) if x.get('purity') else ''}</b>: {_wt(x['pure_weight'])} g pure" for x in ps)
+                                    + f" &nbsp;·&nbsp; <b>Total: {_wt(t['pure'])} g pure</b>", _b)] if ps else []
     notes = [Paragraph(f"<b>{_esc(h)}:</b>{_esc(r)}" if s else _esc(n), _b) for n in imp.get("notes") or [] for h, s, r in [str(n).partition(":")]]
     vat = ctx.get("vat") or 0
     tot_rows = [[Paragraph("<b>TOTAL PO VALUE</b>", _bb), Paragraph(f"<b>{_esc(cur)} {_money(ctx.get('total'))}</b>", ParagraphStyle("tv", parent=_bb, fontSize=10, leading=12))]]
@@ -116,7 +119,7 @@ def _page1(ctx: dict) -> list:
                              ("VALIGN", (0, 0), (-1, -1), "TOP")]))
     foot = Table([[notes, tot]], colWidths=[W - 300, 300])
     foot.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (0, 0), 0), ("RIGHTPADDING", (0, 0), (0, 0), 12), ("LEFTPADDING", (1, 0), (1, 0), 12)]))
-    return [head, Spacer(1, 8), band, Spacer(1, 6), blocks, Spacer(1, 8), _band_row("ORDER DETAILS"), order, Spacer(1, 6), foot]
+    return [head, Spacer(1, 8), band, Spacer(1, 6), blocks, Spacer(1, 8), _band_row("ORDER DETAILS"), order, *pure, Spacer(1, 6), foot]
 
 
 def _bank_table(ctx: dict) -> list:

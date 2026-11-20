@@ -44,6 +44,7 @@ export const STATUS = {
   closed: { label: 'Closed', cls: 'bg-ink text-white' },
   invoice_created: { label: 'Bill approved', cls: 'bg-moss-soft text-moss' },
   issued: { label: 'Issued', cls: 'bg-sky-soft text-sky' },
+  billed: { label: 'Bill · not sent', cls: 'bg-amber-soft text-amber' },
   partially_received: { label: 'Partly received', cls: 'bg-amber-soft text-amber' },
   received: { label: 'Received', cls: 'bg-moss-soft text-moss' },
   matched: { label: 'Matched', cls: 'bg-moss-soft text-moss' },
