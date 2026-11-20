@@ -1,6 +1,6 @@
 """pt.553 — Jewellery IMPORT purchase order (supplier outside the UAE + Diamond Ornaments): landscape A4, 2 pages, after the owner's
 PO-IMP-2026-0147 sample, in the normal PO's colours (pink band, grey section headers, Nishka logo). Page 1 — header (company · address · TRN |
-PO no · PO date · dispatch by · currency · credit days | logo), pink 'PURCHASE ORDER — Import of … Jewellery — India to UAE' band, Buyer / importer of record · Supplier / exporter · Shipping & payment, order details (metal · purity · pcs · gross ·
+PO number · PO date · dispatch by | logo), pink 'PURCHASE ORDER — Import of … Jewellery — India to UAE' band, Buyer / importer of record · Supplier / exporter · Shipping & payment, order details (metal · purity · pcs · gross ·
 stone · net · pure wt · line value · HS code + totals), notes, total PO value + basis. Page 2 — supplier bank details (+ intermediary banks),
 documents required, packing & marking, key terms, the usual Nishka signature boxes (seal stamped) + the supplier's acceptance box."""
 from io import BytesIO
@@ -66,9 +66,7 @@ def _page1(ctx: dict) -> list:
     b = ctx["buyer"]
     BW = (W - 12) / 3   # three boxes edge to edge with the pink band
     left = [Paragraph(_esc(co["name"]), _co), Paragraph(_esc(b.get("address")), _meta), Paragraph(f"<b>TRN:</b> {_esc(co.get('trn'))}", _meta)]
-    credit = po.get("credit_days")
-    meta_rows = [("PO number", f"<b>{_esc(po['number'])}</b>"), ("PO date", _esc(po["date"])), ("Dispatch by", _esc(imp.get("dispatch_by") or "—")), ("PO currency", _esc(cur)),
-                 ("Credit period in days", _esc(credit) if credit not in (None, "") else "—")]
+    meta_rows = [("PO number", f"<b>{_esc(po['number'])}</b>"), ("PO date", _esc(po["date"])), ("Dispatch by", _esc(imp.get("dispatch_by") or "—"))]   # currency / credit sit in Shipping & payment
     meta = Table([[Paragraph(f"<b>{k}:</b>", _meta), Paragraph(v, _meta)] for k, v in meta_rows], colWidths=[104, 116])
     meta.setStyle(TableStyle([("TOPPADDING", (0, 0), (-1, -1), 0.6), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.6), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
     head = Table([[left, meta, _logo_cell(ctx)]], colWidths=[W - 380, 230, 150])
