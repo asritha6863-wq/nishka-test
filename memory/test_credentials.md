@@ -1,3 +1,6 @@
+> **pt.559 (20/11/2026):** `cd /app/backend && python3 tests/_pt559_sim_approver.py` (23; temp users 9581/9582 is_test_account, self-cleaning; never creates tickets — only the refused SIM paths). UI `python3 tests/ui_pt559_sim_approver.py` (QA 9001; Expo ticket POST answered 400 by the test, portal grant POST faked) — NEVER click 'Give Procurement access' for real people (058 / 132 / 003) from tests.
+
+
 > **pt.557 (20/11/2026):** `cd /app/backend && python3 tests/_pt557_approver_access.py` (15, temp users 9571–9574 is_test_account + PR-QA557-<n>, self-cleaning; reads 064 / 213 / 058 permissions only). Never re-run `scripts/pt557_keerthi_access_nithin_note.py` expecting a new note (idempotent — one note to 005 only).
 
 

@@ -339,7 +339,8 @@ class TicketCreate(BaseModel):
     emergency: Optional[bool] = False   # pt.324 — managers/directors only: resolve within 1 day, faster escalation
     payment_correction: Optional[dict] = None  # pt.329 — ITH017 structured form {invoice_no, invoice_date, amount, wrong_mode, correct_mode, reason}
     for_employee: Optional[dict] = None   # pt.333 — {employee_id} the ticket / device is for (defaults to the creator)
-    device_kind: Optional[str] = None     # pt.333 — ITH018: laptop | mobile | tablet | printer | pos | other
+    device_kind: Optional[str] = None     # pt.333 — ITH018: laptop | mobile | sim | tablet | printer | pos | other
+    sim_details: Optional[dict] = None    # pt.559 — ITH018 + sim: {form, network, number_mode, number, plan, data_gb, cost_limit}
     kyc_request: Optional[dict] = None    # pt.516 — ITH019 {purpose, fields[], stores[], date_from, date_to, needed_by}
 
 class TicketUpdate(BaseModel):
@@ -825,17 +826,25 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         raise HTTPException(status_code=400, detail=f"Pick the staff member this ticket is for — “{type_info['name']}” cannot be raised without choosing who it concerns")
     # pt.333 — who the ticket is for + device request defaults
     for_employee = await resolve_for_employee(ticket.for_employee)
-    device_kind, hardware_decision = None, None
+    device_kind, hardware_decision, sim_details = None, None, None
     if ticket.type_code == DEVICE_REQUEST_CODE:
         device_kind = (ticket.device_kind or "").strip().lower()
         if device_kind not in DEVICE_KINDS:
             raise HTTPException(status_code=400, detail="Pick the device type — laptop, mobile, SIM card, tablet, printer, POS or other")
+        if device_kind == "sim":   # pt.559 — network + plan required
+            from helpers import sim_request
+            try:
+                sim_details = sim_request.clean(ticket.sim_details)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
         who = for_employee["name"] if for_employee else creator.get("name", created_by)
         noun = DEVICE_KINDS[device_kind] if device_kind == "sim" else DEVICE_KINDS[device_kind].lower()   # 'SIM card' keeps its capitals
         if len((ticket.title or "").strip()) < 4 or ticket.title.strip() == type_info["name"]:
             ticket.title = f"New {noun} for {who}"
         if len((ticket.description or "").strip()) < 4:
             ticket.description = f"Request for a new {noun} for {who}" + (f" ({for_employee['designation']})" if for_employee and for_employee.get("designation") else "") + "."
+        if sim_details:
+            ticket.description = f"{ticket.description.rstrip()}\nSIM: {sim_details['text']}"
         if not ticket.device_name:
             ticket.device_name = DEVICE_KINDS[device_kind]
         hardware_decision = {"decision": "buy", "label": HARDWARE_DECISIONS["buy"], "note": "New device request — buy by default (IT may change to Reuse spare)", "by": "system", "by_name": "Nishka One", "at": now}
@@ -908,6 +917,7 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         "for_employee": for_employee,
         "device_kind": device_kind,
         "device_kind_label": DEVICE_KINDS.get(device_kind) if device_kind else None,
+        "sim_details": sim_details,
         "hardware_decision": hardware_decision,
         "kyc_request": kyc_details,
         "mistake": type_flags(type_info)["mistake"],

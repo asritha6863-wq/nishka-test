@@ -844,6 +844,14 @@ export default function TicketDetailPage() {
                   <Text style={styles.infoValue}>{(ticket as any).for_employee.name}{(ticket as any).for_employee.employee_id !== ticket.created_by ? ` (${(ticket as any).for_employee.employee_id})` : ' (requester)'}</Text>
                 </View>
               )}
+              {/* pt.559 — SIM card details IT must order */}
+              {!!(ticket as any).sim_details?.text && (
+                <View style={styles.infoCard} testID="ticket-sim-details">
+                  <Ionicons name="cellular-outline" size={20} color={Colors.textSecondary} />
+                  <Text style={styles.infoLabel}>SIM card</Text>
+                  <Text style={styles.infoValue}>{(ticket as any).sim_details.text}</Text>
+                </View>
+              )}
               <View style={styles.infoCard}>
                 <Ionicons name="calendar-outline" size={20} color={Colors.textSecondary} />
                 <Text style={styles.infoLabel}>Created</Text>

@@ -23,6 +23,7 @@ import { PaymentCorrectionForm, emptyPaymentCorrection, paymentCorrectionMissing
 import { BackButton } from '../../components/BackButton';
 import { EmployeePicker, Person } from '../../components/EmployeePicker';
 import { KycRequestForm, emptyKyc, kycMissing, KycValue } from '../../components/tickets/KycRequestForm';
+import { SimDetailsForm, emptySim, simMissing, simPayload, SimValue } from '../../components/tickets/SimDetailsForm';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
@@ -83,6 +84,7 @@ export default function CreateTicketPage() {
   const me: Person | null = user ? { employee_id: user.employee_id, name: user.name, designation: (user as any).designation, branch_id: user.branch_id } : null;
   const [forEmployee, setForEmployee] = useState<Person | null>(null);
   const [deviceKind, setDeviceKind] = useState('');
+  const [sim, setSim] = useState<SimValue>(emptySim());   // pt.559
   const needsFor = !!selectedType?.for_whom_required;
   const isKyc = selectedType?.code === 'ITH019'; // pt.516 — Marketing customer-details request
   const [kyc, setKyc] = useState<KycValue>(emptyKyc());
@@ -339,7 +341,7 @@ export default function CreateTicketPage() {
       const missing = [...paymentCorrectionMissing(pm), ...(!storeId ? ['Store'] : [])];
       if (missing.length) { setFormError(`Please fill in: ${missing.join(', ')}`); return; }
     } else if (isDeviceReq) {
-      const missing = [...(!deviceKind ? ['Device type'] : []), ...(!forEmployee ? ['For whom'] : []), ...(!storeId ? ['Store'] : [])];
+      const missing = [...(!deviceKind ? ['Device type'] : []), ...(deviceKind === 'sim' ? simMissing(sim) : []), ...(!forEmployee ? ['For whom'] : []), ...(!storeId ? ['Store'] : [])];
       if (missing.length) { setFormError(`Please fill in: ${missing.join(', ')}`); return; }
     } else if (!selectedType || !title || !description || !storeId) {
       const missing = [];
@@ -366,6 +368,7 @@ export default function CreateTicketPage() {
         for_employee: forEmployee && !isKyc ? { employee_id: forEmployee.employee_id } : undefined,
         kyc_request: isKyc ? kyc : undefined,
         device_kind: isDeviceReq ? deviceKind : undefined,
+        sim_details: isDeviceReq && deviceKind === 'sim' ? simPayload(sim) : undefined,
       });
       
       if (response.data.success) {
@@ -656,6 +659,7 @@ export default function CreateTicketPage() {
                   ))}
                 </View>
                 <Text style={styles.fieldHint} testID="ticket-device-hint">Your store manager approves the need → IT checks it (spare device or buy) → it goes to Procurement as a purchase request in your name → when it arrives IT sets it up and hands it over to the person below.</Text>
+                {deviceKind === 'sim' && <SimDetailsForm value={sim} onChange={setSim} />}
               </View>
             )}
             {isKyc && <KycRequestForm value={kyc} onChange={setKyc} stores={stores} />}

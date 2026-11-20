@@ -3860,7 +3860,8 @@ async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str =
     q = float(qty or 1)
     if q <= 0:
         raise HTTPException(status_code=400, detail="Quantity must be greater than zero")
-    desc = (description or "").strip() or str(ticket.get("device_name") or ticket.get("type_name") or ticket.get("title") or "Hardware").strip().title()
+    desc = (description or "").strip() or (f"SIM card — {ticket['sim_details']['text']}" if (ticket.get("sim_details") or {}).get("text") else "") \
+        or str(ticket.get("device_name") or ticket.get("type_name") or ticket.get("title") or "Hardware").strip().title()
     line = {"line_id": str(uuid.uuid4())[:8], "item_id": None, "description": desc[:200], "qty": q, "unit": "pcs", "est_unit_price": _r2(est_unit_price), "est_total": _r2(q * _r2(est_unit_price))}
     ts = _now()
     doc = {
@@ -3910,18 +3911,20 @@ async def _access_sets() -> dict:
     now = _time.monotonic()
     if _access_cache["sets"] is not None and now - _access_cache["t"] < 60:
         return _access_cache["sets"]
-    s, cats, brs, mgrs, *named = await asyncio.gather(
+    from helpers.org import build_department_head_map
+    s, cats, brs, mgrs, hods, *named = await asyncio.gather(
         get_settings(),
         db.proc_categories.find({}, {"_id": 0, "owner_ids": 1}).to_list(500),
         db.branches.find({"status": {"$ne": "inactive"}}, {"_id": 0, "manager_id": 1, "director_id": 1}).to_list(200),
         db.users.distinct("manager_id", {"is_active": {"$ne": False}}),   # pt.557 — line managers approve their team's requests
+        build_department_head_map(auto_infer=False),   # pt.559 — Departments-master HODs approve the Budget step
         *[db.proc_requisitions.distinct(k) for k in APPROVER_KEYS],   # pt.557 — anyone ever named to approve a request
     )
     sets = {
         "team": {str(x) for k in ("procurement_ids", "quote_scanner_ids", "finance_ids", "budget_ids", "operations_ids", "issue_ids", "supplier_editor_ids", "po_date_editor_ids") for x in (s.get(k) or [])},
         "owners": {str(o) for c in cats for o in (c.get("owner_ids") or [])},
         "heads": {str(b.get(k)) for b in brs for k in ("manager_id", "director_id") if b.get(k)},
-        "approvers": {str(x) for x in [*mgrs, *[i for ids in named for i in ids]] if x},
+        "approvers": {str(x) for x in [*mgrs, *(hods or {}).values(), *[i for ids in named for i in ids]] if x},
     }
     _access_cache.update({"t": now, "sets": sets})
     return sets

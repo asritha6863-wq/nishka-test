@@ -114,6 +114,9 @@ function _renderPermCenter(c) {
   html += '</div>';
   html += '</div></div>';
 
+  // pt.559 — approvers who cannot open Procurement (filled by _upcLoadApproverWarning)
+  html += '<div id="upc-approver-warning" data-testid="perm-approver-warning-slot"></div>';
+
   // Tab Bar
   html += '<div data-testid="perm-center-tabs" style="display:flex;gap:2px;margin-bottom:16px;background:#F3F4F6;border-radius:10px;padding:3px;width:fit-content">';
   html += _upcTab('matrix', 'Role Permissions', 'fa-th');
@@ -143,6 +146,54 @@ function _renderPermCenter(c) {
   }
 
   c.innerHTML = html;
+  _upcLoadApproverWarning();
+}
+
+// ==================== pt.559 — APPROVERS WHO CANNOT OPEN PROCUREMENT ====================
+let _upcApproverOpen = false;
+function _aaEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])); }
+
+async function _upcLoadApproverWarning() {
+  const el = document.getElementById('upc-approver-warning');
+  if (!el) return;
+  try {
+    const r = await fetch(API + '/approver-access');
+    if (!r.ok) { el.innerHTML = ''; return; }
+    const d = await r.json();
+    if (!d.count) { el.innerHTML = ''; return; }
+    let h = '<div data-testid="perm-approver-warning" style="margin-bottom:16px;border:1px solid #FCA5A5;background:#FEF2F2;border-radius:12px;padding:12px 16px">';
+    h += '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;cursor:pointer" onclick="_upcToggleApprovers()" data-testid="perm-approver-toggle">';
+    h += '<div style="font-weight:700;color:#B91C1C;font-size:14px"><i class="fas fa-user-lock" style="margin-right:8px"></i><span data-testid="perm-approver-count">' + d.count + '</span> approver' + (d.count === 1 ? '' : 's') + ' cannot open Procurement' +
+      (d.waiting_requests ? ' · <span data-testid="perm-approver-waiting-total">' + d.waiting_requests + ' request' + (d.waiting_requests === 1 ? '' : 's') + ' waiting on them now</span>' : '') + '</div>';
+    h += '<div style="font-size:12px;color:#7F1D1D">Their e-mail Approve links still work — but they cannot open the request in the app. <b>' + (_upcApproverOpen ? 'Hide ▲' : 'Show ▼') + '</b></div></div>';
+    if (_upcApproverOpen) {
+      h += '<div style="margin-top:10px;display:grid;gap:8px" data-testid="perm-approver-list">';
+      d.rows.forEach((p) => {
+        h += '<div data-testid="perm-approver-row-' + _aaEsc(p.employee_id) + '" style="background:#fff;border-radius:10px;padding:10px 12px;border:1px solid #FECACA;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">';
+        h += '<div style="min-width:240px;flex:1"><div style="font-weight:700;color:#1E1B2E;font-size:13px">' + _aaEsc(p.name) + ' <span style="color:#6B7280;font-weight:500">(' + _aaEsc(p.employee_id) + ' · ' + _aaEsc(p.role || '') + (p.department ? ' · ' + _aaEsc(p.department) : '') + ')</span></div>';
+        h += '<div style="font-size:12px;color:#4B5563;margin-top:2px">' + (p.reasons || []).map(_aaEsc).join(' · ') + '</div>';
+        if ((p.waiting || []).length) h += '<div style="font-size:12px;color:#B91C1C;font-weight:600;margin-top:2px" data-testid="perm-approver-waiting-' + _aaEsc(p.employee_id) + '">Waiting now: ' + p.waiting.map((w) => _aaEsc(w.number) + ' (' + _aaEsc(w.stage) + ')').join(', ') + '</div>';
+        h += '<div style="font-size:11px;color:#9CA3AF;margin-top:2px">' + _aaEsc(p.blocked_by) + '</div></div>';
+        h += '<button data-testid="perm-approver-grant-' + _aaEsc(p.employee_id) + '" onclick="_upcGrantApprover(\'' + _aaEsc(p.employee_id) + '\', \'' + _aaEsc(String(p.name || '').replace(/'/g, '')) + '\')" style="padding:7px 14px;border:none;border-radius:8px;background:#C04365;color:#fff;font-size:12px;font-weight:700;cursor:pointer"><i class="fas fa-key" style="margin-right:6px"></i>Give Procurement access</button>';
+        h += '</div>';
+      });
+      h += '</div>';
+    }
+    h += '</div>';
+    el.innerHTML = h;
+  } catch (e) { el.innerHTML = ''; }
+}
+
+function _upcToggleApprovers() { _upcApproverOpen = !_upcApproverOpen; _upcLoadApproverWarning(); }
+
+async function _upcGrantApprover(eid, name) {
+  if (!confirm('Give ' + name + ' (' + eid + ') Procurement access?\n\nThey will see the Procurement tile with the requests they raise or must approve. This also lifts a Procurement lock set by hand in Employee Overrides.')) return;
+  try {
+    const r = await fetch(API + '/approver-access/' + encodeURIComponent(eid) + '/grant', { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok) { alert(d.detail || 'Could not give access'); return; }
+    _upcLoadApproverWarning();
+  } catch (e) { alert('Error: ' + e.message); }
 }
 
 function _upcTab(key, label, icon) {

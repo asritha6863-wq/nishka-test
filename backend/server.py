@@ -238,6 +238,8 @@ from routes import procurement_bankcheck, procurement_topups, procurement_import
 app.include_router(procurement_bankcheck.router)
 app.include_router(procurement_topups.router)
 app.include_router(procurement_import_dash.router)
+from routes import approver_access  # pt.559 — Permission Center: approvers who cannot open Procurement
+app.include_router(approver_access.router)
 from routes import procurement_po_approval, procurement_inbox  # pt.516 — PO approval boxes · supplier e-mail replies read from the mailbox
 app.include_router(procurement_po_approval.router)
 app.include_router(procurement_inbox.router)
