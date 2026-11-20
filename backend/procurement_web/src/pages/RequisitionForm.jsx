@@ -232,7 +232,7 @@ export default function RequisitionForm() {
       bill_date: r.bill_date || f.bill.bill_date, amount_incl_vat: r.amount_incl_vat ?? f.bill.amount_incl_vat, vat_amount: r.vat_amount ?? f.bill.vat_amount, description: r.description || f.bill.description } }));
     setScan({ busy: false, result: r });
     const got = ['supplier_name', 'bill_no', 'bill_date', 'amount_incl_vat'].filter((k) => r[k] != null && r[k] !== '').length;
-    toast(got >= 3 ? <>Bill read — {r.supplier_name || 'supplier'} · {r.bill_no || ''} · {money(r.amount_incl_vat || 0)}. Check the values before submitting.</> : 'Bill partly read — fill in the missing fields.', got >= 3 ? 'success' : 'info');
+    toast(got >= 3 ? <>Bill read — {r.supplier_name || 'supplier'} · {r.bill_no || ''} · {money(r.amount_incl_vat || 0, ['AED', 'USD'].includes(String(r.currency || '').toUpperCase()) ? String(r.currency).toUpperCase() : 'AED')}. Check the values before submitting.</> : 'Bill partly read — fill in the missing fields.', got >= 3 ? 'success' : 'info');
   };
   const scanUpload = async (list) => {
     const file = Array.from(list || [])[0];

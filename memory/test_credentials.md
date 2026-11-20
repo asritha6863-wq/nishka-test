@@ -1,3 +1,6 @@
+> **pt.555 (20/11/2026):** `cd /app/backend && python3 tests/_pt555_visibility_billcur.py [--scan]` (25, in-process as 9001 / 213 / 005 / 114, numbers PR-/PO-/SINV-/PAYRQ-QA555-<n>, suppliers 'QA555-T …', self-cleaning; --scan needs /tmp/redpencil.pdf). UI `tests/ui_pt555_billcur.py` (write-guarded, page.route mocks for supplier creation). REAL: Fathima's draft PR-2026-0164 + supplier SUP-2026-0047 Red Pencil — view only. Fathima (213) is in Settings own_requests_only_ids.
+
+
 > **pt.554 (20/11/2026):** seed `python3 tests/_pt553_ui_seed.py` now also makes ISSUED_PO qa553po3 (UAE, e-mailed, awaiting acceptance) for the signed-copy upload → `tests/ui_pt554_signed.py`, `cd tests && python3 -m pytest test_pt554_signed_copy_api.py -p no:xdist` → ALWAYS `--remove` (also deletes the QA proc_files). REAL import POs: PO-IMP-2026-0001 (Uday, was PO-2026-0005, po_id 104deb0b…) and PO-IMP-2026-0002 (Vaishnavi draft, was PO-2026-0006) — view only, never upload / send.
 
 
