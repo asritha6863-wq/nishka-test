@@ -1,3 +1,6 @@
+> **pt.553 (20/11/2026):** `cd /app/backend && python3 tests/_pt553_import_po.py` (64, read-only, in-memory POs). UI seed `python3 tests/_pt553_ui_seed.py` (IMPORT_PO qa553po1 India USD draft, LOCAL_PO qa553po2 UAE; suppliers qa553in / qa553ae) → `tests/ui_pt553_import.py` + `cd tests && python3 -m pytest test_pt553_import_po_api.py -p no:xdist` → ALWAYS `--remove`. Vaishnavi Gems + PO-2026-0005 are REAL — view only.
+
+
 > **pt.552 (19/11/2026):** `cd /app/backend && python3 tests/_pt552_ornaments_seal.py` (30, in-process as 9001 / 213 / 114, numbers PR-/PO-/SINV-QA552-<n>, suppliers 'QA552-T …', self-cleaning; writes /tmp/qa552_sealed.pdf). UI seed `python3 tests/_pt552_ui_seed.py` (MIXED draft, PRESET approved, DRAFT_PO, SENT_PO; supplier qa552) → ALWAYS `--remove`. PR-2026-0161 / 0162 are REAL (0162 = Uday Jewellery, PO date preset 10/11/2026) — view only.
 
 

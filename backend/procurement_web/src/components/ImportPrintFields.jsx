@@ -16,7 +16,7 @@ export function ImportPrintFields({ po, pd, setPd }) {
         <Field label="Dispatch by" hint="Blank = expected delivery"><DateInput value={pd.dispatch_by || ''} onChange={(e) => setPd({ ...pd, dispatch_by: e.target.value })} data-testid="po-print-dispatch" /></Field>
         <Field label={`Gold rate (${po.currency} per ounce)`} hint="Blank = not printed"><Input type="number" min="0" step="any" value={pd.gold_rate ?? ''} onChange={(e) => setPd({ ...pd, gold_rate: e.target.value })} placeholder="e.g. 3550" data-testid="po-print-gold-rate" /></Field>
       </div>
-      <div className="mt-3 overflow-x-auto"><table className="w-full text-[13px]"><thead><tr><th className="th">Item</th><th className="th w-32">Metal</th><th className="th w-28">Purity</th><th className="th w-24">Stone wt (g)</th><th className="th w-24">Pure wt (g)</th><th className="th w-24">HS code</th></tr></thead>
+      <div className="mt-3 overflow-x-auto"><table className="w-full text-[13px]"><thead><tr><th className="th">Item</th><th className="th w-32">Metal</th><th className="th w-28">Purity</th><th className="th w-32">Stone wt (g)</th><th className="th w-32">Pure wt (g)</th><th className="th w-24">HS code</th></tr></thead>
         <tbody>{po.lines.map((l) => (
           <tr key={l.line_id}><td className="td font-semibold">{l.description}</td>
             {cell(l, 'metal', l.import?.metal)}{cell(l, 'purity', l.import?.purity || 'e.g. 22K / 916')}

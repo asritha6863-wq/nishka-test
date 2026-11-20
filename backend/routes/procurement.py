@@ -3147,7 +3147,8 @@ async def po_print_details(po_id: str, body: PrintDetailsIn, request: Request):
         upd["version"] = int(po.get("version") or 0) + 1
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": upd, "$push": {"history": _hist(actor, "print_details", "PO print details updated" + (f" ({'; '.join(notes)})" if notes else "") + (f" → version {upd['version']}" if "version" in upd else ""))}})
     if po["status"] == "draft" and (po.get("approval") or {}).get("status") in ("pending", "approved"):  # pt.516 — an edited PO is approved again from the first box
-        sig = lambda ls: [(l.get("description") or "", l.get("brand") or "", l.get("model") or "", bool(l.get("is_asset")), l.get("gross_weight"), l.get("net_weight")) for l in ls]  # noqa: E731
+        sig = lambda ls: [(l.get("description") or "", l.get("brand") or "", l.get("model") or "", bool(l.get("is_asset")), l.get("gross_weight"), l.get("net_weight"),
+                             *(l.get(k) for k in ("metal", "purity", "stone_weight", "pure_weight", "hs_code"))) for l in ls]  # noqa: E731 — pt.553 import fields too
         if any((sig(v) != sig(po.get("lines") or [])) if k == "lines" else (v or None) != (po.get(k) or None) for k, v in upd.items() if k not in ("updated_at", "version")):
             from routes import procurement_po_approval as po_approval
             await po_approval.start(await db.proc_purchase_orders.find_one({"po_id": po_id}, {"_id": 0, "history": 0}), actor, settings)
