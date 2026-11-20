@@ -27,7 +27,7 @@ import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
 const DEVICE_KINDS = [
-  { key: 'laptop', label: 'Laptop', icon: 'laptop-outline' }, { key: 'mobile', label: 'Mobile phone', icon: 'phone-portrait-outline' }, { key: 'tablet', label: 'Tablet', icon: 'tablet-portrait-outline' },
+  { key: 'laptop', label: 'Laptop', icon: 'laptop-outline' }, { key: 'mobile', label: 'Mobile phone', icon: 'phone-portrait-outline' }, { key: 'sim', label: 'SIM card', icon: 'cellular-outline' }, { key: 'tablet', label: 'Tablet', icon: 'tablet-portrait-outline' },
   { key: 'printer', label: 'Printer', icon: 'print-outline' }, { key: 'pos', label: 'POS / terminal', icon: 'card-outline' }, { key: 'other', label: 'Other device', icon: 'hardware-chip-outline' },
 ];
 

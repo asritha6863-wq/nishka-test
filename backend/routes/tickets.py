@@ -284,7 +284,7 @@ TICKET_STATUSES = {
 HARDWARE_DECISIONS = {"repair": "Repair", "buy": "Replace (buy)", "reuse": "Reuse spare"}
 # pt.333 — "Request new laptop / mobile / device": Repair-or-Buy defaults to buy so IT can send it to Procurement at once
 DEVICE_REQUEST_CODE = "ITH018"
-DEVICE_KINDS = {"laptop": "Laptop", "mobile": "Mobile phone", "tablet": "Tablet", "printer": "Printer", "pos": "POS / terminal", "other": "Other device"}
+DEVICE_KINDS = {"laptop": "Laptop", "mobile": "Mobile phone", "sim": "SIM card", "tablet": "Tablet", "printer": "Printer", "pos": "POS / terminal", "other": "Other device"}   # pt.558 — SIM card
 DEVICE_REQUEST_TYPE = {"code": DEVICE_REQUEST_CODE, "name": "Request new laptop / mobile / device", "priority": "medium", "sla_hours": 48, "structured": "device_request"}
 
 
@@ -829,12 +829,13 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     if ticket.type_code == DEVICE_REQUEST_CODE:
         device_kind = (ticket.device_kind or "").strip().lower()
         if device_kind not in DEVICE_KINDS:
-            raise HTTPException(status_code=400, detail="Pick the device type — laptop, mobile, tablet, printer, POS or other")
+            raise HTTPException(status_code=400, detail="Pick the device type — laptop, mobile, SIM card, tablet, printer, POS or other")
         who = for_employee["name"] if for_employee else creator.get("name", created_by)
+        noun = DEVICE_KINDS[device_kind] if device_kind == "sim" else DEVICE_KINDS[device_kind].lower()   # 'SIM card' keeps its capitals
         if len((ticket.title or "").strip()) < 4 or ticket.title.strip() == type_info["name"]:
-            ticket.title = f"New {DEVICE_KINDS[device_kind].lower()} for {who}"
+            ticket.title = f"New {noun} for {who}"
         if len((ticket.description or "").strip()) < 4:
-            ticket.description = f"Request for a new {DEVICE_KINDS[device_kind].lower()} for {who}" + (f" ({for_employee['designation']})" if for_employee and for_employee.get("designation") else "") + "."
+            ticket.description = f"Request for a new {noun} for {who}" + (f" ({for_employee['designation']})" if for_employee and for_employee.get("designation") else "") + "."
         if not ticket.device_name:
             ticket.device_name = DEVICE_KINDS[device_kind]
         hardware_decision = {"decision": "buy", "label": HARDWARE_DECISIONS["buy"], "note": "New device request — buy by default (IT may change to Reuse spare)", "by": "system", "by_name": "Nishka One", "at": now}

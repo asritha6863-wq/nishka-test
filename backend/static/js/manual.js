@@ -867,7 +867,7 @@ const MANUAL_CALLOUTS = {
   ],
   'ops-tickets': [
     { n: 1, x: 11.4, y: 19.1, label: 'Type — “Request new laptop / mobile / device” under IT & Hardware. Other types (printer jam, ERP data issue, payment-mode correction…) have their own forms.' },
-    { n: 2, x: 3.5, y: 29.3, label: 'Device type — Laptop · Mobile · Tablet · Printer · POS · Other. IT uses it to look for a matching spare.' },
+    { n: 2, x: 3.5, y: 29.3, label: 'Device type — Laptop · Mobile · SIM card · Tablet · Printer · POS · Other. IT uses it to look for a matching spare.' },
     { n: 3, x: 3.5, y: 35.5, label: 'What happens next — your store manager approves the need, IT checks the spare stock, then Procurement.' },
     { n: 4, x: 3.5, y: 41.3, label: 'For whom — you by default, or a colleague. The setup & hand-over ticket is opened in that person\'s name.' },
   ],

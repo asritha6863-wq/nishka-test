@@ -15,7 +15,7 @@ from routes import assets as A
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/tickets", tags=["Tickets"])
 
-KIND_TYPE = {"laptop": "laptop", "mobile": "mobile", "tablet": "tablet", "printer": "printer", "pos": "pos"}
+KIND_TYPE = {"laptop": "laptop", "mobile": "mobile", "sim": "sim", "tablet": "tablet", "printer": "printer", "pos": "pos"}
 ACTIVE = ("open", "approved", "assigned", "in_progress", "escalated", "waiting_user")
 UAE = 4
 RESERVE_DAYS = 7  # pt.339 — a spare set aside for a ticket is released after this if never handed over
