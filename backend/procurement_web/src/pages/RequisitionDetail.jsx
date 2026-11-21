@@ -43,6 +43,7 @@ function PayHint({ h, nav }) {
         </div>
         {h.can_request && <button className="btn-primary !py-1.5 !px-3 text-[12px] shrink-0" onClick={() => nav(`/purchase-orders/${h.po_id}?ask=pay`)} data-testid="pr-pay-ask-btn">{open.length || h.paid > 0 ? 'Ask for more / balance' : 'Ask Accounts for payment'}</button>}
       </div>
+      {h.payment_due_date && <div className="text-[12px] mt-1 font-semibold" data-testid="pr-pay-due">Payment due {fmtDate(h.payment_due_date)}</div>}
       {h.nudge?.status === 'sent' && <div className="text-[11.5px] opacity-70 mt-1" data-testid="pr-pay-nudge">Reminder sent to {String(h.nudge.name || '').split(' ')[0]} · {fmtDateTime(h.nudge.at)}</div>}
     </Notice></div>
   );

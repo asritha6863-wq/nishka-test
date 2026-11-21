@@ -253,6 +253,8 @@ from routes import procurement_payreq  # pt.443 — ask Accounts to pay (advance
 app.include_router(procurement_payreq.router)
 from routes import procurement_payments_board  # pt.518 — paid vs unpaid board + supplier payment statement
 app.include_router(procurement_payments_board.router)
+from routes import procurement_paydue  # pt.567 — payment board · payment due dates · Monday 'nobody asked' summary
+app.include_router(procurement_paydue.router)
 from routes import procurement_backdate_report  # pt.550 — monthly Back-Date Report (who / how many days / why)
 app.include_router(procurement_backdate_report.router)
 from routes import gold_karat_rates  # pt.550 — the day's 24K / 22K / 18K / 14K rates entered on the sales upload

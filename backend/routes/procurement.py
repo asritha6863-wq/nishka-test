@@ -52,6 +52,7 @@ DEFAULT_SETTINGS = {
     "finance_ids": [],
     "pay_approver_ids": ["107"],  # pt.517 — approves every supplier payment request (Finance head Tharique)
     "payer_ids": ["081"],  # pt.517 — pays an approved request and records the bank reference (Accounts, Bimal)
+    "unasked_digest_ids": ["107", "007", "081"],  # pt.567 — Monday 'issued POs, nobody asked for payment' (Tharique, Javeed, Bimal)
     "pay_fyi_ids": [],  # pt.566 — told the moment a payment is asked ([] = everyone in FINANCE & ACCOUNTS)
     "budget_ids": [],
     "operations_ids": [],
@@ -615,6 +616,7 @@ class SettingsUpdate(BaseModel):
     pay_approver_ids: Optional[List[str]] = None  # pt.517
     payer_ids: Optional[List[str]] = None  # pt.517
     pay_fyi_ids: Optional[List[str]] = None  # pt.566
+    unasked_digest_ids: Optional[List[str]] = None  # pt.567
     budget_ids: Optional[List[str]] = None
     operations_ids: Optional[List[str]] = None
     coo_threshold: Optional[float] = None
@@ -2870,6 +2872,9 @@ async def get_po(po_id: str, request: Request):
     po["can_upload_signed"] = await can_upload_signed(po, actor, caps, po["can_manage"])
     po["can_request_payment"] = po["status"] in payreq.PAYABLE_PO and (caps["procurement"] or caps["admin"] or po["can_manage"]) and po["payments"]["remaining"] > 0 \
         and not (po.get("is_bill") and any(i.get("status") == "paid" for i in po["invoices"]))   # pt.560 — a bill already paid on its invoice
+    from routes import procurement_paydue as paydue   # pt.567 — payment due date + reminders
+    po["payment_due"] = paydue.due_state(po)
+    po["can_set_pay_due"] = await paydue.can_set_due(po, actor, caps, settings)
     po["can_approve_payment"] = payreq.can_approve(actor, caps, settings)  # pt.517 — Finance head (or admin on behalf)
     po["can_mark_paid"] = payreq.can_pay(actor, caps, settings) and in_pay_scope(await pay_scope(actor, caps), po_id=po["po_id"])  # pt.517 / pt.555
     po["can_send_statement"] = bool(po["can_manage"] or caps["procurement"] or caps["admin"] or po["can_mark_paid"]) and po["payments"]["paid"] > 0  # pt.518

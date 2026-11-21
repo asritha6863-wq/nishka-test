@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Wallet, CheckCircle2, Paperclip, Undo2, ThumbsUp, XCircle, FileText, Send, BellRing } from 'lucide-react';
-import { post, upload, openFile, openPdf } from '../api';
+import { Wallet, CheckCircle2, Paperclip, Undo2, ThumbsUp, XCircle, FileText, Send, BellRing, CalendarClock } from 'lucide-react';
+import { post, put, upload, openFile, openPdf } from '../api';
+import { DateInput } from './DateInput';
 import { Card, Modal, Field, Input, Textarea, Select, Notice, Badge, useToast } from '../ui';
-import { money, fmtDateTime } from '../format';
+import { money, fmtDate, fmtDateTime } from '../format';
 
 const KIND = { advance: 'Advance', balance: 'Balance', full: 'Full payment' };
 const pct = (r) => (r.pct ? ` ${String(r.pct).replace(/\.0+$/, '')}%` : '');
@@ -55,6 +56,23 @@ function PayRow({ r, p, busy, canApprove, canPay, canRequest, onApprove, onRejec
   );
 }
 
+const STAGE_TXT = { week: '1 week before', wd3: '3 working days before', due: 'on the day' };
+const inDays = (n) => (n === 0 ? 'today' : n > 0 ? `in ${n} day${n === 1 ? '' : 's'}` : `${-n} day${n === -1 ? '' : 's'} overdue`);
+
+/** pt.567 — when the supplier must be paid; the requester is reminded to ask Accounts 1 week / 3 working days before and on the day */
+function DueRow({ po, onEdit }) {
+  const d = po.payment_due;
+  if (!d && !po.can_set_pay_due) return null;
+  return (
+    <div className="mb-3 rounded-lg border border-line px-3 py-2 text-[12.5px] flex items-center justify-between gap-2 flex-wrap" data-testid="po-pay-due">
+      <div>{d ? <><b data-testid="po-pay-due-date">Payment due {fmtDate(d.date)}</b> <span className={d.in_days < 0 ? 'text-rust font-semibold' : 'text-ink/55'} data-testid="po-pay-due-in">· {inDays(d.in_days)}</span>
+        <div className="text-[11.5px] text-ink/50 mt-0.5" data-testid="po-pay-due-stages">Reminders to the requester: {d.stages.map((x) => <span key={x.key} className={x.sent_at && !x.skipped ? 'text-moss' : ''} data-testid={`po-pay-due-stage-${x.key}`}>{STAGE_TXT[x.key]} ({fmtDate(x.on)}){x.sent_at ? (x.skipped ? ' — skipped' : ' ✓ sent') : ''}</span>).reduce((a, x, i) => (i ? [...a, ' · ', x] : [x]), [])}</div></>
+        : <span className="text-ink/55" data-testid="po-pay-due-none">No payment due date yet — set one and the requester is reminded 1 week before, 3 working days before and on the day to ask Accounts.</span>}</div>
+      {po.can_set_pay_due && <button className="btn-ghost !py-1 !px-2.5 text-[12px]" onClick={onEdit} data-testid="po-pay-due-edit"><CalendarClock size={13} /> {d ? 'Change' : 'Set due date'}</button>}
+    </div>
+  );
+}
+
 /** pt.443 / pt.517 — payments on a purchase order: buyer asks (advance / balance after the invoice is approved) → Finance head approves → Accounts pays → supplier + buyer told. */
 export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement, onChange }) {
   const m = (v) => money(v, po.currency || 'AED');   // pt.544 — payments are in the PO currency
@@ -82,6 +100,9 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
     sp.delete('ask'); setSp(sp, { replace: true });
   }, [canRequest]); // eslint-disable-line react-hooks/exhaustive-deps
   const nudge = po.pay_nudge;
+  const [dueVal, setDueVal] = useState('');
+  const openDue = () => { setErr(''); setDueVal(po.payment_due?.date || ''); setModal('due'); };
+  const saveDue = (v) => run(() => put(`/api/procurement/purchase-orders/${po.po_id}/payment-due`, { due_date: v || null }), v ? 'Payment due date saved' : 'Payment due date removed');
   const preview = form.kind === 'advance' ? (form.pct ? Number(p.total) * Number(form.pct) / 100 : Number(form.amount || 0)) : form.kind === 'balance' ? (form.amount ? Number(form.amount) : p.remaining) : p.total;
   const submit = () => run(() => post(`/api/procurement/purchase-orders/${po.po_id}/payment-requests`, { kind: form.kind, pct: form.kind === 'advance' && form.pct ? Number(form.pct) : undefined, amount: form.amount ? Number(form.amount) : undefined, note: form.note || undefined, file_id: form.file?.file_id || undefined }));
   const approve = (r) => run(() => post(`/api/procurement/payment-requests/${r.req_id}/approve`, {}));
@@ -104,6 +125,7 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
           <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Requested</div><div className="num font-bold text-amber" data-testid="po-pay-requested">{m(p.requested)}</div></div>
           <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Still unpaid</div><div className="num font-bold" data-testid="po-pay-remaining">{m(p.remaining)}</div></div>
         </div>
+        <DueRow po={po} onEdit={openDue} />
         {canRequest && p.rows.length === 0 && !po.is_bill && p.remaining > 0 && <div className="mb-3"><Notice tone="info" testId="po-pay-hint"><b>This PO is issued.</b> When the payment is due, press <b>Ask for payment</b> here — {accounts} (Accounts) are told at once, {approver} approves, then {payer} pays.</Notice></div>}
         <div className="text-[11.5px] text-ink/50 mb-2" data-testid="po-pay-flow">Ask → Accounts ({accounts}) told at once → {approver} approves → {payer} pays, records the bank reference and attaches the payment slip → the supplier and the buyer are told (slip attached).{po.is_bill ? '' : " The balance can be asked once the supplier's invoice is approved."}</div>
         {p.rows.length === 0 ? <div className="text-[12.5px] text-ink/50" data-testid="po-pay-empty">{canRequest ? (po.is_bill ? 'Nothing asked yet — use “Ask for payment” for the bill amount.' : 'Nothing asked yet — use “Ask for payment” for the advance (e.g. 50%).') : 'No payment requested yet.'}</div> : (
@@ -139,6 +161,16 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
         <FilePick file={form.file} onFile={(f) => pick(f, (r) => setForm((x) => ({ ...x, file: r })))} busy={busy} label="Attach proforma / bank details" testId="po-pay-attach" />
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
           <button className="btn-dark" disabled={busy || !(preview > 0)} onClick={submit} data-testid="po-pay-send"><Wallet size={15} /> Send for approval</button></div>
+      </Modal>
+
+      <Modal open={modal === 'due'} onClose={() => setModal(null)} width="max-w-sm" title={`Payment due date · ${po.number}`} testId="po-pay-due-modal">
+        {err && <div className="mb-3"><Notice tone="error" testId="po-pay-due-error">{err}</Notice></div>}
+        <Field label="The supplier must be paid by"><DateInput value={dueVal} onChange={(e) => setDueVal(e.target.value)} data-testid="po-pay-due-input" /></Field>
+        <div className="text-[11.5px] text-ink/55 mt-2">{first(po.requested_by?.name) || 'The requester'} is reminded on WhatsApp + e-mail 1 week before, 3 working days before and on the day — as long as the payment is not asked for yet.{po.payment_terms ? ` Terms: ${po.payment_terms}.` : ''}</div>
+        <div className="flex justify-end gap-2 mt-4">
+          {po.payment_due && <button className="btn-ghost text-rust mr-auto" disabled={busy} onClick={() => saveDue('')} data-testid="po-pay-due-clear">Remove</button>}
+          <button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
+          <button className="btn-dark" disabled={busy || !dueVal} onClick={() => saveDue(dueVal)} data-testid="po-pay-due-save"><CalendarClock size={15} /> Save</button></div>
       </Modal>
 
       <Modal open={!!modal?.reject} onClose={() => setModal(null)} width="max-w-md" title={modal?.reject ? `Reject ${modal.reject.number}` : ''} testId="po-pay-reject-modal">

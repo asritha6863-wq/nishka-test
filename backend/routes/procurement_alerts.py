@@ -880,6 +880,13 @@ async def _loop():
                 nbres = await run_pay_nudge_backfill()
                 if nbres.get("count"):
                     logger.info("[proc-pay-nudge] one-time reminder sent on %s issued PO(s)", nbres["count"])
+                from routes.procurement_paydue import run_due_reminders, run_unasked_summary  # pt.567
+                dures = await run_due_reminders()
+                if dures.get("sent"):
+                    logger.info("[proc-pay-due] %s payment-due reminder(s) sent", dures["sent"])
+                unres = await run_unasked_summary()
+                if unres.get("sent"):
+                    logger.info("[proc-unasked] Monday summary sent to %s (%s PO(s))", unres["sent"], unres.get("count"))
         except Exception as e:  # noqa: BLE001
             logger.error("[proc-aging] loop error: %s", e)
         await asyncio.sleep(3600)

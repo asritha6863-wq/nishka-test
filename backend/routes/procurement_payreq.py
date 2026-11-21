@@ -574,6 +574,12 @@ async def list_all(request: Request, status: str = "open", limit: int = 200):
     if ps is not None:   # pt.555 — Marketing payer: Marketing POs only
         q["po_id"] = {"$in": ps["po_ids"]}
     rows = [_clean(r) async for r in db[COLL].find(q, {"history": 0, "asked": 0}).sort("requested_at", -1).limit(max(1, min(limit, 1000)))]
+    now = datetime.now(timezone.utc)
+    for r in rows:   # pt.567 — working days at the current step (asked → approval · approved → payment)
+        since = r.get("requested_at") if r["status"] == "requested" else r.get("approved_at") if r["status"] == "approved" else None
+        r["waiting_wd"] = working_days_since(since, now) if since else None
+    if status == "open":
+        rows.sort(key=lambda r: -(r["waiting_wd"] or 0))
     return {"rows": rows, "can_pay": pay, "can_approve": ok, "approver_names": await _names(approver_ids(settings)), "payer_names": await _names(payer_ids(settings)),
             "open_total": _r2(sum(r["amount"] for r in rows if r["status"] in OPEN))}
 
@@ -786,7 +792,8 @@ async def pr_hint(pr: dict, actor: dict, caps: dict, settings: dict) -> Optional
             "total": s["total"], "paid": s["paid"], "requested": s["requested"], "remaining": s["remaining"],
             "can_request": s["remaining"] > 0 and bool(caps["procurement"] or caps["admin"] or await can_manage_po(po, actor, caps)),
             "open": [{"number": r["number"], "status": r["status"], "amount": r["amount"]} for r in s["rows"] if r["status"] in OPEN],
-            "approver_names": s["approver_names"], "payer_names": s["payer_names"], "accounts_names": s["accounts_names"], "nudge": po.get("pay_nudge")}
+            "approver_names": s["approver_names"], "payer_names": s["payer_names"], "accounts_names": s["accounts_names"], "nudge": po.get("pay_nudge"),
+            "payment_due_date": po.get("payment_due_date")}
 
 
 class BackfillIn(BaseModel):

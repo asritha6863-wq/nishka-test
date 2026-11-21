@@ -26,7 +26,7 @@ PAGES = [
     ("/", "Dashboard", "everyone"), ("/approvals", "Approvals", "everyone"), ("/requisitions", "Requisitions", "everyone"),
     ("/purchase-orders", "Purchase Orders", "everyone"), ("/import-pos", "Import POs", "import"), ("/quote-scan", "Scan quotation → PO", "quote"),
     ("/grns", "Goods Receipts", "everyone"), ("/invoices", "Supplier Invoices", "everyone"), ("/payments-board", "Paid vs unpaid", "payments"),
-    ("/payments-calendar", "Payment calendar", "payments"), ("/suppliers", "Suppliers", "everyone"), ("/inventory", "Inventory", "procurement"),
+    ("/payments-calendar", "Payment calendar", "payments"), ("/payment-board", "Payment board", "payments"), ("/suppliers", "Suppliers", "everyone"), ("/inventory", "Inventory", "procurement"),
     ("/back-dated", "Back-dated POs", "backdate"), ("/holds", "Reorder Holds", "proc_fin"), ("/audit", "Audit Trail", "admin"),
     ("/erp-guide", "JewelStep API Guide", "admin"), ("/settings", "Settings", "admin"), ("/my-signature", "My signature", "everyone"),
 ]

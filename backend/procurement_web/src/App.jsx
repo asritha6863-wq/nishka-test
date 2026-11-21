@@ -18,6 +18,7 @@ import QuoteScan from './pages/QuoteScan';
 import Grns from './pages/Grns';
 import Invoices from './pages/Invoices';
 import PaymentsBoard from './pages/PaymentsBoard';
+import PaymentBoard from './pages/PaymentBoard';
 import InvoiceDetail from './pages/InvoiceDetail';
 import Inventory from './pages/Inventory';
 import Settings from './pages/Settings';
@@ -37,7 +38,7 @@ import TravelCalendar from './travel/TravelCalendar';
 import TravelReports from './travel/TravelReports';
 import InboundGuide from './travel/InboundGuide';
 import TravelHotels from './travel/TravelHotels';
-import { Plane, CalendarDays, BarChart3, ScanLine, BedDouble, Wallet, CalendarClock, Globe2 } from 'lucide-react';
+import { Plane, CalendarDays, BarChart3, ScanLine, BedDouble, Wallet, CalendarClock, Globe2, Hourglass } from 'lucide-react';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -50,6 +51,7 @@ const NAV = [
   { to: '/invoices', label: 'Supplier Invoices', icon: Receipt },
   { to: '/payments-board', label: 'Paid vs unpaid', icon: Wallet, caps: ['__board'], show: (me) => !!me?.can_payments_board },
   { to: '/payments-calendar', label: 'Payment calendar', icon: CalendarDays, caps: ['__board'], show: (me) => !!me?.can_payments_board },
+  { to: '/payment-board', label: 'Payment board', icon: Hourglass, caps: ['__board'], show: (me) => !!me?.can_payments_board },  // pt.567 — asked / approved payments, days waiting
   { to: '/suppliers', label: 'Suppliers', icon: Building2 },
   { to: '/inventory', label: 'Inventory', icon: Boxes },
   { to: '/back-dated', label: 'Back-dated POs', icon: CalendarClock, caps: ['__backdate'], show: (me) => !!me?.can_back_date_report },  // pt.550
@@ -209,6 +211,7 @@ function Shell() {
           <Route path="/invoices" element={<Invoices />} />
           <Route path="/payments-board" element={<PaymentsBoard />} />
           <Route path="/payments-calendar" element={<PaymentsBoard />} />
+          <Route path="/payment-board" element={<PaymentBoard />} />
           <Route path="/invoices/:id" element={<InvoiceDetail />} />
           <Route path="/suppliers" element={<Suppliers />} />
           <Route path="/suppliers/:id" element={<SupplierDetail />} />

@@ -5,6 +5,7 @@ import { get } from '../api';
 import { Card, PageHeader, Spinner, Table, Badge, Tabs, useAsync, Empty } from '../ui';
 import { money, fmtDate, fmtDateTime } from '../format';
 import { Statements } from '../Statements';
+import { WaitPill } from '../components/WaitPill';
 
 const TABS = [
   { value: 'payments', label: 'Payments to make', statuses: null },  // pt.443 — requests from procurement (advance / balance / full)
@@ -25,7 +26,7 @@ function PaymentRequests({ nav }) {
   const payer = data?.payer_names?.join(', ') || 'Accounts';
   return (
     <Card pad={false} className="rise" testId="payreq-card">
-      <div className="px-4 py-3 border-b border-line text-[12.5px] text-ink/60 flex items-center gap-2"><Wallet size={14} /> The buyer asks (advance, or the balance once the invoice is approved) → {approver} approves → {payer} pays and presses <b>Mark paid</b> on the PO with the bank reference{rows.length ? <> — <b className="num text-ink" data-testid="payreq-open-total">{money(data.open_total)}</b> open</> : ''}.</div>
+      <div className="px-4 py-3 border-b border-line text-[12.5px] text-ink/60 flex items-center gap-2"><Wallet size={14} /> The buyer asks (advance, or the balance once the invoice is approved) → {approver} approves → {payer} pays and presses <b>Mark paid</b> on the PO with the bank reference{rows.length ? <> — <b className="num text-ink" data-testid="payreq-open-total">{money(data.open_total)}</b> open</> : ''}. <button className="underline ml-auto shrink-0" onClick={() => nav('/payment-board')} data-testid="payreq-board-link">Payment board →</button></div>
       <Table testId="payreq-table" rows={rows} rowKey={(r) => r.req_id} onRow={(r) => nav(`/purchase-orders/${r.po_id}`)} empty={<Empty title="Nothing waiting for payment" hint="The buyer raises a request from the purchase order page (“Ask for payment”)." />} cols={[
         { h: 'Request', render: (r) => <><div className="num font-bold">{r.number}</div><div className="text-[11px] text-ink/45">{fmtDateTime(r.requested_at)}</div></> },
         { h: 'Supplier', render: (r) => <span className="font-semibold">{r.supplier_name}</span> },
@@ -33,6 +34,7 @@ function PaymentRequests({ nav }) {
         { h: 'Store', key: 'branch' },
         { h: 'Type', render: (r) => <Badge status="pending_finance">{KIND[r.kind]}{r.pct ? ` ${String(r.pct).replace(/\.0+$/, '')}%` : ''}</Badge> },
         { h: 'Status', render: (r) => <span data-testid={`payreq-status-${r.number}`}>{r.status === 'approved' ? <Badge status="approved">approved — to pay</Badge> : <Badge status="pending_finance">waiting for {approver}</Badge>}</span> },
+        { h: 'Waiting', render: (r) => <WaitPill wd={r.waiting_wd} testId={`payreq-wait-${r.number}`} /> },   // pt.567 — working days at this step, oldest first
         { h: 'Asked by', render: (r) => <>{r.requested_by?.name}{r.note ? <div className="text-[11px] text-ink/50 max-w-[260px] truncate" title={r.note}>{r.note}</div> : null}</> },
         { h: 'Amount', right: true, render: (r) => <b className="num">{money(r.amount, r.currency)}</b> },
       ]} />
