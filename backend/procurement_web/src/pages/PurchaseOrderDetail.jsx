@@ -231,11 +231,11 @@ export default function PurchaseOrderDetail() {
     <>
       <PageHeader eyebrow={`Purchase order · ${po.branch}`} title={<span className="num">{po.number}</span>} sub={<span className="flex items-center gap-2"><Badge status={po.status} /> <span>{po.supplier?.name} · from <span className="num">{po.pr_number}</span></span></span>}
         actions={<>
-          <button className="btn-ghost" onClick={() => openPdf(`/api/procurement/purchase-orders/${id}/pdf`)} data-testid="po-pdf-btn"><FileDown size={15} /> {po.is_bill ? 'Bill record (PDF)' : 'Generate PO (PDF)'}</button>
+          <button className="btn-ghost" onClick={() => openPdf(`/api/procurement/purchase-orders/${id}/pdf`)} data-testid="po-pdf-btn"><FileDown size={15} /> {po.is_bill ? 'Bill PO (PDF)' : 'Generate PO (PDF)'}</button>
           {canPrintEdit && <button className="btn-ghost" onClick={openPrint} data-testid="po-print-details-btn"><Printer size={15} /> Print details</button>}
           {po.can_set_po_date && <button className="btn-ghost" onClick={() => setModal('podate')} data-testid="po-date-btn"><CalendarClock size={15} /> PO date</button>}
           {po.can_send_supplier && <button className="btn-success" disabled={busy || !sigOk} title={sigTitle} onClick={() => setModal('send')} data-testid="po-send-supplier-btn"><Share2 size={15} /> Send to supplier</button>}
-          {po.can_email && <button className="btn-dark" disabled={busy || !sigOk} title={sigTitle} onClick={emailSupplier} data-testid="po-email-btn"><Mail size={15} /> {lastMail ? 'E-mail again' : 'E-mail to supplier'}</button>}
+          {po.can_email && <button className="btn-dark" disabled={busy || !sigOk} title={sigTitle} onClick={emailSupplier} data-testid="po-email-btn"><Mail size={15} /> {lastMail ? 'E-mail again' : po.is_bill ? 'Send to supplier for acceptance' : 'E-mail to supplier'}</button>}
           {po.status === 'draft' && po.can_manage && <button className="btn-primary" disabled={busy || !sigOk || !apOk} title={apTitle} onClick={issuePo} data-testid="po-issue-btn"><Send size={15} /> Issue to supplier</button>}
           {po.can_receive && <button className="btn-success" onClick={openGrn} data-testid="po-grn-btn"><PackageCheck size={15} /> Receive goods</button>}
           {po.can_invoice && <button className="btn-dark" onClick={openInv} data-testid="po-invoice-btn"><Receipt size={15} /> Record invoice</button>}
@@ -243,8 +243,8 @@ export default function PurchaseOrderDetail() {
           {['draft', 'issued'].includes(po.status) && caps.procurement && <button className="btn-ghost text-rust" onClick={() => setModal('cancel')} data-testid="po-cancel-btn"><Ban size={15} /> Cancel</button>}
         </>} />
 
-      {po.is_bill && <div className="mb-4"><Notice tone="warn" testId="po-bill-banner"><b>Bill record — not sent to the supplier.</b> Supplier bill <span className="num">{po.bill?.bill_no || '—'}</span> · invoice <button className="num underline decoration-dotted font-bold" onClick={() => nav(`/invoices/${po.bill?.inv_id}`)} data-testid="po-bill-invoice-link">{po.bill?.inv_number}</button> · approved through <button className="num underline decoration-dotted font-bold" onClick={() => nav(`/requisitions/${po.pr_id}`)} data-testid="po-bill-pr-link">{po.pr_number}</button>. To get it paid, use <b>Ask for payment</b> below — the Finance head approves, Accounts pays and the invoice is settled.</Notice></div>}
-      {!po.is_bill && <SignaturesBanner po={po} busy={busy} meId={me?.employee_id} canSignFor={!!(caps.admin || caps.procurement || ['007', '110'].includes(String(me?.employee_id)) || String(me?.role || '').toLowerCase() === 'hr')} onSigned={reload} onRemind={(caps.procurement || caps.admin || po.can_email) ? remindSigners : null} />}
+      {po.is_bill && <div className="mb-4"><Notice tone={po.supplier_ack?.status === 'confirmed' ? 'success' : 'warn'} testId="po-bill-banner"><b data-testid="po-bill-send-state">{po.supplier_ack?.status === 'confirmed' ? `Bill PO — accepted by the supplier (${po.supplier_ack.name}).` : po.supplier_ack?.status === 'query' ? 'Bill PO — the supplier raised a query.' : lastMail ? 'Bill PO — e-mailed to the supplier for acceptance.' : 'Bill PO — not sent to the supplier yet (use “Send to supplier for acceptance”).'}</b> Supplier bill <span className="num">{po.bill?.bill_no || '—'}</span> · invoice <button className="num underline decoration-dotted font-bold" onClick={() => nav(`/invoices/${po.bill?.inv_id}`)} data-testid="po-bill-invoice-link">{po.bill?.inv_number}</button> · approved through <button className="num underline decoration-dotted font-bold" onClick={() => nav(`/requisitions/${po.pr_id}`)} data-testid="po-bill-pr-link">{po.pr_number}</button>. To get it paid, use <b>Ask for payment</b> below — the Finance head approves, Accounts pays and the invoice is settled.</Notice></div>}
+      {<SignaturesBanner po={po} busy={busy} meId={me?.employee_id} canSignFor={!!(caps.admin || caps.procurement || ['007', '110'].includes(String(me?.employee_id)) || String(me?.role || '').toLowerCase() === 'hr')} onSigned={reload} onRemind={(caps.procurement || caps.admin || po.can_email) ? remindSigners : null} />}
       <AuditBanner audit={po.audit} />
       <ResendBanner po={po} busy={busy} canEmail={po.can_email && sigOk} canWa={po.can_send_supplier && sigOk} onEmail={emailSupplier} onWhatsApp={waAgain} />
       {!po.supplier_copy?.resend && <PoDateResend po={po} />}
@@ -357,7 +357,7 @@ export default function PurchaseOrderDetail() {
 
       <SendToSupplierModal po={po} open={modal === 'send'} onClose={() => setModal(null)} onEmail={po.can_email ? emailSupplier : null} onChanged={reload} />
 
-      <Modal open={modal === 'email'} onClose={() => setModal(null)} width="max-w-md" title={`E-mail ${po.number} to the supplier`} testId="po-email-modal">
+      <Modal open={modal === 'email'} onClose={() => setModal(null)} width="max-w-md" title={po.is_bill ? `Send ${po.number} to the supplier for acceptance` : `E-mail ${po.number} to the supplier`} testId="po-email-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="po-email-error">{err}</Notice></div>}
         <Notice tone="warn">{po.supplier?.name} has no e-mail address on file. Type one below — the PDF goes there now; add it on the supplier card so next time it is one tap.</Notice>
         <Field label="Supplier e-mail" className="mt-3"><Input type="email" value={mailTo} onChange={(e) => setMailTo(e.target.value)} placeholder="orders@supplier.com" data-testid="po-email-to" autoFocus /></Field>

@@ -11,7 +11,7 @@ import { AckBoard } from '../components/AckBoard';
 const TABS = [
   { value: 'open', label: 'Open', statuses: ['draft', 'issued', 'partially_received'] },
   { value: 'received', label: 'Received', statuses: ['received'] },
-  { value: 'bills', label: 'Bills', statuses: ['billed'] },  // pt.560 — approved bills recorded as POs (not sent)
+  { value: 'bills', label: 'Bills', statuses: ['billed'] },  // pt.560 — approved bills recorded as POs (pt.563 — sent for acceptance)
   { value: 'closed', label: 'Closed / cancelled', statuses: ['closed', 'cancelled'] },
   { value: 'all', label: 'All', statuses: null },
   { value: 'signatures', label: 'Awaiting signatures', statuses: ['draft'] },

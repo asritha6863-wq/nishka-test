@@ -26,7 +26,7 @@ router = APIRouter(prefix="/api/procurement", tags=["Procurement supplier inbox"
 STATE = "proc_inbox_state"
 SEEN = "proc_inbox_seen"
 POLL_SEC = 180
-OPEN = ("issued", "partially_received")
+OPEN = ("issued", "partially_received", "billed")   # pt.563 — bill PO acceptance by e-mail reply
 PO_RX = re.compile(r"\bP\.?O\.?[\s#:\-–]*(IMP[\s\-–]*)?(20\d{2})[\s\-–/]+(\d{1,6})\b", re.I)   # pt.554 — PO-IMP-2026-0001 too
 CONFIRM_RX = re.compile(r"\b(confirm(ed|s|ing)?|accept(ed|ing)?|acknowledg(e|ed|ing)|noted|well received|received (the|your)?\s*(po|order|purchase order)|"
                         r"will (deliver|dispatch|supply|arrange|send)|go ahead|proceed(ing)?|order is (ok|fine)|ok(ay)?)\b", re.I)

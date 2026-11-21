@@ -24,7 +24,7 @@ LOGO_MAX_BYTES = 2 * 1024 * 1024
 DEFAULT_LOGO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "po_logo_default.png")
 SIG_NUDGE_LOG = "proc_signature_nudge_log"
 SIG_NUDGE_HOUR_UAE = 9
-EMAILABLE = ("issued", "partially_received", "received")
+EMAILABLE = ("issued", "partially_received", "received", "billed")   # pt.563 — bill POs go to the supplier for acceptance too
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _default_logo: Optional[bytes] = None
 
@@ -401,30 +401,44 @@ class EmailIn(BaseModel):
     note: Optional[str] = None
 
 
+def bill_of(po: dict) -> Optional[dict]:
+    """pt.563 — the supplier bill behind a bill PO (None for a normal PO)."""
+    return (po.get("bill") or {}) if po.get("is_bill") else None
+
+
+def _bill_ref(b: dict) -> str:
+    return f"your bill {b.get('bill_no') or '—'}" + (f" dated {alerts._ddmmyyyy(b.get('bill_date'))}" if b.get("bill_date") else "")
+
+
 def _supplier_html(po: dict, settings: dict, actor: dict, note: str, cc_names: List[str], ack_link: str = "", reminder: int = 0) -> str:
     co = settings.get("company_name") or "Nishka Jewellery LLC"
+    b = bill_of(po)
     if reminder:   # pt.352 — gentle reminder wording; the PDF is attached again
         mx = ack_max(settings)
-        note = (f"Gentle reminder ({reminder}{f' of {mx}' if mx else ''}): we have not yet received your confirmation of this purchase order. "
+        note = (f"Gentle reminder ({reminder}{f' of {mx}' if mx else ''}): we have not yet received your confirmation that this purchase order matches {_bill_ref(b)}. "
+                f"Please tap the button below to accept it — it takes a few seconds and needs no login.") if b else (
+                f"Gentle reminder ({reminder}{f' of {mx}' if mx else ''}): we have not yet received your confirmation of this purchase order. "
                 f"Please tap the button below to confirm receipt and your delivery date — it takes a few seconds and needs no login.")
     pcs = bool(po.get("with_weights"))   # pt.552 — gold / diamond POs count pieces
     lines = "".join(f"<tr><td style='padding:5px 10px;border-bottom:1px solid #eee'>{i}</td><td style='padding:5px 10px;border-bottom:1px solid #eee'>{(l.get('description') or '')}{(' · ' + l['brand']) if l.get('brand') else ''}</td>"
                     f"<td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{float(l.get('qty') or 0):g} {'pcs' if pcs else l.get('unit') or ''}</td><td style='padding:5px 10px;border-bottom:1px solid #eee;text-align:right'>{alerts._money(l.get('total'), po.get('currency'))}</td></tr>"
                     for i, l in enumerate(po.get("lines") or [], 1))
     extra = f"<p style='margin:0 0 14px;font-size:14px;color:#374151;white-space:pre-line'>{note.strip()}</p>" if (note or "").strip() else ""
-    cta = (f"<p style='margin:18px 0 6px'><a href='{ack_link}' style='display:inline-block;background:#0F766E;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:999px;font-size:14px'>✓ Confirm receipt of this PO</a></p>"
-           f"<p style='margin:0 0 14px;font-size:12px;color:#6B7280'>One tap, no login — the delivery date is pre-filled; change it or raise a query on the same page. Link valid 7 days.</p>") if ack_link else ""
+    cta = (f"<p style='margin:18px 0 6px'><a href='{ack_link}' style='display:inline-block;background:#0F766E;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:999px;font-size:14px'>{'✓ Accept — the PO matches our bill' if b else '✓ Confirm receipt of this PO'}</a></p>"
+           f"<p style='margin:0 0 14px;font-size:12px;color:#6B7280'>{'One tap, no login — or raise a query on the same page if anything differs from your bill.' if b else 'One tap, no login — the delivery date is pre-filled; change it or raise a query on the same page.'} Link valid 7 days. You can also simply reply to this e-mail.</p>") if ack_link else ""
+    ask = (f"please find attached our purchase order <b>{po.get('number')}</b> (PDF), raised against {_bill_ref(b)}. Kindly confirm that it matches your bill." if b else
+           f"please find attached our purchase order <b>{po.get('number')}</b> (PDF). Kindly confirm receipt and the delivery date{(' — expected on ' + alerts._ddmmyyyy(po.get('expected_delivery'))) if po.get('expected_delivery') else ''}.")
     return f"""<html><body style="margin:0;background:#F6F7F9;font-family:Segoe UI,Arial,sans-serif;color:#111827">
   <div style="max-width:620px;margin:24px auto;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #E5E7EB">
     <div style="background:#D83A5D;color:#fff;padding:14px 20px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700">{co} · Purchase order</div>
     <div style="padding:20px">
       <h2 style="margin:0 0 6px;font-size:18px">Purchase Order {po.get('number')}</h2>
       <p style="margin:0 0 14px;font-size:14px;color:#374151">Dear {(po.get('supplier') or {}).get('contact_person') or (po.get('supplier') or {}).get('name') or 'Supplier'},<br/>
-      please find attached our purchase order <b>{po.get('number')}</b> (PDF). Kindly confirm receipt and the delivery date{(' — expected on ' + alerts._ddmmyyyy(po.get('expected_delivery'))) if po.get('expected_delivery') else ''}.</p>
+      {ask}</p>
       {extra}{cta}
       <table style="border-collapse:collapse;width:100%;font-size:13px"><tr style="background:#F3F4F6"><th style="padding:6px 10px;text-align:left">#</th><th style="padding:6px 10px;text-align:left">Item</th><th style="padding:6px 10px;text-align:right">{'Pieces' if pcs else 'Qty'}</th><th style="padding:6px 10px;text-align:right">Amount</th></tr>{lines}
       <tr><td colspan="3" style="padding:8px 10px;text-align:right;font-weight:700">Total{' incl. VAT' if float(po.get('vat_pct') or 0) else ''}</td><td style="padding:8px 10px;text-align:right;font-weight:700">{alerts._money(po.get('total'), po.get('currency'))}</td></tr></table>
-      <p style="margin:16px 0 0;font-size:13px;color:#374151">Deliver to: <b>{po.get('branch')}</b> · Payment terms: {po.get('payment_terms') or '—'}</p>
+      <p style="margin:16px 0 0;font-size:13px;color:#374151">{'Store' if b else 'Deliver to'}: <b>{po.get('branch')}</b> · Payment terms: {po.get('payment_terms') or '—'}</p>
       <p style="margin:14px 0 0;font-size:13px;color:#374151">Regards,<br/><b>{actor.get('name') or 'Procurement'}</b><br/>{co}</p>
       <p style="margin:14px 0 0;font-size:11px;color:#9CA3AF">Sent from Nishka One Procurement{(' · copied to ' + ', '.join(cc_names)) if cc_names else ''}. Please reply to the sender for any clarification.</p>
     </div></div></body></html>"""
@@ -440,9 +454,7 @@ async def po_copy_ids(pr: dict) -> list:
 @router.post("/purchase-orders/{po_id}/email-supplier")
 async def email_po_to_supplier(po_id: str, body: EmailIn, request: Request):
     """One tap: the PO PDF goes to the supplier's e-mail; the sender and the category's PO owners / Procurement team are copied."""
-    from helpers.po_pdf import build_po_pdf
-    from routes.email_service import send_email_with_attachments
-    from routes.procurement import _audit, _ctx, _get_po, _hist, _now, _who, can_manage_po, get_po, po_pdf_context
+    from routes.procurement import _ctx, _get_po, can_manage_po, get_po
     actor, settings, caps = await _ctx(request)
     po = await _get_po(po_id, actor, caps)
     if not await can_manage_po(po, actor, caps):
@@ -451,10 +463,20 @@ async def email_po_to_supplier(po_id: str, body: EmailIn, request: Request):
         raise HTTPException(status_code=400, detail="Issue the purchase order first — only issued POs are sent to the supplier")
     if po["status"] not in EMAILABLE:
         raise HTTPException(status_code=400, detail=f"A {po['status']} purchase order cannot be e-mailed to the supplier")
+    rec = await send_po_email(po, actor, settings, body.to or "", body.note or "")
+    return {"ok": True, "status": rec["status"], "to": rec["to"], "cc": rec["cc"], "cc_names": rec["cc_names"], "record": rec, "po": await get_po(po_id, request)}
+
+
+async def send_po_email(po: dict, actor: dict, settings: dict, to: str = "", note: str = "", auto: bool = False) -> dict:
+    """Signatures checked → PDF + one-tap confirm link to the supplier, copies to the sender / PO team / category head / raiser; recorded on the PO."""
+    from helpers.po_pdf import build_po_pdf
+    from routes.email_service import send_email_with_attachments
+    from routes.procurement import _audit, _hist, _now, _who, po_pdf_context
+    po_id = po["po_id"]
     st = await signature_status(po)
     require_signatures(st, "e-mailed")
     sup_live = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "email": 1, "name": 1}) or {}
-    to = (body.to or "").strip() or str((po.get("supplier") or {}).get("email") or sup_live.get("email") or "").strip()
+    to = (to or "").strip() or str((po.get("supplier") or {}).get("email") or sup_live.get("email") or "").strip()
     if not to:
         raise HTTPException(status_code=400, detail="This supplier has no e-mail address — add it on the supplier card, or type one in the box")
     if not EMAIL_RE.match(to):
@@ -466,21 +488,48 @@ async def email_po_to_supplier(po_id: str, body: EmailIn, request: Request):
     cc = list(dict.fromkeys(p["email"] for p in cc_people if p.get("email") and p["email"].lower() != to.lower()))
     cc_names = [alerts._first(p.get("name")) for p in cc_people if p.get("email") and p["email"].lower() != to.lower()]
     pdf = build_po_pdf(await po_pdf_context(po, settings))
-    subject = f"Purchase Order {po['number']} — {settings.get('company_name') or 'Nishka Jewellery LLC'}"
+    co = settings.get('company_name') or 'Nishka Jewellery LLC'
+    b = bill_of(po)
+    subject = f"Purchase Order {po['number']} for {_bill_ref(b)} — please confirm · {co}" if b else f"Purchase Order {po['number']} — {co}"
     ack_link = await mint_ack_link(po, to)  # pt.345 — supplier confirms order + delivery date from the e-mail
     try:
-        res = await send_email_with_attachments([to], subject, _supplier_html(po, settings, actor, body.note or "", cc_names, ack_link), [(f"{po['number']}.pdf", pdf, "application/pdf")], cc=cc)
+        res = await send_email_with_attachments([to], subject, _supplier_html(po, settings, actor, note, cc_names, ack_link), [(f"{po['number']}.pdf", pdf, "application/pdf")], cc=cc)
     except Exception as e:  # noqa: BLE001
         res = {"success": False, "error": str(e)}
     status = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else "failed"
     if status == "failed":
         raise HTTPException(status_code=502, detail=f"E-mail could not be sent: {res.get('error') or 'unknown error'}")
-    rec = {"at": _now(), "by": _who(actor), "to": to, "cc": cc, "cc_names": cc_names, "status": status, "version": int(po.get("version") or 0), "note": (body.note or "").strip()[:500], "size": len(pdf)}
-    note = f"PDF v{rec['version']} e-mailed to {to}" + (f" (cc {', '.join(cc_names)})" if cc_names else "") + (" — suppressed on preview (Safety Mode)" if status == "suppressed" else "")
-    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"supplier_emails": rec, "history": _hist(actor, "emailed_supplier", note)},
+    rec = {"at": _now(), "by": _who(actor), "to": to, "cc": cc, "cc_names": cc_names, "status": status, "version": int(po.get("version") or 0), "note": (note or "").strip()[:500], "size": len(pdf), "auto": auto}
+    txt = (f"PDF v{rec['version']} e-mailed to {to}" + (" for acceptance (automatically, bill approved)" if auto else " for acceptance" if b else "") + (f" (cc {', '.join(cc_names)})" if cc_names else "")
+           + (" — suppressed on preview (Safety Mode)" if status == "suppressed" else ""))
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"supplier_emails": rec, "history": _hist(actor, "emailed_supplier", txt)},
                                                                  "$set": {"emailed_at": rec["at"], "emailed_to": to, "emailed_status": status, "updated_at": _now()}})
-    await _audit(actor, "po_emailed", "purchase_order", po_id, po["number"], f"{to} · {status}", po.get("branch", ""))
-    return {"ok": True, "status": status, "to": to, "cc": cc, "cc_names": cc_names, "record": rec, "po": await get_po(po_id, request)}
+    await _audit(actor, "po_emailed", "purchase_order", po_id, po["number"], f"{to} · {status}" + (" · auto" if auto else ""), po.get("branch", ""))
+    return rec
+
+
+BILL_SENDER = {"employee_id": "system", "name": "Nishka Procurement"}
+
+
+async def auto_send_bill_po(po_id: str) -> Optional[dict]:
+    """pt.563 — the moment a bill is approved its PO goes to the supplier's e-mail for acceptance (all signatures + an e-mail on the supplier card needed).
+    When it cannot go, the PO history says why (missing signers are nudged) and “Send to supplier for acceptance” sends it later."""
+    from routes.procurement import _hist, get_settings
+    po = await db.proc_purchase_orders.find_one({"po_id": po_id}, {"_id": 0})
+    if not po or not po.get("is_bill") or po.get("supplier_emails") or po.get("status") != "billed":
+        return None
+    settings = await get_settings()
+    try:
+        return await send_po_email(po, BILL_SENDER, settings, auto=True)
+    except HTTPException as e:
+        await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"history": _hist(alerts.SYSTEM, "auto_email_skipped",
+                                                                  f"Not e-mailed to the supplier automatically — {e.detail} Use “Send to supplier for acceptance” on the PO.")}})
+        if str(e.detail).startswith("Signatures missing"):
+            await check_and_nudge(po, settings)
+        return {"skipped": e.detail}
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[bill-po] auto e-mail failed for %s: %s", po_id, e)
+        return {"skipped": str(e)}
 
 
 @router.post("/purchase-orders/{po_id}/issue-and-email")
@@ -575,8 +624,15 @@ def _ack_form(po: dict, msg: str = "", err: str = "", pdf: str = "") -> str:
         state = f"<p><span class='pill g'>✓ Confirmed</span> by {_html.escape(ack.get('name') or '')} on {alerts._ddmmyyyy(ack.get('at'))} · delivery {alerts._ddmmyyyy(ack.get('delivery_date'))}{(' · ' + _html.escape(ack['note'])) if ack.get('note') else ''}</p>"
     elif ack.get("status") == "query":
         state = f"<p><span class='pill a'>Query raised</span> by {_html.escape(ack.get('name') or '')} on {alerts._ddmmyyyy(ack.get('at'))}: {_html.escape(ack.get('note') or '')}</p>"
-    head = (f"<h1>Purchase Order {_html.escape(po.get('number') or '')}</h1><p class='muted'>To {_html.escape((po.get('supplier') or {}).get('name') or '')} · deliver to {_html.escape(po.get('branch') or '')}"
-            f"{(' · expected ' + alerts._ddmmyyyy(po.get('expected_delivery'))) if po.get('expected_delivery') else ''} · {_html.escape(po.get('payment_terms') or '')}</p>")
+    b = bill_of(po)
+    if b:   # pt.563 — bill PO: the supplier accepts that the PO matches the bill
+        head = (f"<h1>Purchase Order {_html.escape(po.get('number') or '')}</h1><p class='muted'>To {_html.escape((po.get('supplier') or {}).get('name') or '')} · raised against "
+                f"{_html.escape(_bill_ref(b))} · {_html.escape(po.get('branch') or '')}</p>")
+        if ack.get("status") == "confirmed":
+            state = f"<p><span class='pill g'>✓ Accepted</span> by {_html.escape(ack.get('name') or '')} on {alerts._ddmmyyyy(ack.get('at'))}{(' · ' + _html.escape(ack['note'])) if ack.get('note') else ''}</p>"
+    else:
+        head = (f"<h1>Purchase Order {_html.escape(po.get('number') or '')}</h1><p class='muted'>To {_html.escape((po.get('supplier') or {}).get('name') or '')} · deliver to {_html.escape(po.get('branch') or '')}"
+                f"{(' · expected ' + alerts._ddmmyyyy(po.get('expected_delivery'))) if po.get('expected_delivery') else ''} · {_html.escape(po.get('payment_terms') or '')}</p>")
     table = f"<table><tr><th>#</th><th>Item</th><th class='r'>Qty</th><th class='r'>Amount</th></tr>{rows}<tr><td colspan='3' class='r'><b>Total{' incl. VAT' if float(po.get('vat_pct') or 0) else ''}</b></td><td class='r'><b>{alerts._money(po.get('total'), po.get('currency'))}</b></td></tr></table>"
     if pdf:  # pt.516 — the PO PDF behind the same link
         table += f"<p><a href='{_html.escape(pdf)}' target='_blank' rel='noopener' style='color:#C04365;font-weight:700' data-testid='ack-pdf'>⬇ Download the purchase order (PDF)</a></p>"
@@ -584,6 +640,8 @@ def _ack_form(po: dict, msg: str = "", err: str = "", pdf: str = "") -> str:
         return head + table + state + f"<p class='muted'>This order is {_html.escape(po.get('status') or '')} — no confirmation is needed.</p>"
     # pt.352 — ONE tap: the big button confirms with the pre-filled name + delivery date; details are editable under "Change"
     who = ack.get("name") or (po.get("supplier") or {}).get("contact_person") or (po.get("supplier") or {}).get("name") or ""
+    if b:
+        return head + table + state + _bill_ack_form(ack, who, msg, err)
     when = str(ack.get("delivery_date") or po.get("expected_delivery") or "")[:10]
     summary = f"Confirming as <b>{_html.escape(who) or '—'}</b>" + (f" · delivery <b>{alerts._ddmmyyyy(when)}</b>" if when else " · no delivery date yet") + " — <u>change</u>"
     form = f"""{('<p style="background:#DCFCE7;color:#166534;padding:10px 12px;border-radius:10px;font-weight:700">' + _html.escape(msg) + '</p>') if msg else ''}
@@ -598,6 +656,21 @@ def _ack_form(po: dict, msg: str = "", err: str = "", pdf: str = "") -> str:
 <div class="btns"><button class="q" name="action" value="query" data-testid="ack-query">Raise a query instead</button></div>
 </form><p class="muted" style="margin-top:12px">Confirming tells the buyer immediately and updates the expected delivery date at Nishka. A query goes to Nishka Procurement — write it in the note first.</p>"""
     return head + table + state + form
+
+
+def _bill_ack_form(ack: dict, who: str, msg: str, err: str) -> str:
+    """pt.563 — one tap 'the PO matches our bill' · name editable under 'change' · or a query (e.g. the amount differs)."""
+    flash = (('<p style="background:#DCFCE7;color:#166534;padding:10px 12px;border-radius:10px;font-weight:700">' + _html.escape(msg) + '</p>') if msg else '') + \
+            (('<p style="background:#FEE2E2;color:#991B1B;padding:10px 12px;border-radius:10px;font-weight:700">' + _html.escape(err) + '</p>') if err else '')
+    return f"""{flash}
+<form method="post">
+<div class="btns" style="margin-top:6px"><button class="ok" name="action" value="confirm" data-testid="ack-confirm" style="flex:2;font-size:17px;padding:16px">{'✓ Accept again' if ack.get('status') == 'confirmed' else '✓ Accept — this PO matches our bill'}</button></div>
+<details data-testid="ack-details" {'open' if err else ''} style="margin-top:12px"><summary class="muted" style="cursor:pointer" data-testid="ack-summary">Accepting as <b>{_html.escape(who) or '—'}</b> — <u>change</u></summary>
+<label>Your name</label><input name="name" maxlength="80" value="{_html.escape(who)}" data-testid="ack-name">
+<label>Note (optional · required for a query)</label><textarea name="note" rows="3" maxlength="500" placeholder="e.g. our bill total is different / VAT missing" data-testid="ack-note">{_html.escape(ack.get('note') or '') if ack.get('status') == 'query' else ''}</textarea>
+</details>
+<div class="btns"><button class="q" name="action" value="query" data-testid="ack-query">Raise a query instead</button></div>
+</form><p class="muted" style="margin-top:12px">Accepting tells Nishka immediately. A query goes to Nishka Procurement — write it in the note first.</p>"""
 
 
 @router.get("/po-ack/{token}", response_class=HTMLResponse)
@@ -623,7 +696,9 @@ async def po_ack_submit(token: str, request: Request, action: str = Form("confir
         name = (sup.get("contact_person") or sup.get("name") or "Supplier")[:80]
     if action == "query" and not note:
         return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="Please describe your query in the note (open “change” below the button)."))
-    if action == "confirm":
+    if po.get("is_bill"):   # pt.563 — no delivery date on a bill
+        delivery_date = ""
+    elif action == "confirm":
         if not delivery_date:
             delivery_date = str(po.get("expected_delivery") or "")[:10] or None
         if delivery_date:
@@ -633,7 +708,8 @@ async def po_ack_submit(token: str, request: Request, action: str = Form("confir
                 return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(po, err="The delivery date cannot be in the past — open “change” and pick a new one."))
     ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
     fresh = await apply_supplier_ack(po, action, name, delivery_date if action == "confirm" else None, note, source="link", ip=ip, to=rec.get("to") or "")
-    return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(fresh, msg="Thank you — your confirmation has been recorded and the buyer has been told." if action == "confirm" else "Thank you — your query has been sent to Nishka Procurement.", pdf=_pdf_href(token, po)))
+    done = ("Thank you — your acceptance has been recorded and Nishka has been told." if po.get("is_bill") else "Thank you — your confirmation has been recorded and the buyer has been told.")
+    return _ack_page(f"Purchase Order {po.get('number')}", _ack_form(fresh, msg=done if action == "confirm" else "Thank you — your query has been sent to Nishka Procurement.", pdf=_pdf_href(token, po)))
 
 
 def _pdf_href(token: str, po: dict) -> str:
@@ -666,11 +742,16 @@ async def apply_supplier_ack(po: dict, action: str, name: str, delivery_date: Op
     sup_name = (po.get("supplier") or {}).get("name") or "Supplier"
     actor = {"employee_id": "supplier", "name": f"{name} · {sup_name}"}
     via = " (by e-mail reply)" if source == "email" else ""
+    b = bill_of(po)
+    if b:   # pt.563 — a bill PO is accepted as matching the bill; no delivery date
+        delivery_date = None
     ack = {"status": "confirmed" if action == "confirm" else "query", "name": name, "delivery_date": delivery_date if action == "confirm" else None, "note": note, "at": now, "ip": ip, "to": to, "source": source}
     sets = {"supplier_ack": ack, "updated_at": now}
     hist = []
     old = str(po.get("expected_delivery") or "")[:10]
-    if action == "confirm":
+    if action == "confirm" and b:
+        hist.append(_hist(actor, "supplier_confirmed", f"Bill PO accepted{via} — matches {_bill_ref(b).replace('your bill', 'their bill')}" + (f" · {note}" if note else "")))
+    elif action == "confirm":
         when = f" · delivery {alerts._ddmmyyyy(delivery_date)}" if delivery_date else " · no delivery date given"
         if delivery_date and delivery_date != old:
             sets["expected_delivery"] = delivery_date
@@ -687,7 +768,11 @@ async def apply_supplier_ack(po: dict, action: str, name: str, delivery_date: Op
         pseudo_pr = {"pr_id": po.get("pr_id"), "number": po.get("pr_number"), "branch": po.get("branch"), "status": po.get("status")}
         link = f"{alerts._base_url()}/api/portal?page=procurement&route=/purchase-orders/{po['po_id']}"
         how = " by e-mail" if source == "email" else ""
-        if action == "confirm":
+        if action == "confirm" and b:
+            head = f"✅ Supplier accepted · {po.get('number')} · bill {b.get('bill_no') or '—'}"
+            lead = f"{name} ({sup_name}) accepted{how} that {po.get('number')} matches their bill {b.get('bill_no') or ''}" + (f". Note: {note}" if note else ".")
+            tone = "#0F766E"
+        elif action == "confirm":
             head = f"✅ Supplier confirmed · {po.get('number')} · {sup_name}"
             lead = f"{name} confirmed the order{how}; " + (f"delivery promised {alerts._ddmmyyyy(delivery_date)}" if delivery_date else "no delivery date given") + (f" (expected date updated from {alerts._ddmmyyyy(old)})" if old and delivery_date and delivery_date != old else "") + (f". Note: {note}" if note else ".")
             tone = "#0F766E"
@@ -695,7 +780,8 @@ async def apply_supplier_ack(po: dict, action: str, name: str, delivery_date: Op
             head = f"❓ Supplier query · {po.get('number')} · {sup_name}"
             lead = f"{name} raised a query on the order{how}: {note}"
             tone = "#B45309"
-        rows = [("Purchase order", po.get("number", "")), ("Supplier", sup_name), ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get('total'), po.get('currency'))), ("Delivery", alerts._ddmmyyyy(delivery_date) if action == "confirm" and delivery_date else "—")]
+        rows = [("Purchase order", po.get("number", "")), ("Supplier", sup_name), ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get('total'), po.get('currency'))),
+                ("Supplier bill", b.get("bill_no") or "—") if b else ("Delivery", alerts._ddmmyyyy(delivery_date) if action == "confirm" and delivery_date else "—")]
         await alerts._dispatch(kind="supplier_ack" if action == "confirm" else "supplier_query", pr=pseudo_pr, people=people, wa_text=f"{head} | {lead} | Open: {link}",
                                subject=f"[Nishka One] {head}", html=alerts._html(head, lead, rows, "Open the PO", link, tone), settings=settings,
                                notif_title=head[:80], notif_type="proc_supplier_ack" if action == "confirm" else "proc_supplier_query", stage=po.get("status"), po=po, notif_message=lead)
@@ -729,6 +815,12 @@ def _wa_supplier_text(po: dict, settings: dict, actor: dict, to: str, emailed: b
     co = settings.get("company_name") or "Nishka Jewellery LLC"
     sup = po.get("supplier") or {}
     mail = f"to your e-mail {to}" if to else "to your e-mail"
+    b = bill_of(po)
+    if b:   # pt.563
+        return (f"Dear {sup.get('contact_person') or sup.get('name') or 'Supplier'},\n"
+                f"Our Purchase Order *{po.get('number')}* ({alerts._money(po.get('total'), po.get('currency'))}) for {_bill_ref(b)} {'has been sent' if emailed else 'is being sent'} {mail}.\n"
+                f"Please check the e-mail and accept it there if it matches your bill — or reply quoting {po.get('number')} with your query.\n"
+                f"Regards,\n{actor.get('name') or 'Procurement'}\n{co}")
     return (f"Dear {sup.get('contact_person') or sup.get('name') or 'Supplier'},\n"
             f"Our Purchase Order *{po.get('number')}* ({alerts._money(po.get('total'), po.get('currency'))}{' incl. VAT' if float(po.get('vat_pct') or 0) else ''}) {'has been sent' if emailed else 'is being sent'} {mail}.\n"
             f"Please check the e-mail and confirm the order through the e-mail — reply quoting {po.get('number')} with your delivery date, or write your query.\n"
@@ -840,6 +932,10 @@ def _chase_text(po: dict, settings: dict, n: int, to: str = "") -> str:
     co = settings.get("company_name") or "Nishka Jewellery LLC"
     mails = sorted((po.get("supplier_emails") or []) + (po.get("supplier_whatsapps") or []), key=lambda r: str(r.get("at") or ""))
     sent_on = alerts._ddmmyyyy(mails[0]["at"]) if mails else ""
+    b = bill_of(po)
+    if b:   # pt.563
+        return (f"Reminder {n} from {co}: Purchase Order {po.get('number')} ({alerts._money(po.get('total'), po.get('currency'))}) for {_bill_ref(b)}" + (f", sent {sent_on}" if sent_on else "") + ", is still awaiting your acceptance. "
+                f"It was sent to your e-mail{(' ' + to) if to else ''} — please accept it there if it matches your bill (or reply quoting {po.get('number')}).")
     return (f"Reminder {n} from {co}: Purchase Order {po.get('number')} ({alerts._money(po.get('total'), po.get('currency'))}" + (f", sent {sent_on}" if sent_on else "") + ") is still awaiting your confirmation. "
             f"It was sent to your e-mail{(' ' + to) if to else ''} — please confirm the order through the e-mail (reply quoting {po.get('number')} with your delivery date).")
 
@@ -866,7 +962,8 @@ async def send_ack_reminder(po: dict, settings: dict, actor: Optional[dict] = No
     if use_email:
         pdf = build_po_pdf(await po_pdf_context(po, settings))
         try:
-            res = await send_email_with_attachments([to], f"Reminder {n}: please confirm Purchase Order {po['number']} — {co}", _supplier_html(po, settings, sender, "", [], link, reminder=n), [(f"{po['number']}.pdf", pdf, "application/pdf")])
+            subj = f"Reminder {n}: please accept Purchase Order {po['number']} for {_bill_ref(bill_of(po))} — {co}" if po.get("is_bill") else f"Reminder {n}: please confirm Purchase Order {po['number']} — {co}"
+            res = await send_email_with_attachments([to], subj, _supplier_html(po, settings, sender, "", [], link, reminder=n), [(f"{po['number']}.pdf", pdf, "application/pdf")])
         except Exception as e:  # noqa: BLE001
             res = {"success": False, "error": str(e)}
         email_status = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else f"failed: {res.get('error') or 'unknown'}"
@@ -905,7 +1002,7 @@ async def escalate_ack(po: dict, settings: dict, n: int) -> dict:
     st = ack_state(po, settings=settings)
     link = f"{alerts._base_url()}/api/portal?page=procurement&route=/purchase-orders/{po['po_id']}"
     head = f"⚠️ No supplier confirmation · {po.get('number')} · {sup_name}"
-    lead = (f"{sup_name} has not confirmed the order after {n} reminder{'s' if n != 1 else ''} ({st.get('waiting_days', 0)} working days since the last one). "
+    lead = (f"{sup_name} has not {'accepted the bill PO' if po.get('is_bill') else 'confirmed the order'} after {n} reminder{'s' if n != 1 else ''} ({st.get('waiting_days', 0)} working days since the last one). "
             + ("The chase continues every 2 working days — " if ack_max(settings) is None else "Automatic reminders are finished — ") + "please call the supplier or re-source.")
     rows = [("Purchase order", po.get("number", "")), ("Supplier", sup_name), ("Sent to", " · ".join(x for x in (st.get("to"), st.get("phone")) if x) or "—"),
             ("Store", po.get("branch", "")), ("Order value", alerts._money(po.get('total'), po.get('currency'))), ("Reminders", str(n))]

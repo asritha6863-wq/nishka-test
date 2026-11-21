@@ -32,7 +32,7 @@ async def make(pr: dict, inv: dict, actor: dict, settings: dict, ts: Optional[st
         "expected_delivery": None, "notes": f"Supplier bill {bill.get('bill_no') or inv.get('supplier_invoice_no') or ''} — approved through {pr['number']}; recorded as a PO for the books.",
         "status": BILL_STATUS, "is_bill": True,
         "bill": {"inv_id": inv["inv_id"], "inv_number": inv["number"], "bill_no": bill.get("bill_no") or inv.get("supplier_invoice_no") or "", "bill_date": bill.get("bill_date") or inv.get("invoice_date")},
-        "issued_at": ts, "created_at": ts, "created_by": _who(actor), "history": [_hist(actor, "created", f"Bill PO for {inv['number']} · {pr['number']} — not sent to the supplier")],
+        "issued_at": ts, "created_at": ts, "created_by": _who(actor), "history": [_hist(actor, "created", f"Bill PO for {inv['number']} · {pr['number']} — goes to the supplier for acceptance")],
         "valid_till": None, "credit_days": 0, "ref_no": "", "ref_date": None, "version": 0,
     }
     await db.proc_purchase_orders.insert_one(po)
@@ -42,12 +42,12 @@ async def make(pr: dict, inv: dict, actor: dict, settings: dict, ts: Optional[st
 
 
 def pdf_extras(po: dict, pr_doc: dict) -> Optional[dict]:
-    """Bill PO PDF: red 'not sent' line, bill no. / date as REF. pt.561 — the same signature boxes as any PO of its category."""
+    """Bill PO PDF: red 'PO for your bill — please confirm' line (pt.563), bill no. / date as REF. pt.561 — the same signature boxes as any PO of its category."""
     if not po.get("is_bill"):
         return None
     from routes.procurement import _fmt_date
     b = po.get("bill") or {}
-    return {"bill_note": f"BILL RECORD — NOT SENT TO THE SUPPLIER · supplier bill {b.get('bill_no') or '—'} · invoice {b.get('inv_number') or '—'} · approved through {po.get('pr_number')}",
+    return {"bill_note": f"PO FOR YOUR BILL {b.get('bill_no') or '—'} — PLEASE CONFIRM IT MATCHES YOUR BILL · our ref {b.get('inv_number') or '—'} · {po.get('pr_number')}",
             "ref_no": b.get("bill_no") or "", "ref_date": _fmt_date(b.get("bill_date")) if b.get("bill_date") else "",
             "terms": ["This PO records a supplier bill that was already received and approved through the requisition chain. It is not an order to the supplier.",
                       "Payment is made against the linked supplier invoice."], "payment_condition": "", "company_seal": False, "seal": None}

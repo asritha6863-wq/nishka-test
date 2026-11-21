@@ -1,3 +1,6 @@
+> **pt.563 (21/11/2026):** `cd /app/backend && python3 tests/_pt563_checks.py` (23, QA only: PR-/PO-/SINV-QA563-<n>, supplier 'QA563-T Agency', e-mails suppressed on preview, self-cleaning). Never call `auto_send_bill_po` / 'Send to supplier for acceptance' on a REAL bill PO from tests (PO-2026-0007 would e-mail Red Pencil on live).
+
+
 > **pt.562 (20/11/2026):** `cd /app/backend && python3 tests/_pt561_checks.py` (15, read-only: signer boxes on behalf / Chairman-MD skip / merge, bill + normal + import PDF acceptance box). LIVE procurement `md_threshold` is now 0 (owner) — tests needing the MD step must pass their own settings dict.
 
 

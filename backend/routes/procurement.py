@@ -1994,7 +1994,7 @@ async def _finalize_bill(pr: dict, actor: dict, settings: dict) -> dict:
            "source": "bill_request", "request_type": "bill", "category_id": pr.get("category_id"), "category_name": pr.get("category_name"), "for_department": pr.get("for_department"),
            "attachments": pr.get("attachments") or [], "requested_by": pr.get("requested_by"), "bank_on_bill": bank_check.clean(bill.get("bank")),   # pt.556
            "created_at": ts, "created_by": _who(actor), "history": [_hist(actor, "approved_via_requisition", f"{pr['number']} · approved through the requisition chain")]}
-    from routes import procurement_bill_po as bill_po   # pt.560 — the approved bill also gets a PO record (not sent to the supplier)
+    from routes import procurement_bill_po as bill_po   # pt.560 — the approved bill also gets a PO record · pt.563 — e-mailed to the supplier for acceptance
     po = await bill_po.make(pr, inv, actor, settings)
     inv.update({"po_id": po["po_id"], "po_number": po["number"]})
     await db.proc_invoices.insert_one(inv)
@@ -2073,6 +2073,8 @@ async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings:
     await _audit(actor, "pr_issued" if stage == "pending_issue" else "pr_approved", "requisition", pr_id, pr["number"], " → ".join([_stage_label(s) for s in cleared] + [nxt.replace('_', ' ')]), pr["branch"])
     fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
     await _sync_linked_ticket(fresh, "stage", actor, note or "")
+    if nxt == "invoice_created" and fresh.get("po_id"):   # pt.563 — the bill's PO goes to the supplier for acceptance at once
+        alerts.kick(po_docs.auto_send_bill_po(fresh["po_id"]))
     if nxt in PR_STAGES:
         alerts.kick(alerts.notify_stage(fresh, nxt, actor, settings, reason="forwarded"))
         last = (pr.get("approvals") or [{}])[-1]   # pt.514 — the same approver clicking several steps in a row → the requester hears once
