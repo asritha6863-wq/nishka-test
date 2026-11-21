@@ -6,6 +6,7 @@ import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Tabs, Input, useAsync, Empty } from '../ui';
 import { money, fmtDate, PRIORITY, OPEN_STAGES, IN_PROGRESS, typeOf } from '../format';
 
+const prHit = (q) => { const s = q.toLowerCase(); return (x) => [x.number, x.po_number, x.po_supplier, x.selected_supplier_name, x.branch, x.requested_by?.name, x.category_name, ...(x.lines || []).map((l) => l.description)].some((v) => (v || '').toLowerCase().includes(s)); };
 const TABS = [
   { value: 'open', label: 'Open', statuses: ['draft', ...OPEN_STAGES] },
   { value: 'ordered', label: 'Approved · PO → payment', statuses: IN_PROGRESS },
@@ -30,9 +31,10 @@ export default function Requisitions() {
     const t = TABS.find((x) => x.value === tab);
     let r = data?.requisitions || [];
     if (t?.statuses) r = r.filter((x) => t.statuses.includes(x.status));
-    if (q) { const s = q.toLowerCase(); r = r.filter((x) => x.number.toLowerCase().includes(s) || x.branch.toLowerCase().includes(s) || (x.requested_by?.name || '').toLowerCase().includes(s) || x.lines.some((l) => l.description.toLowerCase().includes(s))); }
+    if (q) r = r.filter(prHit(q));
     return r;
   }, [data, tab, q]);
+  const elsewhere = q && tab !== 'all' ? (data?.requisitions || []).filter(prHit(q)).length - rows.length : 0;   // pt.570
   const counts = useMemo(() => Object.fromEntries(TABS.map((t) => [t.value, (data?.requisitions || []).filter((x) => !t.statuses || t.statuses.includes(x.status)).length])), [data]);
 
   return (
@@ -42,8 +44,9 @@ export default function Requisitions() {
       <div className="flex flex-wrap items-center gap-3 mb-2">
         <Tabs tabs={TABS.map((t) => ({ ...t, count: counts[t.value] }))} value={tab} onChange={(v) => setSp(keep({ tab: v, ...(mine ? { mine: '1' } : {}) }))} testId="pr-tabs" />
         <label className="flex items-center gap-2 text-[12.5px] font-semibold text-ink/60 mb-4"><input type="checkbox" checked={mine} onChange={(e) => setSp(keep({ tab, ...(e.target.checked ? { mine: '1' } : {}) }))} data-testid="pr-mine-toggle" /> Only mine</label>
-        <div className="relative mb-4 ml-auto w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9" placeholder="Search number, store, item…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="pr-search" /></div>
+        <div className="relative mb-4 ml-auto w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9" placeholder="Search number, PO, supplier, store, item…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="pr-search" /></div>
       </div>
+      {elsewhere > 0 && <button className="text-[12.5px] font-bold text-brand mb-3 underline" onClick={() => setSp(keep({ tab: 'all', ...(mine ? { mine: '1' } : {}) }))} data-testid="pr-search-elsewhere">{elsewhere} more in other tabs — show all</button>}
       {hasFilters && (
         <div className="flex flex-wrap items-center gap-2 mb-3" data-testid="pr-filters">
           <span className="text-[12px] font-bold text-ink/50">Filtered:</span>

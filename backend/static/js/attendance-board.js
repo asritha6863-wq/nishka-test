@@ -24,6 +24,8 @@ async function _loadAttBoardNav() {
     var r = await fetch(API + '/attendance/board/access?employee_id=' + encodeURIComponent(_abEid()));
     var d = r.ok ? await r.json() : {};
     slot.innerHTML = d.allowed ? '<div class="nav-item" data-nav="attendance-board" data-testid="nav-attendance-board" onclick="navigate(\'attendance-board\')" style="font-weight:700;color:#047857">Staff Attendance</div>' : '';
+    var sq = document.getElementById('sidebar-search');   // pt.570 — loaded late: honour a module search already typed
+    if (sq && sq.value.trim() && typeof filterSidebarItems === 'function') filterSidebarItems(sq.value);
   } catch (e) { slot.innerHTML = ''; }
 }
 

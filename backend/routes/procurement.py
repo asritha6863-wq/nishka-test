@@ -1672,7 +1672,10 @@ async def list_requisitions(request: Request, status: Optional[str] = None, bran
     rows = await db.proc_requisitions.find(filt, {"_id": 0, "history": 0}).sort("created_at", -1).to_list(max(1, min(limit, 1000)))
     heads = await alerts.branch_heads()
     me = str(actor.get("employee_id") or "")
+    po_ids = [r["po_id"] for r in rows if r.get("po_id")]   # pt.570 — the PO's supplier, so search finds a request by supplier
+    po_sup = {p["po_id"]: (p.get("supplier") or {}).get("name") or "" async for p in db.proc_purchase_orders.find({"po_id": {"$in": po_ids}}, {"_id": 0, "po_id": 1, "supplier.name": 1})} if po_ids else {}
     for r in rows:
+        r["po_supplier"] = po_sup.get(r.get("po_id") or "", "")
         r["can_act"] = _can_act(r, caps, actor, heads)
         r["acting_on_behalf"] = bool(r["can_act"] and caps["admin"] and not _can_act(r, caps, actor, heads, own=True))  # pt.314
         r["stage_label"] = _stage_label(r["status"])

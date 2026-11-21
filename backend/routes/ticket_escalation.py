@@ -23,14 +23,14 @@ LOG = "ticket_escalation_log"
 ESCALATION_HOURS_UAE = range(9, 22)           # default run window; live values come from engine_settings() (Portal → Ticket Routing)
 SETTINGS_COL = "helpdesk_engine_settings"
 DEFAULT_ENGINE = {"nudge_hours": 4, "work_start": 9, "work_end": 21, "esc_start": 9, "esc_end": 21,
-                  "digest_enabled": True, "digest_hour_uae": 9, "digest_recipient_ids": ["007", "113"],
+                  "digest_enabled": True, "digest_hour_uae": 10, "digest_recipient_ids": ["007", "113"],
                   "quick_replies": [{"key": "checking", "label": "Checking now", "status": "in_progress"},
                                     {"key": "need_info", "label": "Need more info from store", "status": "waiting_user"},
                                     {"key": "fixed", "label": "Fixed, please confirm", "status": "resolve"}],
                   "reopen_days": 2,
                   # pt.327
                   "digest_email_ids": ["007", "113"],
-                  "daily_plan_enabled": True, "daily_plan_hour_uae": 9, "daily_plan_days": [0, 1, 2, 3, 4, 5],
+                  "daily_plan_enabled": True, "daily_plan_hour_uae": 10, "daily_plan_days": [0, 1, 2, 3, 4, 5],
                   "trend_threshold": 3, "trend_window_days": 30,
                   "confirm_nudge_hours": 24, "confirm_auto_close_days": 3,
                   # pt.328

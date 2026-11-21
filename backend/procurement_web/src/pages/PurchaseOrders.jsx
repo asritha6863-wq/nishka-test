@@ -8,6 +8,7 @@ import { money, fmtDate } from '../format';
 import { SignaturesBoard } from '../components/SignaturesBoard';
 import { AckBoard } from '../components/AckBoard';
 
+const poHit = (q) => { const s = q.toLowerCase(); return (x) => [x.number, x.supplier?.name, x.pr_number, x.branch, x.requested_by?.name].some((v) => (v || '').toLowerCase().includes(s)); };
 const TABS = [
   { value: 'open', label: 'Open', statuses: ['draft', 'issued', 'partially_received'] },
   { value: 'received', label: 'Received', statuses: ['received'] },
@@ -31,9 +32,10 @@ export default function PurchaseOrders() {
     let r = data?.purchase_orders || [];
     if (preset && tab === 'all') r = r.filter((x) => preset.includes(x.status));
     else if (t?.statuses) r = r.filter((x) => t.statuses.includes(x.status));
-    if (q) { const s = q.toLowerCase(); r = r.filter((x) => x.number.toLowerCase().includes(s) || (x.supplier?.name || '').toLowerCase().includes(s) || (x.pr_number || '').toLowerCase().includes(s) || x.branch.toLowerCase().includes(s)); }
+    if (q) r = r.filter(poHit(q));
     return r;
   }, [data, tab, q, preset]);
+  const elsewhere = q && tab !== 'all' ? (data?.purchase_orders || []).filter(poHit(q)).length - (['signatures', 'confirmation'].includes(tab) ? 0 : rows.length) : 0;   // pt.570
   const today = new Date().toISOString().slice(0, 10);
   return (
     <>
@@ -41,8 +43,9 @@ export default function PurchaseOrders() {
         actions={caps.procurement ? <button className="btn-primary" onClick={() => nav('/quote-scan')} data-testid="po-scan-quote-btn"><ScanLine size={15} /> Scan quotation → PO</button> : null} />
       <div className="flex flex-wrap items-center gap-3">
         <Tabs tabs={TABS} value={tab} onChange={(v) => setSp({ tab: v })} testId="po-tabs" />
-        <div className="relative mb-4 ml-auto w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9" placeholder="Search PO, supplier, PR…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="po-search" /></div>
+        <div className="relative mb-4 ml-auto w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9" placeholder="Search PO, supplier, PR, store…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="po-search" /></div>
       </div>
+      {elsewhere > 0 && <button className="text-[12.5px] font-bold text-brand mb-3 underline" onClick={() => setSp({ tab: 'all' })} data-testid="po-search-elsewhere">{elsewhere} more in other tabs — show all</button>}
       {tab === 'signatures' ? <SignaturesBoard testId="po-signatures-board" /> : tab === 'confirmation' ? <AckBoard testId="po-ack-board" /> : <Card pad={false} className="rise">
         {loading ? <Spinner /> : (
           <Table testId="po-table" rows={rows} rowKey={(r) => r.po_id} onRow={(r) => nav(r.external ? `/requisitions/${r.pr_id}` : `/purchase-orders/${r.po_id}`)} empty={<Empty title="No purchase orders in this view" hint="Approved requisitions are converted into POs by procurement." />} cols={[

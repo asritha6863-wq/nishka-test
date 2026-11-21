@@ -185,6 +185,7 @@ input[type="email"], input[id*="email"], input[id*="Email"] {
 textarea:not([id*="email"]) {
   text-transform: uppercase;
 }
+.nav-search-hide{display:none !important}
 </style>
 </head>
 <body>
@@ -970,6 +971,8 @@ function renderSidebar() {
     _add('category-remap', 'Category Re-map', {style: 'font-weight:600;color:#DC2626'});
   }
   document.getElementById('sidebar-items').innerHTML = html;
+  const _sbq = document.getElementById('sidebar-search');   // pt.570 — keep the module search applied after a redraw
+  if (_sbq && _sbq.value.trim()) filterSidebarItems(_sbq.value);
   if (typeof _loadAttBoardNav === 'function') _loadAttBoardNav(); else window.addEventListener('load', function () { if (typeof _loadAttBoardNav === 'function') _loadAttBoardNav(); });
   _loadSecurityNavBadge();
   _procLoadSidebarMeta();
@@ -1075,64 +1078,33 @@ async function refreshPoolOutstandingBadge() {
   } catch (e) { /* keep the cached count showing on a transient error */ }
 }
 
-// Filter sidebar items based on search query
+// Filter sidebar items based on search query.
+// pt.570 — search hides with a class (never the inline display that access rules use), and a menu whose own name
+// matches (e.g. "procurement") shows all of its pages, so tapping it always opens something.
 function filterSidebarItems(query) {
   const q = query.toLowerCase().trim();
   const items = document.querySelectorAll('#sidebar-items .nav-item, #sidebar-items .sub-item');
   const subMenus = document.querySelectorAll('#sidebar-items .sub-menu');
-
+  items.forEach(item => item.classList.remove('nav-search-hide'));
   if (!q) {
-    // Show all, reset sub-menus to collapsed
-    items.forEach(item => item.style.display = '');
     subMenus.forEach(sm => sm.style.display = '');
     return;
   }
-
-  // Track which parent menus need to stay visible
-  const visibleSubMenus = new Set();
-
-  items.forEach(item => {
-    const text = item.textContent.toLowerCase();
-    const matches = text.includes(q);
-
-    if (item.classList.contains('sub-item')) {
-      item.style.display = matches ? '' : 'none';
-      if (matches) {
-        const parentMenu = item.closest('.sub-menu');
-        if (parentMenu) visibleSubMenus.add(parentMenu.id);
-      }
-    } else {
-      // For nav-items with sub-menus, keep visible if any child matches
-      const nextEl = item.nextElementSibling;
-      const hasSubMenu = nextEl && nextEl.classList.contains('sub-menu');
-
-      if (hasSubMenu) {
-        // Check if any sub-items match
-        const subItems = nextEl.querySelectorAll('.sub-item');
-        let anyChildMatch = false;
-        subItems.forEach(si => {
-          if (si.textContent.toLowerCase().includes(q)) anyChildMatch = true;
-        });
-        if (matches || anyChildMatch) {
-          item.style.display = '';
-          if (anyChildMatch) visibleSubMenus.add(nextEl.id);
-        } else {
-          item.style.display = 'none';
-        }
-      } else {
-        item.style.display = matches ? '' : 'none';
-      }
-    }
+  const open = new Set();
+  document.querySelectorAll('#sidebar-items .nav-item').forEach(item => {
+    const sm = item.nextElementSibling && item.nextElementSibling.classList.contains('sub-menu') ? item.nextElementSibling : null;
+    const own = item.textContent.toLowerCase().includes(q);
+    if (!sm) { item.classList.toggle('nav-search-hide', !own); return; }
+    let any = false;
+    sm.querySelectorAll('.sub-item').forEach(si => {
+      const hit = own || si.textContent.toLowerCase().includes(q);
+      si.classList.toggle('nav-search-hide', !hit);
+      if (hit && si.style.display !== 'none') any = true;
+    });
+    item.classList.toggle('nav-search-hide', !(own || any));
+    if (any) open.add(sm.id);
   });
-
-  // Show/hide sub-menus and auto-expand matching ones
-  subMenus.forEach(sm => {
-    if (visibleSubMenus.has(sm.id)) {
-      sm.style.display = 'block';
-    } else {
-      sm.style.display = 'none';
-    }
-  });
+  subMenus.forEach(sm => { sm.style.display = open.has(sm.id) ? 'block' : 'none'; });
 }
 
 // ==================== COMMAND PALETTE (Ctrl+K) ====================

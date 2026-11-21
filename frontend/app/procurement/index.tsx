@@ -21,7 +21,7 @@ import { DraftPoDates } from '../../components/procurement/DraftPoDates';
 import { ApproveAllBar } from '../../components/procurement/ApproveAllBar';
 
 type Tab = 'overview' | 'requests' | 'approvals';
-const FILTERS: [string, string][] = [['open', 'Open'], ['pending', 'Awaiting approval'], ['done', 'Approved & ordered'], ['draft', 'Drafts'], ['closed', 'Rejected / closed'], ['mine', 'Mine']];
+const FILTERS: [string, string][] = [['open', 'Open'], ['pending', 'Awaiting approval'], ['done', 'Approved & ordered'], ['draft', 'Drafts'], ['closed', 'Rejected / closed'], ['mine', 'Mine'], ['all', 'All']];
 const PENDING = (s: string) => s.startsWith('pending_');
 const matches = (r: Row, f: string) => f === 'open' ? !['rejected', 'cancelled', 'closed'].includes(r.status) : f === 'pending' ? PENDING(r.status) : f === 'done' ? DONE_STATES.includes(r.status) : f === 'draft' ? r.status === 'draft' : f === 'closed' ? ['rejected', 'cancelled', 'closed'].includes(r.status) : f === 'mine' ? r.is_mine : true;
 
@@ -126,17 +126,19 @@ function RequestsTab() {
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const onRefresh = useCallback(async () => { setRefreshing(true); await load(); setRefreshing(false); }, [load]);
-  const shown = useMemo(() => {
+  const hits = useMemo(() => {   // pt.570 — request + PO number, supplier, store, person, item, category, step
     const needle = q.trim().toLowerCase();
-    return (rows || []).filter((r) => matches(r, filter) && (!needle || `${r.number} ${r.branch} ${byName(r)} ${r.lines_brief || ''} ${r.category_name || ''} ${r.status_label}`.toLowerCase().includes(needle)));
-  }, [rows, filter, q]);
+    return (rows || []).filter((r: any) => !needle || `${r.number} ${r.po_number || ''} ${r.po_supplier || ''} ${r.selected_supplier_name || ''} ${r.branch} ${byName(r)} ${r.lines_brief || ''} ${r.category_name || ''} ${r.status_label}`.toLowerCase().includes(needle));
+  }, [rows, q]);
+  const shown = useMemo(() => hits.filter((r) => matches(r, filter)), [hits, filter]);
+  const elsewhere = q.trim() ? hits.length - shown.length : 0;
   const counts = useMemo(() => Object.fromEntries(FILTERS.map(([k]) => [k, (rows || []).filter((r) => matches(r, k)).length])), [rows]);
   const total = useMemo(() => shown.reduce((a, r) => a + (Number(r.est_total) || 0), 0), [shown]);
   return (
     <View style={{ flex: 1 }} testID="procurement-requests">
       <View style={styles.search}>
         <Ionicons name="search-outline" size={16} color={Colors.textSecondary} />
-        <TextInput value={q} onChangeText={setQ} placeholder="Search number, store, person, item…" placeholderTextColor="#9CA3AF" style={styles.searchInput} testID="procurement-search" />
+        <TextInput value={q} onChangeText={setQ} placeholder="Search request / PO number, supplier, store, person, item…" placeholderTextColor="#9CA3AF" style={styles.searchInput} testID="procurement-search" />
         {!!q && <TouchableOpacity onPress={() => setQ('')} testID="procurement-search-clear"><Ionicons name="close-circle" size={16} color={Colors.textSecondary} /></TouchableOpacity>}
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} style={{ flexGrow: 0 }}>
@@ -153,7 +155,8 @@ function RequestsTab() {
               <Text style={styles.cardTitle} testID="procurement-requests-count">{shown.length} request{shown.length === 1 ? '' : 's'}</Text>
               <DhText style={styles.cardTotal} text={money(total)} />
             </View>
-            {shown.length === 0 && <Text style={styles.empty} testID="procurement-requests-empty">{q ? 'Nothing matches your search.' : 'Nothing here.'}</Text>}
+            {shown.length === 0 && <Text style={styles.empty} testID="procurement-requests-empty">{q ? 'Nothing matches your search in this tab.' : 'Nothing here.'}</Text>}
+            {elsewhere > 0 && <TouchableOpacity onPress={() => setFilter('all')} testID="procurement-search-elsewhere"><Text style={styles.elsewhere}>{elsewhere} more in other tabs — show all</Text></TouchableOpacity>}
             {shown.map((r) => <RequisitionRow key={r.pr_id} r={r} testPrefix="pr-list" />)}
           </View>
         )}
@@ -251,6 +254,7 @@ const styles = StyleSheet.create({
   badgeTxt: { color: '#fff', fontSize: 10.5, fontWeight: '800' },
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, margin: 14, marginBottom: 8, backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: Colors.border, paddingHorizontal: 12, paddingVertical: 8 },
   searchInput: { flex: 1, fontSize: 13.5, color: Colors.textPrimary, padding: 0 },
+  elsewhere: { fontSize: 12.5, fontWeight: '800', color: Colors.primary, paddingVertical: 8 },
   chips: { paddingHorizontal: 14, gap: 6, paddingBottom: 8 },
   chip: { borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: '#fff' },
   chipOn: { backgroundColor: '#0F766E', borderColor: '#0F766E' },
