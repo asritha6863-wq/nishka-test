@@ -76,7 +76,7 @@ import time as _time
 # return instantly from memory. Any employee WRITE calls _bump_users_cache() so
 # edits are reflected at once; the TTL self-heals any missed invalidation.
 _USERS_CACHE: Dict[tuple, tuple] = {}
-_USERS_TTL = 20.0
+_USERS_TTL = 90.0
 
 
 def _bump_users_cache():

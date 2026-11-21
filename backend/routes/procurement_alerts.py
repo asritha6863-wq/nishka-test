@@ -460,6 +460,8 @@ def approver_messages(pr: dict, stage: str, actor: Optional[dict], reason: str) 
     rb = pr.get("requested_by") or {}
     label = f"{pr['category_head_label']} approval" if stage == "pending_category_head" and pr.get("category_head_label") else STAGE_LABEL.get(stage, stage)
     via = f"Forwarded by {actor.get('name')}" if reason == "forwarded" and actor else ("Re-submitted after changes" if reason == "resubmitted" else f"Submitted by {rb.get('name')}")
+    if reason == "reminder":   # pt.572 — "Resend approval link"
+        via = f"Submitted by {rb.get('name')} · fresh link sent by {(actor or {}).get('name') or 'the team'}"
     # single line — WhatsApp template variables must not contain newlines (see whatsapp_engati._sanitize_template_text)
     wa = (f"{_type_tag(pr)} · Approval needed · {pr.get('number')} · {pr.get('branch')} | {fx.pr_money(pr)} · {str(pr.get('priority') or 'normal').title()} priority"
           + (f" · {pr['category_name']}" if pr.get("category_name") else "")

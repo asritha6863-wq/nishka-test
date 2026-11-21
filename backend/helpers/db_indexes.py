@@ -129,8 +129,32 @@ async def ensure_ticket_indexes(db) -> None:
         logger.warning("[ensure-index] tickets uniq_ticket_id failed (duplicates present?): %s", exc)
 
 
+SPEED_INDEXES = {   # pt.571 — the lookups behind the slowest screens (home tick board, procurement, sales checklist)
+    "whatsapp_delivery_receipts": [[("phone", 1), ("received_at", 1)]],
+    "email_send_log": [[("scheduler_key", 1), ("sent_at", -1)]],
+    "branch_monthly_targets": [[("year", 1), ("metric", 1), ("month", 1)], [("year", 1), ("month", 1)]],
+    "stock_daily_snapshots": [[("date", 1)]],
+    "proc_requisitions": [[("status", 1)], [("requested_by.employee_id", 1)], [("pr_id", 1)]],
+    "proc_purchase_orders": [[("status", 1)], [("po_id", 1)], [("pr_id", 1)]],
+    "proc_invoices": [[("status", 1)]],
+    "proc_payment_requests": [[("status", 1)]],
+    "proc_audit": [[("at", -1)]],
+    "employee_sales_targets": [[("year", 1), ("month", 1)]],
+}
+
+
+async def ensure_speed_indexes(db) -> None:
+    for coll, specs in SPEED_INDEXES.items():
+        for keys in specs:
+            try:
+                await db[coll].create_index(keys)
+            except Exception as exc:
+                logger.warning("[ensure-index] %s %s failed: %s", coll, keys, exc)
+
+
 async def ensure_all_indexes(db) -> None:
     """Idempotent — call on every backend startup."""
+    await ensure_speed_indexes(db)
     try:
         s = await ensure_employee_sales_targets_unique_index(db)
         if s["duplicates_found"]:

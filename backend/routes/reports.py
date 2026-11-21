@@ -1,3 +1,4 @@
+from helpers.resp_cache import cached  # pt.571
 from fastapi import APIRouter, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -1987,6 +1988,7 @@ async def get_branch_monthly_targets(
 
 
 @router.get("/branch-targets/coverage")
+@cached("sales", 300)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def branch_targets_coverage(year: int):
     """Which branches have Sales / GP targets loaded for the year — powers the
     Sales Dashboard 'targets loaded' chips so leadership can spot any branch
@@ -2094,6 +2096,7 @@ def _picked_branches(branch: Optional[str]) -> set:
 
 
 @router.get("/branch-targets/achievement")
+@cached("sales", 300)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def branch_target_achievement(
     year: int,
     month: int,
@@ -2352,6 +2355,7 @@ _BUCKET_TO_ARTICLE = {
 
 
 @router.get("/branch-targets/comprehensive")
+@cached("sales", 300)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def branch_targets_comprehensive(
     year: int,
     month: int,
@@ -2466,7 +2470,7 @@ async def branch_targets_comprehensive(
             match["month"] = {"$lte": month}
         by_branch: Dict[str, float] = {}
         by_branch_category: Dict[tuple, float] = {}
-        async for t in db.branch_monthly_targets.find(match, {"_id": 0}):
+        async for t in db.branch_monthly_targets.find(match, {"_id": 0, "branch": 1, "category": 1, "amount": 1, "month": 1}):
             b = _normalize_branch_name(t.get("branch"))
             cat = t.get("category") or ""
             amt = float(t.get("amount") or 0)
@@ -2479,7 +2483,7 @@ async def branch_targets_comprehensive(
         return by_branch, by_branch_category
     _target_months: Dict[tuple, set] = {}  # pt.389 — (metric, branch) → months that actually carry a target
 
-    async def _aggregate_actuals(metric: str, date_from: str, date_to: str):
+    async def _aggregate_actuals(metric: str, date_from: str, date_to: str, by_month: Optional[Dict[tuple, float]] = None):
         """Sum sales_invoices for the given metric ('sales'→net_amount, 'gp'→safe expr).
 
         v213.168 — branch is the salesperson's HOME (Employee-Management) branch, so a
@@ -2518,11 +2522,12 @@ async def branch_targets_comprehensive(
             if not b:
                 continue
             by_branch[b] = by_branch.get(b, 0.0) + amt
-            try:
-                _bm = (metric, b, int(row["_id"].get("month") or 0))
-                _actual_by_month[_bm] = _actual_by_month.get(_bm, 0.0) + amt
-            except (TypeError, ValueError):
-                pass
+            if by_month is not None:
+                try:
+                    _bm = (metric, b, int(row["_id"].get("month") or 0))
+                    by_month[_bm] = by_month.get(_bm, 0.0) + amt
+                except (TypeError, ValueError):
+                    pass
             # Resolve bucket from article_type + purity (gold articles need purity split)
             bucket = None
             if at == "GJW":
@@ -2540,7 +2545,7 @@ async def branch_targets_comprehensive(
                 by_branch_category[(b, bucket)] = by_branch_category.get((b, bucket), 0.0) + amt
         return by_branch, by_branch_category
 
-    _actual_by_month: Dict[tuple, float] = {}  # pt.389 — (metric, branch, month) → actual (last call wins; used for YTD)
+    _actual_by_month: Dict[tuple, float] = {}  # pt.389 — (metric, branch, month) → YTD actual
 
     # v213.168 — home-branch override stages (Employee-Management is master) so
     # store actuals attribute a salesperson's sales to their current branch.
@@ -2551,11 +2556,24 @@ async def branch_targets_comprehensive(
     _branch_override = await build_branch_override_map(db)
     _branch_attr_stages = branch_attr_stages(_branch_override, exclude_upper=None)
 
-    # MTD targets + actuals for both metrics
-    sales_t_mtd, sales_tcat = await _aggregate_targets("sales", month)
-    gp_t_mtd,    gp_tcat    = await _aggregate_targets("gp", month)
-    sales_a_mtd, sales_acat = await _aggregate_actuals("sales", mtd_from, mtd_to)
-    gp_a_mtd,    gp_acat    = await _aggregate_actuals("gp", mtd_from, mtd_to)
+    # Previous month full-month actuals → drives MoM trend arrows on each category
+    if month == 1:
+        prev_year, prev_month = year - 1, 12
+    else:
+        prev_year, prev_month = year, month - 1
+    prev_last_day = calendar.monthrange(prev_year, prev_month)[1]
+    prev_from = f"{prev_year}-{prev_month:02d}-01"
+    prev_to   = f"{prev_year}-{prev_month:02d}-{prev_last_day}"
+
+    # pt.571 — MTD / YTD / previous-month targets + actuals are independent reads → run them side by side
+    import asyncio as _aio
+    ((sales_t_mtd, sales_tcat), (gp_t_mtd, gp_tcat), (sales_a_mtd, sales_acat), (gp_a_mtd, gp_acat),
+     (sales_t_ytd, _), (gp_t_ytd, _), (sales_a_ytd, _), (gp_a_ytd, _), (_, sales_prev_acat), (_, gp_prev_acat)) = await _aio.gather(
+        _aggregate_targets("sales", month), _aggregate_targets("gp", month),
+        _aggregate_actuals("sales", mtd_from, mtd_to), _aggregate_actuals("gp", mtd_from, mtd_to),
+        _aggregate_targets("sales", None), _aggregate_targets("gp", None),
+        _aggregate_actuals("sales", ytd_from, ytd_to, _actual_by_month), _aggregate_actuals("gp", ytd_from, ytd_to, _actual_by_month),
+        _aggregate_actuals("sales", prev_from, prev_to), _aggregate_actuals("gp", prev_from, prev_to))
 
     # Pro-rate MTD targets when an explicit date range is in play so achievement
     # % stays apples-to-apples (e.g., picking 1 day shouldn't be measured against
@@ -2566,12 +2584,6 @@ async def branch_targets_comprehensive(
         sales_tcat  = {k: v * target_scale for k, v in sales_tcat.items()}
         gp_tcat     = {k: v * target_scale for k, v in gp_tcat.items()}
 
-    # YTD targets (sum Jan..month) + actuals (Jan 1 .. mtd_to)
-    sales_t_ytd, _ = await _aggregate_targets("sales", None)
-    gp_t_ytd,    _ = await _aggregate_targets("gp", None)
-    _actual_by_month.clear()
-    sales_a_ytd, _ = await _aggregate_actuals("sales", ytd_from, ytd_to)
-    gp_a_ytd,    _ = await _aggregate_actuals("gp", ytd_from, ytd_to)
     # pt.389 — a store whose target starts mid-year (Silver counter) is measured YTD only on the months that have a target
     ytd_months_note: Dict[str, str] = {}
     for _metric, _a_ytd in (("sales", sales_a_ytd), ("gp", gp_a_ytd)):
@@ -2581,16 +2593,6 @@ async def branch_targets_comprehensive(
                 _a_ytd[_b] = sum(_actual_by_month.get((_metric, _b, m), 0.0) for m in _tm)
                 ytd_months_note[_b] = f"target months only ({', '.join(calendar.month_abbr[m] for m in _tm)})"
 
-    # Previous month full-month actuals → drives MoM trend arrows on each category
-    if month == 1:
-        prev_year, prev_month = year - 1, 12
-    else:
-        prev_year, prev_month = year, month - 1
-    prev_last_day = calendar.monthrange(prev_year, prev_month)[1]
-    prev_from = f"{prev_year}-{prev_month:02d}-01"
-    prev_to   = f"{prev_year}-{prev_month:02d}-{prev_last_day}"
-    _, sales_prev_acat = await _aggregate_actuals("sales", prev_from, prev_to)
-    _, gp_prev_acat    = await _aggregate_actuals("gp", prev_from, prev_to)
 
     branches = sorted(set(sales_t_mtd) | set(gp_t_mtd) | set(sales_a_mtd) | set(gp_a_mtd))
 

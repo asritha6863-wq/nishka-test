@@ -15,7 +15,7 @@ function _tesCatName(id) {
 async function renderTicketEscalationSettings(c) {
   c.innerHTML = '<div class="card" data-testid="tes-page"><p style="color:#666">Loading…</p></div>';
   try {
-    var res = await Promise.all([fetch(API + '/tickets/escalation/store-flow/settings'), fetch(API + '/users')]);
+    var res = await Promise.all([fetch(API + '/tickets/escalation/store-flow/settings'), fetch(API + '/users?light=true')]);
     var d = await res[0].json();
     if (!res[0].ok) throw new Error(d.detail || 'HTTP ' + res[0].status);
     var users = res[1].ok ? await res[1].json() : [];

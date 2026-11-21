@@ -1,0 +1,244 @@
+{
+ "Sign in": {
+  "live": {
+   "first": 2.08
+  },
+  "preview": {
+   "first": 19.05
+  }
+ },
+ "Sales dashboard \u00b7 performance": {
+  "live": {
+   "first": 14.0,
+   "again": 13.01,
+   "status": [
+    200,
+    200
+   ]
+  },
+  "preview": {
+   "first": 8.28,
+   "again": 0.33,
+   "status": [
+    200,
+    200
+   ]
+  }
+ },
+ "Sales dashboard \u00b7 targets": {
+  "live": {
+   "first": 5.58,
+   "again": 0.13,
+   "status": [
+    200,
+    200
+   ]
+  },
+  "preview": {
+   "first": 60.12,
+   "again": 60.17,
+   "status": [
+    502,
+    502
+   ]
+  }
+ },
+ "Branch targets": {
+  "live": {
+   "first": 10.5,
+   "again": 9.59,
+   "status": [
+    200,
+    200
+   ]
+  },
+  "preview": {
+   "first": 18.34,
+   "again": 0.27,
+   "status": [
+    200,
+    200
+   ]
+  }
+ },
+ "Upload checklist": {
+  "live": {
+   "first": 20.88,
+   "again": 19.86,
+   "status": [
+    200,
+    200
+   ]
+  },
+  "preview": {
+   "first": 7.18,
+   "again": 0.32,
+   "status": [
+    200,
+    200
+   ]
+  }
+ },
+ "Home \u00b7 tick board": {
+  "live": {
+   "first": 19.1,
+   "again": 5.37,
+   "status": [
+    200,
+    200
+   ]
+  },
+  "preview": {
+   "first": 5.06,
+   "again": 0.11,
+   "status": [
+    200,
+    200
+   ]
+  }
+ },
+ "Home \u00b7 read streak": {
+  "live": {
+   "first": 0.57,
+   "again": 0.24,
+   "status": [
+    200,
+    200
+   ]
+  },
+  "preview": {
+   "first": 0.24,
+   "again": 0.18,
+   "status": [
+    200,
+    200
+   ]
+  }
+ },
+ "Procurement \u00b7 dashboard": {
+  "live": {
+   "first": 9.14,
+   "again": 9.38,
+   "status": [
+    200,
+    200
+   ]
+  },
+  "preview": {
+   "first": 3.9,
+   "again": 0.22,
+   "status": [
+    200,
+    200
+   ]
+  }
+ },
+ "Procurement \u00b7 my summary": {
+  "live": {
+   "first": 2.38,
+   "again": 1.74,
+   "status": [
+    200,
+    200
+   ]
+  },
+  "preview": {
+   "first": 1.7,
+   "again": 0.09,
+   "status": [
+    200,
+    200
+   ]
+  }
+ },
+ "Procurement \u00b7 approvals inbox": {
+  "live": {
+   "first": 4.51,
+   "again": 4.44,
+   "status": [
+    200,
+    200
+   ]
+  },
+  "preview": {
+   "first": 2.53,
+   "again": 0.41,
+   "status": [
+    200,
+    200
+   ]
+  }
+ },
+ "Procurement \u00b7 signatures board": {
+  "live": {
+   "first": 5.58,
+   "again": 5.65,
+   "status": [
+    200,
+    200
+   ]
+  },
+  "preview": {
+   "first": 2.95,
+   "again": 0.13,
+   "status": [
+    200,
+    200
+   ]
+  }
+ },
+ "Procurement \u00b7 requests list": {
+  "live": {
+   "first": 2.83,
+   "again": 2.56,
+   "status": [
+    200,
+    200
+   ]
+  },
+  "preview": {
+   "first": 2.98,
+   "again": 0.37,
+   "status": [
+    200,
+    200
+   ]
+  }
+ },
+ "Helpdesk \u00b7 tickets": {
+  "live": {
+   "first": 1.48,
+   "again": 1.31,
+   "status": [
+    200,
+    200
+   ]
+  },
+  "preview": {
+   "first": 1.44,
+   "again": 1.36,
+   "status": [
+    200,
+    200
+   ]
+  }
+ },
+ "Pool settlement": {
+  "live": {
+   "first": 13.32,
+   "again": 0.4,
+   "status": [
+    200,
+    200
+   ]
+  },
+  "preview": {
+   "first": 3.24,
+   "again": 0.08,
+   "status": [
+    200,
+    200
+   ]
+  }
+ }
+}

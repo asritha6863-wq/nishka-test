@@ -1,6 +1,8 @@
 """pt.488 — Monthly upload checklist: is each report that feeds the dashboards fresh, stale, missing or the wrong export?
 Sales files (Gold / Diamond / Silver), daily stock (per store), the POS scheme Installment Report and the targets
 (store Target sheet + staff GP targets). Read-only; scoped to the caller's stores for the per-store rows."""
+from helpers.resp_cache import cached  # pt.571
+import asyncio
 import calendar
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional
@@ -83,14 +85,17 @@ async def _stock_item(first: date, last: date, scope: Optional[set]) -> dict:
     if last < first:
         return {"key": "stock", "label": "Daily stock", "status": "not_due", "detail": "Nothing due yet this month", "rows": []}
     by_branch: Dict[str, Dict[str, list]] = {}
-    async for s in db[DAILY_STOCK_COL].find({"date": {"$gte": first.isoformat(), "$lte": last.isoformat()}},
-                                            {"_id": 0, "branch": 1, "date": 1, "category": 1, "purchase_amount": 1, "gross_wt": 1, "qty": 1, "products.carat": 1}):
+    # pt.571 — the per-product carat total is added up by the database (the product lists were ~2 KB per row over the wire)
+    _carat = {"$sum": {"$map": {"input": {"$cond": [{"$isArray": "$products"}, "$products", []]}, "as": "p",
+                                "in": {"$convert": {"input": {"$cond": [{"$eq": [{"$type": "$$p"}, "object"]}, "$$p.carat", 0]}, "to": "double", "onError": 0, "onNull": 0}}}}}
+    async for s in db[DAILY_STOCK_COL].aggregate([{"$match": {"date": {"$gte": first.isoformat(), "$lte": last.isoformat()}}},
+                                                  {"$project": {"_id": 0, "branch": 1, "date": 1, "category": 1, "purchase_amount": 1, "gross_wt": 1, "qty": 1, "carat": _carat}}]):
         br = normalize_branch(s.get("branch") or "")
         if not br or br == "HO" or (scope is not None and br not in scope):
             continue
         e = by_branch.setdefault(br, {"dates": set(), "zero": set()})
         e["dates"].add(s["date"])
-        carat = sum(float(p.get("carat") or 0) for p in (s.get("products") or []) if isinstance(p, dict))
+        carat = float(s.get("carat") or 0)
         if float(s.get("purchase_amount") or 0) > 0 and not float(s.get("gross_wt") or 0) and not float(s.get("qty") or 0) and not carat:
             e["zero"].add(f"{s['date']}|{s.get('category') or ''}")
     stores = set(by_branch)
@@ -182,6 +187,7 @@ def can_view(actor: dict) -> bool:
 
 
 @router.get("")
+@cached("sales", 300)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def upload_checklist(request: Request, employee_id: str = Query(...), year: Optional[int] = Query(None), month: Optional[int] = Query(None, ge=1, le=12)):
     if not can_view(current_actor(request)):
         raise HTTPException(status_code=403, detail="Only 007 and Super Admin can see the upload checklist")
@@ -195,7 +201,7 @@ async def upload_checklist(request: Request, employee_id: str = Query(...), year
         items[3] = await _targets_item(y, m, scope)
     else:
         first, last = _window(y, m, today)
-        items = [await _sales_item(first, last), await _stock_item(first, last, scope), await _scheme_item(y, m, today), await _targets_item(y, m, scope)]
+        items = list(await asyncio.gather(_sales_item(first, last), _stock_item(first, last, scope), _scheme_item(y, m, today), _targets_item(y, m, scope)))  # pt.571 — side by side
     attention = [i["key"] for i in items if i["status"] not in ("ok", "not_due")]
     return {"year": y, "month": m, "label": f"{calendar.month_name[m]} {y}", "today": today.isoformat(), "scope": "all" if scope is None else sorted(scope),
             "items": items, "attention": attention, "all_ok": not attention}

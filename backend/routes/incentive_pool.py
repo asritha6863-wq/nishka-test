@@ -16,6 +16,7 @@ Recipient %s use the "enter % for some, split the remainder equally" rule:
 recipients with an explicit pct keep it; the rest share (100 - sum_explicit)
 equally.
 """
+from helpers.resp_cache import cached  # pt.571
 from fastapi import APIRouter, HTTPException, Query, Body
 from fastapi.responses import Response
 from typing import Optional, Dict, List, Any
@@ -1439,6 +1440,7 @@ async def _build_settlement_reconciliation(year: int, month: int) -> dict:
 
 
 @router.get("/settlement-reconciliation")
+@cached("sales", 300)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def settlement_reconciliation(
     year: int = Query(...),
     month: int = Query(..., ge=1, le=12),

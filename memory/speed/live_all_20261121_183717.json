@@ -1,0 +1,633 @@
+{
+ "env": "live",
+ "at": "2026-11-21 18:33:38",
+ "phone: open app (to sign-in screen)": {
+  "ready_s": 1.83,
+  "settled_s": 1.83,
+  "api_calls": 2,
+  "api_ms_sum": 617,
+  "slowest": [
+   [
+    "/api/security/config",
+    379
+   ],
+   [
+    "/api/safety-mode",
+    238
+   ]
+  ],
+  "urls": [
+   "/api/security/config",
+   "/api/safety-mode"
+  ]
+ },
+ "phone: sign in \u2192 home": {
+  "ready_s": 3.15,
+  "settled_s": 23.41,
+  "api_calls": 40,
+  "api_ms_sum": 69331,
+  "slowest": [
+   [
+    "/api/sales-report/tick-board",
+    18623
+   ],
+   [
+    "/api/sales-report/my-read-streak",
+    13475
+   ],
+   [
+    "/api/procurement/signatures/board",
+    5417
+   ],
+   [
+    "/api/procurement/signatures/board",
+    5290
+   ],
+   [
+    "/api/login",
+    2080
+   ],
+   [
+    "/api/procurement/my-summary",
+    1759
+   ],
+   [
+    "/api/procurement/my-summary",
+    1728
+   ],
+   [
+    "/api/procurement/spend",
+    1663
+   ]
+  ],
+  "urls": [
+   "/api/sales-report/tick-board?_t=1795286028048",
+   "/api/sales-report/my-read-streak?_t=1795286028048",
+   "/api/procurement/signatures/board?_t=1795286028054",
+   "/api/procurement/signatures/board?_t=1795286028048",
+   "/api/login",
+   "/api/procurement/my-summary?_t=1795286028048",
+   "/api/procurement/my-summary?_t=1795286028054",
+   "/api/procurement/spend?_t=1795286028048",
+   "/api/duty-roster/me?employee_id=9001&_t=1795286026706",
+   "/api/tickets/escalation/board?_t=1795286028048",
+   "/api/dashboard/hr?_t=1795286026706",
+   "/api/dashboard/hr?_t=1795286026886"
+  ]
+ },
+ "phone: procurement": {
+  "ready_s": 1.0,
+  "settled_s": 2.75,
+  "api_calls": 12,
+  "api_ms_sum": 11472,
+  "slowest": [
+   [
+    "/api/procurement/my-summary",
+    2014
+   ],
+   [
+    "/api/procurement/my-summary",
+    2011
+   ],
+   [
+    "/api/procurement/my-summary",
+    1992
+   ],
+   [
+    "/api/procurement/spend",
+    1934
+   ],
+   [
+    "/api/procurement/ack-chase/awaiting",
+    1537
+   ],
+   [
+    "/api/users/9001",
+    630
+   ],
+   [
+    "/api/auth/download-token",
+    474
+   ],
+   [
+    "/api/user-rbac/9001",
+    306
+   ]
+  ],
+  "urls": [
+   "/api/procurement/my-summary?_t=1795286049440",
+   "/api/procurement/my-summary?_t=1795286049440",
+   "/api/procurement/my-summary?_t=1795286049437",
+   "/api/procurement/spend?_t=1795286049437",
+   "/api/procurement/ack-chase/awaiting?_t=1795286049440",
+   "/api/users/9001?_t=1795286049233",
+   "/api/auth/download-token",
+   "/api/user-rbac/9001?_t=1795286049865",
+   "/api/security/config",
+   "/api/auth/session-policy?_t=1795286049318",
+   "/api/auth/session-policy?_t=1795286049865",
+   "/api/safety-mode"
+  ]
+ },
+ "phone: procurement requests tab": {
+  "ready_s": 3.42,
+  "settled_s": 3.42,
+  "api_calls": 8,
+  "api_ms_sum": 5182,
+  "slowest": [
+   [
+    "/api/procurement/requisitions",
+    2524
+   ],
+   [
+    "/api/procurement/my-summary",
+    1733
+   ],
+   [
+    "/api/user-rbac/9001",
+    313
+   ],
+   [
+    "/api/users/9001",
+    199
+   ],
+   [
+    "/api/security/config",
+    170
+   ],
+   [
+    "/api/auth/session-policy",
+    165
+   ],
+   [
+    "/api/safety-mode",
+    46
+   ],
+   [
+    "/api/auth/download-token",
+    32
+   ]
+  ],
+  "urls": [
+   "/api/procurement/requisitions?limit=300&_t=1795286054107",
+   "/api/procurement/my-summary?_t=1795286054107",
+   "/api/user-rbac/9001?_t=1795286054107",
+   "/api/users/9001?_t=1795286053906",
+   "/api/security/config",
+   "/api/auth/session-policy?_t=1795286053992",
+   "/api/safety-mode",
+   "/api/auth/download-token"
+  ]
+ },
+ "phone: helpdesk": {
+  "ready_s": 4.01,
+  "settled_s": 4.01,
+  "api_calls": 11,
+  "api_ms_sum": 6001,
+  "slowest": [
+   [
+    "/api/tickets/tab-counts/9001",
+    2543
+   ],
+   [
+    "/api/tickets/dashboard/overview",
+    1879
+   ],
+   [
+    "/api/ticket-categories",
+    306
+   ],
+   [
+    "/api/user-rbac/9001",
+    306
+   ],
+   [
+    "/api/user-rbac/9001",
+    302
+   ],
+   [
+    "/api/users/9001",
+    200
+   ],
+   [
+    "/api/auth/session-policy",
+    171
+   ],
+   [
+    "/api/security/config",
+    170
+   ]
+  ],
+  "urls": [
+   "/api/tickets/tab-counts/9001?role=superadmin&_t=1795286059905",
+   "/api/tickets/dashboard/overview?viewer_id=9001&_t=1795286059905",
+   "/api/ticket-categories?_t=1795286059598",
+   "/api/user-rbac/9001?_t=1795286059616",
+   "/api/user-rbac/9001?_t=1795286059598",
+   "/api/users/9001?_t=1795286059414",
+   "/api/auth/session-policy?_t=1795286059463",
+   "/api/security/config",
+   "/api/safety-mode",
+   "/api/helpdesk/mistakes-report/access?_t=1795286062463",
+   "/api/auth/download-token"
+  ]
+ },
+ "phone: sales dashboard": {
+  "ready_s": 15.01,
+  "settled_s": 34.02,
+  "api_calls": 63,
+  "api_ms_sum": 108476,
+  "slowest": [
+   [
+    "/api/upload-checklist",
+    19236
+   ],
+   [
+    "/api/branch-targets/comprehensive",
+    9873
+   ],
+   [
+    "/api/sales-dashboard/v2/targets",
+    6566
+   ],
+   [
+    "/api/sales-dashboard/v2/targets",
+    6483
+   ],
+   [
+    "/api/procurement/signatures/board",
+    6241
+   ],
+   [
+    "/api/sales-report/tick-board",
+    5883
+   ],
+   [
+    "/api/procurement/signatures/board",
+    5512
+   ],
+   [
+    "/api/scheme-targets/my",
+    3567
+   ]
+  ],
+  "urls": [
+   "/api/upload-checklist?employee_id=9001&year=2026&month=11&_t=1795286079682",
+   "/api/branch-targets/comprehensive?year=2026&month=11&employee_id=9001&_t=1795286079682",
+   "/api/sales-dashboard/v2/targets?employee_id=9001&year=2026&month=11&period=month&_t=1795286066132",
+   "/api/sales-dashboard/v2/targets?employee_id=9001&year=2026&month=11&period=month&_t=1795286066131",
+   "/api/procurement/signatures/board?_t=1795286067016",
+   "/api/sales-report/tick-board?_t=1795286067010",
+   "/api/procurement/signatures/board?_t=1795286067010",
+   "/api/scheme-targets/my?employee_id=9001&year=2026&month=11&_t=1795286076169",
+   "/api/scheme-targets/my?employee_id=9001&year=2026&month=11&_t=1795286076064",
+   "/api/incentive-exemptions/promotion-expenses?employee_id=9001&year=2026&month=11&_t=1795286073478",
+   "/api/incentive-exemptions/promotion-expenses?employee_id=9001&year=2026&month=11&_t=1795286073381",
+   "/api/procurement/my-summary?_t=1795286067016"
+  ]
+ },
+ "desk: open portal (to sign-in)": {
+  "ready_s": 0.77,
+  "settled_s": 0.93,
+  "api_calls": 2,
+  "api_ms_sum": 318,
+  "slowest": [
+   [
+    "/api/security/config",
+    179
+   ],
+   [
+    "/api/portal",
+    139
+   ]
+  ],
+  "urls": [
+   "/api/security/config",
+   "/api/portal"
+  ]
+ },
+ "desk: sign in \u2192 dashboard": {
+  "ready_s": 2.31,
+  "settled_s": 31.21,
+  "api_calls": 23,
+  "api_ms_sum": 77382,
+  "slowest": [
+   [
+    "/api/incentive-pool/settlement-reconciliation",
+    14880
+   ],
+   [
+    "/api/incentive-pool/settlement-reconciliation",
+    14009
+   ],
+   [
+    "/api/incentive-pool/settlement-reconciliation",
+    13836
+   ],
+   [
+    "/api/incentive-pool/settlement-reconciliation",
+    13071
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4701
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4371
+   ],
+   [
+    "/api/users/9001/portal-access",
+    2348
+   ],
+   [
+    "/api/portal-login/start",
+    1906
+   ]
+  ],
+  "urls": [
+   "/api/incentive-pool/settlement-reconciliation?year=2026&month=10&employee_id=9001",
+   "/api/incentive-pool/settlement-reconciliation?year=2026&month=11&employee_id=9001",
+   "/api/incentive-pool/settlement-reconciliation?year=2026&month=10&employee_id=9001",
+   "/api/incentive-pool/settlement-reconciliation?year=2026&month=11&employee_id=9001",
+   "/api/procurement/approvals/inbox",
+   "/api/procurement/approvals/inbox",
+   "/api/users/9001/portal-access?requester_id=9001",
+   "/api/portal-login/start",
+   "/api/procurement/me",
+   "/api/procurement/me",
+   "/api/security/screenshot-attempts?employee_id=9001&limit=1",
+   "/api/attendance/board/access?employee_id=9001"
+  ]
+ },
+ "desk: procurement dashboard": {
+  "ready_s": 0.49,
+  "settled_s": 16.44,
+  "api_calls": 26,
+  "api_ms_sum": 40050,
+  "slowest": [
+   [
+    "/api/procurement/dashboard",
+    9257
+   ],
+   [
+    "/api/procurement/signatures/board",
+    5430
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4640
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4415
+   ],
+   [
+    "/api/users/9001/portal-access",
+    2400
+   ],
+   [
+    "/api/procurement/overheads",
+    1895
+   ],
+   [
+    "/api/procurement/spend",
+    1806
+   ],
+   [
+    "/api/procurement/ack-chase/awaiting",
+    1400
+   ]
+  ],
+  "urls": [
+   "/api/procurement/dashboard",
+   "/api/procurement/signatures/board",
+   "/api/procurement/approvals/inbox",
+   "/api/procurement/approvals/inbox",
+   "/api/users/9001/portal-access?requester_id=9001",
+   "/api/procurement/overheads?month=2026-11",
+   "/api/procurement/spend?month=2026-11",
+   "/api/procurement/ack-chase/awaiting",
+   "/api/procurement/me",
+   "/api/security/screenshot-attempts?employee_id=9001&limit=1",
+   "/api/procurement/me",
+   "/api/security/blocked-attempts/summary"
+  ]
+ },
+ "desk: procurement requisitions": {
+  "ready_s": 3.47,
+  "settled_s": 5.3,
+  "api_calls": 21,
+  "api_ms_sum": 21383,
+  "slowest": [
+   [
+    "/api/procurement/approvals/inbox",
+    4519
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4427
+   ],
+   [
+    "/api/users/9001/portal-access",
+    2562
+   ],
+   [
+    "/api/procurement/requisitions",
+    2530
+   ],
+   [
+    "/api/procurement/me",
+    1144
+   ],
+   [
+    "/api/procurement/me",
+    1114
+   ],
+   [
+    "/api/security/blocked-attempts/summary",
+    926
+   ],
+   [
+    "/api/attendance/board/access",
+    721
+   ]
+  ],
+  "urls": [
+   "/api/procurement/approvals/inbox",
+   "/api/procurement/approvals/inbox",
+   "/api/users/9001/portal-access?requester_id=9001",
+   "/api/procurement/requisitions?limit=500",
+   "/api/procurement/me",
+   "/api/procurement/me",
+   "/api/security/blocked-attempts/summary",
+   "/api/attendance/board/access?employee_id=9001",
+   "/api/travel/me",
+   "/api/incentive-pool/settlement-reconciliation?year=2026&month=11&employee_id=9001",
+   "/api/build/status",
+   "/api/incentive-pool/settlement-reconciliation?year=2026&month=10&employee_id=9001"
+  ]
+ },
+ "desk: procurement purchase orders": {
+  "ready_s": 2.47,
+  "settled_s": 5.07,
+  "api_calls": 21,
+  "api_ms_sum": 20703,
+  "slowest": [
+   [
+    "/api/procurement/approvals/inbox",
+    4700
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4337
+   ],
+   [
+    "/api/users/9001/portal-access",
+    2403
+   ],
+   [
+    "/api/procurement/purchase-orders",
+    1699
+   ],
+   [
+    "/api/procurement/me",
+    1273
+   ],
+   [
+    "/api/procurement/me",
+    1095
+   ],
+   [
+    "/api/security/blocked-attempts/summary",
+    781
+   ],
+   [
+    "/api/attendance/board/access",
+    714
+   ]
+  ],
+  "urls": [
+   "/api/procurement/approvals/inbox",
+   "/api/procurement/approvals/inbox",
+   "/api/users/9001/portal-access?requester_id=9001",
+   "/api/procurement/purchase-orders?limit=500",
+   "/api/procurement/me",
+   "/api/procurement/me",
+   "/api/security/blocked-attempts/summary",
+   "/api/attendance/board/access?employee_id=9001",
+   "/api/travel/me",
+   "/api/build/status",
+   "/api/incentive-pool/settlement-reconciliation?year=2026&month=11&employee_id=9001",
+   "/api/system/build-status"
+  ]
+ },
+ "desk: ticketing dashboard": {
+  "ready_s": 6.29,
+  "settled_s": 29.41,
+  "api_calls": 18,
+  "api_ms_sum": 50634,
+  "slowest": [
+   [
+    "/api/incentive-pool/settlement-reconciliation",
+    14788
+   ],
+   [
+    "/api/incentive-pool/settlement-reconciliation",
+    14409
+   ],
+   [
+    "/api/users",
+    5753
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4669
+   ],
+   [
+    "/api/users/9001/portal-access",
+    2522
+   ],
+   [
+    "/api/tickets",
+    1434
+   ],
+   [
+    "/api/procurement/me",
+    1388
+   ],
+   [
+    "/api/security/screenshot-attempts",
+    1129
+   ]
+  ],
+  "urls": [
+   "/api/incentive-pool/settlement-reconciliation?year=2026&month=11&employee_id=9001",
+   "/api/incentive-pool/settlement-reconciliation?year=2026&month=10&employee_id=9001",
+   "/api/users",
+   "/api/procurement/approvals/inbox",
+   "/api/users/9001/portal-access?requester_id=9001",
+   "/api/tickets",
+   "/api/procurement/me",
+   "/api/security/screenshot-attempts?employee_id=9001&limit=1",
+   "/api/security/blocked-attempts/summary",
+   "/api/attendance/board/access?employee_id=9001",
+   "/api/departments",
+   "/api/build/status"
+  ]
+ },
+ "desk: sales dashboard": {
+  "ready_s": 0.52,
+  "settled_s": 33.35,
+  "api_calls": 28,
+  "api_ms_sum": 58651,
+  "slowest": [
+   [
+    "/api/branch-targets/comprehensive",
+    18617
+   ],
+   [
+    "/api/sales-dashboard/performance",
+    13547
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4881
+   ],
+   [
+    "/api/users/9001/portal-access",
+    2740
+   ],
+   [
+    "/api/branch-targets/coverage",
+    2738
+   ],
+   [
+    "/api/branch-targets/coverage",
+    2725
+   ],
+   [
+    "/api/procurement/me",
+    1554
+   ],
+   [
+    "/api/security/blocked-attempts/summary",
+    1074
+   ]
+  ],
+  "urls": [
+   "/api/branch-targets/comprehensive?year=2026&month=11",
+   "/api/sales-dashboard/performance?month=11&year=2026",
+   "/api/procurement/approvals/inbox",
+   "/api/users/9001/portal-access?requester_id=9001",
+   "/api/branch-targets/coverage?year=2026",
+   "/api/branch-targets/coverage?year=2026",
+   "/api/procurement/me",
+   "/api/security/blocked-attempts/summary",
+   "/api/security/screenshot-attempts?employee_id=9001&limit=1",
+   "/api/attendance/board/access?employee_id=9001",
+   "/api/branch-targets/achievement?year=2026&month=11&metric=sales&granularity=monthly",
+   "/api/incentive-pool/settlement-reconciliation?year=2026&month=11&employee_id=9001"
+  ]
+ }
+}

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { BadgeCheck, BellRing, Send, XCircle, Hourglass, CheckCircle2 } from 'lucide-react';
+import { BadgeCheck, Send, XCircle, Hourglass, CheckCircle2 } from 'lucide-react';
 import { post } from '../api';
 import { Card, Modal, Field, Textarea, Notice, useToast } from '../ui';
 import { fmtDateTime } from '../format';
+import { ResendApproval } from './ResendApproval.jsx';
 
 /** pt.516 — PO approval boxes (Checked and Verified by → Approved by), one after another; Issue waits for all of them. */
 const HEAD = { not_requested: 'Not sent for approval yet', pending: 'Waiting for approval', approved: 'Fully approved — ready to issue', rejected: 'Rejected — back with the preparer' };
@@ -52,7 +53,8 @@ export function PoApprovalCard({ po, onChanged }) {
         {a.can_approve && <button className="btn-success btn-sm" disabled={busy} onClick={() => run('approve')} data-testid="po-approval-approve"><BadgeCheck size={14} /> {a.on_behalf ? `Approve on behalf of ${(cur?.name || '').split(' ')[0]}` : 'Approve'}</button>}
         {a.can_approve && <button className="btn-ghost btn-sm text-rust" disabled={busy} onClick={() => setRejectNote('')} data-testid="po-approval-reject"><XCircle size={14} /> Reject</button>}
         {a.can_request && <button className="btn-primary btn-sm" disabled={busy} onClick={() => run('request')} data-testid="po-approval-request"><Send size={14} /> {a.status === 'rejected' ? 'Send for approval again' : 'Send for approval'}</button>}
-        {a.can_remind && <button className="btn-ghost btn-sm text-amber" disabled={busy} onClick={() => run('remind')} data-testid="po-approval-remind"><BellRing size={14} /> Remind {(cur?.name || '').split(' ')[0]}</button>}
+        {a.can_remind && <ResendApproval path={`/api/procurement/purchase-orders/${po.po_id}/approval/remind`} name={(cur?.name || '').split(' ')[0]} onSent={onChanged} testId="po-approval-remind"
+          last={po.approval_resent && po.approval_resent.round === a.round && po.approval_resent.step === a.current ? po.approval_resent : null} />}
       </div>
       <Modal open={rejectNote !== null} onClose={() => setRejectNote(null)} width="max-w-md" title={`Reject ${po.number}`} testId="po-approval-reject-modal">
         <Notice tone="warn">The PO goes back to {po.requested_by?.name || 'the preparer'} with your reason. After fixing it, every box approves again.</Notice>

@@ -211,6 +211,10 @@ app.include_router(direct_messages.router)
 app.include_router(workflow_builder.router)  # v213.178 — Custom Workflow Builder
 from routes import procurement  # pt.273 — ERP Procurement module
 app.include_router(procurement.router)
+from routes import procurement_resend  # pt.572 — "Resend approval link" on a waiting request
+app.include_router(procurement_resend.router)
+from routes import approval_speed_report  # pt.572 — weekly approval speed report (working time only)
+app.include_router(approval_speed_report.router)
 from routes import procurement_catalog  # pt.283 — categories, catalogue chips, attachments (object storage)
 app.include_router(procurement_catalog.router)
 from routes import procurement_billscan  # pt.284 — bill photo scan (gpt-5.4-mini)
@@ -472,6 +476,20 @@ async def global_exception_handler(request: Request, exc: Exception):
 # 401/403 responses still carry the CORS headers for cross-origin clients.
 from helpers.session_auth import session_auth_middleware, ensure_indexes as _ensure_session_indexes
 app.middleware("http")(session_auth_middleware)
+
+
+@app.middleware("http")
+async def _resp_cache_middleware(request: Request, call_next):
+    """pt.571 — heavy read endpoints keep a short-lived answer; any successful write clears its area at once."""
+    from helpers import resp_cache
+    token = resp_cache.CURRENT_REQUEST.set(request)
+    try:
+        resp = await call_next(request)
+    finally:
+        resp_cache.CURRENT_REQUEST.reset(token)
+    if request.method not in ("GET", "HEAD", "OPTIONS") and resp.status_code < 400:
+        resp_cache.invalidate_path(request.url.path)
+    return resp
 
 app.add_middleware(
     CORSMiddleware,

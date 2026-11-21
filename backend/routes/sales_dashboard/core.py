@@ -25,6 +25,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 
 from database import db
+from helpers.resp_cache import memo  # pt.571
 from helpers.data_hygiene import JUNK_TARGET_NAMES
 from helpers.gp_expr import SAFE_GP_EXPR, GUARDED_RAW_GP_EXPR, build_incentive_gp_expr
 from helpers.branch_attribution import build_branch_override_map, branch_attr_stages, build_excluded_seller_names, home_branch_stages_from_match, build_alias_name_map
@@ -887,6 +888,7 @@ async def aggregate_month_history(year: int, month: int, months_back: int = 3, o
 
 
 
+@memo("sales", 120)   # pt.571 — the same month roll-up feeds Performance, Payout, Upload checklist and Set-Targets at once
 async def aggregate_salespeople_performance(
     year: int,
     month: int,
@@ -990,6 +992,9 @@ async def aggregate_salespeople_performance(
     pipeline = [
         {"$match": match_filter},
         {"$group": _group},
+        # pt.571 — only the COUNT of distinct invoices is used, so the invoice lists stay in the database (they were most of the bytes)
+        {"$addFields": {"n_inv": {"$size": "$invoices"}}},
+        {"$project": {"invoices": 0, "return_invoices": 0}},
     ]
     rows = await db[SALES_COL].aggregate(pipeline).to_list(None)
 
@@ -1020,39 +1025,33 @@ async def aggregate_salespeople_performance(
     # which wrongly dropped partial-return bills). Computed via a dedicated per-
     # (salesperson, branch, invoice) net roll-up, then merged to the canonical
     # person so aliased spellings on the same invoice net together.
+    # pt.571 — the same per-invoice net roll-up now runs IN the database: each POS spelling is mapped to its canonical person
+    # first (so aliased spellings on one invoice still net together), then invoices are counted per (person, branch) —
+    # only the counts come back instead of one row per invoice.
+    _raw_sp = sorted({r["_id"]["sp"] for r in rows if isinstance(r["_id"].get("sp"), str) and r["_id"]["sp"].strip()})
+    _canon_sp = [alias_to_name.get(" ".join(x.strip().upper().split())) or x.strip().upper() for x in _raw_sp]
     _bill_pipeline = [
         {"$match": match_filter},
-        {"$group": {
-            "_id": {"sp": "$sales_person", "branch": "$branch", "inv": "$invoice_no"},
-            "net": {"$sum": {"$ifNull": ["$net_amount", 0]}},
-            "has_sale": {"$max": {"$cond": [{"$eq": ["$is_return", True]}, 0, 1]}},
-            "has_ret": {"$max": {"$cond": [{"$eq": ["$is_return", True]}, 1, 0]}},
+        {"$project": {
+            "c": {"$let": {"vars": {"i": {"$indexOfArray": [{"$literal": _raw_sp}, "$sales_person"]}},
+                           "in": {"$cond": [{"$lt": ["$$i", 0]}, "", {"$arrayElemAt": [{"$literal": _canon_sp}, "$$i"]}]}}},
+            "b": {"$trim": {"input": {"$ifNull": ["$branch", ""]}}},
+            "inv": "$invoice_no",
+            "net": {"$ifNull": ["$net_amount", 0]},
+            "ret": {"$eq": ["$is_return", True]},
         }},
+        {"$match": {"c": {"$ne": ""}, "inv": {"$nin": [None, "", 0, False]}}},
+        {"$group": {"_id": {"c": "$c", "b": "$b", "inv": "$inv"}, "net": {"$sum": "$net"},
+                    "has_sale": {"$max": {"$cond": ["$ret", 0, 1]}}, "has_ret": {"$max": {"$cond": ["$ret", 1, 0]}}}},
+        {"$group": {"_id": {"c": "$_id.c", "b": "$_id.b"},
+                    "sale_bills": {"$sum": "$has_sale"},
+                    "net_bills": {"$sum": {"$cond": [{"$and": [{"$eq": ["$has_sale", 1]}, {"$gt": ["$net", 0.001]}]}, 1, 0]}},
+                    "full_return_bills": {"$sum": {"$cond": [{"$and": [{"$eq": ["$has_sale", 1]}, {"$lte": ["$net", 0.001]}]}, 1, 0]}},
+                    "return_bills": {"$sum": "$has_ret"}}},
     ]
-    _bill_rows = await db[SALES_COL].aggregate(_bill_pipeline).to_list(None)
-    _inv_net: dict = {}   # (canonKey, branch, invoice) -> {net, has_sale, has_ret}
-    for _br in _bill_rows:
-        _sp = (_br["_id"]["sp"] or "").strip()
-        _inv = _br["_id"]["inv"]
-        if not _sp or not _inv:
-            continue
-        _canon = alias_to_name.get(" ".join(_sp.upper().split())) or _sp.upper()
-        _brn = (_br["_id"]["branch"] or "").strip()
-        _iv = _inv_net.setdefault((_canon, _brn, _inv), {"net": 0.0, "has_sale": 0, "has_ret": 0})
-        _iv["net"] += float(_br.get("net") or 0)
-        _iv["has_sale"] = max(_iv["has_sale"], int(_br.get("has_sale") or 0))
-        _iv["has_ret"] = max(_iv["has_ret"], int(_br.get("has_ret") or 0))
     _bill_by_nb: dict = {}   # (canonKey, branch) -> counts
-    for (_canon, _brn, _inv), _iv in _inv_net.items():
-        _b = _bill_by_nb.setdefault((_canon, _brn), {"net_bills": 0, "sale_bills": 0, "full_return_bills": 0, "return_bills": 0})
-        if _iv["has_sale"]:
-            _b["sale_bills"] += 1
-            if _iv["net"] > 0.001:
-                _b["net_bills"] += 1
-            else:
-                _b["full_return_bills"] += 1
-        if _iv["has_ret"]:
-            _b["return_bills"] += 1
+    for _br in (await db[SALES_COL].aggregate(_bill_pipeline).to_list(None)) if _raw_sp else []:
+        _bill_by_nb[(_br["_id"]["c"], _br["_id"]["b"])] = {k: int(_br.get(k) or 0) for k in ("net_bills", "sale_bills", "full_return_bills", "return_bills")}
 
     # v213.176 — build per-(salesperson, SALE-LOCATION branch) breakdown FIRST,
     # then derive per-person merged totals + a per-branch GP/sales split. The bill
@@ -1088,8 +1087,6 @@ async def aggregate_salespeople_performance(
         dst["total_true_profit"] += r.get("true_profit", r["profit"])
         dst["total_gross_wt"] += r["gross_wt"]
         dst["total_pieces"] += int(r.get("pcs") or 0)
-        dst.setdefault("_inv", set()).update(r.get("invoices") or [])
-        dst.setdefault("_ret", set()).update(r.get("return_invoices") or [])
         if cat in ("GJW", "GCGB"):
             dst["gold_gjw_wt"] += r["gross_wt"]
             dst["gold_gp"] += r["profit"]
@@ -1144,7 +1141,7 @@ async def aggregate_salespeople_performance(
         key = _canon or sp.upper()
         br = (r["_id"]["branch"] or "").strip()
         cat = r["_id"]["cat"]
-        bills = len(r["invoices"])
+        bills = int(r.get("n_inv") or 0)
         per_b = raw_pb.setdefault(key, {})
         s = per_b.get(br)
         if s is None:

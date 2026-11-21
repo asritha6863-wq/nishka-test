@@ -1,0 +1,364 @@
+{
+ "env": "live",
+ "at": "2026-11-21 18:19:00",
+ "phone: open app (to sign-in screen)": {
+  "ready_s": 1.84,
+  "settled_s": 1.84,
+  "api_calls": 2,
+  "api_ms_sum": 429,
+  "slowest": [
+   [
+    "/api/security/config",
+    289
+   ],
+   [
+    "/api/safety-mode",
+    140
+   ]
+  ]
+ },
+ "phone: sign in \u2192 home": {
+  "ready_s": 3.13,
+  "settled_s": 23.67,
+  "api_calls": 40,
+  "api_ms_sum": 71458,
+  "slowest": [
+   [
+    "/api/sales-report/tick-board",
+    18909
+   ],
+   [
+    "/api/sales-report/my-read-streak",
+    13547
+   ],
+   [
+    "/api/procurement/signatures/board",
+    5320
+   ],
+   [
+    "/api/procurement/signatures/board",
+    5302
+   ],
+   [
+    "/api/login",
+    2082
+   ],
+   [
+    "/api/procurement/spend",
+    1936
+   ],
+   [
+    "/api/procurement/my-summary",
+    1783
+   ],
+   [
+    "/api/procurement/my-summary",
+    1751
+   ]
+  ]
+ },
+ "phone: procurement": {
+  "ready_s": 1.0,
+  "settled_s": 2.74,
+  "api_calls": 12,
+  "api_ms_sum": 11473,
+  "slowest": [
+   [
+    "/api/procurement/my-summary",
+    2015
+   ],
+   [
+    "/api/procurement/my-summary",
+    1995
+   ],
+   [
+    "/api/procurement/my-summary",
+    1985
+   ],
+   [
+    "/api/procurement/spend",
+    1940
+   ],
+   [
+    "/api/procurement/ack-chase/awaiting",
+    1521
+   ],
+   [
+    "/api/users/9001",
+    649
+   ],
+   [
+    "/api/auth/download-token",
+    481
+   ],
+   [
+    "/api/user-rbac/9001",
+    310
+   ]
+  ]
+ },
+ "phone: procurement requests tab": {
+  "ready_s": 3.43,
+  "settled_s": 3.43,
+  "api_calls": 8,
+  "api_ms_sum": 5141,
+  "slowest": [
+   [
+    "/api/procurement/requisitions",
+    2497
+   ],
+   [
+    "/api/procurement/my-summary",
+    1688
+   ],
+   [
+    "/api/user-rbac/9001",
+    327
+   ],
+   [
+    "/api/users/9001",
+    202
+   ],
+   [
+    "/api/security/config",
+    171
+   ],
+   [
+    "/api/auth/session-policy",
+    167
+   ],
+   [
+    "/api/safety-mode",
+    53
+   ],
+   [
+    "/api/auth/download-token",
+    36
+   ]
+  ]
+ },
+ "phone: helpdesk": {
+  "ready_s": 4.0,
+  "settled_s": 4.0,
+  "api_calls": 11,
+  "api_ms_sum": 5994,
+  "slowest": [
+   [
+    "/api/tickets/tab-counts/9001",
+    2540
+   ],
+   [
+    "/api/tickets/dashboard/overview",
+    1852
+   ],
+   [
+    "/api/user-rbac/9001",
+    309
+   ],
+   [
+    "/api/user-rbac/9001",
+    307
+   ],
+   [
+    "/api/ticket-categories",
+    305
+   ],
+   [
+    "/api/users/9001",
+    209
+   ],
+   [
+    "/api/security/config",
+    185
+   ],
+   [
+    "/api/auth/session-policy",
+    168
+   ]
+  ]
+ },
+ "phone: sales dashboard": {
+  "ready_s": 14.52,
+  "settled_s": 40.51,
+  "api_calls": 55,
+  "api_ms_sum": 103933,
+  "slowest": [
+   [
+    "/api/upload-checklist",
+    26419
+   ],
+   [
+    "/api/branch-targets/comprehensive",
+    17801
+   ],
+   [
+    "/api/sales-dashboard/v2/targets",
+    6093
+   ],
+   [
+    "/api/sales-report/tick-board",
+    5564
+   ],
+   [
+    "/api/procurement/signatures/board",
+    5368
+   ],
+   [
+    "/api/procurement/signatures/board",
+    5288
+   ],
+   [
+    "/api/scheme-targets/my",
+    3572
+   ],
+   [
+    "/api/incentive-exemptions/promotion-expenses",
+    2647
+   ]
+  ]
+ },
+ "desk: open portal (to sign-in)": {
+  "ready_s": 0.77,
+  "settled_s": 0.97,
+  "api_calls": 2,
+  "api_ms_sum": 460,
+  "slowest": [
+   [
+    "/api/portal",
+    245
+   ],
+   [
+    "/api/security/config",
+    215
+   ]
+  ]
+ },
+ "desk: sign in \u2192 dashboard": {
+  "error": "Locator.wait_for: Timeout 90000ms exceeded.\nCall log:\n  - waiting for locator(\"#sidebar-search\").first to be visible\n    183 \u00d7 locator resolved to hidden <input type=\"text\" id=\"sidebar-search\" placeho",
+  "api_calls": 3,
+  "slowest": [
+   [
+    "/api/auth/session-policy",
+    282
+   ],
+   [
+    "/api/auth/session-policy",
+    186
+   ],
+   [
+    "/api/portal-login/start",
+    11
+   ]
+  ]
+ },
+ "desk: procurement dashboard": {
+  "error": "Locator.wait_for: Timeout 90000ms exceeded.\nCall log:\n  - waiting for locator(\"[data-testid='procurement-frame']\").first to be visible\n",
+  "api_calls": 4,
+  "slowest": [
+   [
+    "/api/auth/session-policy",
+    289
+   ],
+   [
+    "/api/security/config",
+    173
+   ],
+   [
+    "/api/auth/session-policy",
+    171
+   ],
+   [
+    "/api/portal",
+    95
+   ]
+  ]
+ },
+ "desk: procurement requisitions": {
+  "error": "Locator.wait_for: Timeout 90000ms exceeded.\nCall log:\n  - waiting for locator(\"[data-testid='procurement-frame']\").content_frame.locator(\"[data-testid='pr-table']\").first to be visible\n",
+  "api_calls": 4,
+  "slowest": [
+   [
+    "/api/auth/session-policy",
+    295
+   ],
+   [
+    "/api/security/config",
+    206
+   ],
+   [
+    "/api/auth/session-policy",
+    178
+   ],
+   [
+    "/api/portal",
+    92
+   ]
+  ]
+ },
+ "desk: procurement purchase orders": {
+  "error": "Locator.wait_for: Timeout 90000ms exceeded.\nCall log:\n  - waiting for locator(\"[data-testid='procurement-frame']\").content_frame.locator(\"[data-testid='po-table']\").first to be visible\n",
+  "api_calls": 4,
+  "slowest": [
+   [
+    "/api/auth/session-policy",
+    281
+   ],
+   [
+    "/api/security/config",
+    191
+   ],
+   [
+    "/api/auth/session-policy",
+    190
+   ],
+   [
+    "/api/portal",
+    96
+   ]
+  ]
+ },
+ "desk: ticketing dashboard": {
+  "error": "Locator.wait_for: Timeout 90000ms exceeded.\nCall log:\n  - waiting for locator(\"#content table\").first to be visible\n",
+  "api_calls": 4,
+  "slowest": [
+   [
+    "/api/security/config",
+    8552
+   ],
+   [
+    "/api/auth/session-policy",
+    5550
+   ],
+   [
+    "/api/auth/session-policy",
+    275
+   ],
+   [
+    "/api/portal",
+    103
+   ]
+  ]
+ },
+ "desk: sales dashboard": {
+  "error": "Locator.wait_for: Timeout 90000ms exceeded.\nCall log:\n  - waiting for locator(\"#content\").first to be visible\n    183 \u00d7 locator resolved to hidden <div id=\"content\" class=\"content\">\u2026</div>\n",
+  "api_calls": 4,
+  "slowest": [
+   [
+    "/api/auth/session-policy",
+    280
+   ],
+   [
+    "/api/auth/session-policy",
+    185
+   ],
+   [
+    "/api/security/config",
+    181
+   ],
+   [
+    "/api/portal",
+    92
+   ]
+  ]
+ }
+}

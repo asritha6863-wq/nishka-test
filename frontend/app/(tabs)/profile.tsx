@@ -324,6 +324,16 @@ export default function Profile() {
               <Text style={styles.chevron}>{'>'}</Text>
             </TouchableOpacity>
             
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => router.push('/approvals/speed-report' as any)}
+              testID="approval-speed-report-link"
+            >
+              <View style={styles.menuIcon}><Text style={styles.menuIconText}>⏱</Text></View>
+              <Text style={styles.menuItemText}>Approval speed report</Text>
+              <Text style={styles.chevron}>{'>'}</Text>
+            </TouchableOpacity>
+
             <TouchableOpacity 
               style={styles.menuItem}
               onPress={() => router.push('/change-password')}

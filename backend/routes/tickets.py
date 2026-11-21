@@ -1,3 +1,4 @@
+from helpers.resp_cache import cached  # pt.571
 from fastapi import APIRouter, HTTPException, UploadFile, File, Request
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
@@ -1517,6 +1518,7 @@ async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, 
             "pr": {k: pr.get(k) for k in ("pr_id", "number", "status", "est_total", "category_name", "branch")}, "linked_pr": (fresh or {}).get("linked_pr"), "ticket_status": (fresh or {}).get("status")}
 
 @router.get("/tickets/tab-counts/{employee_id}")
+@cached("tickets", 15)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
     """Get counts for each ticket tab for badge display. Respects RBAC permissions."""
     counts = {}
@@ -2338,6 +2340,7 @@ async def get_it_ticket_dashboard():
 
 
 @router.get("/tickets/dashboard/overview")
+@cached("tickets", 15)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def get_ticket_dashboard_overview(viewer_id: str):
     """Role-scoped helpdesk dashboard. Managers see their store/branch only,
     directors their assigned branches, owner/COO/HR/superadmin everything.

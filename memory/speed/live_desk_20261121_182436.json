@@ -1,0 +1,260 @@
+{
+ "env": "live",
+ "at": "2026-11-21 18:22:13",
+ "desk: open portal (to sign-in)": {
+  "ready_s": 0.77,
+  "settled_s": 0.91,
+  "api_calls": 2,
+  "api_ms_sum": 381,
+  "slowest": [
+   [
+    "/api/portal",
+    210
+   ],
+   [
+    "/api/security/config",
+    171
+   ]
+  ]
+ },
+ "desk: sign in \u2192 dashboard": {
+  "ready_s": 2.31,
+  "settled_s": 31.34,
+  "api_calls": 23,
+  "api_ms_sum": 80138,
+  "slowest": [
+   [
+    "/api/incentive-pool/settlement-reconciliation",
+    15398
+   ],
+   [
+    "/api/incentive-pool/settlement-reconciliation",
+    13896
+   ],
+   [
+    "/api/incentive-pool/settlement-reconciliation",
+    13804
+   ],
+   [
+    "/api/incentive-pool/settlement-reconciliation",
+    12923
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4834
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4396
+   ],
+   [
+    "/api/users/9001/portal-access",
+    2647
+   ],
+   [
+    "/api/portal-login/start",
+    1907
+   ]
+  ]
+ },
+ "desk: procurement dashboard": {
+  "ready_s": 0.57,
+  "settled_s": 16.4,
+  "api_calls": 26,
+  "api_ms_sum": 41972,
+  "slowest": [
+   [
+    "/api/procurement/dashboard",
+    9133
+   ],
+   [
+    "/api/procurement/signatures/board",
+    5454
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4872
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4392
+   ],
+   [
+    "/api/users/9001/portal-access",
+    2764
+   ],
+   [
+    "/api/procurement/overheads",
+    1890
+   ],
+   [
+    "/api/procurement/spend",
+    1791
+   ],
+   [
+    "/api/procurement/me",
+    1560
+   ]
+  ]
+ },
+ "desk: procurement requisitions": {
+  "ready_s": 3.56,
+  "settled_s": 5.14,
+  "api_calls": 21,
+  "api_ms_sum": 21027,
+  "slowest": [
+   [
+    "/api/procurement/approvals/inbox",
+    4471
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4281
+   ],
+   [
+    "/api/procurement/requisitions",
+    2569
+   ],
+   [
+    "/api/users/9001/portal-access",
+    2272
+   ],
+   [
+    "/api/procurement/me",
+    1387
+   ],
+   [
+    "/api/procurement/me",
+    1117
+   ],
+   [
+    "/api/attendance/board/access",
+    730
+   ],
+   [
+    "/api/travel/me",
+    675
+   ]
+  ]
+ },
+ "desk: procurement purchase orders": {
+  "ready_s": 2.92,
+  "settled_s": 19.78,
+  "api_calls": 22,
+  "api_ms_sum": 63349,
+  "slowest": [
+   [
+    "/api/procurement/approvals/inbox",
+    19548
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    14528
+   ],
+   [
+    "/api/auth/session-policy",
+    9659
+   ],
+   [
+    "/api/security/screenshot-attempts",
+    5592
+   ],
+   [
+    "/api/users/9001/portal-access",
+    2744
+   ],
+   [
+    "/api/procurement/purchase-orders",
+    1693
+   ],
+   [
+    "/api/procurement/me",
+    1629
+   ],
+   [
+    "/api/procurement/me",
+    1155
+   ]
+  ]
+ },
+ "desk: ticketing dashboard": {
+  "ready_s": 6.33,
+  "settled_s": 29.39,
+  "api_calls": 18,
+  "api_ms_sum": 50707,
+  "slowest": [
+   [
+    "/api/incentive-pool/settlement-reconciliation",
+    15607
+   ],
+   [
+    "/api/incentive-pool/settlement-reconciliation",
+    13551
+   ],
+   [
+    "/api/users",
+    5733
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4694
+   ],
+   [
+    "/api/users/9001/portal-access",
+    2513
+   ],
+   [
+    "/api/tickets",
+    1441
+   ],
+   [
+    "/api/procurement/me",
+    1395
+   ],
+   [
+    "/api/security/screenshot-attempts",
+    1111
+   ]
+  ]
+ },
+ "desk: sales dashboard": {
+  "ready_s": 0.55,
+  "settled_s": 25.08,
+  "api_calls": 28,
+  "api_ms_sum": 52427,
+  "slowest": [
+   [
+    "/api/sales-dashboard/performance",
+    13584
+   ],
+   [
+    "/api/branch-targets/comprehensive",
+    10297
+   ],
+   [
+    "/api/procurement/approvals/inbox",
+    4916
+   ],
+   [
+    "/api/branch-targets/coverage",
+    2756
+   ],
+   [
+    "/api/users/9001/portal-access",
+    2745
+   ],
+   [
+    "/api/branch-targets/coverage",
+    2734
+   ],
+   [
+    "/api/gp-alerts/trend",
+    1648
+   ],
+   [
+    "/api/procurement/me",
+    1542
+   ]
+  ]
+ }
+}

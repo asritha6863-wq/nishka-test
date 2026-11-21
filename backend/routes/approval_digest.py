@@ -114,7 +114,9 @@ async def run_daily_digest(force: bool = False, dry_run: bool = False, only: Opt
 
 
 async def digest_loop() -> None:
+    from routes import approval_speed_report as speed   # pt.572 — Monday 10:00 UAE weekly approval speed report
     await db[LOG].create_index("day", unique=True)
+    await speed.ensure_index()
     logger.info("[approval-digest] morning approvals WhatsApp scheduler started (10:00 UAE, Mon–Sat)")
     while True:
         try:
@@ -123,6 +125,12 @@ async def digest_loop() -> None:
                 logger.info("[approval-digest] %s: %s people, %s WhatsApp sent", res["day"], res["people"], res["sent"])
         except Exception as e:  # noqa: BLE001
             logger.error("[approval-digest] loop error: %s", e)
+        try:
+            sp = await speed.run_weekly()
+            if sp.get("people"):
+                logger.info("[approval-speed] week %s: report sent to %s people", sp["week"], sp["people"])
+        except Exception as e:  # noqa: BLE001
+            logger.error("[approval-speed] loop error: %s", e)
         await asyncio.sleep(300)
 
 

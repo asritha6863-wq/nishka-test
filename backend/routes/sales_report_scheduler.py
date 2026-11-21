@@ -16,6 +16,7 @@ Channels:
     is approved; if `report_template_name` is set on the Engati config we send the
     real document, otherwise we send the summary + link).
 """
+from helpers.resp_cache import cached  # pt.571
 import os
 import re
 import base64
@@ -1096,8 +1097,7 @@ async def _recipient_delivery_rows(cfg: dict) -> tuple:
     recips = await _resolve_scoped_recipients(cfg)
     since = await _today_fire_since()
 
-    rows = []
-    for rc in recips:
+    async def _row(rc: dict) -> dict:
         phone = rc.get("phone")
         entry = {
             "name": rc.get("name") or ("(external email)" if rc.get("email") else "(manual number)"),
@@ -1131,7 +1131,9 @@ async def _recipient_delivery_rows(cfg: dict) -> tuple:
                 entry["delivery_error"] = rec.get("error")
             else:
                 entry["delivery_status"] = "awaiting" if log else "not_sent"
-        rows.append(entry)
+        return entry
+
+    rows = list(await asyncio.gather(*(_row(rc) for rc in recips)))   # pt.571 — every recipient looked up side by side
     return do_whatsapp, rows, since
 
 
@@ -1146,6 +1148,7 @@ def _tick_of(row: dict) -> str:
 
 
 @router.get("/tick-board")
+@cached("delivery", 30)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def tick_board(request: Request):
     """pt.268 — Live per-leader ✓ / ✓✓ / blue-✓✓ board for TODAY's Daily Sales
     Report WhatsApp send (leadership only). Auto-refreshed by the portal card and
@@ -1161,24 +1164,33 @@ async def tick_board(request: Request):
         raise HTTPException(403, "WhatsApp Delivery is not enabled for you (Permission Center)")
     from routes.whatsapp_engati import real_receipts_count
     cfg = await get_scheduler("sales_report")
-    do_whatsapp, rows, since = await _recipient_delivery_rows(cfg)
     day_key = _now_uae().strftime("%Y-%m-%d")
-    fire = await db[FIRE_LOG_COLLECTION].find_one({"day_key": day_key}, {"_id": 0, "ran_at": 1, "claimed_at": 1})
-    pub = await db[PUBLISH_COL].find_one({"day_key": day_key}, {"_id": 0, "send_count": 1, "requested_by_name": 1, "status": 1})
+
+    async def _scorecard():
+        try:
+            return await read_scorecard_cached(7)   # pt.271 — 🔥 streak badges per leader
+        except Exception:
+            return None
+    # pt.571 — independent reads side by side
+    (do_whatsapp, rows, since), fire, pub, nudge_log, _sc, ncfg, receipts_n = await asyncio.gather(
+        _recipient_delivery_rows(cfg),
+        db[FIRE_LOG_COLLECTION].find_one({"day_key": day_key}, {"_id": 0, "ran_at": 1, "claimed_at": 1}),
+        db[PUBLISH_COL].find_one({"day_key": day_key}, {"_id": 0, "send_count": 1, "requested_by_name": 1, "status": 1}),
+        db[NUDGE_LOG_COL].find_one({"day_key": day_key}, {"_id": 0}),
+        _scorecard(), get_scheduler(NUDGE_KEY), real_receipts_count(30))
+    nudge_log = nudge_log or {}
     ran = (fire or {}).get("ran_at") or (fire or {}).get("claimed_at")
     if ran is not None and getattr(ran, "tzinfo", None) is None:
         ran = ran.replace(tzinfo=timezone.utc)
     board = []
-    nudge_log = await db[NUDGE_LOG_COL].find_one({"day_key": day_key}, {"_id": 0}) or {}
     nudged_by_id = {}
     for n in nudge_log.get("nudged") or []:
         if n.get("success") or n.get("suppressed"):
             nudged_by_id[n.get("employee_id") or n.get("phone_masked")] = n.get("at")
-    try:
-        _sc = await read_scorecard_cached(7)   # pt.271 — 🔥 streak badges per leader
-        _streaks = {str(l.get("employee_id") or l.get("phone_masked")): l for l in (_sc.get("leaders") or [])}
-    except Exception:
+    if _sc is None:
         _sc, _streaks = {"receipts_active": False}, {}
+    else:
+        _streaks = {str(l.get("employee_id") or l.get("phone_masked")): l for l in (_sc.get("leaders") or [])}
     for r in rows:
         if not r.get("whatsapp_target"):
             continue
@@ -1198,7 +1210,6 @@ async def tick_board(request: Request):
         key = "failed" if t in ("failed", "undelivered", "rejected") else ("awaiting" if t in ("awaiting", "not_sent") else t)
         summary[key] += 1
     summary["reached"] = summary["read"] + summary["delivered"]
-    ncfg = await get_scheduler(NUDGE_KEY)
     # pt.500 — the card is about the SALES date (yesterday), not today; before today's send the ticks are still the last send's
     last = None if ran else await db[PUBLISH_COL].find_one({"status": "sent", "day_key": {"$lt": day_key}}, {"_id": 0, "result_day": 1, "day_key": 1, "sent_at": 1, "requested_by_name": 1, "send_count": 1}, sort=[("day_key", -1)])
     # pt.501 — until today's report goes out the card IS the previous report (title, colours, sent time)
@@ -1221,7 +1232,7 @@ async def tick_board(request: Request):
         "send_count": int((pub or {}).get("send_count") or 0) or (1 if ran else 0),
         "sent_by": (pub or {}).get("requested_by_name"),
         "sending": (pub or {}).get("status") == "sending",
-        "receipts_active": (await real_receipts_count(30)) > 0,
+        "receipts_active": receipts_n > 0,
         "rows": board,
         "summary": summary,
         "nudge": {
@@ -1395,6 +1406,7 @@ async def read_scorecard_cached(days: int = 7) -> dict:
 
 
 @router.get("/my-read-streak")
+@cached("delivery", 60)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def my_read_streak(request: Request):
     """pt.271 — The signed-in leader's own Daily-Sales read discipline: today's
     tick, current on-time streak and this week's counts. `recipient:false` for
@@ -1606,13 +1618,16 @@ async def read_scorecard(days: int = 7) -> dict:
     receipts_active = (await real_receipts_count(30)) > 0
     recips = await _resolve_scoped_recipients(sales_cfg)
     leaders = []
-    for rc in recips:
+    # pt.571 — all (leader × send-day) receipt lookups run side by side (was ~63 one after another)
+    pairs = [(i, j) for i, rc in enumerate(recips) if rc.get("phone") for j in range(len(send_days))] if receipts_active else []
+    found = dict(zip(pairs, await asyncio.gather(*(latest_status_for_phone(recips[i]["phone"], send_days[j]["since"], send_days[j]["until"]) for i, j in pairs))))
+    for i, rc in enumerate(recips):
         phone = rc.get("phone")
         if not phone:
             continue
         per_day, read_n, on_time_n = [], 0, 0
-        for sd in send_days:
-            rec = await latest_status_for_phone(phone, sd["since"], sd["until"]) if receipts_active else None
+        for j, sd in enumerate(send_days):
+            rec = found.get((i, j))
             st = (rec or {}).get("status") or "no_data"
             at = (rec or {}).get("status_at")
             is_read = st == "read"

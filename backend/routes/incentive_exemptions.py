@@ -15,6 +15,7 @@ and per-product detail. Barcodes are global / permanent until removed.
 RBAC: module key ``incentive_exemptions`` — SuperAdmin / HR / Directors MANAGE;
 COO / MD / Chairman / HOD may VIEW.
 """
+from helpers.resp_cache import cached  # pt.571
 from fastapi import APIRouter, HTTPException, Query, Body
 from typing import Optional, Dict, List
 from datetime import datetime, timezone
@@ -305,6 +306,7 @@ async def update_config(employee_id: str = Query(...), payload: Dict = Body(...)
 
 
 @router.get("/promotion-expenses")
+@cached("sales", 300)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def promotion_expenses(
     employee_id: str = Query(...),
     year: Optional[int] = Query(None),

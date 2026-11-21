@@ -399,7 +399,7 @@ async function _engDigest(dry) {
 async function renderTicketRouting(c) {
   try {
     const [routingRes, usersRes, catsRes] = await Promise.all([
-      fetch(API+'/ticket-routing-settings'), fetch(API+'/users'), fetch(API+'/ticket-categories')
+      fetch(API+'/ticket-routing-settings'), fetch(API+'/users?light=true'), fetch(API+'/ticket-categories')
     ]);
     const routing = await routingRes.json();
     const users = await usersRes.json();
@@ -730,7 +730,7 @@ async function ebRun(job, dry) {
 async function renderTicketDashboard(c) {
   try {
     const [ticketsRes, usersRes, deptsRes] = await Promise.all([
-      fetch(API+'/tickets'), fetch(API+'/users'), fetch(API+'/departments')
+      fetch(API+'/tickets'), fetch(API+'/users?light=true'), fetch(API+'/departments')
     ]);
     if (!ticketsRes.ok) throw new Error('Tickets API failed (HTTP '+ticketsRes.status+'): ' + await ticketsRes.text().catch(()=>''));
     if (!usersRes.ok) throw new Error('Users API failed (HTTP '+usersRes.status+'): ' + await usersRes.text().catch(()=>''));
@@ -759,6 +759,7 @@ async function renderTicketDashboard(c) {
     });
     
     let html = '<div class="card"><h3>Ticketing Dashboard</h3>';
+    html += '<div id="tk-pending-box" data-testid="tk-pending-box"></div>';   // pt.572 — tickets waiting for MY approval (tick + Approve all)
     html += '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:20px">';
     html += '<div style="text-align:center;padding:16px;background:#F0F9FF;border-radius:8px"><h2 style="color:#3B82F6;margin:0">'+total+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Total Tickets</p></div>';
     html += '<div style="text-align:center;padding:16px;background:#FEF3C7;border-radius:8px"><h2 style="color:#F59E0B;margin:0">'+open+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Open</p></div>';
@@ -805,7 +806,62 @@ async function renderTicketDashboard(c) {
     }
     html += '</div>';
     c.innerHTML = html;
+    renderTkPending(document.getElementById('tk-pending-box'), users, c);
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
+
+// pt.572 — Helpdesk "waiting for my approval" on the desk: tick some and approve those, or approve every one in one go
+async function renderTkPending(box, users, page) {
+  if (!box || typeof currentUser === 'undefined' || !currentUser) return;
+  const note = window._tkPendingNote; window._tkPendingNote = null;
+  const me = String(currentUser.employee_id || '');
+  let rows = [];
+  try {
+    const r = await fetch(API + '/tickets?status=pending_approval&pending_approval_by=' + encodeURIComponent(me) + '&viewer_id=' + encodeURIComponent(me) + '&limit=100&_t=' + Date.now(), {cache: 'no-store'});
+    const d = await r.json();
+    rows = (d.tickets || d || []).filter(t => t.status === 'pending_approval' && String(t.pending_approval_by || '') === me);
+  } catch (e) { rows = []; }
+  const nameOf = id => { const u = (users || []).find(x => x.employee_id === id); return u ? u.name : (id || '-'); };
+  let h = '';
+  if (note) h += '<div data-testid="tk-pending-msg" style="background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:13px;font-weight:600">' + _ebEsc(note) + '</div>';
+  if (!rows.length) { box.innerHTML = h; return; }
+  h += '<div style="border:1px solid #FDE68A;background:#FFFBEB;border-radius:10px;padding:12px 14px;margin-bottom:18px">';
+  h += '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">';
+  h += '<b style="flex:1;color:#92400E;font-size:14px" data-testid="tk-pending-count">' + rows.length + ' ticket' + (rows.length === 1 ? '' : 's') + ' waiting for your approval</b>';
+  h += '<button class="btn" data-testid="tk-approve-selected" id="tk-approve-selected" disabled style="background:#0F766E;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-weight:700;cursor:pointer;opacity:.5">Approve selected</button>';
+  h += '<button class="btn" data-testid="tk-approve-all" id="tk-approve-all" style="background:#065F46;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-weight:700;cursor:pointer">Approve all ' + rows.length + '</button>';
+  h += '</div><div id="tk-pending-err" data-testid="tk-pending-error" style="color:#B91C1C;font-size:12.5px;font-weight:600"></div>';
+  h += '<table style="width:100%;font-size:12.5px"><tr><th style="width:28px"><input type="checkbox" id="tk-pick-all" data-testid="tk-pick-all" title="Tick all"></th><th>Ticket</th><th>Subject</th><th>Raised by</th><th>Store</th><th>Priority</th><th>Raised</th></tr>';
+  rows.forEach(t => {
+    h += '<tr data-testid="tk-pending-row-' + _ebEsc(t.ticket_id) + '"><td><input type="checkbox" class="tk-pick" value="' + _ebEsc(t.ticket_id) + '" data-testid="tk-pick-' + _ebEsc(t.ticket_id) + '"></td>';
+    h += '<td><b>' + _ebEsc(t.ticket_id) + '</b></td><td>' + _ebEsc(t.subject || t.title || t.type_name || '-') + '</td><td>' + _ebEsc(t.created_by_name || nameOf(t.created_by)) + '</td>';
+    h += '<td>' + _ebEsc(t.store_name || t.store_id || '-') + '</td><td>' + _ebEsc(String(t.priority || 'medium').toUpperCase()) + '</td><td>' + (t.created_at ? fmtDate(t.created_at) : '-') + '</td></tr>';
+  });
+  h += '</table></div>';
+  box.innerHTML = h;
+  const picks = () => Array.from(box.querySelectorAll('.tk-pick:checked')).map(x => x.value);
+  const sel = box.querySelector('#tk-approve-selected');
+  const sync = () => { const n = picks().length; sel.disabled = !n; sel.style.opacity = n ? '1' : '.5'; sel.textContent = n ? 'Approve ' + n + ' selected' : 'Approve selected'; };
+  box.querySelectorAll('.tk-pick').forEach(x => x.addEventListener('change', sync));
+  box.querySelector('#tk-pick-all').addEventListener('change', e => { box.querySelectorAll('.tk-pick').forEach(x => { x.checked = e.target.checked; }); sync(); });
+  const run = async ids => {
+    const n = ids ? ids.length : rows.length;
+    if (!confirm('Approve ' + n + ' ticket' + (n === 1 ? '' : 's') + '? ' + (ids ? 'Only the ticked tickets are approved' : 'Every ticket waiting for you is approved') + ' — each goes on to its team.')) return;
+    box.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    try {
+      const r = await fetch(API + '/tickets/approve-all', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(ids ? {ticket_ids: ids} : {})});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+      window._tkPendingNote = d.message || 'Approved';
+      if (page) await renderTicketDashboard(page); else renderTkPending(box, users, null);
+    } catch (e) {
+      box.querySelector('#tk-pending-err').textContent = 'Could not approve: ' + e.message;
+      box.querySelectorAll('button').forEach(b => { b.disabled = false; }); sync();
+    }
+  };
+  sel.addEventListener('click', () => run(picks()));
+  box.querySelector('#tk-approve-all').addEventListener('click', () => run(null));
 }
 
 

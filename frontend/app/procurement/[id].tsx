@@ -14,6 +14,7 @@ import { DhText } from '../../components/Dirham';
 import { CommentsCard } from '../../components/procurement/CommentsCard';
 import { GrnList } from '../../components/procurement/GrnList';
 import { PoDateSheet } from '../../components/procurement/PoDateSheet';
+import { ResendApprovalCard } from '../../components/procurement/ResendApprovalCard';
 import { Chain, ACTION_META, Action, InboxRow, ActionModal, useRequisitionAction, money, ddmmyyyy, DONE_STATES, Step, forName } from '../../components/procurement/shared';
 
 type Line = { line_id: string; description: string; qty: number; unit?: string; est_unit_price?: number; est_total?: number; item_id?: string | null; price_is_total?: boolean; gross_weight?: number | null; net_weight?: number | null; brand?: string; model?: string; ornament_text?: string };
@@ -23,11 +24,12 @@ type PR = {
   requested_by: { name: string; employee_id: string }; for_employee?: string | { name?: string; employee_id?: string } | null; needed_by?: string | null; priority?: string; justification?: string; lines: Line[]; est_total: number;
   approvals: Approval[]; steps: Step[]; can_act: boolean; acting_on_behalf?: boolean; is_owner: boolean; waiting_on: { name: string }[]; category_name?: string; category_owners?: { name: string }[];
   budget?: { headline?: string; over?: boolean } | null; attachments?: { file_id: string; name: string; size?: number }[]; quotations?: { quote_id: string; supplier_name?: string; total?: number; selected?: boolean }[];
-  po?: { po_id?: string; number?: string; status?: string; total?: number; supplier?: { name?: string }; expected_delivery?: string; can_receive?: boolean; can_set_po_date?: boolean; po_date?: string | null; po_date_reason?: string; created_at?: string; version?: number; po_date_resend?: boolean; po_date_limit?: { days?: number; from?: string; earliest?: string; note?: string } } | null; external_po?: { po_number?: string; supplier_name?: string; total?: number; expected_delivery?: string } | null;
+  po?: { po_id?: string; number?: string; status?: string; total?: number; supplier?: { name?: string }; expected_delivery?: string; can_receive?: boolean; can_set_po_date?: boolean; po_date?: string | null; po_date_reason?: string; created_at?: string; version?: number; po_date_resend?: boolean; po_date_limit?: { days?: number; from?: string; earliest?: string; note?: string }; approval_wait?: { name: string; label: string; can_resend: boolean } | null; approval_resent?: { at?: string; by_name?: string } | null } | null; external_po?: { po_number?: string; supplier_name?: string; total?: number; expected_delivery?: string } | null;
   invoice?: { inv_number?: string; status?: string; total?: number } | null; ticket_number?: string | null; ticket_id?: string | null; setup_tickets?: { ticket_id: string; ticket_number: string; kind_label?: string }[];
   is_aging?: boolean; aging_days?: number; over_budget?: boolean; submitted_at?: string; created_at?: string; po_issuers?: { name: string }[]; post_approval?: Record<string, boolean>;
   currency?: string; fx_text?: string; est_total_fc?: number; vat_applies?: boolean; payment_condition?: string; with_weights?: boolean;  // pt.544
   company_seal?: boolean; po_date_preset?: { po_date: string; reason?: string } | null;  // pt.552
+  can_resend_approval?: boolean; approval_resent?: { at?: string; by_name?: string; stage?: string } | null;  // pt.572
 };
 const grams = (v?: number | null) => (v == null ? '—' : `${Number(v).toLocaleString('en-AE', { maximumFractionDigits: 3 })} g`);
 const ACTION_WORD: Record<string, string> = { approved: 'approved', rejected: 'rejected', returned: 'returned for changes', submitted: 'submitted', 'handed-back': 'handed back to IT', issued: 'issued' };
@@ -95,6 +97,10 @@ export default function RequisitionDetail() {
             </View>
             <Chain steps={pr.steps} id={pr.number} />
             {pr.waiting_on.length > 0 && <Text style={styles.sub} testID="pr-detail-waiting">Waiting on {pr.waiting_on.map((w) => w.name).join(', ')}</Text>}
+            {!!pr.can_resend_approval && !(pr.can_act && !pr.acting_on_behalf) && (
+              <ResendApprovalCard title={`Waiting for ${pr.waiting_on.map((w) => w.name).slice(0, 3).join(', ')}`} path={`/procurement/requisitions/${pr.pr_id}/resend-approval`}
+                last={pr.approval_resent?.stage === pr.status ? pr.approval_resent : null} onSent={load} testID="pr-resend-approval" />
+            )}
             <View style={styles.kv}><Text style={styles.k}>Requested by</Text><Text style={styles.v}>{pr.requested_by?.name}{forName(pr.for_employee) ? ` · for ${forName(pr.for_employee)}` : ''}</Text></View>
             {!!(pr.for_department || pr.department) && <View style={styles.kv}><Text style={styles.k}>Department</Text><Text style={styles.v}>{pr.for_department || pr.department}</Text></View>}
             {!!pr.needed_by && <View style={styles.kv}><Text style={styles.k}>Needed by</Text><Text style={styles.v}>{ddmmyyyy(pr.needed_by)}</Text></View>}
@@ -149,6 +155,10 @@ export default function RequisitionDetail() {
                 <TouchableOpacity style={styles.receiveBtn} onPress={() => router.push(`/procurement/receive?po_id=${pr.po!.po_id}` as any)} testID="pr-detail-receive">
                   <Ionicons name="camera-outline" size={15} color="#fff" /><Text style={styles.receiveTxt}>Receive goods · photograph the delivery note</Text>
                 </TouchableOpacity>
+              )}
+              {!!pr.po?.approval_wait?.can_resend && !!pr.po.po_id && (
+                <ResendApprovalCard title={`PO waiting for ${pr.po.approval_wait.name} (${pr.po.approval_wait.label})`} path={`/procurement/purchase-orders/${pr.po.po_id}/approval/remind`}
+                  last={pr.po.approval_resent} onSent={load} testID="po-resend-approval" />
               )}
               {!!pr.po?.po_id && <GrnList poId={pr.po.po_id} canSign={!!pr.po.can_receive} />}
               {!!pr.po_issuers?.length && !pr.po && !pr.external_po && <Text style={styles.sub}>PO raised by {pr.po_issuers.map((p) => p.name).join(', ')}</Text>}

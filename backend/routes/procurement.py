@@ -8,6 +8,7 @@ sessions. All collections are prefixed `proc_`.
 Approval chain (Settings, editable): requester → Procurement review →
 Finance HOD approval → COO approval only when est_total > coo_threshold.
 """
+from helpers.resp_cache import cached, memo  # pt.571
 import asyncio
 from fastapi import APIRouter, HTTPException, Request, Query
 from fastapi.responses import Response, PlainTextResponse
@@ -163,6 +164,7 @@ def _who(actor: dict) -> dict:
     return {"employee_id": str(actor.get("employee_id") or ""), "name": actor.get("name") or actor.get("display_name") or ""}
 
 
+@memo("proc", 10)   # pt.571 — read on almost every procurement call; any procurement write clears it
 async def get_settings() -> dict:
     doc = await db.proc_settings.find_one({"key": SETTINGS_KEY}, {"_id": 0})
     merged = dict(DEFAULT_SETTINGS)
@@ -1640,6 +1642,7 @@ async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None)
 
 
 @router.get("/requisitions")
+@cached("proc", 15)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def list_requisitions(request: Request, status: Optional[str] = None, branch: Optional[str] = None, mine: bool = False, q: Optional[str] = None, limit: int = 200,
                             category_id: Optional[str] = None, department: Optional[str] = None, approved_month: Optional[str] = None, request_type: Optional[str] = None):
     actor, settings, caps = await _ctx(request)
@@ -1931,6 +1934,7 @@ async def get_requisition(pr_id: str, request: Request):
     pr["tech_validators"] = await db.users.find({"employee_id": {"$in": pr.get("tech_validator_ids") or []}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(10) if pr.get("tech_validator_ids") else []
     # pt.314 — who the current step is waiting on (shown on the request; admins see it next to 'Approve on behalf')
     pr["waiting_on"] = [{"employee_id": x.get("employee_id"), "name": x.get("name")} for x in await alerts.stage_approvers(pr["status"], settings, pr)][:6] if pr["status"] in PR_STAGES else []
+    pr["can_resend_approval"] = bool(pr["waiting_on"] and (caps["admin"] or caps["procurement"] or pr["is_owner"]))   # pt.572
     await setup.enrich(pr, actor, caps)  # pt.316 — setup tickets (live status) + can_raise
     pr.update(alerts.aging_info(pr, settings))
     pr["notifications"] = await db[alerts.NOTIFY_LOG].find({"pr_id": pr_id}, {"_id": 0, "message": 0}).sort("at", -1).to_list(12)
@@ -1954,6 +1958,9 @@ async def get_requisition(pr_id: str, request: Request):
             pr["po"]["can_set_po_date"] = pr["po"]["status"] in PO_DATE_STATUSES and bool(caps["po_date_editor"])   # pt.546 / pt.548 — phone app
             pr["po"]["po_date_resend"] = po_date_resend(pr["po"])
             pr["po"]["po_date_limit"] = po_date_limit(settings, str(pr["po"].get("created_at") or ""))   # pt.549
+            from routes.procurement_po_approval import current_step as _po_step   # pt.572 — PO waiting for an approver → "Resend approval link"
+            _cur = _po_step(pr["po"]) if pr["po"]["status"] == "draft" else None
+            pr["po"]["approval_wait"] = {"name": _cur["name"], "label": _cur["label"], "can_resend": await can_manage_po(pr["po"], actor, caps)} if _cur and _cur.get("employee_id") else None
     if pr.get("inv_id"):
         pr["invoice"] = await db.proc_invoices.find_one({"inv_id": pr["inv_id"]}, {"_id": 0, "history": 0, "lines": 0})
     pr["company_seal"] = pr.get("company_seal") is not False   # pt.552 — older requests: seal on
@@ -2612,6 +2619,7 @@ def _po_status_from_lines(po: dict) -> str:
 
 
 @router.get("/purchase-orders")
+@cached("proc", 15)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def list_pos(request: Request, status: Optional[str] = None, supplier_id: Optional[str] = None, branch: Optional[str] = None, q: Optional[str] = None, limit: int = 200):
     actor, settings, caps = await _ctx(request)
     filt = {}
@@ -4095,6 +4103,7 @@ def _pr_status_label(pr: dict) -> str:
 
 
 @router.get("/my-summary")
+@cached("proc", 15)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
     """pt.275 — mobile Home card: my (or my stores') requisitions + where each sits in the approval chain."""
     actor, settings, caps = await _ctx(request)
@@ -4188,22 +4197,38 @@ def _my_steps(pr: dict, caps: dict, actor: dict, heads: dict, settings: dict) ->
 
 
 @router.get("/approvals/inbox")
+@cached("proc", 15)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def approvals_inbox(request: Request):
     actor, settings, caps = await _ctx(request)
     heads = await alerts.branch_heads()
-    prs = await _inbox_rows(actor, caps, heads, settings)
+    from routes import procurement_po_approval as po_approval
+    from routes import procurement_payreq as payreq
+
+    async def _none():
+        return []
+
+    async def _to_convert():
+        # pt.306 — Category Heads (e.g. the IT head) see THEIR approved requests ready for a PO
+        conv_q = await _po_scope(str(actor.get("employee_id") or ""), caps)   # pt.320 — per-category PO owners
+        return await db.proc_requisitions.find(conv_q, {"_id": 0, "history": 0}).sort("approved_at", 1).to_list(200)
+
+    # pt.571 — independent reads run side by side
+    prs, invoices, pos_to_issue, to_convert, life_rows, pos_to_approve, pay = await asyncio.gather(
+        _inbox_rows(actor, caps, heads, settings),
+        db.proc_invoices.find({"status": {"$in": ["matched", "mismatch"]}}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(500) if caps["finance"] else _none(),
+        db.proc_purchase_orders.find({"status": "draft"}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(200) if caps["procurement"] else _none(),
+        _to_convert(),
+        db.proc_requisitions.find({"request_type": {"$in": [None, "purchase"]}, "status": {"$in": ["po_created", "goods_received", "invoice_submitted"]}}, {"_id": 0, "history": 0}).sort("updated_at", 1).to_list(500),
+        po_approval.mine(str(actor.get("employee_id") or "")),  # pt.516 — POs whose approval box is this person's turn
+        payreq.mine(actor, caps, settings),  # pt.517 — supplier payments waiting for my approval / for me to pay
+    )
     for p in prs:
         p["my_steps"] = [_stage_label(s).replace(" approval", "") for s in _my_steps(p, caps, actor, heads, settings)]
-    invoices = await db.proc_invoices.find({"status": {"$in": ["matched", "mismatch"]}}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(500) if caps["finance"] else []
-    pos_to_issue = await db.proc_purchase_orders.find({"status": "draft"}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(200) if caps["procurement"] else []
-    # pt.306 — Category Heads (e.g. the IT head) see THEIR approved requests ready for a PO
-    conv_q = await _po_scope(str(actor.get("employee_id") or ""), caps)   # pt.320 — per-category PO owners
-    to_convert = await db.proc_requisitions.find(conv_q, {"_id": 0, "history": 0}).sort("approved_at", 1).to_list(200)
     # pt.314 — post-approval steps waiting on THIS actor in the same request (goods received → invoice → bill cleared);
     # admins see only the steps they hold in their own right (Settings admin_inbox_own_only)
     own_caps = {**caps, "admin": False, **{k: caps["own"][k] for k in ("finance", "procurement")}} if caps["admin"] and caps.get("inbox_own_only", True) else caps
     lifecycle = []
-    for p in await db.proc_requisitions.find({"request_type": {"$in": [None, "purchase"]}, "status": {"$in": ["po_created", "goods_received", "invoice_submitted"]}}, {"_id": 0, "history": 0}).sort("updated_at", 1).to_list(500):
+    for p in life_rows:
         pa = _post_approval_caps(p, own_caps, actor)
         nxt = next((k for k in ("goods_received", "invoice_submitted", "bill_cleared") if pa[k]), None)
         if nxt:
@@ -4212,15 +4237,11 @@ async def approvals_inbox(request: Request):
     on_behalf = []
     if caps["admin"]:
         seen = {p["pr_id"] for p in prs}
-        for p in await db.proc_requisitions.find({"status": {"$in": list(PR_STAGES)}, "pr_id": {"$nin": list(seen)}}, {"_id": 0, "history": 0}).sort("submitted_at", 1).to_list(300):
-            people = await alerts.stage_approvers(p["status"], settings, p)
+        others = await db.proc_requisitions.find({"status": {"$in": list(PR_STAGES)}, "pr_id": {"$nin": list(seen)}}, {"_id": 0, "history": 0}).sort("submitted_at", 1).to_list(300)
+        for p, people in zip(others, await asyncio.gather(*(alerts.stage_approvers(p["status"], settings, p) for p in others))):
             p.update({"stage_label": _stage_label(p["status"]), "waiting_on": [{"employee_id": x.get("employee_id"), "name": x.get("name")} for x in people][:4], **alerts.aging_info(p, settings)})
             on_behalf.append(p)
         on_behalf.sort(key=lambda p: (not p["is_aging"], -p["aging_days"]))
-    from routes import procurement_po_approval as po_approval
-    pos_to_approve = await po_approval.mine(str(actor.get("employee_id") or ""))  # pt.516 — POs whose approval box is this person's turn
-    from routes import procurement_payreq as payreq
-    pay = await payreq.mine(actor, caps, settings)  # pt.517 — supplier payments waiting for my approval / for me to pay
     return {"requisitions": prs, "invoices": invoices, "pos_to_issue": pos_to_issue, "to_convert": to_convert, "lifecycle": lifecycle, "on_behalf": on_behalf, "pos_to_approve": pos_to_approve,
             "payments_to_approve": pay["to_approve"], "payments_to_pay": pay["to_pay"], "payments_to_proof": pay["to_proof"],
             "count": len(prs) + len(invoices) + len(pos_to_issue) + len(to_convert) + len(lifecycle) + len(pos_to_approve) + len(pay["to_approve"]) + len(pay["to_pay"]) + len(pay["to_proof"])}
@@ -4253,6 +4274,7 @@ def _cat_in(categories: list) -> dict:
 
 
 @router.get("/spend")
+@cached("proc", 15)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def spend_by_category(request: Request, month: Optional[str] = None):
     """pt.284 — approved spend (purchase + bill requests that passed final approval in `month`) by category × department.
     pt.500 — Finance / Chairman / MD / SuperAdmin see everything; others only the categories they look after (see _spend_scope)."""
@@ -4326,6 +4348,7 @@ async def _audit_scope(actor: dict, caps: dict, scope: dict, pr_scope: dict, po_
 
 
 @router.get("/dashboard")
+@cached("proc", 15)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def dashboard(request: Request):
     actor, settings, caps = await _ctx(request)
     scope = _branch_filter(actor, caps)
@@ -4333,43 +4356,56 @@ async def dashboard(request: Request):
     vis_pr, vis_po = await _visible_scope(actor, caps), await _po_scope_filter(actor, caps)
     pr_scope = {"$and": [scope, vis_pr]} if vis_pr else scope
     po_scope = {"$and": [scope, vis_po]} if vis_po else scope
-    pr_counts = {r["_id"]: r["n"] async for r in db.proc_requisitions.aggregate([{"$match": pr_scope}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}])}
-    po_agg = await db.proc_purchase_orders.aggregate([{"$match": {**po_scope, "status": {"$in": ["issued", "partially_received"]}}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}}}]).to_list(1)
-    ps = await pay_scope(actor, caps)   # pt.555
-    inv_scope = {**scope, "$or": [{"pr_id": {"$in": ps["pr_ids"]}}, {"po_id": {"$in": ps["po_ids"]}}]} if ps is not None else scope
-    inv_pending = await db.proc_invoices.aggregate([{"$match": {**inv_scope, "status": {"$in": ["matched", "mismatch"]}}}, {"$group": {"_id": "$status", "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}}}]).to_list(5)
-    inv_unpaid = await db.proc_invoices.aggregate([{"$match": {**inv_scope, "status": "approved"}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}}}]).to_list(1)
     today = datetime.now(timezone.utc).date().isoformat()
-    overdue = await db.proc_purchase_orders.count_documents({**po_scope, "status": {"$in": ["issued", "partially_received"]}, "expected_delivery": {"$lt": today, "$ne": None}})
+
+    async def _pr_counts():
+        return {r["_id"]: r["n"] async for r in db.proc_requisitions.aggregate([{"$match": pr_scope}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}])}
+
+    async def _recent():
+        return await db.proc_audit.find(await _audit_scope(actor, caps, scope, pr_scope, po_scope), {"_id": 0}).sort("at", -1).to_list(12)
+
+    # pt.571 — independent reads run side by side (was ~60 queries one after another)
+    pr_counts, po_agg, ps, cats, overdue, recent, inbox, pending_rows, scorecard, deliveries = await asyncio.gather(
+        _pr_counts(),
+        db.proc_purchase_orders.aggregate([{"$match": {**po_scope, "status": {"$in": ["issued", "partially_received"]}}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}}}]).to_list(1),
+        pay_scope(actor, caps),   # pt.555
+        catalog.list_categories(include_inactive=True),
+        db.proc_purchase_orders.count_documents({**po_scope, "status": {"$in": ["issued", "partially_received"]}, "expected_delivery": {"$lt": today, "$ne": None}}),
+        _recent(),
+        approvals_inbox(request),
+        # pt.276 — aging + supplier scorecard
+        db.proc_requisitions.find({**pr_scope, "status": {"$in": list(PR_STAGES)}}, {"_id": 0, "pr_id": 1, "number": 1, "branch": 1, "status": 1, "est_total": 1, "stage_entered_at": 1, "submitted_at": 1, "approvals": 1, "updated_at": 1, "created_at": 1, "aging_alert": 1}).to_list(2000),
+        _supplier_scorecard(po_scope, settings),
+        alerts.deliveries_overview(po_scope, settings),
+    )
+    inv_scope = {**scope, "$or": [{"pr_id": {"$in": ps["pr_ids"]}}, {"po_id": {"$in": ps["po_ids"]}}]} if ps is not None else scope
     # pt.500 — company-wide spend charts only for the full-view people; a category viewer sees their categories only
-    vis = _spend_scope(actor, caps, await catalog.list_categories(include_inactive=True), settings)
+    vis = _spend_scope(actor, caps, cats, settings)
     pr_spend_scope, po_spend_scope = pr_scope, po_scope
     if vis and caps["all_branches"]:
         pr_spend_scope = {**scope, **_cat_in(vis["categories"])}
         po_spend_scope = {**scope, "pr_id": {"$in": [p["pr_id"] async for p in db.proc_requisitions.find(_cat_in(vis["categories"]), {"_id": 0, "pr_id": 1})]}}
-    spend = await db.proc_purchase_orders.aggregate([
-        {"$match": {**po_spend_scope, "status": {"$nin": ["draft", "cancelled"]}}},
-        {"$group": {"_id": {"$substr": ["$created_at", 0, 7]}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}, "n": {"$sum": 1}}}, {"$sort": {"_id": -1}}, {"$limit": 6},
-    ]).to_list(6)
     from routes import procurement_dash_extra as dash_x   # pt.560 — bills + HO issues + spend split
-    spend_split = await dash_x.spend_split(po_spend_scope, pr_spend_scope)
-    bills_x, issues_x = await asyncio.gather(dash_x.bills(pr_scope, inv_scope, PR_STAGES), dash_x.issues(pr_scope, PR_STAGES))
-    top_suppliers = await db.proc_purchase_orders.aggregate([
-        {"$match": {**po_spend_scope, "status": {"$nin": ["draft", "cancelled"]}}},
-        {"$group": {"_id": "$supplier.name", "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}, "n": {"$sum": 1}}}, {"$sort": {"value": -1}}, {"$limit": 5},
-    ]).to_list(5)
-    by_branch = await db.proc_requisitions.aggregate([
-        {"$match": {**pr_spend_scope, "status": {"$nin": ["cancelled", "rejected"]}}},
-        {"$group": {"_id": "$branch", "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}, {"$sort": {"value": -1}},
-    ]).to_list(20)
-    recent = await db.proc_audit.find(await _audit_scope(actor, caps, scope, pr_scope, po_scope), {"_id": 0}).sort("at", -1).to_list(12)
-    inbox = await approvals_inbox(request)
-    # pt.276 — aging + supplier scorecard
-    pending_rows = await db.proc_requisitions.find({**pr_scope, "status": {"$in": list(PR_STAGES)}}, {"_id": 0, "pr_id": 1, "number": 1, "branch": 1, "status": 1, "est_total": 1, "stage_entered_at": 1, "submitted_at": 1, "approvals": 1, "updated_at": 1, "created_at": 1, "aging_alert": 1}).to_list(2000)
+    inv_pending, inv_unpaid, spend, spend_split, bills_x, issues_x, top_suppliers, by_branch = await asyncio.gather(
+        db.proc_invoices.aggregate([{"$match": {**inv_scope, "status": {"$in": ["matched", "mismatch"]}}}, {"$group": {"_id": "$status", "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}}}]).to_list(5),
+        db.proc_invoices.aggregate([{"$match": {**inv_scope, "status": "approved"}}, {"$group": {"_id": None, "n": {"$sum": 1}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}}}]).to_list(1),
+        db.proc_purchase_orders.aggregate([
+            {"$match": {**po_spend_scope, "status": {"$nin": ["draft", "cancelled"]}}},
+            {"$group": {"_id": {"$substr": ["$created_at", 0, 7]}, "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}, "n": {"$sum": 1}}}, {"$sort": {"_id": -1}}, {"$limit": 6},
+        ]).to_list(6),
+        dash_x.spend_split(po_spend_scope, pr_spend_scope),
+        dash_x.bills(pr_scope, inv_scope, PR_STAGES), dash_x.issues(pr_scope, PR_STAGES),
+        db.proc_purchase_orders.aggregate([
+            {"$match": {**po_spend_scope, "status": {"$nin": ["draft", "cancelled"]}}},
+            {"$group": {"_id": "$supplier.name", "value": {"$sum": {"$ifNull": ["$total_aed", "$total"]}}, "n": {"$sum": 1}}}, {"$sort": {"value": -1}}, {"$limit": 5},
+        ]).to_list(5),
+        db.proc_requisitions.aggregate([
+            {"$match": {**pr_spend_scope, "status": {"$nin": ["cancelled", "rejected"]}}},
+            {"$group": {"_id": "$branch", "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}, {"$sort": {"value": -1}},
+        ]).to_list(20),
+    )
     aging = sorted([{"pr_id": p["pr_id"], "number": p["number"], "branch": p["branch"], "status": p["status"], "stage_label": _stage_label(p["status"]), "est_total": _r2(p.get("est_total")), **alerts.aging_info(p, settings)} for p in pending_rows], key=lambda r: -r["aging_days"])
     aging = [a for a in aging if a["is_aging"]]
-    scorecard = await _supplier_scorecard(po_scope, settings)
-    deliveries = await alerts.deliveries_overview(po_scope, settings)
     return {
         "pr_counts": pr_counts, "open_prs": sum(v for k, v in pr_counts.items() if k in PR_OPEN),
         "pending_approval": sum(pr_counts.get(s, 0) for s in PR_STAGES),

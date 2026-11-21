@@ -13,6 +13,7 @@ import { PoDateFields, badPoDate } from '../components/PoDate.jsx';
 import { OrnamentTag } from '../components/LineExtras.jsx';
 import { BudgetTopup } from '../components/BudgetTopup.jsx';
 import { BankCheckNotice, bankText } from '../components/BankCheck.jsx';
+import { ResendApproval } from '../components/ResendApproval.jsx';
 
 const NOTIF_LABEL = {
   approval_needed: 'Approvers notified', ready_for_po: 'Procurement told to raise the PO', requester_approved_stage: 'Requester told: approved, moved on',
@@ -168,6 +169,7 @@ export default function RequisitionDetail() {
 
       {pr.can_act && <div className="mb-4"><Notice tone={onBehalf ? 'warn' : 'info'} testId={onBehalf ? 'pr-on-behalf' : 'pr-your-turn'}>{onBehalf ? <>This step (<b>{pr.stage_label}</b>) is waiting on <b>{waitingOn || 'the named approver'}</b> — not you. As admin you can <b>approve on their behalf</b>; the decision is recorded under your name with an "on behalf" note.</> : atIssue ? <>This request is waiting for the <b>HO store</b> to issue the items — that's you. Mark it issued once handed over (the stock transfer is posted for catalogue items), or return / reject it.</> : atTech ? <>This request needs your <b>technical validation</b> — check the specs, stock / spare units and the supplier options, then record your recommendation (required) to pass it to the Category Head. Return it if the requester should change something.</> : <>This requisition is waiting for <b>{pr.stage_label}</b> — that's you. Approve to move it to the next step, return it to the requester for changes, or reject it with a reason.</>}</Notice></div>}
       {!pr.can_act && OPEN_STAGES.includes(pr.status) && waitingOn && <div className="mb-4"><Notice tone="info" testId="pr-waiting-on">Waiting for <b>{pr.stage_label}</b> — {waitingOn}.</Notice></div>}
+      {pr.can_resend_approval && !(pr.can_act && !onBehalf) && <div className="mb-4" data-testid="pr-resend-box"><ResendApproval path={`/api/procurement/requisitions/${id}/resend-approval`} name={(pr.waiting_on || []).slice(0, 2).map((w) => (w.name || '').split(' ')[0]).join(', ')} last={pr.approval_resent?.stage === pr.status ? pr.approval_resent : null} onSent={reload} testId="pr-resend-approval" /></div>}
       {pr.budget && ['draft', ...OPEN_STAGES].includes(pr.status) && (
         <div className="mb-4"><Notice tone={overBudget ? 'error' : 'success'} testId="pr-budget-note">
           <div className="font-bold">{overBudget ? '⚠ ' : '✓ '}{pr.budget.headline}</div>

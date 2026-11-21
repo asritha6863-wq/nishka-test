@@ -2,6 +2,7 @@
 """Dashboard (performance, my-dashboard, visibility, v2) endpoints — extracted verbatim from the former
 routes/sales_dashboard.py (package split, v213.117). Logic unchanged;
 shared names (router, constants, helpers, imports) come from `.core`."""
+from helpers.resp_cache import cached  # pt.571
 from .core import *  # noqa: F401,F403
 from .core import _build_gold_making_discount, _build_studded_discount, _is_sales_target_eligible  # noqa: F401
 from helpers.incentive_exempt import incentive_gp_expr  # noqa: E402
@@ -95,6 +96,7 @@ def _build_silver_split(rows: list) -> dict:
 
 
 @router.get("/performance")
+@cached("sales", 300)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def get_performance_dashboard(
     month: int = Query(...),
     year: int = Query(...),
@@ -2177,6 +2179,7 @@ async def get_karat_trend(
 # ============ TARGETS VS ACTUALS ============
 
 @router.get("/v2/targets")
+@cached("sales", 300)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def get_targets_vs_actuals(
     employee_id: str = Query(...),
     year: int = Query(...),

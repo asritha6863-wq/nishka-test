@@ -6,6 +6,8 @@ Scheme Incentives module), scheme_upload_batches, scheme_overdue_reminder_log,
 employee_sales_targets.scheme_target_amount."""
 from __future__ import annotations
 
+from helpers.resp_cache import cached  # pt.571
+
 import hashlib
 import hmac
 import io
@@ -792,6 +794,7 @@ async def scheme_month(request: Request, year: int = Query(...), month: int = Qu
 
 
 @router.get("/scheme-targets/my")
+@cached("sales", 300)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def scheme_my(employee_id: str = Query(...), year: int = Query(...), month: int = Query(..., ge=1, le=12)):
     u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "name": 1, "employee_id": 1})
     if not u:

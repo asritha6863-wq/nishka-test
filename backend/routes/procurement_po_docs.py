@@ -1,5 +1,6 @@
 """pt.343 — PO document extras: company logo on the PDF (Settings upload), signature readiness (nudges + blocking Issue / E-mail),
 one-tap "E-mail PO to supplier" with the PDF attached, supplier detail with purchase-order history."""
+from helpers.resp_cache import cached  # pt.571
 import logging
 import os
 import re
@@ -287,6 +288,7 @@ async def _likely_signers(settings: dict) -> dict:
 
 
 @router.get("/signatures/board")
+@cached("proc", 15)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def signatures_board(request: Request):
     """Signature Status Board: draft POs still waiting on signatures (+ who), the signed-in user's own gaps, and likely signers with no signature on file."""
     from routes.procurement import _ctx
@@ -294,8 +296,9 @@ async def signatures_board(request: Request):
     me = str(actor.get("employee_id") or "")
     manager = bool(caps["admin"] or caps["procurement"] or caps["finance"] or caps["operations"] or me in SIGN_FOR_OTHERS_IDS or str(actor.get("role") or "").lower() == "hr")
     pending, mine = [], []
-    async for po in db.proc_purchase_orders.find({"status": "draft"}, {"_id": 0, "history": 0}).sort("created_at", 1):
-        st = await signature_status(po)
+    drafts = await db.proc_purchase_orders.find({"status": "draft"}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(500)
+    import asyncio as _aio
+    for po, st in zip(drafts, await _aio.gather(*(signature_status(po) for po in drafts))):   # pt.571 — side by side
         if st["complete"]:
             continue
         row = {"po_id": po["po_id"], "pr_id": po.get("pr_id"), "number": po.get("number"), "branch": po.get("branch"), "supplier": (po.get("supplier") or {}).get("name"), "total": po.get("total"),
@@ -1100,6 +1103,7 @@ async def run_supplier_ack_reminders(force: bool = False, dry_run: bool = False,
 
 
 @router.get("/ack-chase/awaiting")
+@cached("proc", 15)   # pt.571 — short-lived answer (see helpers/resp_cache.py)
 async def ack_chase_awaiting(request: Request):
     """pt.436 — the 'Awaiting confirmation' board: every open PO whose confirmation is still outstanding, plus recent supplier replies."""
     from routes.procurement import _branch_filter, _ctx
