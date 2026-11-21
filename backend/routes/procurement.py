@@ -52,6 +52,7 @@ DEFAULT_SETTINGS = {
     "finance_ids": [],
     "pay_approver_ids": ["107"],  # pt.517 — approves every supplier payment request (Finance head Tharique)
     "payer_ids": ["081"],  # pt.517 — pays an approved request and records the bank reference (Accounts, Bimal)
+    "pay_fyi_ids": [],  # pt.566 — told the moment a payment is asked ([] = everyone in FINANCE & ACCOUNTS)
     "budget_ids": [],
     "operations_ids": [],
     "coo_threshold": 50000.0,
@@ -613,6 +614,7 @@ class SettingsUpdate(BaseModel):
     finance_ids: Optional[List[str]] = None
     pay_approver_ids: Optional[List[str]] = None  # pt.517
     payer_ids: Optional[List[str]] = None  # pt.517
+    pay_fyi_ids: Optional[List[str]] = None  # pt.566
     budget_ids: Optional[List[str]] = None
     operations_ids: Optional[List[str]] = None
     coo_threshold: Optional[float] = None
@@ -1878,6 +1880,8 @@ async def get_requisition(pr_id: str, request: Request):
         pr["budget"] = await budget.snapshot(pr, settings)  # live while the request is open; frozen once decided
     from routes import procurement_topups as topups   # pt.556 — budget top-up requests
     pr["budget_topups"], pr["can_request_topup"] = await topups.for_pr(pr, actor, caps, settings)
+    from routes import procurement_payreq as payreq
+    pr["po_pay"] = await payreq.pr_hint(pr, actor, caps, settings)   # pt.566 — PO issued → ask Accounts for the payment on the PO
     pr["post_approval"] = _post_approval_caps(pr, caps, actor)  # pt.313 — PO / goods / invoice / bill steps in the same request
     pr["stage_label"] = _stage_label(pr["status"])
     pr["status_label"] = _pr_status_label(pr)  # pt.424 — in-app detail
@@ -3032,8 +3036,8 @@ async def issue_po(po_id: str, body: ActionIn, request: Request):
     if audit["flags"]:
         await _audit(actor, "po_amount_deviation", "purchase_order", po_id, po["number"], " · ".join(f["text"] for f in audit["flags"]), po["branch"])
     pr = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0})
-    if pr:
-        alerts.kick(alerts.notify_requester(pr, "po_issued", actor, settings, po["supplier"]["name"]))
+    from routes import procurement_payreq as payreq
+    alerts.kick(payreq.after_issue({**po, **sets}, pr, actor, settings))   # pt.566 — requester: 'PO issued — ask Accounts for the payment' (WhatsApp + e-mail)
     return await get_po(po_id, request)
 
 
@@ -3353,7 +3357,7 @@ async def _signers_for(po: dict, pr: dict, settings: Optional[dict] = None) -> l
                  ("Approved by (Owner)", await _user(cat.get("po_owner_id") or FOUR_SIGN_DEFAULT_OWNER))) if not _skip(who)]
     else:
         checked = await _ok_user(cat.get("po_checked_by_id")) or await _from(by_stage.get("pending_category_head")) or await _from(by_stage.get("pending_validation")) \
-            or await _from(by_stage.get("admin_direct")) or await _ok_user((cat.get("owner_ids") or [None])[0])  # pt.435 — direct POs: the admin checks too · pt.552 — head approved as line manager → the category head checks
+            or await _from(by_stage.get("admin_direct")) or await _ok_user((cat.get("owner_ids") or [None])[0])  # pt.566 — no category head / checker → left blank for the admin to set (no department-head fallback) · pt.435 — direct POs: the admin checks too · pt.552 — head approved as line manager → the category head checks
         approved = await _ok_user(cat.get("po_approved_by_id")) or await _from(by_stage.get("pending_md")) or await _from(by_stage.get("pending_operations")) or await _from(approvals[-1] if approvals else None)
         boxes = [("Prepared by", prepared), ("Checked and Verified by", checked), ("Approved by", approved)]
     out = []
@@ -4124,10 +4128,27 @@ async def _inbox_rows(actor: dict, caps: dict, heads: dict, settings: dict) -> l
     return out
 
 
+def _my_steps(pr: dict, caps: dict, actor: dict, heads: dict, settings: dict) -> list:
+    """pt.565 — the steps ONE approval by this person clears (same walk as _finish_stage), e.g. Budget Controller + Operations Head."""
+    out, st = [pr["status"]], pr["status"]
+    if st == "pending_issue":
+        return out
+    nxt = _next_stage(pr, settings, st)
+    while nxt in PR_STAGES and nxt != "pending_issue" and _can_act({**pr, "status": nxt}, caps, actor, heads, own=bool(caps.get("admin"))):
+        if nxt == "pending_finance" and (pr.get("budget") or {}).get("over"):
+            break
+        out.append(nxt)
+        nxt = _next_stage(pr, settings, nxt)
+    return out
+
+
 @router.get("/approvals/inbox")
 async def approvals_inbox(request: Request):
     actor, settings, caps = await _ctx(request)
-    prs = await _inbox_rows(actor, caps, await alerts.branch_heads(), settings)
+    heads = await alerts.branch_heads()
+    prs = await _inbox_rows(actor, caps, heads, settings)
+    for p in prs:
+        p["my_steps"] = [_stage_label(s).replace(" approval", "") for s in _my_steps(p, caps, actor, heads, settings)]
     invoices = await db.proc_invoices.find({"status": {"$in": ["matched", "mismatch"]}}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(500) if caps["finance"] else []
     pos_to_issue = await db.proc_purchase_orders.find({"status": "draft"}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(200) if caps["procurement"] else []
     # pt.306 — Category Heads (e.g. the IT head) see THEIR approved requests ready for a PO

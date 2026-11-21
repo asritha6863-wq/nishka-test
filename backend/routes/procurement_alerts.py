@@ -876,6 +876,10 @@ async def _loop():
                 pyres = await run_payment_reminders()
                 if pyres.get("sent"):
                     logger.info("[proc-payments] e-mailed %s payment reminder(s)", pyres["sent"])
+                from routes.procurement_payreq import run_pay_nudge_backfill  # pt.566 — one-time 'ask Accounts for the payment' on POs issued earlier
+                nbres = await run_pay_nudge_backfill()
+                if nbres.get("count"):
+                    logger.info("[proc-pay-nudge] one-time reminder sent on %s issued PO(s)", nbres["count"])
         except Exception as e:  # noqa: BLE001
             logger.error("[proc-aging] loop error: %s", e)
         await asyncio.sleep(3600)

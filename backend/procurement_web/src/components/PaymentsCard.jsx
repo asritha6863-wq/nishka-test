@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
-import { Wallet, CheckCircle2, Paperclip, Undo2, ThumbsUp, XCircle, FileText, Send } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Wallet, CheckCircle2, Paperclip, Undo2, ThumbsUp, XCircle, FileText, Send, BellRing } from 'lucide-react';
 import { post, upload, openFile, openPdf } from '../api';
 import { Card, Modal, Field, Input, Textarea, Select, Notice, Badge, useToast } from '../ui';
 import { money, fmtDateTime } from '../format';
@@ -48,6 +49,7 @@ function PayRow({ r, p, busy, canApprove, canPay, canRequest, onApprove, onRejec
         {r.status === 'paid' && <span className="text-green"> · paid {fmtDateTime(r.paid_at)} by {r.paid_by?.name} · ref <span className="num">{r.payment_ref}</span></span>}
         {r.slip && <> · <button className="underline" onClick={() => openFile(r.slip.file_id)} data-testid={`po-pay-slip-${r.number}`}><Paperclip size={11} className="inline" /> slip</button></>}
         {sn && <span data-testid={`po-pay-supplier-${r.number}`}> · supplier told (WhatsApp {sn.whatsapp} · e-mail {sn.email})</span>}
+        {r.accounts_told?.length > 0 && <span data-testid={`po-pay-accounts-told-${r.number}`}> · Accounts told: {r.accounts_told.map((x) => first(x.name)).join(', ')}</span>}
       </div>
     </li>
   );
@@ -67,10 +69,19 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
   const approver = p.approver_names?.join(', ') || 'the Finance head';
   const payer = p.payer_names?.join(', ') || 'Accounts';
   const balanceNow = p.balance_ready && p.remaining > 0;
+  const accounts = p.accounts_names?.length ? p.accounts_names.join(', ') : payer;
+  const [sp, setSp] = useSearchParams();
 
   const run = async (fn, okMsg) => { setBusy(true); setErr(''); try { const r = await fn(); toast(r?.message || okMsg, 'success'); setModal(null); await onChange?.(); } catch (e) { setErr(e.detail || 'Something went wrong'); toast(e.detail || 'Something went wrong', 'error'); } finally { setBusy(false); } };
   const pick = async (f, set) => { if (!f) return; setBusy(true); setErr(''); try { const r = await upload('/api/procurement/attachments', f); set(r); } catch (e) { setErr(e.detail || e.message || 'Upload failed'); } finally { setBusy(false); } };
   const openRequest = (kind) => { setErr(''); setForm({ kind, pct: '50', amount: '', note: '', file: null }); setModal('request'); };
+  const firstKind = po.is_bill ? (p.requested || p.paid ? 'balance' : 'full') : balanceNow ? 'balance' : 'advance';
+  useEffect(() => {   // pt.566 — '?ask=pay' (request page / reminder link) opens the form straight away
+    if (sp.get('ask') !== 'pay') return;
+    if (canRequest && p.remaining > 0) openRequest(firstKind);
+    sp.delete('ask'); setSp(sp, { replace: true });
+  }, [canRequest]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nudge = po.pay_nudge;
   const preview = form.kind === 'advance' ? (form.pct ? Number(p.total) * Number(form.pct) / 100 : Number(form.amount || 0)) : form.kind === 'balance' ? (form.amount ? Number(form.amount) : p.remaining) : p.total;
   const submit = () => run(() => post(`/api/procurement/purchase-orders/${po.po_id}/payment-requests`, { kind: form.kind, pct: form.kind === 'advance' && form.pct ? Number(form.pct) : undefined, amount: form.amount ? Number(form.amount) : undefined, note: form.note || undefined, file_id: form.file?.file_id || undefined }));
   const approve = (r) => run(() => post(`/api/procurement/payment-requests/${r.req_id}/approve`, {}));
@@ -84,7 +95,7 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
     <>
       <Card title={`Payments · ${p.rows.length}`} className="rise rise-2" testId="po-payments"
         right={canRequest && p.remaining > 0 && (po.is_bill   // pt.560 — bill PO: one 'Ask for payment' for the bill amount (balance once something was asked)
-          ? <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={() => openRequest(p.requested || p.paid ? 'balance' : 'full')} disabled={busy} data-testid="po-pay-request-btn"><Wallet size={14} /> Ask for payment</button>
+          ? <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={() => openRequest(firstKind)} disabled={busy} data-testid="po-pay-request-btn"><Wallet size={14} /> Ask for payment</button>
           : balanceNow
           ? <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={() => openRequest('balance')} disabled={busy} data-testid="po-pay-balance-btn"><Wallet size={14} /> Ask for balance</button>
           : <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={() => openRequest('advance')} disabled={busy} data-testid="po-pay-request-btn"><Wallet size={14} /> Ask for payment</button>)}>
@@ -93,13 +104,15 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
           <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Requested</div><div className="num font-bold text-amber" data-testid="po-pay-requested">{m(p.requested)}</div></div>
           <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Still unpaid</div><div className="num font-bold" data-testid="po-pay-remaining">{m(p.remaining)}</div></div>
         </div>
-        <div className="text-[11.5px] text-ink/50 mb-2" data-testid="po-pay-flow">Ask → {approver} approves → {payer} pays, records the bank reference and attaches the payment slip → the supplier and the buyer are told (slip attached).{po.is_bill ? '' : " The balance can be asked once the supplier's invoice is approved."}</div>
+        {canRequest && p.rows.length === 0 && !po.is_bill && p.remaining > 0 && <div className="mb-3"><Notice tone="info" testId="po-pay-hint"><b>This PO is issued.</b> When the payment is due, press <b>Ask for payment</b> here — {accounts} (Accounts) are told at once, {approver} approves, then {payer} pays.</Notice></div>}
+        <div className="text-[11.5px] text-ink/50 mb-2" data-testid="po-pay-flow">Ask → Accounts ({accounts}) told at once → {approver} approves → {payer} pays, records the bank reference and attaches the payment slip → the supplier and the buyer are told (slip attached).{po.is_bill ? '' : " The balance can be asked once the supplier's invoice is approved."}</div>
         {p.rows.length === 0 ? <div className="text-[12.5px] text-ink/50" data-testid="po-pay-empty">{canRequest ? (po.is_bill ? 'Nothing asked yet — use “Ask for payment” for the bill amount.' : 'Nothing asked yet — use “Ask for payment” for the advance (e.g. 50%).') : 'No payment requested yet.'}</div> : (
           <ul className="space-y-2">
             {p.rows.map((r) => <PayRow key={r.req_id} r={r} p={p} busy={busy} canApprove={canApprove} canPay={canPay} canRequest={canRequest} onApprove={approve}
               onReject={(x) => { setErr(''); setReason(''); setModal({ reject: x }); }} onPay={(x) => { setErr(''); setPay({ payment_ref: '', note: '', file: null }); setModal({ pay: x }); }} onWithdraw={withdraw} />)}
           </ul>
         )}
+        {nudge?.status === 'sent' && <div className="mt-2 text-[11.5px] text-ink/50 flex items-center gap-1" data-testid="po-pay-nudge"><BellRing size={12} /> {first(nudge.name)} was reminded to ask for the payment{nudge.backfill ? ' (one-time reminder)' : ''} · {fmtDateTime(nudge.at)} · WhatsApp {nudge.whatsapp || '—'} · e-mail {nudge.email || '—'}</div>}
         {p.paid > 0 && (
           <div className="mt-3 pt-3 border-t border-line flex items-center gap-2 flex-wrap text-[12px]" data-testid="po-statement">
             <span className="font-semibold">Payment statement</span>
@@ -112,7 +125,7 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
 
       <Modal open={modal === 'request'} onClose={() => setModal(null)} width="max-w-md" title={`Ask for a payment · ${po.number}`} testId="po-pay-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="po-pay-error">{err}</Notice></div>}
-        <Notice tone="info">{approver} approves it first (WhatsApp + e-mail with the PO PDF), then {payer} pays. PO total <b className="num">{m(p.total)}</b>, still unpaid <b className="num">{m(p.remaining)}</b>{po.payment_terms ? <> · terms: {po.payment_terms}</> : null}.</Notice>
+        <Notice tone="info" testId="po-pay-modal-info">{accounts} (Accounts) are told at once; {approver} approves it first (WhatsApp + e-mail with the PO PDF), then {payer} pays. PO total <b className="num">{m(p.total)}</b>, still unpaid <b className="num">{m(p.remaining)}</b>{po.payment_terms ? <> · terms: {po.payment_terms}</> : null}.</Notice>
         <div className="grid grid-cols-2 gap-3 mt-3">
           <Field label="What to pay"><Select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value, amount: '' })} data-testid="po-pay-kind">
             <option value="advance">Advance (part of the PO)</option>{p.balance_ready && <option value="balance">Balance (what is left)</option>}{!(p.requested || p.paid) && <option value="full">Full PO amount</option>}

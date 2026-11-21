@@ -126,11 +126,13 @@ export function Table({ cols, rows, rowKey, onRow, empty, testId = 'table' }) {
   );
 }
 
+const statSize = (v) => { const n = String(v ?? '').length; return n > 12 ? 'text-[14px]' : n > 8 ? 'text-[17px]' : 'text-[22px]'; };   // pt.565 — long amounts shrink instead of running out of the card
+
 export const Stat = ({ label, value, sub, tone = 'ink', onClick, testId }) => (
-  <button onClick={onClick} disabled={!onClick} className={`card text-left p-4 w-full transition-transform hover:-translate-y-0.5 disabled:hover:translate-y-0 border-l-4 ${{ ink: 'border-l-ink', brand: 'border-l-brand', moss: 'border-l-moss', amber: 'border-l-amber', rust: 'border-l-rust', sky: 'border-l-sky' }[tone]}`} data-testid={testId}>
+  <button onClick={onClick} disabled={!onClick} className={`card text-left p-4 w-full min-w-0 overflow-hidden transition-transform hover:-translate-y-0.5 disabled:hover:translate-y-0 border-l-4 ${{ ink: 'border-l-ink', brand: 'border-l-brand', moss: 'border-l-moss', amber: 'border-l-amber', rust: 'border-l-rust', sky: 'border-l-sky' }[tone]}`} data-testid={testId}>
     <div className="label mb-2">{label}</div>
-    <div className="text-[22px] font-extrabold num leading-none">{value}</div>
-    {sub && <div className="text-[12px] text-ink/50 mt-2">{sub}</div>}
+    <div className={`${statSize(value)} font-extrabold num leading-none whitespace-nowrap`} title={String(value ?? '')}>{value}</div>
+    {sub && <div className="text-[12px] text-ink/50 mt-2 break-words">{sub}</div>}
   </button>
 );
 

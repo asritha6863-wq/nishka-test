@@ -119,7 +119,17 @@ async def for_po(po: dict, settings: Optional[dict] = None) -> dict:
     if settings is not None:
         out["approver_names"] = await _names(approver_ids(settings))
         out["payer_names"] = await _names(payer_ids(settings))
+        out["accounts_names"] = await _names([i for i in await accounts_team_ids(settings) if i not in approver_ids(settings)])
     return out
+
+
+async def accounts_team_ids(settings: dict) -> list:
+    """pt.566 — told the moment a payment is asked: the payer(s) + Settings `pay_fyi_ids`, else everyone in the FINANCE & ACCOUNTS department."""
+    named = [str(x) for x in settings.get("pay_fyi_ids") or [] if str(x)]
+    if not named:
+        named = [str(u["employee_id"]) async for u in db.users.find({**alerts._ACTIVE, "department": {"$regex": "FINANCE|ACCOUNT", "$options": "i"}, "is_test_account": {"$ne": True}},
+                                                                     {"_id": 0, "employee_id": 1}).sort("employee_id", 1)]
+    return list(dict.fromkeys(payer_ids(settings) + named))
 
 
 # ───────────────────────── messages ─────────────────────────
@@ -204,6 +214,25 @@ async def _ask_payer(po: dict, rec: dict, settings: dict) -> list:
         for r in rows:
             r["email"] = st.get(r["employee_id"], r.get("email"))
     await db[COLL].update_one({"req_id": rec["req_id"]}, {"$set": {"notified": rows}})
+    return rows
+
+
+async def _tell_accounts(po: dict, rec: dict, settings: dict) -> list:
+    """pt.566 — Bimal + the Accounts team hear at once that a payment was asked (WhatsApp + e-mail + bell); the Finance head approves first."""
+    skip = {str((rec.get("requested_by") or {}).get("employee_id") or "")} | {str(x) for x in rec.get("approver_ids") or []}
+    people = [p for p in await _people(await accounts_team_ids(settings), po) if p["employee_id"] not in skip]
+    if not people:
+        return []
+    who = alerts._first((rec.get("requested_by") or {}).get("name") or "") or "Procurement"
+    approver = ", ".join(await _names(rec.get("approver_ids") or approver_ids(settings))) or "the Finance head"
+    head = f"💳 Payment asked · {rec['number']} · {po['number']} · {po['supplier']['name']}"
+    lead = (f"{who} asks Accounts to pay the {_kind_text(rec)} of {alerts._money(rec['amount'], rec.get('currency'))} to {po['supplier']['name']} for {po['number']} "
+            f"(PO total {alerts._money(po.get('total'), po.get('currency'))}). {approver} approves it first — then it comes to Accounts to pay.")
+    link = alerts.po_link(po["po_id"])
+    rows = await alerts._dispatch(kind="payment_asked_accounts", pr=_pr_of(po), people=people, wa_text=f"{head} | {lead} | {link}", subject=f"[Nishka One] {head}",
+                                  html=alerts._html(head.replace("💳 ", ""), lead, _rows(po, rec, who), "Open the purchase order", link, "#0F766E"), settings=settings,
+                                  notif_title=head[:80], notif_type="procurement", po=po, notif_message=lead)
+    await db[COLL].update_one({"req_id": rec["req_id"]}, {"$set": {"accounts_told": rows}})
     return rows
 
 
@@ -432,8 +461,9 @@ async def create_payment_request(po_id: str, body: PayReqIn, request: Request):
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"history": _hist(actor, "payment_requested", f"{label} → {names} for approval")}, "$set": {"updated_at": _now()}})
     await _audit(actor, "payment_requested", "purchase_order", po_id, po["number"], label, po.get("branch", ""))
     alerts.kick(_ask_approver(po, rec, settings))  # WhatsApp one-tap + e-mail with the PDF in the background — the tap answers at once
+    alerts.kick(_tell_accounts(po, rec, settings))  # pt.566 — Bimal + the Accounts team know at once
     return {"ok": True, "request": _clean(rec), "payments": await for_po(po, settings),
-            "message": f"{label} sent to {names} for approval — then {', '.join(await _names(payer_ids(settings))) or 'Accounts'} pays"}
+            "message": f"{label} sent to {names} for approval · Accounts told — then {', '.join(await _names(payer_ids(settings))) or 'Accounts'} pays"}
 
 
 async def _get_req(req_id: str) -> dict:
@@ -638,3 +668,136 @@ async def run_reminders_now(body: RunIn, request: Request):
     if not caps["admin"]:
         raise HTTPException(status_code=403, detail="Admins only")
     return await run_payment_reminders(force=True, dry_run=body.dry_run is not False)
+
+
+# ───────────────────────── pt.566 — PO issued → the requester is reminded to ask Accounts for the payment ─────────────────────────
+NUDGE_PO = ("issued", "partially_received", "received")
+BACKFILL_KEY = "pay_nudge_backfill_pt566"
+
+
+def nudge_target(po: dict, pr: Optional[dict] = None) -> str:
+    """Who asks for the payment: the requester (Helpdesk-born requests: whoever raised the PO — the ticket raiser does not pay suppliers)."""
+    rq, cb = str((po.get("requested_by") or {}).get("employee_id") or ""), str((po.get("created_by") or {}).get("employee_id") or "")
+    eid = cb if (pr or {}).get("ticket_number") else (rq if rq and rq != "system" else cb)
+    return "" if eid == "system" else eid
+
+
+def _pay_link(po_id: str) -> str:
+    return alerts.po_link(po_id) + "%3Fask%3Dpay"   # opens the PO with the "Ask for payment" form
+
+
+async def nudge_requester(po: dict, settings: Optional[dict] = None, pr: Optional[dict] = None, backfill: bool = False) -> dict:
+    """WhatsApp + e-mail + bell to the requester: the PO is issued — when the payment is due, press “Ask for payment” on the PO.
+    Sent even when the requester issued the PO himself (that is the usual case). Recorded on the PO (`pay_nudge`) — never twice."""
+    from routes.procurement import _hist, _now, get_settings
+    settings = settings or await get_settings()
+    if pr is None:
+        pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "ticket_number": 1}) or {}
+    eid = nudge_target(po, pr)
+    people = await _people([eid], po) if eid else []
+    out = {"at": _now(), "to": eid, "backfill": backfill}
+    if not people:
+        out["status"] = "no requester to tell"
+        await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$set": {"pay_nudge": out}})
+        return out
+    p = people[0]
+    approver = ", ".join(await _names(approver_ids(settings))) or "the Finance head"
+    payer = ", ".join(await _names(payer_ids(settings))) or "Accounts"
+    total = alerts._money(po.get("total"), po.get("currency"))
+    head = f"💳 {'Reminder · ' if backfill else ''}{po['number']} is issued — ask Accounts for the payment"
+    lead = (f"Hi {alerts._first(p.get('name'))}, your purchase order {po['number']} to {po['supplier']['name']} ({total}) is issued. When the payment is due — an advance, "
+            f"the full amount, or the balance once the supplier's invoice is approved — open the PO and press “Ask for payment”. {payer} and the Accounts team are told "
+            f"at once, {approver} approves, then {payer} pays and the supplier gets the payment advice.")
+    rows = [("Purchase order", po["number"]), ("Supplier", po["supplier"]["name"]), ("PO total", total), ("Payment terms", po.get("payment_terms") or "—"),
+            ("Store", po.get("branch") or "—"), ("Request", po.get("pr_number") or "—")]
+    link = _pay_link(po["po_id"])
+    res = await alerts._dispatch(kind="po_pay_nudge", pr=_pr_of(po), people=[p], wa_text=f"{head} | {lead} | {link}", subject=f"[Nishka One] {head}",
+                                 html=alerts._html(head.replace("💳 ", ""), lead, rows, "Ask for payment", link, "#0F766E"), settings=settings,
+                                 notif_title=head[:80], notif_type="procurement", po=po, notif_message=lead)
+    r = res[0] if res else {}
+    out.update(name=p.get("name") or "", whatsapp=r.get("whatsapp"), email=r.get("email"), status="sent")
+    note = (f"{alerts._first(p.get('name'))} reminded to ask Accounts for the payment{' (one-time reminder for POs issued earlier)' if backfill else ''}"
+            f" — WhatsApp {r.get('whatsapp') or '—'} · e-mail {r.get('email') or '—'}")
+    await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$set": {"pay_nudge": out}, "$push": {"history": _hist(alerts.SYSTEM, "pay_nudge", note)}})
+    return out
+
+
+async def after_issue(po: dict, pr: Optional[dict], actor: dict, settings: dict) -> None:
+    """issue_po → the requester's reminder (it also says the PO is issued); anyone else on the request still hears the usual 'PO issued'."""
+    try:
+        target = nudge_target(po, pr)
+        if pr and (pr.get("ticket_number") or target != str((pr.get("requested_by") or {}).get("employee_id") or "")):
+            await alerts.notify_requester(pr, "po_issued", actor, settings, po["supplier"]["name"])
+        await nudge_requester(po, settings, pr=pr or {})
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[payreq] issue reminder failed for %s: %s", po.get("number"), e)
+
+
+async def backfill_candidates() -> list:
+    """Open issued POs (not bills, not QA) with nothing asked or paid yet and no reminder sent."""
+    out = []
+    async for po in db.proc_purchase_orders.find({"status": {"$in": list(NUDGE_PO)}, "is_bill": {"$ne": True}, "pay_nudge": None}, {"_id": 0, "history": 0}).sort("issued_at", 1):
+        if _r2(po.get("total")) <= 0 or await _is_test(po) or await db[COLL].count_documents({"po_id": po["po_id"], "status": {"$in": ["requested", "approved", "paid"]}}):
+            continue
+        out.append(po)
+    return out
+
+
+async def run_pay_nudge_backfill(dry_run: bool = False, force: bool = False, now=None) -> dict:
+    """Owner choice: ONE reminder for the POs issued before this feature. Hourly loop on the live server (09:00–19:00 UAE, not Sunday);
+    the marker in proc_flags keeps it to a single run (claimed before sending)."""
+    from pymongo.errors import DuplicateKeyError
+    from routes.procurement import get_settings
+    now = now or datetime.now(timezone.utc)
+    done = await db.proc_flags.find_one({"_id": BACKFILL_KEY}, {"_id": 0})
+    if not dry_run:
+        if done:
+            return {"skipped": "already ran", "ran": done}
+        if not force and not in_remind_window(now):
+            return {"skipped": "outside 09:00–19:00 UAE / Sunday"}
+        try:
+            await db.proc_flags.insert_one({"_id": BACKFILL_KEY, "at": now.isoformat()})
+        except DuplicateKeyError:
+            return {"skipped": "already ran"}
+    settings, rows = await get_settings(), []
+    for po in await backfill_candidates():
+        pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "ticket_number": 1}) or {}
+        row = {"po_id": po["po_id"], "number": po["number"], "supplier": po["supplier"]["name"], "to": nudge_target(po, pr),
+               "name": (po.get("requested_by") or {}).get("name") or ""}
+        if not dry_run:
+            res = await nudge_requester(po, settings, pr=pr, backfill=True)
+            row.update(status=res.get("status"), whatsapp=res.get("whatsapp"), email=res.get("email"))
+        rows.append(row)
+    if not dry_run:
+        await db.proc_flags.update_one({"_id": BACKFILL_KEY}, {"$set": {"sent": len(rows), "rows": rows}})
+    return {"dry_run": dry_run, "count": len(rows), "rows": rows, "ran": done}
+
+
+async def pr_hint(pr: dict, actor: dict, caps: dict, settings: dict) -> Optional[dict]:
+    """Request page: its PO is issued → where to ask Accounts for the payment (bills have their own note)."""
+    if not pr.get("po_id") or pr.get("request_type") == "bill":
+        return None
+    po = await db.proc_purchase_orders.find_one({"po_id": pr["po_id"]}, {"_id": 0, "history": 0})
+    if not po or po.get("status") not in PAYABLE_PO or po.get("is_bill"):
+        return None
+    from routes.procurement import can_manage_po
+    s = await for_po(po, settings)
+    return {"po_id": po["po_id"], "number": po["number"], "status": po["status"], "supplier": po["supplier"]["name"], "currency": po.get("currency") or "AED",
+            "total": s["total"], "paid": s["paid"], "requested": s["requested"], "remaining": s["remaining"],
+            "can_request": s["remaining"] > 0 and bool(caps["procurement"] or caps["admin"] or await can_manage_po(po, actor, caps)),
+            "open": [{"number": r["number"], "status": r["status"], "amount": r["amount"]} for r in s["rows"] if r["status"] in OPEN],
+            "approver_names": s["approver_names"], "payer_names": s["payer_names"], "accounts_names": s["accounts_names"], "nudge": po.get("pay_nudge")}
+
+
+class BackfillIn(BaseModel):
+    dry_run: Optional[bool] = True
+
+
+@router.post("/pay-nudges/backfill")
+async def pay_nudge_backfill(body: BackfillIn, request: Request):
+    """Admins: who gets the one-time 'ask Accounts for the payment' reminder (dry run by default); dry_run=false sends it now (once ever)."""
+    from routes.procurement import _ctx
+    actor, settings, caps = await _ctx(request)
+    if not caps["admin"]:
+        raise HTTPException(status_code=403, detail="Admins only")
+    return await run_pay_nudge_backfill(dry_run=body.dry_run is not False, force=True)

@@ -24,7 +24,29 @@ const NOTIF_LABEL = {
   setup_ticket: 'IT told: setup ticket raised',
   store_head_fyi: 'FYI → above the Store Head (Store Head raised it himself)',
   delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge',
+  po_pay_nudge: 'Requester told: PO issued — ask Accounts for the payment', payment_asked_accounts: 'Accounts told: payment asked',
 };
+
+/** pt.566 — the request's PO is issued → ask Accounts for the payment on the PO page */
+function PayHint({ h, nav }) {
+  const m = (v) => money(v, h.currency);
+  const open = h.open || [];
+  const accounts = h.accounts_names?.length ? h.accounts_names.join(', ') : (h.payer_names || []).join(', ') || 'Accounts';
+  const paidUp = h.remaining <= 0 && !open.length;
+  return (
+    <div className="mb-4"><Notice tone={paidUp ? 'success' : 'info'} testId="pr-pay-hint">
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div>
+          <b className="num">{h.number}</b> to {h.supplier} is {h.status === 'issued' ? 'issued' : h.status.replace('_', ' ')} · total <b className="num">{m(h.total)}</b>{h.paid > 0 && <> · paid <b className="num">{m(h.paid)}</b></>}.{' '}
+          {paidUp ? 'Fully paid.' : open.length ? <span data-testid="pr-pay-open">{open.map((r) => `${r.number} (${m(r.amount)}) — ${r.status === 'requested' ? `waiting for ${(h.approver_names || []).join(', ') || 'the Finance head'}'s approval` : `approved, ${(h.payer_names || []).join(', ') || 'Accounts'} to pay`}`).join(' · ')}.</span>
+            : <>When the payment is due, ask Accounts for it on the PO — <b>{accounts}</b> are told at once, {(h.approver_names || []).join(', ') || 'the Finance head'} approves, then {(h.payer_names || []).join(', ') || 'Accounts'} pays.</>}
+        </div>
+        {h.can_request && <button className="btn-primary !py-1.5 !px-3 text-[12px] shrink-0" onClick={() => nav(`/purchase-orders/${h.po_id}?ask=pay`)} data-testid="pr-pay-ask-btn">{open.length || h.paid > 0 ? 'Ask for more / balance' : 'Ask Accounts for payment'}</button>}
+      </div>
+      {h.nudge?.status === 'sent' && <div className="text-[11.5px] opacity-70 mt-1" data-testid="pr-pay-nudge">Reminder sent to {String(h.nudge.name || '').split(' ')[0]} · {fmtDateTime(h.nudge.at)}</div>}
+    </Notice></div>
+  );
+}
 // pt.317 — WhatsApp delivery ticks (send log paired with provider receipts)
 const WA_TICK = {
   read: { glyph: '✓✓', cls: 'text-sky', label: 'Read' }, delivered: { glyph: '✓✓', cls: 'text-ink/60', label: 'Delivered' }, sent: { glyph: '✓', cls: 'text-moss', label: 'Sent' },
@@ -155,7 +177,8 @@ export default function RequisitionDetail() {
       <BudgetTopup pr={pr} onDone={reload} />
       <BankCheckNotice check={pr.bank_check} />
       {pr.budget_override && <div className="mb-4"><Notice tone="warn" testId="pr-budget-override-note"><b>Approved over budget</b> by {pr.budget_override.by?.name} on {fmtDateTime(pr.budget_override.at)} — “{pr.budget_override.note}” ({pr.budget_override.headline})</Notice></div>}
-      {pr.status === 'invoice_created' && <div className="mb-4"><Notice tone="success" testId="pr-bill-approved-note">Bill approved — <b>{pr.inv_number}</b> is an approved invoice{pr.po_number ? <> and <b>{pr.po_number}</b> is its PO (e-mailed to the supplier for acceptance)</> : ''}.{pr.invoice?.status === 'paid' ? ' Already paid.' : pr.po_id ? <> To get it paid, open the PO and tap <b>Ask for payment</b> — the Finance head approves, then Accounts pays. <button className="btn-primary !py-1 !px-3 text-[12px] ml-1" onClick={() => nav(`/purchase-orders/${pr.po_id}`)} data-testid="pr-bill-ask-payment">Ask for payment</button></> : ' Ready for Finance to mark paid.'}</Notice></div>}
+      {pr.status === 'invoice_created' && <div className="mb-4"><Notice tone="success" testId="pr-bill-approved-note">Bill approved — <b>{pr.inv_number}</b> is an approved invoice{pr.po_number ? <> and <b>{pr.po_number}</b> is its PO (e-mailed to the supplier for acceptance)</> : ''}.{pr.invoice?.status === 'paid' ? ' Already paid.' : pr.po_id ? <> To get it paid, open the PO and tap <b>Ask for payment</b> — the Finance head approves, then Accounts pays. <button className="btn-primary !py-1 !px-3 text-[12px] ml-1" onClick={() => nav(`/purchase-orders/${pr.po_id}?ask=pay`)} data-testid="pr-bill-ask-payment">Ask for payment</button></> : ' Ready for Finance to mark paid.'}</Notice></div>}
+      {pr.po_pay && <PayHint h={pr.po_pay} nav={nav} />}
       {pr.status === 'issued' && <div className="mb-4"><Notice tone="success" testId="pr-issued-note">Issued by <b>{pr.issued_by?.name}</b> on {fmtDateTime(pr.issued_at)}{(pr.stock_movements || []).length ? ` · ${pr.stock_movements.length / 2} catalogue item(s) transferred to ${pr.branch}` : ''}.</Notice></div>}
       {pr.is_aging && <div className="mb-4"><Notice tone="warn" testId="pr-aging-notice">⏳ Waiting <b>{pr.aging_days} working days</b> at {pr.stage_label} (since {fmtDateTime(pr.stage_since)}).{pr.aging_alerted ? ' The approver(s) have been reminded.' : ' A reminder will go to the approver(s) on the next hourly check.'}</Notice></div>}
       {pr.status === 'draft' && pr.approvals.some((a) => a.action === 'returned') && <div className="mb-4"><Notice tone="warn" testId="pr-returned-note">Returned by {pr.approvals.filter((a) => a.action === 'returned').slice(-1)[0].by.name}: “{pr.approvals.filter((a) => a.action === 'returned').slice(-1)[0].note}”. Edit and re-submit.</Notice></div>}
