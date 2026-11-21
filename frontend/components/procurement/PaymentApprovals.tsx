@@ -9,6 +9,7 @@ import { api } from '../../services/api';
 import { DhText } from '../Dirham';
 import { ddmmyyyy } from './shared';
 import { pickDoc, postFile, Snap } from '../travel/shared';
+import { ApproveAllBar } from './ApproveAllBar';
 
 const money = (n: number, cur?: string) => `${cur || 'AED'} ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; // exact amount for approve / pay
 
@@ -47,7 +48,7 @@ const SHEET: Record<Mode, { title: string; confirm: string; path: string }> = {
   proof: { title: 'Reference + slip', confirm: 'Save & send advice', path: 'proof' },
 };
 
-export function PaymentApprovals({ toApprove, toPay, toProof = [], onDone }: { toApprove: PayReq[]; toPay: PayReq[]; toProof?: PayReq[]; onDone: () => void }) {
+export function PaymentApprovals({ toApprove, toPay, toProof = [], onDone, onBulk }: { toApprove: PayReq[]; toPay: PayReq[]; toProof?: PayReq[]; onDone: () => void; onBulk?: (msg: string) => void }) {
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [sheet, setSheet] = useState<{ mode: Mode; r: PayReq } | null>(null);
@@ -96,6 +97,7 @@ export function PaymentApprovals({ toApprove, toPay, toProof = [], onDone }: { t
   return (
     <View style={s.card} testID="pay-approvals">
       {toApprove.length > 0 && <Text style={s.title}>{toApprove.length} supplier payment{toApprove.length === 1 ? '' : 's'} waiting for your approval</Text>}
+      <ApproveAllBar kind="payments" items={toApprove.map((r) => ({ id: r.req_id, number: r.number, sub: `${r.supplier_name} · ${money(r.amount, r.currency)}` }))} onDone={(m) => (onBulk ? onBulk(m) : (setMsg(m), onDone()))} />
       {toApprove.map((r) => row(r, 'approve'))}
       {toPay.length > 0 && <Text style={[s.title, toApprove.length > 0 && { marginTop: 12 }]} testID="pay-make-title">{toPay.length} approved payment{toPay.length === 1 ? '' : 's'} to make</Text>}
       {toPay.length > 0 && <Text style={s.sub}>Tap “Mark paid” the moment the transfer is done — then add the bank reference + slip so the buyer and the supplier get the payment advice.</Text>}

@@ -36,6 +36,7 @@ import { LowRatingFollowUp } from '../../components/tickets/LowRatingFollowUp';
 import { CoachingPanel } from '../../components/tickets/CoachingPanel';
 import { SparesBlock } from '../../components/tickets/SparesBlock';
 import { RequestTimeline } from '../../components/tickets/RequestTimeline';
+import { ResendApprovalLink } from '../../components/tickets/ResendApprovalLink';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -748,6 +749,9 @@ export default function TicketDetailPage() {
                 ))}
               </View>
             )}
+
+            {/* pt.569 — anyone who sees a waiting ticket can send the approver a fresh link */}
+            <ResendApprovalLink ticket={ticket as any} me={user?.employee_id || ''} onSent={loadTicket} />
 
             {/* pt.341 — "Where is my request?" — ticket hops + Procurement steps + delivery in one strip */}
             <RequestTimeline timeline={(ticket as any).timeline} />

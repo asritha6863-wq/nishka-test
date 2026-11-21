@@ -187,7 +187,7 @@ async def run_due_reminders(force: bool = False, dry_run: bool = False, now=None
     from routes.procurement import _hist, _now, get_settings
     now = now or datetime.now(timezone.utc)
     if not force and not payreq.in_remind_window(now):
-        return {"skipped": "outside 09:00–19:00 UAE / Sunday", "sent": 0}
+        return {"skipped": "outside 10:00–19:00 UAE / Sunday", "sent": 0}
     settings, today, out = await get_settings(), _today_uae(now), []
     names = (", ".join(await payreq._names(payreq.approver_ids(settings))) or "the Finance head", ", ".join(await payreq._names(payreq.payer_ids(settings))) or "Accounts")
     q = {"payment_due_date": {"$nin": [None, ""]}, "status": {"$in": list(payreq.PAYABLE_PO)}, **({"po_id": {"$in": list(po_ids)}} if po_ids else {})}
@@ -402,6 +402,81 @@ async def run_late_digest(force: bool = False, dry_run: bool = False, now=None) 
 
 class RunIn(BaseModel):
     dry_run: Optional[bool] = True
+
+
+# ───────────────────────── (5) pt.569 — morning slip reminder (owner: 10:00 UAE, Mon–Sat, like the late list) ─────────────────────────
+async def slip_rows() -> dict:
+    """Paid in one tap, reference + slip still missing → grouped by the person who marked them paid (QA rows only to QA people)."""
+    from routes.procurement import get_settings
+    out, fallback = {}, None
+    async for r in db[payreq.COLL].find({"status": "paid", "proof_pending": True}, {"_id": 0, "history": 0, "asked": 0, "notified": 0}).sort("paid_at", 1):
+        eid = str((r.get("paid_by") or {}).get("employee_id") or "")
+        if not eid:
+            fallback = fallback if fallback is not None else payreq.payer_ids(await get_settings())
+            eid = fallback[0] if fallback else ""
+        po = await db.proc_purchase_orders.find_one({"po_id": r["po_id"]}, {"_id": 0, "created_by": 1, "number": 1})
+        if not eid or (po and await payreq._is_test(po) and not await payreq._is_test({"created_by": {"employee_id": eid}})):
+            continue
+        out.setdefault(eid, []).append(r)
+    return out
+
+
+def _slip_messages(rows: list, first: str) -> tuple:
+    board = f"{alerts._base_url()}/api/portal?page=procurement&route=/payment-board"
+    head = f"📎 {len(rows)} payment{'' if len(rows) == 1 else 's'} marked paid — reference + slip still to add"
+    lines = [f"• {r['number']} · {r['supplier_name']} · {alerts._money(r['amount'], r.get('currency'))} · paid {_ddmm(_date(r.get('paid_at')))} · {r['po_number']}" for r in rows]
+    wa = f"{head}\n" + "\n".join(lines[:15]) + (f"\n…and {len(lines) - 15} more" if len(lines) > 15 else "") + \
+        "\nThe buyer and the supplier get the payment advice only after you add them — phone: Procurement → Payment board → Add reference + slip." + f"\nPayment board: {board}"
+    html_rows = [(f"{r['number']} · {r['supplier_name']}", f"{alerts._money(r['amount'], r.get('currency'))} · marked paid {_ddmm(_date(r.get('paid_at')))} · {r['po_number']}") for r in rows]
+    lead = f"Hi {first}, you marked these supplier payments paid but the bank reference + payment slip are not added yet. The payment advice goes to the buyer and the supplier only once they are in. You get this every working morning until they are done."
+    return head, wa, alerts._html(head.replace("📎 ", ""), lead, html_rows, "Open the payment board", board, "#B45309")
+
+
+async def run_slip_reminder(force: bool = False, dry_run: bool = False, now=None) -> dict:
+    """Every working morning from 10:00 UAE (Mon–Sat), once per day: whoever marked a payment paid without the reference + slip."""
+    from pymongo.errors import DuplicateKeyError
+    from routes.procurement import get_settings
+    now = now or datetime.now(timezone.utc)
+    u = payreq._uae(now)
+    key = f"slip_reminder:{u.date().isoformat()}"
+    if not force and not dry_run:
+        if u.weekday() == 6 or not (LATE_HOUR <= u.hour < 19):
+            return {"skipped": "not a working morning"}
+        if await db.proc_flags.find_one({"_id": key}):
+            return {"skipped": "already sent today"}
+    groups = await slip_rows()
+    people = {p["employee_id"]: p for p in await alerts._contacts({"employee_id": {"$in": list(groups)}})} if groups else {}
+    if dry_run:
+        return {"dry_run": True, "to": [{"employee_id": e, "name": (people.get(e) or {}).get("name"), "count": len(rs), "numbers": [r["number"] for r in rs]} for e, rs in groups.items()]}
+    if not groups:
+        return {"sent": 0, "skipped": "nothing waiting for a slip"}
+    if not force:
+        try:
+            await db.proc_flags.insert_one({"_id": key, "at": now.isoformat()})
+        except DuplicateKeyError:
+            return {"skipped": "already sent today"}
+    settings, sent = await get_settings(), []
+    for eid, rs in groups.items():
+        p = people.get(eid)
+        if not p:
+            continue
+        head, wa, html = _slip_messages(rs, alerts._first(p.get("name")))
+        sent += await alerts._dispatch(kind="slip_reminder", pr={"pr_id": None, "number": key, "branch": ""}, people=[p], wa_text=wa, subject=f"[Nishka One] {head}", html=html,
+                                       settings=settings, notif_title=head[:80], notif_type="procurement", ref=("procurement", "payment-board"),
+                                       notif_message=f"{len(rs)} payment(s) marked paid — add the bank reference + slip so the payment advice goes out.")
+    if not force:
+        await db.proc_flags.update_one({"_id": key}, {"$set": {"sent": sent}})
+    return {"sent": len(sent), "recipients": sent}
+
+
+@router.post("/payments/slip-reminder")
+async def slip_reminder_now(body: RunIn, request: Request):
+    """Admins: preview (default) or send the morning slip reminder now (does not count as today's automatic one)."""
+    from routes.procurement import _ctx
+    _a, _s, caps = await _ctx(request)
+    if not caps["admin"]:
+        raise HTTPException(status_code=403, detail="Admins only")
+    return await run_slip_reminder(force=True, dry_run=body.dry_run is not False)
 
 
 @router.post("/payments/unasked-summary")

@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 LOGO_MAX_BYTES = 2 * 1024 * 1024
 DEFAULT_LOGO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "po_logo_default.png")
 SIG_NUDGE_LOG = "proc_signature_nudge_log"
-SIG_NUDGE_HOUR_UAE = 9
+SIG_NUDGE_HOUR_UAE = 10   # pt.569 — owner rule: morning reminders at 10:00 UAE, Mon–Sat
 EMAILABLE = ("issued", "partially_received", "received", "billed")   # pt.563 — bill POs go to the supplier for acceptance too
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -366,13 +366,13 @@ async def check_and_nudge(po: dict, settings: dict, actor: Optional[dict] = None
 
 
 async def run_signature_reminders(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
-    """Daily from 09:00 UAE (Mon–Sat): draft POs whose signature boxes are still blank → remind the missing signers, once per PO per day."""
+    """Daily from 10:00 UAE (Mon–Sat): draft POs whose signature boxes are still blank → remind the missing signers, once per PO per day."""
     from routes.procurement import get_settings
     settings = await get_settings()
     now = alerts._now()
     now_uae = now + timedelta(hours=4)
     if not force and (now_uae.weekday() == 6 or now_uae.hour < SIG_NUDGE_HOUR_UAE):
-        return {"skipped": True, "reason": "Sunday / before 09:00 UAE", "nudged": 0}
+        return {"skipped": True, "reason": "Sunday / before 10:00 UAE", "nudged": 0}
     day = now_uae.date().isoformat()
     results, nudged = [], 0
     async for po in db.proc_purchase_orders.find({"status": "draft"}, {"_id": 0, "history": 0}):
@@ -606,7 +606,7 @@ from fastapi.responses import HTMLResponse  # noqa: E402
 ACK_TOKENS = "proc_po_ack_tokens"
 ACK_TTL = timedelta(days=7)  # pt.516 — owner: the supplier's secure PO / PDF link works 7 days
 ACK_REMIND_AFTER_WD = 2      # pt.352 — working days without a confirmation before the request is re-sent
-ACK_REMIND_HOUR_UAE = 9
+ACK_REMIND_HOUR_UAE = 10
 
 
 def _ack_hash(raw: str) -> str:
@@ -1051,14 +1051,14 @@ async def escalate_ack(po: dict, settings: dict, n: int) -> dict:
 
 
 async def run_supplier_ack_reminders(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
-    """Mon–Sat from 09:00 UAE: e-mailed POs with no supplier confirmation after 2 working days → WhatsApp + e-mail chase (once · 3× · forever per Settings,
+    """Mon–Sat from 10:00 UAE: e-mailed POs with no supplier confirmation after 2 working days → WhatsApp + e-mail chase (once · 3× · forever per Settings,
     once per PO per day); when the automatic reminders are used up (or after the 3rd in 'forever' mode) the buyer + procurement team are told once."""
     from routes.procurement import get_settings
     settings = await get_settings()
     now = alerts._now()
     now_uae = now + timedelta(hours=4)
     if not force and (now_uae.weekday() == 6 or now_uae.hour < ACK_REMIND_HOUR_UAE):
-        return {"skipped": True, "reason": "Sunday / before 09:00 UAE", "sent": 0}
+        return {"skipped": True, "reason": "Sunday / before 10:00 UAE", "sent": 0}
     day = now_uae.date().isoformat()
     mx = ack_max(settings)
     results, sent, escalated = [], 0, 0

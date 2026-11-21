@@ -5,6 +5,7 @@ import { get } from '../api';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Empty, Notice, useAsync } from '../ui';
 import { money, fmtDate, fmtDateTime, PRIORITY, typeOf } from '../format';
+import { ApproveAll } from '../components/ApproveAll';
 
 // pt.544 — a USD / INR request shows its own currency (est_total is the AED value used for limits)
 const prTotal = (r) => (r.currency && r.currency !== 'AED' ? money(r.est_total_fc ?? r.est_total, r.currency) : money(r.est_total));
@@ -14,7 +15,9 @@ const NEXT = { goods_received: { label: 'Confirm goods received', icon: PackageC
 export default function Approvals() {
   const nav = useNavigate();
   const { caps } = useAuth();
-  const { data, loading } = useAsync(() => get('/api/procurement/approvals/inbox'), []);
+  const { data, loading, reload } = useAsync(() => get('/api/procurement/approvals/inbox'), []);
+  const [bulkMsg, setBulkMsg] = React.useState('');
+  const bulkDone = (m) => { setBulkMsg(m); reload(); };
   if (loading) return <Spinner />;
   const d = data || {};
   const empty = !d.count;
@@ -23,9 +26,10 @@ export default function Approvals() {
     <>
       <PageHeader eyebrow="Inbox" title="Approvals & actions" sub={empty ? 'You are all caught up.' : `${d.count} item(s) need your decision${agingN ? ` · ${agingN} aging` : ''}`} />
       {agingN > 0 && <div className="mb-4"><Notice tone="warn" testId="inbox-aging-notice">{agingN} requisition{agingN === 1 ? ' has' : 's have'} been waiting more than the allowed working days — they are listed first.</Notice></div>}
+      {bulkMsg && <div className="mb-4" onClick={() => setBulkMsg('')}><Notice tone="success" testId="inbox-bulk-msg">{bulkMsg}</Notice></div>}
       {empty && <Card><Empty title="Nothing waiting for you" hint="Only the steps that are yours show here — requisitions, PO / delivery / invoice / payment steps, invoices and POs that need your action." /></Card>}
       {d.pos_to_approve?.length > 0 && (
-        <Card title={`Purchase orders awaiting your approval · ${d.pos_to_approve.length}`} pad={false} className="mb-4 rise" testId="inbox-po-approvals" right={<span className="text-[11.5px] text-ink/45">open one to approve or reject — it goes to the supplier after the last box</span>}>
+        <Card title={`Purchase orders awaiting your approval · ${d.pos_to_approve.length}`} pad={false} className="mb-4 rise" testId="inbox-po-approvals" right={<span className="inline-flex items-center gap-3"><span className="text-[11.5px] text-ink/45">open one to approve or reject — it goes to the supplier after the last box</span><ApproveAll kind="pos" rows={d.pos_to_approve} idKey="po_id" label={(r) => `${r.supplier?.name || ''} · ${r.branch} · ${money(r.total, r.currency)} · your box: ${r.my_label}`} onDone={bulkDone} testPrefix="bulk-pos" /></span>}>
           <Table testId="inbox-po-approve" rows={d.pos_to_approve} rowKey={(r) => r.po_id} onRow={(r) => nav(`/purchase-orders/${r.po_id}`)} cols={[
             { h: 'PO', render: (r) => <><span className="num font-bold" data-testid={`inbox-po-approve-${r.number}`}>{r.number}</span><div className="text-[11px] text-ink/45 num">{r.pr_number}</div></> },
             { h: 'Supplier', render: (r) => r.supplier?.name },
@@ -39,7 +43,7 @@ export default function Approvals() {
       )}
       {[['payments_to_approve', 'Supplier payments awaiting your approval', 'inbox-pay-approve', 'open the PO to approve or reject — Accounts pays after you approve'],
         ['payments_to_pay', 'Approved supplier payments to make', 'inbox-pay-make', 'pay, then open the PO → Mark paid with the bank reference']].map(([k, title, tid, hint]) => d[k]?.length > 0 && (
-        <Card key={k} title={`${title} · ${d[k].length}`} pad={false} className="mb-4 rise" testId={tid} right={<span className="text-[11.5px] text-ink/45">{hint}</span>}>
+        <Card key={k} title={`${title} · ${d[k].length}`} pad={false} className="mb-4 rise" testId={tid} right={<span className="inline-flex items-center gap-3"><span className="text-[11.5px] text-ink/45">{hint}</span>{k === 'payments_to_approve' && <ApproveAll kind="payments" rows={d[k]} idKey="req_id" label={(r) => `${r.supplier_name} · ${r.po_number} · ${money(r.amount, r.currency)} · asked by ${r.requested_by?.name || '—'}`} onDone={bulkDone} testPrefix="bulk-payments" />}</span>}>
           <Table testId={`${tid}-table`} rows={d[k]} rowKey={(r) => r.req_id} onRow={(r) => nav(`/purchase-orders/${r.po_id}`)} cols={[
             { h: 'Request', render: (r) => <><span className="num font-bold" data-testid={`${tid}-${r.number}`}>{r.number}</span><div className="text-[11px] text-ink/45 num">{r.po_number}</div></> },
             { h: 'Supplier', key: 'supplier_name' },
@@ -52,7 +56,7 @@ export default function Approvals() {
         </Card>
       ))}
       {d.requisitions?.length > 0 && (
-        <Card title={`Requisitions awaiting your approval · ${d.requisitions.length}`} pad={false} className="mb-4 rise" testId="inbox-requisitions">
+        <Card title={`Requisitions awaiting your approval · ${d.requisitions.length}`} pad={false} className="mb-4 rise" testId="inbox-requisitions" right={<ApproveAll kind="requisitions" rows={d.requisitions} idKey="pr_id" label={(r) => `${r.branch} · ${r.requested_by?.name || ''} · ${prTotal(r)}${r.my_steps?.length ? ` · ${r.my_steps.join(' + ')}` : ''}`} onDone={bulkDone} testPrefix="bulk-requisitions" />}>
           <Table testId="inbox-pr" rows={d.requisitions} rowKey={(r) => r.pr_id} onRow={(r) => nav(`/requisitions/${r.pr_id}`)} cols={[
             { h: 'Number', render: (r) => <><span className="num font-bold">{r.number}</span><div className="mt-0.5"><span className={`pill !py-0 !px-2 text-[10.5px] ${typeOf(r.request_type || 'purchase').cls}`} data-testid={`inbox-type-${r.number}`}>{typeOf(r.request_type || 'purchase').short}</span></div></> },
             { h: 'Store', render: (r) => <>{r.branch}{r.for_department && <div className="text-[11px] text-ink/45">for {r.for_department}</div>}{r.category_name && <div className="text-[11px] text-ink/45">{r.category_name}</div>}</> },

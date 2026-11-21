@@ -628,9 +628,9 @@ async def list_all(request: Request, status: str = "open", limit: int = 200):
             "open_total": _r2(sum(r["amount"] for r in rows if r["status"] in OPEN))}
 
 
-# ───────────────────────── pt.518 — reminders: every 3 working days (Mon–Sat), 09:00–19:00 UAE, e-mail only ─────────────────────────
+# ───────────────────────── pt.518 — reminders: every 3 working days (Mon–Sat), 10:00–19:00 UAE, e-mail only ─────────────────────────
 REMIND_WD = 3
-REMIND_WINDOW = (9, 19)
+REMIND_WINDOW = (10, 19)   # pt.569 — owner rule: every morning reminder from 10:00 UAE, Mon–Sat
 
 
 def _uae(dt) -> datetime:
@@ -655,12 +655,12 @@ def in_remind_window(now) -> bool:
 
 async def run_payment_reminders(force: bool = False, dry_run: bool = False, now=None, req_ids: Optional[list] = None) -> dict:
     """Hourly from the procurement scheduler: a request waiting 3+ working days for the Finance head's approval (or, once approved, for
-    Accounts to pay) → e-mail to them with the buyer copied; again every 3 working days while it waits. Only 09:00–19:00 UAE, never Sunday."""
+    Accounts to pay) → e-mail to them with the buyer copied; again every 3 working days while it waits. Only 10:00–19:00 UAE, never Sunday."""
     from routes import approval_engine
     from routes.procurement import get_settings
     now = now or datetime.now(timezone.utc)
     if not force and not in_remind_window(now):
-        return {"skipped": "outside 09:00–19:00 UAE / Sunday", "sent": 0}
+        return {"skipped": "outside 10:00–19:00 UAE / Sunday", "sent": 0}
     settings, out, sent = await get_settings(), [], 0
     q = {"status": {"$in": list(OPEN)}, **({"req_id": {"$in": list(req_ids)}} if req_ids else {})}
     async for rec in db[COLL].find(q, {"_id": 0, "history": 0, "asked": 0, "notified": 0}):
@@ -794,7 +794,7 @@ async def backfill_candidates() -> list:
 
 
 async def run_pay_nudge_backfill(dry_run: bool = False, force: bool = False, now=None) -> dict:
-    """Owner choice: ONE reminder for the POs issued before this feature. Hourly loop on the live server (09:00–19:00 UAE, not Sunday);
+    """Owner choice: ONE reminder for the POs issued before this feature. Hourly loop on the live server (10:00–19:00 UAE, not Sunday);
     the marker in proc_flags keeps it to a single run (claimed before sending)."""
     from pymongo.errors import DuplicateKeyError
     from routes.procurement import get_settings
@@ -804,7 +804,7 @@ async def run_pay_nudge_backfill(dry_run: bool = False, force: bool = False, now
         if done:
             return {"skipped": "already ran", "ran": done}
         if not force and not in_remind_window(now):
-            return {"skipped": "outside 09:00–19:00 UAE / Sunday"}
+            return {"skipped": "outside 10:00–19:00 UAE / Sunday"}
         try:
             await db.proc_flags.insert_one({"_id": BACKFILL_KEY, "at": now.isoformat()})
         except DuplicateKeyError:

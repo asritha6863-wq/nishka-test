@@ -1,6 +1,6 @@
 """v213.63 — Unassigned-Director Reminder Scheduler.
 
-Daily check (08:30 UAE) that finds every active salesperson whose
+Daily check (10:00 UAE, Mon–Sat) that finds every active salesperson whose
 `director_id` is still empty more than `STALE_DAYS` after their joining
 date and:
 
@@ -30,8 +30,8 @@ router = APIRouter(prefix="/api/unassigned-director-reminder", tags=["Unassigned
 
 UAE_OFFSET = timedelta(hours=4)
 STALE_DAYS = 7
-FIRE_HOUR_UAE = 8       # ~08:30 UAE
-FIRE_MINUTE_UAE = 30
+FIRE_HOUR_UAE = 10      # pt.569 — owner rule: morning reminders at 10:00 UAE, Mon–Sat (was 08:30 daily)
+FIRE_MINUTE_UAE = 0
 CHECK_INTERVAL_MIN = 30
 REMINDER_LOG_COL = "unassigned_director_reminder_log"
 
@@ -240,7 +240,7 @@ async def _loop():
             await fill_blank_heads()
             if _enabled:
                 now = _now_uae()
-                if now.hour == FIRE_HOUR_UAE and now.minute >= FIRE_MINUTE_UAE \
+                if now.weekday() != 6 and now.hour == FIRE_HOUR_UAE and now.minute >= FIRE_MINUTE_UAE \
                         and now.minute < FIRE_MINUTE_UAE + CHECK_INTERVAL_MIN:
                     await fire_reminders(force=False)
         except Exception as e:

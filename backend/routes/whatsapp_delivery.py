@@ -32,7 +32,7 @@ SOURCE_LABELS = {
     "routes.excel_upload": "Uploads", "helpers.security_alerts": "Security", "helpers.roster_sanity": "Roster", "routes.whatsapp_engati": "Test send",
     "routes.whatsapp_delivery": "Delivery digest",
 }
-DIGEST_HOUR_UAE = 11                 # pt.318 — daily flagged-numbers digest to IT (+ 007/107)
+DIGEST_HOUR_UAE = 10                 # pt.318 — daily flagged-numbers digest to IT (+ 007/107)
 DIGEST_DAYS = 7
 DIGEST_LOG = "whatsapp_digest_log"
 UAE = timedelta(hours=4)
@@ -306,7 +306,7 @@ async def sends_for(request: Request, ref_type: str, ref_id: str):
     return {"connection": await _connection_block(conn), "rows": rows}
 
 
-# ───────────────────────────── pt.318 — 11:00 UAE flagged-numbers digest ─────────────────────────────
+# ───────────────────────────── pt.318 — flagged-numbers digest (10:00 UAE Mon–Sat since pt.569) ─────────────────────────────
 async def digest_recipients() -> List[dict]:
     """pt.516 — only the people who may see delivery status: 007 + SuperAdmin role."""
     from routes.procurement_alerts import _contacts
@@ -336,15 +336,15 @@ def _digest_text(flagged: List[dict], first: str, link: str, day_label: str) -> 
 
 
 async def run_flagged_digest(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
-    """Once a day at 11:00 UAE (first minute at/after); skipped when nothing is flagged. In-app + WhatsApp to IT + 007/107."""
+    """Once a day at 10:00 UAE, Mon–Sat (first minute at/after; pt.569 owner rule — was 11:00 daily); skipped when nothing is flagged. In-app + WhatsApp to IT + 007/107."""
     from routes.procurement_alerts import app_url, _first
     from routes.whatsapp_service import send_whatsapp_text
     from helpers.notifications import create_bulk_notifications
     now_uae = _now() + UAE
     day = now_uae.date().isoformat()
     if not force:
-        if now_uae.hour < DIGEST_HOUR_UAE:
-            return {"skipped": True, "reason": "before digest hour"}
+        if now_uae.weekday() == 6 or now_uae.hour < DIGEST_HOUR_UAE:
+            return {"skipped": True, "reason": "Sunday / before digest hour"}
         if await db[DIGEST_LOG].find_one({"day": day}):
             return {"skipped": True, "reason": "already ran today"}
     flagged = await flagged_now()

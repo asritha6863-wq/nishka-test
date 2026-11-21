@@ -6,10 +6,11 @@ import Colors from '../../constants/Colors';
 import { api, openAuthedUrl } from '../../services/api';
 import { DhText } from '../Dirham';
 import { money, ddmmyyyy } from './shared';
+import { ApproveAllBar } from './ApproveAllBar';
 
 export type PoToApprove = { po_id: string; number: string; pr_number?: string; branch: string; supplier?: { name?: string }; total: number; lines: { description: string; qty: number; unit?: string }[]; line_count: number; my_label: string; asked_at?: string; prepared_by?: string };
 
-export function PoApprovals({ rows, onDone }: { rows: PoToApprove[]; onDone: () => void }) {
+export function PoApprovals({ rows, onDone, onBulk }: { rows: PoToApprove[]; onDone: () => void; onBulk?: (msg: string) => void }) {
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [reject, setReject] = useState<PoToApprove | null>(null);
@@ -25,6 +26,7 @@ export function PoApprovals({ rows, onDone }: { rows: PoToApprove[]; onDone: () 
     <View style={s.card} testID="po-approvals">
       <Text style={s.title}>{rows.length} purchase order{rows.length === 1 ? '' : 's'} waiting for your approval</Text>
       <Text style={s.sub}>Each signature box approves in turn — the PO goes to the supplier only after the last one.</Text>
+      <ApproveAllBar kind="pos" items={rows.map((po) => ({ id: po.po_id, number: po.number, sub: `${po.supplier?.name || 'Supplier'} · ${money(po.total)}` }))} onDone={(m) => (onBulk ? onBulk(m) : (setMsg(m), onDone()))} />
       {!!msg && <Text style={s.msg} testID="po-approvals-msg">{msg}</Text>}
       {rows.map((po) => (
         <View key={po.po_id} style={s.item} testID={`po-approve-${po.number}`}>

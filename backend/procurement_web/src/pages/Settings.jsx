@@ -366,7 +366,7 @@ export default function Settings() {
             </Card>
           )}
           <Card title="Supplier confirmation chase" className="rise rise-4" testId="settings-ack-chase">
-            <p className="text-[12.5px] text-ink/60 mb-3">When a PO is e-mailed to a supplier it carries a one-tap “confirm” link. If nothing comes back after <b>2 working days (Mon–Sat)</b> the supplier is chased — a WhatsApp to the number on the supplier card and / or the PO e-mail re-sent with the PDF — every 2 working days, from 09:00 UAE. When the automatic reminders are used up the buyer who raised the PO and the procurement team are told on WhatsApp and in the app.</p>
+            <p className="text-[12.5px] text-ink/60 mb-3">When a PO is e-mailed to a supplier it carries a one-tap “confirm” link. If nothing comes back after <b>2 working days (Mon–Sat)</b> the supplier is chased — a WhatsApp to the number on the supplier card and / or the PO e-mail re-sent with the PDF — every 2 working days, from 10:00 UAE. When the automatic reminders are used up the buyer who raised the PO and the procurement team are told on WhatsApp and in the app.</p>
             <div className="grid sm:grid-cols-2 gap-4 items-end">
               <Field label="How persistent" hint="In the last option the buyer is told after the 3rd reminder and the chase carries on."><select className="input" value={form.ack_chase_mode} onChange={(e) => setForm({ ...form, ack_chase_mode: e.target.value })} disabled={ro} data-testid="settings-ack-mode">
                 <option value="once">Once, then tell the buyer</option>
@@ -417,7 +417,7 @@ export default function Settings() {
             )}
           </Card>
           <Card title="PO copy reminders" className="rise rise-4" testId="settings-po-copy">
-            <p className="text-[12.5px] text-ink/60 mb-3">When a purchase order is recorded on a request (raised in the ERP) without the PO copy attached, the person who recorded it gets a WhatsApp + in-app nudge the next day from 09:00 UAE — daily, at most three times; the third one copies the HOD Supply Chain. Attaching the PO copy stops it — <b>replying to the WhatsApp reminder with a photo / PDF of the PO attaches it automatically</b>.</p>
+            <p className="text-[12.5px] text-ink/60 mb-3">When a purchase order is recorded on a request (raised in the ERP) without the PO copy attached, the person who recorded it gets a WhatsApp + in-app nudge the next day from 10:00 UAE (Mon–Sat) — daily, at most three times; the third one copies the HOD Supply Chain. Attaching the PO copy stops it — <b>replying to the WhatsApp reminder with a photo / PDF of the PO attaches it automatically</b>.</p>
             {(caps.admin || caps.procurement || caps.finance) && (
               <div className="flex flex-wrap gap-2">
                 <button className="btn-ghost" disabled={copyBusy} onClick={() => runPoCopy(true)} data-testid="settings-po-copy-preview"><Clock size={15} /> Preview missing PO copies</button>

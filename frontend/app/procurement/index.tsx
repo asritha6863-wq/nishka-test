@@ -18,6 +18,7 @@ import { DhText } from '../../components/Dirham';
 import { PoApprovals, PoToApprove } from '../../components/procurement/PoApprovals';
 import { PaymentApprovals, PayReq } from '../../components/procurement/PaymentApprovals';
 import { DraftPoDates } from '../../components/procurement/DraftPoDates';
+import { ApproveAllBar } from '../../components/procurement/ApproveAllBar';
 
 type Tab = 'overview' | 'requests' | 'approvals';
 const FILTERS: [string, string][] = [['open', 'Open'], ['pending', 'Awaiting approval'], ['done', 'Approved & ordered'], ['draft', 'Drafts'], ['closed', 'Rejected / closed'], ['mine', 'Mine']];
@@ -165,6 +166,7 @@ function ApprovalsTab({ onChanged }: { onChanged: () => void }) {
   const [d, setD] = useState<Inbox | null>(null);
   const [err, setErr] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [bulkMsg, setBulkMsg] = useState('');   // pt.569 — Approve all result, kept above the lists while they reload
   const load = useCallback(async () => {
     try { setD((await api.get('/procurement/approvals/inbox', { timeout: 25000 })).data); setErr(''); }
     catch (e: any) { setErr(e?.response?.data?.detail || 'Could not load your approvals'); }
@@ -174,19 +176,26 @@ function ApprovalsTab({ onChanged }: { onChanged: () => void }) {
   const onRefresh = useCallback(async () => { setRefreshing(true); await load(); setRefreshing(false); }, [load]);
   if (!d && !err) return <ActivityIndicator color={Colors.primary} style={{ marginTop: 30 }} />;
   const desk = (d?.pos_to_issue.length || 0) + (d?.invoices.length || 0);
+  const bulk = async (m: string) => { setBulkMsg(m); await load(); onChanged(); };
   return (
     <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />} testID="procurement-approvals">
       {!!err && <Text style={styles.err}>{err}</Text>}
       {d && (
         <>
+          {!!bulkMsg && (
+            <TouchableOpacity style={styles.bulkMsg} onPress={() => setBulkMsg('')} testID="procurement-bulk-msg">
+              <Ionicons name="checkmark-circle" size={16} color="#047857" /><Text style={styles.bulkMsgTxt}>{bulkMsg}</Text>
+            </TouchableOpacity>
+          )}
           <DraftPoDates refresh={d} />
-          <PoApprovals rows={d.pos_to_approve || []} onDone={async () => { await load(); onChanged(); }} />
-          <PaymentApprovals toApprove={d.payments_to_approve || []} toPay={d.payments_to_pay || []} toProof={d.payments_to_proof || []} onDone={async () => { await load(); onChanged(); }} />
+          <PoApprovals rows={d.pos_to_approve || []} onDone={async () => { await load(); onChanged(); }} onBulk={bulk} />
+          <PaymentApprovals toApprove={d.payments_to_approve || []} toPay={d.payments_to_pay || []} toProof={d.payments_to_proof || []} onDone={async () => { await load(); onChanged(); }} onBulk={bulk} />
           <View style={[styles.card, { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]} testID="procurement-inbox">
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Ionicons name="alert-circle" size={16} color="#92400E" />
               <Text style={[styles.cardTitle, { color: '#92400E', flex: 1 }]} testID="procurement-inbox-count">{d.requisitions.length ? `${d.requisitions.length} request${d.requisitions.length === 1 ? '' : 's'} waiting for your decision` : 'Nothing waiting for your decision'}</Text>
             </View>
+            <ApproveAllBar kind="requisitions" items={d.requisitions.map((r) => ({ id: r.pr_id, number: r.number, sub: `${r.branch} · ${byName(r)}` }))} onDone={bulk} />
             {d.requisitions.map((r) => <InboxItem key={r.pr_id} row={r} busy={act.busy === r.pr_id} onAct={(a) => act.startAction(r, a)} testPrefix="pr-inbox" />)}
           </View>
           {d.to_convert.length > 0 && (
@@ -225,6 +234,8 @@ function ApprovalsTab({ onChanged }: { onChanged: () => void }) {
 }
 
 const styles = StyleSheet.create({
+  bulkMsg: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 10, borderRadius: 10, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0' },
+  bulkMsgTxt: { flex: 1, fontSize: 12.5, fontWeight: '700', color: '#047857' },
   container: { flex: 1, backgroundColor: Colors.background },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderBottomWidth: 1, borderBottomColor: Colors.border, backgroundColor: Colors.cardBackground },
   headerTitle: { fontSize: 18, fontWeight: '800', color: Colors.textPrimary },

@@ -2,6 +2,11 @@
 
 These are **non-negotiable** rules for any code change. Adding to / refactoring this codebase MUST follow these. They exist because each one was earned through a bug that bit production.
 
+## 0. ⏰ Reminder timing — OWNER RULE (pt.569, 21/11/2026): 10:00 UAE, Monday to Saturday — never ask again
+
+**Rule**: every once-a-morning reminder / digest / nudge in ANY module (new or changed) fires at **10:00 UAE, Monday to Saturday** (Sunday off), once per day (claim a `proc_flags` / log key before sending). The owner said: *"This is the permanent fix across everybody. Don't ask these questions… 10 am only… on any other module also."* Do NOT put reminder time / day questions in `ask_human`. Applied in pt.569: payment reminders / due-date reminders (`payreq.REMIND_WINDOW = (10, 19)`), late-payments list + slip reminder (`paydue.LATE_HOUR`), PO nudges (`alerts.PO_NUDGE_HOUR_UAE`), signature + supplier-confirm reminders (`po_docs.SIG_NUDGE_HOUR_UAE`, `ACK_REMIND_HOUR_UAE`), unassigned-director reminder (was 08:30 daily), WhatsApp flagged-numbers digest (was 11:00 daily), Sameer's one-time resend. Not touched (times the owner set in a Settings screen, or not once-a-morning): Helpdesk daily plan / weekly digest hours (Ticket Routing → Helpdesk engine), CRM wisher / scheme / doc-expiry / security / HR-expiry schedules, hourly SLA reminders, evening (18:00+) nudges, monthly reports, birthday greetings.
+
+
 ## 1. 📅 Date format — DD/MM/YYYY everywhere (user-facing)
 
 **Rule**: Every date or date-range that a human user will see — in any PDF, Excel, email, dashboard chip, toast, modal, etc. — MUST be rendered as **DD/MM/YYYY** (compact) or **DD MMM YYYY** (long form for cover pages). No exceptions. No `MM/DD/YYYY`, no `YYYY-MM-DD`, no `Apr 13, 2026`, no `13 April`.

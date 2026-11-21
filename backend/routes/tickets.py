@@ -1706,6 +1706,46 @@ async def approve_all_waiting(request: Request, from_id: str = "", body: Optiona
     return {"success": True, **r, "message": f"Approved {len(r['approved'])} ticket(s)" + (f" · {len(r['failed'])} could not be approved: {r['failed'][0]['error']}" if r["failed"] else "")}
 
 
+RESEND_GAP_MIN = 10   # pt.569 — one fresh link per ticket every 10 minutes (taps by several people don't flood the approver)
+
+
+@router.post("/tickets/{ticket_id}/resend-approval")
+async def resend_approval_link(ticket_id: str, request: Request):
+    """pt.569 — anyone who can see a ticket waiting for approval sends the approver a fresh WhatsApp + e-mail link (and the app bell)."""
+    from helpers.session_auth import current_actor
+    from routes.approval_adapters import _is_test
+    from routes.email_service import _is_preview_pod
+    from routes.ticket_escalation import notify_approver
+    actor = dict(current_actor(request) or {})
+    eid = str(actor.get("employee_id") or "")
+    if not eid:
+        raise HTTPException(status_code=401, detail="Sign in first")
+    t = await db.tickets.find_one({"$and": [{"ticket_id": ticket_id}, await _build_visibility_query(eid) or {}]}, {"_id": 0, "attachments": 0})
+    if not t:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    approver = str(t.get("pending_approval_by") or "")
+    if t.get("status") != "pending_approval" or not approver:
+        raise HTTPException(status_code=400, detail="This ticket is not waiting for an approval")
+    if _is_preview_pod() and not await _is_test(t.get("created_by")):
+        raise HTTPException(status_code=409, detail="Resending works on the live app only — a link made here would not open there")
+    now = datetime.now(timezone.utc)
+    name = t.get("pending_approval_by_name") or approver
+    last = (t.get("approval_resent") or {}).get("at")
+    if last and now - datetime.fromisoformat(last) < timedelta(minutes=RESEND_GAP_MIN):
+        mins = max(1, int((now - datetime.fromisoformat(last)).total_seconds() // 60))
+        raise HTTPException(status_code=429, detail=f"A fresh link went to {name} {mins} min ago — try again in a few minutes")
+    rows = await notify_approver(t, approver, resend=True)
+    row = rows[0] if rows else {"skipped": "a QA ticket never reaches real people"}
+    if row.get("skipped"):
+        raise HTTPException(status_code=400, detail=f"Could not send: {row['skipped']}")
+    by_name = actor.get("name") or eid
+    await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": {"approval_resent": {"at": now.isoformat(), "by": eid, "by_name": by_name, "to": approver, "row": row}}})
+    await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "approval_link_resent", "old_value": None, "new_value": approver,
+                                         "performed_by": eid, "performed_by_name": by_name, "details": f"Fresh approval link sent to {name} by {by_name}", "created_at": now})
+    how = [lbl for k, lbl in (("whatsapp", "WhatsApp"), ("email", "e-mail")) if str(row.get(k) or "").startswith(("sent", "suppressed"))]
+    return {"success": True, "row": row, "message": f"Fresh approval link sent to {name} — {', '.join(how + ['app bell'])}"}
+
+
 @router.post("/tickets/{ticket_id}/reject")
 async def reject_ticket(ticket_id: str, rejected_by: str = "", reason: str = ""):
     """Store Director rejects the ticket"""

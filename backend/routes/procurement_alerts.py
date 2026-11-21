@@ -550,6 +550,16 @@ def aging_messages(pr: dict, info: dict, limit: float, n: int = 1, cc_names: Opt
 
 
 # ─────────────────────────────── dispatch ───────────────────────────────
+async def _qa_only(people: list, pr: Optional[dict], po: Optional[dict]) -> list:
+    """pt.569 — a request / PO raised by a QA test account only ever reaches QA test accounts (real approvers are never pinged by tests)."""
+    owner = str(((po or {}).get("created_by") or {}).get("employee_id") or ((pr or {}).get("requested_by") or {}).get("employee_id") or "")
+    if not owner or not people or not await db.users.find_one({"employee_id": owner, "is_test_account": True}, {"_id": 1}):
+        return people
+    ids = [str(p.get("employee_id") or "") for p in people]
+    test = {u["employee_id"] async for u in db.users.find({"employee_id": {"$in": ids}, "is_test_account": True}, {"_id": 0, "employee_id": 1})}
+    return [p for p in people if str(p.get("employee_id") or "") in test]
+
+
 async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject: str, html: str, settings: dict,
                     notif_title: str, notif_type: str, exclude_id: Optional[str] = None, stage: str = "", po: Optional[dict] = None,
                     ref: Optional[tuple] = None, inapp_only: bool = False, notif_message: str = "", personalize=None, email: bool = True, whatsapp: bool = True) -> list:
@@ -560,6 +570,7 @@ async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject:
     from routes.email_service import send_email
     use_wa = settings.get("notify_whatsapp", True) and not inapp_only and whatsapp
     use_em = settings.get("notify_email", True) and not inapp_only and email
+    people = await _qa_only(people, pr, po)
     rows, seen = [], set()
     for p in people:
         eid = p.get("employee_id")
@@ -889,6 +900,10 @@ async def _loop():
                 if ltres.get("sent"):
                     logger.info("[proc-late-pay] late-payments list sent to %s (%s payment(s))", ltres["sent"], ltres.get("count"))
                 from routes.ticket_escalation import resend_open_asks_once  # pt.568 — Sameer's approval link sent again (once)
+                from routes.procurement_paydue import run_slip_reminder  # pt.569 — Bimal: paid in one tap, reference + slip still missing
+                slres = await run_slip_reminder()
+                if slres.get("sent"):
+                    logger.info("[proc-slip] slip reminder sent to %s person(s)", slres["sent"])
                 rsres = await resend_open_asks_once()
                 if any(isinstance(v, list) for v in rsres.values()):
                     logger.info("[ticket-resend] fresh approval links: %s", rsres)
@@ -904,11 +919,11 @@ async def _loop():
 PO_NUDGE_LOG = "proc_po_nudge_log"
 PO_NUDGE_AFTER_WD = 2        # working days after final approval with no PO
 PO_ESCALATE_AFTER_WD = 4     # … then also copy the Category Head(s), the requester's department head and the escalation contacts
-PO_NUDGE_HOUR_UAE = 9
+PO_NUDGE_HOUR_UAE = 10   # pt.569 — owner rule: every morning reminder at 10:00 UAE, Mon–Sat
 
 
 async def run_po_owner_reminders(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
-    """Every working day from 09:00 UAE: approved purchase requests still without a PO after 2 working days → WhatsApp + in-app to the
+    """Every working day from 10:00 UAE: approved purchase requests still without a PO after 2 working days → WhatsApp + in-app to the
     category's PO owner(s) (else the Procurement team); from 4 working days the Category Head, the requester's department head and the
     escalation contacts are copied (pt.499 — department-wise, no longer a fixed Vibin + Javeed). Once per request per day."""
     from routes.procurement import get_settings
@@ -916,7 +931,7 @@ async def run_po_owner_reminders(force: bool = False, dry_run: bool = False, req
     now = _now()
     now_uae = now + UAE
     if not force and (now_uae.weekday() == 6 or now_uae.hour < PO_NUDGE_HOUR_UAE):
-        return {"skipped": True, "reason": "Sunday / before 09:00 UAE", "nudged": 0}
+        return {"skipped": True, "reason": "Sunday / before 10:00 UAE", "nudged": 0}
     day = now_uae.date().isoformat()
     results, nudged = [], 0
     q = {"status": "approved", "request_type": {"$in": [None, "purchase"]}, "$or": [{"po_id": None}, {"po_id": {"$exists": False}}]}
@@ -959,19 +974,19 @@ async def run_po_owner_reminders(force: bool = False, dry_run: bool = False, req
 
 # ─────────────────────────────── pt.378 — PO copy missing reminder ───────────────────────────────
 PO_COPY_LOG = "proc_po_copy_nudge_log"
-PO_COPY_AFTER_HOURS = 18     # "the next day": recorded yesterday, nudged from 09:00 UAE today
+PO_COPY_AFTER_HOURS = 18     # "the next day": recorded yesterday, nudged from 10:00 UAE today
 PO_COPY_MAX_NUDGES = 3       # then it stops nagging — the 3rd one copies the Category Head + requester's department head
 
 
 async def run_po_copy_reminders(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
-    """Every day from 09:00 UAE (Mon–Sat): a PO recorded in the ERP (external_po) with NO 'po' attachment since yesterday → WhatsApp + in-app
+    """Every day from 10:00 UAE (Mon–Sat): a PO recorded in the ERP (external_po) with NO 'po' attachment since yesterday → WhatsApp + in-app
     to whoever recorded it. Once per request per day, at most PO_COPY_MAX_NUDGES times; the last one copies po_escalation_people (pt.499)."""
     from routes.procurement import get_settings
     settings = await get_settings()
     now = _now()
     now_uae = now + UAE
     if not force and (now_uae.weekday() == 6 or now_uae.hour < PO_NUDGE_HOUR_UAE):
-        return {"skipped": True, "reason": "Sunday / before 09:00 UAE", "nudged": 0}
+        return {"skipped": True, "reason": "Sunday / before 10:00 UAE", "nudged": 0}
     day = now_uae.date().isoformat()
     results, nudged = [], 0
     q = {"external_po.po_number": {"$exists": True}, "status": {"$nin": ["closed", "cancelled", "rejected", "draft"]}}

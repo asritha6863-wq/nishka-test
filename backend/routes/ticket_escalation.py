@@ -188,14 +188,14 @@ RESEND_ONCE = {"approval_resend_pt568_003": ["003"]}   # pt.568 — owner: send 
 
 async def resend_open_asks_once(now=None) -> dict:
     """Fresh WhatsApp + e-mail links for every ticket still waiting for the named approvers — once per key (claimed in proc_flags first),
-    09:00–19:00 UAE, not Sunday. Live only: a preview pod signs links with another secret and must not retire the live ones."""
+    10:00–19:00 UAE, not Sunday. Live only: a preview pod signs links with another secret and must not retire the live ones."""
     import os
     from pymongo.errors import DuplicateKeyError
     if os.environ.get("SAFETY_MODE", "false").strip().lower() in ("true", "1", "yes"):
         return {"skipped": "preview"}
     u = (now or datetime.now(timezone.utc)) + timedelta(hours=4)
-    if u.weekday() == 6 or not 9 <= u.hour < 19:
-        return {"skipped": "outside 09:00–19:00 UAE / Sunday"}
+    if u.weekday() == 6 or not 10 <= u.hour < 19:
+        return {"skipped": "outside 10:00–19:00 UAE / Sunday"}
     out = {}
     for key, ids in RESEND_ONCE.items():
         try:
