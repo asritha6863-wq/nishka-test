@@ -16,9 +16,10 @@ _NOTE_DATE = re.compile(r"PO date set to (\d{2})/(\d{2})/(\d{4})")
 
 
 async def _ctx(request: Request):
-    from routes.procurement import _ctx as ctx, can_back_date_report
+    from routes.procurement import _ctx as ctx
+    from routes.procurement_pages import page_ok
     actor, settings, caps = await ctx(request)
-    if not can_back_date_report(actor, caps):
+    if not await page_ok(actor, caps, settings, "/back-dated"):   # pt.564 — default = can_back_date_report, or ticked per person
         raise HTTPException(status_code=403, detail="The Back-Date Report is for SuperAdmin, 007, Finance and the people allowed to back-date")
     return actor
 

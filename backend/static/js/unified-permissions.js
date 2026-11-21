@@ -840,11 +840,63 @@ async function _upcLoadEmpPerms(eid) {
     html += '<button data-testid="emp-full-access" onclick="_upcEmpFullAccess()" style="padding:10px 20px;background:#10B981;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">Grant Full Access</button>';
     html += '<button data-testid="emp-view-only" onclick="_upcEmpViewOnly()" style="padding:10px 20px;background:#F59E0B;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">Set View Only</button>';
     html += '</div>';
+    html += '<div id="upc-proc-pages" data-testid="upc-proc-pages" style="margin-top:18px"></div>';   // pt.564
 
     container.innerHTML = html;
+    _upcLoadProcPages(eid);
   } catch(e) {
     container.innerHTML = '<p style="color:#EF4444;padding:16px">Error loading permissions: '+e.message+'</p>';
   }
+}
+
+// pt.564 — Procurement pages for this employee: the job default or their own ticked list (same as Procurement → Settings → Page access)
+async function _upcLoadProcPages(eid) {
+  const box = document.getElementById('upc-proc-pages');
+  if (!box) return;
+  box.innerHTML = '<div style="color:#6B7280;font-size:12px"><i class="fas fa-spinner fa-spin" style="margin-right:6px"></i>Procurement pages…</div>';
+  try {
+    const r = await fetch(API + '/procurement/page-access/' + encodeURIComponent(eid));
+    if (!r.ok) { box.innerHTML = ''; return; }
+    const d = await r.json();
+    const own = Array.isArray(d.own_pages);
+    window._upcProcPages = { eid: eid, ticks: d.pages.slice() };
+    let h = '<div style="border:1px solid #E5E7EB;border-radius:10px;padding:14px 16px;background:#FCFCFD">';
+    h += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px"><h4 style="margin:0;font-size:14px;color:#1E293B">Procurement pages</h4>';
+    h += '<span data-testid="upc-proc-pages-mode" style="font-size:10px;padding:2px 8px;border-radius:4px;font-weight:700;color:#fff;background:' + (d.is_admin ? '#10B981' : own ? '#F59E0B' : '#6B7280') + '">' + (d.is_admin ? 'ADMIN — EVERY PAGE' : own ? 'OWN LIST' : 'JOB DEFAULT') + '</span></div>';
+    if (d.is_admin) {
+      h += '<p style="font-size:12px;color:#6B7280;margin:0">Admins always see every Procurement page.</p></div>';
+      box.innerHTML = h; return;
+    }
+    h += '<p style="font-size:12px;color:#6B7280;margin:0 0 10px">Which pages they see inside Procurement (pages not ticked are also blocked when opened from a link). Needs the Procurement module above.</p>';
+    h += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px 14px;margin-bottom:12px">';
+    d.catalog.forEach(function (p) {
+      const id = p.route === '/' ? 'dashboard' : p.route.slice(1);
+      h += '<label style="display:flex;gap:7px;align-items:flex-start;font-size:12.5px;cursor:pointer"><input type="checkbox" data-testid="upc-proc-page-' + id + '" ' + (d.pages.indexOf(p.route) >= 0 ? 'checked' : '') + ' onchange="_upcProcTick(\'' + p.route + '\', this.checked)" style="margin-top:2px;accent-color:#C04365">';
+      h += '<span><b style="color:#1E293B">' + _upcEsc(p.label) + '</b>' + (d.job_pages.indexOf(p.route) >= 0 ? '<span style="display:block;font-size:10.5px;color:#9CA3AF">in their job default</span>' : '') + '</span></label>';
+    });
+    h += '</div><div style="display:flex;gap:8px;flex-wrap:wrap">';
+    h += '<button data-testid="upc-proc-pages-save" onclick="_upcSaveProcPages(false)" style="padding:8px 18px;background:#C04365;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">Save Procurement pages</button>';
+    if (own) h += '<button data-testid="upc-proc-pages-reset" onclick="_upcSaveProcPages(true)" style="padding:8px 16px;background:#fff;color:#1E293B;border:1.5px solid #1E293B;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">Back to job default</button>';
+    h += '</div></div>';
+    box.innerHTML = h;
+  } catch (e) { box.innerHTML = ''; }
+}
+
+function _upcProcTick(route, on) {
+  const st = window._upcProcPages; if (!st) return;
+  st.ticks = st.ticks.filter(function (r) { return r !== route; });
+  if (on) st.ticks.push(route);
+}
+
+async function _upcSaveProcPages(reset) {
+  const st = window._upcProcPages; if (!st) return;
+  try {
+    const r = await fetch(API + '/procurement/page-access/' + encodeURIComponent(st.eid), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pages: reset ? null : st.ticks }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Save failed');
+    if (typeof showToast === 'function') showToast(reset ? 'Back to the job default' : 'Procurement pages saved', 'success');
+    _upcLoadProcPages(st.eid);
+  } catch (e) { alert(e.message || 'Save failed'); }
 }
 
 // pt.402 — apply a lock preset: tick exactly its modules in the editor, then (on confirm) lock via the server

@@ -63,8 +63,9 @@ async def _po_rows(extra: Optional[dict] = None) -> tuple:
 async def _board_ctx(request: Request) -> tuple:
     """(settings, pay scope) — pt.555: a payer outside Finance sees only her categories' POs and bills (None = everything)."""
     from routes.procurement import _ctx, pay_scope
+    from routes.procurement_pages import page_ok
     actor, settings, caps = await _ctx(request)
-    if not can_board(actor, caps, settings):
+    if not await page_ok(actor, caps, settings, "/payments-board", "/payments-calendar"):   # pt.564 — default = can_board, or ticked per person
         raise HTTPException(status_code=403, detail="The payments board is for Accounts, the Finance head, procurement and admins")
     return settings, await pay_scope(actor, caps)
 

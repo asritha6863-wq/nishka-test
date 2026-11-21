@@ -11,6 +11,7 @@ import { SetupChecklistsCard } from '../SetupChecklistsCard';
 import { SetupExtrasCard } from '../SetupExtrasCard';
 import { CurrencySettingsCard } from '../components/CurrencySettings.jsx';
 import { ImportBuyerFields } from '../components/ImportBuyerFields.jsx';
+import { PageAccessCard } from '../components/PageAccessCard.jsx';
 
 /* pt.343 — the logo printed top-right on every PO PDF (SuperAdmin upload; the official Nishka logo is the default) */
 function LogoBox({ logo, canManage, onChanged }) {
@@ -272,6 +273,7 @@ export default function Settings() {
           </div>
         </Card>
         <div className="space-y-4">
+          {caps.admin && <PageAccessCard users={users} />}
           <CategoriesCard users={users} canManage={caps.admin || caps.procurement} />
           <CategoryFollowersCard users={users} />
           <BudgetsCard branches={branches} />

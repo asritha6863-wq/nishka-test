@@ -242,6 +242,8 @@ from routes import approver_access  # pt.559 — Permission Center: approvers wh
 app.include_router(approver_access.router)
 from routes import procurement_docs  # pt.560 — supplier card + PO documents
 app.include_router(procurement_docs.router)
+from routes import procurement_pages  # pt.564 — who sees which Procurement page
+app.include_router(procurement_pages.router)
 from routes import ticket_sim  # pt.560 — SIM package + monthly cost check
 app.include_router(ticket_sim.router)
 from routes import procurement_po_approval, procurement_inbox  # pt.516 — PO approval boxes · supplier e-mail replies read from the mailbox

@@ -85,7 +85,7 @@ function Sidebar({ inboxCount, open, onClose }) {
         </div>
       </div>
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-0.5">
-        {NAV.filter((n) => !n.caps || n.caps.some((c) => caps[c]) || (n.show && n.show(me))).map((n) => (
+        {NAV.filter((n) => (Array.isArray(me?.pages) ? me.pages.includes(n.to) : (!n.caps || n.caps.some((c) => caps[c]) || (n.show && n.show(me))))).map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end} onClick={onClose} data-testid={`nav-${n.label.toLowerCase().replace(/[^a-z]+/g, '-')}`}
             className={({ isActive }) => `flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold transition-colors ${isActive ? 'bg-brand text-white shadow-[0_8px_20px_-8px_rgba(192,67,101,.9)]' : 'text-white/65 hover:bg-white/[0.07] hover:text-white'}`}>
             <n.icon size={17} /><span className="flex-1">{n.label}</span>
@@ -143,7 +143,27 @@ function BuildBanner() {
   );
 }
 
+/* pt.564 — a page that is not open for this person (job default or their own ticked list) — also when opened from a link */
+const PAGE_ROUTES = [...NAV.map((n) => n.to), '/my-signature'];
+const guardKey = (path) => {
+  const parts = path.split('/');
+  if (path === '/' || parts[1] === 'travel' || (parts[2] && parts[2] !== 'new')) return path === '/' ? '/' : null;   // detail pages follow the record's own rights
+  return PAGE_ROUTES.includes('/' + parts[1]) ? '/' + parts[1] : null;
+};
+function NoAccess({ route }) {
+  const n = NAV.find((x) => x.to === route);
+  return (
+    <div className="card max-w-lg p-7 rise" data-testid="page-no-access">
+      <div className="section-title mb-1">Procurement</div>
+      <h2 className="text-lg font-extrabold">{n ? n.label : 'This page'} is not open for you</h2>
+      <p className="text-ink/60 mt-2 text-[13px]">Ask an admin to tick it for you — Procurement → Settings → Page access, or Permission Center → Employee Overrides.</p>
+      <NavLink to="/" className="btn-primary mt-5 inline-flex" data-testid="page-no-access-home">Go to the dashboard</NavLink>
+    </div>
+  );
+}
+
 function Shell() {
+  const { me } = useAuth();
   const [inboxCount, setInboxCount] = useState(0);
   const [open, setOpen] = useState(false);
   const loc = useLocation();
@@ -174,7 +194,7 @@ function Shell() {
       )}
       <main className={EMBED ? 'px-1 py-1 max-w-[1400px]' : 'px-5 sm:px-8 py-7 max-w-[1400px]'}>
         <BuildBanner />
-        <Routes>
+        {(() => { const k = guardKey(loc.pathname); return Array.isArray(me?.pages) && k && !me.pages.includes(k) && (k !== '/' || loc.pathname === '/'); })() ? <NoAccess route={guardKey(loc.pathname)} /> : <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/approvals" element={<Approvals />} />
           <Route path="/requisitions" element={<Requisitions />} />
@@ -209,7 +229,7 @@ function Shell() {
           <Route path="/travel/settings" element={<TravelSettings />} />
           <Route path="/travel/settings/inbound-guide" element={<InboundGuide />} />
           <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        </Routes>}
       </main>
     </div>
   );

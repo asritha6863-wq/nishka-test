@@ -215,8 +215,9 @@ async def _save_scan(doc: dict, fields: dict, actor: dict, via: str) -> dict:
     return scan
 
 
-def _gate(caps: dict) -> None:
-    if not caps["quote_scanner"]:  # pt.441 — procurement team + the named "Quote scanners" (Settings)
+async def _gate(actor: dict, caps: dict, settings: dict) -> None:
+    from routes.procurement_pages import page_ok
+    if not await page_ok(actor, caps, settings, "/quote-scan"):  # pt.441 — procurement team + the named "Quote scanners" · pt.564 — or ticked per person
         raise HTTPException(status_code=403, detail="Quotation scanning is for the procurement team and the named quote scanners (Procurement → Settings)")
 
 
@@ -259,7 +260,7 @@ def _used_text(u: dict) -> str:
 async def quote_scan_upload(request: Request, file: UploadFile = File(...), via: str = "app"):
     """Upload + read in one go → a pending scan the UI shows for review."""
     actor, settings, caps = await _ctx(request)
-    _gate(caps)
+    await _gate(actor, caps, settings)
     doc = await catalog._store(file, actor, None)
     fields = await _scan_file(doc)
     return await _save_scan(doc, fields, actor, via if via in ("web", "app") else "app")
@@ -269,7 +270,7 @@ async def quote_scan_upload(request: Request, file: UploadFile = File(...), via:
 async def quote_scan_from_file(body: FromFileIn, request: Request):
     """Read an attachment that is already uploaded (file_id)."""
     actor, settings, caps = await _ctx(request)
-    _gate(caps)
+    await _gate(actor, caps, settings)
     doc = await db[catalog.FILES].find_one({"file_id": body.file_id, "deleted": {"$ne": True}}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Attachment not found")
@@ -281,7 +282,7 @@ async def quote_scan_from_file(body: FromFileIn, request: Request):
 async def list_quote_scans(request: Request, status: str = "pending", limit: int = 30):
     """My scans (admins see everyone's) — pending ones are waiting to become a PO (WhatsApp hand-off lands here)."""
     actor, settings, caps = await _ctx(request)
-    _gate(caps)
+    await _gate(actor, caps, settings)
     q = {"status": {"$in": status.split(",")}} if status else {}
     if not caps["admin"]:
         q["created_by.employee_id"] = str(actor.get("employee_id"))
@@ -292,7 +293,7 @@ async def list_quote_scans(request: Request, status: str = "pending", limit: int
 @router.get("/quote-scan/{scan_id}")
 async def get_quote_scan(scan_id: str, request: Request):
     actor, settings, caps = await _ctx(request)
-    _gate(caps)
+    await _gate(actor, caps, settings)
     scan = await _get_scan(scan_id, actor, caps)
     used = await already_used(scan.get("ref_no") or "", (scan.get("supplier") or {}).get("name") or "", (scan.get("supplier_match") or {}).get("supplier_id") or "") if scan.get("status") == "pending" else None
     return {**scan, "already_used": used, "already_used_text": _used_text(used) if used else "", "direct_po": bool(caps["admin"]), "default_branch": str(actor.get("branch_id") or settings.get("ho_branch") or "HO").upper()}
@@ -301,7 +302,7 @@ async def get_quote_scan(scan_id: str, request: Request):
 @router.post("/quote-scan/{scan_id}/discard")
 async def discard_quote_scan(scan_id: str, request: Request):
     actor, settings, caps = await _ctx(request)
-    _gate(caps)
+    await _gate(actor, caps, settings)
     scan = await _get_scan(scan_id, actor, caps)
     if scan["status"] != "pending":
         raise HTTPException(status_code=400, detail=f"This scan is already {scan['status']}")
@@ -336,7 +337,7 @@ async def _supplier_for(body: CreateSupplier, actor: dict, ref: str) -> dict:
 async def create_from_scan(scan_id: str, body: CreateIn, request: Request):
     """Reviewed values → request + quotation (selected) + PO. Admins: PO now. Others: normal approval chain, PO auto-raised on approval."""
     actor, settings, caps = await _ctx(request)
-    _gate(caps)
+    await _gate(actor, caps, settings)
     scan = await _get_scan(scan_id, actor, caps)
     if scan["status"] != "pending":
         raise HTTPException(status_code=400, detail=f"This scan is already {scan['status']}" + (f" ({scan.get('po_number') or scan.get('pr_number')})" if scan.get("pr_number") else ""))

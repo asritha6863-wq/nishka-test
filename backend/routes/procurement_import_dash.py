@@ -33,8 +33,9 @@ async def import_pos(request: Request, show: str = "open"):
     from routes.procurement import _ctx, _po_scope_filter, supplier_copy
     from routes.procurement_payments_board import _po_rows
     from routes.procurement_po_docs import ack_state
+    from routes.procurement_pages import page_ok
     actor, settings, caps = await _ctx(request)
-    if not can_see(caps, await jewellery_owner_cats(str(actor.get("employee_id") or ""))):
+    if not await page_ok(actor, caps, settings, "/import-pos"):   # pt.564 — default = can_see, or ticked per person
         raise HTTPException(status_code=403, detail="The import PO dashboard is for procurement, Finance, the MD and the jewellery category heads")
     scope = await _po_scope_filter(actor, caps)
     q = {"supplier.country": {"$in": ["India", "Other"]}, "is_bill": {"$ne": True}, **({"status": {"$in": list(OPEN)}} if show == "open" else {"status": {"$ne": "cancelled"}})}   # pt.560 — bill POs are not imports

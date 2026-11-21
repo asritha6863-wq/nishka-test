@@ -33,6 +33,7 @@ from routes import procurement_po_docs as po_docs  # pt.343 — logo on the PDF,
 from helpers import proc_fx as fx  # pt.544 — AED / USD / INR requests → quotes → POs → invoices → payments
 from helpers import import_po  # pt.553 — jewellery import POs (own PDF layout)
 from helpers import bank_check  # pt.556 — bank on a bill vs the supplier card
+from routes import procurement_pages as page_rules  # pt.564 — page access per job / per person
 from routes.procurement_import_dash import can_see as import_dash_ok, jewellery_owner_cats as import_dash_cats  # pt.556
 
 router = APIRouter(prefix="/api/procurement", tags=["Procurement"])
@@ -881,6 +882,7 @@ async def me(request: Request):
         "po_date_limit": po_date_limit(settings),   # pt.549 — 'Create PO' back-date picker
         "can_back_date_report": can_back_date_report(actor, caps),   # pt.550 — SuperAdmin, 007, Finance, PO-date editors
         "can_edit_backdate_limit": backdate_limit_admin(actor),
+        "pages": await page_rules.allowed_pages(actor, caps, settings),   # pt.564 — Procurement pages this person sees
     }
 
 
@@ -892,8 +894,7 @@ async def _line_manager_people(eid: str) -> list:
 @router.get("/settings")
 async def read_settings(request: Request):
     actor, settings, caps = await _ctx(request)
-    if not (caps["admin"] or caps["procurement"] or caps["finance"] or caps["budget"] or caps["operations"]):
-        raise HTTPException(status_code=403, detail="Only procurement/finance/budget/operations/admin can view settings")
+    await page_rules.require_page(actor, caps, settings, "/settings")   # pt.564 — admins by default, or ticked per person
     ids = list({*(settings.get("procurement_ids") or []), *(settings.get("quote_scanner_ids") or []), *(settings.get("finance_ids") or []), *(settings.get("budget_ids") or []), *(settings.get("operations_ids") or []), *(settings.get("issue_ids") or []), *(settings.get("md_ids") or []), *(settings.get("aging_cc_ids") or []),
                 *(settings.get("senior_signer_ids") or []), *(settings.get("supplier_editor_ids") or []), *(settings.get("po_date_editor_ids") or []), *(settings.get("own_requests_only_ids") or [])})
     users = await db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1}).to_list(200) if ids else []
@@ -1772,8 +1773,7 @@ async def release_reorder_hold(hold_id: str, request: Request):
 async def reorder_holds_report(request: Request):
     """pt.280 — every active hold with age, until/days-left and the requisitions that hit it; plus recent releases."""
     actor, settings, caps = await _ctx(request)
-    if not (caps["procurement"] or caps["admin"] or caps["finance"]):
-        raise HTTPException(status_code=403, detail="Only procurement, finance or admin can see the holds report")
+    await page_rules.require_page(actor, caps, settings, "/holds")   # pt.564 — default: procurement, finance, admins
     today = (datetime.now(timezone.utc) + timedelta(hours=4)).date()
     hits: dict = {}
     async for pr in db.proc_requisitions.find({"reorder_hold_warnings.0": {"$exists": True}}, {"_id": 0, "pr_id": 1, "number": 1, "status": 1, "created_at": 1, "requested_by": 1, "reorder_hold_warnings": 1, "est_total": 1}):
@@ -3799,6 +3799,7 @@ async def settle_invoice(inv: dict, actor: dict, settings: dict, payment_ref: st
 @router.get("/inventory/stock")
 async def stock_levels(request: Request, branch: Optional[str] = None, q: Optional[str] = None):
     actor, settings, caps = await _ctx(request)
+    await page_rules.require_page(actor, caps, settings, "/inventory")   # pt.564
     filt = _branch_filter(actor, caps)
     if branch:
         filt["branch"] = branch.upper()
@@ -3827,6 +3828,7 @@ async def stock_levels(request: Request, branch: Optional[str] = None, q: Option
 @router.get("/inventory/movements")
 async def list_movements(request: Request, item_id: Optional[str] = None, branch: Optional[str] = None, limit: int = 200):
     actor, settings, caps = await _ctx(request)
+    await page_rules.require_page(actor, caps, settings, "/inventory")   # pt.564
     filt = _branch_filter(actor, caps)
     if item_id:
         filt["item_id"] = item_id
@@ -3841,6 +3843,7 @@ async def add_movement(body: MovementIn, request: Request):
     actor, settings, caps = await _ctx(request)
     if not (caps["procurement"] or caps["manager"] or caps["admin"]):
         raise HTTPException(status_code=403, detail="Only store managers or procurement can post stock movements")
+    await page_rules.require_page(actor, caps, settings, "/inventory")   # pt.564
     mtype = (body.type or "").upper()
     if mtype not in ("IN", "OUT", "ADJUST", "TRANSFER"):
         raise HTTPException(status_code=400, detail="type must be IN, OUT, ADJUST or TRANSFER")
@@ -4323,6 +4326,7 @@ async def dashboard(request: Request):
 @router.get("/audit")
 async def audit_trail(request: Request, entity_type: Optional[str] = None, q: Optional[str] = None, limit: int = 200):
     actor, settings, caps = await _ctx(request)
+    await page_rules.require_page(actor, caps, settings, "/audit")   # pt.564
     scope = _branch_filter(actor, caps)
     vis_pr, vis_po = await _visible_scope(actor, caps), await _po_scope_filter(actor, caps)
     filt: dict = dict(await _audit_scope(actor, caps, scope, {"$and": [scope, vis_pr]} if vis_pr else scope, {"$and": [scope, vis_po]} if vis_po else scope))
@@ -4337,7 +4341,8 @@ async def audit_trail(request: Request, entity_type: Optional[str] = None, q: Op
 # ─────────────────────────────── JewelStep sales API guide ───────────────────────────────
 @router.get("/erp-guide", response_class=PlainTextResponse)
 async def erp_guide(request: Request, download: bool = False):
-    await _ctx(request)
+    actor, settings, caps = await _ctx(request)
+    await page_rules.require_page(actor, caps, settings, "/erp-guide")   # pt.564
     path = os.path.join(DOCS_DIR, "JEWELSTEP_SALES_API_SPEC.md")
     if not os.path.exists(path):
         raise HTTPException(status_code=404, detail="Guide not found")
