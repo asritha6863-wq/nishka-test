@@ -1705,7 +1705,7 @@ async def approve_all_waiting(request: Request, from_id: str = "", body: Optiona
     r = await approve_all_tickets(eid, str(from_id or ""), [str(x) for x in (body.ticket_ids or [])] if body else None)
     if not r["approved"] and not r["failed"]:
         return {"success": True, **r, "message": "Nothing is waiting for your approval"}
-    return {"success": True, **r, "message": f"Approved {len(r['approved'])} ticket(s)" + (f" · {len(r['failed'])} could not be approved: {r['failed'][0]['error']}" if r["failed"] else "")}
+    return {"success": True, **r, "message": f"Approved {len(r['approved'])} ticket{'' if len(r['approved']) == 1 else 's'}" + (f" · {len(r['failed'])} could not be approved: {r['failed'][0]['error']}" if r["failed"] else "")}
 
 
 RESEND_GAP_MIN = 10   # pt.569 — one fresh link per ticket every 10 minutes (taps by several people don't flood the approver)

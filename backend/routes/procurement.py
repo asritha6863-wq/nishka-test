@@ -1960,7 +1960,9 @@ async def get_requisition(pr_id: str, request: Request):
             pr["po"]["po_date_limit"] = po_date_limit(settings, str(pr["po"].get("created_at") or ""))   # pt.549
             from routes.procurement_po_approval import current_step as _po_step   # pt.572 — PO waiting for an approver → "Resend approval link"
             _cur = _po_step(pr["po"]) if pr["po"]["status"] == "draft" else None
-            pr["po"]["approval_wait"] = {"name": _cur["name"], "label": _cur["label"], "can_resend": await can_manage_po(pr["po"], actor, caps)} if _cur and _cur.get("employee_id") else None
+            _ar, _ap = pr["po"].get("approval_resent") or {}, pr["po"].get("approval") or {}
+            pr["po"]["approval_wait"] = {"name": _cur["name"], "label": _cur["label"], "can_resend": await can_manage_po(pr["po"], actor, caps),
+                                         "resent": _ar if (_ar.get("step"), _ar.get("round")) == (_ap.get("current"), _ap.get("round")) else None} if _cur and _cur.get("employee_id") else None
     if pr.get("inv_id"):
         pr["invoice"] = await db.proc_invoices.find_one({"inv_id": pr["inv_id"]}, {"_id": 0, "history": 0, "lines": 0})
     pr["company_seal"] = pr.get("company_seal") is not False   # pt.552 — older requests: seal on

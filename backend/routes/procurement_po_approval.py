@@ -294,15 +294,15 @@ async def remind_approver(po_id: str, request: Request):
     if not cur or not cur["employee_id"]:
         raise HTTPException(status_code=400, detail="Nobody to remind — the PO is not waiting on a mapped approver")
     # pt.572 — "Resend approval link": a fresh WhatsApp one-tap + e-mail with the PDF, at most once every 10 minutes per PO step
-    from routes.procurement_resend import channels, too_soon
-    last = po.get("approval_resent") or {}
-    too_soon(last if (last.get("step"), last.get("round")) == (po["approval"].get("current"), po["approval"].get("round")) else None, cur["name"] or "the approver")
+    from routes.procurement_resend import channels, claim, release
+    rec = {"at": _now(), "by": str(actor.get("employee_id") or ""), "by_name": actor.get("name") or "", "to": cur["name"], "step": po["approval"].get("current"), "round": po["approval"].get("round")}
+    prev = await claim(db.proc_purchase_orders, {"po_id": po_id}, {"step": rec["step"], "round": rec["round"]}, rec, cur["name"] or "the approver")
     row = await _ask(po, settings, resend=True)
     if row.get("skipped"):
+        await release(db.proc_purchase_orders, {"po_id": po_id}, prev)
         raise HTTPException(status_code=400, detail=f"Could not send: {row['skipped']}")
-    rec = {"at": _now(), "by": str(actor.get("employee_id") or ""), "by_name": actor.get("name") or "", "to": cur["name"], "step": po["approval"].get("current"), "round": po["approval"].get("round")}
     from routes.procurement import _hist
-    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"approval_resent": rec}, "$push": {"history": _hist(actor, "approval_link_resent", f"Fresh approval link sent to {cur['name']} ({cur['label']})")}})
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"history": _hist(actor, "approval_link_resent", f"Fresh approval link sent to {cur['name']} ({cur['label']})")}})
     return {"ok": True, "message": f"Fresh approval link sent to {cur['name']} — {channels([row])}", "asked": row, "approval_resent": rec, "po": await get_po(po_id, request)}
 
 
