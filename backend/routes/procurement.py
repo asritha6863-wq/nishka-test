@@ -1135,7 +1135,7 @@ async def _supplier_scorecard(scope: dict, settings: dict) -> dict:
     grn_last = {g["_id"]: g["last"] for g in await db.proc_grns.aggregate([{"$match": {"po_id": {"$in": po_ids}}}, {"$group": {"_id": "$po_id", "last": {"$max": "$received_at"}}}]).to_list(5000)} if po_ids else {}
     per: Dict[str, dict] = {}
     for po in pos:
-        a = per.setdefault(po["supplier_id"], {"supplier_id": po["supplier_id"], "name": (po.get("supplier") or {}).get("name", ""), "po_count": 0, "spend": 0.0, "rated": 0, "on_time": 0,
+        a = per.setdefault(po.get("supplier_id"), {"supplier_id": po.get("supplier_id"), "name": (po.get("supplier") or {}).get("name", ""), "po_count": 0, "spend": 0.0, "rated": 0, "on_time": 0,
                                                 "late_days": [], "overdue_open": 0, "po_base": 0.0, "inv_amount": 0.0, "invoice_count": 0, "mismatch_count": 0})
         a["po_count"] += 1
         a["spend"] += float(po["total_aed"] if po.get("total_aed") is not None else po.get("total") or 0)   # pt.545 — AED (USD imports converted)

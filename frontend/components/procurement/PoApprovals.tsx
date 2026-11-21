@@ -10,7 +10,7 @@ import { ApproveAllBar } from './ApproveAllBar';
 
 export type PoToApprove = { po_id: string; number: string; pr_number?: string; branch: string; supplier?: { name?: string }; total: number; lines: { description: string; qty: number; unit?: string }[]; line_count: number; my_label: string; asked_at?: string; prepared_by?: string };
 
-export function PoApprovals({ rows, onDone, onBulk }: { rows: PoToApprove[]; onDone: () => void; onBulk?: (msg: string) => void }) {
+export function PoApprovals({ rows, onDone, onBulk }: { rows: PoToApprove[]; onDone: () => void; onBulk?: (msg: string) => void | Promise<void> }) {
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [reject, setReject] = useState<PoToApprove | null>(null);

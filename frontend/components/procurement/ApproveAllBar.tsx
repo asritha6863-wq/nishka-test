@@ -9,7 +9,7 @@ import { confirmDialog } from '../../utils/dialog';
 export type BulkKind = 'requisitions' | 'pos' | 'payments';
 type Item = { id: string; number: string; sub: string };
 
-export function ApproveAllBar({ kind, items, onDone }: { kind: BulkKind; items: Item[]; onDone: (msg: string) => void }) {
+export function ApproveAllBar({ kind, items, onDone }: { kind: BulkKind; items: Item[]; onDone: (msg: string) => void | Promise<void> }) {
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -20,7 +20,7 @@ export function ApproveAllBar({ kind, items, onDone }: { kind: BulkKind; items: 
     const n = ids ? ids.length : items.length;
     if (!(await confirmDialog(`Approve ${n}?`, `${ids ? 'Only the ticked ones are' : 'Every one in this list is'} approved, as if you pressed Approve on each. Anything that needs a note is left for you to open.`, 'Approve'))) return;
     setBusy(true); setErr('');
-    try { const r = (await api.post('/procurement/approvals/approve-all', { kind, ids: ids || undefined }, { timeout: 120000 })).data; setPicked([]); setPicking(false); onDone(r.message || 'Approved'); }
+    try { const r = (await api.post('/procurement/approvals/approve-all', { kind, ids: ids || undefined }, { timeout: 120000 })).data; setPicked([]); setPicking(false); await onDone(r.message || 'Approved'); }   // busy until the list has reloaded — no second tap on the old count
     catch (e: any) { setErr(e?.response?.data?.detail || 'Could not approve'); }
     finally { setBusy(false); }
   };

@@ -21,7 +21,7 @@ export function ResendApprovalLink({ ticket, me, onSent }: { ticket: T; me: stri
   };
   return (
     <View style={s.card} testID="ticket-resend-approval">
-      <View style={{ flex: 1 }}>
+      <View>
         <Text style={s.title}>Waiting for {name}'s approval</Text>
         <Text style={s.sub} testID="ticket-resend-last">{last?.at ? `Link last re-sent ${ddmmyyyy(last.at)}${last.by_name ? ` by ${last.by_name}` : ''}` : 'Link lost or expired? Send a fresh one.'}</Text>
         {!!msg && <Text style={[s.msg, !msg.ok && { color: '#B91C1C' }]} testID="ticket-resend-msg">{msg.text}</Text>}
@@ -35,10 +35,10 @@ export function ResendApprovalLink({ ticket, me, onSent }: { ticket: T; me: stri
 }
 
 const s = StyleSheet.create({
-  card: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 12, padding: 12, marginHorizontal: 16, marginTop: 12 },
+  card: { gap: 10, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 12, padding: 12, marginHorizontal: 16, marginTop: 12 },
   title: { fontSize: 13.5, fontWeight: '800', color: '#92400E' },
   sub: { fontSize: 11.5, color: '#6B7280', marginTop: 2 },
   msg: { fontSize: 12, fontWeight: '700', color: '#047857', marginTop: 4 },
-  btn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#B45309', borderRadius: 9, paddingHorizontal: 12, paddingVertical: 8 },
+  btn: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#B45309', borderRadius: 9, paddingHorizontal: 12, paddingVertical: 8 },
   btnTxt: { fontSize: 12.5, fontWeight: '800', color: '#fff' },
 });

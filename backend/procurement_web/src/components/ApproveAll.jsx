@@ -13,15 +13,15 @@ export function ApproveAll({ kind, rows, idKey, label, onDone, testPrefix }) {
   const close = () => { setOpen(null); setPicked([]); setErr(''); };
   const run = async () => {
     setBusy(true); setErr('');
-    try { const r = await post('/api/procurement/approvals/approve-all', { kind, ids: open === 'pick' ? picked : undefined }); close(); onDone(r.message); }
+    try { const r = await post('/api/procurement/approvals/approve-all', { kind, ids: open === 'pick' ? picked : undefined }); close(); await onDone(r.message); }
     catch (e) { setErr(e.message || 'Could not approve'); }
     finally { setBusy(false); }
   };
   const n = open === 'pick' ? picked.length : rows.length;
   return (
     <span className="inline-flex gap-1.5" onClick={(e) => e.stopPropagation()}>
-      <button className="btn-ghost btn-sm" onClick={() => setOpen('pick')} data-testid={`${testPrefix}-select`}><ListChecks size={13} /> Select…</button>
-      <button className="btn-primary btn-sm" onClick={() => setOpen('all')} data-testid={`${testPrefix}-all`}><CheckCheck size={13} /> Approve all {rows.length}</button>
+      <button className="btn-ghost btn-sm" disabled={busy} onClick={() => setOpen('pick')} data-testid={`${testPrefix}-select`}><ListChecks size={13} /> Select…</button>
+      <button className="btn-primary btn-sm" disabled={busy} onClick={() => setOpen('all')} data-testid={`${testPrefix}-all`}><CheckCheck size={13} /> {busy ? 'Refreshing…' : `Approve all ${rows.length}`}</button>
       <Modal open={!!open} onClose={close} width="max-w-lg" title={open === 'pick' ? 'Approve the ticked ones' : `Approve all ${rows.length}?`} testId={`${testPrefix}-modal`}>
         <p className="text-[12.5px] text-ink/60 mb-3">{open === 'pick' ? 'Tick what you approve — the rest stays waiting.' : 'Every one in this list is approved, exactly as if you pressed Approve on each.'} Anything that needs a note (over budget, technical validation) is left for you to open.</p>
         <div className="max-h-[50vh] overflow-auto divide-y divide-line border border-line rounded-xl">

@@ -1732,8 +1732,8 @@ async def resend_approval_link(ticket_id: str, request: Request):
     name = t.get("pending_approval_by_name") or approver
     last = (t.get("approval_resent") or {}).get("at")
     if last and now - datetime.fromisoformat(last) < timedelta(minutes=RESEND_GAP_MIN):
-        mins = max(1, int((now - datetime.fromisoformat(last)).total_seconds() // 60))
-        raise HTTPException(status_code=429, detail=f"A fresh link went to {name} {mins} min ago — try again in a few minutes")
+        mins = int((now - datetime.fromisoformat(last)).total_seconds() // 60)
+        raise HTTPException(status_code=429, detail=f"A fresh link went to {name} {f'{mins} min ago' if mins else 'just now'} — try again in a few minutes")
     rows = await notify_approver(t, approver, resend=True)
     row = rows[0] if rows else {"skipped": "a QA ticket never reaches real people"}
     if row.get("skipped"):

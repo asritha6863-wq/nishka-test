@@ -48,7 +48,7 @@ const SHEET: Record<Mode, { title: string; confirm: string; path: string }> = {
   proof: { title: 'Reference + slip', confirm: 'Save & send advice', path: 'proof' },
 };
 
-export function PaymentApprovals({ toApprove, toPay, toProof = [], onDone, onBulk }: { toApprove: PayReq[]; toPay: PayReq[]; toProof?: PayReq[]; onDone: () => void; onBulk?: (msg: string) => void }) {
+export function PaymentApprovals({ toApprove, toPay, toProof = [], onDone, onBulk }: { toApprove: PayReq[]; toPay: PayReq[]; toProof?: PayReq[]; onDone: () => void; onBulk?: (msg: string) => void | Promise<void> }) {
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [sheet, setSheet] = useState<{ mode: Mode; r: PayReq } | null>(null);

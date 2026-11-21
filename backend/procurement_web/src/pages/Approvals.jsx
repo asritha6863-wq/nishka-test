@@ -17,7 +17,7 @@ export default function Approvals() {
   const { caps } = useAuth();
   const { data, loading, reload } = useAsync(() => get('/api/procurement/approvals/inbox'), []);
   const [bulkMsg, setBulkMsg] = React.useState('');
-  const bulkDone = (m) => { setBulkMsg(m); reload(); };
+  const bulkDone = (m) => { setBulkMsg(m); return reload(); };
   if (loading) return <Spinner />;
   const d = data || {};
   const empty = !d.count;
