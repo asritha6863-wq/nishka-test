@@ -22,6 +22,7 @@ function PersonPages({ person, ticks, setTicks, onSave, busy }) {
   if (person.is_admin) return <Notice tone="info" testId="page-access-admin">{person.name} is an admin — admins always see every Procurement page.</Notice>;
   return (
     <div data-testid="page-access-person">
+      {!person.has_module && <div className="mb-2"><Notice tone="warn" testId="page-access-no-module">{person.name} cannot open Procurement at all yet — these pages only apply once Procurement is given in Permission Center → Employee Overrides.</Notice></div>}
       <div className="text-[12px] text-ink/60 mb-2" data-testid="page-access-mode">{own ? <><b className="text-ink">Own list</b> — exactly the ticked pages.</> : <><b className="text-ink">Job default</b> — ticking and saving makes this their own list.</>}</div>
       <div className="grid sm:grid-cols-2 gap-1.5 mb-3">
         {person.catalog.map((p) => (
@@ -55,7 +56,7 @@ export function PageAccessCard({ users }) {
   };
   const save = async (pages) => {
     setBusy(true);
-    try { const p = await put(`/api/procurement/page-access/${encodeURIComponent(eid)}`, { pages }); setPerson(p); setTicks(p.pages); load(); toast(pages === null ? 'Back to the job default' : 'Pages saved', 'success'); }
+    try { const p = await put(`/api/procurement/page-access/${encodeURIComponent(eid)}`, { pages }); await load(); setPerson(p); setTicks(p.pages); toast(pages === null ? 'Back to the job default' : 'Pages saved', 'success'); }
     catch (e) { toast(e.detail || 'Save failed', 'error'); } finally { setBusy(false); }
   };
   return (

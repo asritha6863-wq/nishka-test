@@ -1,3 +1,6 @@
+> **pt.564 (21/11/2026):** `cd /app/backend && python3 tests/_pt564_checks.py` (26, QA 9001/9011/9012/9013 own lists reset before + after). API: `RUN_LIVE_DATA=1 python3 -m pytest tests/test_pt564_page_access_api.py -p no:xdist`. UI: `tests/ui_pt564_page_access.py 9011` (~6 min, run with setsid nohup; slow preview → read texts with patient waits). Only ever PUT /api/procurement/page-access for QA ids; reset with {pages:null}. 9013 has no Procurement module on live; 9011/9012 have the module but not the portal tile.
+
+
 > **pt.563 (21/11/2026):** `cd /app/backend && python3 tests/_pt563_checks.py` (23, QA only: PR-/PO-/SINV-QA563-<n>, supplier 'QA563-T Agency', e-mails suppressed on preview, self-cleaning). Never call `auto_send_bill_po` / 'Send to supplier for acceptance' on a REAL bill PO from tests (PO-2026-0007 would e-mail Red Pencil on live).
 
 

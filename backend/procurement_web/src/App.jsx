@@ -151,7 +151,7 @@ const guardKey = (path) => {
   return PAGE_ROUTES.includes('/' + parts[1]) ? '/' + parts[1] : null;
 };
 function NoAccess({ route }) {
-  const n = NAV.find((x) => x.to === route);
+  const n = NAV.find((x) => x.to === route) || (route === '/my-signature' ? { label: 'My signature' } : null);
   return (
     <div className="card max-w-lg p-7 rise" data-testid="page-no-access">
       <div className="section-title mb-1">Procurement</div>

@@ -867,7 +867,8 @@ async function _upcLoadProcPages(eid) {
       h += '<p style="font-size:12px;color:#6B7280;margin:0">Admins always see every Procurement page.</p></div>';
       box.innerHTML = h; return;
     }
-    h += '<p style="font-size:12px;color:#6B7280;margin:0 0 10px">Which pages they see inside Procurement (pages not ticked are also blocked when opened from a link). Needs the Procurement module above.</p>';
+    h += '<p style="font-size:12px;color:#6B7280;margin:0 0 10px">Which pages they see inside Procurement (pages not ticked are also blocked when opened from a link).</p>';
+    if (!d.has_module) h += '<div data-testid="upc-proc-pages-no-module" style="margin:0 0 10px;padding:8px 10px;border-radius:8px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;font-size:11.5px"><i class="fas fa-exclamation-triangle" style="margin-right:6px"></i><b>' + _upcEsc(d.name) + ' cannot open Procurement yet</b> — tick Procurement (View) in the module table above and save; these pages apply after that.</div>';
     h += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px 14px;margin-bottom:12px">';
     d.catalog.forEach(function (p) {
       const id = p.route === '/' ? 'dashboard' : p.route.slice(1);

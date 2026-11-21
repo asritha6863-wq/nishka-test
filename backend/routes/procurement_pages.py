@@ -93,10 +93,12 @@ async def _person(eid: str) -> dict:
     u = await db.users.find_one({"employee_id": str(eid)}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "department": 1, "is_admin": 1})
     if not u:
         raise HTTPException(status_code=404, detail="Employee not found")
+    from helpers.permissions import verify_permission
     actor, settings, caps = await scoped_actor(dict(u))
     own = await own_list(eid)
+    has_module = await verify_permission(str(eid), "procurement", "view")   # the pages only matter once Procurement itself is open for them
     job = await job_pages(actor, caps, settings)
-    return {"employee_id": u["employee_id"], "name": u.get("name") or "", "role": u.get("role"), "is_admin": bool(caps["admin"]),
+    return {"employee_id": u["employee_id"], "name": u.get("name") or "", "role": u.get("role"), "is_admin": bool(caps["admin"]), "has_module": bool(has_module),
             "job_pages": job, "own_pages": own, "pages": list(ROUTES) if caps["admin"] else (own if own is not None else job),
             "catalog": [{"route": r, "label": lb, "group": g, "group_label": GROUPS[g]} for r, lb, g in PAGES]}
 
