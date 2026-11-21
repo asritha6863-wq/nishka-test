@@ -1,3 +1,6 @@
+> **pt.567 (21/11/2026):** `cd /app/backend && python3 tests/_pt567_checks.py` (41, QA only: PR-/PO-/PAYRQ-QA567-<n>, Monday summary only to QA 9011/9012 with week key unasked_summary:2030-W02, self-cleaning). UI seed `python3 tests/_pt567_ui_seed.py` → ALWAYS `--remove`. Never call `POST /api/procurement/payments/unasked-summary` with dry_run=false (real Tharique / Javeed / Bimal bells). The pt.566 one-time live reminder has ALREADY run (proc_flags pay_nudge_backfill_pt566) — never delete that marker.
+
+
 > **pt.566 (21/11/2026):** `cd /app/backend && python3 tests/_pt566_checks.py` (36, QA only: PR-/PO-/PAYRQ-QA566-<n>, QA marker `pay_nudge_backfill_QA566`, self-cleaning). UI seed `python3 tests/_pt566_ui_seed.py` (PO-QA566-UI-01 issued + reminder, PO-QA566-UI-02 with PAYRQ-QA566-UI-01) → ALWAYS `--remove`. NEVER call `POST /api/procurement/pay-nudges/backfill` with dry_run=false or `run_pay_nudge_backfill()` without a QA key from the preview — it would mark the live one-time reminder as done while messages are suppressed. Never press 'Send for approval' on a payment from UI tests (real PAYRQ counter).
 
 

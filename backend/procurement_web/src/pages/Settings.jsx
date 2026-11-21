@@ -149,7 +149,7 @@ function People({ label, ids, onChange, users, disabled, testId, hint, empty }) 
       <div className="flex flex-wrap gap-2 mb-2 min-h-[32px]">
         {!ids.length && <span className="text-[12.5px] text-ink/45 italic" data-testid={`${testId}-empty`}>{empty || 'Nobody assigned — SuperAdmin and COOs act by default.'}</span>}
         {ids.map((id) => (
-          <span key={id} className="pill bg-ink text-white !py-1 !pl-3" data-testid={`${testId}-chip-${id}`}>{byId[id]?.name || id} <span className="opacity-60 num">{id}</span>
+          <span key={id} className="pill bg-ink text-white !py-1 !pl-3" data-testid={`${testId}-chip-${id}`}>{byId[id]?.name || (users.length ? id : 'loading…')} <span className="opacity-60 num">{id}</span>
             {!disabled && <button onClick={() => onChange(ids.filter((x) => x !== id))} className="ml-1 rounded-full hover:bg-white/20 p-0.5" aria-label="Remove"><X size={12} /></button>}</span>
         ))}
       </div>
