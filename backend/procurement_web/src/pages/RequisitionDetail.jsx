@@ -5,7 +5,7 @@ import { get, post, upload, openFile } from '../api';
 import { DhText, CurName } from '../components/Money';
 import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Table, Badge, Modal, Field, Input, Select, Textarea, useToast, Notice, useAsync, Empty } from '../ui';
-import { money, fmtDate, fmtDateTime, qty, PRIORITY, OPEN_STAGES, POST_APPROVAL, DOC_KIND, typeOf } from '../format';
+import { money, moneyText, fmtDate, fmtDateTime, qty, PRIORITY, OPEN_STAGES, POST_APPROVAL, DOC_KIND, typeOf } from '../format';
 import { Lifecycle } from '../components/Lifecycle';
 import { SetupTickets } from '../components/SetupTickets';
 import { DateInput } from '../components/DateInput';
@@ -38,7 +38,7 @@ function PayHint({ h, nav }) {
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <b className="num">{h.number}</b> to {h.supplier} is {h.status === 'issued' ? 'issued' : h.status.replace('_', ' ')} · total <b className="num">{m(h.total)}</b>{h.paid > 0 && <> · paid <b className="num">{m(h.paid)}</b></>}.{' '}
-          {paidUp ? 'Fully paid.' : open.length ? <span data-testid="pr-pay-open">{open.map((r) => `${r.number} (${m(r.amount)}) — ${r.status === 'requested' ? `waiting for ${(h.approver_names || []).join(', ') || 'the Finance head'}'s approval` : `approved, ${(h.payer_names || []).join(', ') || 'Accounts'} to pay`}`).join(' · ')}.</span>
+          {paidUp ? 'Fully paid.' : open.length ? <span data-testid="pr-pay-open">{open.map((r) => `${r.number} (${moneyText(r.amount, h.currency)}) — ${r.status === 'requested' ? `waiting for ${(h.approver_names || []).join(', ') || 'the Finance head'}'s approval` : `approved, ${(h.payer_names || []).join(', ') || 'Accounts'} to pay`}`).join(' · ')}.</span>
             : <>When the payment is due, ask Accounts for it on the PO — <b>{accounts}</b> are told at once, {(h.approver_names || []).join(', ') || 'the Finance head'} approves, then {(h.payer_names || []).join(', ') || 'Accounts'} pays.</>}
         </div>
         {h.can_request && <button className="btn-primary !py-1.5 !px-3 text-[12px] shrink-0" onClick={() => nav(`/purchase-orders/${h.po_id}?ask=pay`)} data-testid="pr-pay-ask-btn">{open.length || h.paid > 0 ? 'Ask for more / balance' : 'Ask Accounts for payment'}</button>}

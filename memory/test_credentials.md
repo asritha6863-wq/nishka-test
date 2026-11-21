@@ -1,3 +1,6 @@
+> **pt.566 (21/11/2026):** `cd /app/backend && python3 tests/_pt566_checks.py` (36, QA only: PR-/PO-/PAYRQ-QA566-<n>, QA marker `pay_nudge_backfill_QA566`, self-cleaning). UI seed `python3 tests/_pt566_ui_seed.py` (PO-QA566-UI-01 issued + reminder, PO-QA566-UI-02 with PAYRQ-QA566-UI-01) → ALWAYS `--remove`. NEVER call `POST /api/procurement/pay-nudges/backfill` with dry_run=false or `run_pay_nudge_backfill()` without a QA key from the preview — it would mark the live one-time reminder as done while messages are suppressed. Never press 'Send for approval' on a payment from UI tests (real PAYRQ counter).
+
+
 > **pt.564 (21/11/2026):** `cd /app/backend && python3 tests/_pt564_checks.py` (26, QA 9001/9011/9012/9013 own lists reset before + after). API: `RUN_LIVE_DATA=1 python3 -m pytest tests/test_pt564_page_access_api.py -p no:xdist`. UI: `tests/ui_pt564_page_access.py 9011` (~6 min, run with setsid nohup; slow preview → read texts with patient waits). Only ever PUT /api/procurement/page-access for QA ids; reset with {pages:null}. 9013 has no Procurement module on live; 9011/9012 have the module but not the portal tile.
 
 
