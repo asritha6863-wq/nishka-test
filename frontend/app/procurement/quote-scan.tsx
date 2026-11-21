@@ -31,7 +31,7 @@ const newId = () => Math.random().toString(36).slice(2, 10);
 function EmailPoBlock({ po }: { po: any }) {
   const [to, setTo] = useState<string>(po?.supplier?.email || '');
   const [note, setNote] = useState('');
-  const [due, setDue] = useState<string>(po?.due_suggestion || '');   // pt.568 — payment due date asked when the PO is issued
+  const [due, setDue] = useState<string>(po?.payment_due?.date || po?.due_suggestion || '');   // pt.568 — payment due date asked when the PO is issued
   const [noDue, setNoDue] = useState(false);
   const draft = po.status === 'draft';
   const dueOk = !draft || noDue || !!due;

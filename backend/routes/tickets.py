@@ -1277,6 +1277,7 @@ async def _build_visibility_query(viewer_id: str) -> dict:
                 {"store_id": branch_id},
                 {"created_by": viewer_id},
                 {"assigned_to": viewer_id},
+                {"pending_approval_by": viewer_id},  # pt.568 — approvers always see what waits for them
             ]}
         elif level == "own":
             return {"$or": [
@@ -1322,6 +1323,7 @@ async def _build_visibility_query(viewer_id: str) -> dict:
                 {"store_id": branch_id},
                 {"created_by": viewer_id},
                 {"assigned_to": viewer_id},
+                {"pending_approval_by": viewer_id},  # pt.568 — approvers always see what waits for them
             ]}
         elif level == "own":
             return {"$or": [

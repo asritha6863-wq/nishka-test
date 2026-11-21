@@ -8,7 +8,7 @@ import { confirmDialog } from '../../utils/dialog';
 
 type T = { ticket_id: string; title?: string };
 
-export function PendingApproveAll({ tickets, renderCard, onDone }: { tickets: T[]; renderCard: (t: any) => React.ReactNode; onDone: () => void }) {
+export function PendingApproveAll({ tickets, renderCard, onDone }: { tickets: T[]; renderCard: (t: any) => React.ReactNode; onDone: (msg: string) => void }) {
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -20,7 +20,7 @@ export function PendingApproveAll({ tickets, renderCard, onDone }: { tickets: T[
     setBusy(true); setMsg('');
     try {
       const r = (await api.post('/tickets/approve-all', ids ? { ticket_ids: ids } : {}, { timeout: 90000 })).data;
-      setMsg(r.message || 'Approved'); setPicked([]); setPicking(false); onDone();
+      setPicked([]); setPicking(false); onDone(r.message || 'Approved');
     } catch (e: any) { setMsg(e?.response?.data?.detail || 'Could not approve'); }
     finally { setBusy(false); }
   };
@@ -37,7 +37,7 @@ export function PendingApproveAll({ tickets, renderCard, onDone }: { tickets: T[
           : tickets.length > 1 && <TouchableOpacity style={s.ok} disabled={busy} onPress={() => run(null)} testID="pending-approve-all-btn">
             {busy ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="checkmark-done" size={15} color="#fff" />}<Text style={s.okTxt}>Approve all {tickets.length}</Text></TouchableOpacity>}
       </View>
-      {!!msg && <Text style={s.msg} testID="pending-approve-msg">{msg}</Text>}
+      {!!msg && <Text style={[s.msg, { color: "#B91C1C" }]} testID="pending-approve-error">{msg}</Text>}
       {tickets.map((t) => picking ? (
         <TouchableOpacity key={t.ticket_id} style={s.pickRow} onPress={() => toggle(t.ticket_id)} testID={`pending-pick-${t.ticket_id}`}>
           <Ionicons name={picked.includes(t.ticket_id) ? 'checkbox' : 'square-outline'} size={22} color={picked.includes(t.ticket_id) ? '#0F766E' : '#9CA3AF'} />

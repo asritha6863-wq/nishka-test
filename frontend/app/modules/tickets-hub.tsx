@@ -90,6 +90,7 @@ export default function TicketsHubPage() {
   const setMyBucket = (b: Bucket) => setBuckets((m) => ({ ...m, [activeTab]: b }));
   const sortedTab = ['my-tickets', 'it-queue', 'team-tickets', 'all'].includes(activeTab);
   const [mySort, setMySort] = useState<SortMode>('urgent');
+  const [approveMsg, setApproveMsg] = useState('');  // pt.568 — survives the reload after Approve all
   const [search, setSearch] = useState('');  // pt.538 — store / invoice / ticket no. / name, across every bucket
   
   // Create ticket modal
@@ -423,8 +424,9 @@ export default function TicketsHubPage() {
               <TouchableOpacity
                 key={tab.key}
                 style={[styles.tab, activeTab === tab.key && styles.tabActive]}
-                onPress={() => setActiveTab(tab.key)}
+                onPress={() => { setActiveTab(tab.key); setApproveMsg(''); }}
                 data-testid={`ticket-tab-${tab.key}`}
+                testID={`ticket-tab-${tab.key}`}
               >
                 <Ionicons 
                   name={tab.icon as any} 
@@ -465,6 +467,11 @@ export default function TicketsHubPage() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         contentContainerStyle={{ paddingBottom: 100 }}
       >
+        {activeTab === 'pending' && !!approveMsg && (
+          <TouchableOpacity style={styles.approveMsg} onPress={() => setApproveMsg('')} testID="pending-approve-msg">
+            <Ionicons name="checkmark-circle" size={16} color="#047857" /><Text style={styles.approveMsgTxt}>{approveMsg}</Text>
+          </TouchableOpacity>
+        )}
         {contentLoading ? (
           <View style={{ paddingVertical: 60, alignItems: 'center' }}>
             <ActivityIndicator size="large" color={Colors.primary} />
@@ -498,7 +505,7 @@ export default function TicketsHubPage() {
                 </TouchableOpacity>
               </View>
             ) : activeTab === 'pending' ? (
-              <PendingApproveAll tickets={tickets} renderCard={renderTicketCard} onDone={loadData} />
+              <PendingApproveAll tickets={tickets} renderCard={renderTicketCard} onDone={(m) => { setApproveMsg(m); loadData(); }} />
             ) : (
               tickets.map(ticket => renderTicketCard(ticket))
             )}
@@ -510,6 +517,8 @@ export default function TicketsHubPage() {
 }
 
 const styles = StyleSheet.create({
+  approveMsg: { flexDirection: 'row', alignItems: 'center', gap: 6, margin: 12, marginBottom: 0, padding: 10, borderRadius: 10, backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0' },
+  approveMsgTxt: { flex: 1, fontSize: 13, fontWeight: '700', color: '#047857' },
   container: {
     flex: 1,
     backgroundColor: Colors.background,
