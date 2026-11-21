@@ -20,6 +20,7 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import { MistakesEntry } from '../../components/tickets/MistakesEntry';
+import { PendingApproveAll } from '../../components/tickets/PendingApproveAll';
 import { MyTicketsFilter, arrangeTickets, Bucket, SortMode } from '../../components/tickets/MyTicketsFilter';
 import { TicketSearchBox, matchTicket } from '../../components/tickets/TicketSearch';
 
@@ -496,6 +497,8 @@ export default function TicketsHubPage() {
                   <Text style={styles.createButtonText}>Create Ticket</Text>
                 </TouchableOpacity>
               </View>
+            ) : activeTab === 'pending' ? (
+              <PendingApproveAll tickets={tickets} renderCard={renderTicketCard} onDone={loadData} />
             ) : (
               tickets.map(ticket => renderTicketCard(ticket))
             )}

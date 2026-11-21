@@ -44,6 +44,15 @@ export default function PaymentBoard() {
       <div className="space-y-4">
         <Card pad={false} title={`Approved — ${payer} to pay · ${t.to_pay.count}`} className="rise" testId="pb-to-pay"><ReqTable rows={d.to_pay} nav={nav} d={d} step="pay" testId="pb-to-pay-table" /></Card>
         <Card pad={false} title={`Waiting for ${approver}'s approval · ${t.to_approve.count}`} className="rise rise-2" testId="pb-to-approve"><ReqTable rows={d.to_approve} nav={nav} d={d} step="approve" testId="pb-to-approve-table" /></Card>
+        {d.proof_pending?.length > 0 && <Card pad={false} title={`Paid — reference + slip still to add · ${d.proof_pending.length}`} className="rise rise-2" testId="pb-proof">
+          <Table testId="pb-proof-table" rows={d.proof_pending} rowKey={(r) => r.req_id} onRow={(r) => nav(`/purchase-orders/${r.po_id}`)} cols={[
+            { h: 'Request', render: (r) => <span className="num font-bold">{r.number}</span> },
+            { h: 'Supplier · PO', render: (r) => <><div className="font-semibold">{r.supplier_name}</div><div className="num text-[11px] text-ink/50">{r.po_number}</div></> },
+            { h: 'Paid', render: (r) => <>{fmtDateTime(r.paid_at)} · {r.paid_by?.name}</> },
+            { h: 'Since', render: (r) => <WaitPill wd={r.waiting_wd} amber={d.amber_wd} red={d.red_wd} testId={`pb-proof-wait-${r.number}`} /> },
+            { h: 'Amount', right: true, render: (r) => <b className="num">{money(r.amount, r.currency)}</b> },
+          ]} />
+        </Card>}
         <Card pad={false} title={`Issued — nobody has asked for payment yet · ${t.unasked.count}`} className="rise rise-3" testId="pb-unasked">
           <Table testId="pb-unasked-table" rows={d.unasked} rowKey={(r) => r.po_id} onRow={(r) => nav(`/purchase-orders/${r.po_id}`)} empty={<Empty title="Nothing waiting" hint="Every issued PO has a payment request." />} cols={[
             { h: 'PO', render: (r) => <><div className="num font-bold">{r.number}{r.is_bill && <span className="pill !py-0 !px-1.5 text-[10px] ml-1.5 bg-paper-2">bill</span>}</div><div className="text-[11px] text-ink/45">{r.branch} · {r.status.replace(/_/g, ' ')}</div></> },

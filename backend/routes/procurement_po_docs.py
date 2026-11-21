@@ -26,6 +26,34 @@ SIG_NUDGE_LOG = "proc_signature_nudge_log"
 SIG_NUDGE_HOUR_UAE = 9
 EMAILABLE = ("issued", "partially_received", "received", "billed")   # pt.563 — bill POs go to the supplier for acceptance too
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def split_emails(*vals) -> list:
+    """pt.568 — 'a@x.com, b@y.com; c@z.com' → ['a@x.com', 'b@y.com', 'c@z.com'] (order kept, duplicates dropped, case-insensitive)."""
+    out, seen = [], set()
+    for v in vals:
+        for a in re.split(r"[,;\s]+", str(v or "")):
+            a = a.strip().strip("<>")
+            if a and a.lower() not in seen:
+                seen.add(a.lower())
+                out.append(a)
+    return out
+
+
+def bad_emails(addrs: list) -> list:
+    return [a for a in addrs if not EMAIL_RE.match(a)]
+
+
+async def supplier_to(po: dict) -> list:
+    """Where supplier mail for this PO goes: the supplier card first (edited after the scan → the new address wins), then the PO's own copy,
+    then the address it was last mailed to."""
+    sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "email": 1}) if po.get("supplier_id") else None
+    mails = po.get("supplier_emails") or []
+    for src in ((sup or {}).get("email"), (po.get("supplier") or {}).get("email"), mails[-1].get("to") if mails else ""):
+        got = [a for a in split_emails(src) if EMAIL_RE.match(a)]
+        if got:
+            return got
+    return []
 _default_logo: Optional[bytes] = None
 
 
@@ -399,6 +427,8 @@ async def remind_signers(po_id: str, request: Request):
 class EmailIn(BaseModel):
     to: Optional[str] = None
     note: Optional[str] = None
+    payment_due_date: Optional[str] = None   # pt.568 — issue-and-email: asked when the PO is issued
+    no_due_date: Optional[bool] = False
 
 
 def bill_of(po: dict) -> Optional[dict]:
@@ -475,35 +505,38 @@ async def send_po_email(po: dict, actor: dict, settings: dict, to: str = "", not
     po_id = po["po_id"]
     st = await signature_status(po)
     require_signatures(st, "e-mailed")
-    sup_live = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "email": 1, "name": 1}) or {}
-    to = (to or "").strip() or str((po.get("supplier") or {}).get("email") or sup_live.get("email") or "").strip()
-    if not to:
+    typed = split_emails(to)
+    tos = typed or await supplier_to(po)   # pt.568 — the supplier card wins over the address copied onto the PO at the scan; several addresses allowed
+    if not tos:
         raise HTTPException(status_code=400, detail="This supplier has no e-mail address — add it on the supplier card, or type one in the box")
-    if not EMAIL_RE.match(to):
-        raise HTTPException(status_code=400, detail=f"“{to}” is not a valid e-mail address")
+    if bad_emails(tos):
+        raise HTTPException(status_code=400, detail=f"“{bad_emails(tos)[0]}” is not a valid e-mail address")
+    to = ", ".join(tos)
+    low = {a.lower() for a in tos}
     pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1, "number": 1, "branch": 1, "requested_by": 1}) or {}
     sender = await alerts._contacts({"employee_id": str(actor.get("employee_id") or "")}, active_only=False)
     extra = await alerts._contacts({"employee_id": {"$in": await po_copy_ids(pr)}})   # pt.552 — + category head + request raiser
     cc_people = list({p["employee_id"]: p for p in (sender + await alerts.po_team(pr, settings) + extra)}.values())
-    cc = list(dict.fromkeys(p["email"] for p in cc_people if p.get("email") and p["email"].lower() != to.lower()))
-    cc_names = [alerts._first(p.get("name")) for p in cc_people if p.get("email") and p["email"].lower() != to.lower()]
+    cc = list(dict.fromkeys(p["email"] for p in cc_people if p.get("email") and p["email"].lower() not in low))
+    cc_names = [alerts._first(p.get("name")) for p in cc_people if p.get("email") and p["email"].lower() not in low]
     pdf = build_po_pdf(await po_pdf_context(po, settings))
     co = settings.get('company_name') or 'Nishka Jewellery LLC'
     b = bill_of(po)
     subject = f"Purchase Order {po['number']} for {_bill_ref(b)} — please confirm · {co}" if b else f"Purchase Order {po['number']} — {co}"
-    ack_link = await mint_ack_link(po, to)  # pt.345 — supplier confirms order + delivery date from the e-mail
+    ack_link = await mint_ack_link(po, to)  # pt.345 — supplier confirms order + delivery date from the e-mail (pt.568: whoever of them confirms first)
     try:
-        res = await send_email_with_attachments([to], subject, _supplier_html(po, settings, actor, note, cc_names, ack_link), [(f"{po['number']}.pdf", pdf, "application/pdf")], cc=cc)
+        res = await send_email_with_attachments(tos, subject, _supplier_html(po, settings, actor, note, cc_names, ack_link), [(f"{po['number']}.pdf", pdf, "application/pdf")], cc=cc)
     except Exception as e:  # noqa: BLE001
         res = {"success": False, "error": str(e)}
     status = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else "failed"
     if status == "failed":
         raise HTTPException(status_code=502, detail=f"E-mail could not be sent: {res.get('error') or 'unknown error'}")
-    rec = {"at": _now(), "by": _who(actor), "to": to, "cc": cc, "cc_names": cc_names, "status": status, "version": int(po.get("version") or 0), "note": (note or "").strip()[:500], "size": len(pdf), "auto": auto}
+    rec = {"at": _now(), "by": _who(actor), "to": to, "to_list": tos, "cc": cc, "cc_names": cc_names, "status": status, "version": int(po.get("version") or 0), "note": (note or "").strip()[:500], "size": len(pdf), "auto": auto}
     txt = (f"PDF v{rec['version']} e-mailed to {to}" + (" for acceptance (automatically, bill approved)" if auto else " for acceptance" if b else "") + (f" (cc {', '.join(cc_names)})" if cc_names else "")
            + (" — suppressed on preview (Safety Mode)" if status == "suppressed" else ""))
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"supplier_emails": rec, "history": _hist(actor, "emailed_supplier", txt)},
-                                                                 "$set": {"emailed_at": rec["at"], "emailed_to": to, "emailed_status": status, "updated_at": _now()}})
+                                                                 "$set": {"emailed_at": rec["at"], "emailed_to": to, "emailed_status": status, "updated_at": _now(),
+                                                                          **({} if typed else {"supplier.email": to})}})
     await _audit(actor, "po_emailed", "purchase_order", po_id, po["number"], f"{to} · {status}" + (" · auto" if auto else ""), po.get("branch", ""))
     return rec
 
@@ -539,16 +572,15 @@ async def issue_and_email(po_id: str, body: EmailIn, request: Request):
     from routes.procurement import ActionIn, _ctx, _get_po, get_po, issue_po
     actor, settings, caps = await _ctx(request)
     po = await _get_po(po_id, actor, caps)
-    sup_live = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "email": 1}) or {}
-    to = (body.to or "").strip() or str((po.get("supplier") or {}).get("email") or sup_live.get("email") or "").strip()
-    if not to:  # address problems are reported before anything is issued
+    tos = split_emails(body.to) or await supplier_to(po)
+    if not tos:  # address problems are reported before anything is issued
         return {"ok": False, "issued_now": False, "status": "not_sent", "error": "This supplier has no e-mail address — add it on the supplier card, or type one in the box", "po": await get_po(po_id, request)}
-    if not EMAIL_RE.match(to):
-        return {"ok": False, "issued_now": False, "status": "not_sent", "error": f"“{to}” is not a valid e-mail address", "po": await get_po(po_id, request)}
+    if bad_emails(tos):
+        return {"ok": False, "issued_now": False, "status": "not_sent", "error": f"“{bad_emails(tos)[0]}” is not a valid e-mail address", "po": await get_po(po_id, request)}
     issued_now = False
     if po["status"] == "draft":
         try:
-            await issue_po(po_id, ActionIn(note="Issued together with the e-mail to the supplier"), request)
+            await issue_po(po_id, ActionIn(note="Issued together with the e-mail to the supplier", payment_due_date=body.payment_due_date, no_due_date=body.no_due_date), request)
         except HTTPException as e:  # pt.516 — still waiting for an approver / signature: nothing issued, say why
             if e.status_code != 400:
                 raise
@@ -851,7 +883,7 @@ async def whatsapp_po_to_supplier(po_id: str, body: WhatsAppIn, request: Request
     if mode == "send" and not phone:
         raise HTTPException(status_code=400, detail="Add the supplier's WhatsApp number (on the supplier or in the box) to send from the company WhatsApp")
     mails = po.get("supplier_emails") or []
-    to = str((mails[-1].get("to") if mails else "") or (po.get("supplier") or {}).get("email") or sup.get("email") or "").strip()
+    to = ", ".join(await supplier_to(po))   # pt.568 — supplier card first
     mailbox = await _mailbox()
     text = _wa_supplier_text(po, settings, actor, to, bool(mails))
     wa_url = f"https://wa.me/{phone}?text={quote(text)}" if phone else f"https://wa.me/?text={quote(text)}"
@@ -948,7 +980,7 @@ async def send_ack_reminder(po: dict, settings: dict, actor: Optional[dict] = No
     from routes.whatsapp_service import send_whatsapp_text
     mails = po.get("supplier_emails") or []
     sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "email": 1}) or {}
-    to = str((mails[-1].get("to") if mails else "") or (po.get("supplier") or {}).get("email") or sup.get("email") or "").strip()
+    to = ", ".join(await supplier_to(po))   # pt.568 — supplier card first
     phone = _supplier_phone(po, sup)
     use_email = settings.get("ack_chase_email", True) and bool(to)
     use_wa = settings.get("ack_chase_whatsapp", True) and bool(phone)

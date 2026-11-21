@@ -769,6 +769,8 @@ def is_full_access(employee_id: str = "", role: str = "") -> bool:
 
 async def verify_permission(employee_id: str, module: str, action: str) -> bool:
     """Check if an employee has permission for a specific action on a module."""
+    if action in HELPDESK_FLOOR.get(module, ()):   # pt.568 — every employee has Helpdesk
+        return True
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
     if not user:
         return False
@@ -804,8 +806,20 @@ async def verify_sales_export(employee_id: str) -> bool:
     return await verify_permission(employee_id, "sales_turnover", "export")
 
 
+# pt.568 — owner: every employee has Helpdesk (raise + follow own tickets, and approve what waits for them), whatever the overrides say
+HELPDESK_FLOOR = {"helpdesk": ["view", "add"], "helpdesk_my_tickets": ["view", "add"], "helpdesk_pending": ["view", "approve"]}
+
+
+def with_helpdesk_floor(module: str, perms: list) -> list:
+    return list(dict.fromkeys(list(perms or []) + HELPDESK_FLOOR[module])) if module in HELPDESK_FLOOR else perms
+
+
 async def get_user_permissions(employee_id: str, module: str) -> list:
-    """Get list of allowed actions for a user on a module."""
+    """Get list of allowed actions for a user on a module (Helpdesk floor applied)."""
+    return with_helpdesk_floor(module, await _user_permissions(employee_id, module))
+
+
+async def _user_permissions(employee_id: str, module: str) -> list:
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
     if not user:
         return []

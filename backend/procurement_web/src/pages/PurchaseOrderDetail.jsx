@@ -15,6 +15,7 @@ import { PoApprovalCard } from '../components/PoApproval';
 import { SendToSupplierModal, ResendBanner } from '../components/SendToSupplier';
 import { PoDateModal, PoDateNote, PoDateResend } from '../components/PoDate.jsx';
 import { DateInput } from '../components/DateInput';
+import { IssueModal, dueBody } from '../components/IssueDue';
 import { OrnamentTag, SealChoice } from '../components/LineExtras.jsx';
 import { SignedCopy } from '../components/SignedCopy.jsx';
 import { ImportPrintFields, importSeed, importLineSeed, importLineBody, importBody } from '../components/ImportPrintFields.jsx';
@@ -130,6 +131,7 @@ export default function PurchaseOrderDetail() {
   const [err, setErr] = useState('');
   const [pd, setPd] = useState({ lines: {}, valid_till: '', credit_days: 0, ref_no: '', ref_date: '' });  // pt.342 — PO PDF print details
   const [mailTo, setMailTo] = useState('');  // pt.343 — e-mail PO to supplier
+  const [due, setDue] = useState({ value: '', skip: false });  // pt.568 — payment due date asked on issue
   const [mailNote, setMailNote] = useState('');
 
   const act = async (path, body, ok) => {
@@ -207,8 +209,10 @@ export default function PurchaseOrderDetail() {
   const emailSupplier = () => { if (po.supplier?.email) sendMail(''); else { setErr(''); setMailTo(''); setModal('email'); } };
   const remindSigners = async () => { setBusy(true); try { const r = await post(`/api/procurement/purchase-orders/${id}/signatures/remind`, {}); toast(r.message, r.nudged?.length ? 'success' : 'error'); await reload(); } catch (e) { toast(e.detail || 'Could not remind', 'error'); } finally { setBusy(false); } };
   const remindSupplier = async () => { setBusy(true); try { const r = await post(`/api/procurement/purchase-orders/${id}/ack/remind`, {}); toast(r.message, 'success'); await reload(); } catch (e) { toast(e.detail || 'Could not remind the supplier', 'error'); } finally { setBusy(false); } };
+  const openIssue = () => { setDue({ value: po.payment_due?.date || po.due_suggestion || '', skip: false }); setModal('issue'); };
   const issuePo = async () => {
-    const r = await act(`/api/procurement/purchase-orders/${id}/issue`, {}, `${po.number} issued to ${po.supplier?.name}`);
+    const r = await act(`/api/procurement/purchase-orders/${id}/issue`, dueBody(due.value, due.skip), `${po.number} issued to ${po.supplier?.name}`);
+    if (r) setModal(null);
     if (r?.audit?.flags?.length) toast(<>Issued with {r.audit.flags.length} amount warning{r.audit.flags.length > 1 ? 's' : ''} — {r.audit.flags[0].text}</>, 'info');
   };
   const waAgain = async () => {   // pt.552 — one tap: e-mail the new PDF, then the company-WhatsApp note pointing to it; no e-mail / number → the Send window (share the PDF)
@@ -236,7 +240,7 @@ export default function PurchaseOrderDetail() {
           {po.can_set_po_date && <button className="btn-ghost" onClick={() => setModal('podate')} data-testid="po-date-btn"><CalendarClock size={15} /> PO date</button>}
           {po.can_send_supplier && <button className="btn-success" disabled={busy || !sigOk} title={sigTitle} onClick={() => setModal('send')} data-testid="po-send-supplier-btn"><Share2 size={15} /> Send to supplier</button>}
           {po.can_email && <button className="btn-dark" disabled={busy || !sigOk} title={sigTitle} onClick={emailSupplier} data-testid="po-email-btn"><Mail size={15} /> {lastMail ? 'E-mail again' : po.is_bill ? 'Send to supplier for acceptance' : 'E-mail to supplier'}</button>}
-          {po.status === 'draft' && po.can_manage && <button className="btn-primary" disabled={busy || !sigOk || !apOk} title={apTitle} onClick={issuePo} data-testid="po-issue-btn"><Send size={15} /> Issue to supplier</button>}
+          {po.status === 'draft' && po.can_manage && <button className="btn-primary" disabled={busy || !sigOk || !apOk} title={apTitle} onClick={openIssue} data-testid="po-issue-btn"><Send size={15} /> Issue to supplier</button>}
           {po.can_receive && <button className="btn-success" onClick={openGrn} data-testid="po-grn-btn"><PackageCheck size={15} /> Receive goods</button>}
           {po.can_invoice && <button className="btn-dark" onClick={openInv} data-testid="po-invoice-btn"><Receipt size={15} /> Record invoice</button>}
           {['received', 'partially_received'].includes(po.status) && caps.procurement && <button className="btn-ghost" onClick={() => setModal('close')} data-testid="po-close-btn"><CheckSquare size={15} /> Close PO</button>}
@@ -355,15 +359,17 @@ export default function PurchaseOrderDetail() {
           <button className={modal === 'close' ? 'btn-dark' : 'btn-danger'} disabled={busy || (modal === 'cancel' && !note.trim())} data-testid="po-action-confirm" onClick={() => act(`/api/procurement/purchase-orders/${id}/${modal}`, { note }, modal === 'close' ? 'Purchase order closed' : 'Purchase order cancelled')}>Confirm</button></div>
       </Modal>
 
+      <IssueModal po={po} open={modal === 'issue'} onClose={() => setModal(null)} onIssue={issuePo} busy={busy} value={due.value} skip={due.skip}
+        setValue={(v) => setDue({ ...due, value: v })} setSkip={(v) => setDue({ ...due, skip: v })} />
       <SendToSupplierModal po={po} open={modal === 'send'} onClose={() => setModal(null)} onEmail={po.can_email ? emailSupplier : null} onChanged={reload} />
 
       <Modal open={modal === 'email'} onClose={() => setModal(null)} width="max-w-md" title={po.is_bill ? `Send ${po.number} to the supplier for acceptance` : `E-mail ${po.number} to the supplier`} testId="po-email-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="po-email-error">{err}</Notice></div>}
         <Notice tone="warn">{po.supplier?.name} has no e-mail address on file. Type one below — the PDF goes there now; add it on the supplier card so next time it is one tap.</Notice>
-        <Field label="Supplier e-mail" className="mt-3"><Input type="email" value={mailTo} onChange={(e) => setMailTo(e.target.value)} placeholder="orders@supplier.com" data-testid="po-email-to" autoFocus /></Field>
+        <Field label="Supplier e-mail" hint="Several addresses? Separate them with a comma — any of them can confirm" className="mt-3"><Input value={mailTo} onChange={(e) => setMailTo(e.target.value)} placeholder="orders@supplier.com, accounts@supplier.com" data-testid="po-email-to" autoFocus /></Field>
         <Field label="Message (optional)" className="mt-3"><Textarea value={mailNote} onChange={(e) => setMailNote(e.target.value)} placeholder="Anything the supplier should know — delivery slot, contact at the store…" data-testid="po-email-note" /></Field>
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className="btn-dark" disabled={busy || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mailTo.trim())} data-testid="po-email-send" onClick={() => sendMail(mailTo.trim())}><Mail size={15} /> Send PDF</button></div>
+          <button className="btn-dark" disabled={busy || !mailTo.split(/[,;\s]+/).filter(Boolean).length || !mailTo.split(/[,;\s]+/).filter(Boolean).every((a) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a))} data-testid="po-email-send" onClick={() => sendMail(mailTo.trim())}><Mail size={15} /> Send PDF</button></div>
       </Modal>
 
       <PoDateModal po={po} open={modal === 'podate'} onClose={() => setModal(null)} onSaved={reload} />

@@ -1,6 +1,7 @@
 """pt.508 — approval-engine adapters: how each module loads an item, checks it still waits for an approver, summarises it for the
 one-tap page / e-mail, and approves or rejects it through the module's own endpoint code (so every rule stays in one place)."""
 from types import SimpleNamespace
+from typing import Optional
 
 from database import db
 from routes.approval_engine import Adapter, register
@@ -51,6 +52,53 @@ async def _t_no(t, sub, eid, reason):
 
 
 register(Adapter("ticket", "Helpdesk ticket", _t_load, _t_wait, _t_sum, _t_ok, _t_no, head="Nishka One · Helpdesk"))
+
+
+# pt.568 — every ticket one requester has waiting for the same approver, approved (or rejected) in one go. ref = "<requester>~<approver>"
+async def _tb_load(ref, sub):
+    req, _, eid = str(ref).partition("~")
+    rows = await db.tickets.find({"status": "pending_approval", "pending_approval_by": eid, "created_by": req}, {"_id": 0, "attachments": 0}).sort("created_at", 1).to_list(50)
+    return {"requester": req, "approver": eid, "tickets": rows, "name": rows[0].get("created_by_name") or req} if rows else None
+
+
+async def _tb_wait(b, sub, eid):
+    return b["approver"] == eid and bool(b["tickets"])
+
+
+async def _tb_sum(b, sub):
+    from routes.ticket_escalation import ticket_link
+    return {"title": f"{len(b['tickets'])} tickets from {b['name']}", "details": "",
+            "rows": [(t["ticket_id"], f"{t.get('title') or t.get('type_name') or ''} · {str(t.get('priority') or '').upper()}") for t in b["tickets"]],
+            "link": ticket_link(b["tickets"][0]["ticket_id"]), "test": await _is_test(b["requester"])}
+
+
+async def approve_all_tickets(eid: str, requester: str = "", ids: Optional[list] = None) -> dict:
+    from fastapi import HTTPException
+    from routes.tickets import approve_ticket
+    q = {"status": "pending_approval", "pending_approval_by": eid, **({"created_by": requester} if requester else {}), **({"ticket_id": {"$in": ids}} if ids else {})}
+    done, failed = [], []
+    for t in await db.tickets.find(q, {"_id": 0, "ticket_id": 1}).sort("created_at", 1).to_list(100):
+        try:
+            await approve_ticket(t["ticket_id"], approved_by=eid)
+            done.append(t["ticket_id"])
+        except HTTPException as e:
+            failed.append({"ticket_id": t["ticket_id"], "error": e.detail})
+    return {"approved": done, "failed": failed}
+
+
+async def _tb_ok(b, sub, eid):
+    r = await approve_all_tickets(eid, b["requester"])
+    return f"Approved {len(r['approved'])} ticket(s): {', '.join(r['approved'])}." + (f" Not approved: {', '.join(x['ticket_id'] for x in r['failed'])}." if r["failed"] else "")
+
+
+async def _tb_no(b, sub, eid, reason):
+    from routes.tickets import reject_ticket
+    for t in b["tickets"]:
+        await reject_ticket(t["ticket_id"], rejected_by=eid, reason=reason)
+    return f"{len(b['tickets'])} tickets rejected — {b['name']} sees your reason."
+
+
+register(Adapter("tickets", "Helpdesk tickets (all from one person)", _tb_load, _tb_wait, _tb_sum, _tb_ok, _tb_no, head="Nishka One · Helpdesk", remind=False))
 
 
 # ───────────────────────── leave ─────────────────────────

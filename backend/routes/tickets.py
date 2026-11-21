@@ -1540,12 +1540,11 @@ async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
                 "status": {"$nin": ["closed", "resolved", "rejected"]}
             })
     
-    # Pending Approval - tickets pending THIS user's approval
-    if has_full_access and role in ["manager", "director", "coo", "chairman", "superadmin", "hr", "hod"]:
-        counts["pending"] = await db.tickets.count_documents({
-            "status": "pending_approval",
-            "pending_approval_by": employee_id
-        })
+    # Pending Approval - tickets pending THIS user's approval (pt.568 — for everyone something waits for, whatever their role / access)
+    counts["pending"] = await db.tickets.count_documents({
+        "status": "pending_approval",
+        "pending_approval_by": employee_id
+    })
     
     # IT Queue - only if user has assign permission
     if has_full_access and role in ["it_engineer", "it_manager", "hr", "coo", "superadmin"]:
@@ -1686,6 +1685,24 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
             logging.warning("[tickets] store-flow arrival e-mail failed: %s", _me)
     
     return {"success": True, "message": "Ticket approved" + (f" and assigned to {assigned_to_name}" if assigned_to else "")}
+
+class ApproveAllIn(BaseModel):
+    ticket_ids: Optional[List[str]] = None  # pt.568 — only the ticked ones; empty / missing = everything waiting for me
+
+
+@router.post("/tickets/approve-all")
+async def approve_all_waiting(request: Request, from_id: str = "", body: Optional[ApproveAllIn] = None):
+    """pt.568 — the signed-in approver approves every ticket waiting for them (or only the ticked `ticket_ids`, or only those raised by `from_id`)."""
+    from helpers.session_auth import current_actor
+    from routes.approval_adapters import approve_all_tickets
+    eid = str((current_actor(request) or {}).get("employee_id") or "")
+    if not eid:
+        raise HTTPException(status_code=401, detail="Sign in first")
+    r = await approve_all_tickets(eid, str(from_id or ""), [str(x) for x in (body.ticket_ids or [])] if body else None)
+    if not r["approved"] and not r["failed"]:
+        return {"success": True, **r, "message": "Nothing is waiting for your approval"}
+    return {"success": True, **r, "message": f"Approved {len(r['approved'])} ticket(s)" + (f" · {len(r['failed'])} could not be approved: {r['failed'][0]['error']}" if r["failed"] else "")}
+
 
 @router.post("/tickets/{ticket_id}/reject")
 async def reject_ticket(ticket_id: str, rejected_by: str = "", reason: str = ""):

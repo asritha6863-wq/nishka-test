@@ -7,6 +7,7 @@ import { Card, PageHeader, Spinner, Field, Input, Select, Textarea, useToast, No
 import { money, fmtDate } from '../format';
 import { SupplierPicker } from '../components/SupplierPicker';
 import { DateInput } from '../components/DateInput';
+import { DueFields, dueBody, dueReady } from '../components/IssueDue';
 
 /* pt.434 — Scan a supplier quotation (PDF / photo) → review what was read → request + quotation + PO in one go.
    Admins: PO created at once. Everyone else: the request goes through the normal approval chain, PO auto-raised on approval. */
@@ -17,6 +18,7 @@ const blankLine = () => ({ line_id: Math.random().toString(36).slice(2, 10), des
 function EmailPoCard({ po, onSent }) {
   const toast = useToast();
   const [to, setTo] = useState(po.supplier?.email || '');
+  const [due, setDue] = useState({ value: po.due_suggestion || '', skip: false });  // pt.568 — payment due date asked on issue
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(null);
@@ -24,7 +26,7 @@ function EmailPoCard({ po, onSent }) {
   const send = async () => {
     setBusy(true); setError('');
     try {
-      const r = await post(`/api/procurement/purchase-orders/${po.po_id}/issue-and-email`, { to: to.trim() || undefined, note: note.trim() || undefined });
+      const r = await post(`/api/procurement/purchase-orders/${po.po_id}/issue-and-email`, { to: to.trim() || undefined, note: note.trim() || undefined, ...(po.status === 'draft' ? dueBody(due.value, due.skip) : {}) });
       if (!r.ok) { setError(r.error || 'Could not send'); onSent?.(r); return; }
       setDone(r); onSent?.(r);
       toast(r.status === 'suppressed' ? `Logged — e-mail to ${r.to} is suppressed on this preview (Safety Mode)` : `PO e-mailed to ${r.to}`, 'success'); // date-fmt-ok (e-mail recipient)
@@ -38,11 +40,12 @@ function EmailPoCard({ po, onSent }) {
   return (
     <Card title="E-mail the PO to the supplier" className="mt-4" testId="qs-email-card">
       <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] items-end">
-        <Field label="Supplier e-mail" hint={po.supplier?.email ? 'From the supplier card' : 'The supplier has no e-mail on file — type one'}><Input type="email" value={to} onChange={(e) => setTo(e.target.value)} placeholder="orders@supplier.ae" data-testid="qs-email-to" /></Field>
+        <Field label="Supplier e-mail" hint={po.supplier?.email ? 'From the supplier card' : 'The supplier has no e-mail on file — type one'}><Input value={to} onChange={(e) => setTo(e.target.value)} placeholder="orders@supplier.ae" data-testid="qs-email-to" /></Field>
         <Field label="Note to the supplier (optional)"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. please confirm the delivery date" data-testid="qs-email-note" /></Field>
-        <button className="btn-primary" disabled={busy || !to.trim()} onClick={send} data-testid="qs-email-send"><Send size={15} /> {busy ? 'Sending…' : po.status === 'draft' ? 'Issue & e-mail PO' : 'E-mail PO'}</button>
+        <button className="btn-primary" disabled={busy || !to.trim() || (po.status === 'draft' && !dueReady(due.value, due.skip))} onClick={send} data-testid="qs-email-send"><Send size={15} /> {busy ? 'Sending…' : po.status === 'draft' ? 'Issue & e-mail PO' : 'E-mail PO'}</button>
       </div>
-      <div className="text-[11.5px] text-ink/50 mt-2">The PO is issued first (signatures must be in place), then the PDF goes to the supplier with you and the procurement team in copy.</div>
+      {po.status === 'draft' && <div className="mt-3 max-w-sm"><DueFields value={due.value} skip={due.skip} onChange={(v) => setDue({ ...due, value: v })} onSkip={(v) => setDue({ ...due, skip: v })} terms={po.payment_terms} testPrefix="qs-due" /></div>}
+      <div className="text-[11.5px] text-ink/50 mt-2">The PO is issued first (signatures must be in place), then the PDF goes to the supplier with you and the procurement team in copy. Several e-mails? Separate them with a comma.</div>
       {error && <div className="mt-3"><Notice tone="error" testId="qs-email-error">{error}</Notice></div>}
     </Card>
   );

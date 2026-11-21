@@ -267,7 +267,8 @@ async def send_statement(po_id: str, body: StatementIn, request: Request):
         raise HTTPException(status_code=400, detail="No payment has been made on this PO yet — nothing to put on the statement")
     sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "email": 1}) or {}
     mails = po.get("supplier_emails") or []
-    to = str(body.email or (mails[-1].get("to") if mails else "") or (po.get("supplier") or {}).get("email") or sup.get("email") or "").strip()
+    from routes.procurement_po_docs import split_emails, supplier_to
+    to = ", ".join(split_emails(body.email) or await supplier_to(po))   # pt.568 — supplier card first, several addresses allowed
     if not to or "@" not in to:
         raise HTTPException(status_code=400, detail="Add the supplier's e-mail (on the supplier or in the box) — the statement goes by e-mail")
     phone = _digits_phone(body.phone or "") if (body.phone or "").strip() else _supplier_phone(po, sup)

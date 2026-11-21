@@ -13,6 +13,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
+import { DateInput } from '../../components/DateInput';
 
 type Line = { line_id: string; description: string; brand: string; model: string; qty: string; unit: string; unit_price: string; item_id: string | null; item_match?: { name: string } | null };
 type Scan = {
@@ -30,13 +31,17 @@ const newId = () => Math.random().toString(36).slice(2, 10);
 function EmailPoBlock({ po }: { po: any }) {
   const [to, setTo] = useState<string>(po?.supplier?.email || '');
   const [note, setNote] = useState('');
+  const [due, setDue] = useState<string>(po?.due_suggestion || '');   // pt.568 — payment due date asked when the PO is issued
+  const [noDue, setNoDue] = useState(false);
+  const draft = po.status === 'draft';
+  const dueOk = !draft || noDue || !!due;
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<any>(null);
   const [err, setErr] = useState('');
   const send = async () => {
     setBusy(true); setErr('');
     try {
-      const r = (await api.post(`/procurement/purchase-orders/${po.po_id}/issue-and-email`, { to: to.trim() || undefined, note: note.trim() || undefined }, { timeout: 90000 })).data;
+      const r = (await api.post(`/procurement/purchase-orders/${po.po_id}/issue-and-email`, { to: to.trim() || undefined, note: note.trim() || undefined, ...(draft ? (noDue ? { no_due_date: true } : { payment_due_date: due }) : {}) }, { timeout: 90000 })).data;
       if (!r.ok) { setErr(r.error || 'Could not send'); return; }
       setDone(r);
     } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not send'); }
@@ -46,10 +51,19 @@ function EmailPoBlock({ po }: { po: any }) {
   return (
     <View style={{ gap: 6, marginTop: 6 }} testID="quote-scan-email-block">
       <Text style={styles.label}>E-mail the PO to the supplier</Text>
-      <TextInput value={to} onChangeText={setTo} style={styles.input} placeholder="orders@supplier.ae" placeholderTextColor="#9CA3AF" autoCapitalize="none" keyboardType="email-address" testID="quote-scan-email-to" />
+      <TextInput value={to} onChangeText={setTo} style={styles.input} placeholder="orders@supplier.ae, accounts@supplier.ae" placeholderTextColor="#9CA3AF" autoCapitalize="none" keyboardType="email-address" testID="quote-scan-email-to" />
       <TextInput value={note} onChangeText={setNote} style={styles.input} placeholder="Note to the supplier (optional)" placeholderTextColor="#9CA3AF" testID="quote-scan-email-note" />
+      {draft && (
+        <View testID="quote-scan-due">
+          <Text style={styles.label}>Payment due date{po.payment_terms ? ` · terms: ${po.payment_terms}` : ''}</Text>
+          {!noDue && <DateInput value={due} onChangeISO={setDue} style={styles.input} placeholderTextColor="#9CA3AF" testID="quote-scan-due-input" />}
+          <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 }} onPress={() => setNoDue(!noDue)} testID="quote-scan-due-skip">
+            <Ionicons name={noDue ? 'checkbox' : 'square-outline'} size={18} color={noDue ? '#0F766E' : '#6B7280'} /><Text style={styles.hint}>No due date — skip it for this PO</Text>
+          </TouchableOpacity>
+        </View>
+      )}
       {!!err && <Text style={styles.err} testID="quote-scan-email-error">{err}</Text>}
-      <TouchableOpacity style={[styles.primary, (busy || !to.trim()) && { opacity: 0.6 }]} disabled={busy || !to.trim()} onPress={send} testID="quote-scan-email-send"><Text style={styles.primaryTxt}>{busy ? 'Sending…' : po.status === 'draft' ? 'Issue & e-mail PO' : 'E-mail PO'}</Text></TouchableOpacity>
+      <TouchableOpacity style={[styles.primary, (busy || !to.trim() || !dueOk) && { opacity: 0.6 }]} disabled={busy || !to.trim() || !dueOk} onPress={send} testID="quote-scan-email-send"><Text style={styles.primaryTxt}>{busy ? 'Sending…' : po.status === 'draft' ? 'Issue & e-mail PO' : 'E-mail PO'}</Text></TouchableOpacity>
       <Text style={styles.hint}>The PO is issued first (signatures must be in place), then the PDF goes to the supplier with you and the procurement team in copy.</Text>
     </View>
   );

@@ -52,6 +52,7 @@ DEFAULT_SETTINGS = {
     "finance_ids": [],
     "pay_approver_ids": ["107"],  # pt.517 — approves every supplier payment request (Finance head Tharique)
     "payer_ids": ["081"],  # pt.517 — pays an approved request and records the bank reference (Accounts, Bimal)
+    "late_pay_ids": ["007"],  # pt.568 — every working morning while any supplier payment waits 5+ working days
     "unasked_digest_ids": ["107", "007", "081"],  # pt.567 — Monday 'issued POs, nobody asked for payment' (Tharique, Javeed, Bimal)
     "pay_fyi_ids": [],  # pt.566 — told the moment a payment is asked ([] = everyone in FINANCE & ACCOUNTS)
     "budget_ids": [],
@@ -617,6 +618,7 @@ class SettingsUpdate(BaseModel):
     payer_ids: Optional[List[str]] = None  # pt.517
     pay_fyi_ids: Optional[List[str]] = None  # pt.566
     unasked_digest_ids: Optional[List[str]] = None  # pt.567
+    late_pay_ids: Optional[List[str]] = None  # pt.568
     budget_ids: Optional[List[str]] = None
     operations_ids: Optional[List[str]] = None
     coo_threshold: Optional[float] = None
@@ -771,6 +773,8 @@ class HoldIn(BaseModel):
 
 class ActionIn(BaseModel):
     note: Optional[str] = ""
+    payment_due_date: Optional[str] = None   # pt.568 — asked when a PO is issued (YYYY-MM-DD)
+    no_due_date: Optional[bool] = False      # pt.568 — the issuer deliberately skips it
 
 
 class QuoteLine(BaseModel):
@@ -1260,6 +1264,15 @@ async def tag_supplier_countries(body: SupplierCountriesIn, request: Request):
     return {"saved": sum(1 for x in out if x["ok"]), "failed": sum(1 for x in out if not x["ok"]), "rows": out}
 
 
+def _supplier_email(raw: str) -> str:
+    """pt.568 — one or more addresses ('a@x.com, b@y.com'); every PO e-mail goes to all of them and any of them can confirm."""
+    tos = po_docs.split_emails(raw)
+    bad = po_docs.bad_emails(tos)
+    if bad:
+        raise HTTPException(status_code=400, detail=f"“{bad[0]}” is not a valid e-mail address — separate several addresses with a comma")
+    return ", ".join(tos)
+
+
 @router.post("/suppliers")
 async def create_supplier(body: SupplierIn, request: Request):
     actor, settings, caps = await _ctx(request)
@@ -1270,7 +1283,7 @@ async def create_supplier(body: SupplierIn, request: Request):
         raise HTTPException(status_code=400, detail="Supplier name is required")
     if await db.proc_suppliers.find_one({"name_lc": name.lower()}):
         raise HTTPException(status_code=409, detail=f"Supplier '{name}' already exists")
-    doc = {**body.model_dump(), **_supplier_tax(body)}
+    doc = {**body.model_dump(), **_supplier_tax(body), "email": _supplier_email(body.email)}
     doc.update({"supplier_id": str(uuid.uuid4()), "code": await next_number("SUP"), "name": name, "name_lc": name.lower(),
                 "created_at": _now(), "created_by": _who(actor)})
     await db.proc_suppliers.insert_one(doc)
@@ -1297,9 +1310,13 @@ async def update_supplier(supplier_id: str, body: SupplierIn, request: Request):
         open_po = await db.proc_purchase_orders.find_one({"supplier_id": supplier_id, "status": {"$nin": ["cancelled", "closed", "billed"]}, "currency": {"$ne": tax["currency"]}}, {"_id": 0, "number": 1, "currency": 1})
         if open_po:
             raise HTTPException(status_code=400, detail=f"{open_po['number']} for this supplier is in {open_po.get('currency') or 'AED'} and still open — close or cancel it before changing the country")
-    upd = {**body.model_dump(), **tax}
+    upd = {**body.model_dump(), **tax, "email": _supplier_email(body.email)}
     upd.update({"name": name, "name_lc": name.lower(), "updated_at": _now(), "updated_by": _who(actor)})
     await db.proc_suppliers.update_one({"supplier_id": supplier_id}, {"$set": upd})
+    if (existing.get("email") or "") != upd["email"]:   # pt.568 — open POs pick up the new address (it was copied onto them at the scan)
+        await db.proc_purchase_orders.update_many({"supplier_id": supplier_id, "status": {"$nin": ["cancelled", "closed"]}, "supplier.email": {"$ne": upd["email"]}},
+                                                  {"$set": {"supplier.email": upd["email"], "updated_at": _now()},
+                                                   "$push": {"history": _hist(actor, "supplier_email_updated", f"Supplier e-mail on the card changed: {existing.get('email') or '—'} → {upd['email'] or '—'}")}})
     await _audit(actor, "supplier_updated" if body.is_active else "supplier_deactivated", "supplier", supplier_id, existing.get("code", ""), name)
     return await db.proc_suppliers.find_one({"supplier_id": supplier_id}, {"_id": 0})
 
@@ -1485,12 +1502,18 @@ def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
     stages, skipped, notes = [], [], []
     store_heads = alerts.store_head_ids(pr, heads)
     ho = str(settings.get("ho_branch") or "HO").upper()
+    need = pr.get("need_approved_by") or {}   # pt.568 — Helpdesk-born: whoever approved the ticket is not asked again here
+    pre = str(need.get("employee_id") or "")
+    pre_note = f"{need.get('name') or pre} already approved the need on Helpdesk {need.get('ticket') or ''}".strip()
     if store_heads and settings.get("skip_store_head_ho", True) and str(pr.get("branch") or "").upper() == ho:
         store_heads = []  # pt.313 — HO is not a store: the HOD step covers the need
         skipped.append("pending_store_head")
         notes.append("HO request — Store Head step skipped (the HOD approval covers the need)")
     lm = [str(x) for x in (pr.get("line_manager_ids") or []) if str(x) and str(x) != requester]
-    if lm and not (store_heads and set(lm) & set(store_heads)):
+    if lm and pre and set(lm) <= {pre}:
+        skipped.append("pending_line_manager")
+        notes.append(f"Line Manager step skipped — {pre_note}")
+    elif lm and not (store_heads and set(lm) & set(store_heads)):
         stages.append("pending_line_manager")
     elif lm:
         skipped.append("pending_line_manager")
@@ -1503,7 +1526,7 @@ def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
             notes.append("Store Head raised this request — Store Head step skipped (never routed down to the store manager); goes straight to the next approver")
         else:
             notes.append(f"No Store Head configured for {pr.get('branch')} — Store Head step skipped")
-    cluster = [str(x) for x in (pr.get("cluster_head_ids") or []) if str(x) and str(x) != requester and str(x) not in store_heads and str(x) not in lm and str(x) not in owners]
+    cluster = [str(x) for x in (pr.get("cluster_head_ids") or []) if str(x) and str(x) != requester and str(x) != pre and str(x) not in store_heads and str(x) not in lm and str(x) not in owners]
     if cluster:
         stages.append("pending_cluster_head")  # the Store Head's own manager (cluster head) before the money steps
     elif str(pr.get("branch") or "").upper() != ho and ("pending_store_head" in stages or alerts.store_head_self_raised(pr, heads)):
@@ -1511,7 +1534,10 @@ def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
     validators = [str(x) for x in (pr.get("tech_validator_ids") or []) if str(x) and str(x) != requester]
     if validators:
         stages.append("pending_tech_validation")  # pt.313 — e.g. IT assistant checks specs / stock, records a recommendation
-    if owners and "pending_line_manager" in stages and not validators and set(owners) <= set(lm):
+    if owners and pre and set(owners) <= {pre}:
+        skipped.append("pending_category_head")
+        notes.append(f"Category Head step skipped — {pre_note}")
+    elif owners and "pending_line_manager" in stages and not validators and set(owners) <= set(lm):
         skipped.append("pending_category_head")   # pt.514 — e.g. Vibin is Sinan's manager AND the Packaging head: he approves once
         notes.append("Line Manager is also the Category Head — one approval covers both")
     elif owners:
@@ -1528,7 +1554,11 @@ def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
     # pt.499 — Budget is the requester's department head; when that person already approves an earlier step, one approval covers both
     budget_by = {str(x) for x in (pr.get("budget_approver_ids") or []) if str(x)}
     earlier = set(lm if "pending_line_manager" in stages else []) | set(store_heads) | set(cluster) | set(validators) | set(owners)
-    if "pending_budget" in money and budget_by and budget_by <= earlier:
+    if "pending_budget" in money and budget_by and pre and budget_by <= {pre}:
+        money = [s for s in money if s != "pending_budget"]
+        skipped.append("pending_budget")
+        notes.append(f"Budget step skipped — {pre_note}")
+    elif "pending_budget" in money and budget_by and budget_by <= earlier:
         money = [s for s in money if s != "pending_budget"]
         skipped.append("pending_budget")
         notes.append("Budget approver (department head) already approves an earlier step — one approval covers both")
@@ -2874,6 +2904,7 @@ async def get_po(po_id: str, request: Request):
         and not (po.get("is_bill") and any(i.get("status") == "paid" for i in po["invoices"]))   # pt.560 — a bill already paid on its invoice
     from routes import procurement_paydue as paydue   # pt.567 — payment due date + reminders
     po["payment_due"] = paydue.due_state(po)
+    po["due_suggestion"] = paydue.suggest_due(po) if po.get("status") == "draft" else None
     po["can_set_pay_due"] = await paydue.can_set_due(po, actor, caps, settings)
     po["can_approve_payment"] = payreq.can_approve(actor, caps, settings)  # pt.517 — Finance head (or admin on behalf)
     po["can_mark_paid"] = payreq.can_pay(actor, caps, settings) and in_pay_scope(await pay_scope(actor, caps), po_id=po["po_id"])  # pt.517 / pt.555
@@ -3030,9 +3061,11 @@ async def issue_po(po_id: str, body: ActionIn, request: Request):
     from routes import procurement_po_approval as po_approval
     po_approval.require_approved(po)  # pt.516 — every approver in the chain first
     po_docs.require_signatures(await po_docs.signature_status(po), "issued")  # pt.343 — no blank signature boxes on an issued PO
+    from routes import procurement_paydue as paydue
+    due_sets, due_note = paydue.issue_due(po, body.payment_due_date, bool(body.no_due_date))   # pt.568 — payment due date asked on issue
     audit = await po_amount_audit(po)  # pt.352 — deviation from the quotation / approved estimate is recorded, never blocks
-    sets = {"status": "issued", "issued_at": _now(), "issued_by": _who(actor), "updated_at": _now()}
-    hist = [_hist(actor, "issued", body.note or "")]
+    sets = {"status": "issued", "issued_at": _now(), "issued_by": _who(actor), "updated_at": _now(), **due_sets}
+    hist = [_hist(actor, "issued", body.note or "")] + ([_hist(actor, "payment_due_set", due_note)] if due_note else [])
     if audit["flags"]:
         sets["amount_audit"] = {"at": _now(), "by": _who(actor), "flags": audit["flags"], "diff": audit.get("diff"), "over_estimate": audit.get("over_estimate"), "quote_total": (audit.get("quote") or {}).get("total"), "po_total": audit["po_total"]}
         hist.append(_hist(actor, "amount_audit", "Issued with an amount deviation — " + " · ".join(f["text"] for f in audit["flags"])))
@@ -3952,6 +3985,8 @@ async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str =
         "request_type": "purchase", "type_label": TYPE_LABELS["purchase"], "category_id": cid, "category_name": cat.get("name") or "Other",
         "category_owner_ids": [str(x) for x in (cat.get("owner_ids") or [])], "category_auto": not (category_id or "").strip(), "for_department": "", "bill": None, "recurring": None,
         "attachments": [], "reorder_hold_warnings": [], "ticket_id": ticket["ticket_id"], "ticket_number": ticket.get("ticket_number"), "source": "helpdesk",
+        "need_approved_by": ({"employee_id": str(ticket["approved_by"]), "name": ticket.get("approved_by_name") or str(ticket["approved_by"]), "ticket": ticket.get("ticket_number") or ticket["ticket_id"]}
+                             if ticket.get("approved_by") and ticket.get("approved_at") and ticket.get("status") != "rejected" and str(ticket.get("approved_by")) != str(ticket.get("created_by")) else None),
         "for_employee": ticket.get("for_employee") or {"employee_id": requester["employee_id"], "name": requester.get("name") or requester["employee_id"], "designation": "", "store_id": str(requester.get("branch_id") or "").upper(), "department": requester.get("department") or ""},  # pt.333
     }
     upd, hist = await _submit_fields(doc, actor, settings)
@@ -4102,10 +4137,12 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
     pos_mine = await po_approval.mine(eid)  # pt.516 — PO approval boxes waiting on me count in the Approvals badge
     from routes import procurement_payreq as payreq
     pay = await payreq.mine(actor, caps, settings)  # pt.517
-    pos_mine = pos_mine + pay["to_approve"] + pay["to_pay"]
+    pos_mine = pos_mine + pay["to_approve"] + pay["to_pay"] + pay["to_proof"]
+    from routes.procurement_pages import page_ok   # pt.568 — the phone Payment board (same rule as the desk page)
+    can_payment_board = await page_ok(actor, caps, settings, "/payment-board")
     return {
         "has_data": bool(open_rows or recent or inbox_rows or counts or pos_mine),
-        "can_raise": can_raise, "can_scan_quote": bool(caps["quote_scanner"]), "scan_direct_po": bool(caps["admin"]), "can_payments_board": _board_ok(actor, caps, settings), "can_back_date_report": can_back_date_report(actor, caps), "branches": branches, "all_branches": caps["all_branches"],
+        "can_raise": can_raise, "can_scan_quote": bool(caps["quote_scanner"]), "scan_direct_po": bool(caps["admin"]), "can_payments_board": _board_ok(actor, caps, settings), "can_payment_board": can_payment_board, "can_back_date_report": can_back_date_report(actor, caps), "branches": branches, "all_branches": caps["all_branches"],
         "open": [_row(p) for p in open_rows], "recent": [_row(p) for p in recent],
         "counts": {"draft": counts.get("draft", 0), "pending": sum(counts.get(s, 0) for s in PR_STAGES), "approved": counts.get("approved", 0),
                    "po_created": counts.get("po_created", 0) + counts.get("invoice_created", 0) + counts.get("issued", 0), "rejected": counts.get("rejected", 0), "total_open": sum(counts.get(s, 0) for s in PR_OPEN)},
@@ -4182,8 +4219,8 @@ async def approvals_inbox(request: Request):
     from routes import procurement_payreq as payreq
     pay = await payreq.mine(actor, caps, settings)  # pt.517 — supplier payments waiting for my approval / for me to pay
     return {"requisitions": prs, "invoices": invoices, "pos_to_issue": pos_to_issue, "to_convert": to_convert, "lifecycle": lifecycle, "on_behalf": on_behalf, "pos_to_approve": pos_to_approve,
-            "payments_to_approve": pay["to_approve"], "payments_to_pay": pay["to_pay"],
-            "count": len(prs) + len(invoices) + len(pos_to_issue) + len(to_convert) + len(lifecycle) + len(pos_to_approve) + len(pay["to_approve"]) + len(pay["to_pay"])}
+            "payments_to_approve": pay["to_approve"], "payments_to_pay": pay["to_pay"], "payments_to_proof": pay["to_proof"],
+            "count": len(prs) + len(invoices) + len(pos_to_issue) + len(to_convert) + len(lifecycle) + len(pos_to_approve) + len(pay["to_approve"]) + len(pay["to_pay"]) + len(pay["to_proof"])}
 
 
 SPEND_VIEWERS_DEFAULT = {"marketing": {"departments": ["MARKETING"]}}  # pt.500 — extra viewers per category (Settings spend_viewers)

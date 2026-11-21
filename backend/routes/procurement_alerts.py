@@ -884,6 +884,14 @@ async def _loop():
                 dures = await run_due_reminders()
                 if dures.get("sent"):
                     logger.info("[proc-pay-due] %s payment-due reminder(s) sent", dures["sent"])
+                from routes.procurement_paydue import run_late_digest  # pt.568 — Javeed: payments waiting 5+ working days
+                ltres = await run_late_digest()
+                if ltres.get("sent"):
+                    logger.info("[proc-late-pay] late-payments list sent to %s (%s payment(s))", ltres["sent"], ltres.get("count"))
+                from routes.ticket_escalation import resend_open_asks_once  # pt.568 — Sameer's approval link sent again (once)
+                rsres = await resend_open_asks_once()
+                if any(isinstance(v, list) for v in rsres.values()):
+                    logger.info("[ticket-resend] fresh approval links: %s", rsres)
                 unres = await run_unasked_summary()
                 if unres.get("sent"):
                     logger.info("[proc-unasked] Monday summary sent to %s (%s PO(s))", unres["sent"], unres.get("count"))

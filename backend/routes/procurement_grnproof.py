@@ -164,7 +164,8 @@ async def send_proof(grn: dict, po: dict, settings: dict, actor: Optional[dict] 
     sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "email": 1, "name": 1}) or {}
     phone = _digits_phone((po.get("supplier") or {}).get("phone") or sup.get("phone") or "")
     mails = po.get("supplier_emails") or []
-    email = str((mails[-1].get("to") if mails else "") or (po.get("supplier") or {}).get("email") or sup.get("email") or "").strip()
+    from routes.procurement_po_docs import supplier_to
+    email = ", ".join(await supplier_to(po))   # pt.568 — supplier card first
     co = settings.get("company_name") or "Nishka Jewellery LLC"
     units = sum(float(l.get("received_qty") or 0) for l in grn.get("lines") or [])
     link = await mint_proof_link(grn)

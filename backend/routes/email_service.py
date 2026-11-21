@@ -50,7 +50,14 @@ async def get_email_config():
     return DEFAULT_CONFIG.copy()
 
 
+def _flat(addrs) -> list:
+    """pt.568 — 'a@x.com, b@y.com' entries (a supplier card with several e-mails) become separate recipients."""
+    import re as _re
+    return list(dict.fromkeys(a.strip() for x in (addrs or []) for a in _re.split(r"[,;\s]+", str(x or "")) if "@" in a))
+
+
 async def send_email(to_emails: List[str], subject: str, html_body: str, cc: List[str] = None) -> dict:
+    to_emails, cc = _flat(to_emails), (_flat(cc) or None)
     """Send an email using configured SMTP settings."""
     from helpers import delivery_trial  # pt.531 — scheduled-job trial: goes to the trial person only
     if delivery_trial.active():
@@ -121,6 +128,7 @@ async def send_email_with_attachment(
     attachment_mime: str = "application/octet-stream",
     cc: List[str] = None,
 ) -> dict:
+    to_emails, cc = _flat(to_emails), (_flat(cc) or None)
     """Send an email with a binary file attachment (PDF / XLSX / etc).
 
     Companion to `send_email`. Kept separate so the original signature stays
@@ -204,6 +212,7 @@ async def send_email_with_attachments(
     """Send ONE email carrying multiple binary attachments (e.g. an Excel +
     a PDF payout sheet in a single message). Mirrors `send_email_with_attachment`
     but accepts a list of (filename, bytes, mime) tuples."""
+    to_emails, cc = _flat(to_emails), (_flat(cc) or None)
     from helpers import delivery_trial
     if delivery_trial.active():
         return await delivery_trial.email(to_emails, subject, html_body, attachments, cc=cc)

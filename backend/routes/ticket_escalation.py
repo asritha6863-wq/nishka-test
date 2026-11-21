@@ -183,7 +183,34 @@ async def tracker(ticket: dict, title: str, lead: str, kind: str, whatsapp: bool
     return [await _ping(req, title, lead, wa, kind, tid, whatsapp=whatsapp)] if req else []
 
 
-async def notify_approver(ticket: dict, approver_id: str, lead: Optional[str] = None) -> list:
+RESEND_ONCE = {"approval_resend_pt568_003": ["003"]}   # pt.568 — owner: send Sameer a valid link again (once, on the live server)
+
+
+async def resend_open_asks_once(now=None) -> dict:
+    """Fresh WhatsApp + e-mail links for every ticket still waiting for the named approvers — once per key (claimed in proc_flags first),
+    09:00–19:00 UAE, not Sunday. Live only: a preview pod signs links with another secret and must not retire the live ones."""
+    import os
+    from pymongo.errors import DuplicateKeyError
+    if os.environ.get("SAFETY_MODE", "false").strip().lower() in ("true", "1", "yes"):
+        return {"skipped": "preview"}
+    u = (now or datetime.now(timezone.utc)) + timedelta(hours=4)
+    if u.weekday() == 6 or not 9 <= u.hour < 19:
+        return {"skipped": "outside 09:00–19:00 UAE / Sunday"}
+    out = {}
+    for key, ids in RESEND_ONCE.items():
+        try:
+            await db.proc_flags.insert_one({"_id": key, "at": datetime.now(timezone.utc).isoformat()})
+        except DuplicateKeyError:
+            continue
+        rows = []
+        for t in await db.tickets.find({"status": "pending_approval", "pending_approval_by": {"$in": ids}}, {"_id": 0, "attachments": 0}).to_list(50):
+            rows += await notify_approver(t, str(t["pending_approval_by"]), resend=True)
+        await db.proc_flags.update_one({"_id": key}, {"$set": {"rows": rows}})
+        out[key] = rows
+    return out
+
+
+async def notify_approver(ticket: dict, approver_id: str, lead: Optional[str] = None, resend: bool = False) -> list:
     """Whoever a ticket's approval waits for (store manager / director, HOD, payment approver). pt.508 — through the approval
     engine: WhatsApp once with one-tap links (24 h), e-mail with Approve / Reject buttons (48 h), e-mail reminders every 48 h."""
     if not approver_id or await _qa_to_real(ticket, approver_id):
@@ -193,8 +220,11 @@ async def notify_approver(ticket: dict, approver_id: str, lead: Optional[str] = 
     then = f" and then {sf['steps'][-1]['name']} ({str(sf['steps'][-1].get('label') or 'store director').lower()})" if len(sf.get("steps") or []) > 1 and sf["steps"][-1]["employee_id"] != str(approver_id) else ""
     lead = lead or f"{ticket.get('created_by_name')} raised '{ticket.get('title')}' — it waits for your approval{then} before {ticket.get('routed_to_department') or 'IT'} picks it up."
     from routes import approval_engine
+    req = str(ticket.get("created_by") or "")   # pt.568 — several from the same person waiting for you → one 'Approve all' link too
+    n = await db.tickets.count_documents({"status": "pending_approval", "pending_approval_by": str(approver_id), "created_by": req}) if req else 0
+    extra = {"kind": "tickets", "ref": f"{req}~{approver_id}", "label": f"Approve all {n} from {(ticket.get('created_by_name') or req).split(' ')[0].title()}"} if n >= 2 else None
     row = await approval_engine.request("ticket", tid, str(approver_id), head=f"🎫 Ticket awaiting your approval · {_summary(ticket)}", lead=lead,
-                                        notif_type="ticket_approval_needed", reference_type="ticket", reference_id=tid)
+                                        notif_type="ticket_approval_needed", reference_type="ticket", reference_id=tid, extra=extra, resend=resend)
     return [row]
 
 

@@ -42,6 +42,7 @@ class PaidIn(BaseModel):
     paid_at: Optional[str] = None
     note: Optional[str] = ""
     file_id: Optional[str] = None  # pt.519 — payment slip (required), e-mailed to the buyer and the supplier
+    later: Optional[bool] = False  # pt.568 — one tap 'Paid' now; the reference + slip follow (the payment advice waits for them)
 
 
 class NoteIn(BaseModel):
@@ -286,7 +287,8 @@ async def _tell_supplier(po: dict, rec: dict, settings: dict) -> dict:
     else:
         sup_doc = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "email": 1}) or {}
         mails = po.get("supplier_emails") or []
-        to = str((mails[-1].get("to") if mails else "") or (po.get("supplier") or {}).get("email") or sup_doc.get("email") or "").strip()
+        from routes.procurement_po_docs import supplier_to
+        to = ", ".join(await supplier_to(po))   # pt.568 — supplier card first
         phone = _supplier_phone(po, sup_doc)
         remaining = _r2(max(0.0, _r2(po.get("total")) - _r2(sum([r["amount"] async for r in db[COLL].find({"po_id": po["po_id"], "status": "paid"}, {"_id": 0, "amount": 1})]))))
         co = settings.get("company_name") or "Nishka Jewellery LLC"
@@ -394,7 +396,8 @@ async def mine(actor: dict, caps: dict, settings: dict) -> dict:
     keep = {"_id": 0, "history": 0, "asked": 0, "notified": 0}
     to_approve = [r async for r in db[COLL].find({"status": "requested"}, keep).sort("requested_at", 1) if eid in (r.get("approver_ids") or approver_ids(settings))]
     to_pay = [r async for r in db[COLL].find({"status": "approved"}, keep).sort("approved_at", 1)] if eid in payer_ids(settings) or caps["own"]["finance"] else []
-    return {"to_approve": to_approve, "to_pay": to_pay}
+    to_proof = [r async for r in db[COLL].find({"status": "paid", "proof_pending": True}, keep).sort("paid_at", 1)] if eid in payer_ids(settings) or caps["own"]["finance"] else []  # pt.568
+    return {"to_approve": to_approve, "to_pay": to_pay, "to_proof": to_proof}
 
 
 # ───────────────────────── endpoints ─────────────────────────
@@ -511,6 +514,37 @@ async def mark_paid(req_id: str, body: PaidIn, request: Request):
         inv = await db.proc_invoices.find_one({"po_id": po["po_id"], "bank_on_bill": {"$nin": [None, {}]}}, {"_id": 0, "supplier_id": 1, "bank_on_bill": 1, "bank_verified": 1})
         if inv and (await bank_state(inv.get("supplier_id"), inv["bank_on_bill"], inv.get("bank_verified")))["needs_check"]:
             raise HTTPException(status_code=400, detail="The bank on this bill differs from the supplier's card — confirm the new details with the supplier by phone first")
+    later = bool(body.later) and not (body.payment_ref or "").strip() and not body.file_id
+    ref, slip = ("", None) if later else await _ref_and_slip(body)
+    paid_at = (body.paid_at or "").strip() or _now()
+    res = await db[COLL].update_one({"req_id": req_id, "status": "approved"}, {"$set": {"status": "paid", "paid_by": _who(actor), "paid_at": paid_at, "payment_ref": ref,
+                                                                                         "paid_note": (body.note or "").strip()[:300], "slip": slip, "proof_pending": later},
+                                                                                "$push": {"history": _hist(actor, "paid", "reference + slip to follow" if later else ref)}})
+    if not res.modified_count:
+        raise HTTPException(status_code=409, detail="This payment was just recorded by someone else — refresh the PO")
+    label = f"{rec['number']} · {KINDS[rec['kind']]} {alerts._money(rec['amount'], rec.get('currency'))} paid · " + ("reference + slip to follow" if later else f"ref {ref}")
+    await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"history": _hist(actor, "payment_made", label)}, "$set": {"updated_at": _now()}})
+    await _audit(actor, "payment_made", "purchase_order", po["po_id"], po["number"], label, po.get("branch", ""))
+    payments = await for_po(po, settings)
+    settled = []
+    if payments["paid"] >= payments["total"] - 0.01:  # fully paid → the approved supplier invoices are settled (bill cleared → request closed)
+        async for inv in db.proc_invoices.find({"po_id": po["po_id"], "status": "approved"}, {"_id": 0}):
+            await settle_invoice(inv, actor, settings, ref or PROOF_TBC, paid_at, f"Paid through {rec['number']}")
+            settled.append(inv["number"])
+    fresh = await _get_req(req_id)
+    buyer = alerts._first((rec.get("requested_by") or {}).get("name") or "") or "the buyer"
+    if later:
+        return {"ok": True, "request": fresh, "payments": payments, "settled_invoices": settled,
+                "message": f"Marked paid — add the bank reference + slip to send the payment advice to {buyer} and {po['supplier']['name']}"}
+    alerts.kick(_after_paid(po, fresh, settings, actor))
+    return {"ok": True, "request": fresh, "payments": payments, "settled_invoices": settled,
+            "message": f"Marked paid — {buyer} and {po['supplier']['name']} are being told (WhatsApp + e-mail)" + (f" · invoice {', '.join(settled)} settled" if settled else "")}
+
+
+PROOF_TBC = "reference to follow"
+
+
+async def _ref_and_slip(body: PaidIn) -> tuple:
     ref = (body.payment_ref or "").strip()[:120]
     if not ref:
         raise HTTPException(status_code=400, detail="Enter the bank / transfer reference")
@@ -519,26 +553,36 @@ async def mark_paid(req_id: str, body: PaidIn, request: Request):
     slip = await db.proc_files.find_one({"file_id": body.file_id, "deleted": {"$ne": True}}, {"_id": 0, "file_id": 1, "name": 1, "storage_path": 1, "content_type": 1, "size": 1})
     if not slip:
         raise HTTPException(status_code=404, detail="The payment slip was not found — upload it again")
-    paid_at = (body.paid_at or "").strip() or _now()
-    res = await db[COLL].update_one({"req_id": req_id, "status": "approved"}, {"$set": {"status": "paid", "paid_by": _who(actor), "paid_at": paid_at, "payment_ref": ref,
-                                                                                         "paid_note": (body.note or "").strip()[:300], "slip": slip},
-                                                                                "$push": {"history": _hist(actor, "paid", ref)}})
+    return ref, slip
+
+
+@router.post("/payment-requests/{req_id}/proof")
+async def add_proof(req_id: str, body: PaidIn, request: Request):
+    """pt.568 — after a one-tap 'Paid': the bank reference + slip → the buyer and the supplier get the payment advice with the slip."""
+    from routes.procurement import _audit, _ctx, _get_po, _hist, _now, in_pay_scope, pay_scope
+    actor, settings, caps = await _ctx(request)
+    if not can_pay(actor, caps, settings):
+        raise HTTPException(status_code=403, detail="Only Accounts or an admin can record a payment")
+    rec = await _get_req(req_id)
+    if not in_pay_scope(await pay_scope(actor, caps), po_id=rec.get("po_id")):
+        raise HTTPException(status_code=403, detail="You pay only the POs of your own categories — Accounts pays this one")
+    if rec["status"] != "paid" or not rec.get("proof_pending"):
+        raise HTTPException(status_code=400, detail="This payment already has its reference and slip")
+    ref, slip = await _ref_and_slip(body)
+    res = await db[COLL].update_one({"req_id": req_id, "proof_pending": True}, {"$set": {"payment_ref": ref, "slip": slip, "proof_pending": False, "proof_at": _now(),
+                                                                                          **({"paid_note": body.note.strip()[:300]} if (body.note or "").strip() else {})},
+                                                                                 "$push": {"history": _hist(actor, "proof_added", ref)}})
     if not res.modified_count:
-        raise HTTPException(status_code=409, detail="This payment was just recorded by someone else — refresh the PO")
-    label = f"{rec['number']} · {KINDS[rec['kind']]} {alerts._money(rec['amount'], rec.get('currency'))} paid · ref {ref}"
-    await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"history": _hist(actor, "payment_made", label)}, "$set": {"updated_at": _now()}})
-    await _audit(actor, "payment_made", "purchase_order", po["po_id"], po["number"], label, po.get("branch", ""))
-    payments = await for_po(po, settings)
-    settled = []
-    if payments["paid"] >= payments["total"] - 0.01:  # fully paid → the approved supplier invoices are settled (bill cleared → request closed)
-        async for inv in db.proc_invoices.find({"po_id": po["po_id"], "status": "approved"}, {"_id": 0}):
-            await settle_invoice(inv, actor, settings, ref, paid_at, f"Paid through {rec['number']}")
-            settled.append(inv["number"])
+        raise HTTPException(status_code=409, detail="The reference was just added by someone else — refresh the PO")
+    po = await _get_po(rec["po_id"], actor, caps)
+    await db.proc_invoices.update_many({"po_id": po["po_id"], "status": "paid", "payment_ref": PROOF_TBC}, {"$set": {"payment_ref": ref}})
+    label = f"{rec['number']} · reference {ref} + payment slip added"
+    await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"history": _hist(actor, "payment_proof_added", label)}, "$set": {"updated_at": _now()}})
+    await _audit(actor, "payment_proof_added", "purchase_order", po["po_id"], po["number"], label, po.get("branch", ""))
     fresh = await _get_req(req_id)
     alerts.kick(_after_paid(po, fresh, settings, actor))
     buyer = alerts._first((rec.get("requested_by") or {}).get("name") or "") or "the buyer"
-    return {"ok": True, "request": fresh, "payments": payments, "settled_invoices": settled,
-            "message": f"Marked paid — {buyer} and {po['supplier']['name']} are being told (WhatsApp + e-mail)" + (f" · invoice {', '.join(settled)} settled" if settled else "")}
+    return {"ok": True, "request": fresh, "payments": await for_po(po, settings), "message": f"Reference + slip saved — {buyer} and {po['supplier']['name']} are being told (WhatsApp + e-mail)"}
 
 
 @router.post("/payment-requests/{req_id}/cancel")

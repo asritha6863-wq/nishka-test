@@ -117,7 +117,16 @@ def _buttons(link: str) -> str:
             f"<p style='margin:0;font-size:12px;color:#6B7280'>No sign-in needed — Approve opens a one-tap confirm, Reject asks for a short reason. Valid {MAIL_HOURS} hours, for you only.</p>")
 
 
-def _mail(head: str, lead: str, s: dict, link: str, note: str = "") -> str:
+def _extra_button(extra: Optional[tuple]) -> str:
+    """pt.568 — e.g. '✓ Approve all 3 from Dilshana' under the single Approve / Reject."""
+    if not extra:
+        return ""
+    label, link = extra
+    return (f"<div style='margin:4px 0 4px'><a href='{link}?a=approve' style='display:inline-block;padding:10px 20px;border-radius:999px;color:#0F766E;font-weight:800;"
+            f"text-decoration:none;font-size:13.5px;border:2px solid #0F766E' data-testid='mail-approve-all'>✓✓ {html.escape(label)}</a></div>")
+
+
+def _mail(head: str, lead: str, s: dict, link: str, note: str = "", extra: Optional[tuple] = None) -> str:
     rows = "".join(f"<tr><td style='padding:6px 10px;color:#64748b;vertical-align:top;white-space:nowrap'>{html.escape(str(k))}</td><td style='padding:6px 10px;color:#1E293B'>{html.escape(str(v)).replace(chr(10), '<br>')}</td></tr>"
                    for k, v in s.get("rows") or [] if v not in (None, ""))
     det = (s.get("details") or "").strip()
@@ -126,7 +135,7 @@ def _mail(head: str, lead: str, s: dict, link: str, note: str = "") -> str:
             + f"<h2 style='color:#C04365;margin:0 0 6px'>{html.escape(head)}</h2><p style='color:#334155;margin:0 0 12px'>{html.escape(lead)}</p>"
             + f"<table style='border-collapse:collapse;width:100%;background:#fff;border:1px solid #E2E8F0'>{rows}</table>"
             + (f"<p style='color:#334155;font-size:13px;margin:10px 0 0'>{html.escape(det[:600])}</p>" if det else "")
-            + _buttons(link)
+            + _buttons(link) + _extra_button(extra)
             + (f"<p style='margin:14px 0 0;font-size:13px'><a href='{html.escape(s['link'])}' style='color:#C04365;font-weight:700'>Open in the app</a></p>" if s.get("link") else "")
             + "<p style='color:#94A3B8;font-size:12px;margin-top:14px'>Nishka One</p></div>")
 
@@ -143,8 +152,10 @@ async def _send_mail(p: dict, subject: str, body: str) -> str:
 
 
 async def request(kind: str, ref: str, approver_id: str, *, head: str, lead: str, notif_type: str, reference_type: str, reference_id: str,
-                  sub: str = "", whatsapp: bool = True, email: bool = True) -> dict:
-    """Ask `approver_id` to decide. WhatsApp only on the very first ask of this (item, approver); e-mail + bell every ask."""
+                  sub: str = "", whatsapp: bool = True, email: bool = True, extra: Optional[dict] = None, resend: bool = False) -> dict:
+    """Ask `approver_id` to decide. WhatsApp only on the very first ask of this (item, approver); e-mail + bell every ask.
+    pt.568 — `extra` {kind, ref, label}: a second one-tap link (e.g. approve every ticket this requester has waiting for you);
+    `resend` — a fresh WhatsApp link even after the first one (owner asked to send it again)."""
     a = _adapters()[kind]
     eid, ref, sub = str(approver_id), str(ref), str(sub or "")
     item = await a.load(ref, sub)
@@ -157,11 +168,13 @@ async def request(kind: str, ref: str, approver_id: str, *, head: str, lead: str
     key, now = _key(kind, ref, sub, eid), _now()
     prev = await db[REQS].find_one({"key": key}, {"_id": 0, "wa_at": 1}) or {}
     row = {"employee_id": eid, "name": p.get("name"), "whatsapp": None, "email": None}
-    if whatsapp and not prev.get("wa_at"):
+    if whatsapp and (resend or not prev.get("wa_at")):
         if p.get("mobile"):
             from routes.wa_links import one_tap_on_whatsapp, PORTAL_TAIL
             if await one_tap_on_whatsapp(eid):   # pt.547 — management: ONE short link → page with the details + Approve / Reject
                 wa = f"{head} | {lead} | Approve or reject: {await _link(kind, ref, sub, eid, 'whatsapp')}"
+                if extra:
+                    wa += f" | {extra['label']}: {await _link(extra['kind'], extra['ref'], '', eid, 'whatsapp')}"
             else:                                 # everyone else: the alert only, no link (their e-mail keeps the buttons)
                 wa = f"{head} | {lead} | {PORTAL_TAIL}"
             try:
@@ -175,7 +188,8 @@ async def request(kind: str, ref: str, approver_id: str, *, head: str, lead: str
     elif prev.get("wa_at"):
         row["whatsapp"] = "already sent once"
     if email:
-        row["email"] = await _send_mail(p, f"[Nishka One] {head}", _mail(head, lead, s, await _link(kind, ref, sub, eid, "email")))
+        xl = (extra["label"], await _link(extra["kind"], extra["ref"], "", eid, "email")) if extra else None
+        row["email"] = await _send_mail(p, f"[Nishka One] {head}", _mail(head, lead, s, await _link(kind, ref, sub, eid, "email"), extra=xl))
     try:
         from helpers.notifications import create_notification
         await create_notification(title=head[:80], message=lead[:240], notification_type=notif_type, recipient_employee_id=eid, reference_type=reference_type, reference_id=reference_id)

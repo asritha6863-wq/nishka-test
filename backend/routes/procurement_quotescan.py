@@ -400,7 +400,8 @@ async def _create_from_scan(scan: dict, body: CreateIn, actor: dict, settings: d
         pr = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
         po = await _make_po(pr, conv, actor, settings, q["quote_id"])
         await db[SCANS].update_one({"scan_id": scan_id}, {"$set": {"status": "created", "mode": "po_created", "pr_id": pr_id, "pr_number": pr["number"], "po_id": po["po_id"], "po_number": po["number"], "updated_at": ts}})
-        return {"mode": "po_created", "pr": await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0}), "po": _clean(po)}
+        from routes.procurement_paydue import suggest_due   # pt.568 — the issue box pre-fills the payment due date from the terms
+        return {"mode": "po_created", "pr": await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0}), "po": {**_clean(po), "due_suggestion": suggest_due(po)}}
     upd, hist = await _submit_fields(pr, actor, settings)
     upd.update({"auto_po": True, "auto_po_terms": conv.model_dump()})
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": upd, "$push": {"history": {"$each": hist + [_hist(actor, "auto_po_armed", "Scanned quotation — the PO will be raised automatically once approved")]}}})

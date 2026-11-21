@@ -214,6 +214,10 @@ async def get_user_rbac(employee_id: str):
         else:
             effective[mod] = role_defaults.get(mod, [])
 
+    from helpers.permissions import HELPDESK_FLOOR, with_helpdesk_floor   # pt.568 — every employee has Helpdesk
+    for mod in HELPDESK_FLOOR:
+        effective[mod] = with_helpdesk_floor(mod, effective.get(mod, []))
+
     # Head Office staff have no Walk-In Tracker regardless of role/override.
     walk_ins_ho_disabled = walkin_disabled_for_user(user)
     if walk_ins_ho_disabled:
@@ -638,6 +642,9 @@ async def get_my_modules(employee_id: str):
     effective_rbac = await apply_data_driven(user, effective_rbac, set((user_rbac or {}).get("permissions", {}).keys()))
     if user_rbac and user_rbac.get("permissions"):
         effective_rbac.update(user_rbac["permissions"])
+    from helpers.permissions import HELPDESK_FLOOR, with_helpdesk_floor   # pt.568 — every employee has Helpdesk (tile + pending tab)
+    for _hm in HELPDESK_FLOOR:
+        effective_rbac[_hm] = with_helpdesk_floor(_hm, effective_rbac.get(_hm, []))
 
     # v213.105 — Cascade Sales-Dashboard access to its sub-tiles. When an admin
     # grants `sales_dashboard` (saved to DB) the individual analytics tiles

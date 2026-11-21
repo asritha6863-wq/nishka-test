@@ -24,7 +24,7 @@ const FILTERS: [string, string][] = [['open', 'Open'], ['pending', 'Awaiting app
 const PENDING = (s: string) => s.startsWith('pending_');
 const matches = (r: Row, f: string) => f === 'open' ? !['rejected', 'cancelled', 'closed'].includes(r.status) : f === 'pending' ? PENDING(r.status) : f === 'done' ? DONE_STATES.includes(r.status) : f === 'draft' ? r.status === 'draft' : f === 'closed' ? ['rejected', 'cancelled', 'closed'].includes(r.status) : f === 'mine' ? r.is_mine : true;
 
-type Inbox = { requisitions: InboxRow[]; invoices: any[]; pos_to_issue: any[]; to_convert: Row[]; lifecycle: (Row & { next_action: string; status_label: string })[]; on_behalf: (Row & { waiting_on?: { name: string }[] })[]; pos_to_approve?: PoToApprove[]; payments_to_approve?: PayReq[]; payments_to_pay?: PayReq[]; count: number };
+type Inbox = { requisitions: InboxRow[]; invoices: any[]; pos_to_issue: any[]; to_convert: Row[]; lifecycle: (Row & { next_action: string; status_label: string })[]; on_behalf: (Row & { waiting_on?: { name: string }[] })[]; pos_to_approve?: PoToApprove[]; payments_to_approve?: PayReq[]; payments_to_pay?: PayReq[]; payments_to_proof?: PayReq[]; count: number };
 const NEXT_LABEL: Record<string, string> = { goods_received: 'Confirm goods received', invoice_submitted: 'Record the supplier invoice', bill_cleared: 'Clear the bill' };
 
 export default function ProcurementHome() {
@@ -32,7 +32,7 @@ export default function ProcurementHome() {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>((['overview', 'requests', 'approvals'].includes(String(tabParam)) ? tabParam : 'overview') as Tab);
   useEffect(() => { if (tabParam && ['overview', 'requests', 'approvals'].includes(String(tabParam))) setTab(tabParam as Tab); }, [tabParam]);
-  const [summary, setSummary] = useState<{ can_raise?: boolean; can_scan_quote?: boolean; inbox_count?: number; can_payments_board?: boolean; can_back_date_report?: boolean } | null>(null);
+  const [summary, setSummary] = useState<{ can_raise?: boolean; can_scan_quote?: boolean; inbox_count?: number; can_payments_board?: boolean; can_payment_board?: boolean; can_back_date_report?: boolean } | null>(null);
   const loadSummary = useCallback(async () => { try { setSummary((await api.get('/procurement/my-summary', { timeout: 20000 })).data); } catch { setSummary(null); } }, []);
   useFocusEffect(useCallback(() => { loadSummary(); }, [loadSummary]));
 
@@ -66,6 +66,15 @@ export default function ProcurementHome() {
       {tab === 'overview' && (
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }}>
           <MyRequisitionsCard />
+          {summary?.can_payment_board && (
+            <TouchableOpacity style={[styles.card, { borderColor: '#A7F3D0', backgroundColor: '#ECFDF5' }]} onPress={() => router.push('/procurement/payment-board')} testID="procurement-payment-board">
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Ionicons name="cash-outline" size={20} color="#0F766E" />
+                <View style={{ flex: 1 }}><Text style={styles.cardTitle}>Payment board</Text><Text style={styles.note}>Payments to make (one-tap Mark paid), to approve and not asked yet</Text></View>
+                <Ionicons name="chevron-forward" size={16} color={Colors.textSecondary} />
+              </View>
+            </TouchableOpacity>
+          )}
           {summary?.can_payments_board && (
             <TouchableOpacity style={styles.card} onPress={() => router.push('/procurement/payments-board')} testID="procurement-payments-board">
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -172,7 +181,7 @@ function ApprovalsTab({ onChanged }: { onChanged: () => void }) {
         <>
           <DraftPoDates refresh={d} />
           <PoApprovals rows={d.pos_to_approve || []} onDone={async () => { await load(); onChanged(); }} />
-          <PaymentApprovals toApprove={d.payments_to_approve || []} toPay={d.payments_to_pay || []} onDone={async () => { await load(); onChanged(); }} />
+          <PaymentApprovals toApprove={d.payments_to_approve || []} toPay={d.payments_to_pay || []} toProof={d.payments_to_proof || []} onDone={async () => { await load(); onChanged(); }} />
           <View style={[styles.card, { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]} testID="procurement-inbox">
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Ionicons name="alert-circle" size={16} color="#92400E" />

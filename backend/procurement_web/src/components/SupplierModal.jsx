@@ -67,7 +67,7 @@ export function SupplierModal({ edit, setEdit, onSaved }) {
             <Field label="Name" className="sm:col-span-2"><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} data-testid="supplier-name" autoFocus /></Field>
             <Field label="Contact person"><Input value={edit.contact_person} onChange={(e) => setEdit({ ...edit, contact_person: e.target.value })} data-testid="supplier-contact" /></Field>
             <Field label="Phone"><Input value={edit.phone} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} data-testid="supplier-phone" /></Field>
-            <Field label="Email" hint="Purchase orders are e-mailed here (one tap on the PO)"><Input value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} data-testid="supplier-email" /></Field>
+            <Field label="Email" hint="Purchase orders are e-mailed here. Several addresses? Separate them with a comma — the PO goes to all and any of them can confirm"><Input value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} data-testid="supplier-email" /></Field>
             <Field label="Country" hint={tax ? <span data-testid="supplier-currency-hint">Ordered in {tax.cur}</span> : 'Pick the country — it sets the tax number type and the order currency'}>
               <Select value={edit.country || ''} onChange={(e) => setEdit({ ...edit, country: e.target.value })} data-testid="supplier-country">
                 {!edit.country && <option value="">— choose —</option>}<option value="UAE">UAE (local · AED)</option><option value="India">India (import · USD)</option><option value="Other">Other country (import · USD)</option>

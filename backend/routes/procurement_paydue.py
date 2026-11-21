@@ -5,6 +5,7 @@
     1 week before, 3 working days before and on the due date (each once; only the latest one if the date is set late; drafts wait until issued).
 (3) Monday 10:00 UAE (once per ISO week) → Settings unasked_digest_ids (Tharique, Javeed, Bimal): issued POs where nobody has asked for payment."""
 import logging
+import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
@@ -79,7 +80,7 @@ async def unasked_pos() -> list:
 def _po_row(po: dict, now) -> dict:
     since = po.get("issued_at") or po.get("created_at")
     due = _date(po.get("payment_due_date"))
-    return {"po_id": po["po_id"], "number": po["number"], "supplier": (po.get("supplier") or {}).get("name") or "—", "branch": po.get("branch") or "", "status": po["status"],
+    return {"po_id": po["po_id"], "pr_id": po.get("pr_id"), "number": po["number"], "supplier": (po.get("supplier") or {}).get("name") or "—", "branch": po.get("branch") or "", "status": po["status"],
             "is_bill": bool(po.get("is_bill")), "total": _r2(po.get("total")), "currency": fx.norm(po.get("currency")), "total_aed": _aed(po.get("total"), po),
             "requested_by": po.get("requested_by") or {}, "issued_at": since, "issued_wd": payreq.working_days_since(since, now) if since else 0,
             "payment_due_date": po.get("payment_due_date"), "due_in_days": (due - _today_uae(now)).days if due else None, "payment_terms": po.get("payment_terms") or ""}
@@ -107,14 +108,20 @@ async def payments_waiting(request: Request):
                      "level": _level(wd), "amount_aed": _aed(r["amount"], po or r), "payment_due_date": po.get("payment_due_date"),
                      "accounts_told": [x.get("name") for x in r.get("accounts_told") or []]})
     rows.sort(key=lambda x: (-x["waiting_wd"], x.get("waiting_since") or ""))
+    proof = []   # pt.568 — marked paid with one tap; the reference + slip still to add (the payment advice waits)
+    async for r in db[payreq.COLL].find({"status": "paid", "proof_pending": True, **({"po_id": {"$in": ps["po_ids"]}} if ps is not None else {})}, {"_id": 0, "history": 0, "asked": 0, "notified": 0}).sort("paid_at", 1):
+        po = pos.get(r["po_id"]) or await db.proc_purchase_orders.find_one({"po_id": r["po_id"]}, {"_id": 0, "history": 0}) or {}
+        wd = payreq.working_days_since(r.get("paid_at"), now) if r.get("paid_at") else 0
+        proof.append({**r, "waiting_wd": wd, "level": _level(wd), "amount_aed": _aed(r["amount"], po or r)})
     unasked = [_po_row(p, now) for p in await unasked_pos() if ps is None or p["po_id"] in ps["po_ids"]]
     unasked.sort(key=lambda x: (x["due_in_days"] if x["due_in_days"] is not None else 9999, -x["issued_wd"]))
 
     def _tot(rs, key="amount_aed"):
         return {"count": len(rs), "aed": _r2(sum(x[key] for x in rs))}
     to_approve, to_pay = [x for x in rows if x["status"] == "requested"], [x for x in rows if x["status"] == "approved"]
-    return {"to_pay": to_pay, "to_approve": to_approve, "unasked": unasked,
-            "totals": {"to_pay": _tot(to_pay), "to_approve": _tot(to_approve), "unasked": _tot(unasked, "total_aed"), "oldest_wd": max([x["waiting_wd"] for x in rows] or [0])},
+    return {"to_pay": to_pay, "to_approve": to_approve, "unasked": unasked, "proof_pending": proof, "can_pay": payreq.can_pay(actor, caps, settings),
+            "totals": {"to_pay": _tot(to_pay), "to_approve": _tot(to_approve), "unasked": _tot(unasked, "total_aed"), "proof_pending": _tot(proof),
+                       "oldest_wd": max([x["waiting_wd"] for x in rows] or [0])},
             "approver_names": await payreq._names(payreq.approver_ids(settings)), "payer_names": await payreq._names(payreq.payer_ids(settings)),
             "amber_wd": AMBER_WD, "red_wd": RED_WD}
 
@@ -220,6 +227,48 @@ async def run_due_reminders(force: bool = False, dry_run: bool = False, now=None
     return {"sent": len([x for x in out if not dry_run]), "dry_run": dry_run, "results": out}
 
 
+MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+
+def _date_in_terms(terms: str) -> Optional[date]:
+    m = re.search(r"\b(\d{1,2})[-/. ]([A-Za-z]{3,9}|\d{1,2})[-/. ,]+(\d{4})\b", terms or "")
+    if not m:
+        return None
+    mon = MONTHS.get(m.group(2)[:3].lower()) if m.group(2).isalpha() else int(m.group(2))
+    try:
+        return date(int(m.group(3)), int(mon or 0), int(m.group(1)))
+    except (TypeError, ValueError):
+        return None
+
+
+def suggest_due(po: dict, now=None) -> str:
+    """pt.568 — pre-fill for the issue box: a date written in the terms · 'advance' → today · 'N days' → today + N."""
+    from routes.procurement import _credit_days
+    terms = str(po.get("payment_terms") or "")
+    named = _date_in_terms(terms)
+    if named:
+        return named.isoformat()
+    days = po.get("credit_days") if po.get("credit_days") is not None else _credit_days(terms)
+    return (_today_uae(now) + timedelta(days=int(days or 0))).isoformat()
+
+
+def issue_due(po: dict, raw: Optional[str], skip: bool) -> tuple:
+    """($set fields, history note) for issuing — a due date, or a deliberate 'No due date'; nothing → the issue is refused."""
+    raw = (raw or "").strip()
+    if raw:
+        d = _date(raw)
+        if not d:
+            raise HTTPException(status_code=400, detail="Give the payment due date as YYYY-MM-DD")
+        if not (date(2020, 1, 1) <= d <= _today_uae() + timedelta(days=730)):
+            raise HTTPException(status_code=400, detail="The payment due date must be within the next two years")
+        return {"payment_due_date": d.isoformat(), "pay_due_reminders": {}}, f"Payment due {_ddmm(d)} (set when issuing)"
+    if po.get("payment_due_date"):
+        return {}, ""
+    if skip:
+        return {"payment_due_skipped": True}, "Issued without a payment due date (the issuer ticked 'No due date')"
+    raise HTTPException(status_code=400, detail="Set the payment due date — or tick “No due date” — before issuing the PO")
+
+
 # ───────────────────────── (3) Monday summary ─────────────────────────
 def summary_ids(settings: dict) -> list:
     return [str(x) for x in settings.get("unasked_digest_ids") or [] if str(x)]
@@ -275,6 +324,82 @@ async def run_unasked_summary(force: bool = False, dry_run: bool = False, now=No
     return {"sent": len(sent), "count": len(rows), "recipients": sent}
 
 
+# ───────────────────────── (4) daily list of late payments (owner: Javeed, while any is 5+ working days) ─────────────────────────
+LATE_HOUR = 10   # owner: 10:00 UAE, Monday to Saturday
+
+
+def late_ids(settings: dict) -> list:
+    return [str(x) for x in settings.get("late_pay_ids") or [] if str(x)]
+
+
+async def late_rows(now=None) -> tuple:
+    now = now or datetime.now(timezone.utc)
+    late, proof = [], []
+    async for r in db[payreq.COLL].find({"status": {"$in": list(payreq.OPEN)}}, {"_id": 0, "history": 0, "asked": 0, "notified": 0}):
+        po = await db.proc_purchase_orders.find_one({"po_id": r["po_id"]}, {"_id": 0, "created_by": 1, "number": 1})
+        if po and await payreq._is_test(po):
+            continue
+        since = r.get("requested_at") if r["status"] == "requested" else (r.get("approved_at") or r.get("requested_at"))
+        wd = payreq.working_days_since(since, now) if since else 0
+        if wd >= RED_WD:
+            late.append({**r, "waiting_wd": wd})
+    async for r in db[payreq.COLL].find({"status": "paid", "proof_pending": True}, {"_id": 0, "number": 1, "po_number": 1, "supplier_name": 1, "amount": 1, "currency": 1, "paid_at": 1}):
+        proof.append(r)
+    late.sort(key=lambda x: -x["waiting_wd"])
+    return late, proof
+
+
+def _late_messages(late: list, proof: list, first: str, settings_names: tuple) -> tuple:
+    approver, payer = settings_names
+    board = f"{alerts._base_url()}/api/portal?page=procurement&route=/payment-board"
+    head = f"⏳ {len(late)} supplier payment{'' if len(late) == 1 else 's'} waiting 5+ working days"
+    who = lambda r: f"waiting for {approver}'s approval" if r["status"] == "requested" else f"approved — {payer} to pay"  # noqa: E731
+    lines = [f"• {r['number']} · {r['supplier_name']} · {alerts._money(r['amount'], r.get('currency'))} · {r['waiting_wd']} wd · {who(r)} · {r['po_number']}" for r in late]
+    tail = f"\n+ {len(proof)} marked paid without the reference / slip yet" if proof else ""
+    wa = f"{head}\n" + "\n".join(lines[:15]) + (f"\n…and {len(lines) - 15} more" if len(lines) > 15 else "") + tail + f"\nPayment board: {board}"
+    rows = [(f"{r['number']} · {r['supplier_name']}", f"{alerts._money(r['amount'], r.get('currency'))} · {r['waiting_wd']} working days · {who(r)} · {r['po_number']}") for r in late]
+    rows += [(f"{r['number']} · {r['supplier_name']}", "marked paid — reference + slip still to add") for r in proof]
+    lead = f"Hi {first}, these supplier payments have waited 5 or more working days at their step (oldest first). You get this list every working morning while any is late."
+    return head, wa, alerts._html(head.replace("⏳ ", ""), lead, rows, "Open the payment board", board, "#B91C1C")
+
+
+async def run_late_digest(force: bool = False, dry_run: bool = False, now=None) -> dict:
+    """Every working morning from 10:00 UAE (Mon–Sat), once per day, while any payment waits 5+ working days."""
+    from pymongo.errors import DuplicateKeyError
+    from routes.procurement import get_settings
+    now = now or datetime.now(timezone.utc)
+    u = payreq._uae(now)
+    key = f"late_payments:{u.date().isoformat()}"
+    if not force and not dry_run:
+        if u.weekday() == 6 or not (LATE_HOUR <= u.hour < 19):
+            return {"skipped": "not a working morning"}
+        if await db.proc_flags.find_one({"_id": key}):
+            return {"skipped": "already sent today"}
+    settings = await get_settings()
+    late, proof = await late_rows(now)
+    people = await alerts._contacts({"employee_id": {"$in": late_ids(settings)}}) if late_ids(settings) else []
+    names = (", ".join(await payreq._names(payreq.approver_ids(settings))) or "the Finance head", ", ".join(await payreq._names(payreq.payer_ids(settings))) or "Accounts")
+    if dry_run:
+        return {"dry_run": True, "count": len(late), "rows": late, "proof_pending": len(proof), "to": [{"employee_id": p["employee_id"], "name": p["name"]} for p in people],
+                "preview": _late_messages(late, proof, "there", names)[1] if late else ""}
+    if not late or not people:
+        return {"sent": 0, "count": len(late), "skipped": "nothing late" if not late else "nobody named"}
+    if not force:
+        try:
+            await db.proc_flags.insert_one({"_id": key, "at": now.isoformat()})
+        except DuplicateKeyError:
+            return {"skipped": "already sent today"}
+    sent = []
+    for p in people:
+        head, wa, html = _late_messages(late, proof, alerts._first(p.get("name")), names)
+        sent += await alerts._dispatch(kind="late_payments", pr={"pr_id": None, "number": key, "branch": ""}, people=[p], wa_text=wa, subject=f"[Nishka One] {head}", html=html,
+                                       settings=settings, notif_title=head[:80], notif_type="procurement", ref=("procurement", "payment-board"),
+                                       notif_message=f"{len(late)} supplier payment(s) waiting 5+ working days — see the payment board.")
+    if not force:
+        await db.proc_flags.update_one({"_id": key}, {"$set": {"count": len(late), "sent": sent}})
+    return {"sent": len(sent), "count": len(late), "recipients": sent}
+
+
 class RunIn(BaseModel):
     dry_run: Optional[bool] = True
 
@@ -287,6 +412,16 @@ async def unasked_summary_now(body: RunIn, request: Request):
     if not caps["admin"]:
         raise HTTPException(status_code=403, detail="Admins only")
     return await run_unasked_summary(force=True, dry_run=body.dry_run is not False)
+
+
+@router.post("/payments/late-digest")
+async def late_digest_now(body: RunIn, request: Request):
+    """Admins: preview (default) or send the daily late-payments list now."""
+    from routes.procurement import _ctx
+    _a, _s, caps = await _ctx(request)
+    if not caps["admin"]:
+        raise HTTPException(status_code=403, detail="Admins only")
+    return await run_late_digest(force=True, dry_run=body.dry_run is not False)
 
 
 @router.post("/payments/due-reminders/run")

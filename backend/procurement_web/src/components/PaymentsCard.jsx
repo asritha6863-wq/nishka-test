@@ -39,6 +39,7 @@ function PayRow({ r, p, busy, canApprove, canPay, canRequest, onApprove, onRejec
             <button className="btn-danger !py-1 !px-2.5 text-[12px]" disabled={busy} onClick={() => onReject(r)} data-testid={`po-pay-reject-${r.number}`}><XCircle size={13} /> Reject</button>
           </>}
           {r.status === 'approved' && canPay && <button className="btn-success !py-1 !px-2.5 text-[12px]" disabled={busy} onClick={() => onPay(r)} data-testid={`po-pay-mark-${r.number}`}><CheckCircle2 size={13} /> Mark paid</button>}
+          {r.status === 'paid' && r.proof_pending && canPay && <button className="btn-dark !py-1 !px-2.5 text-[12px]" disabled={busy} onClick={() => onPay(r)} data-testid={`po-pay-proof-${r.number}`}><Paperclip size={13} /> Add reference + slip</button>}
           {['requested', 'approved'].includes(r.status) && (canRequest || canPay) && <button className="btn-ghost !py-1 !px-2 text-[12px]" disabled={busy} onClick={() => onWithdraw(r)} data-testid={`po-pay-withdraw-${r.number}`}><Undo2 size={13} /> Withdraw</button>}
         </div>
       </div>
@@ -47,7 +48,8 @@ function PayRow({ r, p, busy, canApprove, canPay, canRequest, onApprove, onRejec
         {r.file ? <> · <button className="underline" onClick={() => openFile(r.file.file_id)} data-testid={`po-pay-file-${r.number}`}><Paperclip size={11} className="inline" /> {r.file.name}</button></> : ''}
         {r.approved_by && <span className="text-moss"> · approved by {r.approved_by.name} {fmtDateTime(r.approved_at)}</span>}
         {r.status === 'rejected' && <span className="text-rust" data-testid={`po-pay-reason-${r.number}`}> · rejected by {r.rejected_by?.name}: {r.decision_note}</span>}
-        {r.status === 'paid' && <span className="text-green"> · paid {fmtDateTime(r.paid_at)} by {r.paid_by?.name} · ref <span className="num">{r.payment_ref}</span></span>}
+        {r.status === 'paid' && <span className="text-green"> · paid {fmtDateTime(r.paid_at)} by {r.paid_by?.name}{r.proof_pending ? '' : <> · ref <span className="num">{r.payment_ref}</span></>}</span>}
+        {r.status === 'paid' && r.proof_pending && <span className="text-amber font-semibold" data-testid={`po-pay-proof-pending-${r.number}`}> · reference + slip still to add — the payment advice goes once they are in</span>}
         {r.slip && <> · <button className="underline" onClick={() => openFile(r.slip.file_id)} data-testid={`po-pay-slip-${r.number}`}><Paperclip size={11} className="inline" /> slip</button></>}
         {sn && <span data-testid={`po-pay-supplier-${r.number}`}> · supplier told (WhatsApp {sn.whatsapp} · e-mail {sn.email})</span>}
         {r.accounts_told?.length > 0 && <span data-testid={`po-pay-accounts-told-${r.number}`}> · Accounts told: {r.accounts_told.map((x) => first(x.name)).join(', ')}</span>}
@@ -107,7 +109,9 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
   const submit = () => run(() => post(`/api/procurement/purchase-orders/${po.po_id}/payment-requests`, { kind: form.kind, pct: form.kind === 'advance' && form.pct ? Number(form.pct) : undefined, amount: form.amount ? Number(form.amount) : undefined, note: form.note || undefined, file_id: form.file?.file_id || undefined }));
   const approve = (r) => run(() => post(`/api/procurement/payment-requests/${r.req_id}/approve`, {}));
   const reject = () => run(() => post(`/api/procurement/payment-requests/${modal.reject.req_id}/reject`, { note: reason }));
-  const markPaid = () => run(() => post(`/api/procurement/payment-requests/${modal.pay.req_id}/paid`, { payment_ref: pay.payment_ref, note: pay.note, file_id: pay.file?.file_id || undefined }));
+  const proofMode = modal?.pay?.status === 'paid';   // pt.568 — after a one-tap 'Paid'
+  const markPaid = () => run(() => post(`/api/procurement/payment-requests/${modal.pay.req_id}/${proofMode ? 'proof' : 'paid'}`, { payment_ref: pay.payment_ref, note: pay.note, file_id: pay.file?.file_id || undefined }));
+  const paidLater = () => run(() => post(`/api/procurement/payment-requests/${modal.pay.req_id}/paid`, { later: true, note: pay.note || undefined }));
   const sendStatement = () => { if (window.confirm(`E-mail the payment statement for ${po.number} to ${po.supplier?.name} (PDF attached) and send a WhatsApp note?`)) run(() => post(`/api/procurement/purchase-orders/${po.po_id}/payment-statement/send`, {})); };
   const lastSt = (po.payment_statements || []).slice(-1)[0];
   const withdraw = (r) => { if (window.confirm(`Withdraw ${r.number}?`)) run(() => post(`/api/procurement/payment-requests/${r.req_id}/cancel`, {}), `${r.number} withdrawn`); };
@@ -181,15 +185,16 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
           <button className="btn-danger" disabled={busy || reason.trim().length < 3} onClick={reject} data-testid="po-pay-reject-confirm"><XCircle size={15} /> Reject</button></div>
       </Modal>
 
-      <Modal open={!!modal?.pay} onClose={() => setModal(null)} width="max-w-md" title={modal?.pay ? `Mark ${modal.pay.number} as paid` : ''} testId="po-paid-modal">
+      <Modal open={!!modal?.pay} onClose={() => setModal(null)} width="max-w-md" title={modal?.pay ? (proofMode ? `Reference + slip · ${modal.pay.number}` : `Mark ${modal.pay.number} as paid`) : ''} testId="po-paid-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="po-paid-error">{err}</Notice></div>}
         {modal?.pay && <Notice tone="info">{KIND[modal.pay.kind]}{pct(modal.pay)} <b className="num">{m(modal.pay.amount)}</b> to {po.supplier?.name}. Once you confirm, {first(modal.pay.requested_by?.name)} and the supplier are told on WhatsApp and e-mail, with the payment slip attached.</Notice>}
         <Field label="Bank / transfer reference" className="mt-3"><Input value={pay.payment_ref} onChange={(e) => setPay({ ...pay, payment_ref: e.target.value })} placeholder="e.g. TT 2026-11-14 ENBD 48213" data-testid="po-paid-ref" autoFocus /></Field>
         <Field label="Note (optional)" className="mt-3"><Input value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} data-testid="po-paid-note" /></Field>
         <FilePick file={pay.file} onFile={(f) => pick(f, (r) => setPay((x) => ({ ...x, file: r })))} busy={busy} label="Attach payment slip (required)" testId="po-paid-slip" />
         {!pay.file && <div className="text-[11.5px] text-rust mt-1" data-testid="po-paid-slip-required">The payment slip (PDF or photo) is required before you can confirm.</div>}
-        <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className="btn-success" disabled={busy || !pay.payment_ref.trim() || !pay.file} onClick={markPaid} data-testid="po-paid-confirm"><CheckCircle2 size={15} /> Confirm paid</button></div>
+        <div className="flex justify-end gap-2 mt-4 flex-wrap"><button className="btn-ghost mr-auto" onClick={() => setModal(null)}>Back</button>
+          {!proofMode && <button className="btn-ghost" disabled={busy} onClick={paidLater} title="Records the payment now; add the reference + slip later — the buyer and the supplier are told once they are in" data-testid="po-paid-later">Paid — slip later</button>}
+          <button className="btn-success" disabled={busy || !pay.payment_ref.trim() || !pay.file} onClick={markPaid} data-testid="po-paid-confirm"><CheckCircle2 size={15} /> {proofMode ? 'Save & send advice' : 'Confirm paid'}</button></div>
       </Modal>
     </>
   );
