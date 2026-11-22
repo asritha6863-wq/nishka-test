@@ -33,6 +33,33 @@ def _month_slices(date_from: str, date_to: str) -> list:
     return out
 
 
+def _store_sales_targets(staff_targets: dict, targets_data: dict) -> None:
+    """pt.575 — sellers with GP-only targets leave 'Sales Target' empty in Staff Targets & Schemes by Store: use the store's own sales
+    target for the same dates (Branch-wise Targets) and compare it with the store's total sales, exactly like that table."""
+    if not (staff_targets or {}).get("stores"):
+        return
+    by = {}
+    for b in targets_data.get("branches") or []:
+        w = (b.get("dtd") or b.get("mtd") or {}).get("sales") or {}
+        if (w.get("target") or 0) > 0:
+            by[(b.get("branch") or "").strip().upper()] = w
+    used = False
+    for r in staff_targets["stores"]:
+        w = by.get(r["branch"])
+        if not r["target"] and w:
+            r["target"], r["actual"] = round(float(w["target"]), 2), round(float(w.get("actual") or 0), 2)
+            r["pct"] = round(r["actual"] / r["target"] * 100, 1)
+            r["target_source"] = "store"
+            used = True
+    if used:
+        tot = staff_targets["total"]
+        tot["target"] = round(sum(r["target"] for r in staff_targets["stores"]), 2)
+        tot["actual"] = round(sum(r["actual"] for r in staff_targets["stores"]), 2)
+        tot["pct"] = round(tot["actual"] / tot["target"] * 100, 1) if tot["target"] else None
+        tot["target_source"] = "store"
+        staff_targets["store_sales_target"] = True
+
+
 async def _apply_multi_month_period(targets_data: dict, date_from: str, date_to: str, ty: int, tm: int,
                                     employee_id, filter_fn, btc) -> dict:
     """pt.453 — install `dtd` (whole range: actual = every day; target = Σ each month's target × its own days in
@@ -675,6 +702,7 @@ async def export_sales_report(
         _name_codes(), _trends(), _targets(), _staff_targets(), _periodicity(), _slow_pace(), _making_trend(),
         _walkins(), _karat(), _promo(),
     )
+    _store_sales_targets(staff_targets, targets_data or {})
 
     if format == "excel":
         # CPU-bound (openpyxl) — offload to thread pool so the asyncio

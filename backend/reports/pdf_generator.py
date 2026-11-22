@@ -1645,7 +1645,7 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                     p3, b3, f3 = _pc(r.get("scheme_pct"))
                     st_rows.append([Paragraph("<b>TOTAL</b>" if is_tot else r["branch"].title(), _sl),
                                     Paragraph(f"{r['staff_with_target']} / {r['staff']}", _sv),
-                                    Paragraph(_fmt0(r["target"]) if r["target"] else "—", _sv), Paragraph(_fmt0(r["actual"]), _sv), p1,
+                                    Paragraph((_fmt0(r["target"]) + ("*" if r.get("target_source") == "store" else "")) if r["target"] else "—", _sv), Paragraph(_fmt0(r["actual"]), _sv), p1,
                                     Paragraph(_fmt0(r["gp_target"]) if r["gp_target"] else "—", _sv), Paragraph(_fmt0(r["gp_actual"]), _sv), p2,
                                     Paragraph(_fmt0(r["scheme_target"]) if r["scheme_target"] else "—", _sv), Paragraph(_fmt0(r["scheme_actual"]), _sv),
                                     Paragraph(str(r["scheme_count"]), _sv), p3])
@@ -1660,7 +1660,8 @@ def _generate_pdf(kpi: dict, period_info: dict, branches: list = None, salespeop
                 _pr = _st.get("proration")
                 _note = ("Targets are the figures given to each seller in Set Targets, summed per store" +
                          (f" and pro-rated to the selected dates (× {float(_pr):.3f} of the month)" if _pr and abs(float(_pr) - 1.0) > 0.001 else "") +
-                         ". All figures in whole AED. Schemes Done = sum of the monthly instalment (Inst. Amt.) of schemes joined in the period; Pending / Fund Withdraw / Fund Transfer are not counted.")
+                         ". All figures in whole AED. Schemes Done = sum of the monthly instalment (Inst. Amt.) of schemes joined in the period; Pending / Fund Withdraw / Fund Transfer are not counted." +
+                         (" * Sales Target and Sales Actual are the store's own figures from Branch-wise Targets (its sellers have GP targets only), so the Sales % matches that table." if _st.get("store_sales_target") else ""))
                 elements.extend(_landscape([KeepTogether([
                     Paragraph("Staff Targets &amp; Schemes by Store", section_style),
                     Paragraph(_note, ParagraphStyle("StNote", parent=styles["Normal"], fontSize=7.5, textColor=colors.HexColor("#6B7280"), spaceAfter=4)),
