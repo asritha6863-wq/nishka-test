@@ -10,6 +10,7 @@ import { useAuthStore } from '../../store/authStore';
 import { analyticsAPI, alertsAPI, authedUrl } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { Linking } from 'react-native';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 const API_BASE = process.env.EXPO_PUBLIC_API_URL || '';
 
@@ -169,14 +170,14 @@ export default function AnalyticsTab() {
             <Text style={s.headerTitle} data-testid="analytics-header">Analytics</Text>
             <Text style={s.headerSub}>Company-wide insights & metrics</Text>
           </View>
-          <TouchableOpacity
+          <DownloadOnly><TouchableOpacity
             style={s.exportBtn}
             onPress={() => Linking.openURL(authedUrl(`${API_BASE}/api/analytics/export-pdf`))}
             data-testid="export-pdf-btn"
           >
             <Ionicons name="download-outline" size={16} color="#fff" />
             <Text style={s.exportBtnTxt}>PDF</Text>
-          </TouchableOpacity>
+          </TouchableOpacity></DownloadOnly>
         </View>
       </View>
 

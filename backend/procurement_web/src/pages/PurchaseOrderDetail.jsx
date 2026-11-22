@@ -235,7 +235,7 @@ export default function PurchaseOrderDetail() {
     <>
       <PageHeader eyebrow={`Purchase order · ${po.branch}`} title={<span className="num">{po.number}</span>} sub={<span className="flex items-center gap-2"><Badge status={po.status} /> <span>{po.supplier?.name} · from <span className="num">{po.pr_number}</span></span></span>}
         actions={<>
-          <button className="btn-ghost" onClick={() => openPdf(`/api/procurement/purchase-orders/${id}/pdf`)} data-testid="po-pdf-btn"><FileDown size={15} /> {po.is_bill ? 'Bill PO (PDF)' : 'Generate PO (PDF)'}</button>
+          {me?.can_po_docs !== false && <button className="btn-ghost" onClick={() => openPdf(`/api/procurement/purchase-orders/${id}/pdf`)} data-testid="po-pdf-btn"><FileDown size={15} /> {po.is_bill ? 'Bill PO (PDF)' : 'Generate PO (PDF)'}</button>}
           {canPrintEdit && <button className="btn-ghost" onClick={openPrint} data-testid="po-print-details-btn"><Printer size={15} /> Print details</button>}
           {po.can_set_po_date && <button className="btn-ghost" onClick={() => setModal('podate')} data-testid="po-date-btn"><CalendarClock size={15} /> PO date</button>}
           {po.can_send_supplier && <button className="btn-success" disabled={busy || !sigOk} title={sigTitle} onClick={() => setModal('send')} data-testid="po-send-supplier-btn"><Share2 size={15} /> Send to supplier</button>}
@@ -299,7 +299,7 @@ export default function PurchaseOrderDetail() {
               { h: 'Total', right: true, render: (i) => money(i.total) },
             ]} />
           </Card>
-          <PaymentsCard po={po} canRequest={!!po.can_request_payment} canApprove={!!po.can_approve_payment} canPay={!!po.can_mark_paid} canStatement={!!po.can_send_statement} onChange={reload} />
+          <PaymentsCard po={po} canRequest={!!po.can_request_payment} canApprove={!!po.can_approve_payment} canPay={!!po.can_mark_paid} canStatement={!!po.can_send_statement} canPdf={me?.can_po_docs !== false} onChange={reload} />
         </div>
         <div className="space-y-4">
           {!po.is_bill && <PoApprovalCard po={po} onChanged={reload} />}

@@ -21,6 +21,7 @@ import { BackButton } from '../../components/BackButton';
 import { RouteHistory } from '../../components/forms/RouteHistory';
 import { SendBackSheet } from '../../components/forms/SendBackSheet';
 import { showAlert } from '../../utils/dialog';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 interface ResponseData {
   response_id?: string;
@@ -177,9 +178,9 @@ export default function FormResponsesPage() {
       <View style={styles.header}>
         <BackButton />
         <Text style={styles.headerTitle}>Form Responses</Text>
-        <TouchableOpacity onPress={handleDownloadExcel} style={styles.downloadButton}>
+        <DownloadOnly><TouchableOpacity onPress={handleDownloadExcel} style={styles.downloadButton}>
           <Ionicons name="download-outline" size={22} color={Colors.primary} />
-        </TouchableOpacity>
+        </TouchableOpacity></DownloadOnly>
       </View>
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
@@ -223,10 +224,10 @@ export default function FormResponsesPage() {
         </View>
 
         {/* Download Excel Button */}
-        <TouchableOpacity style={styles.downloadBtn} onPress={handleDownloadExcel}>
+        <DownloadOnly><TouchableOpacity style={styles.downloadBtn} onPress={handleDownloadExcel}>
           <Ionicons name="document-outline" size={20} color="#fff" />
           <Text style={styles.downloadBtnText}>Download Excel Report</Text>
-        </TouchableOpacity>
+        </TouchableOpacity></DownloadOnly>
 
         {/* Responses List */}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>

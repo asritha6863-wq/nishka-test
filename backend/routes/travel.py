@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from database import db
 from helpers.session_auth import current_actor, actor_rank
+from helpers.permissions import can_download
 from helpers.org import ACTIVE_FILTER, get_department_head
 from helpers import pii
 
@@ -712,7 +713,7 @@ async def me(request: Request):
             "reasons": [{"key": k, "label": v} for k, v in REASONS.items()], "cabins": [{"key": k, "label": v} for k, v in CABINS.items()],
             "trip_types": [{"key": k, "label": v} for k, v in TRIP_TYPES.items()], "statuses": STATUSES,
             "ground_modes": [{"key": k, "label": v} for k, v in GROUND_MODES.items()],
-            "allowed_cabin": _allowed_cabin([actor], s)}
+            "allowed_cabin": _allowed_cabin([actor], s), "can_download": can_download(actor)}   # pt.576
 
 
 @router.get("/people")
@@ -1324,7 +1325,7 @@ def _can(doc: dict, actor: dict, caps: dict, s: dict) -> dict:
         "accounts_decide": (caps["accounts"] or caps["admin"]) and st == "bill_submitted",
         "attach": (is_req or desk) and st not in ("paid", "rejected"),
         "reveal_pii": caps["pii"],
-        "trip_pack": bool(doc.get("booking")),
+        "trip_pack": bool(doc.get("booking")) and (is_req or bool(my_lines) or can_download(actor)),   # pt.576 — managers / employees: own trip only
         "claim": bool(my_lines) and (not hotel or pm == "pay_at_checkin") and st in (("approved", "paid") if ground else ("booked", "bill_submitted", "paid")),
         "nudge_log": caps["manage"] or caps["accounts"],
     }

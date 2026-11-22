@@ -18,6 +18,7 @@ import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { DhText } from '../../components/Dirham';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 interface CatRow { category: string; sales: number; net?: number; gross?: number; gp: number; gp_pct: number; bills?: number; pieces?: number; gross_wt?: number; }
 interface ReviewRow {
@@ -736,10 +737,10 @@ export default function PerformanceReview() {
               {branchFilter !== 'all' && ` · ${branchFilter} (showroom GP = sale location)`}
             </Text>
             {Platform.OS === 'web' && filtered.length > 0 && (
-              <TouchableOpacity onPress={exportCsv} style={styles.exportBtn} testID="pr-export-csv" data-testid="pr-export-csv">
+              <DownloadOnly><TouchableOpacity onPress={exportCsv} style={styles.exportBtn} testID="pr-export-csv" data-testid="pr-export-csv">
                 <Ionicons name="download-outline" size={14} color="#fff" />
                 <Text style={styles.exportBtnText}>Export CSV</Text>
-              </TouchableOpacity>
+              </TouchableOpacity></DownloadOnly>
             )}
           </View>
 
@@ -1059,10 +1060,10 @@ export default function PerformanceReview() {
               <Text style={styles.modalTitle} numberOfLines={1}>📈 6-month trend · {historyModal?.sp}</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                 {Platform.OS === 'web' && historyData?.history?.length ? (
-                  <TouchableOpacity onPress={exportHistoryCsv} testID="pr-history-export" data-testid="pr-history-export" style={styles.historyExportBtn}>
+                  <DownloadOnly><TouchableOpacity onPress={exportHistoryCsv} testID="pr-history-export" data-testid="pr-history-export" style={styles.historyExportBtn}>
                     <Ionicons name="download-outline" size={13} color="#fff" />
                     <Text style={styles.historyExportText}>CSV</Text>
-                  </TouchableOpacity>
+                  </TouchableOpacity></DownloadOnly>
                 ) : null}
                 <TouchableOpacity onPress={() => setHistoryModal(null)} testID="pr-history-modal-close" data-testid="pr-history-modal-close">
                   <Ionicons name="close" size={22} color="#334155" />
@@ -1095,10 +1096,10 @@ export default function PerformanceReview() {
               <Text style={styles.modalTitle} numberOfLines={1}>💸 Promo given · {promoDrill?.branch}</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                 {Platform.OS === 'web' && (promoDrillData?.pieces || []).length > 0 ? (
-                  <TouchableOpacity onPress={exportPromoCsv} testID="pr-promo-drill-export" data-testid="pr-promo-drill-export" style={styles.historyExportBtn}>
+                  <DownloadOnly><TouchableOpacity onPress={exportPromoCsv} testID="pr-promo-drill-export" data-testid="pr-promo-drill-export" style={styles.historyExportBtn}>
                     <Ionicons name="download-outline" size={13} color="#fff" />
                     <Text style={styles.historyExportText}>CSV</Text>
-                  </TouchableOpacity>
+                  </TouchableOpacity></DownloadOnly>
                 ) : null}
                 <TouchableOpacity onPress={() => setPromoDrill(null)} testID="pr-promo-drill-close" data-testid="pr-promo-drill-close">
                   <Ionicons name="close" size={22} color="#334155" />

@@ -59,7 +59,7 @@ export const useModulesStore = create<ModulesState>((set, get) => ({
           // pt.403 — refresh the action-level ticks (View / Export …) too, so an admin's Permission Center change
           // (e.g. Sales Dashboard → Export) reaches the app on the next Home load instead of the next login.
           api.get(`/user-rbac/${employeeId}`, { timeout: TIMEOUT_MS }).then((pr) => {
-            if (pr.data?.effective_permissions) useAuthStore.getState().setPermissions(pr.data.effective_permissions);
+            if (pr.data?.effective_permissions) useAuthStore.getState().setPermissions(pr.data.effective_permissions, pr.data.can_download);
           }).catch(() => {});
           return;
         } catch (e: any) {

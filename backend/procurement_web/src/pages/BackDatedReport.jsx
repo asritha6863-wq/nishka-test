@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CalendarClock, ChevronLeft, ChevronRight, Download } from 'lucide-react';
 import { get, openPdf } from '../api';
+import { useAuth } from '../auth';
 import { Card, PageHeader, Spinner, Stat, Table, Empty, Notice, useAsync } from '../ui';
 
 /* pt.550 — Back-Date Report: every PO date change in a month — who, which PO, real date → PO date, how many days back, why.
@@ -16,10 +17,11 @@ export default function BackDatedReport() {
   const [month, setMonth] = useState(now);
   const { data, loading, error } = useAsync(() => get(`/api/procurement/reports/back-dated?month=${month}`), [month]);
   const s = data?.summary;
+  const canDl = useAuth()?.me?.can_download !== false;   // pt.576
   return (
     <>
       <PageHeader eyebrow="Reports" title="Back-dated POs" sub="Every PO date change in the month — who changed it, how many days back from the real date, and why."
-        actions={<button className="btn-ghost" onClick={() => openPdf(`/api/procurement/reports/back-dated/${month}.xlsx`)} disabled={!data?.rows?.length} data-testid="backdated-excel"><Download size={14} /> Excel</button>} />
+        actions={canDl ? <button className="btn-ghost" onClick={() => openPdf(`/api/procurement/reports/back-dated/${month}.xlsx`)} disabled={!data?.rows?.length} data-testid="backdated-excel"><Download size={14} /> Excel</button> : null} />
       <div className="flex items-center gap-2 mb-4" data-testid="backdated-month-nav">
         <button className="btn-ghost !px-2" onClick={() => setMonth(shift(month, -1))} data-testid="backdated-prev" aria-label="Previous month"><ChevronLeft size={16} /></button>
         <span className="text-[15px] font-extrabold min-w-[150px] text-center" data-testid="backdated-month">{data?.month_label || month}</span>

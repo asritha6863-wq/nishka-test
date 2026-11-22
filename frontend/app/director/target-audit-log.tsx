@@ -18,6 +18,7 @@ import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { formatDateTimeDDMMYYYY } from '../../utils/dateFormat';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -231,7 +232,7 @@ export default function TargetAuditLog() {
           <Text style={styles.headerTitle}>Target Audit Log</Text>
           <Text style={styles.headerSub}>Who changed which target, when</Text>
         </View>
-        <TouchableOpacity
+        <DownloadOnly><TouchableOpacity
           style={[styles.exportBtn, filtered.length === 0 && { opacity: 0.4 }]}
           onPress={handleExport}
           disabled={filtered.length === 0}
@@ -240,7 +241,7 @@ export default function TargetAuditLog() {
         >
           <Ionicons name="download-outline" size={16} color={Colors.white} />
           <Text style={styles.exportBtnText}>CSV</Text>
-        </TouchableOpacity>
+        </TouchableOpacity></DownloadOnly>
       </View>
 
       {/* Filters */}

@@ -5,6 +5,7 @@ import { api, authedUrl } from '../services/api';
 import Colors from '../constants/Colors';
 import { useAuthStore } from '../store/authStore';
 import { isoToDisplayDate } from '../utils/dateFormat';
+import { DownloadOnly } from './DownloadOnly';
 
 interface MetricRow {
   actual: number;
@@ -155,14 +156,14 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
         </View>
 
         {Platform.OS === 'web' && (
-          <TouchableOpacity
+          <DownloadOnly><TouchableOpacity
             onPress={() => downloadGpReconciliation()}
             style={styles.gpAuditBtnAll}
             testID="bt-gp-audit-all"
           >
             <Ionicons name="download-outline" size={11} color="#fff" />
             <Text style={styles.gpAuditTextAll}>GP audit · all</Text>
-          </TouchableOpacity>
+          </TouchableOpacity></DownloadOnly>
         )}
         <Text style={styles.dateLabel}>YTD: {isoToDisplayDate(data.ytd_range.from)} → {isoToDisplayDate(data.ytd_range.to)}</Text>
       </View>
@@ -207,7 +208,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
               <Text style={styles.branchName}>{b.branch.toUpperCase()}</Text>
               <View style={{ flex: 1 }} />
               {Platform.OS === 'web' && (
-                <TouchableOpacity
+                <DownloadOnly><TouchableOpacity
                   onPress={(e) => {
                     e.stopPropagation?.();
                     downloadGpReconciliation(b.branch);
@@ -217,7 +218,7 @@ export function BranchYearTargets({ year, month, focus = 'both', dateFrom, dateT
                 >
                   <Ionicons name="download-outline" size={11} color={Colors.primary} />
                   <Text style={styles.gpAuditText}>GP audit</Text>
-                </TouchableOpacity>
+                </TouchableOpacity></DownloadOnly>
               )}
             </TouchableOpacity>
 

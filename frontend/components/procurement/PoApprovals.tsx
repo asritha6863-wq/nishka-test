@@ -7,10 +7,11 @@ import { api, openAuthedUrl } from '../../services/api';
 import { DhText } from '../Dirham';
 import { money, ddmmyyyy } from './shared';
 import { ApproveAllBar } from './ApproveAllBar';
+import { DownloadOnly } from '../DownloadOnly';
 
 export type PoToApprove = { po_id: string; number: string; pr_number?: string; branch: string; supplier?: { name?: string }; total: number; lines: { description: string; qty: number; unit?: string }[]; line_count: number; my_label: string; asked_at?: string; prepared_by?: string };
 
-export function PoApprovals({ rows, onDone, onBulk }: { rows: PoToApprove[]; onDone: () => void; onBulk?: (msg: string) => void | Promise<void> }) {
+export function PoApprovals({ rows, onDone, onBulk, canPoDocs }: { rows: PoToApprove[]; onDone: () => void; onBulk?: (msg: string) => void | Promise<void>; canPoDocs?: boolean }) {
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [reject, setReject] = useState<PoToApprove | null>(null);
@@ -45,9 +46,9 @@ export function PoApprovals({ rows, onDone, onBulk }: { rows: PoToApprove[]; onD
             <TouchableOpacity style={[s.btn, { borderColor: '#B91C1C' }]} disabled={!!busy} onPress={() => { setNote(''); setReject(po); }} testID={`po-reject-btn-${po.number}`}>
               <Ionicons name="close" size={14} color="#B91C1C" /><Text style={[s.btnTxt, { color: '#B91C1C' }]}>Reject</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[s.btn, { borderColor: Colors.border }]} onPress={() => openAuthedUrl(`${api.defaults.baseURL}/procurement/purchase-orders/${po.po_id}/pdf`, true)} testID={`po-pdf-btn-${po.number}`}>
+            <DownloadOnly allow={!!canPoDocs}><TouchableOpacity style={[s.btn, { borderColor: Colors.border }]} onPress={() => openAuthedUrl(`${api.defaults.baseURL}/procurement/purchase-orders/${po.po_id}/pdf`, true)} testID={`po-pdf-btn-${po.number}`}>
               <Ionicons name="document-text-outline" size={14} color={Colors.textPrimary} /><Text style={s.btnTxt}>PDF</Text>
-            </TouchableOpacity>
+            </TouchableOpacity></DownloadOnly>
           </View>
         </View>
       ))}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight, FileDown, Files } from 'lucide-react';
 import { get, openPdf } from './api';
+import { useAuth } from './auth';
 import { Card, Spinner, Table, Empty, useAsync, Notice } from './ui';
 import { money } from './format';
 
@@ -14,6 +15,7 @@ export function Statements() {
   const [month, setMonth] = useState(thisMonth());
   const [unpaidOnly, setUnpaidOnly] = useState(false);
   const { data, loading } = useAsync(() => get(`/api/procurement/statements?month=${month}`), [month]);
+  const canPdf = useAuth()?.me?.can_po_docs !== false;   // pt.576 — Procurement team only
   const d = data || { suppliers: [] };
   const q = `month=${month}${unpaidOnly ? '&unpaid_only=true' : ''}`;
   return (
@@ -23,7 +25,7 @@ export function Statements() {
         <button className="btn-ghost btn-sm !px-2" onClick={() => setMonth(shift(month, -1))} aria-label="Previous month" data-testid="stmt-prev"><ChevronLeft size={14} /></button>
         <span className="text-[12.5px] font-extrabold num min-w-[80px] text-center" data-testid="stmt-month">{monthLabel(month)}</span>
         <button className="btn-ghost btn-sm !px-2" onClick={() => setMonth(shift(month, 1))} disabled={month >= thisMonth()} aria-label="Next month" data-testid="stmt-next"><ChevronRight size={14} /></button>
-        <button className="btn-dark btn-sm" disabled={!d.suppliers.length} onClick={() => openPdf(`/api/procurement/statements/pdf?${q}&all=true`)} data-testid="stmt-download-all"><Files size={14} /> Download all</button>
+        {canPdf && <button className="btn-dark btn-sm" disabled={!d.suppliers.length} onClick={() => openPdf(`/api/procurement/statements/pdf?${q}&all=true`)} data-testid="stmt-download-all"><Files size={14} /> Download all</button>}
       </div>}>
       <p className="text-[12.5px] text-ink/60 mb-3">Invoices <b>approved by Finance in {monthLabel(month)}</b> (PO invoices and bill-approval requests), grouped by supplier. Paid ones are marked with the payment date and reference — tick <i>Unpaid only</i> for a pure payment run.</p>
       {loading ? <Spinner /> : (
@@ -41,7 +43,7 @@ export function Statements() {
             { h: 'Invoices', right: true, render: (s) => <span className="num">{s.count} <span className="text-ink/45 text-[11px]">({s.paid_count} paid)</span></span> },
             { h: 'Total', right: true, render: (s) => <b className="num">{money(s.total)}</b> },
             { h: 'To pay', right: true, render: (s) => <span className={`num font-bold ${s.unpaid_total ? 'text-rust' : 'text-moss'}`} data-testid={`stmt-unpaid-${s.supplier_key}`}>{money(s.unpaid_total)}</span> },
-            { h: '', right: true, render: (s) => <button className="btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); openPdf(`/api/procurement/statements/pdf?${q}&supplier=${encodeURIComponent(s.supplier_key)}`); }} data-testid={`stmt-pdf-${s.supplier_key}`}><FileDown size={14} /> PDF</button> },
+            { h: '', right: true, render: (s) => (canPdf ? <button className="btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); openPdf(`/api/procurement/statements/pdf?${q}&supplier=${encodeURIComponent(s.supplier_key)}`); }} data-testid={`stmt-pdf-${s.supplier_key}`}><FileDown size={14} /> PDF</button> : null) },
           ]} />
           {d.basis && <div className="text-[11px] text-ink/40 mt-3">{d.basis}</div>}
         </>

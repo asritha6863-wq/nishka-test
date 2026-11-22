@@ -17,6 +17,7 @@ import React, { useState } from 'react';
 import { TouchableOpacity, Text, ActivityIndicator, Platform, Alert, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { api, authedUrl } from '../services/api';
+import { useCanDownload } from '../store/authStore';
 
 type Props = {
   endpoint: string;                             // e.g. "/sales-dashboard/incentive-audit-pdf"
@@ -30,6 +31,7 @@ export const PdfDownloadButton: React.FC<Props> = ({
   endpoint, params = {}, label = 'Download PDF', disabled = false, testID,
 }) => {
   const [busy, setBusy] = useState(false);
+  const canDownload = useCanDownload();   // pt.576
 
   const handlePress = async () => {
     if (busy) return;
@@ -67,6 +69,7 @@ export const PdfDownloadButton: React.FC<Props> = ({
     }
   };
 
+  if (!canDownload) return null;
   return (
     <TouchableOpacity
       onPress={handlePress}

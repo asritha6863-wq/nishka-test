@@ -10,6 +10,7 @@ import { Aed } from '../../components/Aed';
 import { UnderReviewChip } from '../../components/sales/UnderReviewChip';
 import { useRouter } from 'expo-router';
 import Svg, { Polyline, Circle as SvgCircle } from 'react-native-svg';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 const MONTH_NAMES = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
 const formatNum = (n: number) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
@@ -1332,14 +1333,14 @@ export default function IncentivesTab() {
               </View>
             </View>
 
-            <TouchableOpacity
+            <DownloadOnly><TouchableOpacity
               onPress={downloadMySlip}
               style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 12, paddingVertical: 12, borderRadius: 10, borderWidth: 1, borderColor: '#F1C6D4', backgroundColor: '#FFF0F5' }}
               testID="download-my-slip-btn" data-testid="download-my-slip-btn"
             >
               <Ionicons name="document-text-outline" size={16} color="#C04365" />
               <Text style={{ color: '#C04365', fontWeight: '700', fontSize: 13 }}>Download my incentive slip ({MONTH_NAMES[month]})</Text>
-            </TouchableOpacity>
+            </TouchableOpacity></DownloadOnly>
 
             {/* Scheme Stats */}
             {summary && (

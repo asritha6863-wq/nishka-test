@@ -8,6 +8,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api, openAuthedUrl } from '../../services/api';
 import { st, Chips, Amt, Pill, ddmmyyyy, apiBase, routeText, TRAVEL_BLUE } from '../../components/travel/shared';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 const BASIS = [{ key: 'spend_aed', label: 'Spend (bill, else booking)' }, { key: 'paid_aed', label: 'Paid bills' }, { key: 'booked_aed', label: 'Booking actuals' }];
 const ATTR = [{ key: 'traveler', label: "Traveler's department" }, { key: 'requester', label: "Requester's department" }];
@@ -39,7 +40,7 @@ export default function TravelReports() {
       <View style={st.header}>
         <BackButton testID="reports-back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/travel' as any))} />
         <View style={{ flex: 1 }}><Text style={st.headerTitle}>Travel spend</Text><Text style={st.headerSub}>Consolidated to UAE Dirham</Text></View>
-        <TouchableOpacity onPress={() => openAuthedUrl(`${apiBase()}/travel/reports/spend.xlsx?frm=${frm}&to=${to}&attribution=${attr}`)} style={{ padding: 6 }} testID="reports-export"><Ionicons name="download-outline" size={22} color={TRAVEL_BLUE} /></TouchableOpacity>
+        <DownloadOnly><TouchableOpacity onPress={() => openAuthedUrl(`${apiBase()}/travel/reports/spend.xlsx?frm=${frm}&to=${to}&attribution=${attr}`)} style={{ padding: 6 }} testID="reports-export"><Ionicons name="download-outline" size={22} color={TRAVEL_BLUE} /></TouchableOpacity></DownloadOnly>
       </View>
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }}>
         <View style={[st.card, { gap: 8 }]}>

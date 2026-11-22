@@ -76,7 +76,7 @@ function DueRow({ po, onEdit }) {
 }
 
 /** pt.443 / pt.517 — payments on a purchase order: buyer asks (advance / balance after the invoice is approved) → Finance head approves → Accounts pays → supplier + buyer told. */
-export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement, onChange }) {
+export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement, canPdf = true, onChange }) {
   const m = (v) => money(v, po.currency || 'AED');   // pt.544 — payments are in the PO currency
   const toast = useToast();
   const p = po.payments || { rows: [], total: po.total, requested: 0, paid: 0, remaining: po.total };
@@ -142,7 +142,7 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
         {p.paid > 0 && (
           <div className="mt-3 pt-3 border-t border-line flex items-center gap-2 flex-wrap text-[12px]" data-testid="po-statement">
             <span className="font-semibold">Payment statement</span>
-            <button className="btn-ghost !py-1 !px-2.5 text-[12px]" onClick={() => openPdf(`/api/procurement/purchase-orders/${po.po_id}/payment-statement.pdf`)} data-testid="po-statement-pdf"><FileText size={13} /> PDF</button>
+            {canPdf && <button className="btn-ghost !py-1 !px-2.5 text-[12px]" onClick={() => openPdf(`/api/procurement/purchase-orders/${po.po_id}/payment-statement.pdf`)} data-testid="po-statement-pdf"><FileText size={13} /> PDF</button>}
             {canStatement && <button className="btn-dark !py-1 !px-2.5 text-[12px]" disabled={busy} onClick={sendStatement} data-testid="po-statement-send"><Send size={13} /> Send to supplier</button>}
             {lastSt && <span className="text-ink/55" data-testid="po-statement-last">last sent {fmtDateTime(lastSt.at)} to {lastSt.to} · e-mail {lastSt.email} · WhatsApp {lastSt.whatsapp}</span>}
           </div>

@@ -9,6 +9,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { ASSET_TEAL, downloadXlsx, notify } from '../../components/assets/shared';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 interface Preview { rows: Array<{ row: number; tag: string; type: string; brand_model: string; serial: string; assigned_to: string; cost: number; errors: string[]; action?: 'insert' | 'update' }>; valid: number; invalid: number; inserted: number; updated?: number; to_insert?: number; to_update?: number; dry_run: boolean }
 
@@ -52,9 +53,9 @@ export default function AssetImport() {
           <View style={{ flex: 1 }}>
             <Text style={styles.stepT}>Download the template</Text>
             <Text style={styles.stepS}>One row per asset. Type, brand/model, serial / IMEI / SIM, branch, who already uses it, purchase date & cost, warranty. Leave Asset Tag blank to auto-number.</Text>
-            <TouchableOpacity style={styles.btnGhost} disabled={busy === 'template'} onPress={async () => { setBusy('template'); try { await downloadXlsx('/assets/import-template.xlsx', 'Nishka_Assets_Import_Template.xlsx'); } catch (e: any) { notify('Error', e?.message); } finally { setBusy(null); } }} testID="asset-import-template">
+            <DownloadOnly><TouchableOpacity style={styles.btnGhost} disabled={busy === 'template'} onPress={async () => { setBusy('template'); try { await downloadXlsx('/assets/import-template.xlsx', 'Nishka_Assets_Import_Template.xlsx'); } catch (e: any) { notify('Error', e?.message); } finally { setBusy(null); } }} testID="asset-import-template">
               {busy === 'template' ? <ActivityIndicator size="small" color={ASSET_TEAL} /> : <Ionicons name="download-outline" size={16} color={ASSET_TEAL} />}<Text style={styles.btnGhostTxt}>Template .xlsx</Text>
-            </TouchableOpacity>
+            </TouchableOpacity></DownloadOnly>
           </View>
         </View>
         <View style={styles.step}>

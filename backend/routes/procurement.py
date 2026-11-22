@@ -894,7 +894,16 @@ async def me(request: Request):
         "can_back_date_report": can_back_date_report(actor, caps),   # pt.550 — SuperAdmin, 007, Finance, PO-date editors
         "can_edit_backdate_limit": backdate_limit_admin(actor),
         "pages": await page_rules.allowed_pages(actor, caps, settings),   # pt.564 — Procurement pages this person sees
+        **await _download_flags(actor),   # pt.576
     }
+
+
+async def _download_flags(actor: dict) -> dict:
+    """pt.576 — managers / employees download nothing; the Procurement team keeps PO + supplier-statement PDFs."""
+    from helpers.download_policy import is_procurement_team
+    from helpers.permissions import can_download
+    dl = can_download(actor)
+    return {"can_download": dl, "can_po_docs": dl or await is_procurement_team(actor)}
 
 
 async def _line_manager_people(eid: str) -> list:
@@ -4260,7 +4269,7 @@ async def approvals_inbox(request: Request):
             on_behalf.append(p)
         on_behalf.sort(key=lambda p: (not p["is_aging"], -p["aging_days"]))
     return {"requisitions": prs, "invoices": invoices, "pos_to_issue": pos_to_issue, "to_convert": to_convert, "lifecycle": lifecycle, "on_behalf": on_behalf, "pos_to_approve": pos_to_approve,
-            "payments_to_approve": pay["to_approve"], "payments_to_pay": pay["to_pay"], "payments_to_proof": pay["to_proof"],
+            "payments_to_approve": pay["to_approve"], "payments_to_pay": pay["to_pay"], "payments_to_proof": pay["to_proof"], **await _download_flags(actor),
             "count": len(prs) + len(invoices) + len(pos_to_issue) + len(to_convert) + len(lifecycle) + len(pos_to_approve) + len(pay["to_approve"]) + len(pay["to_pay"]) + len(pay["to_proof"])}
 
 

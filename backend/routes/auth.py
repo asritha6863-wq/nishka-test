@@ -236,6 +236,8 @@ async def build_session_payload(user: dict, real_ip: str, detail_prefix: str, re
 
     token = await issue_token_for(employee_id)
     await record_session(token, request, via)
+    from helpers.permissions import can_download   # pt.576 — the apps hide download buttons when False
+    user["can_download"] = can_download(user)
 
     return {
         "user": user,

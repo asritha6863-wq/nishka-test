@@ -13,6 +13,7 @@ import { api, openAuthedUrl } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { isoToDisplayDate } from '../../utils/dateFormat';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 const fmt = (n: number) => Math.round(n || 0).toLocaleString();
 const fmt2 = (n: number) => (n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -175,9 +176,9 @@ export default function SchemePayoutsPage() {
                   </TouchableOpacity>
                   {isOpen && open?.lines && (
                     <View style={{ marginTop: 10 }}>
-                      <TouchableOpacity onPress={() => openAuthedUrl(`${api.defaults.baseURL}/scheme-payouts/runs/${open.run_id}/pdf`)} style={styles.pdfBtn} testID="sp-pdf-all">
+                      <DownloadOnly><TouchableOpacity onPress={() => openAuthedUrl(`${api.defaults.baseURL}/scheme-payouts/runs/${open.run_id}/pdf`)} style={styles.pdfBtn} testID="sp-pdf-all">
                         <Ionicons name="print-outline" size={15} color="#9D174D" /><Text style={styles.pdfBtnText}>Print payout sheet (all stores, one page per store)</Text>
-                      </TouchableOpacity>
+                      </TouchableOpacity></DownloadOnly>
                       {canPay && open.lines.some(l => !l.paid) && (
                         <TouchableOpacity onPress={() => pay()} disabled={busy} style={[styles.payAllBtn, busy && { opacity: 0.6 }]} testID="sp-pay-all-btn">
                           <Ionicons name="checkmark-done-outline" size={15} color="#FFF" /><Text style={styles.primaryBtnText}>Mark everything in my scope paid · AED {fmt2(open.lines.filter(l => !l.paid).reduce((s, l) => s + l.payable, 0))}</Text>
@@ -188,9 +189,9 @@ export default function SchemePayoutsPage() {
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                             <Text style={styles.branchTitle}>{br}</Text>
                             <Text style={styles.branchSum}>AED {fmt2(lines.reduce((s, l) => s + l.payable, 0))} · {lines.length} seller{lines.length !== 1 ? 's' : ''}{lines.every(l => l.paid) ? ' · PAID' : ''}</Text>
-                            <TouchableOpacity onPress={() => openAuthedUrl(`${api.defaults.baseURL}/scheme-payouts/runs/${open.run_id}/pdf?branch=${encodeURIComponent(br)}`)} style={styles.pdfIcon} testID={`sp-pdf-${br}`}>
+                            <DownloadOnly><TouchableOpacity onPress={() => openAuthedUrl(`${api.defaults.baseURL}/scheme-payouts/runs/${open.run_id}/pdf?branch=${encodeURIComponent(br)}`)} style={styles.pdfIcon} testID={`sp-pdf-${br}`}>
                               <Ionicons name="print-outline" size={15} color="#9D174D" />
-                            </TouchableOpacity>
+                            </TouchableOpacity></DownloadOnly>
                             {canPay && lines.some(l => !l.paid) && (
                               <TouchableOpacity onPress={() => pay(br)} disabled={busy} style={styles.payBranchBtn} testID={`sp-pay-branch-${br}`}>
                                 <Text style={styles.payBranchText}>Mark {br} paid</Text>
@@ -355,7 +356,7 @@ export default function SchemePayoutsPage() {
                     <View key={s.branch} style={{ marginTop: 6 }} testID={`sp-overdue-store-${s.branch}`}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                         <Text style={[styles.detail, { fontWeight: '800', flex: 1 }]}>{s.branch} · {s.customers} customers · {s.sellers} sellers · AED {fmt(s.amount_due)} · {s.three_months_plus} at 3+ months · {s.status}</Text>
-                        <TouchableOpacity onPress={() => openAuthedUrl(`${api.defaults.baseURL}/scheme-overdue-sheet/pdf?branch=${encodeURIComponent(s.branch)}`)} style={styles.pdfIcon} testID={`sp-overdue-pdf-${s.branch}`}><Ionicons name="print-outline" size={15} color={Colors.primary} /></TouchableOpacity>
+                        <DownloadOnly><TouchableOpacity onPress={() => openAuthedUrl(`${api.defaults.baseURL}/scheme-overdue-sheet/pdf?branch=${encodeURIComponent(s.branch)}`)} style={styles.pdfIcon} testID={`sp-overdue-pdf-${s.branch}`}><Ionicons name="print-outline" size={15} color={Colors.primary} /></TouchableOpacity></DownloadOnly>
                       </View>
                       <Text style={styles.detail}>To: {(s.recipients || []).join(', ') || '— no manager / director e-mail on file — add one above'}</Text>
                       <Text style={styles.detail}>{(s.top_sellers || []).map((t: any) => `${t.seller} ${t.customers} (AED ${fmt(t.amount_due)})`).join(' · ')}</Text>

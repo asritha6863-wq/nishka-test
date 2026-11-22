@@ -373,7 +373,8 @@ _policy_cache = {"ts": 0.0, "force": 0}
 _revoked_jtis: set = set()
 _revoked_sids: set = set()
 _revoked_loaded = 0.0
-_USER_PROJ = {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_admin": 1, "is_active": 1, "session_epoch": 1, "locked_until": 1, "must_change_password": 1}
+_USER_PROJ = {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_admin": 1, "is_active": 1, "session_epoch": 1, "locked_until": 1, "must_change_password": 1,
+              "department": 1}
 # pt.457 — while a reset/default password is still in force, only these calls go through.
 _MUST_CHANGE_ALLOWED = {"/api/password/change", "/api/password/validate", "/api/auth/logout", "/api/auth/session-policy"}
 
@@ -582,6 +583,10 @@ async def session_auth_middleware(request: Request, call_next):
     except Exception:  # noqa: BLE001
         pass
     response = await call_next(request)
+    from helpers.download_policy import guard as _download_guard   # pt.576 — managers / employees get no PDF / Excel / CSV
+    blocked = await _download_guard(path, user, response)
+    if blocked is not None:
+        return blocked
     if is_download:
         return response
     if time.time() - int(claims.get("iat") or 0) > REFRESH_AFTER_SECONDS:

@@ -8,6 +8,7 @@ import { useAuthStore } from '../store/authStore';
 import { api, authedUrl } from '../services/api';
 
 import { BackButton } from '../components/BackButton';
+import { DownloadOnly } from '../components/DownloadOnly';
 
 type TabKey = 'dashboard' | 'leads' | 'contacts' | 'occasions' | 'follow-ups';
 const TABS: { key: TabKey; label: string; icon: string }[] = [
@@ -1682,10 +1683,10 @@ export default function CRMPage() {
               <Text testID="import-result" style={{ fontSize: 12, marginTop: 10, fontWeight: '600', color: importResult.startsWith('Imported') ? '#059669' : (importResult.includes('failed') || importResult.startsWith('Please')) ? '#DC2626' : Colors.textSecondary }}>{importResult}</Text>
             ) : null}
             {importReport.length > 0 && Platform.OS === 'web' ? (
-              <TouchableOpacity onPress={downloadImportReport} style={styles.reportDlBtn} testID="import-report-dl">
+              <DownloadOnly><TouchableOpacity onPress={downloadImportReport} style={styles.reportDlBtn} testID="import-report-dl">
                 <Ionicons name="download-outline" size={14} color="#4361EE" />
                 <Text style={styles.reportDlText}>Download report ({importReport.length} rows)</Text>
-              </TouchableOpacity>
+              </TouchableOpacity></DownloadOnly>
             ) : null}
             <TouchableOpacity style={[styles.submitBtn, importBusy && { opacity: 0.6 }]} disabled={importBusy} onPress={doImportContacts} testID="import-submit">
               <Text style={styles.submitBtnText}>{importBusy ? 'Importing…' : 'Choose File & Import'}</Text>

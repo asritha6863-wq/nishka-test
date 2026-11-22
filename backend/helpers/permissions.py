@@ -767,12 +767,36 @@ def is_full_access(employee_id: str = "", role: str = "") -> bool:
     return (role or "").strip().lower() == "superadmin" or str(employee_id) in SUPERADMIN_EQUIVALENT_IDS
 
 
+# pt.576 — owner rule: managers and employees never download PDF / Excel / CSV files (exceptions in helpers/download_policy.py).
+# Directors and every leadership role, admins, HR and Finance keep downloads; plus these named people (114 = Jeby Varghese).
+DOWNLOAD_LOCKED_ROLES = {"manager", "employee"}
+DOWNLOAD_FREE_IDS = {"114"}
+DOWNLOAD_FREE_DEPT_WORDS = ("HUMAN RESOURCE", "FINANCE", "ACCOUNT")
+
+
+def can_download(user: dict) -> bool:
+    if not user:
+        return False
+    eid = str(user.get("employee_id") or "")
+    role = (user.get("role") or "employee").strip().lower()
+    if role not in DOWNLOAD_LOCKED_ROLES or user.get("is_admin") or is_full_access(eid, role) or eid in DOWNLOAD_FREE_IDS:
+        return True
+    dept = str(user.get("department") or "").upper()
+    return any(w in dept for w in DOWNLOAD_FREE_DEPT_WORDS)
+
+
+def strip_export(perms: dict) -> dict:
+    return {m: [a for a in (acts or []) if a != "export"] if isinstance(acts, list) else acts for m, acts in (perms or {}).items()}
+
+
 async def verify_permission(employee_id: str, module: str, action: str) -> bool:
     """Check if an employee has permission for a specific action on a module."""
     if action in HELPDESK_FLOOR.get(module, ()):   # pt.568 — every employee has Helpdesk
         return True
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
     if not user:
+        return False
+    if action == "export" and not can_download(user):   # pt.576
         return False
     role = (user.get("role") or "employee").lower()
     if is_full_access(employee_id, role):
@@ -823,6 +847,11 @@ async def _user_permissions(employee_id: str, module: str) -> list:
     user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0})
     if not user:
         return []
+    perms = await _user_permissions_of(user, employee_id, module)
+    return perms if can_download(user) else [a for a in perms if a != "export"]   # pt.576
+
+
+async def _user_permissions_of(user: dict, employee_id: str, module: str) -> list:
     role = (user.get("role") or "employee").lower()
     if is_full_access(employee_id, role):
         return list(ALL_ACTIONS)

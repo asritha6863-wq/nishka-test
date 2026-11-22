@@ -18,6 +18,7 @@ import { useReconcile, reconcileWarning } from '../../components/sales/useReconc
 import { confirmDialog, showAlert } from '../../utils/dialog';
 import { useConfirmSheet } from '../../components/ConfirmSheet';
 import { ClosedMonthLedger } from '../../components/sales/ClosedMonthLedger';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 const MONTHS = [
   'January','February','March','April','May','June',
@@ -494,7 +495,7 @@ export default function IncentiveAuditPage() {
             Notify {notifiableCount > 0 ? notifiableCount : ''}
           </Text>
         </TouchableOpacity>
-        <TouchableOpacity
+        <DownloadOnly><TouchableOpacity
           style={[styles.exportBtn, !data?.salespeople?.length && { opacity: 0.4 }]}
           onPress={exportCSV}
           disabled={!data?.salespeople?.length}
@@ -502,7 +503,7 @@ export default function IncentiveAuditPage() {
         >
           <Ionicons name="download-outline" size={16} color="#FFF" />
           <Text style={styles.exportBtnText}>CSV</Text>
-        </TouchableOpacity>
+        </TouchableOpacity></DownloadOnly>
         <PdfDownloadButton
           endpoint="/sales-dashboard/incentive-audit-pdf"
           params={{ year, month, ...(branch ? { branch } : {}), min_topup_aed: 0.5, employee_id: user?.employee_id }}

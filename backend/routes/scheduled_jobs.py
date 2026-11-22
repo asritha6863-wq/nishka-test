@@ -275,6 +275,11 @@ async def scheduler_loop() -> None:
             await tick()
         except Exception as e:  # noqa: BLE001
             logger.error("[scheduled-jobs] tick failed: %s", e)
+        try:
+            from routes import weekly_backup   # pt.577 — Sunday 02:00 UAE database backup (not in trial mode)
+            await weekly_backup.tick()
+        except Exception as e:  # noqa: BLE001
+            logger.error("[weekly-backup] tick failed: %s", e)
         await asyncio.sleep(60)
 
 

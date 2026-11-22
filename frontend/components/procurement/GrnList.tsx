@@ -9,6 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { api, authedUrl } from '../../services/api';
 import { SignaturePad, Pt } from '../SignaturePad';
+import { DownloadOnly } from '../DownloadOnly';
 
 type Grn = { grn_id: string; number: string; received_at?: string; received_by?: { name?: string }; delivery_note_no?: string; lines: { received_qty: number }[];
   signature?: { name: string; at: string } | null; proof_sent?: { status: string; whatsapp?: string; email?: string } | null };
@@ -49,7 +50,7 @@ export function GrnList({ poId, canSign }: { poId: string; canSign: boolean }) {
               : <Text style={[styles.sub, { color: '#92400E' }]} testID={`pr-grn-unsigned-${g.number}`}>not signed</Text>}
           </View>
           <View style={{ gap: 6, alignItems: 'flex-end' }}>
-            <TouchableOpacity style={styles.btnGhost} onPress={() => Linking.openURL(authedUrl(`${api.defaults.baseURL}/procurement/grns/${g.grn_id}/proof`))} testID={`pr-grn-proof-${g.number}`}><Ionicons name="document-text-outline" size={13} color={Colors.primary} /><Text style={styles.btnGhostTxt}>Sheet</Text></TouchableOpacity>
+            <DownloadOnly><TouchableOpacity style={styles.btnGhost} onPress={() => Linking.openURL(authedUrl(`${api.defaults.baseURL}/procurement/grns/${g.grn_id}/proof`))} testID={`pr-grn-proof-${g.number}`}><Ionicons name="document-text-outline" size={13} color={Colors.primary} /><Text style={styles.btnGhostTxt}>Sheet</Text></TouchableOpacity></DownloadOnly>
             {canSign && !g.signature && <TouchableOpacity style={styles.btn} disabled={busy === g.grn_id} onPress={() => setSigning(g)} testID={`pr-grn-sign-${g.number}`}><Ionicons name="create-outline" size={13} color="#fff" /><Text style={styles.btnTxt}>Sign</Text></TouchableOpacity>}
             {canSign && !!g.signature && <TouchableOpacity style={[styles.btn, { backgroundColor: '#0F766E' }]} disabled={busy === g.grn_id} onPress={() => send(g)} testID={`pr-grn-send-${g.number}`}>{busy === g.grn_id ? <ActivityIndicator size="small" color="#fff" /> : <><Ionicons name="send-outline" size={13} color="#fff" /><Text style={styles.btnTxt}>{g.proof_sent ? 'Re-send' : 'Send to supplier'}</Text></>}</TouchableOpacity>}
           </View>

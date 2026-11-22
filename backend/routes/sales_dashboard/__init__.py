@@ -32,6 +32,7 @@ from . import periodicity  # noqa: F401,E402
 from . import dashboard  # noqa: F401,E402
 from . import purity_pivot  # noqa: F401,E402
 from . import targets  # noqa: F401,E402
+from . import sales_split  # noqa: F401,E402  pt.576 — one-tap store sales-target split
 from . import stock_turn  # noqa: F401,E402
 from . import incentive  # noqa: F401,E402
 from . import velocity  # noqa: F401,E402

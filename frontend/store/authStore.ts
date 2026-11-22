@@ -27,6 +27,7 @@ interface User {
   branch_id?: string;
   profile_picture?: string;
   designation?: string;
+  can_download?: boolean;   // pt.576 — false for managers / employees: download buttons stay hidden
 }
 
 interface AuthState {
@@ -35,7 +36,7 @@ interface AuthState {
   isLoading: boolean;
   isLoggedOut: boolean;
   setUser: (user: User | null) => Promise<void>;
-  setPermissions: (perms: Record<string, string[]>) => void;
+  setPermissions: (perms: Record<string, string[]>, canDownload?: boolean) => void;
   hasPermission: (module: string, action: string) => boolean;
   logout: () => Promise<void>;
   loadUser: () => Promise<void>;
@@ -58,8 +59,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   lastActivityAt: null,
   logoutReason: null,
   
-  setPermissions: (perms) => {
+  setPermissions: (perms, canDownload) => {
     set({ permissions: perms });
+    const u = get().user;
+    if (u && typeof canDownload === 'boolean' && u.can_download !== canDownload) {
+      const next = { ...u, can_download: canDownload };
+      set({ user: next });
+      AsyncStorage.setItem('user', JSON.stringify(next)).catch(() => {});
+    }
   },
 
   hasPermission: (module: string, action: string) => {
@@ -170,7 +177,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         try {
           const rbacRes = await api.get(`/user-rbac/${cachedUser.employee_id}`);
           if (rbacRes.data?.effective_permissions) {
-            set({ permissions: rbacRes.data.effective_permissions });
+            get().setPermissions(rbacRes.data.effective_permissions, rbacRes.data.can_download);
           }
         } catch (rbacErr) {
           // Silently fail — cached permissions still available
@@ -213,3 +220,5 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ logoutReason: r });
   },
 }));
+// pt.576 — managers / employees never download PDF / Excel / CSV (own payslip, own trip pack and the Procurement team's POs excepted).
+export const useCanDownload = () => useAuthStore((s) => s.user?.can_download !== false);

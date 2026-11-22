@@ -13,6 +13,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { SignaturePad, Pt } from '../../components/SignaturePad';
 import { api, authedUrl } from '../../services/api';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 type PoLine = { line_id: string; description: string; brand?: string; model?: string; qty: number; unit?: string; received_qty?: number };
 type Po = { po_id: string; number: string; status: string; branch: string; pr_id?: string; supplier: { name: string }; lines: PoLine[]; can_receive?: boolean };
@@ -138,7 +139,7 @@ export default function ReceiveByPhoto() {
               <View style={[styles.note, styles.noteOk]} testID="receive-done-signed">
                 <Text style={styles.noteTxt}>✍️ Signed by {done.signature.name} — the stamped delivery note is kept on the receipt.</Text>
                 {!!done.proof_sent && <Text style={styles.muted} testID="receive-done-proof">{done.proof_sent.status === 'sending' ? 'Proof of delivery is on its way to the supplier…' : `Proof of delivery → supplier: WhatsApp ${done.proof_sent.whatsapp || '—'} · e-mail ${done.proof_sent.email || '—'}`}</Text>}
-                <TouchableOpacity style={[styles.primary, { backgroundColor: '#1F2937' }]} onPress={() => Linking.openURL(authedUrl(`${api.defaults.baseURL}/procurement/grns/${done.grn_id}/proof`))} testID="receive-done-open-proof"><Text style={styles.primaryTxt}>Open the signed note (PDF)</Text></TouchableOpacity>
+                <DownloadOnly><TouchableOpacity style={[styles.primary, { backgroundColor: '#1F2937' }]} onPress={() => Linking.openURL(authedUrl(`${api.defaults.baseURL}/procurement/grns/${done.grn_id}/proof`))} testID="receive-done-open-proof"><Text style={styles.primaryTxt}>Open the signed note (PDF)</Text></TouchableOpacity></DownloadOnly>
               </View>
             ) : (
               <View style={[styles.note, styles.noteWarn]} testID="receive-done-unsigned">

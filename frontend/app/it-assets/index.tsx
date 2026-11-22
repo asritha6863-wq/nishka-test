@@ -11,6 +11,7 @@ import { Asset, ASSET_TEAL, STATUS_COLORS, downloadFile, openPdf, notify } from 
 import { AssetRow } from '../../components/assets/AssetRow';
 import { Totals, TypeGrid, PeopleList, ValuationCard, Summary } from '../../components/assets/AssetSummary';
 import { DigestCard } from '../../components/assets/DigestCard';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 const STATUS_CHIPS = [
   { key: null, label: 'All' }, { key: 'in_stock', label: 'In stock' }, { key: 'assigned', label: 'Assigned' }, { key: 'pending_receipt', label: 'Awaiting receipt' },
@@ -85,9 +86,9 @@ export default function AssetsHome() {
             {(manage || me?.caps?.view_all) && (
               <View style={styles.tools}>
                 {manage && <TouchableOpacity style={styles.tool} onPress={() => router.push('/it-assets/import' as any)} testID="assets-import-btn"><Ionicons name="cloud-upload-outline" size={16} color={ASSET_TEAL} /><Text style={styles.toolTxt}>Import Excel</Text></TouchableOpacity>}
-                <TouchableOpacity style={styles.tool} onPress={exportXlsx} disabled={exporting} testID="assets-export-btn">
+                <DownloadOnly><TouchableOpacity style={styles.tool} onPress={exportXlsx} disabled={exporting} testID="assets-export-btn">
                   {exporting ? <ActivityIndicator size="small" color={ASSET_TEAL} /> : <Ionicons name="download-outline" size={16} color={ASSET_TEAL} />}<Text style={styles.toolTxt}>Export Excel</Text>
-                </TouchableOpacity>
+                </TouchableOpacity></DownloadOnly>
               </View>
             )}
           </>

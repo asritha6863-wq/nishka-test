@@ -7,6 +7,7 @@ import { api, attendanceAPI, openAuthedUrl } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { BoardRow } from '../../components/attendance/BoardRow';
 import Colors from '../../constants/Colors';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 // pt.505 — Staff Attendance board: everyone's punch in / out (machine or app), hours, late, not in yet / leave / weekly off
 const TILES: [string, string, string, string[]][] = [
@@ -72,10 +73,10 @@ export default function StaffAttendanceBoard() {
       <View style={s.header}>
         <BackButton />
         <Text style={s.title}>Staff Attendance</Text>
-        <TouchableOpacity onPress={excel} style={s.xl} testID="board-excel-btn">
+        <DownloadOnly><TouchableOpacity onPress={excel} style={s.xl} testID="board-excel-btn">
           <Ionicons name="download-outline" size={16} color="#047857" />
           <Text style={s.xlText}>Excel</Text>
-        </TouchableOpacity>
+        </TouchableOpacity></DownloadOnly>
       </View>
       <View style={s.dateRow}>
         <TouchableOpacity onPress={() => setDate(shift(date, -1))} style={s.arrow} testID="board-prev-day"><Ionicons name="chevron-back" size={18} color={Colors.primary} /></TouchableOpacity>

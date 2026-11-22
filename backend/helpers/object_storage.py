@@ -74,8 +74,9 @@ def _db_get(path: str) -> Tuple[bytes, str] | None:
         return None
 
 
-def put_object(path: str, data: bytes, content_type: str) -> dict | None:
-    """Upload. Returns {path, size, etag[, store]} or None when both the external store and the database fallback fail."""
+def put_object(path: str, data: bytes, content_type: str, fallback: bool = True) -> dict | None:
+    """Upload. Returns {path, size, etag[, store]} or None when both the external store and the database fallback fail.
+    fallback=False (pt.577 database backups) → external store only, never into the database itself."""
     global _last_error
     key = init_storage()
     if key:
@@ -98,7 +99,7 @@ def put_object(path: str, data: bytes, content_type: str) -> dict | None:
                 _last_error = f"put failed: {e}"[:300]
                 logger.error(f"Storage: put {path} failed: {e} — using the database fallback")
                 break
-    return _db_put(path, data, content_type)
+    return _db_put(path, data, content_type) if fallback else None
 
 
 def get_object(path: str) -> Tuple[bytes, str] | None:

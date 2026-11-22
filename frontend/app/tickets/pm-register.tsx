@@ -8,6 +8,7 @@ import { useRouter } from 'expo-router';
 import { api, authedUrl } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { CoachingPanel } from '../../components/tickets/CoachingPanel';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 type Row = { ticket_id: string; store: string; raised_ddmm: string; raised_by: string; raised_by_id: string; invoice_no: string; invoice_date_ddmm: string; amount: number; wrong_mode: string; correct_mode: string; tier: string; tier_label: string; approver: string | null; approved_ddmm: string; corrected_ddmm: string; status: string; repeat_alert: number | null };
 type Offender = { cashier_id: string; cashier: string; store: string; count: number; amount: number; late: number; last_ddmm: string; alerted_ddmm: string; alerted_to: string[]; alert_id?: string | null; coaching?: any; review?: any; can_coach?: boolean; can_review?: boolean };
@@ -56,7 +57,7 @@ export default function PmRegisterScreen() {
           <Text style={styles.h1}>Payment-mode corrections</Text>
           <Text style={styles.h2} numberOfLines={2}>{data?.register_rule || 'JewelStep corrections register'}</Text>
         </View>
-        <TouchableOpacity onPress={excel} style={styles.excelBtn} testID="pm-excel"><Ionicons name="download-outline" size={16} color="#fff" /><Text style={styles.excelTxt}>Excel</Text></TouchableOpacity>
+        <DownloadOnly><TouchableOpacity onPress={excel} style={styles.excelBtn} testID="pm-excel"><Ionicons name="download-outline" size={16} color="#fff" /><Text style={styles.excelTxt}>Excel</Text></TouchableOpacity></DownloadOnly>
       </View>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />} testID="pm-register">
         <View style={styles.monthRow}>

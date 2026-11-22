@@ -15,6 +15,7 @@ import { GapHeatmap } from '../../components/stock-turn/GapHeatmap';
 import { ReorderActions, useReorderHolds } from '../../components/stock-turn/ReorderActions';
 import { isoToDisplayDate, ddmmyyyyToISO } from '../../utils/dateFormat';
 import { showAlert, confirmDialog } from '../../utils/dialog';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 // pt.202 — lightweight shimmer skeleton shown while Stock Turn data loads
 // (the "This Year" fetch can take a few seconds) so the screen never looks blank.
@@ -418,14 +419,14 @@ function StockValueTurn({ eid, fromISO, toISO, branchFilter }: { eid: string; fr
             <Ionicons name="calendar-outline" size={13} color={ann ? '#fff' : '#4338CA'} />
             <Text style={[styles.stvExportTxt, { color: ann ? '#fff' : '#4338CA' }]}>/yr</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.stvExportBtn} onPress={() => openExport('xlsx')} testID="st-value-export-xlsx">
+          <DownloadOnly><TouchableOpacity style={styles.stvExportBtn} onPress={() => openExport('xlsx')} testID="st-value-export-xlsx">
             <Ionicons name="document-outline" size={13} color="#15803D" />
             <Text style={[styles.stvExportTxt, { color: '#15803D' }]}>Excel</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.stvExportBtn} onPress={() => openExport('pdf')} testID="st-value-export-pdf">
+          </TouchableOpacity></DownloadOnly>
+          <DownloadOnly><TouchableOpacity style={styles.stvExportBtn} onPress={() => openExport('pdf')} testID="st-value-export-pdf">
             <Ionicons name="document-text-outline" size={13} color="#B91C1C" />
             <Text style={[styles.stvExportTxt, { color: '#B91C1C' }]}>PDF</Text>
-          </TouchableOpacity>
+          </TouchableOpacity></DownloadOnly>
         </View>
       )}
       {refreshing ? (
@@ -1290,12 +1291,12 @@ export default function StockTurnPage() {
                   <Ionicons name="call-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>Numbers</Text>
                 </TouchableOpacity>
               )}
-              <TouchableOpacity style={styles.scrapGhostBtn} onPress={() => exportScrap('xlsx')} testID="st-scrap-export-xlsx">
+              <DownloadOnly><TouchableOpacity style={styles.scrapGhostBtn} onPress={() => exportScrap('xlsx')} testID="st-scrap-export-xlsx">
                 <Ionicons name="document-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>Excel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.scrapGhostBtn} onPress={() => exportScrap('pdf')} testID="st-scrap-export-pdf">
+              </TouchableOpacity></DownloadOnly>
+              <DownloadOnly><TouchableOpacity style={styles.scrapGhostBtn} onPress={() => exportScrap('pdf')} testID="st-scrap-export-pdf">
                 <Ionicons name="document-text-outline" size={13} color="#9A3412" /><Text style={styles.scrapGhostTxt}>PDF</Text>
-              </TouchableOpacity>
+              </TouchableOpacity></DownloadOnly>
               {canClearScrap && (
                 <TouchableOpacity style={styles.scrapClearAllBtn} onPress={clearAllScrap} disabled={clearingScrap === '__all__'} testID="st-scrap-clearall">
                   {clearingScrap === '__all__' ? <ActivityIndicator size="small" color="#B91C1C" /> : <Ionicons name="trash-outline" size={13} color="#B91C1C" />}
@@ -1560,10 +1561,10 @@ export default function StockTurnPage() {
               <Text style={styles.ghostTxt}>Upload</Text>
             </TouchableOpacity>
           )}
-          <TouchableOpacity style={styles.ghostBtn} onPress={() => openUrl(dlUrl('report/export') + (gapSort !== 'none' ? `&gap_sort=${gapSort}` : ''))} testID="st-export">
+          <DownloadOnly><TouchableOpacity style={styles.ghostBtn} onPress={() => openUrl(dlUrl('report/export') + (gapSort !== 'none' ? `&gap_sort=${gapSort}` : ''))} testID="st-export">
             <Ionicons name="grid-outline" size={15} color={Colors.primary} />
             <Text style={styles.ghostTxt}>Export</Text>
-          </TouchableOpacity>
+          </TouchableOpacity></DownloadOnly>
           <TouchableOpacity
             style={[styles.alertBtn, alertsMode && styles.alertBtnActive]}
             onPress={() => { setAlertsMode((v) => !v); setCompareMode(false); }}
@@ -1774,14 +1775,14 @@ export default function StockTurnPage() {
                   </View>
                   <View style={styles.cmpTopRow}>
                     <Text style={styles.cmpHint}>Turn of {compareData.activeCat} across your branches — spot where stock is mis-allocated.</Text>
-                    <TouchableOpacity
+                    <DownloadOnly><TouchableOpacity
                       style={styles.ghostBtn}
                       onPress={() => openUrl(`${dlUrl('compare/export')}&category=${encodeURIComponent(compareData.activeCat)}&unit=${unit}`)}
                       testID="st-compare-export"
                     >
                       <Ionicons name="grid-outline" size={15} color={Colors.primary} />
                       <Text style={styles.ghostTxt}>Export</Text>
-                    </TouchableOpacity>
+                    </TouchableOpacity></DownloadOnly>
                   </View>
                   <ScrollView horizontal showsHorizontalScrollIndicator style={styles.cmpWrap} testID="st-compare-table">
                     <View>

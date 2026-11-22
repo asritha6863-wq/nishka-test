@@ -20,6 +20,7 @@ import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { OpeningPackCard, PackStaff } from '../../components/sales/OpeningPackCard';
+import { SalesSplitModal } from '../../components/sales/SalesSplitModal';
 import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../../utils/dateFormat';
 
 // Human-friendly role label for the "Set by X (Role)" audit caption.
@@ -217,10 +218,12 @@ export default function EmployeeSalesTargets() {
   const [gpRefMonth, setGpRefMonth] = useState(Math.max(today.getMonth(), 1));
   const [gpLoading, setGpLoading] = useState(false);
   const [gpResult, setGpResult] = useState<any>(null);
+  // pt.576 — one-tap split of a store's sales target across its sellers
+  const [splitBranch, setSplitBranch] = useState<string | null>(null);
 
 
   // Refs/state for the floating "Jump to next missing target" button.
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const rowOffsets = useRef<Record<string, number>>({}).current;
   const scrollerYRef = useRef<number>(0);
   const [jumpCursor, setJumpCursor] = useState<number>(0);
@@ -932,7 +935,16 @@ export default function EmployeeSalesTargets() {
                 <Text style={styles.branchChipsTitle}>YOUR BRANCH MTD GOALS</Text>
                 {branchSummary.map(b => (
                   <View key={b.branch} style={styles.branchChip} data-testid={`est-branch-${b.branch}`}>
-                    <Text style={styles.bcBranch}>{b.branch.toUpperCase()}</Text>
+                    <View style={styles.bcHead}>
+                      <Text style={[styles.bcBranch, { flex: 1 }]}>{b.branch.toUpperCase()}</Text>
+                      {canEditBranch(b.branch) && (
+                        <TouchableOpacity onPress={() => setSplitBranch(b.branch.toUpperCase())} style={styles.bcSplitBtn}
+                          testID={`est-split-${b.branch.replace(/\s+/g, '-')}`} data-testid={`est-split-${b.branch.replace(/\s+/g, '-')}`}>
+                          <Ionicons name="sparkles" size={11} color="#fff" />
+                          <Text style={styles.bcSplitTxt}>Split sales target</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
                     <View style={styles.bcMetrics}>
                       <View style={styles.bcMetric}>
                         <Text style={styles.bcLabel}>Sales</Text>
@@ -1375,6 +1387,9 @@ export default function EmployeeSalesTargets() {
                       <View style={styles.numCol}>
                         <Text style={styles.numActual}>{fmt(sp.total_sales)}</Text>
                         <Text style={styles.numLabel}>SALES</Text>
+                        {(existingTargets[sp.sales_person] || 0) > 0 && (
+                          <Text style={styles.numLabel} numberOfLines={1} testID={`est-sales-target-${sp.sales_person}`}>of {fmt(existingTargets[sp.sales_person])}</Text>
+                        )}
                       </View>
                       <View style={styles.numCol}>
                         <Text style={[styles.numActual, { color: sp.total_profit < 0 ? '#DC2626' : '#16A34A' }]}>
@@ -1819,7 +1834,7 @@ export default function EmployeeSalesTargets() {
             onRequestClose={() => setBcModalOpen(false)}
           >
             <View style={styles.modalBackdrop}>
-              <View style={[styles.modalSheet, { maxHeight: '90%' }]} data-testid="branch-curve-modal">
+              <View style={[styles.modalCard, { maxHeight: '90%' }]} data-testid="branch-curve-modal">
                 <View style={styles.modalHead}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.modalTitle}>Apply Branch Curve</Text>
@@ -2006,7 +2021,7 @@ export default function EmployeeSalesTargets() {
             onRequestClose={() => setGpModalOpen(false)}
           >
             <View style={styles.modalBackdrop}>
-              <View style={[styles.modalSheet, { maxHeight: '90%' }]} data-testid="growth-projection-modal">
+              <View style={[styles.modalCard, { maxHeight: '90%' }]} data-testid="growth-projection-modal">
                 <View style={styles.modalHead}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.modalTitle}>Growth Projection</Text>
@@ -2166,6 +2181,17 @@ export default function EmployeeSalesTargets() {
               </View>
             </View>
           </Modal>
+          <SalesSplitModal
+            visible={!!splitBranch}
+            branch={splitBranch || ''}
+            year={year}
+            month={month}
+            monthLabel={`${MONTHS_FULL[month - 1]} ${year}`}
+            sellers={salespeople.filter(sp => splitBranch && canonBranch(sp.branch) === canonBranch(splitBranch)).map(sp => sp.sales_person)}
+            assignedBy={user?.employee_id || ''}
+            onClose={() => setSplitBranch(null)}
+            onSaved={() => { setSplitBranch(null); load(); }}
+          />
         </>
       )}
     </SafeAreaView>
@@ -2218,6 +2244,9 @@ const styles = StyleSheet.create({
   },
   bcBranch: { fontSize: 12, fontWeight: '800', color: '#8B1A3A', letterSpacing: 0.5 },
   bcMetrics: { flexDirection: 'row', gap: 12, marginTop: 6 },
+  bcHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  bcSplitBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: Colors.primary, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
+  bcSplitTxt: { color: '#fff', fontSize: 11, fontWeight: '800' },
   bcMetric: { flex: 1 },
   bcLabel: { fontSize: 9, fontWeight: '700', color: Colors.textSecondary, letterSpacing: 0.5 },
   bcVal: { fontSize: 11, fontWeight: '600', color: Colors.textPrimary, marginTop: 1 },
@@ -2272,7 +2301,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   coverageTextRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  coverageText: { flex: 1, fontSize: 13, color: Colors.text || '#111827' },
+  coverageText: { flex: 1, fontSize: 13, color: Colors.textPrimary },
   coverageStrong: { fontWeight: '800', color: Colors.primary },
   coverageRemaining: { fontSize: 11, fontWeight: '700', color: '#B45309' },
   pendingFilterBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#FEF3C7', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: '#FCD34D' },

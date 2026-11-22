@@ -681,7 +681,10 @@ async function renderPasswordManagement(c) {
 
 
 // ========== DATABASE BACKUP ==========
-async function renderDatabaseBackup(c) {
+async function renderDatabaseBackup(root) {
+  root.innerHTML = '<div id="wb-host" style="margin-bottom:16px"></div><div id="dbb-cols"></div>';
+  renderWeeklyBackupCard(document.getElementById('wb-host'));
+  const c = document.getElementById('dbb-cols');
   c.innerHTML = '<div class="card"><p>Loading collections...</p></div>';
   try {
     const res = await fetch(API+'/backup/collections?requested_by='+currentUser.employee_id);
@@ -817,6 +820,111 @@ function exportSingleCollection(name) {
   }).catch(e => {
     alert('Export failed: '+e.message);
   });
+}
+
+// ─── pt.577 — automatic weekly backup status (Sunday 02:00 UAE · last 8 kept · restore check · WhatsApp to admins) ───
+let _wbTimer = null;
+const _wbEsc = (v) => String(v ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+const _wbWhen = (iso) => iso ? new Date(iso).toLocaleString('en-GB', {timeZone: 'Asia/Dubai', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'}) : '—';
+const _wbMB = (b) => b ? (b / 1048576).toFixed(1) + ' MB' : '—';
+const _WB_ST = {ok: ['#E8F5E9', '#2E7D32', 'OK'], failed: ['#FDECEA', '#B71C1C', 'Failed'], check_failed: ['#FFF3E0', '#E65100', 'Check failed'],
+  running: ['#E3F2FD', '#1565C0', 'Running…'], uploaded: ['#E3F2FD', '#1565C0', 'Checking…']};
+
+function _wbPill(st, id) {
+  const [bg, fg, label] = _WB_ST[st] || ['#f0f0f0', '#555', st || '—'];
+  return '<span data-testid="'+id+'" style="background:'+bg+';color:'+fg+';padding:2px 10px;border-radius:10px;font-size:11px;font-weight:700;white-space:nowrap">'+label+'</span>';
+}
+
+function _wbCheckCell(r) {
+  const ck = r.check || {};
+  if (ck.running || r.status === 'running' || r.status === 'uploaded') return '<span style="color:#1565C0">Checking…</span>';
+  if (!ck.at) return '<span style="color:#999">—</span>';
+  if (ck.ok) return '<span style="color:#2E7D32" title="Checked '+_wbEsc(_wbWhen(ck.at))+'">Every record read back · '+(ck.documents||0).toLocaleString()+' match</span>';
+  return '<span style="color:#B71C1C">'+_wbEsc((ck.problems||[]).slice(0,2).join('; ') || 'Failed')+(ck.problem_count > 2 ? ' (+'+(ck.problem_count-2)+' more)' : '')+'</span>';
+}
+
+function _wbNotified(r) {
+  const n = r.notified || [];
+  if (!n.length) return '<span style="color:#999">'+(r.kind === 'manual' ? 'Manual — no message' : '—')+'</span>';
+  const sent = n.filter(x => x.whatsapp === 'sent').length;
+  return '<span title="'+_wbEsc(n.map(x => x.name+': '+x.whatsapp).join('\n'))+'">'+sent+' of '+n.length+' admins</span>';
+}
+
+function _wbRow(r) {
+  const canCheck = r.path && !r.expired && r.status !== 'running' && r.status !== 'uploaded';
+  return '<tr data-testid="wb-row-'+r.backup_id+'" style="border-top:1px solid #eee">' +
+    '<td style="padding:8px">'+_wbEsc(_wbWhen(r.started_at))+'</td>' +
+    '<td style="padding:8px">'+(r.kind === 'scheduled' ? 'Weekly' : 'By hand ('+_wbEsc(r.by)+')')+'</td>' +
+    '<td style="padding:8px">'+_wbPill(r.status, 'wb-status-'+r.backup_id)+(r.error ? '<div style="color:#B71C1C;font-size:11px;margin-top:3px">'+_wbEsc(r.error)+'</div>' : '')+'</td>' +
+    '<td style="padding:8px;text-align:right">'+_wbMB(r.size)+'</td>' +
+    '<td style="padding:8px;text-align:right">'+(r.collections_count ?? '—')+'</td>' +
+    '<td style="padding:8px;text-align:right">'+(r.documents != null ? r.documents.toLocaleString() : '—')+'</td>' +
+    '<td style="padding:8px;font-size:12px" data-testid="wb-check-'+r.backup_id+'">'+_wbCheckCell(r)+'</td>' +
+    '<td style="padding:8px;font-size:12px">'+_wbNotified(r)+'</td>' +
+    '<td style="padding:8px">'+(canCheck ? '<button class="btn" data-testid="wb-recheck-'+r.backup_id+'" onclick="wbCheckAgain(\''+r.backup_id+'\')" style="padding:4px 10px;font-size:11px">Check again</button>' : '')+'</td></tr>';
+}
+
+async function renderWeeklyBackupCard(el) {
+  if (!el) return;
+  clearTimeout(_wbTimer);
+  let d;
+  try {
+    const res = await fetch(API+'/backup/weekly');
+    d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'Could not load the weekly backup status');
+  } catch (e) {
+    el.innerHTML = '<div class="card" data-testid="wb-card"><h3 style="margin:0;color:#C04365">Weekly automatic backup</h3><p data-testid="wb-error" style="color:#B71C1C">'+_wbEsc(e.message)+'</p></div>';
+    return;
+  }
+  const last = d.latest, ok = d.last_ok;
+  let h = '<div class="card" data-testid="wb-card">';
+  h += '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">';
+  h += '<div><h3 style="margin:0;color:#C04365">Weekly automatic backup</h3>';
+  h += '<p style="margin:4px 0 0;color:#666;font-size:13px" data-testid="wb-schedule">'+_wbEsc(d.schedule)+' · saved to file storage · last '+d.keep+' weekly backups kept · restore check after every backup · WhatsApp to every admin</p></div>';
+  h += '<button class="btn btn-primary" data-testid="wb-run-btn" onclick="wbRunNow(this)"'+(d.running ? ' disabled style="opacity:0.5"' : '')+'>'+(d.running ? 'Backup running…' : 'Back up now')+'</button></div>';
+  h += '<div id="wb-msg" data-testid="wb-msg" style="font-size:13px;margin-top:8px"></div>';
+  h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:14px 0">';
+  h += '<div style="padding:12px;border:1px solid #eee;border-radius:8px" data-testid="wb-latest"><div style="font-size:11px;color:#888;font-weight:700">LATEST</div>' +
+       (last ? '<div style="margin-top:4px">'+_wbPill(last.status, 'wb-latest-status')+'</div><div style="font-size:12px;color:#555;margin-top:4px">'+_wbEsc(_wbWhen(last.started_at))+'</div>' : '<div style="font-size:13px;color:#999;margin-top:4px">No backup yet</div>') + '</div>';
+  h += '<div style="padding:12px;border:1px solid #eee;border-radius:8px" data-testid="wb-last-ok"><div style="font-size:11px;color:#888;font-weight:700">LAST GOOD BACKUP</div>' +
+       (ok ? '<div style="font-size:13px;font-weight:700;margin-top:4px">'+_wbEsc(_wbWhen(ok.started_at))+'</div><div style="font-size:12px;color:#555">'+_wbMB(ok.size)+' · '+(ok.documents||0).toLocaleString()+' records</div>' : '<div style="font-size:13px;color:#999;margin-top:4px">—</div>') + '</div>';
+  h += '<div style="padding:12px;border:1px solid #eee;border-radius:8px" data-testid="wb-next"><div style="font-size:11px;color:#888;font-weight:700">NEXT AUTOMATIC BACKUP</div><div style="font-size:13px;font-weight:700;margin-top:4px">'+_wbEsc(_wbWhen(d.next_run_at))+' UAE</div></div>';
+  h += '<div style="padding:12px;border:1px solid #eee;border-radius:8px" data-testid="wb-recipients"><div style="font-size:11px;color:#888;font-weight:700">WHATSAPP GOES TO</div><div style="font-size:12px;margin-top:4px">' +
+       ((d.recipients||[]).map(p => _wbEsc(p.name)+(p.has_mobile ? '' : ' <span style="color:#B71C1C">(no mobile)</span>')).join('<br>') || '<span style="color:#999">No admins found</span>') + '</div></div>';
+  h += '</div>';
+  if (d.preview) h += '<p data-testid="wb-preview-note" style="font-size:12px;color:#E65100;margin:0 0 10px">Preview server: backups here copy the preview database only and no WhatsApp is sent. The live server runs the Sunday backup.</p>';
+  h += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px" data-testid="wb-table"><thead><tr style="text-align:left;color:#666;font-size:12px">' +
+       '<th style="padding:8px">Started (UAE)</th><th style="padding:8px">Type</th><th style="padding:8px">Status</th><th style="padding:8px;text-align:right">Size</th><th style="padding:8px;text-align:right">Collections</th><th style="padding:8px;text-align:right">Records</th><th style="padding:8px">Restore check</th><th style="padding:8px">WhatsApp</th><th></th></tr></thead><tbody>';
+  h += (d.backups||[]).length ? d.backups.map(_wbRow).join('') : '<tr><td colspan="9" style="padding:14px;color:#999;text-align:center" data-testid="wb-empty">No backups yet — the first one runs '+_wbEsc(_wbWhen(d.next_run_at))+' UAE, or tap “Back up now”.</td></tr>';
+  h += '</tbody></table></div>';
+  h += '<p style="font-size:11px;color:#888;margin:10px 0 0">Each backup is one file that the standard MongoDB restore tool reads (unpack, then mongorestore --gzip). Older backups beyond the last '+d.keep+' weeks are dropped from this list'+(d.expired_count ? ' ('+d.expired_count+' so far)' : '')+'.</p>';
+  h += '</div>';
+  el.innerHTML = h;
+  const busy = d.running || (d.backups||[]).some(r => r.status === 'running' || r.status === 'uploaded');
+  if (busy) _wbTimer = setTimeout(() => { const host = document.getElementById('wb-host'); if (host) renderWeeklyBackupCard(host); }, 8000);
+}
+
+async function _wbPost(url, okText) {
+  const msg = document.getElementById('wb-msg');
+  try {
+    const res = await fetch(API+url, {method: 'POST'});
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.detail || 'Request failed');
+    if (msg) { msg.style.color = '#2E7D32'; msg.textContent = okText; }
+    setTimeout(() => renderWeeklyBackupCard(document.getElementById('wb-host')), 1500);
+  } catch (e) {
+    if (msg) { msg.style.color = '#B71C1C'; msg.textContent = e.message; }
+  }
+}
+
+function wbRunNow(btn) {
+  if (!confirm('Start a full database backup now? It runs in the background and is checked when done.')) return;
+  btn.disabled = true; btn.style.opacity = '0.5'; btn.textContent = 'Starting…';
+  _wbPost('/backup/weekly/run', 'Backup started — this page updates by itself when it is done.');
+}
+
+function wbCheckAgain(id) {
+  _wbPost('/backup/weekly/'+id+'/check', 'Restore check started — the result shows in the table shortly.');
 }
 
 

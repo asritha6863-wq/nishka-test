@@ -191,7 +191,7 @@ function ApprovalsTab({ onChanged }: { onChanged: () => void }) {
             </TouchableOpacity>
           )}
           <DraftPoDates refresh={d} />
-          <PoApprovals rows={d.pos_to_approve || []} onDone={async () => { await load(); onChanged(); }} onBulk={bulk} />
+          <PoApprovals rows={d.pos_to_approve || []} canPoDocs={!!(d as any).can_po_docs} onDone={async () => { await load(); onChanged(); }} onBulk={bulk} />
           <PaymentApprovals toApprove={d.payments_to_approve || []} toPay={d.payments_to_pay || []} toProof={d.payments_to_proof || []} onDone={async () => { await load(); onChanged(); }} onBulk={bulk} />
           <View style={[styles.card, { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]} testID="procurement-inbox">
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>

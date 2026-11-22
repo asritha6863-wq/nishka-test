@@ -6,19 +6,20 @@ import { get } from '../api';
 import { Card, PageHeader, Spinner, Table, Empty, Tabs, Stat, useAsync } from '../ui';
 import { fmtDate, fmtDateTime } from '../format';
 import { Money, Cur, DhText } from '../components/Money';
-import { TBadge, route, TravelSubnav, openTravelExport } from './shared';
+import { TBadge, route, TravelSubnav, openTravelExport, useTravel } from './shared';
 import { ClaimsQueue } from './parts/Claims';
 
 export default function TravelAccounts() {
   const nav = useNavigate();
   const [tab, setTab] = useState('unpaid');
+  const canDl = useTravel().me?.can_download !== false;   // pt.576
   const { data, loading } = useAsync(() => (tab === 'claims' ? Promise.resolve(null) : get(`/api/travel/accounts/queue?status=${tab}`)), [tab]);
   const d = data || { bills: [], unpaid_totals: {} };
   return (
     <>
       <TravelSubnav />
       <PageHeader eyebrow="Travel" title="Bills & Accounts" sub="Every bill arrives tied to who travelled, where, why and who approved — verify against the booking, then clear or return it. Approved expense claims land in the Expense claims tab."
-        actions={<div className="flex items-center gap-2"><Tabs value={tab === 'claims' ? 'claims' : 'bills'} onChange={(v) => setTab(v === 'claims' ? 'claims' : 'unpaid')} testId="accounts-mode" tabs={[{ value: 'bills', label: 'Vendor bills' }, { value: 'claims', label: 'Expense claims' }]} />{tab !== 'claims' && <button className="btn-ghost" onClick={() => openTravelExport(`/api/travel/accounts/export.xlsx?status=${tab}`)} data-testid="bills-export"><Download size={14} /> Export Excel</button>}</div>} />
+        actions={<div className="flex items-center gap-2"><Tabs value={tab === 'claims' ? 'claims' : 'bills'} onChange={(v) => setTab(v === 'claims' ? 'claims' : 'unpaid')} testId="accounts-mode" tabs={[{ value: 'bills', label: 'Vendor bills' }, { value: 'claims', label: 'Expense claims' }]} />{tab !== 'claims' && canDl && <button className="btn-ghost" onClick={() => openTravelExport(`/api/travel/accounts/export.xlsx?status=${tab}`)} data-testid="bills-export"><Download size={14} /> Export Excel</button>}</div>} />
       {tab === 'claims' ? <ClaimsQueue /> : <>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
         <Stat label="Unpaid bills" value={d.unpaid_count || 0} tone="amber" testId="bills-unpaid-count" />

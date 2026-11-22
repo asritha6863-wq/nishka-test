@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Upload, FileSpreadsheet, Download, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { uploadForm, API_BASE, tokenStore } from '../api';
 import { Modal, Notice, useToast } from '../ui';
+import { useAuth } from '../auth';
 
 /* pt.378 — Supplier master import: drop an Excel / CSV → server previews (dry run) → confirm → created / updated counts. */
 const ACTION_TONE = { created: 'bg-moss-soft text-moss', updated: 'bg-amber-soft text-amber', unchanged: 'bg-ink/5 text-ink/50', skipped: 'bg-rust/10 text-rust' };
@@ -12,6 +13,7 @@ export function SupplierImportModal({ open, onClose, onDone }) {
   const [file, setFile] = useState(null);
   const [plan, setPlan] = useState(null);
   const [busy, setBusy] = useState(false);
+  const canDl = useAuth()?.me?.can_download !== false;   // pt.576
   const [result, setResult] = useState(null);
   const reset = () => { setFile(null); setPlan(null); setResult(null); };
   const preview = async (f) => {
@@ -39,7 +41,7 @@ export function SupplierImportModal({ open, onClose, onDone }) {
       <div className="flex flex-wrap items-center gap-2 mt-3">
         <input ref={fileRef} type="file" className="hidden" accept=".xlsx,.xlsm,.csv,.txt" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) preview(f); }} data-testid="supplier-import-file" />
         <button className="btn-primary" disabled={busy} onClick={() => fileRef.current?.click()} data-testid="supplier-import-pick"><Upload size={15} /> {file ? 'Choose another file' : 'Choose file'}</button>
-        <button className="btn-ghost" onClick={template} data-testid="supplier-import-template"><Download size={15} /> Download template</button>
+        {canDl && <button className="btn-ghost" onClick={template} data-testid="supplier-import-template"><Download size={15} /> Download template</button>}
         {file && <span className="text-[12.5px] text-ink/65 inline-flex items-center gap-1" data-testid="supplier-import-filename"><FileSpreadsheet size={14} /> {file.name}</span>}
         {busy && <span className="text-[12px] text-ink/50">Reading…</span>}
       </div>

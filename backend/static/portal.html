@@ -493,6 +493,30 @@ window.addEventListener('storage', function (e) {
   }, true);
 })();
 
+// pt.576 — managers / employees never download PDF / Excel / CSV: their download buttons are hidden (the server refuses them anyway).
+// Own payslip, the Procurement team's POs / statements and own trip pack live in pages marked data-dl-ok or are allowed by the server.
+const _DL_WORD = /^\W*(download|export|excel|xlsx|csv|pdf|print)\b|\b(download|export)\b/i;
+const _DL_NOT = /\b(upload|import)\b/i;
+const _DL_ACT = /export|\.pdf\b|\.xlsx\b|\.csv\b|\/pdf\b|_pdf\b|Pdf\(|Excel\(|Csv\(|download[A-Z(]/;
+function _dlLocked() { return !!(typeof currentUser !== 'undefined' && currentUser && currentUser.can_download === false); }
+function _hideDownloadButtons(root) {
+  if (!_dlLocked()) return;
+  const base = root && root.querySelectorAll ? root : document;
+  base.querySelectorAll('button, a, [role="button"], .btn').forEach(function (el) {
+    if (el.getAttribute('data-dl-hidden') || el.closest('[data-dl-ok], .nav-item, .sidebar, nav')) return;
+    const label = (el.textContent || '').trim() + ' ' + (el.title || '') + ' ' + (el.getAttribute('aria-label') || '');
+    const act = (el.getAttribute('href') || '') + ' ' + (el.getAttribute('onclick') || '') + ' ' + (el.getAttribute('data-testid') || '');
+    if ((_DL_WORD.test(label) && !_DL_NOT.test(label)) || _DL_ACT.test(act)) {
+      el.style.setProperty('display', 'none', 'important');
+      el.setAttribute('data-dl-hidden', '1');
+    }
+  });
+}
+new MutationObserver(function (muts) {
+  if (!_dlLocked()) return;
+  muts.forEach(function (m) { m.addedNodes.forEach(function (n) { _hideDownloadButtons(n.nodeType === 1 ? n : n.parentNode); }); });
+}).observe(document.documentElement, { childList: true, subtree: true });
+
 // Global auto-uppercase handler for all text inputs (except email, password, date, number, file)
 document.addEventListener('input', function(e) {
   const el = e.target;
@@ -1308,6 +1332,7 @@ function checkAuth() {
     document.getElementById('user-name').textContent = currentUser.name;
     document.getElementById('user-role').textContent = currentUser.role.toUpperCase();
     renderSidebar();
+    _hideDownloadButtons(document);   // pt.576
     // v214 (28/06/2026) BUG FIX: the sidebar was rendered from the
     // localStorage-cached user and NEVER re-fetched, so when an admin
     // granted a new portal module (e.g. Pool Distribution) the user could
@@ -1454,6 +1479,7 @@ async function refreshCurrentUserAccess(notifyOnChange) {
       JSON.stringify(currentUser.portal_branches || []) !== JSON.stringify(d.portal_branches || []) ||
       JSON.stringify(currentUser.employees_actions || []) !== JSON.stringify(d.employees_actions || []) ||
       JSON.stringify(currentUser.held_actions || {}) !== JSON.stringify(d.held_actions || {}) || !!currentUser.payroll_access !== !!d.payroll_access ||
+      (currentUser.can_download !== false) !== (d.can_download !== false) ||
       !!currentUser.is_admin !== !!d.is_admin ||
       currentUser.role !== d.role;
     if (!changed) return;
@@ -1462,6 +1488,7 @@ async function refreshCurrentUserAccess(notifyOnChange) {
     currentUser.employees_actions = d.employees_actions || [];   // pt.412 — Employee Management Edit / Add ticks
     currentUser.held_actions = d.held_actions || {};             // pt.526 — salary / attendance-sheet rights
     currentUser.payroll_access = !!d.payroll_access;             // pt.543
+    currentUser.can_download = d.can_download !== false;       // pt.576
     currentUser.is_admin = d.is_admin;
     currentUser.role = d.role;
     localStorage.setItem('portal_user', JSON.stringify(currentUser));
@@ -1473,6 +1500,7 @@ async function refreshCurrentUserAccess(notifyOnChange) {
     }
     document.getElementById('user-role').textContent = (currentUser.role || '').toUpperCase();
     renderSidebar();
+    _hideDownloadButtons(document);   // pt.576
     if (typeof currentPage !== 'undefined' && ['users', 'employee-salary', 'attendance-sheet', 'late-rules', 'payroll-process', 'payslips'].includes(currentPage) && !document.querySelector('#portal-access-modal, #emp-modal, .modal-overlay')) navigate(currentPage);   // pt.412 / pt.526 — re-paint buttons that follow the user's rights
     if (notifyOnChange) showAccessToast();
   } catch (e) { /* offline / transient — keep the cached sidebar */ }

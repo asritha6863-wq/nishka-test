@@ -6,7 +6,7 @@ import { get } from '../api';
 import { Card, PageHeader, Spinner, Table, Empty, Tabs, Stat, Field, Input, Select, useAsync } from '../ui';
 import { fmtDate } from '../format';
 import { Money, Cur } from '../components/Money';
-import { TBadge, TravelSubnav, openTravelExport } from './shared';
+import { TBadge, TravelSubnav, openTravelExport, useTravel } from './shared';
 
 const BASIS = [{ value: 'spend_aed', label: 'Spend (bill, else booking)' }, { value: 'paid_aed', label: 'Paid bills only' }, { value: 'booked_aed', label: 'Booking actuals' }];
 const GROUPS = [{ value: 'by_month', label: 'By month', field: 'month' }, { value: 'by_department', label: 'By department', field: 'department' }, { value: 'by_cost_center', label: 'By cost center', field: 'cost_center' }, { value: 'by_project', label: 'By project', field: 'project' }, { value: 'by_destination', label: 'By destination', field: 'destination' }];
@@ -21,6 +21,7 @@ export default function TravelReports() {
   const [basis, setBasis] = useState('spend_aed');
   const [attr, setAttr] = useState('traveler');
   const [group, setGroup] = useState('by_month');
+  const canDl = useTravel().me?.can_download !== false;   // pt.576
   const { data: d, loading } = useAsync(() => get(`/api/travel/reports/spend?frm=${frm}&to=${to}&attribution=${attr}`), [frm, to, attr]);
   const g = GROUPS.find((x) => x.value === group);
   const rows = (d?.[group] || []);
@@ -31,7 +32,7 @@ export default function TravelReports() {
     <>
       <TravelSubnav />
       <PageHeader eyebrow="Travel" title="Travel spend" sub="Every figure consolidated to UAE Dirham at the travel settings rates. Spend = the vendor bill when there is one, otherwise the booking's actual total."
-        actions={<button className="btn-ghost" onClick={() => openTravelExport(`/api/travel/reports/spend.xlsx?${q}`)} data-testid="spend-export"><Download size={14} /> Export Excel</button>} />
+        actions={canDl ? <button className="btn-ghost" onClick={() => openTravelExport(`/api/travel/reports/spend.xlsx?${q}`)} data-testid="spend-export"><Download size={14} /> Export Excel</button> : null} />
       <Card className="mb-5" testId="spend-filters">
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <Field label="From month"><Input type="month" value={frm} max={to} onChange={(e) => e.target.value && setFrm(e.target.value)} data-testid="spend-from" /></Field>

@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 from database import db
 from helpers.serialize import serialize_doc
 from helpers.auth import hash_password, verify_password, default_password_from_dob, derive_initial_password
-from helpers.permissions import verify_permission, is_full_access
+from helpers.permissions import verify_permission, is_full_access, can_download
 from helpers.audit import log_audit
 from helpers.session_auth import current_actor, actor_id, actor_rank, actor_outranks, require_actor_permission, get_user_cached, bump_session_epoch, invalidate_user_cache
 
@@ -4475,7 +4475,7 @@ async def get_portal_access(employee_id: str, requester_id: Optional[str] = None
         await _require_employees_perm(requester, "view")
     u = await db.users.find_one(
         {"employee_id": employee_id},
-        {"_id": 0, "portal_access": 1, "portal_branches": 1, "is_admin": 1, "role": 1, "name": 1,
+        {"_id": 0, "employee_id": 1, "portal_access": 1, "portal_branches": 1, "is_admin": 1, "role": 1, "name": 1, "department": 1,
          "can_view_all_branches": 1, "assigned_branches": 1},
     )
     if not u:
@@ -4505,6 +4505,7 @@ async def get_portal_access(employee_id: str, requester_id: Optional[str] = None
         "employees_actions": await _held_actions(employee_id, "employees"),
         "held_actions": {m: await _held_actions(employee_id, m) for m in _PORTAL_ACTION_MODULES},  # pt.526
         "payroll_access": await _payroll_access(employee_id),  # pt.543 — Payroll Processing / Payslips: HR, Super Admin, 007 (+ personal grants)
+        "can_download": can_download(u),  # pt.576
         "action_modules": {m: {"portal_key": v["portal_key"], "actions": [a for a in v["actions"] if a != "view"], "labels": v["labels"],
                                "sensitive": bool(v.get("sensitive"))} for m, v in _PORTAL_ACTION_MODULES.items()},
     }

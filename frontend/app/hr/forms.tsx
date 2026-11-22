@@ -19,6 +19,7 @@ import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { RecallFormSheet } from '../../components/forms/RecallFormSheet';
 import { Ionicons } from '@expo/vector-icons';
+import { DownloadOnly } from '../../components/DownloadOnly';
 
 export default function FormsList() {
   const router = useRouter();
@@ -460,27 +461,27 @@ export default function FormsList() {
                         <Text style={styles.actionButtonText}>Recall</Text>
                       </TouchableOpacity>
                     )}
-                    <TouchableOpacity
+                    <DownloadOnly><TouchableOpacity
                       style={[styles.actionButton, styles.downloadButton]}
                       onPress={() => handleDownload(form)}
                       data-testid={`download-btn-${form.form_id}`}
                     >
                       <Text style={{ fontSize: 14, color: Colors.white }}>⬇️</Text>
                       <Text style={styles.actionButtonText}>Download</Text>
-                    </TouchableOpacity>
+                    </TouchableOpacity></DownloadOnly>
                   </View>
                 )}
 
                 {/* Download for any non-published status that has submissions */}
                 {form.status !== 'published' && form.status !== 'draft' && (
-                  <TouchableOpacity
+                  <DownloadOnly><TouchableOpacity
                     style={[styles.downloadStandalone]}
                     onPress={() => handleDownload(form)}
                     data-testid={`download-btn-${form.form_id}`}
                   >
                     <Text style={{ fontSize: 14 }}>⬇️</Text>
                     <Text style={styles.downloadStandaloneText}>Download Report</Text>
-                  </TouchableOpacity>
+                  </TouchableOpacity></DownloadOnly>
                 )}
               </TouchableOpacity>
             ))}
