@@ -281,16 +281,17 @@ async def _ctx(request: Request, watcher_of: Optional[str] = None) -> tuple:
 async def scoped_actor(actor: dict) -> tuple:
     """(actor + org fields + headed / assigned stores, settings, caps) — also used by the WhatsApp assistant (pt.530)."""
     # the session cache keeps a slim user projection — pull the org fields this module scopes on
-    extra = await db.users.find_one({"employee_id": actor.get("employee_id")}, {"_id": 0, "branch_id": 1, "assigned_branches": 1, "department": 1, "display_name": 1}) or {}
-    actor.update({k: v for k, v in extra.items() if v is not None})
     # Store scope = explicit assigned_branches ∪ every ACTIVE branch this person manages or directs
-    # (Branch Management → manager_id / director_id) — e.g. 018 runs MUSAFFAH + SILVER-MUSSAFAH.
+    # (Branch Management → manager_id / director_id) — e.g. 018 runs MUSAFFAH + SILVER-MUSSAFAH. pt.573 — the three reads run together.
     eid = actor.get("employee_id")
-    managed = [b.get("branch_id") or b.get("name") async for b in db.branches.find(
-        {"$or": [{"manager_id": eid}, {"director_id": eid}], "status": {"$ne": "inactive"}}, {"_id": 0, "branch_id": 1, "name": 1})]
+    extra, heads_rows, settings = await asyncio.gather(
+        db.users.find_one({"employee_id": eid}, {"_id": 0, "branch_id": 1, "assigned_branches": 1, "department": 1, "display_name": 1}),
+        db.branches.find({"$or": [{"manager_id": eid}, {"director_id": eid}], "status": {"$ne": "inactive"}}, {"_id": 0, "branch_id": 1, "name": 1}).to_list(None),
+        get_settings())
+    actor.update({k: v for k, v in (extra or {}).items() if v is not None})
+    managed = [b.get("branch_id") or b.get("name") for b in heads_rows]
     actor["headed_branches"] = list(dict.fromkeys(str(b).upper() for b in managed if b))
     actor["assigned_branches"] = list(dict.fromkeys(str(b).upper() for b in list(actor.get("assigned_branches") or []) + managed if b))
-    settings = await get_settings()
     caps = _caps(actor, settings)
     if not caps["sees_all"]:
         actor["_vis"] = await _dept_vis(actor, caps, settings)
@@ -2073,14 +2074,16 @@ async def _issue_stock(pr: dict, actor: dict, settings: dict) -> list:
     return _clean(docs)
 
 
-async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings: dict, note: str, post_stock: bool = True, caps: Optional[dict] = None, on_behalf: bool = False) -> None:
-    """Shared by approve/issue: advance the chain, finalise by request type, notify."""
-    snap = await budget.snapshot(pr, settings)
+async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings: dict, note: str, post_stock: bool = True, caps: Optional[dict] = None, on_behalf: bool = False,
+                        snap: Any = ..., heads: Optional[dict] = None) -> dict:
+    """Shared by approve/issue: advance the chain, finalise by request type, notify → the request as saved."""
+    if snap is ...:
+        snap = await budget.snapshot(pr, settings)
     nxt = _next_stage(pr, settings, stage)
     # pt.306 — one person holding CONSECUTIVE stages (e.g. Line Manager + Budget + Finance) approves once
     cleared = [stage]
     if caps and stage != "pending_issue":
-        heads = await alerts.branch_heads()
+        heads = heads or await alerts.branch_heads()
         own = bool(caps.get("admin"))   # pt.514 — an admin's approval also clears the next steps that are really HIS (e.g. Javeed: Budget → Operations)
         while nxt in PR_STAGES and nxt != "pending_issue" and _can_act({**pr, "status": nxt}, caps, actor, heads, own=own):
             if nxt == "pending_finance" and snap and snap.get("over") and not (note or "").strip():
@@ -2118,8 +2121,9 @@ async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings:
         if moves:
             hist.append(_hist({"employee_id": "system", "name": "Nishka One"}, "stock_transferred", f"{len(moves) // 2} catalogue item(s) moved {settings.get('ho_branch') or 'HO'} → {pr['branch']}"))
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": upd, "$push": {"approvals": {"$each": approvals}, "history": {"$each": hist}}})
-    await _audit(actor, "pr_issued" if stage == "pending_issue" else "pr_approved", "requisition", pr_id, pr["number"], " → ".join([_stage_label(s) for s in cleared] + [nxt.replace('_', ' ')]), pr["branch"])
-    fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
+    _, fresh = await asyncio.gather(
+        _audit(actor, "pr_issued" if stage == "pending_issue" else "pr_approved", "requisition", pr_id, pr["number"], " → ".join([_stage_label(s) for s in cleared] + [nxt.replace('_', ' ')]), pr["branch"]),
+        db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0}))
     await _sync_linked_ticket(fresh, "stage", actor, note or "")
     if nxt == "invoice_created" and fresh.get("po_id"):   # pt.563 — the bill's PO goes to the supplier for acceptance at once
         alerts.kick(po_docs.auto_send_bill_po(fresh["po_id"]))
@@ -2142,6 +2146,13 @@ async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings:
             await auto_po_on_approval(fresh, actor, settings)
         else:
             alerts.kick(alerts.notify_ready_for_po(fresh, actor, settings))
+    return fresh
+
+
+def _brief(pr: dict) -> dict:
+    """pt.573 — `?brief=1`: what the phone cards show after an action (the full detail costs ~20 more database trips)."""
+    return {"pr_id": pr["pr_id"], "number": pr.get("number"), "status": pr.get("status"), "status_label": _pr_status_label(pr),
+            "stage_label": _stage_label(pr.get("status")), "inv_number": pr.get("inv_number"), "brief": True}
 
 
 @router.post("/requisitions/{pr_id}/add-cluster-step")
@@ -2181,24 +2192,22 @@ async def add_cluster_step(pr_id: str, request: Request, note: str = ""):
 
 
 @router.post("/requisitions/{pr_id}/approve")
-async def approve_requisition(pr_id: str, body: ActionIn, request: Request):
+async def approve_requisition(pr_id: str, body: ActionIn, request: Request, brief: bool = False):
     actor, settings, caps = await _ctx(request)
     pr = await _get_pr(pr_id, actor, caps)
     stage = pr["status"]
     if stage not in PR_STAGES:
         raise HTTPException(status_code=400, detail="This requisition is not awaiting approval")
-    heads = await alerts.branch_heads()
+    heads, snap = await asyncio.gather(alerts.branch_heads(), budget.snapshot(pr, settings))
     if not _can_act(pr, caps, actor, heads):
         raise HTTPException(status_code=403, detail=f"You are not an approver for the '{_stage_label(stage)}' stage")
     on_behalf = bool(caps["admin"] and not _can_act(pr, caps, actor, heads, own=True))  # pt.314 — admin override, recorded as such
-    if stage == "pending_finance" and not (body.note or "").strip():
-        snap = await budget.snapshot(pr, settings)
-        if snap and snap.get("over"):
-            raise HTTPException(status_code=400, detail=f"{snap['headline']}. Finance must add an override note to approve over budget.")
+    if stage == "pending_finance" and not (body.note or "").strip() and snap and snap.get("over"):
+        raise HTTPException(status_code=400, detail=f"{snap['headline']}. Finance must add an override note to approve over budget.")
     if stage == "pending_tech_validation" and len((body.note or "").strip()) < 5:
         raise HTTPException(status_code=400, detail="Technical validation needs your recommendation (specs checked, stock availability, estimate) in the note")
-    await _finish_stage(pr_id, pr, stage, actor, settings, body.note or "", caps=caps, on_behalf=on_behalf)
-    return await get_requisition(pr_id, request)
+    fresh = await _finish_stage(pr_id, pr, stage, actor, settings, body.note or "", caps=caps, on_behalf=on_behalf, snap=snap, heads=heads)
+    return _brief(fresh) if brief else await get_requisition(pr_id, request)
 
 
 @router.post("/requisitions/{pr_id}/issue")
@@ -2215,7 +2224,7 @@ async def issue_requisition(pr_id: str, body: IssueIn, request: Request):
 
 
 @router.post("/requisitions/{pr_id}/reject")
-async def reject_requisition(pr_id: str, body: ActionIn, request: Request):
+async def reject_requisition(pr_id: str, body: ActionIn, request: Request, brief: bool = False):
     actor, settings, caps = await _ctx(request)
     pr = await _get_pr(pr_id, actor, caps)
     stage = pr["status"]
@@ -2231,11 +2240,11 @@ async def reject_requisition(pr_id: str, body: ActionIn, request: Request):
     _fr = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
     await _sync_linked_ticket(_fr, "rejected", actor, body.note)
     alerts.kick(alerts.notify_requester(_fr, "rejected", actor, settings, body.note))
-    return await get_requisition(pr_id, request)
+    return _brief(_fr) if brief else await get_requisition(pr_id, request)
 
 
 @router.post("/requisitions/{pr_id}/return")
-async def return_requisition(pr_id: str, body: ActionIn, request: Request):
+async def return_requisition(pr_id: str, body: ActionIn, request: Request, brief: bool = False):
     """Send back to the requester as a draft for changes."""
     actor, settings, caps = await _ctx(request)
     pr = await _get_pr(pr_id, actor, caps)
@@ -2247,8 +2256,9 @@ async def return_requisition(pr_id: str, body: ActionIn, request: Request):
     approval = {"stage": stage, "stage_label": _stage_label(stage), "action": "returned", "by": _who(actor), "at": _now(), "note": body.note}
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"status": "draft", "updated_at": _now(), "stage_entered_at": _now()}, "$push": {"approvals": approval, "history": _hist(actor, f"returned:{stage}", body.note)}})
     await _audit(actor, "pr_returned", "requisition", pr_id, pr["number"], body.note, pr["branch"])
-    alerts.kick(alerts.notify_requester(await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0}), "returned", actor, settings, body.note))
-    return await get_requisition(pr_id, request)
+    _fr = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
+    alerts.kick(alerts.notify_requester(_fr, "returned", actor, settings, body.note))
+    return _brief(_fr) if brief else await get_requisition(pr_id, request)
 
 
 @router.post("/requisitions/{pr_id}/cancel")
@@ -2266,7 +2276,7 @@ async def cancel_requisition(pr_id: str, body: ActionIn, request: Request):
 
 
 @router.post("/requisitions/{pr_id}/hand-back")
-async def hand_back_requisition(pr_id: str, body: ActionIn, request: Request):
+async def hand_back_requisition(pr_id: str, body: ActionIn, request: Request, brief: bool = False):
     """pt.307 — a request that came from a Helpdesk ticket goes back to IT (repair / reuse is the better answer):
     procurement team, the Category Head or the current-stage approver; note required. The PR closes as handed back,
     the ticket returns to its IT assignee with the note as a comment; IT may send it to Procurement again later."""
@@ -2289,7 +2299,7 @@ async def hand_back_requisition(pr_id: str, body: ActionIn, request: Request):
     await _audit(actor, "pr_handed_back", "requisition", pr_id, pr["number"], f"→ {pr.get('ticket_number') or 'Helpdesk'}: {note}", pr["branch"])
     fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
     await _sync_linked_ticket(fresh, "handed_back", actor, note)
-    return await get_requisition(pr_id, request)
+    return _brief(fresh) if brief else await get_requisition(pr_id, request)
 
 
 # ─────────────────────────────── pt.313 — post-approval steps in the SAME request ───────────────────────────────
@@ -3966,7 +3976,7 @@ async def create_pr_auto(*, requester_id: str, actor: dict, branch: str, lines_i
 
 
 async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str = "", qty: float = 1, est_unit_price: float = 0,
-                                justification: str = "", category_id: Optional[str] = None, needed_by: Optional[str] = None) -> dict:
+                                justification: str = "", category_id: Optional[str] = None, needed_by: Optional[str] = None, lines: Optional[list] = None) -> dict:
     """A Helpdesk hardware/software ticket becomes a SUBMITTED Purchase Request on behalf of the ticket's creator
     (their Line Manager approves the need first); the ticket and the PR link both ways."""
     settings = await get_settings()
@@ -3986,14 +3996,16 @@ async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str =
     sim_txt = " · ".join(x for x in [((sim.get("it") or {}).get("text") or "").replace("IT picked ", ""), sim.get("text") or ""] if x)
     desc = (description or "").strip() or (f"SIM card — {sim_txt}" if sim_txt else "") \
         or str(ticket.get("device_name") or ticket.get("type_name") or ticket.get("title") or "Hardware").strip().title()
-    line = {"line_id": str(uuid.uuid4())[:8], "item_id": None, "description": desc[:200], "qty": q, "unit": "pcs", "est_unit_price": _r2(est_unit_price), "est_total": _r2(q * _r2(est_unit_price))}
+    pr_lines = [{"line_id": str(uuid.uuid4())[:8], "item_id": None, "description": str(x["description"])[:200], "qty": float(x["qty"]), "unit": "pcs",
+                 "est_unit_price": _r2(x["est_unit_price"]), "est_total": _r2(float(x["qty"]) * _r2(x["est_unit_price"]))}
+                for x in (lines or [{"description": desc, "qty": q, "est_unit_price": est_unit_price}])]   # pt.573 — one line per device
     ts = _now()
     doc = {
         "pr_id": str(uuid.uuid4()), "number": await next_number("PR"), "branch": branch, "department": str(requester.get("department") or "").upper(),
         "requested_by": {"employee_id": requester["employee_id"], "name": requester.get("name") or requester["employee_id"]},
         "needed_by": needed_by or None, "priority": TICKET_PRIORITY_MAP.get(str(ticket.get("priority") or "").lower(), "normal"),
         "justification": ((justification or "").strip() or f"Helpdesk {ticket.get('ticket_number')}: {str(ticket.get('description') or ticket.get('title') or '').strip()}")[:1000],
-        "lines": [line], "est_total": line["est_total"], "status": "draft", "approvals": [], "selected_quotation_id": None, "po_id": None, "po_number": None,
+        "lines": pr_lines, "est_total": _r2(sum(x["est_total"] for x in pr_lines)), "status": "draft", "approvals": [], "selected_quotation_id": None, "po_id": None, "po_number": None,
         "created_at": ts, "updated_at": ts, "history": [_hist(actor, "created", f"From Helpdesk ticket {ticket.get('ticket_number')} on behalf of {requester.get('name')}")],
         "request_type": "purchase", "type_label": TYPE_LABELS["purchase"], "category_id": cid, "category_name": cat.get("name") or "Other",
         "category_owner_ids": [str(x) for x in (cat.get("owner_ids") or [])], "category_auto": not (category_id or "").strip(), "for_department": "", "bill": None, "recurring": None,
@@ -4118,12 +4130,21 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
         if bf.get("branch") != "__none__":
             scope = {"$or": [bf, mine]}
     proj = {"_id": 0, "history": 0, "lines": 0, "justification": 0}
-    open_rows = await db.proc_requisitions.find({**scope, "status": {"$in": list(PR_OPEN)}}, proj).sort("updated_at", -1).to_list(limit)
     since = (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
-    recent = await db.proc_requisitions.find({**scope, "status": {"$in": ["rejected", "cancelled"]}, "updated_at": {"$gte": since}}, proj).sort("updated_at", -1).to_list(limit)
-    counts = {r["_id"]: r["n"] async for r in db.proc_requisitions.aggregate([{"$match": scope}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}])}
-    heads = await alerts.branch_heads()
-    inbox_rows = await _inbox_rows(actor, caps, heads, settings)
+    from routes import procurement_po_approval as po_approval
+    from routes import procurement_payreq as payreq
+    from routes.procurement_pages import page_ok   # pt.568 — the phone Payment board (same rule as the desk page)
+
+    async def _inbox():
+        return await _inbox_rows(actor, caps, await alerts.branch_heads(), settings)
+    # pt.573 — every read of the Home card runs at the same time (one database trip instead of ten in a row)
+    open_rows, recent, count_rows, inbox_rows, pos_mine, pay, can_payment_board, owns_cat = await asyncio.gather(
+        db.proc_requisitions.find({**scope, "status": {"$in": list(PR_OPEN)}}, proj).sort("updated_at", -1).to_list(limit),
+        db.proc_requisitions.find({**scope, "status": {"$in": ["rejected", "cancelled"]}, "updated_at": {"$gte": since}}, proj).sort("updated_at", -1).to_list(limit),
+        db.proc_requisitions.aggregate([{"$match": scope}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}]).to_list(None),
+        _inbox(), po_approval.mine(eid), payreq.mine(actor, caps, settings), page_ok(actor, caps, settings, "/payment-board"),
+        db.proc_categories.find_one({"owner_ids": eid}, {"_id": 1}) if not (caps["manager"] or caps["procurement"] or caps["store_head"]) else asyncio.sleep(0, None))
+    counts = {r["_id"]: r["n"] for r in count_rows}
 
     def _row(pr: dict) -> dict:
         last = (pr.get("approvals") or [{}])[-1]
@@ -4141,19 +4162,13 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
                 "steps": _pr_steps(pr, settings), "is_aging": ag["is_aging"], "aging_days": ag["aging_days"]}
     # pt.276 — store managers & procurement … pt.306 — plus store heads and Category Heads (e.g. the IT head). Plain staff
     # don't raise requests here: their hardware/software needs come through Helpdesk and IT hands them over.
-    can_raise = bool(caps["manager"] or caps["procurement"] or caps["store_head"] or await db.proc_categories.find_one({"owner_ids": eid}, {"_id": 1}))
+    can_raise = bool(caps["manager"] or caps["procurement"] or caps["store_head"] or owns_cat)
     branches = sorted({str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b})
     # pt.277 — approver quick actions: what is waiting on ME (lines brief + justification for the card)
     inbox = [{**_row(p), "lines_brief": "; ".join(f"{l.get('description')} × {float(l.get('qty') or 0):g}{(' ' + l['unit']) if l.get('unit') else ''}" for l in (p.get("lines") or [])[:4])
               + (f" (+{len(p['lines']) - 4} more)" if len(p.get("lines") or []) > 4 else ""), "justification": p.get("justification") or "",
               "requested_by_id": (p.get("requested_by") or {}).get("employee_id")} for p in inbox_rows[:limit]]
-    from routes import procurement_po_approval as po_approval
-    pos_mine = await po_approval.mine(eid)  # pt.516 — PO approval boxes waiting on me count in the Approvals badge
-    from routes import procurement_payreq as payreq
-    pay = await payreq.mine(actor, caps, settings)  # pt.517
-    pos_mine = pos_mine + pay["to_approve"] + pay["to_pay"] + pay["to_proof"]
-    from routes.procurement_pages import page_ok   # pt.568 — the phone Payment board (same rule as the desk page)
-    can_payment_board = await page_ok(actor, caps, settings, "/payment-board")
+    pos_mine = pos_mine + pay["to_approve"] + pay["to_pay"] + pay["to_proof"]   # pt.516 / pt.517 — PO boxes + payments waiting on me count in the Approvals badge
     return {
         "has_data": bool(open_rows or recent or inbox_rows or counts or pos_mine),
         "can_raise": can_raise, "can_scan_quote": bool(caps["quote_scanner"]), "scan_direct_po": bool(caps["admin"]), "can_payments_board": _board_ok(actor, caps, settings), "can_payment_board": can_payment_board, "can_back_date_report": can_back_date_report(actor, caps), "branches": branches, "all_branches": caps["all_branches"],

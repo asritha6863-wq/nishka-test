@@ -77,7 +77,7 @@ export function useRequisitionAction(onDone: () => Promise<void> | void) {
     if ((ACTION_META[action].needsNote || overrideNeeded) && !note.trim()) { setActErr(overrideNeeded ? 'This request is over budget — Finance must add an override note to approve.' : action === 'reject' ? 'A reason is required to reject.' : action === 'hand-back' ? 'Tell IT why this goes back (e.g. repair instead of purchase).' : 'Tell the requester what to change.'); return; }
     setBusy(row.pr_id); setActErr('');
     try {
-      const r = await api.post(`/procurement/requisitions/${row.pr_id}/${action}`, { note: note.trim() }, { timeout: 30000 });
+      const r = await api.post(`/procurement/requisitions/${row.pr_id}/${action}?brief=1`, { note: note.trim() }, { timeout: 30000 });   // pt.573 — short reply
       setPending(null);
       const st = r.data?.status_label || r.data?.stage_label || r.data?.status || '';
       const fin: Record<string, string> = { approved: 'fully approved, Procurement will raise the PO', invoice_created: `bill approved — ${r.data?.inv_number || 'invoice'} is ready for payment`, issued: 'issued to the store' };
@@ -85,8 +85,9 @@ export function useRequisitionAction(onDone: () => Promise<void> | void) {
         : action === 'return' ? `${row.number} returned to ${byName(row)}.`
         : action === 'hand-back' ? `${row.number} handed back to IT — ${row.ticket_number || 'the ticket'} is with the IT team again.`
         : `${row.number} rejected.`;
+      setBusy(null);
+      Promise.resolve(onDone()).catch(() => {});   // pt.573 — the list refreshes behind the message, the button is free at once
       if (Platform.OS === 'web') window.alert(msg); else Alert.alert(ACTION_META[action].title, msg);
-      await onDone();
     } catch (e: any) {
       setActErr(e?.response?.data?.detail || 'Action failed. Please try again.');
     } finally { setBusy(null); }

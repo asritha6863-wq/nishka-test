@@ -286,6 +286,21 @@ HARDWARE_DECISIONS = {"repair": "Repair", "buy": "Replace (buy)", "reuse": "Reus
 # pt.333 — "Request new laptop / mobile / device": Repair-or-Buy defaults to buy so IT can send it to Procurement at once
 DEVICE_REQUEST_CODE = "ITH018"
 DEVICE_KINDS = {"laptop": "Laptop", "mobile": "Mobile phone", "sim": "SIM card", "tablet": "Tablet", "printer": "Printer", "pos": "POS / terminal", "other": "Other device"}   # pt.558 — SIM card
+
+
+def device_kind_list(kinds: Optional[List[str]], kind: Optional[str] = None) -> List[str]:
+    """pt.573 — the devices asked for, in the order picked, known kinds only, no repeats."""
+    return list(dict.fromkeys(k for k in (str(x or "").strip().lower() for x in (kinds or [kind])) if k in DEVICE_KINDS))
+
+
+def device_kinds_label(kinds: List[str]) -> str:
+    return " + ".join(DEVICE_KINDS[k] for k in kinds)
+
+
+def ticket_has_sim(ticket: dict) -> bool:
+    return ticket.get("device_kind") == "sim" or "sim" in (ticket.get("device_kinds") or [])
+
+
 DEVICE_REQUEST_TYPE = {"code": DEVICE_REQUEST_CODE, "name": "Request new laptop / mobile / device", "priority": "medium", "sla_hours": 48, "structured": "device_request"}
 
 
@@ -341,6 +356,7 @@ class TicketCreate(BaseModel):
     payment_correction: Optional[dict] = None  # pt.329 — ITH017 structured form {invoice_no, invoice_date, amount, wrong_mode, correct_mode, reason}
     for_employee: Optional[dict] = None   # pt.333 — {employee_id} the ticket / device is for (defaults to the creator)
     device_kind: Optional[str] = None     # pt.333 — ITH018: laptop | mobile | sim | tablet | printer | pos | other
+    device_kinds: Optional[List[str]] = None   # pt.573 — several devices on ONE ticket (e.g. mobile + SIM)
     sim_details: Optional[dict] = None    # pt.559 — ITH018 + sim: {form, network, number_mode, number, plan, data_gb, cost_limit}
     kyc_request: Optional[dict] = None    # pt.516 — ITH019 {purpose, fields[], stores[], date_from, date_to, needed_by}
 
@@ -827,19 +843,20 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         raise HTTPException(status_code=400, detail=f"Pick the staff member this ticket is for — “{type_info['name']}” cannot be raised without choosing who it concerns")
     # pt.333 — who the ticket is for + device request defaults
     for_employee = await resolve_for_employee(ticket.for_employee)
-    device_kind, hardware_decision, sim_details = None, None, None
+    device_kind, device_kinds, hardware_decision, sim_details = None, None, None, None
     if ticket.type_code == DEVICE_REQUEST_CODE:
-        device_kind = (ticket.device_kind or "").strip().lower()
-        if device_kind not in DEVICE_KINDS:
+        device_kinds = device_kind_list(ticket.device_kinds, ticket.device_kind)
+        if not device_kinds:
             raise HTTPException(status_code=400, detail="Pick the device type — laptop, mobile, SIM card, tablet, printer, POS or other")
-        if device_kind == "sim":   # pt.559 / pt.560 — what it is for + suggestions, all optional (IT picks network + package)
+        device_kind = next((k for k in device_kinds if k != "sim"), "sim")   # the main device (spares / asset type); the SIM steps follow `device_kinds`
+        if "sim" in device_kinds:   # pt.559 / pt.560 — what it is for + suggestions, all optional (IT picks network + package)
             from helpers import sim_request
             try:
                 sim_details = sim_request.clean(ticket.sim_details)
             except ValueError as e:
                 raise HTTPException(status_code=400, detail=str(e))
         who = for_employee["name"] if for_employee else creator.get("name", created_by)
-        noun = DEVICE_KINDS[device_kind] if device_kind == "sim" else DEVICE_KINDS[device_kind].lower()   # 'SIM card' keeps its capitals
+        noun = " + ".join(DEVICE_KINDS[k] if k == "sim" else DEVICE_KINDS[k].lower() for k in device_kinds)   # 'SIM card' keeps its capitals
         if len((ticket.title or "").strip()) < 4 or ticket.title.strip() == type_info["name"]:
             ticket.title = f"New {noun} for {who}"
         if len((ticket.description or "").strip()) < 4:
@@ -847,7 +864,7 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         if sim_details and sim_details.get("text"):
             ticket.description = f"{ticket.description.rstrip()}\nSIM: {sim_details['text']}"
         if not ticket.device_name:
-            ticket.device_name = DEVICE_KINDS[device_kind]
+            ticket.device_name = device_kinds_label(device_kinds)
         hardware_decision = {"decision": "buy", "label": HARDWARE_DECISIONS["buy"], "note": "New device request — buy by default (IT may change to Reuse spare)", "by": "system", "by_name": "Nishka One", "at": now}
     # pt.506 — store IT / Finance tickets: staff → store manager → store director → department (director's own: straight through)
     from routes.ticket_store_flow import plan as store_flow_plan, on_arrival
@@ -917,7 +934,8 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         # pt.333 — for whom + device request
         "for_employee": for_employee,
         "device_kind": device_kind,
-        "device_kind_label": DEVICE_KINDS.get(device_kind) if device_kind else None,
+        "device_kinds": device_kinds,
+        "device_kind_label": device_kinds_label(device_kinds) if device_kinds else None,
         "sim_details": sim_details,
         "hardware_decision": hardware_decision,
         "kyc_request": kyc_details,
@@ -1428,6 +1446,7 @@ class SendToProcurementIn(BaseModel):
     justification: Optional[str] = ""
     category_id: Optional[str] = None
     needed_by: Optional[str] = None
+    lines: Optional[List[dict]] = None   # pt.573 — several devices on one ticket: [{description, qty, est_unit_price}] → one request line each
 
 
 class HardwareDecisionIn(BaseModel):
@@ -1497,10 +1516,18 @@ async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, 
     # pt.308 — hardware tickets need IT's Repair-or-Buy call first; only 'Replace (buy)' goes to Procurement
     if ticket.get("category") == "it_hardware" and (ticket.get("hardware_decision") or {}).get("decision") != "buy":
         raise HTTPException(status_code=400, detail="Record the Repair-or-Buy decision as 'Replace (buy)' before sending this to Procurement")
-    if not body.est_unit_price or float(body.est_unit_price) <= 0:
+    lines = None
+    if body.lines:
+        try:
+            lines = [{"description": str(x.get("description") or "").strip(), "qty": float(x.get("qty") or 1), "est_unit_price": float(x.get("est_unit_price") or 0)} for x in body.lines[:10]]
+        except (TypeError, ValueError, AttributeError):
+            raise HTTPException(status_code=400, detail="Each item needs a name, a quantity and an estimated unit price")
+        if not lines or any(not x["description"] or x["qty"] <= 0 or x["est_unit_price"] <= 0 for x in lines):
+            raise HTTPException(status_code=400, detail="Each item needs a name, a quantity above zero and an estimated unit price (AED) so the Budget Controller can check it")
+    elif not body.est_unit_price or float(body.est_unit_price) <= 0:
         raise HTTPException(status_code=400, detail="An estimated unit price (AED) is required so the Budget Controller can check it")
     pr = await proc.create_pr_from_ticket(ticket, actor, description=body.description or "", qty=body.qty or 1, est_unit_price=body.est_unit_price or 0,
-                                          justification=body.justification or "", category_id=body.category_id, needed_by=body.needed_by)
+                                          justification=body.justification or "", category_id=body.category_id, needed_by=body.needed_by, lines=lines)
     # pt.336 — request tracker: a big moment → requester gets WhatsApp (+ the person it is for, in-app)
     try:
         from routes.ticket_escalation import tracker

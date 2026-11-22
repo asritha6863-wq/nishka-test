@@ -785,7 +785,8 @@ async function renderTicketDashboard(c) {
     if(tickets.length === 0) {
       html += '<p style="text-align:center;padding:20px;color:#999">No tickets found.</p>';
     } else {
-      html += '<table><tr><th>Ticket ID</th><th>Subject</th><th>Created By</th><th>Department</th><th>Priority</th><th>Status</th><th>Created</th></tr>';
+      html += '<table><tr><th>Ticket ID</th><th>Subject</th><th>Created By</th><th>Department</th><th>Priority</th><th>Status</th><th>Created</th><th>Approval</th></tr>';
+      const meId = String((typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '');
       const priorityColors = {critical:'#EF4444',high:'#F97316',medium:'#F59E0B',low:'#10B981'};
       const statusColors = {open:'#F59E0B',in_progress:'#3B82F6',resolved:'#10B981',closed:'#6B7280'};
       tickets.sort((a,b) => new Date(b.created_at||0) - new Date(a.created_at||0)).forEach(t => {
@@ -800,7 +801,7 @@ async function renderTicketDashboard(c) {
         html += '<td>'+(t.department||'-')+'</td>';
         html += '<td><span style="background:'+pColor+'20;color:'+pColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+(t.priority||'medium').toUpperCase()+'</span></td>';
         html += '<td><span style="background:'+sColor+'20;color:'+sColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+(t.status||'open').replace(/_/g,' ').toUpperCase()+'</span></td>';
-        html += '<td style="font-size:12px">'+ts+'</td></tr>';
+        html += '<td style="font-size:12px">'+ts+'</td><td style="font-size:12px">'+tkResendCell(t, meId)+'</td></tr>';
       });
       html += '</table>';
     }
@@ -808,6 +809,28 @@ async function renderTicketDashboard(c) {
     c.innerHTML = html;
     renderTkPending(document.getElementById('tk-pending-box'), users, c);
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
+}
+
+
+// pt.573 — a ticket waiting for someone else's approval: send that approver a fresh WhatsApp + e-mail link (same rule + 10-min gap as the app)
+function tkResendCell(t, meId) {
+  if (t.status !== 'pending_approval' || !t.pending_approval_by || String(t.pending_approval_by) === meId) return '';
+  const id = _ebEsc(t.ticket_id), last = t.approval_resent && t.approval_resent.at ? ' · re-sent ' + fmtDate(t.approval_resent.at) : '';
+  return '<div style="color:#92400E;margin-bottom:4px">Waiting for ' + _ebEsc(t.pending_approval_by_name || t.pending_approval_by) + last + '</div>'
+    + '<button class="btn" onclick="tkResend(\'' + id + '\', this)" data-testid="tk-resend-' + id + '" style="background:#B45309;color:#fff;border:none;border-radius:7px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer">Resend approval link</button>'
+    + '<div data-testid="tk-resend-msg-' + id + '" style="margin-top:4px;font-weight:600"></div>';
+}
+
+async function tkResend(id, btn) {
+  const msg = btn.parentElement.querySelector('[data-testid="tk-resend-msg-' + id + '"]');
+  btn.disabled = true; btn.style.opacity = '.6'; msg.style.color = '#065F46'; msg.textContent = 'Sending…';
+  try {
+    const r = await fetch(API + '/tickets/' + encodeURIComponent(id) + '/resend-approval', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    msg.textContent = d.message || 'Fresh link sent';
+  } catch (e) { msg.style.color = '#B91C1C'; msg.textContent = e.message; }
+  btn.disabled = false; btn.style.opacity = '1';
 }
 
 

@@ -90,7 +90,8 @@ async def set_package(ticket_id: str, body: PackageIn, request: Request):
     ticket = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
-    if ticket.get("device_kind") != "sim":
+    from routes.tickets import ticket_has_sim
+    if not ticket_has_sim(ticket):   # pt.573 — also a SIM on a several-device ticket
         raise HTTPException(status_code=400, detail="This ticket is not a SIM card request")
     actor = await _it_side(ticket, request)
     net = (body.network or "").strip().lower()

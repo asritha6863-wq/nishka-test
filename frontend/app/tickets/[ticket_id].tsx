@@ -37,6 +37,7 @@ import { CoachingPanel } from '../../components/tickets/CoachingPanel';
 import { SparesBlock } from '../../components/tickets/SparesBlock';
 import { RequestTimeline } from '../../components/tickets/RequestTimeline';
 import { ResendApprovalLink } from '../../components/tickets/ResendApprovalLink';
+import { ProcurementLines, ProcLine, linesFor, linesProblem } from '../../components/tickets/ProcurementLines';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -220,6 +221,7 @@ export default function TicketDetailPage() {
   const [procQty, setProcQty] = useState('1');
   const [procPrice, setProcPrice] = useState('');
   const [procNote, setProcNote] = useState('');
+  const [procLines, setProcLines] = useState<ProcLine[]>([]);   // pt.573 — several devices on one ticket
 
   // Redirect to login if not authenticated
   useEffect(() => {
@@ -310,17 +312,17 @@ export default function TicketDetailPage() {
   const handleSendToProcurement = async () => {
     const qty = Number(procQty || 1);
     const price = Number(procPrice || 0);
-    if (!procDesc.trim()) { notify('Error', 'Tell Procurement what to buy'); return; }
-    if (!(qty > 0)) { notify('Error', 'Quantity must be greater than zero'); return; }
-    if (!(price > 0)) { notify('Error', 'An estimated unit price (AED) is required so Budget can check it'); return; }
+    const multi = procLines.length > 0;
+    const problem = multi ? linesProblem(procLines) : !procDesc.trim() ? 'Tell Procurement what to buy' : !(qty > 0) ? 'Quantity must be greater than zero' : !(price > 0) ? 'An estimated unit price (AED) is required so Budget can check it' : '';
+    if (problem) { notify('Error', problem); return; }
     setActionLoading(true);
     try {
-      const r = await api.post(`/tickets/${ticket_id}/send-to-procurement`, {
-        description: procDesc.trim(), qty, est_unit_price: price, justification: procNote.trim(),
-      });
+      const r = await api.post(`/tickets/${ticket_id}/send-to-procurement`, multi
+        ? { lines: procLines.map((l) => ({ description: l.description.trim(), qty: Number(l.qty), est_unit_price: Number(l.price) })), justification: procNote.trim() }
+        : { description: procDesc.trim(), qty, est_unit_price: price, justification: procNote.trim() });
       notify('Sent to Procurement', r.data?.message || 'Purchase Request raised');
       setShowProcModal(false);
-      setProcDesc(''); setProcQty('1'); setProcPrice(''); setProcNote('');
+      setProcDesc(''); setProcQty('1'); setProcPrice(''); setProcNote(''); setProcLines([]);
       loadTicket();
     } catch (error: any) {
       notify('Error', error.response?.data?.detail || 'Failed to send to Procurement');
@@ -609,7 +611,7 @@ export default function TicketDetailPage() {
         <TouchableOpacity
           key="send-to-procurement"
           style={[styles.actionButton, styles.procButton]}
-          onPress={() => { setProcDesc(ticket.device_name || ticket.type_name || ''); setShowProcModal(true); }}
+          onPress={() => { const kinds: string[] = (ticket as any).device_kinds || []; setProcLines(kinds.length > 1 ? linesFor(kinds, (ticket as any).sim_details?.it?.text?.replace('IT picked ', '') || (ticket as any).sim_details?.text) : []); setProcDesc(ticket.device_name || ticket.type_name || ''); setShowProcModal(true); }}
           disabled={actionLoading}
           data-testid="send-to-procurement-btn"
           testID="send-to-procurement-btn"
@@ -857,7 +859,7 @@ export default function TicketDetailPage() {
                   <Text style={styles.infoValue}>{(ticket as any).sim_details.text}</Text>
                 </View>
               )}
-              {(ticket as any).device_kind === 'sim' && <SimPackageCard ticket={ticket} canEdit={!!isITSide && !['closed', 'resolved', 'rejected'].includes(ticket.status)} onSaved={loadTicket} />}
+              {((ticket as any).device_kind === 'sim' || ((ticket as any).device_kinds || []).includes('sim')) && <SimPackageCard ticket={ticket} canEdit={!!isITSide && !['closed', 'resolved', 'rejected'].includes(ticket.status)} onSaved={loadTicket} />}
               <View style={styles.infoCard}>
                 <Ionicons name="calendar-outline" size={20} color={Colors.textSecondary} />
                 <Text style={styles.infoLabel}>Created</Text>
@@ -1258,6 +1260,7 @@ export default function TicketDetailPage() {
             <Text style={styles.procHint}>
               Raises a Purchase Request on behalf of {ticket.created_by_name}. Their Line Manager approves the need first, then the normal approval chain runs. This ticket moves to “With Procurement”.
             </Text>
+            {procLines.length > 0 ? <ProcurementLines lines={procLines} onChange={setProcLines} /> : <>
             <Text style={styles.modalLabel}>Item *</Text>
             <TextInput
               style={styles.modalInput}
@@ -1276,7 +1279,7 @@ export default function TicketDetailPage() {
                 <Text style={styles.modalLabel}>Est. unit price (AED) *</Text>
                 <TextInput style={styles.modalInput} value={procPrice} onChangeText={setProcPrice} keyboardType="numeric" placeholder="e.g. 3500" placeholderTextColor={Colors.textDisabled} testID="send-to-procurement-price" />
               </View>
-            </View>
+            </View></>}
             <Text style={styles.modalLabel}>Note for approvers (optional)</Text>
             <TextInput
               style={styles.modalTextArea}

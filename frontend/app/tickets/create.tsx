@@ -24,13 +24,10 @@ import { BackButton } from '../../components/BackButton';
 import { EmployeePicker, Person } from '../../components/EmployeePicker';
 import { KycRequestForm, emptyKyc, kycMissing, KycValue } from '../../components/tickets/KycRequestForm';
 import { SimDetailsForm, emptySim, simMissing, simPayload, SimValue } from '../../components/tickets/SimDetailsForm';
+import { DeviceKindPicker, kindLabel } from '../../components/tickets/DeviceKindPicker';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
-const DEVICE_KINDS = [
-  { key: 'laptop', label: 'Laptop', icon: 'laptop-outline' }, { key: 'mobile', label: 'Mobile phone', icon: 'phone-portrait-outline' }, { key: 'sim', label: 'SIM card', icon: 'cellular-outline' }, { key: 'tablet', label: 'Tablet', icon: 'tablet-portrait-outline' },
-  { key: 'printer', label: 'Printer', icon: 'print-outline' }, { key: 'pos', label: 'POS / terminal', icon: 'card-outline' }, { key: 'other', label: 'Other device', icon: 'hardware-chip-outline' },
-];
 
 interface TicketType {
   code: string;
@@ -83,7 +80,9 @@ export default function CreateTicketPage() {
   const isDeviceReq = selectedType?.code === 'ITH018';
   const me: Person | null = user ? { employee_id: user.employee_id, name: user.name, designation: (user as any).designation, branch_id: user.branch_id } : null;
   const [forEmployee, setForEmployee] = useState<Person | null>(null);
-  const [deviceKind, setDeviceKind] = useState('');
+  const [deviceKinds, setDeviceKinds] = useState<string[]>([]);   // pt.573 — one or more devices
+  const [deviceSplit, setDeviceSplit] = useState(false);   // several devices: one ticket (default) or a ticket each
+  const hasSim = deviceKinds.includes('sim');
   const [sim, setSim] = useState<SimValue>(emptySim());   // pt.559
   const needsFor = !!selectedType?.for_whom_required;
   const isKyc = selectedType?.code === 'ITH019'; // pt.516 — Marketing customer-details request
@@ -341,7 +340,7 @@ export default function CreateTicketPage() {
       const missing = [...paymentCorrectionMissing(pm), ...(!storeId ? ['Store'] : [])];
       if (missing.length) { setFormError(`Please fill in: ${missing.join(', ')}`); return; }
     } else if (isDeviceReq) {
-      const missing = [...(!deviceKind ? ['Device type'] : []), ...(deviceKind === 'sim' ? simMissing(sim) : []), ...(!forEmployee ? ['For whom'] : []), ...(!storeId ? ['Store'] : [])];
+      const missing = [...(!deviceKinds.length ? ['Device type'] : []), ...(hasSim ? simMissing(sim) : []), ...(!forEmployee ? ['For whom'] : []), ...(!storeId ? ['Store'] : [])];
       if (missing.length) { setFormError(`Please fill in: ${missing.join(', ')}`); return; }
     } else if (!selectedType || !title || !description || !storeId) {
       const missing = [];
@@ -355,9 +354,11 @@ export default function CreateTicketPage() {
     
     setSubmitting(true);
     try {
-      // Create ticket first
-      const response = await api.post(`/tickets?created_by=${user?.employee_id}`, {
-        title,
+      // Create ticket first — pt.573: several devices raised "a ticket each" → one POST per device (attachments go on the first)
+      const groups = isDeviceReq && deviceSplit && deviceKinds.length > 1 ? deviceKinds.map((k) => [k]) : [deviceKinds];
+      const ownTitle = !!title.trim() && title.trim() !== selectedType.name;
+      const body = (kinds: string[]) => ({
+        title: isDeviceReq && groups.length > 1 && ownTitle ? `${title.trim()} — ${kindLabel(kinds[0])}` : title,
         description,
         category: selectedCategory,
         type_code: selectedType.code,
@@ -367,9 +368,16 @@ export default function CreateTicketPage() {
         payment_correction: isPm ? { invoice_no: pm.invoice_no.trim(), invoice_date: pm.invoice_date, amount: Number(pm.amount), wrong_mode: pm.wrong_mode, correct_mode: pm.correct_mode, reason: pm.reason.trim() } : undefined,
         for_employee: forEmployee && !isKyc ? { employee_id: forEmployee.employee_id } : undefined,
         kyc_request: isKyc ? kyc : undefined,
-        device_kind: isDeviceReq ? deviceKind : undefined,
-        sim_details: isDeviceReq && deviceKind === 'sim' ? simPayload(sim) : undefined,
+        device_kind: isDeviceReq ? kinds[0] : undefined,
+        device_kinds: isDeviceReq ? kinds : undefined,
+        sim_details: isDeviceReq && kinds.includes('sim') ? simPayload(sim) : undefined,
       });
+      const response = await api.post(`/tickets?created_by=${user?.employee_id}`, body(groups[0]));
+      const more: string[] = [];
+      for (const g of groups.slice(1)) {
+        const r2 = await api.post(`/tickets?created_by=${user?.employee_id}`, body(g));
+        if (r2.data?.ticket?.ticket_id) more.push(r2.data.ticket.ticket_id);
+      }
       
       if (response.data.success) {
         const ticketId = response.data.ticket.ticket_id;
@@ -441,8 +449,11 @@ export default function CreateTicketPage() {
         } else if (response.data.ticket?.status === 'pending_approval') {
           message = `Ticket ${ticketId} has been created and sent for approval.`;
         }
+        if (more.length) {
+          message = `Tickets ${[ticketId, ...more].join(', ')} have been created — one for each device${response.data.ticket?.status === 'pending_approval' ? ', sent for approval together' : ''}.`;
+        }
         if (uploadedCount > 0) {
-          message += ` ${uploadedCount} attachment(s) uploaded.`;
+          message += ` ${uploadedCount} attachment(s) uploaded${more.length ? ` to ${ticketId}` : ''}.`;
         }
         if (failedCount > 0) {
           message += ` ${failedCount} attachment(s) failed to upload.`;
@@ -649,17 +660,9 @@ export default function CreateTicketPage() {
             {/* pt.333 — device request: what + for whom; IT gets it with "Replace (buy)" already set and sends it to Procurement */}
             {isDeviceReq && (
               <View style={styles.deviceBox} testID="ticket-device-request">
-                <Text style={styles.fieldLabel}>Device type *</Text>
-                <View style={styles.deviceChips}>
-                  {DEVICE_KINDS.map((d) => (
-                    <TouchableOpacity key={d.key} style={[styles.storeChip, deviceKind === d.key && styles.storeChipActive]} onPress={() => setDeviceKind(d.key)} testID={`ticket-device-${d.key}`}>
-                      <Ionicons name={d.icon as any} size={14} color={deviceKind === d.key ? '#fff' : Colors.textSecondary} />
-                      <Text style={[styles.storeChipText, deviceKind === d.key && styles.storeChipTextActive]}>{d.label}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
+                <DeviceKindPicker kinds={deviceKinds} onChange={setDeviceKinds} split={deviceSplit} onSplit={setDeviceSplit} />
                 <Text style={styles.fieldHint} testID="ticket-device-hint">Your store manager approves the need → IT checks it (spare device or buy) → it goes to Procurement as a purchase request in your name → when it arrives IT sets it up and hands it over to the person below.</Text>
-                {deviceKind === 'sim' && <SimDetailsForm value={sim} onChange={setSim} />}
+                {hasSim && <SimDetailsForm value={sim} onChange={setSim} />}
               </View>
             )}
             {isKyc && <KycRequestForm value={kyc} onChange={setKyc} stores={stores} />}

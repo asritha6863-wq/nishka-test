@@ -1,4 +1,5 @@
 """pt.285 — Monthly budgets per category (company-wide + per-store overrides) and the over-budget check used by approvals."""
+import asyncio
 import logging
 import re
 from datetime import datetime, timezone, timedelta
@@ -99,10 +100,13 @@ async def snapshot(pr: dict, settings: dict, month: Optional[str] = None) -> Opt
     amount = _r2(pr.get("est_total"))
     branch = str(pr.get("branch") or "").upper()
     lines = []
+    want_store = bool(branch and b["branches"].get(branch))
+    spent_co, spent_br = await asyncio.gather(approved_spend(month, cid, None, pr.get("pr_id")) if b.get("amount") else asyncio.sleep(0, 0.0),
+                                              approved_spend(month, cid, branch, pr.get("pr_id")) if want_store else asyncio.sleep(0, 0.0))   # pt.573 — together
     if b.get("amount"):
-        lines.append(_line(b["amount"], await approved_spend(month, cid, None, pr.get("pr_id")), amount, "company", f"{pr.get('category_name') or cid} · company"))
-    if branch and b["branches"].get(branch):
-        lines.append(_line(b["branches"][branch], await approved_spend(month, cid, branch, pr.get("pr_id")), amount, "store", f"{pr.get('category_name') or cid} · {branch}"))
+        lines.append(_line(b["amount"], spent_co, amount, "company", f"{pr.get('category_name') or cid} · company"))
+    if want_store:
+        lines.append(_line(b["branches"][branch], spent_br, amount, "store", f"{pr.get('category_name') or cid} · {branch}"))
     if not lines:
         return None
     over = [l for l in lines if l["over"]]
