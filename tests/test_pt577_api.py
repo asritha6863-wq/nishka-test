@@ -139,3 +139,36 @@ class TestSalesSplit:
                           json={**SPLIT, "branch": "KARAMA", "ai": False}, timeout=T)
         print("other branch:", r.status_code, r.text[:200])
         assert r.status_code == 403
+
+
+# Retest (iteration_623): check again sets busy_since=now → running true, second check 409, row back to ok with no error/notified
+class TestRecheckBusySince:
+    def test_recheck_busy_then_ok(self, tok):
+        from concurrent.futures import ThreadPoolExecutor
+        h = H(tok["9001"])
+        d = requests.get(f"{BASE}/api/backup/weekly", headers=h, timeout=T).json()
+        row = next(b for b in d["backups"] if b.get("kind") == "manual" and b.get("by") == "9001" and b.get("path"))
+        bid = row["backup_id"]
+        assert "error" not in row and "notified" not in row
+        r = requests.post(f"{BASE}/api/backup/weekly/{bid}/check", headers=h, timeout=T)
+        assert r.status_code == 200, r.text[:200]
+        with ThreadPoolExecutor(2) as ex:
+            fg = ex.submit(requests.get, f"{BASE}/api/backup/weekly", headers=h, timeout=T)
+            fc = ex.submit(requests.post, f"{BASE}/api/backup/weekly/{bid}/check", headers=h, timeout=T)
+            g, c = fg.result(), fc.result()
+        gd = g.json()
+        grow = next(b for b in gd["backups"] if b["backup_id"] == bid)
+        print("during:", gd["running"], grow["status"], grow.get("busy_since"), "second check:", c.status_code, c.text[:120])
+        deadline = time.time() + 40
+        while time.time() < deadline:
+            time.sleep(3)
+            d2 = requests.get(f"{BASE}/api/backup/weekly", headers=h, timeout=T).json()
+            row2 = next(b for b in d2["backups"] if b["backup_id"] == bid)
+            if row2["status"] == "ok" and not row2["check"].get("running"):
+                break
+        print("after:", row2["status"], row2["check"], "running:", d2["running"])
+        assert row2["status"] == "ok" and row2["check"]["ok"] is True
+        assert "error" not in row2 and "notified" not in row2
+        assert d2["running"] is False
+        # at least one of the in-flight observations must show the busy state
+        assert (gd["running"] is True and grow["status"] == "uploaded") or c.status_code == 409, "busy state never observed"

@@ -372,7 +372,10 @@ async def check_again(backup_id: str, request: Request):
         raise HTTPException(400, "This backup is older than the last 8 weeks and is no longer kept")
     if await _busy():
         raise HTTPException(409, "A backup is running — check again when it has finished")
-    await _set(backup_id, {"status": "uploaded", "busy_since": _now(), "check": {"running": True, "at": _now(), "by": a.get("employee_id")}})
+    claimed = await db[COL].update_one({"backup_id": backup_id, "status": {"$nin": list(BUSY)}},
+                                       {"$set": {"status": "uploaded", "busy_since": _now(), "check": {"running": True, "at": _now(), "by": a.get("employee_id")}}})
+    if not claimed.modified_count:
+        raise HTTPException(409, "A check of this backup is already running")
     _spawn(_recheck(backup_id, str(a.get("employee_id") or "")))
     await log_audit(employee_id=str(a.get("employee_id") or ""), action="db_backup_check", details=f"Restore check again on {backup_id}")
     return {"accepted": True}
