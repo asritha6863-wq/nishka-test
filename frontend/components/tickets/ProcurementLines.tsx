@@ -26,13 +26,17 @@ export function ProcurementLines({ lines, onChange }: { lines: ProcLine[]; onCha
     <View testID="send-to-procurement-lines">
       <Text style={s.hint}>One purchase request with a line for each device. Remove a line if you are giving a spare instead.</Text>
       {lines.map((l, i) => (
-        <View key={i} style={s.row} testID={`send-to-procurement-line-${i}`}>
-          <TextInput style={[s.input, { flex: 3 }]} value={l.description} onChangeText={(v) => set(i, 'description', v)} placeholder="Item" placeholderTextColor={Colors.textDisabled} testID={`send-to-procurement-line-desc-${i}`} />
-          <TextInput style={[s.input, { width: 52 }]} value={l.qty} onChangeText={(v) => set(i, 'qty', v)} keyboardType="numeric" placeholder="Qty" placeholderTextColor={Colors.textDisabled} testID={`send-to-procurement-line-qty-${i}`} />
-          <TextInput style={[s.input, { flex: 2 }]} value={l.price} onChangeText={(v) => set(i, 'price', v)} keyboardType="numeric" placeholder="AED / unit" placeholderTextColor={Colors.textDisabled} testID={`send-to-procurement-line-price-${i}`} />
-          <TouchableOpacity onPress={() => onChange(lines.filter((_, j) => j !== i))} disabled={lines.length < 2} style={{ opacity: lines.length < 2 ? 0.3 : 1 }} testID={`send-to-procurement-line-remove-${i}`}>
-            <Ionicons name="close-circle" size={22} color="#B91C1C" />
-          </TouchableOpacity>
+        <View key={i} style={s.card} testID={`send-to-procurement-line-${i}`}>
+          <View style={s.row}>
+            <TextInput style={[s.input, s.grow]} value={l.description} onChangeText={(v) => set(i, 'description', v)} placeholder="Item" placeholderTextColor={Colors.textDisabled} testID={`send-to-procurement-line-desc-${i}`} />
+            <TouchableOpacity onPress={() => onChange(lines.filter((_, j) => j !== i))} disabled={lines.length < 2} style={{ opacity: lines.length < 2 ? 0.3 : 1 }} testID={`send-to-procurement-line-remove-${i}`}>
+              <Ionicons name="close-circle" size={24} color="#B91C1C" />
+            </TouchableOpacity>
+          </View>
+          <View style={s.row}>
+            <TextInput style={[s.input, { width: 64 }]} value={l.qty} onChangeText={(v) => set(i, 'qty', v)} keyboardType="numeric" placeholder="Qty" placeholderTextColor={Colors.textDisabled} testID={`send-to-procurement-line-qty-${i}`} />
+            <TextInput style={[s.input, s.grow]} value={l.price} onChangeText={(v) => set(i, 'price', v)} keyboardType="numeric" placeholder="Est. unit price (AED)" placeholderTextColor={Colors.textDisabled} testID={`send-to-procurement-line-price-${i}`} />
+          </View>
         </View>
       ))}
       <Text style={s.total} testID="send-to-procurement-lines-total">Estimated total: AED {total.toLocaleString(undefined, { maximumFractionDigits: 2 })}</Text>
@@ -42,7 +46,9 @@ export function ProcurementLines({ lines, onChange }: { lines: ProcLine[]; onCha
 
 const s = StyleSheet.create({
   hint: { fontSize: 12, color: Colors.textSecondary, marginBottom: 6 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
+  card: { borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 10, padding: 8, marginBottom: 8, gap: 6, backgroundColor: '#FAFAFA' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  grow: { flex: 1, minWidth: 0, flexShrink: 1 },
   input: { borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 8, fontSize: 13, color: Colors.textPrimary, backgroundColor: '#fff' },
   total: { fontSize: 12.5, fontWeight: '800', color: '#0F766E', marginTop: 2, marginBottom: 6 },
 });
