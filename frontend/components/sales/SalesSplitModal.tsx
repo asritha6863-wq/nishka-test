@@ -28,8 +28,12 @@ function MonthsToggle({ months, onPick }: { months: number; onPick: (m: number) 
   );
 }
 
-function SellerRow({ r, value, onChange }: { r: Seller; value: string; onChange: (v: string) => void }) {
+const digits = (v: string) => v.replace(/[^0-9]/g, '');
+const shown = (v: string) => (v === '' ? '' : fmt(num(v)));
+
+function SellerRow({ r, value, target, onChange }: { r: Seller; value: string; target: number; onChange: (v: string) => void }) {
   const id = r.name.replace(/\s+/g, '-');
+  const pct = target > 0 ? Math.round((num(value) * 1000) / target) / 10 : 0;
   return (
     <View style={s.row} testID={`split-row-${id}`}>
       <View style={{ flex: 1 }}>
@@ -41,9 +45,9 @@ function SellerRow({ r, value, onChange }: { r: Seller; value: string; onChange:
         <Text style={s.reason} numberOfLines={2} testID={`split-reason-${id}`}>{r.reason}</Text>
       </View>
       <View style={{ alignItems: 'flex-end', gap: 2 }}>
-        <TextInput style={s.input} value={value} keyboardType="numeric" inputMode="numeric"
-          onChangeText={(v) => onChange(v.replace(/[^0-9]/g, ''))} testID={`split-input-${id}`} />
-        <Text style={s.meta}>{r.share_pct}%</Text>
+        <TextInput style={s.input} value={shown(value)} keyboardType="numeric" inputMode="numeric"
+          onChangeText={(v) => onChange(digits(v))} testID={`split-input-${id}`} />
+        <Text style={s.meta} testID={`split-share-${id}`}>{pct}%</Text>
       </View>
     </View>
   );
@@ -105,8 +109,8 @@ export function SalesSplitModal({ visible, branch, year, month, sellers, assigne
           <MonthsToggle months={months} onPick={pick} />
           <View style={s.totalLine}>
             <Text style={s.totalLbl}>Store sales target (AED)</Text>
-            <TextInput style={[s.totalInput, locked && s.totalLocked]} value={total} keyboardType="numeric" inputMode="numeric" editable={!locked}
-              onChangeText={(v) => setTotal(v.replace(/[^0-9]/g, ''))} testID="split-total-input" />
+            <TextInput style={[s.totalInput, locked && s.totalLocked]} value={shown(total)} keyboardType="numeric" inputMode="numeric" editable={!locked}
+              onChangeText={(v) => setTotal(digits(v))} testID="split-total-input" />
             <TouchableOpacity onPress={() => load(months, num(total) || undefined)} style={s.resplit} disabled={!!busy} testID="split-resplit">
               <Ionicons name="refresh" size={14} color={Colors.primary} />
             </TouchableOpacity>
@@ -120,7 +124,7 @@ export function SalesSplitModal({ visible, branch, year, month, sellers, assigne
             <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 8, paddingBottom: 8 }}>
               {data?.source === 'ai' && <Text style={s.badge} testID="split-source-ai">AI suggestion · based on each seller's last {months} months</Text>}
               {(data?.sellers || []).map((r) => (
-                <SellerRow key={r.name} r={r} value={vals[r.name] ?? ''} onChange={(v) => setVals((p) => ({ ...p, [r.name]: v }))} />
+                <SellerRow key={r.name} r={r} value={vals[r.name] ?? ''} target={target} onChange={(v) => setVals((p) => ({ ...p, [r.name]: v }))} />
               ))}
             </ScrollView>
           )}

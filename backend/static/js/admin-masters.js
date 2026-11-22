@@ -824,6 +824,7 @@ function exportSingleCollection(name) {
 
 // ─── pt.577 — automatic weekly backup status (Sunday 02:00 UAE · last 8 kept · restore check · WhatsApp to admins) ───
 let _wbTimer = null;
+let _wbNote = null;
 const _wbEsc = (v) => String(v ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
 const _wbWhen = (iso) => iso ? new Date(iso).toLocaleString('en-GB', {timeZone: 'Asia/Dubai', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'}) : '—';
 const _wbMB = (b) => b ? (b / 1048576).toFixed(1) + ' MB' : '—';
@@ -882,7 +883,8 @@ async function renderWeeklyBackupCard(el) {
   h += '<div><h3 style="margin:0;color:#C04365">Weekly automatic backup</h3>';
   h += '<p style="margin:4px 0 0;color:#666;font-size:13px" data-testid="wb-schedule">'+_wbEsc(d.schedule)+' · saved to file storage · last '+d.keep+' weekly backups kept · restore check after every backup · WhatsApp to every admin</p></div>';
   h += '<button class="btn btn-primary" data-testid="wb-run-btn" onclick="wbRunNow(this)"'+(d.running ? ' disabled style="opacity:0.5"' : '')+'>'+(d.running ? 'Backup running…' : 'Back up now')+'</button></div>';
-  h += '<div id="wb-msg" data-testid="wb-msg" style="font-size:13px;margin-top:8px"></div>';
+  const note = _wbNote && Date.now() - _wbNote.at < 30000 ? _wbNote : null;
+  h += '<div id="wb-msg" data-testid="wb-msg" style="font-size:13px;margin-top:8px;color:'+(note ? note.color : '#333')+'">'+(note ? _wbEsc(note.text) : '')+'</div>';
   h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:14px 0">';
   h += '<div style="padding:12px;border:1px solid #eee;border-radius:8px" data-testid="wb-latest"><div style="font-size:11px;color:#888;font-weight:700">LATEST</div>' +
        (last ? '<div style="margin-top:4px">'+_wbPill(last.status, 'wb-latest-status')+'</div><div style="font-size:12px;color:#555;margin-top:4px">'+_wbEsc(_wbWhen(last.started_at))+'</div>' : '<div style="font-size:13px;color:#999;margin-top:4px">No backup yet</div>') + '</div>';
@@ -910,11 +912,13 @@ async function _wbPost(url, okText) {
     const res = await fetch(API+url, {method: 'POST'});
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(d.detail || 'Request failed');
-    if (msg) { msg.style.color = '#2E7D32'; msg.textContent = okText; }
-    setTimeout(() => renderWeeklyBackupCard(document.getElementById('wb-host')), 1500);
+    _wbNote = {text: okText, color: '#2E7D32', at: Date.now()};
+    if (msg) { msg.style.color = _wbNote.color; msg.textContent = okText; }
   } catch (e) {
-    if (msg) { msg.style.color = '#B71C1C'; msg.textContent = e.message; }
+    _wbNote = {text: e.message, color: '#B71C1C', at: Date.now()};
+    if (msg) { msg.style.color = _wbNote.color; msg.textContent = e.message; }
   }
+  setTimeout(() => renderWeeklyBackupCard(document.getElementById('wb-host')), 1500);
 }
 
 function wbRunNow(btn) {

@@ -104,10 +104,10 @@ def dump(mongo_url: str, db_name: str, out_path: str, only: list | None = None) 
         client.close()
 
 
-def verify(data: bytes, manifest: dict) -> dict:
+def verify(path: str, manifest: dict) -> dict:
     """Read every record of every collection back from the file; counts must match what was written."""
     got, metas, problems, docs = {}, set(), [], 0
-    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+    with tarfile.open(path) as tar:
         for m in tar.getmembers():
             base = m.name.split("/", 1)[-1]
             if base.endswith(".metadata.json.gz"):
@@ -144,6 +144,20 @@ def _read(path: str) -> bytes:
         return f.read()
 
 
+def _download_check(rec: dict) -> dict:
+    """Download the file back into a temp file (not kept in memory), compare the checksum, then read every record."""
+    got = object_storage.get_object(rec["path"])
+    if not got:
+        return {"ok": False, "problem_count": 1, "problems": ["Could not download the backup back from file storage"]}
+    if hashlib.sha256(got[0]).hexdigest() != rec.get("sha256"):
+        return {"ok": False, "problem_count": 1, "problems": ["The downloaded file is not the same as the one uploaded (checksum differs)"]}
+    with tempfile.NamedTemporaryFile(suffix=".tar") as f:
+        f.write(got[0])
+        f.flush()
+        del got
+        return verify(f.name, {"collections": rec.get("manifest") or [], "views": rec.get("views") or []})
+
+
 # ── orchestration ─────────────────────────────────────────────────────
 async def _ensure_index() -> None:
     global _indexed
@@ -167,13 +181,7 @@ async def _set(bid: str, patch: dict) -> None:
 async def restore_check(bid: str, by: str = "system") -> dict:
     rec = await db[COL].find_one({"backup_id": bid}, {"_id": 0})
     t0 = time.monotonic()
-    got = await asyncio.to_thread(object_storage.get_object, rec["path"])
-    if not got:
-        res = {"ok": False, "problem_count": 1, "problems": ["Could not download the backup back from file storage"]}
-    elif hashlib.sha256(got[0]).hexdigest() != rec.get("sha256"):
-        res = {"ok": False, "problem_count": 1, "problems": ["The downloaded file is not the same as the one uploaded (checksum differs)"]}
-    else:
-        res = await asyncio.to_thread(verify, got[0], {"collections": rec.get("manifest") or [], "views": rec.get("views") or []})
+    res = await asyncio.to_thread(_download_check, rec)
     res.update({"at": _now(), "by": by, "duration_s": round(time.monotonic() - t0, 1)})
     await _set(bid, {"check": res})
     return res
@@ -183,7 +191,7 @@ async def run_backup(key: str, kind: str, by: str, notify: bool = False, only: l
     await _ensure_index()
     bid = uuid.uuid4().hex[:12]
     try:
-        await db[COL].insert_one({"backup_id": bid, "key": key, "kind": kind, "by": by, "status": "running", "started_at": _now()})
+        await db[COL].insert_one({"backup_id": bid, "key": key, "kind": kind, "by": by, "status": "running", "started_at": _now(), "busy_since": _now()})
     except DuplicateKeyError:
         return {"skipped": "already ran"}
     t0 = time.monotonic()
@@ -268,7 +276,11 @@ async def _notify(doc: dict) -> list:
 
 async def _fail_stale() -> None:
     cut = (datetime.now(timezone.utc) - timedelta(hours=STALE_H)).isoformat()
-    async for r in db[COL].find({"status": {"$in": list(BUSY)}, "started_at": {"$lt": cut}}, {"_id": 0, "backup_id": 1, "kind": 1}):
+    async for r in db[COL].find({"status": {"$in": list(BUSY)}, "busy_since": {"$lt": cut}}, {"_id": 0, "backup_id": 1, "kind": 1, "finished_at": 1}):
+        if r.get("finished_at"):   # a 'Check again' cut off by a restart — the backup itself had finished
+            await _set(r["backup_id"], {"status": "check_failed", "check": {"ok": False, "problem_count": 1, "at": _now(),
+                                                                          "problems": ["The server restarted during the restore check — tap Check again"]}})
+            continue
         await _set(r["backup_id"], {"status": "failed", "error": "The server restarted while the backup was running", "finished_at": _now()})
         if r.get("kind") == "scheduled":
             doc = await db[COL].find_one({"backup_id": r["backup_id"]}, {"_id": 0, "manifest": 0})
@@ -314,7 +326,7 @@ async def _admin(request: Request) -> dict:
 
 async def _busy() -> bool:
     cut = (datetime.now(timezone.utc) - timedelta(hours=STALE_H)).isoformat()
-    return bool(await db[COL].find_one({"status": {"$in": list(BUSY)}, "started_at": {"$gte": cut}}, {"_id": 1}))
+    return bool(await db[COL].find_one({"status": {"$in": list(BUSY)}, "busy_since": {"$gte": cut}}, {"_id": 1}))
 
 
 @router.get("")
@@ -360,7 +372,7 @@ async def check_again(backup_id: str, request: Request):
         raise HTTPException(400, "This backup is older than the last 8 weeks and is no longer kept")
     if await _busy():
         raise HTTPException(409, "A backup is running — check again when it has finished")
-    await _set(backup_id, {"status": "uploaded", "check": {"running": True, "at": _now(), "by": a.get("employee_id")}})
+    await _set(backup_id, {"status": "uploaded", "busy_since": _now(), "check": {"running": True, "at": _now(), "by": a.get("employee_id")}})
     _spawn(_recheck(backup_id, str(a.get("employee_id") or "")))
     await log_audit(employee_id=str(a.get("employee_id") or ""), action="db_backup_check", details=f"Restore check again on {backup_id}")
     return {"accepted": True}

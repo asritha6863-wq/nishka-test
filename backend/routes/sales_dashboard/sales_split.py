@@ -99,7 +99,7 @@ def smart_rows(names: list, hist: dict, months: list) -> list:
         h = hist.get(n) or {}
         monthly = [round(h.get(ym, 0.0)) for ym in months]
         active = sum(1 for v in monthly if v > 0)
-        avg = sum(monthly) / active if active else 0.0
+        avg = sum(max(v, 0) for v in monthly) / active if active else 0.0
         rows.append({"name": n, "monthly": monthly, "active_months": active, "avg_sales": round(avg), "starter": active == 0})
     typical = statistics.median([r["avg_sales"] for r in rows if not r["starter"]] or [0])
     for r in rows:
