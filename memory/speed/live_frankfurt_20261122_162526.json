@@ -1,0 +1,109 @@
+{
+ "Sign in": {
+  "first": 0.53
+ },
+ "Sales dashboard \u00b7 performance": {
+  "first": 0.53,
+  "again": 0.09,
+  "status": [
+   200,
+   200
+  ]
+ },
+ "Sales dashboard \u00b7 targets": {
+  "first": 0.5,
+  "again": 0.11,
+  "status": [
+   200,
+   200
+  ]
+ },
+ "Branch targets": {
+  "first": 0.44,
+  "again": 0.08,
+  "status": [
+   200,
+   200
+  ]
+ },
+ "Upload checklist": {
+  "first": 0.12,
+  "again": 0.1,
+  "status": [
+   200,
+   200
+  ]
+ },
+ "Home \u00b7 tick board": {
+  "first": 0.18,
+  "again": 0.13,
+  "status": [
+   200,
+   200
+  ]
+ },
+ "Home \u00b7 read streak": {
+  "first": 0.08,
+  "again": 0.08,
+  "status": [
+   200,
+   200
+  ]
+ },
+ "Procurement \u00b7 dashboard": {
+  "first": 0.16,
+  "again": 0.12,
+  "status": [
+   200,
+   200
+  ]
+ },
+ "Procurement \u00b7 my summary": {
+  "first": 0.09,
+  "again": 0.11,
+  "status": [
+   200,
+   200
+  ]
+ },
+ "Procurement \u00b7 approvals inbox": {
+  "first": 0.1,
+  "again": 0.14,
+  "status": [
+   200,
+   200
+  ]
+ },
+ "Procurement \u00b7 signatures board": {
+  "first": 0.17,
+  "again": 0.07,
+  "status": [
+   200,
+   200
+  ]
+ },
+ "Procurement \u00b7 requests list": {
+  "first": 0.13,
+  "again": 0.11,
+  "status": [
+   200,
+   200
+  ]
+ },
+ "Helpdesk \u00b7 tickets": {
+  "first": 0.13,
+  "again": 0.09,
+  "status": [
+   200,
+   200
+  ]
+ },
+ "Pool settlement": {
+  "first": 0.14,
+  "again": 0.1,
+  "status": [
+   200,
+   200
+  ]
+ }
+}

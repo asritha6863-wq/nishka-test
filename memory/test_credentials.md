@@ -1,3 +1,5 @@
+> **pt.574 (22/11/2026):** LIVE database = Atlas Flex `nishka-frankfurt` (AWS Frankfurt). The PREVIEW still points to the OLD Mumbai cluster (copy frozen at 22/11 20:05 UAE) — preview tests no longer touch live data; read-only live checks go to https://api.nishkaone.nishkajewellery.com with QA admin 9001.
+
 > **pt.573 (22/11/2026):** `python3 tests/_pt573_checks.py` (21, in-process, QA only: TKT-QA573-0N / PR-QA573-0N — ticket + PR numbers are monkey-patched so no real numbers are used). UI seed `python3 tests/_pt573_ui_seed.py` (= pt.572 seed + TKT-QA573-UI-01 mobile + SIM assigned to 9001) → ALWAYS `--remove`. UI tests must intercept ticket-create and send-to-procurement POSTs (page.route) — they would consume real TKT / PR numbers. Approve timing: `tests/_pt573_approve_profile.py` (Q='?brief=1'). Keep test scripts OUTSIDE /app/backend while other tests run (uvicorn --reload).
 
 
