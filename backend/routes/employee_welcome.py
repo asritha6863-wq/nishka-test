@@ -93,6 +93,8 @@ async def set_welcome_settings(body: dict, request: Request):
     actor = await _actor(request)
     patch = {}
     for k in ("android_link", "ios_link"):
+        if k not in body:
+            continue
         v = str(body.get(k) or "").strip()
         if v and not _URL_RE.match(v):
             raise HTTPException(400, f"{'Android' if k == 'android_link' else 'iPhone'} link must start with http:// or https://")
@@ -101,7 +103,7 @@ async def set_welcome_settings(body: dict, request: Request):
     me = await db.users.find_one({"employee_id": by}, {"_id": 0, "name": 1}) or {}
     patch.update(updated_at=datetime.now(timezone.utc).isoformat(), updated_by=by, updated_by_name=me.get("name") or by)
     await db.employee_welcome_settings.update_one({"_id": _LINKS_ID}, {"$set": patch}, upsert=True)
-    await log_audit(employee_id=by, action="employee_welcome_links", details=f"Android: {patch['android_link'] or '-'} · iPhone: {patch['ios_link'] or '-'}")
+    await log_audit(employee_id=by, action="employee_welcome_links", details=f"Android: {patch.get('android_link', '(unchanged)') or '-'} · iPhone: {patch.get('ios_link', '(unchanged)') or '-'}")
     return await _links()
 
 

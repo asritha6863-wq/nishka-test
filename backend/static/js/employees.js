@@ -347,7 +347,7 @@ async function renderUsers(c) {
       html += '</td>';
       html += '<td style="font-size:12px">'+(u.designation||'-')+'</td><td>'+(u.department||'-')+'</td><td>'+brName+'</td>';
       html += '<td style="white-space:nowrap">'+(isActive?'<span style="color:#10B981;font-weight:600">Active</span>':'<span style="color:#EF4444;font-weight:600">Disabled</span>')+_empStatusBadge(u)+'</td>';
-      html += '<td style="white-space:nowrap"><button class="btn btn-info" style="padding:4px 8px;font-size:11px" data-testid="emp-view-btn-'+u.employee_id+'" onclick="viewEmployee(\''+u.employee_id+'\')">View</button> ';
+      html += '<td><div class="emp-actions" data-testid="emp-actions-'+u.employee_id+'" style="display:flex;flex-wrap:wrap;gap:4px;min-width:280px;max-width:430px"><button class="btn btn-info" style="padding:4px 8px;font-size:11px" data-testid="emp-view-btn-'+u.employee_id+'" onclick="viewEmployee(\''+u.employee_id+'\')">View</button> ';
       if(_empCanEdit()) {
         html += '<button class="btn btn-primary" style="padding:4px 8px;font-size:11px" data-testid="emp-edit-btn-'+u.employee_id+'" onclick="editEmployee(\''+u.employee_id+'\')">Edit</button> ';
         html += '<button class="btn" style="padding:4px 8px;font-size:11px;background:#8B5CF6;color:#fff" data-testid="emp-reset-pwd-btn-'+u.employee_id+'" onclick="resetPasswordPrompt(\''+u.employee_id+'\')">Reset Pwd</button> ';
@@ -374,9 +374,9 @@ async function renderUsers(c) {
         const paLabel = paCount > 0 ? ('Portal: ' + paCount) : 'Portal Access';
         html += ' <button class="btn" style="padding:4px 8px;font-size:10px;'+paStyle+'" data-testid="emp-portal-access-btn-'+u.employee_id+'" onclick="showPortalAccessModal(\''+u.employee_id+'\',\''+(u.name||'').replace(/\'/g, '')+'\')" title="Set per-module portal access (e.g. Accounts team)">'+paLabel+'</button>';
       }
-      html += '</td></tr>';
+      html += '</div></td></tr>';
     });
-    html += '</table></div></div>';
+    html += '</table></div></div><style>.emp-actions .btn{white-space:nowrap}</style>';
     html += '<div id="employee-modal-area"></div>';
     c.innerHTML = html;
     // Default to Active tab on load
@@ -1953,8 +1953,8 @@ function _welHtml(d){
   h += '<pre data-testid="welcome-preview" style="white-space:pre-wrap;font-family:inherit;font-size:13px;line-height:1.5;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:10px 12px;margin:0 0 12px">'+_empEsc(d.text)+'</pre>';
   h += '<details data-testid="welcome-links" style="margin-bottom:14px;font-size:12px"'+(L.android_link || L.ios_link ? '' : ' open')+'><summary style="cursor:pointer;font-weight:700;color:#374151">App download links</summary>';
   h += '<div style="color:#6B7280;margin:6px 0 8px">Until the Play Store / App Store links are added, the message opens the web app: '+_empEsc(L.web_link)+'</div>';
-  h += '<label style="display:block;margin-bottom:6px">Android (Play Store)<input id="wel-android" data-testid="welcome-android-link" type="url" placeholder="https://play.google.com/…" value="'+_empEsc(L.android_link)+'" style="display:block;width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #D1D5DB;border-radius:6px;margin-top:3px"></label>';
-  h += '<label style="display:block;margin-bottom:8px">iPhone (App Store)<input id="wel-ios" data-testid="welcome-ios-link" type="url" placeholder="https://apps.apple.com/…" value="'+_empEsc(L.ios_link)+'" style="display:block;width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #D1D5DB;border-radius:6px;margin-top:3px"></label>';
+  h += '<label style="display:block;margin-bottom:6px">Android (Play Store)<input id="wel-android" data-testid="welcome-android-link" data-keep-case="1" type="url" placeholder="https://play.google.com/…" value="'+_empEsc(L.android_link)+'" style="display:block;width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #D1D5DB;border-radius:6px;margin-top:3px"></label>';
+  h += '<label style="display:block;margin-bottom:8px">iPhone (App Store)<input id="wel-ios" data-testid="welcome-ios-link" data-keep-case="1" type="url" placeholder="https://apps.apple.com/…" value="'+_empEsc(L.ios_link)+'" style="display:block;width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #D1D5DB;border-radius:6px;margin-top:3px"></label>';
   h += '<button class="btn" style="font-size:12px;padding:5px 12px" data-testid="welcome-links-save" onclick="_welSaveLinks(\''+eid+'\')">Save links</button> <span id="wel-links-msg" data-testid="welcome-links-msg" style="margin-left:6px"></span>';
   if(L.updated_at) h += '<div style="color:#9CA3AF;margin-top:6px">Links last changed '+_empWelWhen(L.updated_at, true)+' by '+_empEsc(L.updated_by_name)+'</div>';
   h += '</details>';
