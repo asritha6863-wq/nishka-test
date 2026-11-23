@@ -26,6 +26,7 @@ router = APIRouter(prefix="/api/procurement", tags=["Procurement supplier inbox"
 STATE = "proc_inbox_state"
 SEEN = "proc_inbox_seen"
 POLL_SEC = 180
+FIRST_LOOKBACK_DAYS = 7   # pt.582 — the very first pass after the mailbox is connected also reads the last week's replies (e.g. Prime Fit, 23/11)
 OPEN = ("issued", "partially_received", "billed")   # pt.563 — bill PO acceptance by e-mail reply
 PO_RX = re.compile(r"\bP\.?O\.?[\s#:\-–]*(IMP[\s\-–]*)?(20\d{2})[\s\-–/]+(\d{1,6})\b", re.I)   # pt.554 — PO-IMP-2026-0001 too
 CONFIRM_RX = re.compile(r"\b(confirm(ed|s|ing)?|accept(ed|ing)?|acknowledg(e|ed|ing)|noted|well received|received (the|your)?\s*(po|order|purchase order)|"
@@ -165,7 +166,8 @@ async def handle_statement(nums: list, sender: str, name: str) -> dict:
 
 
 async def handle_mail(mail: dict, own_domain: str = "") -> dict:
-    """mail = {subject, sender, sender_name, text}. Records the reply on the PO it names."""
+    """mail = {subject, sender, sender_name, text, received}. Records the reply on the PO it names (pt.582 — at the time the mail arrived;
+    a mail older than the PO's latest confirmation / query is only noted, never overrides it)."""
     from routes.procurement_po_docs import apply_supplier_ack
     from routes.travel_hotel_inbox import SKIP_RX, SKIP_SENDER
     subject, sender = mail.get("subject") or "", (mail.get("sender") or "").lower()
@@ -174,7 +176,7 @@ async def handle_mail(mail: dict, own_domain: str = "") -> dict:
     text = new_part(mail.get("text") or "")
     nums = po_numbers(subject) or po_numbers(text)
     name = (mail.get("sender_name") or sender.split("@")[0] or "Supplier")[:80]
-    st = await handle_statement(nums, sender, name) if wants_statement(text) else None
+    st = await handle_statement(nums, sender, name) if wants_statement(text) and _fresh(mail.get("received")) else None
     if not nums:
         return st or {"status": "ignored"}
     po = await db.proc_purchase_orders.find_one({"number": {"$in": nums}}, {"_id": 0, "history": 0})
@@ -188,13 +190,33 @@ async def handle_mail(mail: dict, own_domain: str = "") -> dict:
         if c["intent"] == "other":
             return st
         base["statement"] = st
-    if c["intent"] == "other":
+    if c["intent"] == "other" or _older_than_ack(po, mail.get("received")):
         from routes.procurement import _hist
-        await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"history": _hist({"employee_id": "supplier", "name": name}, "supplier_email", f"E-mail from {sender} (not a confirmation or query): {c['summary'][:200]}")}})
+        why = "not a confirmation or query" if c["intent"] == "other" else "older than the confirmation already on the PO"
+        await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"history": _hist({"employee_id": "supplier", "name": name}, "supplier_email", f"E-mail from {sender} ({why}): {c['summary'][:200]}")}})
         return {"status": "noted", **base}
     note = c["summary"] if c["intent"] == "query" or c["how"] == "ai" else ""
-    await apply_supplier_ack(po, c["intent"], name, c["delivery_date"] or (str(po.get("expected_delivery") or "")[:10] or None), note[:500], source="email", to=sender)
+    await apply_supplier_ack(po, c["intent"], name, c["delivery_date"] or (str(po.get("expected_delivery") or "")[:10] or None), note[:500], source="email", to=sender,
+                             at=_iso(mail.get("received")))
     return {"status": "recorded", **base}
+
+
+def _iso(v) -> Optional[str]:
+    try:
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).astimezone(timezone.utc).isoformat() if v else None
+    except ValueError:
+        return None
+
+
+def _older_than_ack(po: dict, received) -> bool:
+    at, got = _iso((po.get("supplier_ack") or {}).get("at")), _iso(received)
+    return bool(at and got and got < at)
+
+
+def _fresh(received) -> bool:
+    """A statement is only sent back for a request from the last few hours (the first pass reads a week of mail)."""
+    got = _iso(received)
+    return not got or got >= (_now() - timedelta(hours=STATEMENT_COOLDOWN_H)).isoformat()
 
 
 async def poll_once(manual: bool = False) -> dict:
@@ -208,7 +230,7 @@ async def poll_once(manual: bool = False) -> dict:
         mb = await _mailbox()
         own = mb.split("@")[-1].lower() if "@" in mb else ""
         st = await db[STATE].find_one({"key": "po_replies"}, {"_id": 0}) or {}
-        since = st.get("cursor") or (_now() - timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        since = st.get("cursor") or (_now() - timedelta(days=FIRST_LOOKBACK_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
         out = {"checked": 0, "recorded": 0, "ignored": 0, "errors": 0, "since": since}
         newest = since
         await db[SEEN].create_index("msg_id", unique=True)
@@ -234,7 +256,7 @@ async def poll_once(manual: bool = False) -> dict:
                         except DuplicateKeyError:
                             continue
                         try:
-                            r = await handle_mail({"subject": subject, "sender": frm.get("address") or "", "sender_name": frm.get("name") or "", "text": body[:20000]}, own)
+                            r = await handle_mail({"subject": subject, "sender": frm.get("address") or "", "sender_name": frm.get("name") or "", "text": body[:20000], "received": m.get("receivedDateTime")}, own)
                         except Exception as e:  # noqa: BLE001
                             logger.error("[po-inbox] message %s failed: %s", m.get("id", "")[-12:], e)
                             r = {"status": "error", "error": str(e)[:200]}

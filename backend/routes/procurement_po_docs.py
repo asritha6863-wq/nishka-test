@@ -822,7 +822,7 @@ async def apply_supplier_ack(po: dict, action: str, name: str, delivery_date: Op
         delivery_date = None
     ack = {"status": "confirmed" if action == "confirm" else "query", "name": name, "delivery_date": delivery_date if action == "confirm" else None, "note": note, "at": now, "ip": ip, "to": to, "source": source,
            **({"by": by, "recorded_at": _now()} if by else {})}
-    sets = {"supplier_ack": ack, "updated_at": now}
+    sets = {"supplier_ack": ack, "updated_at": _now()}
     hist = []
     old = str(po.get("expected_delivery") or "")[:10]
     if action == "confirm" and b:

@@ -3,10 +3,11 @@ import { MailCheck, Sparkles, Save } from 'lucide-react';
 import { post } from '../api';
 import { Modal, Field, Input, Textarea, Notice, useToast } from '../ui';
 import { DateInput } from './DateInput';
-import { todayISO } from '../format';
 
-const nowHHMM = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
-const blank = (po) => ({ text: '', intent: 'confirm', delivery_date: (po.expected_delivery || '').slice(0, 10), note: '', name: po.supplier?.contact_person || '', day: todayISO(), time: nowHHMM() });
+// the reply time is UAE time whatever the browser's time zone
+const dubai = () => Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map((p) => [p.type, p.value]));
+const blank = (po) => { const d = dubai(); return { text: '', intent: 'confirm', delivery_date: (po.expected_delivery || '').slice(0, 10), note: '', name: po.supplier?.contact_person || '', day: `${d.year}-${d.month}-${d.day}`, time: `${d.hour}:${d.minute}` }; };
+export const fmtDubai = (s) => (s ? new Date(s).toLocaleString('en-GB', { timeZone: 'Asia/Dubai', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).replace(',', '') : '—');
 
 /** pt.582 — the supplier replied to the PO e-mail instead of clicking ACCEPT: record it here (paste the reply → the AI reads it). */
 export function RecordReply({ po, onChanged }) {
@@ -24,7 +25,7 @@ export function RecordReply({ po, onChanged }) {
     try {
       const r = await post(`/api/procurement/purchase-orders/${po.po_id}/supplier-reply`, { text: f.text, preview: true });
       setRead(r);
-      set({ intent: r.intent === 'query' ? 'query' : 'confirm', delivery_date: r.delivery_date || f.delivery_date, note: r.summary || '' });
+      set({ intent: r.intent === 'query' ? 'query' : 'confirm', delivery_date: r.delivery_date || f.delivery_date, note: r.summary ? `Reply summary: ${r.summary}` : '' });
     } catch (e) { setErr(e.detail || 'Could not read the reply'); } finally { setBusy(''); }
   };
   const save = async () => {

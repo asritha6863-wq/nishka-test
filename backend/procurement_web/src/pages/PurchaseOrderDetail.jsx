@@ -18,7 +18,7 @@ import { DateInput } from '../components/DateInput';
 import { IssueModal, dueBody } from '../components/IssueDue';
 import { OrnamentTag, SealChoice } from '../components/LineExtras.jsx';
 import { SignedCopy } from '../components/SignedCopy.jsx';
-import { RecordReply } from '../components/SupplierReply.jsx';
+import { RecordReply, fmtDubai } from '../components/SupplierReply.jsx';
 import { ImportPrintFields, importSeed, importLineSeed, importLineBody, importBody } from '../components/ImportPrintFields.jsx';
 
 /** pt.436 — tiny preview of the signature drawn for this goods receipt */
@@ -41,7 +41,7 @@ function SupplierAck({ ack }) {
   const ok = ack.status === 'confirmed';
   return (
     <div className={`mt-3 rounded-xl p-2.5 text-[12px] ${ok ? 'bg-moss-soft/60' : 'bg-amber-soft/70'}`} data-testid="po-supplier-ack">
-      <b className={ok ? 'text-moss' : 'text-amber'}>{ok ? '✓ Supplier accepted the PO' : '❓ Supplier query'}</b> · {fmtDateTime(ack.at)} · {ack.name}
+      <b className={ok ? 'text-moss' : 'text-amber'}>{ok ? '✓ Supplier accepted the PO' : '❓ Supplier query'}</b> · <span data-testid="po-supplier-ack-at">{fmtDubai(ack.at)}</span> · {ack.name}
       <span className="text-ink/50" data-testid="po-supplier-ack-source"> · {ack.source === 'signed_copy' ? `signed & stamped copy · recorded by ${ack.by?.name || 'the team'}` : ack.source === 'email_recorded' ? `by e-mail reply · recorded by ${ack.by?.name || 'the team'}` : ack.source === 'email' ? 'by e-mail reply (read automatically)' : 'via the ACCEPT button in the e-mail'}</span>
       {ok && <div className="text-ink/70">{ack.delivery_date ? <>Delivery promised <b>{fmtDate(ack.delivery_date)}</b></> : 'No delivery date given'}</div>}
       {ack.note && <div className="text-ink/60">“{ack.note}”</div>}
@@ -390,7 +390,7 @@ export default function PurchaseOrderDetail() {
         <p className="mt-2 text-[12px] text-ink/55" data-testid="po-print-asset-note">{po.asset_kind ? `Tick the lines that are company assets (${po.asset_kind === 'it' ? 'IT equipment' : 'furniture'}). Each unit gets an asset tag in the register when the goods are received.` : 'Company assets are only for IT or furniture purchases — display items, packaging and services are not assets.'}</p>
         <div className="grid sm:grid-cols-4 gap-3 mt-4">
           <Field label="Cost center (store)"><select className="input" value={pd.branch || po.branch} onChange={(e) => setPd({ ...pd, branch: e.target.value })} data-testid="po-print-branch">{[...new Set([po.branch, ...branches])].filter(Boolean).map((b) => <option key={b} value={b}>{b}</option>)}</select></Field>
-          <Field label="Deliver to (store)" hint="Address · trade licence from Branch Management"><select className="input" value={pd.deliver_branch ?? ''} onChange={(e) => setPd({ ...pd, deliver_branch: e.target.value })} data-testid="po-print-deliver">{[['', `Same as cost center (${pd.branch || po.branch})`], ...[...new Set([po.deliver_branch, ...branches])].filter(Boolean).map((b) => [b, b])].map(([v, l]) => <option key={v || 'same'} value={v}>{l}</option>)}</select></Field>
+          <Field label="Deliver to (store)" hint="Address · trade licence from Branch Management"><select className="input" value={pd.deliver_branch ?? ''} onChange={(e) => setPd({ ...pd, deliver_branch: e.target.value })} data-testid="po-print-deliver">{[['', `Same as cost center (${pd.branch || po.branch})`], ...[...new Set([po.deliver_branch, ...branches])].filter((b) => b && b !== (pd.branch || po.branch)).map((b) => [b, b])].map(([v, l]) => <option key={v || 'same'} value={v}>{l}</option>)}</select></Field>
           <Field label="Valid till"><DateInput value={pd.valid_till} onChange={(e) => setPd({ ...pd, valid_till: e.target.value })} data-testid="po-print-valid" /></Field>
           <Field label="Credit period (days)"><Input type="number" min="0" max="365" value={pd.credit_days} onChange={(e) => setPd({ ...pd, credit_days: e.target.value })} data-testid="po-print-credit" /></Field>
           <Field label="REF # (quotation)"><Input value={pd.ref_no} onChange={(e) => setPd({ ...pd, ref_no: e.target.value })} data-testid="po-print-ref" /></Field>

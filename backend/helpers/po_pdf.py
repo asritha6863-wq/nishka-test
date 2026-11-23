@@ -238,8 +238,8 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
     half = CONTENT_W / 2
     d, i = ctx["deliver_to"], ctx["invoice_to"]
     po = ctx["po"]
-    def _block(x: dict) -> list:   # pt.350 — blank phone / TRN lines are left out instead of printing "Phone:" with nothing
-        cell = [_kv(S, "Cost center name", x.get("name")), _kv(S, "Address", x.get("address"))]
+    def _block(x: dict, label: str = "Cost center name") -> list:   # pt.350 — blank phone / TRN lines are left out instead of printing "Phone:" with nothing
+        cell = [_kv(S, label, x.get("name")), _kv(S, "Address", x.get("address"))]
         if x.get("phone"):
             cell.append(_kv(S, "Phone", x["phone"]))
         if x.get("trn"):
@@ -251,7 +251,7 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
         if x.get("import_code"):   # pt.552 — import POs (supplier outside the UAE)
             cell.append(_kv(S, "Import code", x["import_code"]))
         return cell
-    dcell = _block(d)
+    dcell = _block(d, "Store name")   # pt.582 — the store the goods go to (may differ from the cost center)
     icell = _block(i) + [_kv(S, "PO number", po.get("number"))]
     blocks = Table([[Paragraph("Delivery to:", S["bold"]), Paragraph("Invoice to:", S["bold"])], [dcell, icell]], colWidths=[half, half])
     blocks.setStyle(TableStyle([
