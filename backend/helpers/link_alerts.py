@@ -44,12 +44,13 @@ async def _report(key: str, area: str, title: str, state: str, detail: str, empl
         return None   # already reported this link + reason
     from helpers import admin_alerts
     from routes.procurement_alerts import _html as mail_html
+    from helpers.date_fmt import fmt_ddmmyyyy_hhmm
     who = f"{rec['name']} ({employee_id})" if rec["name"] else employee_id or "someone (link not recognised)"
     via = f" from the {channel} link" if channel else ""
     head = f"⚠ Approval link failed · {title}"
     msg = f"{who} opened the one-tap {area} link{via} for {title} — {reason}. Check they can decide in the app (access, current link)."
     html = mail_html("Approval link failed", _html.escape(msg), [("Who", _html.escape(who)), ("Request", _html.escape(title)), ("Area", _html.escape(area)), ("Reason", _html.escape(reason)),
-                                                                ("When", datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC"))], "Open the request", link or "", "#B91C1C")
+                                                                ("When", fmt_ddmmyyyy_hhmm(datetime.now(timezone.utc)) + " UAE")], "Open the request", link or "", "#B91C1C")
     rec["sent"] = await admin_alerts.send(kind="approval_link_failed", title=head, message=msg, wa_text=f"{head}\n{msg}", subject=f"[Nishka One] Approval link failed — {title}",
                                           html=html, qa=qa)
     await db[COLL].update_one({"key": key}, {"$set": {"sent": rec["sent"]}})

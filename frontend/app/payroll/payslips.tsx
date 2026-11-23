@@ -72,7 +72,7 @@ export default function MyPayslips() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <BackButton onPress={() => selectedPayslip ? setSelectedPayslip(null) : router.back()} testID="payslips-back-btn" />
+        <BackButton onPress={() => selectedPayslip ? setSelectedPayslip(null) : router.canGoBack() ? router.back() : router.replace('/')} testID="payslips-back-btn" />
         <Text style={styles.headerTitle}>{selectedPayslip ? 'Payslip Details' : 'My Payslips'}</Text>
         <View style={{ width: 24 }} />
       </View>
