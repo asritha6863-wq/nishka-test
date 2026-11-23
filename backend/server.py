@@ -188,6 +188,8 @@ from routes import scheduled_jobs as _scheduled_jobs  # pt.531 — the server's 
 app.include_router(_scheduled_jobs.router)
 from routes import weekly_backup  # pt.577 — Sunday 02:00 UAE backup → file storage, restore check, last 8 kept, WhatsApp to admins
 app.include_router(weekly_backup.router)
+from routes import employee_welcome  # pt.579 — 'Send welcome' WhatsApp for new joiners (Employee Management)
+app.include_router(employee_welcome.router)
 from routes import ai_voice  # pt.462 — voice questions + spoken answers for the assistant
 app.include_router(ai_voice.router)
 from routes import whatsapp_inbound  # pt.463 — WhatsApp replies to the briefing → Claude answers

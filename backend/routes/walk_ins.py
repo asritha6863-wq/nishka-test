@@ -359,7 +359,7 @@ async def get_user_branches(employee_id: str):
         return None, None
     role = user.get("role", "")
     HO = ["HEAD OFFICE", "HO"]
-    branch_id = (user.get("branch_id") or "").upper()
+    branch_id = normalize_branch(user.get("branch_id"))   # pt.579 — staff saved as 'QUOZ' / 'AL QUOZ' are the same store
     assigned = user.get("assigned_branches") or []
     # Operational roles see all
     if role in ["superadmin", "hr", "coo", "md", "chairman"] or branch_id in HO:
@@ -369,7 +369,7 @@ async def get_user_branches(employee_id: str):
     # (users.branch_id) lags behind. Keeps Walk-In visibility in sync with the
     # Branch Management screen, e.g. a manager named for KARAMA there sees
     # KARAMA's walk-ins. Head Office is never a retail store, so it is dropped.
-    allowed_set = {b.upper() for b in assigned if b}
+    allowed_set = {normalize_branch(b) for b in assigned if b}
     if branch_id and branch_id not in HO:
         allowed_set.add(branch_id)
     async for m in db.masters.find(
@@ -377,7 +377,7 @@ async def get_user_branches(employee_id: str):
          "$or": [{"metadata.manager_id": employee_id}, {"metadata.director_id": employee_id}]},
         {"_id": 0, "value": 1, "metadata": 1},
     ):
-        bid = (m.get("value") or (m.get("metadata") or {}).get("branch_id") or "").upper()
+        bid = normalize_branch(m.get("value") or (m.get("metadata") or {}).get("branch_id"))
         if bid and bid not in HO:
             allowed_set.add(bid)
     allowed_set = {b for b in allowed_set if b and b not in HO}
@@ -391,7 +391,7 @@ async def get_user_branches(employee_id: str):
 def build_branch_filter(allowed_branches, requested_branch=None):
     """Build a MongoDB branch filter."""
     if requested_branch:
-        requested = requested_branch.upper()
+        requested = normalize_branch(requested_branch)
         if allowed_branches is not None and requested not in allowed_branches:
             raise HTTPException(403, "Not authorized for this branch")
         return {"branch": requested}
@@ -414,11 +414,11 @@ async def list_retail_stores(allowed_branches=None):
         {"master_type": "branch", "metadata.is_active": {"$ne": False}},
         {"_id": 0, "value": 1},
     ):
-        bn = (m.get("value") or "").upper()
+        bn = normalize_branch(m.get("value"))
         if bn and bn not in WALKIN_HO_NAMES:
             names.add(bn)
     if allowed_branches is not None:
-        names &= {b.upper() for b in allowed_branches}
+        names &= {normalize_branch(b) for b in allowed_branches}
     return sorted(names)
 
 
@@ -440,7 +440,7 @@ async def assign_loggers(body: LoggerAssignment, assigned_by: str = Query(...)):
     now = datetime.now(timezone.utc)
     uae_now = now + timedelta(hours=4)
     date_str = body.date or uae_now.strftime("%Y-%m-%d")
-    branch = body.branch.upper()
+    branch = normalize_branch(body.branch)
 
     # Look up employee names
     employees = []
@@ -474,10 +474,10 @@ async def get_logger_assignment(
     date_str = date or now.strftime("%Y-%m-%d")
 
     doc = await db.walk_in_logger_assignments.find_one(
-        {"branch": branch.upper(), "date": date_str},
+        {"branch": normalize_branch(branch), "date": date_str},
         {"_id": 0}
     )
-    return doc or {"branch": branch.upper(), "date": date_str, "assigned_employees": [], "assigned_by": None}
+    return doc or {"branch": normalize_branch(branch), "date": date_str, "assigned_employees": [], "assigned_by": None}
 
 
 @router.delete("/logger-assignment/{employee_id}")
@@ -492,7 +492,7 @@ async def remove_logger(
     date_str = date or now.strftime("%Y-%m-%d")
 
     result = await db.walk_in_logger_assignments.update_one(
-        {"branch": branch.upper(), "date": date_str},
+        {"branch": normalize_branch(branch), "date": date_str},
         {"$pull": {"assigned_employees": {"employee_id": employee_id}}}
     )
     return {"message": f"Logger {employee_id} removed", "modified": result.modified_count > 0}
@@ -511,11 +511,11 @@ async def check_is_logger(employee_id: str = Query(...)):
     role = user.get("role", "")
     # Managers and above can always enter
     if role in ["manager", "hod", "director", "cluster_director", "zonal_director", "hr", "coo", "md", "chairman", "superadmin"]:
-        return {"is_logger": True, "reason": "management_role", "branch": user.get("branch_id", "")}
+        return {"is_logger": True, "reason": "management_role", "branch": normalize_branch(user.get("branch_id"))}
 
     now = datetime.now(timezone.utc) + timedelta(hours=4)
     today = now.strftime("%Y-%m-%d")
-    branch = (user.get("branch_id") or "").upper()
+    branch = normalize_branch(user.get("branch_id"))
 
     if not branch:
         return {"is_logger": False, "reason": "no_branch"}
@@ -542,14 +542,12 @@ async def get_branch_employees_for_assignment(
     if not user:
         raise HTTPException(404, "User not found")
 
-    br = (branch or user.get("branch_id", "")).upper()
+    br = normalize_branch(branch or user.get("branch_id"))
     if not br:
         return {"employees": []}
 
-    employees = await db.users.find(
-        {"branch_id": {"$regex": f"^{br}$", "$options": "i"}, "is_active": {"$ne": False}},
-        {"_id": 0, "employee_id": 1, "name": 1, "role": 1}
-    ).to_list(500)
+    employees = [e async for e in db.users.find({"is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1})
+                 if normalize_branch(e.get("branch_id")) == br]
 
     return {"branch": br, "employees": [
         {"employee_id": e["employee_id"], "name": e.get("name", e["employee_id"]), "role": e.get("role", "")}
@@ -564,7 +562,7 @@ async def create_walk_in(entry: WalkInEntry, entered_by: str = Query(...)):
     """Create or update a walk-in entry for a specific branch/date/hour."""
     await _check_entry_scope(entered_by, entry.branch)
     doc = entry.dict()
-    doc["branch"] = doc["branch"].upper()
+    doc["branch"] = normalize_branch(doc["branch"])
     now = datetime.now(timezone.utc).isoformat()
 
     result = await db.walk_ins.update_one(
@@ -601,7 +599,7 @@ async def _live_hours(branch: str, date: str) -> dict:
 async def bulk_preview(branch: str = Query(...), date: str = Query(...), entered_by: str = Query(...)):
     """pt.315 — Bulk Entry Guard: what already exists for this store/day, hour by hour, so the app can warn
     before a Bulk entry overwrites hours that carry live keypad counts."""
-    br = branch.upper()
+    br = normalize_branch(branch)
     await _check_entry_scope(entered_by, br)
     live = await _live_hours(br, date)
     existing = {int(r["hour_slot"]): r for r in await db.walk_ins.find({"branch": br, "date": date}, {"_id": 0}).to_list(48)}
@@ -622,7 +620,7 @@ async def bulk_preview(branch: str = Query(...), date: str = Query(...), entered
 async def bulk_create_walk_ins(data: BulkWalkInEntry, entered_by: str = Query(...)):
     """Bulk upsert walk-in entries for a full day at a branch."""
     await _check_entry_scope(entered_by, data.branch)
-    branch = data.branch.upper()
+    branch = normalize_branch(data.branch)
     now = datetime.now(timezone.utc).isoformat()
     # pt.315 — Bulk Entry Guard: refuse to overwrite hours that already carry live keypad counts unless force=true
     live = await _live_hours(branch, data.date)
@@ -683,7 +681,7 @@ async def get_entries(
 @router.delete("")
 async def delete_entry(branch: str, date: str, hour_slot: int):
     """Delete a specific walk-in entry."""
-    result = await db.walk_ins.delete_one({"branch": branch.upper(), "date": date, "hour_slot": hour_slot})
+    result = await db.walk_ins.delete_one({"branch": normalize_branch(branch), "date": date, "hour_slot": hour_slot})
     if result.deleted_count == 0:
         raise HTTPException(404, "Entry not found")
     return {"message": "Deleted"}
@@ -834,7 +832,7 @@ async def get_live_feed(
     if role in ["superadmin", "hr", "coo", "md", "chairman"]:
         pass  # all branches
     elif role in ["manager", "hod", "director", "cluster_director", "zonal_director"]:
-        branch = (user.get("branch_id") or "").upper()
+        branch = normalize_branch(user.get("branch_id"))
         if branch:
             query["branch"] = branch
     else:
@@ -880,11 +878,11 @@ async def get_shift_summary(
     query = {"date": today}
 
     if branch:
-        query["branch"] = branch.upper()
+        query["branch"] = normalize_branch(branch)
     elif role in ["superadmin", "hr", "coo", "md", "chairman"]:
         pass  # all
     else:
-        emp_branch = (user.get("branch_id") or "").upper()
+        emp_branch = normalize_branch(user.get("branch_id"))
         if emp_branch:
             query["branch"] = emp_branch
 
@@ -1012,7 +1010,7 @@ async def get_shift_summary(
         ]).to_list(200)
         bpmap = {r["_id"]: r["groups"] for r in bp}
         target_docs = await db.walk_in_targets.find({}, {"_id": 0}).to_list(100)
-        tmap = {t["branch"].upper(): t.get("daily_target", 0) for t in target_docs}
+        tmap = {normalize_branch(t["branch"]): t.get("daily_target", 0) for t in target_docs}
         for bn in store_names:
             cur = bpmap.get(bn, 0)
             dt = tmap.get(bn, 0)
@@ -1045,10 +1043,10 @@ async def get_walk_in_target(
 ):
     """Get daily walk-in target for a branch."""
     target = await db.walk_in_targets.find_one(
-        {"branch": branch.upper()},
+        {"branch": normalize_branch(branch)},
         {"_id": 0}
     )
-    return target or {"branch": branch.upper(), "daily_target": 0, "set_by": None, "updated_at": None}
+    return target or {"branch": normalize_branch(branch), "daily_target": 0, "set_by": None, "updated_at": None}
 
 
 @router.post("/target")
@@ -1065,7 +1063,7 @@ async def set_walk_in_target(
         raise HTTPException(404, "User not found")
 
     role = user.get("role", "")
-    branch_upper = body.branch.upper()
+    branch_upper = normalize_branch(body.branch)
     if branch_upper in WALKIN_HO_NAMES:
         raise HTTPException(400, "Head Office is not a walk-in store; it cannot have a walk-in target.")
 
@@ -1134,7 +1132,7 @@ async def get_rush_status(
     if not user:
         raise HTTPException(404, "User not found")
 
-    br = (branch or user.get("branch_id", "")).upper()
+    br = normalize_branch(branch or user.get("branch_id"))
     if not br:
         return {"is_rush": False, "level": 0, "staff": None}
 
@@ -2025,7 +2023,7 @@ async def build_walkin_summary_for_pdf(date_from: str, date_to: str, branches: O
     if not date_from or not date_to:
         return None
     date_q = {"$gte": date_from, "$lte": date_to}
-    allowed = [b.upper() for b in branches] if branches else None
+    allowed = [normalize_branch(b) for b in branches] if branches else None
     match = build_branch_filter(allowed, None)
     cells = await _wi_bill_cells(date_q, allowed, None)
     if not any(c["groups"] > 0 for c in cells.values()):
@@ -2171,12 +2169,12 @@ async def daily_analytics(
     # progress. Lets chairman/directors see "how many came" per store at a glance.
     uae_today = (datetime.now(timezone.utc) + timedelta(hours=4)).strftime("%Y-%m-%d")
     is_today = (date == uae_today)
-    scope = [branch.upper()] if branch else allowed
+    scope = [normalize_branch(branch)] if branch else allowed
     store_names = await list_retail_stores(scope)
 
     sb_match = {"date": date}
     if branch:
-        sb_match["branch"] = branch.upper()
+        sb_match["branch"] = normalize_branch(branch)
     elif allowed is not None:
         sb_match["branch"] = {"$in": allowed}
     wb = await db.walk_ins.aggregate([
@@ -2200,8 +2198,8 @@ async def daily_analytics(
     ]).to_list(200)
     pwmap = {r["_id"]: r["walk_ins"] for r in pw}
     tdocs = await db.walk_in_targets.find({}, {"_id": 0}).to_list(100)
-    tmap = {t["branch"].upper(): t.get("daily_target", 0) for t in tdocs
-            if t["branch"].upper() not in WALKIN_HO_NAMES}
+    tmap = {normalize_branch(t["branch"]): t.get("daily_target", 0) for t in tdocs
+            if normalize_branch(t["branch"]) not in WALKIN_HO_NAMES}
 
     # pt.315 — Director Entry Log: who logged each store's walk-ins that day (keypad loggers from the live
     # entries + bulk / manual entries from the hourly rows that carry no live counts)
@@ -2677,7 +2675,7 @@ async def get_walk_in_branches(employee_id: str = Query(...)):
         {"status": {"$ne": "inactive"}}, {"_id": 0, "name": 1}
     ).to_list(200)
     all_branch_names = sorted({
-        b["name"].upper() for b in all_branches
+        normalize_branch(b["name"]) for b in all_branches
         if b.get("name") and b["name"].strip().upper() not in ("HO", "HEAD OFFICE", "HEADOFFICE")
     })
     if allowed is not None and not is_full_access(employee_id, role):
@@ -3192,10 +3190,8 @@ async def walk_out_staff(employee_id: str = Query(...), branch: Optional[str] = 
     br = normalize_branch(branch or user.get("branch_id") or "")
     if not br or br in WALKIN_HO_NAMES:
         return {"branch": "", "staff": []}
-    docs = await db.users.find(
-        {"branch_id": {"$regex": f"^{br}$", "$options": "i"}, "is_active": {"$ne": False}},
-        {"_id": 0, "employee_id": 1, "name": 1, "role": 1},
-    ).to_list(500)
+    docs = [d async for d in db.users.find({"is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "branch_id": 1})
+            if normalize_branch(d.get("branch_id")) == br]
     docs.sort(key=lambda d: d.get("name") or "")
     return {"branch": br, "staff": [
         {"employee_id": d["employee_id"], "name": d.get("name") or d["employee_id"], "role": d.get("role", "")}

@@ -385,7 +385,11 @@ export default function WalkInsScreen() {
           <View style={{ alignItems: 'center', padding: 32 }} data-testid="walk-ins-no-access">
             <Ionicons name="footsteps-outline" size={40} color={WColors.textLight} />
             <Text style={{ fontSize: 15, fontWeight: '800', color: WColors.text, marginTop: 12, textAlign: 'center' }}>Walk-In Tracker is not available for you</Text>
-            <Text style={{ fontSize: 12.5, color: WColors.textLight, marginTop: 6, textAlign: 'center', lineHeight: 18 }}>Walk-ins are tracked by retail store teams only. Head Office staff do not log or review footfall.</Text>
+            <Text style={{ fontSize: 12.5, color: WColors.textLight, marginTop: 6, textAlign: 'center', lineHeight: 18 }} data-testid="walk-ins-no-access-reason">
+              {['HO', 'HEAD OFFICE'].includes(String(user?.branch_id || '').trim().toUpperCase())
+                ? 'Walk-ins are tracked by retail store teams only. Head Office staff do not log or review footfall.'
+                : 'Walk-ins is switched off for your account in Permission Center. Please ask your admin to turn on "Walk-Ins" for you.'}
+            </Text>
           </View>
         ) : loading && view !== 'entry' && view !== 'billlink' ? (
           <View style={styles.loader}><ActivityIndicator size="large" color={WColors.primary} /></View>

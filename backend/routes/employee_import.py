@@ -1,5 +1,5 @@
 """Employee Import from Excel files - bulk upload/update"""
-from fastapi import APIRouter, UploadFile, File, HTTPException, Query
+from fastapi import APIRouter, UploadFile, File, HTTPException, Query, Request
 from datetime import datetime
 from typing import Optional
 import openpyxl
@@ -15,6 +15,22 @@ from helpers.branch_scope import normalize_branch
 from helpers.target_cleanup import remove_current_future_targets
 
 router = APIRouter(prefix="/api", tags=["Employee Import"])
+
+
+async def require_importer(request: Request) -> dict:
+    """pt.579 — Excel import / migrate only for Super Admin, 007 (full access), HR (Jiji 110) and admins who may edit employees."""
+    from helpers.permissions import is_full_access, verify_permission
+    from helpers.session_auth import current_actor
+    a = current_actor(request)
+    if not a:
+        raise HTTPException(401, "Please sign in to continue")
+    eid, role = str(a.get("employee_id") or ""), str(a.get("role") or "").lower()
+    if is_full_access(eid, role) or role == "hr" or eid == "110":
+        return a
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "is_admin": 1}) or {}
+    if u.get("is_admin") and await verify_permission(eid, "employees", "update"):
+        return a
+    raise HTTPException(403, "Only HR, Javeed and Super Admin can import employees")
 logger = logging.getLogger(__name__)
 
 # Logins that must NEVER be auto-deactivated by an active-list reconciliation:
@@ -362,6 +378,7 @@ def parse_excel_row(headers, row_values, is_resigned=False):
 
 @router.post("/employees/import-excel")
 async def import_employees_from_excel(
+    request: Request,
     file: UploadFile = File(...),
     mark_as_inactive: bool = Query(False, description="Mark imported employees as inactive (for resigned lists)"),
     default_password: str = Query("test123", description="Default password for new employees"),
@@ -370,6 +387,7 @@ async def import_employees_from_excel(
     only_new: bool = Query(False, description="pt.524 — add only employees not already in the system; existing ones are left untouched"),
 ):
     """Import employees from Excel file. Updates existing, creates new."""
+    await require_importer(request)
     if not file.filename.endswith(('.xlsx', '.xls')):
         raise HTTPException(status_code=400, detail="Only Excel files (.xlsx, .xls) are supported")
 
@@ -529,8 +547,9 @@ async def import_employees_from_excel(
 
 
 @router.post("/employees/import-url")
-async def import_employees_from_url(body: dict):
+async def import_employees_from_url(body: dict, request: Request):
     """Import employees from a URL to an Excel file. Used for server-side processing."""
+    await require_importer(request)
     import aiohttp
 
     url = body.get("url")
@@ -625,6 +644,7 @@ async def import_employees_from_url(body: dict):
 
 @router.post("/employees/migrate")
 async def migrate_employees(
+    request: Request,
     active_file: UploadFile = File(..., alias="active_file"),
     resigned_file: UploadFile = File(None, alias="resigned_file"),
     default_password: str = Query("1", description="Default password for new employees"),
@@ -635,6 +655,7 @@ async def migrate_employees(
     One-click data migration: clears old employees, imports active + resigned lists.
     Keeps superadmin account intact.
     """
+    await require_importer(request)
     results = {"steps": [], "success": True}
 
     # pt.524 — safety lock: wiping every employee is blocked on a live system; resigned lists obey the 5-a-day limit

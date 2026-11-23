@@ -290,7 +290,7 @@ async function renderUsers(c) {
     html += '<h3 style="margin:0">Employee Management ('+users.length+')</h3>';
     html += '<div style="display:flex;gap:8px"><input id="user-search" placeholder="Search by name or ID..." style="padding:8px 12px;border:1px solid #F0D4DB;border-radius:6px;width:250px" oninput="filterUsers()">';
     const _full = _empCanViewFull();
-    if(currentUser.is_admin && _full) html += '<button class="btn" style="font-size:12px;background:#8B5CF6;color:#fff" onclick="showImportEmployeeModal()">Import Excel</button>';
+    if(_empCanImport()) html += '<button class="btn" style="font-size:12px;background:#8B5CF6;color:#fff" onclick="showImportEmployeeModal()" data-testid="emp-import-btn">Import Excel</button>';  // pt.579 — HR (Jiji 110) imports too
     if(_empCanAdd()) html += '<button class="btn btn-primary" onclick="showCreateEmployeeForm()" data-testid="emp-add-btn">+ Add Employee</button>';  // pt.340 — HR (110) adds joiners too (backend: employees.add permission)
     if(window.JoinerKits && (_full || ['hr','superadmin'].includes(String(currentUser.role||'').toLowerCase()) || currentUser.is_admin)) html += '<button class="btn" style="font-size:12px;background:#0F6E9E;color:#fff" onclick="JoinerKits.open()" data-testid="emp-joiner-kits-btn">🧰 New-joiner kits</button>';  // pt.338
     html += '</div></div>';
@@ -362,17 +362,17 @@ async function renderUsers(c) {
           html += '<button class="btn btn-success" style="padding:4px 8px;font-size:11px" data-testid="emp-enable-btn-'+u.employee_id+'" onclick="toggleEmployee(\''+u.employee_id+'\',true)">Enable</button>';
         }
       }
+      if(_empCanEdit() && isActive) html += ' ' + _empWelcomeBtn(u);  // pt.579 — onboarding WhatsApp, sent only when tapped
       if(currentUser.employee_id === 'superadmin') {
         const adminBtnStyle = u.is_admin ? 'background:#C04365;color:#fff' : 'background:#E5E7EB;color:#666';
         html += ' <button class="btn" style="padding:4px 8px;font-size:10px;'+adminBtnStyle+'" onclick="toggleAdminAccess(\''+u.employee_id+'\','+(!u.is_admin)+')" title="'+(u.is_admin?'Revoke':'Grant')+' Admin Access">'+(u.is_admin?'Admin ON':'Admin OFF')+'</button>';
-        // Portal Access button — opens a modal to grant per-module
-        // portal access (used by Accounts team etc.). Pill colour shows
-        // count of granted modules at a glance so the admin doesn't
-        // have to open every row to see who has access.
+      }
+      // Portal Access button — per-module portal access (Accounts team etc.); the pill shows how many modules are granted.
+      if(currentUser.employee_id === 'superadmin' || currentUser.employee_id === '007') {  // pt.579 — Javeed grants portal access too
         const paCount = Array.isArray(u.portal_access) ? u.portal_access.length : 0;
         const paStyle = paCount > 0 ? 'background:#0EA5E9;color:#fff' : 'background:#E5E7EB;color:#666';
         const paLabel = paCount > 0 ? ('Portal: ' + paCount) : 'Portal Access';
-        html += ' <button class="btn" style="padding:4px 8px;font-size:10px;'+paStyle+'" onclick="showPortalAccessModal(\''+u.employee_id+'\',\''+(u.name||'').replace(/\'/g, '')+'\')" title="Set per-module portal access (e.g. Accounts team)">'+paLabel+'</button>';
+        html += ' <button class="btn" style="padding:4px 8px;font-size:10px;'+paStyle+'" data-testid="emp-portal-access-btn-'+u.employee_id+'" onclick="showPortalAccessModal(\''+u.employee_id+'\',\''+(u.name||'').replace(/\'/g, '')+'\')" title="Set per-module portal access (e.g. Accounts team)">'+paLabel+'</button>';
       }
       html += '</td></tr>';
     });
@@ -659,6 +659,10 @@ function _empCanViewFull(){
 }
 function _empCanEdit(){ return !!(currentUser && ((currentUser.is_admin && _empCanViewFull()) || _empHas('update'))); }
 function _empCanAdd(){ return !!(currentUser && (_empCanViewFull() || _empHas('add'))); }
+function _empCanImport(){
+  const id = String((currentUser||{}).employee_id||''), r = String((currentUser||{}).role||'').toLowerCase();
+  return !!(currentUser && (r === 'superadmin' || id === 'superadmin' || id === '007' || id === '110' || r === 'hr' || (currentUser.is_admin && _empHas('update'))));
+}
 async function _empHydrateActions(){
   // The portal's cached login payload has no RBAC actions; pull them once per load (refreshCurrentUserAccess keeps them fresh).
   if (!currentUser || Array.isArray(currentUser.employees_actions)) return;
@@ -1880,6 +1884,121 @@ async function toggleAdminAccess(eid, makeAdmin) {
     }
   } catch(e) { alert('Error: '+e.message); }
 }
+
+// =========== Welcome WhatsApp (pt.579) — sent only when someone who can edit employees taps it ===========
+function _empWelWhen(iso, withTime){
+  if(!iso) return '';
+  const o = {timeZone:'Asia/Dubai', day:'2-digit', month:'2-digit', year:'numeric'};
+  if(withTime){ o.hour = '2-digit'; o.minute = '2-digit'; o.hour12 = false; }
+  try { return new Date(iso).toLocaleString('en-GB', o); } catch(e){ return String(iso).slice(0,10); }
+}
+function _empWelcomeBtn(u){
+  const w = u.welcome || {};
+  let style = 'background:#25D366;color:#fff', label = '<i class="fab fa-whatsapp" style="margin-right:3px"></i>Send welcome', title = 'Send the new-joiner welcome on WhatsApp';
+  if(w.last_sent_at){
+    style = 'background:#DCFCE7;color:#166534;border:1px solid #86EFAC';
+    label = '<i class="fas fa-check" style="margin-right:3px"></i>Welcome sent '+_empWelWhen(w.last_sent_at);
+    title = 'Last sent '+_empWelWhen(w.last_sent_at, true)+' — tap to see it or send again';
+  } else if(w.status === 'failed'){
+    style = 'background:#FEF3C7;color:#92400E;border:1px solid #FCD34D';
+    label = '<i class="fas fa-rotate-right" style="margin-right:3px"></i>Welcome failed — retry';
+    title = 'The last try did not reach them';
+  }
+  return '<button class="btn" style="padding:4px 8px;font-size:10px;'+style+'" data-testid="emp-welcome-btn-'+_empEsc(u.employee_id)+'" title="'+_empEsc(title)+'" onclick="showWelcomeModal(\''+_empEsc(u.employee_id)+'\')">'+label+'</button>';
+}
+function closeWelcomeModal(){ const el = document.getElementById('welcome-modal'); if(el) el.remove(); }
+async function showWelcomeModal(eid){
+  closeWelcomeModal();
+  const wrap = document.createElement('div');
+  wrap.id = 'welcome-modal';
+  wrap.setAttribute('data-testid', 'welcome-modal');
+  wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:9999;display:flex;align-items:center;justify-content:center';
+  wrap.onclick = function(ev){ if(ev.target === wrap) closeWelcomeModal(); };
+  wrap.innerHTML = '<div id="welcome-card" style="background:#fff;border-radius:12px;width:min(560px,94vw);max-height:90vh;overflow:auto;padding:18px 20px;box-shadow:0 20px 50px rgba(0,0,0,0.25)"><div style="color:#6B7280;font-size:13px">Loading…</div></div>';
+  document.body.appendChild(wrap);
+  await _welLoad(eid);
+}
+async function _welLoad(eid){
+  const card = document.getElementById('welcome-card'); if(!card) return;
+  try {
+    const r = await fetch(API+'/employees/'+encodeURIComponent(eid)+'/welcome');
+    const d = await r.json();
+    if(!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : 'Could not load the welcome message');
+    card.innerHTML = _welHtml(d);
+  } catch(e){
+    card.innerHTML = '<div data-testid="welcome-load-error" style="color:#B91C1C;font-size:13px;margin-bottom:12px">'+_empEsc(e.message)+'</div><button class="btn" data-testid="welcome-cancel-btn" onclick="closeWelcomeModal()">Close</button>';
+  }
+}
+function _welLastHtml(w){
+  if(!w || !w.at) return '<div data-testid="welcome-last" style="font-size:12px;color:#6B7280;margin-bottom:10px">Not sent yet.</div>';
+  let s = '';
+  if(w.last_sent_at) s += 'Last sent <b>'+_empWelWhen(w.last_sent_at, true)+'</b>'+(w.count > 1 ? ' · sent '+w.count+' times' : '');
+  if(w.status !== 'sent'){
+    const why = w.status === 'suppressed' ? 'held back (preview safety mode — nothing was sent)' : 'failed'+(w.error ? ' — '+_empEsc(w.error) : '');
+    s += (s ? '<br>' : '')+'Last try '+_empWelWhen(w.at, true)+' by '+_empEsc(w.by_name || w.by)+': '+why;
+  } else {
+    s += ' by '+_empEsc(w.by_name || w.by)+' to '+_empEsc(w.to_source)+' number '+_empEsc(w.to);
+  }
+  const bg = w.status === 'sent' ? '#F0FDF4;border:1px solid #BBF7D0;color:#166534' : '#FFFBEB;border:1px solid #FDE68A;color:#92400E';
+  return '<div data-testid="welcome-last" style="font-size:12px;background:'+bg+';border-radius:8px;padding:8px 10px;margin-bottom:10px">'+s+'</div>';
+}
+function _welHtml(d){
+  const eid = _empEsc(d.employee_id), L = d.links || {};
+  let h = '<div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:12px"><div style="flex:1"><h3 style="margin:0;font-size:16px"><i class="fab fa-whatsapp" style="color:#25D366;margin-right:6px"></i>Welcome message — '+_empEsc(d.name)+' ('+eid+')</h3>';
+  h += '<div style="font-size:11px;color:#6B7280;margin-top:3px">Sent on WhatsApp only when you tap Send. Their password is not changed.</div></div>';
+  h += '<button class="btn" style="padding:2px 9px" data-testid="welcome-close-btn" onclick="closeWelcomeModal()">✕</button></div>';
+  h += _welLastHtml(d.last);
+  if(d.problem) h += '<div data-testid="welcome-problem" style="font-size:12px;background:#FEF2F2;border:1px solid #FECACA;color:#B91C1C;border-radius:8px;padding:8px 10px;margin-bottom:10px">'+_empEsc(d.problem)+'</div>';
+  else h += '<div data-testid="welcome-to" style="font-size:12px;margin-bottom:8px">To: <b>'+_empEsc(d.to)+'</b> <span style="color:#6B7280">('+_empEsc(d.to_source)+' number)</span></div>';
+  h += '<pre data-testid="welcome-preview" style="white-space:pre-wrap;font-family:inherit;font-size:13px;line-height:1.5;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:10px 12px;margin:0 0 12px">'+_empEsc(d.text)+'</pre>';
+  h += '<details data-testid="welcome-links" style="margin-bottom:14px;font-size:12px"'+(L.android_link || L.ios_link ? '' : ' open')+'><summary style="cursor:pointer;font-weight:700;color:#374151">App download links</summary>';
+  h += '<div style="color:#6B7280;margin:6px 0 8px">Until the Play Store / App Store links are added, the message opens the web app: '+_empEsc(L.web_link)+'</div>';
+  h += '<label style="display:block;margin-bottom:6px">Android (Play Store)<input id="wel-android" data-testid="welcome-android-link" type="url" placeholder="https://play.google.com/…" value="'+_empEsc(L.android_link)+'" style="display:block;width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #D1D5DB;border-radius:6px;margin-top:3px"></label>';
+  h += '<label style="display:block;margin-bottom:8px">iPhone (App Store)<input id="wel-ios" data-testid="welcome-ios-link" type="url" placeholder="https://apps.apple.com/…" value="'+_empEsc(L.ios_link)+'" style="display:block;width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #D1D5DB;border-radius:6px;margin-top:3px"></label>';
+  h += '<button class="btn" style="font-size:12px;padding:5px 12px" data-testid="welcome-links-save" onclick="_welSaveLinks(\''+eid+'\')">Save links</button> <span id="wel-links-msg" data-testid="welcome-links-msg" style="margin-left:6px"></span>';
+  if(L.updated_at) h += '<div style="color:#9CA3AF;margin-top:6px">Links last changed '+_empWelWhen(L.updated_at, true)+' by '+_empEsc(L.updated_by_name)+'</div>';
+  h += '</details>';
+  h += '<div id="wel-result" data-testid="welcome-result" style="font-size:12px;margin-bottom:10px"></div>';
+  h += '<div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" data-testid="welcome-cancel-btn" onclick="closeWelcomeModal()">Cancel</button>';
+  h += '<button class="btn" id="wel-send" data-testid="welcome-send-btn" style="background:#25D366;color:#fff'+(d.can_send ? '' : ';opacity:0.5;cursor:not-allowed')+'"'+(d.can_send ? '' : ' disabled')+' onclick="_welSend(\''+eid+'\')"><i class="fab fa-whatsapp" style="margin-right:5px"></i>'+((d.last && d.last.last_sent_at) ? 'Send again' : 'Send on WhatsApp')+'</button></div>';
+  return h;
+}
+async function _welSaveLinks(eid){
+  const msg = document.getElementById('wel-links-msg');
+  const body = {android_link: (document.getElementById('wel-android')||{}).value || '', ios_link: (document.getElementById('wel-ios')||{}).value || ''};
+  if(msg){ msg.style.color = '#6B7280'; msg.textContent = 'Saving…'; }
+  try {
+    const r = await fetch(API+'/employees/welcome-settings', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    const d = await r.json();
+    if(!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : 'Could not save');
+    await _welLoad(eid);
+    const m2 = document.getElementById('wel-links-msg'); if(m2){ m2.style.color = '#166534'; m2.textContent = 'Saved — used for every welcome message from now on.'; }
+    const det = document.querySelector('[data-testid="welcome-links"]'); if(det) det.open = true;
+  } catch(e){ if(msg){ msg.style.color = '#B91C1C'; msg.textContent = e.message; } }
+}
+async function _welSend(eid){
+  const btn = document.getElementById('wel-send'), out = document.getElementById('wel-result');
+  if(btn){ btn.disabled = true; btn.style.opacity = '0.6'; btn.innerHTML = 'Sending…'; }
+  try {
+    const r = await fetch(API+'/employees/'+encodeURIComponent(eid)+'/send-welcome', {method:'POST'});
+    const d = await r.json();
+    if(!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : 'Could not send');
+    const row = document.querySelector('[data-testid="emp-welcome-btn-'+eid+'"]');
+    if(row) row.outerHTML = _empWelcomeBtn({employee_id: eid, welcome: d});
+    (window._allUsersCache || []).forEach(function(u){ if(u.employee_id === eid) u.welcome = d; });
+    await _welLoad(eid);
+    const o2 = document.getElementById('wel-result');
+    if(o2){
+      if(d.status === 'sent'){ o2.style.color = '#166534'; o2.textContent = 'Sent to '+d.to+' ('+d.to_source+' number).'; }
+      else if(d.status === 'suppressed'){ o2.style.color = '#92400E'; o2.textContent = 'Held back by the preview safety mode — nothing was sent. It will send on the live site.'; }
+      else { o2.style.color = '#B91C1C'; o2.textContent = 'Could not send: '+(d.error || 'WhatsApp did not accept it')+'.'; }
+    }
+  } catch(e){
+    if(out){ out.style.color = '#B91C1C'; out.textContent = e.message; }
+    if(btn){ btn.disabled = false; btn.style.opacity = '1'; btn.innerHTML = '<i class="fab fa-whatsapp" style="margin-right:5px"></i>Try again'; }
+  }
+}
+
 
 // =========== Portal Access modal ===========
 // Friendly labels for each portal module key — falls back to the backend meta label /
