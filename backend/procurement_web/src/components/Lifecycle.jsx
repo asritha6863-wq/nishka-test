@@ -61,8 +61,8 @@ function poPrefill(pr, vatPct = 0) {
   const sel = quotes.find((x) => x.is_selected);
   const q = sel || quotes[0];
   if (!q) {
-    const est = Number((pr.currency && pr.currency !== 'AED' ? pr.est_total_fc : pr.est_total) || 0);
-    return { supplier_name: pr.selected_supplier_name || '', total: est ? (est * (1 + (Number(vatPct) || 0) / 100)).toFixed(2) : '', source: est ? 'estimate' : null, vatPct };
+    const est = Number((pr.currency && pr.currency !== 'AED' ? pr.est_total_fc : pr.est_total) || 0);   // pt.580 — already incl. VAT
+    return { supplier_name: pr.selected_supplier_name || '', total: est ? est.toFixed(2) : '', source: est ? 'estimate' : null, vatPct };
   }
   const source = sel ? 'selected' : quotes.length === 1 ? 'only' : 'lowest';
   return { supplier_name: q.supplier_name, supplier_id: q.supplier_id, quote_id: q.quote_id, total: q.total || (pr.currency && pr.currency !== 'AED' ? pr.est_total_fc : pr.est_total) || '', source, quote: q, count: quotes.length, cur: pr.currency || 'AED' };
@@ -71,7 +71,7 @@ const PREFILL_HINT = {
   selected: (p) => <>From the selected quotation — <b>{p.quote.supplier_name}</b> · {money(p.quote.total, p.cur)}</>,
   only: (p) => <>From the only quotation on file (not yet marked Selected) — <b>{p.quote.supplier_name}</b> · {money(p.quote.total, p.cur)}. Recording the PO marks it as the winning quote.</>,
   lowest: (p) => <>⚠ {p.count} quotations, none selected — pre-filled from the <b>lowest</b> ({p.quote.supplier_name} · {money(p.quote.total, p.cur)}). Pick another from the list if the PO went elsewhere.</>,
-  estimate: (p) => <>From the requisition's estimates + {p.vatPct || 0}% VAT — no quotation on file.</>,
+  estimate: (p) => <>From the requisition's estimates{p.vatPct ? ` incl. ${p.vatPct}% VAT` : ''} — no quotation on file.</>,
 };
 
 /* pt.314 — post-approval lifecycle inside the SAME request:

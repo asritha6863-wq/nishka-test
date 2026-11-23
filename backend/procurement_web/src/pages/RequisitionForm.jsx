@@ -184,9 +184,13 @@ export default function RequisitionForm() {
 
   const isBill = form.request_type === 'bill';
   const billAmt = Number(form.bill.amount_incl_vat || 0);
-  const total = isBill ? billAmt : form.lines.reduce((s, l) => s + lineTotal(l), 0);
   // pt.544 — purchases may be in USD / INR; approval limits + budgets always use the AED value
   const isPurchase = form.request_type === 'purchase';
+  // pt.580 — every amount (approval limits, budgets) includes VAT
+  const linesTotal = form.lines.reduce((s, l) => s + lineTotal(l), 0);
+  const formVatPct = isPurchase && form.vat_applies ? Number(lk.vat_pct ?? 5) : 0;
+  const formVat = Math.round(linesTotal * formVatPct) / 100;
+  const total = isBill ? billAmt : Math.round((linesTotal + formVat) * 100) / 100;
   const cur = isPurchase || isBill ? (form.currency || 'AED') : 'AED';   // pt.555 — bills in AED or USD too
   const perAed = perAedOf({ ...form, currency: cur });
   const totalAed = cur === 'AED' ? total : toAed(total, cur, perAed);
@@ -452,7 +456,11 @@ export default function RequisitionForm() {
           <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Category</span><span className="font-bold text-right" data-testid="pr-form-category-label">{category?.name || <span className="text-ink/40">auto from text</span>}</span></div>
           {form.for_department && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">For</span><span className="font-bold">{form.for_department}</span></div>}
           <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">{isBill ? 'Bill' : 'Lines'}</span><span className="num font-bold">{isBill ? (form.bill.bill_no || '—') : form.lines.filter((l) => String(l.description || '').trim()).length}</span></div>
-          <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">{isBill ? 'Bill amount' : 'Estimated total'}</span><span className="num font-extrabold text-lg" data-testid="pr-form-total">{money(total, cur)}</span></div>
+          {formVat > 0 && <>
+            <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">Subtotal (before VAT)</span><span className="num font-bold" data-testid="pr-form-subtotal">{money(linesTotal, cur)}</span></div>
+            <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">VAT {formVatPct}%</span><span className="num font-bold" data-testid="pr-form-vat-amount">{money(formVat, cur)}</span></div>
+          </>}
+          <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">{isBill ? 'Bill amount incl. VAT' : formVat > 0 ? 'Total incl. VAT' : 'Estimated total'}</span><span className="num font-extrabold text-lg" data-testid="pr-form-total">{money(total, cur)}</span></div>
           {cur !== 'AED' && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">AED value</span><span className="num font-bold" data-testid="pr-form-total-aed">{money(totalAed)}</span></div>}
           {isPurchase && <div className="flex justify-between text-[13px] py-1"><span className="text-ink/60">VAT</span><span className="font-bold" data-testid="pr-form-vat-label">{form.vat_applies ? `${lk.vat_pct ?? 5}% added` : 'No VAT'}</span></div>}
           {isPurchase && form.payment_condition && <div className="flex justify-between gap-3 text-[13px] py-1"><span className="text-ink/60 shrink-0">Payment</span><span className="font-bold text-right" data-testid="pr-form-paycond-label">{form.payment_condition}</span></div>}

@@ -15,16 +15,20 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { DateInput } from '../../components/DateInput';
 
-type Line = { line_id: string; description: string; brand: string; model: string; qty: string; unit: string; unit_price: string; item_id: string | null; item_match?: { name: string } | null };
+type Line = { line_id: string; description: string; brand: string; model: string; qty: string; unit: string; list_price: string; discount: string; item_id: string | null; item_match?: { name: string } | null };
+type Check = { ok?: boolean; problem?: string | null; vat_pct?: number; doc_final?: number | null; printed_total?: number | null; notes?: string[]; second_look?: boolean };
 type Scan = {
   scan_id: string; status: string; via: string; doc_type: string; file?: { name: string }; supplier: { name: string; trn: string; phone: string; email: string; address: string; contact_person: string };
   supplier_match?: { supplier_id: string; name: string } | null; ref_no: string; doc_date: string | null; valid_until: string | null; payment_terms: string; delivery_days: number | null;
   currency: string; lines: any[]; subtotal: number | null; vat_amount: number | null; total: number | null; notes: string; confidence: number | null; category_suggest: string; pages_scanned: number;
+  vat_applies?: boolean; check?: Check;
   direct_po: boolean; default_branch: string; created_at: string; created_by?: { name: string };
   mode?: string; pr_id?: string | null; pr_number?: string | null; po_id?: string | null; po_number?: string | null;
   already_used?: { pr_id: string; pr_number: string; po_number?: string | null } | null; already_used_text?: string;
 };
-const money = (n: number) => `AED ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const money = (n: number, cur = 'AED') => `${cur} ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** pt.580 — price before discount × qty − discount = net amount (before VAT) */
+const lineNet = (l: Line) => Math.round(((Number(l.qty) || 0) * (Number(l.list_price) || 0) - (Number(l.discount) || 0)) * 100) / 100;
 const newId = () => Math.random().toString(36).slice(2, 10);
 
 /** pt.435 — from the result: issue the fresh PO (signatures permitting) and e-mail the PDF to the supplier */
@@ -89,7 +93,7 @@ export default function QuoteScanScreen() {
   const [error, setError] = useState('');
   const [pending, setPending] = useState<Scan[] | null>(null);
   const [scan, setScan] = useState<Scan | null>(null);
-  const [lk, setLk] = useState<{ branches: string[]; categories: { category_id: string; name: string }[] }>({ branches: [], categories: [] });
+  const [lk, setLk] = useState<{ branches: string[]; categories: { category_id: string; name: string }[]; vat_pct?: number }>({ branches: [], categories: [] });
   const [suppliers, setSuppliers] = useState<{ supplier_id: string; name: string }[]>([]);
   const [result, setResult] = useState<any>(null);
   // form
@@ -104,10 +108,12 @@ export default function QuoteScanScreen() {
   const [notes, setNotes] = useState('');
   const [justification, setJustification] = useState('');
   const [lines, setLines] = useState<Line[]>([]);
+  const [vatOn, setVatOn] = useState(true);
+  const [finalAmount, setFinalAmount] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    api.get('/procurement/lookups', { timeout: 20000 }).then((r) => setLk({ branches: r.data.branches || [], categories: r.data.categories || [] })).catch(() => {});
+    api.get('/procurement/lookups', { timeout: 20000 }).then((r) => setLk({ branches: r.data.branches || [], categories: r.data.categories || [], vat_pct: r.data.vat_pct })).catch(() => {});
     api.get('/procurement/suppliers', { timeout: 20000 }).then((r) => setSuppliers(r.data.suppliers || [])).catch(() => {});
   }, []);
   const loadPending = useCallback(async () => { try { setPending((await api.get('/procurement/quote-scan?status=pending', { timeout: 20000 })).data.scans || []); } catch { setPending([]); } }, []);
@@ -124,7 +130,9 @@ export default function QuoteScanScreen() {
     setSupplierId(s.supplier_match?.supplier_id || ''); setSupplierName(s.supplier_match?.name || s.supplier?.name || '');
     setSup({ trn: s.supplier?.trn || '', phone: s.supplier?.phone || '', email: s.supplier?.email || '', address: s.supplier?.address || '', contact_person: s.supplier?.contact_person || '' });
     setRef(s.ref_no || ''); setTerms(s.payment_terms || ''); setDeliveryDays(s.delivery_days != null ? String(s.delivery_days) : ''); setNotes(s.notes || ''); setJustification('');
-    setLines((s.lines || []).map((l: any) => ({ line_id: l.line_id || newId(), description: l.description || '', brand: l.brand || '', model: l.model || '', qty: String(l.qty ?? 1), unit: l.unit || 'pcs', unit_price: String(l.unit_price ?? 0), item_id: l.item_match?.item_id || null, item_match: l.item_match })));
+    setLines((s.lines || []).map((l: any) => ({ line_id: l.line_id || newId(), description: l.description || '', brand: l.brand || '', model: l.model || '', qty: String(l.qty ?? 1), unit: l.unit || 'pcs', list_price: String(l.list_price ?? l.unit_price ?? 0), discount: String(l.discount || 0), item_id: l.item_match?.item_id || null, item_match: l.item_match })));
+    setVatOn(s.vat_applies ?? (s.check?.vat_pct ?? 5) > 0);
+    setFinalAmount(s.check?.doc_final != null ? String(s.check.doc_final) : '');
   };
 
   const pick = async (kind: 'photo' | 'camera' | 'file') => {
@@ -153,9 +161,17 @@ export default function QuoteScanScreen() {
   };
 
   const setL = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
-  const subtotal = useMemo(() => lines.reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.unit_price) || 0), 0), [lines]);
-  const total = subtotal * 1.05;
-  const mismatch = scan?.total != null && Math.abs(scan.total - total) > 1 && Math.abs(scan.total - subtotal) > 1;
+  const cur = scan?.currency || 'AED';
+  const vatPct = vatOn ? Number(lk.vat_pct ?? 5) : 0;
+  const subtotal = useMemo(() => lines.reduce((a, l) => a + lineNet(l), 0), [lines]);
+  const discTotal = useMemo(() => lines.reduce((a, l) => a + (Number(l.discount) || 0), 0), [lines]);
+  const vat = Math.round(subtotal * vatPct) / 100;
+  const total = Math.round((subtotal + vat) * 100) / 100;
+  // pt.580 — owner: blocked until the lines + VAT equal the document's final amount (every scanned line kept); fewer lines = a partial order
+  const complete = lines.length >= (scan?.lines?.length || 0);
+  const finalNum = finalAmount.trim() === '' ? null : Number(finalAmount);
+  const badLine = lines.find((l) => lineNet(l) < 0);
+  const mismatch = !!scan && complete && (finalNum == null || Number.isNaN(finalNum) || Math.abs(total - finalNum) > 1);
   const supMatches = useMemo(() => { const q = supplierName.trim().toLowerCase(); return q.length < 2 || supplierId ? [] : suppliers.filter((s) => s.name.toLowerCase().includes(q)).slice(0, 5); }, [supplierName, supplierId, suppliers]);
 
   const create = async () => {
@@ -164,12 +180,15 @@ export default function QuoteScanScreen() {
     if (lines.some((l) => !l.description.trim())) { setError('Every line needs a description.'); return; }
     if (lines.some((l) => !(Number(l.qty) > 0))) { setError('Every line needs a quantity above zero.'); return; }
     if (!supplierId && !supplierName.trim()) { setError('Who is the quotation from?'); return; }
+    if (badLine) { setError(`${badLine.description || 'A line'}: the discount is more than the price.`); return; }
+    if (mismatch) { setError('The lines + VAT must equal the final amount on the document.'); return; }
     setSaving(true); setError('');
     try {
       const body = {
         branch, category_id: categoryId || null, justification, supplier: { supplier_id: supplierId || null, name: supplierName, ...sup, payment_terms: terms },
         quote_ref: ref, quote_date: scan?.doc_date || null, valid_until: scan?.valid_until || null, payment_terms: terms, delivery_days: deliveryDays === '' ? null : Number(deliveryDays), notes,
-        lines: lines.map((l) => ({ description: l.description.trim(), brand: l.brand, model: l.model, qty: Number(l.qty), unit: l.unit || 'pcs', unit_price: Number(l.unit_price) || 0, item_id: l.item_id || null })),
+        lines: lines.map((l) => { const net = lineNet(l), q = Number(l.qty) || 1, d = Number(l.discount) || 0; return { description: l.description.trim(), brand: l.brand, model: l.model, qty: Number(l.qty), unit: l.unit || 'pcs', unit_price: Math.round((net / q) * 10000) / 10000, line_total: net, list_price: d > 0 ? Number(l.list_price) || 0 : null, discount: d > 0 ? d : null, item_id: l.item_id || null }; }),
+        vat_applies: vatOn, final_amount: finalNum,
       };
       setResult((await api.post(`/procurement/quote-scan/${scanId}/create`, body, { timeout: 90000 })).data);
     } catch (e: any) { setError(e?.response?.data?.detail || 'Could not create — please try again.'); }
@@ -198,7 +217,7 @@ export default function QuoteScanScreen() {
           <View style={[styles.card, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]} testID="quote-scan-result">
             <Ionicons name="checkmark-circle" size={30} color="#16A34A" />
             <Text style={styles.resultTitle} testID="quote-scan-result-title">{result.po ? `${result.po.number} created` : `${result.pr.number} sent for approval`}</Text>
-            <Text style={styles.muted}>{result.po ? `Purchase order to ${result.po.supplier?.name} for ${money(result.po.total)} is ready — e-mail it to the supplier below or issue it from the request.` : `Now with ${result.next_stage}. The purchase order is raised automatically the moment the chain approves — you'll get a message.`}</Text>
+            <Text style={styles.muted}>{result.po ? `Purchase order to ${result.po.supplier?.name} for ${money(result.po.total, result.po.currency || 'AED')}${Number(result.po.vat_amount) > 0 ? ' incl. VAT' : ''} is ready — e-mail it to the supplier below or issue it from the request.` : `Now with ${result.next_stage}. The purchase order is raised automatically the moment the chain approves — you'll get a message.`}</Text>
             {!!result.po && <EmailPoBlock po={result.po} />}
             <TouchableOpacity style={styles.primary} onPress={() => router.replace(`/procurement/${result.pr.pr_id}` as any)} testID="quote-scan-open-pr"><Text style={styles.primaryTxt}>Open request {result.pr.number}</Text></TouchableOpacity>
             <TouchableOpacity style={styles.ghost} onPress={() => { setResult(null); clearScan(); }} testID="quote-scan-another"><Text style={styles.ghostTxt}>Scan another quotation</Text></TouchableOpacity>
@@ -224,7 +243,7 @@ export default function QuoteScanScreen() {
                 <TouchableOpacity key={s.scan_id} style={styles.pendingRow} onPress={() => setScanId(s.scan_id)} testID={`quote-scan-pending-${s.scan_id}`}>
                   <Ionicons name={s.via === 'whatsapp' ? 'logo-whatsapp' : s.via === 'web' ? 'globe-outline' : 'phone-portrait-outline'} size={16} color={Colors.textSecondary} />
                   <View style={{ flex: 1 }}><Text style={styles.pendingName} numberOfLines={1}>{s.supplier?.name || 'Supplier not read'} · {s.ref_no || 'no ref'}</Text><Text style={styles.muted}>{s.lines?.length || 0} line(s){s.created_by?.name ? ` · ${s.created_by.name}` : ''}</Text></View>
-                  <Text style={styles.pendingAmt}>{s.total != null ? money(s.total) : '—'}</Text>
+                  <Text style={styles.pendingAmt}>{s.total != null ? money(s.total, s.currency || 'AED') : '—'}</Text>
                 </TouchableOpacity>
               ))}
             </View>
@@ -256,7 +275,7 @@ export default function QuoteScanScreen() {
               <Text style={styles.label}>E-mail</Text><TextInput value={sup.email} onChangeText={(v) => setSup({ ...sup, email: v })} style={styles.input} autoCapitalize="none" testID="quote-scan-email" />
             </View>
             <View style={styles.card} testID="quote-scan-lines">
-              <View style={styles.rowBetween}><Text style={styles.cardTitle}>Items quoted</Text><TouchableOpacity onPress={() => setLines((ls) => [...ls, { line_id: newId(), description: '', brand: '', model: '', qty: '1', unit: 'pcs', unit_price: '0', item_id: null }])} testID="quote-scan-add-line"><Text style={styles.link}>+ Add line</Text></TouchableOpacity></View>
+              <View style={styles.rowBetween}><Text style={styles.cardTitle}>Items quoted</Text><TouchableOpacity onPress={() => setLines((ls) => [...ls, { line_id: newId(), description: '', brand: '', model: '', qty: '1', unit: 'pcs', list_price: '0', discount: '0', item_id: null }])} testID="quote-scan-add-line"><Text style={styles.link}>+ Add line</Text></TouchableOpacity></View>
               {lines.map((l, i) => (
                 <View key={l.line_id} style={styles.lineBox} testID={`quote-scan-line-${i}`}>
                   <View style={styles.rowBetween}>
@@ -271,16 +290,29 @@ export default function QuoteScanScreen() {
                   <View style={styles.two}>
                     <View style={{ flex: 1 }}><Text style={styles.miniLabel}>Qty</Text><TextInput value={l.qty} onChangeText={(v) => setL(i, { qty: v })} keyboardType="decimal-pad" style={styles.input} testID={`quote-scan-line-qty-${i}`} /></View>
                     <View style={{ flex: 1 }}><Text style={styles.miniLabel}>Unit</Text><TextInput value={l.unit} onChangeText={(v) => setL(i, { unit: v })} style={styles.input} testID={`quote-scan-line-unit-${i}`} /></View>
-                    <View style={{ flex: 1.4 }}><Text style={styles.miniLabel}>Unit price</Text><TextInput value={l.unit_price} onChangeText={(v) => setL(i, { unit_price: v })} keyboardType="decimal-pad" style={styles.input} testID={`quote-scan-line-price-${i}`} /></View>
                   </View>
-                  <Text style={styles.lineTotal} testID={`quote-scan-line-total-${i}`}>{money((Number(l.qty) || 0) * (Number(l.unit_price) || 0))}</Text>
+                  <View style={styles.two}>
+                    <View style={{ flex: 1 }}><Text style={styles.miniLabel}>Price / unit</Text><TextInput value={l.list_price} onChangeText={(v) => setL(i, { list_price: v })} keyboardType="decimal-pad" style={styles.input} testID={`quote-scan-line-price-${i}`} /></View>
+                    <View style={{ flex: 1 }}><Text style={styles.miniLabel}>Discount (line)</Text><TextInput value={l.discount} onChangeText={(v) => setL(i, { discount: v })} keyboardType="decimal-pad" style={styles.input} testID={`quote-scan-line-discount-${i}`} /></View>
+                  </View>
+                  <Text style={[styles.lineTotal, lineNet(l) < 0 && { color: '#DC2626' }]} testID={`quote-scan-line-total-${i}`}>Net {money(lineNet(l), cur)}</Text>
                 </View>
               ))}
               <View style={styles.totals}>
-                <Text style={styles.muted}>Subtotal {money(subtotal)} · VAT 5% {money(subtotal * 0.05)}</Text>
-                <Text style={styles.grand} testID="quote-scan-total">{money(total)}</Text>
+                {discTotal > 0 && <Text style={styles.muted} testID="quote-scan-discount-total">Discount − {money(discTotal, cur)}</Text>}
+                <Text style={styles.muted} testID="quote-scan-subtotal">Subtotal (after discount) {money(subtotal, cur)}</Text>
+                <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }} onPress={() => setVatOn(!vatOn)} testID="quote-scan-vat-toggle">
+                  <Ionicons name={vatOn ? 'checkbox' : 'square-outline'} size={17} color={vatOn ? '#0F766E' : '#6B7280'} /><Text style={styles.muted} testID="quote-scan-vat">VAT {Number(lk.vat_pct ?? 5)}% {money(vat, cur)}</Text>
+                </TouchableOpacity>
+                <Text style={styles.grand} testID="quote-scan-total">{money(total, cur)}</Text>
+                <Text style={styles.hint}>Total incl. VAT</Text>
               </View>
-              {mismatch && <Text style={styles.warn} testID="quote-scan-total-mismatch">The document says {money(scan.total as number)} but the lines add up to {money(total)} — a line may have been misread.</Text>}
+              <Text style={styles.label}>Final amount on the document (incl. VAT)</Text>
+              <TextInput value={finalAmount} onChangeText={setFinalAmount} keyboardType="decimal-pad" style={styles.input} placeholder="Type it from the document" placeholderTextColor="#9CA3AF" testID="quote-scan-final-amount" />
+              <Text style={styles.hint}>{scan.check?.printed_total != null ? `Read off the document: ${money(scan.check.printed_total, cur)}` : 'Not read — type it from the document'}</Text>
+              {(scan.check?.notes || []).map((n, k) => <Text key={k} style={styles.hint} testID={`quote-scan-check-note-${k}`}>• {n}</Text>)}
+              {!complete && <Text style={styles.info} testID="quote-scan-partial">Partial order — {lines.length} of {scan.lines?.length || 0} quoted line(s) kept, so the document's final amount is not compared.</Text>}
+              {mismatch && <Text style={styles.err} testID="quote-scan-total-mismatch">{finalNum == null || Number.isNaN(finalNum) ? 'Type the final amount printed on the document (incl. VAT) to continue.' : `The lines add up to ${money(total, cur)} incl. VAT, but the document's final amount is ${money(finalNum, cur)} (difference ${money(total - finalNum, cur)}). Check the prices, discounts and VAT — the order can't be created until they match.`}</Text>}
             </View>
             <View style={styles.card} testID="quote-scan-terms">
               <Text style={styles.cardTitle}>Document · {scan.file?.name}</Text>
@@ -301,7 +333,7 @@ export default function QuoteScanScreen() {
             </View>
             <View style={[styles.card, { backgroundColor: scan.direct_po ? '#ECFDF5' : '#EFF6FF', borderColor: scan.direct_po ? '#A7F3D0' : '#BFDBFE' }]} testID="quote-scan-mode">
               <Text style={styles.modeTxt}>{scan.direct_po ? 'Admin — the purchase order is created immediately, no approval needed.' : 'Goes through the normal approval chain; the PO is raised automatically once approved.'}</Text>
-              <TouchableOpacity style={[styles.primary, (saving || !!scan.already_used) && { opacity: 0.6 }]} disabled={saving || !!scan.already_used} onPress={create} testID="quote-scan-create"><Text style={styles.primaryTxt}>{saving ? 'Creating…' : scan.direct_po ? 'Create purchase order' : 'Create & send for approval'}</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.primary, (saving || !!scan.already_used || mismatch || !!badLine) && { opacity: 0.6 }]} disabled={saving || !!scan.already_used || mismatch || !!badLine} onPress={create} testID="quote-scan-create"><Text style={styles.primaryTxt}>{saving ? 'Creating…' : scan.direct_po ? 'Create purchase order' : 'Create & send for approval'}</Text></TouchableOpacity>
               <TouchableOpacity style={styles.ghost} disabled={saving} onPress={discard} testID="quote-scan-discard"><Text style={styles.ghostTxt}>Discard scan</Text></TouchableOpacity>
             </View>
           </>
@@ -324,6 +356,7 @@ const styles = StyleSheet.create({
   hint: { fontSize: 11, color: Colors.textSecondary, marginTop: 4 },
   err: { color: '#B91C1C', backgroundColor: '#FEF2F2', borderRadius: 10, padding: 10, fontSize: 12.5, fontWeight: '600' },
   warn: { color: '#92400E', backgroundColor: '#FFFBEB', borderRadius: 10, padding: 10, fontSize: 12, fontWeight: '600' },
+  info: { color: '#1E40AF', backgroundColor: '#EFF6FF', borderRadius: 10, padding: 10, fontSize: 12, fontWeight: '600', marginTop: 6 },
   pickRow: { flexDirection: 'row', gap: 8, marginTop: 8 },
   pickBtn: { flex: 1, alignItems: 'center', gap: 4, paddingVertical: 12, borderRadius: 12, borderWidth: 1, borderColor: Colors.border, backgroundColor: '#FDF2F5' },
   pickTxt: { fontSize: 12, fontWeight: '800', color: Colors.primary },

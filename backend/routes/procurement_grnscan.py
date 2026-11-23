@@ -1,12 +1,10 @@
 """pt.435 — Receive by photo. The store photographs / uploads the supplier's delivery note against an issued PO; the reader
 (gpt-5.4-mini vision via the Emergent key) extracts the DN number, date and lines; they are matched to the open PO lines and the
 goods-receipt quantities are pre-filled for the store to confirm (the normal POST /grn posts it, carrying `file_id`)."""
-import base64
 import json
 import logging
 import os
 import re
-import uuid
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 from fastapi.concurrency import run_in_threadpool
@@ -97,15 +95,12 @@ def _parse(text: str) -> dict:
 
 
 async def _extract(pages: list) -> dict:
-    from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
+    from helpers.vision_read import read_pages
     key = os.environ.get("EMERGENT_LLM_KEY")
     if not key:
         raise HTTPException(status_code=503, detail="Delivery-note scanning is not configured (EMERGENT_LLM_KEY missing)")
-    chat = LlmChat(api_key=key, session_id=f"grnscan-{uuid.uuid4()}", system_message=SYSTEM).with_model(*MODEL)
-    msg = UserMessage(text="Extract the delivery note fields and every delivered line from the attached page(s). Reply with the JSON object only.",
-                      file_contents=[ImageContent(image_base64=base64.b64encode(p).decode()) for p in pages])
-    try:
-        text = await chat.send_message(msg)
+    try:   # pt.580 — retried automatically
+        text = await read_pages(SYSTEM, "Extract the delivery note fields and every delivered line from the attached page(s). Reply with the JSON object only.", pages, MODEL, "grnscan")
     except Exception as e:  # noqa: BLE001
         logger.error("grnscan: model call failed: %s", e)
         raise HTTPException(status_code=502, detail="The reader could not process this photo right now — enter the quantities by hand or try again")

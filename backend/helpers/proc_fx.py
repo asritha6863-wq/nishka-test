@@ -138,17 +138,39 @@ def doc_money(doc: dict, key: str = "total", value=None) -> str:
     """'USD 600,000.00 (≈ AED 2,202,000.00)' for a foreign-currency PO / quote / invoice / payment, 'AED 7,000.00' otherwise."""
     cur = norm(doc.get("currency"))
     v = doc.get(key) if value is None else value
+    tag = " incl. VAT" if key == "total" and value is None and float(doc.get("vat_amount") or 0) > 0 else ""   # pt.580
     if cur == "AED":
-        return money(v)
-    return f"{money(v, cur)} (≈ {money(to_aed(v, cur, doc.get('fx_per_aed')))})"
+        return money(v) + tag
+    return f"{money(v, cur)}{tag} (≈ {money(to_aed(v, cur, doc.get('fx_per_aed')))})"
 
 
 def pr_money(pr: dict) -> str:
-    """A request's estimate: est_total is ALWAYS the AED value (approval limits + budgets); est_total_fc is in the request currency."""
+    """A request's amount: est_total is ALWAYS the AED value INCLUDING VAT (pt.580 — approval limits, budgets, dashboards); est_total_fc is in the request currency."""
     cur = norm(pr.get("currency"))
+    tag = " incl. VAT" if float(pr.get("est_vat") or 0) > 0 else ""
     if cur == "AED":
-        return money(pr.get("est_total"))
-    return f"{money(pr.get('est_total_fc'), cur)} (≈ {money(pr.get('est_total'))})"
+        return money(pr.get("est_total")) + tag
+    return f"{money(pr.get('est_total_fc'), cur)}{tag} (≈ {money(pr.get('est_total'))})"
+
+
+def request_totals(pr: dict, settings: dict) -> dict:
+    """pt.580 — owner: every procurement amount is shown and approved INCLUDING VAT. Lines stay before VAT (after any discount);
+    est_total(_fc) = lines + VAT, est_subtotal(_fc) = lines, est_vat(_fc) = the VAT. A bill is priced by its amount incl. VAT."""
+    cur, rate = norm(pr.get("currency")), pr.get("fx_per_aed")
+    rtype = pr.get("request_type") or "purchase"
+    bill = pr.get("bill") or {}
+    if rtype == "bill" and bill:
+        total, vat = r2(bill.get("amount_incl_vat")), r2(bill.get("vat_amount") or 0)
+        sub = r2(total - vat)
+        pct = round(vat / sub * 100, 2) if sub > 0 else 0.0
+    else:
+        sub = r2(sum(float(ln.get("est_total") or 0) for ln in pr.get("lines") or []))
+        pct = vat_pct_for(pr, settings) if rtype == "purchase" else 0.0
+        vat = r2(sub * pct / 100)
+        total = r2(sub + vat)
+    total_aed, vat_aed = to_aed(total, cur, rate), to_aed(vat, cur, rate)
+    return {"est_subtotal_fc": sub, "est_vat_fc": vat, "est_total_fc": total, "est_vat_pct": pct,
+            "est_subtotal": r2(total_aed - vat_aed), "est_vat": vat_aed, "est_total": total_aed, "vat_model": 2}
 
 
 def vat_pct_for(pr: dict, settings: dict) -> float:

@@ -65,7 +65,7 @@ export default function Approvals() {
             { h: 'Priority', render: (r) => <span className={`capitalize ${PRIORITY[r.priority] || ''}`}>{r.priority}</span> },
             { h: 'Needed by', render: (r) => fmtDate(r.needed_by) },
             { h: 'Lines', render: (r) => r.lines?.length, right: true },
-            { h: 'Est. total', right: true, render: (r) => prTotal(r) },
+            { h: 'Total incl. VAT', right: true, render: (r) => prTotal(r) },
           ]} />
         </Card>
       )}
@@ -126,7 +126,7 @@ export default function Approvals() {
             { h: 'Waiting on', render: (r) => <span data-testid={`behalf-waiting-${r.number}`}>{(r.waiting_on || []).map((w) => w.name?.split(' ').slice(0, 2).join(' ')).join(', ') || <span className="text-rust">nobody named</span>}</span> },
             { h: 'Since', render: (r) => fmtDateTime(r.stage_entered_at || r.submitted_at) },
             { h: '', render: (r) => <button className="btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); nav(`/requisitions/${r.pr_id}`); }} data-testid={`behalf-open-${r.number}`}><UserCheck size={13} /> Approve on behalf</button> },
-            { h: 'Est. total', right: true, render: (r) => prTotal(r) },
+            { h: 'Total incl. VAT', right: true, render: (r) => prTotal(r) },
           ]} />
         </Card>
       )}

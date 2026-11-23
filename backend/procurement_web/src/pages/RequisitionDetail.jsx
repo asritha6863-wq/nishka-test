@@ -208,11 +208,16 @@ export default function RequisitionDetail() {
               { h: 'Description', render: (l) => <><span className="font-semibold">{l.description}</span><OrnamentTag text={l.ornament_text} testId={`pr-line-ornament-tag-${l.line_id}`} />{l.item_id && <span className="pill bg-moss-soft text-moss ml-2 !py-0">catalogue</span>}{(l.brand || l.model) && <div className="text-[11px] text-ink/50" data-testid={`pr-line-brand-model-${l.line_id}`}>{[l.brand && `Brand: ${l.brand}`, l.model && `Model: ${l.model}`].filter(Boolean).join(' · ')}</div>}</> },
               { h: pr.with_weights ? 'Pieces' : 'Qty', right: true, render: (l) => `${qty(l.qty)} ${pr.with_weights ? 'pcs' : l.unit || ''}` },
               ...(pr.with_weights ? [{ h: 'Gross / Net wt.', right: true, render: (l) => <span className="num text-[12px]" data-testid={`pr-line-weights-${l.line_id}`}>{grams(l.gross_weight)} / {grams(l.net_weight)}</span> }] : []),
-              { h: isIssue ? 'Value' : 'Unit price', right: true, render: (l) => <span className={l.price_is_total ? 'text-ink/50' : ''}>{m(l.est_unit_price)}</span> },
-              { h: 'Total', right: true, render: (l) => <><b>{m(l.est_total)}</b>{l.price_is_total && <div className="text-[10.5px] text-ink/45" data-testid={`pr-line-total-price-${l.line_id}`}>priced for the line</div>}</> },
+              { h: isIssue ? 'Value' : 'Unit price', right: true, render: (l) => <span className={l.price_is_total ? 'text-ink/50' : ''}>{l.discount ? <span data-testid={`pr-line-list-price-${l.line_id}`}>{m(l.list_price)}</span> : m(l.est_unit_price)}</span> },
+              ...(pr.lines.some((l) => Number(l.discount) > 0) ? [{ h: 'Discount', right: true, render: (l) => (Number(l.discount) > 0 ? <span className="num text-moss" data-testid={`pr-line-discount-${l.line_id}`}>− {m(l.discount)}</span> : <span className="text-ink/30">—</span>) }] : []),
+              { h: isBill ? 'Total' : 'Amount (before VAT)', right: true, render: (l) => <><b>{m(l.est_total)}</b>{l.price_is_total && <div className="text-[10.5px] text-ink/45" data-testid={`pr-line-total-price-${l.line_id}`}>priced for the line</div>}</> },
             ]} />
             <div className="px-4 py-3 border-t border-ink/[0.06] text-[13px] space-y-1">
-              <div className="flex justify-end"><span className="text-ink/55 mr-4">{isBill ? 'Bill amount' : 'Estimated total'}</span><span className="num font-extrabold text-lg" data-testid="pr-total">{m(cur === 'AED' ? pr.est_total : (pr.est_total_fc ?? pr.est_total))}</span></div>
+              {Number(pr.est_vat) > 0 && <>
+                <div className="flex justify-end text-[12.5px]"><span className="text-ink/55 mr-4">Subtotal (before VAT)</span><span className="num" data-testid="pr-subtotal">{m(cur === 'AED' ? pr.est_subtotal : pr.est_subtotal_fc)}</span></div>
+                <div className="flex justify-end text-[12.5px]"><span className="text-ink/55 mr-4">VAT {Number(pr.est_vat_pct || 0)}%</span><span className="num" data-testid="pr-vat">{m(cur === 'AED' ? pr.est_vat : pr.est_vat_fc)}</span></div>
+              </>}
+              <div className="flex justify-end"><span className="text-ink/55 mr-4">{isBill ? 'Bill amount incl. VAT' : Number(pr.est_vat) > 0 ? 'Total incl. VAT' : 'Total (no VAT)'}</span><span className="num font-extrabold text-lg" data-testid="pr-total">{m(cur === 'AED' ? pr.est_total : (pr.est_total_fc ?? pr.est_total))}</span></div>
               {cur !== 'AED' && <div className="flex justify-end text-[12px] text-ink/55" data-testid="pr-total-aed">AED value <span className="num font-bold text-ink ml-2">{money(pr.est_total)}</span><span className="ml-2">· <DhText text={pr.fx_text} /></span></div>}
             </div>
           </Card>

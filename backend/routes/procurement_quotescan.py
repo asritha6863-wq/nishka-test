@@ -2,7 +2,6 @@
 the mobile app or WhatsApp; the reader (OpenAI gpt-5.4-mini vision via the Emergent key) extracts supplier, lines and terms;
 the person reviews / edits and creates request + quotation + PO in one go. Admins (superadmin / 007): the PO is created at once.
 Everyone else: the request goes through the normal approval chain and the PO is raised automatically on final approval."""
-import base64
 import io
 import json
 import logging
@@ -38,10 +37,19 @@ SYSTEM = (
     "supplier_name (the company that ISSUED the document — never the customer Nishka), supplier_trn, supplier_phone, supplier_email, supplier_address, contact_person, "
     "ref_no (quotation / proforma / PO number), doc_date_raw (date exactly as printed), doc_date (YYYY-MM-DD or null — UAE dates are DAY/MONTH/YEAR, so 03/09/2026 is 3 September 2026), "
     "valid_until (YYYY-MM-DD or null), payment_terms (string or null), delivery_days (integer or null), currency (3 letters, default AED), "
-    "lines: array of {description, brand, model, qty (number), unit (pcs/kg/box/set…), unit_price (number as printed, before VAT), total (number)}, "
-    "subtotal (number), vat_amount (number or null), total (grand total), prices_include_vat (true/false), notes (≤ 20 words: delivery, warranty, validity), confidence (0-1). "
+    "lines: array of {description, brand, model, qty (number), unit (pcs/kg/box/set…), unit_price (price per unit as printed, BEFORE any discount and before VAT), "
+    "discount (the discount AMOUNT on this line for the whole quantity, or null — if only a percentage is printed put it in discount_pct), discount_pct (number or null), "
+    "net_amount (the line amount AFTER the discount and before VAT)}, "
+    "overall_discount (a discount on the whole document that is NOT already shown on the lines, as an amount, or null), "
+    "subtotal (the amount after all discounts and before VAT, as printed, or null), vat_pct (number or null), vat_amount (number or null), "
+    "vat_extra (true when the document says VAT is charged / added extra and the printed total does NOT include it), "
+    "total (the FINAL amount printed — the grand total / amount payable), prices_include_vat (true only when the document says its prices / line amounts already INCLUDE VAT), notes (≤ 20 words: delivery, warranty, validity), confidence (0-1). "
+    "Read the totals block at the end very carefully: discounts (also 'less', 'special price', 'offer'), VAT and the final amount. "
     "Numbers plain without thousands separators or currency symbols. Use null when a field is not visible. Keep every priced line; skip headings and subtotal rows."
 )
+VERIFY = ("Your first reading of this document does not add up: {problem}. First reading: {first}. Look at the page(s) again, very carefully: every line's "
+          "unit price, quantity, discount and amount, any overall discount, the VAT and the FINAL amount. Reply with the corrected JSON object only (same keys).")
+TOLERANCE = 1.0   # AED — rounding between the lines and the document's printed final amount
 
 
 class CreateSupplier(BaseModel):
@@ -61,8 +69,11 @@ class CreateLine(BaseModel):
     model: Optional[str] = ""
     qty: float = Field(gt=0)
     unit: Optional[str] = "pcs"
-    unit_price: float = Field(ge=0)
+    unit_price: float = Field(ge=0)   # net price per unit (after any discount, before VAT)
     item_id: Optional[str] = None
+    list_price: Optional[float] = Field(default=None, ge=0)   # pt.580 — supplier's price per unit before the discount
+    discount: Optional[float] = Field(default=None, ge=0)     # pt.580 — discount on the whole line
+    line_total: Optional[float] = Field(default=None, ge=0)   # pt.580 — net line amount (wins over qty × unit_price)
 
 
 class CreateIn(BaseModel):
@@ -80,6 +91,8 @@ class CreateIn(BaseModel):
     expected_delivery: Optional[str] = None
     notes: Optional[str] = ""
     lines: List[CreateLine]
+    vat_applies: Optional[bool] = None   # pt.580 — read off the document; the reviewer can switch it
+    final_amount: Optional[float] = Field(default=None, ge=0)   # pt.580 — the document's final amount incl. VAT, as checked by the reviewer
 
 
 class FromFileIn(BaseModel):
@@ -93,7 +106,7 @@ def _to_png_pages(data: bytes, ext: str) -> list:
         out = []
         with fitz.open(stream=data, filetype="pdf") as doc:
             for page in list(doc)[:4]:
-                out.append(page.get_pixmap(dpi=130).tobytes("png"))
+                out.append(page.get_pixmap(dpi=160).tobytes("png"))   # pt.580 — sharper totals block
         return out
     if ext in ("heic", "heif"):
         from PIL import Image
@@ -127,53 +140,160 @@ def _s(v, n: int) -> str:
     return (str(v).strip() if v is not None else "")[:n]
 
 
-def _parse(text: str) -> dict:
+def _read_line(ln: dict) -> Optional[dict]:
+    """pt.580 — list price × qty − discount = net amount (before VAT); the printed amount after discount wins."""
+    desc = _s(ln.get("description"), 200)
+    if not desc:
+        return None
+    qty = _num(ln.get("qty")) or 1.0
+    lp = _num(ln.get("unit_price"))
+    net = _num(ln.get("net_amount"))
+    if net is None:
+        net = _num(ln.get("total"))
+    disc, dpct = _num(ln.get("discount")), _num(ln.get("discount_pct"))
+    if lp is None:
+        lp = round(net / qty, 4) if net is not None and qty else 0.0
+    gross = _r2(qty * lp)
+    if disc is None and dpct:
+        disc = _r2(gross * dpct / 100)
+    if net is None:
+        net = _r2(gross - (disc or 0))
+    if disc and abs(net - gross) <= 0.01:      # the amount column shows the price before the discount printed beside it
+        net = _r2(gross - disc)
+    elif net < gross - 0.01:                    # the printed amount is after a discount
+        disc = _r2(gross - net)
+    elif net > gross + 0.01:                    # the amount is the truth; the unit price was misread
+        lp, disc = round(net / qty, 4), None
+    else:
+        disc = None
+    return {"line_id": str(uuid.uuid4())[:8], "description": desc, "brand": _s(ln.get("brand"), 60), "model": _s(ln.get("model"), 80), "qty": qty,
+            "unit": _s(ln.get("unit"), 12) or "pcs", "list_price": lp, "discount": disc if disc and disc > 0 else None, "total": _r2(net),
+            "unit_price": _r2(net / qty) if qty else 0.0}
+
+
+def _spread(lines: list, extra: float) -> None:
+    """An overall document discount is shared over the lines (by amount) so the PO lines add up to the discounted total."""
+    base = sum(l["total"] for l in lines)
+    if extra <= 0 or base <= 0:
+        return
+    left = _r2(extra)
+    for i, l in enumerate(lines):
+        share = left if i == len(lines) - 1 else _r2(extra * l["total"] / base)
+        left = _r2(left - share)
+        l["discount"] = _r2((l.get("discount") or 0) + share)
+        l["total"] = _r2(l["total"] - share)
+        l["unit_price"] = _r2(l["total"] / l["qty"]) if l["qty"] else 0.0
+
+
+def _ex_vat(lines: list, pct: float) -> None:
+    f = 1 + pct / 100
+    for l in lines:
+        l["list_price"] = round(l["list_price"] / f, 4)
+        l["total"] = _r2(l["total"] / f)
+        if l.get("discount"):
+            l["discount"] = _r2(_r2(l["list_price"] * l["qty"]) - l["total"])
+        l["unit_price"] = _r2(l["total"] / l["qty"]) if l["qty"] else 0.0
+
+
+def check_totals(lines: list, vat_pct: float, printed_total, printed_subtotal=None, vat_extra: bool = False) -> dict:
+    """pt.580 — the lines (after discounts) + VAT must equal the document's final amount (incl. VAT)."""
+    net = _r2(sum(float(l.get("total") or 0) for l in lines))
+    vat = _r2(net * vat_pct / 100)
+    incl = _r2(net + vat)
+    notes, final = [], None
+    if printed_total is not None:
+        if abs(printed_total - incl) <= TOLERANCE:
+            final = printed_total
+        elif vat_pct > 0 and vat_extra and abs(printed_total - net) <= TOLERANCE:
+            final = incl   # the document says VAT is charged extra ('5% VAT will be charged extra') → its total is before VAT
+            notes.append(f"The document's total ({printed_total:,.2f}) is before VAT — it says VAT is charged extra, so {vat_pct:g}% VAT is added: {final:,.2f}")
+        else:
+            final = printed_total
+    problem = None
+    if final is None:
+        problem = "The final amount could not be read from the document — type it in"
+    elif abs(final - incl) > TOLERANCE:
+        problem = f"The lines add up to {incl:,.2f}{' incl. VAT' if vat_pct > 0 else ''}, but the document's final amount is {final:,.2f} (difference {incl - final:+,.2f})"
+        if vat_pct > 0 and abs(final - net) <= TOLERANCE:
+            problem += (" — the lines equal the document's amount WITHOUT VAT and no VAT is printed: untick VAT if the supplier charges none, "
+                        "or type the final amount incl. VAT if VAT is charged extra")
+    disc_total = _r2(sum(float(l.get("discount") or 0) for l in lines))
+    if printed_subtotal is not None and abs(printed_subtotal - net) > TOLERANCE and abs(printed_subtotal - net - disc_total) > TOLERANCE and not problem:
+        notes.append(f"The document's subtotal is {printed_subtotal:,.2f}; the lines add up to {net:,.2f}")
+    return {"lines_net": net, "discount_total": disc_total, "vat_pct": vat_pct, "vat_amount": vat,
+            "total_incl_vat": incl, "doc_final": final, "printed_total": printed_total, "printed_subtotal": printed_subtotal, "vat_extra": vat_extra,
+            "ok": problem is None, "problem": problem, "notes": notes}
+
+
+def _parse(text: str, default_vat: float = 5.0) -> dict:
     m = re.search(r"\{.*\}", text or "", re.S)
     if not m:
         raise ValueError("no json")
     d = json.loads(m.group(0))
-    lines = []
-    for ln in (d.get("lines") or [])[:60]:
-        if not isinstance(ln, dict):
-            continue
-        desc = _s(ln.get("description"), 200)
-        if not desc:
-            continue
-        qty = _num(ln.get("qty")) or 1.0
-        price = _num(ln.get("unit_price"))
-        total = _num(ln.get("total"))
-        if price is None and total is not None and qty:
-            price = round(total / qty, 2)
-        lines.append({"line_id": str(uuid.uuid4())[:8], "description": desc, "brand": _s(ln.get("brand"), 60), "model": _s(ln.get("model"), 80),
-                      "qty": qty, "unit": _s(ln.get("unit"), 12) or "pcs", "unit_price": price if price is not None else 0.0, "total": total if total is not None else _r2(qty * (price or 0))})
+    lines = [x for x in (_read_line(ln) for ln in (d.get("lines") or [])[:60] if isinstance(ln, dict)) if x]
+    od = _num(d.get("overall_discount"))
+    if od and od > 0:
+        _spread(lines, od)
+    cur = (_s(d.get("currency"), 3) or "AED").upper()
+    net = sum(l["total"] for l in lines)
+    pct, vamt = _num(d.get("vat_pct")), _num(d.get("vat_amount"))
+    if pct is None and vamt is not None:
+        pct = 0.0 if vamt == 0 else (round(vamt / net * 100, 2) if net else default_vat)
+        if pct and abs(pct - default_vat) <= 0.3:
+            pct = default_vat
+    if pct is None:
+        pct = default_vat if (bool(d.get("vat_extra")) or cur == "AED") else 0.0
+    printed, incl_vat = _num(d.get("total")), False
+    if (pct and printed is not None and not d.get("vat_extra") and abs(printed - net) <= TOLERANCE
+            and (d.get("prices_include_vat") or (vamt and abs(vamt - printed * pct / (100 + pct)) <= TOLERANCE))):
+        _ex_vat(lines, pct)   # the printed prices already include VAT → lines before VAT, the PO adds the VAT back
+        incl_vat = True
+    chk = check_totals(lines, pct, printed, None if incl_vat else _num(d.get("subtotal")), bool(d.get("vat_extra")))
+    if incl_vat:
+        chk["notes"].append(f"The document's prices include {pct:g}% VAT — the lines are shown before VAT")
+    elif pct and vamt is None and not d.get("vat_extra") and cur == "AED" and chk["ok"]:
+        chk["notes"].append(f"No VAT is printed — {pct:g}% VAT added; untick VAT if this supplier does not charge it")
     dt = str(d.get("doc_type") or "other").lower().replace(" ", "_")
     return {"doc_type": dt if dt in DOC_TYPES else "other",
             "supplier": {"name": _s(d.get("supplier_name"), 120), "trn": _s(d.get("supplier_trn"), 30), "phone": _s(d.get("supplier_phone"), 40), "email": _s(d.get("supplier_email"), 80),
                          "address": _s(d.get("supplier_address"), 200), "contact_person": _s(d.get("contact_person"), 80)},
             "ref_no": _s(d.get("ref_no"), 60), "doc_date": _date(d.get("doc_date_raw"), d.get("doc_date")), "valid_until": _date(None, d.get("valid_until")),
-            "payment_terms": _s(d.get("payment_terms"), 80), "delivery_days": int(_num(d.get("delivery_days")) or 0) or None, "currency": (_s(d.get("currency"), 3) or "AED").upper(),
-            "lines": lines, "subtotal": _num(d.get("subtotal")), "vat_amount": _num(d.get("vat_amount")), "total": _num(d.get("total")),
-            "prices_include_vat": bool(d.get("prices_include_vat")), "notes": _s(d.get("notes"), 160), "confidence": _num(d.get("confidence"))}
+            "payment_terms": _s(d.get("payment_terms"), 80), "delivery_days": int(_num(d.get("delivery_days")) or 0) or None, "currency": cur,
+            "lines": lines, "subtotal": chk["lines_net"], "vat_pct": pct, "vat_amount": chk["vat_amount"], "total": chk["total_incl_vat"], "vat_applies": pct > 0,
+            "check": chk, "prices_include_vat": bool(d.get("prices_include_vat")), "notes": _s(d.get("notes"), 160), "confidence": _num(d.get("confidence"))}
 
 
 async def _extract(pages: list) -> dict:
-    from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
-    key = os.environ.get("EMERGENT_LLM_KEY")
-    if not key:
+    from helpers.vision_read import read_pages
+    if not os.environ.get("EMERGENT_LLM_KEY"):
         raise HTTPException(status_code=503, detail="Quotation scanning is not configured (EMERGENT_LLM_KEY missing)")
-    chat = LlmChat(api_key=key, session_id=f"quotescan-{uuid.uuid4()}", system_message=SYSTEM).with_model(*MODEL)
-    msg = UserMessage(text="Extract the document fields and every priced line from the attached page(s). Reply with the JSON object only.",
-                      file_contents=[ImageContent(image_base64=base64.b64encode(p).decode()) for p in pages])
+    default_vat = float((await get_settings()).get("vat_pct") or 0)
+
+    async def _read(prompt: str) -> str:
+        try:   # pt.580 — retried automatically (a provider hiccup was surfacing as 'could not process this file')
+            return await read_pages(SYSTEM, prompt, pages, MODEL, "quotescan")
+        except Exception as e:  # noqa: BLE001
+            logger.error("quotescan: model call failed: %s", e)
+            raise HTTPException(status_code=502, detail="The reader could not process this file right now — please try again in a moment")
+    text = await _read("Extract the document fields and every priced line from the attached page(s). Reply with the JSON object only.")
     try:
-        text = await chat.send_message(msg)
-    except Exception as e:  # noqa: BLE001
-        logger.error("quotescan: model call failed: %s", e)
-        raise HTTPException(status_code=502, detail="The reader could not process this file right now — please try again in a moment")
-    try:
-        return _parse(text if isinstance(text, str) else str(text))
+        first = _parse(text, default_vat)
     except Exception:  # noqa: BLE001
         logger.warning("quotescan: unparseable model reply: %s", str(text)[:300])
         raise HTTPException(status_code=422, detail="Couldn't find a quotation in this file — upload the supplier's quotation / proforma (PDF or a sharp photo)")
+    if first["check"]["ok"]:
+        return first
+    # pt.580 — second, focused look when the numbers don't add up to the printed final amount
+    brief = {"lines": [{k: l[k] for k in ("description", "qty", "list_price", "discount", "total")} for l in first["lines"]],
+             "vat_pct": first["vat_pct"], "printed_total": first["check"]["printed_total"]}
+    try:
+        second = _parse(await _read(VERIFY.format(problem=first["check"]["problem"], first=json.dumps(brief))), default_vat)
+    except HTTPException:
+        return first
+    except Exception:  # noqa: BLE001
+        return first
+    second["check"]["second_look"] = True
+    return second if second["check"]["ok"] or not first["lines"] else first
 
 
 def _norm(s: str) -> str:
@@ -290,11 +410,25 @@ async def list_quote_scans(request: Request, status: str = "pending", limit: int
     return {"scans": rows, "direct_po": bool(caps["admin"])}
 
 
+def _ensure_check(scan: dict) -> dict:
+    """pt.580 — scans read before the discount / VAT check: derive the discount from 'price × qty' vs the line amount and check the totals."""
+    if scan.get("check"):
+        return scan
+    lines = []
+    for l in scan.get("lines") or []:
+        x = _read_line({**l, "unit_price": l.get("unit_price"), "net_amount": l.get("total")})
+        if x:
+            lines.append({**x, "line_id": l.get("line_id") or x["line_id"], "item_match": l.get("item_match")})
+    pct = 5.0 if (scan.get("vat_amount") or str(scan.get("currency") or "AED").upper() == "AED") else 0.0
+    chk = check_totals(lines, pct, _num(scan.get("total")), _num(scan.get("subtotal")))
+    return {**scan, "lines": lines, "check": chk, "vat_pct": pct, "vat_applies": pct > 0}
+
+
 @router.get("/quote-scan/{scan_id}")
 async def get_quote_scan(scan_id: str, request: Request):
     actor, settings, caps = await _ctx(request)
     await _gate(actor, caps, settings)
-    scan = await _get_scan(scan_id, actor, caps)
+    scan = _ensure_check(await _get_scan(scan_id, actor, caps))
     used = await already_used(scan.get("ref_no") or "", (scan.get("supplier") or {}).get("name") or "", (scan.get("supplier_match") or {}).get("supplier_id") or "") if scan.get("status") == "pending" else None
     return {**scan, "already_used": used, "already_used_text": _used_text(used) if used else "", "direct_po": bool(caps["admin"]), "default_branch": str(actor.get("branch_id") or settings.get("ho_branch") or "HO").upper()}
 
@@ -341,8 +475,12 @@ async def create_from_scan(scan_id: str, body: CreateIn, request: Request):
     scan = await _get_scan(scan_id, actor, caps)
     if scan["status"] != "pending":
         raise HTTPException(status_code=400, detail=f"This scan is already {scan['status']}" + (f" ({scan.get('po_number') or scan.get('pr_number')})" if scan.get("pr_number") else ""))
+    scan = _ensure_check(scan)
     if not body.lines:
         raise HTTPException(status_code=400, detail="Keep at least one line")
+    check = await review_check(scan, body)
+    if not check["ok"]:   # pt.580 — owner: blocked until the lines + VAT match the document's final amount
+        raise HTTPException(status_code=400, detail=check["problem"])
     used = await already_used(body.quote_ref or scan.get("ref_no") or "", body.supplier.name or (scan.get("supplier") or {}).get("name") or "", body.supplier.supplier_id or "")
     if used:  # pt.499 — never a second request / PO from the same supplier quotation
         raise HTTPException(status_code=409, detail=_used_text(used))
@@ -362,15 +500,45 @@ async def create_from_scan(scan_id: str, body: CreateIn, request: Request):
         raise
 
 
+def _net(ln: CreateLine) -> float:
+    return _r2(ln.line_total) if ln.line_total is not None else _r2(ln.qty * ln.unit_price)
+
+
+async def review_check(scan: dict, body: CreateIn) -> dict:
+    """pt.580 — the reviewed lines (after discounts) + VAT against the document's final amount. Every scanned line kept → the totals
+    must match (owner: blocked until they do). Some lines removed → a partial order of single items: no whole-document check."""
+    settings = await get_settings()
+    vat_on = body.vat_applies if body.vat_applies is not None else bool((scan.get("check") or {}).get("vat_pct", scan.get("vat_amount") or 0))
+    pct = float(settings.get("vat_pct") or 0) if vat_on else 0.0
+    final = body.final_amount if body.final_amount is not None else (scan.get("check") or {}).get("doc_final")
+    for ln in body.lines:
+        if ln.discount and ln.list_price is not None and abs(_r2(ln.list_price * ln.qty) - _r2(ln.discount) - _net(ln)) > 0.05:
+            return {"ok": False, "problem": f"{ln.description}: {ln.list_price:,.2f} × {ln.qty:g} less discount {ln.discount:,.2f} does not equal the line amount {_net(ln):,.2f}", "vat_pct": pct}
+    complete = len(body.lines) >= len(scan.get("lines") or [])
+    chk = check_totals([{"total": _net(ln), "discount": ln.discount} for ln in body.lines], pct, final)
+    chk.update({"complete": complete, "vat_pct": pct, "final_confirmed": final})
+    if not complete:
+        chk.update(ok=True, problem=None, notes=chk["notes"] + [f"Partial order: {len(body.lines)} of {len(scan.get('lines') or [])} line(s) — the document total is not compared"])
+    return chk
+
+
 async def _create_from_scan(scan: dict, body: CreateIn, actor: dict, settings: dict, caps: dict, request: Request) -> dict:
     scan_id = scan["scan_id"]
+    check = await review_check(scan, body)
     sup = await _supplier_for(body.supplier, actor, body.quote_ref or scan.get("ref_no") or "")
     just = (body.justification or "").strip() or f"Supplier quotation {body.quote_ref or scan.get('ref_no') or ''} from {sup['name']} (scanned)".strip()
     # pt.545 — the request follows the supplier: UAE → AED, India / other → USD; unknown country → the currency read off the quotation
     cur = fx.supplier_currency(sup) or ("USD" if str(scan.get("currency") or "").upper() == "USD" else "AED")
+
+    def _pr_line(l: CreateLine) -> PRLine:   # pt.580 — net price after discount; an uneven net / qty is kept as a whole-line price
+        net = _net(l)
+        even = abs(_r2(net / l.qty) * l.qty - net) < 0.005
+        return PRLine(item_id=l.item_id or None, description=l.description, brand=l.brand or "", model=l.model or "", qty=l.qty, unit=l.unit or "pcs",
+                      est_unit_price=_r2(net / l.qty) if even else round(net / l.qty, 4), price_is_total=not even, line_total=None if even else net,
+                      list_price=l.list_price if l.discount else None, discount=l.discount or None)
     pr_in = RequisitionIn(branch=body.branch, department=body.department or "", needed_by=body.needed_by or None, justification=just, request_type="purchase", category_id=body.category_id or None,
-                          attachment_ids=[scan["file_id"]], currency=cur,
-                          lines=[PRLine(item_id=l.item_id or None, description=l.description, brand=l.brand or "", model=l.model or "", qty=l.qty, unit=l.unit or "pcs", est_unit_price=l.unit_price) for l in body.lines])
+                          attachment_ids=[scan["file_id"]], currency=cur, vat_applies=check["vat_pct"] > 0,
+                          lines=[_pr_line(l) for l in body.lines])
     pr = await create_requisition(pr_in, request)
     pr_id = pr["pr_id"]
     terms = (body.payment_terms or "").strip() or sup.get("payment_terms") or ""
@@ -388,8 +556,14 @@ async def _create_from_scan(scan: dict, body: CreateIn, actor: dict, settings: d
     q = await _create_quotation(pr, sup, QuotationIn(supplier_id=sup["supplier_id"], quote_ref=body.quote_ref or scan.get("ref_no") or "", quote_date=body.quote_date or scan.get("doc_date"),
                                                       valid_until=body.valid_until or scan.get("valid_until"), delivery_days=body.delivery_days, payment_terms=terms,
                                                       notes=(body.notes or "").strip() or "Read from the scanned quotation",
-                                                      lines=[QuoteLine(line_id=ln["line_id"], unit_price=_r2(ln.get("est_unit_price")), qty=float(ln["qty"])) for ln in pr["lines"]]), actor, settings)
+                                                      lines=[QuoteLine(line_id=ln["line_id"], unit_price=_r2(ln.get("est_unit_price")), qty=float(ln["qty"]),
+                                                                       line_total=_r2(ln["est_total"]) if ln.get("price_is_total") else None,
+                                                                       list_price=ln.get("list_price"), discount=ln.get("discount")) for ln in pr["lines"]]), actor, settings)
     pr = await _apply_quote_selection(pr, q, actor, "scanned quotation")
+    checked = (f"Checked against the document: {fx.money(check['total_incl_vat'], cur)} incl. VAT"
+               + ("" if check.get("final_confirmed") == (scan.get("check") or {}).get("doc_final") else " (final amount typed by the reviewer)")) if check.get("complete") else "; ".join(check.get("notes") or [])
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"scan_check": {k: check.get(k) for k in ("complete", "lines_net", "discount_total", "vat_pct", "vat_amount", "total_incl_vat", "final_confirmed", "notes")}},
+                                                             "$push": {"history": _hist(actor, "scan_totals_checked", checked)}})
     conv = ConvertIn(quote_id=q["quote_id"], expected_delivery=expected, payment_terms=terms, notes=(body.notes or "").strip())
     ts = _now()
     if caps["admin"]:
@@ -460,10 +634,12 @@ async def from_whatsapp(emp: dict, data: bytes, ctype: str, ext: str) -> dict:
         return {"scan": None, "reply": f"I couldn't read that as a quotation ({e.detail}). Please send a clearer PDF / photo, or upload it in the app."}
     scan = await _save_scan(doc, fields, actor, "whatsapp")
     sup = scan["supplier"].get("name") or "supplier not read"
-    tot = f"{scan.get('currency') or 'AED'} {scan['total']:,.2f}" if scan.get("total") is not None else "total not read"
+    tot = f"{scan.get('currency') or 'AED'} {scan['total']:,.2f} incl. VAT" if scan.get("total") is not None else "total not read"   # pt.580
     kind = {"quotation": "quotation", "proforma": "proforma invoice", "purchase_order": "purchase order", "invoice": "invoice"}.get(scan["doc_type"], "document")
     direct = await _is_admin(emp["employee_id"])
     tail = "Review it and the PO is created at once" if direct else "Review it and it goes for approval — the PO is raised automatically when approved"
+    if not (scan.get("check") or {}).get("ok", True):
+        tail = f"⚠ {scan['check']['problem']} — correct it in the review. {tail}"
     used = await already_used(scan.get("ref_no") or "", scan["supplier"].get("name") or "", (scan.get("supplier_match") or {}).get("supplier_id") or "")
     if used:
         tail = f"⚠ {_used_text(used)} Review"

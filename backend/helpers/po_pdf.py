@@ -289,8 +289,11 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
     lines = list(ctx.get("lines") or [])
     weights = bool(ctx.get("weights"))
     all_total = bool(lines) and all(ln.get("price_is_total") for ln in lines)   # every line priced as a whole → no Price/Unit column
+    disc_on = any(float(ln.get("discount") or 0) > 0 for ln in lines)   # pt.580 — supplier discount: price before discount · discount · net amount
     if weights:
         cols = [("SI<br/>NO", 30), ("Item", None), ("Gross Wt.<br/>(g)", 62), ("Net Wt.<br/>(g)", 62), ("Pieces", 54)] + ([] if all_total else [(f"Price/Unit<br/>({mark})", 70)]) + [(f"Amount<br/>({mark})", 88)]   # pt.552 — gold / diamond: pieces
+    elif disc_on:
+        cols = [("SI<br/>NO", 30), ("Item", None), ("Brand name", 58), (f"Price/Unit<br/>({mark})", 66), ("Quantity", 58), (f"Discount<br/>({mark})", 62), (f"Net amount<br/>({mark})", 74)]
     else:
         cols = [("SI<br/>NO", 36), ("Item", None), ("Brand name", 80), (f"Price/Unit<br/>({mark})", 70), ("Quantity", 60), (f"Amount<br/>({mark})", 75)]
     fixed = sum(w for _, w in cols if w)
@@ -308,12 +311,18 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
             item += f"<br/><font size={9.5 * f:.1f} color='#8A6A12'>{_esc(ln['ornament'])}</font>"
         if ln.get("asset"):   # pt.515 — company asset (IT / furniture); tags once the goods are received
             item += f"<br/><font size={9.5 * f:.1f} color='#D83A5D'>Company asset{': ' + _esc(', '.join(ln.get('asset_tags') or [])) if ln.get('asset_tags') else ' — tag on receipt'}</font>"
-        price = Paragraph("—" if ln.get("price_is_total") and float(ln.get("qty") or 0) != 1 else _money(ln.get("unit_price")), S["body_r"])
+        has_disc = float(ln.get("discount") or 0) > 0
+        if weights and has_disc:
+            item += f"<br/><font size={9.5 * f:.1f}>Less discount: {_money(ln['discount'])}</font>"
+        price = Paragraph("—" if ln.get("price_is_total") and float(ln.get("qty") or 0) != 1 else _money(ln.get("list_price") if has_disc and not weights and ln.get("list_price") is not None else ln.get("unit_price")), S["body_r"])
         if weights:
             gsum += float(ln.get("gross_weight") or 0)
             nsum += float(ln.get("net_weight") or 0)
             rows.append([Paragraph(str(n), S["body_c"]), Paragraph(item, S["body"]), Paragraph(_wt(ln.get("gross_weight")), S["body_r"]), Paragraph(_wt(ln.get("net_weight")), S["body_r"]),
                          Paragraph(_pcs(ln.get("qty")), S["body_r"])] + ([] if all_total else [price]) + [Paragraph(_money(ln.get("amount")), S["body_r"])])
+        elif disc_on:
+            rows.append([Paragraph(str(n), S["body_c"]), Paragraph(item, S["body"]), Paragraph(_esc(ln.get("brand") or ""), S["body_c"]), price, Paragraph(_qty(ln.get("qty")), S["body_r"]),
+                         Paragraph(f"− {_money(ln['discount'])}" if has_disc else "—", S["body_r"]), Paragraph(_money(ln.get("amount")), S["body_r"])])
         else:
             rows.append([Paragraph(str(n), S["body_c"]), Paragraph(item, S["body"]), Paragraph(_esc(ln.get("brand") or ""), S["body_c"]),
                          price, Paragraph(_qty(ln.get("qty")), S["body_r"]), Paragraph(_money(ln.get("amount")), S["body_r"])])

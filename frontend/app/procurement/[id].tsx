@@ -17,7 +17,7 @@ import { PoDateSheet } from '../../components/procurement/PoDateSheet';
 import { ResendApprovalCard } from '../../components/procurement/ResendApprovalCard';
 import { Chain, ACTION_META, Action, InboxRow, ActionModal, useRequisitionAction, money, ddmmyyyy, DONE_STATES, Step, forName } from '../../components/procurement/shared';
 
-type Line = { line_id: string; description: string; qty: number; unit?: string; est_unit_price?: number; est_total?: number; item_id?: string | null; price_is_total?: boolean; gross_weight?: number | null; net_weight?: number | null; brand?: string; model?: string; ornament_text?: string };
+type Line = { line_id: string; description: string; qty: number; unit?: string; est_unit_price?: number; est_total?: number; item_id?: string | null; price_is_total?: boolean; gross_weight?: number | null; net_weight?: number | null; brand?: string; model?: string; ornament_text?: string; list_price?: number | null; discount?: number | null };
 type Approval = { stage: string; stage_label: string; action: string; by: { name: string; employee_id?: string }; at: string; note?: string; on_behalf?: boolean };
 type PR = {
   pr_id: string; number: string; branch: string; department?: string; for_department?: string; status: string; status_label: string; stage_label: string; type_label: string; request_type?: string;
@@ -27,7 +27,7 @@ type PR = {
   po?: { po_id?: string; number?: string; status?: string; total?: number; supplier?: { name?: string }; expected_delivery?: string; can_receive?: boolean; can_set_po_date?: boolean; po_date?: string | null; po_date_reason?: string; created_at?: string; version?: number; po_date_resend?: boolean; po_date_limit?: { days?: number; from?: string; earliest?: string; note?: string }; approval_wait?: { name: string; label: string; can_resend: boolean; resent?: { at?: string; by_name?: string } | null } | null; approval_resent?: { at?: string; by_name?: string } | null } | null; external_po?: { po_number?: string; supplier_name?: string; total?: number; expected_delivery?: string } | null;
   invoice?: { inv_number?: string; status?: string; total?: number } | null; ticket_number?: string | null; ticket_id?: string | null; setup_tickets?: { ticket_id: string; ticket_number: string; kind_label?: string }[];
   is_aging?: boolean; aging_days?: number; over_budget?: boolean; submitted_at?: string; created_at?: string; po_issuers?: { name: string }[]; post_approval?: Record<string, boolean>;
-  currency?: string; fx_text?: string; est_total_fc?: number; vat_applies?: boolean; payment_condition?: string; with_weights?: boolean;  // pt.544
+  currency?: string; fx_text?: string; est_total_fc?: number; vat_applies?: boolean; est_subtotal?: number; est_subtotal_fc?: number; est_vat?: number; est_vat_fc?: number; est_vat_pct?: number; payment_condition?: string; with_weights?: boolean;  // pt.544
   company_seal?: boolean; po_date_preset?: { po_date: string; reason?: string } | null;  // pt.552
   can_resend_approval?: boolean; approval_resent?: { at?: string; by_name?: string; stage?: string } | null;  // pt.572
 };
@@ -120,6 +120,8 @@ export default function RequisitionDetail() {
 
           <View style={styles.card} testID="pr-detail-lines">
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><Text style={styles.cardTitle}>Items</Text><DhText style={styles.total} testID="pr-detail-total" text={money(cur === 'AED' ? pr.est_total : (pr.est_total_fc ?? pr.est_total), cur)} /></View>
+            {Number(pr.est_vat) > 0 ? <DhText style={[styles.sub, { textAlign: 'right' }]} testID="pr-detail-vat-split" text={`incl. VAT ${Number(pr.est_vat_pct || 0)}% · ${money(Number(cur === 'AED' ? pr.est_subtotal : pr.est_subtotal_fc), cur)} + VAT ${money(Number(cur === 'AED' ? pr.est_vat : pr.est_vat_fc), cur)}`} />
+              : (pr.request_type || 'purchase') === 'purchase' ? <Text style={[styles.sub, { textAlign: 'right' }]} testID="pr-detail-vat-split">No VAT</Text> : null}
             {cur !== 'AED' && <View style={{ flexDirection: 'row', flexWrap: 'wrap' }} testID="pr-detail-total-aed"><Text style={styles.sub}>Dirham value </Text><DhText style={styles.sub} text={`${money(pr.est_total)} · ${pr.fx_text || ''}`} /></View>}
             {pr.lines.map((l, i) => (
               <View key={l.line_id || i} style={styles.line} testID={`pr-detail-line-${i}`}>
@@ -127,7 +129,8 @@ export default function RequisitionDetail() {
                   <Text style={styles.lineDesc}>{l.description}</Text>
                   {!!l.ornament_text && <Text style={[styles.sub, { color: '#8A6A12', fontWeight: '700' }]} testID={`pr-detail-ornament-${i}`}>{l.ornament_text}</Text>}
                   {!!(l.brand || l.model) && <Text style={styles.sub}>{[l.brand && `Brand: ${l.brand}`, l.model && `Model: ${l.model}`].filter(Boolean).join(' · ')}</Text>}
-                  <DhText style={styles.sub} text={`${Number(l.qty)} ${pr.with_weights ? 'pcs' : l.unit || 'pcs'}${l.price_is_total ? ' · priced for the line' : l.est_unit_price ? ` × ${money(l.est_unit_price, cur)}` : ''}`} />
+                  <DhText style={styles.sub} text={`${Number(l.qty)} ${pr.with_weights ? 'pcs' : l.unit || 'pcs'}${Number(l.discount) > 0 && l.list_price != null ? ` × ${money(l.list_price, cur)}` : l.price_is_total ? ' · priced for the line' : l.est_unit_price ? ` × ${money(l.est_unit_price, cur)}` : ''}`} />
+                  {Number(l.discount) > 0 && <DhText style={[styles.sub, { color: '#047857', fontWeight: '700' }]} testID={`pr-detail-discount-${i}`} text={`less discount ${money(Number(l.discount), cur)}`} />}
                   {!!pr.with_weights && <Text style={styles.sub} testID={`pr-detail-weights-${i}`}>Gross {grams(l.gross_weight)} · Net {grams(l.net_weight)}</Text>}
                 </View>
                 <DhText style={styles.lineAmt} text={money(l.est_total || (Number(l.qty) || 0) * (l.est_unit_price || 0), cur)} />

@@ -263,13 +263,15 @@ export default function PurchaseOrderDetail() {
               { h: 'Received', right: true, render: (l) => <span className={Number(l.received_qty) >= Number(l.qty) ? 'text-moss font-bold' : Number(l.received_qty) > 0 ? 'text-amber font-bold' : 'text-ink/40'}>{qty(l.received_qty)}</span> },
               { h: 'Invoiced', right: true, render: (l) => <span className="text-ink/60">{qty(l.invoiced_qty)}</span> },
               ...(po.with_weights ? [{ h: 'Gross / Net wt.', right: true, render: (l) => <span className="num text-[12px]" data-testid={`po-line-weights-${l.line_id}`}>{grams(l.gross_weight)} / {grams(l.net_weight)}</span> }] : []),
-              { h: 'Unit price', right: true, render: (l) => <span className={l.price_is_total ? 'text-ink/50' : ''}>{money(l.unit_price)}</span> },
-              { h: 'Total', right: true, render: (l) => <><b>{money(l.total)}</b>{l.price_is_total && <div className="text-[10.5px] text-ink/45">priced for the line</div>}</> },
+              { h: 'Unit price', right: true, render: (l) => <span className={l.price_is_total ? 'text-ink/50' : ''}>{Number(l.discount) > 0 && l.list_price != null ? <span data-testid={`po-line-list-price-${l.line_id}`}>{money(l.list_price)}</span> : money(l.unit_price)}</span> },
+              ...(po.lines.some((l) => Number(l.discount) > 0) ? [{ h: 'Discount', right: true, render: (l) => (Number(l.discount) > 0 ? <span className="num text-moss" data-testid={`po-line-discount-${l.line_id}`}>− {money(l.discount)}</span> : <span className="text-ink/30">—</span>) }] : []),
+              { h: po.lines.some((l) => Number(l.discount) > 0) ? 'Net amount' : 'Total', right: true, render: (l) => <><b>{money(l.total)}</b>{l.price_is_total && <div className="text-[10.5px] text-ink/45">priced for the line</div>}</> },
             ]} />
             <div className="px-4 py-3 border-t border-ink/[0.06] text-[13px] space-y-1">
-              <div className="flex justify-end gap-6"><span className="text-ink/55">Subtotal</span><span className="num w-32 text-right">{money(po.subtotal)}</span></div>
-              <div className="flex justify-end gap-6"><span className="text-ink/55">VAT {po.vat_pct}%</span><span className="num w-32 text-right">{money(po.vat_amount)}</span></div>
-              <div className="flex justify-end gap-6 font-extrabold text-base"><span>Total</span><span className="num w-32 text-right" data-testid="po-total">{money(po.total)}</span></div>
+              {Number(po.discount_total) > 0 && <div className="flex justify-end gap-6"><span className="text-ink/55">Discount included</span><span className="num w-32 text-right text-moss" data-testid="po-discount-total">− {money(po.discount_total)}</span></div>}
+              <div className="flex justify-end gap-6"><span className="text-ink/55">Subtotal (before VAT)</span><span className="num w-32 text-right" data-testid="po-subtotal">{money(po.subtotal)}</span></div>
+              <div className="flex justify-end gap-6"><span className="text-ink/55">VAT {po.vat_pct}%</span><span className="num w-32 text-right" data-testid="po-vat">{money(po.vat_amount)}</span></div>
+              <div className="flex justify-end gap-6 font-extrabold text-base"><span>{Number(po.vat_amount) > 0 ? 'Total incl. VAT' : 'Total'}</span><span className="num w-32 text-right" data-testid="po-total">{money(po.total)}</span></div>
               {cur !== 'AED' && <div className="flex justify-end gap-6 text-[12px] text-ink/55" data-testid="po-total-aed"><span>AED value · <DhText text={po.fx_text || ''} /></span><span className="num w-32 text-right font-bold text-ink">{fmtMoney(po.total_aed)}</span></div>}
             </div>
           </Card>

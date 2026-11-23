@@ -12,7 +12,9 @@ import { DueFields, dueBody, dueReady } from '../components/IssueDue';
 /* pt.434 — Scan a supplier quotation (PDF / photo) → review what was read → request + quotation + PO in one go.
    Admins: PO created at once. Everyone else: the request goes through the normal approval chain, PO auto-raised on approval. */
 const VIA_ICON = { web: Globe, app: Smartphone, whatsapp: MessageCircle };
-const blankLine = () => ({ line_id: Math.random().toString(36).slice(2, 10), description: '', brand: '', model: '', qty: 1, unit: 'pcs', unit_price: 0, item_id: '' });
+const blankLine = () => ({ line_id: Math.random().toString(36).slice(2, 10), description: '', brand: '', model: '', qty: 1, unit: 'pcs', list_price: 0, discount: 0, item_id: '' });
+/* pt.580 — price before discount × qty − discount = net amount (before VAT) */
+const lineNet = (l) => Math.round((Number(l.qty || 0) * Number(l.list_price || 0) - Number(l.discount || 0)) * 100) / 100;
 
 /* pt.435 — straight from the result: issue the fresh PO (signatures permitting) and e-mail the PDF to the supplier */
 function EmailPoCard({ po, onSent }) {
@@ -90,7 +92,8 @@ export default function QuoteScan() {
     sup: { contact_person: s.supplier?.contact_person || '', phone: s.supplier?.phone || '', email: s.supplier?.email || '', address: s.supplier?.address || '', trn: s.supplier?.trn || '' },
     quote_ref: s.ref_no || '', quote_date: s.doc_date || '', valid_until: s.valid_until || '', payment_terms: s.payment_terms || '', delivery_days: s.delivery_days ?? '',
     expected_delivery: '', notes: s.notes || '',
-    lines: (s.lines || []).map((l) => ({ ...l, item_id: l.item_match?.item_id || '' })),
+    lines: (s.lines || []).map((l) => ({ ...l, list_price: l.list_price ?? l.unit_price ?? 0, discount: l.discount || 0, item_id: l.item_match?.item_id || '' })),
+    vat_applies: s.vat_applies ?? (s.check?.vat_pct ?? 5) > 0, final_amount: s.check?.doc_final ?? '',
   });
 
   const pick = async (files) => {
@@ -106,15 +109,24 @@ export default function QuoteScan() {
   };
 
   const setL = (i, patch) => setForm((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
-  const subtotal = useMemo(() => (form?.lines || []).reduce((a, l) => a + Number(l.qty || 0) * Number(l.unit_price || 0), 0), [form]);
-  const vatPct = Number(lk.vat_pct ?? 5);
-  const readTotal = scan?.total;
-  const mismatch = readTotal != null && Math.abs(readTotal - subtotal * (1 + vatPct / 100)) > 1 && Math.abs(readTotal - subtotal) > 1;
+  const subtotal = useMemo(() => (form?.lines || []).reduce((a, l) => a + lineNet(l), 0), [form]);
+  const discTotal = useMemo(() => (form?.lines || []).reduce((a, l) => a + Number(l.discount || 0), 0), [form]);
+  const qcur = ['AED', 'USD', 'INR'].includes(String(scan?.currency || '').toUpperCase()) ? String(scan.currency).toUpperCase() : 'AED';
+  const vatPct = form?.vat_applies ? Number(lk.vat_pct ?? 5) : 0;
+  const vat = Math.round(subtotal * vatPct) / 100;
+  const totalIncl = Math.round((subtotal + vat) * 100) / 100;
+  // pt.580 — owner: blocked until the lines + VAT equal the document's final amount (every scanned line kept); fewer lines = a partial order
+  const complete = !!form && form.lines.length >= (scan?.lines?.length || 0);
+  const finalNum = form?.final_amount === '' || form?.final_amount == null ? null : Number(form.final_amount);
+  const badLine = (form?.lines || []).find((l) => lineNet(l) < 0);
+  const mismatch = !!form && complete && (finalNum == null || Math.abs(totalIncl - finalNum) > 1);
 
   const create = async () => {
     if (!form.lines.length) return toast('Keep at least one line', 'error');
     if (form.lines.some((l) => !l.description.trim())) return toast('Every line needs a description', 'error');
     if (!form.supplier_id && !form.supplier_name.trim()) return toast('Who is the quotation from?', 'error');
+    if (badLine) return toast(`${badLine.description || 'A line'}: the discount is more than the price`, 'error');
+    if (mismatch) return toast('The lines + VAT must equal the final amount on the document', 'error');
     setSaving(true);
     try {
       const body = {
@@ -122,7 +134,8 @@ export default function QuoteScan() {
         supplier: { supplier_id: form.supplier_id || null, name: form.supplier_name, ...form.sup, payment_terms: form.payment_terms },
         quote_ref: form.quote_ref, quote_date: form.quote_date || null, valid_until: form.valid_until || null, payment_terms: form.payment_terms,
         delivery_days: form.delivery_days === '' ? null : Number(form.delivery_days), expected_delivery: form.expected_delivery || null, notes: form.notes,
-        lines: form.lines.map((l) => ({ description: l.description.trim(), brand: l.brand || '', model: l.model || '', qty: Number(l.qty), unit: l.unit || 'pcs', unit_price: Number(l.unit_price || 0), item_id: l.item_id || null })),
+        lines: form.lines.map((l) => { const net = lineNet(l), q = Number(l.qty) || 1, d = Number(l.discount || 0); return ({ description: l.description.trim(), brand: l.brand || '', model: l.model || '', qty: Number(l.qty), unit: l.unit || 'pcs', unit_price: Math.round(net / q * 10000) / 10000, line_total: net, list_price: d > 0 ? Number(l.list_price || 0) : null, discount: d > 0 ? d : null, item_id: l.item_id || null }); }),
+        vat_applies: !!form.vat_applies, final_amount: finalNum,
       };
       const r = await post(`/api/procurement/quote-scan/${scanId}/create`, body);
       setResult(r);
@@ -146,8 +159,8 @@ export default function QuoteScan() {
           <div className="flex items-start gap-3">
             <CheckCircle2 size={28} className="text-moss shrink-0" />
             <div className="text-[13.5px] flex-1">
-              {po ? <p>The purchase order to <b>{po.supplier?.name}</b> for <b>{money(po.total)}</b> is ready — e-mail it to the supplier below, or open it to check the print details first.</p>
-                : <p>Request <b>{pr.number}</b> ({money(pr.est_total)} to <b>{pr.selected_supplier_name}</b>) is now with <b>{result.next_stage}</b>. The purchase order is raised automatically the moment the chain approves — you'll get a message.</p>}
+              {po ? <p>The purchase order to <b>{po.supplier?.name}</b> for <b>{money(po.total)}</b>{Number(po.vat_amount) > 0 ? ' incl. VAT' : ''} is ready — e-mail it to the supplier below, or open it to check the print details first.</p>
+                : <p>Request <b>{pr.number}</b> ({money(pr.est_total)}{Number(pr.est_vat) > 0 ? ' incl. VAT' : ''} to <b>{pr.selected_supplier_name}</b>) is now with <b>{result.next_stage}</b>. The purchase order is raised automatically the moment the chain approves — you'll get a message.</p>}
               <div className="flex flex-wrap gap-2 mt-4">
                 {po && <button className="btn-primary" onClick={() => nav(`/purchase-orders/${po.po_id}`)} data-testid="qs-open-po">Open {po.number}</button>}
                 <button className="btn-ghost" onClick={() => nav(`/requisitions/${pr.pr_id}`)} data-testid="qs-open-pr">Open request {pr.number}</button>
@@ -185,7 +198,7 @@ export default function QuoteScan() {
                     <I size={15} className="text-ink/40 shrink-0" />
                     <div className="flex-1 min-w-0"><div className="font-bold truncate">{s.supplier?.name || 'Supplier not read'} <span className="text-ink/40 font-normal">· {s.ref_no || 'no ref'}</span></div>
                       <div className="text-[11.5px] text-ink/50">{s.lines?.length || 0} line(s) · {s.file?.name} · {fmtDate(s.created_at)}{s.created_by?.name ? ` · ${s.created_by.name}` : ''}</div></div>
-                    <b className="num">{s.total != null ? money(s.total) : '—'}</b>
+                    <b className="num">{s.total != null ? money(s.total) : '—'}{s.check && <span className="block text-[10.5px] text-ink/45 font-normal text-right">incl. VAT</span>}</b>
                   </button>); })}
               </div>
             )}
@@ -226,7 +239,7 @@ export default function QuoteScan() {
             <Card title="Items quoted" right={<button className="btn-ghost btn-sm" onClick={() => setForm((f) => ({ ...f, lines: [...f.lines, blankLine()] }))} data-testid="qs-add-line"><Plus size={14} /> Add line</button>} testId="qs-lines-card">
               <div className="overflow-x-auto">
                 <table className="w-full text-[13px]" data-testid="qs-lines">
-                  <thead><tr><th className="th">Description</th><th className="th">Brand</th><th className="th">Model</th><th className="th text-right">Qty</th><th className="th">Unit</th><th className="th text-right">Unit price</th><th className="th text-right">Total</th><th className="th" /></tr></thead>
+                  <thead><tr><th className="th">Description</th><th className="th">Brand</th><th className="th">Model</th><th className="th text-right">Qty</th><th className="th">Unit</th><th className="th text-right">Price / unit</th><th className="th text-right">Discount</th><th className="th text-right">Net amount</th><th className="th" /></tr></thead>
                   <tbody>
                     {form.lines.map((l, i) => (
                       <tr key={l.line_id} data-testid={`qs-line-${i}`}>
@@ -235,20 +248,29 @@ export default function QuoteScan() {
                         <td className="td w-28"><Input value={l.model} onChange={(e) => setL(i, { model: e.target.value })} data-testid={`qs-line-model-${i}`} /></td>
                         <td className="td w-28"><Input type="number" min="0.001" step="any" className="text-right !px-2" value={l.qty} onChange={(e) => setL(i, { qty: e.target.value })} data-testid={`qs-line-qty-${i}`} /></td>
                         <td className="td w-24"><Input className="!px-2" value={l.unit} onChange={(e) => setL(i, { unit: e.target.value })} data-testid={`qs-line-unit-${i}`} /></td>
-                        <td className="td w-32"><Input type="number" min="0" step="any" className="text-right !px-2" value={l.unit_price} onChange={(e) => setL(i, { unit_price: e.target.value })} data-testid={`qs-line-price-${i}`} /></td>
-                        <td className="td text-right num font-bold" data-testid={`qs-line-total-${i}`}>{money(Number(l.qty || 0) * Number(l.unit_price || 0))}</td>
+                        <td className="td w-32"><Input type="number" min="0" step="any" className="text-right !px-2" value={l.list_price} onChange={(e) => setL(i, { list_price: e.target.value })} data-testid={`qs-line-price-${i}`} /></td>
+                        <td className="td w-28"><Input type="number" min="0" step="any" className="text-right !px-2" value={l.discount} onChange={(e) => setL(i, { discount: e.target.value })} data-testid={`qs-line-discount-${i}`} /></td>
+                        <td className={`td text-right num font-bold ${lineNet(l) < 0 ? 'text-rust' : ''}`} data-testid={`qs-line-total-${i}`}>{money(lineNet(l), qcur)}</td>
                         <td className="td"><button className="text-ink/40 hover:text-rust" onClick={() => setForm((f) => ({ ...f, lines: f.lines.filter((_, j) => j !== i) }))} data-testid={`qs-line-del-${i}`} aria-label="Remove line"><Trash2 size={14} /></button></td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-              <div className="flex flex-wrap justify-end gap-6 mt-3 text-[13px]">
-                <div>Subtotal <b className="num" data-testid="qs-subtotal">{money(subtotal)}</b></div>
-                <div>VAT {vatPct}% <b className="num">{money(subtotal * vatPct / 100)}</b></div>
-                <div>Total <b className="num text-[15px]" data-testid="qs-total">{money(subtotal * (1 + vatPct / 100))}</b></div>
+              <div className="flex flex-wrap justify-end items-center gap-x-6 gap-y-2 mt-3 text-[13px]">
+                {discTotal > 0 && <div>Discount <b className="num" data-testid="qs-discount-total">− {money(discTotal, qcur)}</b></div>}
+                <div>Subtotal (after discount) <b className="num" data-testid="qs-subtotal">{money(subtotal, qcur)}</b></div>
+                <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={!!form.vat_applies} onChange={(e) => setForm((f) => ({ ...f, vat_applies: e.target.checked }))} data-testid="qs-vat-applies" /> VAT {Number(lk.vat_pct ?? 5)}% <b className="num" data-testid="qs-vat">{money(vat, qcur)}</b></label>
+                <div>Total incl. VAT <b className="num text-[15px]" data-testid="qs-total">{money(totalIncl, qcur)}</b></div>
               </div>
-              {mismatch && <Notice tone="warn" testId="qs-total-mismatch">The document says <b>{money(readTotal)}</b> but the lines add up to <b>{money(subtotal * (1 + vatPct / 100))}</b> — a line may have been misread. Please compare with the PDF.</Notice>}
+              <div className="mt-3 grid gap-2 sm:grid-cols-[260px_1fr] items-end" data-testid="qs-final-box">
+                <Field label="Final amount on the document (incl. VAT)" hint={scan.check?.printed_total != null ? <span data-testid="qs-printed-total">Read off the document: {money(scan.check.printed_total, qcur)}</span> : 'Not read — type it from the document'}>
+                  <Input type="number" min="0" step="any" className="text-right" value={form.final_amount} onChange={(e) => setForm((f) => ({ ...f, final_amount: e.target.value }))} data-testid="qs-final-amount" />
+                </Field>
+                <div className="text-[11.5px] text-ink/55 space-y-0.5" data-testid="qs-check-notes">{(scan.check?.notes || []).map((n, k) => <div key={k}>• {n}</div>)}{scan.check?.second_look && <div>• Read twice — the numbers were checked a second time</div>}</div>
+              </div>
+              {!complete && <Notice tone="info" testId="qs-partial">Partial order — {form.lines.length} of {scan.lines?.length || 0} quoted line(s) kept, so the document's final amount is not compared. Each line's price, discount and amount still has to add up.</Notice>}
+              {mismatch && <Notice tone="error" testId="qs-total-mismatch">{finalNum == null ? <>Type the <b>final amount</b> printed on the document (incl. VAT) to continue.</> : <>The lines add up to <b>{money(totalIncl, qcur)}</b>{vat > 0 ? ' incl. VAT' : ''}, but the document's final amount is <b>{money(finalNum, qcur)}</b> (difference {money(totalIncl - finalNum, qcur)}). Check the prices, discounts and VAT against the PDF — the order can't be created until they match.</>}</Notice>}
             </Card>
           </div>
           <div className="space-y-4">
@@ -280,7 +302,7 @@ export default function QuoteScan() {
             <Card testId="qs-actions">
               <Notice tone={caps.admin ? 'success' : 'info'} testId="qs-mode-note">{caps.admin ? <><b>Admin</b> — the purchase order is created immediately, no approval needed.</> : <><Clock3 size={13} className="inline -mt-0.5" /> Goes through the normal approval chain; the PO is raised automatically once approved.</>}</Notice>
               <div className="flex flex-col gap-2 mt-3">
-                <button className="btn-primary w-full" disabled={saving || !!scan.already_used} onClick={create} data-testid="qs-create">{saving ? 'Creating…' : caps.admin ? <><CheckCircle2 size={15} /> Create purchase order</> : <><Send size={15} /> Create & send for approval</>}</button>
+                <button className="btn-primary w-full" disabled={saving || !!scan.already_used || mismatch || !!badLine} onClick={create} data-testid="qs-create">{saving ? 'Creating…' : caps.admin ? <><CheckCircle2 size={15} /> Create purchase order</> : <><Send size={15} /> Create & send for approval</>}</button>
                 <button className="btn-ghost w-full" disabled={saving} onClick={discard} data-testid="qs-discard">Discard scan</button>
               </div>
             </Card>

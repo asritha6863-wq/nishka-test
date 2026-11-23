@@ -182,7 +182,8 @@ async def preview(request: Request, designation: str = "", role: str = "", start
         return {"outcome": "no_profile", "profile": None, "lines": [], "steps": [], "est_total": 0,
                 "summary": f"No kit profile matches “{desig or role}” — on Save, HR and the IT head get a one-tap “pick the kit” alert. Add the designation to a kit in “New-joiner kits” to make it automatic."}
     lines = await kit_lines(profile)
-    est = round(sum(l["qty"] * l["est_unit_price"] for l in lines), 2)
+    from routes.procurement import get_settings as _gs
+    est = round(sum(l["qty"] * l["est_unit_price"] for l in lines) * (1 + float((await _gs()).get("vat_pct") or 0) / 100), 2)   # pt.580 — incl. VAT
     ddmm = _ddmm_from_any(start_date)
     steps = profile.get("steps") or []
     chain_hint = ""

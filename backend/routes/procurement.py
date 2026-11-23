@@ -722,6 +722,21 @@ class PRLine(BaseModel):
     line_total: Optional[float] = None
     ornament_type: Optional[str] = None   # pt.552 — gold / studded / silver / platinum / other on Diamond Ornaments requests
     ornament_other: Optional[str] = None   # pt.552 — the requester's words when the type is 'other'
+    list_price: Optional[float] = Field(default=None, ge=0)   # pt.580 — supplier's price per unit BEFORE discount (est_unit_price is the net price)
+    discount: Optional[float] = Field(default=None, ge=0)     # pt.580 — total discount on this line
+
+
+def _line_discount(d: dict, label: str) -> None:
+    """pt.580 — keep 'price × qty − discount = line amount' on a line; no discount → both fields cleared."""
+    lp, disc = d.get("list_price"), d.get("discount")
+    if lp is None or not disc or float(disc) <= 0:
+        d["list_price"] = d["discount"] = None
+        return
+    lp, disc = round(float(lp), 4), _r2(disc)
+    gross = _r2(lp * float(d["qty"]))
+    if abs(gross - disc - float(d["est_total"])) > 0.05:
+        raise HTTPException(status_code=400, detail=f"{label}: price {lp:,.2f} × {float(d['qty']):g} less discount {disc:,.2f} is {gross - disc:,.2f}, but the line amount is {float(d['est_total']):,.2f}")
+    d["list_price"], d["discount"] = lp, disc
 
 
 class BillIn(BaseModel):
@@ -785,6 +800,8 @@ class QuoteLine(BaseModel):
     unit_price: Optional[float] = Field(default=0, ge=0)
     qty: Optional[float] = None
     line_total: Optional[float] = Field(default=None, ge=0)  # pt.544 — lines priced for the whole line
+    list_price: Optional[float] = Field(default=None, ge=0)  # pt.580 — price before the supplier's discount (unit_price is net)
+    discount: Optional[float] = Field(default=None, ge=0)
 
 
 class QuotationIn(BaseModel):
@@ -1403,6 +1420,7 @@ def _pr_lines(lines: List[PRLine], bill: Optional[dict] = None) -> tuple:
             d["est_unit_price"] = _r2(d.get("est_unit_price"))
             d["est_total"] = _r2(d["qty"] * d["est_unit_price"])
         d.pop("line_total", None)
+        _line_discount(d, d["description"])
         total += d["est_total"]
         out.append(d)
     if bill:
@@ -1477,16 +1495,16 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
             raise HTTPException(status_code=400, detail=f"{ln['description']}: the ornament type must be gold, studded / diamond, silver, platinum or other")
         ln["ornament_type"] = ot
         ln["ornament_other"] = ((str(ln.get("ornament_other") or "").strip() or ln["description"])[:60]) if ot == "other" else None
-    total_fc = total
     seal = body.company_seal if body.company_seal is not None else (existing or {}).get("company_seal", True)
     out = {"request_type": rtype, "type_label": TYPE_LABELS[rtype], "category_id": cid,
            "category_name": cat.get("name") or "Other", "company_seal": bool(seal),
            "category_owner_ids": [str(x) for x in (cat.get("owner_ids") or [])], "category_auto": not (body.category_id or "").strip(),
-           "for_department": (body.for_department or "").strip().upper(), "bill": bill, "lines": lines, "est_total": fx.to_aed(total_fc, cur, rate),
+           "for_department": (body.for_department or "").strip().upper(), "bill": bill, "lines": lines,
            "recurring": "monthly" if (body.recurring or "").lower() == "monthly" else None,
-           "currency": cur, "fx_per_aed": round(rate, 6), "fx_text": fx.rate_text(cur, rate), "est_total_fc": _r2(total_fc), "vat_applies": vat_applies,
+           "currency": cur, "fx_per_aed": round(rate, 6), "fx_text": fx.rate_text(cur, rate), "vat_applies": vat_applies,
            "payment_condition": (body.payment_condition if body.payment_condition is not None else (existing or {}).get("payment_condition") or "").strip()[:200],
            "with_weights": with_weights}
+    out.update(fx.request_totals(out, settings))   # pt.580 — est_total / est_total_fc INCLUDE VAT
     if body.new_joiner is not None:  # pt.329 — new-joiner kit: who the kit is for (ID may not exist yet)
         from routes.procurement_joiner import clean_joiner
         out["new_joiner"] = await clean_joiner(body.new_joiner)
@@ -2543,7 +2561,10 @@ async def _create_quotation(pr: dict, sup: dict, body: QuotationIn, actor: dict,
             unit = _r2(ql.unit_price)
             total = _r2(qty * unit)
         subtotal += total
+        qd = {"qty": qty, "est_total": total, "list_price": ql.list_price, "discount": ql.discount}
+        _line_discount(qd, base["description"])   # pt.580 — the supplier's discount stays visible on the quote and the PO
         lines.append({"line_id": ql.line_id, "description": base["description"], "qty": qty, "unit": base.get("unit"), "unit_price": unit, "total": total,
+                      "list_price": qd["list_price"], "discount": qd["discount"],
                       "price_is_total": bool(base.get("price_is_total")), "gross_weight": base.get("gross_weight"), "net_weight": base.get("net_weight"),
                       "ornament_type": base.get("ornament_type"), "ornament_other": base.get("ornament_other")})
     if not lines:
@@ -2557,6 +2578,7 @@ async def _create_quotation(pr: dict, sup: dict, body: QuotationIn, actor: dict,
         "delivery_days": body.delivery_days if body.delivery_days is not None else sup.get("lead_time_days"),
         "payment_terms": body.payment_terms or pr.get("payment_condition") or sup.get("payment_terms") or "", "notes": body.notes or "",
         "lines": lines, "subtotal": _r2(subtotal), "vat_pct": vat_pct, "vat_amount": vat, "total": _r2(subtotal + vat),
+        "discount_total": _r2(sum(float(ln.get("discount") or 0) for ln in lines)),
         "currency": cur, "fx_per_aed": rate, "total_aed": fx.to_aed(subtotal + vat, cur, rate),
         "is_selected": False, "created_at": _now(), "created_by": _who(actor),
     }
@@ -2604,10 +2626,10 @@ async def _apply_quote_selection(pr: dict, q: dict, actor: dict, note: str = "")
         if ql:
             ln["est_unit_price"] = ql["unit_price"]
             ln["est_total"] = _r2(ql["total"]) if ln.get("price_is_total") else _r2(ln["qty"] * ln["est_unit_price"])
+            ln["list_price"], ln["discount"] = ql.get("list_price"), ql.get("discount")   # pt.580
         lines.append(ln)
-    total_fc = _r2(sum(ln["est_total"] for ln in lines))
-    upd = {"selected_quotation_id": q["quote_id"], "selected_supplier_id": q["supplier_id"], "selected_supplier_name": q["supplier_name"], "lines": lines,
-           "est_total": fx.to_aed(total_fc, pr.get("currency"), pr.get("fx_per_aed")), "est_total_fc": total_fc, "updated_at": _now()}
+    upd = {"selected_quotation_id": q["quote_id"], "selected_supplier_id": q["supplier_id"], "selected_supplier_name": q["supplier_name"], "lines": lines, "updated_at": _now(),
+           **fx.request_totals({**pr, "lines": lines}, await get_settings())}   # pt.580 — incl. VAT
     await db.proc_requisitions.update_one({"pr_id": q["pr_id"]}, {"$set": upd, "$push": {"history": _hist(actor, "quotation_selected", f"{q['supplier_name']} · {fx.doc_money(q)}" + (f" — {note}" if note else ""))}})
     await _audit(actor, "quotation_selected", "quotation", q["quote_id"], pr["number"], q["supplier_name"], pr["branch"])
     return {**pr, **upd}
@@ -2762,8 +2784,10 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
             unit_price = _r2(ql["unit_price"] if ql else ln.get("est_unit_price"))
             total = _r2(qty * unit_price)
         subtotal += total
+        src = ql or ln   # pt.580 — the supplier's price before discount + the discount travel to the PO
         lines.append({"line_id": ln["line_id"], "item_id": ln.get("item_id"), "description": ln["description"], "brand": ln.get("brand") or "", "model": ln.get("model") or "",
                       "qty": qty, "unit": ln.get("unit") or "pcs", "unit_price": unit_price, "total": total, "received_qty": 0.0, "rejected_qty": 0.0, "invoiced_qty": 0.0,
+                      "list_price": src.get("list_price"), "discount": src.get("discount"),
                       "price_is_total": bool(ln.get("price_is_total")), "gross_weight": ln.get("gross_weight"), "net_weight": ln.get("net_weight"),
                       "ornament_type": ln.get("ornament_type"), "ornament_other": ln.get("ornament_other")})
     vat_pct = fx.vat_pct_for(pr, settings)
@@ -2776,6 +2800,7 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
         "quote_id": (quote or {}).get("quote_id"), "supplier_id": sup["supplier_id"],
         "supplier": {k: sup.get(k, "") for k in ("name", "code", "contact_person", "phone", "email", "address", "address2", "website", "trn", "iec_code", "payment_terms", "country", "tax_label")},
         "branch": pr["branch"], "requested_by": pr["requested_by"], "lines": lines, "subtotal": _r2(subtotal), "vat_pct": vat_pct, "vat_amount": vat,
+        "discount_total": _r2(sum(float(x.get("discount") or 0) for x in lines)),
         "total": _r2(subtotal + vat), "currency": cur, "fx_per_aed": rate, "total_aed": fx.to_aed(subtotal + vat, cur, rate),
         "payment_terms": terms, "payment_condition": pr.get("payment_condition") or "", "with_weights": bool(pr.get("with_weights")),
         "company_seal": bool(pr.get("company_seal", True)), "category_name": pr.get("category_name") or "",
@@ -2871,12 +2896,12 @@ async def po_amount_audit(po: dict, pr: Optional[dict] = None) -> dict:
     approved = pr.get("approved_est_total")
     if approved is None:
         approved = pr.get("est_total")
-    if approved is not None:
-        sub_aed = fx.to_aed(out["po_subtotal"], cur, po.get("fx_per_aed"))
-        over = _r2(sub_aed - _r2(approved))
+    if approved is not None:   # pt.580 — the approved amount includes VAT, so it is compared with the PO total incl. VAT
+        tot_aed = fx.to_aed(out["po_total"], cur, po.get("fx_per_aed"))
+        over = _r2(tot_aed - _r2(approved))
         out["approved_estimate"], out["over_estimate"] = _r2(approved), over
         if over > PO_AUDIT_TOLERANCE:
-            out["flags"].append({"key": "over_estimate", "text": f"PO subtotal (ex-VAT) {fx.doc_money(po, value=out['po_subtotal'])} exceeds the approved estimate AED {_r2(approved):,.2f} by AED {over:,.2f}"})
+            out["flags"].append({"key": "over_estimate", "text": f"PO total {fx.doc_money(po)} exceeds the approved amount AED {_r2(approved):,.2f} (incl. VAT) by AED {over:,.2f}"})
     out["checked"] = bool(quote) or approved is not None
     out["ok"] = not out["flags"]
     return out
@@ -3514,6 +3539,7 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
                      **{k: live_sup.get(k) or ([] if k == "bank_intermediaries" else "") for k in ("pan", "rcmc", "bank_beneficiary", "bank_name", "bank_account", "bank_swift", "bank_intermediaries")},
                      "tax_label": fx.tax_label(fx.supplier_country(sup)) if fx.supplier_country(sup) else "TRN"},
         "lines": [{"item": ln.get("description") or "", "model": ln.get("model") or "", "brand": ln.get("brand") or "", "unit_price": ln.get("unit_price"), "qty": ln.get("qty"), "amount": ln.get("total"),
+                   "list_price": ln.get("list_price"), "discount": ln.get("discount"),   # pt.580 — price, discount and net amount
                    "asset": line_is_asset(ln, asset_kind(pr)), "asset_tags": ln.get("asset_tags") or [],
                    "gross_weight": ln.get("gross_weight"), "net_weight": ln.get("net_weight"), "price_is_total": bool(ln.get("price_is_total")),
                    "ornament": fx.ornament_text(ln)} for ln in po.get("lines") or []],
@@ -3953,6 +3979,75 @@ async def add_movement(body: MovementIn, request: Request):
 TICKET_PRIORITY_MAP = {"critical": "urgent", "high": "high", "low": "low"}
 
 
+async def backfill_vat_totals() -> int:
+    """pt.580 — one-off (idempotent): requests saved before amounts included VAT get est_total / approved_est_total incl. VAT."""
+    settings = await get_settings()
+    n = 0
+    async for pr in db.proc_requisitions.find({"vat_model": {"$ne": 2}}, {"_id": 0, "history": 0, "approvals": 0}):
+        t = fx.request_totals(pr, settings)
+        if pr.get("approved_est_total") is not None and pr.get("request_type", "purchase") == "purchase":
+            t["approved_est_total"] = _r2(float(pr["approved_est_total"]) * (1 + t["est_vat_pct"] / 100))
+        await db.proc_requisitions.update_one({"pr_id": pr["pr_id"], "vat_model": {"$ne": 2}}, {"$set": t})
+        n += 1
+    return n
+
+
+# pt.580 — owner: "Fix AFRA and all affected POs". Lines by description: (price before discount, discount, net amount before VAT).
+VAT_FIXES_580 = {
+    "PO-2026-0018": {"before": 45508.0, "vat": True, "why": "AFRA quotation: AED 45,508.00 less the special discount AED 6,508.00 = AED 39,000.00 + 5% VAT (charged extra) = AED 40,950.00",
+                     "lines": {"EDXRF spectrum analyzer": (45508.0, 6508.0, 39000.0)}},
+    "PO-2026-0004": {"before": 13333.33, "vat": False, "why": "Voshka is not VAT registered (no VAT on the quotation): AED 16,855.00 less discount AED 2,855.00 = AED 14,000.00, no VAT",
+                     "lines": {"GOLD WINDOW DISPLAY SET 1": (3150.0, 105.0, 3045.0), "GOLD WINDOW DISPLAY SET 2": (2945.0, 5.0, 2940.0),
+                               "DIAMOND WINDOW DISPLAY SET 1": (6000.0, 1975.0, 4025.0), "DIAMOND WINDOW DISPLAY SET 2": (4760.0, 770.0, 3990.0)}},
+}
+
+
+def _fixed_lines(lines: list, spec: dict) -> list:
+    out = []
+    for ln in lines:
+        lp, disc, net = spec[ln["description"].strip()]
+        out.append({**ln, "list_price": lp, "discount": disc, "unit_price": _r2(net / float(ln["qty"])), "total": net})
+    return out
+
+
+async def fix_vat_pos_580() -> list:
+    """pt.580 — one-off (idempotent, guarded by the PO's old subtotal): the POs whose VAT / discount was wrong get the corrected
+    lines, VAT and total; the request, its approved amount and the selected quotation follow."""
+    settings, done, sys_actor = await get_settings(), [], {"employee_id": "system", "name": "Nishka One"}
+    for number, fix in VAT_FIXES_580.items():
+        po = await db.proc_purchase_orders.find_one({"number": number, "vat_fix_580": {"$exists": False}, "status": {"$ne": "cancelled"}}, {"_id": 0, "history": 0})
+        if not po or abs(_r2(po.get("subtotal")) - fix["before"]) > 0.01 or any(ln["description"].strip() not in fix["lines"] for ln in po.get("lines") or []):
+            continue
+        lines = _fixed_lines(po["lines"], fix["lines"])
+        sub = _r2(sum(ln["total"] for ln in lines))
+        pct = float(settings.get("vat_pct") or 0) if fix["vat"] else 0.0
+        vat = _r2(sub * pct / 100)
+        tot = _r2(sub + vat)
+        disc = _r2(sum(ln["discount"] for ln in lines))
+        money = {"subtotal": sub, "vat_pct": pct, "vat_amount": vat, "total": tot, "total_aed": fx.to_aed(tot, po.get("currency"), po.get("fx_per_aed")), "discount_total": disc}
+        note = f"VAT / discount corrected — {fix['why']} (was {fx.money(po.get('total'))} with VAT {fx.money(po.get('vat_amount'))})"
+        await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$set": {"lines": lines, **money, "updated_at": _now(),
+                                                                                  "vat_fix_580": {"at": _now(), "before": {k: po.get(k) for k in ("subtotal", "vat_pct", "vat_amount", "total")}}},
+                                                                         "$push": {"history": _hist(sys_actor, "vat_corrected", note)}})
+        if po.get("quote_id"):
+            q = await db.proc_quotations.find_one({"quote_id": po["quote_id"]}, {"_id": 0, "lines": 1})
+            if q and all(ln.get("description", "").strip() in fix["lines"] for ln in q.get("lines") or []):
+                await db.proc_quotations.update_one({"quote_id": po["quote_id"]}, {"$set": {"lines": _fixed_lines(q["lines"], fix["lines"]), **money}})
+        pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "history": 0, "approvals": 0})
+        if pr and all(ln.get("description", "").strip() in fix["lines"] for ln in pr.get("lines") or []):
+            pls = []
+            for ln in pr["lines"]:
+                lp, d, net = fix["lines"][ln["description"].strip()]
+                pls.append({**ln, "list_price": lp, "discount": d, "est_unit_price": _r2(net / float(ln["qty"])), "est_total": net})
+            upd = {"lines": pls, "vat_applies": bool(fix["vat"]), "updated_at": _now()}
+            upd.update(fx.request_totals({**pr, **upd}, settings))
+            upd["approved_est_total"] = upd["est_total"]
+            await db.proc_requisitions.update_one({"pr_id": pr["pr_id"]}, {"$set": upd, "$push": {"history": _hist(sys_actor, "vat_corrected", f"{number}: {note}")}})
+        await _audit(sys_actor, "po_vat_corrected", "purchase_order", po["po_id"], number, note, po.get("branch") or "")
+        done.append(number)
+    return done
+
+
 async def create_pr_auto(*, requester_id: str, actor: dict, branch: str, lines_in: list, category_id: str, justification: str, priority: str = "normal",
                          needed_by: Optional[str] = None, new_joiner: Optional[dict] = None, for_employee: Optional[dict] = None, source: str = "auto") -> dict:
     """pt.335 — a SUBMITTED purchase request raised by the system on someone's behalf (new-joiner kit when HR creates the employee)."""
@@ -3974,6 +4069,7 @@ async def create_pr_auto(*, requester_id: str, actor: dict, branch: str, lines_i
         "category_owner_ids": [str(x) for x in (cat.get("owner_ids") or [])], "category_auto": False, "for_department": "", "bill": None, "recurring": None,
         "attachments": [], "reorder_hold_warnings": [], "source": source, "new_joiner": new_joiner, "for_employee": for_employee,
     }
+    doc.update(fx.request_totals(doc, settings))   # pt.580 — incl. VAT
     upd, hist = await _submit_fields(doc, actor, settings)
     doc.update(upd)
     doc["history"].extend(hist)
@@ -4023,6 +4119,7 @@ async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str =
                              if ticket.get("approved_by") and ticket.get("approved_at") and ticket.get("status") != "rejected" and str(ticket.get("approved_by")) != str(ticket.get("created_by")) else None),
         "for_employee": ticket.get("for_employee") or {"employee_id": requester["employee_id"], "name": requester.get("name") or requester["employee_id"], "designation": "", "store_id": str(requester.get("branch_id") or "").upper(), "department": requester.get("department") or ""},  # pt.333
     }
+    doc.update(fx.request_totals(doc, settings))   # pt.580 — incl. VAT
     upd, hist = await _submit_fields(doc, actor, settings)
     doc.update(upd)
     doc["history"].extend(hist)

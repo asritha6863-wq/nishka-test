@@ -1,11 +1,9 @@
 """pt.284 — Bill Photo Scan: read supplier, bill number, date and amounts off a photo / PDF (OpenAI gpt-5.4-mini via the Emergent key)."""
-import base64
 import io
 import json
 import logging
 import os
 import re
-import uuid
 from typing import Optional
 
 from dotenv import load_dotenv
@@ -115,15 +113,12 @@ def _parse(text: str) -> dict:
 
 
 async def _extract(pages: list) -> dict:
-    from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
+    from helpers.vision_read import read_pages
     key = os.environ.get("EMERGENT_LLM_KEY")
     if not key:
         raise HTTPException(status_code=503, detail="Bill scanning is not configured (EMERGENT_LLM_KEY missing)")
-    chat = LlmChat(api_key=key, session_id=f"billscan-{uuid.uuid4()}", system_message=SYSTEM).with_model(*MODEL)
-    msg = UserMessage(text="Extract the bill fields from the attached image(s). Reply with the JSON object only.",
-                      file_contents=[ImageContent(image_base64=base64.b64encode(p).decode()) for p in pages])
-    try:
-        text = await chat.send_message(msg)
+    try:   # pt.580 — retried automatically
+        text = await read_pages(SYSTEM, "Extract the bill fields from the attached image(s). Reply with the JSON object only.", pages, MODEL, "billscan")
     except Exception as e:
         logger.error(f"billscan: model call failed: {e}")
         raise HTTPException(status_code=502, detail="The scanner could not read this file right now — please type the bill details")

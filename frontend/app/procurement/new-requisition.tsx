@@ -169,6 +169,10 @@ export default function NewRequisition() {
   const isPurchase = rtype === 'purchase';
   const amt = (l: Line) => lineAmount(isPurchase ? l : { ...l, price_is_total: false });
   const total = useMemo(() => (isBill ? billAmt : lines.reduce((s, l) => s + amt(l), 0)), [lines, isBill, billAmt, isPurchase]);  // eslint-disable-line react-hooks/exhaustive-deps
+  // pt.580 — every procurement amount (approval limits, budgets) includes VAT
+  const vatPct = isPurchase && fx.vat ? Number(fxLk?.vat_pct ?? 5) : 0;
+  const vatAmt = Math.round(total * vatPct) / 100;
+  const grand = Math.round((total + vatAmt) * 100) / 100;
   const cur = isPurchase ? fx.currency : 'AED';
   const perAed = perAedOf({ ...fx, currency: cur });
   const withWeights = isPurchase && (fxLk.weight_categories || []).includes(effectiveCategory);
@@ -455,7 +459,7 @@ export default function NewRequisition() {
             {isPurchase && (
               <>
                 <Text style={styles.label}>Currency, VAT, payment & seal</Text>
-                <CurrencyBlock value={fx} onChange={setFx} lk={fxLk} total={total} />
+                <CurrencyBlock value={fx} onChange={setFx} lk={fxLk} total={grand} />
                 <SealToggle value={seal} onChange={setSeal} />
               </>
             )}
@@ -590,11 +594,12 @@ export default function NewRequisition() {
             <Text style={styles.label}>Why is this needed? <Text style={styles.optional}>(optional)</Text></Text>
             <TextInput style={[styles.input, { minHeight: 70, textAlignVertical: 'top' }]} multiline value={justification} onChangeText={setJustification} placeholder="Short justification for the approvers" placeholderTextColor="#9CA3AF" testID="pr-justification" />
 
+            {vatAmt > 0 && <View style={[styles.totalRow, { paddingBottom: 0 }]}><Text style={styles.totalLbl}>Subtotal · VAT {vatPct}%</Text><DhText style={[styles.totalVal, { fontSize: 13 }]} testID="pr-vat-split" text={`${money(total, cur)} + ${money(vatAmt, cur)}`} /></View>}
             <View style={styles.totalRow}>
-              <Text style={styles.totalLbl}>{isBill ? 'Bill amount' : 'Estimated total'}</Text>
-              <DhText style={styles.totalVal} testID="pr-total" text={money(total, cur)} />
+              <Text style={styles.totalLbl}>{isBill ? 'Bill amount incl. VAT' : vatAmt > 0 ? 'Total incl. VAT' : 'Estimated total'}</Text>
+              <DhText style={styles.totalVal} testID="pr-total" text={money(grand, cur)} />
             </View>
-            {cur !== 'AED' && <View style={[styles.totalRow, { marginTop: 4, paddingTop: 4, borderTopWidth: 0 }]}><Text style={styles.totalLbl}>AED value</Text><DhText style={[styles.totalVal, { fontSize: 14 }]} testID="pr-total-aed" text={money(toAed(total, cur, perAed))} /></View>}
+            {cur !== 'AED' && <View style={[styles.totalRow, { marginTop: 4, paddingTop: 4, borderTopWidth: 0 }]}><Text style={styles.totalLbl}>AED value</Text><DhText style={[styles.totalVal, { fontSize: 14 }]} testID="pr-total-aed" text={money(toAed(grand, cur, perAed))} /></View>}
             {!!error && <View style={styles.errorBox} testID="pr-error"><Ionicons name="alert-circle" size={15} color="#B91C1C" /><Text style={styles.errorTxt}>{error}</Text></View>}
           </ScrollView>
           <View style={styles.footer}>

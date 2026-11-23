@@ -705,6 +705,17 @@ async def _deferred_boot():
             logger.warning("[proc-web] start-up check failed: %s", _e)
         # pt.367 — record this build's code stamp (feeds the portal "build is behind" banner)
         try:
+            from routes.procurement import backfill_vat_totals   # pt.580 — request amounts include VAT
+            _n = await backfill_vat_totals()
+            if _n:
+                logger.info("[procurement] %s request(s) moved to amounts incl. VAT", _n)
+            from routes.procurement import fix_vat_pos_580   # pt.580 — AFRA / Voshka POs: VAT + discount corrected (once)
+            _fixed = await fix_vat_pos_580()
+            if _fixed:
+                logger.info("[procurement] VAT corrected on %s", ", ".join(_fixed))
+        except Exception as _e:  # noqa: BLE001
+            logger.warning("[procurement] VAT backfill skipped: %s", _e)
+        try:
             from helpers.build_info import heartbeat_loop, register_build
             _b = await register_build()
             logger.info(f"[build] {_b['env']} running {_b['label']} ({_b['stamp']})")
