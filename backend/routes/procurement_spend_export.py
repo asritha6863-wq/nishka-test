@@ -71,6 +71,7 @@ async def spend_rows(request: Request, month: Optional[str]) -> dict:
 
 
 def _grid(rows: list) -> tuple:
+    rows = [r for r in rows if abs(r["aed"] or 0) >= 0.005]   # a 0-value request adds no empty column / row (still in the lists)
     cats = sorted({r["category"] for r in rows}, key=lambda c: -sum(r["aed"] for r in rows if r["category"] == c))
     brs = sorted({r["branch"] for r in rows}, key=lambda b: -sum(r["aed"] for r in rows if r["branch"] == b))
     cell = {}

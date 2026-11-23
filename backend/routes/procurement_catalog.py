@@ -148,6 +148,7 @@ async def _pt583_gold_ornaments() -> None:
         if not g.get(k) and d.get(k):
             upd[k] = d[k]
     await db[CATEGORIES].update_one({"category_id": "gold_stock"}, {"$set": upd})
+    await db[CATEGORIES].update_one({"category_id": "jewellery", "name": {"$regex": "Gold Stock"}}, {"$set": {"name": "Jewellery & Stock (old — use Gold Ornaments / Diamond Ornaments)"}})
     from routes.procurement import _audit
     await _audit({"employee_id": "system", "name": "Nishka One"}, "category_updated", "category", "gold_stock", "",
                  f"renamed '{g.get('name')}' → 'Gold Ornaments' and switched on (Vibin approves, Dinesh issues, PO checked like Diamond Ornaments)", "")

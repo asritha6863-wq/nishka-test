@@ -44,7 +44,7 @@ export default function Requisitions() {
       <div className="flex flex-wrap items-center gap-3 mb-2">
         <Tabs tabs={TABS.map((t) => ({ ...t, count: counts[t.value] }))} value={tab} onChange={(v) => setSp(keep({ tab: v, ...(mine ? { mine: '1' } : {}) }))} testId="pr-tabs" />
         <label className="flex items-center gap-2 text-[12.5px] font-semibold text-ink/60 mb-4"><input type="checkbox" checked={mine} onChange={(e) => setSp(keep({ tab, ...(e.target.checked ? { mine: '1' } : {}) }))} data-testid="pr-mine-toggle" /> Only mine</label>
-        <div className="relative mb-4 ml-auto w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9" placeholder="Search number, PO, supplier, store, item…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="pr-search" /></div>
+        <div className="relative mb-4 ml-auto w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="!pl-9" placeholder="Search number, PO, supplier, store, item…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="pr-search" /></div>
       </div>
       {elsewhere > 0 && <button className="text-[12.5px] font-bold text-brand mb-3 underline" onClick={() => setSp(keep({ tab: 'all', ...(mine ? { mine: '1' } : {}) }))} data-testid="pr-search-elsewhere">{elsewhere} more in other tabs — show all</button>}
       {hasFilters && (

@@ -27,7 +27,7 @@ export default function Suppliers() {
       <PageHeader eyebrow="Master data" title="Suppliers" sub="Vendors you buy from — spend, on-time delivery and price variance roll up automatically. Click a supplier for its purchase-order history."
         actions={caps.supplier_editor && <div className="flex gap-2">{caps.procurement && <button className="btn-ghost" onClick={() => setImporting(true)} data-testid="import-suppliers-btn"><Upload size={16} /> Import Excel / CSV</button>}<button className="btn-primary" onClick={() => setEdit(toForm(null))} data-testid="new-supplier-btn"><Plus size={16} /> Add supplier</button></div>} />
       <div className="flex items-center gap-3 mb-4">
-        <div className="relative w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9" placeholder="Search suppliers…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="supplier-search" /></div>
+        <div className="relative w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="!pl-9" placeholder="Search suppliers…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="supplier-search" /></div>
         <label className="flex items-center gap-2 text-[12.5px] font-semibold text-ink/60"><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} data-testid="supplier-show-inactive" /> Show inactive</label>
       </div>
       {caps.supplier_editor && !loading && <SupplierCountryCleanup suppliers={(data?.suppliers || []).filter((s) => s.is_active !== false)} onSaved={reload} />}

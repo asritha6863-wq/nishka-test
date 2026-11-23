@@ -238,7 +238,7 @@ function ApprovalsTab({ onChanged }: { onChanged: () => void }) {
             <View style={styles.card} testID="procurement-to-convert">
               <Text style={styles.cardTitle}>{v.to_convert.length} approved — ready for a purchase order</Text>
               <Text style={styles.sub}>You raise the PO for these categories. Open the request to see the approved lines and the supplier quotes.</Text>
-              {v.to_convert.map((r) => <RequisitionRow key={r.pr_id} r={{ ...r, status_label: r.status_label || 'Approved — ready for PO', is_mine: !!r.is_mine, steps: r.steps || [] }} testPrefix="pr-convert" />)}
+              {v.to_convert.map((r) => <RequisitionRow key={r.pr_id} r={{ ...r, status_label: r.status_label || 'Approved — ready for PO', is_mine: !!r.is_mine, steps: r.steps || [] }} testPrefix="pr-convert" showSupplier />)}
             </View>
           )}
           {v.lifecycle.length > 0 && (
@@ -256,7 +256,7 @@ function ApprovalsTab({ onChanged }: { onChanged: () => void }) {
             <View style={styles.card} testID="procurement-on-behalf">
               <Text style={styles.cardTitle}>{v.on_behalf.length} waiting on someone else</Text>
               <Text style={styles.sub}>As an admin you can approve on their behalf from inside the request.</Text>
-              {v.on_behalf.map((r) => <RequisitionRow key={r.pr_id} r={{ ...r, status_label: r.waiting_on?.length ? `Waiting on ${r.waiting_on.map((w) => w.name).join(', ')}` : r.status_label || r.stage_label || '', is_mine: !!r.is_mine, steps: r.steps || [] }} testPrefix="pr-behalf" />)}
+              {v.on_behalf.map((r) => <RequisitionRow key={r.pr_id} r={{ ...r, status_label: r.waiting_on?.length ? `Waiting on ${r.waiting_on.map((w) => w.name).join(', ')}` : r.status_label || r.stage_label || '', is_mine: !!r.is_mine, steps: r.steps || [] }} testPrefix="pr-behalf" showSupplier />)}
             </View>
           )}
           {desk > 0 && (

@@ -43,7 +43,7 @@ export default function PurchaseOrders() {
         actions={caps.procurement ? <button className="btn-primary" onClick={() => nav('/quote-scan')} data-testid="po-scan-quote-btn"><ScanLine size={15} /> Scan quotation → PO</button> : null} />
       <div className="flex flex-wrap items-center gap-3">
         <Tabs tabs={TABS} value={tab} onChange={(v) => setSp({ tab: v })} testId="po-tabs" />
-        <div className="relative mb-4 ml-auto w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9" placeholder="Search PO, supplier, PR, store…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="po-search" /></div>
+        <div className="relative mb-4 ml-auto w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="!pl-9" placeholder="Search PO, supplier, PR, store…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="po-search" /></div>
       </div>
       {elsewhere > 0 && <button className="text-[12.5px] font-bold text-brand mb-3 underline" onClick={() => setSp({ tab: 'all' })} data-testid="po-search-elsewhere">{elsewhere} more in other tabs — show all</button>}
       {tab === 'signatures' ? <SignaturesBoard testId="po-signatures-board" /> : tab === 'confirmation' ? <AckBoard testId="po-ack-board" /> : <Card pad={false} className="rise">

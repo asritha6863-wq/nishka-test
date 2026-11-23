@@ -17,7 +17,7 @@ export default function Audit() {
       <PageHeader eyebrow="Compliance" title="Audit trail" sub="Every create, approve, reject, receive, match and payment — who, when, what." />
       <div className="flex flex-wrap items-center gap-3 mb-4">
         <Select className="!w-52" value={type} onChange={(e) => setType(e.target.value)} data-testid="audit-type">{TYPES.map((t) => <option key={t} value={t}>{t ? t.replace(/_/g, ' ') : 'All types'}</option>)}</Select>
-        <form className="relative w-80" onSubmit={(e) => { e.preventDefault(); setApplied(q); }}><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9" placeholder="Search number, note, person… (Enter)" value={q} onChange={(e) => setQ(e.target.value)} data-testid="audit-search" /></form>
+        <form className="relative w-80" onSubmit={(e) => { e.preventDefault(); setApplied(q); }}><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="!pl-9" placeholder="Search number, note, person… (Enter)" value={q} onChange={(e) => setQ(e.target.value)} data-testid="audit-search" /></form>
       </div>
       <Card pad={false} className="rise">
         {loading ? <Spinner /> : (

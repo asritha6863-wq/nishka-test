@@ -173,7 +173,7 @@ export function InboxItem({ row, busy, onAct, testPrefix = 'my-pr' }: { row: Inb
 }
 
 /** A requisition row for lists (home card + Requests tab): number, tags, status pill, chain. Tap → detail. */
-export function RequisitionRow({ r, testPrefix = 'my-pr', showBy = true }: { r: Row; testPrefix?: string; showBy?: boolean }) {
+export function RequisitionRow({ r, testPrefix = 'my-pr', showBy = true, showSupplier = false }: { r: Row; testPrefix?: string; showBy?: boolean; showSupplier?: boolean }) {
   return (
     <TouchableOpacity style={styles.row} onPress={() => openRequest(r.pr_id)} testID={`${testPrefix}-row-${r.number}`}>
       <View style={styles.rowTop}>
@@ -184,7 +184,7 @@ export function RequisitionRow({ r, testPrefix = 'my-pr', showBy = true }: { r: 
         {showBy && !r.is_mine && !!byName(r) && <Text style={styles.by} numberOfLines={1}>by {byName(r)}</Text>}
         <DhText style={styles.amt} text={prMoney(r as any)} />
       </View>
-      {!!r.supplier_name && <SupplierLine r={r} testID={`${testPrefix}-supplier-${r.number}`} />}
+      {(showSupplier || !!r.supplier_name) && <SupplierLine r={r} testID={`${testPrefix}-supplier-${r.number}`} />}
       {!!r.lines_brief && <Text style={styles.inboxLines} numberOfLines={1}>{r.lines_brief}</Text>}
       <View style={styles.rowMid}>
         <View style={[styles.statusPill, r.status === 'draft' && styles.pillGrey, DONE_STATES.includes(r.status) && styles.pillGreen, r.status === 'rejected' && styles.pillRed]}>

@@ -37,10 +37,10 @@ export default function Approvals() {
   const agingN = (d.requisitions || []).filter((r) => r.is_aging).length;
   return (
     <>
-      <PageHeader eyebrow="Inbox" title="Approvals & actions" sub={empty ? 'You are all caught up.' : `${d.count} item(s) need your decision${agingN ? ` · ${agingN} aging` : ''}`} />
+      <PageHeader eyebrow="Inbox" title="Approvals & actions" sub={!d.count ? 'You are all caught up.' : `${d.count} item(s) need your decision${agingN ? ` · ${agingN} aging` : ''}`} />
       {!(data || {}).count ? null : (
         <div className="flex flex-wrap items-center gap-3 mb-4">
-          <div className="relative w-80 max-w-full"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="pl-9 pr-8" placeholder="Search supplier, number, store, person…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="inbox-search" />{q && <button className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink/40 hover:text-ink" onClick={() => setQ('')} data-testid="inbox-search-clear"><X size={14} /></button>}</div>
+          <div className="relative w-80 max-w-full"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="!pl-9 !pr-8" placeholder="Search supplier, number, store, person…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="inbox-search" />{q && <button className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink/40 hover:text-ink" onClick={() => setQ('')} data-testid="inbox-search-clear"><X size={14} /></button>}</div>
           <span className="text-[11.5px] text-ink/45" data-testid="inbox-sort-hint">Tap a column heading (Supplier, Store, Amount…) to sort · tap again to reverse</span>
           {needle && <span className="text-[12px] font-semibold text-brand-deep" data-testid="inbox-search-count">{shown} match{shown === 1 ? '' : 'es'}</span>}
         </div>
@@ -106,11 +106,11 @@ export default function Approvals() {
         </Card>
       )}
       {d.to_convert?.length > 0 && (
-        <Card title={`Approved · ready for purchase order · ${d.to_convert.length}`} pad={false} className="mb-4 rise rise-1" testId="inbox-convert">
+        <Card title={`Approved · ready for purchase order · ${d.to_convert.length}`} pad={false} className="mb-4 rise rise-1" testId="inbox-convert-card">
           <Table sortable testId="inbox-convert" rows={d.to_convert} rowKey={(r) => r.pr_id} onRow={(r) => nav(`/requisitions/${r.pr_id}`)} cols={[
             { h: 'Number', sort: (r) => r.number, render: (r) => <span className="num font-bold">{r.number}</span> },
             { h: 'Store', key: 'branch' },
-            { h: 'Supplier (selected quote)', sort: supName, render: (r) => (supName(r) ? <SupplierCell r={r} testId={`inbox-convert-supplier-${r.number}`} /> : <span className="text-ink/40">choose on convert</span>) },
+            { h: 'Supplier (selected quote)', sort: supName, render: (r) => (supName(r) ? <SupplierCell r={r} testId={`inbox-convert-supplier-${r.number}`} /> : <span className="text-ink/40" data-testid={`inbox-convert-supplier-${r.number}`}>no supplier yet — choose on convert</span>) },
             { h: 'Approved', sort: (r) => r.approved_at, render: (r) => fmtDate(r.approved_at) },
             { h: 'Total incl. VAT', right: true, sort: (r) => num(r.est_total), render: (r) => prTotal(r) },
           ]} />
