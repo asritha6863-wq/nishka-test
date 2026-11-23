@@ -1963,7 +1963,7 @@ function _stRaisePR(branch, category, wt, goal) {
     turn: f.turn == null ? '' : String(f.turn), goal: String(goal || ''), avg_stock: f.avg == null ? '' : String(f.avg), proposal: f.prop == null ? '' : String(f.prop),
     unit: u, from: d.from_date || '', to: d.to_date || '', status: f.status });
   if (typeof navigateProcurement === 'function') navigateProcurement('/requisitions/new?' + qs.toString());
-  else window.open('/api/procurement-portal/requisitions/new?' + qs.toString(), '_blank');
+  else window.location.href = '/api/portal?page=procurement&route=' + encodeURIComponent('/requisitions/new?' + qs.toString());
 }
 async function _stHold(branch, category) {
   const note = window.prompt('Hold reorders for ' + category + ' at ' + branch + '.\nWhy? (shown on the row and on any PR raised for this category)', '');

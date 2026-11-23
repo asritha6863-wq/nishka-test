@@ -1860,7 +1860,18 @@ function _keepReset() {
   Object.keys(_keepFrames).forEach(function (k) { if (_keepFrames[k]) _keepFrames[k].remove(); delete _keepFrames[k]; });
   _keepShow('');
 }
+// pt.581 — owner: only people ticked in Portal Access see Procurement / Travel here (deep links included)
+function _embedNoAccess(c, mod, label) {
+  if (canSeeModule(mod)) return false;
+  _keepShow('');
+  c.innerHTML = '<div class="card" data-testid="' + mod + '-no-access" style="max-width:560px;margin:40px auto;text-align:center;padding:32px">'
+    + '<div style="font-size:18px;font-weight:800;color:#1F2937;margin-bottom:8px">' + label + ' is not in your Portal Access</div>'
+    + '<div style="font-size:13px;color:#6B7280;line-height:1.6">Ask the admin to tick <b>' + label + '</b> for you in Employee Management → Portal Access.<br>'
+    + 'Until then you can use ' + label + ' in the Nishka One phone app.</div></div>';
+  return true;
+}
 function renderProcurement(c) {
+  if (_embedNoAccess(c, 'procurement', 'Procurement')) return;
   c.innerHTML = '';
   _keepFrame('procurement', _procRoute);
   _keepShow('procurement');
@@ -1950,6 +1961,7 @@ function navigateTravel(route) {
   navigate('travel');
 }
 function renderTravel(c) {
+  if (_embedNoAccess(c, 'travel', 'Travel')) return;
   c.innerHTML = '';
   _keepFrame('travel', _travelRoute);
   _keepShow('travel');
@@ -2509,7 +2521,7 @@ function _deployCardHtml(d) {
     + '</div>'
     + '<div style="display:flex;flex-direction:column;gap:6px;min-width:150px">'
     + '<button data-testid="deploy-refresh-btn" onclick="_deployRefresh(this)" style="padding:8px 16px;background:' + fg + ';color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:12px"><i class="fas fa-rotate" style="margin-right:6px"></i>Refresh</button>'
-    + (d.here === 'production' ? '<a data-testid="deploy-open-procurement" href="/api/procurement-portal/" target="_blank" rel="noopener" style="text-align:center;padding:6px 14px;color:' + fg + ';border:1px solid ' + fg + ';border-radius:6px;font-size:12px;font-weight:600;text-decoration:none">Open Procurement</a>' : '')
+    + (d.here === 'production' ? '<a data-testid="deploy-open-procurement" href="#" onclick="navigateProcurement(\'/\');return false" style="text-align:center;padding:6px 14px;color:' + fg + ';border:1px solid ' + fg + ';border-radius:6px;font-size:12px;font-weight:600;text-decoration:none">Open Procurement</a>' : '')
     + '</div></div></div>';
 }
 async function _deployRefresh(btn) {

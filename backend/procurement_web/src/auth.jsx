@@ -56,7 +56,7 @@ export function AuthProvider({ children }) {
     const data = await api('/api/login', { method: 'POST', body: { employee_id: employee_id.trim(), password }, auth: false });
     tokenStore.set(data.access_token);
     tokenStore.setUser(data.user);
-    if (goToPortalShell(data.user)) return data;
+    if (goToPortalShell()) return data;
     setUser(data.user);
     await refreshMe();
     return data;

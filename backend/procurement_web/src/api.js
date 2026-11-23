@@ -59,9 +59,10 @@ export function portalUrl(mod = currentModule()) {
   const full = route + (qs.toString() ? `?${qs.toString()}` : '');
   return `/api/portal?page=${mod}&route=${encodeURIComponent(full)}`;
 }
-// Signed in and allowed in the portal → show these screens inside the Nishka One portal shell instead of a separate page.
-export function goToPortalShell(u = tokenStore.getUser()) {
-  if (EMBED || !tokenStore.get() || !portalShows(u, currentModule())) return false;
+// pt.581 — owner: these screens never open on their own page — always inside the Nishka One portal
+// (the portal signs people in, and shows "ask the admin" to anyone without Procurement / Travel in Portal Access).
+export function goToPortalShell() {
+  if (EMBED) return false;
   window.location.replace(portalUrl());
   return true;
 }

@@ -1,3 +1,12 @@
+> **pt.581 (23/11/2026) — Procurement / Travel screens never open on their own page: always inside the Desk portal. DONE and self-tested (screenshots).**
+> Owner: "everything under one umbrella" (api.nishkaone.nishkajewellery.com) + "Only people ticked in Portal Access" see Procurement.
+> - `procurement_web/src/api.js::goToPortalShell()` — any top-level visit to `/api/procurement-portal/<route>` (signed in or not) → `location.replace('/api/portal?page=procurement|travel&route=<route>')`. The portal signs people in and lands on the same route inside its frame (`?embed=1`, no loop).
+> - `static/portal.html::_embedNoAccess()` — renderProcurement / renderTravel show `procurement-no-access` / `travel-no-access` ("… is not in your Portal Access — ask the admin to tick it; use the phone app") when `canSeeModule` is false (deep links included). Before this, a deep link showed Procurement even without the tick.
+> - Deploy page 'Open Procurement' + Stock Turn 'Raise request' fallback now stay in the same portal tab.
+> - Affected (preview copy): 133 Lakshmanan (store manager, portal = CRM only) now gets the "ask the admin" message on a computer. 042 has no portal sign-in at all (phone app only, unchanged).
+> - Phones: alert links still open the Nishka One app screens (unchanged).
+
+
 > **pt.580 (23/11/2026) — Procurement amounts INCLUDE VAT everywhere · scanned quotation blocked unless lines + VAT = the document's final amount · line discounts (price · discount · net) · AFRA + Voshka POs corrected · 'ERROR PO.pdf' answered. DONE and VERIFIED.**
 > Owner choices: tolerance AED 1.00; when blocked the reviewer corrects the lines on screen; foreign currency → no VAT, lines must still equal the printed total; fix AFRA and every affected PO automatically.
 > (1) Requests: `helpers/proc_fx.request_totals` → est_subtotal(_fc) / est_vat(_fc) / est_vat_pct / est_total(_fc) INCL. VAT (`vat_model: 2`); approval limits (`_money_stages`), budgets, dashboards and `approved_est_total` all use it. `po_amount_audit` compares the PO total incl. VAT with the approved amount. `backfill_vat_totals()` (boot, idempotent) moved the old requests (29 on the preview copy).
