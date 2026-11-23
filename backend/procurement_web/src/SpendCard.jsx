@@ -54,6 +54,9 @@ export function SpendCard() {
                     <button className="btn-ghost btn-sm !px-2" onClick={(e) => { e.stopPropagation(); go(c); }} title="Open these requests" data-testid={`spend-cat-open-${c.category_id}`}><ArrowUpRight size={14} /></button>
                   </div>
                   {open === c.category_id && (
+                    <>
+                    {(c.branches || []).length > 0 && <div className="ml-9 mr-2 mb-1.5 flex flex-wrap gap-1.5" data-testid={`spend-stores-${c.category_id}`}><span className="text-[11px] font-bold text-ink/45 self-center">By store</span>
+                      {c.branches.map((b) => <span key={b.branch} className="pill bg-paper-2 text-ink/75 !py-0.5" data-testid={`spend-store-${c.category_id}-${b.branch.replace(/[^A-Z0-9]+/gi, '-')}`}>{b.branch} <span className="num font-extrabold ml-1">{amount(b.value)}</span> <span className="text-ink/40">· {b.n}</span></span>)}</div>}
                     <ul className="ml-9 mr-2 mb-2 divide-y divide-ink/[0.05] rounded-lg bg-white border border-ink/[0.06]" data-testid={`spend-depts-${c.category_id}`}>
                       {c.departments.map((dp) => (
                         <li key={dp.department} className="flex items-center justify-between gap-3 px-3 py-1.5 text-[12.5px] hover:bg-brand-soft/40 cursor-pointer" onClick={() => go(c, dp.department)} data-testid={`spend-dept-${c.category_id}-${dp.department.replace(/[^A-Z0-9]+/gi, '-')}`}>
@@ -63,10 +66,19 @@ export function SpendCard() {
                         </li>
                       ))}
                     </ul>
+                    </>
                   )}
                 </li>
               ))}
             </ul>
+          )}
+          {(d.by_branch || []).length > 0 && (
+            <div className="mt-4 pt-3 border-t border-ink/[0.06]">
+              <div className="label">By store (cost center)</div>
+              <div className="flex flex-wrap gap-1.5" data-testid="spend-stores">
+                {d.by_branch.map((b) => <span key={b.branch} className="pill bg-paper-2 text-ink/75 !py-1" data-testid={`spend-store-pill-${b.branch.replace(/[^A-Z0-9]+/gi, '-')}`}>{b.branch} <span className="num font-extrabold ml-1">{amount(b.value)}</span></span>)}
+              </div>
+            </div>
           )}
           {(d.by_department || []).length > 0 && (
             <div className="mt-4 pt-3 border-t border-ink/[0.06]">

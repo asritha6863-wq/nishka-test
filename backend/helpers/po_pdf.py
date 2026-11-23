@@ -246,6 +246,8 @@ def _build(ctx: dict, f: float, compact: bool) -> tuple:
             cell.append(_kv(S, "TRN", x["trn"]))
         if x.get("trade_licence"):   # pt.553
             cell.append(_kv(S, "Trade licence no.", x["trade_licence"]))
+        if x.get("email"):   # pt.582 — the store's own e-mail (Branch Management)
+            cell.append(_kv(S, "E-mail", x["email"]))
         if x.get("import_code"):   # pt.552 — import POs (supplier outside the UAE)
             cell.append(_kv(S, "Import code", x["import_code"]))
         return cell

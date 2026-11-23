@@ -2955,6 +2955,8 @@ async def get_po(po_id: str, request: Request):
     po["approval_state"] = await po_approval.state_for(po, actor, po["can_manage"])  # pt.516 — Checked → Approved boxes approve before Issue
     po["supplier_ack_state"] = po_docs.ack_state(po, settings=settings)  # pt.352 — confirmation request · reminders · next auto reminder (pt.436 chase mode)
     po["can_remind_supplier"] = po["supplier_ack_state"]["status"] == "awaiting" and po["supplier_ack_state"]["can_remind"] and po["can_email"]
+    po["can_record_reply"] = po["status"] in ("issued", "partially_received", "billed") and bool(po["can_manage"] or caps["coo"])   # pt.582
+    po["deliver_to"] = await branch_profile(po.get("deliver_branch") or po["branch"])   # pt.582 — address · trade licence from Branch Management
     from routes.procurement_po_signed import can_upload_signed   # pt.554 — supplier's signed & stamped PO copy
     po["can_upload_signed"] = await can_upload_signed(po, actor, caps, po["can_manage"])
     po["can_request_payment"] = po["status"] in payreq.PAYABLE_PO and (caps["procurement"] or caps["admin"] or po["can_manage"]) and po["payments"]["remaining"] > 0 \
@@ -3231,6 +3233,7 @@ class PrintDetailsIn(BaseModel):
     ref_no: Optional[str] = None
     ref_date: Optional[str] = None
     branch: Optional[str] = None   # pt.514 — cost center: HO can order for any store
+    deliver_branch: Optional[str] = None   # pt.582 — deliver to another store than the cost center ('' = the cost center)
     payment_condition: Optional[str] = None   # pt.544 — e.g. "Advance payment prior to delivery" (printed on the PO)
     dispatch_by: Optional[str] = None   # pt.553 — import PO header (YYYY-MM-DD, '' = expected delivery)
     gold_rate: Optional[float] = None   # pt.553 — fixed gold rate per ounce in the PO currency (0 = not printed)
@@ -3257,6 +3260,18 @@ async def po_print_details(po_id: str, body: PrintDetailsIn, request: Request):
             raise HTTPException(status_code=400, detail=f"Unknown store / cost center '{body.branch}'")
         upd["branch"] = str(b.get("name") or b.get("branch_id")).upper()
         notes.append(f"cost center {po.get('branch')} → {upd['branch']}")
+    if body.deliver_branch is not None:
+        want = body.deliver_branch.strip().upper()
+        if want:
+            b = await db.branches.find_one({"$or": [{"branch_id": want}, {"name": want}]}, {"_id": 0, "branch_id": 1, "name": 1})
+            if not b:
+                raise HTTPException(status_code=400, detail=f"Unknown store '{body.deliver_branch}' to deliver to")
+            want = str(b.get("name") or b.get("branch_id")).upper()
+        if want == str(upd.get("branch") or po.get("branch") or "").upper():
+            want = ""
+        if want != str(po.get("deliver_branch") or ""):
+            upd["deliver_branch"] = want or None
+            notes.append(f"deliver to {want or 'the cost center'}")
     if body.lines is not None:
         by_id = {l.line_id: l for l in body.lines}
         kind = asset_kind(await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1}) or {})
@@ -3483,6 +3498,33 @@ def _merge_boxes(signers: list) -> list:
     return out
 
 
+def _flat_branch(s) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(s or "").upper())
+
+
+async def store_names() -> dict:
+    """pt.582 — every spelling of a store (MEENABAZAR, Meena Bazar…) → the store's name in Branch Management."""
+    out = {}
+    async for m in db.masters.find({"master_type": "branch"}, {"_id": 0, "value": 1, "metadata.branch_id": 1, "metadata.is_active": 1}):
+        name = str((m.get("metadata") or {}).get("branch_id") or m.get("value") or "").upper()
+        for k in (m.get("value"), (m.get("metadata") or {}).get("branch_id")):
+            if _flat_branch(k) and (_flat_branch(k) not in out or (m.get("metadata") or {}).get("is_active") is not False):
+                out[_flat_branch(k)] = name
+    return out
+
+
+async def branch_profile(name: str) -> dict:
+    """pt.582 — a store's address · phone · e-mail · trade licence as kept in Branch Management / Licence Calendar (the TRN is the company's)."""
+    from helpers.branch_scope import normalize_branch
+    raw = str(name or "").strip().upper()
+    names = await store_names()
+    key = names.get(_flat_branch(raw)) or names.get(_flat_branch(normalize_branch(raw))) or raw
+    m = await db.masters.find_one({"master_type": "branch", "$or": [{"metadata.branch_id": key}, {"value": key}]}, {"_id": 0, "metadata": 1}) or {}
+    md = m.get("metadata") or {}
+    return {"branch": key, "address": md.get("address") or "", "phone": md.get("phone") or "", "email": md.get("email") or "",
+            "trade_licence": str((((md.get("docs") or {}).get("trade_licence") or {}).get("number")) or "")}
+
+
 async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> dict:
     """Everything the PDF needs (also served by GET /purchase-orders/{id}/print-preview for the portal)."""
     from fastapi.concurrency import run_in_threadpool
@@ -3493,14 +3535,15 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
     co_addr = settings.get("company_address") or ""
     co = {"name": co_name, "address_lines": _addr_lines(co_addr), "phone": settings.get("company_phone") or "", "trn": settings.get("company_trn") or ""}
     ho = str(settings.get("ho_branch") or "HO").upper()
-    br = await db.branches.find_one({"$or": [{"branch_id": po["branch"]}, {"name": po["branch"]}]}, {"_id": 0, "name": 1, "address": 1, "phone": 1, "trn": 1}) or {}
+    # pt.582 — owner: HO raises and pays every PO (Invoice to = HO), the goods go to the store picked on the PO (Deliver to = that
+    # store's address · trade licence · phone · e-mail from Branch Management / Licence Calendar; one company TRN)
+    prof, ho_prof = await asyncio.gather(branch_profile(po.get("deliver_branch") or po["branch"]), branch_profile(ho))
     full_addr = co_addr + (", UAE" if co_addr and "UAE" not in co_addr.upper() and "EMIRATES" not in co_addr.upper() else "")
-    invoice_to = {"name": co_name, "address": full_addr, "phone": co["phone"], "trn": co["trn"]}
-    is_ho = str(po["branch"]).upper() == ho
-    if is_ho or not (br.get("address") or br.get("phone")):
-        deliver_to = {**invoice_to, "name": co_name if is_ho else f"{co_name} — {br.get('name') or po['branch']}"}
-    else:
-        deliver_to = {"name": f"{co_name} — {br.get('name') or po['branch']}", "address": br.get("address") or full_addr, "phone": br.get("phone") or co["phone"], "trn": br.get("trn") or co["trn"]}
+    invoice_to = {"name": co_name, "address": full_addr or ho_prof["address"], "phone": co["phone"] or ho_prof["phone"], "email": ho_prof["email"], "trn": co["trn"]}
+    is_ho = prof["branch"] == ho
+    deliver_to = {"name": co_name if is_ho else f"{co_name} — {prof['branch']}", "address": prof["address"] or invoice_to["address"],
+                  "phone": prof["phone"] or (invoice_to["phone"] if is_ho else ""), "email": prof["email"], "trn": co["trn"],
+                  "trade_licence": prof["trade_licence"] or (str(settings.get("company_trade_licence") or "").strip() if is_ho else "")}
     sup = po.get("supplier") or {}
     live_sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "iec_code": 1, "country": 1, "address2": 1, "pan": 1, "rcmc": 1, "bank_beneficiary": 1, "bank_name": 1, "bank_ifsc": 1, "bank_branch": 1,
                                                                                          "bank_account": 1, "bank_swift": 1, "bank_intermediaries": 1}) or {}
@@ -3552,7 +3595,7 @@ async def po_pdf_context(po: dict, settings: dict, with_images: bool = True) -> 
         "terms": list(settings.get("po_terms") or PO_TERMS_DEFAULT), "ref_no": po.get("ref_no") or "", "ref_date": _fmt_date(po.get("ref_date")) if po.get("ref_date") else "",
         "signers": signers, "pr_number": pr.get("number") or po.get("pr_number"),
         # pt.561 — supplier acceptance box on every PO: filled once the supplier confirmed by the e-mail link / reply
-        "acceptance": {"name": ack.get("name") or "", "date": _fmt_date(ack.get("at")), "via": "e-mail reply" if ack.get("source") == "email" else "e-mail link"} if ack.get("status") == "confirmed" else None,
+        "acceptance": {"name": ack.get("name") or "", "date": _fmt_date(ack.get("at")), "via": {"email": "e-mail reply", "email_recorded": "e-mail reply", "signed_copy": "signed copy"}.get(ack.get("source"), "e-mail link")} if ack.get("status") == "confirmed" else None,
         "company_seal": seal_on(po), "seal": po_docs.company_seal() if with_images and seal_on(po) else None,
     }
     if po.get("is_bill"):   # pt.560 — bill PO: 'not sent' line, approvals instead of signatures
@@ -4422,6 +4465,19 @@ async def spend_by_category(request: Request, month: Optional[str] = None):
                     "bills": {"$sum": {"$cond": [{"$eq": ["$request_type", "bill"]}, "$est_total", 0]}}}},
     ]).to_list(500)
     prev_total = await db.proc_requisitions.aggregate([{"$match": {**base, "approved_at": {"$regex": f"^{prev}"}}}, {"$group": {"_id": None, "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}]).to_list(1)
+    # pt.582 — owner: HO pays, but each category's spend is also split by store — the PO's cost center when there is one, else the request's store
+    store_rows = await db.proc_requisitions.aggregate([
+        {"$match": {**base, "approved_at": {"$regex": f"^{month}"}}},
+        {"$lookup": {"from": "proc_purchase_orders", "let": {"p": "$pr_id"}, "pipeline": [{"$match": {"$expr": {"$eq": ["$pr_id", "$$p"]}, "status": {"$ne": "cancelled"}}}, {"$project": {"_id": 0, "branch": 1}}, {"$limit": 1}], "as": "po"}},
+        {"$group": {"_id": {"c": {"$ifNull": ["$category_id", "other"]}, "b": {"$ifNull": [{"$first": "$po.branch"}, "$branch"]}}, "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}},
+    ]).to_list(500)
+    names = await store_names()
+    stores: dict = {}
+    for r in store_rows:
+        b = names.get(_flat_branch(r["_id"]["b"])) or str(r["_id"]["b"] or "—").upper()
+        s = stores.setdefault(r["_id"]["c"], {}).setdefault(b, {"branch": b, "value": 0.0, "n": 0})
+        s["value"] += r["value"] or 0
+        s["n"] += r["n"]
     color = {c["category_id"]: c["color"] for c in cats}
     cat_names = {c["category_id"]: c["name"] for c in cats}   # pt.552 — ornament requests carry a per-request label; spend groups by the category
     budgets = await budget.budgets_for(settings, month)   # pt.556 — incl. approved one-month top-ups
@@ -4444,6 +4500,7 @@ async def spend_by_category(request: Request, month: Optional[str] = None):
     for c in by_cat.values():
         c["value"], c["bills"] = _r2(c["value"]), _r2(c["bills"])
         c["departments"].sort(key=lambda x: -x["value"])
+        c["branches"] = sorted([{**s, "value": _r2(s["value"])} for s in stores.get(c["category_id"], {}).values()], key=lambda x: -x["value"])
         amt = (budgets.get(c["category_id"]) or {}).get("amount")
         c["budget"] = amt
         c["remaining"] = _r2(amt - c["value"]) if amt else None
@@ -4459,6 +4516,8 @@ async def spend_by_category(request: Request, month: Optional[str] = None):
             "in_approval": {"value": _r2(pipeline_open[0]["value"]) if pipeline_open else 0.0, "n": pipeline_open[0]["n"] if pipeline_open else 0},
             "by_category": sorted(by_cat.values(), key=lambda c: (-c["value"], -(c["budget"] or 0))),
             "by_department": sorted([{**d, "value": _r2(d["value"])} for d in by_dept.values()], key=lambda d: -d["value"]),
+            "by_branch": sorted([{"branch": b, "value": _r2(sum(st[b]["value"] for st in stores.values() if b in st)), "n": sum(st[b]["n"] for st in stores.values() if b in st)}
+                                 for b in {b for st in stores.values() for b in st}], key=lambda x: -x["value"]),
             "basis": "Estimated total of purchase & bill requests whose final approval fell in the month (bill amount for bills)."}
 
 
