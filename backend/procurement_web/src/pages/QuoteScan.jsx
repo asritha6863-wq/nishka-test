@@ -260,11 +260,11 @@ export default function QuoteScan() {
               <div className="flex flex-wrap justify-end items-center gap-x-6 gap-y-2 mt-3 text-[13px]">
                 {discTotal > 0 && <div>Discount <b className="num" data-testid="qs-discount-total">− {money(discTotal, qcur)}</b></div>}
                 <div>Subtotal (after discount) <b className="num" data-testid="qs-subtotal">{money(subtotal, qcur)}</b></div>
-                <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={!!form.vat_applies} onChange={(e) => setForm((f) => ({ ...f, vat_applies: e.target.checked }))} data-testid="qs-vat-applies" /> VAT {Number(lk.vat_pct ?? 5)}% <b className="num" data-testid="qs-vat">{money(vat, qcur)}</b></label>
+                <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={!!form.vat_applies} onChange={(e) => setForm((f) => ({ ...f, vat_applies: e.target.checked }))} data-testid="qs-vat-applies" /> {form.vat_applies ? `VAT ${Number(lk.vat_pct ?? 5)}%` : 'No VAT'} <b className="num" data-testid="qs-vat">{money(vat, qcur)}</b></label>
                 <div>Total incl. VAT <b className="num text-[15px]" data-testid="qs-total">{money(totalIncl, qcur)}</b></div>
               </div>
               <div className="mt-3 grid gap-2 sm:grid-cols-[260px_1fr] items-end" data-testid="qs-final-box">
-                <Field label="Final amount on the document (incl. VAT)" hint={scan.check?.printed_total != null ? <span data-testid="qs-printed-total">Read off the document: {money(scan.check.printed_total, qcur)}</span> : 'Not read — type it from the document'}>
+                <Field label="Final amount on the document (incl. VAT)" hint={scan.check?.printed_total != null ? <span data-testid="qs-printed-total">Read off the document: {money(scan.check.printed_total, qcur)}{scan.check.vat_extra && scan.check.doc_final != null && Math.abs(scan.check.doc_final - scan.check.printed_total) > 1 ? ' before VAT (VAT charged extra)' : ''}</span> : 'Not read — type it from the document'}>
                   <Input type="number" min="0" step="any" className="text-right" value={form.final_amount} onChange={(e) => setForm((f) => ({ ...f, final_amount: e.target.value }))} data-testid="qs-final-amount" />
                 </Field>
                 <div className="text-[11.5px] text-ink/55 space-y-0.5" data-testid="qs-check-notes">{(scan.check?.notes || []).map((n, k) => <div key={k}>• {n}</div>)}{scan.check?.second_look && <div>• Read twice — the numbers were checked a second time</div>}</div>

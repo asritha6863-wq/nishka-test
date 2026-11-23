@@ -512,8 +512,9 @@ async def review_check(scan: dict, body: CreateIn) -> dict:
     pct = float(settings.get("vat_pct") or 0) if vat_on else 0.0
     final = body.final_amount if body.final_amount is not None else (scan.get("check") or {}).get("doc_final")
     for ln in body.lines:
-        if ln.discount and ln.list_price is not None and abs(_r2(ln.list_price * ln.qty) - _r2(ln.discount) - _net(ln)) > 0.05:
-            return {"ok": False, "problem": f"{ln.description}: {ln.list_price:,.2f} × {ln.qty:g} less discount {ln.discount:,.2f} does not equal the line amount {_net(ln):,.2f}", "vat_pct": pct}
+        if ln.list_price is not None and abs(_r2(ln.list_price * ln.qty) - _r2(ln.discount or 0) - _net(ln)) > 0.05:
+            less = f" less discount {ln.discount:,.2f}" if ln.discount else ""
+            return {"ok": False, "problem": f"{ln.description}: {ln.list_price:,.2f} × {ln.qty:g}{less} does not equal the line amount {_net(ln):,.2f}", "vat_pct": pct}
     complete = len(body.lines) >= len(scan.get("lines") or [])
     chk = check_totals([{"total": _net(ln), "discount": ln.discount} for ln in body.lines], pct, final)
     chk.update({"complete": complete, "vat_pct": pct, "final_confirmed": final})

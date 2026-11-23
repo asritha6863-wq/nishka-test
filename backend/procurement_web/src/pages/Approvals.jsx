@@ -37,7 +37,7 @@ export default function Approvals() {
             { h: 'Your box', render: (r) => <span className="pill bg-amber-soft text-amber">{r.my_label}</span> },
             { h: 'Prepared by', render: (r) => r.prepared_by },
             { h: 'Asked', render: (r) => fmtDateTime(r.asked_at) },
-            { h: 'Total', right: true, render: (r) => money(r.total, r.currency) },
+            { h: 'Total incl. VAT', right: true, render: (r) => money(r.total, r.currency) },
           ]} />
         </Card>
       )}
@@ -78,7 +78,7 @@ export default function Approvals() {
             { h: 'Where it is', render: (r) => <><Badge status={r.status} /><div className="text-[11px] text-ink/45 mt-0.5">{r.po_number ? `PO ${r.po_number}` : ''}{r.supplier_invoice?.no ? ` · inv ${r.supplier_invoice.no}` : ''}</div></> },
             { h: 'Your step', render: (r) => { const n = NEXT[r.next_action]; const I = n?.icon; return n ? <span className={`pill ${n.cls}`} data-testid={`inbox-life-next-${r.number}`}>{I && <I size={12} />} {n.label}</span> : r.next_action; } },
             { h: 'Since', render: (r) => fmtDateTime(r.updated_at) },
-            { h: 'Total', right: true, render: (r) => (r.external_po?.total || r.po?.total ? money(r.external_po?.total || r.po?.total, r.currency) : prTotal(r)) },
+            { h: 'Total incl. VAT', right: true, render: (r) => (r.external_po?.total || r.po?.total ? money(r.external_po?.total || r.po?.total, r.currency) : prTotal(r)) },
           ]} />
         </Card>
       )}
@@ -89,7 +89,7 @@ export default function Approvals() {
             { h: 'Store', key: 'branch' },
             { h: 'Supplier (selected quote)', render: (r) => r.selected_supplier_name || <span className="text-ink/40">choose on convert</span> },
             { h: 'Approved', render: (r) => fmtDate(r.approved_at) },
-            { h: 'Total', right: true, render: (r) => prTotal(r) },
+            { h: 'Total incl. VAT', right: true, render: (r) => prTotal(r) },
           ]} />
         </Card>
       )}
@@ -100,7 +100,7 @@ export default function Approvals() {
             { h: 'Supplier', render: (r) => r.supplier?.name },
             { h: 'Store', key: 'branch' },
             { h: 'From', render: (r) => <span className="num">{r.pr_number}</span> },
-            { h: 'Total', right: true, render: (r) => money(r.total, r.currency) },
+            { h: 'Total incl. VAT', right: true, render: (r) => money(r.total, r.currency) },
           ]} />
         </Card>
       )}
@@ -112,7 +112,7 @@ export default function Approvals() {
             { h: 'PO', render: (r) => <span className="num">{r.po_number}</span> },
             { h: 'Match', render: (r) => <Badge status={r.status}>{r.status === 'matched' ? '3-way matched' : `${r.match?.issues?.length || 0} issue(s)`}</Badge> },
             { h: 'Due', render: (r) => fmtDate(r.due_date) },
-            { h: 'Total', right: true, render: (r) => money(r.total, r.currency) },
+            { h: 'Total incl. VAT', right: true, render: (r) => money(r.total, r.currency) },
           ]} />
         </Card>
       )}

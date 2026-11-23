@@ -1,3 +1,6 @@
+> **pt.580 (23/11/2026):** VAT / discount API tests `REACT_APP_BACKEND_URL=… QA_ADMIN_PASSWORD=… python3 -m pytest /app/tests/test_pt580_vat_api.py -p no:xdist` (records ids into /tmp/pt580_created.json) → ALWAYS `python3 /app/tests/_pt580_cleanup.py` after. Always create scans with quote_ref 'QA-TEST-580-<n>' + supplier 'QA-TEST-580 Supplier <n>'. Offline parser checks: `cd /app/.qa_tmp && python qs_unit.py`. Real POs PO-2026-0018 (AFRA) / PO-2026-0004 (Voshka) — view only, never issue / e-mail. QA 9001 / 9011 / 9013 sign in with QA_ADMIN_PASSWORD.
+
+
 > **pt.577 (22/11/2026):** `cd /app/backend && python3 tests/_pt577_checks.py` (27, in-process, real small backup of 3 collections → file storage `weekly-preview`, self-cleaning). API `REACT_APP_BACKEND_URL=… QA_ADMIN_PASSWORD=… python3 -m pytest /app/tests/test_pt577_api.py -p no:xdist` (needs the UI seed). UI seed `python3 tests/_pt577_ui_seed.py` → ALWAYS `--remove`. NEVER call POST /api/backup/weekly/run as an admin on preview (full backup of the slow preview DB) — fake it with page.route. Sales split save must be intercepted (real targets). QA 9001 admin, 9011 manager HAMDAN, 9013 employee — password QA_ADMIN_PASSWORD.
 
 

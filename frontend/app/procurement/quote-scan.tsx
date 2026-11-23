@@ -16,7 +16,7 @@ import { api } from '../../services/api';
 import { DateInput } from '../../components/DateInput';
 
 type Line = { line_id: string; description: string; brand: string; model: string; qty: string; unit: string; list_price: string; discount: string; item_id: string | null; item_match?: { name: string } | null };
-type Check = { ok?: boolean; problem?: string | null; vat_pct?: number; doc_final?: number | null; printed_total?: number | null; notes?: string[]; second_look?: boolean };
+type Check = { ok?: boolean; problem?: string | null; vat_pct?: number; vat_extra?: boolean; doc_final?: number | null; printed_total?: number | null; notes?: string[]; second_look?: boolean };
 type Scan = {
   scan_id: string; status: string; via: string; doc_type: string; file?: { name: string }; supplier: { name: string; trn: string; phone: string; email: string; address: string; contact_person: string };
   supplier_match?: { supplier_id: string; name: string } | null; ref_no: string; doc_date: string | null; valid_until: string | null; payment_terms: string; delivery_days: number | null;
@@ -302,14 +302,14 @@ export default function QuoteScanScreen() {
                 {discTotal > 0 && <Text style={styles.muted} testID="quote-scan-discount-total">Discount − {money(discTotal, cur)}</Text>}
                 <Text style={styles.muted} testID="quote-scan-subtotal">Subtotal (after discount) {money(subtotal, cur)}</Text>
                 <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }} onPress={() => setVatOn(!vatOn)} testID="quote-scan-vat-toggle">
-                  <Ionicons name={vatOn ? 'checkbox' : 'square-outline'} size={17} color={vatOn ? '#0F766E' : '#6B7280'} /><Text style={styles.muted} testID="quote-scan-vat">VAT {Number(lk.vat_pct ?? 5)}% {money(vat, cur)}</Text>
+                  <Ionicons name={vatOn ? 'checkbox' : 'square-outline'} size={17} color={vatOn ? '#0F766E' : '#6B7280'} /><Text style={styles.muted} testID="quote-scan-vat">{vatOn ? `VAT ${Number(lk.vat_pct ?? 5)}%` : 'No VAT'} {money(vat, cur)}</Text>
                 </TouchableOpacity>
                 <Text style={styles.grand} testID="quote-scan-total">{money(total, cur)}</Text>
                 <Text style={styles.hint}>Total incl. VAT</Text>
               </View>
               <Text style={styles.label}>Final amount on the document (incl. VAT)</Text>
               <TextInput value={finalAmount} onChangeText={setFinalAmount} keyboardType="decimal-pad" style={styles.input} placeholder="Type it from the document" placeholderTextColor="#9CA3AF" testID="quote-scan-final-amount" />
-              <Text style={styles.hint}>{scan.check?.printed_total != null ? `Read off the document: ${money(scan.check.printed_total, cur)}` : 'Not read — type it from the document'}</Text>
+              <Text style={styles.hint}>{scan.check?.printed_total != null ? `Read off the document: ${money(scan.check.printed_total, cur)}${scan.check.vat_extra && scan.check.doc_final != null && Math.abs(scan.check.doc_final - scan.check.printed_total) > 1 ? ' before VAT (VAT charged extra)' : ''}` : 'Not read — type it from the document'}</Text>
               {(scan.check?.notes || []).map((n, k) => <Text key={k} style={styles.hint} testID={`quote-scan-check-note-${k}`}>• {n}</Text>)}
               {!complete && <Text style={styles.info} testID="quote-scan-partial">Partial order — {lines.length} of {scan.lines?.length || 0} quoted line(s) kept, so the document's final amount is not compared.</Text>}
               {mismatch && <Text style={styles.err} testID="quote-scan-total-mismatch">{finalNum == null || Number.isNaN(finalNum) ? 'Type the final amount printed on the document (incl. VAT) to continue.' : `The lines add up to ${money(total, cur)} incl. VAT, but the document's final amount is ${money(finalNum, cur)} (difference ${money(total - finalNum, cur)}). Check the prices, discounts and VAT — the order can't be created until they match.`}</Text>}
