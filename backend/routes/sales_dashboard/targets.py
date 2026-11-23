@@ -2058,7 +2058,7 @@ async def export_gp_reconciliation(
     month: int = Query(...),
     branch: Optional[str] = Query(None, description="Filter to a single branch (case-insensitive)"),
     employee_id: Optional[str] = Query(None, description="For director / manager scoping"),
-    format: str = Query("csv", regex="^(csv|xlsx)$", description="csv (plain) or xlsx (color-coded)"),
+    format: str = Query("csv", pattern="^(csv|xlsx)$", description="csv (plain) or xlsx (color-coded)"),
 ):
     """Per-invoice GP breakdown export. Columns: date, invoice, salesperson,
     article_type, category, net_amount, collected_making, making_cost,
