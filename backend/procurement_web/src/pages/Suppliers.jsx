@@ -8,6 +8,7 @@ import { money } from '../format';
 import { SupplierModal, toForm } from '../components/SupplierModal';
 import { SupplierImportModal } from '../components/SupplierImportModal';
 import { SupplierCountryCleanup } from '../components/SupplierCountryCleanup.jsx';
+import { useAcceptance, AcceptBadge } from '../components/Acceptance';
 
 export default function Suppliers() {
   const toast = useToast();
@@ -18,6 +19,7 @@ export default function Suppliers() {
   const { data, loading, reload } = useAsync(() => get(`/api/procurement/suppliers?include_inactive=${showInactive}`), [showInactive]);
   const [edit, setEdit] = useState(null);
   const [importing, setImporting] = useState(false);
+  const acc = useAcceptance();   // pt.583
   const rows = (data?.suppliers || []).filter((s) => !q || s.name.toLowerCase().includes(q.toLowerCase()) || (s.categories || []).join(' ').toLowerCase().includes(q.toLowerCase()) || (s.code || '').toLowerCase().includes(q.toLowerCase()));
 
   return (
@@ -38,6 +40,7 @@ export default function Suppliers() {
             { h: 'Terms', render: (s) => <>{s.payment_terms || '—'}<div className="text-[11.5px] text-ink/50">{s.lead_time_days ?? '—'} day lead</div></> },
             { h: 'Rating', render: (s) => <span className="text-amber">{'★'.repeat(s.rating || 0)}<span className="text-ink/15">{'★'.repeat(5 - (s.rating || 0))}</span></span> },
             { h: 'On-time', right: true, render: (s) => { const c = s.scorecard || {}; return c.on_time_pct == null ? <span className="text-ink/35">—</span> : <span className={c.on_time_pct >= 90 ? 'text-moss font-bold' : c.on_time_pct >= 70 ? 'text-amber font-bold' : 'text-rust font-bold'} data-testid={`sup-ontime-${s.supplier_id}`}>{c.on_time_pct}%{c.avg_days_late ? <div className="text-[10.5px] font-normal text-ink/50">avg {c.avg_days_late} d late</div> : null}</span>; } },
+            { h: 'Accepts POs', render: (s) => <AcceptBadge s={acc.find(s.supplier_id, s.name)} withText testId={`sup-accept-${s.supplier_id}`} /> },
             { h: 'Price var.', right: true, render: (s) => { const c = s.scorecard || {}; return c.price_variance_pct == null ? <span className="text-ink/35">—</span> : <span className={Math.abs(c.price_variance_pct) <= (data?.tolerance_pct ?? 2) ? 'text-moss' : 'text-rust'} data-testid={`sup-var-${s.supplier_id}`}>{c.price_variance_pct > 0 ? '+' : ''}{c.price_variance_pct}%{c.mismatch_count ? <div className="text-[10.5px] text-rust">{c.mismatch_count} mismatch</div> : null}</span>; } },
             { h: 'Score', right: true, render: (s) => <GradePill grade={s.scorecard?.grade} testId={`sup-grade-${s.supplier_id}`} /> },
             { h: 'POs', right: true, key: 'po_count' },

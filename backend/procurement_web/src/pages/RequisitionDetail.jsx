@@ -14,6 +14,7 @@ import { OrnamentTag } from '../components/LineExtras.jsx';
 import { BudgetTopup } from '../components/BudgetTopup.jsx';
 import { BankCheckNotice, bankText } from '../components/BankCheck.jsx';
 import { ResendApproval } from '../components/ResendApproval.jsx';
+import { useAcceptance, AcceptNote, AcceptBadge, optionHint } from '../components/Acceptance';
 
 const NOTIF_LABEL = {
   approval_needed: 'Approvers notified', ready_for_po: 'Procurement told to raise the PO', requester_approved_stage: 'Requester told: approved, moved on',
@@ -85,6 +86,7 @@ export default function RequisitionDetail() {
   const [suppliers, setSuppliers] = useState([]);
   const [quote, setQuote] = useState({ supplier_id: '', quote_ref: '', quote_date: '', valid_until: '', delivery_days: '', payment_terms: '', notes: '', lines: {} });
   const [convert, setConvert] = useState({ supplier_id: '', expected_delivery: '', payment_terms: '', notes: '', po_date: '', po_date_reason: '' });
+  const acc = useAcceptance();   // pt.583 — how fast each supplier accepts POs (picker + quote comparison)
   const [compare, setCompare] = useState(null);
   const [issue, setIssue] = useState({ note: '', post_stock: true });
   const fileRef = useRef(null);
@@ -243,7 +245,7 @@ export default function RequisitionDetail() {
               <>
                 <div className="overflow-x-auto">
                   <table className="w-full text-[13px]" data-testid="quote-compare">
-                    <thead><tr><th className="th">Line</th><th className="th text-right">Qty</th>{compare?.quotes?.map((q) => <th key={q.quote_id} className="th text-right">{q.supplier_name}{q.is_selected && <Trophy size={12} className="inline ml-1 text-amber" />}</th>)}</tr></thead>
+                    <thead><tr><th className="th">Line</th><th className="th text-right">Qty</th>{compare?.quotes?.map((q) => <th key={q.quote_id} className="th text-right">{q.supplier_name}{q.is_selected && <Trophy size={12} className="inline ml-1 text-amber" />}<div className="mt-1 flex justify-end normal-case tracking-normal"><AcceptBadge s={acc.find(q.supplier_id, q.supplier_name)} testId={`quote-accept-${q.quote_id}`} /></div></th>)}</tr></thead>
                     <tbody>
                       {compare?.matrix?.map((m) => (
                         <tr key={m.line_id}><td className="td font-semibold">{m.description}{m.price_is_total && <div className="text-[10.5px] text-ink/45 font-normal">line total</div>}</td><td className="td text-right num">{qty(m.qty)}</td>
@@ -331,7 +333,7 @@ export default function RequisitionDetail() {
 
       <Modal open={modal === 'quote'} onClose={() => setModal(null)} title="Record supplier quotation" testId="quote-modal">
         <div className="grid sm:grid-cols-2 gap-3">
-          <Field label="Supplier"><Select value={quote.supplier_id} onChange={(e) => setQuote({ ...quote, supplier_id: e.target.value })} data-testid="quote-supplier"><option value="">Select…</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}</option>)}</Select></Field>
+          <Field label="Supplier"><Select value={quote.supplier_id} onChange={(e) => setQuote({ ...quote, supplier_id: e.target.value })} data-testid="quote-supplier"><option value="">Select…</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}{optionHint(acc.find(s.supplier_id, s.name))}</option>)}</Select><AcceptNote s={quote.supplier_id ? acc.find(quote.supplier_id) : null} testId="quote-supplier-accept-note" /></Field>
           <Field label="Quote reference"><Input value={quote.quote_ref} onChange={(e) => setQuote({ ...quote, quote_ref: e.target.value })} data-testid="quote-ref" /></Field>
           <Field label="Quote date"><DateInput value={quote.quote_date} onChange={(e) => setQuote({ ...quote, quote_date: e.target.value })} /></Field>
           <Field label="Valid until"><DateInput value={quote.valid_until} onChange={(e) => setQuote({ ...quote, valid_until: e.target.value })} /></Field>
@@ -350,7 +352,7 @@ export default function RequisitionDetail() {
       <Modal open={modal === 'convert'} onClose={() => setModal(null)} title="Create purchase order" width="max-w-lg" testId="convert-modal">
         <Notice tone="info">Prices come from the selected quotation when one exists; otherwise the requisition's estimates are used. The PO is created as a draft you then issue.</Notice>
         <div className="grid sm:grid-cols-2 gap-3 mt-4">
-          <Field label="Supplier" className="sm:col-span-2"><Select value={convert.supplier_id} onChange={(e) => setConvert({ ...convert, supplier_id: e.target.value })} data-testid="convert-supplier"><option value="">{pr.selected_supplier_name ? `Selected quote — ${pr.selected_supplier_name}` : 'Select supplier…'}</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}</option>)}</Select></Field>
+          <Field label="Supplier" className="sm:col-span-2"><Select value={convert.supplier_id} onChange={(e) => setConvert({ ...convert, supplier_id: e.target.value })} data-testid="convert-supplier"><option value="">{pr.selected_supplier_name ? `Selected quote — ${pr.selected_supplier_name}` : 'Select supplier…'}</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}{optionHint(acc.find(s.supplier_id, s.name))}</option>)}</Select><AcceptNote s={acc.find(convert.supplier_id || pr.selected_supplier_id, convert.supplier_id ? '' : pr.selected_supplier_name)} testId="convert-supplier-accept-note" /></Field>
           <Field label="Expected delivery"><DateInput value={convert.expected_delivery} onChange={(e) => setConvert({ ...convert, expected_delivery: e.target.value })} data-testid="convert-delivery" /></Field>
           <Field label="Payment terms"><Input value={convert.payment_terms} onChange={(e) => setConvert({ ...convert, payment_terms: e.target.value })} placeholder={pr.payment_condition || 'from supplier / quote'} data-testid="convert-payment-terms" /></Field>
           <Field label="Notes for supplier" className="sm:col-span-2"><Input value={convert.notes} onChange={(e) => setConvert({ ...convert, notes: e.target.value })} /></Field>

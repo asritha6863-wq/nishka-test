@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight } from 'lucide-react';
-import { get } from './api';
+import { ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FileSpreadsheet } from 'lucide-react';
+import { get, openPdf } from './api';
 import { Card, Spinner, Empty, useAsync } from './ui';
 import { money, amount } from './format';
 import { OverheadsBox } from './OverheadsBox';
@@ -27,6 +27,8 @@ export function SpendCard() {
         <button className="btn-ghost btn-sm !px-2" onClick={() => setMonth(shift(month, -1))} aria-label="Previous month" data-testid="spend-prev"><ChevronLeft size={14} /></button>
         <span className="text-[12.5px] font-extrabold num min-w-[80px] text-center" data-testid="spend-month">{monthLabel(month)}</span>
         <button className="btn-ghost btn-sm !px-2" onClick={() => setMonth(shift(month, 1))} disabled={month >= thisMonth()} aria-label="Next month" data-testid="spend-next"><ChevronRight size={14} /></button>
+        {/* pt.583 — HO budget review: Excel with branch × category for approved spend AND POs issued (AED incl. VAT) + both lists */}
+        <button className="btn-ghost btn-sm ml-1" onClick={() => openPdf(`/api/procurement/spend/branch-sheet/${month}.xlsx`)} title={`Download ${monthLabel(month)}: branch × category — approved spend and POs issued (AED incl. VAT)`} data-testid="spend-branch-sheet-download"><FileSpreadsheet size={14} /> Branch sheet</button>
       </div>}>
       {loading ? <Spinner /> : (
         <>

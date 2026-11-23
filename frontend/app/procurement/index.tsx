@@ -26,6 +26,19 @@ const PENDING = (s: string) => s.startsWith('pending_');
 const matches = (r: Row, f: string) => f === 'open' ? !['rejected', 'cancelled', 'closed'].includes(r.status) : f === 'pending' ? PENDING(r.status) : f === 'done' ? DONE_STATES.includes(r.status) : f === 'draft' ? r.status === 'draft' : f === 'closed' ? ['rejected', 'cancelled', 'closed'].includes(r.status) : f === 'mine' ? r.is_mine : true;
 
 type Inbox = { requisitions: InboxRow[]; invoices: any[]; pos_to_issue: any[]; to_convert: Row[]; lifecycle: (Row & { next_action: string; status_label: string })[]; on_behalf: (Row & { waiting_on?: { name: string }[] })[]; pos_to_approve?: PoToApprove[]; payments_to_approve?: PayReq[]; payments_to_pay?: PayReq[]; payments_to_proof?: PayReq[]; count: number };
+// pt.583 — Approvals tab: search + sort (supplier A–Z, amount, store) over every list
+const SORTS: [string, string][] = [['oldest', 'Oldest first'], ['supplier', 'Supplier A–Z'], ['amount', 'Amount high → low'], ['store', 'Store']];
+const supOf = (r: any): string => r.supplier_name || r.supplier?.name || r.selected_supplier_name || '';
+const amtOf = (r: any) => Number(r.est_total ?? r.total ?? r.amount) || 0;
+const textSort = (get: (r: any) => string) => (a: any, b: any) => { const x = get(a), y = get(b); return !x || !y ? (!x === !y ? 0 : !x ? 1 : -1) : x.localeCompare(y, 'en', { sensitivity: 'base' }); };
+const arrange = <T,>(rows: T[] | undefined, q: string, by: string): T[] => {
+  const n = q.trim().toLowerCase();
+  const out = (rows || []).filter((r: any) => !n || [r.number, r.pr_number, r.po_number, supOf(r), r.branch, r.category_name, byName(r), r.prepared_by].filter(Boolean).join(' ').toLowerCase().includes(n));
+  if (by === 'supplier') out.sort(textSort(supOf));
+  else if (by === 'amount') out.sort((a, b) => amtOf(b) - amtOf(a));
+  else if (by === 'store') out.sort(textSort((r: any) => String(r.branch || '')));
+  return out;
+};
 const NEXT_LABEL: Record<string, string> = { goods_received: 'Confirm goods received', invoice_submitted: 'Record the supplier invoice', bill_cleared: 'Clear the bill' };
 
 export default function ProcurementHome() {
@@ -170,6 +183,8 @@ function ApprovalsTab({ onChanged }: { onChanged: () => void }) {
   const [err, setErr] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [bulkMsg, setBulkMsg] = useState('');   // pt.569 — Approve all result, kept above the lists while they reload
+  const [q, setQ] = useState('');
+  const [sortBy, setSortBy] = useState('oldest');
   const load = useCallback(async () => {
     try { setD((await api.get('/procurement/approvals/inbox', { timeout: 25000 })).data); setErr(''); }
     catch (e: any) { setErr(e?.response?.data?.detail || 'Could not load your approvals'); }
@@ -177,53 +192,71 @@ function ApprovalsTab({ onChanged }: { onChanged: () => void }) {
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const act = useRequisitionAction(async () => { await load(); onChanged(); });
   const onRefresh = useCallback(async () => { setRefreshing(true); await load(); setRefreshing(false); }, [load]);
+  const v = useMemo(() => (d ? { ...d, requisitions: arrange(d.requisitions, q, sortBy), pos_to_approve: arrange(d.pos_to_approve, q, sortBy), payments_to_approve: arrange(d.payments_to_approve, q, sortBy),
+    payments_to_pay: arrange(d.payments_to_pay, q, sortBy), payments_to_proof: arrange(d.payments_to_proof, q, sortBy), to_convert: arrange(d.to_convert, q, sortBy), lifecycle: arrange(d.lifecycle, q, sortBy), on_behalf: arrange(d.on_behalf, q, sortBy) } : null), [d, q, sortBy]);
   if (!d && !err) return <ActivityIndicator color={Colors.primary} style={{ marginTop: 30 }} />;
   const desk = (d?.pos_to_issue.length || 0) + (d?.invoices.length || 0);
   const bulk = async (m: string) => { setBulkMsg(m); await load(); onChanged(); };
   return (
     <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />} testID="procurement-approvals">
       {!!err && <Text style={styles.err}>{err}</Text>}
-      {d && (
+      {d && v && (
         <>
+          {d.count > 0 && (
+            <View testID="procurement-approvals-tools">
+              <View style={[styles.search, { margin: 0, marginBottom: 8 }]}>
+                <Ionicons name="search-outline" size={16} color={Colors.textSecondary} />
+                <TextInput value={q} onChangeText={setQ} placeholder="Search supplier, number, store, person…" placeholderTextColor="#9CA3AF" style={styles.searchInput} testID="approvals-search" />
+                {!!q && <TouchableOpacity onPress={() => setQ('')} testID="approvals-search-clear"><Ionicons name="close-circle" size={16} color={Colors.textSecondary} /></TouchableOpacity>}
+              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chips, { paddingHorizontal: 0, paddingBottom: 0 }]} style={{ flexGrow: 0 }}>
+                {SORTS.map(([k, lbl]) => (
+                  <TouchableOpacity key={k} onPress={() => setSortBy(k)} style={[styles.chip, sortBy === k && styles.chipOn]} testID={`approvals-sort-${k}`}>
+                    <Text style={[styles.chipTxt, sortBy === k && { color: '#fff' }]}>{lbl}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+          )}
           {!!bulkMsg && (
             <TouchableOpacity style={styles.bulkMsg} onPress={() => setBulkMsg('')} testID="procurement-bulk-msg">
               <Ionicons name="checkmark-circle" size={16} color="#047857" /><Text style={styles.bulkMsgTxt}>{bulkMsg}</Text>
             </TouchableOpacity>
           )}
           <DraftPoDates refresh={d} />
-          <PoApprovals rows={d.pos_to_approve || []} canPoDocs={!!(d as any).can_po_docs} onDone={async () => { await load(); onChanged(); }} onBulk={bulk} />
-          <PaymentApprovals toApprove={d.payments_to_approve || []} toPay={d.payments_to_pay || []} toProof={d.payments_to_proof || []} onDone={async () => { await load(); onChanged(); }} onBulk={bulk} />
+          <PoApprovals rows={v.pos_to_approve || []} canPoDocs={!!(d as any).can_po_docs} onDone={async () => { await load(); onChanged(); }} onBulk={bulk} />
+          <PaymentApprovals toApprove={v.payments_to_approve || []} toPay={v.payments_to_pay || []} toProof={v.payments_to_proof || []} onDone={async () => { await load(); onChanged(); }} onBulk={bulk} />
           <View style={[styles.card, { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]} testID="procurement-inbox">
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Ionicons name="alert-circle" size={16} color="#92400E" />
-              <Text style={[styles.cardTitle, { color: '#92400E', flex: 1 }]} testID="procurement-inbox-count">{d.requisitions.length ? `${d.requisitions.length} request${d.requisitions.length === 1 ? '' : 's'} waiting for your decision` : 'Nothing waiting for your decision'}</Text>
+              <Text style={[styles.cardTitle, { color: '#92400E', flex: 1 }]} testID="procurement-inbox-count">{v.requisitions.length ? `${v.requisitions.length} request${v.requisitions.length === 1 ? '' : 's'} waiting for your decision` : q.trim() && d.requisitions.length ? `No request matches “${q.trim()}”` : 'Nothing waiting for your decision'}</Text>
             </View>
-            <ApproveAllBar kind="requisitions" items={d.requisitions.map((r) => ({ id: r.pr_id, number: r.number, sub: `${r.branch} · ${byName(r)}` }))} onDone={bulk} />
-            {d.requisitions.map((r) => <InboxItem key={r.pr_id} row={r} busy={act.busy === r.pr_id} onAct={(a) => act.startAction(r, a)} testPrefix="pr-inbox" />)}
+            <ApproveAllBar kind="requisitions" items={v.requisitions.map((r) => ({ id: r.pr_id, number: r.number, sub: `${r.supplier_name ? r.supplier_name + ' · ' : ''}${r.branch} · ${byName(r)}` }))} onDone={bulk} />
+            {v.requisitions.map((r) => <InboxItem key={r.pr_id} row={r} busy={act.busy === r.pr_id} onAct={(a) => act.startAction(r, a)} testPrefix="pr-inbox" />)}
           </View>
-          {d.to_convert.length > 0 && (
+          {v.to_convert.length > 0 && (
             <View style={styles.card} testID="procurement-to-convert">
-              <Text style={styles.cardTitle}>{d.to_convert.length} approved — ready for a purchase order</Text>
+              <Text style={styles.cardTitle}>{v.to_convert.length} approved — ready for a purchase order</Text>
               <Text style={styles.sub}>You raise the PO for these categories. Open the request to see the approved lines and the supplier quotes.</Text>
-              {d.to_convert.map((r) => <RequisitionRow key={r.pr_id} r={{ ...r, status_label: r.status_label || 'Approved — ready for PO', is_mine: !!r.is_mine, steps: r.steps || [] }} testPrefix="pr-convert" />)}
+              {v.to_convert.map((r) => <RequisitionRow key={r.pr_id} r={{ ...r, status_label: r.status_label || 'Approved — ready for PO', is_mine: !!r.is_mine, steps: r.steps || [] }} testPrefix="pr-convert" />)}
             </View>
           )}
-          {d.lifecycle.length > 0 && (
+          {v.lifecycle.length > 0 && (
             <View style={styles.card} testID="procurement-lifecycle">
-              <Text style={styles.cardTitle}>{d.lifecycle.length} after approval — your next step</Text>
-              {d.lifecycle.map((r) => (
+              <Text style={styles.cardTitle}>{v.lifecycle.length} after approval — your next step</Text>
+              {v.lifecycle.map((r) => (
                 <TouchableOpacity key={r.pr_id} style={styles.lifeRow} onPress={() => openRequest(r.pr_id)} testID={`pr-life-${r.number}`}>
-                  <View style={{ flex: 1 }}><Text style={styles.lifeNum}>{r.number} <Text style={styles.sub}>· {r.branch}</Text></Text><Text style={styles.sub}>{r.status_label} → <Text style={{ fontWeight: '800', color: '#0F766E' }}>{NEXT_LABEL[r.next_action] || r.next_action}</Text></Text></View>
+                  <View style={{ flex: 1 }}><Text style={styles.lifeNum}>{r.number} <Text style={styles.sub}>· {r.branch}{r.supplier_name ? ` · ${r.supplier_name}` : ''}</Text></Text><Text style={styles.sub}>{r.status_label} → <Text style={{ fontWeight: '800', color: '#0F766E' }}>{NEXT_LABEL[r.next_action] || r.next_action}</Text></Text></View>
                   <Ionicons name="chevron-forward" size={14} color={Colors.textSecondary} />
                 </TouchableOpacity>
               ))}
             </View>
           )}
-          {d.on_behalf.length > 0 && (
+          {v.on_behalf.length > 0 && (
             <View style={styles.card} testID="procurement-on-behalf">
-              <Text style={styles.cardTitle}>{d.on_behalf.length} waiting on someone else</Text>
+              <Text style={styles.cardTitle}>{v.on_behalf.length} waiting on someone else</Text>
               <Text style={styles.sub}>As an admin you can approve on their behalf from inside the request.</Text>
-              {d.on_behalf.map((r) => <RequisitionRow key={r.pr_id} r={{ ...r, status_label: r.waiting_on?.length ? `Waiting on ${r.waiting_on.map((w) => w.name).join(', ')}` : r.status_label || r.stage_label || '', is_mine: !!r.is_mine, steps: r.steps || [] }} testPrefix="pr-behalf" />)}
+              {v.on_behalf.map((r) => <RequisitionRow key={r.pr_id} r={{ ...r, status_label: r.waiting_on?.length ? `Waiting on ${r.waiting_on.map((w) => w.name).join(', ')}` : r.status_label || r.stage_label || '', is_mine: !!r.is_mine, steps: r.steps || [] }} testPrefix="pr-behalf" />)}
             </View>
           )}
           {desk > 0 && (

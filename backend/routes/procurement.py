@@ -4314,7 +4314,8 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
     can_raise = bool(caps["manager"] or caps["procurement"] or caps["store_head"] or owns_cat)
     branches = sorted({str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b})
     # pt.277 — approver quick actions: what is waiting on ME (lines brief + justification for the card)
-    inbox = [{**_row(p), "lines_brief": "; ".join(f"{l.get('description')} × {float(l.get('qty') or 0):g}{(' ' + l['unit']) if l.get('unit') else ''}" for l in (p.get("lines") or [])[:4])
+    await _attach_suppliers(inbox_rows[:limit])   # pt.583
+    inbox = [{**_row(p), "supplier_name": p.get("supplier_name"), "supplier_quotes": p.get("supplier_quotes"), "lines_brief": "; ".join(f"{l.get('description')} × {float(l.get('qty') or 0):g}{(' ' + l['unit']) if l.get('unit') else ''}" for l in (p.get("lines") or [])[:4])
               + (f" (+{len(p['lines']) - 4} more)" if len(p.get("lines") or []) > 4 else ""), "justification": p.get("justification") or "",
               "requested_by_id": (p.get("requested_by") or {}).get("employee_id")} for p in inbox_rows[:limit]]
     pos_mine = pos_mine + pay["to_approve"] + pay["to_pay"] + pay["to_proof"]   # pt.516 / pt.517 — PO boxes + payments waiting on me count in the Approvals badge
@@ -4360,6 +4361,32 @@ def _my_steps(pr: dict, caps: dict, actor: dict, heads: dict, settings: dict) ->
         out.append(nxt)
         nxt = _next_stage(pr, settings, nxt)
     return out
+
+
+async def _attach_suppliers(rows: list) -> list:
+    """pt.583 — approvers see who the money goes to: bill supplier · PO supplier · chosen quote · else the quotes on the request."""
+    ids = list({r["pr_id"] for r in rows if r.get("pr_id")})
+    if not ids:
+        return rows
+    pos, quotes, scans = await asyncio.gather(
+        db.proc_purchase_orders.find({"pr_id": {"$in": ids}, "status": {"$ne": "cancelled"}}, {"_id": 0, "pr_id": 1, "supplier.name": 1}).to_list(3000),
+        db.proc_quotations.find({"pr_id": {"$in": ids}}, {"_id": 0, "pr_id": 1, "supplier_name": 1, "total": 1, "is_selected": 1}).sort("total", 1).to_list(5000),
+        db.proc_quote_scans.find({"pr_id": {"$in": ids}, "status": {"$ne": "discarded"}}, {"_id": 0, "pr_id": 1, "supplier.name": 1}).to_list(3000))
+    po_sup = {p["pr_id"]: (p.get("supplier") or {}).get("name") for p in pos}
+    po_sup.update({sc["pr_id"]: (sc.get("supplier") or {}).get("name") for sc in scans if sc["pr_id"] not in po_sup and (sc.get("supplier") or {}).get("name")})   # quote-scan requests
+    by_pr: dict = {}
+    for q in quotes:
+        by_pr.setdefault(q["pr_id"], []).append(q)
+    for r in rows:
+        qs = by_pr.get(r.get("pr_id"), [])
+        names = list(dict.fromkeys(q["supplier_name"] for q in qs if q.get("supplier_name")))   # cheapest quote first
+        chosen = ((r.get("bill") or {}).get("supplier_name") or po_sup.get(r.get("pr_id")) or r.get("selected_supplier_name")
+                  or next((q.get("supplier_name") for q in qs if q.get("is_selected")), None))
+        if not chosen and names:
+            chosen = names[0] if len(names) == 1 else " / ".join(names[:3]) + (f" +{len(names) - 3}" if len(names) > 3 else "")
+        r["supplier_name"] = chosen or None
+        r["supplier_quotes"] = len(names)
+    return rows
 
 
 @router.get("/approvals/inbox")
@@ -4408,6 +4435,7 @@ async def approvals_inbox(request: Request):
             p.update({"stage_label": _stage_label(p["status"]), "waiting_on": [{"employee_id": x.get("employee_id"), "name": x.get("name")} for x in people][:4], **alerts.aging_info(p, settings)})
             on_behalf.append(p)
         on_behalf.sort(key=lambda p: (not p["is_aging"], -p["aging_days"]))
+    await _attach_suppliers(prs + to_convert + lifecycle + on_behalf)
     return {"requisitions": prs, "invoices": invoices, "pos_to_issue": pos_to_issue, "to_convert": to_convert, "lifecycle": lifecycle, "on_behalf": on_behalf, "pos_to_approve": pos_to_approve,
             "payments_to_approve": pay["to_approve"], "payments_to_pay": pay["to_pay"], "payments_to_proof": pay["to_proof"], **await _download_flags(actor),
             "count": len(prs) + len(invoices) + len(pos_to_issue) + len(to_convert) + len(lifecycle) + len(pos_to_approve) + len(pay["to_approve"]) + len(pay["to_pay"]) + len(pay["to_proof"])}

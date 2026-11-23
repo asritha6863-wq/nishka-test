@@ -14,6 +14,7 @@ export interface Row {
   request_type?: string; type_label?: string; category_name?: string; attachments_count?: number; over_budget?: boolean;
   is_aging?: boolean; aging_days?: number; lines_brief?: string; justification?: string; can_act?: boolean; stage_label?: string;
   setup_tickets?: { ticket_id: string; ticket_number: string; kind_label?: string }[];
+  supplier_name?: string | null; supplier_quotes?: number;   // pt.583 — who gets paid
 }
 export interface InboxRow extends Row { lines_brief: string; justification: string; requested_by_id?: string; stage_label: string; ticket_number?: string | null; ticket_id?: string | null }
 
@@ -124,6 +125,16 @@ export function ActionModal({ a, testPrefix = 'my-pr' }: { a: ReturnType<typeof 
   );
 }
 
+/** pt.583 — the supplier on an approval row (bill / PO / chosen quote, else the quotes on the request). */
+export function SupplierLine({ r, testID }: { r: Row; testID?: string }) {
+  return (
+    <View style={styles.supRow} testID={testID}>
+      <Ionicons name="storefront-outline" size={12} color={r.supplier_name ? '#0F172A' : '#94A3B8'} />
+      <Text style={[styles.supTxt, !r.supplier_name && styles.supNone]} numberOfLines={1}>{r.supplier_name || 'No supplier yet'}{(r.supplier_quotes || 0) > 1 ? `  ·  ${r.supplier_quotes} quotes` : ''}</Text>
+    </View>
+  );
+}
+
 /** One requisition waiting on ME, with Approve / Return / Reject quick actions (pt.277) — tap the body to open the request. */
 export function InboxItem({ row, busy, onAct, testPrefix = 'my-pr' }: { row: InboxRow; busy: boolean; onAct: (a: Action) => void; testPrefix?: string }) {
   const actions = (Object.keys(ACTION_META) as Action[]).filter((a) => a !== 'hand-back' || !!row.ticket_id);
@@ -139,6 +150,7 @@ export function InboxItem({ row, busy, onAct, testPrefix = 'my-pr' }: { row: Inb
           <Text style={styles.by} numberOfLines={1}>by {byName(row)}{forName((row as any).for_employee) ? ` · for ${forName((row as any).for_employee)}` : ''}</Text>
           <DhText style={styles.amt} text={prMoney(row as any)} />
         </View>
+        <SupplierLine r={row} testID={`${testPrefix}-inbox-supplier-${row.number}`} />
         <Text style={styles.inboxLines} numberOfLines={2} testID={`${testPrefix}-inbox-lines-${row.number}`}>{row.lines_brief}</Text>
         {!!row.justification && <Text style={styles.note} numberOfLines={2}>“{row.justification}”</Text>}
         <View style={styles.rowMid}>
@@ -172,6 +184,7 @@ export function RequisitionRow({ r, testPrefix = 'my-pr', showBy = true }: { r: 
         {showBy && !r.is_mine && !!byName(r) && <Text style={styles.by} numberOfLines={1}>by {byName(r)}</Text>}
         <DhText style={styles.amt} text={prMoney(r as any)} />
       </View>
+      {!!r.supplier_name && <SupplierLine r={r} testID={`${testPrefix}-supplier-${r.number}`} />}
       {!!r.lines_brief && <Text style={styles.inboxLines} numberOfLines={1}>{r.lines_brief}</Text>}
       <View style={styles.rowMid}>
         <View style={[styles.statusPill, r.status === 'draft' && styles.pillGrey, DONE_STATES.includes(r.status) && styles.pillGreen, r.status === 'rejected' && styles.pillRed]}>
@@ -203,6 +216,9 @@ export const styles = StyleSheet.create({
   overWarn: { fontSize: 12, fontWeight: '700', color: '#B42318', backgroundColor: '#FEE4E2', borderRadius: 8, padding: 8, marginTop: 8 },
   inboxItem: { backgroundColor: '#fff', borderRadius: 8, padding: 9, marginTop: 8, borderWidth: 1, borderColor: '#FDE68A' },
   inboxLines: { fontSize: 11.5, color: Colors.textPrimary, marginTop: 4 },
+  supRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 5 },
+  supTxt: { flex: 1, fontSize: 12.5, fontWeight: '800', color: '#0F172A' },
+  supNone: { fontWeight: '600', color: '#94A3B8' },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' },
   actBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
   actTxt: { fontSize: 11.5, fontWeight: '800' },

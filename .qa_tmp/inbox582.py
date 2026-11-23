@@ -32,6 +32,6 @@ async def main():
         print("fresh(7d old)", I._fresh("2026-11-16T08:00:00Z"))
     finally:
         await db.proc_purchase_orders.delete_one({"po_id": PID})
-        await db.proc_audit.delete_many({"po_id": PID}) if "proc_audit" in await db.list_collection_names() else None
+        await db.proc_audit.delete_many({"number": NUM})
         d.ack_people = orig_people
 asyncio.run(main())

@@ -215,6 +215,9 @@ app.include_router(direct_messages.router)
 app.include_router(workflow_builder.router)  # v213.178 — Custom Workflow Builder
 from routes import procurement  # pt.273 — ERP Procurement module
 app.include_router(procurement.router)
+from routes import procurement_ack_score, procurement_spend_export  # pt.583 — supplier acceptance scoreboard · branch × category spend sheet (before /suppliers/{id})
+app.include_router(procurement_ack_score.router)
+app.include_router(procurement_spend_export.router)
 from routes import procurement_resend  # pt.572 — "Resend approval link" on a waiting request
 app.include_router(procurement_resend.router)
 from routes import approval_speed_report  # pt.572 — weekly approval speed report (working time only)

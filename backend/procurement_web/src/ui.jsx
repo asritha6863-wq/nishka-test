@@ -108,14 +108,35 @@ export function Modal({ open, onClose, title, children, width = 'max-w-2xl', tes
   );
 }
 
-export function Table({ cols, rows, rowKey, onRow, empty, testId = 'table' }) {
+// pt.583 — `sortable`: tap a heading to sort (again = reverse, third tap = back to the original order); a column sorts by c.sort(r) or r[c.key]
+const sortVal = (c, r) => (c.sort ? c.sort(r) : c.key ? r[c.key] : undefined);
+const blank = (v) => v === undefined || v === null || v === '';
+const cmpVals = (a, b) => (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'en', { numeric: true, sensitivity: 'base' }));
+const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+export function Table({ cols, rows, rowKey, onRow, empty, testId = 'table', sortable = false }) {
+  const [sort, setSort] = useState(null);   // { i, dir }
   if (!rows?.length) return empty || <Empty />;
+  const canSort = (c) => sortable && (c.sort || c.key);
+  const list = !sort ? rows : [...rows].sort((a, b) => {   // empty values always go last
+    const x = sortVal(cols[sort.i], a), y = sortVal(cols[sort.i], b);
+    return blank(x) || blank(y) ? (blank(x) === blank(y) ? 0 : blank(x) ? 1 : -1) : cmpVals(x, y) * sort.dir;
+  });
+  const tap = (i) => setSort((s) => (!s || s.i !== i ? { i, dir: 1 } : s.dir === 1 ? { i, dir: -1 } : null));
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-[13px]" data-testid={testId}>
-        <thead><tr>{cols.map((c) => <th key={c.key || c.h} className={`th ${c.right ? 'text-right' : ''}`}>{c.h}</th>)}</tr></thead>
+        <thead><tr>{cols.map((c, i) => (
+          <th key={c.key || c.h} className={`th ${c.right ? 'text-right' : ''}`}>
+            {canSort(c) ? (
+              <button type="button" onClick={() => tap(i)} className={`inline-flex items-center gap-1 uppercase hover:text-brand-deep transition-colors ${sort?.i === i ? 'text-brand-deep' : ''}`} title="Sort by this column" data-testid={`${testId}-sort-${slug(c.h)}`}>
+                {c.h}<span className={`text-[10px] ${sort?.i === i ? '' : 'opacity-30'}`}>{sort?.i === i ? (sort.dir === 1 ? '▲' : '▼') : '↕'}</span>
+              </button>
+            ) : c.h}
+          </th>
+        ))}</tr></thead>
         <tbody>
-          {rows.map((r, i) => (
+          {list.map((r, i) => (
             <tr key={rowKey ? rowKey(r) : i} className={onRow ? 'tr-link' : ''} onClick={onRow ? () => onRow(r) : undefined} data-testid={`${testId}-row`}>
               {cols.map((c) => <td key={c.key || c.h} className={`td ${c.right ? 'text-right num' : ''} ${c.cls || ''}`}>{c.render ? c.render(r, i) : r[c.key]}</td>)}
             </tr>

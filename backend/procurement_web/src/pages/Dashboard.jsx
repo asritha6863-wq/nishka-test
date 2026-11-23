@@ -9,6 +9,7 @@ import { money, fmtDateTime, actionLabel } from '../format';
 import { SpendCard } from '../SpendCard';
 import { SignaturesBoard } from '../components/SignaturesBoard';
 import { AckBoard } from '../components/AckBoard';
+import { AcceptanceRanking } from '../components/Acceptance';
 import { SpendBars, BillsCard, IssuesCard } from '../components/DashBillsIssues';
 
 export default function Dashboard() {
@@ -84,6 +85,7 @@ export default function Dashboard() {
         </Card>
         <SignaturesBoard compact testId="dash-signatures" />
         <AckBoard compact testId="dash-ack" />
+        <AcceptanceRanking />
         {d.aging?.length > 0 && (
           <Card title={`Aging requisitions · ${d.aging_count}`} className="rise rise-3" testId="card-aging" right={<button className="text-[12px] font-bold text-brand flex items-center gap-1" onClick={() => nav('/approvals')}>Inbox <ArrowUpRight size={14} /></button>}>
             <ul className="divide-y divide-ink/[0.06]">{d.aging.map((a) => (

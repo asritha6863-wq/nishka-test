@@ -126,7 +126,31 @@ async def ensure_seed() -> None:
                              "default_price": 0, "reorder_level": 0, "is_active": True, "seeded": True, "created_at": _now(), "created_by": {"employee_id": "system", "name": "Nishka One"}})
         if docs:
             await db.proc_items.insert_many(docs)
+    await _pt583_gold_ornaments()
     _seeded["done"] = True
+
+
+async def _pt583_gold_ornaments() -> None:
+    """pt.583 — owner: 'Gold Stock (ORNAMENTS)' is back on as Gold Ornaments — Vibin approves, Dinesh issues, PO checked like Diamond Ornaments. Once."""
+    from pymongo.errors import DuplicateKeyError
+    try:
+        await db.proc_flags.insert_one({"_id": "pt583_gold_ornaments", "at": _now()})
+    except DuplicateKeyError:
+        return
+    g = await db[CATEGORIES].find_one({"category_id": "gold_stock"}, {"_id": 0})
+    if not g:
+        return
+    d = await db[CATEGORIES].find_one({"category_id": "diamond_stock"}, {"_id": 0}) or {}
+    upd = {"name": "Gold Ornaments", "is_active": True, "updated_at": _now(), "updated_by": "pt.583"}
+    if not g.get("owner_ids"):
+        upd["owner_ids"] = d.get("owner_ids") or ["006"]
+    for k in ("po_checked_by_id", "po_approved_by_id"):
+        if not g.get(k) and d.get(k):
+            upd[k] = d[k]
+    await db[CATEGORIES].update_one({"category_id": "gold_stock"}, {"$set": upd})
+    from routes.procurement import _audit
+    await _audit({"employee_id": "system", "name": "Nishka One"}, "category_updated", "category", "gold_stock", "",
+                 f"renamed '{g.get('name')}' → 'Gold Ornaments' and switched on (Vibin approves, Dinesh issues, PO checked like Diamond Ornaments)", "")
 
 
 async def list_categories(include_inactive: bool = False) -> list:
