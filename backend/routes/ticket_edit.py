@@ -123,11 +123,14 @@ async def edit_ticket(ticket_id: str, body: EditIn, request: Request):
     rights = await edit_rights(t, actor)
     me_name = actor.get("name") or (await db.users.find_one({"employee_id": me}, {"_id": 0, "name": 1}) or {}).get("name") or me
     raiser = str(t.get("created_by") or "") == me
-    title = (t.get("title") if body.title is None else body.title).strip()
-    desc = ((t.get("description") or "") if body.description is None else body.description).strip()
+    old_title, old_desc = (t.get("title") or "").strip(), (t.get("description") or "").strip()   # stored text may carry a trailing newline
+    title = (old_title if body.title is None else body.title).strip()
+    desc = (old_desc if body.description is None else body.description).strip()
+    if t.get("is_test") and not title.startswith("[TEST]"):
+        title = f"[TEST] {title}"
     cat, code = body.category or t.get("category"), body.type_code or t.get("type_code")
     kinds_in = device_kind_list(body.device_kinds) if body.device_kinds is not None else None
-    text_changed = title != (t.get("title") or "") or desc != (t.get("description") or "")
+    text_changed = title != old_title or desc != old_desc
     type_changed = cat != t.get("category") or code != t.get("type_code") or (kinds_in is not None and kinds_in != _kinds(t))
     if not text_changed and not type_changed:
         raise HTTPException(status_code=400, detail="Nothing was changed")
@@ -146,8 +149,6 @@ async def edit_ticket(ticket_id: str, body: EditIn, request: Request):
     reason = (body.reason or "").strip()
     if type_changed and not raiser and len(reason) < 3:
         raise HTTPException(status_code=400, detail="Say why the type is changed — the raiser sees it")
-    if t.get("is_test") and not title.startswith("[TEST]"):
-        title = f"[TEST] {title}"
     c, ti = (await _type_info(cat, code)) if type_changed else (None, None)
     now = datetime.now(timezone.utc)
 
@@ -157,9 +158,9 @@ async def edit_ticket(ticket_id: str, body: EditIn, request: Request):
         changes.append(f"Department: {old_c} → {c.get('name') or cat}")
     if type_changed and code != t.get("type_code"):
         changes.append(f"Type: {t.get('type_name')} → {ti['name']}")
-    if title != (t.get("title") or ""):
-        changes.append(f"Title: '{t.get('title')}' → '{title}'")
-    if desc != (t.get("description") or ""):
+    if title != old_title:
+        changes.append(f"Title: '{old_title}' → '{title}'")
+    if desc != old_desc:
         changes.append("Description updated")
 
     replan = type_changed and rights["type"] == "any"
@@ -182,7 +183,7 @@ async def edit_ticket(ticket_id: str, body: EditIn, request: Request):
         if kinds_in is not None and kinds_in != _kinds(t) and code == t.get("type_code"):
             changes.append(f"Item: {device_kinds_label(_kinds(t)) or '-'} → {device_kinds_label(upd.get('device_kinds') or [])}")
     else:
-        upd = {"title": title, "description": desc}
+        upd = {"title": title, "description": desc} if text_changed else {}
         if type_changed:
             upd.update(_type_fields(t, code, ti, kinds_in))
             if kinds_in is not None and code == t.get("type_code"):

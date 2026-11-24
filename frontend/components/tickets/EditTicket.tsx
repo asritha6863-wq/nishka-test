@@ -29,7 +29,7 @@ export function EditTicket({ ticket, rights, isRaiser, onSaved }: { ticket: T; r
   const reset = () => { setTitle(ticket.title); setDesc(ticket.description || ''); setCat(ticket.category); setCode(ticket.type_code); setKinds(oldKinds); setReason(''); setErr(''); };
   const types = useMemo(() => ((cats[cat]?.types || []) as any[]).filter((t) => t.is_active !== false && !OWN_FORM.includes(t.code)), [cats, cat]);
   const typeChanged = cat !== ticket.category || code !== ticket.type_code || (code === 'ITH018' && kinds.join() !== oldKinds.join());
-  const textChanged = title.trim() !== ticket.title || desc.trim() !== (ticket.description || '');
+  const textChanged = title.trim() !== (ticket.title || '').trim() || desc.trim() !== (ticket.description || '').trim();
   const needReason = typeChanged && !isRaiser;
   const ok = (textChanged || typeChanged) && title.trim().length >= 4 && (!needReason || reason.trim().length >= 3) && (code !== 'ITH018' || kinds.length > 0) && !!code;
 

@@ -303,7 +303,7 @@ export default function CreateTicketPage() {
 
   const selectType = (type: TicketType) => {
     setSelectedType(type);
-    setTitle(type.name);
+    setTitle(type.code === 'ITH020' ? '' : type.name);   // pt.588 — software: the user writes which one
     setStep(3);
   };
 
@@ -700,7 +700,7 @@ export default function CreateTicketPage() {
                 style={[styles.input, styles.textArea]}
                 value={description}
                 onChangeText={setDescription}
-                placeholder={isDeviceReq ? 'e.g. The laptop in the store cabin is dead; needed for daily reports and JewelStep.' : "Provide detailed information about the issue. Include any error messages, what you were doing when it happened, and what you've already tried."}
+                placeholder={isSoftwareReq ? 'e.g. Needed for AI-assisted coding on the app project; monthly plan is enough.' : isDeviceReq ? 'e.g. The laptop in the store cabin is dead; needed for daily reports and JewelStep.' : "Provide detailed information about the issue. Include any error messages, what you were doing when it happened, and what you've already tried."}
                 placeholderTextColor={Colors.textDisabled}
                 multiline
                 numberOfLines={5}
