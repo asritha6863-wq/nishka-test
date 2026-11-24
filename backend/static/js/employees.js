@@ -866,8 +866,11 @@ async function viewEmployee(eid) {
       ['Basic Salary', u.basic_salary ? 'AED '+Number(u.basic_salary).toLocaleString() : null],
       ['Housing Allowance (HRA)', u.housing_allowance ? 'AED '+Number(u.housing_allowance).toLocaleString() : null],
       ['Transport Allowance', u.transport_allowance ? 'AED '+Number(u.transport_allowance).toLocaleString() : null],
-      ['Other Allowance', u.other_allowance ? 'AED '+Number(u.other_allowance).toLocaleString() : null],
-      ['Gross Pay', u.gross_pay ? 'AED '+Number(u.gross_pay).toLocaleString() : null],
+      ['Food Allowance', u.food_allowance ? 'AED '+Number(u.food_allowance).toLocaleString() : null],
+      ['Phone Allowance', u.phone_allowance ? 'AED '+Number(u.phone_allowance).toLocaleString() : null],
+      ['Other Allowance', _empOther(u) ? 'AED '+Number(_empOther(u)).toLocaleString() : null],
+      ['Special Allowance', u.special_allowance ? 'AED '+Number(u.special_allowance).toLocaleString() : null],
+      ['Gross Total', _empGross(u) ? 'AED '+_empGross(u).toLocaleString() : (u.gross_pay ? 'AED '+Number(u.gross_pay).toLocaleString() : null)],
       ['Monthly CTC', u.monthly_ctc ? 'AED '+Number(u.monthly_ctc).toLocaleString() : null],
       ['Yearly CTC', u.yearly_ctc ? 'AED '+Number(u.yearly_ctc).toLocaleString() : null],
       ['Food Allowance', u.food_allowance ? 'AED '+Number(u.food_allowance).toLocaleString() : null],
@@ -1044,8 +1047,9 @@ function showCreateEmployeeForm() {
   
   // Salary
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Salary & Compensation</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Basic Salary (AED)</label><input id="emp-basic_salary" type="number"></div><div class="form-group"><label>Housing Allowance</label><input id="emp-housing_allowance" type="number"></div><div class="form-group"><label>Transport Allowance</label><input id="emp-transport_allowance" type="number"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Food Allowance</label><input id="emp-food_allowance" type="number"></div><div class="form-group"><label>Phone Allowance</label><input id="emp-phone_allowance" type="number"></div><div class="form-group"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Basic Salary (AED)</label><input id="emp-basic_salary" type="number" oninput="_empGrossLive(\'emp\')"></div><div class="form-group"><label>Housing Allowance</label><input id="emp-housing_allowance" type="number" oninput="_empGrossLive(\'emp\')"></div><div class="form-group"><label>Transport Allowance</label><input id="emp-transport_allowance" type="number" oninput="_empGrossLive(\'emp\')"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Food Allowance</label><input id="emp-food_allowance" type="number" oninput="_empGrossLive(\'emp\')"></div><div class="form-group"><label>Phone Allowance</label><input id="emp-phone_allowance" type="number" oninput="_empGrossLive(\'emp\')"></div><div class="form-group"><label>Other Allowances</label><input id="emp-other_allowances" type="number" oninput="_empGrossLive(\'emp\')"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Special Allowance</label><input id="emp-special_allowance" type="number" data-testid="emp-special-allowance" oninput="_empGrossLive(\'emp\')"></div><div class="form-group"><label>Gross Total (AED)</label><input id="emp-gross-total" data-testid="emp-gross-total" readonly style="background:#F8FAFC;font-weight:700" value="0"></div><div class="form-group"></div></div>';
   
   // Bank
   html += '<h4 style="color:#C04365;margin:16px 0 8px">Bank Details</h4>';
@@ -1298,13 +1302,13 @@ async function confirmEmpMerge(eid, dup){
 }
 
 async function submitCreateEmployee() {
-  const fields = ['employee_id','password','first_name','middle_name','last_name','work_email','personal_email','mobile_number','official_mobile','personal_mobile','alternate_phone','date_of_birth','gender','nationality','religion','mother_tongue','blood_group','marital_status','role','designation','date_of_joining','branch_id','department','employment_type','grade','section','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','employment_category','probation_end_date','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','payment_mode','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','medical_insurance_number','insurance_provider','insurance_card_expiry','company_laptop','company_phone','locker_number','uniform_size','access_card_number','biometric_id','emergency_contact_name','emergency_contact_relationship','emergency_contact_phone'];
+  const fields = ['employee_id','password','first_name','middle_name','last_name','work_email','personal_email','mobile_number','official_mobile','personal_mobile','alternate_phone','date_of_birth','gender','nationality','religion','mother_tongue','blood_group','marital_status','role','designation','date_of_joining','branch_id','department','employment_type','grade','section','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','employment_category','probation_end_date','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances','special_allowance','payment_mode','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','medical_insurance_number','insurance_provider','insurance_card_expiry','company_laptop','company_phone','locker_number','uniform_size','access_card_number','biometric_id','emergency_contact_name','emergency_contact_relationship','emergency_contact_phone'];
   const body = {};
   fields.forEach(f => {
     const el = document.getElementById('emp-'+f);
     if(el && el.value) {
       let val = el.value;
-      if(['basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance'].includes(f)) val = parseFloat(val);
+      if(['basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances','special_allowance'].includes(f)) val = parseFloat(val);
       // Auto-uppercase text fields except email
       else if(typeof val === 'string' && !f.includes('email') && !['password','role','branch_id','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','gender','payment_mode'].includes(f)) val = val.toUpperCase();
       body[f] = val;
@@ -1569,9 +1573,10 @@ async function editEmployee(eid) {
   
   // Salary
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Salary & Compensation</h4>';
-  html += '<div class="form-row"><div class="form-group"><label>Basic Salary (AED)</label><input type="number" id="edit-basic_salary" value="'+(u.basic_salary||'')+'"></div><div class="form-group"><label>Housing Allowance (AED)</label><input type="number" id="edit-housing_allowance" value="'+(u.housing_allowance||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Transport Allowance (AED)</label><input type="number" id="edit-transport_allowance" value="'+(u.transport_allowance||'')+'"></div><div class="form-group"><label>Food Allowance (AED)</label><input type="number" id="edit-food_allowance" value="'+(u.food_allowance||'')+'"></div></div>';
-  html += '<div class="form-row"><div class="form-group"><label>Phone Allowance (AED)</label><input type="number" id="edit-phone_allowance" value="'+(u.phone_allowance||'')+'"></div><div class="form-group"><label>Other Allowances (AED)</label><input type="number" id="edit-other_allowances" value="'+(u.other_allowances||u.other_allowance||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Basic Salary (AED)</label><input type="number" id="edit-basic_salary" oninput="_empGrossLive(\'edit\')" value="'+(u.basic_salary||'')+'"></div><div class="form-group"><label>Housing Allowance (AED)</label><input type="number" id="edit-housing_allowance" oninput="_empGrossLive(\'edit\')" value="'+(u.housing_allowance||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Transport Allowance (AED)</label><input type="number" id="edit-transport_allowance" oninput="_empGrossLive(\'edit\')" value="'+(u.transport_allowance||'')+'"></div><div class="form-group"><label>Food Allowance (AED)</label><input type="number" id="edit-food_allowance" oninput="_empGrossLive(\'edit\')" value="'+(u.food_allowance||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Phone Allowance (AED)</label><input type="number" id="edit-phone_allowance" oninput="_empGrossLive(\'edit\')" value="'+(u.phone_allowance||'')+'"></div><div class="form-group"><label>Other Allowances (AED)</label><input type="number" id="edit-other_allowances" oninput="_empGrossLive(\'edit\')" value="'+(_empOther(u)||'')+'"></div></div>';
+  html += '<div class="form-row"><div class="form-group"><label>Special Allowance (AED)</label><input type="number" id="edit-special_allowance" data-testid="edit-special-allowance" oninput="_empGrossLive(\'edit\')" value="'+(u.special_allowance||'')+'"></div><div class="form-group"><label>Gross Total (AED)</label><input id="edit-gross-total" data-testid="edit-gross-total" readonly style="background:#F8FAFC;font-weight:700" value="'+_empGross(u).toLocaleString()+'"></div></div>';
   
   // Bank
   html += '<h4 style="color:#C04365;margin:16px 0 8px;border-bottom:2px solid #F8E8EC;padding-bottom:4px">Bank Details</h4>';
@@ -1690,13 +1695,13 @@ async function submitEditEmployee(eid) {
     } catch(e) { alert('Picture upload error: '+e.message); }
   }
   
-  const fields = ['first_name','middle_name','last_name','work_email','personal_email','designation','role','branch_id','department','mobile_number','official_mobile','personal_mobile','date_of_birth','gender','nationality','blood_group','address','religion','mother_tongue','marital_status','alternate_phone','date_of_joining','employment_type','grade','section','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','visa_type','employment_category','probation_end_date','labour_id','labour_card_expiry','emergency_contact_name','emergency_contact_number','emergency_contact_relationship','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','payment_mode','medical_insurance_number','insurance_provider','insurance_card_expiry','coverage_type','company_laptop','company_phone','locker_number','uniform_size','access_card_number','biometric_id','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3'];
+  const fields = ['first_name','middle_name','last_name','work_email','personal_email','designation','role','branch_id','department','mobile_number','official_mobile','personal_mobile','date_of_birth','gender','nationality','blood_group','address','religion','mother_tongue','marital_status','alternate_phone','date_of_joining','employment_type','grade','section','passport_number','passport_issue_date','passport_expiry','emirates_id','emirates_id_issue_date','emirates_id_expiry','visa_number','visa_issue_date','visa_expiry','visa_type','employment_category','probation_end_date','labour_id','labour_card_expiry','emergency_contact_name','emergency_contact_number','emergency_contact_relationship','basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances','special_allowance','bank_name','bank_account_number','iban','bank_branch','swift_code','wps_person_id','payment_mode','medical_insurance_number','insurance_provider','insurance_card_expiry','coverage_type','company_laptop','company_phone','locker_number','uniform_size','access_card_number','biometric_id','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3'];
   const body = {};
   fields.forEach(f => {
     const el = document.getElementById('edit-'+f);
     if(el) {
       let val = el.value;
-      if(['basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances'].includes(f) && val) val = parseFloat(val);
+      if(['basic_salary','housing_allowance','transport_allowance','food_allowance','phone_allowance','other_allowances','special_allowance'].includes(f) && val) val = parseFloat(val);
       // Auto-uppercase text fields except email
       else if(typeof val === 'string' && !f.includes('email') && !['role','branch_id','manager_id','director_id','hod_id','reviewer_1','reviewer_2','reviewer_3','gender','payment_mode'].includes(f)) val = val.toUpperCase();
       body[f] = val || null;
@@ -2604,6 +2609,7 @@ function _empExportBar(users) {
   h += '<span id="emp-salary-btns" data-testid="export-salary-group" style="display:none;gap:6px;align-items:center;border-left:1px solid #F0D4DB;padding-left:8px;margin-left:2px" title="Payroll-only export: salary, allowances, bank & IBAN (Finance HOD / HR / leadership)">';
   h += '<button class="btn" onclick="exportEmployees(\'xlsx\', \'salary\')" data-testid="export-salary-excel-btn" style="font-size:12px;background:#0F766E;color:#fff"><i class="fas fa-file-invoice-dollar" style="margin-right:5px"></i>Salary Sheet (Excel)</button>';
   h += '<button class="btn" onclick="exportEmployees(\'pdf\', \'salary\')" data-testid="export-salary-pdf-btn" style="font-size:12px;background:#fff;color:#0F766E;border:1px solid #99F6E4">Salary PDF</button>';
+  h += '<button class="btn" onclick="_salUpOpen()" data-testid="salary-upload-btn" style="font-size:12px;background:#fff;color:#0F766E;border:1px solid #0F766E"><i class="fas fa-file-upload" style="margin-right:5px"></i>Upload salaries</button>';
   h += '</span>';
   }
   h += '</div>';
@@ -3504,4 +3510,80 @@ async function _loadSignatureGaps() {
     h += '</div>';
     slot.innerHTML = h;
   } catch (e) { slot.innerHTML = ''; }
+}
+
+
+// ===== pt.592 — Special allowance · Gross total · Upload salaries (Excel) =====
+var SAL_FIELDS = ['basic_salary', 'housing_allowance', 'transport_allowance', 'food_allowance', 'phone_allowance', 'other_allowances', 'special_allowance'];
+function _empOther(u) { return u.other_allowances != null ? u.other_allowances : u.other_allowance; }   // legacy field only when the new one was never set
+function _empGross(u) {
+  return SAL_FIELDS.reduce(function (t, f) { var v = f === 'other_allowances' ? _empOther(u) : u[f]; return t + (parseFloat(v) || 0); }, 0);
+}
+function _empGrossLive(prefix) {
+  var t = SAL_FIELDS.reduce(function (acc, f) { var el = document.getElementById(prefix + '-' + f); return acc + (el ? (parseFloat(el.value) || 0) : 0); }, 0);
+  var out = document.getElementById(prefix + '-gross-total'); if (out) out.value = t.toLocaleString();
+}
+function _salEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
+function _salUpOpen() {
+  var old = document.getElementById('sal-up-modal'); if (old) old.remove();
+  var m = document.createElement('div');
+  m.id = 'sal-up-modal'; m.setAttribute('data-testid', 'salary-upload-modal');
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto';
+  m.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:1000px;width:100%;padding:22px">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0;color:#0F766E">Upload salaries</h3><button class="btn" onclick="document.getElementById(\'sal-up-modal\').remove()" data-testid="salary-upload-close" style="font-size:12px">Close</button></div>'
+    + '<p style="font-size:12.5px;color:#555;margin:8px 0 14px">Excel or CSV with an <b>Employee Id</b> column and any of: Basic, HRA, Transportation Allowance, Food, Phone, Other Allowance, Special Allowance, Gross Pay. The Salary Sheet export works too. You see every change first — nothing is saved until you press Apply. Blank cells keep the current value; the Gross Total is worked out from the parts.</p>'
+    + '<input type="file" id="sal-up-file" accept=".xlsx,.csv" data-testid="salary-upload-file" onchange="_salUpPreview()">'
+    + '<div id="sal-up-out" data-testid="salary-upload-result" style="margin-top:14px"></div></div>';
+  document.body.appendChild(m);
+}
+async function _salUpSend(apply) {
+  var f = document.getElementById('sal-up-file').files[0]; if (!f) return null;
+  var fd = new FormData(); fd.append('file', f);
+  var r = await fetch(API + '/employees/salary-upload' + (apply ? '?apply=true' : ''), {method: 'POST', body: fd});
+  var d = await r.json().catch(function () { return {}; });
+  if (!r.ok) throw new Error(d.detail || 'Upload failed');
+  return d;
+}
+function _salMoney(v) { return v == null || v === '' ? '—' : Number(v).toLocaleString(); }
+async function _salUpPreview() {
+  var out = document.getElementById('sal-up-out');
+  out.innerHTML = '<p style="color:#666">Reading the file…</p>';
+  try {
+    var d = await _salUpSend(false); if (!d) return;
+    var s = d.summary;
+    var h = '<div data-testid="salary-upload-summary" style="display:flex;gap:10px;flex-wrap:wrap;font-size:13px;margin-bottom:10px">'
+      + '<span style="background:#ECFDF5;color:#047857;padding:4px 10px;border-radius:8px"><b>' + s.change + '</b> will change</span>'
+      + '<span style="background:#F1F5F9;padding:4px 10px;border-radius:8px"><b>' + s.same + '</b> already the same</span>'
+      + (s.not_found ? '<span style="background:#FEF2F2;color:#B91C1C;padding:4px 10px;border-radius:8px"><b>' + s.not_found + '</b> ID not found</span>' : '')
+      + (s.error ? '<span style="background:#FEF2F2;color:#B91C1C;padding:4px 10px;border-radius:8px"><b>' + s.error + '</b> skipped</span>' : '')
+      + (s.warnings ? '<span style="background:#FFFBEB;color:#B45309;padding:4px 10px;border-radius:8px"><b>' + s.warnings + '</b> to check</span>' : '')
+      + '<span style="color:#666">Columns read: ' + _salEsc(d.columns.join(', ')) + '</span></div>';
+    if (s.change) h += '<button class="btn" onclick="_salUpApply()" data-testid="salary-upload-apply" style="background:#0F766E;color:#fff;margin-bottom:10px">Apply ' + s.change + ' change' + (s.change === 1 ? '' : 's') + '</button>';
+    var order = {not_found: 0, error: 0, skip: 0, change: 1, same: 2};
+    var rows = d.rows.slice().sort(function (a, b) { return (order[a.status] - order[b.status]) || (b.issues.length - a.issues.length); });
+    h += '<div style="max-height:52vh;overflow:auto;border:1px solid #E5E7EB;border-radius:10px"><table style="width:100%;font-size:12px;border-collapse:collapse"><thead style="position:sticky;top:0;background:#F8FAFC"><tr>'
+      + ['ID', 'Name', 'What changes', 'Gross now', 'Gross new', 'Check'].map(function (t) { return '<th style="text-align:left;padding:6px 8px;border-bottom:1px solid #E5E7EB">' + t + '</th>'; }).join('') + '</tr></thead><tbody>';
+    var LBL = {basic_salary: 'Basic', housing_allowance: 'HRA', transport_allowance: 'Transport', food_allowance: 'Food', phone_allowance: 'Phone', other_allowances: 'Other', special_allowance: 'Special', gross_salary: 'Gross'};
+    rows.forEach(function (r) {
+      var ch = r.changes ? Object.keys(r.changes).map(function (k) { return LBL[k] + ' ' + _salMoney(r.changes[k][0]) + ' → <b>' + _salMoney(r.changes[k][1]) + '</b>'; }).join(' · ') : '';
+      var bg = r.status === 'not_found' || r.status === 'error' || r.status === 'skip' ? '#FEF2F2' : r.issues.length ? '#FFFBEB' : '';
+      h += '<tr data-testid="salary-upload-row-' + _salEsc(r.employee_id) + '" style="background:' + bg + '"><td style="padding:5px 8px;border-bottom:1px solid #F1F5F9">' + _salEsc(r.employee_id) + '</td>'
+        + '<td style="padding:5px 8px;border-bottom:1px solid #F1F5F9">' + _salEsc(r.name || r.file_name) + '</td>'
+        + '<td style="padding:5px 8px;border-bottom:1px solid #F1F5F9">' + (r.status === 'same' ? '<span style="color:#94A3B8">no change</span>' : ch) + '</td>'
+        + '<td style="padding:5px 8px;border-bottom:1px solid #F1F5F9">' + _salMoney(r.gross_old) + '</td>'
+        + '<td style="padding:5px 8px;border-bottom:1px solid #F1F5F9;font-weight:700">' + _salMoney(r.gross_new) + '</td>'
+        + '<td style="padding:5px 8px;border-bottom:1px solid #F1F5F9;color:#B45309">' + _salEsc(r.issues.join(' · ')) + '</td></tr>';
+    });
+    out.innerHTML = h + '</tbody></table></div>';
+  } catch (e) { out.innerHTML = '<p data-testid="salary-upload-error" style="color:#B91C1C">' + _salEsc(e.message) + '</p>'; }
+}
+async function _salUpApply() {
+  if (!confirm('Save the new salaries? A before / after copy is kept for every employee.')) return;
+  var out = document.getElementById('sal-up-out');
+  try {
+    var d = await _salUpSend(true);
+    out.innerHTML = '<p data-testid="salary-upload-done" style="color:#047857;font-weight:700">' + _salEsc(d.message) + '</p>';
+    if (typeof showToast === 'function') showToast(d.message, 'success');
+    if (typeof loadUsers === 'function') loadUsers();
+  } catch (e) { out.innerHTML = '<p data-testid="salary-upload-error" style="color:#B91C1C">' + _salEsc(e.message) + '</p>'; }
 }

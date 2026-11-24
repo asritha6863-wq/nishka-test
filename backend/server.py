@@ -95,6 +95,8 @@ from routes import ticket_delete  # pt.585 — SuperAdmin / 007 delete (backup k
 app.include_router(ticket_delete.router)
 from routes import ticket_edit  # pt.588 — raiser edits · approver / IT fix the type within the department
 app.include_router(ticket_edit.router)
+from routes import salary_upload  # pt.592 — upload salaries (Excel) into Employee Management
+app.include_router(salary_upload.router)
 app.include_router(targets.router)
 app.include_router(scores.router)
 app.include_router(sales.router)

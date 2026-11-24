@@ -331,6 +331,7 @@ class EmployeeCreateFull(BaseModel):
     phone_allowance: Optional[float] = None
     other_allowance: Optional[float] = None
     other_allowances: Optional[float] = None
+    special_allowance: Optional[float] = None   # pt.592
     gross_pay: Optional[float] = None
     monthly_ctc: Optional[float] = None
     yearly_ctc: Optional[float] = None
@@ -879,7 +880,8 @@ async def create_employee_full(employee_data: EmployeeCreateFull, request: Reque
     food = employee_data.food_allowance or 0
     phone = employee_data.phone_allowance or 0
     other = employee_data.other_allowances or 0
-    employee_dict["gross_salary"] = basic + housing + transport + food + phone + other
+    special = employee_data.special_allowance or 0
+    employee_dict["gross_salary"] = basic + housing + transport + food + phone + other + special
     
     # Normalize assigned_branches via the canonical alias map so
     # typos like "MUSSAFAH" auto-correct to "MUSAFFAH" before save.
@@ -2053,11 +2055,11 @@ def _emp_export_columns(bmap: dict, namemap: dict):
 
     def _total(u):
         t = sum(x for x in [u.get("basic_salary"), u.get("housing_allowance"), u.get("transport_allowance"),
-                            u.get("food_allowance"), u.get("phone_allowance"), u.get("other_allowances")] if isinstance(x, (int, float)))
+                            u.get("food_allowance"), u.get("phone_allowance"), u.get("other_allowances"), u.get("special_allowance")] if isinstance(x, (int, float)))
         return t or ""
 
     def _other(u):
-        o = sum(x for x in [u.get("food_allowance"), u.get("phone_allowance"), u.get("other_allowances")] if isinstance(x, (int, float)))
+        o = sum(x for x in [u.get("food_allowance"), u.get("phone_allowance"), u.get("other_allowances"), u.get("special_allowance")] if isinstance(x, (int, float)))
         return o or ""
 
     return [
@@ -2168,7 +2170,7 @@ def _export_employees_xlsx(users, columns, resigned=None, sheet_title="Employees
 
 # pt.261 — payroll-only column set (Finance): salary, allowances, bank / IBAN.
 SALARY_MONEY_COLS = ["Basic Salary", "Housing Allowance", "Transport Allowance", "Food Allowance",
-                     "Phone Allowance", "Other Allowances", "Total Salary"]
+                     "Phone Allowance", "Other Allowances", "Special Allowance", "Gross Total"]
 
 
 def _emp_salary_columns(bmap: dict):
@@ -2184,7 +2186,7 @@ def _emp_salary_columns(bmap: dict):
 
     def _total(u):
         t = sum(x for x in [u.get("basic_salary"), u.get("housing_allowance"), u.get("transport_allowance"),
-                            u.get("food_allowance"), u.get("phone_allowance"), u.get("other_allowances")]
+                            u.get("food_allowance"), u.get("phone_allowance"), u.get("other_allowances"), u.get("special_allowance")]
                 if isinstance(x, (int, float)))
         return t or ""
 
@@ -2202,7 +2204,8 @@ def _emp_salary_columns(bmap: dict):
         ("Food Allowance", lambda u: _n(u.get("food_allowance"))),
         ("Phone Allowance", lambda u: _n(u.get("phone_allowance"))),
         ("Other Allowances", lambda u: _n(u.get("other_allowances"))),
-        ("Total Salary", lambda u: _total(u)),
+        ("Special Allowance", lambda u: _n(u.get("special_allowance"))),   # pt.592
+        ("Gross Total", lambda u: _total(u)),
         ("Payment Mode", lambda u: u.get("payment_mode", "")),
         ("Bank Name", lambda u: u.get("bank_name", "")),
         ("Account No", lambda u: u.get("bank_account_number", "")),
@@ -2235,7 +2238,7 @@ def _export_salary_pdf(users, resigned, columns, subtitle="", fname_suffix=""):
     skip = {"Bank Branch", "SWIFT", "Payment Mode", "Account No", "Labour ID"}  # sparse on file — keeps the landscape table legible
     short = {"Employee ID": "ID", "Department": "Dept", "Employment Status": "Status", "Date of Joining": "DOJ",
              "Basic Salary": "Basic", "Housing Allowance": "Housing", "Transport Allowance": "Transport",
-             "Food Allowance": "Food", "Phone Allowance": "Phone", "Other Allowances": "Other", "Total Salary": "Total",
+             "Food Allowance": "Food", "Phone Allowance": "Phone", "Other Allowances": "Other", "Special Allowance": "Special", "Gross Total": "Gross",
              "Bank Name": "Bank", "WPS Person ID": "WPS ID"}
     cols = [(n, fn) for n, fn in columns if n not in skip]
 
@@ -2259,7 +2262,7 @@ def _export_salary_pdf(users, resigned, columns, subtitle="", fname_suffix=""):
         w = doc.width
         weights = {"Employee ID": 0.7, "Name": 2.6, "Branch": 1.0, "Department": 1.6, "Designation": 1.8, "Employment Status": 1.15,
                    "Date of Joining": 1.0, "Basic Salary": 0.95, "Housing Allowance": 0.95, "Transport Allowance": 0.95,
-                   "Food Allowance": 0.8, "Phone Allowance": 0.8, "Other Allowances": 0.85, "Total Salary": 1.0,
+                   "Food Allowance": 0.8, "Phone Allowance": 0.8, "Other Allowances": 0.85, "Special Allowance": 0.85, "Gross Total": 1.0,
                    "Bank Name": 1.1, "IBAN": 2.4, "WPS Person ID": 0.9}
         tw = [weights.get(n, 1.0) for n, _ in cols]
         s = sum(tw)
@@ -2964,7 +2967,7 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
     
     # Recalculate gross salary if any salary component changes
     salary_fields = ["basic_salary", "housing_allowance", "transport_allowance", 
-                     "food_allowance", "phone_allowance", "other_allowances"]
+                     "food_allowance", "phone_allowance", "other_allowances", "special_allowance"]
     if any(k in update_data for k in salary_fields):
         basic = update_data.get("basic_salary", existing.get("basic_salary", 0)) or 0
         housing = update_data.get("housing_allowance", existing.get("housing_allowance", 0)) or 0
@@ -2972,7 +2975,8 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
         food = update_data.get("food_allowance", existing.get("food_allowance", 0)) or 0
         phone = update_data.get("phone_allowance", existing.get("phone_allowance", 0)) or 0
         other = update_data.get("other_allowances", existing.get("other_allowances", 0)) or 0
-        update_data["gross_salary"] = basic + housing + transport + food + phone + other
+        special = update_data.get("special_allowance", existing.get("special_allowance", 0)) or 0
+        update_data["gross_salary"] = basic + housing + transport + food + phone + other + special
     
     # Normalize assigned_branches via the canonical alias map so typos
     # like "MUSSAFAH" auto-correct to "MUSAFFAH" before save.
