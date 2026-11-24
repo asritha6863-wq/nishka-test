@@ -1220,7 +1220,7 @@ async function confirmEmpCodeChange(eid, nc){
     const mm = document.getElementById('emp-code-change-modal'); if(mm) mm.remove();
     closeEmployeeModal();
     alert('\u2713 Code changed to '+d.new_code+'.\nMoved '+(d.records_moved||0).toLocaleString()+' linked record(s).\nThe employee must log in again (password unchanged).');
-    const c = document.getElementById('page-content'); if(c) renderUsers(c);
+    if (typeof renderPage === 'function') renderPage('users');
   } catch(e){ alert('Error: '+e.message); if(btn){btn.disabled=false;btn.innerHTML='Confirm';} }
 }
 
@@ -1295,7 +1295,7 @@ async function confirmEmpMerge(eid, dup){
     const mm = document.getElementById('emp-merge-modal'); if(mm) mm.remove();
     closeEmployeeModal();
     alert('\u2713 '+d.merged_code+' merged into '+d.kept_code+'.\nMoved '+(d.records_moved||0).toLocaleString()+' linked record(s); filled '+(d.filled_fields||[]).length+' blank field(s).');
-    const c = document.getElementById('page-content'); if(c) renderUsers(c);
+    if (typeof renderPage === 'function') renderPage('users');
   } catch(e){ alert('Error: '+e.message); if(btn){btn.disabled=false;btn.innerHTML='Confirm';} }
 }
 
@@ -2630,7 +2630,7 @@ async function _empBranchWarn() {
   h += '<div style="font-size:12.5px;color:#7F1D1D;margin:3px 0 8px">These staff have a branch that is not in the Branch list, so tickets, approvals, rosters and reports treat them as a different store. Move them to the right branch:</div>';
   rows.forEach(function (s) {
     var k = key(s.spelling);
-    var who = (window._empBranchUsers || []).filter(function (u) { return String(u.branch_id || '').trim().toUpperCase() === String(s.spelling).toUpperCase(); })
+    var who = (window._empBranchUsers || []).filter(function (u) { return !u.is_test_account && !/\(TEST\)/.test(u.name || '') && u.is_active !== false && String(u.branch_id || '').trim().toUpperCase() === String(s.spelling).toUpperCase(); })
       .map(function (u) { return esc(u.employee_id) + ' ' + esc(String(u.name || '').split(' ')[0]); });
     var opts = (d.active_branches || []).map(function (b) { return '<option value="' + esc(b) + '"' + (s.resolves_to === b ? ' selected' : '') + '>' + esc(b) + '</option>'; }).join('');
     h += '<div data-testid="emp-branch-warn-' + k + '" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 0;border-top:1px solid #FECACA;font-size:12.5px">';
@@ -2652,7 +2652,7 @@ async function _empBranchFix(spelling) {
     if (!confirm('Move "' + spelling + '" to ' + prev.branch + '?\n\nRecords that will be corrected:\n' + what + '\n\n"' + spelling + '" is then remembered as another spelling of ' + prev.branch + ', so uploads fold into it too.')) return;
     var res = await call(true);
     if (msg) { msg.style.color = '#047857'; msg.textContent = 'Done — ' + res.rows + ' record(s) now read ' + res.branch + '.'; }
-    setTimeout(function () { var c = document.getElementById('page-content'); if (c) renderUsers(c); }, 900);
+    setTimeout(function () { if (typeof renderPage === 'function') renderPage('users'); else _empBranchWarn(); }, 900);
   } catch (e) { if (msg) { msg.style.color = '#B91C1C'; msg.textContent = e.message; } }
 }
 

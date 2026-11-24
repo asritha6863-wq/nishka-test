@@ -57,7 +57,7 @@ export function RatingLeaderboard() {
 }
 
 const s = StyleSheet.create({
-  card: { backgroundColor: Colors.cardBackground, borderRadius: 14, padding: 14, marginTop: 14, borderWidth: 1, borderColor: '#F3E8EC' },
+  card: { backgroundColor: Colors.cardBackground, borderRadius: 14, padding: 14, marginTop: 14, marginHorizontal: 16, marginBottom: 16, borderWidth: 1, borderColor: '#F3E8EC' },
   head: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10 },
   title: { flex: 1, fontSize: 15, fontWeight: '800', color: Colors.textPrimary },
   nav: { padding: 4 },

@@ -1,3 +1,5 @@
+> **pt.594 (24/11/2026):** `cd /app/.qa_tmp && python3 t594.py` (48 checks, QA tickets TKT-QA594-0N + temp user QA594X, self-cleaning). UI seed `python3 seed594.py` (TKT-QA594-UI-01..03 + leaderboard temp QA594UI) → ALWAYS `python3 seed594.py --remove`. Desk actions only on TKT-QA594-*; never remind / escalate / reassign real tickets.
+
 > **pt.593 (24/11/2026):** `cd /app/.qa_tmp && python3 confirm593.py` (30 checks, QA tickets TKT-QA593-01/02 via seed593.py, self-cleaning, restores ticket_confirm_mail_settings). UI seed `python3 seed593.py` → ALWAYS `python3 seed593.py --remove`. Portal route key is `navigate('ticket-escalation')`. Never Start / Resolve real tickets from tests; never run confirm-nudges/run-now with dry_run false.
 
 > **pt.588 (24/11/2026):** Edit ticket API `cd /app/.qa_tmp && REACT_APP_BACKEND_URL=… QA_ADMIN_PASSWORD=… python3 edit588.py` (+ `edge588.py`), self-cleaning via bulk-delete as 9001. QA raiser 9013 (HAMDAN); make 9011 the approver by setting pending_approval_by '9011' in Mongo on your own QA ticket only.

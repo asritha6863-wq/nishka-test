@@ -15,7 +15,7 @@ export function ResendConfirmMail({ ticketId, onDone }: { ticketId: string; onDo
       setMsg(r.data?.message || 'Re-sent');
       notify('Re-sent', r.data?.message || 'Confirmation e-mail re-sent');
       onDone();
-    } catch (e: any) { setMsg(''); notify('Not re-sent', e?.response?.data?.detail || 'Could not re-send the e-mail'); }
+    } catch (e: any) { notify('Not re-sent', e?.response?.data?.detail || 'Could not re-send the e-mail'); }
     finally { setBusy(false); }
   };
   return (
@@ -30,7 +30,7 @@ export function ResendConfirmMail({ ticketId, onDone }: { ticketId: string; onDo
 }
 
 const s = StyleSheet.create({
-  wrap: { marginTop: 8 },
+  wrap: { marginTop: 8, marginBottom: 12 },
   btn: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start', borderWidth: 1, borderColor: '#99F6E4', backgroundColor: '#F0FDFA', borderRadius: 999, paddingVertical: 8, paddingHorizontal: 14 },
   txt: { fontSize: 12.5, fontWeight: '700', color: '#0F766E' },
   msg: { fontSize: 11.5, color: '#115E59', marginTop: 4 },
