@@ -158,6 +158,7 @@ async def get_inventory(request: Request):
 
 @router.post("/reset")
 async def reset(body: ResetIn, request: Request):
+    raise HTTPException(status_code=410, detail="Switched off for good (owner, 24/11/2026): nothing in Nishka One is ever deleted all together. Edit the records, or delete them one at a time.")   # pt.586 — it wiped every ticket / procurement request except the kept ones
     actor = await _gate(request)
     if not body.dry_run and (body.confirm or "").strip() != "RESET":
         raise HTTPException(status_code=400, detail="Type RESET to confirm")

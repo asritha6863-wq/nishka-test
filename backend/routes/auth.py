@@ -980,6 +980,7 @@ async def emergency_reset(req: EmergencyResetRequest, request: Request):
 @router.post("/migrate-data")
 async def migrate_data(req: EmergencyResetRequest, request: Request):
     """Migrate all data (users, departments, branches, forms) from bundled export. Requires secret key AND ALLOW_MIGRATE_DATA=true."""
+    raise HTTPException(status_code=410, detail="Switched off for good (owner, 24/11/2026): nothing in Nishka One is ever deleted all together. Edit the records, or delete them one at a time.")   # pt.586 — it replaced every user / department / branch / form
     if (os.environ.get("ALLOW_MIGRATE_DATA") or "").strip().lower() not in ("true", "1", "yes"):
         raise HTTPException(status_code=403, detail="Data migration is disabled on this server")
     _check_emergency_secret(req.secret_key)

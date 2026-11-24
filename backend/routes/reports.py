@@ -98,6 +98,7 @@ async def get_admin_stats():
 @router.post("/admin/clear-forms")
 async def clear_all_forms():
     """Clear all forms, assignments, and responses from the database"""
+    raise HTTPException(status_code=410, detail="Switched off for good (owner, 24/11/2026): nothing in Nishka One is ever deleted all together. Edit the records, or delete them one at a time.")   # pt.586 — it had no login check
     await db.forms.delete_many({})
     await db.form_assignments.delete_many({})
     await db.responses.delete_many({})
@@ -111,6 +112,7 @@ async def clear_all_forms():
 @router.post("/admin/reset-database")
 async def reset_database():
     """Reset entire database except users"""
+    raise HTTPException(status_code=410, detail="Switched off for good (owner, 24/11/2026): nothing in Nishka One is ever deleted all together. Edit the records, or delete them one at a time.")   # pt.586 — it emptied every collection except users / branches / departments (no login check)
     collections_to_keep = ['users', 'branches', 'departments']
     all_collections = await db.list_collection_names()
     

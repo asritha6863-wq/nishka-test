@@ -360,6 +360,7 @@ class TicketCreate(BaseModel):
     device_kinds: Optional[List[str]] = None   # pt.573 — several devices on ONE ticket (e.g. mobile + SIM)
     sim_details: Optional[dict] = None    # pt.559 — ITH018 + sim: {form, network, number_mode, number, plan, data_gb, cost_limit}
     kyc_request: Optional[dict] = None    # pt.516 — ITH019 {purpose, fields[], stores[], date_from, date_to, needed_by}
+    is_test: Optional[bool] = False       # pt.586 — SuperAdmin / 007: TEST-yyyy-nnnnn, kept out of every report / dashboard
 
 class TicketUpdate(BaseModel):
     title: Optional[str] = None
@@ -784,6 +785,7 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     initial_status = "pending_approval"
     pending_approval_by = None
     pending_approval_by_name = None
+    approval_route = None   # pt.587 — why this approver (shown on the ticket)
     
     creator_role = creator.get("role", "employee")
     creator_branch = creator.get("branch_id", "")
@@ -806,10 +808,18 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
                     pending_approval_by_name = approver.get("name", approver_id)
                     needs_approval = True
     else:
-        # HO staff — need HOD approval. Resolve the department head from the
-        # Departments master (with active validation + auto-infer fallback).
+        # pt.587 — HO staff: the employee's own Reporting Hierarchy first (Manager, then HOD in Employee Management);
+        # only when both are blank → the department head (Departments master, else the senior-most member of the department)
         ho_dept = creator.get("department", "")
-        if ho_dept:
+        for fld, why in (("manager_id", "Manager in Employee Management"), ("hod_id", "HOD in Employee Management")):
+            own = str(creator.get(fld) or "").strip()
+            if needs_approval or not own or own == created_by:
+                continue
+            boss = await db.users.find_one({"employee_id": own, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1})
+            if boss:
+                pending_approval_by, pending_approval_by_name, needs_approval = own, boss.get("name", own), True
+                approval_route = why
+        if ho_dept and not needs_approval:
             configured_hod_id = await get_department_head(ho_dept)
             if configured_hod_id and configured_hod_id != created_by:
                 hod = await db.users.find_one({"employee_id": configured_hod_id}, {"_id": 0})
@@ -817,6 +827,7 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
                     pending_approval_by = configured_hod_id
                     pending_approval_by_name = hod.get("name", "")
                     needs_approval = True
+                    approval_route = f"Head of {ho_dept}" + ("" if await get_department_head(ho_dept, auto_infer=False) else " (no HOD set on the Departments master — senior-most member)")
 
             if not needs_approval:
                 # Fallback: find manager/director in same department at HO
@@ -831,6 +842,7 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
                     pending_approval_by = hod.get("employee_id")
                     pending_approval_by_name = hod.get("name", "")
                     needs_approval = True
+                    approval_route = f"Senior member of {ho_dept}"
     
     # pt.329 — payment-mode corrections: structured form, approval ALWAYS required (Store Head same-day / Director otherwise), fixed IT owner
     pm_details = None
@@ -920,7 +932,11 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
             assigned_to, assigned_to_name, initial_status = pm_details["owner"]["employee_id"], pm_details["owner"].get("name") or "", "assigned"
             pm_details["approved_at"], pm_details["approved_by"] = now.isoformat(), created_by
     
-    ticket_number = await generate_ticket_number()  # pt.506 — only after every check passed (a 400 must not burn a number)
+    from routes.ticket_delete import can_delete as _full_access, generate_test_number
+    is_test = bool(ticket.is_test) and _full_access(creator)   # pt.586 — only the SuperAdmin / 007 raise test tickets
+    if is_test and not ticket.title.startswith("[TEST]"):
+        ticket.title = f"[TEST] {ticket.title}"   # every WhatsApp / e-mail / bell carries the title → marked [TEST]
+    ticket_number = await generate_test_number() if is_test else await generate_ticket_number()  # pt.506 — only after every check passed (a 400 must not burn a number)
     ticket_doc = {
         "ticket_id": ticket_number,
         "ticket_number": ticket_number,
@@ -957,6 +973,8 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         "created_by": created_by,
         "created_by_name": creator.get("name", created_by),
         "pending_approval_by": pending_approval_by,
+        "approval_route": approval_route if pending_approval_by and store_flow is None else None,
+        **({"is_test": True} if is_test else {}),
         "pending_approval_by_name": pending_approval_by_name,
         "approved_by": None,
         "approved_by_name": None,
@@ -1276,6 +1294,9 @@ async def get_tickets(
                 query = {"$and": [query, visibility_query]}
             elif "$or" in visibility_query:
                 query.update(visibility_query)
+    if viewer_id:   # pt.586 — test tickets: only on the lists of the people in them (creator / approver / assignee)
+        mine = {"$or": [{"is_test": {"$ne": True}}, {"created_by": viewer_id}, {"pending_approval_by": viewer_id}, {"assigned_to": viewer_id}]}
+        query = {"$and": [query, mine]} if query else mine
     if worklist:  # pt.536 — IT Queue / All Tickets list: filters + urgent-first order happen in the app
         rows = await _worklist(query)
         return {"tickets": rows, "total": len(rows), "limit": len(rows), "skip": 0}
@@ -1671,6 +1692,9 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
         "approved_at": now,
         "updated_at": now
     }
+    pend = str(ticket.get("pending_approval_by") or "")
+    if pend and pend != str(approved_by):   # pt.587 — admin / 007 approving for the named approver
+        update_fields["approved_on_behalf_of"] = {"employee_id": pend, "name": ticket.get("pending_approval_by_name") or pend}
     
     if assigned_to:
         update_fields["assigned_to"] = assigned_to
@@ -1720,7 +1744,7 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
         "new_value": new_status,
         "performed_by": approved_by,
         "performed_by_name": approver.get("name", approved_by) if approver else approved_by,
-        "details": f"Ticket approved by {approver.get('name', approved_by) if approver else approved_by}" + (f" and assigned to {assigned_to_name}" if assigned_to else ""),
+        "details": f"Ticket approved by {approver.get('name', approved_by) if approver else approved_by}" + (f" on behalf of {update_fields['approved_on_behalf_of']['name']}" if update_fields.get("approved_on_behalf_of") else "") + (f" and assigned to {assigned_to_name}" if assigned_to else ""),
         "created_at": now
     })
     if step:

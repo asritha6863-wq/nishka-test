@@ -544,6 +544,7 @@ class WipeIn(BaseModel):
 async def wipe_scheme_data(request: Request, body: WipeIn):
     """Owner / admin only, confirm="WIPE": every upload, every scheme customer, follow-up note and trend snapshot is removed
     (copies in scheme_trash). Staff payout runs are kept. Upload the latest POS report once afterwards."""
+    raise HTTPException(status_code=410, detail="Switched off for good (owner, 24/11/2026): nothing in Nishka One is ever deleted all together. Edit the records, or delete them one at a time.")   # pt.586
     me = current_actor(request)
     actor = await _actor(str(me.get("employee_id") or ""))
     if not (actor.get("is_admin") or str(actor.get("employee_id")) in ("007", "superadmin") or (actor.get("role") or "").lower() in ("superadmin", "coo")):

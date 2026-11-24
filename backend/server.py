@@ -500,6 +500,8 @@ async def _resp_cache_middleware(request: Request, call_next):
         resp_cache.invalidate_path(request.url.path)
     return resp
 
+from helpers.db_guard import InRequestMiddleware  # pt.586 — test tickets stay out of what requests read (reports / dashboards)
+app.add_middleware(InRequestMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
@@ -721,9 +723,12 @@ async def _deferred_boot():
         except Exception as _e:  # noqa: BLE001
             logger.warning("[procurement] VAT backfill skipped: %s", _e)
         try:
-            from routes.ticket_delete import remove_test_ticket_585   # pt.585 — owner: test ticket TKT-2026-00018 removed (once, backup kept)
+            from routes.ticket_delete import remove_test_ticket_585, fill_ticket_gaps_586   # pt.585 / pt.586 — owner requests
             if await remove_test_ticket_585():
                 logger.info("[tickets] test ticket TKT-2026-00018 removed (backup in tickets_deleted, number freed)")
+            _gaps = await fill_ticket_gaps_586()
+            if _gaps:
+                logger.info("[tickets] %s missing ticket numbers queued for reuse: %s", len(_gaps), ", ".join(_gaps[:20]))
         except Exception as _e:  # noqa: BLE001
             logger.warning("[tickets] test-ticket clean-up skipped: %s", _e)
         try:

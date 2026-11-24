@@ -285,6 +285,7 @@ async def bulk_upload(file: UploadFile = File(...)):
 @router.delete("/admin/clear-all")
 async def clear_all_customers(confirm: str = Query(..., description="Must be 'YES-CLEAR-ALL'")):
     """Dangerous: wipes ALL customers. Requires confirm=YES-CLEAR-ALL."""
+    raise HTTPException(status_code=410, detail="Switched off for good (owner, 24/11/2026): nothing in Nishka One is ever deleted all together. Edit the records, or delete them one at a time.")   # pt.586 — it also had no login check
     if confirm != "YES-CLEAR-ALL":
         raise HTTPException(400, "confirm must be 'YES-CLEAR-ALL'")
     r = await db[COL].delete_many({})

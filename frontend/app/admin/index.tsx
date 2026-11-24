@@ -355,7 +355,8 @@ export default function AdminDashboard() {
           </TouchableOpacity>
         </View>
 
-        {/* Database Actions */}
+        {/* Database Actions — pt.586: "delete all forms" switched off for good */}
+        {false && <>
         <Text style={styles.sectionTitle}>Database Actions</Text>
         <View style={styles.dangerZone}>
           <TouchableOpacity 
@@ -403,6 +404,7 @@ export default function AdminDashboard() {
             <Text style={styles.dangerButtonText}>Clear All Forms & Responses</Text>
           </TouchableOpacity>
         </View>
+        </>}
 
         {/* Delete Individual Forms */}
         <Text style={styles.sectionTitle}>Delete Individual Forms</Text>

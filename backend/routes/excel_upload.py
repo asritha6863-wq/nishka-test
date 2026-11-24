@@ -3201,6 +3201,7 @@ async def get_last_upload():
 @router.delete("/clear-data")
 async def clear_all_sales_data(confirm: str = Query(...)):
     """Clear all sales data (for admin use). Pass confirm=YES to proceed."""
+    raise HTTPException(status_code=410, detail="Switched off for good (owner, 24/11/2026): nothing in Nishka One is ever deleted all together. Edit the records, or delete them one at a time.")   # pt.586 — it emptied all sales data (no login check)
     if confirm != "YES":
         raise HTTPException(status_code=400, detail="Pass confirm=YES to clear all data")
     result = await db[SALES_COLLECTION].delete_many({})

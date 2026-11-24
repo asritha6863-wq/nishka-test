@@ -21,6 +21,7 @@ except Exception as e:
     logging.error(f"Failed to connect to MongoDB: {e}")
     raise
 
+
 EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY')
 
 # Optional: emergentintegrations only available in Emergent environment
@@ -32,3 +33,6 @@ except ImportError:
     LlmChat = None
     UserMessage = None
     FileContentWithMimeType = None
+
+from helpers.db_guard import install as _install_db_guard  # noqa: E402 — pt.586: no mass deletes · test tickets out of reports
+_install_db_guard()

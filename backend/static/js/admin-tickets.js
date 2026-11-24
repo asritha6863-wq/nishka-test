@@ -803,7 +803,9 @@ async function renderTicketDashboard(c) {
     } else {
       const meId = String((typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '');
       const canDel = _tkCanDelete();   // pt.585 — SuperAdmin / 007
-      html += '<table><tr><th>Ticket ID</th><th>Subject</th><th>Created By</th><th>Department</th><th>Priority</th><th>Status</th><th>Created</th><th>Approval</th>'+(canDel?'<th></th>':'')+'</tr>';
+      window._tkSel = new Set();   // pt.586 — tick 1 to 5 tickets (no "select all"), then Delete selected
+      if(canDel) html += '<div id="tk-bulk-bar" data-testid="tk-bulk-bar" style="display:none;position:sticky;top:0;z-index:5;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:13px"><b id="tk-bulk-count" data-testid="tk-bulk-count">0</b> ticked (max 5) <button class="btn" style="background:#B91C1C;color:#fff;padding:4px 12px;font-size:12px;margin-left:10px" data-testid="tk-bulk-delete" onclick="tkBulkDelete()">Delete selected</button> <button class="btn" style="padding:4px 10px;font-size:12px" data-testid="tk-bulk-clear" onclick="tkSelClear()">Untick all</button></div>';
+      html += '<table><tr>'+(canDel?'<th style="width:28px"></th>':'')+'<th>Ticket ID</th><th>Subject</th><th>Created By</th><th>Department</th><th>Priority</th><th>Status</th><th>Created</th><th>Approval</th>'+(canDel?'<th></th>':'')+'</tr>';
       const priorityColors = {critical:'#EF4444',high:'#F97316',medium:'#F59E0B',low:'#10B981'};
       const statusColors = {open:'#F59E0B',in_progress:'#3B82F6',resolved:'#10B981',closed:'#6B7280'};
       tickets.sort((a,b) => new Date(b.created_at||0) - new Date(a.created_at||0)).forEach(t => {
@@ -812,7 +814,7 @@ async function renderTicketDashboard(c) {
         const ts = t.created_at ? fmtDate(t.created_at) : '-';
         const pColor = priorityColors[t.priority] || '#999';
         const sColor = statusColors[t.status] || '#999';
-        html += '<tr><td><strong>'+(t.ticket_id||'-')+'</strong></td>';
+        html += '<tr>'+(canDel?'<td>'+_tkSelBox(t.ticket_id)+'</td>':'')+'<td><strong>'+(t.ticket_id||'-')+'</strong></td>';
         html += '<td>'+(t.subject||t.title||'-')+'</td>';
         html += '<td style="font-size:12px">'+creatorName+'</td>';
         html += '<td>'+(t.department||'-')+'</td>';
@@ -825,10 +827,10 @@ async function renderTicketDashboard(c) {
       html += '</table>';
     }
     html += '</div>';
-    if(_tkCanDelete()) html += '<div class="card" id="tk-deleted-box" data-testid="tk-deleted-box" style="margin-top:16px"></div>';
+    if(_tkCanDelete()) html += '<div class="card" id="tk-test-box" data-testid="tk-test-box" style="margin-top:16px"></div><div class="card" id="tk-deleted-box" data-testid="tk-deleted-box" style="margin-top:16px"></div>';
     c.innerHTML = html;
     renderTkPending(document.getElementById('tk-pending-box'), users, c);
-    if(_tkCanDelete()) renderTkDeleted(document.getElementById('tk-deleted-box'));
+    if(_tkCanDelete()) { renderTkTests(document.getElementById('tk-test-box')); renderTkDeleted(document.getElementById('tk-deleted-box')); }
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
 }
 
@@ -1078,4 +1080,63 @@ async function tkRestoreTicket(id) {
     alert(r.ok ? d.message : 'Error: ' + (d.detail || r.statusText));
     if (r.ok) navigate('ticket-dashboard');
   } catch (e) { alert('Error: ' + e.message); }
+}
+
+
+// ===== pt.586 — tick 1–5 tickets → Delete selected (never all together) · the SuperAdmin's test tickets =====
+const TK_BULK_MAX = 5;
+function _tkSelBox(id) {
+  const tid = String(id).replace(/[^A-Za-z0-9-]/g, '');
+  return '<input type="checkbox" class="tk-sel" data-id="'+_attr(id)+'" data-testid="tk-sel-'+tid+'" onchange="tkSelChange(this)"'+(window._tkSel && window._tkSel.has(id)?' checked':'')+'>';
+}
+function _tkSelSync() {
+  const n = window._tkSel.size, bar = document.getElementById('tk-bulk-bar'), cnt = document.getElementById('tk-bulk-count');
+  if (bar) bar.style.display = n ? 'block' : 'none';
+  if (cnt) cnt.textContent = n;
+  document.querySelectorAll('.tk-sel').forEach(b => { b.checked = window._tkSel.has(b.dataset.id); });
+}
+function tkSelChange(box) {
+  const id = box.dataset.id;
+  if (box.checked) {
+    if (window._tkSel.size >= TK_BULK_MAX) { box.checked = false; alert('At most ' + TK_BULK_MAX + ' tickets in one step — never all together.'); return; }
+    window._tkSel.add(id);
+  } else window._tkSel.delete(id);
+  _tkSelSync();
+}
+function tkSelClear() { window._tkSel = new Set(); _tkSelSync(); }
+async function tkBulkDelete() {
+  const ids = Array.from(window._tkSel || []);
+  if (!ids.length) return;
+  const typed = prompt('Delete ' + ids.length + ' ticket(s)?\n' + ids.join(', ') + '\n\nThey disappear from every list, dashboard and bell. Backups are kept (restore below).\n\nType DELETE ' + ids.length + ' to confirm:');
+  if (typed === null) return;
+  if (typed.trim().toUpperCase() !== 'DELETE ' + ids.length) { alert('Not confirmed — nothing deleted.'); return; }
+  const reason = prompt('Why are they deleted?', 'Test tickets');
+  if (reason === null) return;
+  try {
+    const r = await fetch(API + '/tickets/bulk-delete', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ticket_ids: ids, confirm: typed.trim(), reason: reason.trim()})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { alert('Error: ' + (d.detail || r.statusText)); return; }
+    alert(d.message + ((d.skipped || []).length ? '\n\nNot deleted:\n' + d.skipped.map(x => x.ticket_id + ' — ' + x.reason).join('\n') : ''));
+    navigate('ticket-dashboard');
+  } catch (e) { alert('Error: ' + e.message); }
+}
+async function renderTkTests(box) {
+  if (!box) return;
+  try {
+    const r = await fetch(API + '/tickets-test');
+    const d = await r.json();
+    const rows = d.tickets || [];
+    let h = '<h4 style="color:#6D28D9;margin:0 0 6px">Test tickets · ' + rows.length + '</h4>';
+    h += '<p style="color:#666;font-size:12px;margin:0 0 10px">Raised by the SuperAdmin / 007 with "This is a test ticket" — numbered TEST-…, left out of every report, count and dashboard (only the people in them see them). Tick and delete them when the test is done.</p>';
+    if (!rows.length) { box.innerHTML = h + '<p style="color:#999;font-size:13px">None.</p>'; return; }
+    h += '<table><tr><th style="width:28px"></th><th>Ticket</th><th>Subject</th><th>Raised by</th><th>Status</th><th>With</th><th>Created</th></tr>';
+    for (const t of rows) {
+      h += '<tr data-testid="tk-test-row-' + String(t.ticket_id).replace(/[^A-Za-z0-9-]/g, '') + '"><td>' + _tkSelBox(t.ticket_id) + '</td><td><strong>' + _attr(t.ticket_id) + '</strong></td><td>' + _attr(t.title) + '</td>';
+      h += '<td style="font-size:12px">' + _attr(t.created_by_name) + '</td><td style="font-size:12px">' + _attr(String(t.status || '').replace(/_/g, ' ')) + '</td>';
+      h += '<td style="font-size:12px">' + _attr(t.pending_approval_by_name || t.assigned_to_name || '') + '</td><td style="font-size:12px">' + (t.created_at ? fmtDate(t.created_at) : '') + '</td></tr>';
+    }
+    box.innerHTML = h + '</table>';
+    if (!document.getElementById('tk-bulk-bar')) box.insertAdjacentHTML('afterbegin', '<div id="tk-bulk-bar" data-testid="tk-bulk-bar" style="display:none;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:13px"><b id="tk-bulk-count">0</b> ticked (max 5) <button class="btn" style="background:#B91C1C;color:#fff;padding:4px 12px;font-size:12px;margin-left:10px" data-testid="tk-bulk-delete" onclick="tkBulkDelete()">Delete selected</button></div>');
+    _tkSelSync();
+  } catch (e) { box.innerHTML = '<p style="color:red">Test tickets: ' + e.message + '</p>'; }
 }

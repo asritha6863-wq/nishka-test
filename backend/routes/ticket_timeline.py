@@ -9,6 +9,11 @@ UAE = timedelta(hours=4)
 ACTIVE = ("open", "approved", "assigned", "in_progress", "escalated", "waiting_user")
 
 
+
+def APPROVAL_LABEL(t: dict) -> str:
+    """pt.587 — HO tickets are approved by the employee's manager / head of department, not a store manager."""
+    return "Manager approval" if str(t.get("store_id") or t.get("branch_id") or "").upper() in ("HO", "HEAD OFFICE") or t.get("approval_route") else "Store manager approval"
+
 def _dt(v) -> Optional[datetime]:
     if not v:
         return None
@@ -53,13 +58,15 @@ async def build_timeline(t: dict) -> dict:
             det = {"done": "Approved", "failed": "Rejected" + (f" — {st.get('note')}" if st.get("note") else ""), "current": f"Waiting for {_first(st.get('name'))} to approve"}.get(state, "")
             steps.append(_step(f"approval_{st.get('role')}", f"{st.get('label')} approval", state, st.get("at"), st.get("by_name") or st.get("name"), det))
     elif status == "pending_approval":
-        steps.append(_step("approval", "Store manager approval", "current", None, t.get("pending_approval_by_name"), f"Waiting for {t.get('pending_approval_by_name') or 'the store manager'} to approve"))
+        why = f" · {t['approval_route']}" if t.get("approval_route") else ""   # pt.587 — why this approver
+        steps.append(_step("approval", APPROVAL_LABEL(t), "current", None, t.get("pending_approval_by_name"), f"Waiting for {t.get('pending_approval_by_name') or 'the store manager'} to approve{why}"))
     elif status == "rejected" and not t.get("assigned_at"):  # reject stamps approved_by/at with the rejecter — never reached IT
         steps.append(_step("approval", "Store manager approval", "failed", t.get("approved_at") or t.get("updated_at"), t.get("approved_by_name") or t.get("pending_approval_by_name"), "Rejected" + (f" — {t.get('resolution_notes')}" if t.get("resolution_notes") else "")))
     elif t.get("approved_by") == "system" or (t.get("approved_at") and not t.get("approved_by")):
         steps.append(_step("approval", "Store manager approval", "skipped", t.get("approved_at"), "", "Not needed — raised by the store manager / HR"))
     elif t.get("approved_at"):
-        steps.append(_step("approval", "Store manager approval", "done", t.get("approved_at"), t.get("approved_by_name"), "Approved"))
+        obo = (t.get("approved_on_behalf_of") or {}).get("name")
+        steps.append(_step("approval", APPROVAL_LABEL(t), "done", t.get("approved_at"), t.get("approved_by_name"), f"Approved on behalf of {obo}" if obo else "Approved"))
     else:
         steps.append(_step("approval", "Store manager approval", "skipped", None, "", "Not needed"))
     # with IT

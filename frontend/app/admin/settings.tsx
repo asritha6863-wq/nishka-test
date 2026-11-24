@@ -626,6 +626,7 @@ export default function AdminSettings() {
         </View>
 
         {/* Danger Zone */}
+        {false && /* pt.586 — "clear all" / "reset database" switched off for good */
         <View style={styles.dangerSection}>
           <Text style={styles.dangerTitle}>Danger Zone</Text>
           <Text style={styles.dangerDescription}>
@@ -647,7 +648,7 @@ export default function AdminSettings() {
             <Text style={{ fontSize: 20, color: Colors.white }}>•</Text>
             <Text style={styles.dangerButtonText}>Reset Entire Database</Text>
           </TouchableOpacity>
-        </View>
+        </View>}
 
         {/* Delete Individual Forms */}
         <View style={styles.section}>

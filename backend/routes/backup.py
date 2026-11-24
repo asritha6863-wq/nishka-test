@@ -120,6 +120,7 @@ async def sync_production_data(requested_by: str = Query(...)):
     Reads production_sync_data.json and imports all collections.
     SuperAdmin only. This replaces existing data in synced collections.
     """
+    raise HTTPException(status_code=410, detail="Switched off for good (owner, 24/11/2026): nothing in Nishka One is ever deleted all together. Edit the records, or delete them one at a time.")   # pt.586 — it replaced whole collections
     await _verify_superadmin(requested_by)
     
     import os

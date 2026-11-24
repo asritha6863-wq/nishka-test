@@ -1362,10 +1362,11 @@ export default function CRMPage() {
             {canManage && !storeHead && (
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                 <Text style={styles.contactTotalText} testID="crm-contact-count">{contactsTotal} customers</Text>
+                {false && (/* pt.586 — "clear all customers" switched off for good */
                 <TouchableOpacity onPress={openClearModal} style={styles.clearBtn} testID="crm-clear-contacts">
                   <Ionicons name="trash-outline" size={14} color="#EF4444" />
                   <Text style={styles.clearBtnText}>Clear customers</Text>
-                </TouchableOpacity>
+                </TouchableOpacity>)}
               </View>
             )}
             {(!canManage || storeHead) && <Text style={styles.contactTotalText} testID="crm-contact-count">{contactsTotal} customers{contactsFilterRequired ? ' on record' : ''}</Text>}

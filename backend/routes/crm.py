@@ -881,6 +881,7 @@ async def delete_contact(request: Request, contact_id: str):
 
 @router.post("/contacts/clear")
 async def clear_contacts(request: Request, data: dict):
+    raise HTTPException(status_code=410, detail="Switched off for good (owner, 24/11/2026): nothing in Nishka One is ever deleted all together. Edit the records, or delete them one at a time.")   # pt.586
     """Bulk-clear the customer directory. Scoped to CRM managers/admins
     (all-access). Pass `branch` to wipe one store, or omit it + confirm
     'YES-CLEAR-ALL' to wipe everything. Uses POST (not DELETE) so it also works

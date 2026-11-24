@@ -534,7 +534,7 @@ export default function TicketDetailPage() {
           testID="approve-ticket-btn"
         >
           <Ionicons name="checkmark-circle" size={20} color="#fff" />
-          <Text style={styles.actionButtonText}>Approve</Text>
+          <Text style={styles.actionButtonText}>{ticket.pending_approval_by && ticket.pending_approval_by !== user?.employee_id ? `Approve on behalf of ${(((ticket as any).pending_approval_by_name as string) || ticket.pending_approval_by).split(' ')[0]}` : 'Approve'}</Text>
         </TouchableOpacity>
       );
       buttons.push(

@@ -74,6 +74,7 @@ export default function CreateTicketPage() {
   const [storeId, setStoreId] = useState(user?.branch_id || '');
   const [deviceName, setDeviceName] = useState('');
   const [emergency, setEmergency] = useState(false);
+  const [isTest, setIsTest] = useState(false);   // pt.586 — SuperAdmin / 007: TEST-… number, left out of reports
   const [pm, setPm] = useState<PaymentCorrectionValue>(emptyPaymentCorrection()); // pt.329 — ITH017 structured form
   const isPm = selectedType?.code === 'ITH017';
   // pt.333 — "Request new laptop / mobile / device" (ITH018): device chips + for whom; Repair-or-Buy defaults to buy on the server
@@ -88,6 +89,7 @@ export default function CreateTicketPage() {
   const isKyc = selectedType?.code === 'ITH019'; // pt.516 — Marketing customer-details request
   const [kyc, setKyc] = useState<KycValue>(emptyKyc());
   const canKyc = !!user && (String((user as any).department || '').toUpperCase().includes('MARKETING') || user.role === 'superadmin' || ['064', '005', '007'].includes(user.employee_id) || !!(user as any).is_test_account);
+  const canTest = user?.role === 'superadmin' || user?.employee_id === '007';
   const canFlagEmergency = !!user?.role && ['manager', 'director', 'cluster_director', 'zonal_director', 'hod', 'coo', 'md', 'chairman', 'superadmin', 'hr'].includes(user.role);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [createdTicketId, setCreatedTicketId] = useState<string | null>(null);
@@ -371,6 +373,7 @@ export default function CreateTicketPage() {
         device_kind: isDeviceReq ? kinds[0] : undefined,
         device_kinds: isDeviceReq ? kinds : undefined,
         sim_details: isDeviceReq && kinds.includes('sim') ? simPayload(sim) : undefined,
+        is_test: canTest && isTest ? true : undefined,
       });
       const response = await api.post(`/tickets?created_by=${user?.employee_id}`, body(groups[0]));
       const more: string[] = [];
@@ -764,6 +767,21 @@ export default function CreateTicketPage() {
                   </Text>
                 </View>
                 <Switch value={emergency} onValueChange={setEmergency} trackColor={{ true: '#FCA5A5', false: '#D1D5DB' }} thumbColor={emergency ? '#B91C1C' : '#fff'} />
+              </TouchableOpacity>
+            )}
+
+            {/* pt.586 — test ticket: own TEST-… series, alerts go out marked [TEST], never counted in reports / dashboards */}
+            {canTest && (
+              <TouchableOpacity style={[styles.emergencyCard, isTest && { borderColor: '#7C3AED', backgroundColor: '#F5F3FF' }]} onPress={() => setIsTest((v) => !v)} activeOpacity={0.8} testID="ticket-test-toggle" data-testid="ticket-test-toggle" accessibilityRole="switch" accessibilityState={{ checked: isTest }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.emergencyTitle, isTest && { color: '#6D28D9' }]} testID="ticket-test-title">{isTest ? 'This is a test ticket — ON' : 'This is a test ticket'}</Text>
+                  <Text style={styles.emergencyHint}>
+                    {isTest
+                      ? 'Numbered TEST-…, alerts go out marked [TEST], and it never counts in reports or the dashboard.'
+                      : 'Testing a flow? Mark it so it gets a TEST-… number and stays out of reports.'}
+                  </Text>
+                </View>
+                <Switch value={isTest} onValueChange={setIsTest} trackColor={{ true: '#C4B5FD', false: '#D1D5DB' }} thumbColor={isTest ? '#6D28D9' : '#fff'} />
               </TouchableOpacity>
             )}
 
