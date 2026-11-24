@@ -36,8 +36,39 @@ function SigPreview({ sig }) {
 const NOTIF_LABEL = { delivery_due: 'Delivery due reminder', delivery_overdue: 'Overdue delivery nudge', requester_po_issued: 'Requester told: PO issued', po_signature_needed: 'Signer reminded: upload signature', supplier_ack: 'Buyer told: supplier confirmed', supplier_query: 'Buyer told: supplier query' };
 
 /** pt.345 — what the supplier said on the e-mail link (confirm + promised date, or a query) */
-function SupplierAck({ ack }) {
+/* pt.584 — owner: with every e-mail and on the acceptance, show whether the supplier's WhatsApp went (sent · failed · no mobile) */
+const waOk = (w) => w && (w.status === 'sent' || ((w.mode === 'share' || w.mode === 'link') && !w.status));   // share / link = sent from the user's own WhatsApp
+const waText = (w) => {
+  if (!w) return '';
+  const st = String(w.status || '');
+  if (w.mode === 'share') return `PDF shared from the phone${w.phone ? ` to +${w.phone}` : ''}`;
+  if (w.mode === 'link' && !st) return `opened in WhatsApp${w.phone ? ` for +${w.phone}` : ''} · ${fmtDubai(w.at)}`;
+  if (st === 'sent') return `sent to +${w.phone} · ${fmtDubai(w.at)}`;
+  if (st === 'no_phone') return 'NOT sent — no mobile number on the supplier card';
+  if (st === 'suppressed') return `not sent — preview (Safety Mode)${w.phone ? ` · +${w.phone}` : ''}`;
+  if (st.startsWith('skipped')) return 'not sent — QA test PO';
+  if (st.startsWith('failed')) return `FAILED${w.phone ? ` to +${w.phone}` : ''} — ${st.replace(/^failed:?\s*/, '') || 'unknown error'}`;
+  return st || '—';
+};
+// the WhatsApp that went with an e-mail: its own record (pt.584), else a WhatsApp sent within 15 min after it
+const waForMail = (po, mail) => {
+  if (!mail) return null;
+  if (mail.whatsapp) return mail.whatsapp;
+  const t = new Date(mail.at).getTime();
+  return (po.supplier_whatsapps || []).find((w) => { const d = new Date(w.at).getTime() - t; return d >= -60000 && d <= 900000; }) || null;
+};
+function WaLine({ w, testId }) {
+  return (
+    <div className={`inline-flex items-center gap-1 ${!w ? 'text-ink/45' : waOk(w) ? 'text-moss' : 'text-rust font-semibold'}`} data-testid={testId}>
+      <MessageCircle size={11} /> WhatsApp: {w ? waText(w) : 'none sent with this e-mail'}
+    </div>
+  );
+}
+
+function SupplierAck({ ack, po }) {
   if (!ack?.status) return null;
+  const was = (po?.supplier_whatsapps || []).filter((w) => !ack.at || String(w.at) <= String(ack.at));
+  const lastW = was.slice(-1)[0];
   const ok = ack.status === 'confirmed';
   return (
     <div className={`mt-3 rounded-xl p-2.5 text-[12px] ${ok ? 'bg-moss-soft/60' : 'bg-amber-soft/70'}`} data-testid="po-supplier-ack">
@@ -45,6 +76,10 @@ function SupplierAck({ ack }) {
       <span className="text-ink/50" data-testid="po-supplier-ack-source"> · {ack.source === 'signed_copy' ? `signed & stamped copy · recorded by ${ack.by?.name || 'the team'}` : ack.source === 'email_recorded' ? `by e-mail reply · recorded by ${ack.by?.name || 'the team'}` : ack.source === 'email' ? 'by e-mail reply (read automatically)' : 'via the ACCEPT button in the e-mail'}</span>
       {ok && <div className="text-ink/70">{ack.delivery_date ? <>Delivery promised <b>{fmtDate(ack.delivery_date)}</b></> : 'No delivery date given'}</div>}
       {ack.note && <div className="text-ink/60">“{ack.note}”</div>}
+      <div className="mt-1" data-testid="po-supplier-ack-whatsapp">
+        {lastW ? <WaLine w={lastW} testId="po-supplier-ack-wa-line" /> : <span className="text-ink/45 inline-flex items-center gap-1"><MessageCircle size={11} /> WhatsApp: none was sent to the supplier before this</span>}
+        {was.length > 1 && <span className="text-ink/45"> · {was.length} WhatsApp messages in all</span>}
+      </div>
     </div>
   );
 }
@@ -310,9 +345,9 @@ export default function PurchaseOrderDetail() {
           <Card title="Supplier" className="rise rise-1" testId="po-supplier">
             <button type="button" className="font-bold text-[15px] text-brand hover:underline text-left" onClick={() => nav(`/suppliers/${po.supplier_id}`)} data-testid="po-supplier-link">{po.supplier?.name}</button>
             <div className="text-[12.5px] text-ink/60 mt-1 space-y-0.5">{po.supplier?.contact_person && <div>{po.supplier.contact_person}</div>}{po.supplier?.phone && <div>{po.supplier.phone}</div>}{po.supplier?.email ? <div data-testid="po-supplier-email">{po.supplier.email}</div> : <div className="text-amber" data-testid="po-supplier-no-email">No e-mail on file</div>}{po.supplier?.website && <div>{po.supplier.website}</div>}{po.supplier?.address && <div>{po.supplier.address}</div>}{po.supplier?.trn && <div data-testid="po-supplier-tax">{po.supplier.tax_label || 'TRN'} {po.supplier.trn}</div>}</div>
-            {lastMail && <div className="mt-3 rounded-xl bg-moss-soft/60 p-2.5 text-[12px]" data-testid="po-emailed-chip"><b className="text-moss">✉ PO e-mailed</b> · {fmtDateTime(lastMail.at)} → {lastMail.to}{lastMail.status === 'suppressed' && <span className="text-ink/50"> (suppressed on preview)</span>}{(po.supplier_emails || []).length > 1 && <span className="text-ink/50"> · sent {(po.supplier_emails || []).length}×</span>}<div className="text-ink/50">by {lastMail.by?.name} · PDF v{lastMail.version}{lastMail.cc_names?.length ? ` · cc ${lastMail.cc_names.join(', ')}` : ''}{!po.supplier_ack?.status && ' · awaiting supplier confirmation'}</div></div>}
-            {lastWa && <div className="mt-3 rounded-xl bg-moss-soft/60 p-2.5 text-[12px]" data-testid="po-whatsapp-chip"><b className="text-moss inline-flex items-center gap-1"><MessageCircle size={12} /> PO sent on WhatsApp</b> · {fmtDateTime(lastWa.at)}{lastWa.phone ? ` → +${lastWa.phone}` : ''} · {lastWa.mode === 'share' ? 'PDF shared from the phone' : 'message with PDF link'}<div className="text-ink/50">by {lastWa.by?.name}{(po.supplier_whatsapps || []).length > 1 ? ` · sent ${(po.supplier_whatsapps || []).length}×` : ''}{!po.supplier_ack?.status && ' · awaiting confirmation by e-mail'}</div></div>}
-            <SupplierAck ack={po.supplier_ack} />
+            {lastMail && <div className="mt-3 rounded-xl bg-moss-soft/60 p-2.5 text-[12px]" data-testid="po-emailed-chip"><b className="text-moss">✉ PO e-mailed</b> · {fmtDateTime(lastMail.at)} → {lastMail.to}{lastMail.status === 'suppressed' && <span className="text-ink/50"> (suppressed on preview)</span>}{(po.supplier_emails || []).length > 1 && <span className="text-ink/50"> · sent {(po.supplier_emails || []).length}×</span>}<div className="text-ink/50">by {lastMail.by?.name} · PDF v{lastMail.version}{lastMail.cc_names?.length ? ` · cc ${lastMail.cc_names.join(', ')}` : ''}{!po.supplier_ack?.status && ' · awaiting supplier confirmation'}</div><WaLine w={waForMail(po, lastMail)} testId="po-emailed-whatsapp" /></div>}
+            {lastWa && <div className={`mt-3 rounded-xl p-2.5 text-[12px] ${waOk(lastWa) ? 'bg-moss-soft/60' : 'bg-rust-soft/60'}`} data-testid="po-whatsapp-chip"><b className={`inline-flex items-center gap-1 ${waOk(lastWa) ? 'text-moss' : 'text-rust'}`}><MessageCircle size={12} /> {lastWa.mode === 'auto' ? 'WhatsApp with the e-mail (click ACCEPT)' : 'PO sent on WhatsApp'}</b> · {fmtDateTime(lastWa.at)}{lastWa.phone ? ` → +${lastWa.phone}` : ''} · {lastWa.mode === 'share' ? 'PDF shared from the phone' : lastWa.mode === 'auto' ? <span data-testid="po-whatsapp-status">{waText(lastWa)}</span> : <>message with PDF link{lastWa.status && lastWa.status !== 'sent' ? <span data-testid="po-whatsapp-status"> · {waText(lastWa)}</span> : ''}</>}<div className="text-ink/50">by {lastWa.by?.name}{(po.supplier_whatsapps || []).length > 1 ? ` · sent ${(po.supplier_whatsapps || []).length}×` : ''}{!po.supplier_ack?.status && ' · awaiting confirmation by e-mail'}</div></div>}
+            <SupplierAck ack={po.supplier_ack} po={po} />
             <AckReminders po={po} busy={busy} onRemind={remindSupplier} />
             <RecordReply po={po} onChanged={reload} />
             <SignedCopy po={po} onChanged={reload} />
@@ -323,6 +358,7 @@ export default function PurchaseOrderDetail() {
               ['Approvals', <span data-testid="po-approval-state" className={po.approval_state?.approved ? 'text-moss' : po.approval_state?.status === 'rejected' ? 'text-rust' : 'text-amber'}>{po.is_bill || !po.approval_state || po.approval_state.status === 'not_needed' ? '—' : po.approval_state.approved ? '✓ all approved' : po.approval_state.status === 'rejected' ? 'rejected' : po.approval_state.status === 'pending' ? `${(po.approval_state.steps || []).filter((x) => x.state === 'approved').length}/${(po.approval_state.steps || []).length} approved` : 'not sent'}</span>],
               ['Signatures', po.signatures ? <span className={po.signatures.complete ? 'text-moss' : 'text-amber'} title={po.signatures.signers.map((s) => `${s.label}: ${s.name || 'not mapped'}${s.has_signature ? ' ✓' : ' ✗'}`).join('\n')} data-testid="po-signatures-state">{po.signatures.signed}/{po.signatures.total}{po.signatures.complete ? ' ✓' : ' missing'}</span> : '—'],
               ['E-mailed to supplier', <span data-testid="po-emailed-state">{lastMail ? `${fmtDate(lastMail.at)}${(po.supplier_emails || []).length > 1 ? ` ×${(po.supplier_emails || []).length}` : ''}` : '—'}</span>],
+              ['WhatsApp to supplier', (() => { const w = lastWa || waForMail(po, lastMail); const n = (po.supplier_whatsapps || []).length; return <span data-testid="po-whatsapp-state" className={!w ? '' : waOk(w) ? 'text-moss' : 'text-rust'}>{!w ? (lastMail ? 'not sent' : '—') : waOk(w) ? `✓ ${fmtDate(w.at)}${n > 1 ? ` ×${n}` : ''}` : waText(w).split(' — ')[0]}</span>; })()],
               ['Supplier confirmation', <span data-testid="po-ack-state" className={po.supplier_ack?.status === 'confirmed' ? 'text-moss' : po.supplier_ack?.status === 'query' ? 'text-amber' : ''}>{po.supplier_ack?.status === 'confirmed' ? <>✓ {fmtDate(po.supplier_ack.at)}{po.supplier_ack.delivery_date ? ` · delivery ${fmtDate(po.supplier_ack.delivery_date)}` : ''}</> : po.supplier_ack?.status === 'query' ? `query ${fmtDate(po.supplier_ack.at)}` : lastMail ? `awaiting${(po.supplier_ack_reminders || []).length ? ` · ${(po.supplier_ack_reminders || []).length} reminder(s)` : ''}` : '—'}</span>],
               ['Amount check', <span data-testid="po-audit-state" className={po.audit?.flags?.length ? 'text-amber' : po.audit?.checked ? 'text-moss' : 'text-ink/40'} title={(po.audit?.flags || []).map((f) => f.text).join('\n')}>{po.audit?.flags?.length ? `⚠ ${po.audit.flags.length} warning${po.audit.flags.length > 1 ? 's' : ''}` : po.audit?.quote ? '✓ matches quotation' : po.audit?.checked ? '✓ within estimate' : '—'}</span>],
               ['Company seal', <span data-testid="po-detail-seal">{po.company_seal ? 'Yes' : 'No'}</span>],

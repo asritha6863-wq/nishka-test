@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 
 export type ProcLine = { description: string; qty: string; price: string };
-export const KIND_LABEL: Record<string, string> = { laptop: 'Laptop', mobile: 'Mobile phone', sim: 'SIM card', tablet: 'Tablet', printer: 'Printer', pos: 'POS / terminal', other: 'Other device' };
+export const KIND_LABEL: Record<string, string> = { laptop: 'Laptop', mobile: 'Mobile phone', sim: 'SIM card', tablet: 'Tablet', printer: 'Printer', pos: 'POS / terminal', software: 'Software', other: 'Other device' };
 
 export function linesFor(kinds: string[], simText?: string): ProcLine[] {
   return kinds.map((k) => ({ description: k === 'sim' && simText ? `SIM card — ${simText}` : KIND_LABEL[k] || k, qty: '1', price: '' }));

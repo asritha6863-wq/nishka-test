@@ -570,9 +570,17 @@ async def send_po_email(po: dict, actor: dict, settings: dict, to: str = "", not
     await _audit(actor, "po_emailed", "purchase_order", po_id, po["number"], f"{to} · {status}" + (" · auto" if auto else ""), po.get("branch", ""))
     if wa_nudge:
         try:
-            rec["whatsapp"] = await _wa_nudge(po, settings, actor, to)
+            w = await _wa_nudge(po, settings, actor, to)
         except Exception as e:  # noqa: BLE001 — the e-mail stands; the WhatsApp nudge is a bonus
             logger.warning("[po-mail] WhatsApp nudge failed for %s: %s", po_id, e)
+            w = {"at": _now(), "status": f"failed: {e}"[:160]}
+        # pt.584 — owner: the PO shows with every e-mail whether the WhatsApp went (sent · failed · no mobile on the supplier card)
+        summary = {k: w.get(k) for k in ("at", "phone", "status")} if w else {"at": _now(), "status": "no_phone"}
+        rec["whatsapp"] = summary
+        upd = {"$set": {"supplier_emails.$.whatsapp": summary}}
+        if not w:
+            upd["$push"] = {"history": _hist(actor, "whatsapp_supplier", "WhatsApp not sent with the e-mail — no mobile number on the supplier card / PO")}
+        await db.proc_purchase_orders.update_one({"po_id": po_id, "supplier_emails.at": rec["at"]}, upd)
     return rec
 
 

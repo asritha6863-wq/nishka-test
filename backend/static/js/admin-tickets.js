@@ -20,12 +20,15 @@ async function renderTicketCategoriesMgmt(c) {
       if(!active) html += ' <span style="background:#EF4444;color:#fff;padding:2px 8px;border-radius:4px;font-size:11px;margin-left:8px">INACTIVE</span>';
       html += '</div>';
       html += '<div style="display:flex;gap:8px">';
-      html += '<button class="btn" style="background:#3B82F6;color:#fff;padding:4px 12px;font-size:12px" onclick="editCategory(\''+cat.category_id+'\')">Edit</button>';
-      if(active) html += '<button class="btn" style="background:#EF4444;color:#fff;padding:4px 12px;font-size:12px" onclick="deactivateCategory(\''+cat.category_id+'\')">Deactivate</button>';
-      else html += '<button class="btn" style="background:#10B981;color:#fff;padding:4px 12px;font-size:12px" onclick="reactivateCategory(\''+cat.category_id+'\')">Reactivate</button>';
+      // pt.584 — the ID is passed safely (an old ID 'new_sim_card/e_sim' broke Edit / Delete); no tickets yet → real Delete, else Deactivate
+      const cid = _catArg(cat.category_id), n = cat.ticket_count || 0, tid = String(cat.category_id).replace(/[^a-z0-9_]+/gi, '-');
+      html += '<button class="btn" style="background:#3B82F6;color:#fff;padding:4px 12px;font-size:12px" data-testid="tcat-edit-'+tid+'" onclick="editCategory('+cid+')">Edit</button>';
+      if(active && n > 0) html += '<button class="btn" style="background:#EF4444;color:#fff;padding:4px 12px;font-size:12px" data-testid="tcat-deactivate-'+tid+'" title="'+n+' ticket(s) use it — it is hidden, not deleted" onclick="deactivateCategory('+cid+')">Deactivate</button>';
+      if(!active) html += '<button class="btn" style="background:#10B981;color:#fff;padding:4px 12px;font-size:12px" data-testid="tcat-reactivate-'+tid+'" onclick="reactivateCategory('+cid+')">Reactivate</button>';
+      if(n === 0) html += '<button class="btn" style="background:#991B1B;color:#fff;padding:4px 12px;font-size:12px" data-testid="tcat-delete-'+tid+'" title="No ticket uses it — removed for good" onclick="deleteCategory('+cid+')">Delete</button>';
       html += '</div></div>';
       html += '<div style="color:#666;font-size:13px;margin-bottom:8px">'+cat.description+'</div>';
-      html += '<div style="color:#888;font-size:12px">Routes to: <strong>'+cat.routes_to+'</strong> | Icon: '+cat.icon+' | '+typeCount+' issue types</div>';
+      html += '<div style="color:#888;font-size:12px">Routes to: <strong>'+cat.routes_to+'</strong> | Icon: '+cat.icon+' | '+typeCount+' issue types | '+(cat.ticket_count||0)+' ticket(s)</div>';
       
       // Show types in a compact table
       if(typeCount > 0) {
@@ -45,6 +48,19 @@ async function renderTicketCategoriesMgmt(c) {
 }
 
 window._editCatData = null;
+const _catArg = (id) => _attr(JSON.stringify(String(id)));   // a JS string literal, safe inside onclick="…"
+const _attr = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+const _catUrl = (id) => API + '/ticket-categories/' + String(id).split('/').map(encodeURIComponent).join('/');
+
+async function deleteCategory(catId) {
+  if(!confirm('Delete this category for good? No ticket uses it.')) return;
+  try {
+    const res = await fetch(_catUrl(catId), {method:'DELETE'});
+    const data = await res.json().catch(() => ({}));
+    if(res.ok) { alert(data.message || 'Deleted'); navigate('ticket-categories-mgmt'); }
+    else alert('Error: '+(data.detail||res.statusText||'Failed'));
+  } catch(e) { alert('Error: '+e.message); }
+}
 
 function showAddCategoryForm() {
   const area = document.getElementById('add-category-form-area');
@@ -94,7 +110,7 @@ function collectTypes(containerId) {
 }
 
 async function saveNewCategory() {
-  const id = document.getElementById('new-cat-id').value.trim().toLowerCase().replace(/\s+/g,'_');
+  const id = document.getElementById('new-cat-id').value.trim().toLowerCase().replace(/[^a-z0-9_]+/g,'_').replace(/^_+|_+$/g,'');   // pt.584 — letters, digits, _ only
   const name = document.getElementById('new-cat-name').value.trim();
   if(!id || !name) { alert('Category ID and Name are required'); return; }
   const body = {
@@ -122,20 +138,20 @@ async function editCategory(catId) {
     
     const area = document.getElementById('add-category-form-area');
     area.innerHTML = '<div class="card" style="border:2px solid #3B82F6;margin-bottom:16px">'+
-      '<h4 style="color:#3B82F6;margin:0 0 12px">Edit Category: '+cat.name+'</h4>'+
+      '<h4 style="color:#3B82F6;margin:0 0 12px">Edit Category: '+_attr(cat.name)+'</h4>'+
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">'+
-      '<div class="form-group"><label>Display Name</label><input type="text" id="edit-cat-name" value="'+cat.name+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
-      '<div class="form-group"><label>Icon</label><input type="text" id="edit-cat-icon" value="'+cat.icon+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
-      '<div class="form-group"><label>Color</label><input type="color" id="edit-cat-color" value="'+cat.color+'" style="width:60px;height:36px;border:none"></div>'+
-      '<div class="form-group"><label>Routes To</label><input type="text" id="edit-cat-routes" value="'+cat.routes_to+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
-      '<div class="form-group" style="grid-column:1/3"><label>Description</label><input type="text" id="edit-cat-desc" value="'+(cat.description||'')+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
+      '<div class="form-group"><label>Display Name</label><input type="text" id="edit-cat-name" value="'+_attr(cat.name)+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
+      '<div class="form-group"><label>Icon</label><input type="text" id="edit-cat-icon" value="'+_attr(cat.icon)+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
+      '<div class="form-group"><label>Color</label><input type="color" id="edit-cat-color" value="'+_attr(cat.color)+'" style="width:60px;height:36px;border:none"></div>'+
+      '<div class="form-group"><label>Routes To</label><input type="text" id="edit-cat-routes" value="'+_attr(cat.routes_to)+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
+      '<div class="form-group" style="grid-column:1/3"><label>Description</label><input type="text" id="edit-cat-desc" value="'+_attr(cat.description)+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
       '</div>'+
       '<h4 style="margin:16px 0 8px">Issue Types</h4>'+
       '<div id="edit-cat-types"></div>'+
       '<button class="btn" style="background:#3B82F6;color:#fff;margin:8px 4px 0 0" onclick="addTypeRow(\'edit-cat-types\')">+ Add Issue Type</button>'+
       '<div style="text-align:right;margin-top:16px">'+
       '<button class="btn btn-outline" onclick="document.getElementById(\'add-category-form-area\').innerHTML=\'\'">Cancel</button> '+
-      '<button class="btn btn-primary" onclick="saveEditCategory(\''+catId+'\')">Save Changes</button>'+
+      '<button class="btn btn-primary" onclick="saveEditCategory('+_catArg(catId)+')">Save Changes</button>'+
       '</div></div>';
     
     // Populate existing types
@@ -143,8 +159,8 @@ async function editCategory(catId) {
     for(const t of (cat.types||[])) {
       const row = document.createElement('div');
       row.style.cssText = 'display:grid;grid-template-columns:100px 1fr 120px 80px 40px;gap:8px;margin-bottom:6px;align-items:center';
-      row.innerHTML = '<input type="text" class="type-code" value="'+t.code+'" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
-        '<input type="text" class="type-name" value="'+t.name+'" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+      row.innerHTML = '<input type="text" class="type-code" value="'+_attr(t.code)+'" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+        '<input type="text" class="type-name" value="'+_attr(t.name)+'" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
         '<select class="type-priority" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px"><option value="critical"'+(t.priority==='critical'?' selected':'')+'>Critical</option><option value="high"'+(t.priority==='high'?' selected':'')+'>High</option><option value="medium"'+(t.priority==='medium'?' selected':'')+'>Medium</option><option value="low"'+(t.priority==='low'?' selected':'')+'>Low</option></select>'+
         '<input type="number" class="type-sla" value="'+t.sla_hours+'" min="1" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
         '<button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:4px;cursor:pointer;padding:4px 8px">X</button>';
@@ -163,7 +179,7 @@ async function saveEditCategory(catId) {
     types: collectTypes('edit-cat-types')
   };
   try {
-    const res = await fetch(API+'/ticket-categories/'+catId,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const res = await fetch(_catUrl(catId),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const data = await res.json();
     if(res.ok) { alert('Category updated!'); navigate('ticket-categories-mgmt'); }
     else alert('Error: '+(data.detail||'Failed'));
@@ -173,7 +189,7 @@ async function saveEditCategory(catId) {
 async function deactivateCategory(catId) {
   if(!confirm('Deactivate this category? It will be hidden from the ticket creation form.')) return;
   try {
-    const res = await fetch(API+'/ticket-categories/'+catId,{method:'DELETE'});
+    const res = await fetch(_catUrl(catId),{method:'DELETE'});
     const data = await res.json();
     if(res.ok) { alert(data.message); navigate('ticket-categories-mgmt'); }
     else alert('Error: '+(data.detail||'Failed'));
@@ -182,7 +198,7 @@ async function deactivateCategory(catId) {
 
 async function reactivateCategory(catId) {
   try {
-    const res = await fetch(API+'/ticket-categories/'+catId,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({is_active:true})});
+    const res = await fetch(_catUrl(catId),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({is_active:true})});
     const data = await res.json();
     if(res.ok) { alert('Category reactivated!'); navigate('ticket-categories-mgmt'); }
     else alert('Error: '+(data.detail||'Failed'));

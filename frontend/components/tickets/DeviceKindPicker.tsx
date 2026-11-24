@@ -6,7 +6,9 @@ import Colors from '../../constants/Colors';
 
 export const DEVICE_KINDS = [
   { key: 'laptop', label: 'Laptop', icon: 'laptop-outline' }, { key: 'mobile', label: 'Mobile phone', icon: 'phone-portrait-outline' }, { key: 'sim', label: 'SIM card', icon: 'cellular-outline' }, { key: 'tablet', label: 'Tablet', icon: 'tablet-portrait-outline' },
-  { key: 'printer', label: 'Printer', icon: 'print-outline' }, { key: 'pos', label: 'POS / terminal', icon: 'card-outline' }, { key: 'other', label: 'Other device', icon: 'hardware-chip-outline' },
+  { key: 'printer', label: 'Printer', icon: 'print-outline' }, { key: 'pos', label: 'POS / terminal', icon: 'card-outline' },
+  { key: 'software', label: 'Software', icon: 'code-slash-outline' },   // pt.584 — licence / subscription / app
+  { key: 'other', label: 'Other device', icon: 'hardware-chip-outline' },
 ];
 export const kindLabel = (k: string) => DEVICE_KINDS.find((d) => d.key === k)?.label || k;
 
@@ -18,7 +20,7 @@ export function DeviceKindPicker({ kinds, onChange, split, onSplit }: P) {
   const names = kinds.map(kindLabel).join(' + ');
   return (
     <View>
-      <Text style={s.label}>Device type * <Text style={s.soft}>— pick one or more</Text></Text>
+      <Text style={s.label}>Device / software * <Text style={s.soft}>— pick one or more</Text></Text>
       <View style={s.chips}>
         {DEVICE_KINDS.map((d) => {
           const on = kinds.includes(d.key);

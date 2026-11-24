@@ -39,6 +39,8 @@ class RegisterIn(BaseModel):
 
 def device_type(ticket: dict) -> Optional[str]:
     kind = str(ticket.get("device_kind") or "").lower()
+    if kind == "software":   # pt.584 — licences / subscriptions have no spare to hand over
+        return None
     if kind in KIND_TYPE:
         return KIND_TYPE[kind]
     t = A.detect_type(" ".join(str(ticket.get(k) or "") for k in ("device_name", "title", "description")))

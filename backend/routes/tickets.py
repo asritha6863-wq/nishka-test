@@ -285,7 +285,8 @@ TICKET_STATUSES = {
 HARDWARE_DECISIONS = {"repair": "Repair", "buy": "Replace (buy)", "reuse": "Reuse spare"}
 # pt.333 — "Request new laptop / mobile / device": Repair-or-Buy defaults to buy so IT can send it to Procurement at once
 DEVICE_REQUEST_CODE = "ITH018"
-DEVICE_KINDS = {"laptop": "Laptop", "mobile": "Mobile phone", "sim": "SIM card", "tablet": "Tablet", "printer": "Printer", "pos": "POS / terminal", "other": "Other device"}   # pt.558 — SIM card
+DEVICE_KINDS = {"laptop": "Laptop", "mobile": "Mobile phone", "sim": "SIM card", "tablet": "Tablet", "printer": "Printer", "pos": "POS / terminal",
+                "software": "Software", "other": "Other device"}   # pt.558 — SIM card · pt.584 — Software (licence / subscription / app)
 
 
 def device_kind_list(kinds: Optional[List[str]], kind: Optional[str] = None) -> List[str]:
@@ -453,7 +454,10 @@ class TicketCategoryUpdate(BaseModel):
 
 @router.post("/ticket-categories")
 async def create_ticket_category(category: TicketCategoryCreate):
-    """Create a new ticket category"""
+    """Create a new ticket category (pt.584 — the ID is letters, digits and _ only: a '/' broke Edit / Delete)"""
+    category.category_id = re.sub(r"[^a-z0-9_]+", "_", category.category_id.strip().lower()).strip("_")
+    if not category.category_id:
+        raise HTTPException(status_code=400, detail="Category ID must contain letters or digits (e.g. sim_cards)")
     existing = await db.ticket_categories.find_one({"category_id": category.category_id})
     if existing:
         raise HTTPException(status_code=400, detail=f"Category '{category.category_id}' already exists")
@@ -474,7 +478,7 @@ async def create_ticket_category(category: TicketCategoryCreate):
     doc.pop("_id", None)
     return {"success": True, "message": f"Category '{category.name}' created", "category": doc}
 
-@router.put("/ticket-categories/{category_id}")
+@router.put("/ticket-categories/{category_id:path}")   # pt.584 — :path also reaches old IDs with a '/' (e.g. new_sim_card/e_sim)
 async def update_ticket_category(category_id: str, update: TicketCategoryUpdate):
     """Update an existing ticket category"""
     existing = await db.ticket_categories.find_one({"category_id": category_id})
@@ -500,7 +504,7 @@ async def update_ticket_category(category_id: str, update: TicketCategoryUpdate)
     await db.ticket_categories.update_one({"category_id": category_id}, {"$set": update_fields})
     return {"success": True, "message": f"Category '{category_id}' updated"}
 
-@router.delete("/ticket-categories/{category_id}")
+@router.delete("/ticket-categories/{category_id:path}")
 async def delete_ticket_category(category_id: str):
     """Soft-delete a ticket category (set is_active=False)"""
     existing = await db.ticket_categories.find_one({"category_id": category_id})
@@ -528,6 +532,9 @@ async def get_all_ticket_categories():
         # Seed defaults if empty
         await get_categories_from_db()
         categories = await db.ticket_categories.find({}, {"_id": 0}).to_list(100)
+    counts = {r["_id"]: r["n"] async for r in db.tickets.aggregate([{"$group": {"_id": "$category", "n": {"$sum": 1}}}])}   # pt.584 — Delete vs Deactivate
+    for c in categories:
+        c["ticket_count"] = counts.get(c["category_id"], 0)
     return categories
 
 
@@ -847,7 +854,7 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     if ticket.type_code == DEVICE_REQUEST_CODE:
         device_kinds = device_kind_list(ticket.device_kinds, ticket.device_kind)
         if not device_kinds:
-            raise HTTPException(status_code=400, detail="Pick the device type — laptop, mobile, SIM card, tablet, printer, POS or other")
+            raise HTTPException(status_code=400, detail="Pick the device type — laptop, mobile, SIM card, tablet, printer, POS, software or other")
         device_kind = next((k for k in device_kinds if k != "sim"), "sim")   # the main device (spares / asset type); the SIM steps follow `device_kinds`
         if "sim" in device_kinds:   # pt.559 / pt.560 — what it is for + suggestions, all optional (IT picks network + package)
             from helpers import sim_request
@@ -860,12 +867,13 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
         if len((ticket.title or "").strip()) < 4 or ticket.title.strip() == type_info["name"]:
             ticket.title = f"New {noun} for {who}"
         if len((ticket.description or "").strip()) < 4:
-            ticket.description = f"Request for a new {noun} for {who}" + (f" ({for_employee['designation']})" if for_employee and for_employee.get("designation") else "") + "."
+            ticket.description = f"Request for {'new' if device_kinds == ['software'] else 'a new'} {noun} for {who}" + (f" ({for_employee['designation']})" if for_employee and for_employee.get("designation") else "") + "."
         if sim_details and sim_details.get("text"):
             ticket.description = f"{ticket.description.rstrip()}\nSIM: {sim_details['text']}"
         if not ticket.device_name:
             ticket.device_name = device_kinds_label(device_kinds)
-        hardware_decision = {"decision": "buy", "label": HARDWARE_DECISIONS["buy"], "note": "New device request — buy by default (IT may change to Reuse spare)", "by": "system", "by_name": "Nishka One", "at": now}
+        buy_note = "New software request — buy the licence / subscription by default" if device_kinds == ["software"] else "New device request — buy by default (IT may change to Reuse spare)"
+        hardware_decision = {"decision": "buy", "label": HARDWARE_DECISIONS["buy"], "note": buy_note, "by": "system", "by_name": "Nishka One", "at": now}
     # pt.506 — store IT / Finance tickets: staff → store manager → store director → department (director's own: straight through)
     from routes.ticket_store_flow import plan as store_flow_plan, on_arrival
     from routes.ticket_kyc_flow import KYC_CODE, kyc_plan, kyc_text
