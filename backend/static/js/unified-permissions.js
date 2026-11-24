@@ -859,7 +859,7 @@ async function _upcLoadProcPages(eid) {
     if (!r.ok) { box.innerHTML = ''; return; }
     const d = await r.json();
     const own = Array.isArray(d.own_pages);
-    window._upcProcPages = { eid: eid, ticks: d.pages.slice() };
+    window._upcProcPages = { eid: eid, ticks: d.pages.slice(), dirty: false, admin: !!d.is_admin };
     let h = '<div style="border:1px solid #E5E7EB;border-radius:10px;padding:14px 16px;background:#FCFCFD">';
     h += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px"><h4 style="margin:0;font-size:14px;color:#1E293B">Procurement pages</h4>';
     h += '<span data-testid="upc-proc-pages-mode" style="font-size:10px;padding:2px 8px;border-radius:4px;font-weight:700;color:#fff;background:' + (d.is_admin ? '#10B981' : own ? '#F59E0B' : '#6B7280') + '">' + (d.is_admin ? 'ADMIN — EVERY PAGE' : own ? 'OWN LIST' : 'JOB DEFAULT') + '</span></div>';
@@ -875,9 +875,10 @@ async function _upcLoadProcPages(eid) {
       h += '<label style="display:flex;gap:7px;align-items:flex-start;font-size:12.5px;cursor:pointer"><input type="checkbox" data-testid="upc-proc-page-' + id + '" ' + (d.pages.indexOf(p.route) >= 0 ? 'checked' : '') + ' onchange="_upcProcTick(\'' + p.route + '\', this.checked)" style="margin-top:2px;accent-color:#C04365">';
       h += '<span><b style="color:#1E293B">' + _upcEsc(p.label) + '</b>' + (d.job_pages.indexOf(p.route) >= 0 ? '<span style="display:block;font-size:10.5px;color:#9CA3AF">in their job default</span>' : '') + '</span></label>';
     });
-    h += '</div><div style="display:flex;gap:8px;flex-wrap:wrap">';
+    h += '</div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">';
     h += '<button data-testid="upc-proc-pages-save" onclick="_upcSaveProcPages(false)" style="padding:8px 18px;background:#C04365;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">Save Procurement pages</button>';
     if (own) h += '<button data-testid="upc-proc-pages-reset" onclick="_upcSaveProcPages(true)" style="padding:8px 16px;background:#fff;color:#1E293B;border:1.5px solid #1E293B;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer">Back to job default</button>';
+    h += '<span id="upc-proc-pages-dirty" data-testid="upc-proc-pages-dirty" style="display:none;font-size:11.5px;color:#B45309;font-weight:600">Unsaved page changes — saved with “Save Permissions” too</span>';
     h += '</div></div>';
     box.innerHTML = h;
   } catch (e) { box.innerHTML = ''; }
@@ -887,14 +888,22 @@ function _upcProcTick(route, on) {
   const st = window._upcProcPages; if (!st) return;
   st.ticks = st.ticks.filter(function (r) { return r !== route; });
   if (on) st.ticks.push(route);
+  st.dirty = true;   // pt.591 — "Save Permissions" saves these too (owner: ticks were lost when the module table was saved)
+  const n = document.getElementById('upc-proc-pages-dirty'); if (n) n.style.display = 'inline';
+}
+
+async function _upcPutProcPages(st, reset) {
+  const r = await fetch(API + '/procurement/page-access/' + encodeURIComponent(st.eid), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pages: reset ? null : st.ticks }) });
+  const d = await r.json().catch(function () { return {}; });
+  if (!r.ok) throw new Error(d.detail || 'Procurement pages: save failed');
+  st.dirty = false;
+  return d;
 }
 
 async function _upcSaveProcPages(reset) {
   const st = window._upcProcPages; if (!st) return;
   try {
-    const r = await fetch(API + '/procurement/page-access/' + encodeURIComponent(st.eid), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pages: reset ? null : st.ticks }) });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.detail || 'Save failed');
+    await _upcPutProcPages(st, reset);
     if (typeof showToast === 'function') showToast(reset ? 'Back to the job default' : 'Procurement pages saved', 'success');
     _upcLoadProcPages(st.eid);
   } catch (e) { alert(e.message || 'Save failed'); }
@@ -945,7 +954,12 @@ async function _upcSaveEmpPerms(eid, lock) {
       body:JSON.stringify(body)
     });
     if (res.ok) {
-      alert(lock === true ? 'Locked: ' + eid + ' now gets only the ticked modules' : (lock === false ? 'Unlocked: unticked modules follow the role default for ' + eid : 'Permissions saved for ' + eid));
+      let pagesMsg = '';
+      const pst = window._upcProcPages;   // pt.591 — ticked Procurement pages are saved with the modules (they were lost on reload)
+      if (pst && pst.eid === eid && pst.dirty && !pst.admin) {
+        try { await _upcPutProcPages(pst, false); pagesMsg = '\nProcurement pages saved too.'; } catch (pe) { pagesMsg = '\n' + pe.message; }
+      }
+      alert((lock === true ? 'Locked: ' + eid + ' now gets only the ticked modules' : (lock === false ? 'Unlocked: unticked modules follow the role default for ' + eid : 'Permissions saved for ' + eid)) + pagesMsg);
       _upcLoadEmpPerms(eid);
     } else {
       const d = await res.json();

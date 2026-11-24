@@ -734,6 +734,12 @@ async def _deferred_boot():
         except Exception as _e:  # noqa: BLE001
             logger.warning("[tickets] test-ticket clean-up skipped: %s", _e)
         try:
+            from routes.procurement_pt591 import run_once as _pt591   # pt.591 — PO boxes Sinan / Vibin / Javeed · tech check by the sender · MD paused
+            for _m in await _pt591():
+                logger.info("[procurement] %s", _m)
+        except Exception as _e:  # noqa: BLE001
+            logger.warning("[procurement] pt.591 fixes skipped: %s", _e)
+        try:
             from helpers.build_info import heartbeat_loop, register_build
             _b = await register_build()
             logger.info(f"[build] {_b['env']} running {_b['label']} ({_b['stamp']})")

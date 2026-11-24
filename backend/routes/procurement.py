@@ -102,6 +102,8 @@ DEFAULT_SETTINGS = {
     #   HO requests skip the Store Head (HOD covers the need); admins see only their own steps in the inbox.
     "md_ids": ["002"],
     "md_threshold": 25000.0,
+    "senior_approval_paused": True,   # pt.591 — owner 24/11/2026: thresholds stay saved, but nothing goes to the MD / Chairman; Javeed gives the final approval
+    "final_approver_id": "007",
     # pt.561 — the Chairman / MD sign + approve POs only above md_threshold (0 = never: requests skip the MD step and POs skip them)
     "senior_signer_ids": ["001", "002"],
     "purchase_finance_stage": False,
@@ -195,7 +197,7 @@ def _money_stages(request_type: str, settings: dict, est_total: float = 0.0) -> 
         tail = ["pending_finance", "pending_operations"] if settings.get("stage_order") == "budget_finance_operations" else ["pending_operations", "pending_finance"]
     md_ids = [str(x) for x in (settings.get("md_ids") or []) if str(x)]
     threshold = _r2(settings.get("md_threshold") or 0)
-    if md_ids and threshold > 0 and _r2(est_total) > threshold:
+    if md_ids and threshold > 0 and _r2(est_total) > threshold and not settings.get("senior_approval_paused"):   # pt.591 — paused: no MD step at any amount
         tail.append("pending_md")
     return ["pending_budget"] + tail
 
@@ -657,6 +659,8 @@ class SettingsUpdate(BaseModel):
     stage_order: Optional[str] = None  # pt.307
     md_ids: Optional[List[str]] = None  # pt.313
     md_threshold: Optional[float] = None
+    senior_approval_paused: Optional[bool] = None   # pt.591
+    final_approver_id: Optional[str] = None
     senior_signer_ids: Optional[List[str]] = None  # pt.561
     purchase_finance_stage: Optional[bool] = None
     skip_store_head_ho: Optional[bool] = None
@@ -1577,6 +1581,11 @@ def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
     elif str(pr.get("branch") or "").upper() != ho and ("pending_store_head" in stages or alerts.store_head_self_raised(pr, heads)):
         notes.append("Cluster Head step skipped — the Store Head's manager is not on record, is the Operations Head, or already approves another step")
     validators = [str(x) for x in (pr.get("tech_validator_ids") or []) if str(x) and str(x) != requester]
+    tech = pr.get("tech_checked_by") or {}   # pt.591 — the IT validator who sent the Helpdesk ticket to Procurement already checked it
+    if validators and str(tech.get("employee_id") or "") in validators:
+        skipped.append("pending_tech_validation")
+        notes.append(f"Technical validation skipped — {tech.get('name') or tech.get('employee_id')} checked it on Helpdesk {tech.get('ticket') or ''} and sent it to Procurement".strip())
+        validators = []
     if validators:
         stages.append("pending_tech_validation")  # pt.313 — e.g. IT assistant checks specs / stock, records a recommendation
     if owners and pre and set(owners) <= {pre}:
@@ -3483,9 +3492,10 @@ async def _signers_for(po: dict, pr: dict, settings: Optional[dict] = None) -> l
     cat = await db.proc_categories.find_one({"category_id": pr.get("category_id") or ""}, {"_id": 0, "category_id": 1, "owner_ids": 1, "po_checked_by_id": 1, "po_approved_by_id": 1, "po_four_signers": 1, **{k: 1 for k in FOUR_SIGN_FIELDS}}) or {}
     approvals = [a for a in (pr.get("approvals") or []) if (a.get("action") or "approved") in ("approved", "approve")]
     by_stage = {a.get("stage"): a for a in approvals}
-    seniors = {str(x) for x in settings.get("senior_signer_ids") or []}
+    paused = bool(settings.get("senior_approval_paused"))   # pt.591 — no MD / Chairman box at any amount; the final box is Javeed
+    seniors = {str(x) for x in settings.get("senior_signer_ids") or []} | ({str(x) for x in settings.get("md_ids") or []} if paused else set())
     limit = _r2(settings.get("md_threshold") or 0)
-    seniors_sign = limit > 0 and _r2(po.get("total_aed") if po.get("total_aed") is not None else fx.to_aed(po.get("total"), po.get("currency"), po.get("fx_per_aed"))) > limit
+    seniors_sign = not paused and limit > 0 and _r2(po.get("total_aed") if po.get("total_aed") is not None else fx.to_aed(po.get("total"), po.get("currency"), po.get("fx_per_aed"))) > limit
     full_pr: dict = {}
 
     def _skip(who):
@@ -3529,7 +3539,12 @@ async def _signers_for(po: dict, pr: dict, settings: Optional[dict] = None) -> l
         checked = await _ok_user(cat.get("po_checked_by_id")) or await _from(by_stage.get("pending_category_head")) or await _from(by_stage.get("pending_validation")) \
             or await _from(by_stage.get("admin_direct")) or await _ok_user((cat.get("owner_ids") or [None])[0])  # pt.566 — no category head / checker → left blank for the admin to set (no department-head fallback) · pt.435 — direct POs: the admin checks too · pt.552 — head approved as line manager → the category head checks
         approved = await _ok_user(cat.get("po_approved_by_id")) or await _from(by_stage.get("pending_md")) or await _from(by_stage.get("pending_operations")) or await _from(approvals[-1] if approvals else None)
+        if paused and settings.get("final_approver_id"):
+            approved = await _user(settings["final_approver_id"]) or approved
         boxes = [("Prepared by", prepared), ("Checked and Verified by", checked), ("Approved by", approved)]
+    fixed = {str(b.get("label")): str(b.get("employee_id") or "") for b in po.get("signers_set") or []}   # pt.591 — boxes fixed on this PO by the owner
+    if fixed:
+        boxes = [(label, (await _user(fixed[label]) if fixed.get(label) else None) or who) for label, who in boxes]
     out = []
     for label, who in boxes:
         who = dict(who or {})
@@ -4223,6 +4238,7 @@ async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str =
         "need_approved_by": ({"employee_id": str(ticket["approved_by"]), "name": ticket.get("approved_by_name") or str(ticket["approved_by"]), "ticket": ticket.get("ticket_number") or ticket["ticket_id"]}
                              if ticket.get("approved_by") and ticket.get("approved_at") and ticket.get("status") != "rejected" and str(ticket.get("approved_by")) != str(ticket.get("created_by")) else None),
         "for_employee": ticket.get("for_employee") or {"employee_id": requester["employee_id"], "name": requester.get("name") or requester["employee_id"], "designation": "", "store_id": str(requester.get("branch_id") or "").upper(), "department": requester.get("department") or ""},  # pt.333
+        "tech_checked_by": {"employee_id": str(actor.get("employee_id") or ""), "name": actor.get("name") or "", "ticket": ticket.get("ticket_number") or ticket["ticket_id"]} if actor.get("employee_id") else None,   # pt.591
     }
     doc.update(fx.request_totals(doc, settings))   # pt.580 — incl. VAT
     upd, hist = await _submit_fields(doc, actor, settings)
