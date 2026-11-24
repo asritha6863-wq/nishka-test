@@ -38,6 +38,7 @@ import { SparesBlock } from '../../components/tickets/SparesBlock';
 import { RequestTimeline } from '../../components/tickets/RequestTimeline';
 import { ResendApprovalLink } from '../../components/tickets/ResendApprovalLink';
 import { DeleteTicket } from '../../components/tickets/DeleteTicket';
+import { EditTicket } from '../../components/tickets/EditTicket';
 import { ProcurementLines, ProcLine, linesFor, linesProblem } from '../../components/tickets/ProcurementLines';
 
 const PRIORITY_COLORS: Record<string, string> = {
@@ -810,6 +811,10 @@ export default function TicketDetailPage() {
             {/* Title & Description */}
             <Text style={styles.ticketTitle} selectable>{ticket.title}</Text>
             <Text style={styles.ticketDescription} selectable>{ticket.description}</Text>
+            {/* pt.588 — raiser edits · approver / IT change the type inside the department */}
+            {((ticket as any).edit_rights?.text || (ticket as any).edit_rights?.type) && (
+              <EditTicket ticket={ticket as any} rights={(ticket as any).edit_rights} isRaiser={ticket.created_by === user.employee_id} onSaved={loadTicket} />
+            )}
             <LoopedInList people={ticket.looped_in} me={user.employee_id} ticketId={ticket.ticket_id} onChanged={loadTicket} />
             {canResolve && !['closed', 'rejected', 'cancelled'].includes(ticket.status) && (
               <TouchableOpacity style={styles.handoffBtn} onPress={() => setShowHandoff(true)} testID="handoff-open">

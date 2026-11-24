@@ -107,7 +107,8 @@ def days_open(ticket: dict, now: datetime) -> int:
 
 
 def _summary(ticket: dict) -> str:
-    return f"{ticket.get('ticket_id')} · {ticket.get('store_name') or ticket.get('store_id') or ''} · {ticket.get('type_name') or ''} · {str(ticket.get('priority') or '').upper()}" + (" · 🚨 EMERGENCY" if ticket.get("emergency") else "")
+    from helpers.ticket_what import ticket_what   # pt.588 — the exact item ("New software") instead of the long device-request type name
+    return f"{ticket.get('ticket_id')} · {ticket.get('store_name') or ticket.get('store_id') or ''} · {ticket_what(ticket)} · {str(ticket.get('priority') or '').upper()}" + (" · 🚨 EMERGENCY" if ticket.get("emergency") else "")
 
 
 async def engine_settings() -> dict:

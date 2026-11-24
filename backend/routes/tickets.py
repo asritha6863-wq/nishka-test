@@ -44,7 +44,8 @@ DEFAULT_TICKET_CATEGORIES = {
             {"code": "ITH016", "name": "ERP / JewelStep data issue (stock mismatch, wrong entry)", "priority": "high", "sla_hours": 6},
             {"code": "ITH017", "name": "JewelStep payment-mode correction (wrong Cash / Card / Tabby…)", "priority": "high", "sla_hours": 6, "structured": "payment_mode"},
             {"code": "ITH018", "name": "Request new laptop / mobile / device", "priority": "medium", "sla_hours": 48, "structured": "device_request"},
-            {"code": "ITH019", "name": "Customer details (KYC) data request — Marketing", "priority": "medium", "sla_hours": 48, "structured": "kyc_request"}
+            {"code": "ITH019", "name": "Customer details (KYC) data request — Marketing", "priority": "medium", "sla_hours": 48, "structured": "kyc_request"},
+            {"code": "ITH020", "name": "Request new software / subscription", "priority": "medium", "sla_hours": 48, "structured": "device_request"}
         ]
     },
     "operations": {
@@ -285,6 +286,8 @@ TICKET_STATUSES = {
 HARDWARE_DECISIONS = {"repair": "Repair", "buy": "Replace (buy)", "reuse": "Reuse spare"}
 # pt.333 — "Request new laptop / mobile / device": Repair-or-Buy defaults to buy so IT can send it to Procurement at once
 DEVICE_REQUEST_CODE = "ITH018"
+SOFTWARE_REQUEST_CODE = "ITH020"   # pt.588 — owner: software / subscription is its own request type (device flow, kind fixed to software)
+DEVICE_TYPE_CODES = {DEVICE_REQUEST_CODE, SOFTWARE_REQUEST_CODE}
 DEVICE_KINDS = {"laptop": "Laptop", "mobile": "Mobile phone", "sim": "SIM card", "tablet": "Tablet", "printer": "Printer", "pos": "POS / terminal",
                 "software": "Software", "other": "Other device"}   # pt.558 — SIM card · pt.584 — Software (licence / subscription / app)
 
@@ -303,19 +306,30 @@ def ticket_has_sim(ticket: dict) -> bool:
 
 
 DEVICE_REQUEST_TYPE = {"code": DEVICE_REQUEST_CODE, "name": "Request new laptop / mobile / device", "priority": "medium", "sla_hours": 48, "structured": "device_request"}
+SOFTWARE_REQUEST_TYPE = {"code": SOFTWARE_REQUEST_CODE, "name": "Request new software / subscription", "priority": "medium", "sla_hours": 48, "structured": "device_request"}
 
 
 async def ensure_device_request_type() -> None:
     """Idempotent: the device-request (pt.333) and KYC (pt.516) types live under IT & Hardware."""
     from routes.ticket_kyc_flow import KYC_TYPE
-    for typ in (DEVICE_REQUEST_TYPE, KYC_TYPE):
+    from pymongo.errors import DuplicateKeyError
+    try:   # pt.588 — once: software has its own type now → the device type's name drops its "/ SOFTWARE" ending (owner renamed it on live)
+        await db.boot_fixes.insert_one({"_id": "pt588_ith018_name", "at": datetime.now(timezone.utc).isoformat()})
+        cat = await db.ticket_categories.find_one({"category_id": "it_hardware"}, {"_id": 0, "types": 1}) or {}
+        for t in cat.get("types") or []:
+            if t.get("code") == DEVICE_REQUEST_CODE and re.search(r"\s*/\s*SOFTWARE\s*$", t.get("name") or "", re.I):
+                await db.ticket_categories.update_one({"category_id": "it_hardware", "types.code": DEVICE_REQUEST_CODE},
+                                                      {"$set": {"types.$.name": re.sub(r"\s*/\s*SOFTWARE\s*$", "", t["name"], flags=re.I)}})
+    except DuplicateKeyError:
+        pass
+    for typ in (DEVICE_REQUEST_TYPE, KYC_TYPE, SOFTWARE_REQUEST_TYPE):
         cat = await db.ticket_categories.find_one({"category_id": "it_hardware"}, {"_id": 0, "types.code": 1})
         if cat and typ["code"] not in {t.get("code") for t in (cat.get("types") or [])}:
             await db.ticket_categories.update_one({"category_id": "it_hardware"}, {"$push": {"types": typ}, "$set": {"updated_at": datetime.now(timezone.utc).isoformat()}})
 
 
 # pt.516 — "for whom" is compulsory on these types (mistakes · cash/card corrections · laptop / system needs); mistakes feed the report
-FOR_WHOM_REQUIRED_CODES = {"ITH014", "ITH015", "ITH016", "ITH017", "ITH018", "FIN001", "FIN003"}
+FOR_WHOM_REQUIRED_CODES = {"ITH014", "ITH015", "ITH016", "ITH017", "ITH018", "ITH020", "FIN001", "FIN003"}
 MISTAKE_CODES = {"ITH016", "ITH017", "FIN001", "FIN003"}
 
 
@@ -725,6 +739,11 @@ def compress_image_base64(base64_data: str, quality: int = 60) -> str:
 @router.post("/tickets")
 async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     """Create a new support ticket with auto-assignment and image compression"""
+    return await _create_or_plan(ticket, created_by)
+
+
+async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool = False):
+    """pt.588 — plan_only: every check + the route / approver / store flow, no number, nothing saved or sent (used by Edit ticket)."""
     if not created_by:
         raise HTTPException(status_code=400, detail="created_by is required")
     
@@ -867,8 +886,8 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     # pt.333 — who the ticket is for + device request defaults
     for_employee = await resolve_for_employee(ticket.for_employee)
     device_kind, device_kinds, hardware_decision, sim_details = None, None, None, None
-    if ticket.type_code == DEVICE_REQUEST_CODE:
-        device_kinds = device_kind_list(ticket.device_kinds, ticket.device_kind)
+    if ticket.type_code in DEVICE_TYPE_CODES:
+        device_kinds = ["software"] if ticket.type_code == SOFTWARE_REQUEST_CODE else device_kind_list(ticket.device_kinds, ticket.device_kind)
         if not device_kinds:
             raise HTTPException(status_code=400, detail="Pick the device type — laptop, mobile, SIM card, tablet, printer, POS, software or other")
         device_kind = next((k for k in device_kinds if k != "sim"), "sim")   # the main device (spares / asset type); the SIM steps follow `device_kinds`
@@ -880,10 +899,12 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
                 raise HTTPException(status_code=400, detail=str(e))
         who = for_employee["name"] if for_employee else creator.get("name", created_by)
         noun = " + ".join(DEVICE_KINDS[k] if k == "sim" else DEVICE_KINDS[k].lower() for k in device_kinds)   # 'SIM card' keeps its capitals
-        if len((ticket.title or "").strip()) < 4 or ticket.title.strip() == type_info["name"]:
+        own_title = "" if len((ticket.title or "").strip()) < 4 or ticket.title.strip() == type_info["name"] else ticket.title.strip()
+        if not own_title:
             ticket.title = f"New {noun} for {who}"
         if len((ticket.description or "").strip()) < 4:
-            ticket.description = f"Request for {'new' if device_kinds == ['software'] else 'a new'} {noun} for {who}" + (f" ({for_employee['designation']})" if for_employee and for_employee.get("designation") else "") + "."
+            asked = own_title if own_title and "other" in device_kinds else f"{'new' if device_kinds == ['software'] else 'a new'} {noun}"   # pt.588 — never "a new other device"
+            ticket.description = f"Request for {asked} for {who}" + (f" ({for_employee['designation']})" if for_employee and for_employee.get("designation") else "") + "."
         if sim_details and sim_details.get("text"):
             ticket.description = f"{ticket.description.rstrip()}\nSIM: {sim_details['text']}"
         if not ticket.device_name:
@@ -936,7 +957,7 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     is_test = bool(ticket.is_test) and _full_access(creator)   # pt.586 — only the SuperAdmin / 007 raise test tickets
     if is_test and not ticket.title.startswith("[TEST]"):
         ticket.title = f"[TEST] {ticket.title}"   # every WhatsApp / e-mail / bell carries the title → marked [TEST]
-    ticket_number = await generate_test_number() if is_test else await generate_ticket_number()  # pt.506 — only after every check passed (a 400 must not burn a number)
+    ticket_number = None if plan_only else await generate_test_number() if is_test else await generate_ticket_number()  # pt.506 — only after every check passed (a 400 must not burn a number)
     ticket_doc = {
         "ticket_id": ticket_number,
         "ticket_number": ticket_number,
@@ -1021,6 +1042,8 @@ async def create_ticket(ticket: TicketCreate, created_by: str = ""):
     }
     if store_flow is not None:
         ticket_doc["store_flow"] = store_flow
+    if plan_only:
+        return ticket_doc
     
     await db.tickets.insert_one(ticket_doc)
     ticket_doc.pop("_id", None)
@@ -1444,6 +1467,8 @@ async def get_ticket(ticket_id: str, request: Request):
     ticket["reopen"] = await reopen_state(ticket, _viewer)
     from routes.ticket_delete import can_delete   # pt.585 — SuperAdmin / 007: delete a test or mistaken ticket
     ticket["can_delete"] = can_delete(_actor)
+    from routes.ticket_edit import edit_rights   # pt.588 — raiser edits · approver / IT fix the type within the department
+    ticket["edit_rights"] = await edit_rights(ticket, _actor)
     ticket["confirmation"] = await confirmation_state(ticket)
     from routes.ticket_jobs import sla_state
     ticket["sla"] = sla_state(ticket, datetime.now(timezone.utc))
@@ -1730,7 +1755,7 @@ async def approve_ticket(ticket_id: str, approved_by: str = ""):
             from routes.ticket_escalation import tracker
             _dept = ticket.get("routed_to_department") or "IT"
             nxt = f"now with {_dept} ({assigned_to_name})" if assigned_to else f"now in the {_dept} queue"
-            what = (" to check for a spare device or raise the purchase" if ticket.get("type_code") == DEVICE_REQUEST_CODE else "")
+            what = (" to check for a spare device or raise the purchase" if ticket.get("type_code") in DEVICE_TYPE_CODES else "")
             await tracker({**ticket, **update_fields}, f"✅ {ticket_id} approved by {update_fields['approved_by_name']}", f"Your request was approved by {update_fields['approved_by_name']} — {nxt}{what}.", "ticket_approved", whatsapp=False)
         except Exception as _te:  # noqa: BLE001
             logging.warning("[tickets] approval tracker failed: %s", _te)

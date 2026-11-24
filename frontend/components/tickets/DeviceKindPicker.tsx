@@ -12,17 +12,17 @@ export const DEVICE_KINDS = [
 ];
 export const kindLabel = (k: string) => DEVICE_KINDS.find((d) => d.key === k)?.label || k;
 
-type P = { kinds: string[]; onChange: (k: string[]) => void; split: boolean; onSplit: (v: boolean) => void };
+type P = { kinds: string[]; onChange: (k: string[]) => void; split: boolean; onSplit: (v: boolean) => void; hide?: string[] };
 
-export function DeviceKindPicker({ kinds, onChange, split, onSplit }: P) {
+export function DeviceKindPicker({ kinds, onChange, split, onSplit, hide = [] }: P) {
   const toggle = (k: string) => onChange(kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k]);
   const many = kinds.length > 1;
   const names = kinds.map(kindLabel).join(' + ');
   return (
     <View>
-      <Text style={s.label}>Device / software * <Text style={s.soft}>— pick one or more</Text></Text>
+      <Text style={s.label}>Device * <Text style={s.soft}>— pick one or more</Text></Text>
       <View style={s.chips}>
-        {DEVICE_KINDS.map((d) => {
+        {DEVICE_KINDS.filter((d) => !hide.includes(d.key) || kinds.includes(d.key)).map((d) => {
           const on = kinds.includes(d.key);
           return (
             <TouchableOpacity key={d.key} style={[s.chip, on && s.chipOn]} onPress={() => toggle(d.key)} testID={`ticket-device-${d.key}`}>

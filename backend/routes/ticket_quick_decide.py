@@ -100,7 +100,9 @@ def _rows(t: dict) -> list:
     pm = t.get("payment_correction") or {}
     chain = " → ".join(f"{s['label']}: {(s.get('by_name') or s['name']).split(' (')[0].title()} ({'approved' if s.get('state') == 'approved' else 'waiting'})" for s in (t.get("store_flow") or {}).get("steps") or [])
     created = t.get("created_at")
-    rows = [("Ticket", t.get("ticket_id")), ("Store", t.get("store_name") or t.get("store_id")), ("Type", t.get("type_name")), ("Priority", str(t.get("priority") or "").upper() + (" · EMERGENCY" if t.get("emergency") else "")),
+    from helpers.ticket_what import ticket_what
+    what = ticket_what(t)   # pt.588 — "Request: New software" right under the type
+    rows = [("Ticket", t.get("ticket_id")), ("Store", t.get("store_name") or t.get("store_id")), ("Type", t.get("type_name")), ("Request", what if what != t.get("type_name") else None), ("Priority", str(t.get("priority") or "").upper() + (" · EMERGENCY" if t.get("emergency") else "")),
             ("Raised by", f"{t.get('created_by_name')}" + (f" · {_hhmm(created)}" if created else "")), ("For", fe.get("name") if fe.get("employee_id") and fe.get("employee_id") != t.get("created_by") else None),
             ("Invoice", f"{pm.get('invoice_no')} · AED {pm.get('amount')} · {pm.get('wrong_mode')} → {pm.get('correct_mode')}" if pm.get("invoice_no") else None),
             ("Approvals", chain or None), ("Title", t.get("title"))]

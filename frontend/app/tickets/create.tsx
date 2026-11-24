@@ -78,12 +78,14 @@ export default function CreateTicketPage() {
   const [pm, setPm] = useState<PaymentCorrectionValue>(emptyPaymentCorrection()); // pt.329 — ITH017 structured form
   const isPm = selectedType?.code === 'ITH017';
   // pt.333 — "Request new laptop / mobile / device" (ITH018): device chips + for whom; Repair-or-Buy defaults to buy on the server
-  const isDeviceReq = selectedType?.code === 'ITH018';
+  const isSoftwareReq = selectedType?.code === 'ITH020';   // pt.588 — software / subscription is its own type (device flow, kind = software)
+  const isDeviceReq = selectedType?.code === 'ITH018' || isSoftwareReq;
   const me: Person | null = user ? { employee_id: user.employee_id, name: user.name, designation: (user as any).designation, branch_id: user.branch_id } : null;
   const [forEmployee, setForEmployee] = useState<Person | null>(null);
   const [deviceKinds, setDeviceKinds] = useState<string[]>([]);   // pt.573 — one or more devices
   const [deviceSplit, setDeviceSplit] = useState(false);   // several devices: one ticket (default) or a ticket each
-  const hasSim = deviceKinds.includes('sim');
+  const reqKinds = isSoftwareReq ? ['software'] : deviceKinds;
+  const hasSim = !isSoftwareReq && deviceKinds.includes('sim');
   const [sim, setSim] = useState<SimValue>(emptySim());   // pt.559
   const needsFor = !!selectedType?.for_whom_required;
   const isKyc = selectedType?.code === 'ITH019'; // pt.516 — Marketing customer-details request
@@ -342,7 +344,7 @@ export default function CreateTicketPage() {
       const missing = [...paymentCorrectionMissing(pm), ...(!storeId ? ['Store'] : [])];
       if (missing.length) { setFormError(`Please fill in: ${missing.join(', ')}`); return; }
     } else if (isDeviceReq) {
-      const missing = [...(!deviceKinds.length ? ['Device type'] : []), ...(hasSim ? simMissing(sim) : []), ...(!forEmployee ? ['For whom'] : []), ...(!storeId ? ['Store'] : [])];
+      const missing = [...(!reqKinds.length ? ['Device type'] : []), ...(hasSim ? simMissing(sim) : []), ...(!forEmployee ? ['For whom'] : []), ...(!storeId ? ['Store'] : [])];
       if (missing.length) { setFormError(`Please fill in: ${missing.join(', ')}`); return; }
     } else if (!selectedType || !title || !description || !storeId) {
       const missing = [];
@@ -357,7 +359,7 @@ export default function CreateTicketPage() {
     setSubmitting(true);
     try {
       // Create ticket first — pt.573: several devices raised "a ticket each" → one POST per device (attachments go on the first)
-      const groups = isDeviceReq && deviceSplit && deviceKinds.length > 1 ? deviceKinds.map((k) => [k]) : [deviceKinds];
+      const groups = isDeviceReq && !isSoftwareReq && deviceSplit && deviceKinds.length > 1 ? deviceKinds.map((k) => [k]) : [reqKinds];
       const ownTitle = !!title.trim() && title.trim() !== selectedType.name;
       const body = (kinds: string[]) => ({
         title: isDeviceReq && groups.length > 1 && ownTitle ? `${title.trim()} — ${kindLabel(kinds[0])}` : title,
@@ -663,8 +665,10 @@ export default function CreateTicketPage() {
             {/* pt.333 — device request: what + for whom; IT gets it with "Replace (buy)" already set and sends it to Procurement */}
             {isDeviceReq && (
               <View style={styles.deviceBox} testID="ticket-device-request">
-                <DeviceKindPicker kinds={deviceKinds} onChange={setDeviceKinds} split={deviceSplit} onSplit={setDeviceSplit} />
-                <Text style={styles.fieldHint} testID="ticket-device-hint">Your store manager approves the need → IT checks it (spare device or buy) → it goes to Procurement as a purchase request in your name → when it arrives IT sets it up and hands it over to the person below.</Text>
+                {isSoftwareReq
+                  ? <Text style={styles.fieldHint} testID="ticket-software-note">Software / subscription — write which one in the title (e.g. "Kiro Pro subscription") and why it is needed below. Your manager approves → IT checks it → Procurement buys the licence in your name → IT sets it up.</Text>
+                  : <DeviceKindPicker kinds={deviceKinds} onChange={setDeviceKinds} split={deviceSplit} onSplit={setDeviceSplit} hide={['software']} />}
+                {!isSoftwareReq && <Text style={styles.fieldHint} testID="ticket-device-hint">Your store manager approves the need → IT checks it (spare device or buy) → it goes to Procurement as a purchase request in your name → when it arrives IT sets it up and hands it over to the person below.</Text>}
                 {hasSim && <SimDetailsForm value={sim} onChange={setSim} />}
               </View>
             )}
@@ -679,12 +683,12 @@ export default function CreateTicketPage() {
             )}
             {/* Form Fields */}
             {!isPm && !isKyc && <View style={styles.formSection}>
-              <Text style={styles.fieldLabel}>{isDeviceReq ? 'Title (optional — filled in for you)' : 'Title *'}</Text>
+              <Text style={styles.fieldLabel}>{isSoftwareReq ? 'Which software / subscription?' : isDeviceReq ? 'Title (optional — filled in for you)' : 'Title *'}</Text>
               <TextInput
                 style={styles.input}
                 value={title}
                 onChangeText={setTitle}
-                placeholder="Brief description of the issue"
+                placeholder={isSoftwareReq ? 'e.g. Kiro Pro subscription' : 'Brief description of the issue'}
                 placeholderTextColor={Colors.textDisabled}
                 testID="ticket-title-input"
               />

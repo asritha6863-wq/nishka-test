@@ -93,6 +93,8 @@ app.include_router(tasks.router)
 app.include_router(tickets.router)
 from routes import ticket_delete  # pt.585 — SuperAdmin / 007 delete (backup kept, number reused) + restore
 app.include_router(ticket_delete.router)
+from routes import ticket_edit  # pt.588 — raiser edits · approver / IT fix the type within the department
+app.include_router(ticket_edit.router)
 app.include_router(targets.router)
 app.include_router(scores.router)
 app.include_router(sales.router)
