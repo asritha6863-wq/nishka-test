@@ -71,7 +71,7 @@ def _state(rec: dict, t: Optional[dict]) -> str:
         return "superseded" if rec.get("superseded") else "used"
     if datetime.now(timezone.utc) > _utc(rec["expires_at"]):
         return "expired"
-    if t.get("status") != "pending_approval" or str(t.get("pending_approval_by") or "") != rec["employee_id"]:
+    if t.get("status") != "pending_approval" or (str(t.get("pending_approval_by") or "") != rec["employee_id"] and rec["employee_id"] not in (t.get("pending_approval_ids") or [])):
         return "moved"
     return "ok"
 

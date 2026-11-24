@@ -54,8 +54,11 @@ def waiting_with(t: dict) -> Optional[dict]:
     st = t.get("status")
     sf = t.get("store_flow") or {}
     ex = t.get("extra_approval") or {}
-    if st == "pending_approval" and ex.get("state") == "waiting":   # pt.595 — IT asked one more leader
-        w = {"kind": "approver", "label": f"an extra approval (asked by {ex.get('requested_by_name')})", "employee_id": ex.get("approver_id"), "name": ex.get("approver_name"), "since": ex.get("requested_at")}
+    if st == "pending_approval" and ex.get("state") == "waiting":   # pt.595 — IT asked more leaders (pt.596: several, all must approve)
+        left = [p for p in ex.get("approvers") or [] if p.get("state") == "waiting"]
+        many = len(ex.get("approvers") or []) > 1
+        w = {"kind": "approver", "label": f"an extra approval (asked by {ex.get('requested_by_name')}{' — everyone must approve' if many else ''})",
+             "employee_id": left[0]["employee_id"] if left else ex.get("approver_id"), "name": ", ".join(p["name"] for p in left) if left else ex.get("approver_name"), "since": ex.get("requested_at")}
     elif st == "pending_approval":
         steps, cur = sf.get("steps") or [], int(sf.get("current") or 0)
         since = (steps[cur - 1].get("at") if 0 < cur <= len(steps) else None) or t.get("created_at")

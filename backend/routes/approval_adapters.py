@@ -29,7 +29,7 @@ async def _t_load(ref, sub):
 
 
 async def _t_wait(t, sub, eid):
-    return t.get("status") == "pending_approval" and str(t.get("pending_approval_by") or "") == eid
+    return t.get("status") == "pending_approval" and (str(t.get("pending_approval_by") or "") == eid or eid in (t.get("pending_approval_ids") or []))
 
 
 async def _t_sum(t, sub):
@@ -57,7 +57,7 @@ register(Adapter("ticket", "Helpdesk ticket", _t_load, _t_wait, _t_sum, _t_ok, _
 # pt.568 — every ticket one requester has waiting for the same approver, approved (or rejected) in one go. ref = "<requester>~<approver>"
 async def _tb_load(ref, sub):
     req, _, eid = str(ref).partition("~")
-    rows = await db.tickets.find({"status": "pending_approval", "pending_approval_by": eid, "created_by": req}, {"_id": 0, "attachments": 0}).sort("created_at", 1).to_list(50)
+    rows = await db.tickets.find({"status": "pending_approval", "$or": [{"pending_approval_by": eid}, {"pending_approval_ids": eid}], "created_by": req}, {"_id": 0, "attachments": 0}).sort("created_at", 1).to_list(50)
     return {"requester": req, "approver": eid, "tickets": rows, "name": rows[0].get("created_by_name") or req} if rows else None
 
 
@@ -75,7 +75,7 @@ async def _tb_sum(b, sub):
 async def approve_all_tickets(eid: str, requester: str = "", ids: Optional[list] = None) -> dict:
     from fastapi import HTTPException
     from routes.tickets import approve_ticket
-    q = {"status": "pending_approval", "pending_approval_by": eid, **({"created_by": requester} if requester else {}), **({"ticket_id": {"$in": ids}} if ids else {})}
+    q = {"status": "pending_approval", "$or": [{"pending_approval_by": eid}, {"pending_approval_ids": eid}], **({"created_by": requester} if requester else {}), **({"ticket_id": {"$in": ids}} if ids else {})}
     done, failed = [], []
     for t in await db.tickets.find(q, {"_id": 0, "ticket_id": 1}).sort("created_at", 1).to_list(100):
         try:

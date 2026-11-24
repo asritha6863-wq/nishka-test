@@ -248,6 +248,8 @@ async def advance(ticket: dict, actor_id: str) -> Optional[dict]:
         upd["store_flow.current"] = None
         await db.tickets.update_one({"ticket_id": tid}, {"$set": upd})
         return {"done": True}
+    await db.approval_requests.update_many({"kind": "ticket", "ref": tid, "employee_id": {"$in": list({str(actor_id), str(step.get("employee_id") or "")})}, "open": True},
+                                           {"$set": {"open": False, "closed_at": now}})   # pt.596 — the step is done: no reminders for it any more
     nxt = sf["steps"][i + 1]
     upd.update({"store_flow.current": i + 1, "pending_approval_by": nxt["employee_id"], "pending_approval_by_name": nxt["name"]})
     await db.tickets.update_one({"ticket_id": tid}, {"$set": upd})

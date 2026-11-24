@@ -255,8 +255,7 @@ async function renderEngineSettings(users) {
     html += '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:12px;align-items:flex-end">';
     html += lbl('Repeat-issue alert after (reopens + follow-ups)', num('eng-trend-threshold', s.trend_threshold, 2, 20));
     html += lbl('…within (days)', num('eng-trend-window', s.trend_window_days, 7, 120));
-    html += lbl('Store confirmation reminder after (hours)', num('eng-confirm-hours', s.confirm_nudge_hours, 1, 72));
-    html += lbl('Auto-close if no reply after (days)', num('eng-confirm-close', s.confirm_auto_close_days, 1, 30));
+    html += '<p style="font-size:12px;color:#6B7280;max-width:360px;margin:0">Store confirmation reminders, store-head days, fines and the auto-close are set under <b>Store Ticket Escalation → Store confirmation</b>.</p>';
     html += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="engJob(\'confirm-nudges\', true)" data-testid="eng-confirm-preview">Preview confirmation reminders</button>';
     html += '</div>';
     // pt.328 — SLA breach alerts (non-emergency) · monthly store scorecard
@@ -334,7 +333,6 @@ async function saveEngineSettings() {
     daily_plan_enabled: document.getElementById('eng-plan-enabled').checked, daily_plan_hour_uae: parseInt(v('eng-plan-hour')),
     daily_plan_days: Array.from(document.querySelectorAll('.eng-plan-day:checked')).map(x => parseInt(x.value)),
     trend_threshold: parseInt(v('eng-trend-threshold')), trend_window_days: parseInt(v('eng-trend-window')),
-    confirm_nudge_hours: parseFloat(v('eng-confirm-hours')), confirm_auto_close_days: parseInt(v('eng-confirm-close')),
     sla_alerts_enabled: document.getElementById('eng-sla-enabled').checked, sla_cc_hours: parseFloat(v('eng-sla-cc-hours')),
     scorecard_enabled: document.getElementById('eng-score-enabled').checked, scorecard_day: parseInt(v('eng-score-day')), scorecard_hour_uae: parseInt(v('eng-score-hour')),
     pm_owner_id: v('eng-pm-owner').trim(), pm_finance_ids: v('eng-pm-finance').split(',').map(x => x.trim()).filter(Boolean), pm_inform_ids: v('eng-pm-inform').split(',').map(x => x.trim()).filter(Boolean), pm_register_ids: v('eng-pm-register-ids').split(',').map(x => x.trim()).filter(Boolean),
@@ -847,7 +845,7 @@ async function renderTicketDashboard(c) {
 
 // pt.573 — a ticket waiting for someone else's approval: send that approver a fresh WhatsApp + e-mail link (same rule + 10-min gap as the app)
 function tkResendCell(t, meId) {
-  if (t.status !== 'pending_approval' || !t.pending_approval_by || String(t.pending_approval_by) === meId) return '';
+  if (t.status !== 'pending_approval' || !t.pending_approval_by || String(t.pending_approval_by) === meId || (t.pending_approval_ids || []).includes(meId)) return '';
   const id = _ebEsc(t.ticket_id), last = t.approval_resent && t.approval_resent.at ? ' · re-sent ' + fmtDate(t.approval_resent.at) : '';
   return '<div style="color:#92400E;margin-bottom:4px">Waiting for ' + _ebEsc(t.pending_approval_by_name || t.pending_approval_by) + last + '</div>'
     + '<button class="btn" onclick="tkResend(\'' + id + '\', this)" data-testid="tk-resend-' + id + '" style="background:#B45309;color:#fff;border:none;border-radius:7px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer">Resend approval link</button>'
@@ -876,7 +874,7 @@ async function renderTkPending(box, users, page) {
   try {
     const r = await fetch(API + '/tickets?status=pending_approval&pending_approval_by=' + encodeURIComponent(me) + '&viewer_id=' + encodeURIComponent(me) + '&limit=100&_t=' + Date.now(), {cache: 'no-store'});
     const d = await r.json();
-    rows = (d.tickets || d || []).filter(t => t.status === 'pending_approval' && String(t.pending_approval_by || '') === me);
+    rows = (d.tickets || d || []).filter(t => t.status === 'pending_approval' && (String(t.pending_approval_by || '') === me || (t.pending_approval_ids || []).includes(me)));
   } catch (e) { rows = []; }
   const nameOf = id => { const u = (users || []).find(x => x.employee_id === id); return u ? u.name : (id || '-'); };
   let h = '';
@@ -1237,18 +1235,31 @@ function _tkDeskHtml(t, act, s, note) {
     } else body += '<div style="font-size:11.5px;color:#9CA3AF" data-testid="tk-desk-reassign-why">Reassign: ' + _ebEsc((a.reassign || {}).why || '') + '</div>';
     h += sec('Actions · admins and Mr. Javeed', body, 'tk-desk-actions');
   } else h += '<p style="font-size:12px;color:#6B7280;margin-top:10px" data-testid="tk-desk-readonly">Only admins and Mr. Javeed can remind, escalate, approve on behalf or reassign from here.</p>';
-  // pt.595 — IT (Mr. Mansoor) asks one more leader to approve; the ticket comes straight back to the same IT person
+  // pt.595/596 — IT (Mr. Mansoor) asks one or several leaders (once per ticket, everyone must approve); back to the same IT person
   const ex = t.extra_approval && t.extra_approval.state === 'waiting' ? t.extra_approval : null;
-  const exHist = (t.extra_approvals || []).map((x, i) => '<div data-testid="tk-extra-hist-' + i + '" style="font-size:12.5px;padding:3px 0;color:' + (x.state === 'approved' ? '#047857' : '#B91C1C') + '">' + (x.state === 'approved' ? '✔' : '✖') + ' Extra approval ' + _ebEsc(x.state) + ' by <b>' + _ebEsc(x.decided_by_name || x.approver_name) + '</b> · ' + fmtDate(x.decided_at) + (x.reason ? ' · ' + _ebEsc(x.reason) : '') + '<span style="color:#6B7280"> — asked by ' + _ebEsc(x.requested_by_name) + ': ' + _ebEsc(x.note) + '</span></div>').join('');
+  const ppl = x => (x.approvers && x.approvers.length) ? x.approvers : [{employee_id: x.approver_id, name: x.approver_name, state: x.state === 'waiting' ? 'waiting' : x.state, by_name: x.decided_by_name, at: x.decided_at, reason: x.reason}];
+  const pRow = (p, tid) => {
+    const c = {approved: '#047857', rejected: '#B91C1C'}[p.state] || '#6D28D9', ic = {approved: '✔', rejected: '✖'}[p.state] || '⏳';
+    return '<div data-testid="' + tid + '" style="font-size:12.5px;padding:2px 0;color:' + c + '">' + ic + ' <b>' + _ebEsc(p.name) + '</b> · ' + _ebEsc(p.state) + (p.state !== 'waiting' ? '<span style="color:#6B7280"> · ' + _ebEsc(p.by_name || p.name) + ' · ' + fmtDate(p.at) + (p.reason ? ' · ' + _ebEsc(p.reason) : '') + '</span>' : '') + '</div>';
+  };
+  const exHist = (t.extra_approvals || []).map((x, i) => '<div data-testid="tk-extra-hist-' + i + '" style="padding:6px 0;border-top:1px solid #F3F4F6"><div style="font-size:12.5px;font-weight:700;color:' + (x.state === 'approved' ? '#047857' : '#B91C1C') + '">' + (x.state === 'approved' ? '✔' : '✖') + ' Extra approval ' + _ebEsc(x.state) + (ppl(x).length > 1 && x.state === 'approved' ? ' by everyone' : '') + ' · ' + fmtDate(x.decided_at) + '</div>'
+    + ppl(x).map((p, j) => pRow(p, 'tk-extra-hist-' + i + '-' + j)).join('') + '<div style="font-size:12px;color:#6B7280">Asked by ' + _ebEsc(x.requested_by_name) + ': ' + _ebEsc(x.note) + '</div></div>').join('');
   if (ex || exHist || t.can_ask_extra) {
-    let b = ex ? '<div data-testid="tk-extra-waiting" style="padding:10px 12px;border-radius:10px;background:#FAF5FF;margin-bottom:8px;font-size:12.5px"><b style="color:#6D28D9">Waiting for ' + _ebEsc(ex.approver_name) + '</b> · asked by ' + _ebEsc(ex.requested_by_name) + ' · ' + fmtDate(ex.requested_at) + '<div style="color:#4C1D95;font-style:italic">“' + _ebEsc(ex.note) + '”</div></div>' : '';
+    let b = '';
+    if (ex) {
+      const all = ppl(ex), left = all.filter(p => p.state === 'waiting').length;
+      b = '<div data-testid="tk-extra-waiting" style="padding:10px 12px;border-radius:10px;background:#FAF5FF;margin-bottom:8px;font-size:12.5px"><b style="color:#6D28D9">' + (all.length > 1 ? 'Waiting for ' + left + ' of ' + all.length + ' approvals — everyone must approve' : 'Waiting for ' + _ebEsc(all[0].name)) + '</b> · asked by ' + _ebEsc(ex.requested_by_name) + ' · ' + fmtDate(ex.requested_at)
+        + all.map((p, j) => pRow(p, 'tk-extra-person-' + j)).join('') + '<div style="color:#4C1D95;font-style:italic">“' + _ebEsc(ex.note) + '”</div></div>';
+    }
     b += exHist;
-    if (t.can_ask_extra) b += '<p style="font-size:12px;color:#6B7280;margin:6px 0">The ticket waits for the leader you pick (app, portal, WhatsApp), then comes straight back to ' + _ebEsc(t.assigned_to_name || 'IT') + '. If they reject, it closes as rejected.</p>'
-      + '<select id="tk-extra-to" data-testid="tk-extra-to" style="padding:7px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;min-width:280px;max-width:100%"><option value="">Loading leaders…</option></select>'
-      + '<textarea id="tk-extra-note" data-testid="tk-extra-note" data-keep-case="1" rows="2" placeholder="Why one more approval is needed (e.g. costly laptop)" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;margin:8px 0;text-transform:none"></textarea>'
+    if (t.can_ask_extra) b += '<p style="font-size:12px;color:#6B7280;margin:6px 0">Tick one or several people. They are all asked at once (app, portal, WhatsApp) and <b>everyone must approve</b>; then it comes straight back to ' + _ebEsc(t.assigned_to_name || 'IT') + '. If anyone rejects, it closes as rejected. Only once per ticket.</p>'
+      + '<input id="tk-extra-q" data-testid="tk-extra-q" data-keep-case="1" placeholder="Search name, ID, store…" oninput="tkExtraFilter()" style="padding:7px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;width:100%;margin-bottom:6px;text-transform:none">'
+      + '<div id="tk-extra-list" data-testid="tk-extra-list" style="max-height:200px;overflow:auto;border:1px solid #E5E7EB;border-radius:8px;padding:4px 8px"><p style="color:#9CA3AF;font-size:12px">Loading leaders…</p></div>'
+      + '<div id="tk-extra-picked" data-testid="tk-extra-picked" style="font-size:12px;color:#6D28D9;font-weight:700;margin-top:6px"></div>'
+      + '<textarea id="tk-extra-note" data-testid="tk-extra-note" data-keep-case="1" rows="2" placeholder="Why more approval is needed (e.g. costly laptop)" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;margin:8px 0;text-transform:none"></textarea>'
       + '<div id="tk-extra-err" data-testid="tk-extra-err" style="display:none;color:#B91C1C;font-size:12.5px;font-weight:600;margin-bottom:6px"></div>'
       + '<button class="btn" data-testid="tk-extra-ask" onclick="tkAskExtra(' + _catArg(id) + ')" style="background:#6D28D9;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12.5px">Ask for approval</button>';
-    h += sec('One more approval', b, 'tk-desk-extra');
+    h += sec('More approval', b, 'tk-desk-extra');
   }
   const tl = t.timeline || {};
   const icon = {done: ['✔', '#047857'], current: ['●', '#B45309'], todo: ['○', '#9CA3AF'], skipped: ['–', '#9CA3AF'], failed: ['✖', '#B91C1C']};
@@ -1288,28 +1299,36 @@ async function tkDeskAct(id, kind) {
 }
 
 async function tkExtraLeaders(id) {
-  const sel = document.getElementById('tk-extra-to'); if (!sel) return;
+  const box = document.getElementById('tk-extra-list'); if (!box) return;
   try {
     const r = await fetch(API + '/tickets/' + encodeURIComponent(id) + '/extra-approval/leaders', {cache: 'no-store'});
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
-    sel.innerHTML = '<option value="">Pick a leader…</option>' + (d.leaders || []).map(p => '<option value="' + _ebEsc(p.employee_id) + '">' + _ebEsc(p.name) + ' (' + _ebEsc(p.employee_id) + ')' + (p.designation ? ' · ' + _ebEsc(p.designation) : '') + (p.branch ? ' · ' + _ebEsc(p.branch) : '') + '</option>').join('');
-  } catch (e) { sel.innerHTML = '<option value="">' + _ebEsc(e.message) + '</option>'; }
+    box.innerHTML = (d.leaders || []).map(p => '<label data-extra-row="' + _ebEsc((p.name + ' ' + p.employee_id + ' ' + (p.designation || '') + ' ' + (p.branch || '')).toLowerCase()) + '" style="display:flex;gap:8px;align-items:center;padding:4px 0;font-size:12.5px;cursor:pointer"><input type="checkbox" class="tk-extra-cb" value="' + _ebEsc(p.employee_id) + '" data-name="' + _ebEsc(p.name) + '" data-testid="tk-extra-cb-' + _ebEsc(p.employee_id) + '" onchange="tkExtraPicked()"> <span><b>' + _ebEsc(p.name) + '</b> (' + _ebEsc(p.employee_id) + ')' + (p.designation ? ' · ' + _ebEsc(p.designation) : '') + (p.branch ? ' · ' + _ebEsc(p.branch) : '') + '</span></label>').join('') || '<p style="color:#9CA3AF;font-size:12px">No leaders found.</p>';
+  } catch (e) { box.innerHTML = '<p style="color:#B91C1C;font-size:12px">' + _ebEsc(e.message) + '</p>'; }
+}
+function tkExtraFilter() {
+  const q = ((document.getElementById('tk-extra-q') || {}).value || '').trim().toLowerCase();
+  document.querySelectorAll('[data-extra-row]').forEach(el => { el.style.display = !q || el.getAttribute('data-extra-row').includes(q) ? 'flex' : 'none'; });
+}
+function tkExtraPicked() {
+  const n = Array.from(document.querySelectorAll('.tk-extra-cb:checked')).map(x => x.getAttribute('data-name').split(' ')[0]);
+  const el = document.getElementById('tk-extra-picked'); if (el) el.textContent = n.length ? n.length + ' picked: ' + n.join(', ') : '';
 }
 async function tkAskExtra(id) {
-  const to = (document.getElementById('tk-extra-to') || {}).value || '', note = ((document.getElementById('tk-extra-note') || {}).value || '').trim();
+  const ids = Array.from(document.querySelectorAll('.tk-extra-cb:checked')).map(x => x.value), note = ((document.getElementById('tk-extra-note') || {}).value || '').trim();
   const err = document.getElementById('tk-extra-err');
   const say = m => { if (err) { err.textContent = m; err.style.display = m ? '' : 'none'; } };
-  if (!to) return say('Pick the leader who should approve');
-  if (note.length < 5) return say('Say why one more approval is needed (a few words)');
+  if (!ids.length) return say('Tick at least one person who should approve');
+  if (note.length < 5) return say('Say why more approval is needed (a few words)');
   say('');
-  if (!confirm('Ask for one more approval? The ticket waits for them before IT continues.')) return;
+  if (!confirm(ids.length > 1 ? 'Ask these ' + ids.length + ' people? Everyone must approve before IT continues.' : 'Ask for this approval? The ticket waits before IT continues.')) return;
   try {
-    const r = await fetch(API + '/tickets/' + encodeURIComponent(id) + '/extra-approval', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({approver_id: to, note})});
+    const r = await fetch(API + '/tickets/' + encodeURIComponent(id) + '/extra-approval', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({approver_ids: ids, note})});
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
     await tkOpen(id, {ok: true, text: d.message || 'Asked'});
-  } catch (e) { await tkOpen(id, {ok: false, text: e.message}); }
+  } catch (e) { say(e.message); }
 }
 
 async function tkLeaderboard() {

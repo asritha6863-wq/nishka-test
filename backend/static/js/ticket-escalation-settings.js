@@ -126,7 +126,7 @@ function _tesRender(c) {
   _scmLoad();
 }
 
-// pt.593 — store confirmation e-mails: store mailbox + store head copy, reminder (Javeed copied), then Javeed only
+// pt.593/596 — store confirmation: 3 days with the store, 3 days with the store head, then fines + Javeed / picked people — open until they confirm
 var _scm = null;
 async function _scmLoad() {
   var box = document.getElementById('scm-box'); if (!box) return;
@@ -139,15 +139,21 @@ async function _scmLoad() {
 function _scmRender() {
   var d = _scm, dis = d.can_edit ? '' : ' disabled';
   var h = '<div class="card" style="margin-top:16px" data-testid="scm-card"><h3 style="margin-bottom:4px">Store confirmation e-mails</h3>'
-    + '<p style="color:#666;font-size:13px;margin:0 0 12px">When IT finishes a ticket, the <b>store mailbox</b> gets a bold “please confirm” e-mail (copy: the <b>store head</b>). One button opens a page with <b>1–5 stars</b> — confirming closes the ticket; “Not fixed” sends it back to IT. HO tickets and stores without a mailbox → the person who raised it.</p>'
-    + '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#F8FAFC"><th style="text-align:left;padding:6px 8px">Store</th><th style="text-align:left;padding:6px 8px">Store e-mail (To)</th><th style="text-align:left;padding:6px 8px">Store head (copy)</th></tr></thead><tbody>'
+    + '<p style="color:#666;font-size:13px;margin:0 0 12px">When IT finishes a ticket, the <b>store mailbox</b> gets a bold “please confirm” e-mail (copy: the store manager) and a reminder every day; then the <b>store head</b> gets one every day. One button opens a page with <b>1–5 stars</b> — confirming closes the ticket; “Not fixed” sends it back to IT. HO tickets and stores without a mailbox → the person who raised it.</p>'
+    + '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#F8FAFC"><th style="text-align:left;padding:6px 8px">Store</th><th style="text-align:left;padding:6px 8px">Store e-mail (To)</th><th style="text-align:left;padding:6px 8px">Store head (after the store days)</th></tr></thead><tbody>'
     + d.stores.map(function (st) {
       return '<tr style="border-bottom:1px solid #F1F5F9"><td style="padding:6px 8px;font-weight:700">' + _tesEsc(st.branch_id) + '</td><td style="padding:6px 8px"><input type="email" data-scm-store="' + _tesEsc(st.branch_id) + '" data-testid="scm-email-' + _tesEsc(st.branch_id).replace(/\s+/g, '-') + '" value="' + _tesEsc(st.email) + '" placeholder="' + (st.branch_id === 'HO' ? 'not needed — goes to the person who raised it' : 'store@nishkajewellery.com') + '"' + dis + ' style="width:100%;padding:6px 8px;border:1px solid #ddd;border-radius:8px"></td><td style="padding:6px 8px;color:#475569">' + (st.branch_id === 'HO' ? '—' : '<div style="font-size:12px;margin-bottom:3px">' + _tesEsc(st.head || 'no store head set') + '</div><input type="email" data-scm-head="' + _tesEsc(st.branch_id) + '" data-on-record="' + _tesEsc(st.head_email_on_record) + '" data-testid="scm-head-' + _tesEsc(st.branch_id).replace(/\s+/g, '-') + '" value="' + _tesEsc(st.head_email) + '" placeholder="no e-mail on record — type one"' + dis + ' style="width:100%;padding:6px 8px;border:1px solid ' + (st.head_email ? '#ddd' : '#FCA5A5') + ';border-radius:8px">' + (st.head_email ? '' : '<div data-testid="scm-head-missing-' + _tesEsc(st.branch_id).replace(/\s+/g, '-') + '" style="font-size:11.5px;color:#B91C1C;margin-top:2px">Not copied until an e-mail is added</div>')) + '</td></tr>';
     }).join('') + '</tbody></table>'
     + '<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin-top:12px;font-size:13px">'
-    + '<label>Reminder to store + head, <b>' + _tesEsc(d.javeed_name) + '</b> copied, after <input type="number" id="scm-remind" data-testid="scm-remind" min="1" max="239" value="' + d.remind_hours + '"' + dis + ' style="width:64px;padding:5px"> h</label>'
-    + '<label>Then <b>only ' + _tesEsc(d.javeed_name) + '</b> after <input type="number" id="scm-javeed" data-testid="scm-javeed" min="2" max="240" value="' + d.javeed_hours + '"' + dis + ' style="width:64px;padding:5px"> h</label>'
-    + '<label><input type="checkbox" id="scm-enabled" data-testid="scm-enabled"' + (d.enabled ? ' checked' : '') + dis + '> Send these e-mails</label></div>';
+    + '<label>Store gets a reminder every day for <input type="number" id="scm-store-days" data-testid="scm-store-days" min="1" max="10" value="' + d.store_days + '"' + dis + ' style="width:56px;padding:5px"> days</label>'
+    + '<label>then the store head for <input type="number" id="scm-head-days" data-testid="scm-head-days" min="1" max="10" value="' + d.head_days + '"' + dis + ' style="width:56px;padding:5px"> days</label>'
+    + '<label>then fine the store manager and the store head <input type="number" id="scm-fine" data-testid="scm-fine" min="0" max="10000" value="' + d.no_confirm_fine + '"' + dis + ' style="width:70px;padding:5px"> AED each</label>'
+    + '<label><input type="checkbox" id="scm-fine-on" data-testid="scm-fine-on"' + (d.no_confirm_fine_on ? ' checked' : '') + dis + '> Fines on</label></div>'
+    + '<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin-top:10px;font-size:13px">'
+    + '<label style="flex:1;min-width:320px">and send it to <b>' + _tesEsc(d.javeed_name) + '</b> + <input id="scm-esc" data-testid="scm-esc" list="tes-people" placeholder="more people: employee IDs, comma-separated" value="' + _tesEsc((d.escalate_extra_ids || []).join(', ')) + '"' + dis + ' style="width:60%;padding:5px;text-transform:none" data-keep-case="1"></label>'
+    + '<span style="color:#475569">— reminded daily; it stays open until one of them confirms (the store can no longer close it)</span>'
+    + '<label><input type="checkbox" id="scm-enabled" data-testid="scm-enabled"' + (d.enabled ? ' checked' : '') + dis + '> Send these e-mails</label></div>'
+    + '<div data-testid="scm-ladder" style="margin-top:8px;font-size:12.5px;color:#475569">Now: ' + d.store_days + ' days store → ' + d.head_days + ' days store head → fines + ' + (d.escalate_people || []).map(function (p) { return _tesEsc(p.name); }).join(', ') + ' → stays open until one of them confirms.</div>';
   if (d.can_edit) h += '<div style="display:flex;gap:10px;align-items:center;margin-top:12px"><button class="btn btn-primary" data-testid="scm-save" onclick="_scmSave()">Save e-mails</button><span id="scm-msg" data-testid="scm-msg" style="font-size:13px"></span></div>';
   h += '<div style="font-size:12px;color:#94A3B8;margin-top:8px" data-testid="scm-meta">' + (d.meta && d.meta.updated_at ? 'Last changed by ' + _tesEsc(d.meta.updated_by_name || d.meta.updated_by) + ' on ' + _tesEsc(new Date(d.meta.updated_at).toLocaleString('en-GB', { timeZone: 'Asia/Dubai' })) : 'Using the store list given on 24/11/2026 (never changed).') + '</div></div>';
   document.getElementById('scm-box').innerHTML = h;
@@ -159,7 +165,7 @@ async function _scmSave() {
   var heads = {};   // only when different from the e-mail on the head's employee record
   document.querySelectorAll('[data-scm-head]').forEach(function (el) { var v = el.value.trim(); if (v && v.toLowerCase() !== (el.getAttribute('data-on-record') || '').toLowerCase()) heads[el.getAttribute('data-scm-head')] = v; });
   try {
-    var r = await fetch(API + '/ticket-confirm/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ store_emails: emails, head_emails: heads, remind_hours: +document.getElementById('scm-remind').value, javeed_hours: +document.getElementById('scm-javeed').value, enabled: document.getElementById('scm-enabled').checked }) });
+    var r = await fetch(API + '/ticket-confirm/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ store_emails: emails, head_emails: heads, enabled: document.getElementById('scm-enabled').checked, store_days: +document.getElementById('scm-store-days').value, head_days: +document.getElementById('scm-head-days').value, no_confirm_fine: +document.getElementById('scm-fine').value, no_confirm_fine_on: document.getElementById('scm-fine-on').checked, escalate_extra_ids: document.getElementById('scm-esc').value.split(',').map(function (x) { return x.trim().split(/[\s-]/)[0]; }).filter(Boolean) }) });
     var d = await r.json(); if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
     _scm = d; _scmRender();
     var m2 = document.getElementById('scm-msg'); if (m2) { m2.textContent = 'Saved.'; m2.style.color = '#047857'; }

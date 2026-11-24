@@ -141,7 +141,7 @@ interface Ticket {
   reopened_at?: string;
   follow_up_of?: string | null;
   follow_ups?: { ticket_id: string; at?: string; by_name?: string }[];
-  confirmation?: { waiting_hours?: number; remind_after_hours?: number; auto_close_ddmm?: string; nudges?: number; mails?: { stage: string; at: string; to: string[]; cc: string[]; status: string }[] } | null;
+  confirmation?: { waiting_hours?: number; remind_after_hours?: number; stage?: string; stage_label?: string; head_from_ddmm?: string; fine_on_ddmm?: string; escalated?: boolean; confirmers?: { employee_id: string; name: string }[]; nudges?: number; mails?: { stage: string; at: string; to: string[]; cc: string[]; status: string }[] } | null;
   sla?: { due: string; due_ddmm: string; breached: boolean; hours_over: number; alerted_at?: string | null; cc_at?: string | null; cc_name?: string | null } | null;
   payment_correction?: any;
   fixed_owner?: boolean;
@@ -282,7 +282,8 @@ export default function TicketDetailPage() {
   const isPm = !!ticket?.payment_correction;
   // pt.506 — store IT / Finance / Marketing chain (manager → director): only the approver whose turn it is (or admin / COO)
   const isChain = isPm || !!ticket?.store_flow || (ticket as any)?.extra_approval?.state === 'waiting';
-  const canApprove = isChain ? (ticket?.pending_approval_by === user?.employee_id || isAdminLike || user?.employee_id === '007') : hasPermission('helpdesk_pending', 'approve');
+  const waitsForMe = ticket?.pending_approval_by === user?.employee_id || ((ticket as any)?.pending_approval_ids || []).includes(user?.employee_id);   // pt.596 — several approvers at once
+  const canApprove = isChain ? (waitsForMe || isAdminLike || user?.employee_id === '007') : hasPermission('helpdesk_pending', 'approve');
   const canAssign = hasPermission('helpdesk_it_queue', 'assign');
   const canResolve = (ticket?.assigned_to === user?.employee_id || hasPermission('helpdesk_it_queue', 'assign')) && ticket?.created_by !== user?.employee_id;
   const canConfirm = ticket?.created_by === user?.employee_id || ['director', 'coo', 'superadmin'].includes(user?.role || '');
@@ -553,7 +554,7 @@ export default function TicketDetailPage() {
           testID="approve-ticket-btn"
         >
           <Ionicons name="checkmark-circle" size={20} color="#fff" />
-          <Text style={styles.actionButtonText}>{ticket.pending_approval_by && ticket.pending_approval_by !== user?.employee_id ? `Approve on behalf of ${(((ticket as any).pending_approval_by_name as string) || ticket.pending_approval_by).split(' ')[0]}` : 'Approve'}</Text>
+          <Text style={styles.actionButtonText}>{ticket.pending_approval_by && !waitsForMe ? `Approve on behalf of ${(((ticket as any).pending_approval_by_name as string) || ticket.pending_approval_by).split(' ')[0]}` : 'Approve'}</Text>
         </TouchableOpacity>
       );
       buttons.push(
@@ -660,7 +661,9 @@ export default function TicketDetailPage() {
     }
     
     // Store Confirmation buttons when pending_confirmation (setup tickets: Confirm receipt lives in the hand-over card)
-    if (ticket.status === 'pending_confirmation' && ticket.created_by === user.employee_id && !ticket.setup_for_pr) {
+    const escalatedConfirm = !!ticket.confirmation?.escalated;
+    const mayConfirm = escalatedConfirm ? (isAdminLike || (ticket.confirmation?.confirmers || []).some((p) => p.employee_id === user.employee_id)) : ticket.created_by === user.employee_id;
+    if (ticket.status === 'pending_confirmation' && mayConfirm && !ticket.setup_for_pr) {
       buttons.push(
         <TouchableOpacity
           key="confirm-fixed"
@@ -804,11 +807,13 @@ export default function TicketDetailPage() {
               <View style={styles.confirmCard} testID="ticket-confirmation-hint">
                 <Ionicons name="hourglass-outline" size={14} color="#92400E" />
                 <Text style={styles.confirmTxt}>
-                  Waiting for the store's confirmation for {Math.floor(ticket.confirmation.waiting_hours || 0)} h
-                  {ticket.confirmation.nudges ? ` · ${ticket.confirmation.nudges} reminder${ticket.confirmation.nudges > 1 ? 's' : ''} sent` : ` · reminder after ${ticket.confirmation.remind_after_hours} h`}
-                  {` · closes automatically on ${ticket.confirmation.auto_close_ddmm} if nobody replies`}
+                  {ticket.confirmation.stage_label || "Waiting for the store's confirmation"} · {Math.floor(ticket.confirmation.waiting_hours || 0)} h since IT finished
+                  {ticket.confirmation.nudges ? ` · ${ticket.confirmation.nudges} reminder${ticket.confirmation.nudges > 1 ? 's' : ''} sent` : ''}
+                  <Text testID="ticket-confirmation-ladder">{ticket.confirmation.escalated
+                    ? `\nStays open until ${(ticket.confirmation.confirmers || []).map((p) => p.name).join(' or ')} confirms it — the store can no longer close it.`
+                    : `\nStore head from ${ticket.confirmation.head_from_ddmm || '—'} · not confirmed by ${ticket.confirmation.fine_on_ddmm || '—'} → store manager + store head fined, goes to Mr. Javeed — then it stays open until he confirms`}</Text>
                   {(ticket.confirmation.mails || []).map((m: any, i: number) => (
-                    <Text key={i} testID={`ticket-confirm-mail-${i}`}>{`\n✉ ${m.stage === 'javeed' ? 'No-reply e-mail' : m.stage === 'remind' ? 'Reminder e-mail' : m.stage === 'resend' ? 'Re-sent e-mail' : 'E-mail'} to ${(m.to || []).join(', ') || '—'}${(m.cc || []).length ? ` (copy ${m.cc.join(', ')})` : ''} · ${formatDateTime(m.at)} · ${m.status}`}</Text>
+                    <Text key={i} testID={`ticket-confirm-mail-${i}`}>{`\n✉ ${m.stage === 'escalate' || m.stage === 'javeed' ? 'Not-confirmed e-mail' : String(m.stage).startsWith('head') ? 'Store head e-mail' : m.stage === 'resend' ? 'Re-sent e-mail' : m.stage === 'first' ? 'E-mail' : 'Reminder e-mail'} to ${(m.to || []).join(', ') || '—'}${(m.cc || []).length ? ` (copy ${m.cc.join(', ')})` : ''} · ${formatDateTime(m.at)} · ${m.status}`}</Text>
                   ))}
                 </Text>
               </View>

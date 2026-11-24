@@ -767,16 +767,21 @@ def _build_payout_excel(data: dict) -> bytes:
     has_adj = "adjustment" in (data.get("totals") or {})   # pt.361 — applied prior-month adjustments
     if has_adj:
         cols += ["Adjustment (prior months)", "Net Direct"]
+    has_fine = "mistake_fines" in (data.get("totals") or {})   # pt.596
+    if has_fine:
+        cols += ["Fines deducted", "Fines carried to next month", "Payable after fines"]
     ws.append(cols)
     _style_header(ws, len(cols))
     for i, e in enumerate(data["employees"], start=1):
         ws.append([i, e["employee_id"] or "-", e["name"], e["branch"],
                    e["total_sales"], e["total_gp"], e["achievement_pct"],
                    e["gross"], e["direct"], e["store_pool"], e["ho_pool"]]
-                  + ([e.get("adjustment", 0), e.get("net_direct", e["direct"])] if has_adj else []))
+                  + ([e.get("adjustment", 0), e.get("net_direct", e["direct"])] if has_adj else [])
+                  + ([e.get("mistake_fine", 0), e.get("fine_carried", 0), e.get("payable_after_fines", e.get("net_direct", e["direct"]))] if has_fine else []))
     t = data["totals"]
     ws.append(["", "", "TOTAL", "", "", "", "", t["gross"], t["direct"], t["store_pool"], t["ho_pool"]]
-              + ([t.get("adjustment", 0), round(t["direct"] + t.get("adjustment", 0), 2)] if has_adj else []))
+              + ([t.get("adjustment", 0), round(t["direct"] + t.get("adjustment", 0), 2)] if has_adj else [])
+              + ([t["mistake_fines"], t["fines_carried"], round(t["direct"] + t.get("adjustment", 0) - t["mistake_fines"], 2)] if has_fine else []))
     last = ws.max_row
     for col in range(1, len(cols) + 1):
         ws.cell(row=last, column=col).font = bold
@@ -785,7 +790,7 @@ def _build_payout_excel(data: dict) -> bytes:
             cell = ws.cell(row=r, column=c)
             if c != 7:  # Ach % column stays plain
                 cell.number_format = money
-    widths = [5, 9, 28, 16, 15, 14, 8, 16, 16, 16, 16] + ([22, 16] if has_adj else [])
+    widths = [5, 9, 28, 16, 15, 14, 8, 16, 16, 16, 16] + ([22, 16] if has_adj else []) + ([14, 22, 18] if has_fine else [])
     for idx, w in enumerate(widths, start=1):
         ws.column_dimensions[chr(64 + idx)].width = w
     ws.freeze_panes = "A2"
@@ -1072,6 +1077,23 @@ def _apply_adjustments_to_payout(data: dict, adj: dict) -> None:
     data.setdefault("totals", {})["adjustment"] = round(float(adj.get("total") or 0), 2)
 
 
+async def _apply_fines_to_payout(data: dict, year: int, month: int) -> None:
+    """pt.596 — Fines column: deducted from the (net) direct incentive, the rest carried to next month — same numbers as the app."""
+    from routes.mistake_fines import fine_balances
+    rows = [e for e in data.get("employees") or [] if e.get("employee_id")]
+    known = {str(e["employee_id"]): float(e.get("net_direct", e.get("direct")) or 0) for e in rows}
+    fb = await fine_balances(f"{year:04d}-{month:02d}", known, set(known))
+    tot = car = 0.0
+    for e in rows:
+        b = fb.get(str(e["employee_id"]))
+        e["mistake_fine"] = b["deducted"] if b else 0.0
+        e["fine_carried"] = b["carried_out"] if b else 0.0
+        e["payable_after_fines"] = round(known[str(e["employee_id"])] - e["mistake_fine"], 2)
+        tot, car = tot + e["mistake_fine"], car + e["fine_carried"]
+    data.setdefault("totals", {})["mistake_fines"] = round(tot, 2)
+    data["totals"]["fines_carried"] = round(car, 2)
+
+
 @router.get("/payout-sheet")
 async def payout_sheet(
     year: int = Query(...),
@@ -1101,6 +1123,7 @@ async def payout_sheet(
         data["prior_adjustments"] = await prior_adjustments(year, month)
     else:
         data["prior_adjustments"] = None
+    await _apply_fines_to_payout(data, year, month)
 
     fmt = (format or "json").lower()
     if fmt == "excel":
@@ -1480,6 +1503,7 @@ async def email_payout_sheet(
         raise HTTPException(400, "Provide at least one valid email recipient.")
 
     data = await _build_payout_data(year, month)
+    await _apply_fines_to_payout(data, year, month)   # pt.596
     xlsx = await asyncio.to_thread(_build_payout_excel, data)
     pdf = await asyncio.to_thread(_build_payout_pdf, data)
 
@@ -1654,6 +1678,14 @@ async def _compute_slips(year: int, month: int, only_employee_id: str = None,
             "split": split,
         })
 
+    # pt.596 — mistake / not-confirmed fines come off the direct incentive; what it cannot cover carries to next month (same as the app)
+    from routes.mistake_fines import fine_balances
+    fb = await fine_balances(f"{year:04d}-{month:02d}", {str(x["employee_id"]): x["direct"] for x in slips if x["employee_id"]}, {str(x["employee_id"]) for x in slips if x["employee_id"]})
+    for x in slips:
+        b = fb.get(str(x["employee_id"] or ""))
+        x["fines"] = {k: b[k] for k in ("fines", "carried_in", "due", "deducted", "carried_out")} if b else None
+        if b:
+            x["total_payout"] = round(x["direct"] - b["deducted"] + x["special_duty_aed"], 2)
     slips.sort(key=lambda e: (e["branch"], -e["gross"], e["name"] or ""))
     return slips, split
 
@@ -1763,13 +1795,20 @@ def _slip_flowables(slip: dict, st) -> list:
 
     # The split — highlight the take-home
     story.append(Paragraph("Your Take-Home", st["sec"]))
+    fn = slip.get("fines") or {}
     take_rows = [
         ["Item", "Amount"],
         [f"Direct incentive ({sp['split_direct_pct']:.0f}% of gross)", money(slip["direct"])],
         [f"Special duty ({slip['special_duty_days']} day(s))", money(slip["special_duty_aed"])],
-        ["YOU TAKE HOME", money(slip["total_payout"])],
     ]
+    if fn:   # pt.596 — fines off the incentive, the rest carried to next month
+        take_rows.append([f"Less: fines (this month {money(fn['fines'])}" + (f" + carried in {money(fn['carried_in'])}" if fn.get("carried_in") else "") + ")", "- " + money(fn["deducted"])])
+    take_rows.append(["YOU TAKE HOME", money(slip["total_payout"])])
     story += [tbl(take_rows, [110, 46], highlight_last=True)]
+    if fn:
+        story += [Spacer(1, 4), Paragraph(
+            f"Fines for mistakes / tickets not confirmed: due {money(fn['due'])}, taken from this month's incentive {money(fn['deducted'])}"
+            + (f", <b>carried to next month {money(fn['carried_out'])}</b>." if fn.get("carried_out") else "."), st["small"])]
     story += [Spacer(1, 4), Paragraph(
         f"For transparency: of your gross incentive, {sp['split_store_pool_pct']:.0f}% "
         f"({money(slip['store_pool'])}) goes to your store support pool and "

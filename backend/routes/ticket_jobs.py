@@ -195,77 +195,56 @@ async def check_reopen_trend(ticket: dict, trigger: str, actor_id: str = "") -> 
 
 # ───────────────────────── store-confirmation nudges + auto-close ─────────────────────────
 async def run_confirmation_nudges(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
-    """Resolved tickets waiting for the store: after confirm_nudge_hours → requester + store manager reminded (WhatsApp + in-app),
-    repeats every 24 h; after confirm_auto_close_days with no reply → closed as 'confirmed by timeout' (requester + owner told)."""
+    """pt.596 — resolved tickets waiting for the store walk the ladder in ticket_store_confirm: store (3 days) → store head (3 days)
+    → fines + Javeed / picked people (daily reminder) — it stays open until one of them confirms."""
+    from routes.ticket_store_confirm import get_settings as confirm_settings, ladder_step, stage_due
     now = _now()
-    s = await engine_settings()
-    wait_h, close_d = float(s["confirm_nudge_hours"]), int(s["confirm_auto_close_days"])
-    results, nudged, closed = [], 0, 0
+    cs = await confirm_settings()
+    results, nudged = [], 0
     async for t in db.tickets.find({"status": "pending_confirmation"}, {"_id": 0, "attachments": 0, "setup_checklist": 0, "description": 0}):
         since = _dt(t.get("resolved_at")) or _dt(t.get("updated_at"))
         waited = _h(since, now) or 0.0
-        nudges = t.get("confirm_nudges") or []
-        last = _dt(nudges[-1]["at"]) if nudges else None
-        base = {"ticket_id": t["ticket_id"], "store": t.get("store_name") or t.get("store_id"), "requester": t.get("created_by_name"), "waited_hours": waited, "nudges_sent": len(nudges)}
-        if waited >= close_d * 24:
-            if dry_run:
-                results.append({**base, "action": "would_auto_close"})
-                continue
-            await db.tickets.update_one({"ticket_id": t["ticket_id"]}, {"$set": {"status": "closed", "store_confirmed": True, "store_confirmed_at": now, "store_confirmed_by": "system", "confirm_mode": "timeout", "closed_at": now, "updated_at": now,
-                                                                              "store_feedback": f"Closed automatically — no store reply within {close_d} days"}})
-            await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": t["ticket_id"], "action": "auto_closed", "old_value": "pending_confirmation", "new_value": "closed", "performed_by": requested_by or "system", "performed_by_name": "Nishka One",
-                                                 "details": f"Closed automatically — store did not confirm within {close_d} days of resolution", "created_at": now})
-            rows = []
-            for eid in {str(t.get("created_by") or ""), str(t.get("assigned_to") or "")} - {""}:
-                rows.append(await _ping(eid, f"Ticket closed · {t['ticket_id']}", f"{t.get('title')} — closed automatically after {close_d} days without the store's confirmation. Reopen it within {int(s['reopen_days'])} days if the issue is still there.", "", "ticket_auto_closed", t["ticket_id"], whatsapp=False))
-            await db[LOG].insert_one({"log_id": str(uuid.uuid4()), "kind": "auto_close", **base, "at": now.isoformat(), "by": requested_by or "scheduler", "notified": rows})
-            closed += 1
-            results.append({**base, "action": "auto_closed", "notified": rows})
-            continue
-        if not dry_run:
-            try:  # pt.593 — e-mail: reminder to the store + head (Javeed copied), later Javeed only
-                from routes.ticket_store_confirm import mail_followups
-                await mail_followups(t, waited)
-            except Exception as _me:  # noqa: BLE001
-                logging.getLogger(__name__).warning("[ticket-jobs] confirmation e-mail follow-up failed for %s: %s", t["ticket_id"], _me)
-        due = waited >= wait_h and (not last or (now - last) >= timedelta(hours=24))
-        if not due:
+        base = {"ticket_id": t["ticket_id"], "store": t.get("store_name") or t.get("store_id"), "requester": t.get("created_by_name"), "waited_hours": waited, "stage": stage_due(cs, waited)[0]}
+        try:
+            r = await ladder_step(t, waited, dry_run=dry_run)
+        except Exception as _me:  # noqa: BLE001
+            logging.getLogger(__name__).warning("[ticket-jobs] confirmation ladder failed for %s: %s", t["ticket_id"], _me)
+            r = None
+        if not r:
             results.append({**base, "action": "none"})
             continue
-        branch = await db.branches.find_one({"branch_id": str(t.get("store_id") or "").upper()}, {"_id": 0, "manager_id": 1}) or {}
-        people = [str(t.get("created_by") or "")]
-        mgr = str(branch.get("manager_id") or "")
-        if mgr and mgr not in people:
-            people.append(mgr)
-        people = [p for p in people if p]
-        if dry_run:
-            results.append({**base, "action": "would_nudge", "to": people, "nudge_no": len(nudges) + 1})
-            continue
-        closes_on = (since + timedelta(days=close_d)) if since else None
-        lead = f"IT marked {t['ticket_id']} as fixed {int(waited)} h ago ({t.get('title')}). Please confirm 'Yes, fixed' or 'Not fixed' in the app" + (f" — it closes automatically on {_ddmm(closes_on)} if nobody replies." if closes_on else ".")
-        wa = f"✅ Please confirm · {_summary(t)} | {lead} | Open: {ticket_link(t['ticket_id'])}"
-        rows = [await _ping(eid, f"Please confirm the fix · {t['ticket_id']}", lead, wa, "ticket_confirm_nudge", t["ticket_id"]) for eid in people]
-        entry = {"n": len(nudges) + 1, "at": now.isoformat(), "waited_hours": waited, "notified": rows}
-        await db.tickets.update_one({"ticket_id": t["ticket_id"]}, {"$push": {"confirm_nudges": entry}, "$set": {"updated_at": now}})
-        await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": t["ticket_id"], "action": "confirm_nudge", "performed_by": requested_by or "system", "performed_by_name": "Nishka One",
-                                             "details": f"Confirmation reminder #{entry['n']} to {', '.join(r['name'] or r['employee_id'] for r in rows)} ({int(waited)} h waiting)", "created_at": now})
-        await db[LOG].insert_one({"log_id": str(uuid.uuid4()), "kind": "confirm_nudge", **base, "nudge_no": entry["n"], "at": now.isoformat(), "by": requested_by or "scheduler", "notified": rows})
-        nudged += 1
-        results.append({**base, "action": "nudged", "nudge_no": entry["n"], "notified": rows})
-    return {"checked": len(results), "nudged": nudged, "auto_closed": closed, "dry_run": dry_run, "ran_at": now.isoformat(), "results": results}
+        if not dry_run:
+            nudged += 1
+            await db[LOG].insert_one({"log_id": str(uuid.uuid4()), "kind": "confirm_nudge", **base, "at": now.isoformat(), "by": requested_by or "scheduler", "notified": r.get("notified"), "fines": r.get("fines")})
+        results.append({**base, **r, "action": r.get("action") or "sent"})
+    return {"checked": len(results), "nudged": nudged, "dry_run": dry_run, "ran_at": now.isoformat(), "results": results}
 
 
 async def confirmation_state(ticket: dict) -> Optional[dict]:
-    """Attached to GET /tickets/{id} for pending_confirmation tickets: when the reminders start and when it auto-closes."""
+    """Attached to GET /tickets/{id} for pending_confirmation tickets: who it is with now and who may still confirm it."""
     if ticket.get("status") != "pending_confirmation":
         return None
-    s = await engine_settings()
+    from routes.ticket_store_confirm import escalate_ids, escalated, get_settings as confirm_settings, ladder, stage_due
+    cs = await confirm_settings()
     since = _dt(ticket.get("resolved_at")) or _dt(ticket.get("updated_at"))
     if not since:
         return None
-    return {"waiting_hours": _h(since, _now()), "remind_after_hours": float(s["confirm_nudge_hours"]), "auto_close_on": (since + timedelta(days=int(s["confirm_auto_close_days"]))).isoformat(),
-            "auto_close_ddmm": _ddmm(since + timedelta(days=int(s["confirm_auto_close_days"]))), "nudges": len(ticket.get("confirm_nudges") or []),
-            "mails": (ticket.get("confirm_mails") or [])[-3:]}   # pt.593 — e-mails to the store / head / Javeed
+    waited = _h(since, _now()) or 0.0
+    _, who, _h0 = stage_due(cs, waited)
+    esc = escalated(ticket)
+    if esc:
+        who = "escalate"
+    elif who == "escalate":
+        who = "head"
+    keys = [x for x in ladder(cs) if x[1] == who]
+    day = min(int(waited // 24) - int(keys[0][2] // 24) + 1, len(keys)) if keys else 1
+    sd, hd = int(cs["store_days"]), int(cs["head_days"])
+    people = [{"employee_id": e, "name": (await db.users.find_one({"employee_id": e}, {"_id": 0, "name": 1}) or {}).get("name") or e} for e in escalate_ids(cs)]
+    label = {"store": f"With the store — day {day} of {sd}", "head": f"With the store head — day {day} of {hd}",
+             "escalate": "With " + ", ".join(p["name"] for p in people) + " — the store manager and store head did not confirm"}[who]
+    return {"waiting_hours": waited, "remind_after_hours": 24.0, "stage": who, "stage_label": label, "escalated": esc, "confirmers": people if esc else [],
+            "head_from_ddmm": _ddmm(since + timedelta(days=sd)), "fine_on_ddmm": _ddmm(since + timedelta(days=sd + hd)),
+            "nudges": len(ticket.get("confirm_nudges") or []), "mails": (ticket.get("confirm_mails") or [])[-3:]}
 
 
 # ───────────────────────── pt.328 — SLA breach alerts (non-emergency) ─────────────────────────

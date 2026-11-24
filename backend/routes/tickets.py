@@ -1305,8 +1305,8 @@ async def get_tickets(
         query["created_by"] = created_by
     if routed_to_department:
         query["routed_to_department"] = routed_to_department
-    if pending_approval_by:
-        query["pending_approval_by"] = pending_approval_by
+    if pending_approval_by:   # pt.596 — tickets waiting for several people at once
+        query["$and"] = query.get("$and", []) + [{"$or": [{"pending_approval_by": pending_approval_by}, {"pending_approval_ids": pending_approval_by}]}]
     
     # Apply role-based visibility when viewer_id is provided
     if viewer_id:
@@ -1318,7 +1318,7 @@ async def get_tickets(
             elif "$or" in visibility_query:
                 query.update(visibility_query)
     if viewer_id:   # pt.586 — test tickets: only on the lists of the people in them (creator / approver / assignee)
-        mine = {"$or": [{"is_test": {"$ne": True}}, {"created_by": viewer_id}, {"pending_approval_by": viewer_id}, {"assigned_to": viewer_id}]}
+        mine = {"$or": [{"is_test": {"$ne": True}}, {"created_by": viewer_id}, {"pending_approval_by": viewer_id}, {"pending_approval_ids": viewer_id}, {"assigned_to": viewer_id}]}
         query = {"$and": [query, mine]} if query else mine
     if worklist:  # pt.536 — IT Queue / All Tickets list: filters + urgent-first order happen in the app
         rows = await _worklist(query)
@@ -1355,13 +1355,13 @@ async def _build_visibility_query(viewer_id: str) -> dict:
                 {"store_id": branch_id},
                 {"created_by": viewer_id},
                 {"assigned_to": viewer_id},
-                {"pending_approval_by": viewer_id},  # pt.568 — approvers always see what waits for them
+                {"pending_approval_by": viewer_id}, {"pending_approval_ids": viewer_id},  # pt.568 — approvers always see what waits for them
             ]}
         elif level == "own":
             return {"$or": [
                 {"created_by": viewer_id},
                 {"assigned_to": viewer_id},
-                {"pending_approval_by": viewer_id},
+                {"pending_approval_by": viewer_id}, {"pending_approval_ids": viewer_id},
             ]}
     
     # Data-driven scope for branch leaders & department heads (derived from
@@ -1373,7 +1373,7 @@ async def _build_visibility_query(viewer_id: str) -> dict:
         clauses = [
             {"created_by": viewer_id},
             {"assigned_to": viewer_id},
-            {"pending_approval_by": viewer_id},
+            {"pending_approval_by": viewer_id}, {"pending_approval_ids": viewer_id},
         ]
         if led_branches:
             clauses.append({"store_id": {"$in": led_branches}})
@@ -1401,13 +1401,13 @@ async def _build_visibility_query(viewer_id: str) -> dict:
                 {"store_id": branch_id},
                 {"created_by": viewer_id},
                 {"assigned_to": viewer_id},
-                {"pending_approval_by": viewer_id},  # pt.568 — approvers always see what waits for them
+                {"pending_approval_by": viewer_id}, {"pending_approval_ids": viewer_id},  # pt.568 — approvers always see what waits for them
             ]}
         elif level == "own":
             return {"$or": [
                 {"created_by": viewer_id},
                 {"assigned_to": viewer_id},
-                {"pending_approval_by": viewer_id},
+                {"pending_approval_by": viewer_id}, {"pending_approval_ids": viewer_id},
             ]}
     
     # Hardcoded fallback defaults if no settings exist
@@ -1422,7 +1422,7 @@ async def _build_visibility_query(viewer_id: str) -> dict:
             {"store_id": branch_id},
             {"created_by": viewer_id},
             {"assigned_to": viewer_id},
-            {"pending_approval_by": viewer_id},
+            {"pending_approval_by": viewer_id}, {"pending_approval_ids": viewer_id},
         ]}
     elif role in ["it_engineer", "it_manager"]:
         return {"$or": [
@@ -1439,7 +1439,7 @@ async def _build_visibility_query(viewer_id: str) -> dict:
         return {"$or": [
             {"created_by": viewer_id},
             {"assigned_to": viewer_id},
-            {"pending_approval_by": viewer_id},
+            {"pending_approval_by": viewer_id}, {"pending_approval_ids": viewer_id},
         ]}
 
 @router.get("/tickets/{ticket_id}")
@@ -2134,6 +2134,8 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
     if ticket["status"] not in ["resolved", "pending_confirmation"]:
         raise HTTPException(status_code=400, detail="Ticket must be in pending confirmation or resolved status")
     
+    from routes.ticket_store_confirm import guard_escalated
+    await guard_escalated(ticket, confirmed_by)
     confirmer = await db.users.find_one({"employee_id": confirmed_by}, {"_id": 0})
     confirmer_name = confirmer.get("name", confirmed_by) if confirmer else confirmed_by
     return await close_confirmed(ticket, confirmed_by, confirmer_name, feedback, rating)
@@ -2216,6 +2218,8 @@ async def reject_resolution(ticket_id: str, rejected_by: str = "", reason: str =
     if ticket["status"] not in ["resolved", "pending_confirmation"]:
         raise HTTPException(status_code=400, detail="Ticket must be in pending confirmation or resolved status")
     
+    from routes.ticket_store_confirm import guard_escalated
+    await guard_escalated(ticket, rejected_by)
     rejecter = await db.users.find_one({"employee_id": rejected_by}, {"_id": 0})
     return await reopen_not_fixed(ticket, rejected_by, rejecter.get("name", rejected_by) if rejecter else rejected_by, reason)
 

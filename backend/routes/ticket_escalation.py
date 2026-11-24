@@ -206,8 +206,9 @@ async def resend_open_asks_once(now=None) -> dict:
         except DuplicateKeyError:
             continue
         rows = []
-        for t in await db.tickets.find({"status": "pending_approval", "pending_approval_by": {"$in": ids}}, {"_id": 0, "attachments": 0}).to_list(50):
-            rows += await notify_approver(t, str(t["pending_approval_by"]), resend=True)
+        for t in await db.tickets.find({"status": "pending_approval", "$or": [{"pending_approval_by": {"$in": ids}}, {"pending_approval_ids": {"$in": ids}}]}, {"_id": 0, "attachments": 0}).to_list(50):
+            for who in [x for x in (t.get("pending_approval_ids") or [t["pending_approval_by"]]) if x in ids] or [t["pending_approval_by"]]:
+                rows += await notify_approver(t, str(who), resend=True)
         await db.proc_flags.update_one({"_id": key}, {"$set": {"rows": rows}})
         out[key] = rows
     return out
@@ -230,7 +231,7 @@ async def notify_approver(ticket: dict, approver_id: str, lead: Optional[str] = 
     mail = is_head or s.get("approval_email_scope") == "everyone"   # pt.595
     wa = not is_head or bool(s.get("store_head_whatsapp"))
     req = str(ticket.get("created_by") or "")   # pt.568 — several from the same person waiting for you → one 'Approve all' link too
-    n = await db.tickets.count_documents({"status": "pending_approval", "pending_approval_by": str(approver_id), "created_by": req}) if req else 0
+    n = await db.tickets.count_documents({"status": "pending_approval", "$or": [{"pending_approval_by": str(approver_id)}, {"pending_approval_ids": str(approver_id)}], "created_by": req}) if req else 0
     extra = {"kind": "tickets", "ref": f"{req}~{approver_id}", "label": f"Approve all {n} from {(ticket.get('created_by_name') or req).split(' ')[0].title()}"} if n >= 2 else None
     row = await approval_engine.request("ticket", tid, str(approver_id), head=f"🎫 Ticket awaiting your approval · {_summary(ticket)}", lead=lead,
                                         notif_type="ticket_approval_needed", reference_type="ticket", reference_id=tid, extra=extra, resend=resend, whatsapp=wa, email=mail)
@@ -573,8 +574,9 @@ async def _loop():
         from routes.ticket_payment import run_pm_register
         from routes.ticket_store_flow import run_store_flow_escalations
         from routes.approval_engine import run_reminders as run_approval_reminders  # pt.508 — e-mail-only approval reminders, every module
-        from routes.mistake_fines import run_mistakes_weekly   # pt.595 — Monday e-mail to every store head
-        for job in (run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register, run_store_flow_escalations, run_approval_reminders, run_mistakes_weekly):
+        from routes.mistake_fines import run_mistake_alerts, run_mistakes_summary, run_mistakes_weekly   # pt.595/596 — Monday e-mails · a message on every mistake
+        for job in (run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register, run_store_flow_escalations, run_approval_reminders,
+                    run_mistakes_weekly, run_mistakes_summary, run_mistake_alerts):
             try:
                 res = await job()
                 hits = {k: res[k] for k in ("escalated", "nudged", "sent", "auto_closed", "breached", "copied") if res.get(k)}
@@ -622,7 +624,7 @@ async def escalation_status(request: Request):
             "digest_rule": f"Every Monday {int(s['digest_hour_uae']):02d}:00 UAE to {', '.join(s['digest_recipient_ids'])}" + ("" if s["digest_enabled"] else " (disabled)") + (f" · last sent {s['digest_last_week']}" if s.get("digest_last_week") else "") + f" · Excel e-mail to {', '.join(s.get('digest_email_ids') or []) or 'nobody'}",
             "daily_plan_rule": f"Daily plan {', '.join(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][int(d)] for d in s['daily_plan_days'])} at {int(s['daily_plan_hour_uae']):02d}:00 UAE to every assignee with open tickets" + ("" if s["daily_plan_enabled"] else " (disabled)"),
             "trend_rule": f"{int(s['trend_threshold'])}+ reopens/follow-ups of the same issue type at one store within {int(s['trend_window_days'])} days → Level 2 + Level 3 told once per window",
-            "confirm_rule": f"store confirmation reminder after {s['confirm_nudge_hours']:g} h (requester + store manager, daily) · auto-close after {int(s['confirm_auto_close_days'])} days",
+            "confirm_rule": "store confirmation: 3 days store (daily) → 3 days store head (daily) → store manager + store head fined, Mr. Javeed + picked people (daily) · stays open until they confirm",
             "sla_rule": f"non-emergency ticket past its SLA → assignee WhatsApp + in-app, requester in-app; still open {s['sla_cc_hours']:g} h later → Level 2 copied" + ("" if s.get("sla_alerts_enabled", True) else " (disabled)"),
             "pm_rule": f"payment-mode corrections (ITH017): Store Head approves same-day, Director approves older / Store Head's own; owner {s.get('pm_owner_id') or 'IT Level 1'}; Finance {', '.join(s.get('pm_finance_ids') or ['107'])} copied; weekly register day {int(s.get('pm_register_day', 0))} {int(s.get('pm_register_hour_uae', 9)):02d}:00 UAE → {', '.join(s.get('pm_register_ids') or ['107', '007'])}" + ("" if s.get("pm_register_enabled", True) else " (register disabled)"),
             "scorecard_rule": f"monthly store scorecard on day {int(s['scorecard_day'])} at {int(s['scorecard_hour_uae']):02d}:00 UAE → store manager + director per store (WhatsApp + in-app); all-stores version to {', '.join(s['digest_recipient_ids'])} + Excel e-mail to {', '.join(s.get('digest_email_ids') or []) or 'nobody'}" + ("" if s.get("scorecard_enabled", True) else " (disabled)") + (f" · last sent {s['scorecard_last_month']}" if s.get("scorecard_last_month") else ""),

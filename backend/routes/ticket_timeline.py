@@ -82,7 +82,12 @@ async def build_timeline(t: dict) -> dict:
     # pt.595 — extra approvals IT asked for (Mansoor → a cluster head / COO / department head)
     for ex in list(t.get("extra_approvals") or []) + ([t["extra_approval"]] if (t.get("extra_approval") or {}).get("state") == "waiting" else []):
         st = {"approved": "done", "rejected": "failed"}.get(ex.get("state"), "current")
-        det = {"done": "Approved", "failed": "Not approved" + (f" — {ex.get('reason')}" if ex.get("reason") else ""), "current": f"Waiting for {_first(ex.get('approver_name'))} — asked by {_first(ex.get('requested_by_name'))}: {ex.get('note') or ''}"}[st]
+        ppl = ex.get("approvers") or []
+        left = [p["name"] for p in ppl if p.get("state") == "waiting"]
+        got = [p["name"] for p in ppl if p.get("state") == "approved"]
+        wait = f"Waiting for {', '.join(_first(n) for n in left) or _first(ex.get('approver_name'))}" + (f" (approved: {', '.join(_first(n) for n in got)})" if got else "")
+        det = {"done": "Approved" + (" by everyone" if len(ppl) > 1 else ""), "failed": "Not approved" + (f" — {ex.get('reason')}" if ex.get("reason") else ""),
+               "current": f"{wait} — asked by {_first(ex.get('requested_by_name'))}: {ex.get('note') or ''}"}[st]
         steps.append(_step("extra_approval", f"Extra approval · {ex.get('approver_name')}", st, ex.get("decided_at") or ex.get("requested_at"), ex.get("decided_by_name") or ex.get("approver_name"), det))
     # pt.538 — work started (Start Work / "Checking now"): the store sees IT is on it
     lp = t.get("linked_pr") or {}

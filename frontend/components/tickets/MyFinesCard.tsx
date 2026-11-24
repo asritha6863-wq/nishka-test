@@ -5,12 +5,12 @@ import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 
-type Entry = { ticket_id: string; type: string; date: string; month: string; kind: string; n: number | null; amount: number };
+type Entry = { ticket_id: string; ref?: string; type: string; date: string; month: string; kind: string; n: number | null; amount: number };
 type Bal = { fines: number; carried_in: number; due: number; incentive: number | null; deducted: number; carried_out: number; net: number | null };
 type Data = { policy: string; free_warnings: number; mistakes: number; warnings_used: number; warnings_left: number; next_fine: number; month: string; balance: Bal; entries: Entry[] };
 const KIND: Record<string, [string, string, string]> = {
   warning: ['Warning', '#92400E', '#FEF3C7'], fine: ['Fine', '#B91C1C', '#FEE2E2'], before_fines: ['Before fines started', '#475569', '#F1F5F9'],
-  waived: ['Waived', '#047857', '#D1FAE5'], not_counted: ['Not counted', '#64748B', '#F1F5F9'],
+  waived: ['Waived', '#047857', '#D1FAE5'], not_counted: ['Not counted', '#64748B', '#F1F5F9'], no_confirm: ['Not confirmed', '#B91C1C', '#FEE2E2'],
 };
 const aed = (v: number | null | undefined) => (v == null ? '—' : `AED ${Number(v).toLocaleString('en-AE', { maximumFractionDigits: 2 })}`);
 
@@ -46,12 +46,12 @@ export function MyFinesCard({ year, month }: { year: number; month: number }) {
       {mine.map((e) => {
         const [l, c, bg] = KIND[e.kind] || KIND.not_counted;
         return (
-          <TouchableOpacity key={e.ticket_id} style={st.entry} onPress={() => router.push(`/tickets/${e.ticket_id}` as any)} testID={`my-fines-entry-${e.ticket_id}`}>
+          <TouchableOpacity key={e.ref || e.ticket_id} style={st.entry} onPress={() => router.push(`/tickets/${e.ticket_id}` as any)} testID={`my-fines-entry-${e.ref || e.ticket_id}`}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={st.eTop} numberOfLines={1}>{e.date} · {e.type}</Text>
               <Text style={st.eId}>{e.ticket_id}{e.n ? ` · mistake #${e.n}` : ''}</Text>
             </View>
-            <Text style={[st.chip, { color: c, backgroundColor: bg }]}>{e.kind === 'fine' ? aed(e.amount) : l}</Text>
+            <Text style={[st.chip, { color: c, backgroundColor: bg }]}>{e.kind === 'fine' || e.kind === 'no_confirm' ? aed(e.amount) : l}</Text>
           </TouchableOpacity>
         );
       })}

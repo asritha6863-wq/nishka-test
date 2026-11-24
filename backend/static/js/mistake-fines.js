@@ -1,7 +1,7 @@
 // pt.595 — Ticketing Dashboard · Mistake fines: free warnings for good, then fines off the month's incentive (the rest carries
 // to next month) · settings · waive one mistake · Excel · the Monday e-mail to every store head (preview / send me a sample).
 const _MF_KIND = {warning: ['Warning', '#92400E', '#FEF3C7'], fine: ['Fine', '#B91C1C', '#FEE2E2'], before_fines: ['Before fines started', '#475569', '#F1F5F9'],
-  waived: ['Waived', '#047857', '#D1FAE5'], not_counted: ['Not counted', '#64748B', '#F1F5F9']};
+  waived: ['Waived', '#047857', '#D1FAE5'], not_counted: ['Not counted', '#64748B', '#F1F5F9'], no_confirm: ['Not confirmed', '#B91C1C', '#FEE2E2']};
 function _mfAed(v) { return v == null ? '—' : 'AED ' + Number(v).toLocaleString('en-US', {maximumFractionDigits: 2}); }
 function _mfDd(s) { return s ? String(s).slice(8, 10) + '/' + String(s).slice(5, 7) + '/' + String(s).slice(0, 4) : ''; }
 function _mfQ() {
@@ -44,8 +44,9 @@ function _mfHtml(d, s) {
     rows.forEach(r => {
       const chips = (r.month_entries || []).map(e => {
         const [l, c, bg] = _MF_KIND[e.kind] || _MF_KIND.not_counted;
-        const act = d.can_edit ? (e.kind === 'waived' ? ' <a href="#" data-testid="tk-fine-unwaive-' + _ebEsc(e.ticket_id) + '" onclick="tkFineUnwaive(' + _catArg(e.ticket_id) + ');return false;" style="color:#1D4ED8">undo</a>' : ' <a href="#" data-testid="tk-fine-waive-' + _ebEsc(e.ticket_id) + '" onclick="tkFineWaive(' + _catArg(e.ticket_id) + ');return false;" style="color:#1D4ED8">waive</a>') : '';
-        return '<div style="white-space:nowrap;margin:2px 0"><a href="#" onclick="tkOpen(' + _catArg(e.ticket_id) + ');return false;" style="color:#C04365;font-weight:700">' + _ebEsc(e.ticket_id) + '</a> <span style="background:' + bg + ';color:' + c + ';border-radius:999px;padding:1px 8px;font-size:11px;font-weight:700">' + (e.kind === 'fine' ? _mfAed(e.amount) : l + (e.kind === 'warning' ? ' ' + e.n : '')) + '</span>' + act + '</div>';
+        const ref = e.ref || e.ticket_id;
+        const act = d.can_edit ? (e.kind === 'waived' ? ' <a href="#" data-testid="tk-fine-unwaive-' + _ebEsc(ref) + '" onclick="tkFineUnwaive(' + _catArg(ref) + ');return false;" style="color:#1D4ED8">undo</a>' : ' <a href="#" data-testid="tk-fine-waive-' + _ebEsc(ref) + '" onclick="tkFineWaive(' + _catArg(ref) + ');return false;" style="color:#1D4ED8">waive</a>') : '';
+        return '<div style="white-space:nowrap;margin:2px 0"><a href="#" onclick="tkOpen(' + _catArg(e.ticket_id) + ');return false;" style="color:#C04365;font-weight:700">' + _ebEsc(e.ticket_id) + '</a> <span style="background:' + bg + ';color:' + c + ';border-radius:999px;padding:1px 8px;font-size:11px;font-weight:700">' + (e.kind === 'fine' ? _mfAed(e.amount) : e.kind === 'no_confirm' ? 'Not confirmed ' + _mfAed(e.amount) : l + (e.kind === 'warning' ? ' ' + e.n : '')) + '</span>' + act + '</div>';
       }).join('');
       h += '<tr data-testid="tk-fine-row-' + _ebEsc(r.employee_id) + '"><td><b>' + _ebEsc(r.name) + '</b> <span style="color:#9CA3AF">(' + _ebEsc(r.employee_id) + ')</span><div style="font-size:11px;color:#6B7280">' + _ebEsc(r.designation || '') + '</div></td><td>' + _ebEsc(r.store) + '</td>'
         + '<td>' + r.month_mistakes + ' / ' + r.mistakes + '</td><td style="color:' + (r.warnings_left ? '#92400E' : '#B91C1C') + ';font-weight:700">' + r.warnings_left + '</td>'
@@ -55,7 +56,8 @@ function _mfHtml(d, s) {
     h += '</table></div>';
   }
   h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="tkFineExcel()" data-testid="tk-fine-excel">⬇ Excel for payroll</button>';
-  if (d.can_edit) h += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="tkFineMailPreview()" data-testid="tk-fine-mail-preview">✉ Monday e-mail — preview</button>';
+  if (d.can_edit) h += '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="tkFineMailPreview()" data-testid="tk-fine-mail-preview">✉ Monday store e-mails — preview</button>'
+    + '<button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="tkFineSummaryPreview()" data-testid="tk-fine-summary-preview">✉ All-stores e-mail (10:00) — preview</button>';
   h += '</div>';
   if (d.can_edit) h += '<div id="tk-fine-mail" data-testid="tk-fine-mail" style="margin-top:10px"></div>' + _mfSettingsHtml(s);
   return h;
@@ -79,8 +81,16 @@ function _mfSettingsHtml(s) {
   h += chk('mf-weekly', s.weekly_email !== false, 'Monday e-mail to every store head');
   h += lbl('Send from (UAE hour)', inp('mf-hour', s.weekly_hour_uae, 'number', 'min="6" max="20"'));
   h += chk('mf-zero', s.weekly_send_when_zero !== false, 'Also send when a store had no mistakes');
+  h += chk('mf-to-store', s.weekly_to_store !== false, 'Also to the store mailbox');
+  h += '</div><div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end;margin-top:12px">';
+  h += lbl('All stores together — people (employee IDs)', '<input id="mf-summary" data-testid="mf-summary" data-keep-case="1" value="' + _ebEsc((s.summary_ids || []).join(', ')) + '" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12.5px;width:240px;text-transform:none"><span style="font-weight:400;color:#64748B">' + _ebEsc((s.summary_people || []).map(p => p.name.split(' ')[0]).join(', ')) + '</span>');
+  h += lbl('…sent at (UAE hour)', inp('mf-summary-hour', s.summary_hour_uae, 'number', 'min="6" max="20"'));
+  h += '</div><div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end;margin-top:12px">';
+  h += chk('mf-alert-staff', s.alert_staff !== false, 'WhatsApp the salesperson on every mistake (no amounts)');
+  h += chk('mf-alert-head', s.alert_head !== false, 'WhatsApp + bell to the store head (warning / fine)');
+  h += lbl('…for mistakes from', inp('mf-alert-from', s.alert_from, 'date'));
   h += '</div><div style="margin-top:12px;display:flex;gap:10px;align-items:center"><button class="btn btn-primary" style="font-size:12.5px;padding:7px 16px" onclick="tkFineSave()" data-testid="mf-save">Save fine settings</button>'
-    + '<span style="font-size:11.5px;color:#94A3B8">' + (s.updated_by_name ? 'Last changed by ' + _ebEsc(s.updated_by_name) + ' · ' + fmtDate(s.updated_at) : '') + (s.weekly_last_week ? ' · Monday e-mail last sent for ' + _ebEsc(s.weekly_last_week) : '') + '</span></div></details>';
+    + '<span style="font-size:11.5px;color:#94A3B8">' + (s.updated_by_name ? 'Last changed by ' + _ebEsc(s.updated_by_name) + ' · ' + fmtDate(s.updated_at) : '') + (s.weekly_last_week ? ' · store e-mails last sent for ' + _ebEsc(s.weekly_last_week) : '') + (s.summary_last_week ? ' · all-stores e-mail for ' + _ebEsc(s.summary_last_week) : '') + '</span></div></details>';
   return h;
 }
 
@@ -89,7 +99,9 @@ async function tkFineSave() {
   const c = id => !!(document.getElementById(id) || {}).checked;
   const body = {enabled: c('mf-enabled'), free_warnings: parseInt(v('mf-free'), 10), mode: v('mf-mode'), first_fine: parseFloat(v('mf-first')), step: parseFloat(v('mf-step')) || 0,
     max_fine: parseFloat(v('mf-max')) || 0, fines_from: v('mf-fines-from') || null, count_from: v('mf-count-from') || null,
-    weekly_email: c('mf-weekly'), weekly_hour_uae: parseInt(v('mf-hour'), 10), weekly_send_when_zero: c('mf-zero')};
+    weekly_email: c('mf-weekly'), weekly_hour_uae: parseInt(v('mf-hour'), 10), weekly_send_when_zero: c('mf-zero'), weekly_to_store: c('mf-to-store'),
+    summary_ids: (v('mf-summary') || '').split(',').map(x => x.trim().split(/[\s-]/)[0]).filter(Boolean), summary_hour_uae: parseInt(v('mf-summary-hour'), 10),
+    alert_staff: c('mf-alert-staff'), alert_head: c('mf-alert-head'), alert_from: v('mf-alert-from') || null};
   try {
     const r = await fetch(API + '/mistake-fines/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     const d = await r.json().catch(() => ({}));
@@ -136,7 +148,7 @@ async function tkFineMailPreview() {
     const r = await fetch(API + '/mistake-fines/weekly/run-now', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({dry_run: true})});
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
-    let h = '<div style="font-size:12px;color:#475569;margin-bottom:6px">Preview for ' + _ebEsc(d.week) + ' (last Monday – Sunday) — nothing was sent.</div><table data-testid="tk-fine-mail-table" style="width:100%;font-size:12.5px"><tr><th>Store</th><th>Store head</th><th>Official e-mail</th><th>Mistakes</th><th>Status</th><th></th></tr>';
+    let h = '<div style="font-size:12px;color:#475569;margin-bottom:6px">Preview for ' + _ebEsc(d.week) + ' (last Monday – Sunday) — nothing was sent.</div><table data-testid="tk-fine-mail-table" style="width:100%;font-size:12.5px"><tr><th>Store</th><th>Store head</th><th>Goes to (store + head)</th><th>Mistakes</th><th>Status</th><th></th></tr>';
     (d.rows || []).forEach(x => {
       h += '<tr data-testid="tk-fine-mail-row-' + _ebEsc(x.store) + '"><td><b>' + _ebEsc(x.store) + '</b></td><td>' + _ebEsc(x.head || '—') + '</td><td>' + _ebEsc(x.to || '—') + '</td><td>' + x.mistakes + '</td><td style="color:' + (x.status === 'would send' ? '#047857' : '#B45309') + '">' + _ebEsc(x.status) + '</td>'
         + '<td style="white-space:nowrap"><a href="#" onclick="tkFineMailView(' + _catArg(x.store) + ');return false;" data-testid="tk-fine-mail-view-' + _ebEsc(x.store) + '">View</a> · <a href="#" onclick="tkFineMailMe(' + _catArg(x.store) + ');return false;" data-testid="tk-fine-mail-me-' + _ebEsc(x.store) + '">Send me this</a></td></tr>';
@@ -166,4 +178,17 @@ async function tkFineMailMe(store) {
     const x = (d.rows || [])[0] || {};
     _mfMsg(store + ' e-mail → ' + (x.to || '—') + ' · ' + (x.status === 'suppressed' ? 'suppressed (preview server sends no e-mail)' : x.status), x.status === 'sent' || x.status === 'suppressed');
   } catch (e) { _mfMsg('Not sent: ' + e.message, false); }
+}
+
+async function tkFineSummaryPreview() {
+  const box = document.getElementById('tk-fine-mail'); if (!box) return;
+  box.innerHTML = '<p style="color:#888;font-size:12.5px">Working…</p>';
+  try {
+    const r = await fetch(API + '/mistake-fines/weekly/run-now', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({dry_run: true, summary: true})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    let h = '<div style="font-size:12px;color:#475569;margin-bottom:6px">All stores together for ' + _ebEsc(d.week) + ' · ' + d.mistakes + ' mistakes — a separate e-mail to each person, Monday 10:00. Nothing was sent.</div><table data-testid="tk-fine-summary-table" style="width:100%;font-size:12.5px"><tr><th>Person</th><th>Official e-mail</th><th>Status</th></tr>';
+    (d.rows || []).forEach(x => { h += '<tr data-testid="tk-fine-summary-row-' + _ebEsc(x.employee_id) + '"><td><b>' + _ebEsc(x.name) + '</b> (' + _ebEsc(x.employee_id) + ')</td><td>' + _ebEsc(x.to || '—') + '</td><td style="color:' + (x.status === 'would send' ? '#047857' : '#B45309') + '">' + _ebEsc(x.status) + '</td></tr>'; });
+    box.innerHTML = h + '</table><div style="margin-top:6px"><a href="#" onclick="tkFineMailView(\'_ALL\');return false;" data-testid="tk-fine-summary-view">View the all-stores e-mail</a></div><div id="tk-fine-mail-view" style="margin-top:8px"></div>';
+  } catch (e) { box.innerHTML = '<p style="color:#B91C1C;font-size:12.5px">' + _ebEsc(e.message) + '</p>'; }
 }
