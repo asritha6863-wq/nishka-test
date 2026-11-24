@@ -37,6 +37,7 @@ import { CoachingPanel } from '../../components/tickets/CoachingPanel';
 import { SparesBlock } from '../../components/tickets/SparesBlock';
 import { RequestTimeline } from '../../components/tickets/RequestTimeline';
 import { ResendApprovalLink } from '../../components/tickets/ResendApprovalLink';
+import { DeleteTicket } from '../../components/tickets/DeleteTicket';
 import { ProcurementLines, ProcLine, linesFor, linesProblem } from '../../components/tickets/ProcurementLines';
 
 const PRIORITY_COLORS: Record<string, string> = {
@@ -906,6 +907,7 @@ export default function TicketDetailPage() {
                 )}
               </View>
             </View>
+            {(ticket as any).can_delete && <DeleteTicket ticketId={ticket.ticket_id} onDeleted={() => (router.canGoBack() ? router.back() : router.replace('/'))} />}
 
             {/* pt.308 — collect-from-IT banner + the asset(s) bought for this ticket */}
             {ticket.status === 'ready_for_collection' && (

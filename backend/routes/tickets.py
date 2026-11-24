@@ -378,9 +378,13 @@ class TicketComment(BaseModel):
 # Generate unique ticket number
 async def generate_ticket_number():
     """pt.316 — monotonic counter per year (`ticket_counters`), seeded from the highest existing number, never from a
-    document count: deleted tickets must not free their numbers (a re-issued number once collided with a live ticket)."""
+    document count. pt.585 — a number freed by the SuperAdmin's Delete (`ticket_number_pool`) is reused first, so the series has no gaps."""
     year = datetime.now(timezone.utc).year
     key = f"TKT-{year}"
+    from routes.ticket_delete import take_free_number
+    freed = await take_free_number(key)
+    if freed:
+        return freed
     if not await db.ticket_counters.find_one({"key": key}, {"_id": 1}):
         top = 0
         async for t in db.tickets.find({"ticket_id": {"$regex": f"^{key}-\\d+$"}}, {"_id": 0, "ticket_id": 1}):
@@ -1417,6 +1421,8 @@ async def get_ticket(ticket_id: str, request: Request):
             _a.pop("file_path", None)
             _a.pop("storage_path", None)
     ticket["reopen"] = await reopen_state(ticket, _viewer)
+    from routes.ticket_delete import can_delete   # pt.585 — SuperAdmin / 007: delete a test or mistaken ticket
+    ticket["can_delete"] = can_delete(_actor)
     ticket["confirmation"] = await confirmation_state(ticket)
     from routes.ticket_jobs import sla_state
     ticket["sla"] = sla_state(ticket, datetime.now(timezone.utc))

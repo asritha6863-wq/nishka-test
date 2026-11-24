@@ -91,6 +91,8 @@ app.include_router(sops.router)
 app.include_router(sop_knowledge_base.router)
 app.include_router(tasks.router)
 app.include_router(tickets.router)
+from routes import ticket_delete  # pt.585 — SuperAdmin / 007 delete (backup kept, number reused) + restore
+app.include_router(ticket_delete.router)
 app.include_router(targets.router)
 app.include_router(scores.router)
 app.include_router(sales.router)
@@ -718,6 +720,12 @@ async def _deferred_boot():
                 logger.info("[procurement] VAT corrected on %s", ", ".join(_fixed))
         except Exception as _e:  # noqa: BLE001
             logger.warning("[procurement] VAT backfill skipped: %s", _e)
+        try:
+            from routes.ticket_delete import remove_test_ticket_585   # pt.585 — owner: test ticket TKT-2026-00018 removed (once, backup kept)
+            if await remove_test_ticket_585():
+                logger.info("[tickets] test ticket TKT-2026-00018 removed (backup in tickets_deleted, number freed)")
+        except Exception as _e:  # noqa: BLE001
+            logger.warning("[tickets] test-ticket clean-up skipped: %s", _e)
         try:
             from helpers.build_info import heartbeat_loop, register_build
             _b = await register_build()

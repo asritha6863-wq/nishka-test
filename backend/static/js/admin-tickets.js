@@ -801,8 +801,9 @@ async function renderTicketDashboard(c) {
     if(tickets.length === 0) {
       html += '<p style="text-align:center;padding:20px;color:#999">No tickets found.</p>';
     } else {
-      html += '<table><tr><th>Ticket ID</th><th>Subject</th><th>Created By</th><th>Department</th><th>Priority</th><th>Status</th><th>Created</th><th>Approval</th></tr>';
       const meId = String((typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '');
+      const canDel = _tkCanDelete();   // pt.585 — SuperAdmin / 007
+      html += '<table><tr><th>Ticket ID</th><th>Subject</th><th>Created By</th><th>Department</th><th>Priority</th><th>Status</th><th>Created</th><th>Approval</th>'+(canDel?'<th></th>':'')+'</tr>';
       const priorityColors = {critical:'#EF4444',high:'#F97316',medium:'#F59E0B',low:'#10B981'};
       const statusColors = {open:'#F59E0B',in_progress:'#3B82F6',resolved:'#10B981',closed:'#6B7280'};
       tickets.sort((a,b) => new Date(b.created_at||0) - new Date(a.created_at||0)).forEach(t => {
@@ -817,13 +818,17 @@ async function renderTicketDashboard(c) {
         html += '<td>'+(t.department||'-')+'</td>';
         html += '<td><span style="background:'+pColor+'20;color:'+pColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+(t.priority||'medium').toUpperCase()+'</span></td>';
         html += '<td><span style="background:'+sColor+'20;color:'+sColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+(t.status||'open').replace(/_/g,' ').toUpperCase()+'</span></td>';
-        html += '<td style="font-size:12px">'+ts+'</td><td style="font-size:12px">'+tkResendCell(t, meId)+'</td></tr>';
+        html += '<td style="font-size:12px">'+ts+'</td><td style="font-size:12px">'+tkResendCell(t, meId)+'</td>';
+        if(canDel) html += '<td><button class="btn" style="background:#FEF2F2;color:#B91C1C;border:1px solid #FCA5A5;padding:3px 10px;font-size:11px" data-testid="tk-delete-'+t.ticket_id+'" onclick="tkDeleteTicket('+_catArg(t.ticket_id)+')">Delete</button></td>';
+        html += '</tr>';
       });
       html += '</table>';
     }
     html += '</div>';
+    if(_tkCanDelete()) html += '<div class="card" id="tk-deleted-box" data-testid="tk-deleted-box" style="margin-top:16px"></div>';
     c.innerHTML = html;
     renderTkPending(document.getElementById('tk-pending-box'), users, c);
+    if(_tkCanDelete()) renderTkDeleted(document.getElementById('tk-deleted-box'));
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
 }
 
@@ -1021,4 +1026,56 @@ async function deleteVisibilitySetting(identifier) {
       alert('Error: '+(d.detail||'Not found'));
     }
   } catch(e) { alert('Error: '+e.message); }
+}
+
+
+// ===== pt.585 — SuperAdmin / 007: delete a test / mistaken ticket (backup kept, number reused by the next ticket) + restore =====
+function _tkCanDelete() {
+  const u = (typeof currentUser !== 'undefined' && currentUser) || {};
+  return String(u.role || '').toLowerCase() === 'superadmin' || String(u.employee_id || '') === '007';
+}
+
+async function tkDeleteTicket(id) {
+  const typed = prompt('Delete ' + id + '?\n\nIt disappears from every list, dashboard and bell. A backup is kept (restore below) and the number goes to the next new ticket.\n\nType the ticket number to confirm:');
+  if (typed === null) return;
+  if (typed.trim().toUpperCase() !== String(id).toUpperCase()) { alert('The number did not match — nothing deleted.'); return; }
+  const reason = prompt('Why is it deleted?', 'Test ticket');
+  if (reason === null) return;
+  try {
+    const r = await fetch(API + '/tickets/' + encodeURIComponent(id) + '/delete', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({confirm: typed.trim(), reason: reason.trim()})});
+    const d = await r.json().catch(() => ({}));
+    alert(r.ok ? d.message : 'Error: ' + (d.detail || r.statusText));
+    if (r.ok) navigate('ticket-dashboard');
+  } catch (e) { alert('Error: ' + e.message); }
+}
+
+async function renderTkDeleted(box) {
+  if (!box) return;
+  try {
+    const r = await fetch(API + '/tickets-deleted');
+    const d = await r.json();
+    const rows = d.deleted || [];
+    let h = '<h4 style="color:#B91C1C;margin:0 0 6px">Deleted tickets · ' + rows.length + '</h4>';
+    h += '<p style="color:#666;font-size:12px;margin:0 0 10px">Backups of tickets deleted by the SuperAdmin / 007. Restore puts the ticket back with its comments and activity (under a new number if its number was already reused).</p>';
+    if (!rows.length) { box.innerHTML = h + '<p style="color:#999;font-size:13px">None.</p>'; return; }
+    h += '<table><tr><th>Ticket</th><th>Subject</th><th>Raised by</th><th>Deleted</th><th>Reason</th><th></th></tr>';
+    for (const x of rows) {
+      const tid = String(x.ticket_id).replace(/[^A-Za-z0-9-]/g, '');
+      h += '<tr data-testid="tk-deleted-row-' + tid + '"><td><strong>' + _attr(x.ticket_id) + '</strong>' + (x.number_reused ? '<div style="font-size:11px;color:#92400E">number now used by a newer ticket</div>' : '') + '</td>';
+      h += '<td>' + _attr(x.title) + '</td><td style="font-size:12px">' + _attr((x.ticket || {}).created_by_name || '') + '</td>';
+      h += '<td style="font-size:12px">' + (x.deleted_at ? fmtDate(x.deleted_at) : '') + ' · ' + _attr((x.deleted_by || {}).name || '') + '</td><td style="font-size:12px">' + _attr(x.reason) + '</td>';
+      h += '<td><button class="btn" style="background:#10B981;color:#fff;padding:3px 10px;font-size:11px" data-testid="tk-restore-' + tid + '" onclick="tkRestoreTicket(' + _catArg(x.ticket_id) + ')">Restore</button></td></tr>';
+    }
+    box.innerHTML = h + '</table>';
+  } catch (e) { box.innerHTML = '<p style="color:red">Deleted tickets: ' + e.message + '</p>'; }
+}
+
+async function tkRestoreTicket(id) {
+  if (!confirm('Restore ' + id + ' with its comments and activity?')) return;
+  try {
+    const r = await fetch(API + '/tickets-deleted/' + encodeURIComponent(id) + '/restore', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+    const d = await r.json().catch(() => ({}));
+    alert(r.ok ? d.message : 'Error: ' + (d.detail || r.statusText));
+    if (r.ok) navigate('ticket-dashboard');
+  } catch (e) { alert('Error: ' + e.message); }
 }
