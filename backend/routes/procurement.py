@@ -4302,13 +4302,13 @@ def _pr_steps(pr: dict, settings: dict) -> list:
         last_stage = LEGACY_STAGE_MAP.get(last.get("stage"), last.get("stage"))
         stop = last_stage if st == "rejected" and last_stage in chain else "draft"
         idx = chain.index(stop)
-        return [{"key": k, "label": _STEP_LABELS[k], "state": "done" if i < idx else "failed" if i == idx else "todo"} for i, k in enumerate(chain)]
+        return [{"key": k, "label": "Service received" if k == "goods_received" and is_service(pr) else _STEP_LABELS[k], "state": "done" if i < idx else "failed" if i == idx else "todo"} for i, k in enumerate(chain)]
     idx = chain.index(st) if st in chain else 0
     if st in ("closed", "issued") or (st == "bill_cleared" and chain[-1] == "bill_cleared"):
         idx = len(chain)
     elif st == "invoice_created" and (pr.get("invoice") or {}).get("status") == "paid":
         idx = len(chain)
-    lbl = lambda k: pr.get("category_head_label") if k == "pending_category_head" and pr.get("category_head_label") else _STEP_LABELS[k]  # noqa: E731
+    lbl = lambda k: pr.get("category_head_label") if k == "pending_category_head" and pr.get("category_head_label") else "Service received" if k == "goods_received" and is_service(pr) else _STEP_LABELS[k]  # noqa: E731 — pt.590
     return [{"key": k, "label": lbl(k), "state": "done" if i < idx else "current" if i == idx else "todo"} for i, k in enumerate(chain)]
 
 

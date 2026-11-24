@@ -313,7 +313,7 @@ export default function PurchaseOrderDetail() {
             </div>
           </Card>
           {!po.is_bill && <Card title={`${svc ? 'Service confirmations' : 'Goods receipts'} · ${po.grns.length}`} pad={false} className="rise rise-1" testId="po-grns">
-            <Table testId="po-grn-table" rows={po.grns} rowKey={(g) => g.grn_id} empty={<Empty title="Nothing received yet" hint={po.status === 'draft' ? 'Issue the PO first.' : 'Use “Receive goods” when the delivery arrives.'} />} cols={[
+            <Table testId="po-grn-table" rows={po.grns} rowKey={(g) => g.grn_id} empty={<Empty title="Nothing received yet" hint={po.status === 'draft' ? 'Issue the PO first.' : svc ? 'Use “Confirm service received” once the service is done (policy received, work finished…).' : 'Use “Receive goods” when the delivery arrives.'} />} cols={[
               { h: 'GRN', render: (g) => <span className="num font-bold">{g.number}</span> },
               { h: 'Received', render: (g) => fmtDate(g.received_at) },
               { h: 'By', render: (g) => g.received_by?.name },
@@ -446,7 +446,7 @@ export default function PurchaseOrderDetail() {
       <Modal open={modal === 'grn'} onClose={() => setModal(null)} title={`${svc ? 'Service received / done' : 'Goods receipt'} · ${po.number}`} testId="grn-modal">
         {svc && <div className="mb-3"><Notice tone="info" testId="grn-service-note">A service — confirm it was received / done. Nothing goes into stock. Attach the policy copy or completion note if you have it.</Notice></div>}
         {err && <div className="mb-3"><Notice tone="error" testId="grn-error">{err}</Notice></div>}
-        <div className="flex flex-wrap items-center gap-3 mb-4 rounded-xl bg-paper-2/70 px-4 py-3">
+        {!svc && <div className="flex flex-wrap items-center gap-3 mb-4 rounded-xl bg-paper-2/70 px-4 py-3">
           <input ref={grnScanRef} type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic" capture="environment" onChange={(e) => scanDeliveryNote(e.target.files)} data-testid="grn-scan-input" />
           <button className="btn-primary btn-sm" disabled={grnScan.busy} onClick={() => grnScanRef.current?.click()} data-testid="grn-scan-btn"><ScanLine size={14} /> {grnScan.busy ? 'Reading the delivery note…' : 'Scan delivery note'}</button>
           <div className="text-[12px] text-ink/60 flex-1 min-w-[200px]" data-testid="grn-scan-hint">
@@ -461,9 +461,9 @@ export default function PurchaseOrderDetail() {
               </span>
             ) : 'Photograph or upload the supplier\u2019s delivery note — the quantities below fill themselves for you to check.'}
           </div>
-        </div>
+        </div>}
         <div className="grid sm:grid-cols-3 gap-3">
-          <Field label="Delivery note no."><Input value={grn.delivery_note_no} onChange={(e) => setGrn({ ...grn, delivery_note_no: e.target.value })} data-testid="grn-dn" /></Field>
+          <Field label={svc ? 'Reference (policy / job / certificate no.)' : 'Delivery note no.'}><Input value={grn.delivery_note_no} onChange={(e) => setGrn({ ...grn, delivery_note_no: e.target.value })} data-testid="grn-dn" /></Field>
           <Field label="Received on"><DateInput value={grn.received_at} onChange={(e) => setGrn({ ...grn, received_at: e.target.value })} data-testid="grn-date" /></Field>
           <Field label="Notes"><Input value={grn.notes} onChange={(e) => setGrn({ ...grn, notes: e.target.value })} /></Field>
         </div>
@@ -485,7 +485,7 @@ export default function PurchaseOrderDetail() {
         </div>
         <SignaturePad open={sigPad} onClose={() => setSigPad(false)} onSave={(strokes, width, height) => { setGrnSig({ strokes, width, height }); setSigPad(false); }} title="Sign for the goods received" subtitle={`${po.number} · ${po.supplier?.name}. Your signature is stamped on the delivery note.`} />
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className="btn-success" disabled={busy} data-testid="grn-save" onClick={() => postGrn(false)}><PackageCheck size={15} /> {grnSig ? 'Post signed GRN' : 'Post GRN'}</button>
+          <button className="btn-success" disabled={busy} data-testid="grn-save" onClick={() => postGrn(false)}><PackageCheck size={15} /> {svc ? 'Confirm service received' : grnSig ? 'Post signed GRN' : 'Post GRN'}</button>
           {dupAsk && <button className="btn-ghost text-rust" disabled={busy} data-testid="grn-dup-confirm" onClick={() => postGrn(true)}>Yes, this is a second receipt against the same note — post anyway</button>}</div>
       </Modal>
       <SignaturePad open={!!signGrn} onClose={() => setSignGrn(null)} onSave={signLater} saving={busy} title={`Sign goods receipt ${signGrn?.number || ''}`} subtitle={`${po.number} · ${po.supplier?.name}. The stamped, signed note is kept on the receipt${sendProof ? ' and sent to the supplier' : ''}.`} />

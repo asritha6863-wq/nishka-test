@@ -27,7 +27,7 @@ type PR = {
   po?: { po_id?: string; number?: string; status?: string; total?: number; supplier?: { name?: string }; expected_delivery?: string; can_receive?: boolean; can_set_po_date?: boolean; po_date?: string | null; po_date_reason?: string; created_at?: string; version?: number; po_date_resend?: boolean; po_date_limit?: { days?: number; from?: string; earliest?: string; note?: string }; approval_wait?: { name: string; label: string; can_resend: boolean; resent?: { at?: string; by_name?: string } | null } | null; approval_resent?: { at?: string; by_name?: string } | null } | null; external_po?: { po_number?: string; supplier_name?: string; total?: number; expected_delivery?: string } | null;
   invoice?: { inv_number?: string; status?: string; total?: number } | null; ticket_number?: string | null; ticket_id?: string | null; setup_tickets?: { ticket_id: string; ticket_number: string; kind_label?: string }[];
   is_aging?: boolean; aging_days?: number; over_budget?: boolean; submitted_at?: string; created_at?: string; po_issuers?: { name: string }[]; post_approval?: Record<string, boolean>;
-  supply_kind?: string | null; currency?: string; fx_text?: string; est_total_fc?: number; vat_applies?: boolean; est_subtotal?: number; est_subtotal_fc?: number; est_vat?: number; est_vat_fc?: number; est_vat_pct?: number; payment_condition?: string; with_weights?: boolean;  // pt.544
+  supply_kind?: string | null; po_pay?: { locked?: string | null } | null; currency?: string; fx_text?: string; est_total_fc?: number; vat_applies?: boolean; est_subtotal?: number; est_subtotal_fc?: number; est_vat?: number; est_vat_fc?: number; est_vat_pct?: number; payment_condition?: string; with_weights?: boolean;  // pt.544
   company_seal?: boolean; po_date_preset?: { po_date: string; reason?: string } | null;  // pt.552
   can_resend_approval?: boolean; approval_resent?: { at?: string; by_name?: string; stage?: string } | null;  // pt.572
 };
@@ -80,7 +80,7 @@ export default function RequisitionDetail() {
         <BackButton testID="pr-detail-back" />
         <View style={{ flex: 1 }}>
           <Text style={styles.headerTitle}>{pr?.number || 'Request'}</Text>
-          {!!pr && <Text style={styles.headerSub}>{pr.type_label} · {pr.branch}{pr.category_name ? ` · ${pr.category_name}` : ''}</Text>}
+          {!!pr && <Text style={styles.headerSub} testID="pr-detail-type-line">{pr.type_label}{pr.supply_kind ? ` · ${pr.supply_kind === 'service' ? 'Service' : 'Goods'}` : ''} · {pr.branch}{pr.category_name ? ` · ${pr.category_name}` : ''}</Text>}
         </View>
         <TouchableOpacity onPress={load} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} testID="pr-detail-refresh"><Ionicons name="refresh" size={18} color={Colors.textSecondary} /></TouchableOpacity>
       </View>
@@ -154,6 +154,7 @@ export default function RequisitionDetail() {
                 </TouchableOpacity>
               )}
               {!!pr.invoice && <DhText style={styles.v} testID="pr-detail-invoice-line" text={`Invoice ${pr.invoice.inv_number || ''} · ${pr.invoice.status} · ${money(pr.invoice.total || 0, cur)}`} />}
+              {!!pr.po_pay?.locked && <Text style={styles.v} testID="pr-detail-pay-locked">🔒 {pr.po_pay.locked}</Text>}
               {!!pr.po?.can_receive && !!pr.po.po_id && (
                 <TouchableOpacity style={styles.receiveBtn} onPress={() => router.push(`/procurement/receive?po_id=${pr.po!.po_id}` as any)} testID="pr-detail-receive">
                   <Ionicons name="camera-outline" size={15} color="#fff" /><Text style={styles.receiveTxt}>{pr.supply_kind === 'service' ? 'Confirm service received / done' : 'Receive goods · photograph the delivery note'}</Text>
