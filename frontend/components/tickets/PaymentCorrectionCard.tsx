@@ -8,6 +8,7 @@ import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 import { notify } from '../assets/shared';
 import { uaeDate, uaeTime } from './ticks';
+import { FixPhotos, useFixPhotos, uploadFixPhotos } from './FixPhotos';
 const uaeDateTime = (iso?: string | null) => (iso ? `${uaeDate(iso)}, ${uaeTime(iso)}` : '');
 
 const AMBER = '#92400E';
@@ -17,17 +18,20 @@ export function PaymentCorrectionCard({ ticket, employeeId, isAdmin, onDone }: {
   const d = ticket?.payment_correction;
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const canComplete = !!d && (ticket.assigned_to === employeeId || !!isAdmin) && OPEN.includes(ticket.status) && !d.corrected;
+  const fix = useFixPhotos(canComplete);   // pt.594 — BEFORE / AFTER screenshots are required to finish
   if (!d) return null;
-  const isOwner = ticket.assigned_to === employeeId;
-  const canComplete = (isOwner || isAdmin) && OPEN.includes(ticket.status) && !d.corrected;
   const complete = async () => {
+    if (!fix.ready) return notify('Screenshots needed', 'Add a BEFORE and an AFTER screenshot — both are required to finish a ticket');
     setBusy(true);
     try {
-      const r = await api.post(`/payment-corrections/${ticket.ticket_id}/complete`, { note: note.trim() });
+      const ids = await uploadFixPhotos(ticket.ticket_id, employeeId, fix.value);
+      const r = await api.post(`/payment-corrections/${ticket.ticket_id}/complete`, { note: note.trim(), ...ids });
       notify('Corrected', r.data?.message || 'Marked as corrected — the store has been asked to confirm.');
       setNote('');
+      fix.clear();
       onDone();
-    } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not record the correction'); }
+    } catch (e: any) { notify('Error', e?.response?.data?.detail || e?.message || 'Could not record the correction'); }
     finally { setBusy(false); }
   };
   const row = (k: string, v: any, tid: string, copy?: string) => (
@@ -56,7 +60,8 @@ export function PaymentCorrectionCard({ ticket, employeeId, isAdmin, onDone }: {
           <Text style={styles.actionTitle}>Done in JewelStep?</Text>
           <Text style={styles.actionHint}>Record it here — the store head and Finance are told and the store confirms. Generic "Resolve" is disabled for this ticket.</Text>
           <TextInput style={styles.input} value={note} onChangeText={setNote} placeholder="Note (optional) — e.g. corrected on bill 24518, day-end re-run" placeholderTextColor={Colors.textDisabled} testID="pm-complete-note" />
-          <TouchableOpacity style={styles.btn} onPress={complete} disabled={busy} testID="pm-complete-btn">
+          <FixPhotos fix={fix} />
+          <TouchableOpacity style={[styles.btn, !fix.ready && { opacity: 0.55 }]} onPress={complete} disabled={busy} testID="pm-complete-btn">
             {busy ? <ActivityIndicator size="small" color="#fff" /> : <><Ionicons name="checkmark-done" size={16} color="#fff" /><Text style={styles.btnTxt}>Corrected in JewelStep — {d.wrong_mode} → {d.correct_mode}</Text></>}
           </TouchableOpacity>
         </View>

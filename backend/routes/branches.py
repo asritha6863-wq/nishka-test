@@ -2,7 +2,7 @@
 Branches API - Now backed by the masters collection (master_type='branch').
 Keeps the same API contract for backward compatibility.
 """
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 from typing import Optional, Dict, List
 from datetime import datetime, timezone
@@ -391,9 +391,14 @@ class AbsorbIn(BaseModel):
 
 
 @router.post("/branches/{branch_id}/absorb-spelling")
-async def absorb_spelling(branch_id: str, body: AbsorbIn):
+async def absorb_spelling(branch_id: str, body: AbsorbIn, request: Request):
     """pt.445 — fold one stray spelling (e.g. staff typed as 'QUOZ') into this store everywhere: rewrite every record that
     carries it, remember it as an alias so future uploads fold too, and refresh the caches. Dry-run with commit=false."""
+    from helpers.session_auth import actor_rank, current_actor
+    actor = dict(current_actor(request) or {})
+    if not (actor_rank(actor) >= 1000 or actor.get("is_admin") or str(actor.get("role") or "").lower() in ("superadmin", "coo", "md", "chairman", "hr")
+            or str(actor.get("employee_id") or "") in ("007", "110")):
+        raise HTTPException(403, "Only admins, HR and the COO can correct branch names")
     canon_key = "".join(ch for ch in (branch_id or "").upper() if ch.isalnum())
     master = None
     for b in await db.masters.find({"master_type": "branch"}, {"_id": 0}).to_list(500):

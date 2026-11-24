@@ -210,6 +210,8 @@ async def preview(body: PreviewIn, request: Request):
 
 class CompleteIn(BaseModel):
     note: Optional[str] = ""
+    before_photo: Optional[str] = ""   # pt.594 — BEFORE / AFTER screenshots are required
+    after_photo: Optional[str] = ""
 
 
 @router.post("/{ticket_id}/complete")
@@ -228,6 +230,8 @@ async def complete(ticket_id: str, body: CompleteIn, request: Request):
         raise HTTPException(status_code=403, detail=f"Only {t.get('assigned_to_name') or 'the owner'} can record the correction")
     if t.get("status") not in OPEN_FOR_ESCALATION:
         raise HTTPException(status_code=400, detail="This ticket is not open for correction")
+    from routes.tickets import fix_photos_for
+    fix_photos_for(t, body.before_photo, body.after_photo)   # checked before anything is written
     d = t.get("payment_correction") or {}
     now = _now()
     note = (body.note or "").strip()[:500]
@@ -235,7 +239,7 @@ async def complete(ticket_id: str, body: CompleteIn, request: Request):
     await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": {"payment_correction.corrected": corrected, "updated_at": now}})
     await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "payment_corrected", "performed_by": eid, "performed_by_name": actor.get("name") or eid,
                                          "details": f"Corrected in JewelStep: Inv {d.get('invoice_no')} · {d.get('wrong_mode')} → {d.get('correct_mode')} · AED {d.get('amount', 0):,.2f}" + (f" · {note}" if note else ""), "created_at": now})
-    res = await resolve_ticket(ticket_id, resolved_by=eid, resolution_notes=f"Corrected in JewelStep: {d.get('wrong_mode')} → {d.get('correct_mode')} on Inv {d.get('invoice_no')} ({_ddmm(now)})" + (f". {note}" if note else ""), root_cause="payment_mode_correction")
+    res = await resolve_ticket(ticket_id, resolved_by=eid, resolution_notes=f"Corrected in JewelStep: {d.get('wrong_mode')} → {d.get('correct_mode')} on Inv {d.get('invoice_no')} ({_ddmm(now)})" + (f". {note}" if note else ""), root_cause="payment_mode_correction", before_photo=body.before_photo, after_photo=body.after_photo)
     fresh = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
     told = await notify_finance(fresh, "corrected", by_name=actor.get("name") or eid)
     # requester + store head: WhatsApp + in-app (the requester also gets the standard confirmation notification)

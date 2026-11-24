@@ -56,9 +56,9 @@ def _flat(addrs) -> list:
     return list(dict.fromkeys(a.strip() for x in (addrs or []) for a in _re.split(r"[,;\s]+", str(x or "")) if "@" in a))
 
 
-async def send_email(to_emails: List[str], subject: str, html_body: str, cc: List[str] = None) -> dict:
+async def send_email(to_emails: List[str], subject: str, html_body: str, cc: List[str] = None, inline_images: Optional[List[tuple]] = None) -> dict:
+    """Send an email using configured SMTP settings. inline_images (pt.594): [(content_id, bytes, 'png'|'jpeg')] → <img src="cid:content_id">."""
     to_emails, cc = _flat(to_emails), (_flat(cc) or None)
-    """Send an email using configured SMTP settings."""
     from helpers import delivery_trial  # pt.531 — scheduled-job trial: goes to the trial person only
     if delivery_trial.active():
         return await delivery_trial.email(to_emails, subject, html_body, cc=cc)
@@ -72,14 +72,25 @@ async def send_email(to_emails: List[str], subject: str, html_body: str, cc: Lis
         return {"success": False, "suppressed": True, "reason": "safety_mode_preview"}
 
     try:
-        msg = MIMEMultipart("alternative")
+        msg = MIMEMultipart("related" if inline_images else "alternative")
         msg["Subject"] = subject
         msg["From"] = f"{config.get('sender_name', 'Nishka One')} <{config['sender_email']}>"
         msg["To"] = ", ".join(to_emails)
         if cc:
             msg["Cc"] = ", ".join(cc)
 
-        msg.attach(MIMEText(html_body, "html"))
+        if inline_images:
+            from email.mime.image import MIMEImage
+            alt = MIMEMultipart("alternative")
+            alt.attach(MIMEText(html_body, "html"))
+            msg.attach(alt)
+            for cid, data, subtype in inline_images:
+                img = MIMEImage(data, _subtype=subtype or "png")
+                img.add_header("Content-ID", f"<{cid}>")
+                img.add_header("Content-Disposition", "inline", filename=f"{cid}.{subtype or 'png'}")
+                msg.attach(img)
+        else:
+            msg.attach(MIMEText(html_body, "html"))
 
         all_recipients = to_emails + (cc or [])
 

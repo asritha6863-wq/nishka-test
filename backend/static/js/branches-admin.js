@@ -204,7 +204,7 @@ async function _brRenderSpellings(host, branches) {
   dups.forEach(dp => {
     h += `<div data-testid="br-dup-${_brCanonKey(dp.branch_id)}" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0;border-top:1px solid #FDE68A;font-size:12.5px">
       <b style="min-width:120px">${dp.name}</b><span style="color:#B45309">looks like the same store as <b>${dp.same_as}</b>${dp.same_as_active ? '' : ' (inactive)'}</span>
-      <span style="margin-left:auto"><button data-testid="br-dup-merge-${_brCanonKey(dp.branch_id)}" onclick="_brMergeOpen(${JSON.stringify(dp.branch_id)})" style="padding:5px 12px;background:#B45309;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Merge into ${dp.same_as}…</button></span></div>`;
+      <span style="margin-left:auto"><button data-testid="br-dup-merge-${_brCanonKey(dp.branch_id)}" onclick="_brMergeOpen(${JSON.stringify(dp.branch_id).replace(/"/g,'&quot;')})" style="padding:5px 12px;background:#B45309;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600">Merge into ${dp.same_as}…</button></span></div>`;
   });
   if (!rows.length && !dups.length) h += '<div data-testid="br-spellings-ok" style="font-size:12.5px;color:#047857;font-weight:700">All staff records match an active branch, and no store is listed twice.</div>';
   rows.forEach(s => {
@@ -213,7 +213,7 @@ async function _brRenderSpellings(host, branches) {
       <b style="min-width:120px">${s.spelling}</b><span style="color:#6B7280">${s.staff} staff</span>
       ${s.resolves_to ? `<span style="color:#047857">already reads as ${s.resolves_to}</span>` : '<span style="color:#B45309">not a branch</span>'}
       <span style="margin-left:auto">Merge into <select id="br-sp-${_brCanonKey(s.spelling)}" data-testid="br-spelling-target-${_brCanonKey(s.spelling)}" style="padding:4px 6px;border:1px solid #D1D5DB;border-radius:6px;font-size:12px">${opts}</select>
-      <button data-testid="br-spelling-merge-${_brCanonKey(s.spelling)}" onclick="_brAbsorb(${JSON.stringify(s.spelling)})" style="padding:5px 12px;background:#C04365;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;margin-left:6px">Merge</button></span></div>`;
+      <button data-testid="br-spelling-merge-${_brCanonKey(s.spelling)}" onclick="_brAbsorb(${JSON.stringify(s.spelling).replace(/"/g,'&quot;')})" style="padding:5px 12px;background:#C04365;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;margin-left:6px">Merge</button></span></div>`;
   });
   host.insertAdjacentHTML('beforeend', h + '</div>');
 }

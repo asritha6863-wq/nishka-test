@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/ticket-confirm", tags=["Ticket store confirmation"])
 SETTINGS, TOKENS = "ticket_confirm_mail_settings", "ticket_confirm_tokens"
 HEAD, DAYS = "Nishka One · Helpdesk", 7
+RESEND_GAP_MIN = 10
 WAITING = ("pending_confirmation", "resolved")
 # owner's list (24/11/2026) — typed as @nishkajewelry.com, which has no mailbox (no MX record); the company mailboxes are @nishkajewellery.com
 DEFAULT_EMAILS = {"KARAMA": "karama@nishkajewellery.com", "BARSHA": "barsha@nishkajewellery.com", "HAMDAN": "hamdan@nishkajewellery.com",
@@ -56,11 +57,14 @@ async def get_settings() -> dict:
 
 
 async def _user(eid: str) -> dict:
-    return await db.users.find_one({"employee_id": str(eid)}, {"_id": 0, "employee_id": 1, "name": 1, "email": 1, "is_active": 1, "is_test_account": 1}) or {} if eid else {}
+    u = (await db.users.find_one({"employee_id": str(eid)}, {"_id": 0, "employee_id": 1, "name": 1, "email": 1, "work_email": 1, "is_active": 1, "is_test_account": 1}) or {}) if eid else {}
+    if u and not u.get("email"):
+        u["email"] = u.get("work_email") or ""   # official mailbox only — never the personal one (owner, 24/11/2026)
+    return u
 
 
 async def recipients(t: dict, s: dict) -> dict:
-    """To: the store mailbox (else the person who raised it) · Cc: the store head (not for HO)."""
+    """To: the store mailbox (else the person who raised it) · Cc: the store director (store head) + the store manager, official e-mails only (not for HO)."""
     store = str(t.get("store_id") or "").upper()
     mailbox = str((s.get("store_emails") or {}).get(store) or "").strip()
     raiser = await _user(t.get("created_by"))
@@ -68,11 +72,12 @@ async def recipients(t: dict, s: dict) -> dict:
          [{"kind": "requester", "email": raiser.get("email") or "", "name": raiser.get("name") or t.get("created_by_name") or "", "employee_id": raiser.get("employee_id")}]
     cc = []
     if store and store != "HO":
-        b = await db.branches.find_one({"branch_id": store}, {"_id": 0, "manager_id": 1}) or {}
-        head = await _user(b.get("manager_id"))
-        mail = str((s.get("head_emails") or {}).get(store) or head.get("email") or "").strip()
-        if mail and head.get("is_active") is not False and mail.lower() not in {r["email"].lower() for r in to}:
-            cc.append({"kind": "head", "email": mail, "name": head.get("name") or "", "employee_id": head.get("employee_id") or ""})
+        b = await db.branches.find_one({"branch_id": store}, {"_id": 0, "manager_id": 1, "director_id": 1}) or {}
+        for role, eid in (("head", b.get("director_id")), ("manager", b.get("manager_id"))):
+            p = await _user(eid)
+            mail = str(((s.get("head_emails") or {}).get(store) if role == "head" else "") or p.get("email") or "").strip()
+            if mail and p.get("is_active") is not False and mail.lower() not in {r["email"].lower() for r in to + cc}:
+                cc.append({"kind": role, "email": mail, "name": p.get("name") or "", "employee_id": p.get("employee_id") or ""})
     return {"to": [r for r in to if r["email"]], "cc": cc, "qa": bool(raiser.get("is_test_account"))}
 
 
@@ -104,7 +109,13 @@ def _rows(t: dict) -> list:
     return [(k, v) for k, v in rows if v]
 
 
-def _mail_html(t: dict, link: str, stage: str, closes: str, waited: int) -> str:
+def _photos_html(src_before: str, src_after: str) -> str:
+    cell = "<td style='width:50%;padding:4px;vertical-align:top;text-align:center'><div style='font-size:12px;font-weight:800;letter-spacing:.08em;color:{c};margin-bottom:4px'>{l}</div><img src='{s}' alt='{l}' style='width:100%;max-width:280px;border:1px solid #E5E7EB;border-radius:8px'></td>"
+    return ("<table style='width:100%;border-collapse:collapse;margin:0 0 16px'><tr>" + cell.format(c="#B45309", l="BEFORE", s=html.escape(src_before))
+            + cell.format(c="#047857", l="AFTER", s=html.escape(src_after)) + "</tr></table>")
+
+
+def _mail_html(t: dict, link: str, stage: str, closes: str, waited: int, photos: bool = False) -> str:
     rows = "".join(f"<tr><td style='padding:6px 10px;color:#6B7280;font-size:13px;white-space:nowrap;vertical-align:top'>{html.escape(k)}</td>"
                    f"<td style='padding:6px 10px;font-size:14px;font-weight:600;color:#111827'>{html.escape(str(v))}</td></tr>" for k, v in _rows(t))
     tid = html.escape(t["ticket_id"])
@@ -113,7 +124,7 @@ def _mail_html(t: dict, link: str, stage: str, closes: str, waited: int) -> str:
                f"<p style='font-size:14px;margin:0 0 14px'>You can confirm and rate it on the store's behalf, or ask the store to reply. It closes automatically on <b>{html.escape(closes)}</b> if nobody replies.</p>")
         btn = "CONFIRM ON THE STORE'S BEHALF"
     else:
-        lead = "REMINDER — " if stage == "remind" else ""
+        lead = "REMINDER — " if stage in ("remind", "resend") else ""
         top = (f"<p style='font-size:22px;font-weight:900;color:#B91C1C;margin:0 0 10px;letter-spacing:.01em'>{lead}PLEASE CONFIRM THIS TICKET IS FIXED</p>"
                f"<p style='font-size:15px;margin:0 0 6px'><b>Store team and store head:</b> IT has finished the work below. <b>Please check it and press the button.</b></p>"
                f"<p style='font-size:14px;margin:0 0 14px'>Pressing <b>Confirm</b> closes the ticket — choose 1 to 5 stars for the work. "
@@ -123,11 +134,12 @@ def _mail_html(t: dict, link: str, stage: str, closes: str, waited: int) -> str:
             f"<div style='background:#C04365;color:#fff;padding:12px 18px;font-size:12px;letter-spacing:.14em;font-weight:700;text-transform:uppercase'>Nishka One · Helpdesk · {tid}</div>"
             f"<div style='padding:20px 18px;border:1px solid #F3C3D0;border-top:0'>{top}"
             f"<table style='border-collapse:collapse;width:100%;background:#FDF2F5;border-radius:10px;margin-bottom:18px'>{rows}</table>"
+            f"{_photos_html('cid:fix-before', 'cid:fix-after') if photos else ''}"
             f"<a href='{html.escape(link)}' style='display:block;text-align:center;background:#0F766E;color:#fff;text-decoration:none;font-weight:900;font-size:20px;padding:18px;border-radius:999px;letter-spacing:.03em'>{btn}</a>"
             f"<p style='font-size:12px;color:#6B7280;margin-top:14px'>The button works for {DAYS} days without signing in. You can also confirm inside the Nishka One app.</p></div></div>")
 
 
-async def send_confirm_mail(ticket_id: str, stage: str, waited: float = 0.0) -> dict:
+async def send_confirm_mail(ticket_id: str, stage: str, waited: float = 0.0, by: str = "system", by_name: str = "Nishka One") -> dict:
     """stage: first (IT finished) · remind (Javeed copied) · javeed (Javeed only). Claims the stage first so a mail never goes twice."""
     from routes.email_service import send_email
     s = await get_settings()
@@ -135,10 +147,14 @@ async def send_confirm_mail(ticket_id: str, stage: str, waited: float = 0.0) -> 
     if not s["enabled"] or not t or t.get("status") not in WAITING or t.get("setup_for_pr"):
         return {"sent": False, "reason": "not waiting for the store"}
     now = datetime.now(timezone.utc)
-    claim = {"confirm_mail_stages": {"first": now.isoformat()}} if stage == "first" else {f"confirm_mail_stages.{stage}": now.isoformat()}
-    q = {"ticket_id": ticket_id} if stage == "first" else {"ticket_id": ticket_id, f"confirm_mail_stages.{stage}": {"$exists": False}}
+    if stage == "resend":   # IT / admin presses "Resend" — 10 minutes apart, never touches the 24 h / 48 h steps
+        q, claim = {"ticket_id": ticket_id, "$or": [{"confirm_mail_resent_at": None}, {"confirm_mail_resent_at": {"$lt": (now - timedelta(minutes=RESEND_GAP_MIN)).isoformat()}}]}, {"confirm_mail_resent_at": now.isoformat()}
+    elif stage == "first":
+        q, claim = {"ticket_id": ticket_id}, {"confirm_mail_stages": {"first": now.isoformat()}}
+    else:
+        q, claim = {"ticket_id": ticket_id, f"confirm_mail_stages.{stage}": {"$exists": False}}, {f"confirm_mail_stages.{stage}": now.isoformat()}
     if not await db.tickets.find_one_and_update(q, {"$set": claim}):
-        return {"sent": False, "reason": "already sent"}
+        return {"sent": False, "reason": f"sent less than {RESEND_GAP_MIN} minutes ago" if stage == "resend" else "already sent"}
     who = await recipients(t, s)
     jav = await _user(s["javeed_id"])
     if stage == "javeed":
@@ -156,6 +172,7 @@ async def send_confirm_mail(ticket_id: str, stage: str, waited: float = 0.0) -> 
     test = "[TEST] " if t.get("is_test") else ""
     store = t.get("store_name") or t.get("store_id") or ""
     subject = {"first": f"{test}ACTION NEEDED · Please confirm {ticket_id} is fixed · {store}",
+               "resend": f"{test}RESENT · Please confirm {ticket_id} is fixed · {store}",
                "remind": f"{test}REMINDER · Please confirm {ticket_id} is fixed · {store} (waiting {int(waited)} h)",
                "javeed": f"{test}No store reply for {int(waited)} h · {ticket_id} · {store} — please confirm or follow up"}[stage]
     if not to:
@@ -164,16 +181,34 @@ async def send_confirm_mail(ticket_id: str, stage: str, waited: float = 0.0) -> 
         res = {"success": False, "skipped": "QA ticket"}
     else:
         try:
-            res = await send_email([r["email"] for r in to], subject, _mail_html(t, link, stage, closes, int(waited)), cc=[r["email"] for r in cc] or None)
+            photos = await fix_photo_bytes(t)
+            res = await send_email([r["email"] for r in to], subject, _mail_html(t, link, stage, closes, int(waited), photos=bool(photos)), cc=[r["email"] for r in cc] or None,
+                                   inline_images=photos or None)
         except Exception as e:  # noqa: BLE001
             res = {"success": False, "error": str(e)[:200]}
     status = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else f"not sent: {res.get('skipped') or res.get('reason') or res.get('error') or 'unknown'}"
     entry = {"stage": stage, "at": now.isoformat(), "to": [r["email"] for r in to], "cc": [r["email"] for r in cc], "status": status}
     await db.tickets.update_one({"ticket_id": ticket_id}, {"$push": {"confirm_mails": {"$each": [entry], "$slice": -20}}})
-    label = {"first": "Confirmation e-mail", "remind": "Confirmation reminder e-mail (Javeed copied)", "javeed": "No-reply e-mail to Javeed"}[stage]
-    await db.ticket_activity.insert_one({"log_id": f"LOG-{secrets.token_hex(4).upper()}", "ticket_id": ticket_id, "action": f"confirm_mail_{stage}", "performed_by": "system", "performed_by_name": "Nishka One",
+    label = {"first": "Confirmation e-mail", "resend": "Confirmation e-mail re-sent", "remind": "Confirmation reminder e-mail (Javeed copied)", "javeed": "No-reply e-mail to Javeed"}[stage]
+    await db.ticket_activity.insert_one({"log_id": f"LOG-{secrets.token_hex(4).upper()}", "ticket_id": ticket_id, "action": f"confirm_mail_{stage}", "performed_by": by, "performed_by_name": by_name,
                                          "details": f"{label} → {', '.join(entry['to']) or 'nobody'}" + (f" · copy {', '.join(entry['cc'])}" if entry["cc"] else "") + f" · {status}", "created_at": now})
     return {**entry, "sent": status == "sent", "link": link}
+
+
+async def fix_photo_bytes(t: dict) -> list:
+    """[(cid, bytes, subtype)] for the BEFORE / AFTER screenshots IT attached when finishing (pt.594)."""
+    from starlette.concurrency import run_in_threadpool
+    from helpers.object_storage import get_object
+    full = await db.tickets.find_one({"ticket_id": t["ticket_id"]}, {"_id": 0, "attachments": 1, "fix_photos": 1}) or {}
+    fp, files = full.get("fix_photos") or {}, {a.get("attachment_id"): a for a in full.get("attachments") or []}
+    out = []
+    for which in ("before", "after"):
+        a = files.get(((fp.get(which) or {}).get("attachment_id")) or "")
+        got = await run_in_threadpool(get_object, a["storage_path"]) if a and a.get("storage_path") else None
+        if not got:
+            return []
+        out.append((f"fix-{which}", got[0], str(a.get("content_type") or "image/png").split("/")[-1].replace("jpg", "jpeg")))
+    return out
 
 
 async def mail_followups(t: dict, waited: float) -> Optional[dict]:
@@ -247,7 +282,8 @@ def _form(token: str, rec: dict, t: dict, who: str, mode: str = "", error: str =
     action = html.escape(f"/api/ticket-confirm/link/{token}")
     name_box = ("" if who else f"<div class='lbl'>Your name (required)</div><input type='text' name='name' maxlength='80' value='{html.escape(name)}' placeholder='e.g. Arjun' data-testid='tconfirm-name'>")
     as_who = f"<p class='muted'>Confirming as <b>{html.escape(who)}</b>{' on the store’s behalf' if rec.get('kind') == 'javeed' else ''}.</p>" if who else ""
-    head = f"<h1>Is {html.escape(t['ticket_id'])} fixed?</h1><dl>{dl}</dl>{err}"
+    pics = _photos_html(f"/api/ticket-confirm/link/{token}/photo/before", f"/api/ticket-confirm/link/{token}/photo/after") if (t.get("fix_photos") or {}).get("after") else ""
+    head = f"<h1>Is {html.escape(t['ticket_id'])} fixed?</h1><dl>{dl}</dl>{pics}{err}"
     if mode == "notfixed":
         form = (f"<form method='post' action='{action}' data-testid='tconfirm-form'>{as_who}{name_box}<div class='lbl'>What is still wrong? (required — IT sees it)</div>"
                 f"<textarea name='note' autofocus placeholder='e.g. the card machine name still shows ADCB' data-testid='tconfirm-note'>{html.escape(note)}</textarea>"
@@ -319,6 +355,40 @@ async def confirm_submit(token: str, request: Request, action: str = Form(...), 
     return _page("Recorded", body + f"<p class='muted' style='margin-top:12px'>Recorded at {_hhmm(now)} GST under {html.escape(by_name)}.</p>" + _app_link(t["ticket_id"]), head=HEAD)
 
 
+@router.get("/link/{token}/photo/{which}")
+async def confirm_photo(token: str, which: str):
+    from starlette.responses import Response
+    rec, t = await _load(token)
+    if _state(rec, t) not in ("ok", "closed") or which not in ("before", "after"):
+        raise HTTPException(status_code=404, detail="Not found")
+    pics = dict((cid.split("-")[1], (data, sub)) for cid, data, sub in await fix_photo_bytes(t))
+    if which not in pics:
+        raise HTTPException(status_code=404, detail="No screenshot")
+    return Response(content=pics[which][0], media_type=f"image/{pics[which][1]}", headers={"Cache-Control": "private, max-age=300", "Referrer-Policy": "no-referrer"})
+
+
+@router.post("/{ticket_id}/resend")
+async def resend_confirm_mail(ticket_id: str, request: Request):
+    """IT on the ticket (assignee / resolver), admins and Javeed re-send the store's confirmation e-mail — 10 minutes apart."""
+    from helpers.session_auth import current_actor
+    actor = dict(current_actor(request) or {})
+    eid = str(actor.get("employee_id") or "")
+    if not eid:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    t = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0, "assigned_to": 1, "resolved_by": 1, "status": 1})
+    if not t:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    if eid not in (str(t.get("assigned_to") or ""), str(t.get("resolved_by") or "")) and not await _can_edit(actor):
+        raise HTTPException(status_code=403, detail="Only the IT person on this ticket, admins and Mr. Javeed can re-send the confirmation e-mail")
+    if t.get("status") not in WAITING:
+        raise HTTPException(status_code=400, detail="This ticket is not waiting for the store's confirmation")
+    res = await send_confirm_mail(ticket_id, "resend", by=eid, by_name=actor.get("name") or eid)
+    if not res.get("stage"):
+        raise HTTPException(status_code=429 if "minutes" in str(res.get("reason")) else 400, detail=f"Not re-sent — {res.get('reason')}")
+    res.pop("link", None)
+    return {"success": True, **res, "message": f"Confirmation e-mail re-sent to {', '.join(res['to']) or 'nobody'}" + (f" (copy {', '.join(res['cc'])})" if res["cc"] else "") + f" · {res['status']}"}
+
+
 # ───────────────────────── settings (portal → Store Ticket Escalation) ─────────────────────────
 async def _can_edit(actor: dict) -> bool:
     from helpers.session_auth import actor_rank
@@ -336,12 +406,15 @@ async def settings_get(request: Request):
         raise HTTPException(status_code=403, detail="Store confirmation settings are for admins, directors and the helpdesk team")
     s = await get_settings()
     stores = [b["branch_id"] async for b in db.branches.find({"status": {"$ne": "inactive"}}, {"_id": 0, "branch_id": 1}).sort("branch_id", 1)]
-    heads = {b["branch_id"]: b.get("manager_id") async for b in db.branches.find({}, {"_id": 0, "branch_id": 1, "manager_id": 1})}
-    people = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": [h for h in heads.values() if h] + [s["javeed_id"]]}}, {"_id": 0, "employee_id": 1, "name": 1, "email": 1})}
+    br = {b["branch_id"]: b async for b in db.branches.find({}, {"_id": 0, "branch_id": 1, "manager_id": 1, "director_id": 1})}
+    ids = {x for b in br.values() for x in (b.get("manager_id"), b.get("director_id")) if x} | {s["javeed_id"]}
+    people = {u["employee_id"]: {**u, "email": u.get("email") or u.get("work_email") or ""} async for u in db.users.find({"employee_id": {"$in": list(ids)}}, {"_id": 0, "employee_id": 1, "name": 1, "email": 1, "work_email": 1})}
     names = {k: v.get("name") for k, v in people.items()}
-    rows = [{"branch_id": b, "email": (s["store_emails"] or {}).get(b, ""), "head": names.get(heads.get(b) or "", heads.get(b) or ""),
-             "head_email": (s["head_emails"] or {}).get(b) or (people.get(heads.get(b) or "") or {}).get("email") or "",
-             "head_email_on_record": (people.get(heads.get(b) or "") or {}).get("email") or ""} for b in stores]
+    rows = []
+    for b in stores:
+        d, m = people.get((br.get(b) or {}).get("director_id") or "") or {}, people.get((br.get(b) or {}).get("manager_id") or "") or {}
+        rows.append({"branch_id": b, "email": (s["store_emails"] or {}).get(b, ""), "head": d.get("name") or "", "head_email": (s["head_emails"] or {}).get(b) or d.get("email") or "",
+                     "head_email_on_record": d.get("email") or "", "manager": m.get("name") or "", "manager_email": m.get("email") or ""})
     return {**s, "stores": rows,
             "javeed_name": names.get(s["javeed_id"], s["javeed_id"]), "can_edit": await _can_edit(actor)}
 

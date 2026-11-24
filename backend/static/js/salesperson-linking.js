@@ -58,7 +58,7 @@ function spLinkingHTML(data) {
       ? _spEsc(sug.employee_id + ' — ' + sug.name) + _confBadge(u.confidence)
       : '<span style="color:#999">no close match</span>';
     const useSugBtn = sug
-      ? ' <button class="btn" style="padding:6px 10px" onclick="saveSpAlias(' + i + ',' + JSON.stringify(sug.employee_id) + ')" data-testid="sp-use-suggestion-' + i + '">Use suggestion</button>'
+      ? ' <button class="btn" style="padding:6px 10px" onclick="saveSpAlias(' + i + ',' + JSON.stringify(sug.employee_id).replace(/"/g, '&quot;') + ')" data-testid="sp-use-suggestion-' + i + '">Use suggestion</button>'
       : '';
     return '<tr>'
       + '<td style="font-weight:600">' + _spEsc(u.sales_name) + '</td>'

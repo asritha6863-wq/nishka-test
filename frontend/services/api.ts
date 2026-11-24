@@ -602,8 +602,8 @@ export const ticketAPI = {
     api.post(`/tickets/${ticketId}/assign?assigned_by=${assignedBy}`, { assigned_to: assignedTo }),
   start: (ticketId: string, engineerId: string) =>
     api.post(`/tickets/${ticketId}/start?started_by=${engineerId}`),
-  resolve: (ticketId: string, engineerId: string, resolution: string, rootCause?: string) =>
-    api.post(`/tickets/${ticketId}/resolve?resolved_by=${engineerId}&resolution_notes=${encodeURIComponent(resolution)}&root_cause=${encodeURIComponent(rootCause || '')}`),
+  resolve: (ticketId: string, engineerId: string, resolution: string, rootCause?: string, photos?: { before_photo: string; after_photo: string }) =>
+    api.post(`/tickets/${ticketId}/resolve?resolved_by=${engineerId}&resolution_notes=${encodeURIComponent(resolution)}&root_cause=${encodeURIComponent(rootCause || '')}&before_photo=${encodeURIComponent(photos?.before_photo || '')}&after_photo=${encodeURIComponent(photos?.after_photo || '')}`),
   reopen: (ticketId: string, reopenedBy: string, reason: string) =>
     api.post(`/tickets/${ticketId}/reopen?reopened_by=${reopenedBy}`, { reason }),
   

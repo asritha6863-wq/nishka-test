@@ -42,6 +42,8 @@ import { EditTicket } from '../../components/tickets/EditTicket';
 import { ProcurementLines, ProcLine, linesFor, linesProblem } from '../../components/tickets/ProcurementLines';
 import { usePendingImages, uploadPending, PendingImages, CommentThumbs } from '../../components/tickets/CommentImages';
 import { useRefreshOnReturn } from '../../hooks/useRefreshOnReturn';
+import { FixPhotos, useFixPhotos, uploadFixPhotos } from '../../components/tickets/FixPhotos';
+import { ResendConfirmMail } from '../../components/tickets/ResendConfirmMail';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -261,6 +263,7 @@ export default function TicketDetailPage() {
   };
   useRefreshOnReturn(loadTicket, !!user && !!ticket_id);   // pt.593 — back from another screen / tab → fresh status, no trip to Home
   const shots = usePendingImages(showCommentModal);   // pt.593 — pasted / picked screenshots for the comment
+  const fix = useFixPhotos(showResolveModal);   // pt.594 — BEFORE / AFTER screenshots, required to finish
 
   const loadEngineers = async () => {
     try {
@@ -408,16 +411,23 @@ export default function TicketDetailPage() {
       else Alert.alert('Error', 'Please provide resolution notes');
       return;
     }
+    if (!fix.ready) {
+      if (Platform.OS === 'web') window.alert('Add a BEFORE and an AFTER screenshot — both are required to finish a ticket');
+      else Alert.alert('Screenshots needed', 'Add a BEFORE and an AFTER screenshot — both are required to finish a ticket');
+      return;
+    }
     setActionLoading(true);
     try {
-      await ticketAPI.resolve(ticket_id!, user!.employee_id, resolution, rootCause);
-      notify('Finished', 'Sent to the store for confirmation');
+      const ids = await uploadFixPhotos(ticket_id!, user!.employee_id, fix.value);
+      await ticketAPI.resolve(ticket_id!, user!.employee_id, resolution, rootCause, ids);
+      notify('Finished', 'Sent to the store for confirmation — with the before / after screenshots');
       setShowResolveModal(false);
       setResolution('');
       setRootCause('');
+      fix.clear();
       loadTicket();
     } catch (error: any) {
-      const msg = error.response?.data?.detail || 'Failed to resolve ticket';
+      const msg = error.response?.data?.detail || error.message || 'Failed to resolve ticket';
       if (Platform.OS === 'web') window.alert(msg);
       else Alert.alert('Error', msg);
     } finally {
@@ -792,10 +802,13 @@ export default function TicketDetailPage() {
                   {ticket.confirmation.nudges ? ` · ${ticket.confirmation.nudges} reminder${ticket.confirmation.nudges > 1 ? 's' : ''} sent` : ` · reminder after ${ticket.confirmation.remind_after_hours} h`}
                   {` · closes automatically on ${ticket.confirmation.auto_close_ddmm} if nobody replies`}
                   {(ticket.confirmation.mails || []).map((m: any, i: number) => (
-                    <Text key={i} testID={`ticket-confirm-mail-${i}`}>{`\n✉ ${m.stage === 'javeed' ? 'No-reply e-mail' : m.stage === 'remind' ? 'Reminder e-mail' : 'E-mail'} to ${(m.to || []).join(', ') || '—'}${(m.cc || []).length ? ` (copy ${m.cc.join(', ')})` : ''} · ${formatDateTime(m.at)} · ${m.status}`}</Text>
+                    <Text key={i} testID={`ticket-confirm-mail-${i}`}>{`\n✉ ${m.stage === 'javeed' ? 'No-reply e-mail' : m.stage === 'remind' ? 'Reminder e-mail' : m.stage === 'resend' ? 'Re-sent e-mail' : 'E-mail'} to ${(m.to || []).join(', ') || '—'}${(m.cc || []).length ? ` (copy ${m.cc.join(', ')})` : ''} · ${formatDateTime(m.at)} · ${m.status}`}</Text>
                   ))}
                 </Text>
               </View>
+            )}
+            {ticket.status === 'pending_confirmation' && (isAdminLike || user?.employee_id === '007' || [ticket.assigned_to, (ticket as any).resolved_by].includes(user?.employee_id)) && (
+              <ResendConfirmMail ticketId={ticket.ticket_id} onDone={loadTicket} />
             )}
             {ticket.confirm_mode === 'timeout' && (
               <View style={styles.confirmCard} testID="ticket-auto-closed-hint">
@@ -1227,7 +1240,7 @@ export default function TicketDetailPage() {
       {/* Resolve Modal */}
       <Modal visible={showResolveModal} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <ScrollView style={styles.modalContent} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 12 }}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Finish ticket</Text>
               <TouchableOpacity onPress={() => setShowResolveModal(false)}>
@@ -1253,8 +1266,9 @@ export default function TicketDetailPage() {
               placeholder="What caused this issue?"
               placeholderTextColor={Colors.textDisabled}
             />
+            <FixPhotos fix={fix} />
             <TouchableOpacity 
-              style={styles.modalButton}
+              style={[styles.modalButton, !fix.ready && { opacity: 0.55 }]}
               onPress={handleResolve}
               disabled={actionLoading}
               testID="resolve-submit-btn"
@@ -1265,7 +1279,7 @@ export default function TicketDetailPage() {
                 <Text style={styles.modalButtonText}>Finish & send to store</Text>
               )}
             </TouchableOpacity>
-          </View>
+          </ScrollView>
         </View>
       </Modal>
 

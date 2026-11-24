@@ -1326,6 +1326,9 @@ async def get_tickets(
     
     tickets = await db.tickets.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
     total = await db.tickets.count_documents(query)
+    from routes.ticket_desk import waiting_with   # pt.594 — who has it now, since when (portal dashboard)
+    for t in tickets:
+        t["waiting"] = waiting_with(t)
     
     return {"tickets": tickets, "total": total, "limit": limit, "skip": skip}
 
@@ -1670,6 +1673,18 @@ async def _guard_decider(ticket: dict, actor_id: str, verb: str) -> None:
 
 @router.post("/tickets/{ticket_id}/approve")
 async def approve_ticket(ticket_id: str, approved_by: str = ""):
+    """pt.594 — every refused approval attempt is written to the ticket's activity, so 'I approved it' is never invisible."""
+    try:
+        return await _approve_ticket(ticket_id, approved_by)
+    except HTTPException as e:
+        if approved_by and e.status_code in (400, 403, 409) and await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 1}):
+            u = await db.users.find_one({"employee_id": approved_by}, {"_id": 0, "name": 1}) or {}
+            await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "approve_refused", "performed_by": approved_by,
+                                                 "performed_by_name": u.get("name") or approved_by, "details": f"Approval attempt not recorded: {e.detail}", "created_at": datetime.now(timezone.utc)})
+        raise
+
+
+async def _approve_ticket(ticket_id: str, approved_by: str = ""):
     """Manager/Director/HOD approves the ticket, then auto-routes to configured assignee"""
     if not approved_by:
         raise HTTPException(status_code=400, detail="approved_by is required")
@@ -1990,8 +2005,22 @@ async def start_ticket(ticket_id: str, started_by: str = ""):
     
     return {"success": True, "message": "Work started — the store has been told", "status": "in_progress"}
 
+def fix_photos_for(ticket: dict, before_photo: str, after_photo: str) -> dict:
+    """pt.594 — owner: every finished ticket carries a BEFORE and an AFTER screenshot (images already attached to this ticket)."""
+    files = {a.get("attachment_id"): a for a in ticket.get("attachments") or [] if a.get("attachment_id")}
+    out = {}
+    for which, aid in (("before", before_photo), ("after", after_photo)):
+        a = files.get(str(aid or ""))
+        if not a or not str(a.get("content_type") or "").startswith("image/"):
+            raise HTTPException(status_code=400, detail="Add a BEFORE and an AFTER screenshot — both are required to finish a ticket")
+        out[which] = {k: a.get(k) for k in ("attachment_id", "filename", "content_type")}
+    if out["before"]["attachment_id"] == out["after"]["attachment_id"]:
+        raise HTTPException(status_code=400, detail="The BEFORE and AFTER screenshots must be two different pictures")
+    return out
+
+
 @router.post("/tickets/{ticket_id}/resolve")
-async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes: str = "", root_cause: str = ""):
+async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes: str = "", root_cause: str = "", before_photo: str = "", after_photo: str = ""):
     """IT Engineer resolves the ticket - sends to store for confirmation"""
     if not resolved_by:
         raise HTTPException(status_code=400, detail="resolved_by is required")
@@ -2010,6 +2039,7 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
         raise HTTPException(status_code=400, detail="Setup tickets are closed with “Hand over & resolve” so the login details reach the requester sealed")
     if ticket.get("payment_correction") and not (ticket["payment_correction"].get("corrected")):  # pt.329
         raise HTTPException(status_code=400, detail="Record the fix with “Corrected in JewelStep” on the payment-mode correction card — that closes the ticket")
+    photos = fix_photos_for(ticket, before_photo, after_photo)
     
     engineer = await db.users.find_one({"employee_id": resolved_by}, {"_id": 0})
     now = datetime.now(timezone.utc)
@@ -2031,6 +2061,8 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
             "root_cause": root_cause,
             "resolved_at": now,
             "resolved_by": resolved_by,
+            "resolved_by_name": engineer.get("name", resolved_by) if engineer else resolved_by,
+            "fix_photos": photos,
             "updated_at": now
         }}
     )

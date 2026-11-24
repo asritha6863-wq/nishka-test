@@ -2591,7 +2591,10 @@ function _empExportBar(users) {
   (window._portalDepts || []).forEach(function (d) { var n = ((d && d.name) || '').trim().toUpperCase(); if (n) deptSet[n] = 1; });
   var depts = Object.keys(deptSet).sort();
   var statuses = (typeof EMP_STATUS_OPTIONS !== 'undefined' ? EMP_STATUS_OPTIONS : ['VISIT VISA', 'PROBATION', 'CONFIRMED', 'NOTICE PERIOD']);
-  var h = '<div id="emp-export-bar" data-testid="emp-export-bar" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;margin-bottom:14px;background:#FDF7F9;border:1px solid #F0D4DB;border-radius:10px">';
+  window._empBranchUsers = users || [];
+  setTimeout(_empBranchWarn, 0);   // pt.594 — staff saved with a branch that is not in the Branch list (e.g. 'QUOZ' vs 'AL QUOZ')
+  var h = '<div id="emp-branch-warn" data-testid="emp-branch-warn"></div>';
+  h += '<div id="emp-export-bar" data-testid="emp-export-bar" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;margin-bottom:14px;background:#FDF7F9;border:1px solid #F0D4DB;border-radius:10px">';
   h += '<span style="font-size:11px;font-weight:700;letter-spacing:0.6px;color:#7A1E38;text-transform:uppercase" title="These filters narrow the list below AND the exports">Filter &amp; export</span>';
   h += '<select id="emp-export-branch" data-testid="export-filter-branch" onchange="filterUsers()" style="' + sel + '"><option value="">All branches</option>' + branches.map(function (b) { return '<option value="' + b.branch_id + '">' + (b.name || b.branch_id) + '</option>'; }).join('') + '</select>';
   h += '<select id="emp-export-dept" data-testid="export-filter-department" onchange="filterUsers()" style="' + sel + '"><option value="">All departments</option>' + depts.map(function (d) { return '<option value="' + d + '">' + d + '</option>'; }).join('') + '</select>';
@@ -2614,6 +2617,45 @@ function _empExportBar(users) {
   setTimeout(_empLoadExportPerms, 0);
   return h;
 }
+// pt.594 — a staff branch that is not in Branch Management splits one store in two (tickets, approvals, rosters miss them): warn + one-tap fix
+async function _empBranchWarn() {
+  var box = document.getElementById('emp-branch-warn'); if (!box) return;
+  var d; try { var r = await fetch(API + '/branches/unmatched-spellings', {cache: 'no-store'}); if (!r.ok) return; d = await r.json(); } catch (e) { return; }
+  var rows = d.spellings || [];
+  if (!rows.length) { box.innerHTML = ''; return; }
+  var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (ch) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]; }); };
+  var key = function (v) { return String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); };
+  var h = '<div style="border:1px solid #FCA5A5;background:#FEF2F2;border-radius:10px;padding:12px 14px;margin-bottom:12px">';
+  h += '<div style="font-weight:800;color:#991B1B;font-size:14px"><i class="fas fa-exclamation-triangle" style="margin-right:6px"></i>Branch name mismatch</div>';
+  h += '<div style="font-size:12.5px;color:#7F1D1D;margin:3px 0 8px">These staff have a branch that is not in the Branch list, so tickets, approvals, rosters and reports treat them as a different store. Move them to the right branch:</div>';
+  rows.forEach(function (s) {
+    var k = key(s.spelling);
+    var who = (window._empBranchUsers || []).filter(function (u) { return String(u.branch_id || '').trim().toUpperCase() === String(s.spelling).toUpperCase(); })
+      .map(function (u) { return esc(u.employee_id) + ' ' + esc(String(u.name || '').split(' ')[0]); });
+    var opts = (d.active_branches || []).map(function (b) { return '<option value="' + esc(b) + '"' + (s.resolves_to === b ? ' selected' : '') + '>' + esc(b) + '</option>'; }).join('');
+    h += '<div data-testid="emp-branch-warn-' + k + '" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 0;border-top:1px solid #FECACA;font-size:12.5px">';
+    h += '<b>"' + esc(s.spelling) + '"</b><span style="color:#7F1D1D">' + s.staff + ' staff' + (who.length ? ' · ' + who.join(', ') : '') + '</span><span style="flex:1"></span>';
+    if (_empCanViewFull()) h += 'Move to <select id="emp-bw-to-' + k + '" data-testid="emp-branch-warn-to-' + k + '" style="padding:4px 6px;border:1px solid #FCA5A5;border-radius:6px;font-size:12px">' + (s.resolves_to ? '' : '<option value="">Pick the branch…</option>') + opts + '</select>';
+    h += _empCanViewFull() ? '<button class="btn" data-testid="emp-branch-warn-fix-' + k + '" data-spelling="' + esc(s.spelling) + '" onclick="_empBranchFix(this.dataset.spelling)" style="background:#B91C1C;color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:700">Fix now</button></div>'
+      : '<span style="color:#7F1D1D;font-size:12px">Ask an admin to fix it</span></div>';
+  });
+  box.innerHTML = h + '<div id="emp-branch-warn-msg" data-testid="emp-branch-warn-msg" style="font-size:12.5px;font-weight:700"></div></div>';
+}
+async function _empBranchFix(spelling) {
+  var k = String(spelling || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  var sel = document.getElementById('emp-bw-to-' + k), target = sel && sel.value, msg = document.getElementById('emp-branch-warn-msg');
+  if (!target) { if (msg) { msg.style.color = '#B91C1C'; msg.textContent = 'Pick the branch first'; } return; }
+  var call = function (commit) { return fetch(API + '/branches/' + encodeURIComponent(target) + '/absorb-spelling', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({spelling: spelling, commit: commit})}).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.detail || 'HTTP ' + r.status); return j; }); }); };
+  try {
+    var prev = await call(false);
+    var what = Object.keys(prev.changes || {}).map(function (x) { return x + ': ' + prev.changes[x]; }).join('\n') || 'no records';
+    if (!confirm('Move "' + spelling + '" to ' + prev.branch + '?\n\nRecords that will be corrected:\n' + what + '\n\n"' + spelling + '" is then remembered as another spelling of ' + prev.branch + ', so uploads fold into it too.')) return;
+    var res = await call(true);
+    if (msg) { msg.style.color = '#047857'; msg.textContent = 'Done — ' + res.rows + ' record(s) now read ' + res.branch + '.'; }
+    setTimeout(function () { var c = document.getElementById('page-content'); if (c) renderUsers(c); }, 900);
+  } catch (e) { if (msg) { msg.style.color = '#B91C1C'; msg.textContent = e.message; } }
+}
+
 async function _empLoadExportPerms() {
   try {
     var r = await fetch(API + '/employees/export/permissions');

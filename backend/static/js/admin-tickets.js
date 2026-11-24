@@ -756,43 +756,35 @@ async function renderTicketDashboard(c) {
     const users = await usersRes.json();
     const depts = await deptsRes.json();
     
-    // Stats
+    // pt.594 — every status lands in the right bucket (pending approvals were counted as "Resolved" before)
+    const bucket = s => s==='pending_approval' ? 'approval' : TK_WITH_TEAM.includes(s) ? 'team' : s==='pending_confirmation' ? 'store' : (s==='resolved'||s==='closed') ? 'done' : 'other';
     const total = tickets.length;
-    const open = tickets.filter(t=>t.status==='open').length;
-    const inProgress = tickets.filter(t=>t.status==='in_progress').length;
-    const resolved = tickets.filter(t=>t.status==='resolved'||t.status==='closed').length;
-    const critical = tickets.filter(t=>t.priority==='critical'||t.priority==='high').length;
-    
-    // By department
+    const n = k => tickets.filter(t=>bucket(t.status)===k).length;
+    const critical = tickets.filter(t=>(t.priority==='critical'||t.priority==='high') && !['resolved','closed','rejected','cancelled'].includes(t.status)).length;
     const byDept = {};
     tickets.forEach(t => {
-      const dept = t.department || 'Unassigned';
-      if(!byDept[dept]) byDept[dept] = {open:0,in_progress:0,resolved:0,total:0};
-      byDept[dept].total++;
-      if(t.status==='open') byDept[dept].open++;
-      else if(t.status==='in_progress') byDept[dept].in_progress++;
-      else byDept[dept].resolved++;
+      const dept = t.department || t.routed_to_department || 'Unassigned';
+      if(!byDept[dept]) byDept[dept] = {approval:0,team:0,store:0,done:0,other:0,total:0};
+      byDept[dept].total++; byDept[dept][bucket(t.status)]++;
     });
     
-    let html = '<div class="card"><h3>Ticketing Dashboard</h3>';
+    let html = '<div class="card" data-testid="tk-dash"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="flex:1;margin:0">Ticketing Dashboard</h3><span style="font-size:12px;color:#6B7280" data-testid="tk-dash-updated">Updated '+new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})+' · refreshes every minute</span><button class="btn btn-secondary" style="font-size:12px;padding:5px 12px" onclick="tkDashRefresh(true)" data-testid="tk-dash-refresh">↻ Refresh</button></div>';
+    html += '<p style="font-size:12.5px;color:#6B7280;margin:6px 0 14px">Click a ticket ID to see its full progress, who it is waiting with and — for admins and Mr. Javeed — remind, escalate, approve on behalf or reassign.</p>';
     html += '<div id="tk-pending-box" data-testid="tk-pending-box"></div>';   // pt.572 — tickets waiting for MY approval (tick + Approve all)
-    html += '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:20px">';
-    html += '<div style="text-align:center;padding:16px;background:#F0F9FF;border-radius:8px"><h2 style="color:#3B82F6;margin:0">'+total+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Total Tickets</p></div>';
-    html += '<div style="text-align:center;padding:16px;background:#FEF3C7;border-radius:8px"><h2 style="color:#F59E0B;margin:0">'+open+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Open</p></div>';
-    html += '<div style="text-align:center;padding:16px;background:#DBEAFE;border-radius:8px"><h2 style="color:#2563EB;margin:0">'+inProgress+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">In Progress</p></div>';
-    html += '<div style="text-align:center;padding:16px;background:#D1FAE5;border-radius:8px"><h2 style="color:#10B981;margin:0">'+resolved+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">Resolved</p></div>';
-    html += '<div style="text-align:center;padding:16px;background:#FEE2E2;border-radius:8px"><h2 style="color:#EF4444;margin:0">'+critical+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">High Priority</p></div>';
+    html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:20px">';
+    [['Total tickets', total, '#3B82F6', '#F0F9FF', 'total'], ['Waiting approval', n('approval'), '#B45309', '#FEF3C7', 'approval'], ['With the team', n('team'), '#2563EB', '#DBEAFE', 'team'],
+     ['Waiting store confirmation', n('store'), '#0F766E', '#CCFBF1', 'store'], ['Resolved / closed', n('done'), '#10B981', '#D1FAE5', 'done'], ['High priority open', critical, '#EF4444', '#FEE2E2', 'high']].forEach(([l, v, col, bg, k]) => {
+      html += '<div style="text-align:center;padding:16px;background:'+bg+';border-radius:8px" data-testid="tk-stat-'+k+'"><h2 style="color:'+col+';margin:0">'+v+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">'+l+'</p></div>';
+    });
     html += '</div>';
     
     // Department breakdown
     html += '<h4 style="color:#C04365;margin:16px 0 8px">By Department</h4>';
-    html += '<table><tr><th>Department</th><th>Total</th><th>Open</th><th>In Progress</th><th>Resolved</th></tr>';
+    html += '<table data-testid="tk-dept-table"><tr><th>Department</th><th>Total</th><th>Waiting approval</th><th>With the team</th><th>Waiting store</th><th>Resolved / closed</th></tr>';
+    const pill = (v, bg, col) => '<td><span style="background:'+bg+';color:'+col+';padding:2px 8px;border-radius:4px;font-size:12px">'+v+'</span></td>';
     Object.keys(byDept).sort().forEach(dept => {
       const d = byDept[dept];
-      html += '<tr><td><strong>'+dept+'</strong></td><td>'+d.total+'</td>';
-      html += '<td><span style="background:#FEF3C7;color:#92400E;padding:2px 8px;border-radius:4px;font-size:12px">'+d.open+'</span></td>';
-      html += '<td><span style="background:#DBEAFE;color:#1D4ED8;padding:2px 8px;border-radius:4px;font-size:12px">'+d.in_progress+'</span></td>';
-      html += '<td><span style="background:#D1FAE5;color:#065F46;padding:2px 8px;border-radius:4px;font-size:12px">'+d.resolved+'</span></td></tr>';
+      html += '<tr><td><strong>'+_ebEsc(dept)+'</strong></td><td>'+d.total+'</td>'+pill(d.approval,'#FEF3C7','#92400E')+pill(d.team,'#DBEAFE','#1D4ED8')+pill(d.store,'#CCFBF1','#115E59')+pill(d.done,'#D1FAE5','#065F46')+'</tr>';
     });
     html += '</table>';
     
@@ -805,30 +797,35 @@ async function renderTicketDashboard(c) {
       const canDel = _tkCanDelete();   // pt.585 — SuperAdmin / 007
       window._tkSel = new Set();   // pt.586 — tick 1 to 5 tickets (no "select all"), then Delete selected
       if(canDel) html += '<div id="tk-bulk-bar" data-testid="tk-bulk-bar" style="display:none;position:sticky;top:0;z-index:5;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:13px"><b id="tk-bulk-count" data-testid="tk-bulk-count">0</b> ticked (max 5) <button class="btn" style="background:#B91C1C;color:#fff;padding:4px 12px;font-size:12px;margin-left:10px" data-testid="tk-bulk-delete" onclick="tkBulkDelete()">Delete selected</button> <button class="btn" style="padding:4px 10px;font-size:12px" data-testid="tk-bulk-clear" onclick="tkSelClear()">Untick all</button></div>';
-      html += '<table><tr>'+(canDel?'<th style="width:28px"></th>':'')+'<th>Ticket ID</th><th>Subject</th><th>Created By</th><th>Department</th><th>Priority</th><th>Status</th><th>Created</th><th>Approval</th>'+(canDel?'<th></th>':'')+'</tr>';
+      html += '<table data-testid="tk-all-table"><tr>'+(canDel?'<th style="width:28px"></th>':'')+'<th>Ticket ID</th><th>Subject</th><th>Created By</th><th>Department</th><th>Priority</th><th>Status</th><th>Created</th><th>Now with</th>'+(canDel?'<th></th>':'')+'</tr>';
       const priorityColors = {critical:'#EF4444',high:'#F97316',medium:'#F59E0B',low:'#10B981'};
-      const statusColors = {open:'#F59E0B',in_progress:'#3B82F6',resolved:'#10B981',closed:'#6B7280'};
+      const statusColors = TK_STATUS_COL;
       tickets.sort((a,b) => new Date(b.created_at||0) - new Date(a.created_at||0)).forEach(t => {
         const creator = users.find(u=>u.employee_id===t.created_by);
         const creatorName = creator ? creator.name : (t.created_by||'-');
         const ts = t.created_at ? fmtDate(t.created_at) : '-';
         const pColor = priorityColors[t.priority] || '#999';
         const sColor = statusColors[t.status] || '#999';
-        html += '<tr>'+(canDel?'<td>'+_tkSelBox(t.ticket_id)+'</td>':'')+'<td><strong>'+(t.ticket_id||'-')+'</strong></td>';
+        html += '<tr data-testid="tk-row-'+_ebEsc(t.ticket_id)+'">'+(canDel?'<td>'+_tkSelBox(t.ticket_id)+'</td>':'')+'<td><a href="#" onclick="tkOpen('+_catArg(t.ticket_id)+');return false;" data-testid="tk-open-'+_ebEsc(t.ticket_id)+'" style="font-weight:800;color:#C04365;text-decoration:underline">'+_ebEsc(t.ticket_id||'-')+'</a></td>';
         html += '<td>'+(t.subject||t.title||'-')+'</td>';
         html += '<td style="font-size:12px">'+creatorName+'</td>';
         html += '<td>'+(t.department||'-')+'</td>';
         html += '<td><span style="background:'+pColor+'20;color:'+pColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+(t.priority||'medium').toUpperCase()+'</span></td>';
         html += '<td><span style="background:'+sColor+'20;color:'+sColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+(t.status||'open').replace(/_/g,' ').toUpperCase()+'</span></td>';
-        html += '<td style="font-size:12px">'+ts+'</td><td style="font-size:12px">'+tkResendCell(t, meId)+'</td>';
+        html += '<td style="font-size:12px">'+ts+'</td><td style="font-size:12px;min-width:170px">'+(t.status === 'pending_approval' && tkResendCell(t, meId) ? tkResendCell(t, meId) : tkWaitCell(t))+'</td>';
         if(canDel) html += '<td><button class="btn" style="background:#FEF2F2;color:#B91C1C;border:1px solid #FCA5A5;padding:3px 10px;font-size:11px" data-testid="tk-delete-'+t.ticket_id+'" onclick="tkDeleteTicket('+_catArg(t.ticket_id)+')">Delete</button></td>';
         html += '</tr>';
       });
       html += '</table>';
     }
     html += '</div>';
+    html += '<div class="card" id="tk-lb-card" data-testid="tk-lb-card" style="margin-top:16px"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><h3 style="flex:1;margin:0;color:var(--primary)">Store rating leaderboard · IT</h3><input type="month" id="tk-lb-month" data-testid="tk-lb-month" onchange="tkLeaderboard()" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px"></div><div id="tk-lb"><p style="color:#888;font-size:13px">Loading…</p></div></div>';
     if(_tkCanDelete()) html += '<div class="card" id="tk-test-box" data-testid="tk-test-box" style="margin-top:16px"></div><div class="card" id="tk-deleted-box" data-testid="tk-deleted-box" style="margin-top:16px"></div>';
+    const lbMonth = (document.getElementById('tk-lb-month')||{}).value || '';
     c.innerHTML = html;
+    window._tkDashC = c; _tkDashTimer();
+    if (lbMonth) document.getElementById('tk-lb-month').value = lbMonth;
+    tkLeaderboard();
     renderTkPending(document.getElementById('tk-pending-box'), users, c);
     if(_tkCanDelete()) { renderTkTests(document.getElementById('tk-test-box')); renderTkDeleted(document.getElementById('tk-deleted-box')); }
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
@@ -1139,4 +1136,149 @@ async function renderTkTests(box) {
     if (!document.getElementById('tk-bulk-bar')) box.insertAdjacentHTML('afterbegin', '<div id="tk-bulk-bar" data-testid="tk-bulk-bar" style="display:none;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:13px"><b id="tk-bulk-count" data-testid="tk-bulk-count">0</b> ticked (max 5) <button class="btn" style="background:#B91C1C;color:#fff;padding:4px 12px;font-size:12px;margin-left:10px" data-testid="tk-bulk-delete" onclick="tkBulkDelete()">Delete selected</button> <button class="btn" style="padding:4px 10px;font-size:12px" data-testid="tk-bulk-clear" onclick="tkSelClear()">Untick all</button></div>');
     _tkSelSync();
   } catch (e) { box.innerHTML = '<p style="color:red">Test tickets: ' + e.message + '</p>'; }
+}
+
+
+// pt.594 — Ticket desk: full progress, who it is waiting with, and (admins + Mr. Javeed) remind / escalate now / approve on behalf / reassign
+const TK_WITH_TEAM = ['open', 'approved', 'assigned', 'in_progress', 'escalated', 'waiting_user', 'pending_procurement', 'ready_for_collection'];
+const TK_STATUS_COL = {open:'#F59E0B', pending_approval:'#B45309', approved:'#2563EB', assigned:'#2563EB', in_progress:'#1D4ED8', escalated:'#B91C1C', waiting_user:'#7C3AED',
+  pending_procurement:'#9333EA', ready_for_collection:'#0E7490', pending_confirmation:'#0F766E', resolved:'#10B981', closed:'#6B7280', rejected:'#B91C1C', cancelled:'#6B7280'};
+function _tkAge(h) { return h == null ? '' : h < 1 ? Math.max(1, Math.round(h * 60)) + ' min' : h < 48 ? Math.round(h) + ' h' : Math.round(h / 24) + ' days'; }
+function tkWaitCell(t) {
+  const w = t.waiting;
+  if (!w) return '<span style="color:#9CA3AF">—</span>';
+  return '<div data-testid="tk-waiting-' + _ebEsc(t.ticket_id) + '" style="color:' + ((w.hours || 0) >= 24 ? '#B91C1C' : '#92400E') + '">⏳ <b>' + _ebEsc(w.name || '—') + '</b>'
+    + '<div style="font-size:11px;color:#6B7280">' + _ebEsc(w.label) + (w.since_ddmm ? ' · since ' + _ebEsc(w.since_ddmm) : '') + (w.hours != null ? ' (' + _tkAge(w.hours) + ')' : '') + '</div></div>';
+}
+
+let _tkTimer = null;
+function _tkDashTimer() {
+  if (_tkTimer) return;
+  _tkTimer = setInterval(() => tkDashRefresh(false), 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tkDashRefresh(false); });
+}
+function tkDashRefresh(force) {
+  const c = window._tkDashC;
+  if (!c || !c.isConnected || !c.querySelector('[data-testid="tk-dash"]')) return;
+  const busy = document.getElementById('tk-desk-modal') || (window._tkSel && window._tkSel.size) || c.querySelector('.tk-pick:checked');
+  if (!force && (busy || document.visibilityState !== 'visible')) return;
+  renderTicketDashboard(c);
+}
+
+function tkClose() { const m = document.getElementById('tk-desk-modal'); if (m) m.remove(); tkDashRefresh(false); }
+
+async function tkOpen(id, note) {
+  let m = document.getElementById('tk-desk-modal');
+  if (!m) {
+    m = document.createElement('div'); m.id = 'tk-desk-modal'; m.setAttribute('data-testid', 'tk-desk-modal');
+    m.style.cssText = 'position:fixed;inset:0;background:rgba(17,24,39,.45);z-index:9999;display:flex;justify-content:flex-end';
+    m.addEventListener('click', e => { if (e.target === m) tkClose(); });
+    m.innerHTML = '<div id="tk-desk-panel" style="background:#fff;width:min(760px,100%);height:100%;overflow:auto;padding:22px 26px;box-shadow:-8px 0 30px rgba(0,0,0,.18)"></div>';
+    document.body.appendChild(m);
+  }
+  const panel = document.getElementById('tk-desk-panel');
+  if (!note) panel.innerHTML = '<p style="color:#6B7280">Loading ' + _ebEsc(id) + '…</p>';
+  try {
+    const q = '?_t=' + Date.now();
+    const [r1, r2] = await Promise.all([fetch(API + '/tickets/' + encodeURIComponent(id) + q, {cache: 'no-store'}), fetch(API + '/ticket-desk/' + encodeURIComponent(id) + q, {cache: 'no-store'})]);
+    const d = await r1.json().catch(() => ({}));
+    if (!r1.ok) throw new Error(d.detail || 'HTTP ' + r1.status);
+    const s = r2.ok ? await r2.json() : {actions: {}, can_act: false, waiting: null};
+    panel.innerHTML = _tkDeskHtml(d.ticket, d.activity || [], s, note);
+  } catch (e) {
+    panel.innerHTML = '<p style="color:#B91C1C;font-weight:600" data-testid="tk-desk-error">' + _ebEsc(e.message) + '</p><button class="btn" onclick="tkClose()" data-testid="tk-desk-close">Close</button>';
+  }
+}
+
+function _tkDeskHtml(t, act, s, note) {
+  const id = t.ticket_id, w = s.waiting, a = s.actions || {}, col = TK_STATUS_COL[t.status] || '#6B7280';
+  const sec = (title, body, tid) => '<div style="margin-top:18px" data-testid="' + tid + '"><div style="font-size:11px;font-weight:800;letter-spacing:.08em;color:#9CA3AF;text-transform:uppercase;margin-bottom:8px">' + title + '</div>' + body + '</div>';
+  let h = '<div style="display:flex;align-items:flex-start;gap:12px"><div style="flex:1"><div style="font-size:12px;color:#9CA3AF;font-weight:700" data-testid="tk-desk-id">' + _ebEsc(id) + '</div>'
+    + '<h3 style="margin:2px 0 6px;font-size:20px">' + _ebEsc(t.title || t.type_name || '') + '</h3>'
+    + '<span style="background:' + col + '20;color:' + col + ';padding:3px 10px;border-radius:999px;font-size:11px;font-weight:800" data-testid="tk-desk-status">' + _ebEsc(String(t.status || '').replace(/_/g, ' ').toUpperCase()) + '</span>'
+    + '<div style="font-size:12.5px;color:#4B5563;margin-top:8px">' + _ebEsc([t.store_name || t.store_id, t.type_name, 'raised by ' + (t.created_by_name || t.created_by), (t.priority || 'medium').toUpperCase(), t.created_at ? fmtDate(t.created_at) : ''].filter(Boolean).join(' · ')) + '</div></div>'
+    + '<button class="btn" onclick="tkClose()" data-testid="tk-desk-close" style="font-size:18px;padding:2px 10px">×</button></div>';
+  if (note) h += '<div data-testid="tk-desk-msg" style="margin-top:12px;padding:9px 12px;border-radius:8px;font-size:13px;font-weight:600;background:' + (note.ok ? '#ECFDF5;color:#065F46;border:1px solid #A7F3D0' : '#FEF2F2;color:#B91C1C;border:1px solid #FCA5A5') + '">' + _ebEsc(note.text) + '</div>';
+  h += '<div data-testid="tk-desk-waiting" style="margin-top:14px;padding:14px 16px;border-radius:12px;background:' + (w ? ((w.hours || 0) >= 24 ? '#FEF2F2' : '#FFFBEB') : '#F3F4F6') + '">'
+    + (w ? '<div style="font-size:11px;font-weight:800;color:#92400E;letter-spacing:.08em">NOW WAITING WITH</div><div style="font-size:18px;font-weight:800;margin-top:2px">' + _ebEsc(w.name || '—') + '</div><div style="font-size:12.5px;color:#4B5563">for ' + _ebEsc(w.label) + (w.since_ddmm ? ' · since ' + _ebEsc(w.since_ddmm) : '') + (w.hours != null ? ' · ' + _tkAge(w.hours) : '') + '</div>'
+      : '<b style="color:#374151">Nothing is waiting — this ticket is ' + _ebEsc(String(t.status || '').replace(/_/g, ' ')) + '.</b>')
+    + (s.last_reminder ? '<div style="font-size:11.5px;color:#6B7280;margin-top:6px" data-testid="tk-desk-last-reminder">Last reminder ' + fmtDate(s.last_reminder.at) + ' by ' + _ebEsc(s.last_reminder.by_name) + ' → ' + _ebEsc(s.last_reminder.to) + '</div>' : '') + '</div>';
+  if (s.can_act) {
+    const btn = (k, label, bg) => {
+      const x = a[k] || {};
+      return '<div style="margin-bottom:8px"><button class="btn" data-testid="tk-desk-' + k + '" ' + (x.ok ? '' : 'disabled ') + 'onclick="tkDeskAct(' + _catArg(id) + ',\'' + k + '\')" style="background:' + (x.ok ? bg : '#E5E7EB') + ';color:' + (x.ok ? '#fff' : '#9CA3AF') + ';border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12.5px;cursor:' + (x.ok ? 'pointer' : 'not-allowed') + '">' + label + '</button>'
+        + (x.ok ? '' : '<span style="font-size:11.5px;color:#9CA3AF;margin-left:8px">' + _ebEsc(x.why || '') + '</span>') + '</div>';
+    };
+    const who = (w && w.name) || '';
+    const remindLabel = t.status === 'pending_confirmation' ? 'Re-send the confirmation e-mail to the store' : t.status === 'pending_approval' ? 'Send reminder to ' + _ebEsc(who) + ' (fresh approval link)' : 'Send reminder to ' + _ebEsc(who || 'the owner');
+    let body = '<textarea id="tk-desk-note" data-testid="tk-desk-note" rows="2" placeholder="Optional note — goes with the reminder / escalation / reassignment" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;margin-bottom:10px"></textarea>';
+    body += btn('remind', '⏰ ' + remindLabel, '#B45309');
+    body += btn('escalate', '⚠ Escalate now' + ((a.escalate || {}).to ? ' → Level ' + a.escalate.level + ' · ' + _ebEsc(a.escalate.to) : ''), '#B91C1C');
+    body += btn('approve', '✔ Approve on behalf of ' + _ebEsc(t.pending_approval_by_name || t.pending_approval_by || 'the approver'), '#047857');
+    if ((a.reassign || {}).ok) {
+      body += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="tk-desk-to" data-testid="tk-desk-to" style="padding:7px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;min-width:240px"><option value="">Reassign to…</option>'
+        + (s.it_people || []).filter(p => p.employee_id !== t.assigned_to).map(p => '<option value="' + _ebEsc(p.employee_id) + '">' + _ebEsc(p.name) + ' (' + _ebEsc(p.employee_id) + ')' + (p.designation ? ' · ' + _ebEsc(p.designation) : '') + '</option>').join('')
+        + '</select><button class="btn" data-testid="tk-desk-reassign" onclick="tkDeskAct(' + _catArg(id) + ',\'reassign\')" style="background:#1D4ED8;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12.5px">Reassign</button></div>';
+    } else body += '<div style="font-size:11.5px;color:#9CA3AF" data-testid="tk-desk-reassign-why">Reassign: ' + _ebEsc((a.reassign || {}).why || '') + '</div>';
+    h += sec('Actions · admins and Mr. Javeed', body, 'tk-desk-actions');
+  } else h += '<p style="font-size:12px;color:#6B7280;margin-top:10px" data-testid="tk-desk-readonly">Only admins and Mr. Javeed can remind, escalate, approve on behalf or reassign from here.</p>';
+  const tl = t.timeline || {};
+  const icon = {done: ['✔', '#047857'], current: ['●', '#B45309'], todo: ['○', '#9CA3AF'], skipped: ['–', '#9CA3AF'], failed: ['✖', '#B91C1C']};
+  h += sec('Progress' + (tl.sentence ? ' · ' + _ebEsc(tl.sentence) : ''), (tl.steps || []).map((st, i) => {
+    const [ic, c] = icon[st.state] || icon.todo;
+    return '<div data-testid="tk-step-' + i + '" style="display:flex;gap:10px;padding:7px 0;border-left:2px solid ' + (st.state === 'todo' ? '#E5E7EB' : c) + ';margin-left:8px;padding-left:12px' + (st.state === 'current' ? ';background:#FFFBEB' : '') + '"><b style="color:' + c + ';width:14px">' + ic + '</b><div><div style="font-weight:700;font-size:13px;color:' + (st.state === 'todo' ? '#9CA3AF' : '#111827') + '">' + _ebEsc(st.label) + '</div><div style="font-size:12px;color:#6B7280">' + _ebEsc([st.by, st.at, st.detail].filter(Boolean).join(' · ')) + '</div></div></div>';
+  }).join('') || '<p style="color:#9CA3AF;font-size:12.5px">No progress recorded.</p>', 'tk-desk-progress');
+  const fp = t.fix_photos || {};
+  if (fp.before && fp.after) {
+    const img = (k, l, c) => '<div style="flex:1;text-align:center"><div style="font-size:11px;font-weight:800;color:' + c + '">' + l + '</div><a href="' + API + '/tickets/' + encodeURIComponent(id) + '/attachments/' + encodeURIComponent(fp[k].attachment_id) + '" target="_blank"><img data-testid="tk-desk-photo-' + k + '" src="' + API + '/tickets/' + encodeURIComponent(id) + '/attachments/' + encodeURIComponent(fp[k].attachment_id) + '" style="width:100%;max-height:220px;object-fit:contain;border:1px solid #E5E7EB;border-radius:8px;margin-top:4px"></a></div>';
+    h += sec('Before / after', '<div style="display:flex;gap:10px">' + img('before', 'BEFORE', '#B45309') + img('after', 'AFTER', '#047857') + '</div>', 'tk-desk-photos');
+  }
+  const esc = (t.escalation_history || []).map(e => '<div style="font-size:12.5px;color:#9A3412;padding:3px 0">↑ Level ' + e.level + ' · <b>' + _ebEsc(e.employee_name || e.employee_id) + '</b> · ' + fmtDate(e.escalated_at) + (e.reason ? ' · ' + _ebEsc(e.reason) : '') + '</div>').join('');
+  const mails = (t.confirm_mails || []).map(x => '<div style="font-size:12.5px;color:#115E59;padding:3px 0">✉ ' + _ebEsc(x.stage) + ' → ' + _ebEsc((x.to || []).join(', ') || '—') + ((x.cc || []).length ? ' (copy ' + _ebEsc(x.cc.join(', ')) + ')' : '') + ' · ' + fmtDate(x.at) + ' · ' + _ebEsc(x.status) + '</div>').join('');
+  const rem = (t.desk_reminders || []).map(x => '<div style="font-size:12.5px;color:#92400E;padding:3px 0">⏰ ' + fmtDate(x.at) + ' · ' + _ebEsc(x.by_name) + ' → ' + _ebEsc(x.to) + (x.note ? ' · ' + _ebEsc(x.note) : '') + '</div>').join('');
+  if (esc || mails || rem) h += sec('Reminders · escalations · store e-mails', rem + esc + mails, 'tk-desk-chasers');
+  const acts = act.slice().sort((x, y) => new Date(y.created_at || 0) - new Date(x.created_at || 0)).slice(0, 20);
+  h += sec('Activity · latest ' + acts.length, acts.map(x => '<div style="font-size:12.5px;padding:5px 0;border-bottom:1px solid #F3F4F6' + (x.action === 'approve_refused' ? ';color:#B91C1C' : '') + '"><b>' + _ebEsc(x.performed_by_name || x.performed_by || '') + '</b> · ' + _ebEsc(String(x.action || '').replace(/_/g, ' ')) + ' · <span style="color:#6B7280">' + fmtDate(x.created_at) + '</span><div style="color:#4B5563">' + _ebEsc(x.details || '') + '</div></div>').join('') || '<p style="color:#9CA3AF">No activity.</p>', 'tk-desk-activity');
+  return h;
+}
+
+async function tkDeskAct(id, kind) {
+  const body = {note: (document.getElementById('tk-desk-note') || {}).value || ''};
+  if (kind === 'reassign') {
+    body.to = (document.getElementById('tk-desk-to') || {}).value || '';
+    if (!body.to) return tkOpen(id, {ok: false, text: 'Pick who should take the ticket'});
+  }
+  const ask = {remind: 'Send the reminder now?', escalate: 'Escalate this ticket to the next level now?', approve: 'Approve this ticket on the approver\'s behalf? It moves on to the next step straight away.', reassign: 'Move this ticket to the selected person? They must press Start Work again.'};
+  if (!confirm(ask[kind])) return;
+  document.querySelectorAll('#tk-desk-panel button').forEach(b => { b.disabled = true; });
+  try {
+    const r = await fetch(API + '/ticket-desk/' + encodeURIComponent(id) + '/' + kind, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    await tkOpen(id, {ok: true, text: d.message || 'Done'});
+  } catch (e) { await tkOpen(id, {ok: false, text: e.message}); }
+}
+
+async function tkLeaderboard() {
+  const out = document.getElementById('tk-lb'); if (!out) return;
+  const month = (document.getElementById('tk-lb-month') || {}).value || '';
+  try {
+    const r = await fetch(API + '/tickets/escalation/rating-leaderboard' + (month ? '?month=' + encodeURIComponent(month) : ''), {cache: 'no-store'});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    const mi = document.getElementById('tk-lb-month'); if (mi && !mi.value) mi.value = d.month;
+    const me = String((currentUser && currentUser.employee_id) || '');
+    let h = '<p style="font-size:12px;color:#6B7280;margin-bottom:8px">' + _ebEsc(d.rule) + ' · low = ' + d.low_max + '★ or less</p>';
+    if (!d.full) {
+      h += d.mine ? '<div data-testid="tk-lb-mine" style="padding:14px;border-radius:10px;background:#FDF2F5;font-size:14px">Your rank: <b style="font-size:20px;color:#C04365">#' + d.mine.rank + '</b> of ' + d.of + ' · ★ ' + d.mine.avg + ' from ' + d.mine.rated + ' rating' + (d.mine.rated === 1 ? '' : 's') + '</div>'
+        : '<p data-testid="tk-lb-empty" style="color:#888;font-size:13px">No store ratings for you in ' + _ebEsc(d.month) + ' yet.</p>';
+      out.innerHTML = h; return;
+    }
+    if (!(d.rows || []).length) { out.innerHTML = h + '<p data-testid="tk-lb-empty" style="color:#888;font-size:13px">No store ratings in ' + _ebEsc(d.month) + ' yet.</p>'; return; }
+    h += '<table data-testid="tk-lb-table" style="width:100%;font-size:13px"><tr><th>Rank</th><th>IT person</th><th>Average</th><th>Ratings</th><th>5 ★</th><th>Low</th></tr>';
+    d.rows.forEach(x => {
+      h += '<tr data-testid="tk-lb-row-' + _ebEsc(x.employee_id) + '" style="' + (x.employee_id === me ? 'background:#FDF2F5;font-weight:700' : '') + '"><td><b>' + '#' + x.rank + '</b></td><td>' + _ebEsc(x.name) + ' <span style="color:#9CA3AF">(' + _ebEsc(x.employee_id) + ')</span></td><td>★ ' + x.avg + '</td><td>' + x.rated + '</td><td>' + x.five + '</td><td style="color:' + (x.low ? '#B91C1C' : '#9CA3AF') + '">' + x.low + '</td></tr>';
+    });
+    out.innerHTML = h + '</table>';
+  } catch (e) { out.innerHTML = '<p style="color:#B91C1C" data-testid="tk-lb-error">' + _ebEsc(e.message) + '</p>'; }
 }

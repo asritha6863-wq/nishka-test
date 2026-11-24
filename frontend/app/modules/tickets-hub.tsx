@@ -24,6 +24,7 @@ import { PendingApproveAll } from '../../components/tickets/PendingApproveAll';
 import { MyTicketsFilter, arrangeTickets, Bucket, SortMode } from '../../components/tickets/MyTicketsFilter';
 import { TicketSearchBox, matchTicket } from '../../components/tickets/TicketSearch';
 import { useRefreshOnReturn } from '../../hooks/useRefreshOnReturn';
+import { RatingLeaderboard } from '../../components/tickets/RatingLeaderboard';
 
 // Tab configuration - filtered by sub-module RBAC permissions
 const TAB_DEFINITIONS = [
@@ -185,7 +186,7 @@ export default function TicketsHubPage() {
           const res = await api.get(`/tickets?viewer_id=${viewerId}&worklist=true`);
           ticketData = res.data.tickets;
         } else if (activeTab === 'dashboard') {
-          const isIT = ['it_engineer', 'it_manager'].includes(user?.role);
+          const isIT = ['it_engineer', 'it_manager'].includes(user?.role || '');
           const ep = isIT ? '/tickets/dashboard/it' : `/tickets/dashboard/overview?viewer_id=${viewerId}`;
           const res = await api.get(ep);
           setDashboardData(res.data);
@@ -481,7 +482,7 @@ export default function TicketsHubPage() {
             <ActivityIndicator size="large" color={Colors.primary} />
           </View>
         ) : activeTab === 'dashboard' ? (
-          renderDashboard()
+          <View>{renderDashboard()}<RatingLeaderboard /></View>
         ) : (
           <View style={styles.ticketList}>
             {tickets.length > 0 && <TicketSearchBox value={search} onChange={setSearch} />}

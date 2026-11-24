@@ -232,3 +232,61 @@ async def low_ratings(request: Request, days: int = 30):
     s = await engine_settings()
     return {"days": days, "rows": rows, "open": sum(1 for r in rows if not r["follow_up"]),
             "rule": f"ratings ≤ {int(s.get('low_rating_max') or 2)} stars → Level 2 + owner told; one tap 'Called the store' logs the follow-up on the ticket and tells the requester"}
+
+
+async def _board_full(actor: dict) -> bool:
+    """Whole leaderboard: admins, directors / management, the IT head and the helpdesk leads (Level 2 / 3) — IT staff see their own rank."""
+    from helpers.session_auth import actor_rank
+    from routes.ticket_escalation import BOARD_ROLES
+    from routes.ticket_setup import is_it_head
+    eid = str(actor.get("employee_id") or "")
+    if actor_rank(actor) >= 1000 or actor.get("is_admin") or eid == "007" or (actor.get("role") or "").lower() in BOARD_ROLES or await is_it_head(eid):
+        return True
+    return bool(await db.ticket_routing_settings.find_one({"$or": [{f"level_{n}.employee_id": eid} for n in (2, 3)]}, {"_id": 1}))
+
+
+def _month_window(month: str) -> tuple:
+    from datetime import datetime, timezone
+    uae = timezone(timedelta(hours=4))
+    now = datetime.now(uae)
+    try:
+        y, m = (int(x) for x in (month or f"{now.year}-{now.month}").split("-")[:2])
+        start = datetime(y, m, 1, tzinfo=uae)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Month must look like 2026-11")
+    end = datetime(y + (m == 12), m % 12 + 1, 1, tzinfo=uae)
+    return f"{y:04d}-{m:02d}", start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+
+
+@router.get("/escalation/rating-leaderboard")
+async def rating_leaderboard(request: Request, month: str = ""):
+    """pt.594 — monthly store-rating leaderboard per IT person (average stars, ratings, 5★ and low ratings)."""
+    from helpers.session_auth import current_actor
+    actor = dict(current_actor(request) or {})
+    eid = str(actor.get("employee_id") or "")
+    if not eid:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    month, start, end = _month_window(month)
+    low = int((await engine_settings()).get("low_rating_max") or 2)
+    win = {"$gte": start, "$lt": end}
+    q = {"store_rating": {"$gte": 1, "$lte": 5}, "is_test": {"$ne": True}, "ticket_id": {"$not": {"$regex": "^TEST-"}},
+         "$or": [{"rated_at": win}, {"rated_at": {"$in": [None]}, "store_confirmed_at": win}, {"rated_at": {"$gte": start.isoformat(), "$lt": end.isoformat()}}]}
+    agg = {}
+    async for t in db.tickets.find(q, {"_id": 0, "store_rating": 1, "resolved_by": 1, "resolved_by_name": 1, "assigned_to": 1, "assigned_to_name": 1}):
+        who = str(t.get("resolved_by") or t.get("assigned_to") or "")
+        if not who:
+            continue
+        a = agg.setdefault(who, {"employee_id": who, "name": t.get("resolved_by_name") or t.get("assigned_to_name") or who, "rated": 0, "stars": 0, "five": 0, "low": 0})
+        r = int(t["store_rating"])
+        a["rated"] += 1
+        a["stars"] += r
+        a["five"] += r == 5
+        a["low"] += r <= low
+    names = {u["employee_id"]: u.get("name") async for u in db.users.find({"employee_id": {"$in": list(agg)}, "is_test_account": {"$ne": True}}, {"_id": 0, "employee_id": 1, "name": 1})}
+    rows = sorted(({**a, "name": names.get(k) or a["name"], "avg": round(a.pop("stars") / a["rated"], 2)} for k, a in agg.items() if k in names), key=lambda r: (-r["avg"], -r["rated"], r["name"]))
+    for n, r in enumerate(rows):
+        r["rank"] = n + 1 if n == 0 or (r["avg"], r["rated"]) != (rows[n - 1]["avg"], rows[n - 1]["rated"]) else rows[n - 1]["rank"]
+    full = await _board_full(actor)
+    mine = next((r for r in rows if r["employee_id"] == eid), None)
+    return {"month": month, "full": full, "of": len(rows), "rows": rows if full else ([mine] if mine else []), "mine": mine, "low_max": low,
+            "rule": "Average store rating for tickets confirmed in the month · ties go to the person with more ratings"}
