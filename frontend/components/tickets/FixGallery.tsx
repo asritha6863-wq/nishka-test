@@ -14,14 +14,19 @@ export function FixGallery() {
   const [d, setD] = useState<Gallery | null>(null);
   const [hidden, setHidden] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
   const load = useCallback(async (store = '') => {
     setBusy(true);
+    setErr('');
     try { await refreshDownloadToken(); setD((await api.get('/ticket-desk/gallery', { params: store ? { store } : {} })).data); }
-    catch (e: any) { if (e?.response?.status === 403) setHidden(true); }
+    catch (e: any) { if (e?.response?.status === 403) setHidden(true); else setErr(e?.response?.data?.detail || 'Could not load the photos'); }
     finally { setBusy(false); }
   }, []);
   useEffect(() => { load(); }, [load]);
   if (hidden) return null;
+  if (err && !d) return (
+    <TouchableOpacity style={s.card} onPress={() => load()} testID="fix-gallery-error"><Text style={s.empty}>{err} — tap to try again</Text></TouchableOpacity>
+  );
   if (!d) return <ActivityIndicator style={{ marginVertical: 16 }} color={Colors.primary} />;
   const base = `${api.defaults.baseURL?.replace(/\/api$/, '')}/api/tickets`;
   const pic = (tid: string, aid?: string, testID?: string) => aid

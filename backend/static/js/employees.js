@@ -3030,6 +3030,7 @@ async function executeImport() {
 
     const data = await res.json();
     document.getElementById('import-bar').style.width = '100%';
+    progress.style.display = 'none';
 
     if (data.success) {
       const errHtml = data.errors && data.errors.length > 0
@@ -3055,6 +3056,7 @@ async function executeImport() {
       result.style.display = 'block';
     }
   } catch (e) {
+    progress.style.display = 'none';
     result.innerHTML = '<div style="background:#FEF2F2;border:1px solid #EF4444;border-radius:8px;padding:14px;color:#DC2626">' +
       '<strong>Error:</strong> ' + e.message + '</div>';
     result.style.display = 'block';

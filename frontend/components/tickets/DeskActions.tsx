@@ -37,7 +37,8 @@ export function DeskActions({ ticketId, assignedTo, reloadKey, onDone }: { ticke
     } catch (e: any) { notify('Not done', e?.response?.data?.detail || 'Please try again'); }
     finally { setBusy(''); }
   };
-  const Btn = ({ k, icon, label, color, onPress }: { k: string; icon: any; label: string; color: string; onPress: () => void }) => {
+  // called as a function, not <Btn/>: a nested component would remount on every render and swallow taps
+  const btn = ({ k, icon, label, color, onPress }: { k: string; icon: any; label: string; color: string; onPress: () => void }) => {
     const ok = !!a[k]?.ok;
     return (
       <View style={st.btnRow}>
@@ -56,9 +57,9 @@ export function DeskActions({ ticketId, assignedTo, reloadKey, onDone }: { ticke
       <Text style={st.who} testID="desk-waiting-name">{w.name}</Text>
       <Text style={st.meta}>for {w.label}{w.since_ddmm ? ` · since ${w.since_ddmm}` : ''}{w.hours != null ? ` · ${age(w.hours)}` : ''}</Text>
       <TextInput style={st.note} value={note} onChangeText={setNote} placeholder="Optional note — goes with the reminder / escalation" placeholderTextColor={Colors.textDisabled} testID="desk-note" />
-      <Btn k="remind" icon="alarm-outline" color="#B45309" label={`Send reminder to ${(w.name || '').split(' ')[0]}`} onPress={() => run('remind', `Send a reminder to ${w.name} now?`)} />
-      <Btn k="escalate" icon="arrow-up-circle-outline" color="#B91C1C" label={a.escalate?.to ? `Escalate now → L${a.escalate.level} · ${String(a.escalate.to).split(' ')[0]}` : 'Escalate now'} onPress={() => run('escalate', 'Escalate this ticket to the next level now?')} />
-      <Btn k="reassign" icon="swap-horizontal-outline" color="#1D4ED8" label="Reassign to another IT person" onPress={() => setPick(true)} />
+      {btn({ k: 'remind', icon: 'alarm-outline', color: '#B45309', label: `Send reminder to ${(w.name || '').split(' ')[0]}`, onPress: () => run('remind', `Send a reminder to ${w.name} now?`) })}
+      {btn({ k: 'escalate', icon: 'arrow-up-circle-outline', color: '#B91C1C', label: a.escalate?.to ? `Escalate now → L${a.escalate.level} · ${String(a.escalate.to).split(' ')[0]}` : 'Escalate now', onPress: () => run('escalate', 'Escalate this ticket to the next level now?') })}
+      {btn({ k: 'reassign', icon: 'swap-horizontal-outline', color: '#1D4ED8', label: 'Reassign to another IT person', onPress: () => setPick(true) })}
       <Modal visible={pick} transparent animationType="fade" onRequestClose={() => setPick(false)}>
         <View style={st.overlay}>
           <View style={st.sheet} testID="desk-reassign-sheet">
