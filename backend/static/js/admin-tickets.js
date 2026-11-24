@@ -1245,7 +1245,8 @@ function _tkDeskHtml(t, act, s, note) {
     b += exHist;
     if (t.can_ask_extra) b += '<p style="font-size:12px;color:#6B7280;margin:6px 0">The ticket waits for the leader you pick (app, portal, WhatsApp), then comes straight back to ' + _ebEsc(t.assigned_to_name || 'IT') + '. If they reject, it closes as rejected.</p>'
       + '<select id="tk-extra-to" data-testid="tk-extra-to" style="padding:7px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;min-width:280px;max-width:100%"><option value="">Loading leaders…</option></select>'
-      + '<textarea id="tk-extra-note" data-testid="tk-extra-note" rows="2" placeholder="Why one more approval is needed (e.g. costly laptop)" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;margin:8px 0"></textarea>'
+      + '<textarea id="tk-extra-note" data-testid="tk-extra-note" data-keep-case="1" rows="2" placeholder="Why one more approval is needed (e.g. costly laptop)" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;margin:8px 0;text-transform:none"></textarea>'
+      + '<div id="tk-extra-err" data-testid="tk-extra-err" style="display:none;color:#B91C1C;font-size:12.5px;font-weight:600;margin-bottom:6px"></div>'
       + '<button class="btn" data-testid="tk-extra-ask" onclick="tkAskExtra(' + _catArg(id) + ')" style="background:#6D28D9;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12.5px">Ask for approval</button>';
     h += sec('One more approval', b, 'tk-desk-extra');
   }
@@ -1297,8 +1298,11 @@ async function tkExtraLeaders(id) {
 }
 async function tkAskExtra(id) {
   const to = (document.getElementById('tk-extra-to') || {}).value || '', note = ((document.getElementById('tk-extra-note') || {}).value || '').trim();
-  if (!to) return tkOpen(id, {ok: false, text: 'Pick the leader who should approve'});
-  if (note.length < 5) return tkOpen(id, {ok: false, text: 'Say why one more approval is needed (a few words)'});
+  const err = document.getElementById('tk-extra-err');
+  const say = m => { if (err) { err.textContent = m; err.style.display = m ? '' : 'none'; } };
+  if (!to) return say('Pick the leader who should approve');
+  if (note.length < 5) return say('Say why one more approval is needed (a few words)');
+  say('');
   if (!confirm('Ask for one more approval? The ticket waits for them before IT continues.')) return;
   try {
     const r = await fetch(API + '/tickets/' + encodeURIComponent(id) + '/extra-approval', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({approver_id: to, note})});

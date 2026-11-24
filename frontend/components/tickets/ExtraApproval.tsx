@@ -99,7 +99,7 @@ export function ExtraApproval({ ticket, onDone }: { ticket: any; onDone: () => v
 }
 
 const st = StyleSheet.create({
-  card: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#E9D5FF', borderRadius: 14, padding: 14, marginTop: 12 },
+  card: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#E9D5FF', borderRadius: 14, padding: 14, marginTop: 12, marginBottom: 12 },
   wait: { backgroundColor: '#FAF5FF', borderRadius: 10, padding: 10, marginBottom: 8 },
   kicker: { fontSize: 10.5, fontWeight: '800', letterSpacing: 1, color: '#6D28D9' },
   who: { fontSize: 16, fontWeight: '800', color: Colors.textPrimary, marginTop: 2 },

@@ -21,7 +21,9 @@ export function MyFinesCard({ year, month }: { year: number; month: number }) {
   if (!d || (!d.mistakes && !d.balance?.due && !d.entries?.length)) return null;
   const b = d.balance;
   const mine = d.entries.filter((e) => e.month === d.month).slice(0, 8);
-  const line = d.warnings_left > 0 ? `${d.warnings_used} of ${d.free_warnings} warnings used — the next mistake is a warning` : `No warnings left — the next mistake costs ${aed(d.next_fine)}`;
+  const now = new Date();
+  const isNow = d.month === `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const line = !isNow ? `${d.warnings_used} of ${d.free_warnings} free warnings used so far` : d.warnings_left > 0 ? `${d.warnings_used} of ${d.free_warnings} warnings used — the next mistake is a warning` : `No warnings left — the next mistake costs ${aed(d.next_fine)}`;
   const row = (label: string, v: string, id: string, strong = false) => (
     <View style={st.row} key={id}><Text style={st.rowL}>{label}</Text><Text style={[st.rowV, strong && st.strong]} testID={id}>{v}</Text></View>
   );

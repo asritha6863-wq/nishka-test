@@ -12,7 +12,8 @@ ACTIVE = ("open", "approved", "assigned", "in_progress", "escalated", "waiting_u
 
 def APPROVAL_LABEL(t: dict) -> str:
     """pt.587 — HO tickets are approved by the employee's manager / head of department, not a store manager."""
-    return "Manager approval" if str(t.get("store_id") or t.get("branch_id") or "").upper() in ("HO", "HEAD OFFICE") or t.get("approval_route") else "Store manager approval"
+    route = str(t.get("approval_route") or "")
+    return "Manager approval" if str(t.get("store_id") or t.get("branch_id") or "").upper() in ("HO", "HEAD OFFICE") or (route and not route.startswith("Extra approval")) else "Store manager approval"
 
 def _dt(v) -> Optional[datetime]:
     if not v:
