@@ -37,13 +37,15 @@ async def main():
     from routes import ticket_store_confirm as M
     await seed593.seed()
     t1, t2 = seed593.TIDS
+    prior = await db[M.SETTINGS].find_one({"key": "main"}, {"_id": 0})
+    await db[M.SETTINGS].update_one({"key": "main"}, {"$set": {"head_emails": {"BARSHA": "qa-head593@example.com"}}}, upsert=True)
     async with httpx.AsyncClient(timeout=60) as c:
         # 1 · finishing the work sends the first e-mail (QA ticket → recorded, not sent)
         await start_ticket(t1, started_by="9001")
         await resolve_ticket(t1, resolved_by="9001", resolution_notes="Printer driver reinstalled")
         t = await db.tickets.find_one({"ticket_id": t1}, {"_id": 0})
         m = (t.get("confirm_mails") or [{}])[-1]
-        head = await db.users.find_one({"employee_id": "065"}, {"_id": 0, "email": 1})
+        head = {"email": "qa-head593@example.com"}   # store head e-mail typed in the settings (none on the employee record)
         ok("status waiting for the store", t["status"] == "pending_confirmation", t["status"])
         ok("first mail to the store mailbox", m.get("stage") == "first" and m.get("to") == ["barsha@nishkajewellery.com"], m)
         ok("store head copied", m.get("cc") == ([head["email"]] if head and head.get("email") else []), m)
@@ -105,6 +107,9 @@ async def main():
         r = await c.get(f"{BASE}/api/ticket-confirm/settings", headers={"Authorization": f"Bearer {a}"})
         d = r.json()
         ok("settings list the stores", r.status_code == 200 and any(s["branch_id"] == "BARSHA" and s["email"] == "barsha@nishkajewellery.com" for s in d["stores"]) and d["remind_hours"] == 24 and d["javeed_hours"] == 48, r.text[:200])
+        ok("settings show the store head e-mail", any(s["branch_id"] == "BARSHA" and s["head_email"] == "qa-head593@example.com" for s in d["stores"]))
+        r = await c.put(f"{BASE}/api/ticket-confirm/settings", headers={"Authorization": f"Bearer {a}"}, json={"store_emails": {"BARSHA": "barsha@nishkajewellery.com"}, "head_emails": {"BARSHA": "bad"}, "remind_hours": 24, "javeed_hours": 48})
+        ok("bad head e-mail refused", r.status_code == 400 and "store head" in r.text, r.text[:120])
         r = await c.put(f"{BASE}/api/ticket-confirm/settings", headers={"Authorization": f"Bearer {a}"}, json={"store_emails": {"BARSHA": "not-an-email"}, "remind_hours": 24, "javeed_hours": 48})
         ok("bad e-mail refused", r.status_code == 400)
         r = await c.put(f"{BASE}/api/ticket-confirm/settings", headers={"Authorization": f"Bearer {a}"}, json={"store_emails": {"BARSHA": "x@y.com"}, "remind_hours": 50, "javeed_hours": 48})
@@ -120,6 +125,10 @@ async def main():
         cm = await db.ticket_comments.find_one({"ticket_id": t1, "comment": "see screenshot"}, {"_id": 0})
         ok("comment keeps only this ticket's screenshot", cm and [x["attachment_id"] for x in cm["attachments"]] == [att.get("attachment_id")], cm and cm.get("attachments"))
     await seed593.remove()
+    if prior:
+        await db[M.SETTINGS].replace_one({"key": "main"}, prior)
+    else:
+        await db[M.SETTINGS].delete_one({"key": "main"})
     print("FAILS:", FAILS)
 
 asyncio.run(main())

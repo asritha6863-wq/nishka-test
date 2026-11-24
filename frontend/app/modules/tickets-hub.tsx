@@ -235,6 +235,7 @@ export default function TicketsHubPage() {
     
     const now = new Date();
     const due = parseUTC(ticket.sla_resolution_due);
+    if (isNaN(due.getTime())) return null;   // no SLA date on this ticket
     const diff = due.getTime() - now.getTime();
     const hours = Math.floor(diff / (1000 * 60 * 60));
     const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));

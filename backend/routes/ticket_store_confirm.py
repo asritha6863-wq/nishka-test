@@ -26,7 +26,7 @@ WAITING = ("pending_confirmation", "resolved")
 DEFAULT_EMAILS = {"KARAMA": "karama@nishkajewellery.com", "BARSHA": "barsha@nishkajewellery.com", "HAMDAN": "hamdan@nishkajewellery.com",
                   "MUSAFFAH": "mussaffa@nishkajewellery.com", "AL QUOZ": "alquoz@nishkajewellery.com", "MEENA BAZAR": "meenabazaar@nishkajewellery.com",
                   "SAFARI MALL": "safarimall@nishkajewellery.com"}
-DEFAULTS = {"enabled": True, "store_emails": DEFAULT_EMAILS, "remind_hours": 24, "javeed_hours": 48, "javeed_id": "007"}
+DEFAULTS = {"enabled": True, "store_emails": DEFAULT_EMAILS, "head_emails": {}, "remind_hours": 24, "javeed_hours": 48, "javeed_id": "007"}   # head_emails: only when the head's employee record has none
 STARS = {1: "Poor", 2: "Below par", 3: "OK", 4: "Good", 5: "Excellent"}
 _indexed = False
 
@@ -70,8 +70,9 @@ async def recipients(t: dict, s: dict) -> dict:
     if store and store != "HO":
         b = await db.branches.find_one({"branch_id": store}, {"_id": 0, "manager_id": 1}) or {}
         head = await _user(b.get("manager_id"))
-        if head.get("email") and head.get("is_active") is not False and head["email"].lower() not in {r["email"].lower() for r in to}:
-            cc.append({"kind": "head", "email": head["email"], "name": head.get("name") or "", "employee_id": head["employee_id"]})
+        mail = str((s.get("head_emails") or {}).get(store) or head.get("email") or "").strip()
+        if mail and head.get("is_active") is not False and mail.lower() not in {r["email"].lower() for r in to}:
+            cc.append({"kind": "head", "email": mail, "name": head.get("name") or "", "employee_id": head.get("employee_id") or ""})
     return {"to": [r for r in to if r["email"]], "cc": cc, "qa": bool(raiser.get("is_test_account"))}
 
 
@@ -336,8 +337,12 @@ async def settings_get(request: Request):
     s = await get_settings()
     stores = [b["branch_id"] async for b in db.branches.find({"status": {"$ne": "inactive"}}, {"_id": 0, "branch_id": 1}).sort("branch_id", 1)]
     heads = {b["branch_id"]: b.get("manager_id") async for b in db.branches.find({}, {"_id": 0, "branch_id": 1, "manager_id": 1})}
-    names = {u["employee_id"]: u.get("name") async for u in db.users.find({"employee_id": {"$in": [h for h in heads.values() if h] + [s["javeed_id"]]}}, {"_id": 0, "employee_id": 1, "name": 1})}
-    return {**s, "stores": [{"branch_id": b, "email": (s["store_emails"] or {}).get(b, ""), "head": names.get(heads.get(b) or "", heads.get(b) or "")} for b in stores],
+    people = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": [h for h in heads.values() if h] + [s["javeed_id"]]}}, {"_id": 0, "employee_id": 1, "name": 1, "email": 1})}
+    names = {k: v.get("name") for k, v in people.items()}
+    rows = [{"branch_id": b, "email": (s["store_emails"] or {}).get(b, ""), "head": names.get(heads.get(b) or "", heads.get(b) or ""),
+             "head_email": (s["head_emails"] or {}).get(b) or (people.get(heads.get(b) or "") or {}).get("email") or "",
+             "head_email_on_record": (people.get(heads.get(b) or "") or {}).get("email") or ""} for b in stores]
+    return {**s, "stores": rows,
             "javeed_name": names.get(s["javeed_id"], s["javeed_id"]), "can_edit": await _can_edit(actor)}
 
 
@@ -350,16 +355,19 @@ async def settings_put(body: dict, request: Request):
         raise HTTPException(status_code=401, detail="Please sign in to continue")
     if not await _can_edit(actor):
         raise HTTPException(status_code=403, detail="Only admins and Javeed can change the store confirmation e-mails")
-    emails = {}
-    for k, v in (body.get("store_emails") or {}).items():
-        v = str(v or "").strip().lower()
-        if v and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", v):
-            raise HTTPException(status_code=400, detail=f"{k}: '{v}' is not an e-mail address")
-        if v:
-            emails[str(k).upper()[:40]] = v
+    def clean(raw: dict, what: str) -> dict:
+        out = {}
+        for k, v in (raw or {}).items():
+            v = str(v or "").strip().lower()
+            if v and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", v):
+                raise HTTPException(status_code=400, detail=f"{k}: '{v}' is not an e-mail address ({what})")
+            if v:
+                out[str(k).upper()[:40]] = v
+        return out
+    emails, heads = clean(body.get("store_emails"), "store"), clean(body.get("head_emails"), "store head")
     rh, jh = int(body.get("remind_hours") or 24), int(body.get("javeed_hours") or 48)
     if not (1 <= rh < jh <= 240):
         raise HTTPException(status_code=400, detail="The reminder must come before the Javeed e-mail (1–240 hours)")
-    await db[SETTINGS].update_one({"key": "main"}, {"$set": {"enabled": bool(body.get("enabled", True)), "store_emails": emails, "remind_hours": rh, "javeed_hours": jh,
+    await db[SETTINGS].update_one({"key": "main"}, {"$set": {"enabled": bool(body.get("enabled", True)), "store_emails": emails, "head_emails": heads, "remind_hours": rh, "javeed_hours": jh,
                                                             "updated_at": datetime.now(timezone.utc).isoformat(), "updated_by": actor.get("employee_id"), "updated_by_name": actor.get("name")}}, upsert=True)
     return await settings_get(request)

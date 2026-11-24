@@ -429,13 +429,13 @@ export default function TicketDetailPage() {
     setActionLoading(true);
     try {
       await api.post(`/tickets/${ticket_id}/confirm?confirmed_by=${user!.employee_id}&feedback=${encodeURIComponent(feedback)}${rating ? `&rating=${rating}` : ''}`);
-      Alert.alert('Success', 'Resolution confirmed. Ticket closed.');
+      notify('Success', 'Resolution confirmed. Ticket closed.');
       setShowConfirmModal(false);
       setFeedback('');
       setRating(0);
       loadTicket();
     } catch (error: any) {
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to confirm resolution');
+      notify('Error', error.response?.data?.detail || 'Failed to confirm resolution');
     } finally {
       setActionLoading(false);
     }
@@ -443,18 +443,18 @@ export default function TicketDetailPage() {
 
   const handleRejectResolution = async () => {
     if (!rejectionReason.trim()) {
-      Alert.alert('Error', 'Please provide a reason why the issue is not resolved');
+      notify('Error', 'Please provide a reason why the issue is not resolved');
       return;
     }
     setActionLoading(true);
     try {
       await api.post(`/tickets/${ticket_id}/reject-resolution?rejected_by=${user!.employee_id}&reason=${encodeURIComponent(rejectionReason)}`);
-      Alert.alert('Success', 'Resolution rejected. Ticket reopened for further work.');
+      notify('Success', 'Resolution rejected. Ticket reopened for further work.');
       setShowRejectResolutionModal(false);
       setRejectionReason('');
       loadTicket();
     } catch (error: any) {
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to reject resolution');
+      notify('Error', error.response?.data?.detail || 'Failed to reject resolution');
     } finally {
       setActionLoading(false);
     }
@@ -469,14 +469,14 @@ export default function TicketDetailPage() {
     try {
       const atts = shots.items.length ? await uploadPending(ticket_id!, user!.employee_id, shots.items) : [];
       await ticketAPI.addComment(ticket_id!, newComment.trim() || `Screenshot${atts.length > 1 ? 's' : ''} attached`, user!.employee_id, isInternalComment, atts);
-      Alert.alert('Success', 'Comment added');
+      notify('Success', 'Comment added');
       setShowCommentModal(false);
       setNewComment('');
       shots.clear();
       setIsInternalComment(false);
       loadTicket();
     } catch (error: any) {
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to add comment');
+      notify('Error', error.response?.data?.detail || 'Failed to add comment');
     } finally {
       setActionLoading(false);
     }
@@ -781,7 +781,7 @@ export default function TicketDetailPage() {
             <ReopenPanel ticketId={ticket.ticket_id} employeeId={user?.employee_id || ''} state={ticket.reopen} onDone={loadTicket} />
 
             {/* pt.325 — expected dates (resolve by · Level 2 / 3 informed) */}
-            <EscalationPlanStrip plan={ticket.escalation_plan} />
+            {!['pending_confirmation', 'resolved', 'closed'].includes(ticket.status) && <EscalationPlanStrip plan={ticket.escalation_plan} />}
 
             {/* pt.327 — waiting for the store's confirmation: reminders + auto-close date */}
             {ticket.confirmation && (
@@ -1163,6 +1163,7 @@ export default function TicketDetailPage() {
               style={styles.modalButton}
               onPress={handleAddComment}
               disabled={actionLoading}
+              testID="comment-submit-btn"
             >
               {actionLoading ? (
                 <ActivityIndicator size="small" color="#fff" />
@@ -1242,6 +1243,7 @@ export default function TicketDetailPage() {
               placeholderTextColor={Colors.textDisabled}
               multiline
               numberOfLines={4}
+              testID="resolve-notes-input"
             />
             <Text style={styles.modalLabel}>Root Cause (optional)</Text>
             <TextInput
@@ -1255,6 +1257,7 @@ export default function TicketDetailPage() {
               style={styles.modalButton}
               onPress={handleResolve}
               disabled={actionLoading}
+              testID="resolve-submit-btn"
             >
               {actionLoading ? (
                 <ActivityIndicator size="small" color="#fff" />
