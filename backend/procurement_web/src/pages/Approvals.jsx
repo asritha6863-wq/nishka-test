@@ -99,7 +99,7 @@ export default function Approvals() {
             { h: 'Store', sort: (r) => r.branch, render: (r) => <>{r.branch}{r.category_name && <div className="text-[11px] text-ink/45">{r.category_name}</div>}</> },
             { h: 'Requested by', sort: (r) => r.requested_by?.name, render: (r) => r.requested_by?.name },
             { h: 'Where it is', render: (r) => <><Badge status={r.status} /><div className="text-[11px] text-ink/45 mt-0.5">{r.po_number ? `PO ${r.po_number}` : ''}{r.supplier_invoice?.no ? ` · inv ${r.supplier_invoice.no}` : ''}</div></> },
-            { h: 'Your step', render: (r) => { const n = NEXT[r.next_action]; const I = n?.icon; return n ? <span className={`pill ${n.cls}`} data-testid={`inbox-life-next-${r.number}`}>{I && <I size={12} />} {n.label}</span> : r.next_action; } },
+            { h: 'Your step', render: (r) => { const n = NEXT[r.next_action]; const I = n?.icon; return n ? <span className={`pill ${n.cls}`} data-testid={`inbox-life-next-${r.number}`}>{I && <I size={12} />} {r.next_action === 'goods_received' && r.supply_kind === 'service' ? 'Confirm service received' : n.label}</span> : r.next_action; } },
             { h: 'Since', sort: (r) => r.updated_at, render: (r) => fmtDateTime(r.updated_at) },
             { h: 'Total incl. VAT', right: true, sort: (r) => num(r.external_po?.total || r.po?.total || r.est_total), render: (r) => (r.external_po?.total || r.po?.total ? money(r.external_po?.total || r.po?.total, r.currency) : prTotal(r)) },
           ]} />

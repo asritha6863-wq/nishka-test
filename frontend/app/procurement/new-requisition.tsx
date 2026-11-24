@@ -82,6 +82,7 @@ export default function NewRequisition() {
   const [branches, setBranches] = useState<string[]>([]);
   const [branch, setBranch] = useState('');
   const [rtype, setRtype] = useState<RType>((params.type as RType) || 'purchase');
+  const [supply, setSupply] = useState<'' | 'goods' | 'service'>('');   // pt.590 — purchases: goods or a service (picked every time)
   const [categories, setCategories] = useState<Category[]>([]);
   const [catalogue, setCatalogue] = useState<Record<string, CatalogueItem[]>>({});
   const [departments, setDepartments] = useState<string[]>([]);
@@ -281,8 +282,9 @@ export default function NewRequisition() {
   const hasHeadStep = (category?.owner_ids || []).length > 0 || (deptHead && deptHead.employee_id !== myId);
   const headStepLabel = deptHead && !(category?.owner_ids || []).length ? 'Dept Head' : deptHead ? 'Category & Dept Heads' : 'Category Head';
 
-  const validate = (): string => {
+  const validate = (submitting = true): string => {
     if (!branch) return 'Choose the store this request is for.';
+    if (submitting && rtype === 'purchase' && !supply) return 'Is this goods or a service? Pick one under “What kind of request?”.';
     const iso = toISO(neededBy);
     if (iso === undefined) return 'Needed-by date must be DD/MM/YYYY.';
     if (isBill) {
@@ -306,7 +308,7 @@ export default function NewRequisition() {
   };
 
   const save = useCallback(async (submit: boolean) => {
-    const err = validate();
+    const err = validate(submit);
     if (err) { setError(err); return; }
     setError(''); setBusy(submit ? 'submit' : 'draft');
     try {
@@ -324,6 +326,7 @@ export default function NewRequisition() {
         currency: cur, fx_per_aed: cur === 'AED' ? null : perAed, vat_applies: isPurchase ? fx.vat : null, payment_condition: isPurchase ? fx.cond.trim() : null, company_seal: isPurchase ? seal : null,
         bill: isBill ? { supplier_name: bill.supplier_name.trim(), bill_no: bill.bill_no.trim(), bill_date: toISO(bill.bill_date) || null, amount_incl_vat: billAmt, description: bill.description.trim() } : null,
         recurring: isBill && recurring ? 'monthly' : null,
+        supply_kind: isPurchase ? (supply || null) : null,
       };
       const r = (await api.post('/procurement/requisitions', body, { timeout: 30000 })).data;
       const msg = submit
@@ -334,7 +337,7 @@ export default function NewRequisition() {
     } catch (e: any) {
       setError(e?.response?.data?.detail || 'Could not save the request. Please try again.');
     } finally { setBusy(null); }
-  }, [branch, priority, rtype, effectiveCategory, forDept, forEmployee, neededBy, justification, lines, bill, files, router, isBill, billAmt, recurring, cur, perAed, fx, isPurchase, withWeights, withOrnaments, seal]);
+  }, [supply, branch, priority, rtype, effectiveCategory, forDept, forEmployee, neededBy, justification, lines, bill, files, router, isBill, billAmt, recurring, cur, perAed, fx, isPurchase, withWeights, withOrnaments, seal]);
 
   const chain = (chains[rtype] || []).filter((c) => c.key !== 'pending_category_head' || hasHeadStep).map((c) => (c.key === 'pending_category_head' ? { ...c, label: headStepLabel } : c));
   const chainEnd = { purchase: 'PO', issue: `${hoBranch} issues`, bill: 'Invoices' }[rtype];
@@ -381,6 +384,20 @@ export default function NewRequisition() {
                 </TouchableOpacity>
               ))}
             </View>
+            {isPurchase && (
+              <>
+                <Text style={styles.label}>Goods or service? *</Text>
+                <View style={styles.chips} testID="pr-supply-kind">
+                  {([['goods', 'Goods', 'cube-outline'], ['service', 'Service', 'construct-outline']] as const).map(([k, lbl, icon]) => (
+                    <TouchableOpacity key={k} style={[styles.chip, supply === k && styles.chipOn]} onPress={() => setSupply(k)} testID={`pr-supply-${k}`}>
+                      <Ionicons name={icon} size={14} color={supply === k ? '#fff' : Colors.textSecondary} />
+                      <Text style={[styles.chipTxt, supply === k && styles.chipTxtOn]}>{lbl}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <Text style={styles.muted}>{supply === 'service' ? 'Insurance, subscription, repair, consultant… — confirmed as "service received / done", nothing goes into stock.' : supply === 'goods' ? 'Items delivered — a goods receipt is posted and stock is updated.' : 'Goods are delivered items; a service is insurance, a subscription, a repair…'}</Text>
+              </>
+            )}
 
             <Text style={styles.label}>{rtype === 'issue' ? 'Issue to store' : 'Store'}</Text>
             <View style={styles.chips}>

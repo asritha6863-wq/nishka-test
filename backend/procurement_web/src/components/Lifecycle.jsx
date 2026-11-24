@@ -131,6 +131,9 @@ export function Lifecycle({ pr, onDone, onOpenPo, canCreatePo, onCreatePo }) {
   const can = pr.post_approval || {};
   const closed = pr.status === 'closed';
   const hasStep = canCreatePo || STEPS.some((s) => s.action && can[s.action]);
+  const svc = pr.supply_kind === 'service';   // pt.590 — a service is 'received / done', not goods
+  const lbl = (s) => (svc && s.key === 'goods_received' ? 'Service received' : s.label);
+  const btnOf = (s) => (svc && s.key === 'goods_received' ? 'Service received / done' : s.btn);
   useEffect(() => { if (action === 'external_po' && !suppliers.length) loadSuppliers(); }, [action]);
   const start = (a) => {
     const p = a === 'external_po' ? poPrefill(pr, vatPct) : null;
@@ -167,14 +170,14 @@ export function Lifecycle({ pr, onDone, onOpenPo, canCreatePo, onCreatePo }) {
             <div className="flex flex-col items-center"><span className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${state === 'done' ? 'bg-moss text-white' : state === 'current' ? 'bg-brand text-white' : 'bg-ink/5 text-ink/35'}`}><Icon size={14} /></span>{i < STEPS.length - 1 && <span className={`w-px flex-1 my-1 ${state === 'done' ? 'bg-moss/40' : 'bg-ink/10'}`} />}</div>
             <div className="flex-1 min-w-0 pb-1">
               <div className="flex flex-wrap items-center gap-2">
-                <b className={`text-[13px] ${state === 'todo' ? 'text-ink/45' : ''}`}>{s.label}</b>
+                <b className={`text-[13px] ${state === 'todo' ? 'text-ink/45' : ''}`}>{lbl(s)}</b>
                 {state === 'current' && <span className="pill bg-brand-soft text-brand-deep">your step</span>}
                 {state === 'todo' && !info && s.who && <span className="text-[11px] text-ink/40">{s.who}</span>}
                 {createHere && <span className="ml-auto inline-flex items-center gap-3">
                   {can[s.action] && <button className="text-[11.5px] text-ink/50 underline underline-offset-2 hover:text-ink" onClick={() => start(s.action)} data-testid="pr-life-btn-external_po">Record an outside PO</button>}
                   <button className="btn-sm btn-primary" onClick={onCreatePo} data-testid="pr-life-btn-create-po"><Icon size={13} /> Create PO</button>
                 </span>}
-                {!createHere && can[s.action] && <button className={`btn-sm ml-auto ${s.action === 'bill_cleared' ? 'btn-dark' : 'btn-primary'}`} onClick={() => start(s.action)} data-testid={`pr-life-btn-${s.action}`}><Icon size={13} /> {s.btn}</button>}
+                {!createHere && can[s.action] && <button className={`btn-sm ml-auto ${s.action === 'bill_cleared' ? 'btn-dark' : 'btn-primary'}`} onClick={() => start(s.action)} data-testid={`pr-life-btn-${s.action}`}><Icon size={13} /> {btnOf(s)}</button>}
                 {s.key === 'po_created' && info && pr.po_id && <button className="btn-ghost btn-sm ml-auto" onClick={() => onOpenPo?.(pr.po_id)} data-testid="pr-life-open-po">Open {pr.po_number}</button>}
               </div>
               {info?.head && <div className="text-[13px] num mt-0.5" data-testid={`pr-life-head-${s.key}`}>{info.head}</div>}
@@ -187,7 +190,7 @@ export function Lifecycle({ pr, onDone, onOpenPo, canCreatePo, onCreatePo }) {
       })}</ol>
       {!closed && !hasStep && <div className="mt-3 text-[12px] text-ink/45" data-testid="pr-life-waiting">Waiting for the next person in the chain — you will see a button here when it is your step.</div>}
 
-      <Modal open={!!action} onClose={() => { if (!editSup) setAction(null); }} width="max-w-lg" title={TITLES[action] || ''} testId="pr-life-modal">
+      <Modal open={!!action} onClose={() => { if (!editSup) setAction(null); }} width="max-w-lg" title={(svc && action === 'goods_received' ? 'Confirm the service was received / done' : TITLES[action]) || ''} testId="pr-life-modal">
         {action && <div className="space-y-3">
           {action === 'external_po' && <>
             <Notice tone="info" testId="life-po-outside-note">Only for a PO <b>already made outside Nishka One</b> (accounting / ERP / paper) — record its number and attach the copy. Nishka One makes no PDF, seal or signatures for it.{canCreatePo && <> To make the PO here, <span className="whitespace-nowrap"><button type="button" className="underline font-semibold" onClick={() => { setAction(null); onCreatePo?.(); }} data-testid="life-po-use-create">use Create PO</button>.</span></>}</Notice>
@@ -234,13 +237,13 @@ export function Lifecycle({ pr, onDone, onOpenPo, canCreatePo, onCreatePo }) {
           </>}
           <Field label="Note (optional)"><Textarea value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} data-testid="life-note" /></Field>
           <div>
-            <div className="label">{DOC_KIND[STEPS.find((s) => s.action === action)?.kind]} (optional)</div>
+            <div className="label">{svc && action === 'goods_received' ? 'Proof — policy copy, completion note…' : DOC_KIND[STEPS.find((s) => s.action === action)?.kind]} (optional)</div>
             <input ref={fileRef} type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.xlsx,.xls,.docx" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="life-file-input" />
             <div className="flex items-center gap-2"><button className="btn-ghost btn-sm" onClick={() => fileRef.current?.click()} data-testid="life-file-btn"><Paperclip size={13} /> {file ? 'Change file' : 'Attach file'}</button>{file && <span className="text-[12px] text-ink/70 truncate" data-testid="life-file-name">{file.name}</span>}</div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <button className="btn-ghost" onClick={() => setAction(null)}>Back</button>
-            <button className={action === 'bill_cleared' ? 'btn-dark' : action === 'external_po' && looksInternal(form.po_number, pr) ? 'btn-ghost' : 'btn-primary'} disabled={busy || (required && !String(form[required] || '').trim())} onClick={submit} data-testid="life-confirm">{busy ? 'Saving…' : STEPS.find((s) => s.action === action)?.btn}</button>
+            <button className={action === 'bill_cleared' ? 'btn-dark' : action === 'external_po' && looksInternal(form.po_number, pr) ? 'btn-ghost' : 'btn-primary'} disabled={busy || (required && !String(form[required] || '').trim())} onClick={submit} data-testid="life-confirm">{busy ? 'Saving…' : btnOf(STEPS.find((s) => s.action === action) || {})}</button>
           </div>
         </div>}
       </Modal>

@@ -562,7 +562,7 @@ async def send_po_email(po: dict, actor: dict, settings: dict, to: str = "", not
     if status == "failed":
         raise HTTPException(status_code=502, detail=f"E-mail could not be sent: {res.get('error') or 'unknown error'}")
     rec = {"at": _now(), "by": _who(actor), "to": to, "to_list": tos, "cc": cc, "cc_names": cc_names, "status": status, "version": int(po.get("version") or 0), "note": (note or "").strip()[:500], "size": len(pdf), "auto": auto}
-    txt = (f"PDF v{rec['version']} e-mailed to {to}" + (" for acceptance (automatically, bill approved)" if auto else " for acceptance" if b else "") + (f" (cc {', '.join(cc_names)})" if cc_names else "")
+    txt = (f"PDF v{rec['version']} e-mailed to {to}" + ((" for acceptance (automatically, bill approved)" if b else " for acceptance (automatically — every sign-off was in)") if auto else " for acceptance" if b else "") + (f" (cc {', '.join(cc_names)})" if cc_names else "")
            + (" — suppressed on preview (Safety Mode)" if status == "suppressed" else ""))
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"supplier_emails": rec, "history": _hist(actor, "emailed_supplier", txt)},
                                                                  "$set": {"emailed_at": rec["at"], "emailed_to": to, "emailed_status": status, "updated_at": _now(),
@@ -585,6 +585,32 @@ async def send_po_email(po: dict, actor: dict, settings: dict, to: str = "", not
 
 
 BILL_SENDER = {"employee_id": "system", "name": "Nishka Procurement"}
+
+
+async def auto_issue_and_send(po_id: str) -> Optional[dict]:
+    """pt.590 — owner: once every sign-off is in, the PO is issued and e-mailed (+ WhatsApp) to the supplier by itself; the buyer and the
+    raiser get the copy. When it cannot go, the PO history says why and “Send to supplier” on the PO still sends it by hand."""
+    from routes.procurement import ActionIn, _hist, get_settings, issue_core
+    from routes import procurement_paydue as paydue
+    po = await db.proc_purchase_orders.find_one({"po_id": po_id}, {"_id": 0})
+    if not po or po.get("status") != "draft" or (po.get("approval") or {}).get("status") != "approved" or po.get("supplier_emails"):
+        return None
+    settings = await get_settings()
+    try:
+        require_signatures(await signature_status(po), "issued and sent")
+        if not await supplier_to(po):
+            raise HTTPException(status_code=400, detail="This supplier has no e-mail address on the supplier card.")
+        await issue_core(po, BILL_SENDER, settings, ActionIn(note="Issued automatically — every sign-off is in", payment_due_date=po.get("payment_due_date") or paydue.suggest_due(po)))
+        return await send_po_email(await db.proc_purchase_orders.find_one({"po_id": po_id}, {"_id": 0}), BILL_SENDER, settings, auto=True)
+    except HTTPException as e:
+        await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"history": _hist(alerts.SYSTEM, "auto_send_skipped",
+                                                                  f"Not sent to the supplier automatically — {e.detail} Use “Send to supplier” on the PO.")}})
+        if str(e.detail).startswith("Signatures missing"):
+            await check_and_nudge(po, settings)
+        return {"skipped": e.detail}
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[po-auto-send] %s: %s", po_id, e)
+        return {"skipped": str(e)}
 
 
 async def auto_send_bill_po(po_id: str) -> Optional[dict]:

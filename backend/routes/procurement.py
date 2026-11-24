@@ -775,6 +775,14 @@ class RequisitionIn(BaseModel):
     vat_applies: Optional[bool] = None
     payment_condition: Optional[str] = None
     company_seal: Optional[bool] = None   # pt.552 — stamp the company seal on the PO (default yes)
+    supply_kind: Optional[str] = None     # pt.590 — purchases: "goods" or "service" (the requester picks it every time)
+
+
+SUPPLY_KINDS = {"goods": "Goods", "service": "Service"}
+
+
+def is_service(pr: Optional[dict]) -> bool:
+    return (pr or {}).get("supply_kind") == "service"
 
 
 class IssueIn(BaseModel):
@@ -1504,6 +1512,13 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
            "currency": cur, "fx_per_aed": round(rate, 6), "fx_text": fx.rate_text(cur, rate), "vat_applies": vat_applies,
            "payment_condition": (body.payment_condition if body.payment_condition is not None else (existing or {}).get("payment_condition") or "").strip()[:200],
            "with_weights": with_weights}
+    sk = (body.supply_kind or "").strip().lower() or ((existing or {}).get("supply_kind") if rtype == "purchase" else None)
+    if rtype == "purchase":   # pt.590 — goods get a goods receipt (stock), services a 'service received / done' confirmation
+        if sk and sk not in SUPPLY_KINDS:
+            raise HTTPException(status_code=400, detail="Pick Goods or Service")
+        if body.submit and not sk:
+            raise HTTPException(status_code=400, detail="Is this goods or a service? Pick one on the request")
+    out["supply_kind"] = sk if rtype == "purchase" else None
     out.update(fx.request_totals(out, settings))   # pt.580 — est_total / est_total_fc INCLUDE VAT
     if body.new_joiner is not None:  # pt.329 — new-joiner kit: who the kit is for (ID may not exist yet)
         from routes.procurement_joiner import clean_joiner
@@ -1949,6 +1964,7 @@ async def get_requisition(pr_id: str, request: Request):
     from routes import procurement_payreq as payreq
     pr["po_pay"] = await payreq.pr_hint(pr, actor, caps, settings)   # pt.566 — PO issued → ask Accounts for the payment on the PO
     pr["post_approval"] = _post_approval_caps(pr, caps, actor)  # pt.313 — PO / goods / invoice / bill steps in the same request
+    pr["can_set_supply_kind"] = await _can_set_supply_kind(pr, actor, caps)   # pt.590
     pr["stage_label"] = _stage_label(pr["status"])
     pr["status_label"] = _pr_status_label(pr)  # pt.424 — in-app detail
     pr["is_owner"] = pr["requested_by"]["employee_id"] == str(actor.get("employee_id"))
@@ -2433,6 +2449,37 @@ async def record_external_po(pr_id: str, request: Request):
     return await get_requisition(pr_id, request)
 
 
+async def _can_set_supply_kind(pr: dict, actor: dict, caps: dict) -> bool:
+    """pt.590 — the requester, procurement / the PO people or an admin can switch Goods ↔ Service until something is received."""
+    if (pr.get("request_type") or "purchase") != "purchase" or pr.get("goods_received") or pr.get("status") in ("closed", "cancelled", "rejected", "bill_cleared"):
+        return False
+    if pr.get("po_id") and await db.proc_grns.count_documents({"po_id": pr["po_id"]}):
+        return False
+    eid = str(actor.get("employee_id") or "")
+    return bool(str((pr.get("requested_by") or {}).get("employee_id") or "") == eid or caps["procurement"] or caps["admin"] or caps.get("coo") or _can_source(pr, caps, actor))
+
+
+class SupplyKindIn(BaseModel):
+    kind: str
+
+
+@router.post("/requisitions/{pr_id}/supply-kind")
+async def set_supply_kind(pr_id: str, body: SupplyKindIn, request: Request):
+    actor, settings, caps = await _ctx(request)
+    pr = await _get_pr(pr_id, actor, caps)
+    kind = (body.kind or "").strip().lower()
+    if kind not in SUPPLY_KINDS:
+        raise HTTPException(status_code=400, detail="Pick Goods or Service")
+    if not await _can_set_supply_kind(pr, actor, caps):
+        raise HTTPException(status_code=403, detail="Goods / Service can be changed by the requester or procurement until something is received")
+    if pr.get("supply_kind") == kind:
+        raise HTTPException(status_code=400, detail=f"It is already marked {SUPPLY_KINDS[kind]}")
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"supply_kind": kind, "updated_at": _now()}, "$push": {"history": _hist(actor, "supply_kind", f"Marked as {SUPPLY_KINDS[kind]}")}})
+    if pr.get("po_id"):
+        await db.proc_purchase_orders.update_one({"po_id": pr["po_id"]}, {"$push": {"history": _hist(actor, "supply_kind", f"Request marked as {SUPPLY_KINDS[kind]}")}})
+    return await get_requisition(pr_id, request)
+
+
 @router.post("/requisitions/{pr_id}/goods-received")
 async def mark_goods_received(pr_id: str, request: Request):
     """Requester / store head / procurement confirms the goods (or service) arrived; delivery note optional."""
@@ -2445,7 +2492,7 @@ async def mark_goods_received(pr_id: str, request: Request):
     received_on = str(form.get("received_on") or "").strip() or None
     file = form.get("file")
     fields = {"goods_received": {"by": _who(actor), "at": _now(), "received_on": received_on, "note": note}}
-    fresh = await _post_step(pr_id, pr, actor, "goods_received", "goods_received", fields, note or "Goods / service received", file if hasattr(file, "filename") else None, "delivery_note", settings)
+    fresh = await _post_step(pr_id, pr, actor, "goods_received", "goods_received", fields, note or ("Service received / done" if is_service(pr) else "Goods received"), file if hasattr(file, "filename") else None, "delivery_note", settings)
     # mirror on the internal PO when one exists and nothing was posted against it yet
     if pr.get("po_id"):
         await db.proc_purchase_orders.update_one({"po_id": pr["po_id"], "status": {"$in": ("draft", "issued")}}, {"$set": {"status": "received", "updated_at": _now()}, "$push": {"history": _hist(actor, "received", f"Marked received on the request{' — ' + note if note else ''}")}})
@@ -2509,6 +2556,11 @@ async def clear_bill(pr_id: str, request: Request):
     payment_ref = str(form.get("payment_ref") or "").strip()
     if not payment_ref:
         raise HTTPException(status_code=400, detail="Payment reference (voucher / transfer no.) is required")
+    if pr.get("po_id"):   # pt.590 — no payment before the supplier accepted (or the goods / service were received)
+        from routes import procurement_payreq as payreq
+        lock = await payreq.payment_lock(await db.proc_purchase_orders.find_one({"po_id": pr["po_id"]}, {"_id": 0, "history": 0}) or {})
+        if lock:
+            raise HTTPException(status_code=400, detail=f"{lock} Only {', '.join(await payreq._names(payreq.release_ids(settings)))} can open it earlier.")
     amount = _r2(form.get("amount") or (pr.get("supplier_invoice") or {}).get("amount") or 0)
     note = str(form.get("note") or "").strip()
     file = form.get("file")
@@ -2938,10 +2990,12 @@ async def get_po(po_id: str, request: Request):
         db[alerts.NOTIFY_LOG].find({"po_id": po_id}, {"_id": 0, "message": 0}).sort("at", -1).to_list(12),  # pt.277 — the reminders actually sent for this PO
         po_docs.signature_status(po),  # pt.343 — who signs + whether every box has an uploaded signature
         can_manage_po(po, actor, caps),  # pt.514 — edit / cost center / issue (category PO owner too)
-        db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1}),
+        db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1, "supply_kind": 1}),
         po_amount_audit(po),  # pt.352 — amounts vs the selected quotation / approved estimate (warning only)
         payreq.for_po(po, settings))
     po["received_pct"] = _receive_pct(po)
+    po["supply_kind"] = (pr_cat or {}).get("supply_kind") or "goods"   # pt.590 — a service PO confirms 'service received', no stock
+    po["payment_lock"] = await payreq.lock_state(po, actor, settings)   # pt.590 — no payment before the supplier accepts / receipt
     po["can_receive"] = po["status"] in ("issued", "partially_received") and (caps["procurement"] or caps["manager"] or caps["admin"])
     po["can_invoice"] = po["status"] in ("issued", "partially_received", "received") and (caps["procurement"] or caps["finance"])
     # pt.277 — delivery reminder state + the reminders actually sent for this PO
@@ -3115,6 +3169,13 @@ async def issue_po(po_id: str, body: ActionIn, request: Request):
     po = await _get_po(po_id, actor, caps)
     if not await can_manage_po(po, actor, caps):
         raise HTTPException(status_code=403, detail="Only procurement, the person who raised this PO or the category's PO owner can issue it")
+    await issue_core(po, actor, settings, body)
+    return await get_po(po_id, request)
+
+
+async def issue_core(po: dict, actor: dict, settings: dict, body: ActionIn) -> None:
+    """pt.590 — the issue itself (also used by the automatic send once every sign-off is in)."""
+    po_id = po["po_id"]
     if po["status"] != "draft":
         raise HTTPException(status_code=400, detail="Only draft purchase orders can be issued")
     from routes import procurement_po_approval as po_approval
@@ -3135,7 +3196,6 @@ async def issue_po(po_id: str, body: ActionIn, request: Request):
     pr = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0})
     from routes import procurement_payreq as payreq
     alerts.kick(payreq.after_issue({**po, **sets}, pr, actor, settings))   # pt.566 — requester: 'PO issued — ask Accounts for the payment' (WhatsApp + e-mail)
-    return await get_po(po_id, request)
 
 
 @router.post("/purchase-orders/{po_id}/cancel")
@@ -3644,6 +3704,7 @@ async def create_grn(po_id: str, body: GRNIn, request: Request):
     po = await _get_po(po_id, actor, caps)
     if po["status"] not in ("issued", "partially_received"):
         raise HTTPException(status_code=400, detail="Goods can only be received against an issued purchase order")
+    service = is_service(await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "supply_kind": 1}))   # pt.590 — no stock for a service
     po_lines = {ln["line_id"]: ln for ln in po["lines"]}
     grn_lines, any_qty = [], False
     for gl in body.lines:
@@ -3670,7 +3731,7 @@ async def create_grn(po_id: str, body: GRNIn, request: Request):
     grn = {"grn_id": str(uuid.uuid4()), "number": await next_number("GRN"), "po_id": po_id, "po_number": po["number"], "supplier_id": po["supplier_id"],
            "supplier_name": po["supplier"]["name"], "branch": po["branch"], "delivery_note_no": dn_no, "received_at": received_at,
            "received_by": _who(actor), "notes": body.notes or "", "lines": grn_lines, "status": "posted", "created_at": _now(),
-           "total_value": _r2(sum(l["received_qty"] * l["unit_price"] for l in grn_lines))}
+           "total_value": _r2(sum(l["received_qty"] * l["unit_price"] for l in grn_lines)), "service": service}
     if body.file_id:
         fdoc = await db[catalog.FILES].find_one({"file_id": body.file_id, "deleted": {"$ne": True}, "$or": [{"pr_id": po.get("pr_id")}, {"uploaded_by.employee_id": str(actor.get("employee_id"))}]}, {"_id": 0})
         if fdoc:
@@ -3683,19 +3744,19 @@ async def create_grn(po_id: str, body: GRNIn, request: Request):
         ln = po_lines[gl["line_id"]]
         ln["received_qty"] = _r2(float(ln.get("received_qty") or 0) + gl["received_qty"])
         ln["rejected_qty"] = _r2(float(ln.get("rejected_qty") or 0) + gl["rejected_qty"])
-        if gl["received_qty"] > 0:
+        if gl["received_qty"] > 0 and not service:
             await db.proc_stock_movements.insert_one({
                 "mv_id": str(uuid.uuid4()), "type": "IN", "item_id": gl.get("item_id"), "item_name": gl["description"], "branch": po["branch"], "qty": gl["received_qty"],
                 "unit": gl.get("unit"), "unit_cost": gl["unit_price"], "ref_type": "GRN", "ref_id": grn["grn_id"], "ref_number": grn["number"], "at": received_at, "by": _who(actor), "reason": f"Goods receipt against {po['number']}",
             })
     po["lines"] = list(po_lines.values())
     new_status = _po_status_from_lines(po)
-    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"lines": po["lines"], "status": new_status, "updated_at": _now()}, "$push": {"history": _hist(actor, "grn_posted", f"{grn['number']} · {sum(l['received_qty'] for l in grn_lines):g} units")}})
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"lines": po["lines"], "status": new_status, "updated_at": _now()}, "$push": {"history": _hist(actor, "grn_posted", f"{grn['number']} · " + ("service received / done" if service else f"{sum(l['received_qty'] for l in grn_lines):g} units"))}})
     await _audit(actor, "grn_posted", "grn", grn["grn_id"], grn["number"], f"{po['number']} · {po['supplier']['name']}", po["branch"])
     _pr_g = await db.proc_requisitions.find_one({"pr_id": po["pr_id"]}, {"_id": 0})
     # pt.308/515 — IT goods and furniture lines marked as company assets become assets in stock (one per unit) carrying PR / PO / supplier / cost
     kind = asset_kind(_pr_g or {})
-    asset_lines = {ln["line_id"] for ln in po["lines"] if line_is_asset(ln, kind)}
+    asset_lines = set() if service else {ln["line_id"] for ln in po["lines"] if line_is_asset(ln, kind)}
     if _pr_g and asset_lines:
         from routes.assets import create_assets_from_grn
         made = await create_assets_from_grn(_pr_g, po, {**grn, "lines": [gl for gl in grn_lines if gl["line_id"] in asset_lines]}, actor, asset_type="furniture" if kind == "furniture" else None)
@@ -3705,7 +3766,7 @@ async def create_grn(po_id: str, body: GRNIn, request: Request):
                 await db.proc_purchase_orders.update_one({"po_id": po_id, "lines.line_id": lid}, {"$push": {"lines.$.asset_tags": {"$each": [m["tag"] for m in made if m["line_id"] == lid]}}})
     if new_status == "received" and _pr_g and _pr_g.get("status") == "po_created":
         await db.proc_requisitions.update_one({"pr_id": po["pr_id"]}, {"$set": {"status": "goods_received", "goods_received": {"by": _who(actor), "at": _now(), "grn": grn["number"], "note": body.notes or ""}, "updated_at": _now()},
-                                                                        "$push": {"history": _hist(actor, "goods_received", f"{grn['number']} — fully received")}})
+                                                                        "$push": {"history": _hist(actor, "goods_received", f"{grn['number']} — " + ("service received / done" if service else "fully received"))}})
         _pr_g = {**_pr_g, "status": "goods_received"}
     if new_status == "received" and _pr_g and _pr_g.get("ticket_id") and not _pr_g.get("ticket_closed_at"):
         # pt.305/308 — fully delivered → asset-backed tickets wait for collection + receipt confirmation; others close
@@ -4108,7 +4169,7 @@ async def create_pr_auto(*, requester_id: str, actor: dict, branch: str, lines_i
         "needed_by": needed_by or None, "priority": priority if priority in ("low", "normal", "high", "urgent") else "normal", "justification": (justification or "")[:1000],
         "lines": lines, "est_total": total, "status": "draft", "approvals": [], "selected_quotation_id": None, "po_id": None, "po_number": None,
         "created_at": ts, "updated_at": ts, "history": [_hist(actor, "created", f"Raised automatically ({source}) on behalf of {requester.get('name')}")],
-        "request_type": "purchase", "type_label": TYPE_LABELS["purchase"], "category_id": cat.get("category_id") or "other", "category_name": cat.get("name") or "Other",
+        "request_type": "purchase", "type_label": TYPE_LABELS["purchase"], "category_id": cat.get("category_id") or "other", "category_name": cat.get("name") or "Other", "supply_kind": "goods",   # pt.590 — joiner kits are goods
         "category_owner_ids": [str(x) for x in (cat.get("owner_ids") or [])], "category_auto": False, "for_department": "", "bill": None, "recurring": None,
         "attachments": [], "reorder_hold_warnings": [], "source": source, "new_joiner": new_joiner, "for_employee": for_employee,
     }
@@ -4156,6 +4217,7 @@ async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str =
         "lines": pr_lines, "est_total": _r2(sum(x["est_total"] for x in pr_lines)), "status": "draft", "approvals": [], "selected_quotation_id": None, "po_id": None, "po_number": None,
         "created_at": ts, "updated_at": ts, "history": [_hist(actor, "created", f"From Helpdesk ticket {ticket.get('ticket_number')} on behalf of {requester.get('name')}")],
         "request_type": "purchase", "type_label": TYPE_LABELS["purchase"], "category_id": cid, "category_name": cat.get("name") or "Other",
+        "supply_kind": "service" if list(ticket.get("device_kinds") or [ticket.get("device_kind")]) == ["software"] else "goods",   # pt.590
         "category_owner_ids": [str(x) for x in (cat.get("owner_ids") or [])], "category_auto": not (category_id or "").strip(), "for_department": "", "bill": None, "recurring": None,
         "attachments": [], "reorder_hold_warnings": [], "ticket_id": ticket["ticket_id"], "ticket_number": ticket.get("ticket_number"), "source": "helpdesk",
         "need_approved_by": ({"employee_id": str(ticket["approved_by"]), "name": ticket.get("approved_by_name") or str(ticket["approved_by"]), "ticket": ticket.get("ticket_number") or ticket["ticket_id"]}
@@ -4259,7 +4321,7 @@ def _pr_status_label(pr: dict) -> str:
         return f"Awaiting {_stage_label(st)}"
     if st == "cancelled" and pr.get("handed_back"):
         return "Handed back to IT"
-    return {"approved": "Approved — ready for PO", "po_created": f"PO {pr.get('po_number') or ''} created".strip(), "goods_received": "Goods received", "invoice_submitted": f"Invoice {((pr.get('supplier_invoice') or {}).get('no') or '')} submitted — with Accounts".replace("  ", " "),
+    return {"approved": "Approved — ready for PO", "po_created": f"PO {pr.get('po_number') or ''} created".strip(), "goods_received": "Service received" if is_service(pr) else "Goods received", "invoice_submitted": f"Invoice {((pr.get('supplier_invoice') or {}).get('no') or '')} submitted — with Accounts".replace("  ", " "),
             "bill_cleared": "Bill cleared by Accounts", "closed": "Closed",
             "invoice_created": f"Bill approved — {pr.get('inv_number') or 'invoice'} ready for payment", "issued": "Issued by HO store",
             "rejected": "Rejected", "cancelled": "Cancelled"}.get(st, st)

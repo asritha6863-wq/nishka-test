@@ -174,6 +174,37 @@ async def _ask(po: dict, settings: dict, resend: bool = False) -> dict:
     return row
 
 
+async def _carry_over(po: dict, steps: list) -> str:
+    """pt.590 — owner: whoever already approved the request is not asked again on the PO when it has the request's supplier and its
+    total (AED, incl. VAT) is not higher than what was approved. Marks those steps approved in place; returns the history note."""
+    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "approvals": 1, "number": 1, "selected_supplier_id": 1, "approved_est_total": 1, "est_total": 1}) or {}
+    approved: dict = {}
+    for a in pr.get("approvals") or []:
+        if (a.get("action") or "approved") not in ("approved", "approve"):
+            continue
+        for p in [a.get("by") or {}] + list(a.get("on_behalf_of") or []):
+            eid = str((p or {}).get("employee_id") or "")
+            if eid:
+                approved.setdefault(eid, a.get("at"))
+    if not any(s["employee_id"] in approved for s in steps):
+        return ""
+    sup_ok = bool(pr.get("selected_supplier_id")) and str(pr["selected_supplier_id"]) == str(po.get("supplier_id") or "")
+    limit = pr.get("approved_est_total") if pr.get("approved_est_total") is not None else pr.get("est_total")
+    po_aed = po.get("total_aed") if po.get("total_aed") is not None else fx.to_aed(po.get("total"), po.get("currency"), po.get("fx_per_aed"))
+    if not sup_ok:
+        return f"Asked again — the supplier is not the one on the approved request {pr.get('number') or ''}".strip()
+    if limit is None or float(po_aed or 0) > float(limit) + 1.0:
+        return f"Asked again — the PO total {alerts._money(po_aed)} is higher than the {alerts._money(limit)} approved on {pr.get('number')}"
+    names = []
+    for s in steps:
+        if s["employee_id"] in approved:
+            at = approved[s["employee_id"]]
+            s.update(state="approved", at=at.isoformat() if hasattr(at, "isoformat") else (at or _now()), via="request", by={"employee_id": s["employee_id"], "name": s["name"]},
+                     note=f"Approved on {pr.get('number')} — same supplier, PO total not higher")
+            names.append(f"{s['name']} ({s['label']})")
+    return f"Carried over from {pr.get('number')} (same supplier, total not higher): " + ", ".join(names)
+
+
 async def start(po: dict, actor: dict, settings: dict) -> dict:
     """Send a draft PO for approval (new round) — called right after the PO is created and by "Send for approval"."""
     from routes.procurement import _audit, _hist
@@ -181,12 +212,23 @@ async def start(po: dict, actor: dict, settings: dict) -> dict:
         raise HTTPException(status_code=400, detail="Only a draft purchase order goes for approval")
     steps = await chain_for(po)
     rnd = int((po.get("approval") or {}).get("round") or 0) + 1
-    ap = {"status": "pending", "steps": steps, "current": 0, "round": rnd, "started_at": _now(), "started_by": {"employee_id": str(actor.get("employee_id") or ""), "name": actor.get("name") or ""}, "done_at": None}
+    carried = "" if po.get("approval_ever_rejected") else await _carry_over(po, steps)   # pt.590 — never after someone rejected this PO
+    first = next((i for i, s in enumerate(steps) if s["state"] != "approved"), None) if steps else 0
+    done = first is None
+    ap = {"status": "approved" if done else "pending", "steps": steps, "current": first, "round": rnd, "started_at": _now(),
+          "started_by": {"employee_id": str(actor.get("employee_id") or ""), "name": actor.get("name") or ""}, "done_at": _now() if done else None}
     chain = " → ".join(f"{s['name'] or 'not mapped'} ({s['label']})" for s in steps)
-    await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$set": {"approval": ap, "updated_at": _now()}, "$push": {"history": _hist(actor, "approval_requested", f"Sent for approval{f' (round {rnd})' if rnd > 1 else ''}: {chain}")}})
-    await _audit(actor, "po_approval_requested", "purchase_order", po["po_id"], po.get("number", ""), chain, po.get("branch", ""))
-    alerts.kick(_ask({**po, "approval": ap}, settings))  # WhatsApp + e-mail with the PDF in the background — the tap answers at once
-    return {"approval": ap, "asked": {"queued": True, "employee_id": (steps[0] if steps else {}).get("employee_id")}}
+    hist = [_hist(actor, "approval_requested", f"Sent for approval{f' (round {rnd})' if rnd > 1 else ''}: {chain}")] + ([_hist(actor, "approval_carried", carried)] if carried else [])
+    await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$set": {"approval": ap, "updated_at": _now()}, "$push": {"history": {"$each": hist}}})
+    await _audit(actor, "po_approval_requested", "purchase_order", po["po_id"], po.get("number", ""), chain + (f" · {carried}" if carried else ""), po.get("branch", ""))
+    if done:   # every box already approved the request → straight to the supplier
+        from routes import procurement_po_docs as po_docs
+        sup = (po.get("supplier") or {}).get("name") or "the supplier"
+        alerts.kick(_tell_buyer({**po, "approval": ap}, settings, f"✅ PO approved · {po.get('number')} · {sup}", f"{carried}. {po.get('number')} goes to {sup} by itself (e-mail + WhatsApp) once the signatures and the supplier's e-mail are in.", "#0F766E", "po_approval_done"))
+        alerts.kick(po_docs.auto_issue_and_send(po["po_id"]))
+    else:
+        alerts.kick(_ask({**po, "approval": ap}, settings))  # WhatsApp + e-mail with the PDF in the background — the tap answers at once
+    return {"approval": ap, "asked": {"queued": not done, "employee_id": (steps[first] if steps and first is not None and first < len(steps) else {}).get("employee_id")}}
 
 
 async def _tell_buyer(po: dict, settings: dict, head: str, lead: str, tone: str, kind: str) -> None:
@@ -218,16 +260,17 @@ async def decide(po: dict, actor_id: str, action: str, note: str = "", via: str 
         raise HTTPException(status_code=400, detail="A short reason is required to reject")
     me = (await _full_names([eid])).get(eid) or eid
     i = ap["current"]
-    last = i + 1 >= len(ap["steps"])
+    nxt_i = next((j for j in range(i + 1, len(ap["steps"])) if ap["steps"][j].get("state") != "approved"), None)   # pt.590 — carried-over boxes are skipped
+    last = nxt_i is None
     now = _now()
     sets = {f"approval.steps.{i}.state": "approved" if action == "approve" else "rejected", f"approval.steps.{i}.at": now, f"approval.steps.{i}.via": via, f"approval.steps.{i}.note": note or None,
             f"approval.steps.{i}.by": {"employee_id": eid, "name": me + (" (on behalf)" if behalf else "")}, "updated_at": now}
     if action == "reject":
-        sets.update({"approval.status": "rejected", "approval.current": None, "approval.done_at": now})
+        sets.update({"approval.status": "rejected", "approval.current": None, "approval.done_at": now, "approval_ever_rejected": True})
     elif last:
         sets.update({"approval.status": "approved", "approval.current": None, "approval.done_at": now})
     else:
-        sets["approval.current"] = i + 1
+        sets["approval.current"] = nxt_i
     who = f"{me}{' on behalf of ' + step['name'] if behalf else ''}"
     text = (f"{step['label']}: approved by {who}" if action == "approve" else f"{step['label']}: rejected by {who} — {note}") + f" (via {via})"
     hist = {"at": now, "by": {"employee_id": eid, "name": me}, "action": "approval_approved" if action == "approve" else "approval_rejected", "note": text}
@@ -242,8 +285,10 @@ async def decide(po: dict, actor_id: str, action: str, note: str = "", via: str 
         alerts.kick(_tell_buyer(fresh, settings, f"✕ PO rejected · {po.get('number')} · {sup}", f"{who} rejected {po.get('number')} ({step['label']}): {note}. Fix it and send it for approval again.", "#B91C1C", "po_approval_rejected"))
         return f"{po.get('number')} rejected — the preparer sees your reason."
     if last:
-        alerts.kick(_tell_buyer(fresh, settings, f"✅ PO approved · {po.get('number')} · {sup}", f"Every approver has approved {po.get('number')} (last: {who}). It can now be issued and sent to {sup} — e-mail or WhatsApp from the PO page.", "#0F766E", "po_approval_done"))
-        return f"{po.get('number')} approved — fully approved, ready to issue and send to {sup}."
+        from routes import procurement_po_docs as po_docs
+        alerts.kick(_tell_buyer(fresh, settings, f"✅ PO approved · {po.get('number')} · {sup}", f"Every approver has approved {po.get('number')} (last: {who}). It goes to {sup} by itself (e-mail + WhatsApp) once the signatures and the supplier's e-mail are in — or send it from the PO page.", "#0F766E", "po_approval_done"))
+        alerts.kick(po_docs.auto_issue_and_send(po["po_id"]))   # pt.590 — owner: sent automatically once every sign-off is in
+        return f"{po.get('number')} approved — fully approved; it goes to {sup} automatically."
     alerts.kick(_ask(fresh, settings))
     nxt = current_step(fresh) or {}
     return f"{po.get('number')} approved — now with {nxt.get('name') or 'the next approver'} ({nxt.get('label') or ''})."

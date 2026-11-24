@@ -14,6 +14,7 @@ import { SupplierModal, toForm } from '../components/SupplierModal';
 import { PriceMode, Weights, lineTotal, linePayload, OrnamentPick, SealChoice, guessOrnament, ornamentMissing } from '../components/LineExtras.jsx';
 import DuplicateWarning from '../components/DuplicateWarning.jsx';
 import { DateInput } from '../components/DateInput';
+import { SupplyPicker } from '../components/SupplyKind.jsx';
 
 /* pt.333 — "For whom": pick an active colleague (IT's setup & hand-over ticket is opened in their name) */
 function PersonPicker({ value, onChange, testId = 'pr-for' }) {
@@ -84,7 +85,7 @@ export default function RequisitionForm() {
       lines: lines.map((l) => ({ ...blankLine(), item_id: l.item_id, description: l.description, brand: l.brand || '', model: l.model || '', qty: l.qty, unit: l.unit || 'pcs', est_unit_price: l.est_unit_price || 0 })) }));
   };
   const [form, setForm] = useState({
-    request_type: sp.get('type') || 'purchase', category_id: reorder || (stockReview ? stockCategoryId(stockReview.category) : ''), for_department: '',
+    request_type: sp.get('type') || 'purchase', supply_kind: '', category_id: reorder || (stockReview ? stockCategoryId(stockReview.category) : ''), for_department: '',
     branch: (sp.get('branch') || (reorder ? 'HO' : '') || me?.branch_id || '').toUpperCase(), department: me?.department || '', needed_by: '', priority: sp.get('priority') || 'normal',
     justification: sp.get('justification') || '', lines: [sp.get('line') ? { ...blankLine(), description: sp.get('line') } : blankLine()],
     bill: { supplier_id: '', supplier_name: '', bill_no: '', bill_date: '', amount_incl_vat: '', vat_amount: '', description: '' },
@@ -130,7 +131,7 @@ export default function RequisitionForm() {
     }
     if (id) get(`/api/procurement/requisitions/${id}`).then((pr) => {
       const cur = pr.currency || 'AED';
-      setForm({ request_type: pr.request_type || 'purchase', category_id: pr.category_id || '', for_department: pr.for_department || '', branch: pr.branch, department: pr.department || '', needed_by: pr.needed_by || '', priority: pr.priority, justification: pr.justification || '', recurring: pr.recurring === 'monthly',
+      setForm({ request_type: pr.request_type || 'purchase', supply_kind: pr.supply_kind || '', category_id: pr.category_id || '', for_department: pr.for_department || '', branch: pr.branch, department: pr.department || '', needed_by: pr.needed_by || '', priority: pr.priority, justification: pr.justification || '', recurring: pr.recurring === 'monthly',
         currency: cur, fx_rate: cur === 'AED' ? '' : rateInput(cur, pr.fx_per_aed), fx_keep: cur === 'AED' ? null : pr.fx_per_aed, fx_keep_typed: cur === 'AED' ? '' : rateInput(cur, pr.fx_per_aed),
         vat_applies: pr.vat_applies ?? cur === 'AED', payment_condition: pr.payment_condition || '', company_seal: pr.company_seal !== false,
         lines: (pr.request_type === 'bill' && pr.lines.length === 1 && pr.lines[0].unit === 'bill') ? [blankLine()] : pr.lines.map((l) => ({ ...l, item_id: l.item_id || '', est_unit_price: l.price_is_total ? l.est_total : l.est_unit_price, gross_weight: l.gross_weight ?? '', net_weight: l.net_weight ?? '', ornament_type: l.ornament_type || '', ornament_other: l.ornament_other || '', ornament_manual: !!l.ornament_type, price_mode_manual: true })),
@@ -261,6 +262,7 @@ export default function RequisitionForm() {
     setErr('');
     if (isBill && (!form.bill.bill_no.trim() || !(billAmt > 0) || !(form.bill.supplier_id || form.bill.supplier_name.trim()))) { setErr('Bill approval needs the supplier, the bill number and the bill amount (incl. VAT).'); return; }
     if (!isBill && !form.lines.some((l) => String(l.description || '').trim())) { setErr('Add at least one item.'); return; }
+    if (isPurchase && submit && !form.supply_kind) { setErr('Is this goods or a service? Pick one under “What kind of request?”.'); return; }   // pt.590
     if (files.some((f) => f.uploading)) { setErr('Wait for the attachments to finish uploading.'); return; }
     if (cur !== 'AED' && !(perAed > 0)) { setErr(`Type the ${cur} exchange rate — it converts the request to AED for approval limits and budgets.`); return; }
     if (withWeights && form.lines.some((l) => l.gross_weight !== '' && l.net_weight !== '' && l.gross_weight != null && l.net_weight != null && Number(l.net_weight) > Number(l.gross_weight))) { setErr('Net weight cannot be more than gross weight.'); return; }
@@ -269,7 +271,7 @@ export default function RequisitionForm() {
     try {
       const lines = form.lines.filter((l) => String(l.description || '').trim()).map((l) => linePayload(l, withWeights, withOrnaments));
       const { fx_rate, fx_keep, fx_keep_typed, ...rest } = form; // eslint-disable-line no-unused-vars
-      const body = { ...rest, currency: cur, fx_per_aed: cur === 'AED' ? null : perAed, vat_applies: isPurchase ? !!form.vat_applies : null, payment_condition: isPurchase ? (form.payment_condition || '') : null, recurring: isBill && form.recurring ? 'monthly' : null, lines, category_id: effectiveCategory || null, needed_by: form.needed_by || null, submit, stock_review: id ? undefined : stockReview,
+      const body = { ...rest, supply_kind: isPurchase ? (form.supply_kind || null) : null, currency: cur, fx_per_aed: cur === 'AED' ? null : perAed, vat_applies: isPurchase ? !!form.vat_applies : null, payment_condition: isPurchase ? (form.payment_condition || '') : null, recurring: isBill && form.recurring ? 'monthly' : null, lines, category_id: effectiveCategory || null, needed_by: form.needed_by || null, submit, stock_review: id ? undefined : stockReview,
         bill: isBill ? { ...form.bill, supplier_id: form.bill.supplier_id || null, bill_date: form.bill.bill_date || null, amount_incl_vat: billAmt, vat_amount: form.bill.vat_amount === '' ? null : Number(form.bill.vat_amount) } : null,
         attachment_ids: id ? [] : files.filter((f) => !f.uploading).map((f) => f.file_id),
         new_joiner: joiner ? { employee_id: joiner.employee_id || null, name: joiner.name, designation: joiner.designation, start_date: joiner.start_date || null } : undefined,
@@ -329,6 +331,7 @@ export default function RequisitionForm() {
                   <div className="text-[11.5px] text-ink/55 mt-1 leading-snug">{t.hint}</div>
                 </button>); })}
             </div>
+            {isPurchase && <SupplyPicker value={form.supply_kind} onChange={(k) => setForm((f) => ({ ...f, supply_kind: k }))} />}
           </Card>
 
           <Card title="Category" className="rise rise-1" testId="pr-form-category" right={suggested && !form.category_id ? <span className="pill bg-moss-soft text-moss inline-flex items-center gap-1" data-testid="pr-category-suggested"><Sparkles size={12} /> suggested from your text</span> : null}>

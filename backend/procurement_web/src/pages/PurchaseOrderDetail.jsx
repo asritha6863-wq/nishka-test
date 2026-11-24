@@ -182,6 +182,7 @@ export default function PurchaseOrderDetail() {
   const money = (v) => fmtMoney(v, cur);
   const grams = (v) => (v == null || v === '' ? '—' : `${qty(v)} g`);
   const remaining = (l) => Number(l.qty) - Number(l.received_qty || 0);
+  const svc = po?.supply_kind === 'service';   // pt.590
   const invoiceable = (l) => Math.max(0, Number(l.received_qty || 0) - Number(l.invoiced_qty || 0));
   const openGrn = () => { setErr(''); setDupAsk(false); setGrnScan({ busy: false, result: null }); setGrnSig(null); setSigPad(false); setSendProof(true); setGrn({ delivery_note_no: '', received_at: todayISO(), notes: '', file_id: null, lines: Object.fromEntries(po.lines.map((l) => [l.line_id, { received_qty: remaining(l), rejected_qty: 0, remarks: '' }])) }); setModal('grn'); };
   const postGrn = async (allowDup) => {
@@ -189,7 +190,7 @@ export default function PurchaseOrderDetail() {
     const body = { ...grn, received_at: grn.received_at ? `${grn.received_at}T12:00:00+04:00` : null, file_id: grn.file_id || undefined, allow_duplicate_note: !!allowDup,
       signature: grnSig ? { strokes: grnSig.strokes, width: grnSig.width, height: grnSig.height } : undefined, send_proof: grnSig ? sendProof : undefined,
       lines: po.lines.map((l) => ({ line_id: l.line_id, received_qty: Number(grn.lines[l.line_id]?.received_qty || 0), rejected_qty: Number(grn.lines[l.line_id]?.rejected_qty || 0), remarks: grn.lines[l.line_id]?.remarks || '' })) };
-    try { const g = await post(`/api/procurement/purchase-orders/${id}/grn`, body); toast(g.signature ? `Goods receipt posted and signed${g.proof_sent ? ' — signed note on its way to the supplier' : ''}` : 'Goods receipt posted — stock updated', 'success'); setModal(null); setDupAsk(false); await reload(); if (g.proof_sent) refreshSoon(); }
+    try { const g = await post(`/api/procurement/purchase-orders/${id}/grn`, body); toast(g.signature ? `Goods receipt posted and signed${g.proof_sent ? ' — signed note on its way to the supplier' : ''}` : g.service ? 'Service confirmed as received / done' : 'Goods receipt posted — stock updated', 'success'); setModal(null); setDupAsk(false); await reload(); if (g.proof_sent) refreshSoon(); }
     catch (e) { setErr(e.detail || 'Action failed'); setDupAsk(e.status === 409); if (e.status !== 409) toast(e.detail || 'Action failed', 'error'); }
     finally { setBusy(false); }
   };
@@ -277,7 +278,7 @@ export default function PurchaseOrderDetail() {
           {po.can_send_supplier && <button className="btn-success" disabled={busy || !sigOk} title={sigTitle} onClick={() => setModal('send')} data-testid="po-send-supplier-btn"><Share2 size={15} /> Send to supplier</button>}
           {po.can_email && <button className="btn-dark" disabled={busy || !sigOk} title={sigTitle} onClick={emailSupplier} data-testid="po-email-btn"><Mail size={15} /> {lastMail ? 'E-mail again' : po.is_bill ? 'Send to supplier for acceptance' : 'E-mail to supplier'}</button>}
           {po.status === 'draft' && po.can_manage && <button className="btn-primary" disabled={busy || !sigOk || !apOk} title={apTitle} onClick={openIssue} data-testid="po-issue-btn"><Send size={15} /> Issue to supplier</button>}
-          {po.can_receive && <button className="btn-success" onClick={openGrn} data-testid="po-grn-btn"><PackageCheck size={15} /> Receive goods</button>}
+          {po.can_receive && <button className="btn-success" onClick={openGrn} data-testid="po-grn-btn"><PackageCheck size={15} /> {svc ? 'Confirm service received' : 'Receive goods'}</button>}
           {po.can_invoice && <button className="btn-dark" onClick={openInv} data-testid="po-invoice-btn"><Receipt size={15} /> Record invoice</button>}
           {['received', 'partially_received'].includes(po.status) && caps.procurement && <button className="btn-ghost" onClick={() => setModal('close')} data-testid="po-close-btn"><CheckSquare size={15} /> Close PO</button>}
           {['draft', 'issued'].includes(po.status) && caps.procurement && <button className="btn-ghost text-rust" onClick={() => setModal('cancel')} data-testid="po-cancel-btn"><Ban size={15} /> Cancel</button>}
@@ -311,7 +312,7 @@ export default function PurchaseOrderDetail() {
               {cur !== 'AED' && <div className="flex justify-end gap-6 text-[12px] text-ink/55" data-testid="po-total-aed"><span>AED value · <DhText text={po.fx_text || ''} /></span><span className="num w-32 text-right font-bold text-ink">{fmtMoney(po.total_aed)}</span></div>}
             </div>
           </Card>
-          {!po.is_bill && <Card title={`Goods receipts · ${po.grns.length}`} pad={false} className="rise rise-1" testId="po-grns">
+          {!po.is_bill && <Card title={`${svc ? 'Service confirmations' : 'Goods receipts'} · ${po.grns.length}`} pad={false} className="rise rise-1" testId="po-grns">
             <Table testId="po-grn-table" rows={po.grns} rowKey={(g) => g.grn_id} empty={<Empty title="Nothing received yet" hint={po.status === 'draft' ? 'Issue the PO first.' : 'Use “Receive goods” when the delivery arrives.'} />} cols={[
               { h: 'GRN', render: (g) => <span className="num font-bold">{g.number}</span> },
               { h: 'Received', render: (g) => fmtDate(g.received_at) },
@@ -442,7 +443,8 @@ export default function PurchaseOrderDetail() {
           <button className="btn-primary" disabled={busy} data-testid="po-print-save" onClick={savePrint}><Save size={15} /> Save print details</button></div>
       </Modal>
 
-      <Modal open={modal === 'grn'} onClose={() => setModal(null)} title={`Goods receipt · ${po.number}`} testId="grn-modal">
+      <Modal open={modal === 'grn'} onClose={() => setModal(null)} title={`${svc ? 'Service received / done' : 'Goods receipt'} · ${po.number}`} testId="grn-modal">
+        {svc && <div className="mb-3"><Notice tone="info" testId="grn-service-note">A service — confirm it was received / done. Nothing goes into stock. Attach the policy copy or completion note if you have it.</Notice></div>}
         {err && <div className="mb-3"><Notice tone="error" testId="grn-error">{err}</Notice></div>}
         <div className="flex flex-wrap items-center gap-3 mb-4 rounded-xl bg-paper-2/70 px-4 py-3">
           <input ref={grnScanRef} type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic" capture="environment" onChange={(e) => scanDeliveryNote(e.target.files)} data-testid="grn-scan-input" />

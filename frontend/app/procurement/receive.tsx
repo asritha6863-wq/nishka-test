@@ -16,7 +16,7 @@ import { api, authedUrl } from '../../services/api';
 import { DownloadOnly } from '../../components/DownloadOnly';
 
 type PoLine = { line_id: string; description: string; brand?: string; model?: string; qty: number; unit?: string; received_qty?: number };
-type Po = { po_id: string; number: string; status: string; branch: string; pr_id?: string; supplier: { name: string }; lines: PoLine[]; can_receive?: boolean };
+type Po = { po_id: string; number: string; status: string; branch: string; pr_id?: string; supplier: { name: string }; lines: PoLine[]; can_receive?: boolean; supply_kind?: string };
 type Match = { description?: string | null; qty: number; unit?: string | null; score: number; short?: boolean; over?: boolean; closed?: boolean };
 type ScanRow = { line_id: string; suggested_qty: number; remaining: number; match: Match | null };
 type Scan = { file?: { file_id: string; name: string }; delivery_note_no: string; received_at: string | null; supplier_name: string; supplier_matches: boolean; po_reference: string; po_reference_matches: boolean; notes: string; confidence: number | null; lines: ScanRow[]; unmatched: { description: string; qty: number; unit?: string }[]; matched_count: number; closed_count?: number; duplicate_of?: { number: string; received_at?: string | null } | null };
@@ -124,7 +124,7 @@ export default function ReceiveByPhoto() {
       <View style={styles.header}>
         <BackButton testID="receive-back" />
         <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>Receive goods{po ? ` · ${po.number}` : ''}</Text>
+          <Text style={styles.headerTitle}>{po?.supply_kind === 'service' ? 'Service received' : 'Receive goods'}{po ? ` · ${po.number}` : ''}</Text>
           <Text style={styles.headerSub}>{po ? `${po.supplier?.name} → ${po.branch}` : 'Photograph the delivery note — quantities fill themselves'}</Text>
         </View>
       </View>
@@ -214,7 +214,7 @@ export default function ReceiveByPhoto() {
                   </TouchableOpacity>
                 )}
               </View>
-              <TouchableOpacity style={[styles.primary, (posting || totalNow <= 0) && { opacity: 0.6 }]} disabled={posting || totalNow <= 0} onPress={() => post(false)} testID="receive-post"><Text style={styles.primaryTxt}>{posting ? 'Posting…' : 'Post goods receipt'}</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.primary, (posting || totalNow <= 0) && { opacity: 0.6 }]} disabled={posting || totalNow <= 0} onPress={() => post(false)} testID="receive-post"><Text style={styles.primaryTxt}>{posting ? 'Posting…' : po?.supply_kind === 'service' ? 'Confirm service received' : 'Post goods receipt'}</Text></TouchableOpacity>
               {dupAsk && <TouchableOpacity style={[styles.primary, { backgroundColor: '#B91C1C' }]} disabled={posting} onPress={() => post(true)} testID="receive-dup-confirm"><Text style={styles.primaryTxt}>Yes — second receipt against the same note, post anyway</Text></TouchableOpacity>}
             </View>
           </>

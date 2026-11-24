@@ -27,7 +27,7 @@ type PR = {
   po?: { po_id?: string; number?: string; status?: string; total?: number; supplier?: { name?: string }; expected_delivery?: string; can_receive?: boolean; can_set_po_date?: boolean; po_date?: string | null; po_date_reason?: string; created_at?: string; version?: number; po_date_resend?: boolean; po_date_limit?: { days?: number; from?: string; earliest?: string; note?: string }; approval_wait?: { name: string; label: string; can_resend: boolean; resent?: { at?: string; by_name?: string } | null } | null; approval_resent?: { at?: string; by_name?: string } | null } | null; external_po?: { po_number?: string; supplier_name?: string; total?: number; expected_delivery?: string } | null;
   invoice?: { inv_number?: string; status?: string; total?: number } | null; ticket_number?: string | null; ticket_id?: string | null; setup_tickets?: { ticket_id: string; ticket_number: string; kind_label?: string }[];
   is_aging?: boolean; aging_days?: number; over_budget?: boolean; submitted_at?: string; created_at?: string; po_issuers?: { name: string }[]; post_approval?: Record<string, boolean>;
-  currency?: string; fx_text?: string; est_total_fc?: number; vat_applies?: boolean; est_subtotal?: number; est_subtotal_fc?: number; est_vat?: number; est_vat_fc?: number; est_vat_pct?: number; payment_condition?: string; with_weights?: boolean;  // pt.544
+  supply_kind?: string | null; currency?: string; fx_text?: string; est_total_fc?: number; vat_applies?: boolean; est_subtotal?: number; est_subtotal_fc?: number; est_vat?: number; est_vat_fc?: number; est_vat_pct?: number; payment_condition?: string; with_weights?: boolean;  // pt.544
   company_seal?: boolean; po_date_preset?: { po_date: string; reason?: string } | null;  // pt.552
   can_resend_approval?: boolean; approval_resent?: { at?: string; by_name?: string; stage?: string } | null;  // pt.572
 };
@@ -156,7 +156,7 @@ export default function RequisitionDetail() {
               {!!pr.invoice && <DhText style={styles.v} testID="pr-detail-invoice-line" text={`Invoice ${pr.invoice.inv_number || ''} · ${pr.invoice.status} · ${money(pr.invoice.total || 0, cur)}`} />}
               {!!pr.po?.can_receive && !!pr.po.po_id && (
                 <TouchableOpacity style={styles.receiveBtn} onPress={() => router.push(`/procurement/receive?po_id=${pr.po!.po_id}` as any)} testID="pr-detail-receive">
-                  <Ionicons name="camera-outline" size={15} color="#fff" /><Text style={styles.receiveTxt}>Receive goods · photograph the delivery note</Text>
+                  <Ionicons name="camera-outline" size={15} color="#fff" /><Text style={styles.receiveTxt}>{pr.supply_kind === 'service' ? 'Confirm service received / done' : 'Receive goods · photograph the delivery note'}</Text>
                 </TouchableOpacity>
               )}
               {!!pr.po?.approval_wait?.can_resend && !!pr.po.po_id && (

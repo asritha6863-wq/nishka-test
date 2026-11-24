@@ -527,7 +527,7 @@ def requester_messages(pr: dict, event: str, actor: Optional[dict], note: str, w
     elif event == "issued":
         head, lead, tone = f"📤 {num} issued by {who}", f"The HO store has issued your request for {pr.get('branch')}{q}. Collect / receive the items at the store.", "#16A34A"
     elif event == "goods_received":
-        head, lead, tone = f"📦 {num} — goods received", f"Receipt confirmed by {who}{q}. Accounts will clear the supplier bill next.", "#16A34A"
+        head, lead, tone = f"📦 {num} — {'service received' if pr.get('supply_kind') == 'service' else 'goods received'}", f"Receipt confirmed by {who}{q}. Accounts will clear the supplier bill next.", "#16A34A"   # pt.590
     elif event == "bill_cleared":
         head, lead, tone = f"✅ {num} closed — bill cleared by Accounts", f"Payment {note or ''} recorded by {who}. Everything for this request is complete.", "#16A34A"
     else:
@@ -662,7 +662,7 @@ async def notify_people(pr: dict, kind: str, people: list, actor: Optional[dict]
     num, link = pr.get("number"), pr_link(pr["pr_id"])
     who = (actor or {}).get("name") or "someone"
     q = f" — {note.strip()}" if (note or "").strip() else ""
-    heads = {"goods_received_finance": (f"📦 Goods received · {num}", f"{who} confirmed receipt{q}. The supplier invoice can now be matched and cleared."),
+    heads = {"goods_received_finance": (f"📦 {'Service received' if pr.get('supply_kind') == 'service' else 'Goods received'} · {num}", f"{who} confirmed receipt{q}. The supplier invoice can now be matched and cleared."),
              "invoice_for_accounts": (f"🧾 Invoice submitted · {num}", f"{who} submitted the supplier invoice{q}. Please do the three-way check (request · PO · delivery) and clear the bill."),
              "invoice_variance": (f"⚠ Invoice differs from PO · {num}", f"{who} submitted a supplier invoice that does not match the recorded PO{q}. Check the quantities / prices with the supplier before clearing the bill."),
              "bill_cleared_procurement": (f"✅ Bill cleared · {num}", f"Accounts ({who}) cleared the bill{q}. The request is closed."),

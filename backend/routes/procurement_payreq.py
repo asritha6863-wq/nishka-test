@@ -29,6 +29,37 @@ OPEN = ("requested", "approved")
 STATUS_TEXT = {"requested": "waiting for approval", "approved": "approved — waiting for payment", "paid": "paid", "rejected": "rejected", "cancelled": "withdrawn"}
 
 
+RELEASE_DEFAULT = ["007", "107", "081"]   # pt.590 — owner: only 007, Tharique (Finance head) and Bimal (Accounts) open a payment before the supplier accepts
+
+
+def release_ids(settings: Optional[dict]) -> list:
+    return [str(x) for x in ((settings or {}).get("payment_release_ids") or RELEASE_DEFAULT)]
+
+
+async def payment_lock(po: dict) -> Optional[str]:
+    """pt.590 — no payment until the supplier accepts the PO or the goods / service are confirmed received. Bills never wait; a release by 007 · Tharique · Bimal opens it."""
+    if po.get("is_bill") or po.get("payment_release") or (po.get("supplier_ack") or {}).get("status") == "confirmed":
+        return None
+    if po.get("status") in ("partially_received", "received", "closed") or any(float(ln.get("received_qty") or 0) > 0 for ln in po.get("lines") or []):
+        return None
+    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "goods_received": 1}) if po.get("pr_id") else None
+    if (pr or {}).get("goods_received"):
+        return None
+    return (f"{(po.get('supplier') or {}).get('name') or 'The supplier'} has not accepted {po.get('number')} yet. Payment opens once they accept it "
+            "(the link in the PO e-mail, a recorded e-mail reply or WhatsApp) or the goods / service are confirmed received.")
+
+
+async def lock_state(po: dict, actor: dict, settings: dict) -> dict:
+    text = await payment_lock(po)
+    ids = release_ids(settings)
+    return {"locked": bool(text), "text": text, "released": po.get("payment_release"), "release_names": await _names(ids),
+            "can_release": bool(text) and str(actor.get("employee_id") or "") in ids}
+
+
+class ReleaseIn(BaseModel):
+    reason: str = ""
+
+
 class PayReqIn(BaseModel):
     kind: str = "advance"
     pct: Optional[float] = None
@@ -401,6 +432,26 @@ async def mine(actor: dict, caps: dict, settings: dict) -> dict:
 
 
 # ───────────────────────── endpoints ─────────────────────────
+@router.post("/purchase-orders/{po_id}/payment-release")
+async def release_payment(po_id: str, body: ReleaseIn, request: Request):
+    """pt.590 — 007 / Tharique / Bimal open the payment of a PO the supplier has not accepted yet (reason recorded)."""
+    from routes.procurement import _audit, _ctx, _get_po, _hist, _now, _who
+    actor, settings, caps = await _ctx(request)
+    po = await _get_po(po_id, actor, caps)
+    if str(actor.get("employee_id") or "") not in release_ids(settings):
+        raise HTTPException(status_code=403, detail=f"Only {', '.join(await _names(release_ids(settings)))} can open a payment before the supplier accepts")
+    if not await payment_lock(po):
+        raise HTTPException(status_code=400, detail=f"The payment of {po['number']} is not locked")
+    reason = (body.reason or "").strip()
+    if len(reason) < 5:
+        raise HTTPException(status_code=400, detail="Say why the payment is opened before the supplier accepted")
+    rel = {"by": _who(actor), "at": _now(), "reason": reason[:300]}
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {"payment_release": rel, "updated_at": _now()},
+                                                               "$push": {"history": _hist(actor, "payment_released", f"Payment opened before the supplier accepted — {rel['reason']}")}})
+    await _audit(actor, "payment_released", "purchase_order", po_id, po["number"], rel["reason"], po.get("branch", ""))
+    return {"ok": True, "message": f"Payment opened on {po['number']} — it can now be asked for."}
+
+
 @router.get("/purchase-orders/{po_id}/payment-requests")
 async def list_payment_requests(po_id: str, request: Request):
     from routes.procurement import _ctx, _get_po
@@ -420,6 +471,9 @@ async def create_payment_request(po_id: str, body: PayReqIn, request: Request):
         raise HTTPException(status_code=400, detail="Payments can only be requested on an issued purchase order")
     if body.kind not in KINDS:
         raise HTTPException(status_code=400, detail="Payment type must be advance, balance or full")
+    lock = await payment_lock(po)   # pt.590
+    if lock:
+        raise HTTPException(status_code=400, detail=f"{lock} Only {', '.join(await _names(release_ids(settings)))} can open it earlier.")
     summary_ = await for_po(po)
     remaining = summary_["remaining"]
     if remaining <= 0:
@@ -757,7 +811,8 @@ async def nudge_requester(po: dict, settings: Optional[dict] = None, pr: Optiona
     head = f"💳 {'Reminder · ' if backfill else ''}{po['number']} is issued — ask Accounts for the payment"
     lead = (f"Hi {alerts._first(p.get('name'))}, your purchase order {po['number']} to {po['supplier']['name']} ({total}) is issued. When the payment is due — an advance, "
             f"the full amount, or the balance once the supplier's invoice is approved — open the PO and press “Ask for payment”. {payer} and the Accounts team are told "
-            f"at once, {approver} approves, then {payer} pays and the supplier gets the payment advice.")
+            f"at once, {approver} approves, then {payer} pays and the supplier gets the payment advice."
+            + (" Payment opens once the supplier accepts the PO (or the goods / service are received)." if await payment_lock(po) else ""))   # pt.590
     rows = [("Purchase order", po["number"]), ("Supplier", po["supplier"]["name"]), ("PO total", total), ("Payment terms", po.get("payment_terms") or "—"),
             ("Store", po.get("branch") or "—"), ("Request", po.get("pr_number") or "—")]
     link = _pay_link(po["po_id"])
@@ -837,7 +892,7 @@ async def pr_hint(pr: dict, actor: dict, caps: dict, settings: dict) -> Optional
             "can_request": s["remaining"] > 0 and bool(caps["procurement"] or caps["admin"] or await can_manage_po(po, actor, caps)),
             "open": [{"number": r["number"], "status": r["status"], "amount": r["amount"]} for r in s["rows"] if r["status"] in OPEN],
             "approver_names": s["approver_names"], "payer_names": s["payer_names"], "accounts_names": s["accounts_names"], "nudge": po.get("pay_nudge"),
-            "payment_due_date": po.get("payment_due_date")}
+            "payment_due_date": po.get("payment_due_date"), "locked": await payment_lock(po)}   # pt.590
 
 
 class BackfillIn(BaseModel):

@@ -25,7 +25,7 @@ const FILTERS: [string, string][] = [['open', 'Open'], ['pending', 'Awaiting app
 const PENDING = (s: string) => s.startsWith('pending_');
 const matches = (r: Row, f: string) => f === 'open' ? !['rejected', 'cancelled', 'closed'].includes(r.status) : f === 'pending' ? PENDING(r.status) : f === 'done' ? DONE_STATES.includes(r.status) : f === 'draft' ? r.status === 'draft' : f === 'closed' ? ['rejected', 'cancelled', 'closed'].includes(r.status) : f === 'mine' ? r.is_mine : true;
 
-type Inbox = { requisitions: InboxRow[]; invoices: any[]; pos_to_issue: any[]; to_convert: Row[]; lifecycle: (Row & { next_action: string; status_label: string })[]; on_behalf: (Row & { waiting_on?: { name: string }[] })[]; pos_to_approve?: PoToApprove[]; payments_to_approve?: PayReq[]; payments_to_pay?: PayReq[]; payments_to_proof?: PayReq[]; count: number };
+type Inbox = { requisitions: InboxRow[]; invoices: any[]; pos_to_issue: any[]; to_convert: Row[]; lifecycle: (Row & { next_action: string; status_label: string; supply_kind?: string | null })[]; on_behalf: (Row & { waiting_on?: { name: string }[] })[]; pos_to_approve?: PoToApprove[]; payments_to_approve?: PayReq[]; payments_to_pay?: PayReq[]; payments_to_proof?: PayReq[]; count: number };
 // pt.583 — Approvals tab: search + sort (supplier A–Z, amount, store) over every list
 const SORTS: [string, string][] = [['oldest', 'Oldest first'], ['supplier', 'Supplier A–Z'], ['amount', 'Amount high → low'], ['store', 'Store']];
 const supOf = (r: any): string => r.supplier_name || r.supplier?.name || r.selected_supplier_name || '';
@@ -246,7 +246,7 @@ function ApprovalsTab({ onChanged }: { onChanged: () => void }) {
               <Text style={styles.cardTitle}>{v.lifecycle.length} after approval — your next step</Text>
               {v.lifecycle.map((r) => (
                 <TouchableOpacity key={r.pr_id} style={styles.lifeRow} onPress={() => openRequest(r.pr_id)} testID={`pr-life-${r.number}`}>
-                  <View style={{ flex: 1 }}><Text style={styles.lifeNum}>{r.number} <Text style={styles.sub}>· {r.branch}{r.supplier_name ? ` · ${r.supplier_name}` : ''}</Text></Text><Text style={styles.sub}>{r.status_label} → <Text style={{ fontWeight: '800', color: '#0F766E' }}>{NEXT_LABEL[r.next_action] || r.next_action}</Text></Text></View>
+                  <View style={{ flex: 1 }}><Text style={styles.lifeNum}>{r.number} <Text style={styles.sub}>· {r.branch}{r.supplier_name ? ` · ${r.supplier_name}` : ''}</Text></Text><Text style={styles.sub}>{r.status_label} → <Text style={{ fontWeight: '800', color: '#0F766E' }}>{r.next_action === 'goods_received' && r.supply_kind === 'service' ? 'Confirm service received' : NEXT_LABEL[r.next_action] || r.next_action}</Text></Text></View>
                   <Ionicons name="chevron-forward" size={14} color={Colors.textSecondary} />
                 </TouchableOpacity>
               ))}

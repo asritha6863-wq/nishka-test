@@ -114,12 +114,15 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
   const paidLater = () => run(() => post(`/api/procurement/payment-requests/${modal.pay.req_id}/paid`, { later: true, note: pay.note || undefined }));
   const sendStatement = () => { if (window.confirm(`E-mail the payment statement for ${po.number} to ${po.supplier?.name} (PDF attached) and send a WhatsApp note?`)) run(() => post(`/api/procurement/purchase-orders/${po.po_id}/payment-statement/send`, {})); };
   const lastSt = (po.payment_statements || []).slice(-1)[0];
+  const lock = po.payment_lock || {};   // pt.590 — no payment before the supplier accepts (or the goods / service are received)
+  const [relReason, setRelReason] = useState('');
+  const release = () => run(() => post(`/api/procurement/purchase-orders/${po.po_id}/payment-release`, { reason: relReason }));
   const withdraw = (r) => { if (window.confirm(`Withdraw ${r.number}?`)) run(() => post(`/api/procurement/payment-requests/${r.req_id}/cancel`, {}), `${r.number} withdrawn`); };
 
   return (
     <>
       <Card title={`Payments · ${p.rows.length}`} className="rise rise-2" testId="po-payments"
-        right={canRequest && p.remaining > 0 && (po.is_bill   // pt.560 — bill PO: one 'Ask for payment' for the bill amount (balance once something was asked)
+        right={canRequest && !lock.locked && p.remaining > 0 && (po.is_bill   // pt.560 — bill PO: one 'Ask for payment' for the bill amount (balance once something was asked)
           ? <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={() => openRequest(firstKind)} disabled={busy} data-testid="po-pay-request-btn"><Wallet size={14} /> Ask for payment</button>
           : balanceNow
           ? <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={() => openRequest('balance')} disabled={busy} data-testid="po-pay-balance-btn"><Wallet size={14} /> Ask for balance</button>
@@ -129,8 +132,11 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
           <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Requested</div><div className="num font-bold text-amber" data-testid="po-pay-requested">{m(p.requested)}</div></div>
           <div className="rounded-lg bg-paper px-3 py-2"><div className="text-ink/50">Still unpaid</div><div className="num font-bold" data-testid="po-pay-remaining">{m(p.remaining)}</div></div>
         </div>
+        {lock.locked && <div className="mb-3"><Notice tone="warn" testId="po-pay-locked"><div className="flex items-start justify-between gap-3 flex-wrap"><span>🔒 <b>Payment locked.</b> {lock.text} Only {(lock.release_names || []).join(', ')} can open it earlier.</span>
+          {lock.can_release && <button className="btn-dark !py-1 !px-2.5 text-[12px] shrink-0" onClick={() => { setErr(''); setRelReason(''); setModal('release'); }} data-testid="po-pay-release-btn">Open payment now</button>}</div></Notice></div>}
+        {lock.released && <div className="mb-2 text-[11.5px] text-ink/55" data-testid="po-pay-released">Payment opened before the supplier accepted — {lock.released.by?.name} · {fmtDateTime(lock.released.at)} · “{lock.released.reason}”</div>}
         <DueRow po={po} onEdit={openDue} />
-        {canRequest && p.rows.length === 0 && !po.is_bill && p.remaining > 0 && <div className="mb-3"><Notice tone="info" testId="po-pay-hint"><b>This PO is issued.</b> When the payment is due, press <b>Ask for payment</b> here — {accounts} (Accounts) are told at once, {approver} approves, then {payer} pays.</Notice></div>}
+        {canRequest && !lock.locked && p.rows.length === 0 && !po.is_bill && p.remaining > 0 && <div className="mb-3"><Notice tone="info" testId="po-pay-hint"><b>This PO is issued.</b> When the payment is due, press <b>Ask for payment</b> here — {accounts} (Accounts) are told at once, {approver} approves, then {payer} pays.</Notice></div>}
         <div className="text-[11.5px] text-ink/50 mb-2" data-testid="po-pay-flow">Ask → Accounts ({accounts}) told at once → {approver} approves → {payer} pays, records the bank reference and attaches the payment slip → the supplier and the buyer are told (slip attached).{po.is_bill ? '' : " The balance can be asked once the supplier's invoice is approved."}</div>
         {p.rows.length === 0 ? <div className="text-[12.5px] text-ink/50" data-testid="po-pay-empty">{canRequest ? (po.is_bill ? 'Nothing asked yet — use “Ask for payment” for the bill amount.' : 'Nothing asked yet — use “Ask for payment” for the advance (e.g. 50%).') : 'No payment requested yet.'}</div> : (
           <ul className="space-y-2">
@@ -148,6 +154,14 @@ export function PaymentsCard({ po, canRequest, canApprove, canPay, canStatement,
           </div>
         )}
       </Card>
+
+      <Modal open={modal === 'release'} onClose={() => setModal(null)} width="max-w-md" title={`Open the payment · ${po.number}`} testId="po-pay-release-modal">
+        {err && <div className="mb-3"><Notice tone="error" testId="po-pay-release-error">{err}</Notice></div>}
+        <Notice tone="warn">{po.supplier?.name} has not accepted this PO and nothing is received yet. Opening the payment is recorded on the PO with your name and reason.</Notice>
+        <Field label="Why open it now?" className="mt-3"><Textarea rows={3} value={relReason} onChange={(e) => setRelReason(e.target.value)} placeholder="e.g. Supplier confirmed by phone — advance needed before production" data-testid="po-pay-release-reason" /></Field>
+        <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)} data-testid="po-pay-release-cancel">Cancel</button>
+          <button className="btn-dark" disabled={busy || relReason.trim().length < 5} onClick={release} data-testid="po-pay-release-confirm">{busy ? 'Opening…' : 'Open payment'}</button></div>
+      </Modal>
 
       <Modal open={modal === 'request'} onClose={() => setModal(null)} width="max-w-md" title={`Ask for a payment · ${po.number}`} testId="po-pay-modal">
         {err && <div className="mb-3"><Notice tone="error" testId="po-pay-error">{err}</Notice></div>}
