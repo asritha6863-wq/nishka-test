@@ -201,7 +201,7 @@ async def restore_ticket(ticket_id: str, request: Request):
     new_id = ticket_id
     if await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 1}):   # the number went to a newer ticket → restore under a fresh one
         from routes.tickets import generate_ticket_number
-        new_id = await generate_ticket_number()
+        new_id = await (generate_test_number() if ticket_id.startswith("TEST-") else generate_ticket_number())
     else:
         await db.ticket_number_pool.delete_one({"number": ticket_id})
     t = {**b["ticket"], "ticket_id": new_id}

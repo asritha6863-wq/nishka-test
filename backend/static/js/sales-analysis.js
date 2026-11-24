@@ -2046,7 +2046,7 @@ async function loadSalesUploadHistory() {
     if (canSendReport()) {
       html += '<button onclick="promptDailySalesReport({ fromButton: true })" style="background:#0d7d4d;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="send-daily-report-btn"><i class="fa fa-paper-plane"></i> Send Daily Sales Report</button>';
     }
-    html += '<button onclick="fixAllRecords()" title="Runs automatically after every upload — press only to re-run it manually" style="background:#1565C0;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="fix-all-records"><i class="fa fa-wrench"></i> Fix Everything <span style="font-weight:400;opacity:.8">(auto after upload)</span></button><button onclick="clearAllSalesData()" style="background:#666;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600" data-testid="clear-all-sales">Clear All Sales Data</button></div>';
+    html += '<button onclick="fixAllRecords()" title="Runs automatically after every upload — press only to re-run it manually" style="background:#1565C0;color:#fff;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600;margin-right:8px" data-testid="fix-all-records"><i class="fa fa-wrench"></i> Fix Everything <span style="font-weight:400;opacity:.8">(auto after upload)</span></button></div>';
     html += '<div id="sa-report-status" data-testid="report-status-panel" style="margin-top:10px"></div>';
     html += '<div id="sa-data-quality"></div>';
     div.innerHTML = html;

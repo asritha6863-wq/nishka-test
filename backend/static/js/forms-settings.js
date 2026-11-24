@@ -770,7 +770,7 @@ async function renderSettings(c) {
       <div style="text-align:right;margin-top:12px"><button class="btn" style="background:#C04365;color:#fff" onclick="saveGeneralSettings()">Save General Settings</button></div>
     </div>`;
     // pt.331 — Danger zone: Helpdesk + Procurement test-data reset (SuperAdmin only)
-    if (_tdrIsSuper()) {
+    if (false) {   // pt.586 — owner: the test-data reset is switched off for good
       html += '<div class="card" style="margin-top:20px;border-left:4px solid #B91C1C" id="test-data-reset-card" data-testid="test-data-reset-card"><h3 style="color:#B91C1C;margin:0 0 8px">Danger zone &mdash; reset Helpdesk &amp; Procurement test data</h3>';
       html += '<p style="color:#666;margin-bottom:12px;font-size:13px">Wipes every helpdesk ticket and procurement requisition (with their activity, approvals, POs, quotations, GRNs, invoices, notifications, WhatsApp logs and job logs) <b>except the records you tick to keep</b> &mdash; anything linked to a kept record (its PR / ticket / POs) is kept too. Number counters go back to the highest kept number. Settings, catalogue, suppliers, routing, overheads and reorder holds are never touched. Every reset is audit-logged. <b>SuperAdmin only.</b></p>';
       html += '<div id="tdr-body"><p style="color:#999">Loading inventory…</p></div></div>';
@@ -783,7 +783,6 @@ async function renderSettings(c) {
     loadSigninSecurity();
     loadSessionSettings();
     loadGeneralSettings();
-    if (_tdrIsSuper()) loadTestDataReset();
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
 }
 

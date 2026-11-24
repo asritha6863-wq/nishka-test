@@ -1136,7 +1136,7 @@ async function renderTkTests(box) {
       h += '<td style="font-size:12px">' + _attr(t.pending_approval_by_name || t.assigned_to_name || '') + '</td><td style="font-size:12px">' + (t.created_at ? fmtDate(t.created_at) : '') + '</td></tr>';
     }
     box.innerHTML = h + '</table>';
-    if (!document.getElementById('tk-bulk-bar')) box.insertAdjacentHTML('afterbegin', '<div id="tk-bulk-bar" data-testid="tk-bulk-bar" style="display:none;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:13px"><b id="tk-bulk-count">0</b> ticked (max 5) <button class="btn" style="background:#B91C1C;color:#fff;padding:4px 12px;font-size:12px;margin-left:10px" data-testid="tk-bulk-delete" onclick="tkBulkDelete()">Delete selected</button></div>');
+    if (!document.getElementById('tk-bulk-bar')) box.insertAdjacentHTML('afterbegin', '<div id="tk-bulk-bar" data-testid="tk-bulk-bar" style="display:none;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:13px"><b id="tk-bulk-count" data-testid="tk-bulk-count">0</b> ticked (max 5) <button class="btn" style="background:#B91C1C;color:#fff;padding:4px 12px;font-size:12px;margin-left:10px" data-testid="tk-bulk-delete" onclick="tkBulkDelete()">Delete selected</button> <button class="btn" style="padding:4px 10px;font-size:12px" data-testid="tk-bulk-clear" onclick="tkSelClear()">Untick all</button></div>');
     _tkSelSync();
   } catch (e) { box.innerHTML = '<p style="color:red">Test tickets: ' + e.message + '</p>'; }
 }

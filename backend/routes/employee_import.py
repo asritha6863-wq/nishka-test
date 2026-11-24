@@ -648,7 +648,7 @@ async def migrate_employees(
     active_file: UploadFile = File(..., alias="active_file"),
     resigned_file: UploadFile = File(None, alias="resigned_file"),
     default_password: str = Query("1", description="Default password for new employees"),
-    clear_existing: bool = Query(True, description="Clear all existing employees before import"),
+    clear_existing: bool = Query(False, description="Switched off for good (pt.586) — employees are never cleared all together"),
     file_password: Optional[str] = Query(None, description="Password to open protected/encrypted Excel files"),
 ):
     """
@@ -661,7 +661,7 @@ async def migrate_employees(
     # pt.524 — safety lock: wiping every employee is blocked on a live system; resigned lists obey the 5-a-day limit
     from helpers.deactivation_guard import guard_deactivations, refuse_mass_delete
     if clear_existing:
-        await refuse_mass_delete()
+        raise HTTPException(status_code=410, detail="Clearing every employee is switched off for good (owner, 24/11/2026). Import without it — existing employees are updated.")
     if resigned_file and resigned_file.filename:
         _rc = await resigned_file.read()
         await resigned_file.seek(0)

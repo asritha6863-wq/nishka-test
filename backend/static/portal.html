@@ -2883,12 +2883,7 @@ function renderDataMigration(c) {
         <input type="text" id="migrate-password" value="1" style="width:200px;padding:8px 12px;border:1px solid #D1D5DB;border-radius:6px" />
       </div>
 
-      <div style="margin-bottom:20px">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-          <input type="checkbox" id="migrate-clear" checked style="width:18px;height:18px;accent-color:#DC2626" />
-          <span style="font-size:14px;color:#333">Clear existing employees before import (recommended)</span>
-        </label>
-      </div>
+      <div style="margin-bottom:20px;font-size:13px;color:#555" data-testid="migrate-no-clear-note">Existing employees are kept and updated — clearing all employees first is switched off for good.</div>
 
       <div id="migrate-progress" style="display:none;margin-bottom:20px">
         <div style="background:#F3F4F6;border-radius:8px;padding:20px;text-align:center">
@@ -2914,7 +2909,7 @@ async function executeMigration() {
 
   const resignedFile = document.getElementById('migrate-resigned-file').files[0];
   const password = document.getElementById('migrate-password').value || '1';
-  const clearExisting = document.getElementById('migrate-clear').checked;
+  const clearExisting = false;   // pt.586 — clearing every employee is switched off
   const btn = document.getElementById('migrate-btn');
   const progress = document.getElementById('migrate-progress');
   const result = document.getElementById('migrate-result');
@@ -2934,7 +2929,7 @@ async function executeMigration() {
     if (resignedFile) formData.append('resigned_file', resignedFile);
 
     bar.style.width = '30%';
-    statusText.textContent = 'Clearing old data and importing...';
+    statusText.textContent = 'Importing...';
 
     const url = API + '/employees/migrate?default_password=' + encodeURIComponent(password) + '&clear_existing=' + clearExisting;
     const res = await fetch(url, { method: 'POST', body: formData });
