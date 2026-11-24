@@ -44,6 +44,7 @@ import { usePendingImages, uploadPending, PendingImages, CommentThumbs } from '.
 import { useRefreshOnReturn } from '../../hooks/useRefreshOnReturn';
 import { FixPhotos, useFixPhotos, uploadFixPhotos } from '../../components/tickets/FixPhotos';
 import { ResendConfirmMail } from '../../components/tickets/ResendConfirmMail';
+import { DeskActions } from '../../components/tickets/DeskActions';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -793,6 +794,8 @@ export default function TicketDetailPage() {
             {/* pt.325 — expected dates (resolve by · Level 2 / 3 informed) */}
             {!['pending_confirmation', 'resolved', 'closed'].includes(ticket.status) && <EscalationPlanStrip plan={ticket.escalation_plan} />}
 
+            {/* pt.594 — admins + Mr. Javeed: who has it now · remind · escalate now · reassign */}
+            {(isAdminLike || user?.employee_id === '007') && <DeskActions ticketId={ticket.ticket_id} assignedTo={ticket.assigned_to} reloadKey={String((ticket as any).updated_at || '')} onDone={loadTicket} />}
             {/* pt.327 — waiting for the store's confirmation: reminders + auto-close date */}
             {ticket.confirmation && (
               <View style={styles.confirmCard} testID="ticket-confirmation-hint">

@@ -1,5 +1,6 @@
 """Employee Import from Excel files - bulk upload/update"""
 from fastapi import APIRouter, UploadFile, File, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from datetime import datetime
 from typing import Optional
 import openpyxl
@@ -215,6 +216,94 @@ def read_excel_to_rows(contents: bytes, file_password: Optional[str] = None):
         raise HTTPException(status_code=400, detail=f"Could not read Excel file: {str(e)}")
 
 
+def _raw_branch(headers, row_values) -> tuple:
+    """The store as typed in the file, and which column it came from ('branch' / 'location' / 'section')."""
+    col = {str(h).strip().lower(): i for i, h in enumerate(headers) if h}
+    for key in ("branch", "location", "section"):
+        i = col.get(key)
+        v = clean_text(row_values[i]) if i is not None and i < len(row_values) else None
+        if v:
+            return v, key
+    return None, None
+
+
+async def branch_book() -> dict:
+    """pt.594 — ACTIVE stores in Branch Management + the spellings recorded on them (owner: exact name or a known spelling)."""
+    names, aliases = {}, {}
+    async for m in db.masters.find({"master_type": "branch"}, {"_id": 0, "value": 1, "metadata": 1}):
+        meta = m.get("metadata") or {}
+        canon = str(m.get("value") or meta.get("branch_id") or "").strip().upper()
+        if not canon or meta.get("is_active") is False:
+            continue
+        for k in (canon, str(meta.get("branch_id") or "").strip().upper()):
+            if k:
+                names[k] = canon
+        for a in meta.get("aliases") or []:
+            aliases[str(a).strip().upper()] = canon
+    return {"names": names, "aliases": aliases}
+
+
+def known_branch(raw, book: dict) -> Optional[str]:
+    """The Branch-list name for `raw`: the exact name, a spelling saved on the branch, a long-standing spelling
+    ('AL KARAMA', 'HEAD OFFICE', 'MUSSAFAH'…) or the same letters with other spacing ('MEENABAZAR'). Else None."""
+    from helpers.branch_scope import _BRANCH_ALIAS_MAP
+    from routes.sales_dashboard.core import BRANCH_CANONICAL_MAP
+    u = re.sub(r"\s+", " ", str(raw or "").strip().upper())
+    if not u:
+        return None
+    if u in book["names"]:
+        return book["names"][u]
+    if u in book["aliases"]:
+        return book["aliases"][u]
+    for table in (BRANCH_CANONICAL_MAP, _BRANCH_ALIAS_MAP):
+        if table.get(u) in book["names"]:
+            return book["names"][table[u]]
+    ak = re.sub(r"[^A-Z0-9]", "", u)
+    return next((c for k, c in list(book["names"].items()) + list(book["aliases"].items()) if re.sub(r"[^A-Z0-9]", "", k) == ak), None)
+
+
+async def check_branches(files: list) -> tuple:
+    """pt.594 — owner: an employee upload with a store that is not in the Branch list stops BEFORE anything is saved.
+    files = [(headers, rows, is_resigned)]. Returns (book, folded, refusal-or-None). Resigned rows and the 'Section'
+    fallback never stop it (their store is just left as it is)."""
+    book, bad, folded = await branch_book(), {}, {}
+    for headers, rows, resigned in files:
+        for n, rv in enumerate(rows, start=1):
+            try:
+                e = parse_excel_row(headers, rv, is_resigned=resigned)
+            except Exception:  # noqa: BLE001 — bad rows are reported by the import loop
+                e = None
+            raw, src = _raw_branch(headers, rv)
+            if not e or not raw:
+                continue
+            canon = known_branch(raw, book)
+            if canon:
+                if canon != raw.strip().upper():
+                    folded[(raw.strip().upper(), canon)] = folded.get((raw.strip().upper(), canon), 0) + 1
+            elif src != "section" and e.get("is_active", True):
+                bad.setdefault(raw.strip().upper(), []).append({"row": n, "employee_id": e["employee_id"], "name": e.get("name")})
+    folded_rows = [{"from": f, "to": t, "rows": c} for (f, t), c in sorted(folded.items())]
+    if not bad:
+        return book, folded_rows, None
+    problems = [{"branch": b, "rows": len(v), "employees": v[:25]} for b, v in sorted(bad.items(), key=lambda x: -len(x[1]))]
+    branches = sorted(set(book["names"].values()))
+    text = ("Upload stopped — nothing was saved. These branch names are not in the Branch list: "
+            + "; ".join(f"\"{p['branch']}\" ({p['rows']} row{'s' if p['rows'] != 1 else ''})" for p in problems)
+            + f". Use one of: {', '.join(branches)} — or add the spelling to the branch in Branch Management.")
+    return book, folded_rows, JSONResponse(status_code=400, content={"detail": text, "branch_problems": problems, "branches": branches, "branch_folded": folded_rows})
+
+
+def apply_branch(employee: dict, headers, row_values, book: dict) -> dict:
+    """Store the Branch-list name; an unknown store (resigned row / section) leaves the employee's branch untouched."""
+    raw, _ = _raw_branch(headers, row_values)
+    canon = known_branch(raw, book) if raw else None
+    if canon:
+        employee["branch_id"] = canon
+    else:
+        employee.pop("branch_id", None)
+    return employee
+
+
 def parse_excel_row(headers, row_values, is_resigned=False):
     """Parse a single Excel row into an employee dict."""
     # Build column map
@@ -393,6 +482,9 @@ async def import_employees_from_excel(
 
     contents = await file.read()
     headers, data_rows = read_excel_to_rows(contents, file_password=file_password)
+    book, folded, refusal = await check_branches([(headers, data_rows, mark_as_inactive)])
+    if refusal:
+        return refusal
 
     # pt.524 — safety lock: work out who this upload would switch off BEFORE writing anything (max 5 a day)
     from helpers.deactivation_guard import guard_deactivations
@@ -426,6 +518,7 @@ async def import_employees_from_excel(
             if not employee:
                 skipped += 1
                 continue
+            apply_branch(employee, headers, row_values, book)
 
             emp_id = employee["employee_id"]
             seen_ids.add(emp_id)
@@ -543,6 +636,7 @@ async def import_employees_from_excel(
                        "manager_id": t["set"].get("manager_id"), "director_id": t["set"].get("director_id")} for t in transfers[:50]],
         "errors": errors[:20],  # Limit error list
         "total_processed": created + updated + skipped,
+        "branch_folded": folded,
     }
 
 
@@ -567,6 +661,9 @@ async def import_employees_from_url(body: dict, request: Request):
             contents = await resp.read()
 
     headers, data_rows = read_excel_to_rows(contents, file_password=file_password)
+    book, folded, refusal = await check_branches([(headers, data_rows, mark_as_inactive)])
+    if refusal:
+        return refusal
     if mark_as_inactive:  # pt.524 — safety lock (max 5 switched off a day)
         from helpers.deactivation_guard import guard_deactivations
         _active = set(await db.users.distinct("employee_id", {"is_active": {"$ne": False}}))
@@ -592,6 +689,7 @@ async def import_employees_from_url(body: dict, request: Request):
             if not employee:
                 skipped += 1
                 continue
+            apply_branch(employee, headers, row_values, book)
 
             emp_id = employee["employee_id"]
             existing = await db.users.find_one({"employee_id": emp_id})
@@ -639,6 +737,7 @@ async def import_employees_from_url(body: dict, request: Request):
         "heads_filled": len(await fill_blank_heads()),
         "errors": errors[:20],
         "total_processed": created + updated + skipped,
+        "branch_folded": folded,
     }
 
 
@@ -662,6 +761,15 @@ async def migrate_employees(
     from helpers.deactivation_guard import guard_deactivations, refuse_mass_delete
     if clear_existing:
         raise HTTPException(status_code=410, detail="Clearing every employee is switched off for good (owner, 24/11/2026). Import without it — existing employees are updated.")
+    _files = []
+    for _f, _res in ((active_file, False), (resigned_file, True)):
+        if _f and _f.filename:
+            _c = await _f.read()
+            await _f.seek(0)
+            _files.append((*read_excel_to_rows(_c, file_password=file_password), _res))
+    book, _folded, refusal = await check_branches(_files)
+    if refusal:
+        return refusal
     if resigned_file and resigned_file.filename:
         _rc = await resigned_file.read()
         await resigned_file.seek(0)
@@ -698,6 +806,7 @@ async def migrate_employees(
                     if not employee:
                         skipped += 1
                         continue
+                    apply_branch(employee, headers, row_values, book)
                     emp_id = employee["employee_id"]
                     existing = await db.users.find_one({"employee_id": emp_id})
                     if existing:
@@ -737,6 +846,7 @@ async def migrate_employees(
                     if not employee:
                         skipped += 1
                         continue
+                    apply_branch(employee, headers, row_values, book)
                     emp_id = employee["employee_id"]
                     existing = await db.users.find_one({"employee_id": emp_id})
                     if existing:

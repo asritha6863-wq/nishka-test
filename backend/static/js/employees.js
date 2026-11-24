@@ -2617,6 +2617,24 @@ function _empExportBar(users) {
   setTimeout(_empLoadExportPerms, 0);
   return h;
 }
+// pt.594 — employee upload stopped: the branch names in the file that are not in the Branch list (nothing was saved)
+function _empBranchProblemsHtml(data) {
+  var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (ch) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]; }); };
+  var h = '<div data-testid="import-branch-problems" style="background:#FEF2F2;border:1px solid #EF4444;border-radius:8px;padding:14px;color:#7F1D1D">';
+  h += '<div style="font-weight:800;color:#B91C1C;font-size:15px">Upload stopped — nothing was saved</div>';
+  h += '<div style="font-size:12.5px;margin:4px 0 8px">These branch names are not in the Branch list. Correct them in the file and upload again, or add the spelling to the branch in Branch Management.</div>';
+  (data.branch_problems || []).forEach(function (p) {
+    h += '<div data-testid="import-branch-problem-' + esc(String(p.branch).replace(/[^A-Za-z0-9]/g, '')) + '" style="border-top:1px solid #FECACA;padding:6px 0;font-size:12.5px"><b>"' + esc(p.branch) + '"</b> · ' + p.rows + ' row' + (p.rows === 1 ? '' : 's') + ': '
+      + (p.employees || []).map(function (e) { return 'row ' + e.row + ' ' + esc(e.employee_id) + ' ' + esc(e.name || ''); }).join(', ') + (p.rows > (p.employees || []).length ? ' …' : '') + '</div>';
+  });
+  h += '<div style="font-size:12px;margin-top:6px">Branch list: <b>' + esc((data.branches || []).join(', ')) + '</b></div>';
+  return h + _empBranchFoldedHtml(data.branch_folded) + '</div>';
+}
+function _empBranchFoldedHtml(rows) {
+  if (!(rows || []).length) return '';
+  return '<div data-testid="import-branch-folded" style="margin-top:8px;font-size:12px;color:#065F46">Saved under the Branch-list name: ' + rows.map(function (r) { return '"' + r.from + '" → ' + r.to + ' (' + r.rows + ')'; }).join(', ') + '</div>';
+}
+
 // pt.594 — a staff branch that is not in Branch Management splits one store in two (tickets, approvals, rosters miss them): warn + one-tap fix
 async function _empBranchWarn() {
   var box = document.getElementById('emp-branch-warn'); if (!box) return;
@@ -3024,17 +3042,16 @@ async function executeImport() {
         '<span style="color:#3B82F6;font-weight:600">' + data.updated + '</span> updated, ' +
         '<span style="color:#9CA3AF">' + data.skipped + '</span> skipped' + (data.existing_skipped ? ' (' + data.existing_skipped + ' already in the system, left untouched)' : '') +
         (data.deactivated ? ', <span style="color:#DC2626;font-weight:600">' + data.deactivated + '</span> marked resigned' : '') +
-        '</div>' + errHtml + '</div>';
+        '</div>' + _empBranchFoldedHtml(data.branch_folded) + errHtml + '</div>';
       result.style.display = 'block';
       // Refresh list after 1.5s
       setTimeout(() => {
         document.getElementById('import-modal')?.remove();
-        const c = document.getElementById('page-content');
-        if (c) renderUsers(c);
-      }, 1500);
+        if (typeof renderPage === 'function') renderPage('users');
+      }, (data.branch_folded || []).length ? 6000 : 1500);
     } else {
-      result.innerHTML = '<div style="background:#FEF2F2;border:1px solid #EF4444;border-radius:8px;padding:14px;color:#DC2626">' +
-        '<strong>Error:</strong> ' + (data.detail || data.message || 'Import failed') + '</div>';
+      result.innerHTML = data.branch_problems ? _empBranchProblemsHtml(data) : '<div style="background:#FEF2F2;border:1px solid #EF4444;border-radius:8px;padding:14px;color:#DC2626">' +
+        '<strong>Error:</strong> ' + (typeof data.detail === 'string' ? data.detail : (data.message || 'Import failed')) + '</div>';
       result.style.display = 'block';
     }
   } catch (e) {

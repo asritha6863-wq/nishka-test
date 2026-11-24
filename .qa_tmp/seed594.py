@@ -9,7 +9,7 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv("/app/backend/.env")
 from database import db  # noqa: E402
 
-TIDS = ["TKT-QA594-UI-01", "TKT-QA594-UI-02", "TKT-QA594-UI-03"]
+TIDS = ["TKT-QA594-UI-01", "TKT-QA594-UI-02", "TKT-QA594-UI-03", "TKT-QA594-UI-04"]
 LB_T, LB_U = "TKT-QA594-UI-LB", "QA594UI"
 
 
@@ -37,6 +37,23 @@ async def seed():
     await db.users.insert_one({"employee_id": LB_U, "name": "QA594 UI TEMP IT", "role": "it_engineer", "is_active": True})
     await db.tickets.insert_one({"ticket_id": LB_T, "title": "QA594 leaderboard row", "status": "closed", "store_rating": 5, "rated_at": now, "store_confirmed_at": now,
                                  "resolved_by": LB_U, "resolved_by_name": "QA594 UI TEMP IT", "assigned_to": LB_U, "created_at": now, "store_id": "BARSHA"})
+    # UI-04: finished with real BEFORE / AFTER pictures (uploaded through the API) → shows in the gallery
+    import base64, io, re, httpx
+    from PIL import Image
+    BASE = re.search(r"REACT_APP_BACKEND_URL=(\S+)", open("/app/frontend/.env").read()).group(1)
+    PWD = re.search(r"QA_ADMIN_PASSWORD=(\S+)", open("/app/backend/.env").read()).group(1).strip('"')
+    await db.tickets.insert_one({**base, "ticket_id": TIDS[3], "title": "QA594 UI gallery fix", "status": "in_progress", "assigned_to": "9001", "assigned_to_name": "QA-ADMIN (TEST)",
+                                 "assigned_at": now, "started_at": now, "started_by": "9001"})
+    async with httpx.AsyncClient(timeout=120) as c:
+        A = {"Authorization": "Bearer " + (await c.post(f"{BASE}/api/login", json={"employee_id": "9001", "password": PWD})).json()["access_token"]}
+        ids = []
+        for n, col in ((1, (220, 38, 38)), (2, (5, 150, 105))):
+            b = io.BytesIO()
+            Image.new("RGB", (120, 90), col).save(b, "PNG")
+            r = await c.post(f"{BASE}/api/tickets/{TIDS[3]}/attachments/base64?uploaded_by=9001", json={"filename": f"shot{n}.png", "content_type": "image/png", "base64_data": base64.b64encode(b.getvalue()).decode()}, headers=A)
+            ids.append(r.json()["attachment"]["attachment_id"])
+        r = await c.post(f"{BASE}/api/tickets/{TIDS[3]}/resolve?resolved_by=9001&resolution_notes=Printer%20driver%20reinstalled&before_photo={ids[0]}&after_photo={ids[1]}", headers=A)
+        print("UI-04 finished:", r.status_code)
     print("seeded", TIDS + [LB_T])
 
 

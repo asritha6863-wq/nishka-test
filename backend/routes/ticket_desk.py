@@ -118,6 +118,33 @@ async def _log(t: dict, action: str, actor: dict, details: str) -> None:
                                          "performed_by_name": actor.get("name") or actor.get("employee_id"), "details": details, "created_at": _now()})
 
 
+@router.get("/gallery")
+async def fix_gallery(request: Request, store: str = "", limit: int = 20):
+    """pt.594 — the last finished tickets of one store with their BEFORE / AFTER screenshots (same audience as the full
+    rating leaderboard), plus the fault types that repeat in that list."""
+    from collections import Counter
+    from routes.ticket_rating import _board_full
+    actor, _ = await _actor(request, act=False)
+    if not await _board_full(actor):
+        raise HTTPException(status_code=403, detail="The before / after gallery is for admins, directors and the helpdesk leads")
+    me = await db.users.find_one({"employee_id": str(actor["employee_id"])}, {"_id": 0, "is_test_account": 1}) or {}
+    # QA accounts also see QA tickets (naming is_test lets them past the pt.586 guard); everyone else never does
+    base = {"fix_photos.after.attachment_id": {"$exists": True}, "is_test": {"$in": [True, False, None]} if me.get("is_test_account") else {"$ne": True}}
+    stores = [{"store": r["_id"], "count": r["n"]} async for r in db.tickets.aggregate([{"$match": base}, {"$group": {"_id": "$store_id", "n": {"$sum": 1}}}, {"$sort": {"n": -1}}]) if r["_id"]]
+    store = (store or "").strip().upper() or (stores[0]["store"] if stores else "")
+    limit = min(max(int(limit or 20), 1), 50)
+    items = []
+    async for t in db.tickets.find({**base, "store_id": store}, {"_id": 0, "ticket_id": 1, "title": 1, "type_name": 1, "status": 1, "store_name": 1, "store_id": 1, "resolved_at": 1,
+                                                                  "resolved_by_name": 1, "assigned_to_name": 1, "store_rating": 1, "fix_photos": 1, "resolution_notes": 1}).sort("resolved_at", -1).limit(limit):
+        fp = t.get("fix_photos") or {}
+        items.append({"ticket_id": t["ticket_id"], "title": t.get("title") or "", "type_name": t.get("type_name") or "", "status": t.get("status"), "store": t.get("store_name") or t.get("store_id"),
+                      "resolved_ddmm": _ddmm(_dt(t.get("resolved_at"))) if t.get("resolved_at") else "", "by": t.get("resolved_by_name") or t.get("assigned_to_name") or "",
+                      "rating": t.get("store_rating"), "notes": (t.get("resolution_notes") or "")[:140],
+                      "before": (fp.get("before") or {}).get("attachment_id"), "after": (fp.get("after") or {}).get("attachment_id")})
+    repeats = [{"type": k, "count": n} for k, n in Counter(i["type_name"] for i in items if i["type_name"]).most_common() if n >= 2]
+    return {"store": store, "stores": stores, "items": items, "repeats": repeats, "limit": limit}
+
+
 @router.get("/{ticket_id}")
 async def desk_state(ticket_id: str, request: Request):
     actor, can = await _actor(request, act=False)

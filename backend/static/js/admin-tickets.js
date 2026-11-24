@@ -819,13 +819,15 @@ async function renderTicketDashboard(c) {
       html += '</table>';
     }
     html += '</div>';
+    html += '<div class="card" id="tk-gal-card" data-testid="tk-gal-card" style="margin-top:16px;display:none"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><h3 style="flex:1;margin:0;color:var(--primary)">Before / after photos · last 20 fixes per store</h3><select id="tk-gal-store" data-testid="tk-gal-store" onchange="tkGallery()" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px"></select></div><div id="tk-gal"></div></div>';
     html += '<div class="card" id="tk-lb-card" data-testid="tk-lb-card" style="margin-top:16px"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><h3 style="flex:1;margin:0;color:var(--primary)">Store rating leaderboard · IT</h3><input type="month" id="tk-lb-month" data-testid="tk-lb-month" onchange="tkLeaderboard()" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px"></div><div id="tk-lb"><p style="color:#888;font-size:13px">Loading…</p></div></div>';
     if(_tkCanDelete()) html += '<div class="card" id="tk-test-box" data-testid="tk-test-box" style="margin-top:16px"></div><div class="card" id="tk-deleted-box" data-testid="tk-deleted-box" style="margin-top:16px"></div>';
     const lbMonth = (document.getElementById('tk-lb-month')||{}).value || '';
+    const galStore = (document.getElementById('tk-gal-store')||{}).value || '';
     c.innerHTML = html;
     window._tkDashC = c; _tkDashTimer();
     if (lbMonth) document.getElementById('tk-lb-month').value = lbMonth;
-    tkLeaderboard();
+    tkLeaderboard(); tkGallery(galStore);
     renderTkPending(document.getElementById('tk-pending-box'), users, c);
     if(_tkCanDelete()) { renderTkTests(document.getElementById('tk-test-box')); renderTkDeleted(document.getElementById('tk-deleted-box')); }
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
@@ -1179,6 +1181,7 @@ async function tkOpen(id, note) {
   const panel = document.getElementById('tk-desk-panel');
   if (!note) panel.innerHTML = '<p style="color:#6B7280">Loading ' + _ebEsc(id) + '…</p>';
   try {
+    if (typeof _dlStale === 'function' && _dlStale()) await _refreshDownloadToken();   // photos are <img> — they need the ?_tk= token
     const q = '?_t=' + Date.now();
     const [r1, r2] = await Promise.all([fetch(API + '/tickets/' + encodeURIComponent(id) + q, {cache: 'no-store'}), fetch(API + '/ticket-desk/' + encodeURIComponent(id) + q, {cache: 'no-store'})]);
     const d = await r1.json().catch(() => ({}));
@@ -1230,7 +1233,7 @@ function _tkDeskHtml(t, act, s, note) {
   }).join('') || '<p style="color:#9CA3AF;font-size:12.5px">No progress recorded.</p>', 'tk-desk-progress');
   const fp = t.fix_photos || {};
   if (fp.before && fp.after) {
-    const img = (k, l, c) => '<div style="flex:1;text-align:center"><div style="font-size:11px;font-weight:800;color:' + c + '">' + l + '</div><a href="' + API + '/tickets/' + encodeURIComponent(id) + '/attachments/' + encodeURIComponent(fp[k].attachment_id) + '" target="_blank"><img data-testid="tk-desk-photo-' + k + '" src="' + API + '/tickets/' + encodeURIComponent(id) + '/attachments/' + encodeURIComponent(fp[k].attachment_id) + '" style="width:100%;max-height:220px;object-fit:contain;border:1px solid #E5E7EB;border-radius:8px;margin-top:4px"></a></div>';
+    const img = (k, l, c) => '<div style="flex:1;text-align:center"><div style="font-size:11px;font-weight:800;color:' + c + '">' + l + '</div>' + _tkPhoto(id, fp[k].attachment_id, 'tk-desk-photo-' + k, 220) + '</div>';
     h += sec('Before / after', '<div style="display:flex;gap:10px">' + img('before', 'BEFORE', '#B45309') + img('after', 'AFTER', '#047857') + '</div>', 'tk-desk-photos');
   }
   const esc = (t.escalation_history || []).map(e => '<div style="font-size:12.5px;color:#9A3412;padding:3px 0">↑ Level ' + e.level + ' · <b>' + _ebEsc(e.employee_name || e.employee_id) + '</b> · ' + fmtDate(e.escalated_at) + (e.reason ? ' · ' + _ebEsc(e.reason) : '') + '</div>').join('');
@@ -1281,4 +1284,39 @@ async function tkLeaderboard() {
     });
     out.innerHTML = h + '</table>';
   } catch (e) { out.innerHTML = '<p style="color:#B91C1C" data-testid="tk-lb-error">' + _ebEsc(e.message) + '</p>'; }
+}
+
+
+// pt.594 — Before / after gallery: the last 20 finished tickets of one store, so repeat faults stand out
+function _tkPhoto(tid, aid, testid, h) {
+  if (!aid) return '<div style="height:' + h + 'px;border:1px dashed #E5E7EB;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#9CA3AF;font-size:11px">no photo</div>';
+  const u = API + '/tickets/' + encodeURIComponent(tid) + '/attachments/' + encodeURIComponent(aid);
+  const src = typeof authUrl === 'function' ? authUrl(u) : u;
+  return '<a href="' + src + '" target="_blank"><img data-testid="' + testid + '" src="' + src + '" loading="lazy" style="width:100%;height:' + h + 'px;object-fit:cover;border:1px solid #E5E7EB;border-radius:8px;margin-top:4px;background:#F9FAFB"></a>';
+}
+async function tkGallery(pick) {
+  const card = document.getElementById('tk-gal-card'), out = document.getElementById('tk-gal'), sel = document.getElementById('tk-gal-store');
+  if (!card || !out) return;
+  const store = pick !== undefined ? pick : (sel && sel.value) || '';
+  try {
+    if (typeof _dlStale === 'function' && _dlStale()) await _refreshDownloadToken();
+    const r = await fetch(API + '/ticket-desk/gallery' + (store ? '?store=' + encodeURIComponent(store) : ''), {cache: 'no-store'});
+    if (r.status === 403) { card.remove(); return; }
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    card.style.display = '';
+    if (sel) sel.innerHTML = (d.stores || []).map(x => '<option value="' + _ebEsc(x.store) + '"' + (x.store === d.store ? ' selected' : '') + '>' + _ebEsc(x.store) + ' (' + x.count + ')</option>').join('') || '<option value="">No stores yet</option>';
+    if (!(d.items || []).length) { out.innerHTML = '<p data-testid="tk-gal-empty" style="color:#888;font-size:13px">No finished tickets with before / after photos yet — they appear here as IT finishes tickets.</p>'; return; }
+    let h = (d.repeats || []).length ? '<div data-testid="tk-gal-repeats" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"><span style="font-size:12px;color:#92400E;font-weight:700">Repeats in this list:</span>' + d.repeats.map(x => '<span style="background:#FEF3C7;color:#92400E;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700">' + _ebEsc(x.type) + ' × ' + x.count + '</span>').join('') + '</div>' : '';
+    h += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px">';
+    d.items.forEach(x => {
+      h += '<div data-testid="tk-gal-item-' + _ebEsc(x.ticket_id) + '" style="border:1px solid #F3E8EC;border-radius:10px;padding:10px;background:#fff">'
+        + '<div style="display:flex;justify-content:space-between;gap:6px"><a href="#" onclick="tkOpen(' + _catArg(x.ticket_id) + ');return false;" style="font-weight:800;color:#C04365;font-size:12.5px">' + _ebEsc(x.ticket_id) + '</a><span style="font-size:11.5px;color:#6B7280">' + _ebEsc(x.resolved_ddmm) + '</span></div>'
+        + '<div style="font-size:12.5px;font-weight:600;margin:2px 0" title="' + _ebEsc(x.notes) + '">' + _ebEsc(x.type_name || x.title) + '</div>'
+        + '<div style="font-size:11.5px;color:#6B7280">' + _ebEsc(x.by) + (x.rating ? ' · ★ ' + x.rating : '') + '</div>'
+        + '<div style="display:flex;gap:6px;margin-top:4px"><div style="flex:1"><div style="font-size:10px;font-weight:800;color:#B45309">BEFORE</div>' + _tkPhoto(x.ticket_id, x.before, 'tk-gal-before-' + x.ticket_id, 110) + '</div>'
+        + '<div style="flex:1"><div style="font-size:10px;font-weight:800;color:#047857">AFTER</div>' + _tkPhoto(x.ticket_id, x.after, 'tk-gal-after-' + x.ticket_id, 110) + '</div></div></div>';
+    });
+    out.innerHTML = h + '</div>';
+  } catch (e) { card.style.display = ''; out.innerHTML = '<p style="color:#B91C1C" data-testid="tk-gal-error">' + _ebEsc(e.message) + '</p>'; }
 }

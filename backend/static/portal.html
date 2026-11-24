@@ -2938,9 +2938,12 @@ async function executeMigration() {
 
     const data = await res.json();
     bar.style.width = '100%';
-    statusText.textContent = 'Complete!';
-
-    if (data.success !== false) {
+    statusText.textContent = res.ok ? 'Complete!' : 'Stopped';
+    if (!res.ok && data.branch_problems && typeof _empBranchProblemsHtml === 'function') {   // pt.594 — unknown branch names: nothing saved
+      result.innerHTML = _empBranchProblemsHtml(data); result.style.display = 'block';
+    } else if (!res.ok) {
+      result.innerHTML = '<div style="background:#FEF2F2;border:1px solid #EF4444;border-radius:8px;padding:14px;color:#DC2626"><strong>Error:</strong> ' + (typeof data.detail === 'string' ? data.detail : 'Migration failed') + '</div>'; result.style.display = 'block';
+    } else if (data.success !== false) {
       let stepsHtml = '';
       (data.steps || []).forEach(step => {
         const icon = step.status === 'done' ? '<span style="color:#10B981;font-weight:700">DONE</span>' : '<span style="color:#EF4444;font-weight:700">ERROR</span>';

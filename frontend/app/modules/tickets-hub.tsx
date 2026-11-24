@@ -25,6 +25,7 @@ import { MyTicketsFilter, arrangeTickets, Bucket, SortMode } from '../../compone
 import { TicketSearchBox, matchTicket } from '../../components/tickets/TicketSearch';
 import { useRefreshOnReturn } from '../../hooks/useRefreshOnReturn';
 import { RatingLeaderboard } from '../../components/tickets/RatingLeaderboard';
+import { FixGallery } from '../../components/tickets/FixGallery';
 
 // Tab configuration - filtered by sub-module RBAC permissions
 const TAB_DEFINITIONS = [
@@ -482,7 +483,7 @@ export default function TicketsHubPage() {
             <ActivityIndicator size="large" color={Colors.primary} />
           </View>
         ) : activeTab === 'dashboard' ? (
-          <View>{renderDashboard()}<RatingLeaderboard /></View>
+          <View>{renderDashboard()}<RatingLeaderboard /><FixGallery /></View>
         ) : (
           <View style={styles.ticketList}>
             {tickets.length > 0 && <TicketSearchBox value={search} onChange={setSearch} />}
