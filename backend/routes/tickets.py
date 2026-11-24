@@ -1842,13 +1842,15 @@ async def resend_approval_link(ticket_id: str, request: Request):
     if _is_preview_pod() and not await _is_test(t.get("created_by")):
         raise HTTPException(status_code=409, detail="Resending works on the live app only — a link made here would not open there")
     now = datetime.now(timezone.utc)
-    name = t.get("pending_approval_by_name") or approver
+    ids = [str(x) for x in t.get("pending_approval_ids") or [approver]]   # pt.596 — several extra approvers: everyone still waiting
+    waiting = {p["employee_id"]: p.get("name") for p in (t.get("extra_approval") or {}).get("approvers") or [] if p.get("state") == "waiting"}
+    name = ", ".join(waiting.get(x) or (t.get("pending_approval_by_name") if x == approver else "") or x for x in ids)
     last = (t.get("approval_resent") or {}).get("at")
     if last and now - datetime.fromisoformat(last) < timedelta(minutes=RESEND_GAP_MIN):
         mins = int((now - datetime.fromisoformat(last)).total_seconds() // 60)
         raise HTTPException(status_code=429, detail=f"A fresh link went to {name} {f'{mins} min ago' if mins else 'just now'} — try again in a few minutes")
-    rows = await notify_approver(t, approver, resend=True)
-    row = rows[0] if rows else {"skipped": "a QA ticket never reaches real people"}
+    rows = [r for x in ids for r in (await notify_approver({**t, "pending_approval_by": x}, x, resend=True))[:1]]
+    row = next((r for r in rows if not r.get("skipped")), rows[0] if rows else {"skipped": "a QA ticket never reaches real people"})
     if row.get("skipped"):
         raise HTTPException(status_code=400, detail=f"Could not send: {row['skipped']}")
     by_name = actor.get("name") or eid

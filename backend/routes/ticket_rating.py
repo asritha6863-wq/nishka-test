@@ -72,7 +72,8 @@ async def rating_state(ticket: dict, actor) -> dict:
     prompt = None
     if ticket.get("status") in RATEABLE and await can_rate(ticket, eid):
         if ticket.get("status") in ("pending_confirmation", "resolved"):
-            prompt = None if ticket.get("setup_for_pr") else "confirm_and_rate"
+            from routes.ticket_store_confirm import escalated, may_confirm_escalated   # pt.596 — after the escalation only Javeed / picked people / admins confirm
+            prompt = None if ticket.get("setup_for_pr") or (escalated(ticket) and not await may_confirm_escalated(eid)) else "confirm_and_rate"
         elif win["open"]:
             prompt = "change" if rated else "rate"
     return {"value": int(value) if rated else None, "comment": ticket.get("store_feedback") or "", "at": _dt(ticket.get("rated_at")).isoformat() if _dt(ticket.get("rated_at")) else None,

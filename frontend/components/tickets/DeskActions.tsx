@@ -57,7 +57,7 @@ export function DeskActions({ ticketId, assignedTo, reloadKey, onDone }: { ticke
       <Text style={st.who} testID="desk-waiting-name">{w.name}</Text>
       <Text style={st.meta}>for {w.label}{w.since_ddmm ? ` · since ${w.since_ddmm}` : ''}{w.hours != null ? ` · ${age(w.hours)}` : ''}</Text>
       <TextInput style={st.note} value={note} onChangeText={setNote} placeholder="Optional note — goes with the reminder / escalation" placeholderTextColor={Colors.textDisabled} testID="desk-note" />
-      {btn({ k: 'remind', icon: 'alarm-outline', color: '#B45309', label: `Send reminder to ${(w.name || '').split(' ')[0]}`, onPress: () => run('remind', `Send a reminder to ${w.name} now?`) })}
+      {btn({ k: 'remind', icon: 'alarm-outline', color: '#B45309', label: (w.name || '').includes(', ') ? 'Send reminder to everyone still waiting' : `Send reminder to ${(w.name || '').split(' ')[0]}`, onPress: () => run('remind', `Send a reminder to ${w.name} now?`) })}
       {btn({ k: 'escalate', icon: 'arrow-up-circle-outline', color: '#B91C1C', label: a.escalate?.to ? `Escalate now → L${a.escalate.level} · ${String(a.escalate.to).split(' ')[0]}` : 'Escalate now', onPress: () => run('escalate', 'Escalate this ticket to the next level now?') })}
       {btn({ k: 'reassign', icon: 'swap-horizontal-outline', color: '#1D4ED8', label: 'Reassign to another IT person', onPress: () => setPick(true) })}
       <Modal visible={pick} transparent animationType="fade" onRequestClose={() => setPick(false)}>
