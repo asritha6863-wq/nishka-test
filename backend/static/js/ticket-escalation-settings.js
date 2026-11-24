@@ -1,7 +1,7 @@
 // pt.507 — Store Ticket Escalation: which departments use the store approval chain (store manager → store director →
 // department), who gets the first e-mail + WhatsApp per department, the escalation steps (after N days → people) and
 // whether Sundays count. Everyone allowed on the helpdesk board can view; admins + Javeed (007) can change.
-var _tes = null, _tesWork = null, _tesUsers = [];
+var _tes = null, _tesWork = null, _tesUsers = [], _tesOpen = {};   // pt.589 — _tesOpen: which steps show the per-department picks
 function _tesEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function _tesName(eid) {
   var u = _tesUsers.find(function (x) { return x.employee_id === eid; });
@@ -32,14 +32,14 @@ function _tesSet(d) {
   _tesWork = JSON.parse(JSON.stringify(d.settings));
 }
 
-function _tesChips(scope, key, ids) {
+function _tesChips(scope, key, ids, emptyText) {
   var edit = _tes.can_edit;
   var h = (ids || []).map(function (eid) {
     return '<span data-testid="tes-chip-' + scope + '-' + key + '-' + eid + '" style="display:inline-flex;align-items:center;gap:6px;background:#FDF2F5;border:1px solid #F3C3D0;color:#7A1F3A;border-radius:999px;padding:4px 10px;font-size:12.5px;font-weight:600">'
       + _tesEsc(_tesName(eid)) + ' <span style="color:#967E84;font-weight:500">#' + _tesEsc(eid) + '</span>'
       + (edit ? '<button onclick="_tesRemove(\'' + scope + '\',\'' + key + '\',\'' + eid + '\')" data-testid="tes-chip-remove-' + scope + '-' + key + '-' + eid + '" style="border:0;background:none;color:#C04365;cursor:pointer;font-size:14px;line-height:1;padding:0">×</button>' : '') + '</span>';
   }).join(' ');
-  if (!ids || !ids.length) h = '<span style="font-size:12.5px;color:#B45309">Nobody yet</span>';
+  if (!ids || !ids.length) h = emptyText ? '<span style="font-size:12.5px;color:#64748B">' + emptyText + '</span>' : '<span style="font-size:12.5px;color:#B45309">Nobody yet</span>';
   if (edit) h += ' <input list="tes-people" placeholder="+ add person" data-testid="tes-add-' + scope + '-' + key + '" onchange="_tesAdd(\'' + scope + '\',\'' + key + '\',this)" style="padding:5px 8px;border:1px solid #ddd;border-radius:999px;font-size:12.5px;min-width:200px">';
   return '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">' + h + '</div>';
 }
@@ -68,17 +68,41 @@ function _tesEscHtml() {
       + '<label style="font-size:13px;font-weight:600">Still open after <input type="number" min="1" max="30" value="' + r.after_days + '" data-testid="tes-esc-days-' + i + '"' + (edit ? '' : ' disabled') + ' onchange="_tesDays(' + i + ',this.value)" style="width:60px;padding:5px;border:1px solid #ddd;border-radius:6px"> days →</label>'
       + _tesChips('esc', String(i), r.ids)
       + (edit ? '<button class="btn btn-outline" data-testid="tes-esc-remove-' + i + '" onclick="_tesRemoveStep(' + i + ')" style="padding:5px 10px;font-size:12px;color:#B91C1C">Remove</button>' : '<span></span>') + '</div>';
+    h += _tesByCatHtml(r, i);
   });
   if (!_tesWork.escalation.length) h += '<p style="font-size:13px;color:#B45309" data-testid="tes-esc-empty">No escalation — open tickets stay with the department.</p>';
   if (edit && _tesWork.escalation.length < 4) h += '<button class="btn btn-outline" data-testid="tes-esc-add" onclick="_tesAddStep()" style="margin-top:10px;padding:6px 14px;font-size:12.5px">+ Add escalation step</button>';
   return h;
 }
 
+// pt.589 — under each step: a different person per department (blank → the step's people above)
+function _tesOwn(r, cat) { return ((r.by_category || {})[cat] || []); }
+function _tesByCatHtml(r, i) {
+  if (!_tesWork.categories.length) return '';
+  var set = _tesWork.categories.filter(function (c) { return _tesOwn(r, c).length; }).length;
+  var open = _tesOpen[i] !== undefined ? _tesOpen[i] : set > 0;
+  var shared = r.ids.map(_tesName).join(', ') || 'nobody';
+  var h = '<div data-testid="tes-bycat-' + i + '" style="padding:4px 0 10px 18px;border-bottom:1px solid #F1F5F9">';
+  h += '<button class="btn btn-outline" data-testid="tes-bycat-toggle-' + i + '" onclick="_tesOpen[' + i + ']=' + (!open) + ';_tesRefresh()" style="padding:4px 12px;font-size:12px">'
+    + (open ? '▾' : '▸') + ' Different person per department' + (set ? ' (' + set + ' set)' : '') + '</button>';
+  if (open) {
+    h += '<div style="font-size:12px;color:#666;margin:6px 0 2px">Leave a department blank to use ' + _tesEsc(shared) + '.</div>';
+    h += _tesWork.categories.map(function (cat) {
+      return '<div data-testid="tes-bycat-row-' + i + '-' + cat + '" style="display:grid;grid-template-columns:180px 1fr;gap:12px;align-items:center;padding:6px 0">'
+        + '<span style="font-size:12.5px;font-weight:600">' + _tesEsc(_tesCatName(cat)) + '</span>'
+        + _tesChips('bycat', i + '~' + cat, _tesOwn(r, cat), 'Same as above — ' + _tesEsc(shared)) + '</div>';
+    }).join('');
+  }
+  return h + '</div>';
+}
+
 function _tesPreview() {
-  var steps = _tesWork.escalation.slice().sort(function (a, b) { return a.after_days - b.after_days; }).map(function (r) {
-    return 'day ' + r.after_days + ' → ' + (r.ids.map(_tesName).join(', ') || '—');
-  });
+  var rules = _tesWork.escalation.slice().sort(function (a, b) { return a.after_days - b.after_days; });
   return _tesWork.categories.map(function (cat) {
+    var steps = rules.map(function (r) {
+      var ids = _tesOwn(r, cat).length ? _tesOwn(r, cat) : r.ids;
+      return 'day ' + r.after_days + ' → ' + (ids.map(_tesName).join(', ') || '—');
+    });
     var first = (_tesWork.arrival_ids[cat] || []).map(_tesName).join(', ') || 'nobody';
     return '<div data-testid="tes-preview-' + cat + '">• <b>' + _tesEsc(_tesCatName(cat)) + '</b>: store manager → store director → ' + _tesEsc(first) + (steps.length ? ' · ' + _tesEsc(steps.join(' · ')) : '') + '</div>';
   }).join('') + '<div style="color:#666;margin-top:4px">Days are counted from the director\'s approval' + (_tesWork.skip_sundays ? ', Sundays not counted.' : ', Sundays counted.') + '</div>';
@@ -116,6 +140,11 @@ function _tesToggleCat(id, on) {
 }
 function _tesList(scope, key) {
   if (scope === 'first') return (_tesWork.arrival_ids[key] = _tesWork.arrival_ids[key] || []);
+  if (scope === 'bycat') {
+    var p = key.split('~'), r = _tesWork.escalation[+p[0]];
+    r.by_category = r.by_category || {};
+    return (r.by_category[p[1]] = r.by_category[p[1]] || []);
+  }
   return _tesWork.escalation[+key].ids;
 }
 function _tesAdd(scope, key, el) {
@@ -141,7 +170,7 @@ function _tesAddStep() {
   _tesWork.escalation.push({ after_days: Math.min(last + 2, 30), ids: [] });
   _tesRefresh();
 }
-function _tesRemoveStep(i) { _tesWork.escalation.splice(i, 1); _tesRefresh(); }
+function _tesRemoveStep(i) { _tesWork.escalation.splice(i, 1); _tesOpen = {}; _tesRefresh(); }
 function _tesMsg(t, bad) {
   var el = document.getElementById('tes-msg');
   if (el) { el.textContent = t; el.style.color = bad ? '#B91C1C' : '#047857'; }

@@ -39,6 +39,11 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def step_ids(rule: dict, category: str) -> List[str]:
+    """pt.589 — a step's people for this department: its own pick (by_category) when set, else the step's shared people."""
+    return [str(i) for i in ((rule.get("by_category") or {}).get(category or "") or rule.get("ids") or [])]
+
+
 def _dt(v) -> Optional[datetime]:
     if isinstance(v, datetime):
         return v if v.tzinfo else v.replace(tzinfo=timezone.utc)
@@ -71,7 +76,8 @@ async def get_settings() -> dict:
     """Saved settings over the defaults, with `names` {employee_id: name} for everyone named and `meta` (who saved last)."""
     doc = await db[SETTINGS].find_one({"key": "main"}, {"_id": 0}) or {}
     s = {k: copy.deepcopy(doc[k] if doc.get(k) is not None else v) for k, v in DEFAULTS.items()}
-    ids = {str(i) for r in s["escalation"] for i in r["ids"]} | {str(i) for v in s["arrival_ids"].values() for i in v}
+    ids = ({str(i) for r in s["escalation"] for i in r["ids"]} | {str(i) for v in s["arrival_ids"].values() for i in v}
+           | {str(i) for r in s["escalation"] for v in (r.get("by_category") or {}).values() for i in v})
     s["names"] = {u["employee_id"]: u.get("name") or u["employee_id"] async for u in db.users.find({"employee_id": {"$in": list(ids)}}, {"_id": 0, "employee_id": 1, "name": 1})}
     s["meta"] = {k: doc.get(k) for k in ("updated_at", "updated_by", "updated_by_name")}
     _LIVE.clear()
@@ -131,7 +137,15 @@ async def save_settings(body: dict, actor: dict) -> dict:
         d = days_of(r)
         if not 1 <= d <= 30 or d == last:
             raise HTTPException(status_code=400, detail="Escalation days must be 1–30 and different for every step")
-        rules.append({"after_days": d, "ids": await people(r.get("ids"), f"Escalation after {d} days", True)})
+        by_cat = r.get("by_category") or {}
+        if not isinstance(by_cat, dict):
+            raise HTTPException(status_code=400, detail="by_category must be {category: [employee ids]}")
+        own = {}   # pt.589 — a different person per department for this step (blank → the shared people)
+        for c in cats:
+            picked = await people(by_cat.get(c), f"Escalation after {d} days for {c}", False)
+            if picked:
+                own[c] = picked
+        rules.append({"after_days": d, "ids": await people(r.get("ids"), f"Escalation after {d} days", True), "by_category": own})
         last = d
     doc = {"categories": cats, "arrival_ids": first, "escalation": rules, "skip_sundays": bool(body.get("skip_sundays", True)),
            "updated_at": _now().isoformat(), "updated_by": str(actor.get("employee_id") or ""), "updated_by_name": actor.get("name") or ""}
@@ -275,7 +289,7 @@ def plan_steps(ticket: dict, closed: bool) -> list:
     for r in sorted(s["escalation"], key=lambda r: int(r["after_days"])):
         d = int(r["after_days"])
         k = f"day{d}"
-        who = ", ".join(names.get(str(i), str(i)) for i in r["ids"])
+        who = ", ".join(names.get(i, i) for i in step_ids(r, ticket.get("category")))
         out.append({"key": f"store_{k}", "label": f"Escalated after {d} days", "who": who, "days": d, "on": due_on(start, d, s.get("skip_sundays", True)).strftime("%d/%m/%Y"),
                     "done": k in sent, "skipped": closed and k not in sent})
     return out
@@ -383,7 +397,7 @@ async def run_store_flow_escalations(force: bool = False, dry_run: bool = False)
             kind = f"day{int(r['after_days'])}"
             if days < int(r["after_days"]) or kind in done:
                 continue
-            ids = [str(x) for x in r["ids"]]
+            ids = step_ids(r, t.get("category"))
             if dry_run:
                 out.append({"ticket_id": t["ticket_id"], "kind": kind, "days": days, "ids": ids})
                 continue
