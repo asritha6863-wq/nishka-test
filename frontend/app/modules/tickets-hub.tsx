@@ -23,6 +23,7 @@ import { MistakesEntry } from '../../components/tickets/MistakesEntry';
 import { PendingApproveAll } from '../../components/tickets/PendingApproveAll';
 import { MyTicketsFilter, arrangeTickets, Bucket, SortMode } from '../../components/tickets/MyTicketsFilter';
 import { TicketSearchBox, matchTicket } from '../../components/tickets/TicketSearch';
+import { useRefreshOnReturn } from '../../hooks/useRefreshOnReturn';
 
 // Tab configuration - filtered by sub-module RBAC permissions
 const TAB_DEFINITIONS = [
@@ -142,6 +143,8 @@ export default function TicketsHubPage() {
       loadData();
     }
   }, [authLoading, user?.employee_id, activeTab, activePriorityFilter]);
+
+  useRefreshOnReturn(() => loadData(), !authLoading && !!user?.employee_id);   // pt.593 — back from a ticket → the list shows the new status
 
   const loadData = async () => {
     setContentLoading(true);

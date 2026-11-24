@@ -222,6 +222,12 @@ async def run_confirmation_nudges(force: bool = False, dry_run: bool = False, re
             closed += 1
             results.append({**base, "action": "auto_closed", "notified": rows})
             continue
+        if not dry_run:
+            try:  # pt.593 — e-mail: reminder to the store + head (Javeed copied), later Javeed only
+                from routes.ticket_store_confirm import mail_followups
+                await mail_followups(t, waited)
+            except Exception as _me:  # noqa: BLE001
+                logging.getLogger(__name__).warning("[ticket-jobs] confirmation e-mail follow-up failed for %s: %s", t["ticket_id"], _me)
         due = waited >= wait_h and (not last or (now - last) >= timedelta(hours=24))
         if not due:
             results.append({**base, "action": "none"})
@@ -258,7 +264,8 @@ async def confirmation_state(ticket: dict) -> Optional[dict]:
     if not since:
         return None
     return {"waiting_hours": _h(since, _now()), "remind_after_hours": float(s["confirm_nudge_hours"]), "auto_close_on": (since + timedelta(days=int(s["confirm_auto_close_days"]))).isoformat(),
-            "auto_close_ddmm": _ddmm(since + timedelta(days=int(s["confirm_auto_close_days"]))), "nudges": len(ticket.get("confirm_nudges") or [])}
+            "auto_close_ddmm": _ddmm(since + timedelta(days=int(s["confirm_auto_close_days"]))), "nudges": len(ticket.get("confirm_nudges") or []),
+            "mails": (ticket.get("confirm_mails") or [])[-3:]}   # pt.593 — e-mails to the store / head / Javeed
 
 
 # ───────────────────────── pt.328 — SLA breach alerts (non-emergency) ─────────────────────────

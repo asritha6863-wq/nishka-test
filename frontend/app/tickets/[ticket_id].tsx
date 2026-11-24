@@ -40,6 +40,8 @@ import { ResendApprovalLink } from '../../components/tickets/ResendApprovalLink'
 import { DeleteTicket } from '../../components/tickets/DeleteTicket';
 import { EditTicket } from '../../components/tickets/EditTicket';
 import { ProcurementLines, ProcLine, linesFor, linesProblem } from '../../components/tickets/ProcurementLines';
+import { usePendingImages, uploadPending, PendingImages, CommentThumbs } from '../../components/tickets/CommentImages';
+import { useRefreshOnReturn } from '../../hooks/useRefreshOnReturn';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -135,7 +137,7 @@ interface Ticket {
   reopened_at?: string;
   follow_up_of?: string | null;
   follow_ups?: { ticket_id: string; at?: string; by_name?: string }[];
-  confirmation?: { waiting_hours?: number; remind_after_hours?: number; auto_close_ddmm?: string; nudges?: number } | null;
+  confirmation?: { waiting_hours?: number; remind_after_hours?: number; auto_close_ddmm?: string; nudges?: number; mails?: { stage: string; at: string; to: string[]; cc: string[]; status: string }[] } | null;
   sla?: { due: string; due_ddmm: string; breached: boolean; hours_over: number; alerted_at?: string | null; cc_at?: string | null; cc_name?: string | null } | null;
   payment_correction?: any;
   fixed_owner?: boolean;
@@ -257,6 +259,8 @@ export default function TicketDetailPage() {
     setRefreshing(true);
     loadTicket();
   };
+  useRefreshOnReturn(loadTicket, !!user && !!ticket_id);   // pt.593 — back from another screen / tab → fresh status, no trip to Home
+  const shots = usePendingImages(showCommentModal);   // pt.593 — pasted / picked screenshots for the comment
 
   const loadEngineers = async () => {
     try {
@@ -457,16 +461,18 @@ export default function TicketDetailPage() {
   };
 
   const handleAddComment = async () => {
-    if (!newComment.trim()) {
-      Alert.alert('Error', 'Please enter a comment');
+    if (!newComment.trim() && !shots.items.length) {
+      notify('Error', 'Please type a comment or add a screenshot');
       return;
     }
     setActionLoading(true);
     try {
-      await ticketAPI.addComment(ticket_id!, newComment, user!.employee_id, isInternalComment);
+      const atts = shots.items.length ? await uploadPending(ticket_id!, user!.employee_id, shots.items) : [];
+      await ticketAPI.addComment(ticket_id!, newComment.trim() || `Screenshot${atts.length > 1 ? 's' : ''} attached`, user!.employee_id, isInternalComment, atts);
       Alert.alert('Success', 'Comment added');
       setShowCommentModal(false);
       setNewComment('');
+      shots.clear();
       setIsInternalComment(false);
       loadTicket();
     } catch (error: any) {
@@ -785,6 +791,9 @@ export default function TicketDetailPage() {
                   Waiting for the store's confirmation for {Math.floor(ticket.confirmation.waiting_hours || 0)} h
                   {ticket.confirmation.nudges ? ` · ${ticket.confirmation.nudges} reminder${ticket.confirmation.nudges > 1 ? 's' : ''} sent` : ` · reminder after ${ticket.confirmation.remind_after_hours} h`}
                   {` · closes automatically on ${ticket.confirmation.auto_close_ddmm} if nobody replies`}
+                  {(ticket.confirmation.mails || []).map((m: any, i: number) => (
+                    <Text key={i} testID={`ticket-confirm-mail-${i}`}>{`\n✉ ${m.stage === 'javeed' ? 'No-reply e-mail' : m.stage === 'remind' ? 'Reminder e-mail' : 'E-mail'} to ${(m.to || []).join(', ') || '—'}${(m.cc || []).length ? ` (copy ${m.cc.join(', ')})` : ''} · ${formatDateTime(m.at)} · ${m.status}`}</Text>
+                  ))}
                 </Text>
               </View>
             )}
@@ -1076,6 +1085,7 @@ export default function TicketDetailPage() {
                     </View>
                   </View>
                   <Text style={styles.commentText}>{comment.comment}</Text>
+                  <CommentThumbs ticketId={ticket.ticket_id} attachments={(comment as any).attachments} />
                 </View>
               ))
             )}
@@ -1133,7 +1143,9 @@ export default function TicketDetailPage() {
               placeholderTextColor={Colors.textDisabled}
               multiline
               numberOfLines={4}
+              testID="comment-text-input"
             />
+            <PendingImages items={shots.items} onPick={shots.pick} onRemove={shots.remove} />
             {canAssign && (
               <TouchableOpacity 
                 style={styles.internalToggle}

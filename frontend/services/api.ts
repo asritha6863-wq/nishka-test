@@ -609,8 +609,8 @@ export const ticketAPI = {
   
   // Comments
   getComments: (ticketId: string) => api.get(`/tickets/${ticketId}/comments`),
-  addComment: (ticketId: string, comment: string, createdBy: string, isInternal?: boolean) =>
-    api.post(`/tickets/${ticketId}/comments?created_by=${createdBy}`, { comment, is_internal: isInternal || false }),
+  addComment: (ticketId: string, comment: string, createdBy: string, isInternal?: boolean, attachments?: any[]) =>
+    api.post(`/tickets/${ticketId}/comments?created_by=${createdBy}`, { comment, is_internal: isInternal || false, attachments: attachments || [] }),
   
   // Activity log
   getActivity: (ticketId: string) => api.get(`/tickets/${ticketId}/activity`),

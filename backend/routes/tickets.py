@@ -2067,6 +2067,12 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
             await notify_fix_ready({**ticket, "status": new_status, "resolution_notes": resolution_notes, "resolved_by": resolved_by})
         except Exception as _we:  # noqa: BLE001
             logging.warning("[tickets] fix-ready WhatsApp failed: %s", _we)
+        if not ticket.get("setup_for_pr"):
+            try:  # pt.593 — e-mail to the store mailbox (copy store head) with a Confirm & rate button
+                from routes.ticket_store_confirm import send_confirm_mail
+                await send_confirm_mail(ticket_id, "first")
+            except Exception as _me:  # noqa: BLE001
+                logging.warning("[tickets] store confirmation e-mail failed: %s", _me)
     else:
         from routes.assets import close_repair_for_ticket  # pt.315 — damage-reported asset goes back to Assigned
         await close_repair_for_ticket(ticket_id, resolved_by, engineer.get("name", resolved_by) if engineer else resolved_by, "resolved")
@@ -2086,9 +2092,15 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
     if ticket["status"] not in ["resolved", "pending_confirmation"]:
         raise HTTPException(status_code=400, detail="Ticket must be in pending confirmation or resolved status")
     
-    rated = rating is not None and 1 <= int(rating) <= 5
     confirmer = await db.users.find_one({"employee_id": confirmed_by}, {"_id": 0})
     confirmer_name = confirmer.get("name", confirmed_by) if confirmer else confirmed_by
+    return await close_confirmed(ticket, confirmed_by, confirmer_name, feedback, rating)
+
+
+async def close_confirmed(ticket: dict, confirmed_by: str, confirmer_name: str, feedback: str = "", rating: Optional[int] = None, via: str = "") -> dict:
+    """Shared by the app's Confirm and the store's e-mail link (pt.593): closes, stars → rating hooks, resolver told."""
+    ticket_id = ticket["ticket_id"]
+    rated = rating is not None and 1 <= int(rating) <= 5
     now = datetime.now(timezone.utc)
     
     await db.tickets.update_one(
@@ -2100,6 +2112,8 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
             "store_confirmed_by": confirmed_by,
             "store_feedback": feedback,
             "store_rating": int(rating) if rated else None,
+            "store_confirmed_by_name": confirmer_name,
+            "store_confirmed_via": via or "app",
             "closed_at": now,
             "updated_at": now
         }}
@@ -2114,7 +2128,7 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
         "new_value": "closed",
         "performed_by": confirmed_by,
         "performed_by_name": confirmer_name,
-        "details": f"Store confirmed: Issue is resolved. {f'Rating: {int(rating)}/5' if rated else 'Not rated yet'}. Feedback: {feedback[:100] if feedback else 'None'}",
+        "details": f"Store confirmed{' by e-mail' if via == 'email' else ''}: Issue is resolved. {f'Rating: {int(rating)}/5' if rated else 'Not rated yet'}. Feedback: {feedback[:100] if feedback else 'None'}",
         "created_at": now
     })
     
@@ -2161,6 +2175,12 @@ async def reject_resolution(ticket_id: str, rejected_by: str = "", reason: str =
         raise HTTPException(status_code=400, detail="Ticket must be in pending confirmation or resolved status")
     
     rejecter = await db.users.find_one({"employee_id": rejected_by}, {"_id": 0})
+    return await reopen_not_fixed(ticket, rejected_by, rejecter.get("name", rejected_by) if rejecter else rejected_by, reason)
+
+
+async def reopen_not_fixed(ticket: dict, rejected_by: str, rejecter_name: str, reason: str = "", via: str = "") -> dict:
+    """Shared by the app's 'Not fixed' and the store's e-mail link (pt.593): back to IT, resolver told."""
+    ticket_id = ticket["ticket_id"]
     now = datetime.now(timezone.utc)
     
     await db.tickets.update_one(
@@ -2183,8 +2203,8 @@ async def reject_resolution(ticket_id: str, rejected_by: str = "", reason: str =
         "old_value": ticket["status"],
         "new_value": "in_progress",
         "performed_by": rejected_by,
-        "performed_by_name": rejecter.get("name", rejected_by) if rejecter else rejected_by,
-        "details": f"Store rejected resolution: {reason[:200] if reason else 'Issue not fixed'}",
+        "performed_by_name": rejecter_name,
+        "details": f"Store rejected resolution{' by e-mail' if via == 'email' else ''}: {reason[:200] if reason else 'Issue not fixed'}",
         "created_at": now
     })
     
@@ -2284,7 +2304,8 @@ async def add_ticket_comment(ticket_id: str, comment: TicketComment, created_by:
         "created_by_name": user.get("name", created_by) if user else created_by,
         "created_by_role": user.get("role", "") if user else "",
         "is_internal": comment.is_internal,
-        "attachments": comment.attachments or [],
+        "attachments": [{k: a.get(k) for k in ("attachment_id", "filename", "content_type", "size")} for a in (comment.attachments or [])   # pt.593 — only files on this ticket
+                        if isinstance(a, dict) and a.get("attachment_id") in {x.get("attachment_id") for x in ticket.get("attachments") or []}][:5],
         "created_at": now
     }
     

@@ -112,6 +112,7 @@ _PUBLIC_PREFIXES = (
     "/api/travel/confirm/",  # pt.376 — requester one-tap confirm page for a single-quote recommendation (hashed token in URL, single-use)
     "/api/attendance/punch-decide/",  # pt.502 — manager one-tap approve / reject of a punch at another store (hashed token, single-use)
     "/api/procurement/decide/",  # pt.425 — approver one-tap decide page from the approval alert (hashed token in URL, single-use)
+    "/api/ticket-confirm/link/",  # pt.593 — store confirms + rates a finished ticket from the e-mail button (hashed token, 7 days, dies when the ticket stops waiting)
     "/api/ticket-decide/",  # pt.507 — ticket approver one-tap Approve / Reject from WhatsApp (hashed token in URL, single-use, 7 days)
     "/api/approve/",  # pt.508 — every module's one-tap Approve / Reject (hashed token, single-use, WhatsApp 24 h / e-mail 48 h)
     "/api/sales-report/file/",

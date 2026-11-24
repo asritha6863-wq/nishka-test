@@ -122,7 +122,46 @@ function _tesRender(c) {
   if (_tes.can_edit) h += '<div style="display:flex;gap:10px;align-items:center;margin-top:16px"><button class="btn btn-primary" data-testid="tes-save" onclick="_tesSave()" style="padding:9px 22px">Save</button><button class="btn btn-outline" data-testid="tes-reset" onclick="_tesWork=JSON.parse(JSON.stringify(_tes.settings));_tesRefresh()" style="padding:9px 16px">Undo changes</button><span id="tes-msg" data-testid="tes-msg" style="font-size:13px"></span></div>';
   h += '<div data-testid="tes-meta" style="font-size:12px;color:#94A3B8;margin-top:10px">' + (m.updated_at ? 'Last changed by ' + _tesEsc(m.updated_by_name || m.updated_by) + ' on ' + _tesEsc(new Date(m.updated_at).toLocaleString('en-GB', { timeZone: 'Asia/Dubai' })) : 'Using the standard settings (never changed).') + '</div>';
   h += '<datalist id="tes-people">' + _tesUsers.map(function (u) { return '<option value="' + _tesEsc(u.employee_id + ' - ' + (u.name || '')) + '"></option>'; }).join('') + '</datalist></div>';
-  c.innerHTML = h;
+  c.innerHTML = h + '<div id="scm-box" data-testid="scm-box"></div>';
+  _scmLoad();
+}
+
+// pt.593 — store confirmation e-mails: store mailbox + store head copy, reminder (Javeed copied), then Javeed only
+var _scm = null;
+async function _scmLoad() {
+  var box = document.getElementById('scm-box'); if (!box) return;
+  try {
+    var r = await fetch(API + '/ticket-confirm/settings'); var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    _scm = d; _scmRender();
+  } catch (e) { box.innerHTML = '<div class="card"><p style="color:#B91C1C" data-testid="scm-error">' + _tesEsc(e.message) + '</p></div>'; }
+}
+function _scmRender() {
+  var d = _scm, dis = d.can_edit ? '' : ' disabled';
+  var h = '<div class="card" style="margin-top:16px" data-testid="scm-card"><h3 style="margin-bottom:4px">Store confirmation e-mails</h3>'
+    + '<p style="color:#666;font-size:13px;margin:0 0 12px">When IT finishes a ticket, the <b>store mailbox</b> gets a bold “please confirm” e-mail (copy: the <b>store head</b>). One button opens a page with <b>1–5 stars</b> — confirming closes the ticket; “Not fixed” sends it back to IT. HO tickets and stores without a mailbox → the person who raised it.</p>'
+    + '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#F8FAFC"><th style="text-align:left;padding:6px 8px">Store</th><th style="text-align:left;padding:6px 8px">Store e-mail (To)</th><th style="text-align:left;padding:6px 8px">Store head (copy)</th></tr></thead><tbody>'
+    + d.stores.map(function (st) {
+      return '<tr style="border-bottom:1px solid #F1F5F9"><td style="padding:6px 8px;font-weight:700">' + _tesEsc(st.branch_id) + '</td><td style="padding:6px 8px"><input type="email" data-scm-store="' + _tesEsc(st.branch_id) + '" data-testid="scm-email-' + _tesEsc(st.branch_id).replace(/\s+/g, '-') + '" value="' + _tesEsc(st.email) + '" placeholder="' + (st.branch_id === 'HO' ? 'not needed — goes to the person who raised it' : 'store@nishkajewellery.com') + '"' + dis + ' style="width:100%;padding:6px 8px;border:1px solid #ddd;border-radius:8px"></td><td style="padding:6px 8px;color:#475569">' + (st.branch_id === 'HO' ? '—' : _tesEsc(st.head || 'no store head set')) + '</td></tr>';
+    }).join('') + '</tbody></table>'
+    + '<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin-top:12px;font-size:13px">'
+    + '<label>Reminder to store + head, <b>' + _tesEsc(d.javeed_name) + '</b> copied, after <input type="number" id="scm-remind" data-testid="scm-remind" min="1" max="239" value="' + d.remind_hours + '"' + dis + ' style="width:64px;padding:5px"> h</label>'
+    + '<label>Then <b>only ' + _tesEsc(d.javeed_name) + '</b> after <input type="number" id="scm-javeed" data-testid="scm-javeed" min="2" max="240" value="' + d.javeed_hours + '"' + dis + ' style="width:64px;padding:5px"> h</label>'
+    + '<label><input type="checkbox" id="scm-enabled" data-testid="scm-enabled"' + (d.enabled ? ' checked' : '') + dis + '> Send these e-mails</label></div>';
+  if (d.can_edit) h += '<div style="display:flex;gap:10px;align-items:center;margin-top:12px"><button class="btn btn-primary" data-testid="scm-save" onclick="_scmSave()">Save e-mails</button><span id="scm-msg" data-testid="scm-msg" style="font-size:13px"></span></div>';
+  h += '<div style="font-size:12px;color:#94A3B8;margin-top:8px" data-testid="scm-meta">' + (d.meta && d.meta.updated_at ? 'Last changed by ' + _tesEsc(d.meta.updated_by_name || d.meta.updated_by) + ' on ' + _tesEsc(new Date(d.meta.updated_at).toLocaleString('en-GB', { timeZone: 'Asia/Dubai' })) : 'Using the store list given on 24/11/2026 (never changed).') + '</div></div>';
+  document.getElementById('scm-box').innerHTML = h;
+}
+async function _scmSave() {
+  var msg = document.getElementById('scm-msg'); msg.textContent = 'Saving…'; msg.style.color = '#475569';
+  var emails = {};
+  document.querySelectorAll('[data-scm-store]').forEach(function (el) { if (el.value.trim()) emails[el.getAttribute('data-scm-store')] = el.value.trim(); });
+  try {
+    var r = await fetch(API + '/ticket-confirm/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ store_emails: emails, remind_hours: +document.getElementById('scm-remind').value, javeed_hours: +document.getElementById('scm-javeed').value, enabled: document.getElementById('scm-enabled').checked }) });
+    var d = await r.json(); if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    _scm = d; _scmRender();
+    var m2 = document.getElementById('scm-msg'); if (m2) { m2.textContent = 'Saved.'; m2.style.color = '#047857'; }
+  } catch (e) { msg.textContent = 'Not saved: ' + e.message; msg.style.color = '#B91C1C'; }
 }
 
 function _tesRefresh() {  // only the edited sections — the Save row must survive an input's blur → change → refresh

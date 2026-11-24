@@ -97,6 +97,8 @@ from routes import ticket_edit  # pt.588 — raiser edits · approver / IT fix t
 app.include_router(ticket_edit.router)
 from routes import salary_upload  # pt.592 — upload salaries (Excel) into Employee Management
 app.include_router(salary_upload.router)
+from routes import ticket_store_confirm  # pt.593 — store confirms + rates a finished ticket from e-mail
+app.include_router(ticket_store_confirm.router)
 app.include_router(targets.router)
 app.include_router(scores.router)
 app.include_router(sales.router)
