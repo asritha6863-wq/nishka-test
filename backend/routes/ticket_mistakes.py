@@ -84,7 +84,10 @@ async def mistakes_report(request: Request, days: int = Query(30, ge=1, le=366),
             p["tickets"].append({"ticket_id": t["ticket_id"], "type_name": t.get("type_name"), "title": t.get("title"), "status": t.get("status"),
                                  "at": iso.isoformat() if iso else None, "raised_by": t.get("created_by_name")})
     rows = sorted(people.values(), key=lambda r: (-r["count"], -r["amount"], r["name"] or ""))
+    from routes.mistake_fines import fine_status_for   # pt.595 — warnings used / fines this month per person
+    fs = await fine_status_for({r["employee_id"] for r in rows})
     for i, r in enumerate(rows, 1):
+        r["fines"] = fs.get(r["employee_id"])
         r["rank"] = i
         r["by_type"] = [{"code": c, "name": types.get(c, c), "count": n} for c, n in sorted(r["by_type"].items(), key=lambda kv: -kv[1])]
     return {"days": days, "since": since.isoformat(), "scope": {"as": sc["as"], "all": sc["all"], "stores": sc.get("stores") or []},

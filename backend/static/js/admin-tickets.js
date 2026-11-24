@@ -297,6 +297,12 @@ async function renderEngineSettings(users) {
     html += '<div style="font-size:12px;color:#334155;font-weight:600;flex-basis:100%">⭐ Store rating — when IT marks a ticket fixed the requester gets WhatsApp star links (one tap confirms & rates); closed tickets can still be rated in the app for a while. Low ratings copy the category\'s Level 2. Averages appear on the monthly scorecard.</div>';
     html += lbl('Rating window after closing (days)', num('eng-rating-days', s.rating_days ?? 14, 1, 60));
     html += lbl('Low rating = up to (stars)', num('eng-low-rating-max', s.low_rating_max ?? 2, 1, 3));
+    html += '</div>';
+    // pt.595 — who gets the "Click here to approve" e-mail for a ticket
+    html += '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;align-items:flex-end;padding-top:12px;border-top:1px dashed #E2E8F0" data-testid="eng-approval-mail-row">';
+    html += '<div style="font-size:12px;color:#334155;font-weight:600;flex-basis:100%">✉ Approval e-mail — the "Click here to approve the ticket" e-mail (official e-mail only). Everyone always gets the app bell and the portal.</div>';
+    html += lbl('Approval e-mail goes to', '<select id="eng-approval-mail" '+(ro?'disabled':'')+' style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" data-testid="eng-approval-mail"><option value="store_head"'+((s.approval_email_scope||'store_head')==='store_head'?' selected':'')+'>The store head only</option><option value="everyone"'+(s.approval_email_scope==='everyone'?' selected':'')+'>Every approver</option></select>');
+    html += '<label style="font-size:12px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="eng-head-wa" '+(s.store_head_whatsapp?'checked ':'')+(ro?'disabled ':'')+'data-testid="eng-head-wa"> Also WhatsApp the store head</label>';
     html += '</div><div id="eng-job-out" style="font-size:12px;color:#334155;white-space:pre-wrap;margin-top:8px"></div>';
     html += '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed #E2E8F0"><strong style="font-size:12.5px;color:#334155">Quick replies for the IT assignee</strong><span style="font-size:11px;color:#64748B"> · one tap posts the comment, applies the action and tells the store</span>';
     html += '<div id="eng-qr-rows" style="display:flex;flex-direction:column;gap:6px;margin-top:8px">';
@@ -336,6 +342,7 @@ async function saveEngineSettings() {
     pm_modes: v('eng-pm-modes').split(',').map(x => x.trim()).filter(Boolean),
     pm_repeat_threshold: parseInt(v('eng-pm-repeat-threshold')), pm_repeat_window_days: parseInt(v('eng-pm-repeat-window')),
     rating_days: parseInt(v('eng-rating-days')), low_rating_max: parseInt(v('eng-low-rating-max')),
+    approval_email_scope: v('eng-approval-mail'), store_head_whatsapp: document.getElementById('eng-head-wa').checked,
     quick_replies: Array.from(document.querySelectorAll('#eng-qr-rows .eng-qr-row')).map(r => ({key: r.querySelector('.eng-qr-key').value || null, label: r.querySelector('.eng-qr-label').value, status: r.querySelector('.eng-qr-status').value})).filter(q => q.label.trim())
   };
   try {
@@ -821,13 +828,17 @@ async function renderTicketDashboard(c) {
     html += '</div>';
     html += '<div class="card" id="tk-gal-card" data-testid="tk-gal-card" style="margin-top:16px;display:none"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><h3 style="flex:1;margin:0;color:var(--primary)">Before / after photos · last 20 fixes per store</h3><select id="tk-gal-store" data-testid="tk-gal-store" onchange="tkGallery()" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px"></select></div><div id="tk-gal"></div></div>';
     html += '<div class="card" id="tk-lb-card" data-testid="tk-lb-card" style="margin-top:16px"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><h3 style="flex:1;margin:0;color:var(--primary)">Store rating leaderboard · IT</h3><input type="month" id="tk-lb-month" data-testid="tk-lb-month" onchange="tkLeaderboard()" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px"></div><div id="tk-lb"><p style="color:#888;font-size:13px">Loading…</p></div></div>';
+    html += '<div class="card" id="tk-fine-card" data-testid="tk-fine-card" style="margin-top:16px;display:none"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><h3 style="flex:1;margin:0;color:var(--primary)">Mistake fines · warnings, fines off the incentive, carried to next month</h3><input type="month" id="tk-fine-month" data-testid="tk-fine-month" onchange="tkFines()" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px"></div><div id="tk-fine"><p style="color:#888;font-size:13px">Loading…</p></div></div>';
     if(_tkCanDelete()) html += '<div class="card" id="tk-test-box" data-testid="tk-test-box" style="margin-top:16px"></div><div class="card" id="tk-deleted-box" data-testid="tk-deleted-box" style="margin-top:16px"></div>';
     const lbMonth = (document.getElementById('tk-lb-month')||{}).value || '';
+    const fineMonth = (document.getElementById('tk-fine-month')||{}).value || '';
     const galStore = (document.getElementById('tk-gal-store')||{}).value || '';
     c.innerHTML = html;
     window._tkDashC = c; _tkDashTimer();
     if (lbMonth) document.getElementById('tk-lb-month').value = lbMonth;
+    if (fineMonth) document.getElementById('tk-fine-month').value = fineMonth;
     tkLeaderboard(); tkGallery(galStore);
+    if (typeof tkFines === 'function') tkFines();
     renderTkPending(document.getElementById('tk-pending-box'), users, c);
     if(_tkCanDelete()) { renderTkTests(document.getElementById('tk-test-box')); renderTkDeleted(document.getElementById('tk-deleted-box')); }
   } catch(e) { c.innerHTML='<div class="card"><h3>Error</h3><p style="color:red">'+e.message+'</p></div>'; }
@@ -1188,6 +1199,7 @@ async function tkOpen(id, note) {
     if (!r1.ok) throw new Error(d.detail || 'HTTP ' + r1.status);
     const s = r2.ok ? await r2.json() : {actions: {}, can_act: false, waiting: null};
     panel.innerHTML = _tkDeskHtml(d.ticket, d.activity || [], s, note);
+    if (d.ticket.can_ask_extra) tkExtraLeaders(id);
   } catch (e) {
     panel.innerHTML = '<p style="color:#B91C1C;font-weight:600" data-testid="tk-desk-error">' + _ebEsc(e.message) + '</p><button class="btn" onclick="tkClose()" data-testid="tk-desk-close">Close</button>';
   }
@@ -1225,6 +1237,18 @@ function _tkDeskHtml(t, act, s, note) {
     } else body += '<div style="font-size:11.5px;color:#9CA3AF" data-testid="tk-desk-reassign-why">Reassign: ' + _ebEsc((a.reassign || {}).why || '') + '</div>';
     h += sec('Actions · admins and Mr. Javeed', body, 'tk-desk-actions');
   } else h += '<p style="font-size:12px;color:#6B7280;margin-top:10px" data-testid="tk-desk-readonly">Only admins and Mr. Javeed can remind, escalate, approve on behalf or reassign from here.</p>';
+  // pt.595 — IT (Mr. Mansoor) asks one more leader to approve; the ticket comes straight back to the same IT person
+  const ex = t.extra_approval && t.extra_approval.state === 'waiting' ? t.extra_approval : null;
+  const exHist = (t.extra_approvals || []).map((x, i) => '<div data-testid="tk-extra-hist-' + i + '" style="font-size:12.5px;padding:3px 0;color:' + (x.state === 'approved' ? '#047857' : '#B91C1C') + '">' + (x.state === 'approved' ? '✔' : '✖') + ' Extra approval ' + _ebEsc(x.state) + ' by <b>' + _ebEsc(x.decided_by_name || x.approver_name) + '</b> · ' + fmtDate(x.decided_at) + (x.reason ? ' · ' + _ebEsc(x.reason) : '') + '<span style="color:#6B7280"> — asked by ' + _ebEsc(x.requested_by_name) + ': ' + _ebEsc(x.note) + '</span></div>').join('');
+  if (ex || exHist || t.can_ask_extra) {
+    let b = ex ? '<div data-testid="tk-extra-waiting" style="padding:10px 12px;border-radius:10px;background:#FAF5FF;margin-bottom:8px;font-size:12.5px"><b style="color:#6D28D9">Waiting for ' + _ebEsc(ex.approver_name) + '</b> · asked by ' + _ebEsc(ex.requested_by_name) + ' · ' + fmtDate(ex.requested_at) + '<div style="color:#4C1D95;font-style:italic">“' + _ebEsc(ex.note) + '”</div></div>' : '';
+    b += exHist;
+    if (t.can_ask_extra) b += '<p style="font-size:12px;color:#6B7280;margin:6px 0">The ticket waits for the leader you pick (app, portal, WhatsApp), then comes straight back to ' + _ebEsc(t.assigned_to_name || 'IT') + '. If they reject, it closes as rejected.</p>'
+      + '<select id="tk-extra-to" data-testid="tk-extra-to" style="padding:7px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;min-width:280px;max-width:100%"><option value="">Loading leaders…</option></select>'
+      + '<textarea id="tk-extra-note" data-testid="tk-extra-note" rows="2" placeholder="Why one more approval is needed (e.g. costly laptop)" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;margin:8px 0"></textarea>'
+      + '<button class="btn" data-testid="tk-extra-ask" onclick="tkAskExtra(' + _catArg(id) + ')" style="background:#6D28D9;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12.5px">Ask for approval</button>';
+    h += sec('One more approval', b, 'tk-desk-extra');
+  }
   const tl = t.timeline || {};
   const icon = {done: ['✔', '#047857'], current: ['●', '#B45309'], todo: ['○', '#9CA3AF'], skipped: ['–', '#9CA3AF'], failed: ['✖', '#B91C1C']};
   h += sec('Progress' + (tl.sentence ? ' · ' + _ebEsc(tl.sentence) : ''), (tl.steps || []).map((st, i) => {
@@ -1259,6 +1283,28 @@ async function tkDeskAct(id, kind) {
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
     await tkOpen(id, {ok: true, text: d.message || 'Done'});
+  } catch (e) { await tkOpen(id, {ok: false, text: e.message}); }
+}
+
+async function tkExtraLeaders(id) {
+  const sel = document.getElementById('tk-extra-to'); if (!sel) return;
+  try {
+    const r = await fetch(API + '/tickets/' + encodeURIComponent(id) + '/extra-approval/leaders', {cache: 'no-store'});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    sel.innerHTML = '<option value="">Pick a leader…</option>' + (d.leaders || []).map(p => '<option value="' + _ebEsc(p.employee_id) + '">' + _ebEsc(p.name) + ' (' + _ebEsc(p.employee_id) + ')' + (p.designation ? ' · ' + _ebEsc(p.designation) : '') + (p.branch ? ' · ' + _ebEsc(p.branch) : '') + '</option>').join('');
+  } catch (e) { sel.innerHTML = '<option value="">' + _ebEsc(e.message) + '</option>'; }
+}
+async function tkAskExtra(id) {
+  const to = (document.getElementById('tk-extra-to') || {}).value || '', note = ((document.getElementById('tk-extra-note') || {}).value || '').trim();
+  if (!to) return tkOpen(id, {ok: false, text: 'Pick the leader who should approve'});
+  if (note.length < 5) return tkOpen(id, {ok: false, text: 'Say why one more approval is needed (a few words)'});
+  if (!confirm('Ask for one more approval? The ticket waits for them before IT continues.')) return;
+  try {
+    const r = await fetch(API + '/tickets/' + encodeURIComponent(id) + '/extra-approval', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({approver_id: to, note})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    await tkOpen(id, {ok: true, text: d.message || 'Asked'});
   } catch (e) { await tkOpen(id, {ok: false, text: e.message}); }
 }
 

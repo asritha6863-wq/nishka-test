@@ -1472,6 +1472,8 @@ async def get_ticket(ticket_id: str, request: Request):
     ticket["can_delete"] = can_delete(_actor)
     from routes.ticket_edit import edit_rights   # pt.588 — raiser edits · approver / IT fix the type within the department
     ticket["edit_rights"] = await edit_rights(ticket, _actor)
+    from routes.ticket_extra_approval import can_ask_extra   # pt.595
+    ticket["can_ask_extra"] = await can_ask_extra(ticket, _actor or {})
     ticket["confirmation"] = await confirmation_state(ticket)
     from routes.ticket_jobs import sla_state
     ticket["sla"] = sla_state(ticket, datetime.now(timezone.utc))
@@ -1696,6 +1698,10 @@ async def _approve_ticket(ticket_id: str, approved_by: str = ""):
     if ticket["status"] != "pending_approval":
         raise HTTPException(status_code=400, detail="Ticket is not pending approval")
     
+    from routes.ticket_extra_approval import on_extra_decided   # pt.595 — IT asked one more leader: their approval sends it back to IT
+    extra = await on_extra_decided(ticket, approved_by, "approve")
+    if extra:
+        return extra
     approver = await db.users.find_one({"employee_id": approved_by}, {"_id": 0})
     now = datetime.now(timezone.utc)
     # pt.329 — payment-mode corrections: only the named approver (or admin / COO) may approve (checked before any chain step is written)
@@ -1866,6 +1872,10 @@ async def reject_ticket(ticket_id: str, rejected_by: str = "", reason: str = "")
     if ticket["status"] != "pending_approval":
         raise HTTPException(status_code=400, detail="Ticket is not pending approval")
     
+    from routes.ticket_extra_approval import on_extra_decided   # pt.595
+    extra = await on_extra_decided(ticket, rejected_by, "reject", reason)
+    if extra:
+        return extra
     rejecter = await db.users.find_one({"employee_id": rejected_by}, {"_id": 0})
     now = datetime.now(timezone.utc)
     await _guard_decider(ticket, rejected_by, "reject")

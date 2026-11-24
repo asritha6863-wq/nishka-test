@@ -41,7 +41,9 @@ DEFAULT_ENGINE = {"nudge_hours": 4, "work_start": 9, "work_end": 21, "esc_start"
                   "pm_modes": ["Cash", "Card", "Tabby", "Tamara", "Bank transfer", "Cheque", "Old gold exchange", "Gift voucher / credit note", "Other"],
                   # pt.330 — repeat-offender alert (same cashier) · store satisfaction rating
                   "pm_repeat_threshold": 3, "pm_repeat_window_days": 30,
-                  "rating_days": 14, "low_rating_max": 2}
+                  "rating_days": 14, "low_rating_max": 2,
+                  # pt.595 — owner: the "Click here to approve" e-mail goes to the store head only; the store head approves by e-mail / app / portal (no WhatsApp)
+                  "approval_email_scope": "store_head", "store_head_whatsapp": False}
 QUICK_REPLY_STATUSES = {"in_progress": "Mark In Progress", "waiting_user": "Waiting on store", "resolve": "Resolve (store confirms)", "none": "Comment only"}
 DEFAULT_EMERGENCY_DAYS = {"level_2_days": 1, "level_3_days": 2}
 EMERGENCY_HOURS = 24
@@ -221,12 +223,18 @@ async def notify_approver(ticket: dict, approver_id: str, lead: Optional[str] = 
     then = f" and then {sf['steps'][-1]['name']} ({str(sf['steps'][-1].get('label') or 'store director').lower()})" if len(sf.get("steps") or []) > 1 and sf["steps"][-1]["employee_id"] != str(approver_id) else ""
     lead = lead or f"{ticket.get('created_by_name')} raised '{ticket.get('title')}' — it waits for your approval{then} before {ticket.get('routed_to_department') or 'IT'} picks it up."
     from routes import approval_engine
+    from helpers.branch_scope import normalize_branch
+    s = await engine_settings()
+    b = await db.branches.find_one({"branch_id": normalize_branch(ticket.get("store_id") or "")}, {"_id": 0, "director_id": 1}) or {}
+    is_head = bool(b.get("director_id")) and str(b["director_id"]) == str(approver_id) and normalize_branch(ticket.get("store_id") or "") != "HO"
+    mail = is_head or s.get("approval_email_scope") == "everyone"   # pt.595
+    wa = not is_head or bool(s.get("store_head_whatsapp"))
     req = str(ticket.get("created_by") or "")   # pt.568 — several from the same person waiting for you → one 'Approve all' link too
     n = await db.tickets.count_documents({"status": "pending_approval", "pending_approval_by": str(approver_id), "created_by": req}) if req else 0
     extra = {"kind": "tickets", "ref": f"{req}~{approver_id}", "label": f"Approve all {n} from {(ticket.get('created_by_name') or req).split(' ')[0].title()}"} if n >= 2 else None
     row = await approval_engine.request("ticket", tid, str(approver_id), head=f"🎫 Ticket awaiting your approval · {_summary(ticket)}", lead=lead,
-                                        notif_type="ticket_approval_needed", reference_type="ticket", reference_id=tid, extra=extra, resend=resend)
-    return [row]
+                                        notif_type="ticket_approval_needed", reference_type="ticket", reference_id=tid, extra=extra, resend=resend, whatsapp=wa, email=mail)
+    return [{**row, "store_head": is_head}]
 
 
 async def run_ticket_escalations(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
@@ -565,7 +573,8 @@ async def _loop():
         from routes.ticket_payment import run_pm_register
         from routes.ticket_store_flow import run_store_flow_escalations
         from routes.approval_engine import run_reminders as run_approval_reminders  # pt.508 — e-mail-only approval reminders, every module
-        for job in (run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register, run_store_flow_escalations, run_approval_reminders):
+        from routes.mistake_fines import run_mistakes_weekly   # pt.595 — Monday e-mail to every store head
+        for job in (run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register, run_store_flow_escalations, run_approval_reminders, run_mistakes_weekly):
             try:
                 res = await job()
                 hits = {k: res[k] for k in ("escalated", "nudged", "sent", "auto_closed", "breached", "copied") if res.get(k)}
@@ -666,6 +675,8 @@ class EngineSettingsIn(BaseModel):
     pm_repeat_window_days: Optional[int] = None
     rating_days: Optional[int] = None
     low_rating_max: Optional[int] = None
+    approval_email_scope: Optional[str] = None   # pt.595 — "store_head" | "everyone"
+    store_head_whatsapp: Optional[bool] = None
 
 
 async def _recipient_names(ids: list) -> list:
@@ -706,7 +717,11 @@ async def put_engine_settings(body: EngineSettingsIn, request: Request):
         v = getattr(body, k)
         if v is not None:
             new[k] = int(v)
-    for k in ("digest_enabled", "daily_plan_enabled", "sla_alerts_enabled", "scorecard_enabled", "pm_register_enabled"):
+    if body.approval_email_scope is not None:
+        if body.approval_email_scope not in ("store_head", "everyone"):
+            raise HTTPException(status_code=400, detail="Approval e-mail goes to 'store_head' or 'everyone'")
+        new["approval_email_scope"] = body.approval_email_scope
+    for k in ("digest_enabled", "daily_plan_enabled", "sla_alerts_enabled", "scorecard_enabled", "pm_register_enabled", "store_head_whatsapp"):
         v = getattr(body, k)
         if v is not None:
             new[k] = bool(v)

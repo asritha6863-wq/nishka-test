@@ -110,9 +110,12 @@ async def _person(eid: str) -> Optional[dict]:
     return {**rows[0], "test": bool(u.get("is_test_account"))}
 
 
-def _buttons(link: str) -> str:
+APPROVE_LABEL = {"ticket": "✓ Click here to approve the ticket"}   # pt.595 — like the vendor PO e-mail
+
+
+def _buttons(link: str, label: str = "✓ Approve") -> str:
     btn = "display:inline-block;padding:11px 22px;border-radius:999px;color:#fff;font-weight:800;text-decoration:none;font-size:14px;margin:0 8px 8px 0"
-    return (f"<div style='margin:18px 0 4px'><a href='{link}?a=approve' style='{btn};background:#0F766E' data-testid='mail-approve'>✓ Approve</a>"
+    return (f"<div style='margin:18px 0 4px'><a href='{link}?a=approve' style='{btn};background:#0F766E' data-testid='mail-approve'>{html.escape(label)}</a>"
             f"<a href='{link}?a=reject' style='{btn};background:#B91C1C' data-testid='mail-reject'>✕ Reject</a></div>"
             f"<p style='margin:0;font-size:12px;color:#6B7280'>No sign-in needed — Approve opens a one-tap confirm, Reject asks for a short reason. Valid {MAIL_HOURS} hours, for you only.</p>")
 
@@ -126,7 +129,7 @@ def _extra_button(extra: Optional[tuple]) -> str:
             f"text-decoration:none;font-size:13.5px;border:2px solid #0F766E' data-testid='mail-approve-all'>✓✓ {html.escape(label)}</a></div>")
 
 
-def _mail(head: str, lead: str, s: dict, link: str, note: str = "", extra: Optional[tuple] = None) -> str:
+def _mail(head: str, lead: str, s: dict, link: str, note: str = "", extra: Optional[tuple] = None, approve_label: str = "✓ Approve") -> str:
     rows = "".join(f"<tr><td style='padding:6px 10px;color:#64748b;vertical-align:top;white-space:nowrap'>{html.escape(str(k))}</td><td style='padding:6px 10px;color:#1E293B'>{html.escape(str(v)).replace(chr(10), '<br>')}</td></tr>"
                    for k, v in s.get("rows") or [] if v not in (None, ""))
     det = (s.get("details") or "").strip()
@@ -135,7 +138,7 @@ def _mail(head: str, lead: str, s: dict, link: str, note: str = "", extra: Optio
             + f"<h2 style='color:#C04365;margin:0 0 6px'>{html.escape(head)}</h2><p style='color:#334155;margin:0 0 12px'>{html.escape(lead)}</p>"
             + f"<table style='border-collapse:collapse;width:100%;background:#fff;border:1px solid #E2E8F0'>{rows}</table>"
             + (f"<p style='color:#334155;font-size:13px;margin:10px 0 0'>{html.escape(det[:600])}</p>" if det else "")
-            + _buttons(link) + _extra_button(extra)
+            + _buttons(link, approve_label) + _extra_button(extra)
             + (f"<p style='margin:14px 0 0;font-size:13px'><a href='{html.escape(s['link'])}' style='color:#C04365;font-weight:700'>Open in the app</a></p>" if s.get("link") else "")
             + "<p style='color:#94A3B8;font-size:12px;margin-top:14px'>Nishka One</p></div>")
 
@@ -189,14 +192,14 @@ async def request(kind: str, ref: str, approver_id: str, *, head: str, lead: str
         row["whatsapp"] = "already sent once"
     if email:
         xl = (extra["label"], await _link(extra["kind"], extra["ref"], "", eid, "email")) if extra else None
-        row["email"] = await _send_mail(p, f"[Nishka One] {head}", _mail(head, lead, s, await _link(kind, ref, sub, eid, "email"), extra=xl))
+        row["email"] = await _send_mail(p, f"[Nishka One] {head}", _mail(head, lead, s, await _link(kind, ref, sub, eid, "email"), extra=xl, approve_label=APPROVE_LABEL.get(kind, "✓ Approve")))
     try:
         from helpers.notifications import create_notification
         await create_notification(title=head[:80], message=lead[:240], notification_type=notif_type, recipient_employee_id=eid, reference_type=reference_type, reference_id=reference_id)
     except Exception as e:  # noqa: BLE001
         logger.warning("[approvals] in-app for %s failed: %s", eid, e)
     upd = {"kind": kind, "ref": ref, "sub": sub, "employee_id": eid, "head": head, "lead": lead, "notif_type": notif_type, "open": True, "asked_at": now,
-           "email_at": now if email else None, "last": row}
+           "email_at": now if email else None, "mail": bool(email), "last": row}
     if row["whatsapp"] not in (None, "already sent once"):
         upd["wa_at"] = now
     await db[REQS].update_one({"key": key}, {"$set": upd, "$setOnInsert": {"key": key, "first_at": now, "reminders": 0}}, upsert=True)
@@ -222,7 +225,7 @@ async def run_reminders(force: bool = False, dry_run: bool = False) -> dict:
             if not dry_run:
                 await db[REQS].update_one({"key": r["key"]}, {"$set": {"open": False, "closed_at": now}})
             continue
-        if not a.remind:
+        if not a.remind or r.get("mail") is False:   # pt.595 — asked without e-mail → no e-mail reminders either
             continue
         last = _utc(r.get("email_at") or r.get("asked_at") or r.get("first_at"))
         if now - last < timedelta(hours=REMIND_HOURS):
@@ -235,7 +238,8 @@ async def run_reminders(force: bool = False, dry_run: bool = False) -> dict:
         s = await a.summary(item, r["sub"])
         waited = int((now - _utc(r.get("first_at") or last)).total_seconds() // 3600)
         note = f"Reminder #{n} — waiting for your decision for {waited} hours"
-        res = await _send_mail(p, f"[Nishka One] ⏳ Reminder · {r['head']}", _mail(r["head"], r["lead"], s, await _link(r["kind"], r["ref"], r["sub"], r["employee_id"], "email"), note)) if p else "no active approver"
+        res = await _send_mail(p, f"[Nishka One] ⏳ Reminder · {r['head']}", _mail(r["head"], r["lead"], s, await _link(r["kind"], r["ref"], r["sub"], r["employee_id"], "email"), note,
+                                                                                  approve_label=APPROVE_LABEL.get(r["kind"], "✓ Approve"))) if p else "no active approver"
         await db[REQS].update_one({"key": r["key"]}, {"$set": {"email_at": now, "last_reminder": {"at": now, "email": res}}, "$inc": {"reminders": 1}})
         if a.on_reminded:
             try:

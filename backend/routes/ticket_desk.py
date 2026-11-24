@@ -53,7 +53,10 @@ def waiting_with(t: dict) -> Optional[dict]:
     """Who has the ball now, and since when."""
     st = t.get("status")
     sf = t.get("store_flow") or {}
-    if st == "pending_approval":
+    ex = t.get("extra_approval") or {}
+    if st == "pending_approval" and ex.get("state") == "waiting":   # pt.595 — IT asked one more leader
+        w = {"kind": "approver", "label": f"an extra approval (asked by {ex.get('requested_by_name')})", "employee_id": ex.get("approver_id"), "name": ex.get("approver_name"), "since": ex.get("requested_at")}
+    elif st == "pending_approval":
         steps, cur = sf.get("steps") or [], int(sf.get("current") or 0)
         since = (steps[cur - 1].get("at") if 0 < cur <= len(steps) else None) or t.get("created_at")
         w = {"kind": "approver", "label": "approval", "employee_id": t.get("pending_approval_by"), "name": t.get("pending_approval_by_name") or t.get("pending_approval_by"), "since": since}
@@ -164,7 +167,8 @@ async def desk_state(ticket_id: str, request: Request):
         "reassign": {"ok": st in REASSIGNABLE and not t.get("fixed_owner"), "why": "" if st in REASSIGNABLE and not t.get("fixed_owner") else
                      ("Payment-mode corrections stay with the fixed IT owner" if t.get("fixed_owner") else "Only open tickets with IT can be reassigned")},
     }
-    return {"ticket_id": ticket_id, "status": st, "waiting": w, "can_act": can, "actions": acts, "last_reminder": last[0],
+    from routes.ticket_extra_approval import can_ask_extra
+    return {"ticket_id": ticket_id, "status": st, "waiting": w, "can_act": can, "actions": acts, "last_reminder": last[0], "can_ask_extra": await can_ask_extra(t, actor),
             "it_people": await _it_people(t) if can and acts["reassign"]["ok"] else []}
 
 

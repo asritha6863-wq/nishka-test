@@ -57,7 +57,7 @@ async def build_timeline(t: dict) -> dict:
             state = {"approved": "done", "rejected": "failed"}.get(st.get("state")) or ("current" if status == "pending_approval" and sf.get("current") == i else "skipped" if status in ("rejected", "cancelled") else "todo")
             det = {"done": "Approved", "failed": "Rejected" + (f" — {st.get('note')}" if st.get("note") else ""), "current": f"Waiting for {_first(st.get('name'))} to approve"}.get(state, "")
             steps.append(_step(f"approval_{st.get('role')}", f"{st.get('label')} approval", state, st.get("at"), st.get("by_name") or st.get("name"), det))
-    elif status == "pending_approval":
+    elif status == "pending_approval" and (t.get("extra_approval") or {}).get("state") != "waiting":
         why = f" · {t['approval_route']}" if t.get("approval_route") else ""   # pt.587 — why this approver
         steps.append(_step("approval", APPROVAL_LABEL(t), "current", None, t.get("pending_approval_by_name"), f"Waiting for {t.get('pending_approval_by_name') or 'the store manager'} to approve{why}"))
     elif status == "rejected" and not t.get("assigned_at"):  # reject stamps approved_by/at with the rejecter — never reached IT
@@ -78,6 +78,11 @@ async def build_timeline(t: dict) -> dict:
         steps.append(_step("assigned", f"With {t.get('routed_to_department') or 'IT'}", "current", None, "", "Waiting to be picked up"))
     else:
         steps.append(_step("assigned", f"With {t.get('routed_to_department') or 'IT'}", "todo"))
+    # pt.595 — extra approvals IT asked for (Mansoor → a cluster head / COO / department head)
+    for ex in list(t.get("extra_approvals") or []) + ([t["extra_approval"]] if (t.get("extra_approval") or {}).get("state") == "waiting" else []):
+        st = {"approved": "done", "rejected": "failed"}.get(ex.get("state"), "current")
+        det = {"done": "Approved", "failed": "Not approved" + (f" — {ex.get('reason')}" if ex.get("reason") else ""), "current": f"Waiting for {_first(ex.get('approver_name'))} — asked by {_first(ex.get('requested_by_name'))}: {ex.get('note') or ''}"}[st]
+        steps.append(_step("extra_approval", f"Extra approval · {ex.get('approver_name')}", st, ex.get("decided_at") or ex.get("requested_at"), ex.get("decided_by_name") or ex.get("approver_name"), det))
     # pt.538 — work started (Start Work / "Checking now"): the store sees IT is on it
     lp = t.get("linked_pr") or {}
     device_t = hw and (bool(t.get("hardware_decision")) or bool(lp.get("pr_id")) or t.get("type_code") in ("ITH018", "ITH020") or bool(t.get("device_kind")))

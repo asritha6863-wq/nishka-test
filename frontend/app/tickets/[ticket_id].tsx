@@ -45,6 +45,7 @@ import { useRefreshOnReturn } from '../../hooks/useRefreshOnReturn';
 import { FixPhotos, useFixPhotos, uploadFixPhotos } from '../../components/tickets/FixPhotos';
 import { ResendConfirmMail } from '../../components/tickets/ResendConfirmMail';
 import { DeskActions } from '../../components/tickets/DeskActions';
+import { ExtraApproval } from '../../components/tickets/ExtraApproval';
 
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
@@ -280,7 +281,7 @@ export default function TicketDetailPage() {
   // pt.329 — payment-mode corrections: only the named approver (or admin / COO) approves; fixed owner; no generic resolve / assign
   const isPm = !!ticket?.payment_correction;
   // pt.506 — store IT / Finance / Marketing chain (manager → director): only the approver whose turn it is (or admin / COO)
-  const isChain = isPm || !!ticket?.store_flow;
+  const isChain = isPm || !!ticket?.store_flow || (ticket as any)?.extra_approval?.state === 'waiting';
   const canApprove = isChain ? (ticket?.pending_approval_by === user?.employee_id || isAdminLike || user?.employee_id === '007') : hasPermission('helpdesk_pending', 'approve');
   const canAssign = hasPermission('helpdesk_it_queue', 'assign');
   const canResolve = (ticket?.assigned_to === user?.employee_id || hasPermission('helpdesk_it_queue', 'assign')) && ticket?.created_by !== user?.employee_id;
@@ -796,6 +797,8 @@ export default function TicketDetailPage() {
 
             {/* pt.594 — admins + Mr. Javeed: who has it now · remind · escalate now · reassign */}
             {(isAdminLike || user?.employee_id === '007') && <DeskActions ticketId={ticket.ticket_id} assignedTo={ticket.assigned_to} reloadKey={String((ticket as any).updated_at || '')} onDone={loadTicket} />}
+            {/* pt.595 — IT asks one more leader to approve */}
+            <ExtraApproval ticket={ticket} onDone={loadTicket} />
             {/* pt.327 — waiting for the store's confirmation: reminders + auto-close date */}
             {ticket.confirmation && (
               <View style={styles.confirmCard} testID="ticket-confirmation-hint">

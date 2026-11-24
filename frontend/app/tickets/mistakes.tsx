@@ -10,7 +10,8 @@ import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 
 type Tk = { ticket_id: string; type_name?: string; title?: string; status?: string; at?: string; raised_by?: string };
-type Person = { rank: number; employee_id: string; name: string; designation?: string; store: string; count: number; amount: number; by_type: { code: string; name: string; count: number }[]; tickets: Tk[] };
+type Fines = { mistakes: number; warnings_left: number; fines_total: number; month_fines: number; next_fine: number };
+type Person = { rank: number; employee_id: string; name: string; designation?: string; store: string; count: number; amount: number; by_type: { code: string; name: string; count: number }[]; tickets: Tk[]; fines?: Fines | null };
 type Data = { days: number; scope: { as: string; all: boolean; stores: string[] }; types: { code: string; name: string }[]; stores: string[]; total: number; people: number; unassigned: number; rows: Person[] };
 
 const PERIODS = [7, 30, 90, 365];
@@ -39,6 +40,12 @@ function PersonCard({ p, i }: { p: Person; i: number }) {
         <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={Colors.textSecondary} />
       </TouchableOpacity>
       <Text style={s.types}>{p.by_type.map((t) => `${t.name} × ${t.count}`).join(' · ')}{p.amount ? ` · AED ${p.amount.toLocaleString('en-AE')}` : ''}</Text>
+      {!!p.fines && (
+        <Text style={[s.types, { color: p.fines.warnings_left ? '#92400E' : '#B91C1C', fontWeight: '700' }]} testID={`mistakes-fines-${i}`}>
+          {p.fines.warnings_left ? `${p.fines.warnings_left} warning${p.fines.warnings_left === 1 ? '' : 's'} left` : `No warnings left · next fine AED ${p.fines.next_fine}`}
+          {p.fines.month_fines ? ` · fines this month AED ${p.fines.month_fines}` : ''}
+        </Text>
+      )}
       {open && p.tickets.map((t) => (
         <TouchableOpacity key={t.ticket_id} style={s.tk} onPress={() => router.push(`/tickets/${t.ticket_id}` as any)} testID={`mistakes-ticket-${t.ticket_id}`}>
           <Text style={s.tkId}>{t.ticket_id} · {ddmm(t.at)}</Text>

@@ -11,6 +11,7 @@ import { UnderReviewChip } from '../../components/sales/UnderReviewChip';
 import { useRouter } from 'expo-router';
 import Svg, { Polyline, Circle as SvgCircle } from 'react-native-svg';
 import { DownloadOnly } from '../../components/DownloadOnly';
+import { MyFinesCard } from '../../components/tickets/MyFinesCard';
 
 const MONTH_NAMES = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
 const formatNum = (n: number) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
@@ -1288,6 +1289,9 @@ export default function IncentivesTab() {
             monthClosed={!!booksClosed && (year * 100 + month) <= (booksClosed.year * 100 + booksClosed.month)}
           />
         )}
+
+        {/* pt.595 — my mistakes: warnings used, fines taken from this month's incentive, the rest carried */}
+        <MyFinesCard year={year} month={month} />
 
         {/* Branch leaderboard — peers ranked by GP achievement %, weight-only
             (no AED sales value exposed to peers). */}
