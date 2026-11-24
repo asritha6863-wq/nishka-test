@@ -873,8 +873,6 @@ async function viewEmployee(eid) {
       ['Gross Total', _empGross(u) ? 'AED '+_empGross(u).toLocaleString() : (u.gross_pay ? 'AED '+Number(u.gross_pay).toLocaleString() : null)],
       ['Monthly CTC', u.monthly_ctc ? 'AED '+Number(u.monthly_ctc).toLocaleString() : null],
       ['Yearly CTC', u.yearly_ctc ? 'AED '+Number(u.yearly_ctc).toLocaleString() : null],
-      ['Food Allowance', u.food_allowance ? 'AED '+Number(u.food_allowance).toLocaleString() : null],
-      ['Phone Allowance', u.phone_allowance ? 'AED '+Number(u.phone_allowance).toLocaleString() : null],
       ['Payment Mode', u.payment_mode ? u.payment_mode.replace(/_/g,' ') : null],
     ]);
 

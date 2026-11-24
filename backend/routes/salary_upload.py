@@ -43,9 +43,12 @@ def _num(v):
     if v is None or (isinstance(v, str) and not v.strip()):
         return None
     try:
-        return round(float(str(v).replace(",", "").replace("AED", "").strip()), 2)
+        n = round(float(str(v).replace(",", "").replace("AED", "").strip()), 2)
     except ValueError:
         raise ValueError(f"'{v}' is not a number")
+    if n < 0:
+        raise ValueError(f"'{v}' is negative")
+    return n
 
 
 def _eid(v) -> str:
