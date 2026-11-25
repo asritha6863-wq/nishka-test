@@ -208,7 +208,7 @@ async function tuQuiz(key) {
       + d.questions.map((q, i) => '<tr data-testid="tu-quiz-q-' + i + '"><td>' + _tuEsc(q.q) + '</td><td>' + _tuEsc(q.answer) + '</td><td>' + q.right + '</td><td style="color:' + (q.wrong ? '#B91C1C' : 'inherit') + ';font-weight:700">' + q.wrong + '</td></tr>').join('') + '</table>';
     h += !d.people.length ? '<p style="font-size:12.5px;color:#6B7280">Nobody has taken this quiz yet.</p>'
       : '<div data-testid="tu-quiz-people" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:4px 16px;font-size:12px">' + d.people.map(p =>
-        '<div>' + (p.score === p.total ? '✅' : '⚠️') + ' <b>' + _tuEsc(p.name) + '</b> · ' + _tuEsc(p.store) + ' — ' + p.score + '/' + p.total + ' · ' + _tuDt(p.at)
+        '<div>' + (p.score === p.total ? '✅' : '⚠️') + ' <b>' + _tuEsc(p.name) + '</b> (' + _tuEsc(p.employee_id) + ')' + (p.store ? ' · ' + _tuEsc(p.store) : '') + ' — ' + p.score + '/' + p.total + ' · ' + _tuDt(p.at)
         + (p.missed.length ? '<div style="color:#B45309;font-size:11px">missed: ' + p.missed.map(_tuEsc).join(' · ') + '</div>' : '') + '</div>').join('') + '</div>';
     box.innerHTML = h + '</div>';
     box.scrollIntoView({behavior: 'smooth'});

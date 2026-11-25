@@ -65,7 +65,7 @@ export function SupplierModal({ edit, setEdit, onSaved }) {
           {err && <div className="mb-3"><Notice tone="error" testId="supplier-error">{err}</Notice></div>}
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="Name" className="sm:col-span-2"><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} data-testid="supplier-name" autoFocus /></Field>
-            <Field label="Contact person"><Input value={edit.contact_person} onChange={(e) => setEdit({ ...edit, contact_person: e.target.value })} data-testid="supplier-contact" /></Field>
+            <Field label="Contact person" className="sm:col-span-2"><Input value={edit.contact_person} onChange={(e) => setEdit({ ...edit, contact_person: e.target.value })} data-testid="supplier-contact" /></Field>
             <Field label="Mobile"><Input value={edit.phone} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} data-testid="supplier-phone" /></Field>
             <Field label="WhatsApp" hint="POs are not issued without e-mail, mobile and WhatsApp"><Input value={edit.whatsapp || ''} onChange={(e) => setEdit({ ...edit, whatsapp: e.target.value })} data-testid="supplier-whatsapp" /></Field>
             <Field label="Email" hint="Purchase orders are e-mailed here. Several addresses? Separate them with a comma — the PO goes to all and any of them can confirm"><Input value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} data-testid="supplier-email" /></Field>

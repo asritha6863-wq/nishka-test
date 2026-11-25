@@ -34,7 +34,7 @@ export function EmailProblemBanner({ po, onFix }) {
       <Notice tone="error">
         <div className="flex flex-wrap items-center gap-3">
           <AlertTriangle size={16} className="shrink-0" />
-          <span className="flex-1 min-w-[220px]"><b>The e-mail to {p.to || 'the supplier'} {p.kind === 'bounced' ? 'bounced back' : 'could not be sent'}</b> ({fmtDateTime(p.at)}) — {p.reason}. Fix the supplier's e-mail and send it again.</span>
+          <span className="flex-1 min-w-[220px]"><b>The e-mail to {p.to || 'the supplier'} {p.kind === 'bounced' ? 'bounced back' : 'could not be sent'}</b> ({fmtDateTime(p.at)}) — {String(p.reason || '').replace(/[.\s]+$/, '')}. Fix the supplier's e-mail and send it again.</span>
           {onFix && <button className="btn-primary !py-1.5" onClick={onFix} data-testid="po-email-problem-fix"><Mail size={14} /> Fix e-mail & send again</button>}
         </div>
       </Notice>

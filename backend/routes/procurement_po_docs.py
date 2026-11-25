@@ -109,7 +109,7 @@ async def set_supplier_contacts(po_id: str, body: ContactsIn, request: Request):
 async def flag_email_problem(po: dict, kind: str, to: str, reason: str, at: Optional[str] = None, actor: Optional[dict] = None, notify: bool = True) -> dict:
     """pt.598 — a supplier e-mail that failed to send or bounced back (read from the Nishka One inbox) is pinned on the PO until a send works."""
     from routes.procurement import _hist, _now
-    prob = {"kind": kind, "to": to, "reason": reason[:300], "at": at or _now().isoformat()}
+    prob = {"kind": kind, "to": to, "reason": reason.strip().rstrip(". ")[:300] or "unknown error", "at": at or _now().isoformat()}
     verb = "bounced back" if kind == "bounced" else "could not be sent"
     await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$set": {"email_problem": prob},
                                                                        "$push": {"history": _hist(actor or BILL_SENDER, "email_failed", f"E-mail to {to} {verb}: {prob['reason']}")}})

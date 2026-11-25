@@ -2048,15 +2048,21 @@ async function renderPage(page) {
     }
   };
   // Load (or re-load) a portal-assets script; resolves true on load, false on error/timeout.
-  const _loadLockedManual = async () => {   // pt.598 — the manual is sent only to a signed-in admin (never a public file link)
-    try {
-      const r = await fetch('/api/portal-manual.js?v=' + Date.now());
-      if (!r.ok) return false;
-      const s = document.createElement('script');
-      s.textContent = await r.text();
-      document.head.appendChild(s);
-      return true;
-    } catch (e) { return false; }
+  const _loadLockedManual = () => {   // pt.598 — the manual is sent only to a signed-in admin (never a public file link); one load at a time
+    if (typeof window.renderManual === 'function') return Promise.resolve(true);
+    if (window.__manualLoad) return window.__manualLoad;
+    window.__manualLoad = (async () => {
+      try {
+        const r = await fetch('/api/portal-manual.js?v=' + Date.now());
+        if (!r.ok) return false;
+        const s = document.createElement('script');
+        s.textContent = await r.text();
+        document.head.appendChild(s);
+        return typeof window.renderManual === 'function';
+      } catch (e) { return false; }
+    })();
+    window.__manualLoad.then((ok) => { if (!ok) window.__manualLoad = null; });
+    return window.__manualLoad;
   };
   const _loadScript = (file) => file === 'manual.js' ? _loadLockedManual() : new Promise((resolve) => {
     const s = document.createElement('script');
