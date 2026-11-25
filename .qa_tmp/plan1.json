@@ -1,0 +1,38 @@
+{
+ "9013": [
+  ["t1-home", [["goto", "/"], ["scroll", 420]]],
+  ["t1-hub", [["goto", "/modules/tickets-hub"]]],
+  ["t2-category", [["goto", "/tickets/create"]]],
+  ["t3-type", [["text", "IT & Hardware"]]],
+  ["t4-details", [["text", "PRINTER ISSUE"]]],
+  ["t5-waiting", [["goto", "/tickets/TKT-QA597-A"]]],
+  ["t6-mytickets", [["goto", "/modules/tickets-hub"], ["text", "My Tickets"]]],
+  ["t7-confirm", [["goto", "/tickets/TKT-QA597-B"]]],
+  ["t7b-confirm", [["scroll", 700]]],
+  ["a1-attendance", [["goto", "/attendance"]]],
+  ["a1b-attendance", [["scroll", 700]]],
+  ["a2-month", [["goto", "/attendance/my-month"]]],
+  ["a3-leave", [["goto", "/attendance/request-leave"]]],
+  ["a4-myleaves", [["goto", "/attendance/my-leaves"]]],
+  ["a5-myduty", [["goto", "/attendance/my-roster"]]],
+  ["w1-entry", [["goto", "/walk-ins"]]],
+  ["w2-walkouts", [["text", "Walk-Outs"]]],
+  ["c1-crm", [["goto", "/crm"]]],
+  ["i1-incentives", [["goto", "/"], ["text", "Incentives", true]]],
+  ["i2-more", [["scroll", 800]]],
+  ["i3-more", [["scroll", 800]]],
+  ["i4-more", [["scroll", 800]]]
+ ],
+ "9011": [
+  ["a6-roster", [["goto", "/duty-roster"]]],
+  ["a7-weeklyoff", [["goto", "/duty-roster/weekly-off"]]],
+  ["p1-procurement", [["goto", "/procurement"]]],
+  ["p2-new", [["goto", "/procurement/new-requisition"]]],
+  ["p3-new", [["scroll", 700]]],
+  ["p4-new", [["scroll", 700]]],
+  ["p5-new", [["scroll", 900]]],
+  ["p6-requests", [["goto", "/procurement"], ["text", "Requests", true]]],
+  ["t8-approve", [["goto", "/tickets/TKT-QA597-A"]]],
+  ["c2-contacts", [["goto", "/crm"], ["text", "Contacts", true]]]
+ ]
+}

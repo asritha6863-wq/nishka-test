@@ -103,6 +103,9 @@ export default function NotificationBell() {
     if (notification.reference_type === 'ticket' && notification.reference_id) {
       setShowModal(false);
       router.push(`/tickets/${notification.reference_id}`);
+    } else if (notification.reference_type === 'tutorial' && notification.reference_id) {
+      setShowModal(false);
+      router.push(`/help/tutorial/${notification.reference_id}` as any);
     } else if (notification.reference_type === 'form' && notification.reference_id) {
       setShowModal(false);
       router.push(`/hr/forms`);

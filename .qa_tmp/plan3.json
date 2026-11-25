@@ -1,0 +1,8 @@
+{"9013": [
+  ["i1-incentives", [["goto", "/"], ["text", "Incentives", true], ["wait", 25000]]],
+  ["i2-more", [["wheel", 700], ["wait", 1500]]],
+  ["i3-more", [["wheel", 700], ["wait", 1500]]],
+  ["i4-more", [["wheel", 700], ["wait", 1500]]],
+  ["i5-more", [["wheel", 700], ["wait", 1500]]],
+  ["i6-more", [["wheel", 700], ["wait", 1500]]]
+]}

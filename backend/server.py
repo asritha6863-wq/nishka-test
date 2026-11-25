@@ -104,6 +104,8 @@ app.include_router(ticket_store_confirm.router)
 app.include_router(ticket_desk.router)
 app.include_router(ticket_extra_approval.router)
 app.include_router(mistake_fines.router)
+from routes import tutorials  # pt.597 — step-by-step module tutorials (in-app only) · PDF / PowerPoint · send + who opened
+app.include_router(tutorials.router)
 app.include_router(targets.router)
 app.include_router(scores.router)
 app.include_router(sales.router)
@@ -1173,10 +1175,13 @@ _portal_img_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stat
 # Per-role filtering via query params: ?role=&admin=1&modules=key1,key2&all=1
 @app.get("/api/manual", include_in_schema=False)
 async def serve_manual_page():
-    _manual_html = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "manual.html")
-    if os.path.exists(_manual_html):
-        return FileResponse(_manual_html, headers={"Cache-Control": "no-cache"})
-    raise HTTPException(status_code=404, detail="Manual not found")
+    """pt.597 — the full manual is no longer an open link: staff read their module guides inside the app (Profile → User Manual),
+    admins read the full manual inside the portal (Manual / Help)."""
+    from starlette.responses import HTMLResponse
+    return HTMLResponse('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nishka One — User Manual</title>'
+                        '<div style="font-family:system-ui,sans-serif;max-width:420px;margin:18vh auto;padding:24px;text-align:center;color:#2D1B23">'
+                        '<h2 style="color:#C04365">The manual is now inside the app</h2><p>Open Nishka One → <b>Profile → User Manual</b> to see the '
+                        'step-by-step guides for your modules.</p></div>', headers={"Cache-Control": "no-cache"})
 
 
 # pt.216 — Manual usage analytics: track which sections staff open most.

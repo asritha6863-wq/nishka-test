@@ -15,7 +15,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../store/authStore';
 import { useRouter } from 'expo-router';
 import { api } from '../../services/api';
-import * as WebBrowser from 'expo-web-browser';
 import Colors from '../../constants/Colors';
 import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 import { SignatureCard } from '../../components/SignatureCard';
@@ -86,15 +85,8 @@ export default function Profile() {
     }
   };
 
-  // pt.215 — open the in-app Manual/Help (standalone page), filtered to this
-  // person's role so they don't see admin-only/technical sections.
-  const openManual = useCallback(async () => {
-    const base = api.defaults.baseURL || '';
-    const role = (user?.role || '').toLowerCase();
-    const admin = (['superadmin', 'coo', 'chairman', 'md', 'it'].includes(role) || (user as any)?.is_admin) ? '1' : '0';
-    const url = `${base}/manual?role=${encodeURIComponent(role)}&admin=${admin}`;
-    try { await WebBrowser.openBrowserAsync(url); } catch (e) { /* ignore */ }
-  }, [user]);
+  // pt.597 — User Manual = the in-app guides of this person's modules (the full manual is no longer an open web page)
+  const openManual = useCallback(() => router.push('/help/tutorials' as any), [router]);
 
   const performLogout = async () => {
     try {
@@ -368,6 +360,7 @@ export default function Profile() {
               style={styles.menuItem}
               onPress={openManual}
               data-testid="user-manual-link"
+              testID="user-manual-link"
             >
               <View style={styles.menuIcon}><Text style={styles.menuIconText}>M</Text></View>
               <Text style={styles.menuItemText}>User Manual</Text>

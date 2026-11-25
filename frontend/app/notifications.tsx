@@ -59,6 +59,8 @@ export default function NotificationsScreen() {
       router.push('/procurement?tab=approvals' as any);
     } else if (n.reference_type === 'approval_speed') {
       router.push(`/approvals/speed-report?week=${encodeURIComponent(n.reference_id || '')}` as any);  // pt.572 — weekly approval speed report
+    } else if (n.reference_type === 'tutorial' && n.reference_id) {
+      router.push(`/help/tutorial/${n.reference_id}` as any);  // pt.597 — a guide sent by HR opens in the app
     } else if (n.reference_type === 'gp_flags') {
       router.push(`/director/profit-warnings?ref=${encodeURIComponent(n.reference_id || '')}` as any);  // pt.359 — capped-bill alerts open the review list
     }

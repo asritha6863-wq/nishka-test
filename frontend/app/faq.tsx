@@ -57,6 +57,11 @@ export default function FAQScreen() {
           <Text style={styles.subtitle}>Frequently Asked Questions</Text>
         </View>
 
+        <TouchableOpacity style={[styles.categoryCard, styles.categoryHeader]} onPress={() => router.push('/help/tutorials' as any)} testID="faq-tutorials-link">
+          <Text style={styles.categoryTitle}>Step-by-step guides for your modules</Text>
+          <Text style={styles.chevron}>{'>'}</Text>
+        </TouchableOpacity>
+
         {FAQ_DATA.map(cat => (
           <View key={cat.category} style={styles.categoryCard}>
             <TouchableOpacity
