@@ -1462,12 +1462,43 @@ async function uploadGoldSales() {
 }
 
 // pt.382 — Scheme Installment Report (POS export) → /scheme-enrolments/upload (same importer as the app)
+// pt.599 — the file is checked first (newest paid date, saved-as-of date, counts); nothing is saved until Save report
 async function uploadSchemeReport() {
   const input = document.getElementById('sch-file');
   const result = document.getElementById('sch-result');
   const btn = document.getElementById('sch-btn');
   if (!input.files.length) return;
-  btn.disabled = true; btn.innerHTML = '<span class="loading"></span> Uploading...';
+  btn.disabled = true; btn.innerHTML = '<span class="loading"></span> Checking...';
+  const fd = new FormData();
+  fd.append('file', input.files[0]);
+  try {
+    const eid = (typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '';
+    const res = await fetch(API + '/scheme-enrolments/upload?preview=true&uploaded_by=' + encodeURIComponent(eid), { method: 'POST', body: fd });
+    const d = await res.json();
+    if (res.ok && d.preview) {
+      result.className = 'result show'; result.innerHTML = schemeCheckHtml(d, '_schSave()', '_schCancel()', 'sch-check');
+      btn.textContent = 'Checked — Save or Cancel below';
+      return;
+    }
+    result.className = 'result show error'; result.textContent = 'Error: ' + (d.detail || d.message || 'Could not read the file');
+  } catch (e) { result.className = 'result show error'; result.textContent = 'Error: ' + e.message; }
+  _schCancel(true);
+}
+
+function _schCancel(keepResult) {
+  const r = document.getElementById('sch-result'); if (r && !keepResult) { r.className = 'result'; r.innerHTML = ''; }
+  const btn = document.getElementById('sch-btn'); if (btn) { btn.disabled = false; btn.textContent = 'Upload Installment Report'; }
+  const input = document.getElementById('sch-file'); if (input) input.value = '';
+  const drop = document.getElementById('sch-drop'); if (drop) { drop.textContent = 'Click to select the Installment Report Excel'; drop.classList.remove('has-file'); }
+}
+
+async function _schSave() {
+  const input = document.getElementById('sch-file');
+  const result = document.getElementById('sch-result');
+  const btn = document.getElementById('sch-btn');
+  if (!input.files.length) return;
+  btn.disabled = true; btn.innerHTML = '<span class="loading"></span> Saving...';
+  result.className = 'result show'; result.textContent = 'Saving the report…';
   const fd = new FormData();
   fd.append('file', input.files[0]);
   try {

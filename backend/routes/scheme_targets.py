@@ -196,7 +196,7 @@ async def fix_report_dates() -> int:
     return n
 
 
-async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) -> dict:
+async def import_pos_report(contents: bytes, filename: str, uploaded_by: str, preview: bool = False) -> dict:
     file_hash = hashlib.sha256(contents).hexdigest()  # pt.449 — the very same file is never imported twice
     dup = await db[BATCHES].find_one({"file_hash": file_hash}, {"_id": 0, "uploaded_at": 1, "uploaded_by": 1, "filename": 1})
     if dup:
@@ -262,7 +262,9 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
     by_type: Dict[str, int] = {}
     pending = withdrawn = 0
     dates = [p["invoice_date"] for p in parsed if p["invoice_date"]]
-    as_of = report_as_of([p["last_installment_date"] for p in parsed if p["last_installment_date"]], now)
+    paid_dates = [p["last_installment_date"] for p in parsed if p["last_installment_date"]]
+    as_of = report_as_of(paid_dates, now)
+    newest_paid = max(paid_dates) if paid_dates else None
     await _ensure_index()
     # only rows whose POS data (or seller link) changed are rewritten — a 4,000-row full export otherwise takes > 60 s
     existing = {d["invoice_number"]: d async for d in db[COL].find({"invoice_number": {"$in": [p["invoice_number"] for p in parsed]}}, {"_id": 0, "invoice_number": 1, "row_hash": 1, "installments_paid": 1, "paid_amount": 1, "crm.state": 1, "seller_assigned": 1})}
@@ -353,9 +355,11 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
              "not_in_file": await db[COL].count_documents({"source": "pos_report", "invoice_number": {"$nin": [p["invoice_number"] for p in parsed]}}),
              "completed": by_status.get("Completed", 0), "overdue_pos": by_status.get("Overdue", 0), "by_status": by_status, "by_type": by_type,
              "unmatched": [{"name": k, "rows": v} for k, v in sorted(unmatched.items(), key=lambda kv: -kv[1])],
-             "by_branch": by_branch, "joining_from": min(dates) if dates else None, "joining_to": max(dates) if dates else None, "report_as_of": as_of,
+             "by_branch": by_branch, "joining_from": min(dates) if dates else None, "joining_to": max(dates) if dates else None, "report_as_of": as_of, "newest_paid_date": newest_paid,
              "overdue": sum(1 for d in live if d < cut_grace), "overdue_three_months_plus": sum(1 for d in live if d <= cut_3m)}
 
+    if preview:   # pt.599 — the check shown before saving: nothing is written
+        return await _upload_check(batch, newest_paid, now)
     stored = {**batch, "queued": False}
 
     async def write():
@@ -404,6 +408,31 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
     return {"success": True, **batch}
 
 
+async def _upload_check(batch: dict, newest_paid: Optional[str], now: datetime) -> dict:
+    """pt.599 — owner: show the newest paid date found in the file (and the date the report is saved as) before it is saved."""
+    def dmy(d):
+        return "/".join(reversed(d.split("-"))) if d else "—"
+    prev = await db[BATCHES].find_one({"failed": {"$exists": False}}, {"_id": 0, "report_as_of": 1, "uploaded_at": 1, "filename": 1, "uploaded_by": 1, "rows": 1}, sort=[("uploaded_at", -1)])
+    if prev and isinstance(prev.get("uploaded_at"), datetime):
+        prev["uploaded_at"] = prev["uploaded_at"].isoformat()
+    checks = []
+    if batch.get("warning"):
+        checks.append(batch["warning"])
+    if not newest_paid:
+        checks.append(f"No paid date was found in the file — it is saved as of the day before the upload ({dmy(batch['report_as_of'])}).")
+    elif newest_paid > batch["report_as_of"]:
+        checks.append(f"Some payments are dated {dmy(newest_paid)} (the upload day) — the report is saved as of the day before, {dmy(batch['report_as_of'])}.")
+    if prev and prev.get("report_as_of"):
+        if batch["report_as_of"] < prev["report_as_of"]:
+            checks.append(f"This report (as of {dmy(batch['report_as_of'])}) is OLDER than the last one uploaded (as of {dmy(prev['report_as_of'])}). Check that you exported the latest report.")
+        elif batch["report_as_of"] == prev["report_as_of"]:
+            checks.append(f"Same date as the last upload (as of {dmy(prev['report_as_of'])}) — make sure this is a fresh export.")
+    if batch.get("unmatched"):
+        checks.append(f"{len(batch['unmatched'])} seller name(s) are not linked to an employee: " + ", ".join(u["name"] for u in batch["unmatched"][:5]) + ("…" if len(batch["unmatched"]) > 5 else ""))
+    out = {k: v for k, v in batch.items() if k not in ("file_hash", "batch_id", "by_branch")}
+    return {**out, "success": True, "preview": True, "uploaded_at": now.isoformat(), "previous": prev, "checks": checks}
+
+
 _INDEXED = False
 _BG_TASKS: set = set()
 
@@ -419,7 +448,7 @@ async def _ensure_index():
 
 
 @router.post("/scheme-enrolments/upload")
-async def upload_pos_report(request: Request, file: UploadFile = File(...), uploaded_by: str = Query(...)):
+async def upload_pos_report(request: Request, file: UploadFile = File(...), uploaded_by: str = Query(...), preview: bool = Query(False)):
     from helpers.customer_access import can_upload_customer_data  # pt.395 — only the configured customer-data uploaders (+ admins), gated on the TOKEN user
     u = await _actor(str(current_actor(request).get("employee_id") or uploaded_by))
     if not await can_upload_customer_data(u):
@@ -429,11 +458,11 @@ async def upload_pos_report(request: Request, file: UploadFile = File(...), uplo
     contents = await file.read()
     if len(contents) > 25 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File is larger than 25 MB")
-    return await import_pos_report(contents, file.filename or "report.xlsx", uploaded_by)
+    return await import_pos_report(contents, file.filename or "report.xlsx", uploaded_by, preview=preview)
 
 
 @router.post("/scheme-incentives/upload")
-async def upload_scheme_file(request: Request, file: UploadFile = File(...), uploaded_by: str = Query("system")):
+async def upload_scheme_file(request: Request, file: UploadFile = File(...), uploaded_by: str = Query("system"), preview: bool = Query(False)):
     """Legacy entry point used by the HR Scheme Incentives screen — accepts the POS report OR the old template."""
     from helpers.customer_access import can_upload_customer_data  # pt.395 — gated on the TOKEN user
     u = await _actor(str(current_actor(request).get("employee_id") or uploaded_by))
@@ -447,9 +476,11 @@ async def upload_scheme_file(request: Request, file: UploadFile = File(...), upl
     except Exception:  # noqa: BLE001
         raise HTTPException(status_code=400, detail="Could not read the Excel file")
     if pos_headers:
-        return await import_pos_report(contents, file.filename or "report.xlsx", uploaded_by)
+        return await import_pos_report(contents, file.filename or "report.xlsx", uploaded_by, preview=preview)
     if not {"employee id", "invoice number"}.issubset(set(first)):
         raise HTTPException(status_code=400, detail="This is not the POS Installment Report (expected columns: Customer, Scheme Name, Sale Person, Inst. Amt., Invoice No., Status, Branch Name…) nor the legacy template (employee_id, invoice_number…)")
+    if preview:   # the old employee template has no paid dates — nothing to check, it is saved as is
+        return {"success": True, "preview": True, "legacy_template": True}
     from routes.schemes import upload_scheme_incentives
     file.file.seek(0)
     res = await upload_scheme_incentives(file, uploaded_by)

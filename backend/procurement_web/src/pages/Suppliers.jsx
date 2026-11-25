@@ -8,6 +8,7 @@ import { money } from '../format';
 import { SupplierModal, toForm } from '../components/SupplierModal';
 import { SupplierImportModal } from '../components/SupplierImportModal';
 import { SupplierCountryCleanup } from '../components/SupplierCountryCleanup.jsx';
+import { SupplierContactCheck } from '../components/SupplierContactCheck.jsx';
 import { useAcceptance, AcceptBadge } from '../components/Acceptance';
 
 export default function Suppliers() {
@@ -30,12 +31,13 @@ export default function Suppliers() {
         <div className="relative w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="!pl-9" placeholder="Search suppliers…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="supplier-search" /></div>
         <label className="flex items-center gap-2 text-[12.5px] font-semibold text-ink/60"><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} data-testid="supplier-show-inactive" /> Show inactive</label>
       </div>
+      <SupplierContactCheck onSaved={reload} />
       {caps.supplier_editor && !loading && <SupplierCountryCleanup suppliers={(data?.suppliers || []).filter((s) => s.is_active !== false)} onSaved={reload} />}
       <Card pad={false} className="rise">
         {loading ? <Spinner /> : (
           <Table testId="supplier-table" rows={rows} rowKey={(s) => s.supplier_id} onRow={(s) => nav(`/suppliers/${s.supplier_id}`)} empty={<Empty title="No suppliers yet" hint="Add your first vendor to start recording quotations and purchase orders." />} cols={[
             { h: 'Supplier', render: (s) => <><div className="font-bold" data-testid={`supplier-row-name-${s.supplier_id}`}>{s.name} {s.is_active === false && <span className="pill bg-ink/5 text-ink/50 ml-1">inactive</span>}</div><div className="text-[11px] text-ink/45 num">{s.code}{s.country && <span className="ml-1.5" data-testid={`supplier-row-country-${s.supplier_id}`}>· {s.country} · {s.country === 'UAE' ? 'AED' : 'USD'}</span>}</div></> },
-            { h: 'Contact', render: (s) => <><div>{s.contact_person || '—'}</div><div className="text-[11.5px] text-ink/50">{[s.phone, s.email].filter(Boolean).join(' · ')}</div></> },
+            { h: 'Contact', render: (s) => <><div>{s.contact_person || '—'}</div><div className="text-[11.5px] text-ink/50">{[s.phone, s.whatsapp && s.whatsapp !== s.phone ? `WA ${s.whatsapp}` : '', s.email].filter(Boolean).join(' · ')}</div></> },
             { h: 'Categories', render: (s) => <div className="flex flex-wrap gap-1">{(s.categories || []).map((c) => <span key={c} className="pill bg-paper-2 text-ink/60">{c}</span>)}</div> },
             { h: 'Terms', render: (s) => <>{s.payment_terms || '—'}<div className="text-[11.5px] text-ink/50">{s.lead_time_days ?? '—'} day lead</div></> },
             { h: 'Rating', render: (s) => <span className="text-amber">{'★'.repeat(s.rating || 0)}<span className="text-ink/15">{'★'.repeat(5 - (s.rating || 0))}</span></span> },

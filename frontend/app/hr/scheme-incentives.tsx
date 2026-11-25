@@ -16,6 +16,7 @@ import { useRouter } from 'expo-router';
 import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import Colors from '../../constants/Colors';
+import { SchemeUploadCheck } from '../../components/hr/SchemeUploadCheck';
 import { Ionicons } from '@expo/vector-icons';
 
 import { BackButton } from '../../components/BackButton';
@@ -76,6 +77,7 @@ export default function SchemeIncentives() {
   const [selectedEmployee, setSelectedEmployee] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState<any>(null);
+  const [check, setCheck] = useState<{ file: any; data: any } | null>(null);   // pt.599 — check first, then Save
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [paymentData, setPaymentData] = useState({ 
     employee_id: '', 
@@ -266,38 +268,44 @@ export default function SchemeIncentives() {
     }
   };
 
+  const postReport = async (file: any, preview: boolean) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const baseUrl = process.env.EXPO_PUBLIC_BACKEND_URL || '';
+    // pt.380 — accepts the POS "INSTALLMENT REPORT" export as-is (auto-detected) or the legacy template.
+    const response = await fetch(`${baseUrl}/api/scheme-incentives/upload?uploaded_by=${user?.employee_id}${preview ? '&preview=true' : ''}`, { method: 'POST', body: formData });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result?.detail || `Upload failed (${response.status})`);
+    return result;
+  };
+
+  const saveReport = async (file: any) => {
+    setUploading(true);
+    try {
+      const result = await postReport(file, false);
+      setCheck(null);
+      setUploadResult(result);
+      if (result.success) loadDashboard();
+    } catch (error: any) {
+      setUploadResult({ success: false, error: error?.message || 'Upload failed' });
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const handleFileUpload = async (event: any) => {
     if (Platform.OS !== 'web') return;
-    
     const file = event.target.files[0];
     if (!file) return;
-    
     setUploading(true);
     setUploadResult(null);
-    
+    setCheck(null);
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-      
-      const baseUrl = process.env.EXPO_PUBLIC_BACKEND_URL || '';
-      // pt.380 — accepts the POS "INSTALLMENT REPORT" export as-is (auto-detected) or the legacy template.
-      const response = await fetch(`${baseUrl}/api/scheme-incentives/upload?uploaded_by=${user?.employee_id}`, {
-        method: 'POST',
-        body: formData,
-      });
-      
-      const result = await response.json();
-      if (!response.ok) {
-        setUploadResult({ success: false, error: result?.detail || `Upload failed (${response.status})` });
-        return;
-      }
-      setUploadResult(result);
-      
-      if (result.success) {
-        loadDashboard();
-      }
-    } catch (error) {
-      setUploadResult({ success: false, error: 'Upload failed' });
+      const result = await postReport(file, true);
+      if (result.legacy_template) { setUploading(false); await saveReport(file); return; }
+      setCheck({ file, data: result });
+    } catch (error: any) {
+      setUploadResult({ success: false, error: error?.message || 'Upload failed' });
     } finally {
       setUploading(false);
       if (event?.target) event.target.value = '';
@@ -662,13 +670,17 @@ export default function SchemeIncentives() {
                         ) : (
                           <>
                             <Ionicons name="cloud-upload" size={20} color={Colors.white} />
-                            <Text style={styles.uploadBtnText}>Select & Upload File</Text>
+                            <Text style={styles.uploadBtnText}>{check ? 'Pick another file' : 'Select & Check File'}</Text>
                           </>
                         )}
                       </View>
                     </label>
                   </View>
                 )}
+
+                {check ? (
+                  <SchemeUploadCheck d={check.data} busy={uploading} onSave={() => saveReport(check.file)} onCancel={() => setCheck(null)} />
+                ) : null}
 
                 {uploadResult && (
                   <View style={[styles.uploadResult, { 

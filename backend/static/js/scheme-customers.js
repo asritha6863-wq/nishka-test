@@ -628,10 +628,37 @@ function _scuPick(inp) {
   if (inp.files && inp.files.length) { drop.textContent = inp.files[0].name; drop.classList.add('has-file'); btn.disabled = false; }
 }
 
+// pt.599 — the file is checked first (newest paid date, saved-as-of date, counts); nothing is saved until Save report
 async function _scuUpload() {
   var input = document.getElementById('scu-file'), result = document.getElementById('scu-result'), btn = document.getElementById('scu-upload-btn');
   if (!input.files.length) return;
-  btn.disabled = true; btn.innerHTML = '<span class="loading"></span> Uploading...';
+  btn.disabled = true; btn.innerHTML = '<span class="loading"></span> Checking...';
+  var fd = new FormData(); fd.append('file', input.files[0]);
+  try {
+    var res = await fetch(API + '/scheme-enrolments/upload?preview=true&uploaded_by=' + encodeURIComponent(_scuEid()), { method: 'POST', body: fd });
+    var d = await res.json();
+    if (res.ok && d.preview) {
+      result.className = 'result show'; result.innerHTML = schemeCheckHtml(d, '_scuSave()', '_scuCancel()', 'scu-check');
+      btn.textContent = 'Checked — Save or Cancel below';
+      return;
+    }
+    result.className = 'result show error'; result.textContent = 'Error: ' + (d.detail || d.message || 'Could not read the file');
+  } catch (e) { result.className = 'result show error'; result.textContent = 'Error: ' + e.message; }
+  _scuCancel(true);
+}
+
+function _scuCancel(keepResult) {
+  var r = document.getElementById('scu-result'); if (r && !keepResult) { r.className = 'result'; r.innerHTML = ''; }
+  var b2 = document.getElementById('scu-upload-btn'); if (b2) { b2.disabled = true; b2.textContent = 'Upload Installment Report'; }
+  var i2 = document.getElementById('scu-file'); if (i2) i2.value = '';
+  var drop = document.getElementById('scu-drop'); if (drop) { drop.textContent = 'Click to select the Installment Report Excel'; drop.classList.remove('has-file'); }
+}
+
+async function _scuSave() {
+  var input = document.getElementById('scu-file'), result = document.getElementById('scu-result'), btn = document.getElementById('scu-upload-btn');
+  if (!input.files.length) return;
+  btn.disabled = true; btn.innerHTML = '<span class="loading"></span> Saving...';
+  result.className = 'result show'; result.textContent = 'Saving the report…';
   var fd = new FormData(); fd.append('file', input.files[0]);
   try {
     var res = await fetch(API + '/scheme-enrolments/upload?uploaded_by=' + encodeURIComponent(_scuEid()), { method: 'POST', body: fd });

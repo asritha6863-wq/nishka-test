@@ -79,22 +79,83 @@ class ContactsIn(BaseModel):
     whatsapp: str = ""
 
 
+def clean_contacts(body: ContactsIn, require_all: bool) -> dict:
+    """pt.598/599 — e-mail(s) + mobile + WhatsApp checked the same way everywhere; blanks allowed only when `require_all` is off."""
+    from routes.procurement_grnproof import _digits_phone
+    tos = split_emails(body.email)
+    if bad_emails(tos):
+        raise HTTPException(status_code=400, detail=f"“{bad_emails(tos)[0]}” is not a valid e-mail address")
+    if require_all and not tos:
+        raise HTTPException(status_code=400, detail="Type the supplier's e-mail")
+    for label, v in (("mobile number", body.phone), ("WhatsApp number", body.whatsapp)):
+        if (require_all or (v or "").strip()) and not _digits_phone(v):
+            raise HTTPException(status_code=400, detail=f"Type the supplier's {label} with the country code (e.g. +971 50 123 4567)")
+    return {"email": ", ".join(tos), "phone": (body.phone or "").strip(), "whatsapp": (body.whatsapp or "").strip()}
+
+
+def card_missing(s: dict) -> list:
+    from routes.procurement_grnproof import _digits_phone
+    return [k for k, ok in (("e-mail", any(EMAIL_RE.match(a) for a in split_emails(s.get("email")))), ("mobile", bool(_digits_phone(s.get("phone") or ""))),
+                            ("WhatsApp", bool(_digits_phone(s.get("whatsapp") or "")))) if not ok]
+
+
+_OPEN_PO = ["draft", "issued", "partially_received", "received", "billed"]
+
+
+@router.get("/supplier-contacts/missing")
+async def suppliers_missing_contacts(request: Request):
+    """pt.599 — active suppliers without an e-mail, mobile or WhatsApp (a PO cannot be issued to them); most used first."""
+    from routes.procurement import _ctx
+    actor, settings, caps = await _ctx(request)
+    sups = await db.proc_suppliers.find({"is_active": {"$ne": False}}, {"_id": 0, "supplier_id": 1, "name": 1, "code": 1, "email": 1, "phone": 1, "whatsapp": 1, "contact_person": 1, "categories": 1}).to_list(3000)
+    stats = {a["_id"]: a async for a in db.proc_purchase_orders.aggregate([
+        {"$match": {"status": {"$ne": "cancelled"}}},
+        {"$group": {"_id": "$supplier_id", "po_count": {"$sum": 1}, "last_po_at": {"$max": "$created_at"},
+                    "open_pos": {"$sum": {"$cond": [{"$in": ["$status", _OPEN_PO]}, 1, 0]}}}}])}
+    rows = []
+    for s in sups:
+        miss = card_missing(s)
+        if miss:
+            st = stats.get(s["supplier_id"]) or {}
+            rows.append({**s, "missing": miss, "po_count": st.get("po_count", 0), "open_pos": st.get("open_pos", 0), "last_po_at": st.get("last_po_at")})
+    rows.sort(key=lambda r: (-r["open_pos"], -r["po_count"], (r.get("name") or "").lower()))
+    by = {k: sum(1 for r in rows if k in r["missing"]) for k in ("e-mail", "mobile", "WhatsApp")}
+    return {"active": len(sups), "missing": len(rows), "by_missing": by, "with_open_pos": sum(1 for r in rows if r["open_pos"]),
+            "can_edit": bool(caps.get("supplier_editor")), "suppliers": rows}
+
+
+@router.put("/supplier-contacts/{supplier_id}")
+async def save_supplier_contacts(supplier_id: str, body: ContactsIn, request: Request):
+    """pt.599 — fill a supplier's e-mail / mobile / WhatsApp from the contact check; open POs get the new details too."""
+    from routes.procurement import _audit, _ctx, _hist, _now, _who
+    actor, settings, caps = await _ctx(request)
+    if not caps.get("supplier_editor"):
+        raise HTTPException(status_code=403, detail="Only procurement (or the people named under 'Can add / edit suppliers') can edit suppliers")
+    sup = await db.proc_suppliers.find_one({"supplier_id": supplier_id}, {"_id": 0})
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    new = clean_contacts(body, require_all=False)
+    diff = {k: v for k, v in new.items() if v and v != (sup.get(k) or "")}
+    if not diff:
+        raise HTTPException(status_code=400, detail="Nothing new to save — type the missing e-mail, mobile or WhatsApp")
+    await db.proc_suppliers.update_one({"supplier_id": supplier_id}, {"$set": {**diff, "updated_at": _now(), "updated_by": _who(actor)}})
+    note = "Supplier contacts filled from the contact check — " + " · ".join(f"{k} {sup.get(k) or '—'} → {v}" for k, v in diff.items())
+    r = await db.proc_purchase_orders.update_many({"supplier_id": supplier_id, "status": {"$in": _OPEN_PO}},
+                                                  {"$set": {**{f"supplier.{k}": v for k, v in diff.items()}, "updated_at": _now()}, "$push": {"history": _hist(actor, "supplier_contacts", note)}})
+    await _audit(actor, "supplier_updated", "supplier", supplier_id, sup.get("code", ""), note)
+    out = await db.proc_suppliers.find_one({"supplier_id": supplier_id}, {"_id": 0, "supplier_id": 1, "name": 1, "code": 1, "email": 1, "phone": 1, "whatsapp": 1})
+    return {"ok": True, "supplier": {**out, "missing": card_missing(out)}, "open_pos_updated": r.modified_count}
+
+
 @router.put("/purchase-orders/{po_id}/supplier-contacts")
 async def set_supplier_contacts(po_id: str, body: ContactsIn, request: Request):
     """pt.598 — fix the supplier's e-mail / mobile / WhatsApp from the PO (issue window, failed-e-mail banner); saved on the supplier card too."""
     from routes.procurement import _ctx, _get_po, _hist, _now, can_manage_po, get_po
-    from routes.procurement_grnproof import _digits_phone
     actor, settings, caps = await _ctx(request)
     po = await _get_po(po_id, actor, caps)
     if not await can_manage_po(po, actor, caps):
         raise HTTPException(status_code=403, detail="Only procurement, the person who raised this PO or the category's PO owner can change the supplier's contacts")
-    tos = split_emails(body.email)
-    if not tos or bad_emails(tos):
-        raise HTTPException(status_code=400, detail=f"“{bad_emails(tos)[0]}” is not a valid e-mail address" if tos else "Type the supplier's e-mail")
-    for label, v in (("mobile number", body.phone), ("WhatsApp number", body.whatsapp)):
-        if not _digits_phone(v):
-            raise HTTPException(status_code=400, detail=f"Type the supplier's {label} with the country code (e.g. +971 50 123 4567)")
-    new = {"email": ", ".join(tos), "phone": body.phone.strip(), "whatsapp": body.whatsapp.strip()}
+    new = clean_contacts(body, require_all=True)
     old = await supplier_contacts(po)
     diff = [f"{k} {old[k] or '—'} → {v}" for k, v in new.items() if v != old[k]]
     if not diff:
