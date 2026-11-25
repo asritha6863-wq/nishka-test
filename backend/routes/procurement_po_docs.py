@@ -124,6 +124,26 @@ async def suppliers_missing_contacts(request: Request):
             "can_edit": bool(caps.get("supplier_editor")), "suppliers": rows}
 
 
+@router.post("/supplier-contacts/whatsapp-from-mobile")
+async def whatsapp_from_mobile(request: Request):
+    """pt.599 — most suppliers' WhatsApp is their mobile: copy it for every active supplier that has a valid mobile and no WhatsApp yet."""
+    from routes.procurement import _audit, _ctx, _now, _who
+    from routes.procurement_grnproof import _digits_phone
+    actor, settings, caps = await _ctx(request)
+    if not caps.get("supplier_editor"):
+        raise HTTPException(status_code=403, detail="Only procurement (or the people named under 'Can add / edit suppliers') can edit suppliers")
+    n = 0
+    async for s in db.proc_suppliers.find({"is_active": {"$ne": False}, "whatsapp": {"$in": [None, ""]}, "phone": {"$nin": [None, ""]}}, {"_id": 0, "supplier_id": 1, "phone": 1}):
+        if _digits_phone(s["phone"]):
+            await db.proc_suppliers.update_one({"supplier_id": s["supplier_id"]}, {"$set": {"whatsapp": s["phone"].strip(), "updated_at": _now(), "updated_by": _who(actor)}})
+            await db.proc_purchase_orders.update_many({"supplier_id": s["supplier_id"], "status": {"$in": _OPEN_PO}, "supplier.whatsapp": {"$in": [None, ""]}},
+                                                      {"$set": {"supplier.whatsapp": s["phone"].strip()}})
+            n += 1
+    if n:
+        await _audit(actor, "supplier_updated", "supplier", "bulk", "", f"WhatsApp copied from the mobile for {n} suppliers")
+    return {"ok": True, "updated": n}
+
+
 @router.put("/supplier-contacts/{supplier_id}")
 async def save_supplier_contacts(supplier_id: str, body: ContactsIn, request: Request):
     """pt.599 — fill a supplier's e-mail / mobile / WhatsApp from the contact check; open POs get the new details too."""

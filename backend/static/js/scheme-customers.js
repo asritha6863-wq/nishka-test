@@ -625,7 +625,8 @@ async function _scuMoreHistory() {
 
 function _scuPick(inp) {
   var drop = document.getElementById('scu-drop'), btn = document.getElementById('scu-upload-btn');
-  if (inp.files && inp.files.length) { drop.textContent = inp.files[0].name; drop.classList.add('has-file'); btn.disabled = false; }
+  if (inp.files && inp.files.length) { drop.textContent = inp.files[0].name; drop.classList.add('has-file'); btn.disabled = false; btn.textContent = 'Upload Installment Report'; }
+  var r = document.getElementById('scu-result'); if (r) { r.className = 'result'; r.innerHTML = ''; }   // pt.599 — a new file is always checked first
 }
 
 // pt.599 — the file is checked first (newest paid date, saved-as-of date, counts); nothing is saved until Save report

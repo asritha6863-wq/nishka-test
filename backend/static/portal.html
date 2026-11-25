@@ -852,7 +852,7 @@ function canSeeDashboard() {
 function schemeCheckHtml(d, saveCall, cancelCall, tid) {
   const D = (s) => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '—';
   const N = (n) => Number(n || 0).toLocaleString('en-US');
-  const T = (s) => { if (!s) return ''; const x = new Date(/(Z|[+-]\d\d:?\d\d)$/.test(s) ? s : s + 'Z'); return x.toLocaleString('en-GB', {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'}); };
+  const T = (s) => { if (!s) return ''; const x = new Date(/(Z|[+-]\d\d:?\d\d)$/.test(s) ? s : s + 'Z'); return x.toLocaleString('en-GB', {timeZone: 'Asia/Dubai', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'}); };
   const E = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
   const p = d.previous || null;
   const st = Object.entries(d.by_status || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => E(k) + ' ' + N(v)).join(' · ');

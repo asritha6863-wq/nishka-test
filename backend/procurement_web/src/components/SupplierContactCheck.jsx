@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Contact, Save, ChevronDown, Search } from 'lucide-react';
-import { get, put } from '../api';
+import { get, post, put } from '../api';
 import { Card, Input, useToast } from '../ui';
 import { fmtDate } from '../format';
 
@@ -49,7 +49,9 @@ function ContactRow({ s, canEdit, onSaved }) {
 }
 
 export function SupplierContactCheck({ onSaved }) {
+  const toast = useToast();
   const [d, setD] = useState(null);
+  const [bulk, setBulk] = useState(false);
   const [open, setOpen] = useState(false);
   const [f, setF] = useState('all');
   const [q, setQ] = useState('');
@@ -67,6 +69,17 @@ export function SupplierContactCheck({ onSaved }) {
     });
     onSaved && onSaved();
   };
+  const copyable = d.suppliers.filter((s) => s.missing.includes('WhatsApp') && !s.missing.includes('mobile')).length;
+  const copyAll = async () => {
+    if (!window.confirm(`Use the mobile number as the WhatsApp number for ${copyable} supplier${copyable === 1 ? '' : 's'}?`)) return;
+    setBulk(true);
+    try {
+      const r = await post('/api/procurement/supplier-contacts/whatsapp-from-mobile', {});
+      toast(`WhatsApp filled from the mobile for ${r.updated} supplier${r.updated === 1 ? '' : 's'}`, 'success');
+      await load();
+      onSaved && onSaved();
+    } catch (e) { toast(e.detail || 'Could not copy', 'error'); } finally { setBulk(false); }
+  };
   return (
     <Card pad={false} className="rise mb-4 border-rust/30" testId="sup-contacts-check">
       <div className="flex flex-wrap items-center gap-3 px-4 py-3">
@@ -75,8 +88,9 @@ export function SupplierContactCheck({ onSaved }) {
           <ChevronDown size={15} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
         </button>
         <span className="text-[12px] text-ink/55 flex-1 min-w-[240px]" data-testid="sup-contacts-summary">
-          {d.missing} of {d.active} active suppliers have no e-mail, mobile or WhatsApp — a PO cannot be issued to them{d.with_open_pos ? ` (${d.with_open_pos} with open POs)` : ''}. Fill them before the next PO.
+          {d.missing} of {d.active} active suppliers are missing an e-mail, mobile or WhatsApp (no e-mail {d.by_missing['e-mail'] || 0} · no mobile {d.by_missing.mobile || 0} · no WhatsApp {d.by_missing.WhatsApp || 0}) — a PO cannot be issued to them{d.with_open_pos ? `; ${d.with_open_pos} have open POs` : ''}. Fill them before the next PO.
         </span>
+        {open && d.can_edit && copyable > 0 && <button className="btn-ghost btn-sm" disabled={bulk} onClick={copyAll} data-testid="sup-contacts-copy-all">Use mobile as WhatsApp ({copyable})</button>}
         {!open && <button className="btn-primary btn-sm" onClick={() => setOpen(true)} data-testid="sup-contacts-open">Fill them</button>}
       </div>
       {open && (
