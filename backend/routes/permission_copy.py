@@ -104,7 +104,7 @@ async def copy_access(body: CopyIn, request: Request):
     if body.modules:
         m = plan["modules"]
         await update_user_rbac(d, UserRbacOverride(permissions=m["effective"], lock=m["locked"], preset=m["preset"] if m["locked"] else None), updated_by=by, request=request)
-        done.append(f"{len(m['keys'])} modules{' (locked)' if m['locked'] else ''}")
+        done.append(f"{len(m['keys'])} modules & sub-pages{' (locked)' if m['locked'] else ' (the ones that match the role default keep following the role, like the colleague)'}")
     if body.portal:
         await db.users.update_one({"employee_id": d}, {"$set": {"portal_access": plan["portal"]}})
         done.append(f"portal modules ({len(plan['portal'])})" if plan["portal"] else "portal modules: role-based")
