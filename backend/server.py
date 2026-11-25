@@ -751,6 +751,12 @@ async def _deferred_boot():
         except Exception as _e:  # noqa: BLE001
             logger.warning("[procurement] pt.591 fixes skipped: %s", _e)
         try:
+            from routes.procurement_pt600 import ishan_like_bimal as _pt600   # pt.600 — Ishan (140) gets Bimal's (081) Procurement rights
+            for _m in await _pt600():
+                logger.info("[procurement] pt.600 %s", _m)
+        except Exception as _e:  # noqa: BLE001
+            logger.warning("[procurement] pt.600 fix skipped: %s", _e)
+        try:
             from helpers.build_info import heartbeat_loop, register_build
             _b = await register_build()
             logger.info(f"[build] {_b['env']} running {_b['label']} ({_b['stamp']})")
