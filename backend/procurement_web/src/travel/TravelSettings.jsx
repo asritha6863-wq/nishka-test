@@ -33,18 +33,19 @@ function PortalAdd({ onAdd, existing = [] }) {
 
 const CUR = ['AED', 'INR', 'USD'];
 const ids = (arr) => (arr || []).map((p) => String(p.employee_id || '').trim()).filter(Boolean);
-const PEOPLE_KEY = { _ops: 'operations_head_ids', _desk: 'travel_desk_ids', _acc: 'accounts_ids', _fin: 'finance_head_ids', _digest: 'digest_recipient_ids', _hotelalert: 'hotel_reply_alert_ids' };
+const PEOPLE_KEY = { _access: 'settings_access_ids', _ops: 'operations_head_ids', _desk: 'travel_desk_ids', _acc: 'accounts_ids', _fin: 'finance_head_ids', _digest: 'digest_recipient_ids', _hotelalert: 'hotel_reply_alert_ids' };
 const peopleOf = (data, k) => (data.people?.[PEOPLE_KEY[k]] || []).map((p) => ({ ...p }));
 
 export default function TravelSettings() {
   const toast = useToast();
   const { reload: reloadMe } = useTravel();
-  const { data, loading, reload } = useAsync(() => get('/api/travel/settings'), []);
+  const { data, loading, reload, error } = useAsync(() => get('/api/travel/settings'), []);
   const [f, setF] = useState(null);
   const [busy, setBusy] = useState(false);
   const [digest, setDigest] = useState(null);
   const [digestBusy, setDigestBusy] = useState(false);
-  useEffect(() => { if (data) setF({ ...data, _ops: peopleOf(data, '_ops'), _desk: peopleOf(data, '_desk'), _acc: peopleOf(data, '_acc'), _fin: peopleOf(data, '_fin'), _digest: peopleOf(data, '_digest'), _hotelalert: peopleOf(data, '_hotelalert'), _usd_aed: data.fx_per_aed?.USD ? (1 / data.fx_per_aed.USD).toFixed(4) : '3.67', rules: (data.policy_rules_effective || []).map((r) => ({ ...r })) }); }, [data]);
+  useEffect(() => { if (data) setF({ ...data, _access: peopleOf(data, '_access'), _ops: peopleOf(data, '_ops'), _desk: peopleOf(data, '_desk'), _acc: peopleOf(data, '_acc'), _fin: peopleOf(data, '_fin'), _digest: peopleOf(data, '_digest'), _hotelalert: peopleOf(data, '_hotelalert'), _usd_aed: data.fx_per_aed?.USD ? (1 / data.fx_per_aed.USD).toFixed(4) : '3.67', rules: (data.policy_rules_effective || []).map((r) => ({ ...r })) }); }, [data]);
+  if (error) return <><TravelSubnav /><div className="mt-4"><Notice tone="warn" testId="ts-locked">{error.detail || 'Travel settings are not open for you'}</Notice></div></>;
   if (loading || !f) return <Spinner />;
   const ro = !data.can_edit;
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
@@ -52,7 +53,7 @@ export default function TravelSettings() {
   const save = async () => {
     setBusy(true);
     try {
-      const body = { operations_head_ids: ids(f._ops), travel_desk_ids: ids(f._desk), accounts_ids: ids(f._acc), finance_head_ids: ids(f._fin),
+      const body = { ...(data.can_grant ? { settings_access_ids: ids(f._access) } : {}), operations_head_ids: ids(f._ops), travel_desk_ids: ids(f._desk), accounts_ids: ids(f._acc), finance_head_ids: ids(f._fin),
         reapproval_limits: Object.fromEntries(CUR.map((c) => [c, Number(f.reapproval_limits[c] || 0)])), hotel_cap_per_night: Object.fromEntries(CUR.map((c) => [c, Number(f.hotel_cap_per_night[c] || 0)])),
         per_diem_daily: Object.fromEntries(CUR.map((c) => [c, Number(f.per_diem_daily[c] || 0)])),
         fx_per_aed: { INR: Number(f.fx_per_aed.INR || 0), USD: Number(f._usd_aed) > 0 ? 1 / Number(f._usd_aed) : 0 },
@@ -76,7 +77,11 @@ export default function TravelSettings() {
     <>
       <TravelSubnav />
       <PageHeader eyebrow="Travel" title="Travel settings" sub="Approval matrix, limits, currencies and policy — changes apply immediately." actions={!ro && <button className="btn-primary" onClick={save} disabled={busy} data-testid="ts-save">{busy ? 'Saving…' : 'Save settings'}</button>} />
-      {ro && <div className="mb-4"><Notice tone="info" testId="ts-readonly">Read-only — only admins or the Operations Head can change these.</Notice></div>}
+      {ro && <div className="mb-4"><Notice tone="info" testId="ts-readonly">Read-only — only admins, the Operations Head or people an admin names can change these.</Notice></div>}
+      <Card title="Who can open Travel settings" testId="ts-access" className="mb-4">
+        <div className="text-[12.5px] text-ink/60 mb-2">Admins and the Operations Head always can. Nobody else sees this page unless an admin adds them here{data.can_grant ? '' : ' (only admins can change this list)'}.</div>
+        <PeopleSelect value={f._access} onChange={(v) => setF({ ...f, _access: v })} disabled={!data.can_grant} testId="ts-access" />
+      </Card>
       <div className="grid lg:grid-cols-2 gap-4">
         <Card title="Who is who" testId="ts-people">
           <div className="grid gap-3">

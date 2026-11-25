@@ -68,7 +68,7 @@ const TRAVEL_NAV = [
   { to: '/travel/accounts', label: 'Travel bills', icon: Receipt, tcaps: ['accounts', 'admin', 'desk', 'ops_head'] },
   { to: '/travel/reports', label: 'Travel spend', icon: BarChart3, tcaps: ['accounts', 'admin', 'desk', 'ops_head'] },
   { to: '/travel/hotels', label: 'Hotels', icon: BedDouble, tcaps: ['accounts', 'admin', 'desk', 'ops_head'] },
-  { to: '/travel/settings', label: 'Travel settings', icon: SettingsIcon, tcaps: ['admin', 'ops_head', 'desk', 'accounts'] },
+  { to: '/travel/settings', label: 'Travel settings', icon: SettingsIcon, tcaps: ['settings'] },
 ];
 
 function Sidebar({ inboxCount, open, onClose }) {

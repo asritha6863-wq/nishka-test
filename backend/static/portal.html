@@ -1027,6 +1027,7 @@ function renderSidebar() {
   if (typeof _loadAttBoardNav === 'function') _loadAttBoardNav(); else window.addEventListener('load', function () { if (typeof _loadAttBoardNav === 'function') _loadAttBoardNav(); });
   _loadSecurityNavBadge();
   _procLoadSidebarMeta();
+  _travelLoadSidebarMeta();
   // pt.126.14 — remember the first module this user can open so login / refresh
   // lands there instead of a Dashboard they may not be permitted to see.
   try { const _m = html.match(/navigate\('([^']+)'\)/); _firstNavKey = _m ? _m[1] : 'dashboard'; } catch (e) { _firstNavKey = 'dashboard'; }
@@ -1925,6 +1926,14 @@ function _procSetInboxBadge(n) {
   n = Number(n) || 0;
   b.textContent = n > 99 ? '99+' : String(n);
   b.style.display = n > 0 ? 'inline-block' : 'none';
+}
+function _travelLoadSidebarMeta() {   // pt.601 — Travel → Settings only for admins, the Operations Head and named people
+  const el = document.getElementById('travel-sub-settings');
+  if (!el) return;
+  el.style.display = 'none';
+  fetch(API + '/travel/me').then(function (r) { return r.ok ? r.json() : null; }).then(function (me) {
+    if (me && me.caps && me.caps.settings) el.style.display = '';
+  }).catch(function () {});
 }
 function _procLoadSidebarMeta() {
   if (!document.getElementById('menu-procurement') || !getAuthToken()) return;

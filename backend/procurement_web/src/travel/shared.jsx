@@ -74,7 +74,7 @@ const SUB = [
   { to: '/travel/accounts', label: 'Bills & Accounts', icon: Receipt, caps: ['accounts', 'admin', 'desk', 'ops_head'] },
   { to: '/travel/reports', label: 'Spend', icon: BarChart3, caps: ['accounts', 'admin', 'desk', 'ops_head'] },
   { to: '/travel/hotels', label: 'Hotels', icon: BedDouble, caps: ['accounts', 'admin', 'desk', 'ops_head'] },
-  { to: '/travel/settings', label: 'Settings', icon: SettingsIcon, caps: ['admin', 'ops_head', 'desk', 'accounts'] },
+  { to: '/travel/settings', label: 'Settings', icon: SettingsIcon, caps: ['settings'] },
 ];
 
 /* In the embedded portal the left nav carries these; standalone shows them as a tab strip */

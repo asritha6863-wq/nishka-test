@@ -359,7 +359,7 @@ async def ocr_usage(request: Request, month: Optional[str] = None):
             "by_source": by_source, "by_day": [{"day": d, "n": n} for d, n in sorted(by_day.items())],
             "est_cost_usd": round(sum(float(r.get("est_cost_usd") or 0) for r in rows), 2), "per_call_est_usd": OCR_EST_COST_USD, "model": OCR_MODEL[1],
             "avg_ms": int(sum(int(r.get("ms") or 0) for r in rows) / len(rows)) if rows else 0,
-            "cap": cap, "can_edit_cap": bool(caps["admin"] or caps["ops_head"]),
+            "cap": cap, "can_edit_cap": bool(caps.get("settings")),
             "recent": [{**{k: r.get(k) for k in ("at", "source", "ok", "amount", "currency", "merchant", "confidence", "ms", "error", "employee_id")}, "name": names.get(r.get("employee_id"))} for r in rows[:15]]}
 
 

@@ -753,8 +753,11 @@ async function _upcLoadEmpPerms(eid) {
       html += '<span data-testid="emp-perm-locked-badge" title="Only the ticked modules are allowed — anything unticked (including modules added later) stays hidden" style="font-size:10px;padding:2px 8px;border-radius:4px;background:#1E293B;color:#fff;font-weight:600"><i class="fas fa-lock" style="margin-right:4px;font-size:9px"></i>LOCKED · '+(pl ? ('PRESET: '+pl.toUpperCase()) : 'TICKED ONLY')+'</span>';
     }
     html += '</div></div></div>';
+    html += '<div style="display:flex;gap:8px;flex-wrap:wrap">';
+    html += '<button data-testid="emp-copy-access" onclick="_upcCopyOpen(\''+eid+'\')" title="Give this person a colleague\'s modules, pages and team roles in one click" style="padding:6px 14px;border:1.5px solid #C04365;border-radius:6px;background:#fff;color:#C04365;font-size:11px;font-weight:700;cursor:pointer"><i class="fas fa-clone" style="margin-right:5px"></i>Copy access from…</button>';
     html += '<button data-testid="reset-emp-perms" onclick="_upcResetEmpPerms(\''+eid+'\')" style="padding:6px 14px;border:1px solid #EF4444;border-radius:6px;background:#FEF2F2;color:#EF4444;font-size:11px;font-weight:600;cursor:pointer">Reset to Defaults</button>';
-    html += '</div>';
+    html += '</div></div>';
+    html += '<div id="upc-copy-panel" data-testid="upc-copy-panel" style="display:none;margin-bottom:14px"></div>';
 
     // pt.398 — modules registered AFTER this employee's override was saved are not in the override yet, so they still
     // follow the role default. Flag them so the admin knows a Save is needed to lock them down.
@@ -2150,4 +2153,61 @@ async function _upcLoadAudit() {
     const container = document.getElementById('audit-timeline');
     if (container) container.innerHTML = '<p style="color:#EF4444;padding:16px">Error loading audit log: '+e.message+'</p>';
   }
+}
+
+
+// pt.601 — "Copy access from…": pick a colleague → see exactly what will be copied (untick anything) → copy in one click
+function _upcCopyOpen(eid) {
+  const box = document.getElementById('upc-copy-panel'); if (!box) return;
+  if (box.style.display === 'block') { box.style.display = 'none'; return; }
+  const opts = _upcUsers.filter(u => u.role !== 'superadmin' && !u.is_admin && u.employee_id !== eid).sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+    .map(u => '<option value="' + _upcEsc(u.employee_id) + '">' + _upcEsc((u.name || '') + ' (' + u.employee_id + ') — ' + (u.designation || u.role || '')) + '</option>').join('');
+  box.innerHTML = '<div style="border:1.5px solid #C04365;border-radius:10px;padding:14px 16px;background:#FFF7FA">'
+    + '<div style="font-weight:800;color:#9D174D;margin-bottom:8px"><i class="fas fa-clone" style="margin-right:6px"></i>Copy access to ' + _upcEsc(eid) + ' from a colleague</div>'
+    + '<select id="upc-copy-from" data-testid="upc-copy-from" onchange="_upcCopyPreview(\'' + eid + '\')" style="padding:8px 10px;border:1.5px solid #D1D5DB;border-radius:8px;min-width:340px;font-size:13px"><option value="">— Choose the colleague whose access to copy —</option>' + opts + '</select>'
+    + '<div id="upc-copy-plan" data-testid="upc-copy-plan" style="margin-top:10px"></div></div>';
+  box.style.display = 'block';
+}
+
+async function _upcCopyPreview(eid) {
+  const from = (document.getElementById('upc-copy-from') || {}).value, out = document.getElementById('upc-copy-plan');
+  if (!from) { out.innerHTML = ''; return; }
+  out.innerHTML = '<div style="color:#6B7280;font-size:12px"><i class="fas fa-spinner fa-spin" style="margin-right:6px"></i>Reading their access…</div>';
+  try {
+    const r = await fetch(API + '/permission-copy/preview?from_id=' + encodeURIComponent(from) + '&to_id=' + encodeURIComponent(eid), {cache: 'no-store'});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    window._upcCopyPlan = d;
+    const labels = window._upcModuleLabels || {};
+    const chk = (id, on, label, sub, tid) => '<label style="display:flex;gap:8px;align-items:flex-start;font-size:12.5px;margin:6px 0;cursor:pointer"><input type="checkbox" id="' + id + '" data-testid="' + tid + '"' + (on ? ' checked' : '') + ' style="margin-top:2px;accent-color:#C04365"><span><b style="color:#1E293B">' + label + '</b>' + (sub ? '<span style="display:block;font-size:11px;color:#6B7280">' + sub + '</span>' : '') + '</span></label>';
+    const mods = d.modules.keys.filter(k => labels[k]).map(k => labels[k]);
+    let h = '<div style="font-size:12px;color:#4B5563;margin-bottom:4px">' + _upcEsc(d.to.name) + ' gets the same as <b>' + _upcEsc(d.from.name) + '</b> for what is ticked. Stores / customer access and "Who can open Travel settings" are never copied.</div>';
+    h += chk('upc-cp-modules', true, 'Module permissions — ' + mods.length + ' modules' + (d.modules.locked ? ' · locked to ticked only' : ''), _upcEsc(mods.join(' · ')) + ' — replaces what ' + _upcEsc(d.to.name) + ' has now', 'upc-copy-modules');
+    h += chk('upc-cp-portal', true, 'Portal modules', d.portal.length ? _upcEsc(d.portal.join(', ')) : 'role-based (no own list)', 'upc-copy-portal');
+    h += chk('upc-cp-pages', true, 'Procurement pages', d.proc_pages.mode === 'own' ? _upcEsc(d.proc_pages.pages.join(' · ')) : 'job default', 'upc-copy-pages');
+    if (d.lists.length) {
+      h += '<div style="font-size:11px;font-weight:800;color:#C04365;letter-spacing:.4px;margin-top:8px">TEAM ROLES ' + _upcEsc(d.from.name).toUpperCase() + ' IS IN</div>';
+      d.lists.forEach((x, i) => { h += chk('upc-cp-list-' + i, !x.authority && !x.already, _upcEsc(x.label) + (x.authority ? ' <span style="font-size:10px;padding:1px 6px;border-radius:8px;background:#FEF3C7;color:#92400E">approval authority</span>' : ''), x.already ? 'already in it' : (x.authority ? 'ticks them as an approver too — tick only if intended' : ''), 'upc-copy-list-' + x.id.replace(':', '-')); });
+    }
+    if (d.categories.length) h += chk('upc-cp-cats', true, 'Sees the requests of ' + d.categories.length + ' Procurement categor' + (d.categories.length === 1 ? 'y' : 'ies'), _upcEsc(d.categories.map(c => c.name).join(', ')), 'upc-copy-categories');
+    h += '<div style="display:flex;gap:8px;margin-top:10px"><button data-testid="upc-copy-apply" onclick="_upcCopyApply(\'' + eid + '\')" style="padding:9px 20px;background:#C04365;color:#fff;border:none;border-radius:8px;font-size:12.5px;font-weight:700;cursor:pointer">Copy to ' + _upcEsc(d.to.name) + '</button>'
+      + '<button data-testid="upc-copy-cancel" onclick="document.getElementById(\'upc-copy-panel\').style.display=\'none\'" style="padding:9px 16px;background:#fff;color:#1E293B;border:1.5px solid #CBD5E1;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer">Cancel</button></div>';
+    out.innerHTML = h;
+  } catch (e) { out.innerHTML = '<div data-testid="upc-copy-error" style="color:#B91C1C;font-size:12.5px">' + _upcEsc(e.message) + '</div>'; }
+}
+
+async function _upcCopyApply(eid) {
+  const d = window._upcCopyPlan; if (!d) return;
+  const on = (id) => !!(document.getElementById(id) || {}).checked;
+  const body = {from_id: d.from.employee_id, to_id: eid, modules: on('upc-cp-modules'), portal: on('upc-cp-portal'), proc_pages: on('upc-cp-pages'),
+    lists: d.lists.filter((x, i) => on('upc-cp-list-' + i)).map(x => x.id), categories: on('upc-cp-cats')};
+  if (!confirm('Copy the ticked access from ' + d.from.name + ' to ' + d.to.name + '?')) return;
+  try {
+    const r = await fetch(API + '/permission-copy', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const x = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(x.detail || 'HTTP ' + r.status);
+    if (typeof showToast === 'function') showToast('Access copied to ' + d.to.name, 'success');
+    alert(x.summary);
+    _upcLoadEmpPerms(eid);
+  } catch (e) { alert('Could not copy: ' + e.message); }
 }

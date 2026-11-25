@@ -58,6 +58,7 @@ MANDATORY = ("first_name", "last_name", "gender", "dob", "nationality", "passpor
 
 DEFAULT_SETTINGS = {
     "operations_head_ids": ["007"], "travel_desk_ids": ["187"], "accounts_ids": ["081", "192", "111", "140"], "finance_head_ids": ["107"],
+    "settings_access_ids": [],   # pt.601 — besides admins + the Operations Head, only these people open Travel settings (admins add them)
     "reapproval_limits": {"AED": 5000.0, "INR": 100000.0, "USD": 1500.0},
     "fx_per_aed": {"INR": 26.0, "USD": round(1 / 3.67, 6)},
     "option_mode": "three", "quote_validity_days": 3, "sla_approver_hours": 24, "sla_desk_hours": 48,
@@ -231,7 +232,8 @@ def _caps(u: dict, s: dict) -> dict:
     fin = eid in s["finance_head_ids"]
     acc = eid in s["accounts_ids"] or fin
     return {"admin": admin, "ops_head": ops, "desk": desk, "accounts": acc, "finance_head": fin,
-            "manage": admin or ops or desk, "view_all": admin or ops or desk or acc, "pii": admin or ops or desk}
+            "manage": admin or ops or desk, "view_all": admin or ops or desk or acc, "pii": admin or ops or desk,
+            "settings": admin or ops or eid in (s.get("settings_access_ids") or [])}
 
 
 async def _ctx(request: Request):
@@ -470,6 +472,7 @@ async def put_profile_of(eid: str, body: ProfileIn, request: Request):
 
 # ─────────────────────────────── settings ───────────────────────────────
 class SettingsIn(BaseModel):
+    settings_access_ids: Optional[List[str]] = None   # pt.601 — admins only
     operations_head_ids: Optional[List[str]] = None
     travel_desk_ids: Optional[List[str]] = None
     accounts_ids: Optional[List[str]] = None
@@ -532,14 +535,17 @@ def _settings_view(s: dict) -> dict:
 @router.get("/settings")
 async def read_settings(request: Request):
     actor, s, caps = await _ctx(request)
+    if not caps["settings"]:   # pt.601 — owner: Travel settings are for admins, the Operations Head and people an admin names
+        raise HTTPException(status_code=403, detail="Travel settings are only for admins and the Operations Head — ask an admin to add you under Travel → Settings → Who can open Travel settings")
     from helpers import travel_policy
     out = _settings_view(s)
     out["people"] = {k: await _people(s[k]) for k in ("operations_head_ids", "travel_desk_ids", "accounts_ids", "finance_head_ids")}
-    for k in ("digest_recipient_ids", "hotel_reply_alert_ids"):
+    for k in ("digest_recipient_ids", "hotel_reply_alert_ids", "settings_access_ids"):
         out["people"][k] = await _people(s.get(k) or [])
     out["policy_rules_effective"] = travel_policy.rules_of(s)
     out["policy_actions"] = [{"key": k, "label": v} for k, v in travel_policy.ACTION_LABEL.items()]
-    out["can_edit"] = bool(caps["admin"] or caps["ops_head"])
+    out["can_edit"] = bool(caps["settings"])
+    out["can_grant"] = bool(caps["admin"])
     from routes.travel_desk_tools import inbound_info
     out["suggested_links"] = portal_catalog(s)
     out["inbound_quote"] = inbound_info(reveal=bool(caps["admin"]))
@@ -549,9 +555,19 @@ async def read_settings(request: Request):
 @router.put("/settings")
 async def write_settings(body: SettingsIn, request: Request):
     actor, s, caps = await _ctx(request)
-    if not (caps["admin"] or caps["ops_head"]):
-        raise HTTPException(status_code=403, detail="Only admins or the Operations Head can change travel settings")
+    if not caps["settings"]:
+        raise HTTPException(status_code=403, detail="Only admins, the Operations Head or people an admin names can change travel settings")
     upd = {}
+    if body.settings_access_ids is not None:   # pt.601 — who may open Travel settings: admins decide
+        ids = list(dict.fromkeys(str(x).strip() for x in body.settings_access_ids if str(x).strip()))
+        if ids != list(s.get("settings_access_ids") or []):
+            if not caps["admin"]:
+                raise HTTPException(status_code=403, detail="Only admins can change who opens Travel settings")
+            found = {u["employee_id"] async for u in db.users.find({"employee_id": {"$in": ids}, **ACTIVE_FILTER}, {"_id": 0, "employee_id": 1})}
+            bad = [i for i in ids if i not in found]
+            if bad:
+                raise HTTPException(status_code=400, detail=f"Unknown or inactive employee ID(s): {', '.join(bad)}")
+            upd["settings_access_ids"] = ids
     for k in ("operations_head_ids", "travel_desk_ids", "accounts_ids", "finance_head_ids"):
         v = getattr(body, k)
         if v is not None:
