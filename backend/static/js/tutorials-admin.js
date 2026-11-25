@@ -1,6 +1,7 @@
 // pt.597 — Tutorials: the step-by-step module guides staff read inside the app (English · Malayalam · Tagalog · Hindi).
 // HR / admins: prepare translations · preview · download PDF / PowerPoint to share yourself · send in the app (bell + WhatsApp link
 // that opens the guide in the app, never the file) · see who opened / finished · remind the ones who did not open it.
+// pt.598 — quiz results (first try) per guide · new-joiner pack (their guides on day one, automatically).
 function _tuEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch])); }
 function _tuDt(s) { if (!s) return ''; const d = new Date(s); return isNaN(d) ? '' : d.toLocaleDateString('en-GB', {timeZone: 'Asia/Dubai'}) + ' ' + d.toLocaleTimeString('en-GB', {timeZone: 'Asia/Dubai', hour: '2-digit', minute: '2-digit'}); }
 function _tuLabels(s) { return _tuEsc(s).replace(/\[\[(.+?)\]\]/g, '<b>$1</b>'); }
@@ -14,10 +15,15 @@ async function renderTutorialsAdmin(c) {
     + 'The guides never leave the app for staff — screenshots are blocked on phones and every screen carries the person\'s ID. Only HR and admins can download the PDF / PowerPoint.</p>'
     + '<div id="tu-msg" data-testid="tu-msg" style="display:none"></div><div id="tu-table">Loading…</div>'
     + '<div id="tu-send" data-testid="tu-send-card" style="display:none;margin-top:18px"></div>'
+    + '<div id="tu-quiz" data-testid="tu-quiz" style="margin-top:18px"></div>'
     + '<div class="card" style="margin-top:18px;padding:16px"><h3 style="margin:0 0 10px;font-size:15px">Sent in the app</h3><div id="tu-sends" data-testid="tu-sends">Loading…</div></div>'
+    + '<div class="card" style="margin-top:18px;padding:16px" data-testid="tu-joiner-card"><h3 style="margin:0 0 4px;font-size:15px">New joiner pack</h3>'
+    + '<p style="font-size:12.5px;color:#6B7280;margin:0 0 10px">On their first day every new employee gets an app alert + WhatsApp with the guides of the modules they can open. '
+    + 'First day = the joining date on their record (or the day their account is made, if that is later).</p><div id="tu-joiners" data-testid="tu-joiners">Loading…</div></div>'
     + '<div id="tu-preview" data-testid="tu-preview" style="margin-top:18px"></div></div>';
   await tuLoad();
   tuLoadSends();
+  tuLoadJoiners();
 }
 
 function _tuMsg(text, ok) {
@@ -36,7 +42,7 @@ async function tuLoad() {
     const other = d.langs.filter(l => l.code !== 'en');
     let h = '<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><button class="btn btn-outline" onclick="tuTranslate(\'\',\'\',false)" data-testid="tu-translate-all">Prepare missing translations</button>'
       + '<span style="font-size:12px;color:#6B7280">Made once by AI from the English text and kept until the English changes. Click a language to make it again.</span></div>';
-    h += '<table class="data-table" data-testid="tu-table" style="width:100%"><tr><th>Guide</th><th>Steps</th>' + other.map(l => '<th>' + _tuEsc(l.name) + '</th>').join('') + '<th>Opened / finished</th><th>Download</th><th></th></tr>';
+    h += '<table class="data-table" data-testid="tu-table" style="width:100%"><tr><th>Guide</th><th>Steps</th>' + other.map(l => '<th>' + _tuEsc(l.name) + '</th>').join('') + '<th>Opened / finished</th><th>Quiz all right / taken</th><th>Download</th><th></th></tr>';
     d.tutorials.forEach(t => {
       h += '<tr data-testid="tu-row-' + t.key + '"><td><b>' + _tuEsc(t.title) + '</b><div style="font-size:11.5px;color:#6B7280">' + _tuEsc(t.summary) + '</div></td><td>' + t.steps + '</td>';
       other.forEach(l => {
@@ -45,6 +51,7 @@ async function tuLoad() {
           + '" style="font-size:11.5px;font-weight:700;padding:3px 8px;border-radius:999px;text-decoration:none;color:' + fg + ';background:' + bg + '">' + _tuEsc(st) + '</a></td>';
       });
       h += '<td data-testid="tu-opened-' + t.key + '">' + t.opened + ' / ' + t.finished + '</td>'
+        + '<td><a href="#" onclick="tuQuiz(\'' + t.key + '\');return false;" data-testid="tu-quiz-' + t.key + '" title="Who took the quiz and which questions they miss">' + t.quiz_full + ' / ' + t.quiz_taken + '</a></td>'
         + '<td style="white-space:nowrap"><select id="tu-dl-lang-' + t.key + '" data-testid="tu-dl-lang-' + t.key + '" style="padding:4px">' + d.langs.map(l => '<option value="' + l.code + '">' + _tuEsc(l.label) + '</option>').join('') + '</select> '
         + '<button class="btn btn-outline" style="padding:4px 9px" onclick="tuDownload(\'' + t.key + '\',\'pdf\')" data-testid="tu-dl-pdf-' + t.key + '">PDF</button> '
         + '<button class="btn btn-outline" style="padding:4px 9px" onclick="tuDownload(\'' + t.key + '\',\'pptx\')" data-testid="tu-dl-pptx-' + t.key + '">PowerPoint</button></td>'
@@ -172,7 +179,8 @@ async function tuPeople(id) {
   const r = await fetch(API + '/tutorials/admin/sends/' + id, {cache: 'no-store'});
   const d = await r.json().catch(() => ({}));
   row.firstChild.innerHTML = '<div data-testid="tu-people-list-' + id + '" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 16px;font-size:12px">' + (d.people || []).map(p =>
-    '<div>' + (p.finished_at ? '✅' : p.opened_at ? '👀' : '⏳') + ' <b>' + _tuEsc(p.name) + '</b> · ' + _tuEsc(p.store) + ' — ' + (p.finished_at ? 'finished ' + _tuDt(p.finished_at) : p.opened_at ? 'step ' + p.step + ' of ' + p.steps + (p.lang ? ' · ' + _tuEsc(p.lang) : '') : 'not opened') + '</div>').join('') + '</div>';
+    '<div>' + (p.finished_at ? '✅' : p.opened_at ? '👀' : '⏳') + ' <b>' + _tuEsc(p.name) + '</b> · ' + _tuEsc(p.store) + ' — ' + (p.finished_at ? 'finished ' + _tuDt(p.finished_at) : p.opened_at ? 'step ' + p.step + ' of ' + p.steps + (p.lang ? ' · ' + _tuEsc(p.lang) : '') : 'not opened')
+    + (p.quiz ? ' · <b style="color:' + (p.quiz.score === p.quiz.total ? '#065F46' : '#B45309') + '">quiz ' + p.quiz.score + '/' + p.quiz.total + '</b>' : '') + '</div>').join('') + '</div>';
 }
 
 async function tuRemind(id) {
@@ -183,4 +191,78 @@ async function tuRemind(id) {
     if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
     _tuMsg(d.message, true); tuLoadSends();
   } catch (e) { _tuMsg(e.message, false); }
+}
+
+
+async function tuQuiz(key) {
+  const box = document.getElementById('tu-quiz'); if (!box) return;
+  box.innerHTML = '<div class="card" style="padding:16px">Loading…</div>';
+  try {
+    const r = await fetch(API + '/tutorials/admin/quiz/' + key, {cache: 'no-store'});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    let h = '<div class="card" style="padding:16px" data-testid="tu-quiz-card"><div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><h3 style="margin:0;font-size:15px;flex:1">Quiz — ' + _tuEsc(d.title) + '</h3>'
+      + '<button class="btn btn-outline" style="padding:3px 10px" onclick="document.getElementById(\'tu-quiz\').innerHTML=\'\'" data-testid="tu-quiz-close">Close</button></div>'
+      + '<p style="font-size:12.5px;color:#4B5563;margin:0 0 10px">' + d.taken + ' took it · <b style="color:#065F46">' + d.full + ' got all ' + (d.questions || []).length + ' right</b> on the first try (later tries are practice).</p>'
+      + '<table class="data-table" style="width:100%;margin-bottom:12px"><tr><th>Question</th><th>Right answer</th><th>Right</th><th>Wrong</th></tr>'
+      + d.questions.map((q, i) => '<tr data-testid="tu-quiz-q-' + i + '"><td>' + _tuEsc(q.q) + '</td><td>' + _tuEsc(q.answer) + '</td><td>' + q.right + '</td><td style="color:' + (q.wrong ? '#B91C1C' : 'inherit') + ';font-weight:700">' + q.wrong + '</td></tr>').join('') + '</table>';
+    h += !d.people.length ? '<p style="font-size:12.5px;color:#6B7280">Nobody has taken this quiz yet.</p>'
+      : '<div data-testid="tu-quiz-people" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:4px 16px;font-size:12px">' + d.people.map(p =>
+        '<div>' + (p.score === p.total ? '✅' : '⚠️') + ' <b>' + _tuEsc(p.name) + '</b> · ' + _tuEsc(p.store) + ' — ' + p.score + '/' + p.total + ' · ' + _tuDt(p.at)
+        + (p.missed.length ? '<div style="color:#B45309;font-size:11px">missed: ' + p.missed.map(_tuEsc).join(' · ') + '</div>' : '') + '</div>').join('') + '</div>';
+    box.innerHTML = h + '</div>';
+    box.scrollIntoView({behavior: 'smooth'});
+  } catch (e) { box.innerHTML = '<div class="card" style="padding:16px;color:#B91C1C">' + _tuEsc(e.message) + '</div>'; }
+}
+
+async function tuLoadJoiners() {
+  const box = document.getElementById('tu-joiners'); if (!box) return;
+  try {
+    const r = await fetch(API + '/tutorials/admin/joiners', {cache: 'no-store'});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    const st = d.settings, hours = [];
+    for (let x = 6; x <= 20; x++) hours.push('<option value="' + x + '"' + (x === st.hour ? ' selected' : '') + '>' + String(x).padStart(2, '0') + ':00</option>');
+    let h = '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px">'
+      + '<label style="font-size:13px;font-weight:700"><input type="checkbox" id="tu-jn-on" data-testid="tu-joiner-enabled"' + (st.enabled ? ' checked' : '') + '> Send automatically on the first day</label>'
+      + '<span style="font-size:12.5px">at <select id="tu-jn-hour" data-testid="tu-joiner-hour" style="padding:4px">' + hours.join('') + '</select> (UAE time)</span>'
+      + '<button class="btn btn-primary" style="padding:4px 12px" onclick="tuSaveJoiner()" data-testid="tu-joiner-save">Save</button></div>'
+      + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><span style="font-size:12.5px;font-weight:700;color:#C04365">SEND BY HAND</span>'
+      + '<input id="tu-jn-id" class="form-input" placeholder="Employee ID" style="width:130px" data-testid="tu-joiner-id">'
+      + '<button class="btn btn-outline" style="padding:4px 10px" onclick="tuJoinerSend(true)" data-testid="tu-joiner-check">Which guides?</button>'
+      + '<button class="btn btn-outline" style="padding:4px 10px" onclick="tuJoinerSend(false)" data-testid="tu-joiner-send">Send pack</button>'
+      + '<span id="tu-jn-out" data-testid="tu-joiner-out" style="font-size:12.5px;color:#374151"></span></div>';
+    if ((d.waiting_today || []).length) h += '<p style="font-size:12.5px;color:#92400E;background:#FEF3C7;padding:7px 10px;border-radius:8px" data-testid="tu-joiner-waiting">Starting today, pack not sent yet: '
+      + d.waiting_today.map(u => _tuEsc(u.name) + ' (' + _tuEsc(u.employee_id) + ')').join(', ') + (st.enabled ? ' — goes at ' + String(st.hour).padStart(2, '0') + ':00.' : ' — automatic sending is off.') + '</p>';
+    h += !(d.joiners || []).length ? '<p style="font-size:12.5px;color:#6B7280">No new joiner has got the pack yet.</p>'
+      : '<table class="data-table" style="width:100%" data-testid="tu-joiner-table"><tr><th>Sent</th><th>Employee</th><th>Guides — opened · quiz</th><th>Status</th></tr>' + d.joiners.map(j =>
+        '<tr data-testid="tu-joiner-' + _tuEsc(j.employee_id) + '"><td>' + _tuDt(j.at) + '<div style="font-size:11px;color:#6B7280">' + _tuEsc(j.by) + '</div></td><td><b>' + _tuEsc(j.name) + '</b> (' + _tuEsc(j.employee_id) + ')<div style="font-size:11px;color:#6B7280">' + _tuEsc(j.store) + '</div></td><td style="font-size:12px">'
+        + (j.guides || []).map(g => (g.finished ? '✅' : g.opened ? '👀' : '⏳') + ' ' + _tuEsc(g.title) + (g.quiz ? ' · <b>' + g.quiz.score + '/' + g.quiz.total + '</b>' : '')).join('<br>') + '</td><td>' + _tuEsc(j.status) + (j.whatsapp ? '<div style="font-size:11px;color:#6B7280">WhatsApp: ' + _tuEsc(j.whatsapp) + '</div>' : '') + '</td></tr>').join('') + '</table>';
+    box.innerHTML = h;
+  } catch (e) { box.innerHTML = '<p style="color:#B91C1C">' + _tuEsc(e.message) + '</p>'; }
+}
+
+async function tuSaveJoiner() {
+  try {
+    const r = await fetch(API + '/tutorials/admin/joiners/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({enabled: document.getElementById('tu-jn-on').checked, hour: parseInt(document.getElementById('tu-jn-hour').value, 10)})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    _tuMsg('New joiner pack ' + (d.settings.enabled ? 'on — sent at ' + String(d.settings.hour).padStart(2, '0') + ':00 on the first day' : 'switched off'), true);
+    tuLoadJoiners();
+  } catch (e) { _tuMsg(e.message, false); }
+}
+
+async function tuJoinerSend(dry) {
+  const id = ((document.getElementById('tu-jn-id') || {}).value || '').trim(), out = document.getElementById('tu-jn-out');
+  if (!id) { out.textContent = 'Type the employee ID'; return; }
+  if (!dry && !confirm('Send the new joiner pack to ' + id + ' (app alert + WhatsApp)?')) return;
+  out.textContent = 'Working…';
+  try {
+    const r = await fetch(API + '/tutorials/admin/joiners/send', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({employee_id: id, dry_run: dry})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    out.textContent = dry ? _tuEsc(d.name) + ' · ' + (d.guides.length ? d.guides.length + ' guides: ' + d.guides.join(', ') : 'no guides for their modules') : d.message;
+    if (!dry) tuLoadJoiners();
+  } catch (e) { out.textContent = e.message; }
 }

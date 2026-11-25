@@ -12,7 +12,7 @@ var _SCU_DUE_CHIPS = [['due_today', 'Due today', '#B45309'], ['due_24h', 'Due in
 function _scuStoreHead() { return !!(_scu.data && _scu.data.store_head); }
 function _scuFirst(n) { n = String(n || '').trim().split(/\s+/)[0] || ''; return n.charAt(0).toUpperCase() + n.slice(1).toLowerCase(); }
 var _SCU_SORTS = [
-  ['due', 'Most overdue first'], ['months_missed', 'Months missed (high → low)'], ['amount_due', 'Amount due (high → low)'],
+  ['due', 'Pending 1st payment, then most overdue'], ['months_missed', 'Months missed (high → low)'], ['amount_due', 'Amount due (high → low)'],
   ['paid_desc', 'Instalments paid (high → low)'], ['paid_asc', 'Instalments paid (low → high)'], ['paid_amount', 'Paid amount (high → low)'],
   ['balance', 'Balance (high → low)'], ['next_due', 'Next due date (soonest)'], ['customer', 'Customer A → Z'], ['joined', 'Joined (newest)'], ['seller', 'Seller A → Z'], ['promise', 'Promise date (soonest)']
 ];

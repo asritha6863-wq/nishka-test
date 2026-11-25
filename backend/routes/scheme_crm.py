@@ -46,7 +46,7 @@ def _aware(dt):
 
 
 def _sig(pol: dict) -> str:
-    return f"{pol['lapse_months']}|{pol['full_clawback_below_installments']}|{pol['half_clawback_below_installments']}|v490"
+    return f"{pol['lapse_months']}|{pol['full_clawback_below_installments']}|{pol['half_clawback_below_installments']}|v598"
 
 
 def _crm_pipeline(pol: dict, today: date) -> list:
@@ -87,7 +87,7 @@ def _crm_pipeline(pol: dict, today: date) -> list:
         "days": {"$cond": [{"$and": [{"$ne": ["$$npd", None]}, {"$lt": ["$$npd", t]}]}, {"$dateDiff": {"startDate": npd_date, "endDate": today_date, "unit": "day"}}, 0]},
         "dtd": {"$cond": [{"$ne": ["$$npd", None]}, {"$dateDiff": {"startDate": today_date, "endDate": npd_date, "unit": "day"}}, None]},
     }, "in": {"$let": {"vars": {"state": state, "months": months}, "in": {
-        "state": "$$state", "rank": rank, "days_overdue": "$$days", "months_missed": "$$months", "amount_due": due_amt, "streak": streak, "as_of": t}}}}}}}
+        "state": "$$state", "rank": rank, "list_rank": {"$cond": [{"$eq": ["$$state", "pending"]}, 0, {"$add": [rank, 1]}]}, "days_overdue": "$$days", "months_missed": "$$months", "amount_due": due_amt, "streak": streak, "as_of": t}}}}}}}
     return [{"$set": {"crm": crm}}]
 
 
@@ -97,6 +97,7 @@ async def _ensure_indexes():
         return
     try:
         await db[COL].create_index([("source", 1), ("crm.rank", 1), ("crm.days_overdue", -1)], name="scheme_crm_rank")
+        await db[COL].create_index([("source", 1), ("crm.list_rank", 1), ("crm.days_overdue", -1)], name="scheme_crm_list_rank")   # pt.598
         await db[COL].create_index([("source", 1), ("store_branch", 1), ("crm.state", 1)], name="scheme_crm_branch_state")
         await db[COL].create_index([("source", 1), ("employee_id", 1)], name="scheme_employee")
         await db[FOLLOWUPS].create_index([("invoice_number", 1), ("at", -1)], name="followup_inv_at")

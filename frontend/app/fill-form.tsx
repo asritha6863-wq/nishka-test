@@ -341,7 +341,7 @@ export default function FillForm() {
           </View>
 
           {/* Progress Steps */}
-          <Text style={{ fontSize: 16, fontWeight: '600', marginBottom: 16, color: Colors.text }}>Progress Timeline</Text>
+          <Text style={{ fontSize: 16, fontWeight: '600', marginBottom: 16, color: Colors.textPrimary }}>Progress Timeline</Text>
           <View style={{ backgroundColor: Colors.white, borderRadius: 12, padding: 16 }}>
             {getProgressSteps().map((step, index) => (
               <View key={index} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: index < 3 ? 20 : 0 }}>
@@ -393,7 +393,7 @@ export default function FillForm() {
         </View>
 
         {/* Message Banner */}
-        {message && (
+        {!!message && (
           <View style={[
             styles.messageBanner,
             message.type === 'success' && styles.successBanner,
@@ -438,7 +438,7 @@ export default function FillForm() {
                   </View>
                 </View>
                 <Text style={styles.questionText}>{question.question_text}</Text>
-                {question.question_category && (
+                {!!question.question_category && (
                   <Text style={{ fontSize: 11, color: question.question_category === 'quantitative' ? '#2196F3' : '#9C27B0', marginBottom: 8, fontWeight: '600' }}>
                     {question.question_category === 'quantitative' ? 'Quantitative (Measurable)' : 'Qualitative (Non-measurable)'}
                   </Text>
@@ -526,7 +526,7 @@ export default function FillForm() {
                         );
                       });
                     })()}
-                    {answers[question.question_id] && (
+                    {!!answers[question.question_id] && (
                       <View style={styles.scoringResult}>
                         <Text style={styles.scoringResultText}>
                           {answers[question.question_id]} = {(() => {
@@ -557,7 +557,7 @@ export default function FillForm() {
                         </TouchableOpacity>
                       );
                     })}
-                    {answers[question.question_id] && (
+                    {!!answers[question.question_id] && (
                       <View style={styles.scoringResult}>
                         <Text style={styles.scoringResultText}>
                           {answers[question.question_id]} ({(question.custom_options || []).find((o: any) => o.label === answers[question.question_id])?.marks || 0}%) = {((parseFloat((question.custom_options || []).find((o: any) => o.label === answers[question.question_id])?.marks || '0') / 100) * (question.max_marks || 10)).toFixed(1)} / {question.max_marks || 10} marks

@@ -165,12 +165,51 @@ async def handle_statement(nums: list, sender: str, name: str) -> dict:
     return {"status": "statement_sent" if any(r["status"] == "statement_sent" for r in rows) else rows[0]["status"], "statements": rows}
 
 
+BOUNCE_SUBJ = re.compile(r"^\s*(undeliverable|undelivered|not delivered|delivery (status notification \(failure\)|has failed|failure|failed)|mail delivery (failed|failure|subsystem)"
+                         r"|returned mail|failure notice|non[- ]?delivery|message (not delivered|delivery failed|could not be delivered))", re.I)
+BOUNCE_SENDER = re.compile(r"(postmaster|mailer-daemon|microsoftexchange|mail delivery)", re.I)
+BOUNCE_REASON = re.compile(r"[^\n]*(couldn'?t be delivered|could not be delivered|wasn'?t found|does not exist|doesn'?t exist|address rejected|user unknown|no such user"
+                           r"|mailbox (is )?(unavailable|full|not found)|recipient (address )?rejected|\b5\.\d\.\d+\b)[^\n]*", re.I)
+ADDR_RX = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def is_bounce(subject: str, sender: str, text: str) -> bool:
+    """pt.598 — a delivery-failure report (not a 'delayed' notice) from the mail server."""
+    if re.search(r"delay", subject or "", re.I):
+        return False
+    return bool(BOUNCE_SUBJ.search(subject or "")) or (bool(BOUNCE_SENDER.search(sender or "")) and bool(BOUNCE_REASON.search((text or "")[:4000])))
+
+
+async def handle_bounce(nums: list, text: str, received) -> dict:
+    """pt.598 — the supplier e-mail of a PO bounced: pinned on the PO (fix the e-mail → send again) and the PO people are told."""
+    from routes.procurement import _hist
+    from routes.procurement_po_docs import BILL_SENDER, flag_email_problem, split_emails
+    po = await db.proc_purchase_orders.find_one({"number": {"$in": nums}}, {"_id": 0, "history": 0})
+    if not po:
+        return {"status": "unknown_po", "numbers": nums}
+    mails = po.get("supplier_emails") or []
+    last = [a.lower() for a in ((mails[-1].get("to_list") or split_emails(mails[-1].get("to"))) if mails else [])]
+    ever = {a.lower() for m in mails for a in (m.get("to_list") or split_emails(m.get("to")))}
+    found = [a for a in ADDR_RX.findall(text or "") if a.lower() in ever]
+    m = BOUNCE_REASON.search(text or "")
+    reason = re.sub(r"\s+", " ", m.group(0) if m else (text or "")[:200]).strip()[:240] or "the mail server could not deliver it"
+    to = found[0] if found else (mails[-1].get("to") if mails else "")
+    if found and found[0].lower() not in last:   # an older address — the latest send went elsewhere
+        await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"history": _hist(BILL_SENDER, "email_failed", f"An older e-mail to {to} bounced: {reason}")}})
+        return {"status": "bounce_noted", "number": po["number"], "to": to}
+    await flag_email_problem(po, "bounced", to, reason, at=_iso(received))
+    return {"status": "bounced", "number": po["number"], "po_id": po["po_id"], "to": to, "reason": reason}
+
+
 async def handle_mail(mail: dict, own_domain: str = "") -> dict:
     """mail = {subject, sender, sender_name, text, received}. Records the reply on the PO it names (pt.582 — at the time the mail arrived;
     a mail older than the PO's latest confirmation / query is only noted, never overrides it)."""
     from routes.procurement_po_docs import apply_supplier_ack
     from routes.travel_hotel_inbox import SKIP_RX, SKIP_SENDER
     subject, sender = mail.get("subject") or "", (mail.get("sender") or "").lower()
+    if is_bounce(subject, sender, mail.get("text") or ""):   # pt.598 — before the skip: a bounce names the PO in the returned subject
+        nums = po_numbers(subject) or po_numbers(mail.get("text") or "")
+        return await handle_bounce(nums, mail.get("text") or "", mail.get("received")) if nums else {"status": "skipped", "reason": "bounce without a PO number"}
     if SKIP_RX.search(subject.strip()) or SKIP_SENDER.search(sender) or (own_domain and sender.endswith("@" + own_domain)):
         return {"status": "skipped", "reason": "auto-reply / bounce / company mail"}
     text = new_part(mail.get("text") or "")
@@ -262,7 +301,7 @@ async def poll_once(manual: bool = False) -> dict:
                             r = {"status": "error", "error": str(e)[:200]}
                             out["errors"] += 1
                         if r.get("status") != "error":
-                            out["recorded" if r.get("status") in ("recorded", "statement_sent") else "ignored"] += 1
+                            out["recorded" if r.get("status") in ("recorded", "statement_sent", "bounced") else "ignored"] += 1
                         await db[SEEN].update_one({"msg_id": m["id"]}, {"$set": {"result": r}})
                     url = page.get("@odata.nextLink")
             await db[STATE].update_one({"key": "po_replies"}, {"$set": {"cursor": newest, "last_run": _now().isoformat(), "last_ok": _now().isoformat(), "last_error": None, "mailbox": mb,

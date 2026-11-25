@@ -7,7 +7,7 @@ import { money, fmtDate } from '../format';
 import { useAuth } from '../auth';
 import { SupplierBankFields } from './SupplierBankFields';
 
-export const BLANK_SUPPLIER = { name: '', contact_person: '', phone: '', email: '', address: '', address2: '', website: '', trn: '', iec_code: '', pan: '', rcmc: '', bank_beneficiary: '', bank_name: '', bank_account: '', bank_swift: '', bank_ifsc: '', bank_branch: '', bank_iban: '', bank_intermediaries: [], country: 'UAE', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
+export const BLANK_SUPPLIER = { name: '', contact_person: '', phone: '', whatsapp: '', email: '', address: '', address2: '', website: '', trn: '', iec_code: '', pan: '', rcmc: '', bank_beneficiary: '', bank_name: '', bank_account: '', bank_swift: '', bank_ifsc: '', bank_branch: '', bank_iban: '', bank_intermediaries: [], country: 'UAE', payment_terms: '30 days', lead_time_days: 7, categories: '', rating: 0, notes: '', is_active: true };
 /* pt.545 — country → tax number (UAE TRN 15 digits · Indian GSTIN 15 characters) and the only currency the supplier is ordered in */
 export const TAX = {
   UAE: { label: 'TRN (UAE VAT)', hint: '15 digits, e.g. 100551630500003', ok: (v) => /^\d{15}$/.test(v), cur: 'AED · local purchase' },
@@ -66,7 +66,8 @@ export function SupplierModal({ edit, setEdit, onSaved }) {
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="Name" className="sm:col-span-2"><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} data-testid="supplier-name" autoFocus /></Field>
             <Field label="Contact person"><Input value={edit.contact_person} onChange={(e) => setEdit({ ...edit, contact_person: e.target.value })} data-testid="supplier-contact" /></Field>
-            <Field label="Phone"><Input value={edit.phone} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} data-testid="supplier-phone" /></Field>
+            <Field label="Mobile"><Input value={edit.phone} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} data-testid="supplier-phone" /></Field>
+            <Field label="WhatsApp" hint="POs are not issued without e-mail, mobile and WhatsApp"><Input value={edit.whatsapp || ''} onChange={(e) => setEdit({ ...edit, whatsapp: e.target.value })} data-testid="supplier-whatsapp" /></Field>
             <Field label="Email" hint="Purchase orders are e-mailed here. Several addresses? Separate them with a comma — the PO goes to all and any of them can confirm"><Input value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} data-testid="supplier-email" /></Field>
             <Field label="Country" hint={tax ? <span data-testid="supplier-currency-hint">Ordered in {tax.cur}</span> : 'Pick the country — it sets the tax number type and the order currency'}>
               <Select value={edit.country || ''} onChange={(e) => setEdit({ ...edit, country: e.target.value })} data-testid="supplier-country">

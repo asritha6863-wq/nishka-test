@@ -171,9 +171,29 @@ def _locate_header(rows_iter) -> tuple:
     return None, " ".join(titles)
 
 
-def _report_to_date(title: str) -> Optional[str]:
-    m = re.search(r"\bto\s*:?\s*-?\s*(\d{1,2}/\d{1,2}/\d{4})", title or "", re.I)
-    return _date(m.group(1)) if m else None
+def report_as_of(paid_dates: List[str], uploaded_at: datetime) -> str:
+    """pt.598 — owner: a report is 'as of' the newest paid date in the file, never later than the day before the upload
+    (a file exported on the 25th holds the payments till the 24th)."""
+    from helpers.uae_date import UAE_TZ
+    before = (uploaded_at if uploaded_at.tzinfo else uploaded_at.replace(tzinfo=timezone.utc)).astimezone(UAE_TZ).date() - timedelta(days=1)
+    newest = max((d for d in paid_dates if d), default=None)
+    return min(newest, before.isoformat()) if newest else before.isoformat()
+
+
+async def fix_report_dates() -> int:
+    """pt.598 — one-off and idempotent: uploads whose 'report as of' is the upload day (or later) move to the day before."""
+    from helpers.uae_date import UAE_TZ
+    n = 0
+    async for b in db[BATCHES].find({}, {"_id": 0, "batch_id": 1, "uploaded_at": 1, "report_as_of": 1}):
+        ua = b.get("uploaded_at")
+        if not isinstance(ua, datetime) or not b.get("report_as_of"):
+            continue
+        before = ((ua if ua.tzinfo else ua.replace(tzinfo=timezone.utc)).astimezone(UAE_TZ).date() - timedelta(days=1)).isoformat()
+        if b["report_as_of"] > before:
+            await db[BATCHES].update_one({"batch_id": b["batch_id"]}, {"$set": {"report_as_of": before, "report_as_of_was": b["report_as_of"]}})
+            await db[COL].update_many({"paid_history.batch_id": b["batch_id"]}, {"$set": {"paid_history.$[e].report_as_of": before}}, array_filters=[{"e.batch_id": b["batch_id"]}])
+            n += 1
+    return n
 
 
 async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) -> dict:
@@ -242,7 +262,7 @@ async def import_pos_report(contents: bytes, filename: str, uploaded_by: str) ->
     by_type: Dict[str, int] = {}
     pending = withdrawn = 0
     dates = [p["invoice_date"] for p in parsed if p["invoice_date"]]
-    as_of = _report_to_date(title) or max([d for d in (dates + [p["last_installment_date"] for p in parsed if p["last_installment_date"]])] or [now.strftime("%Y-%m-%d")])
+    as_of = report_as_of([p["last_installment_date"] for p in parsed if p["last_installment_date"]], now)
     await _ensure_index()
     # only rows whose POS data (or seller link) changed are rewritten — a 4,000-row full export otherwise takes > 60 s
     existing = {d["invoice_number"]: d async for d in db[COL].find({"invoice_number": {"$in": [p["invoice_number"] for p in parsed]}}, {"_id": 0, "invoice_number": 1, "row_hash": 1, "installments_paid": 1, "paid_amount": 1, "crm.state": 1, "seller_assigned": 1})}

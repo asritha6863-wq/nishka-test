@@ -921,6 +921,8 @@ async def _deferred_boot():
             start_hotel_inbox_poller()
             from routes.procurement_inbox import start_po_reply_poller  # pt.516 — supplier PO replies (confirmed / query) from the same mailbox
             start_po_reply_poller()
+            from routes.tutorials import start_tutorial_jobs  # pt.598 — new-joiner guide pack on day one + background translations
+            start_tutorial_jobs()
             from routes.keep_warm import start_keep_warm_scheduler
             start_keep_warm_scheduler()
             from routes.whatsapp_nexus import start_nexus_watch_scheduler  # pt.465 — template approvals + auto "Nexus only"
@@ -1084,6 +1086,14 @@ async def _deferred_boot():
             logger.warning(f"ERP ticket type seed skipped: {_te}")
 
         try:
+            from routes.scheme_targets import fix_report_dates  # pt.598 — 'report as of' = never the upload day itself
+            _rd = await fix_report_dates()
+            if _rd:
+                logger.info(f"[scheme] report dates moved to the day before the upload: {_rd}")
+        except Exception as _rde:
+            logger.warning(f"scheme report date fix skipped: {_rde}")
+
+        try:
             await ai_voice.ensure_indexes()  # pt.462 — TTS cache (7-day TTL)
         except Exception as _ve:
             logger.warning(f"ai voice indexes skipped: {_ve}")
@@ -1147,11 +1157,26 @@ async def shutdown_db_client():
 # Serve portal static JS files via explicit routes (not mount)
 _portal_js_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "js")
 
+_LOCKED_PORTAL_JS = {"manual.js"}   # pt.598 — served only through /api/portal-manual.js to a signed-in admin
+
+
+@app.get("/api/portal-manual.js", include_in_schema=False)
+async def serve_locked_manual(request: Request):
+    """pt.598 — the full manual opens only after an admin signs in to the portal."""
+    from helpers.session_auth import actor_rank
+    from starlette.responses import Response
+    import pathlib
+    if actor_rank(getattr(request.state, "auth_user", None)) < 1000:
+        raise HTTPException(status_code=403, detail="The full manual opens only for an admin signed in to the portal")
+    return Response(content=pathlib.Path(os.path.join(_portal_js_dir, "manual.js")).read_bytes(), media_type="application/javascript",
+                    headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache", "Expires": "0"})
+
+
 @app.get("/api/portal-assets/{filename}", include_in_schema=False)
 async def serve_portal_js(filename: str):
     """Serve portal JS module files with no-cache headers"""
     file_path = os.path.join(_portal_js_dir, filename)
-    if os.path.exists(file_path) and filename.endswith('.js'):
+    if os.path.exists(file_path) and filename.endswith('.js') and filename not in _LOCKED_PORTAL_JS:
         from starlette.responses import Response
         import pathlib
         content = pathlib.Path(file_path).read_bytes()

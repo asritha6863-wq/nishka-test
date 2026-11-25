@@ -1,6 +1,7 @@
 """pt.597 — English source of the module tutorials (translated on demand, see routes/tutorials.py).
 [[...]] marks an app label (button / tab / field) — shown bold and never translated, because the app itself is in English.
-`modules` = the /my-modules keys that unlock the tutorial · `who: "managers"` marks a step meant for managers / store heads."""
+`modules` = the /my-modules keys that unlock the tutorial · `who: "managers"` marks a step meant for managers / store heads.
+pt.598 — every guide ends with a 3-question `quiz` (`answer` = index of the right option; the options are translated, the answer is not)."""
 import hashlib
 import json
 
@@ -43,6 +44,11 @@ TUTORIALS = [
          {"title": "Problem came back?", "image": "",
           "body": "A closed ticket can be reopened for a few days — the ticket shows the last date. After that, raise a follow-up ticket; "
                   "it is linked to the old one so IT sees the history."},
+     ],
+     "quiz": [
+         {"q": "Who approves your ticket first?", "options": ["IT, as soon as you submit", "Your store manager, then the store director", "Mr. Javeed"], "answer": 1},
+         {"q": "When does the repair clock (SLA) start?", "options": ["When you submit the ticket", "Only after the ticket is approved", "When IT calls you"], "answer": 1},
+         {"q": "IT finished the job but it still does not work. What do you do?", "options": ["Tap No, Still Broken and say why", "Give it 5 stars anyway", "Wait and say nothing"], "answer": 0},
      ]},
     {"key": "attendance", "icon": "time-outline", "color": "#0277BD", "modules": ["attendance", "duty_roster", "duty-roster"],
      "title": "Attendance, leave and duty roster",
@@ -72,6 +78,11 @@ TUTORIALS = [
          {"title": "Managers: plan the roster", "image": "a6-roster.jpg", "who": "managers",
           "body": "Home → [[Duty Roster]] → [[New roster]]. Plan the two weeks and submit it; the store director approves it in [[Approvals inbox]]. "
                   "A change after publishing needs a reason and two approvals. [[Weekly offs]] and [[Fairness]] help you share days off evenly."},
+     ],
+     "quiz": [
+         {"q": "How many late minutes are allowed per pay period before half a day is cut?", "options": ["10 minutes", "30 minutes", "60 minutes"], "answer": 1},
+         {"q": "You step out during your shift. What do you tap?", "options": ["Check Out", "Going Out, then I'm Back (Return)", "Request Leave"], "answer": 1},
+         {"q": "Where do you see your shifts for the next two weeks?", "options": ["My Duty", "Holidays", "My Leaves"], "answer": 0},
      ]},
     {"key": "procurement", "icon": "cart-outline", "color": "#2E7D32", "modules": ["procurement"],
      "title": "Raise a procurement request",
@@ -98,6 +109,11 @@ TUTORIALS = [
          {"title": "Follow it to the PO", "image": "p6-requests.jpg",
           "body": "The [[Requests]] tab shows [[Open]], [[Awaiting approval]] and [[Approved & ordered]]. Open a request to see where it is, read the "
                   "comments and see the PO. When the goods arrive, tap [[Received]]."},
+     ],
+     "quiz": [
+         {"q": "You need packaging bags that HO already keeps in stock. Which request is it?", "options": ["Purchase", "Issue from HO", "Bill approval"], "answer": 1},
+         {"q": "Who gets the alert to approve your request?", "options": ["Everyone in the chain at once", "Only the person whose turn it is", "Only Finance"], "answer": 1},
+         {"q": "The goods have arrived. What do you do in the request?", "options": ["Tap Received", "Raise a new request", "Nothing"], "answer": 0},
      ]},
     {"key": "walkins_crm", "icon": "people-outline", "color": "#E65100", "modules": ["walk_ins", "walk-ins", "crm"],
      "title": "Walk-ins and CRM",
@@ -117,6 +133,11 @@ TUTORIALS = [
          {"title": "Leads and follow-ups", "image": "",
           "body": "If you have [[Leads]] and [[Follow-ups]] in CRM, record every call or visit with [[Log follow-up]] so no customer is forgotten. "
                   "Phone numbers stay hidden — always call through the app."},
+     ],
+     "quiz": [
+         {"q": "A group of 3 people walks in to shop. What do you log?", "options": ["3 on the keypad, who attends them, then SALES", "Three entries of 1 as SCHEME", "Nothing until they buy"], "answer": 0},
+         {"q": "A customer leaves without buying. Where do you note it?", "options": ["Walk-Outs → Log Walk-Out", "Helpdesk", "CRM → Occasions"], "answer": 0},
+         {"q": "When do you tap the green tick on a birthday or anniversary?", "options": ["As soon as you tap Call", "Only after you really wished the customer", "At the end of the month"], "answer": 1},
      ]},
     {"key": "incentives", "icon": "trophy-outline", "color": "#B8860B", "modules": ["incentives"],
      "title": "My incentives and fines",
@@ -140,6 +161,112 @@ TUTORIALS = [
          {"title": "Managers and store heads", "image": "", "who": "managers",
           "body": "If a finished ticket is not confirmed in time, the store manager and the store head are each fined AED 50. Confirm finished tickets "
                   "within 3 days to avoid it."},
+     ],
+     "quiz": [
+         {"q": "How many mistakes are only warnings?", "options": ["The first 1", "The first 3", "The first 5"], "answer": 1},
+         {"q": "What is the fine for the 4th mistake?", "options": ["AED 50", "AED 100", "AED 150"], "answer": 0},
+         {"q": "What does the Branch Leaderboard show about you?", "options": ["Your sales amounts", "Only your GP achievement %", "Your fines"], "answer": 1},
+     ]},
+    {"key": "travel", "icon": "airplane-outline", "color": "#1D4ED8", "modules": ["travel"],
+     "title": "Request business travel",
+     "summary": "Ask for a flight, a hotel or a local trip, get it approved and claim your expenses.",
+     "steps": [
+         {"title": "Open Travel", "image": "tr1-travel.jpg",
+          "body": "Home → [[Travel]]. Your open trips are listed under [[My trips]]. Tap [[New travel request]] for a flight, [[Local travel]] for a taxi or "
+                  "intercity trip, or [[Hotel booking (stay only)]] when you only need a hotel."},
+         {"title": "Fill your traveler profile once", "image": "",
+          "body": "The first time, tap the orange box and fill in your gender, date of birth, nationality, passport number and expiry. It is filled in for "
+                  "every request after that. Passport and ID numbers are encrypted — other travelers only see them masked."},
+         {"title": "Who is travelling", "image": "tr2-new.jpg",
+          "body": "Pick [[Air travel]], [[Local travel]] or [[Hotel only]] at the top. You are added as the traveler; tap [[Add colleague]] when a group "
+                  "travels together — it is one request, approved, booked and billed as one trip. Fill [[Advance]] and [[Per diem days]] only if needed."},
+         {"title": "See who will approve", "image": "",
+          "body": "The [[Who will approve]] box shows the chain before you submit — for example your line manager, the store director, the Operations Head "
+                  "and then the travel desk. Each approver gets a 09:00 summary of what waits for them. Travel above your grade or at short notice may "
+                  "need the Operations Head's confirmation."},
+         {"title": "Trip details", "image": "tr3-trip.jpg",
+          "body": "Choose the [[Reason for travel]] and write a [[Short description]]. Set the [[Trip type]] ([[One-way]], [[Return]] or [[Multi-city]]), "
+                  "the [[From city]] and [[To city]], the [[Departure]] and [[Return]] dates and your preferred time. A [[Purchase]] trip also needs the "
+                  "supplier and the expected purchase value."},
+         {"title": "Flight, hotel and extras", "image": "tr4-extras.jpg",
+          "body": "Under [[Flight]] pick the class — the app shows what your grade allows. Tick [[Hotel needed]] for a stay, [[Airport transfer / local "
+                  "transport needed]] for a car, and urgent travel only when it really is urgent. Tap [[Submit for approval]], or [[Save as draft]] to "
+                  "finish later."},
+         {"title": "Managers: approve or reject", "image": "", "who": "managers",
+          "body": "When a trip waits for you, open it from the alert and tap [[Approve]], [[Reject]] or [[Send back]] with a comment. Approved trips go "
+                  "to the travel desk."},
+         {"title": "Pick your option", "image": "",
+          "body": "The travel desk sends flight and hotel options. Open the trip, choose one and tap [[Select these options]]. If none fits, tap "
+                  "[[Ask the desk for alternatives]]. An option above the limit goes back to the Operations Head."},
+         {"title": "Tickets and changes", "image": "",
+          "body": "When it is booked, your e-tickets and hotel voucher are in the trip, and [[Download trip pack (PDF)]] keeps everything in one file. "
+                  "Need a date change, a name correction or a cancellation? Tap [[Raise a change / cancellation]]."},
+         {"title": "Claim your expenses", "image": "",
+          "body": "After the trip, tap [[File an expense claim]]. Add each expense and snap a photo of every receipt — the app reads the amount, so check "
+                  "it. Tap [[Submit claim]]: your store head or HOD approves and Accounts pays you."},
+     ],
+     "quiz": [
+         {"q": "Three colleagues travel to the same meeting. How many requests?", "options": ["One request — add the colleagues", "Three separate requests", "No request, just tell the travel desk"], "answer": 0},
+         {"q": "None of the flight options from the travel desk suits you. What do you do?", "options": ["Book one yourself", "Tap Ask the desk for alternatives", "Cancel the trip"], "answer": 1},
+         {"q": "How do you get your money back for a taxi or a meal on the trip?", "options": ["Give the bills to HR next month", "File an expense claim with a photo of each receipt", "Add it to the advance"], "answer": 1},
+     ]},
+    {"key": "sops", "icon": "document-text-outline", "color": "#3949AB", "modules": ["sop"],
+     "title": "Read and follow SOPs",
+     "summary": "Find the right SOP, acknowledge it and finish your daily checklist.",
+     "steps": [
+         {"title": "Open SOPs", "image": "s1-sops.jpg",
+          "body": "Tap [[SOPs]] at the bottom of the app. There are two tabs: [[Daily Checklist]] for today's tasks and [[All SOPs]] for the SOP library."},
+         {"title": "Find an SOP", "image": "s2-search.jpg",
+          "body": "Open [[All SOPs]] and type what you need, or tap a quick search such as [[Sales]], [[Discount]], [[Offer]], [[Greeting]], [[Grooming]] "
+                  "or [[Customer]]. Each card shows the SOP code, the title and who it is for."},
+         {"title": "Read the steps", "image": "s3-sop.jpg",
+          "body": "Open the SOP. Check the version and [[Applicable to]], then tap each of the [[Procedure Steps]] to read it. If there is a form or a "
+                  "picture, tap [[View Attachment]]."},
+         {"title": "Acknowledge it", "image": "s4-ack.jpg",
+          "body": "At the bottom, tap [[I Acknowledge]]. This confirms you have read and understood the SOP and records the date. Acknowledge only "
+                  "after you have read every step."},
+         {"title": "Your daily checklist", "image": "",
+          "body": "SOPs with daily tasks appear in [[Daily Checklist]] after you acknowledge them. Tick each task when it is done; [[Today's Progress]] "
+                  "shows how much is complete. Finish the list every day."},
+         {"title": "Your SOP compliance", "image": "",
+          "body": "Home → [[SOP Platform]] shows your [[SOP Compliance]]: how many of the SOPs for your job you have acknowledged and how many are still "
+                  "pending. Keep it at 100%."},
+     ],
+     "quiz": [
+         {"q": "When should you tap I Acknowledge?", "options": ["As soon as the SOP opens", "Only after reading every step", "At the end of the month"], "answer": 1},
+         {"q": "Where do you find today's SOP tasks?", "options": ["Daily Checklist", "Helpdesk", "Incentives"], "answer": 0},
+         {"q": "You need the rule for giving a discount. What is the quickest way?", "options": ["Ask a colleague", "All SOPs → tap Discount", "Raise a ticket"], "answer": 1},
+     ]},
+    {"key": "assessments", "icon": "clipboard-outline", "color": "#6A1B9A", "modules": ["appraisals", "assessments"],
+     "title": "Fill your assessment",
+     "summary": "Rate yourself honestly, submit on time and follow the review.",
+     "steps": [
+         {"title": "Open Assessments", "image": "",
+          "body": "Tap [[Assessments]] at the bottom of the app. The forms HR sends you are listed under [[My Forms]] with their status: [[NOT FILLED]], "
+                  "[[IN PROGRESS]], [[SUBMITTED]], [[UNDER REVIEW]], [[APPROVED]] or [[REJECTED]]. You get a WhatsApp when a new form is published and a "
+                  "reminder before it closes."},
+         {"title": "Open your form", "image": "as1-form.jpg",
+          "body": "Tap the form. The top explains what it is about and shows your name and ID. Each question shows the most marks you can get."},
+         {"title": "Rate each question", "image": "as2-rate.jpg",
+          "body": "Under [[Select your rating]] tap the answer that is true for you — [[Excellent]], [[Very Good]], [[Good]], [[Average]] or [[Poor]]. "
+                  "The marks for each answer are shown next to it. Some questions ask for a number, such as your achievement %."},
+         {"title": "Be honest", "image": "",
+          "body": "Answer for yourself, the way you really work. Questions about your store manager and store head help the company improve its "
+                  "leadership — answer them truthfully too."},
+         {"title": "Comments and submit", "image": "",
+          "body": "Add [[Additional Comments (Optional)]] if you want to explain anything. Check [[YOUR TOTAL SCORE]], then tap [[Submit for Review]]. "
+                  "After submitting you cannot change your answers, so check them first."},
+         {"title": "Follow the review", "image": "",
+          "body": "Open the form again to see the [[Progress Timeline]] and [[Next Approval By:]] — who has it now. If it comes back as "
+                  "[[RETURNED – UPDATE]], read the comment, fix your answers and submit again."},
+         {"title": "Managers: review your team", "image": "", "who": "managers",
+          "body": "Open [[Pending Review]] and tap a form. Read each answer. If you are a middle step, tap [[Approve & forward]] — or send it back with a "
+                  "comment so the person can fix it (they see [[RETURNED – UPDATE]]). The last reviewer gives the rating, writes the comments and submits."},
+     ],
+     "quiz": [
+         {"q": "Where do you find the forms HR sent you?", "options": ["Assessments → My Forms", "SOPs → All SOPs", "Profile → Edit profile"], "answer": 0},
+         {"q": "Can you change your answers after Submit for Review?", "options": ["Yes, any time", "No — check them before you submit", "Only on Fridays"], "answer": 1},
+         {"q": "Where do you see who has your form now?", "options": ["Progress Timeline → Next Approval By", "Ask a colleague", "SOPs → Daily Checklist"], "answer": 0},
      ]},
 ]
 
@@ -151,7 +278,8 @@ def by_key(key: str):
 
 
 def source_text(t: dict) -> dict:
-    return {"title": t["title"], "summary": t["summary"], "steps": [{"title": s["title"], "body": s["body"]} for s in t["steps"]]}
+    return {"title": t["title"], "summary": t["summary"], "steps": [{"title": s["title"], "body": s["body"]} for s in t["steps"]],
+            "quiz": [{"q": x["q"], "options": x["options"]} for x in t.get("quiz") or []]}
 
 
 def source_hash(t: dict) -> str:

@@ -9,9 +9,11 @@ import { useAuthStore } from '../../../store/authStore';
 import Colors from '../../../constants/Colors';
 import { PrivacyShield } from '../../../components/PrivacyShield';
 import { LabelText, LangChips, DEFAULT_LANGS, loadLang, saveLang } from '../../../components/help/TutorialBits';
+import { TutorialQuiz, QuizQ } from '../../../components/help/TutorialQuiz';
 
 type Step = { title: string; body: string; image_url: string; who: string };
-type Doc = { key: string; title: string; summary: string; color: string; translating: boolean; asked_lang: string; steps: Step[] };
+type Doc = { key: string; title: string; summary: string; color: string; translating: boolean; asked_lang: string; steps: Step[]; quiz?: QuizQ[];
+  my_quiz?: { first: { score: number; total: number } } | null };
 
 /** pt.597 — one guide, one step per screen, inside PrivacyShield (no screenshots on the phone, watermark on the web). */
 export default function TutorialViewer() {
@@ -21,6 +23,7 @@ export default function TutorialViewer() {
   const [doc, setDoc] = useState<Doc | null>(null);
   const [err, setErr] = useState('');
   const [i, setI] = useState(0);
+  const [quizOn, setQuizOn] = useState(false);
   const [tokReady, setTokReady] = useState(false);
   const scroll = useRef<any>(null);
   const { height } = useWindowDimensions();
@@ -55,6 +58,8 @@ export default function TutorialViewer() {
   const pick = (c: string) => { setLang(c); saveLang(c); load(c); };
   const step = doc?.steps[i];
   const last = !!doc && i === doc.steps.length - 1;
+  const hasQuiz = !!doc?.quiz?.length;
+  const toList = () => router.replace('/help/tutorials' as any);
   const langName = DEFAULT_LANGS.find((l) => l.code === doc?.asked_lang)?.name || '';
 
   return (
@@ -69,7 +74,10 @@ export default function TutorialViewer() {
         <View style={styles.langBar}><LangChips langs={DEFAULT_LANGS} value={lang} onChange={pick} small /></View>
         {err ? <Text style={styles.err} testID="tutorial-error">{err}</Text> : null}
         {!doc && !err ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 50 }} /> : null}
-        {doc && step ? (
+        {doc && quizOn && hasQuiz ? (
+          <TutorialQuiz tutorialKey={doc.key} quiz={doc.quiz!} lang={lang} color={doc.color} previous={doc.my_quiz?.first} onDone={toList} />
+        ) : null}
+        {doc && step && !quizOn ? (
           <>
             <View style={styles.bars} testID="tutorial-progress">
               {doc.steps.map((_, n) => <TouchableOpacity key={n} onPress={() => go(n)} style={[styles.bar, n <= i && { backgroundColor: doc.color }]} testID={`tutorial-bar-${n}`} />)}
@@ -92,8 +100,9 @@ export default function TutorialViewer() {
               <TouchableOpacity onPress={() => go(i - 1)} disabled={i === 0} style={[styles.navBtn, styles.prev, i === 0 && { opacity: 0.35 }]} testID="tutorial-prev">
                 <Ionicons name="chevron-back" size={18} color={Colors.primaryDark} /><Text style={styles.prevText}>Back</Text>
               </TouchableOpacity>
-              <TouchableOpacity onPress={() => (last ? router.replace('/help/tutorials' as any) : go(i + 1))} style={[styles.navBtn, { backgroundColor: doc.color }]} testID={last ? 'tutorial-done' : 'tutorial-next'}>
-                <Text style={styles.nextText}>{last ? 'Done' : 'Next'}</Text><Ionicons name={last ? 'checkmark' : 'chevron-forward'} size={18} color="#fff" />
+              <TouchableOpacity onPress={() => (last ? (hasQuiz ? setQuizOn(true) : toList()) : go(i + 1))} style={[styles.navBtn, { backgroundColor: doc.color }]}
+                testID={last ? (hasQuiz ? 'tutorial-quiz-start' : 'tutorial-done') : 'tutorial-next'}>
+                <Text style={styles.nextText}>{last ? (hasQuiz ? 'Quick quiz' : 'Done') : 'Next'}</Text><Ionicons name={last ? (hasQuiz ? 'help-circle-outline' : 'checkmark') : 'chevron-forward'} size={18} color="#fff" />
               </TouchableOpacity>
             </View>
           </>

@@ -55,6 +55,84 @@ async def supplier_to(po: dict) -> list:
         if got:
             return got
     return []
+
+
+async def supplier_contacts(po: dict) -> dict:
+    """pt.598 — the e-mail, mobile and WhatsApp a PO needs before it is issued (supplier card first, then the PO's own copy)."""
+    from routes.procurement_grnproof import _digits_phone
+    s = (await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "email": 1, "phone": 1, "whatsapp": 1}) if po.get("supplier_id") else None) or {}
+    c = po.get("supplier") or {}
+    email = ", ".join(a for a in split_emails(s.get("email") or c.get("email")) if EMAIL_RE.match(a))
+    phone, wa = (s.get("phone") or c.get("phone") or "").strip(), (s.get("whatsapp") or c.get("whatsapp") or "").strip()
+    missing = [k for k, v in (("e-mail", email), ("mobile number", _digits_phone(phone)), ("WhatsApp number", _digits_phone(wa))) if not v]
+    return {"email": email, "phone": phone, "whatsapp": wa, "missing": missing}
+
+
+def require_contacts(c: dict) -> None:
+    if c["missing"]:
+        raise HTTPException(status_code=400, detail=f"Add the supplier's {' and '.join(c['missing'])} before issuing — the PO goes to the supplier by e-mail and WhatsApp")
+
+
+class ContactsIn(BaseModel):
+    email: str = ""
+    phone: str = ""
+    whatsapp: str = ""
+
+
+@router.put("/purchase-orders/{po_id}/supplier-contacts")
+async def set_supplier_contacts(po_id: str, body: ContactsIn, request: Request):
+    """pt.598 — fix the supplier's e-mail / mobile / WhatsApp from the PO (issue window, failed-e-mail banner); saved on the supplier card too."""
+    from routes.procurement import _ctx, _get_po, _hist, _now, can_manage_po, get_po
+    from routes.procurement_grnproof import _digits_phone
+    actor, settings, caps = await _ctx(request)
+    po = await _get_po(po_id, actor, caps)
+    if not await can_manage_po(po, actor, caps):
+        raise HTTPException(status_code=403, detail="Only procurement, the person who raised this PO or the category's PO owner can change the supplier's contacts")
+    tos = split_emails(body.email)
+    if not tos or bad_emails(tos):
+        raise HTTPException(status_code=400, detail=f"“{bad_emails(tos)[0]}” is not a valid e-mail address" if tos else "Type the supplier's e-mail")
+    for label, v in (("mobile number", body.phone), ("WhatsApp number", body.whatsapp)):
+        if not _digits_phone(v):
+            raise HTTPException(status_code=400, detail=f"Type the supplier's {label} with the country code (e.g. +971 50 123 4567)")
+    new = {"email": ", ".join(tos), "phone": body.phone.strip(), "whatsapp": body.whatsapp.strip()}
+    old = await supplier_contacts(po)
+    diff = [f"{k} {old[k] or '—'} → {v}" for k, v in new.items() if v != old[k]]
+    if not diff:
+        return {"ok": True, "changed": False, "po": await get_po(po_id, request)}
+    if po.get("supplier_id"):
+        await db.proc_suppliers.update_one({"supplier_id": po["supplier_id"]}, {"$set": {**new, "updated_at": _now()}})
+    await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$set": {f"supplier.{k}": v for k, v in new.items()} | {"updated_at": _now()},
+                                                                 "$push": {"history": _hist(actor, "supplier_contacts", "Supplier contacts updated — " + " · ".join(diff))}})
+    return {"ok": True, "changed": True, "po": await get_po(po_id, request)}
+
+
+async def flag_email_problem(po: dict, kind: str, to: str, reason: str, at: Optional[str] = None, actor: Optional[dict] = None, notify: bool = True) -> dict:
+    """pt.598 — a supplier e-mail that failed to send or bounced back (read from the Nishka One inbox) is pinned on the PO until a send works."""
+    from routes.procurement import _hist, _now
+    prob = {"kind": kind, "to": to, "reason": reason[:300], "at": at or _now().isoformat()}
+    verb = "bounced back" if kind == "bounced" else "could not be sent"
+    await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$set": {"email_problem": prob},
+                                                                       "$push": {"history": _hist(actor or BILL_SENDER, "email_failed", f"E-mail to {to} {verb}: {prob['reason']}")}})
+    if notify:
+        alerts.kick(_tell_email_problem(po, prob, verb))
+    return prob
+
+
+async def _tell_email_problem(po: dict, prob: dict, verb: str) -> None:
+    from routes.ticket_escalation import _ping
+    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1, "requested_by": 1}) or {}
+    mails = po.get("supplier_emails") or []
+    ids = [str(((mails[-1].get("by") or {}) if mails else {}).get("employee_id") or ""), str((pr.get("requested_by") or {}).get("employee_id") or "")]
+    ids += [p["employee_id"] for p in await alerts.po_team(pr, {})]
+    sup = (po.get("supplier") or {}).get("name") or "the supplier"
+    title = f"{po['number']} — supplier e-mail {verb}"
+    msg = f"The e-mail of {po['number']} to {prob['to']} ({sup}) {verb}: {prob['reason']}. Open the PO, fix the supplier's e-mail and send it again."
+    wa = f"*{po['number']} — e-mail to the supplier {verb}*\n{sup}\nTo: {prob['to']}\nReason: {prob['reason']}\n\nOpen the PO in Nishka One → Fix e-mail → Send again."
+    for eid in dict.fromkeys(i for i in ids if i and i != "system"):
+        try:
+            await _ping(eid, title, msg, wa, "po_email_problem", po["po_id"], reference_type="purchase_order")
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[po-mail] problem alert to %s failed: %s", eid, e)
 _default_logo: Optional[bytes] = None
 
 
@@ -516,7 +594,7 @@ async def email_po_to_supplier(po_id: str, body: EmailIn, request: Request):
 async def _wa_nudge(po: dict, settings: dict, actor: dict, to: str) -> Optional[dict]:
     """pt.582 — owner: with the PO e-mail the supplier gets a WhatsApp from the company number: open the e-mail and click ACCEPT first."""
     from routes.procurement import _hist, _now, _who
-    sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1}) or {}
+    sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "whatsapp": 1}) or {}
     phone = _supplier_phone(po, sup)
     if not phone:
         return None
@@ -560,13 +638,14 @@ async def send_po_email(po: dict, actor: dict, settings: dict, to: str = "", not
         res = {"success": False, "error": str(e)}
     status = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else "failed"
     if status == "failed":
+        await flag_email_problem(po, "failed", to, str(res.get("error") or "unknown error"), actor=actor, notify=auto)   # pt.598 — pinned on the PO
         raise HTTPException(status_code=502, detail=f"E-mail could not be sent: {res.get('error') or 'unknown error'}")
     rec = {"at": _now(), "by": _who(actor), "to": to, "to_list": tos, "cc": cc, "cc_names": cc_names, "status": status, "version": int(po.get("version") or 0), "note": (note or "").strip()[:500], "size": len(pdf), "auto": auto}
     txt = (f"PDF v{rec['version']} e-mailed to {to}" + ((" for acceptance (automatically, bill approved)" if b else " for acceptance (automatically — every sign-off was in)") if auto else " for acceptance" if b else "") + (f" (cc {', '.join(cc_names)})" if cc_names else "")
            + (" — suppressed on preview (Safety Mode)" if status == "suppressed" else ""))
     await db.proc_purchase_orders.update_one({"po_id": po_id}, {"$push": {"supplier_emails": rec, "history": _hist(actor, "emailed_supplier", txt)},
                                                                  "$set": {"emailed_at": rec["at"], "emailed_to": to, "emailed_status": status, "updated_at": _now(),
-                                                                          **({} if typed else {"supplier.email": to})}})
+                                                                          **({} if typed else {"supplier.email": to})}, "$unset": {"email_problem": ""}})
     await _audit(actor, "po_emailed", "purchase_order", po_id, po["number"], f"{to} · {status}" + (" · auto" if auto else ""), po.get("branch", ""))
     if wa_nudge:
         try:
@@ -1012,7 +1091,7 @@ async def whatsapp_po_to_supplier(po_id: str, body: WhatsAppIn, request: Request
     if po["status"] not in EMAILABLE:
         raise HTTPException(status_code=400, detail=f"A {po['status']} purchase order cannot be sent to the supplier")
     require_signatures(await signature_status(po), "sent")
-    sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "email": 1}) or {}
+    sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "whatsapp": 1, "email": 1}) or {}
     phone = _digits_phone(body.phone or "") if (body.phone or "").strip() else _supplier_phone(po, sup)
     mode = body.mode if body.mode in ("send", "share") else "link"
     if mode == "send" and not phone:
@@ -1063,7 +1142,8 @@ def ack_max(settings: Optional[dict]) -> Optional[int]:
 
 def _supplier_phone(po: dict, sup: Optional[dict] = None) -> str:
     from routes.procurement_grnproof import _digits_phone
-    return _digits_phone((po.get("supplier") or {}).get("phone") or (sup or {}).get("phone") or "")
+    c, s = po.get("supplier") or {}, sup or {}   # pt.598 — the supplier's WhatsApp number first, else the mobile
+    return _digits_phone(c.get("whatsapp") or s.get("whatsapp") or "") or _digits_phone(c.get("phone") or s.get("phone") or "")
 
 
 def ack_state(po: dict, now: Optional[datetime] = None, settings: Optional[dict] = None) -> dict:
@@ -1114,7 +1194,7 @@ async def send_ack_reminder(po: dict, settings: dict, actor: Optional[dict] = No
     from routes.procurement import _audit, _hist, _now, po_pdf_context
     from routes.whatsapp_service import send_whatsapp_text
     mails = po.get("supplier_emails") or []
-    sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "email": 1}) or {}
+    sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "whatsapp": 1, "email": 1}) or {}
     to = ", ".join(await supplier_to(po))   # pt.568 — supplier card first
     phone = _supplier_phone(po, sup)
     use_email = settings.get("ack_chase_email", True) and bool(to)

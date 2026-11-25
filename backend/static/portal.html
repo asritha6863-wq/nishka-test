@@ -848,6 +848,9 @@ function canSeeDashboard() {
 // every item below. Users with only a `portal_access` whitelist see
 // only the items whose key is in their list — used by the Accounts team
 // to access Sales + Payroll modules without full admin.
+function _isManualAdmin() {
+  return !!currentUser && (currentUser.is_admin === true || String(currentUser.role || '').toLowerCase() === 'superadmin');
+}
 function renderSidebar() {
   const isAdmin = currentUser && currentUser.is_admin;
   const hasPortalList = currentUser && Array.isArray(currentUser.portal_access) && currentUser.portal_access.length > 0;
@@ -856,8 +859,8 @@ function renderSidebar() {
   // it via canSeeModule; a scoped user (e.g. an Employee granted only Stock Turn)
   // no longer auto-sees the company Dashboard (all-staff document expiry, SMTP).
   let html = '';
-  // pt.214 — Manual / Help is available to EVERY portal user (not gated), always first.
-  html += '<div class="nav-item" onclick="navigate(\'manual\')" data-testid="nav-manual" style="font-weight:700;color:#C04365">&#128216; Manual / Help</div>';
+  // pt.598 — the full Manual / Help opens only for an admin signed in to the portal (staff read their module guides in the app)
+  if (_isManualAdmin()) html += '<div class="nav-item" onclick="navigate(\'manual\')" data-testid="nav-manual" style="font-weight:700;color:#C04365">&#128216; Manual / Help</div>';
   // pt.597 — module tutorials (send to the team · who opened · PDF / PowerPoint) — HR and admins
   if (currentUser && (['superadmin', 'hr'].includes(String(currentUser.role || '').toLowerCase()) || currentUser.is_admin === true)) html += '<div class="nav-item" data-nav="tutorials" onclick="navigate(\'tutorials\')" data-testid="nav-tutorials" style="font-weight:700;color:#C04365">&#127891; Tutorials (send to team)</div>';
   if (canSeeDashboard()) {
@@ -2045,7 +2048,17 @@ async function renderPage(page) {
     }
   };
   // Load (or re-load) a portal-assets script; resolves true on load, false on error/timeout.
-  const _loadScript = (file) => new Promise((resolve) => {
+  const _loadLockedManual = async () => {   // pt.598 — the manual is sent only to a signed-in admin (never a public file link)
+    try {
+      const r = await fetch('/api/portal-manual.js?v=' + Date.now());
+      if (!r.ok) return false;
+      const s = document.createElement('script');
+      s.textContent = await r.text();
+      document.head.appendChild(s);
+      return true;
+    } catch (e) { return false; }
+  };
+  const _loadScript = (file) => file === 'manual.js' ? _loadLockedManual() : new Promise((resolve) => {
     const s = document.createElement('script');
     s.src = '/api/portal-assets/' + file + '?v=' + Date.now();
     s.async = false;
@@ -2087,7 +2100,9 @@ async function renderPage(page) {
   // loading placeholder on screen forever.
   try {
     switch(page) {
-      case 'manual': if (await _ensure('renderManual', 'manual.js')) await _safeCall('Manual / Help', () => renderManual(c)); break;
+      case 'manual': if (!_isManualAdmin()) { c.innerHTML = '<div class="card" data-testid="manual-locked"><h3 style="margin:0 0 6px;color:#C04365">The full manual is for admins</h3><p style="color:#666;margin:0">Your step-by-step guides are in the Nishka One app → <b>Profile → User Manual</b>.</p></div>'; break; }
+        if (typeof window.renderManual !== 'function') await _loadLockedManual();
+        if (await _ensure('renderManual', 'manual.js')) await _safeCall('Manual / Help', () => renderManual(c)); break;
       case 'tutorials': if (await _ensure('renderTutorialsAdmin', 'tutorials-admin.js')) await _safeCall('Tutorials', () => renderTutorialsAdmin(c)); break;
       case 'dashboard': { const _html = await dashboardPage(); if (_myToken !== _renderToken) break; c.innerHTML = _html; break; }
       case 'upload': c.innerHTML = uploadPage(); loadUploadBranches(); loadTargetsLastUpload(); if (window.tulInitLogButtons) tulInitLogButtons(); break;
@@ -2826,7 +2841,6 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/target-audit.js"></script>
 <script src="/api/portal-assets/target-upload-log.js"></script>
 <script src="/api/portal-assets/_dirham.js"></script>
-<script src="/api/portal-assets/manual.js"></script>
 <script src="/api/portal-assets/stock-turn.js"></script>
 <script src="/api/portal-assets/sales-dashboard.js"></script>
 <script src="/api/portal-assets/salesperson-linking.js"></script>

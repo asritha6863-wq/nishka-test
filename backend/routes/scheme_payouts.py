@@ -600,7 +600,7 @@ def _remind_kind(d: dict):
     return kind_of(d)
 DUE_KINDS = {"due_today": 0, "due_24h": 1, "due_7d": 7}  # pt.395 — days ahead from today (UAE)
 FU_KINDS = ("missed", "promised", "no_answer", "uncontacted", "paid_recent", "part_paid") + tuple(DUE_KINDS)
-SORTS = {"due": [("crm.rank", 1), ("crm.days_overdue", -1), ("next_payment_date", 1)], "months_missed": [("crm.months_missed", -1), ("crm.amount_due", -1)],
+SORTS = {"due": [("crm.list_rank", 1), ("crm.days_overdue", -1), ("next_payment_date", 1)],   # pt.598 — Pending 1st payment first, then most overdue "months_missed": [("crm.months_missed", -1), ("crm.amount_due", -1)],
          "amount_due": [("crm.amount_due", -1), ("crm.days_overdue", -1)], "paid_desc": [("installments_paid", -1), ("paid_amount", -1)], "paid_asc": [("installments_paid", 1), ("paid_amount", 1)],
          "paid_amount": [("paid_amount", -1)], "balance": [("balance_amount", -1)], "next_due": [("next_payment_date", 1)], "customer": [("customer_name", 1)], "joined": [("invoice_date", -1)],
          "seller": [("employee_name", 1), ("customer_name", 1)], "promise": [("followup.promised_date", 1), ("crm.days_overdue", -1)]}
@@ -834,7 +834,8 @@ async def scheme_customers(request: Request, branch: Optional[str] = Query(None)
     can_log = bool(_fs.get("ok")) and (_fs.get("mode") in ("management", "store_head") or await verify_permission(my_id, "scheme_followup", "edit"))
     can_assign = bool(_fs.get("ok")) and _fs.get("mode") in ("management", "store_head")  # pt.458
     base_q = {k: v for k, v in query.items() if k not in ("employee_id", "employee_name", "$or", "$and")} if (store_head or _is_management(me)) else dict(query)
-    direct_count = await db[COL].count_documents({**base_q, "employee_id": {"$in": [None, ""]}, "employee_name": {"$in": [None, ""]}})
+    st_q = {"crm.state": {"$in": OPEN_STATES}} if state == "open" else {"crm.state": state} if state and state != "all" else {}   # pt.598 — the chip follows the tab
+    direct_count = await db[COL].count_documents({**base_q, **st_q, "employee_id": {"$in": [None, ""]}, "employee_name": {"$in": [None, ""]}})
     from routes.scheme_auto_reminders import can_edit as _auto_can_edit
     return {"rows": rows, "total": total, "counts": counts, "all": total_all, "today": _iso(today), "report": last, "scope": scope, "totals": totals, "sort": sort if sort in SORTS else "due",
             "store_head": store_head, "filter_required": filter_required, "store_branches": sorted(allowed) if (store_head and allowed) else None,

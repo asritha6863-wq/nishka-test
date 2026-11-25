@@ -16,6 +16,7 @@ import { SendToSupplierModal, ResendBanner } from '../components/SendToSupplier'
 import { PoDateModal, PoDateNote, PoDateResend } from '../components/PoDate.jsx';
 import { DateInput } from '../components/DateInput';
 import { IssueModal, dueBody } from '../components/IssueDue';
+import { EmailProblemBanner, FixContactsModal } from '../components/SupplierContacts';
 import { OrnamentTag, SealChoice } from '../components/LineExtras.jsx';
 import { SignedCopy } from '../components/SignedCopy.jsx';
 import { RecordReply, fmtDubai } from '../components/SupplierReply.jsx';
@@ -287,6 +288,7 @@ export default function PurchaseOrderDetail() {
       {po.is_bill && <div className="mb-4"><Notice tone={po.supplier_ack?.status === 'confirmed' ? 'success' : 'warn'} testId="po-bill-banner"><b data-testid="po-bill-send-state">{po.supplier_ack?.status === 'confirmed' ? `Bill PO — accepted by the supplier (${po.supplier_ack.name}).` : po.supplier_ack?.status === 'query' ? 'Bill PO — the supplier raised a query.' : lastMail ? 'Bill PO — e-mailed to the supplier for acceptance.' : 'Bill PO — not sent to the supplier yet (use “Send to supplier for acceptance”).'}</b> Supplier bill <span className="num">{po.bill?.bill_no || '—'}</span> · invoice <button className="num underline decoration-dotted font-bold" onClick={() => nav(`/invoices/${po.bill?.inv_id}`)} data-testid="po-bill-invoice-link">{po.bill?.inv_number}</button> · approved through <button className="num underline decoration-dotted font-bold" onClick={() => nav(`/requisitions/${po.pr_id}`)} data-testid="po-bill-pr-link">{po.pr_number}</button>. To get it paid, use <b>Ask for payment</b> below — the Finance head approves, Accounts pays and the invoice is settled.</Notice></div>}
       {<SignaturesBanner po={po} busy={busy} meId={me?.employee_id} canSignFor={!!(caps.admin || caps.procurement || ['007', '110'].includes(String(me?.employee_id)) || String(me?.role || '').toLowerCase() === 'hr')} onSigned={reload} onRemind={(caps.procurement || caps.admin || po.can_email) ? remindSigners : null} />}
       <AuditBanner audit={po.audit} />
+      <EmailProblemBanner po={po} onFix={po.can_manage ? () => setModal('contacts') : null} />
       <ResendBanner po={po} busy={busy} canEmail={po.can_email && sigOk} canWa={po.can_send_supplier && sigOk} onEmail={emailSupplier} onWhatsApp={waAgain} />
       {!po.supplier_copy?.resend && <PoDateResend po={po} />}
 
@@ -402,6 +404,7 @@ export default function PurchaseOrderDetail() {
 
       <IssueModal po={po} open={modal === 'issue'} onClose={() => setModal(null)} onIssue={issuePo} busy={busy} value={due.value} skip={due.skip}
         setValue={(v) => setDue({ ...due, value: v })} setSkip={(v) => setDue({ ...due, skip: v })} />
+      <FixContactsModal po={po} open={modal === 'contacts'} onClose={() => setModal(null)} canEmail={po.can_email && sigOk} onDone={() => { setModal(null); reload(); }} />
       <SendToSupplierModal po={po} open={modal === 'send'} onClose={() => setModal(null)} onEmail={po.can_email ? emailSupplier : null} onChanged={reload} />
 
       <Modal open={modal === 'email'} onClose={() => setModal(null)} width="max-w-md" title={po.is_bill ? `Send ${po.number} to the supplier for acceptance` : `E-mail ${po.number} to the supplier`} testId="po-email-modal">

@@ -316,7 +316,7 @@ async def _tell_supplier(po: dict, rec: dict, settings: dict) -> dict:
     if await _is_test(po):
         out.update(whatsapp="skipped (QA PO)", email="skipped (QA PO)")
     else:
-        sup_doc = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "email": 1}) or {}
+        sup_doc = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "whatsapp": 1, "email": 1}) or {}
         mails = po.get("supplier_emails") or []
         from routes.procurement_po_docs import supplier_to
         to = ", ".join(await supplier_to(po))   # pt.568 — supplier card first

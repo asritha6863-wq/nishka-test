@@ -265,7 +265,7 @@ async def send_statement(po_id: str, body: StatementIn, request: Request):
         raise HTTPException(status_code=403, detail="Only the person who raised this PO, procurement, Accounts or an admin can send the payment statement")
     if not await db.proc_payment_requests.find_one({"po_id": po_id, "status": "paid"}, {"_id": 1}):
         raise HTTPException(status_code=400, detail="No payment has been made on this PO yet — nothing to put on the statement")
-    sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "email": 1}) or {}
+    sup = await db.proc_suppliers.find_one({"supplier_id": po.get("supplier_id")}, {"_id": 0, "phone": 1, "whatsapp": 1, "email": 1}) or {}
     mails = po.get("supplier_emails") or []
     from routes.procurement_po_docs import split_emails, supplier_to
     to = ", ".join(split_emails(body.email) or await supplier_to(po))   # pt.568 — supplier card first, several addresses allowed

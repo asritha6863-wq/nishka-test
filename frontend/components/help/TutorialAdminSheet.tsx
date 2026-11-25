@@ -7,7 +7,7 @@ import { LangChips, TutorialLang } from './TutorialBits';
 import { formatDateTimeDDMMYYYY as formatDateTime } from '../../utils/dateFormat';
 
 type Send = { send_id: string; at: string; by_name: string; note: string; count: number; opened: number; finished: number; reminded_at?: string };
-type Person = { employee_id: string; name: string; store: string; opened_at?: string; finished_at?: string; step: number; steps: number };
+type Person = { employee_id: string; name: string; store: string; opened_at?: string; finished_at?: string; step: number; steps: number; quiz?: { score: number; total: number } | null };
 const say = (t: string, m: string) => (Platform.OS === 'web' ? window.alert(`${t}\n\n${m}`) : Alert.alert(t, m));
 
 /** pt.597 — HR / admins: download this guide (PDF / PowerPoint), send it to people (bell + WhatsApp link into the app), see who opened it. */
@@ -101,7 +101,7 @@ export const TutorialAdminSheet = ({ tutorial, langs, onClose }: { tutorial: { k
                 ) : null}
                 {open?.id === s.send_id ? open.people.map((p) => (
                   <Text key={p.employee_id} style={styles.person}>
-                    {p.finished_at ? '✅' : p.opened_at ? '👀' : '⏳'} {p.name} · {p.store} — {p.finished_at ? 'finished' : p.opened_at ? `step ${p.step} of ${p.steps}` : 'not opened'}
+                    {p.finished_at ? '✅' : p.opened_at ? '👀' : '⏳'} {p.name} · {p.store} — {p.finished_at ? 'finished' : p.opened_at ? `step ${p.step} of ${p.steps}` : 'not opened'}{p.quiz ? ` · quiz ${p.quiz.score}/${p.quiz.total}` : ''}
                   </Text>
                 )) : null}
               </View>

@@ -675,6 +675,7 @@ class SupplierIn(BaseModel):
     name: str
     contact_person: Optional[str] = ""
     phone: Optional[str] = ""
+    whatsapp: Optional[str] = ""   # pt.598 — a PO is not issued without e-mail, mobile and WhatsApp
     email: Optional[str] = ""
     address: Optional[str] = ""
     address2: Optional[str] = ""  # pt.350 — second address line (area · city · country) printed under line 1 on the PO
@@ -2859,7 +2860,7 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
         "po_id": str(uuid.uuid4()), "number": await next_number("PO-IMP" if import_po.applies({"with_weights": pr.get("with_weights")}, pr.get("category_id"), sup) else "PO"),   # pt.554 — import POs: PO-IMP-YYYY-NNNN
         "pr_id": pr_id, "pr_number": pr["number"],
         "quote_id": (quote or {}).get("quote_id"), "supplier_id": sup["supplier_id"],
-        "supplier": {k: sup.get(k, "") for k in ("name", "code", "contact_person", "phone", "email", "address", "address2", "website", "trn", "iec_code", "payment_terms", "country", "tax_label")},
+        "supplier": {k: sup.get(k, "") for k in ("name", "code", "contact_person", "phone", "whatsapp", "email", "address", "address2", "website", "trn", "iec_code", "payment_terms", "country", "tax_label")},
         "branch": pr["branch"], "requested_by": pr["requested_by"], "lines": lines, "subtotal": _r2(subtotal), "vat_pct": vat_pct, "vat_amount": vat,
         "discount_total": _r2(sum(float(x.get("discount") or 0) for x in lines)),
         "total": _r2(subtotal + vat), "currency": cur, "fx_per_aed": rate, "total_aed": fx.to_aed(subtotal + vat, cur, rate),
@@ -3013,6 +3014,7 @@ async def get_po(po_id: str, request: Request):
     for ln in po.get("lines") or []:
         ln["asset"] = line_is_asset(ln, po["asset_kind"])
     po["can_email"] = po["status"] in po_docs.EMAILABLE and po["can_manage"]
+    po["supplier_contacts"] = await po_docs.supplier_contacts(po)   # pt.598
     po["can_send_supplier"] = po["status"] in po_docs.EMAILABLE and (po["can_manage"] or caps["coo"])  # pt.516 — WhatsApp / share: + Vibin, 007
     from routes import procurement_po_approval as po_approval
     po["approval_state"] = await po_approval.state_for(po, actor, po["can_manage"])  # pt.516 — Checked → Approved boxes approve before Issue
@@ -3190,6 +3192,7 @@ async def issue_core(po: dict, actor: dict, settings: dict, body: ActionIn) -> N
     from routes import procurement_po_approval as po_approval
     po_approval.require_approved(po)  # pt.516 — every approver in the chain first
     po_docs.require_signatures(await po_docs.signature_status(po), "issued")  # pt.343 — no blank signature boxes on an issued PO
+    po_docs.require_contacts(await po_docs.supplier_contacts(po))   # pt.598 — no PO goes out without the supplier's e-mail, mobile and WhatsApp
     from routes import procurement_paydue as paydue
     due_sets, due_note = paydue.issue_due(po, body.payment_due_date, bool(body.no_due_date))   # pt.568 — payment due date asked on issue
     audit = await po_amount_audit(po)  # pt.352 — deviation from the quotation / approved estimate is recorded, never blocks

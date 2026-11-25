@@ -17,6 +17,7 @@ CLEAN = """() => {
   for (const el of document.querySelectorAll('div')) {
     const t = el.innerText || '';
     if (t.startsWith('🛡️ PREVIEW') && t.length < 120) el.style.display = 'none';
+    if (t.includes('Unexpected text node') && t.length < 200) el.style.display = 'none';
     const o = getComputedStyle(el).opacity;
     if (o === '0.08' || o === '0.15') el.style.visibility = 'hidden';
   }

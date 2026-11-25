@@ -8,7 +8,8 @@ import Colors from '../../constants/Colors';
 import { LangChips, DEFAULT_LANGS, TutorialLang, loadLang, saveLang } from '../../components/help/TutorialBits';
 import { TutorialAdminSheet } from '../../components/help/TutorialAdminSheet';
 
-type Row = { key: string; icon: string; color: string; title: string; summary: string; steps: number; opened: boolean; finished: boolean; max_step: number };
+type Row = { key: string; icon: string; color: string; title: string; summary: string; steps: number; opened: boolean; finished: boolean; max_step: number;
+  quiz?: { score: number; total: number } | null; quiz_total?: number };
 
 /** pt.597 — Profile → User Manual: the step-by-step guides of the modules this person can open (nothing else is listed). */
 export default function TutorialsScreen() {
@@ -58,6 +59,9 @@ export default function TutorialsScreen() {
                   <Text style={[styles.pill, t.finished ? styles.pillDone : t.opened ? styles.pillGoing : styles.pillNew]} testID={`tutorial-state-${t.key}`}>
                     {t.finished ? 'Finished ✓' : t.opened ? `Step ${Math.max(1, t.max_step + 1)} of ${t.steps}` : 'New'}
                   </Text>
+                  {t.quiz ? (
+                    <Text style={[styles.pill, t.quiz.score === t.quiz.total ? styles.pillDone : styles.pillGoing]} testID={`tutorial-quiz-${t.key}`}>Quiz {t.quiz.score}/{t.quiz.total}</Text>
+                  ) : null}
                 </View>
               </View>
               <Ionicons name="chevron-forward" size={20} color={Colors.dustyLavender} />
