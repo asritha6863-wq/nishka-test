@@ -57,7 +57,10 @@ async def main():
         ok("real data: 002 / 007 / superadmin group is listed", any({"002", "007", "superadmin"} <= {p["employee_id"] for p in x["people"]} for x in r["groups"]))
         trio = next(x for x in r["groups"] if "007" in {p["employee_id"] for p in x["people"]})
         lk = {p["employee_id"]: p["locked"] for p in trio["people"]}
-        ok("owner 007 + superadmin are locked, 002 is not", lk["007"] and lk["superadmin"] and not lk["002"], lk)
+        ok("owner 007 + superadmin are locked; MD 002 locked for HR", lk["007"] == "Locked — owner login" and lk["superadmin"] and lk["002"] == "Locked — ask Super Admin", lk)
+        r7 = await sm.list_shared(req({"employee_id": "007", "role": "coo"}))
+        t7 = next(x for x in r7["groups"] if "007" in {p["employee_id"] for p in x["people"]})
+        ok("007 may switch off MD 002 (own record locked)", {p["employee_id"]: p["locked"] for p in t7["people"]} == {"002": "", "007": "Your own record", "superadmin": "Locked — owner login"}, t7)
         ra = await sm.list_shared(req(hr), mode="all")
         ga = next((g for g in ra["groups"] if g["number"] == "+971500000604"), None)
         ok("all-fields mode adds C (personal mobile)", ga and {p["employee_id"] for p in ga["people"]} == {"QA604A", "QA604B", "QA604C"}, ga)
@@ -77,9 +80,18 @@ async def main():
         r2 = await sm.list_shared(req(hr), mode="messages")
         ok("messages mode: group gone after the switch-off", not any(g["number"] == "+971500000604" for g in r2["groups"]))
         ok("switching off again says not active", await expect(sm.switch_off(sm.SwitchOffIn(employee_id="QA604B", number="+971500000604"), req(hr)), 404))
+        ok("switched-off list shows B", any(o["employee_id"] == "QA604B" and o["by"] == "JIJI" and o["reason"] == "QA604 duplicate" for o in r2["switched_off"]), r2["switched_off"])
+        ok("employee cannot enable", await expect(sm.enable_again(sm.EnableIn(employee_id="QA604B"), req({"employee_id": "9013", "role": "employee"})), 403))
+        ok("enable refuses a record not switched off here", await expect(sm.enable_again(sm.EnableIn(employee_id="QA604A"), req(hr)), 404))
+        en = await sm.enable_again(sm.EnableIn(employee_id="QA604B"), req(hr))
+        b = await db.users.find_one({"employee_id": "QA604B"})
+        ok("enable again: active, switch-off marks cleared", en["ok"] and b["is_active"] is True and "deactivated_via" not in b and b["reactivated_by"]["employee_id"] == "110", b)
+        r3 = await sm.list_shared(req(hr))
+        ok("group is back, B no longer in switched-off list", any(g["number"] == "+971500000604" for g in r3["groups"]) and not any(o["employee_id"] == "QA604B" for o in r3["switched_off"]))
+        ok("enable audited", await db.audit_log.find_one({"action": "shared_mobile_enable", "details": {"$regex": "QA604B"}}) is not None)
     finally:
         await db.users.delete_many({"employee_id": {"$in": IDS}})
-        await db.audit_log.delete_many({"action": "shared_mobile_switch_off", "details": {"$regex": "QA604"}})
+        await db.audit_log.delete_many({"action": {"$in": ["shared_mobile_switch_off", "shared_mobile_enable"]}, "details": {"$regex": "QA604"}})
     print("FAILS:", FAILS)
 
 

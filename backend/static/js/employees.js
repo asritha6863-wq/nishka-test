@@ -3593,12 +3593,14 @@ async function _loadSharedMobiles() {
     const bad = groups.length > 0;
     let h = '<div class="card" data-testid="emp-shared-mobiles-panel" style="border:1px solid ' + (bad ? '#FBCFE8' : '#A7F3D0') + ';background:' + (bad ? '#FDF2F8' : '#ECFDF5') + ';margin-bottom:12px;padding:10px 14px">';
     h += '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">';
-    h += '<button data-testid="emp-shared-mobiles-toggle" onclick="window._shmOpen=!window._shmOpen;_loadSharedMobiles()" style="background:none;border:none;cursor:pointer;color:' + (bad ? '#9D174D' : '#065F46') + ';font-weight:700;font-size:13px;padding:0;display:flex;align-items:center;gap:8px"><i class="fas fa-mobile-screen"></i>Shared mobile numbers — <span data-testid="emp-shared-mobiles-count">' + (bad ? groups.length + ' number' + (groups.length === 1 ? '' : 's') + ' on ' + d.records + ' staff records' : 'no number is on two active staff records') + '</span><i class="fas fa-chevron-' + (open ? 'up' : 'down') + '" style="font-size:11px"></i></button>';
+    h += '<button data-testid="emp-shared-mobiles-toggle" onclick="window._shmOpen=!window._shmOpen;_loadSharedMobiles()" style="background:none;border:none;cursor:pointer;color:' + (bad ? '#9D174D' : '#065F46') + ';font-weight:700;font-size:13px;padding:0;display:flex;align-items:center;gap:8px"><i class="fas fa-mobile-screen"></i>Shared mobile numbers — <span data-testid="emp-shared-mobiles-count">' + (bad ? groups.length + ' number' + (groups.length === 1 ? '' : 's') + ' on ' + d.records + ' staff records' : 'no number is on two active staff records') + ((d.switched_off || []).length ? ' · ' + d.switched_off.length + ' switched off here' : '') + '</span><i class="fas fa-chevron-' + (open ? 'up' : 'down') + '" style="font-size:11px"></i></button>';
     h += '<span style="display:inline-flex;border:1px solid #F0D4DB;border-radius:14px;overflow:hidden;font-size:11px">'
       + '<button data-testid="emp-shared-mobiles-mode-messages" onclick="window._shmMode=\'messages\';window._shmOpen=true;_loadSharedMobiles()" style="border:none;padding:4px 10px;cursor:pointer;' + (mode === 'messages' ? 'background:#9D174D;color:#fff' : 'background:#fff;color:#9D174D') + '">Number messages go to</button>'
       + '<button data-testid="emp-shared-mobiles-mode-all" onclick="window._shmMode=\'all\';window._shmOpen=true;_loadSharedMobiles()" style="border:none;padding:4px 10px;cursor:pointer;' + (mode === 'all' ? 'background:#9D174D;color:#fff' : 'background:#fff;color:#9D174D') + '">Every phone field</button></span>';
-    h += '<span style="font-size:12px;color:#6B7280;flex:1">WhatsApp now goes once per number, but each record still gets its own bell. If a record is a duplicate, switch it off — nothing is deleted and it can be enabled again from the list.</span>';
+    h += '<span style="font-size:12px;color:#6B7280;flex:1">WhatsApp now goes once per number, but each record still gets its own bell. If a record is a duplicate, switch it off — nothing is deleted and “Enable again” below brings it back.</span>';
     h += '</div>';
+    const off = d.switched_off || [];
+    if (open && !bad) h += '<div style="margin-top:8px;font-size:12px;color:#065F46" data-testid="emp-shared-mobiles-empty">No mobile number is on two active staff records.</div>';
     if (open && bad) {
       h += '<table style="width:100%;margin-top:10px;font-size:12px;background:#fff;border-radius:6px"><tr><th style="text-align:left">Mobile</th><th style="text-align:left">Staff record</th><th style="text-align:left">Field</th><th style="text-align:left">Last on the app</th><th></th></tr>';
       groups.forEach(function (g, gi) {
@@ -3615,12 +3617,31 @@ async function _loadSharedMobiles() {
       });
       h += '</table>';
     }
+    if (open && off.length) {
+      h += '<div data-testid="emp-shared-off-list" style="margin-top:10px;font-size:12px"><b style="color:#9A3412">Switched off here (' + off.length + ')</b>';
+      off.forEach(function (o) {
+        h += '<div data-testid="emp-shared-off-' + _empEsc(o.employee_id) + '" style="display:flex;align-items:center;gap:8px;background:#fff;border-radius:6px;padding:6px 8px;margin-top:4px"><span style="flex:1"><b>' + _empEsc(o.name) + '</b> <span style="color:#6B7280">(' + _empEsc(o.employee_id) + ') · ' + _empEsc(String(o.at || '').slice(0, 10).split('-').reverse().join('/')) + (o.by ? ' by ' + _empEsc(o.by) : '') + (o.reason ? ' · ' + _empEsc(o.reason) : '') + '</span></span>'
+          + '<button class="btn btn-success" data-testid="emp-shared-enable-' + _empEsc(o.employee_id) + '" onclick="_enableShared(\'' + _empEsc(o.employee_id) + '\',\'' + _empEsc(o.name).replace(/\'/g, '') + '\')" style="padding:4px 10px;font-size:11px;border-radius:14px">Enable again</button></div>';
+      });
+      h += '</div>';
+    }
     h += '</div>';
     slot.innerHTML = h;
   } catch (e) { slot.innerHTML = ''; }
 }
+async function _enableShared(eid, name) {
+  if (!confirm('Enable ' + name + ' (' + eid + ') again? They can sign in and get messages again.')) return;
+  try {
+    const r = await fetch(API + '/shared-mobiles/enable', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: eid }) });
+    const d = await r.json().catch(function () { return {}; });
+    if (!r.ok) { alert(d.detail || 'Could not enable'); return; }
+    if (typeof showToast === 'function') showToast(d.message, 'success'); else alert(d.message);
+    window._shmOpen = true;
+    navigate('users');
+  } catch (e) { alert('Error: ' + e.message); }
+}
 async function _switchOffShared(eid, number, name) {
-  const reason = prompt('Switch off ' + name + ' (' + eid + ')?\nThey will not be able to sign in or get messages. Nothing is deleted — you can enable them again from the staff list.\n\nReason (optional):', 'Duplicate record — shares ' + number);
+  const reason = prompt('Switch off ' + name + ' (' + eid + ')?\nThey will not be able to sign in or get messages. Nothing is deleted — “Enable again” in this panel brings them back.\n\nReason (optional):', 'Duplicate record — shares ' + number);
   if (reason === null) return;
   try {
     const r = await fetch(API + '/shared-mobiles/switch-off', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: eid, number: number, reason: reason }) });

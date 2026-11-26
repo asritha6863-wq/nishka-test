@@ -4399,3 +4399,8 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - Repeat supplier ACCEPT (same answer) is noted on the PO but re-notifies nobody; ack page blocks double submit
 - Supplier reminder e-mails CC the PO creator, requester and requesting department; escalation reaches them with one To/CC e-mail
 - Tests: /app/.qa_tmp/t603.py (23/23), /app/.qa_tmp/t602.py (7/7)
+
+## pt.604 — 2026-11-26
+- Shared mobiles list (portal Employee Management panel + app HR tab): staff records on one mobile number, by "number messages go to" or "every phone field"
+- Switch off a duplicate record (soft, audited, owner / leadership locks, 5-a-day lock) and Enable again from the same list
+- Tests: /app/.qa_tmp/t604.py (32/32), testing agent iteration_642, ui604_enable.py

@@ -1,5 +1,5 @@
 """pt.604 — Shared mobiles: active staff records that carry the same mobile number (one phone used to get one message per record),
-with one action — switch off the duplicate record (soft: is_active False, nothing deleted; Enable it again from the staff list).
+with one action — switch off the duplicate record (soft: is_active False, nothing deleted; "Enable again" on the same list).
 Super Admin / 007 / portal admins / HR only."""
 from datetime import datetime, timezone
 
@@ -18,6 +18,7 @@ FIELDS = (("official_mobile", "Official mobile"), ("mobile_number", "Mobile numb
 _PROJ = {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "designation": 1, "department": 1, "branch_id": 1, "app_seen_at": 1, "is_admin": 1,
          **{f: 1 for f, _ in FIELDS}}
 _ACTIVE = {"is_active": {"$ne": False}, "employment_status": {"$nin": ["RESIGNED", "TERMINATED"]}, "is_test_account": {"$ne": True}}
+LEADERSHIP = {"chairman", "md"}   # only Super Admin / 007 may switch these off
 
 
 def _gate(request: Request) -> dict:
@@ -31,9 +32,11 @@ def _gate(request: Request) -> dict:
 
 def _locked(u: dict, actor: dict) -> str:
     if str(u.get("employee_id")) == str(actor.get("employee_id")):
-        return "This is your own record"
+        return "Your own record"
     if is_full_access(str(u.get("employee_id") or ""), str(u.get("role") or "")):
-        return "Owner / Super Admin login — cannot be switched off here"
+        return "Locked — owner login"
+    if str(u.get("role") or "").lower() in LEADERSHIP and not is_full_access(str(actor.get("employee_id") or ""), str(actor.get("role") or "")):
+        return "Locked — ask Super Admin"
     return ""
 
 
@@ -69,7 +72,35 @@ async def list_shared(request: Request, mode: str = "messages"):
     actor = _gate(request)
     mode = "all" if mode == "all" else "messages"
     groups = await shared_groups(mode, actor)
-    return {"mode": mode, "groups": groups, "numbers": len(groups), "records": len({p["employee_id"] for g in groups for p in g["people"]})}
+    off = [{"employee_id": str(u.get("employee_id")), "name": u.get("name") or "", "at": u.get("deactivated_at"), "by": (u.get("deactivated_by") or {}).get("name") or "",
+            "reason": u.get("deactivated_reason") or ""}
+           async for u in db.users.find({"deactivated_via": "shared_mobiles", "is_active": False}, {"_id": 0, "employee_id": 1, "name": 1, "deactivated_at": 1, "deactivated_by": 1,
+                                                                                                "deactivated_reason": 1}).sort("deactivated_at", -1).limit(50)]
+    return {"mode": mode, "groups": groups, "numbers": len(groups), "records": len({p["employee_id"] for g in groups for p in g["people"]}), "switched_off": off}
+
+
+class EnableIn(BaseModel):
+    employee_id: str
+
+
+@router.post("/enable")
+async def enable_again(body: EnableIn, request: Request):
+    """Undo a switch-off made from this list: the record is active again (sign-in + messages)."""
+    from helpers.audit import log_audit
+    from routes.users import _bump_users_cache
+    actor = _gate(request)
+    eid = (body.employee_id or "").strip()
+    u = await db.users.find_one({"employee_id": eid, "deactivated_via": "shared_mobiles", "is_active": False}, {"_id": 0, "name": 1})
+    if not u:
+        raise HTTPException(status_code=404, detail="Only records switched off from Shared mobiles can be enabled here — use the staff list")
+    await db.users.update_one({"employee_id": eid}, {"$set": {"is_active": True, "reactivated_at": datetime.now(timezone.utc).isoformat(),
+                                                              "reactivated_by": {"employee_id": str(actor.get("employee_id") or ""), "name": actor.get("name") or ""}},
+                                                     "$unset": {"deactivated_at": "", "deactivated_via": "", "deactivated_reason": "", "deactivated_by": ""}})
+    _bump_users_cache()
+    invalidate_user_cache(eid)
+    await log_audit(str(actor.get("employee_id") or ""), "shared_mobile_enable", f"Enabled {u.get('name')} ({eid}) again (was switched off from Shared mobiles)",
+                    ip_address=request.headers.get("x-forwarded-for", "").split(",")[0].strip())
+    return {"ok": True, "message": f"{u.get('name') or eid} ({eid}) is active again — they can sign in and get messages."}
 
 
 class SwitchOffIn(BaseModel):
@@ -109,5 +140,5 @@ async def switch_off(body: SwitchOffIn, request: Request):
     kept = ", ".join(f"{p['name']} ({p['employee_id']})" for p in others[:4])
     await log_audit(who["employee_id"], "shared_mobile_switch_off", f"Switched off {u.get('name')} ({eid}) — shares +{body.number.lstrip('+')} with {kept}. Reason: {reason}",
                     ip_address=request.headers.get("x-forwarded-for", "").split(",")[0].strip())
-    return {"ok": True, "message": f"{u.get('name') or eid} ({eid}) is switched off — they can no longer sign in or get messages. Enable them again from the staff list if needed.",
+    return {"ok": True, "message": f"{u.get('name') or eid} ({eid}) is switched off — they can no longer sign in or get messages. Use 'Enable again' under Switched off here if needed.",
             "targets_removed": removed}
