@@ -19,8 +19,8 @@ async def main():
     await db.users.insert_one({"employee_id": "QA605U", "name": "QA605 UI STAFF", "is_active": True, "role": "employee", "designation": "QA SEED", "branch_id": "HAMDAN"})
     base = {"status": "resolved", "store_id": "HAMDAN", "for_employee": {"employee_id": "QA605U", "name": "QA605 UI STAFF", "store_id": "HAMDAN"}, "created_by": "QA605U",
             "mistake_alert": {"state": "qa-seed"}}
-    rows = [("T1", "ITH017", "JewelStep payment-mode correction", (27, 6)), ("T2", "FIN009", "Wrong Cash / Card / Tabby entry (payment mode)", (27, 8)),
-            ("T3", "FIN005", "Card swiping machine error", (28, 6)), ("T4", "FIN001", "VAT invoice correction", (29, 6)), ("T5", "ITH016", "ERP / JewelStep data issue", (30, 6))]
+    rows = [("T1", "ITH017", "JewelStep payment-mode correction", (27, 6)), ("T2", "FIN005", "Card swiping machine error", (27, 8)),
+            ("T3", "FIN003", "Invoice editing request", (28, 6)), ("T4", "FIN001", "VAT invoice correction", (29, 6)), ("T5", "ITH016", "ERP / JewelStep data issue", (30, 6))]
     await db.tickets.insert_many([{**base, "ticket_id": f"QA605U-{t}", "type_code": c, "type_name": n, "title": f"QA605 {n}",
                                    "created_at": datetime(2026, 11, d, h, 0, tzinfo=timezone.utc)} for t, c, n, (d, h) in rows])
     print("seeded QA605U + 5 tickets")

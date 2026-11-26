@@ -502,6 +502,10 @@ async def report_data(actor: dict, from_month: str = "", to_month: str = "", sto
         for k in ("mistakes", "fines_count", "fines", "collected", "outstanding"):
             b[k] = round(b[k] + r[k], 2)
     tot = {k: round(sum(r[k] for r in emps), 2) for k in ("mistakes", "fines_count", "fines", "collected", "outstanding")}
+    if sc["all"]:
+        stores_seen |= {normalize_branch(b["branch_id"]) async for b in db.branches.find({"status": {"$ne": "inactive"}}, {"_id": 0, "branch_id": 1})} - {"HO"}
+    elif sc["as"] != "team":
+        stores_seen |= set(sc["stores"])
     return {"from_month": fm, "to_month": tm, "store": want, "stores": sorted(x for x in stores_seen if x), "totals": tot,
             "by_store": sorted(by.values(), key=lambda b: (-b["fines"], -b["mistakes"], b["store"])),
             "by_employee": sorted(emps, key=lambda r: (-r["fines"], -r["mistakes"], r["name"])), "detail": sorted(detail, key=lambda d: d["at"], reverse=True)}

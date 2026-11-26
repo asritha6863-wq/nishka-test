@@ -4404,3 +4404,10 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - Shared mobiles list (portal Employee Management panel + app HR tab): staff records on one mobile number, by "number messages go to" or "every phone field"
 - Switch off a duplicate record (soft, audited, owner / leadership locks, 5-a-day lock) and Enable again from the same list
 - Tests: /app/.qa_tmp/t604.py (32/32), testing agent iteration_642, ui604_enable.py
+
+## pt.605 — 2026-11-26
+- Mistakes count from 27/11/2026; FIN005 card swiping counts; IT + Finance Cash / Card ticket for one entry counted once
+- Staff WhatsApp + app message on every mistake (n of 3 allowed, no amounts / fine / period)
+- Store mistakes report Tuesday 10:00 (e-mail + WhatsApp); all Monday messages to store heads held to Tuesday 10:00 on both channels
+- Fines report store-wise / employee-wise + Excel (portal Ticketing Dashboard)
+- Tests: t605.py 52/52, iteration_643, ui605_report.py

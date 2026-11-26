@@ -212,7 +212,10 @@ async function tkFineReport() {
     const f = document.getElementById('tk-frep-from'), t = document.getElementById('tk-frep-to'), sel = document.getElementById('tk-frep-store');
     if (f && !f.value) f.value = d.from_month;
     if (t && !t.value) t.value = d.to_month;
-    if (sel && sel.options.length <= 1) (d.stores || []).forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; sel.appendChild(o); });
+    if (sel) {
+      const keep = sel.value;
+      sel.innerHTML = '<option value="">All stores</option>' + (d.stores || []).map(s => '<option value="' + _ebEsc(s) + '"' + (s === keep ? ' selected' : '') + '>' + _ebEsc(s) + '</option>').join('');
+    }
     out.innerHTML = _frHtml(d);
   } catch (e) { card.style.display = ''; out.innerHTML = '<p style="color:#B91C1C" data-testid="tk-frep-error">' + _ebEsc(e.message) + '</p>'; }
 }

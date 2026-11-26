@@ -33,22 +33,22 @@ async def part_mistakes():
     from routes.ticket_mistakes import mistake_types
     from routes.tickets import get_categories_from_db, type_flags
     types = await mistake_types()
-    ok("mistake tickets = current ones + Finance Cash / Card", {"ITH016", "ITH017", "FIN001", "FIN003", "FIN005", "FIN009"} <= set(types), types)
+    ok("mistake tickets = current ones + Finance card swiping", {"ITH016", "ITH017", "FIN001", "FIN003", "FIN005"} <= set(types) and "FIN009" not in types, types)
     fin = {t["code"]: t for t in (await get_categories_from_db())["finance"]["types"]}
-    ok("Finance FIN009 'Wrong Cash / Card / Tabby entry' exists, staff member required", "FIN009" in fin and "Cash / Card" in fin["FIN009"]["name"] and type_flags(fin["FIN009"])["for_whom_required"])
+    ok("no separate Finance cash/card type (Finance → Cash / card difference opens ITH017)", "FIN009" not in fin)
     ok("FIN005 card swiping needs the staff member", type_flags(fin["FIN005"])["for_whom_required"] and type_flags(fin["FIN005"])["mistake"])
     s = await mf.get_settings()
     ok("settings: count from 27/11/2026, alerts from 27/11, Tuesday 10:00", s["count_from"] == "2026-11-27" and s["alert_from"] == "2026-11-27" and int(s["weekly_hour_uae"]) == 10, s)
     d0 = datetime(2026, 11, 27, 6, 0, tzinfo=timezone.utc)
-    ts = [tk("T0", "ITH017", d0 - timedelta(days=1)), tk("T1", "ITH017", d0), tk("T2", "FIN009", d0 + timedelta(hours=3)), tk("T3", "FIN005", d0 + timedelta(days=3)),
+    ts = [tk("T0", "ITH017", d0 - timedelta(days=1)), tk("T1", "ITH017", d0), tk("T2", "FIN005", d0 + timedelta(hours=3)), tk("T3", "FIN003", d0 + timedelta(days=3)),
           tk("T4", "FIN001", d0 + timedelta(days=4)), tk("T5", "ITH016", d0 + timedelta(days=5)), tk("T6", "ITH017", d0 + timedelta(days=8), "INV-9"),
-          tk("T7", "FIN009", d0 + timedelta(days=11)), tk("T8", "FIN009", d0 + timedelta(days=20), "X"), tk("T9", "FIN005", d0 + timedelta(days=20, hours=1))]
+          tk("T7", "FIN005", d0 + timedelta(days=11)), tk("T8", "FIN005", d0 + timedelta(days=20), "X"), tk("T9", "FIN005", d0 + timedelta(days=20, hours=1))]
     ts[7]["payment_correction"] = {"invoice_no": "inv-9"}
     es = {e["ticket_id"]: e for e in mf.classify(ts, {**s, "enabled": True, "free_warnings": 3})}
     ok("26/11 ticket not counted (earlier tickets don't count)", es["T0"]["kind"] == "not_counted", es["T0"])
     ok("27/11 IT Cash/Card = 1st allowed", es["T1"]["kind"] == "warning" and es["T1"]["n"] == 1)
-    ok("Finance Cash/Card 3 h later = same mistake, counted once", es["T2"]["kind"] == "same_mistake" and es["T2"]["same_as"] == "T1" and es["T2"]["n"] is None, es["T2"])
-    ok("FIN005 / FIN001 = 2nd / 3rd allowed", (es["T3"]["n"], es["T3"]["kind"], es["T4"]["n"], es["T4"]["kind"]) == (2, "warning", 3, "warning"))
+    ok("Finance card-swiping ticket 3 h after the IT Cash/Card one = same mistake, counted once", es["T2"]["kind"] == "same_mistake" and es["T2"]["same_as"] == "T1" and es["T2"]["n"] is None, es["T2"])
+    ok("FIN003 / FIN001 = 2nd / 3rd allowed", (es["T3"]["n"], es["T3"]["kind"], es["T4"]["n"], es["T4"]["kind"]) == (2, "warning", 3, "warning"))
     ok("4th = fine AED 50", es["T5"]["kind"] == "fine" and es["T5"]["amount"] == 50, es["T5"])
     ok("same invoice IT + Finance 3 days apart = counted once", es["T7"]["kind"] == "same_mistake" and es["T7"]["same_as"] == "T6", es["T7"])
     ok("two Finance tickets are never merged", es["T8"]["n"] and es["T9"]["n"], (es["T8"], es["T9"]))
@@ -66,8 +66,8 @@ async def part_mistakes():
     await db.users.delete_many({"employee_id": "QA605S"})
     await db.users.insert_one({"employee_id": "QA605S", "name": "QA605 STAFF", "is_active": True, "role": "employee", "branch_id": "HAMDAN", "official_mobile": "0500000605"})
     base = {"status": "resolved", "store_id": "HAMDAN", "for_employee": {"employee_id": "QA605S", "name": "QA605 STAFF", "store_id": "HAMDAN"}, "created_by": "QA605S", "title": "QA605"}
-    rows = [{**base, "ticket_id": "QA605-T1", "type_code": "ITH017", "created_at": now - timedelta(hours=5)}, {**base, "ticket_id": "QA605-T2", "type_code": "FIN009", "created_at": now - timedelta(hours=4)},
-            {**base, "ticket_id": "QA605-T3", "type_code": "FIN005", "created_at": now - timedelta(hours=3)}, {**base, "ticket_id": "QA605-T4", "type_code": "FIN001", "created_at": now - timedelta(hours=2)},
+    rows = [{**base, "ticket_id": "QA605-T1", "type_code": "ITH017", "created_at": now - timedelta(hours=5)}, {**base, "ticket_id": "QA605-T2", "type_code": "FIN005", "created_at": now - timedelta(hours=4)},
+            {**base, "ticket_id": "QA605-T3", "type_code": "FIN003", "created_at": now - timedelta(hours=3)}, {**base, "ticket_id": "QA605-T4", "type_code": "FIN001", "created_at": now - timedelta(hours=2)},
             {**base, "ticket_id": "QA605-T5", "type_code": "ITH016", "created_at": now - timedelta(hours=1)}]
     await db.tickets.delete_many({"ticket_id": {"$regex": "^QA605-"}})
     await db.tickets.insert_many([dict(r) for r in rows])
