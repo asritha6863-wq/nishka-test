@@ -18,13 +18,14 @@ import { Ionicons } from '@expo/vector-icons';
 
 // Each action has an optional RBAC gate: [module, action]
 // If no permission is specified, the tile is visible to all who reach this tab
-const actions: { route: string; emoji: string; color: string; title: string; sub: string; perm?: [string, string]; fullAccess?: boolean }[] = [
+const actions: { route: string; emoji: string; color: string; title: string; sub: string; perm?: [string, string]; fullAccess?: boolean; staffAdmin?: boolean }[] = [
   { route: '/hr/create-form', emoji: '📝', color: Colors.primary, title: 'Create New Form', sub: 'Build performance review with 9 categories', perm: ['forms', 'add'] },
   { route: '/hr/forms', emoji: '📋', color: Colors.info, title: 'View All Forms', sub: 'Manage & publish forms', perm: ['forms', 'view'] },
   { route: '/hr/profile-requests', emoji: '🔔', color: '#DC2626', title: 'Profile Requests', sub: 'Approve/reject employee profile edits', perm: ['employees', 'update'] },
   { route: '/hr/create-employee', emoji: '➕', color: Colors.success, title: 'Add Employee', sub: 'Create new user account', perm: ['employees', 'add'] },
   { route: '/hr/departments', emoji: '🏢', color: Colors.info, title: 'Departments', sub: 'Add / edit / deactivate departments', perm: ['departments', 'view'] },
   { route: '/hr/users', emoji: '👥', color: Colors.warning, title: 'Manage Users', sub: 'View & edit employees', perm: ['employees', 'update'] },
+  { route: '/hr/shared-mobiles', emoji: '📱', color: '#9D174D', title: 'Shared Mobiles', sub: 'Staff records on the same mobile number', staffAdmin: true },
   { route: '/hr/store-targets', emoji: '🎯', color: '#E91E63', title: 'Store Targets', sub: 'Set monthly targets per store', perm: ['forms', 'view'] },
   { route: '/hr/sop-from-pdf', emoji: '🤖', color: '#8B5CF6', title: 'AI SOP Generator', sub: 'Generate SOP from PDF documents', perm: ['sop', 'add'] },
   { route: '/hr/sop-designation-matrix', emoji: '📊', color: '#6366F1', title: 'SOP Assignment Matrix', sub: 'Assign SOPs to designations & employees', perm: ['sop', 'update'] },
@@ -46,6 +47,7 @@ export default function HRPanel() {
   const setPermissions = useAuthStore((state) => state.setPermissions);
   const permissions = useAuthStore((state) => state.permissions);
   const isFullAccess = (user?.role || '').toLowerCase() === 'superadmin' || String(user?.employee_id || '') === '007';
+  const isStaffAdmin = isFullAccess || (user?.role || '').toLowerCase() === 'hr' || user?.is_admin === true;   // pt.604 — mirrors the server gate
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [dashboardData, setDashboardData] = useState<any>(null);
@@ -124,7 +126,7 @@ export default function HRPanel() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Quick Actions</Text>
           {actions
-            .filter((a) => (a.fullAccess ? isFullAccess : (!a.perm || hasPermission(a.perm[0], a.perm[1]))))
+            .filter((a) => (a.staffAdmin ? isStaffAdmin : a.fullAccess ? isFullAccess : (!a.perm || hasPermission(a.perm[0], a.perm[1]))))
             .map((a) => (
             <TouchableOpacity
               key={a.route}

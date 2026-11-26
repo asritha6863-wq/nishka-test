@@ -73,6 +73,8 @@ app.include_router(otp_auth.router)
 app.include_router(permissions.router)
 from routes import permission_copy as _permission_copy  # pt.601 — Permission Center: copy a colleague's access
 app.include_router(_permission_copy.router)
+from routes import shared_mobiles as _shared_mobiles  # pt.604 — staff records sharing one mobile number
+app.include_router(_shared_mobiles.router)
 app.include_router(audit.router)
 app.include_router(users.router)
 app.include_router(branches.router)
