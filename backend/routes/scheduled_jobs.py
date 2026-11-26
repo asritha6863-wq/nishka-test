@@ -285,6 +285,11 @@ async def scheduler_loop() -> None:
             await store_head_hold.tick()
         except Exception as e:  # noqa: BLE001
             logger.error("[store-head-hold] tick failed: %s", e)
+        try:
+            from routes import team_chat   # pt.606 — store / department chat groups follow the staff records
+            await team_chat.tick()
+        except Exception as e:  # noqa: BLE001
+            logger.error("[chat] tick failed: %s", e)
         await asyncio.sleep(60)
 
 

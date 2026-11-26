@@ -39,6 +39,7 @@ import { MyAssetsCard } from '../../components/assets/MyAssetsCard';
 import { SignaturesPendingCard } from '../../components/SignaturesPendingCard';
 import { LicenceRenewalsCard } from '../../components/home/LicenceRenewalsCard';
 import { SpendCard } from '../../components/SpendCard';
+import { ChatButton } from '../../components/chat/ChatButton';
 
 // Module definitions for the Nishka One platform dashboard
 const PLATFORM_MODULES = [
@@ -495,6 +496,7 @@ export default function Home() {
                 <Text style={styles.roleText}>{user?.role?.toUpperCase() || 'EMPLOYEE'}</Text>
               </View>
             </View>
+            <ChatButton />
             <TouchableOpacity style={styles.notifBtn} onPress={() => router.push('/notifications')} data-testid="notification-btn">
               <Ionicons name="notifications-outline" size={24} color={Colors.primaryDark} />
               {globalUnreadCount > 0 && (

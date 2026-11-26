@@ -1,0 +1,687 @@
+"""pt.606 — Nishka Chat: company chat inside Nishka One (no phone numbers shared, nothing on WhatsApp).
+Kinds: one-to-one (dm) · groups people create · automatic store & department groups (members follow the staff records) ·
+announcement channels (HR / admins create; only posters write, everyone reads, read counts). Messages: text + emoji, replies,
+read ticks, photos / documents / voice notes (Emergent Object Storage), a shared ticket / PO / customer card, 'Important'.
+Told by phone notification + one app bell per chat — never WhatsApp. Owner switches (Super Admin / 007): who creates groups,
+who can read chats besides the members (by kind · fully private · 007 with a logged reason · Super Admin & 007 read all)."""
+import logging
+import re
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
+
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from pymongo import UpdateOne
+
+from database import db
+from helpers import object_storage
+from helpers.session_auth import current_actor
+from routes.message_log import can_open as hr_admin
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/chat", tags=["chat"])
+ROOMS, MSGS, READS, FILES, REVIEWS = "chat_rooms", "chat_messages", "chat_reads", "chat_files", "chat_reviews"
+SETTING_KEY = "team_chat"
+DEFAULTS = {"group_creators": "anyone", "access": "management_all"}
+CREATORS = {"anyone": "Anyone", "managers": "Managers, HR and admins", "hr_admin": "Only HR and admins"}
+ACCESS = {"by_kind": "Depends on the kind of chat", "private": "Every chat fully private", "review_reason": "007 can review any chat with a reason",
+          "management_all": "Super Admin and 007 can read every chat"}
+MANAGER_ROLES = {"manager", "director", "zonal_director", "coo", "md", "chairman", "superadmin", "hr"}
+FILE_TYPES = {"image/jpeg": ("image", "jpg"), "image/png": ("image", "png"), "image/webp": ("image", "webp"), "image/heic": ("image", "heic"),
+              "application/pdf": ("doc", "pdf"), "application/msword": ("doc", "doc"), "text/plain": ("doc", "txt"), "text/csv": ("doc", "csv"),
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ("doc", "docx"),
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ("doc", "xlsx"), "application/vnd.ms-excel": ("doc", "xls"),
+              "audio/webm": ("voice", "webm"), "audio/mp4": ("voice", "m4a"), "audio/m4a": ("voice", "m4a"), "audio/x-m4a": ("voice", "m4a"),
+              "audio/aac": ("voice", "aac"), "audio/mpeg": ("voice", "mp3"), "audio/3gpp": ("voice", "3gp"), "audio/ogg": ("voice", "ogg"), "audio/wav": ("voice", "wav")}
+MAX_FILE = 10 * 1024 * 1024
+REVIEW_HOURS = 24
+SHARE_KINDS = {"ticket", "po", "customer"}
+_ACTIVE = {"is_active": {"$ne": False}, "is_test_account": {"$ne": True}}
+_sync_at = {"t": datetime.min.replace(tzinfo=timezone.utc)}
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso() -> str:
+    return _now().isoformat()
+
+
+def _me(request: Request) -> dict:
+    a = dict(current_actor(request) or {})
+    if not a.get("employee_id"):
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    a["employee_id"] = str(a["employee_id"])
+    return a
+
+
+def _is_sa(a: dict) -> bool:
+    return a.get("employee_id") == "007" or str(a.get("role") or "").lower() == "superadmin"
+
+
+async def get_settings() -> dict:
+    doc = await db.app_settings.find_one({"key": SETTING_KEY}, {"_id": 0}) or {}
+    return {**DEFAULTS, **{k: doc[k] for k in DEFAULTS if doc.get(k)}}
+
+
+def _clean(d: Optional[dict]) -> dict:
+    d = dict(d or {})
+    d.pop("_id", None)
+    return d
+
+
+async def _people(ids) -> dict:
+    return {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": list(ids)}},
+                                                             {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "department": 1})}
+
+
+def _review_allowed(room: dict, access: str) -> bool:
+    return access == "review_reason" or (access == "by_kind" and room["kind"] in ("group", "auto"))
+
+
+def privacy_note(room: dict, access: str) -> str:
+    if access == "management_all":
+        return "Super Admin and 007 can read this chat."
+    if access == "private" or (access == "by_kind" and room["kind"] == "dm"):
+        return "Private — only the people in this chat can read it."
+    if room["kind"] == "channel" and access == "by_kind":
+        return "Announcement channel — Super Admin and 007 can read it."
+    return "Private — 007 can open it only with a recorded reason, and everyone here is told."
+
+
+async def _active_review(room_id: str, eid: str) -> Optional[dict]:
+    return await db[REVIEWS].find_one({"room_id": room_id, "by": eid, "until": {"$gt": _iso()}}, {"_id": 0})
+
+
+async def room_access(a: dict, room_id: str) -> tuple:
+    """(room, mode) — mode member / management / review; anyone else is refused."""
+    room = await db[ROOMS].find_one({"room_id": room_id}, {"_id": 0})
+    if not room:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    if a["employee_id"] in (room.get("members") or []):
+        return room, "member"
+    access = (await get_settings())["access"]
+    if _is_sa(a) and (access == "management_all" or (access == "by_kind" and room["kind"] == "channel")):
+        return room, "management"
+    if a["employee_id"] == "007" and _review_allowed(room, access) and await _active_review(room_id, a["employee_id"]):
+        return room, "review"
+    raise HTTPException(status_code=403, detail="This chat is private")
+
+
+def can_post(room: dict, eid: str) -> bool:
+    if eid not in (room.get("members") or []):
+        return False
+    return room["kind"] != "channel" or eid in (room.get("posters") or [])
+
+
+def _is_room_admin(room: dict, a: dict) -> bool:
+    if room["kind"] == "group":
+        return a["employee_id"] in (room.get("admins") or [])
+    if room["kind"] == "channel":
+        return a["employee_id"] in (room.get("posters") or []) or hr_admin(a)
+    return False
+
+
+async def _may_create_group(a: dict) -> bool:
+    rule = (await get_settings())["group_creators"]
+    if rule == "anyone" or hr_admin(a):
+        return True
+    return rule == "managers" and str(a.get("role") or "").lower() in MANAGER_ROLES
+
+
+# ───────────────────────── automatic store & department groups, channel audiences ─────────────────────────
+async def _audience_ids(aud: dict) -> list:
+    q = dict(_ACTIVE)
+    if not aud.get("all"):
+        ors = ([{"branch_id": {"$in": aud.get("stores") or []}}] if aud.get("stores") else []) + ([{"department": {"$in": aud.get("departments") or []}}] if aud.get("departments") else [])
+        if not ors:
+            return []
+        q["$or"] = ors
+    return sorted({str(u["employee_id"]) async for u in db.users.find(q, {"_id": 0, "employee_id": 1})})
+
+
+async def sync_auto_groups(force: bool = False) -> dict:
+    """Store groups (every active branch + head office) and department groups follow the staff records; channel audiences too."""
+    if not force and _now() - _sync_at["t"] < timedelta(minutes=10):
+        return {"skipped": True}
+    _sync_at["t"] = _now()
+    by_store, by_dept = {}, {}
+    async for u in db.users.find(_ACTIVE, {"_id": 0, "employee_id": 1, "branch_id": 1, "department": 1}):
+        if u.get("branch_id"):
+            by_store.setdefault(str(u["branch_id"]).upper(), []).append(str(u["employee_id"]))
+        if u.get("department"):
+            by_dept.setdefault(str(u["department"]).strip().upper(), []).append(str(u["employee_id"]))
+    live = {str(b["branch_id"]).upper() async for b in db.branches.find({"status": {"$ne": "inactive"}}, {"_id": 0, "branch_id": 1})} | {"HO"}
+    want = {f"store:{s}": ("Head office team" if s == "HO" else f"{s.title()} store team", ids) for s, ids in by_store.items() if s in live and len(ids) > 1}
+    want |= {f"dept:{d}": (f"{d.title()} team", ids) for d, ids in by_dept.items() if len(ids) > 1}
+    ops = [UpdateOne({"auto_key": k}, {"$set": {"members": sorted(set(ids)), "name": name, "updated_at": _iso(), "archived": False},
+                                       "$setOnInsert": {"room_id": str(uuid.uuid4()), "kind": "auto", "auto_key": k, "created_at": _iso(), "created_by": "system",
+                                                        "last_message_at": _iso(), "last_message": None}}, upsert=True) for k, (name, ids) in want.items()]
+    if ops:
+        await db[ROOMS].bulk_write(ops, ordered=False)
+    gone = await db[ROOMS].update_many({"kind": "auto", "auto_key": {"$nin": list(want)}, "archived": {"$ne": True}}, {"$set": {"archived": True, "members": []}})
+    n = 0
+    async for ch in db[ROOMS].find({"kind": "channel", "audience": {"$exists": True}}, {"_id": 0, "room_id": 1, "audience": 1, "extra_members": 1, "posters": 1}):
+        ids = sorted(set(await _audience_ids(ch["audience"])) | set(ch.get("extra_members") or []) | set(ch.get("posters") or []))
+        await db[ROOMS].update_one({"room_id": ch["room_id"]}, {"$set": {"members": ids}})
+        n += 1
+    return {"groups": len(want), "archived": gone.modified_count, "channels": n}
+
+
+_indexed = {"done": False}
+
+
+async def tick() -> None:
+    if not _indexed["done"]:
+        await db[ROOMS].create_index("room_id", unique=True)
+        await db[ROOMS].create_index([("members", 1), ("last_message_at", -1)])
+        await db[ROOMS].create_index("auto_key", sparse=True)
+        await db[ROOMS].create_index("dm_key", sparse=True)
+        await db[MSGS].create_index([("room_id", 1), ("created_at", -1)])
+        await db[MSGS].create_index("message_id", unique=True)
+        await db[READS].create_index([("room_id", 1), ("employee_id", 1)], unique=True)
+        await db[FILES].create_index("file_id", unique=True)
+        await db[REVIEWS].create_index([("room_id", 1), ("by", 1), ("until", -1)])
+        _indexed["done"] = True
+    await sync_auto_groups()
+
+
+# ───────────────────────── rooms ─────────────────────────
+async def _unread(room_id: str, eid: str, since: Optional[str]) -> int:
+    q = {"room_id": room_id, "sender_id": {"$ne": eid}, "system": {"$ne": True}}
+    if since:
+        q["created_at"] = {"$gt": since}
+    return await db[MSGS].count_documents(q)
+
+
+def _room_name(room: dict, me: str, names: dict) -> tuple:
+    if room["kind"] == "dm":
+        other = next((m for m in room["members"] if m != me), me)
+        u = names.get(other) or {}
+        return u.get("name") or other, u.get("designation") or "", other
+    sub = {"auto": "Automatic group", "group": f"{len(room.get('members') or [])} members", "channel": "Announcement channel"}[room["kind"]]
+    return room.get("name") or "Group", sub, None
+
+
+@router.get("/rooms")
+async def my_rooms(request: Request):
+    a = _me(request)
+    await tick()
+    me = a["employee_id"]
+    rooms = [r async for r in db[ROOMS].find({"members": me, "archived": {"$ne": True}}, {"_id": 0}).sort("last_message_at", -1).limit(300)]
+    reads = {r["room_id"]: r async for r in db[READS].find({"employee_id": me, "room_id": {"$in": [x["room_id"] for x in rooms]}}, {"_id": 0})}
+    names = await _people({m for r in rooms if r["kind"] == "dm" for m in r["members"]})
+    out = []
+    for r in rooms:
+        rd = reads.get(r["room_id"]) or {}
+        if r["kind"] == "dm" and not r.get("last_message"):
+            continue
+        name, sub, other = _room_name(r, me, names)
+        out.append({"room_id": r["room_id"], "kind": r["kind"], "name": name, "subtitle": sub, "other_id": other, "members_count": len(r.get("members") or []),
+                    "last_message": r.get("last_message"), "last_message_at": r.get("last_message_at"), "muted": bool(rd.get("muted")),
+                    "unread": await _unread(r["room_id"], me, rd.get("last_read_at")), "can_post": can_post(r, me)})
+    return {"rooms": out, "settings": await get_settings(), "can_create_group": await _may_create_group(a), "can_create_channel": hr_admin(a),
+            "can_admin": _is_sa(a), "can_review": me == "007"}
+
+
+@router.get("/unread")
+async def unread_total(request: Request):
+    me = _me(request)["employee_id"]
+    rooms = [r["room_id"] async for r in db[ROOMS].find({"members": me, "archived": {"$ne": True}}, {"_id": 0, "room_id": 1})]
+    reads = {r["room_id"]: r async for r in db[READS].find({"employee_id": me, "room_id": {"$in": rooms}}, {"_id": 0})}
+    counts = [await _unread(rid, me, (reads.get(rid) or {}).get("last_read_at")) for rid in rooms if not (reads.get(rid) or {}).get("muted")]
+    return {"total": sum(counts), "chats": sum(1 for c in counts if c)}
+
+
+@router.get("/people")
+async def people(request: Request, q: str = ""):
+    me = _me(request)["employee_id"]
+    flt = {**_ACTIVE, "employee_id": {"$ne": me}}
+    if (await db.users.find_one({"employee_id": me}, {"_id": 0, "is_test_account": 1}) or {}).get("is_test_account"):
+        flt["is_test_account"] = True   # QA accounts only find QA colleagues — tests never message real staff
+    if q.strip():
+        rx = {"$regex": re.escape(q.strip()), "$options": "i"}
+        flt["$or"] = [{"name": rx}, {"employee_id": rx}, {"designation": rx}, {"branch_id": rx}]
+    rows = [u async for u in db.users.find(flt, {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "department": 1}).sort("name", 1).limit(40)]
+    return {"people": rows}
+
+
+@router.get("/audiences")
+async def audiences(request: Request):
+    _me(request)
+    stores = sorted({str(u.get("branch_id")).upper() async for u in db.users.find(_ACTIVE, {"_id": 0, "branch_id": 1}) if u.get("branch_id")})
+    depts = sorted({str(u.get("department")).strip().upper() async for u in db.users.find(_ACTIVE, {"_id": 0, "department": 1}) if u.get("department")})
+    return {"stores": stores, "departments": depts}
+
+
+class DmIn(BaseModel):
+    colleague_id: str = Field(min_length=1, max_length=40)
+
+
+@router.post("/rooms/dm")
+async def open_dm(body: DmIn, request: Request):
+    a = _me(request)
+    other = body.colleague_id.strip()
+    if other == a["employee_id"]:
+        raise HTTPException(status_code=400, detail="Pick a colleague, not yourself")
+    if not await db.users.find_one({"employee_id": other, "is_active": {"$ne": False}}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="This colleague is not active")
+    key = "dm:" + ":".join(sorted([a["employee_id"], other]))
+    await db[ROOMS].update_one({"dm_key": key}, {"$setOnInsert": {"room_id": str(uuid.uuid4()), "kind": "dm", "dm_key": key, "members": sorted([a["employee_id"], other]),
+                                                                  "created_at": _iso(), "created_by": a["employee_id"], "last_message_at": _iso(), "last_message": None}}, upsert=True)
+    return {"room_id": (await db[ROOMS].find_one({"dm_key": key}, {"_id": 0, "room_id": 1}))["room_id"]}
+
+
+class GroupIn(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    member_ids: List[str] = Field(default_factory=list, max_length=255)
+    description: str = Field(default="", max_length=300)
+
+
+async def _valid_ids(ids) -> list:
+    ids = [str(i).strip() for i in ids if str(i).strip()]
+    return sorted({u["employee_id"] async for u in db.users.find({"employee_id": {"$in": ids}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1})})
+
+
+async def _system(room_id: str, text: str) -> None:
+    now = _iso()
+    await db[MSGS].insert_one({"message_id": str(uuid.uuid4()), "room_id": room_id, "sender_id": "system", "sender_name": "Nishka One", "text": text, "system": True, "created_at": now})
+    await db[ROOMS].update_one({"room_id": room_id}, {"$set": {"last_message_at": now, "last_message": {"text": text, "sender_name": "", "at": now, "system": True}}})
+
+
+@router.post("/rooms/group")
+async def create_group(body: GroupIn, request: Request):
+    a = _me(request)
+    if not await _may_create_group(a):
+        raise HTTPException(status_code=403, detail="Only " + CREATORS[(await get_settings())["group_creators"]].lower() + " can create groups")
+    members = sorted(set(await _valid_ids(body.member_ids)) | {a["employee_id"]})
+    if len(members) < 2:
+        raise HTTPException(status_code=400, detail="Add at least one colleague")
+    rid = str(uuid.uuid4())
+    await db[ROOMS].insert_one({"room_id": rid, "kind": "group", "name": body.name.strip(), "description": body.description.strip(), "members": members,
+                                "admins": [a["employee_id"]], "created_by": a["employee_id"], "created_at": _iso(), "last_message_at": _iso(), "last_message": None})
+    await _system(rid, f"{a.get('name') or a['employee_id']} created the group “{body.name.strip()}”")
+    return {"room_id": rid}
+
+
+class ChannelIn(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    description: str = Field(default="", max_length=300)
+    everyone: bool = False
+    stores: List[str] = Field(default_factory=list)
+    departments: List[str] = Field(default_factory=list)
+    member_ids: List[str] = Field(default_factory=list)
+    poster_ids: List[str] = Field(default_factory=list)
+
+
+@router.post("/rooms/channel")
+async def create_channel(body: ChannelIn, request: Request):
+    a = _me(request)
+    if not hr_admin(a):
+        raise HTTPException(status_code=403, detail="Only HR and admins can create announcement channels")
+    aud = {"all": body.everyone, "stores": [s.upper() for s in body.stores], "departments": [d.upper() for d in body.departments]}
+    posters = sorted(set(await _valid_ids(body.poster_ids)) | {a["employee_id"]})
+    extra = await _valid_ids(body.member_ids)
+    members = sorted(set(await _audience_ids(aud)) | set(extra) | set(posters))
+    if len(members) < 2:
+        raise HTTPException(status_code=400, detail="Choose who reads this channel")
+    rid = str(uuid.uuid4())
+    await db[ROOMS].insert_one({"room_id": rid, "kind": "channel", "name": body.name.strip(), "description": body.description.strip(), "audience": aud,
+                                "extra_members": extra, "posters": posters, "members": members, "created_by": a["employee_id"], "created_at": _iso(),
+                                "last_message_at": _iso(), "last_message": None})
+    await _system(rid, f"{a.get('name') or a['employee_id']} created the announcement channel “{body.name.strip()}”")
+    return {"room_id": rid}
+
+
+@router.get("/rooms/{room_id}")
+async def room_detail(room_id: str, request: Request):
+    a = _me(request)
+    room, mode = await room_access(a, room_id)
+    s = await get_settings()
+    names = await _people(room.get("members") or [])
+    rd = await db[READS].find_one({"room_id": room_id, "employee_id": a["employee_id"]}, {"_id": 0}) or {}
+    name, sub, other = _room_name(room, a["employee_id"], names)
+    members = [{"employee_id": m, "name": (names.get(m) or {}).get("name") or m, "designation": (names.get(m) or {}).get("designation") or "",
+                "branch": (names.get(m) or {}).get("branch_id") or "", "admin": m in (room.get("admins") or []) or m in (room.get("posters") or [])} for m in room.get("members") or []]
+    return {"room_id": room_id, "kind": room["kind"], "name": name, "subtitle": sub, "other_id": other, "description": room.get("description") or "",
+            "members": sorted(members, key=lambda x: (not x["admin"], x["name"])), "mode": mode, "muted": bool(rd.get("muted")),
+            "can_post": can_post(room, a["employee_id"]), "can_manage": _is_room_admin(room, a), "privacy": privacy_note(room, s["access"]),
+            "audience": room.get("audience"), "created_by": room.get("created_by")}
+
+
+class RoomPatch(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=60)
+    description: Optional[str] = Field(default=None, max_length=300)
+    add_ids: List[str] = Field(default_factory=list)
+    remove_ids: List[str] = Field(default_factory=list)
+    admin_ids: List[str] = Field(default_factory=list)
+
+
+@router.patch("/rooms/{room_id}")
+async def update_room(room_id: str, body: RoomPatch, request: Request):
+    a = _me(request)
+    room, _ = await room_access(a, room_id)
+    if room["kind"] in ("dm", "auto"):
+        raise HTTPException(status_code=400, detail="Automatic groups follow the staff records — they can't be edited")
+    if not _is_room_admin(room, a):
+        raise HTTPException(status_code=403, detail="Only the group admins can change it")
+    upd, notes = {}, []
+    if body.name and body.name.strip() and body.name.strip() != room.get("name"):
+        upd["name"] = body.name.strip()
+        notes.append(f"renamed it “{upd['name']}”")
+    if body.description is not None:
+        upd["description"] = body.description.strip()
+    add, rem = await _valid_ids(body.add_ids), [str(x) for x in body.remove_ids]
+    key = "extra_members" if room["kind"] == "channel" else "members"
+    cur = set(room.get(key) or [])
+    new = (cur | set(add)) - set(rem)
+    if new != cur:
+        upd[key] = sorted(new)
+        if room["kind"] == "group":
+            upd["admins"] = sorted((set(room.get("admins") or []) | set(i for i in body.admin_ids if i in new)) & new) or sorted(new)[:1]
+        names = await _people(set(add) | set(rem))
+        if add:
+            notes.append("added " + ", ".join((names.get(i) or {}).get("name") or i for i in add if i not in cur))
+        if rem:
+            notes.append("removed " + ", ".join((names.get(i) or {}).get("name") or i for i in rem if i in cur))
+    elif body.admin_ids and room["kind"] == "group":
+        upd["admins"] = sorted(set(room.get("admins") or []) | (set(body.admin_ids) & cur))
+    if room["kind"] == "channel" and "extra_members" in upd:
+        upd["members"] = sorted(set(await _audience_ids(room.get("audience") or {})) | set(upd["extra_members"]) | set(room.get("posters") or []))
+    if upd:
+        await db[ROOMS].update_one({"room_id": room_id}, {"$set": {**upd, "updated_at": _iso()}})
+    for n in notes:
+        await _system(room_id, f"{a.get('name') or a['employee_id']} {n}")
+    return {"ok": True}
+
+
+class MuteIn(BaseModel):
+    muted: bool
+
+
+@router.post("/rooms/{room_id}/mute")
+async def mute(room_id: str, body: MuteIn, request: Request):
+    a = _me(request)
+    room, mode = await room_access(a, room_id)
+    if mode != "member":
+        raise HTTPException(status_code=403, detail="Only members can mute a chat")
+    await db[READS].update_one({"room_id": room_id, "employee_id": a["employee_id"]}, {"$set": {"muted": body.muted}}, upsert=True)
+    return {"ok": True, "muted": body.muted}
+
+
+@router.post("/rooms/{room_id}/leave")
+async def leave(room_id: str, request: Request):
+    a = _me(request)
+    room, mode = await room_access(a, room_id)
+    if room["kind"] != "group" or mode != "member":
+        raise HTTPException(status_code=400, detail="You can leave groups only — mute other chats instead")
+    members = [m for m in room["members"] if m != a["employee_id"]]
+    admins = [x for x in room.get("admins") or [] if x != a["employee_id"]] or members[:1]
+    await db[ROOMS].update_one({"room_id": room_id}, {"$set": {"members": members, "admins": admins}})
+    await _system(room_id, f"{a.get('name') or a['employee_id']} left")
+    return {"ok": True}
+
+
+# ───────────────────────── messages ─────────────────────────
+async def _mark_read(room_id: str, eid: str) -> None:
+    await db[READS].update_one({"room_id": room_id, "employee_id": eid}, {"$set": {"last_read_at": _iso()}}, upsert=True)
+    await db.notifications.update_many({"recipient_employee_id": eid, "reference_type": "chat", "reference_id": room_id, "is_read": False}, {"$set": {"is_read": True}})
+
+
+def _view(m: dict, me: str, reads: list, total: int) -> dict:
+    m = _clean(m)
+    if m.get("sender_id") == me and not m.get("system"):
+        n = sum(1 for r in reads if r.get("employee_id") != me and (r.get("last_read_at") or "") >= m["created_at"])
+        m["read_count"], m["read_total"] = n, total
+    return m
+
+
+@router.get("/rooms/{room_id}/messages")
+async def messages(room_id: str, request: Request, before: str = "", after: str = "", limit: int = 40):
+    a = _me(request)
+    room, mode = await room_access(a, room_id)
+    q = {"room_id": room_id}
+    if before:
+        q["created_at"] = {"$lt": before}
+    elif after:
+        q["created_at"] = {"$gt": after}
+    rows = [m async for m in db[MSGS].find(q, {"_id": 0}).sort("created_at", 1 if after else -1).limit(max(1, min(limit, 100)))]
+    rows = rows if after else rows[::-1]
+    if mode == "member" and not before:
+        await _mark_read(room_id, a["employee_id"])
+    reads = [r async for r in db[READS].find({"room_id": room_id}, {"_id": 0, "employee_id": 1, "last_read_at": 1})]
+    total = max(len(room.get("members") or []) - 1, 0)
+    return {"messages": [_view(m, a["employee_id"], reads, total) for m in rows], "mode": mode, "me": a["employee_id"], "has_more": len(rows) >= limit and not after}
+
+
+class ShareIn(BaseModel):
+    kind: str
+    id: str = Field(min_length=1, max_length=80)
+    title: str = Field(min_length=1, max_length=160)
+    subtitle: str = Field(default="", max_length=200)
+
+
+class MessageIn(BaseModel):
+    text: str = Field(default="", max_length=4000)
+    reply_to: Optional[str] = None
+    file_ids: List[str] = Field(default_factory=list, max_length=10)
+    share: Optional[ShareIn] = None
+    important: bool = False
+
+
+def _preview(m: dict) -> str:
+    if m.get("deleted"):
+        return "This message was deleted"
+    if m.get("text"):
+        return m["text"][:140]
+    kinds = [f.get("kind") for f in m.get("attachments") or []]
+    if "voice" in kinds:
+        return "🎤 Voice note"
+    if "image" in kinds:
+        return "📷 Photo"
+    if "doc" in kinds:
+        return "📄 Document"
+    if m.get("share"):
+        return f"🔗 {m['share']['title']}"
+    return ""
+
+
+async def notify(room: dict, msg: dict, sender: dict) -> int:
+    """Phone notification + ONE app bell per chat (updated, not stacked) — never WhatsApp."""
+    from helpers.push import kick_push
+    muted = {r["employee_id"] async for r in db[READS].find({"room_id": room["room_id"], "muted": True}, {"_id": 0, "employee_id": 1})}
+    ids = [m for m in room.get("members") or [] if m != sender["employee_id"] and m not in muted]
+    if not ids:
+        return 0
+    first = (sender.get("name") or sender["employee_id"]).split(" ")[0].title()
+    title = {"dm": sender.get("name") or first, "channel": f"📢 {room.get('name')}"}.get(room["kind"], f"{first} · {room.get('name')}")
+    if msg.get("important"):
+        title = "❗ Important · " + title
+    body = _preview(msg) or "New message"
+    now = datetime.utcnow()
+    ops = [UpdateOne({"recipient_employee_id": i, "reference_type": "chat", "reference_id": room["room_id"], "is_read": False},
+                     {"$set": {"title": title, "message": body, "notification_type": "chat_message", "created_at": now}, "$inc": {"count": 1},
+                      "$setOnInsert": {"notification_id": str(uuid.uuid4()), "recipient_employee_id": i, "reference_type": "chat", "reference_id": room["room_id"], "is_read": False}},
+                     upsert=True) for i in ids]
+    await db.notifications.bulk_write(ops, ordered=False)
+    try:
+        kick_push(ids, title, body, "chat", room["room_id"], "chat_message")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[chat] push failed: %s", e)
+    return len(ids)
+
+
+@router.post("/rooms/{room_id}/messages")
+async def send(room_id: str, body: MessageIn, request: Request):
+    a = _me(request)
+    room, mode = await room_access(a, room_id)
+    if mode != "member" or not can_post(room, a["employee_id"]):
+        raise HTTPException(status_code=403, detail="Only the channel's posters can write here" if room["kind"] == "channel" else "You are not in this chat")
+    text = body.text.strip()
+    files = [f async for f in db[FILES].find({"file_id": {"$in": body.file_ids}, "room_id": room_id, "uploaded_by": a["employee_id"]}, {"_id": 0})]
+    if body.share and body.share.kind not in SHARE_KINDS:
+        raise HTTPException(status_code=400, detail="Share a ticket, a PO or a customer")
+    if not (text or files or body.share):
+        raise HTTPException(status_code=400, detail="Write a message")
+    reply = None
+    if body.reply_to:
+        r = await db[MSGS].find_one({"message_id": body.reply_to, "room_id": room_id}, {"_id": 0})
+        if r:
+            reply = {"message_id": r["message_id"], "sender_name": r.get("sender_name") or "", "text": _preview(r)}
+    now = _iso()
+    msg = {"message_id": str(uuid.uuid4()), "room_id": room_id, "sender_id": a["employee_id"], "sender_name": a.get("name") or a["employee_id"], "text": text,
+           "reply_to": reply, "attachments": [{k: f.get(k) for k in ("file_id", "kind", "name", "mime", "size")} for f in files],
+           "share": body.share.model_dump() if body.share else None, "important": bool(body.important), "created_at": now}
+    await db[MSGS].insert_one(dict(msg))
+    await db[ROOMS].update_one({"room_id": room_id}, {"$set": {"last_message_at": now, "last_message": {"text": _preview(msg), "sender_name": msg["sender_name"], "at": now,
+                                                                                                       "important": msg["important"]}}})
+    await _mark_read(room_id, a["employee_id"])
+    told = await notify(room, msg, a)
+    return {"message": {**_clean(msg), "read_count": 0, "read_total": max(len(room["members"]) - 1, 0)}, "told": told}
+
+
+@router.post("/messages/{message_id}/delete")   # soft delete (POST — preview Safety Mode blocks DELETE)
+async def delete_message(message_id: str, request: Request):
+    a = _me(request)
+    m = await db[MSGS].find_one({"message_id": message_id}, {"_id": 0})
+    if not m or m.get("sender_id") != a["employee_id"]:
+        raise HTTPException(status_code=403, detail="You can delete only your own messages")
+    await db[MSGS].update_one({"message_id": message_id}, {"$set": {"deleted": True, "text": "", "attachments": [], "share": None, "deleted_at": _iso()}})
+    await db[FILES].update_many({"file_id": {"$in": [f["file_id"] for f in m.get("attachments") or []]}}, {"$set": {"deleted": True}})
+    return {"ok": True}
+
+
+@router.get("/messages/{message_id}/info")
+async def message_info(message_id: str, request: Request):
+    a = _me(request)
+    m = await db[MSGS].find_one({"message_id": message_id}, {"_id": 0})
+    if not m:
+        raise HTTPException(status_code=404, detail="Message not found")
+    room, _ = await room_access(a, m["room_id"])
+    reads = {r["employee_id"]: r.get("last_read_at") async for r in db[READS].find({"room_id": room["room_id"]}, {"_id": 0})}
+    names = await _people(room.get("members") or [])
+    rows = [{"employee_id": i, "name": (names.get(i) or {}).get("name") or i, "read_at": reads.get(i) if (reads.get(i) or "") >= m["created_at"] else None}
+            for i in room.get("members") or [] if i != m.get("sender_id")]
+    return {"read": sorted([r for r in rows if r["read_at"]], key=lambda r: r["read_at"]), "not_read": [r for r in rows if not r["read_at"]]}
+
+
+# ───────────────────────── files (photos, documents, voice notes) ─────────────────────────
+@router.post("/files")
+async def upload(request: Request, room_id: str = Form(...), file: UploadFile = File(...)):
+    a = _me(request)
+    room, mode = await room_access(a, room_id)
+    if mode != "member" or not can_post(room, a["employee_id"]):
+        raise HTTPException(status_code=403, detail="You can't send files here")
+    ctype = (file.content_type or "").split(";")[0].strip().lower()
+    if ctype not in FILE_TYPES:
+        raise HTTPException(status_code=400, detail="Send a photo, a PDF / Word / Excel document or a voice note")
+    data = await file.read()
+    if not data or len(data) > MAX_FILE:
+        raise HTTPException(status_code=400, detail="The file must be under 10 MB")
+    kind, ext = FILE_TYPES[ctype]
+    fid = uuid.uuid4().hex
+    path = f"{object_storage.APP_NAME}/chat/{_now():%Y-%m}/{fid}.{ext}"
+    if not await run_in_threadpool(object_storage.put_object, path, data, ctype):
+        raise HTTPException(status_code=502, detail="Could not store the file — please try again")
+    doc = {"file_id": fid, "room_id": room_id, "path": path, "kind": kind, "mime": ctype, "size": len(data), "name": (file.filename or f"{kind}.{ext}")[:120],
+           "uploaded_by": a["employee_id"], "uploaded_at": _iso()}
+    await db[FILES].insert_one(dict(doc))
+    return {k: doc[k] for k in ("file_id", "kind", "name", "mime", "size")}
+
+
+@router.get("/files/{file_id}")
+async def get_file(file_id: str, request: Request):
+    a = _me(request)
+    f = await db[FILES].find_one({"file_id": file_id, "deleted": {"$ne": True}}, {"_id": 0})
+    if not f:
+        raise HTTPException(status_code=404, detail="File not found")
+    await room_access(a, f["room_id"])
+    res = await run_in_threadpool(object_storage.get_object, f["path"])
+    if not res:
+        raise HTTPException(status_code=404, detail="File not found")
+    data, ctype = res
+    disp = "inline" if f["kind"] in ("image", "voice") or f["mime"] == "application/pdf" else "attachment"
+    return Response(content=data, media_type=f["mime"] or ctype, headers={"Content-Disposition": f'{disp}; filename="{re.sub(r"[^A-Za-z0-9._ -]", "_", f["name"])}"',
+                                                                         "Cache-Control": "private, max-age=3600"})
+
+
+# ───────────────────────── owner switches + 007 review ─────────────────────────
+@router.get("/settings")
+async def read_settings(request: Request):
+    a = _me(request)
+    return {"settings": await get_settings(), "creators": CREATORS, "access": ACCESS, "can_edit": _is_sa(a)}
+
+
+class SettingsIn(BaseModel):
+    group_creators: Optional[str] = None
+    access: Optional[str] = None
+
+
+@router.put("/settings")
+async def save_settings(body: SettingsIn, request: Request):
+    from helpers.audit import log_audit
+    a = _me(request)
+    if not _is_sa(a):
+        raise HTTPException(status_code=403, detail="Only Super Admin / 007 can change the chat rules")
+    upd = {}
+    if body.group_creators is not None:
+        if body.group_creators not in CREATORS:
+            raise HTTPException(status_code=400, detail="Unknown choice")
+        upd["group_creators"] = body.group_creators
+    if body.access is not None:
+        if body.access not in ACCESS:
+            raise HTTPException(status_code=400, detail="Unknown choice")
+        upd["access"] = body.access
+    if upd:
+        await db.app_settings.update_one({"key": SETTING_KEY}, {"$set": {**upd, "updated_at": _iso(), "updated_by": a["employee_id"]}}, upsert=True)
+        await log_audit(a["employee_id"], "chat_settings", f"Chat rules changed: {upd}")
+    return {"ok": True, "settings": await get_settings()}
+
+
+@router.get("/admin/rooms")
+async def all_rooms(request: Request, q: str = ""):
+    """Super Admin / 007: every chat's name, kind, members count and last activity — never the messages."""
+    a = _me(request)
+    if not _is_sa(a):
+        raise HTTPException(status_code=403, detail="Only Super Admin / 007")
+    s = await get_settings()
+    flt = {"archived": {"$ne": True}, "last_message": {"$ne": None}}
+    rooms = [r async for r in db[ROOMS].find(flt, {"_id": 0, "room_id": 1, "kind": 1, "name": 1, "members": 1, "last_message_at": 1}).sort("last_message_at", -1).limit(300)]
+    names = await _people({m for r in rooms if r["kind"] == "dm" for m in r["members"]})
+    out = []
+    for r in rooms:
+        nm = " & ".join((names.get(m) or {}).get("name") or m for m in r["members"]) if r["kind"] == "dm" else r.get("name") or ""
+        if q and q.lower() not in nm.lower():
+            continue
+        member = a["employee_id"] in r["members"]
+        readable = member or (s["access"] == "management_all") or (s["access"] == "by_kind" and r["kind"] == "channel")
+        out.append({"room_id": r["room_id"], "kind": r["kind"], "name": nm, "members_count": len(r["members"]), "last_message_at": r.get("last_message_at"),
+                    "readable": readable, "reviewable": not readable and a["employee_id"] == "007" and _review_allowed(r, s["access"]),
+                    "review_active": bool(await _active_review(r["room_id"], a["employee_id"]))})
+    return {"rooms": out, "access": s["access"], "access_label": ACCESS[s["access"]]}
+
+
+class ReviewIn(BaseModel):
+    reason: str = Field(min_length=10, max_length=300)
+
+
+@router.post("/rooms/{room_id}/review")
+async def review(room_id: str, body: ReviewIn, request: Request):
+    from helpers.audit import log_audit
+    a = _me(request)
+    room = await db[ROOMS].find_one({"room_id": room_id}, {"_id": 0})
+    if not room:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    s = await get_settings()
+    if a["employee_id"] != "007" or not _review_allowed(room, s["access"]):
+        raise HTTPException(status_code=403, detail="This chat can't be opened for review under the current chat rules")
+    until = (_now() + timedelta(hours=REVIEW_HOURS)).isoformat()
+    await db[REVIEWS].insert_one({"review_id": str(uuid.uuid4()), "room_id": room_id, "by": a["employee_id"], "by_name": a.get("name") or "", "reason": body.reason.strip(),
+                                  "at": _iso(), "until": until})
+    await _system(room_id, f"{a.get('name') or '007'} (007) opened this chat for review — reason: {body.reason.strip()}")
+    await log_audit(a["employee_id"], "chat_review", f"Opened chat {room_id} ({room.get('name') or room['kind']}) for review: {body.reason.strip()}")
+    return {"ok": True, "until": until}

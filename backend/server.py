@@ -77,6 +77,8 @@ from routes import shared_mobiles as _shared_mobiles  # pt.604 — staff records
 app.include_router(_shared_mobiles.router)
 from routes import store_head_hold as _store_head_hold  # pt.605 — store heads' Monday messages → Tuesday 10:00
 app.include_router(_store_head_hold.router)
+from routes import team_chat as _team_chat  # pt.606 — Nishka Chat
+app.include_router(_team_chat.router)
 app.include_router(audit.router)
 app.include_router(users.router)
 app.include_router(branches.router)

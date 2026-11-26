@@ -51,6 +51,8 @@ export default function NotificationsScreen() {
       setReplyTo({ employee_id: n.reference_id, name: (n.title || '').replace(/^Message from\s+/i, '') });
     } else if (n.notification_type === 'proc_po_signature_needed') {
       router.push('/(tabs)/profile');  // pt.343 — one tap to Profile → Signature
+    } else if (n.reference_type === 'chat' && n.reference_id) {
+      router.push(`/chat/${n.reference_id}` as any);  // pt.606 — Nishka Chat
     } else if (n.reference_type === 'travel_request' && n.reference_id) {
       router.push(`/travel/${n.reference_id}` as any);  // pt.353 — travel approvals / options / tickets open the trip
     } else if (n.reference_type === 'requisition' && n.reference_id) {

@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, RefreshControl, Modal, Alert, Platform, Linking, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import Colors from '../constants/Colors';
 import { useAuthStore } from '../store/authStore';
 import { api, authedUrl } from '../services/api';
@@ -859,6 +859,9 @@ export default function CRMPage() {
       setContactDetail(res.data);
     } catch { /* silent */ }
   };
+  // pt.606 — a customer shared in Nishka Chat opens straight on its card
+  const { contact: sharedContact } = useLocalSearchParams<{ contact?: string }>();
+  useEffect(() => { if (sharedContact) openContactDetail(String(sharedContact)); }, [sharedContact]);
 
   const handleImport = async (type: 'leads' | 'contacts') => {
     if (Platform.OS !== 'web') { Alert.alert('Info', 'Import is available on web only'); return; }
