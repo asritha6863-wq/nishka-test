@@ -65,7 +65,7 @@ export default function ChatRoom() {
   };
 
   const data = [...msgs].reverse();
-  const group = room?.kind !== 'dm';
+  const group = room?.kind !== 'dm' || (!!room && room.mode !== 'member');
   return (
     <SafeAreaView style={s.container} edges={['top', 'bottom']} testID="chat-room-screen">
       <View style={s.header}>

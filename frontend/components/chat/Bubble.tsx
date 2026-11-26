@@ -47,7 +47,7 @@ export function Bubble({ m, mine, showName, channel, onLongPress }: { m: Msg; mi
       <Pressable onLongPress={() => onLongPress(m)} delayLongPress={300} style={[s.bubble, mine ? s.mine : s.theirs, m.important && s.important]} testID={`chat-msg-${m.message_id}`}>
         {showName && !mine && <Text style={s.sender}>{m.sender_name}</Text>}
         {m.important && <Text style={[s.impTag, mine && { color: '#FDE68A' }]} testID={`chat-important-${m.message_id}`}>❗ Important</Text>}
-        {m.reply_to && (
+        {m.reply_to && !m.deleted && (
           <View style={[s.quote, mine && { backgroundColor: 'rgba(255,255,255,0.18)', borderLeftColor: '#fff' }]}>
             <Text style={[s.quoteName, mine && { color: '#fff' }]}>{m.reply_to.sender_name}</Text>
             <Text style={[s.quoteTxt, mine && { color: 'rgba(255,255,255,0.9)' }]} numberOfLines={2}>{m.reply_to.text}</Text>

@@ -72,7 +72,8 @@ export default function NewChat() {
     <SafeAreaView style={s.container} testID="chat-new-screen">
       <View style={s.header}><BackButton testID="chat-new-back" /><Text style={s.title}>New chat</Text></View>
       <View style={s.tabs}>
-        {tabs.filter((t) => t[2]).map(([k, l]) => (
+        {!caps && !err && <ActivityIndicator color={Colors.primary} testID="chat-new-tabs-loading" />}
+        {(caps || err) && tabs.filter((t) => t[2]).map(([k, l]) => (
           <TouchableOpacity key={k} onPress={() => setTab(k)} style={[s.tab, tab === k && s.tabOn]} testID={`chat-new-tab-${k}`}><Text style={[s.tabTxt, tab === k && { color: '#fff' }]}>{l}</Text></TouchableOpacity>
         ))}
       </View>
