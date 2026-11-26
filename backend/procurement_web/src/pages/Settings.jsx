@@ -367,7 +367,7 @@ export default function Settings() {
             </Card>
           )}
           <Card title="Supplier confirmation chase" className="rise rise-4" testId="settings-ack-chase">
-            <p className="text-[12.5px] text-ink/60 mb-3">When a PO is e-mailed to a supplier it carries a one-tap “confirm” link. If nothing comes back after <b>2 working days (Mon–Sat)</b> the supplier is chased — a WhatsApp to the number on the supplier card and / or the PO e-mail re-sent with the PDF — every 2 working days, from 10:00 UAE. When the automatic reminders are used up the buyer who raised the PO and the procurement team are told on WhatsApp and in the app.</p>
+            <p className="text-[12.5px] text-ink/60 mb-3">When a PO is e-mailed to a supplier it carries a one-tap “confirm” link. If nothing comes back after <b>2 working days (Mon–Sat)</b> the supplier is chased — a WhatsApp to the number on the supplier card and / or the PO e-mail re-sent with the PDF — every 2 working days, from 10:00 UAE. Each reminder e-mail <b>copies the PO creator, the requester and the requesting department</b> (line manager / HOD, department and category heads). When the automatic reminders are used up the same people, Vibin and the procurement team are told on WhatsApp, e-mail and in the app.</p>
             <div className="grid sm:grid-cols-2 gap-4 items-end">
               <Field label="How persistent" hint="In the last option the buyer is told after the 3rd reminder and the chase carries on."><select className="input" value={form.ack_chase_mode} onChange={(e) => setForm({ ...form, ack_chase_mode: e.target.value })} disabled={ro} data-testid="settings-ack-mode">
                 <option value="once">Once, then tell the buyer</option>

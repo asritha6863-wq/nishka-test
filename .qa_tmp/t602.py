@@ -27,7 +27,7 @@ async def main():
     await db.proc_purchase_orders.delete_one({"po_id": "QA602-PO"})
     tpl = await db.proc_purchase_orders.find_one({"number": "PO-2026-0007"}, {"_id": 0})
     po = copy.deepcopy(tpl)
-    po.update({"po_id": "QA602-PO", "number": "PO-2099-9602X", "history": [], "qa": True, "created_by": {"employee_id": "007", "name": "JAVEED"}})
+    po.update({"po_id": "QA602-PO", "number": "PO-2099-9602X", "history": [], "qa": True, "created_by": {"employee_id": "007", "name": "JAVEED"}, "supplier_ack": None})
     await db.proc_purchase_orders.insert_one(dict(po))
     mails, was, bells = [], [], []
 

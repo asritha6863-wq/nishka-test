@@ -858,7 +858,8 @@ table{{width:100%;border-collapse:collapse;font-size:13px;margin:10px 0}}th,td{{
 label{{display:block;font-size:12px;font-weight:700;color:#6B7280;margin:12px 0 4px;text-transform:uppercase;letter-spacing:.06em}}input,textarea{{width:100%;box-sizing:border-box;border:1px solid #D1D5DB;border-radius:10px;padding:10px 12px;font-size:15px;font-family:inherit}}
 .btns{{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}}button{{flex:1;border:0;border-radius:999px;font-weight:800;font-size:15px;padding:13px;cursor:pointer}}.ok{{background:#0F766E;color:#fff}}.q{{background:#FEF3C7;color:#92400E}}
 .pill{{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700}}.g{{background:#DCFCE7;color:#166534}}.a{{background:#FEF3C7;color:#92400E}}.muted{{color:#6B7280;font-size:12px}}.bad{{color:#B91C1C}}</style></head>
-<body><div class="box"><div class="hd">Nishka Jewellery · Purchase order</div><div class="bd">{body}</div></div></body></html>"""
+<body><div class="box"><div class="hd">Nishka Jewellery · Purchase order</div><div class="bd">{body}</div></div>
+<script>document.querySelectorAll('form').forEach(function(f){{f.addEventListener('submit',function(e){{if(f.dataset.sent){{e.preventDefault();return}}f.dataset.sent='1';f.querySelectorAll('button').forEach(function(b){{b.style.opacity='.6'}})}})}})</script></body></html>"""
     return HTMLResponse(doc, status_code=status, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"})
 
 
@@ -983,16 +984,15 @@ def ack_to_ids(po: dict) -> set:
     return {str((po.get(k) or {}).get("employee_id") or "") for k in ("created_by", "requested_by")} - {"", "system"}
 
 
-async def ack_people(po: dict, settings: dict) -> list:
-    """pt.516 — who hears that the supplier confirmed / raised a query: the PO creator, the requester, Vibin (Settings po_ack_notify_ids,
-    default 006) and the category's PO owners / procurement team — de-duplicated. pt.602 — plus the requesting department: the request's
-    line manager / HOD, department head and the category & department heads."""
-    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1, "number": 1, "branch": 1, "line_manager_ids": 1, "dept_head_id": 1,
-                                                                        "category_owner_ids": 1}) or {}
-    ids = [str((po.get(k) or {}).get("employee_id") or "") for k in ("created_by", "requested_by")] + [str(x) for x in (settings.get("po_ack_notify_ids") or ["006"])]
-    ids += [str((m.get("by") or {}).get("employee_id") or "") for m in po.get("supplier_emails") or []]   # pt.582 — whoever e-mailed the PO (e.g. Jiji)
-    ids += [str(x) for x in (pr.get("line_manager_ids") or []) + [pr.get("dept_head_id")] + (pr.get("category_owner_ids") or []) if x]
-    people = await alerts._contacts({"employee_id": {"$in": [i for i in dict.fromkeys(ids) if i and i != "system"]}}) + await alerts.po_team(pr, settings)
+_PR_DEPT = {"_id": 0, "category_id": 1, "number": 1, "branch": 1, "line_manager_ids": 1, "dept_head_id": 1, "category_owner_ids": 1}
+
+
+def dept_ids(pr: dict) -> list:
+    """pt.602 — the requesting department: the request's line manager / HOD, department head and the category & department heads."""
+    return [str(x) for x in (pr.get("line_manager_ids") or []) + [pr.get("dept_head_id")] + (pr.get("category_owner_ids") or []) if x]
+
+
+async def _uniq_people(po: dict, people: list) -> list:
     seen, out = set(), []
     for p in people:
         if p.get("employee_id") and p["employee_id"] not in seen:
@@ -1003,6 +1003,33 @@ async def ack_people(po: dict, settings: dict) -> list:
         qa = {u["employee_id"] async for u in db.users.find({"employee_id": {"$in": list(seen)}, "is_test_account": True}, {"_id": 0, "employee_id": 1})}
         out = [p for p in out if p["employee_id"] in qa]
     return out
+
+
+async def ack_people(po: dict, settings: dict) -> list:
+    """pt.516 — who hears that the supplier confirmed / raised a query: the PO creator, the requester, Vibin (Settings po_ack_notify_ids,
+    default 006) and the category's PO owners / procurement team — de-duplicated. pt.602 — plus the requesting department."""
+    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, _PR_DEPT) or {}
+    ids = [str((po.get(k) or {}).get("employee_id") or "") for k in ("created_by", "requested_by")] + [str(x) for x in (settings.get("po_ack_notify_ids") or ["006"])]
+    ids += [str((m.get("by") or {}).get("employee_id") or "") for m in po.get("supplier_emails") or []]   # pt.582 — whoever e-mailed the PO (e.g. Jiji)
+    ids += dept_ids(pr)
+    people = await alerts._contacts({"employee_id": {"$in": [i for i in dict.fromkeys(ids) if i and i != "system"]}}) + await alerts.po_team(pr, settings)
+    return await _uniq_people(po, people)
+
+
+async def chase_cc_people(po: dict) -> list:
+    """pt.603 — copied on every supplier reminder e-mail: the PO creator, the requester and the requesting department."""
+    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, _PR_DEPT) or {}
+    ids = [str((po.get(k) or {}).get("employee_id") or "") for k in ("created_by", "requested_by")] + dept_ids(pr)
+    ids = [i for i in dict.fromkeys(ids) if i and i != "system"]
+    return await _uniq_people(po, await alerts._contacts({"employee_id": {"$in": ids}})) if ids else []
+
+
+def _same_ack(po: dict, action: str, delivery_date: Optional[str], note: str) -> bool:
+    """pt.603 — the supplier tapped ACCEPT again (or refreshed the page) and nothing changed: record it, tell nobody again."""
+    old = po.get("supplier_ack") or {}
+    want = "confirmed" if action == "confirm" else "query"
+    return (old.get("status") == want and (old.get("note") or "").strip() == (note or "").strip()
+            and (want == "query" or str(old.get("delivery_date") or "")[:10] == str(delivery_date or "")[:10]))
 
 
 def _src_text(source: str, by: Optional[dict]) -> str:
@@ -1022,6 +1049,11 @@ async def apply_supplier_ack(po: dict, action: str, name: str, delivery_date: Op
     b = bill_of(po)
     if b:   # pt.563 — a bill PO is accepted as matching the bill; no delivery date
         delivery_date = None
+    if _same_ack(po, action, delivery_date, note):
+        what = "accepted" if action == "confirm" else "sent the same query"
+        await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"history": _hist(actor, "supplier_repeat", f"Supplier {what} again{via} — nothing changed, nobody re-notified")},
+                                                                         "$set": {"updated_at": _now()}})
+        return await db.proc_purchase_orders.find_one({"po_id": po["po_id"]}, {"_id": 0, "history": 0})
     ack = {"status": "confirmed" if action == "confirm" else "query", "name": name, "delivery_date": delivery_date if action == "confirm" else None, "note": note, "at": now, "ip": ip, "to": to, "source": source,
            **({"by": by, "recorded_at": _now()} if by else {})}
     sets = {"supplier_ack": ack, "updated_at": _now()}
@@ -1296,11 +1328,17 @@ async def send_ack_reminder(po: dict, settings: dict, actor: Optional[dict] = No
     link = await mint_ack_link(po, to or phone)
     co = settings.get("company_name") or "Nishka Jewellery LLC"
     email_status = wa_status = "skipped"
+    cc, cc_names = [], []
     if use_email:
+        low = {a.strip().lower() for a in to.split(",")}
+        for p in await chase_cc_people(po):   # pt.603 — the creator, the requester and the requesting department are copied
+            if p.get("email") and p["email"].lower() not in low and p["email"] not in cc:
+                cc.append(p["email"])
+                cc_names.append(alerts._first(p.get("name")))
         pdf = build_po_pdf(await po_pdf_context(po, settings))
         try:
             subj = f"Reminder {n}: please accept Purchase Order {po['number']} for {_bill_ref(bill_of(po))} — {co}" if po.get("is_bill") else f"Reminder {n}: please confirm Purchase Order {po['number']} — {co}"
-            res = await send_email_with_attachments([to], subj, _supplier_html(po, settings, sender, "", [], link, reminder=n), [(f"{po['number']}.pdf", pdf, "application/pdf")])
+            res = await send_email_with_attachments([to], subj, _supplier_html(po, settings, sender, "", cc_names, link, reminder=n), [(f"{po['number']}.pdf", pdf, "application/pdf")], cc=cc or None)
         except Exception as e:  # noqa: BLE001
             res = {"success": False, "error": str(e)}
         email_status = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else f"failed: {res.get('error') or 'unknown'}"
@@ -1315,9 +1353,11 @@ async def send_ack_reminder(po: dict, settings: dict, actor: Optional[dict] = No
     if status == "failed":
         raise HTTPException(status_code=502, detail="Reminder could not be sent: " + " · ".join(outcomes))
     now = _now()
-    rec = {"n": n, "at": now, "to": to or None, "phone": phone or None, "status": status, "email": email_status, "whatsapp": wa_status, "by": by, "auto": auto, "day": (alerts._now() + timedelta(hours=4)).date().isoformat()}
+    rec = {"n": n, "at": now, "to": to or None, "phone": phone or None, "status": status, "email": email_status, "whatsapp": wa_status, "by": by, "auto": auto, "day": (alerts._now() + timedelta(hours=4)).date().isoformat(),
+           "cc": cc, "cc_names": cc_names}
     chan = " + ".join(c for c, s in (("e-mail", email_status), ("WhatsApp", wa_status)) if s != "skipped")
-    note = f"Confirmation reminder {n} → supplier by {chan}" + (" (automatic)" if auto else "") + (" — suppressed on preview (Safety Mode)" if status == "suppressed" else "")
+    note = (f"Confirmation reminder {n} → supplier by {chan}" + (f" (cc {', '.join(cc_names)})" if cc_names and email_status != "skipped" else "") + (" (automatic)" if auto else "")
+            + (" — suppressed on preview (Safety Mode)" if status == "suppressed" else ""))
     await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$push": {"supplier_ack_reminders": rec, "history": _hist(actor or alerts.SYSTEM, "supplier_ack_reminder", note)}, "$set": {"updated_at": now}})
     await _audit(actor or alerts.SYSTEM, "po_ack_reminder", "purchase_order", po["po_id"], po.get("number", ""), f"{chan} · #{n} · {status}", po.get("branch", ""))
     po.setdefault("supplier_ack_reminders", []).append(rec)
@@ -1325,16 +1365,10 @@ async def send_ack_reminder(po: dict, settings: dict, actor: Optional[dict] = No
 
 
 async def escalate_ack(po: dict, settings: dict, n: int) -> dict:
-    """pt.436 — the supplier still has not confirmed after the reminders: tell the buyer (PO creator) + the procurement team, once."""
+    """pt.436 — the supplier still has not confirmed after the reminders: tell the buyer side, once. pt.603 — the same people who hear of an
+    acceptance (creator, requester, the requesting department, Vibin, procurement team): ONE e-mail To creator + requester, the rest CC."""
     from routes.procurement import _audit, _hist, _now
-    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1, "number": 1, "branch": 1}) or {}
-    creator = str((po.get("created_by") or {}).get("employee_id") or "")
-    people = (await alerts._contacts({"employee_id": creator}) if creator else []) + await alerts.po_team(pr, settings)
-    seen, uniq = set(), []
-    for p in people:
-        if p.get("employee_id") and p["employee_id"] not in seen:
-            seen.add(p["employee_id"])
-            uniq.append(p)
+    uniq = await ack_people(po, settings)
     sup_name = (po.get("supplier") or {}).get("name") or "the supplier"
     st = ack_state(po, settings=settings)
     link = f"{alerts._base_url()}/api/portal?page=procurement&route=/purchase-orders/{po['po_id']}"
@@ -1346,7 +1380,7 @@ async def escalate_ack(po: dict, settings: dict, n: int) -> dict:
     pseudo_pr = {"pr_id": po.get("pr_id"), "number": po.get("pr_number"), "branch": po.get("branch"), "status": po.get("status")}
     sent = await alerts._dispatch(kind="supplier_ack_overdue", pr=pseudo_pr, people=uniq, wa_text=f"{head} | {lead} | Open: {link}", subject=f"[Nishka One] {head}",
                                   html=alerts._html(head, lead, rows, "Open the PO", link, "#B45309"), settings=settings, notif_title=head[:80], notif_type="proc_supplier_ack_overdue",
-                                  stage=po.get("status"), po=po, notif_message=lead)
+                                  stage=po.get("status"), po=po, notif_message=lead, email_to_ids=ack_to_ids(po))
     now = _now()
     esc = {"at": now, "after_reminders": n, "people": [{"employee_id": p.get("employee_id"), "name": p.get("name")} for p in uniq]}
     await db.proc_purchase_orders.update_one({"po_id": po["po_id"]}, {"$set": {"supplier_ack_escalated": esc, "updated_at": now},
@@ -1357,7 +1391,8 @@ async def escalate_ack(po: dict, settings: dict, n: int) -> dict:
 
 async def run_supplier_ack_reminders(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
     """Mon–Sat from 10:00 UAE: e-mailed POs with no supplier confirmation after 2 working days → WhatsApp + e-mail chase (once · 3× · forever per Settings,
-    once per PO per day); when the automatic reminders are used up (or after the 3rd in 'forever' mode) the buyer + procurement team are told once."""
+    once per PO per day); when the automatic reminders are used up (or after the 3rd in 'forever' mode) the buyer side is told once.
+    pt.603 — every reminder e-mail copies the PO creator, the requester and the requesting department; the escalation reaches them too."""
     from routes.procurement import get_settings
     settings = await get_settings()
     now = alerts._now()
@@ -1401,7 +1436,7 @@ async def run_supplier_ack_reminders(force: bool = False, dry_run: bool = False,
     mode_txt = {"once": "1 automatic reminder", "three": "max 3 automatic reminders", "forever": "reminders continue until confirmed (buyer told after the 3rd)"}[str(settings.get("ack_chase_mode") or "three") if str(settings.get("ack_chase_mode") or "three") in CHASE_MODES else "three"]
     chan = " + ".join(c for c, on in (("WhatsApp", settings.get("ack_chase_whatsapp", True)), ("e-mail", settings.get("ack_chase_email", True))) if on) or "no channel enabled"
     return {"day": day, "checked": len(results), "sent": sent, "escalated": escalated, "dry_run": dry_run, "results": results, "ran_at": alerts._iso(now),
-            "rule": f"e-mailed POs without a supplier confirmation · chased by {chan} after {ACK_REMIND_AFTER_WD} working days (Mon–Sat) · {mode_txt} · from {ACK_REMIND_HOUR_UAE:02d}:00 UAE"}
+            "rule": f"e-mailed POs without a supplier confirmation · chased by {chan} after {ACK_REMIND_AFTER_WD} working days (Mon–Sat) · {mode_txt} · from {ACK_REMIND_HOUR_UAE:02d}:00 UAE · reminder e-mails copy the PO creator, the requester and the requesting department"}
 
 
 @router.get("/ack-chase/awaiting")

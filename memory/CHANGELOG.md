@@ -4393,3 +4393,9 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 ## pt.534 — 2026-11-17
 - Assistant intent `stock_value` (management only): gold pure 24K g × company 24K rate + studded at cost = company stock value, short AED format, by-store lines (`helpers/ai_stock_value.py`)
 - Tests: `backend/tests/_pt534_stock_value.py` (21/21, includes 2 live assistant questions)
+
+## pt.603 — 2026-11-26
+- One WhatsApp per mobile / one e-mail per address in procurement notifications (staff records sharing a phone no longer get duplicates)
+- Repeat supplier ACCEPT (same answer) is noted on the PO but re-notifies nobody; ack page blocks double submit
+- Supplier reminder e-mails CC the PO creator, requester and requesting department; escalation reaches them with one To/CC e-mail
+- Tests: /app/.qa_tmp/t603.py (23/23), /app/.qa_tmp/t602.py (7/7)

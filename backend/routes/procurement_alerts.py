@@ -16,6 +16,7 @@ suppressed automatically on SAFETY_MODE preview pods.
 import asyncio
 import logging
 import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -576,6 +577,7 @@ async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject:
     use_em = settings.get("notify_email", True) and not inapp_only and email
     people = await _qa_only(people, pr, po)
     rows, seen = [], set()
+    wa_done, em_done = {}, {}   # pt.603 — one message per mobile number / e-mail address, even when several staff records share it
     for p in people:
         eid = p.get("employee_id")
         if not eid or eid in seen or eid == exclude_id:
@@ -588,8 +590,12 @@ async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject:
                 p_wa, p_html = await personalize(p)
             except Exception as e:  # noqa: BLE001
                 logger.warning("[proc-notify] personalize failed for %s: %s", eid, e)
-        if use_wa:
-            if p.get("mobile"):
+        mob = re.sub(r"\D", "", p.get("mobile") or "")
+        if use_wa and mob and mob in wa_done and not personalize:
+            row["whatsapp"] = f"same mobile as {wa_done[mob]} — sent once"
+        elif use_wa:
+            if mob:
+                wa_done[mob] = p.get("name") or eid
                 try:
                     r = await send_whatsapp_text(p["mobile"], p_wa, context={"module": "routes.procurement_alerts", "kind": kind, "employee_id": eid, "pr_id": pr.get("pr_id"),
                                                                               "ticket_id": ref[1] if ref and ref[0] == "ticket" else pr.get("ticket_id")})
@@ -601,7 +607,11 @@ async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject:
         if use_em and email_to_ids is not None:
             row["email"] = ("to" if eid in email_to_ids else "cc") if p.get("email") else "no email"
         elif use_em:
-            if p.get("email"):
+            addr = (p.get("email") or "").lower()
+            if addr and addr in em_done and not personalize:
+                row["email"] = f"same e-mail as {em_done[addr]} — sent once"
+            elif p.get("email"):
+                em_done[addr] = p.get("name") or eid
                 try:
                     r = await send_email([p["email"]], subject, p_html)
                 except Exception as e:  # noqa: BLE001
