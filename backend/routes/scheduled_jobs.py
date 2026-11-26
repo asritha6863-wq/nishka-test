@@ -280,6 +280,11 @@ async def scheduler_loop() -> None:
             await weekly_backup.tick()
         except Exception as e:  # noqa: BLE001
             logger.error("[weekly-backup] tick failed: %s", e)
+        try:
+            from helpers import store_head_hold   # pt.605 — store heads' Monday messages go out Tuesday 10:00 UAE
+            await store_head_hold.tick()
+        except Exception as e:  # noqa: BLE001
+            logger.error("[store-head-hold] tick failed: %s", e)
         await asyncio.sleep(60)
 
 

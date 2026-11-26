@@ -3,7 +3,10 @@ correction … — the same tickets as the Mistakes report) counts against the s
 warnings for good — not per month. From the next one a fine applies (owner: AED 50, going up each time — every knob is in the
 portal settings), deducted from that month's incentive; whatever the incentive cannot cover carries to the next month.
 Recorded mistakes from before the fines started still use up warnings but are never fined. Admins / HR / 007 can waive a single
-mistake (it then never counts). Every Monday morning each store head gets an e-mail with last week's mistakes in the store."""
+mistake (it then never counts). Every Monday morning each store head gets an e-mail with last week's mistakes in the store.
+pt.605 — the Finance Cash / Card tickets count too; mistakes count from 27/11/2026; the same wrong Cash / Card entry raised as an IT
+and a Finance ticket counts once; every mistake → WhatsApp + app message to the staff member (n of 3 allowed, no amounts, no
+period); the store report goes on Tuesday 10:00 (mail + WhatsApp); a store-wise / employee-wise fines report."""
 import io
 import logging
 import re
@@ -25,12 +28,13 @@ LOG = "mistake_weekly_log"
 UAE = timedelta(hours=4)
 SKIP_STATUS = ["rejected", "cancelled"]
 DEFAULTS = {"enabled": True, "free_warnings": 3, "mode": "increasing", "first_fine": 50.0, "step": 50.0, "max_fine": 0.0,
-            "count_from": None, "fines_from": "2026-11-24",
-            "weekly_email": True, "weekly_hour_uae": 9, "weekly_send_when_zero": True,
+            "count_from": "2026-11-27", "fines_from": "2026-11-27",
+            "weekly_email": True, "weekly_hour_uae": 10, "weekly_send_when_zero": True,
             "weekly_to_store": True, "summary_ids": ["007", "019", "113", "107"], "summary_hour_uae": 10,   # pt.596 — all stores together: Javeed, Mansoor, Shan, Tharique
-            "alert_staff": True, "alert_head": True, "alert_from": "2026-11-25"}
+            "alert_staff": True, "alert_head": True, "alert_from": "2026-11-27"}
 FINE_KINDS = ("fine", "no_confirm")
 EDITORS = {"superadmin", "coo", "md", "chairman", "hr"}
+SAME_WINDOW = timedelta(hours=24)   # pt.605 — an IT + a Finance Cash / Card ticket for the same person this close = one mistake
 
 
 def _now() -> datetime:
@@ -95,7 +99,8 @@ async def mistake_tickets(eids: Optional[set] = None) -> dict:
     types = await mistake_types()
     tests = {u["employee_id"] async for u in db.users.find({"is_test_account": True}, {"_id": 0, "employee_id": 1})}
     q = {"type_code": {"$in": list(types)}, "status": {"$nin": SKIP_STATUS}, "is_test": {"$in": [True, False, None]}}
-    proj = {"_id": 0, "ticket_id": 1, "title": 1, "type_code": 1, "type_name": 1, "status": 1, "store_id": 1, "created_at": 1, "created_by": 1, "for_employee": 1, "is_test": 1, "fine_waiver": 1}
+    proj = {"_id": 0, "ticket_id": 1, "title": 1, "type_code": 1, "type_name": 1, "status": 1, "store_id": 1, "created_at": 1, "created_by": 1, "for_employee": 1, "is_test": 1, "fine_waiver": 1,
+            "payment_correction.invoice_no": 1}
     out = {}
     async for t in db.tickets.find(q, proj).sort("created_at", 1):
         fe = t.get("for_employee") or {}
@@ -108,20 +113,40 @@ async def mistake_tickets(eids: Optional[set] = None) -> dict:
     return out
 
 
+def _same_cash_card(t: dict, at: datetime, earlier: list) -> Optional[dict]:
+    """pt.605 — the counted IT / Finance Cash / Card ticket this one repeats (other department, same invoice or within 24 h), if any."""
+    from routes.tickets import CASH_CARD_CODES
+    code = str(t.get("type_code") or "")
+    if code not in CASH_CARD_CODES:
+        return None
+    inv = str((t.get("payment_correction") or {}).get("invoice_no") or "").strip().upper()
+    for p in earlier:
+        if p["paired"] or p["code"][:3] == code[:3]:
+            continue
+        if (inv and p["inv"] and inv == p["inv"]) or abs(at - p["at"]) <= SAME_WINDOW:
+            return p
+    return None
+
+
 def classify(tickets: list, s: dict) -> list:
-    """One entry per mistake, oldest first: warning / fine / before_fines / waived / not_counted."""
+    """One entry per mistake, oldest first: warning / fine / before_fines / waived / not_counted / same_mistake."""
+    from routes.tickets import CASH_CARD_CODES
     count_from, fines_from = str(s.get("count_from") or ""), str(s.get("fines_from") or "")
     n = fined = 0
-    out = []
+    out, cash_card = [], []
     for t in tickets:
         at = _utc(t.get("created_at")) or _now()
         day = _uae_day(at)
         e = {"ticket_id": t["ticket_id"], "ref": t["ticket_id"], "type": t["_type"], "title": t.get("title") or "", "store": t["_store"], "at": at.isoformat(), "date": _ddmm(at),
              "month": day[:7], "kind": "", "n": None, "amount": 0.0, "name": (t.get("for_employee") or {}).get("name") or t.get("created_by_name") or ""}
+        same = None if t.get("fine_waiver") or (count_from and day < count_from) else _same_cash_card(t, at, cash_card)
         if t.get("fine_waiver"):
             e.update(kind="waived", waiver=t["fine_waiver"])
         elif count_from and day < count_from:
             e["kind"] = "not_counted"
+        elif same:
+            same["paired"] = True
+            e.update(kind="same_mistake", same_as=same["ticket_id"])
         else:
             n += 1
             e["n"] = n
@@ -132,6 +157,9 @@ def classify(tickets: list, s: dict) -> list:
             else:
                 fined += 1
                 e.update(kind="fine", amount=fine_for(fined, s))
+            if str(t.get("type_code") or "") in CASH_CARD_CODES:
+                cash_card.append({"ticket_id": t["ticket_id"], "code": str(t.get("type_code") or ""), "at": at, "paired": False,
+                                  "inv": str((t.get("payment_correction") or {}).get("invoice_no") or "").strip().upper()})
         out.append(e)
     return out
 
@@ -285,7 +313,7 @@ async def save_settings(body: SettingsIn, request: Request):
             upd[k] = None
     for k in ("weekly_hour_uae", "summary_hour_uae"):
         if k in upd and not (6 <= int(upd[k]) <= 20):
-            raise HTTPException(status_code=400, detail="The Monday e-mail hours must be 06–20")
+            raise HTTPException(status_code=400, detail="The weekly e-mail hours must be 06–20")
     if "summary_ids" in upd:
         ids = list(dict.fromkeys(str(x).strip() for x in upd["summary_ids"] or [] if str(x).strip()))[:15]
         found = {u["employee_id"] async for u in db.users.find({"employee_id": {"$in": ids}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1})}
@@ -407,6 +435,115 @@ class WaiveIn(BaseModel):
     reason: str
 
 
+# ───────────────────────── pt.605 — fines report: store-wise and employee-wise, over a range of months ─────────────────────────
+async def series(eid: str, entries: list, upto: str) -> dict:
+    """{month: {fines, due, incentive, deducted, carried_out}} from the first fine month to `upto` — one pass (balance() per month repeats it)."""
+    fines = {}
+    for e in entries:
+        if e["kind"] in FINE_KINDS and e["month"] <= upto:
+            fines[e["month"]] = fines.get(e["month"], 0.0) + e["amount"]
+    out, carry = {}, 0.0
+    for m in _months(min(fines), upto) if fines else []:
+        due = round(fines.get(m, 0.0) + carry, 2)
+        inc = await incentive_of(eid, m) if due > 0 else 0.0
+        ded = round(min(due, max(inc, 0.0)), 2)
+        carry = round(due - ded, 2)
+        out[m] = {"fines": round(fines.get(m, 0.0), 2), "due": due, "incentive": inc, "deducted": ded, "carried_out": carry}
+    return out
+
+
+def _mon(v: str, dflt: str) -> str:
+    v = (v or "").strip()[:7]
+    if not v:
+        return dflt
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", v):
+        raise HTTPException(status_code=400, detail="Months look like 2026-11")
+    return v
+
+
+async def report_data(actor: dict, from_month: str = "", to_month: str = "", store: str = "") -> dict:
+    sc = await _scope(actor)
+    s = await get_settings()
+    tm = _mon(to_month, _this_month())
+    fm = _mon(from_month, str(s.get("count_from") or "")[:7] or tm)
+    if fm > tm:
+        raise HTTPException(status_code=400, detail="'From' must not be after 'To'")
+    led = await ledger(None, s)
+    me_test = bool((await db.users.find_one({"employee_id": actor["employee_id"]}, {"_id": 0, "is_test_account": 1}) or {}).get("is_test_account"))
+    names = {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": list(led)}}, {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "designation": 1, "is_test_account": 1})}
+    want = normalize_branch(store) if store else ""
+    emps, detail, stores_seen = [], [], set()
+    for eid, entries in led.items():
+        u = names.get(eid) or {}
+        if u.get("is_test_account") and not me_test:
+            continue
+        home = normalize_branch(u.get("branch_id") or (entries[-1]["store"] if entries else ""))
+        if not sc["all"] and (eid not in set(sc.get("team") or []) if sc["as"] == "team" else home not in set(sc["stores"])):
+            continue
+        rng = [e for e in entries if fm <= e["month"] <= tm and e["kind"] not in ("not_counted", "same_mistake")]
+        if not rng:
+            continue
+        stores_seen.add(home)
+        if want and home != want:
+            continue
+        fines = [e for e in rng if e["kind"] in FINE_KINDS]
+        ser = await series(eid, entries, tm) if fines or any(e["kind"] in FINE_KINDS and e["month"] < fm for e in entries) else {}
+        emps.append({"employee_id": eid, "name": u.get("name") or eid, "designation": u.get("designation") or "", "store": home,
+                     "mistakes": sum(1 for e in rng if e["n"]), "warnings": sum(1 for e in rng if e["kind"] == "warning"), "fines_count": len(fines),
+                     "fines": round(sum(e["amount"] for e in fines), 2), "collected": round(sum(v["deducted"] for m, v in ser.items() if fm <= m <= tm), 2),
+                     "outstanding": (ser.get(tm) or {}).get("carried_out", 0.0), "waived": sum(1 for e in rng if e["kind"] == "waived")})
+        detail += [{"date": e["date"], "at": e["at"], "ticket_id": e["ticket_id"], "type": e["type"], "employee_id": eid, "name": u.get("name") or eid, "store": home,
+                    "kind": e["kind"], "amount": e["amount"], "month": e["month"]} for e in fines]
+    by = {}
+    for r in emps:
+        b = by.setdefault(r["store"], {"store": r["store"], "people": 0, "people_fined": 0, "mistakes": 0, "fines_count": 0, "fines": 0.0, "collected": 0.0, "outstanding": 0.0})
+        b["people"] += 1
+        b["people_fined"] += 1 if r["fines_count"] else 0
+        for k in ("mistakes", "fines_count", "fines", "collected", "outstanding"):
+            b[k] = round(b[k] + r[k], 2)
+    tot = {k: round(sum(r[k] for r in emps), 2) for k in ("mistakes", "fines_count", "fines", "collected", "outstanding")}
+    return {"from_month": fm, "to_month": tm, "store": want, "stores": sorted(x for x in stores_seen if x), "totals": tot,
+            "by_store": sorted(by.values(), key=lambda b: (-b["fines"], -b["mistakes"], b["store"])),
+            "by_employee": sorted(emps, key=lambda r: (-r["fines"], -r["mistakes"], r["name"])), "detail": sorted(detail, key=lambda d: d["at"], reverse=True)}
+
+
+@router.get("/report")
+async def fines_report(request: Request, from_month: str = "", to_month: str = "", store: str = ""):
+    return await report_data(await _actor(request), from_month, to_month, store)
+
+
+@router.get("/report.xlsx")
+async def fines_report_xlsx(request: Request, from_month: str = "", to_month: str = "", store: str = ""):
+    import openpyxl
+    from openpyxl.styles import Font
+    d = await report_data(await _actor(request), from_month, to_month, store)
+    wb = openpyxl.Workbook()
+    sheets = [("Store-wise", ["Store", "Staff with mistakes", "Staff fined", "Mistakes", "Fines", "Fines (AED)", "Taken from incentives (AED)", "Still to recover (AED)"],
+               [[b["store"], b["people"], b["people_fined"], b["mistakes"], b["fines_count"], b["fines"], b["collected"], b["outstanding"]] for b in d["by_store"]]),
+              ("Employee-wise", ["Employee ID", "Name", "Designation", "Store", "Mistakes", "Within allowed", "Fines", "Fines (AED)", "Taken from incentives (AED)", "Still to recover (AED)", "Waived"],
+               [[r["employee_id"], r["name"], r["designation"], r["store"], r["mistakes"], r["warnings"], r["fines_count"], r["fines"], r["collected"], r["outstanding"], r["waived"]] for r in d["by_employee"]]),
+              ("Every fine", ["Date", "Ticket", "Type", "Employee ID", "Name", "Store", "What", "Amount (AED)"],
+               [[x["date"], x["ticket_id"], x["type"], x["employee_id"], x["name"], x["store"], "Did not confirm a ticket" if x["kind"] == "no_confirm" else "Mistake fine", x["amount"]] for x in d["detail"]])]
+    for i, (title, head, rows) in enumerate(sheets):
+        ws = wb.active if i == 0 else wb.create_sheet()
+        ws.title = title
+        ws.append(head)
+        for c in ws[1]:
+            c.font = Font(bold=True)
+        for r in rows:
+            ws.append(r)
+        t = d["totals"]
+        if title == "Store-wise":
+            ws.append(["Total", sum(b["people"] for b in d["by_store"]), sum(b["people_fined"] for b in d["by_store"]), t["mistakes"], t["fines_count"], t["fines"], t["collected"], t["outstanding"]])
+            for c in ws[ws.max_row]:
+                c.font = Font(bold=True)
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    name = f"fines-report-{d['from_month']}-to-{d['to_month']}{'-' + d['store'] if d['store'] else ''}.xlsx"
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @router.post("/waive/{ticket_id}")
 async def waive(ticket_id: str, body: WaiveIn, request: Request):
     actor = await _actor(request)
@@ -449,7 +586,7 @@ async def unwaive(ticket_id: str, request: Request):
     return {"success": True, "message": f"{ticket_id} counts again"}
 
 
-# ───────────────────────── Monday e-mails: each store (store mailbox + store head) at 09:00, all stores together at 10:00 ─────────────────────────
+# ───────────────────────── weekly: each store (store mailbox + store head) Tuesday 10:00 (pt.605), all stores together Monday 10:00 ─────────────────────────
 def _esc(v) -> str:
     return str(v if v is not None else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -498,7 +635,7 @@ def _wrap(inner: str, s: dict) -> str:
     return ("<div style='font-family:Segoe UI,Arial,sans-serif;max-width:700px'>" + inner
             + f"<p style='margin:16px 0 0;font-size:12.5px;color:#64748B'>{_esc(policy_text(s))}</p>"
             + f"<p style='margin:12px 0 0'><a href='{_app_url()}/tickets/mistakes' style='color:#C04365;font-weight:700'>Open the Mistakes report</a></p>"
-            + "<p style='color:#94A3B8;font-size:12px;margin-top:14px'>Nishka One · every Monday morning</p></div>")
+            + "<p style='color:#94A3B8;font-size:12px;margin-top:14px'>Nishka One · weekly mistakes report</p></div>")
 
 
 async def _store_boxes(now: datetime, s: dict) -> tuple:
@@ -580,12 +717,12 @@ async def summary_preview(now: Optional[datetime] = None) -> dict:
             "mistakes": total, "to": [{"employee_id": u["employee_id"], "name": u.get("name") or u["employee_id"], "email": official_email(u)} for u in people]}
 
 
-async def _monday_claim(s: dict, now: datetime, hour_key: str, last_key: str, week: str) -> Optional[str]:
+async def _monday_claim(s: dict, now: datetime, hour_key: str, last_key: str, week: str, weekday: int = 0) -> Optional[str]:
     u = now + UAE
     if not s["weekly_email"]:
         return "weekly e-mail switched off"
-    if u.weekday() != 0 or u.hour < int(s[hour_key]):
-        return "not Monday morning yet"
+    if u.weekday() != weekday or u.hour < int(s[hour_key]):
+        return f"not {'Tuesday' if weekday == 1 else 'Monday'} {int(s[hour_key]):02d}:00 yet"
     await db[SETTINGS].update_one({"key": "main"}, {"$setOnInsert": {"key": "main"}}, upsert=True)
     claim = await db[SETTINGS].update_one({"key": "main", last_key: {"$ne": week}}, {"$set": {last_key: week}})
     return None if claim.modified_count else "already sent this week"
@@ -595,28 +732,47 @@ def _mail_status(r: dict) -> str:
     return "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason')}"
 
 
+def head_week_text(p: dict) -> str:
+    """pt.605 — the WhatsApp beside the Tuesday e-mail: the store's count and who."""
+    rng = p["subject"].rsplit("(", 1)[-1].rstrip(")")
+    if not p["mistakes"]:
+        return f"📋 Mistakes last week · {p['store']} · {rng} | No mistakes in the store last week — well done to the team."
+    who = ", ".join(f"{(r['name'] or r['employee_id']).split(' ')[0].title()} {r['week']}" for r in p["rows"][:12])
+    return f"📋 Mistakes last week · {p['store']} · {rng} | {p['mistakes']} mistake{'s' if p['mistakes'] != 1 else ''}: {who}. The full report is in your e-mail."
+
+
 async def run_mistakes_weekly(force: bool = False, dry_run: bool = False, requested_by: str = "", only_store: str = "", to_override: str = "") -> dict:
-    """Monday from weekly_hour_uae (once per ISO week) — one e-mail per store to the store mailbox + the store head."""
+    """pt.605 — Tuesday from weekly_hour_uae (10:00, once per ISO week) — one e-mail per store to the store mailbox + the store head,
+    and a WhatsApp + app message to the store head."""
     from routes.email_service import send_email
+    from routes.ticket_escalation import _ping
     now = _now()
     s = await get_settings()
     _, _, week = _last_week(now)
     if not force:
-        why = await _monday_claim(s, now, "weekly_hour_uae", "weekly_last_week", week)
+        why = await _monday_claim(s, now, "weekly_hour_uae", "weekly_last_week", week, weekday=1)
         if why:
             return {"skipped": True, "reason": why}
     out = []
     for p in await weekly_preview(now, only_store):
         row = {k: p[k] for k in ("store", "head", "to", "store_mailbox", "mistakes", "month_fines")}
         to = [to_override] if to_override else p["to_list"]
+        quiet = not p["mistakes"] and not s["weekly_send_when_zero"] and not to_override
         if not to:
             row["status"] = "skipped — no store mailbox and the store head has no official e-mail"
-        elif not p["mistakes"] and not s["weekly_send_when_zero"] and not to_override:
+        elif quiet:
             row["status"] = "skipped — no mistakes"
         elif dry_run:
             row["status"] = "would send"
         else:
             row["status"] = _mail_status(await send_email(to, p["subject"], p["html"]))
+        if to_override or quiet or not p["head_id"]:
+            row["whatsapp"] = "—"
+        elif dry_run:
+            row["whatsapp"] = "would send"
+        else:
+            wa = head_week_text(p)
+            row["whatsapp"] = (await _ping(p["head_id"], f"Mistakes last week · {p['store']}", wa, wa, "mistakes_weekly", f"mistakes-{week}-{p['store']}", reference_type="mistakes_weekly")).get("whatsapp")
         row["to"] = ", ".join(to)
         out.append(row)
     if not dry_run:
@@ -691,42 +847,42 @@ async def weekly_preview_html(store: str, request: Request):
 
 
 # ───────────────────────── pt.596 — a message on every mistake: soft for the salesperson, the real numbers for the store head ─────────────────────────
-async def _wa(eid: str, text: str, tid: str) -> str:
-    from routes.procurement_alerts import _contacts
-    from routes.whatsapp_service import send_whatsapp_text
-    people = await _contacts({"employee_id": str(eid)})
-    if not people or not people[0].get("mobile"):
-        return "no mobile"
-    try:
-        r = await send_whatsapp_text(people[0]["mobile"], text, context={"module": "routes.mistake_fines", "kind": "mistake_alert", "ticket_id": tid, "employee_id": str(eid)})
-    except Exception as e:  # noqa: BLE001
-        return f"failed: {e}"
-    return "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
+def _nth(n: int) -> str:
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
-def staff_text(e: dict, recent: int) -> str:
-    """No amounts — just how many mistakes in the last 3 months (owner, 25/11/2026)."""
-    return (f"Nishka One · Mistake recorded | {e['type']} on {e['date']} ({e['ticket_id']}). "
-            f"You have made {recent} mistake{'s' if recent != 1 else ''} in the last 3 months. Please take extra care — repeated mistakes affect your incentive.")
+def staff_text(e: dict, s: dict) -> str:
+    """pt.605 (owner 26/11/2026) — every mistake: how many of the allowed mistakes are used. No amounts, no 'fine', no time period."""
+    free, n = int(s["free_warnings"]), int(e["n"] or 0)
+    lead = f"Nishka One · Mistake noted | {e['type']} on {e['date']} ({e['ticket_id']})."
+    if n < free:
+        left = free - n
+        return f"{lead} This is your {_nth(n)} of {free} allowed mistakes — {left} left. Please take extra care."
+    if n == free:
+        return (f"{lead} This is your {_nth(n)} mistake — you have now used all {free} allowed mistakes. "
+                "From the next one, mistakes will be adjusted against your incentive. Please take extra care.")
+    if e["kind"] == "fine":
+        return f"{lead} You have already used all {free} allowed mistakes, so this one will be adjusted against your incentive. Please take extra care."
+    return f"{lead} You have already used all {free} allowed mistakes. Please take extra care."
 
 
-def head_text(e: dict, st: dict, recent: int, s: dict) -> str:
+def head_text(e: dict, st: dict, s: dict) -> str:
     what = {"warning": f"Warning {e['n']} of {int(s['free_warnings'])} — no fine yet", "fine": f"Fine AED {e['amount']:g} — taken from the incentive",
             "before_fines": "Recorded before fines started — no fine", "not_counted": "Not counted"}.get(e["kind"], e["kind"])
     nxt = f" The next mistake costs AED {st['next_fine']:g}." if st["warnings_left"] == 0 and st["next_fine"] else ""
     return (f"⚠️ Mistake · {e['store']} | {e.get('name') or ''} — {e['type']} ({e['ticket_id']}, {e['date']}). "
-            f"Mistake #{e['n']} overall, {recent} in the last 3 months. {what}.{nxt}")
+            f"Mistake #{e['n']} overall. {what}.{nxt}")
 
 
 async def run_mistake_alerts(dry_run: bool = False, only_ticket: str = "") -> dict:
-    """Hourly: every mistake ticket that got through its approvals (from alert_from) → WhatsApp to the salesperson (no amounts)
-    and WhatsApp + bell to the store head (warning / fine / next fine). Claimed once per ticket."""
-    from routes.ticket_escalation import _ping, _qa_to_real
+    """Hourly: every mistake ticket that got through its approvals (from alert_from) → WhatsApp + app message to the staff member
+    (n of the allowed mistakes, no amounts) and WhatsApp + bell to the store head (warning / fine / next fine). Claimed once per ticket."""
+    from routes.ticket_escalation import _ping
     from routes.ticket_mistakes import mistake_types
     s = await get_settings()
     if not (s["alert_staff"] or s["alert_head"]):
         return {"skipped": True, "reason": "mistake messages switched off", "sent": 0}
-    since = _utc(f"{s['alert_from'] or '2026-11-25'}T00:00:00+04:00")
+    since = _utc(f"{s['alert_from'] or '2026-11-27'}T00:00:00+04:00")
     q = {"type_code": {"$in": list(await mistake_types())}, "status": {"$nin": SKIP_STATUS + ["pending_approval"]}, "mistake_alert": {"$exists": False},
          "created_at": {"$gte": since}, "is_test": {"$in": [True, False, None]}}
     if only_ticket:
@@ -743,16 +899,17 @@ async def run_mistake_alerts(dry_run: bool = False, only_ticket: str = "") -> di
         entries = (await ledger({who}, s)).get(who, []) if who else []
         e = next((x for x in entries if x["ref"] == t["ticket_id"]), None)
         if not e or not e["n"] or t.get("fine_waiver"):
-            rec.update(state="skipped", reason="no person / not counted / waived")
+            rec.update(state="skipped", reason="same mistake as " + e["same_as"] if e and e.get("same_as") else "no person / not counted / waived")
         else:
             st = status_of(entries, s)
-            recent = sum(1 for x in entries if x["n"] and (_utc(x["at"]) or now) >= now - timedelta(days=90))
-            rec.update(n=e["n"], kind=e["kind"], recent=recent)
+            rec.update(n=e["n"], kind=e["kind"])
             if s["alert_staff"]:
-                rec["staff"] = "skipped (QA ticket)" if await _qa_to_real(t, who) else await _wa(who, staff_text(e, recent), t["ticket_id"])
+                txt = staff_text(e, s)
+                r = await _ping(who, f"Mistake noted · {e['type']}", txt, txt, "mistake_alert", t["ticket_id"])
+                rec["staff"] = r.get("whatsapp")
             head = str((await db.branches.find_one({"branch_id": normalize_branch(t.get("store_id") or e["store"])}, {"_id": 0, "director_id": 1}) or {}).get("director_id") or "")
             if s["alert_head"] and head and head != who:
-                r = await _ping(head, f"Mistake · {e.get('name') or who} · {e['type']}", head_text(e, st, recent, s), head_text(e, st, recent, s), "mistake_alert", t["ticket_id"])
+                r = await _ping(head, f"Mistake · {e.get('name') or who} · {e['type']}", head_text(e, st, s), head_text(e, st, s), "mistake_alert", t["ticket_id"])
                 rec["head"] = {"employee_id": head, "whatsapp": r.get("whatsapp")}
         await db.tickets.update_one({"ticket_id": t["ticket_id"]}, {"$set": {"mistake_alert": rec}})
         out.append({"ticket_id": t["ticket_id"], **rec})

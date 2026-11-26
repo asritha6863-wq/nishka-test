@@ -15,6 +15,7 @@ from email.mime.application import MIMEApplication
 import logging
 import asyncio
 import os
+import sys
 
 from database import db
 
@@ -56,12 +57,25 @@ def _flat(addrs) -> list:
     return list(dict.fromkeys(a.strip() for x in (addrs or []) for a in _re.split(r"[,;\s]+", str(x or "")) if "@" in a))
 
 
+async def _monday_hold(fn: str, to: list, cc, subject: str, html: str, caller: str, attachments=None, inline=None) -> tuple:
+    """pt.605 — a store head's copy on a Monday waits for Tuesday 10:00 UAE (helpers/store_head_hold); the rest goes now."""
+    try:
+        from helpers import store_head_hold
+        return await store_head_hold.hold_email(fn, to, cc, subject, html, caller, attachments=attachments, inline=inline)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[store-head-hold] e-mail check failed: %s", e)
+        return to, cc, None
+
+
 async def send_email(to_emails: List[str], subject: str, html_body: str, cc: List[str] = None, inline_images: Optional[List[tuple]] = None) -> dict:
     """Send an email using configured SMTP settings. inline_images (pt.594): [(content_id, bytes, 'png'|'jpeg')] → <img src="cid:content_id">."""
     to_emails, cc = _flat(to_emails), (_flat(cc) or None)
     from helpers import delivery_trial  # pt.531 — scheduled-job trial: goes to the trial person only
     if delivery_trial.active():
         return await delivery_trial.email(to_emails, subject, html_body, cc=cc)
+    to_emails, cc, held = await _monday_hold("send_email", to_emails, cc, subject, html_body, sys._getframe(1).f_globals.get("__name__", ""), inline=inline_images)
+    if held and not to_emails:
+        return {"success": True, "held": True, "message": "Store head on a Monday — held for Tuesday 10:00 UAE"}
     config = await get_email_config()
 
     if not config.get("is_configured") or not config.get("sender_email") or not config.get("sender_password"):
@@ -151,6 +165,10 @@ async def send_email_with_attachment(
     from helpers import delivery_trial
     if delivery_trial.active():
         return await delivery_trial.email(to_emails, subject, html_body, [(attachment_filename, attachment_bytes, attachment_mime)], cc=cc)
+    to_emails, cc, held = await _monday_hold("send_email_with_attachment", to_emails, cc, subject, html_body, sys._getframe(1).f_globals.get("__name__", ""),
+                                             attachments=[(attachment_filename, attachment_bytes, attachment_mime)])
+    if held and not to_emails:
+        return {"success": True, "held": True, "message": "Store head on a Monday — held for Tuesday 10:00 UAE"}
     config = await get_email_config()
     if not config.get("is_configured") or not config.get("sender_email") or not config.get("sender_password"):
         return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal."}
@@ -227,6 +245,9 @@ async def send_email_with_attachments(
     from helpers import delivery_trial
     if delivery_trial.active():
         return await delivery_trial.email(to_emails, subject, html_body, attachments, cc=cc)
+    to_emails, cc, held = await _monday_hold("send_email_with_attachments", to_emails, cc, subject, html_body, sys._getframe(1).f_globals.get("__name__", ""), attachments=attachments)
+    if held and not to_emails:
+        return {"success": True, "held": True, "message": "Store head on a Monday — held for Tuesday 10:00 UAE"}
     config = await get_email_config()
     if not config.get("is_configured") or not config.get("sender_email") or not config.get("sender_password"):
         return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal."}

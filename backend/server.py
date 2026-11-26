@@ -75,6 +75,8 @@ from routes import permission_copy as _permission_copy  # pt.601 — Permission 
 app.include_router(_permission_copy.router)
 from routes import shared_mobiles as _shared_mobiles  # pt.604 — staff records sharing one mobile number
 app.include_router(_shared_mobiles.router)
+from routes import store_head_hold as _store_head_hold  # pt.605 — store heads' Monday messages → Tuesday 10:00
+app.include_router(_store_head_hold.router)
 app.include_router(audit.router)
 app.include_router(users.router)
 app.include_router(branches.router)
@@ -760,6 +762,12 @@ async def _deferred_boot():
                 logger.info("[procurement] pt.600 %s", _m)
         except Exception as _e:  # noqa: BLE001
             logger.warning("[procurement] pt.600 fix skipped: %s", _e)
+        try:
+            from routes.mistake_fines_pt605 import run_once as _pt605   # pt.605 — Cash / Card mistake tickets · count from 27/11 · Tuesday report
+            for _m in await _pt605():
+                logger.info("[mistake-fines] pt.605 %s", _m)
+        except Exception as _e:  # noqa: BLE001
+            logger.warning("[mistake-fines] pt.605 fix skipped: %s", _e)
         try:
             from helpers.build_info import heartbeat_loop, register_build
             _b = await register_build()

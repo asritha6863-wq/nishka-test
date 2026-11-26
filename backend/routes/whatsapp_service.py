@@ -75,6 +75,18 @@ async def send_whatsapp_text(
                 return res
         except Exception as e:  # noqa: BLE001
             logger.warning("[wa-prefs] preference check failed: %s", e)
+    try:  # pt.605 — a store head gets nothing on a Monday: held for Tuesday 10:00 UAE (WhatsApp + e-mail)
+        from helpers import store_head_hold
+        held = await store_head_hold.hold_whatsapp(recipient_phone, message_text, ctx, caller)
+        if held:
+            try:
+                from routes.whatsapp_delivery import log_send
+                await log_send(recipient_phone, message_text, {"success": False, "suppressed": True, "reason": "held_for_tuesday_10am"}, caller, ctx)
+            except Exception:  # noqa: BLE001
+                pass
+            return held
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[store-head-hold] check failed: %s", e)
     res = await _send_whatsapp_text(recipient_phone, message_text, config)
     ctx = dict(context or {})
     try:  # pt.532 — provider briefly down → 3 tries over ~15 min (never for sign-in codes: they expire, the e-mail copy covers them)

@@ -169,6 +169,7 @@ DEFAULT_TICKET_CATEGORIES = {
             {"code": "FIN006", "name": "Bank reconciliation error", "priority": "medium", "sla_hours": 24},
             {"code": "FIN007", "name": "Tax calculation error", "priority": "high", "sla_hours": 6},
             {"code": "FIN008", "name": "Petty cash request", "priority": "medium", "sla_hours": 24},
+            {"code": "FIN009", "name": "Wrong Cash / Card / Tabby entry (payment mode)", "priority": "high", "sla_hours": 24},
             {"code": "FIN999", "name": "Other finance issue (specify)", "priority": "medium", "sla_hours": 24}
         ]
     },
@@ -329,8 +330,9 @@ async def ensure_device_request_type() -> None:
 
 
 # pt.516 — "for whom" is compulsory on these types (mistakes · cash/card corrections · laptop / system needs); mistakes feed the report
-FOR_WHOM_REQUIRED_CODES = {"ITH014", "ITH015", "ITH016", "ITH017", "ITH018", "ITH020", "FIN001", "FIN003"}
-MISTAKE_CODES = {"ITH016", "ITH017", "FIN001", "FIN003"}
+FOR_WHOM_REQUIRED_CODES = {"ITH014", "ITH015", "ITH016", "ITH017", "ITH018", "ITH020", "FIN001", "FIN003", "FIN005", "FIN009"}
+MISTAKE_CODES = {"ITH016", "ITH017", "FIN001", "FIN003", "FIN005", "FIN009"}   # pt.605 — + the Finance Cash / Card tickets
+CASH_CARD_CODES = {"ITH017", "FIN005", "FIN009"}   # pt.605 — the same wrong Cash / Card entry can come as an IT and a Finance ticket
 
 
 def type_flags(t: dict) -> dict:
