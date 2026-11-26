@@ -564,10 +564,12 @@ async def _qa_only(people: list, pr: Optional[dict], po: Optional[dict]) -> list
 
 async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject: str, html: str, settings: dict,
                     notif_title: str, notif_type: str, exclude_id: Optional[str] = None, stage: str = "", po: Optional[dict] = None,
-                    ref: Optional[tuple] = None, inapp_only: bool = False, notif_message: str = "", personalize=None, email: bool = True, whatsapp: bool = True) -> list:
+                    ref: Optional[tuple] = None, inapp_only: bool = False, notif_message: str = "", personalize=None, email: bool = True, whatsapp: bool = True,
+                    email_to_ids: Optional[set] = None) -> list:
     """ref=(reference_type, reference_id) overrides the in-app link target (holds / digests aren't PR- or PO-bound).
     inapp_only (pt.336) — quiet hop: in-app note only, no WhatsApp / e-mail. notif_message overrides the in-app body (default = head).
-    personalize(person) -> (wa_text, html) (pt.425) — per-recipient text, e.g. the approver's own one-tap decide link. email=False skips e-mail."""
+    personalize(person) -> (wa_text, html) (pt.425) — per-recipient text, e.g. the approver's own one-tap decide link. email=False skips e-mail.
+    email_to_ids (pt.602) — ONE e-mail: these people in To, everyone else in CC (so each sees who else was told); WhatsApp / bell stay per person."""
     from routes.whatsapp_service import send_whatsapp_text
     from routes.email_service import send_email
     use_wa = settings.get("notify_whatsapp", True) and not inapp_only and whatsapp
@@ -596,7 +598,9 @@ async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject:
                 row["whatsapp"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
             else:
                 row["whatsapp"] = "no mobile"
-        if use_em:
+        if use_em and email_to_ids is not None:
+            row["email"] = ("to" if eid in email_to_ids else "cc") if p.get("email") else "no email"
+        elif use_em:
             if p.get("email"):
                 try:
                     r = await send_email([p["email"]], subject, p_html)
@@ -606,6 +610,21 @@ async def _dispatch(*, kind: str, pr: dict, people: list, wa_text: str, subject:
             else:
                 row["email"] = "no email"
         rows.append(row)
+    if use_em and email_to_ids is not None:
+        mails = {p["employee_id"]: p["email"] for p in people if p.get("employee_id") in {r["employee_id"] for r in rows} and p.get("email")}
+        to = [mails[r["employee_id"]] for r in rows if r["email"] == "to"]
+        cc = [mails[r["employee_id"]] for r in rows if r["email"] == "cc"]
+        if not to and cc:
+            to, cc = cc[:1], cc[1:]
+        if to:
+            try:
+                r = await send_email(list(dict.fromkeys(to)), subject, html, cc=[c for c in dict.fromkeys(cc) if c not in to] or None)
+            except Exception as e:  # noqa: BLE001
+                r = {"success": False, "error": str(e)}
+            res = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
+            for row in rows:
+                if row["email"] in ("to", "cc"):
+                    row["email"] = f"{res} ({row['email']})"
     if rows:
         try:
             _rt, _rid = ref if ref else (("purchase_order", po["po_id"]) if po else ("requisition", pr.get("pr_id")))

@@ -978,12 +978,20 @@ def _pdf_href(token: str, po: dict) -> str:
     return f"{token}/{re.sub(r'[^A-Za-z0-9._-]', '_', po.get('number') or 'PO')}.pdf"
 
 
+def ack_to_ids(po: dict) -> set:
+    """pt.602 — the e-mail goes To the PO's creator and the requester; everyone else told is CC'd on the same mail."""
+    return {str((po.get(k) or {}).get("employee_id") or "") for k in ("created_by", "requested_by")} - {"", "system"}
+
+
 async def ack_people(po: dict, settings: dict) -> list:
     """pt.516 — who hears that the supplier confirmed / raised a query: the PO creator, the requester, Vibin (Settings po_ack_notify_ids,
-    default 006) and the category's PO owners / procurement team — de-duplicated."""
-    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1, "number": 1, "branch": 1}) or {}
+    default 006) and the category's PO owners / procurement team — de-duplicated. pt.602 — plus the requesting department: the request's
+    line manager / HOD, department head and the category & department heads."""
+    pr = await db.proc_requisitions.find_one({"pr_id": po.get("pr_id")}, {"_id": 0, "category_id": 1, "number": 1, "branch": 1, "line_manager_ids": 1, "dept_head_id": 1,
+                                                                        "category_owner_ids": 1}) or {}
     ids = [str((po.get(k) or {}).get("employee_id") or "") for k in ("created_by", "requested_by")] + [str(x) for x in (settings.get("po_ack_notify_ids") or ["006"])]
     ids += [str((m.get("by") or {}).get("employee_id") or "") for m in po.get("supplier_emails") or []]   # pt.582 — whoever e-mailed the PO (e.g. Jiji)
+    ids += [str(x) for x in (pr.get("line_manager_ids") or []) + [pr.get("dept_head_id")] + (pr.get("category_owner_ids") or []) if x]
     people = await alerts._contacts({"employee_id": {"$in": [i for i in dict.fromkeys(ids) if i and i != "system"]}}) + await alerts.po_team(pr, settings)
     seen, out = set(), []
     for p in people:
@@ -1056,7 +1064,8 @@ async def apply_supplier_ack(po: dict, action: str, name: str, delivery_date: Op
                 ("Supplier bill", b.get("bill_no") or "—") if b else ("Delivery", alerts._ddmmyyyy(delivery_date) if action == "confirm" and delivery_date else "—")]
         await alerts._dispatch(kind="supplier_ack" if action == "confirm" else "supplier_query", pr=pseudo_pr, people=people, wa_text=f"{head} | {lead} | Open: {link}",
                                subject=f"[Nishka One] {head}", html=alerts._html(head, lead, rows, "Open the PO", link, tone), settings=settings,
-                               notif_title=head[:80], notif_type="proc_supplier_ack" if action == "confirm" else "proc_supplier_query", stage=po.get("status"), po=po, notif_message=lead)
+                               notif_title=head[:80], notif_type="proc_supplier_ack" if action == "confirm" else "proc_supplier_query", stage=po.get("status"), po=po, notif_message=lead,
+                               email_to_ids=ack_to_ids(po))
     except Exception as e:  # noqa: BLE001
         logger.warning("[po-ack] notify failed: %s", e)
     return await db.proc_purchase_orders.find_one({"po_id": po["po_id"]}, {"_id": 0, "history": 0})
