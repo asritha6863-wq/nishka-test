@@ -1,3 +1,9 @@
+## pt.612 — 2026-12-04
+- Training tickets: the handler (Jiji) escalates in one tap to the Learning & Development planner (Subeesh) — he takes the ticket over, or she keeps it and he adds the plan (hand over later still possible)
+- The planner records the training date + a short plan (changeable; history kept; shown on the ticket and in My Tickets)
+- Everyone in the loop is told at escalation and at every plan update: requester, handler, store head / manager, second level
+- Tests: _pt612_training (61/61), ui612_training (17/17), _t612_independent (19/19), _ui612_independent (32/32), testing agent iteration_650
+
 ## pt.611 — 2026-12-04
 - Seen-by list + Remind on Important messages too (every chat kind); reminders now once per hour (was 30 minutes)
 - Automatic nudge chosen by the sender: after 1 / 2 / 4 / 8 hours, once or up to 3 times an hour apart, only to those who have not seen it; can be set or stopped later from the seen-by list
